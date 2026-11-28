@@ -25,17 +25,20 @@
 // Projecting ourselves is both correct and SIMPLER: there is no tangent space involved, so
 // there is nothing for a rotation to corrupt.
 
-#import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::mesh_functions::get_world_from_local
-#import bevy_pbr::prepass_utils::prepass_depth
-#import bevy_pbr::view_transformations::{frag_coord_to_ndc, position_ndc_to_world}
+import bevy_pbr::render::{
+    forward_io::VertexOutput,
+    mesh_functions::get_world_from_local,
+    view_transformations::{frag_coord_to_ndc, position_ndc_to_world},
+};
+@if(DEPTH_PREPASS)
+import bevy_pbr::prepass::utils::prepass_depth;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var glyph: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var glyph_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var glyph: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var glyph_sampler: sampler;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-#ifdef DEPTH_PREPASS
+    @if(DEPTH_PREPASS) {
     // THE SURFACE UNDER THIS PIXEL. Everything this shader does rests on the depth prepass;
     // without one there is nothing to project onto, which is why the camera grows a
     // `DepthPrepass` for this (see `hd2d::spawn_camera`).
@@ -69,10 +72,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
     return c;
-#else
+    }
+    @else {
     // No prepass on this camera: there is no surface to print on, so print nothing. Silent
     // rather than fatal, because a second camera (a minimap, a render target) must not take the
     // whole material down with it.
     discard;
-#endif
+    }
 }

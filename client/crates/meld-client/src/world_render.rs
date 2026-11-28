@@ -408,7 +408,7 @@ pub(crate) use biome_params::BiomeParams;
 
 /// Ground material extension: blends the five biome ground textures by the fragment's
 /// world position so biome transitions fade in ahead of the player (see
-/// `assets/shaders/ground_biome.wgsl`). Replaces the old single-plane texture swap.
+/// `assets/shaders/ground_biome.wesl`). Replaces the old single-plane texture swap.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub(crate) struct GroundBiome {
     #[texture(100)]
@@ -488,24 +488,24 @@ pub(crate) struct GroundBiome {
 
 impl MaterialExtension for GroundBiome {
     fn fragment_shader() -> ShaderRef {
-        "shaders/ground_biome.wgsl".into()
+        "shaders/ground_biome.wesl".into()
     }
     /// Custom vertex shader displaces the ground into rolling hills (`terrain_height`).
     fn vertex_shader() -> ShaderRef {
-        "shaders/ground_biome.wgsl".into()
+        "shaders/ground_biome.wesl".into()
     }
     /// ⚠️ THE SHADOW AND DEPTH PASSES TAKE THEIR VERTEX STAGE FROM HERE, not from
     /// `vertex_shader`. Leave it unimplemented and the ground is rasterized FLAT into the
     /// shadow map while the visible ground rolls into hills — so the terrain shadows itself
     /// with a sheet that is never drawn, measured at 7x darker across the whole world.
     fn prepass_vertex_shader() -> ShaderRef {
-        "shaders/ground_prepass.wgsl".into()
+        "shaders/ground_prepass.wesl".into()
     }
 }
 
 /// The SKY: a camera-anchored gradient dome with a sun in it.
 ///
-/// See `sky_dome.wgsl`. The sky used to be a single `ClearColor`, which is fine behind a
+/// See `sky_dome.wesl`. The sky used to be a single `ClearColor`, which is fine behind a
 /// diorama and wrong for anything that reflects it — water most of all.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct SkyDome {
@@ -523,7 +523,7 @@ pub(crate) struct SkyDome {
 
 impl Material for SkyDome {
     fn fragment_shader() -> ShaderRef {
-        "shaders/sky_dome.wgsl".into()
+        "shaders/sky_dome.wesl".into()
     }
     /// A backdrop, not geometry: never occludes, never lit, never shadows.
     fn alpha_mode(&self) -> AlphaMode {
@@ -564,7 +564,7 @@ pub(crate) fn anchor_sky_dome(
 
 /// Standing water that is a MESH: the maze's pools and Last City's sea.
 ///
-/// See `water_surface.wgsl`. Depth comes from the SHAPE (a basin is deepest in the middle)
+/// See `water_surface.wesl`. Depth comes from the SHAPE (a basin is deepest in the middle)
 /// rather than from a depth buffer, because our water is centimetres deep and every
 /// measured approach resolves it to nothing.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -582,7 +582,7 @@ pub(crate) struct WaterSurface {
 
 impl MaterialExtension for WaterSurface {
     fn fragment_shader() -> ShaderRef {
-        "shaders/water_surface.wgsl".into()
+        "shaders/water_surface.wesl".into()
     }
 }
 
@@ -955,7 +955,7 @@ pub(crate) struct WorldAssets {
     /// tori read as **two rings stacked on each other** rather than as liquid in a vessel,
     /// which is exactly how it came back from play. Worse, the shell washed the pool out:
     /// a creature at FULL health drew as a plain grey ring with no green in it at all.
-    /// The glass is a term in `feet_ring.wgsl` now — the empty part of the tube is drawn by
+    /// The glass is a term in `feet_ring.wesl` now — the empty part of the tube is drawn by
     /// this same mesh — so there is nothing left to stack.
     pub(crate) ring_liquid_mesh: Handle<Mesh>,
     /// The resource hoop: a second, thinner torus lying INSIDE the health ring, for the
@@ -1162,7 +1162,7 @@ pub(crate) fn load_tiled(assets: &AssetServer, path: &str) -> Handle<Image> {
 
 /// Build the HD-2D world: camera + post stack, sun, the lit ground, and the shared
 /// asset handles. Replaces the old flat Camera2d overworld (CANON D16 all-Bevy).
-/// Keeps `water_wave.wgsl` alive.
+/// Keeps `water_wave.wesl` alive.
 ///
 /// A shader library only registers its `#define_import_path` once the asset is LOADED, and
 /// nothing else references this file — no material names it as a `ShaderRef`, because it is
@@ -1186,7 +1186,7 @@ pub(crate) fn setup(
 ) {
     hd2d::seed_look_file(&look);
     // Load the shared wave library and hold it (see `WaveLib`).
-    commands.insert_resource(WaveLib(assets.load("shaders/water_wave.wgsl")));
+    commands.insert_resource(WaveLib(assets.load("shaders/water_wave.wesl")));
 
     // Camera parked at a nice diorama angle for the menu screens; `hd2d_follow`
     // re-aims it at the player once in the overworld.
@@ -1652,7 +1652,7 @@ pub(crate) fn setup(
         })
         .collect(),
         // Bespoke pixel-art water tiles (PixelLab), one per water kind — the BED, seen
-        // through the wave surface `water_surface.wgsl` puts on top of them. Each kind
+        // through the wave surface `water_surface.wesl` puts on top of them. Each kind
         // carries its own water: a bog is opaque and sour, a frozen pond is bright and
         // hard-rimmed, a clear pond is somewhere between.
         water_mats: [
@@ -1721,7 +1721,7 @@ pub(crate) fn setup(
                     },
                     extension: WaterSurface {
                         // `(time, wave_scale, steepness, mode 0 = basin)`. Steepness 0 means
-                        // FROZEN — see `water_surface.wgsl`; the frozen pond sets it below.
+                        // FROZEN — see `water_surface.wesl`; the frozen pond sets it below.
                         params: Vec4::new(0.0, 0.55, if *kind == "frozen_pond" { 0.0 } else { 0.7 }, 0.0),
                         deep: *deep,
                         shallow: *shallow,
@@ -2550,7 +2550,7 @@ pub(crate) fn tile_ground_detail(
 /// Keep the base ground plane centred under the player so the endless radial world
 /// (WG-4 streaming) always has ground underfoot — the plane is huge but still finite,
 /// and difficulty is unbounded, so far-out dives would otherwise walk off its edge.
-/// Safe because `ground_biome.wgsl` keys BOTH its texture UV and its biome/distance
+/// Safe because `ground_biome.wesl` keys BOTH its texture UV and its biome/distance
 /// off `world_position.xz`, so sliding the mesh never swims the texture or the biome.
 pub(crate) fn follow_world_ground(
     cam_q: Query<&Transform, With<Camera3d>>,
@@ -2573,7 +2573,7 @@ pub(crate) fn follow_world_ground(
 
 /// Continuous overworld terrain height at world `(x, z)` — smooth rolling hills, the
 /// DQ3/FF natural-elevation base. A sum of low-frequency sines so it's cheap and,
-/// crucially, TRIVIAL to mirror EXACTLY in `ground_biome.wgsl` (the ground shader
+/// crucially, TRIVIAL to mirror EXACTLY in `ground_biome.wesl` (the ground shader
 /// displaces its vertices by this; Rust places every entity/camera on it). Keep the two
 /// in lock-step: if you change a coefficient here, change it in the shader.
 /// This run's terrain offset (from `run.started.terrain_offset`), held globally so the
@@ -3155,7 +3155,7 @@ pub(crate) const PROP_KEYS: [&str; 93] = [
 ];
 
 /// Biome theme name → ground-texture / ring index (matches `BIOMES` order in
-/// meld-world and the texture bindings in `ground_biome.wgsl`).
+/// meld-world and the texture bindings in `ground_biome.wesl`).
 pub(crate) fn biome_ring_index(name: &str) -> usize {
     match name {
         "desert" => 1,
@@ -4818,8 +4818,8 @@ mod ground_uniform_tests {
     /// stage was added to fix, and it cost 7x the brightness of every biome.
     #[test]
     fn the_two_ground_shaders_share_one_height_field() {
-        let main = include_str!("../assets/shaders/ground_biome.wgsl");
-        let prepass = include_str!("../assets/shaders/ground_prepass.wgsl");
+        let main = include_str!("../assets/shaders/ground_biome.wesl");
+        let prepass = include_str!("../assets/shaders/ground_prepass.wesl");
 
         /// One top-level item, from its `fn name(` (or `struct name {`) to the closing brace
         /// in column 0, whitespace-normalised so reformatting is not a false alarm.
@@ -4941,20 +4941,20 @@ mod ground_uniform_tests {
 
         // 3. DRAWN: both shaders read the endpoints and the half-width out of the uniform.
         for (name, src) in [
-            ("ground_biome", include_str!("../assets/shaders/ground_biome.wgsl")),
-            ("ground_prepass", include_str!("../assets/shaders/ground_prepass.wgsl")),
+            ("ground_biome", include_str!("../assets/shaders/ground_biome.wesl")),
+            ("ground_prepass", include_str!("../assets/shaders/ground_prepass.wesl")),
         ] {
             let i = src.find("fn approach_dist(").expect("the approach helper");
             let body = &src[i..i + src[i..].find("\n}").expect("it closes")];
             for term in ["params.coast_w.x", "params.coast_w.y", "params.coast.w"] {
                 assert!(
                     body.contains(term),
-                    "`{name}.wgsl` never reads `{term}` — it is drawing a different span"
+                    "`{name}.wesl` never reads `{term}` — it is drawing a different span"
                 );
             }
             assert!(
                 src.contains("approach_dist(wxz)"),
-                "`{name}.wgsl` defines the approach and never calls it"
+                "`{name}.wesl` defines the approach and never calls it"
             );
         }
 
@@ -5061,21 +5061,21 @@ mod ground_uniform_tests {
         // three components. The mainland term is the one that went missing once already,
         // and a shader that never mentions a component agrees with nothing.
         for (name, src) in [
-            ("ground_biome", include_str!("../assets/shaders/ground_biome.wgsl")),
-            ("ground_prepass", include_str!("../assets/shaders/ground_prepass.wgsl")),
+            ("ground_biome", include_str!("../assets/shaders/ground_biome.wesl")),
+            ("ground_prepass", include_str!("../assets/shaders/ground_prepass.wesl")),
         ] {
             let a = src.find("if (params.city.x > 0.0) {").expect("the city branch");
             let branch = &src[a..a + src[a..].find("\n    }").expect("the branch closes")];
             for term in ["params.city.x", "params.city.y", "params.city.z"] {
                 assert!(
                     branch.contains(term),
-                    "`{name}.wgsl`'s city coast never reads `{term}` — it is drawing a \
+                    "`{name}.wesl`'s city coast never reads `{term}` — it is drawing a \
                      shoreline with one of the spit's edges missing"
                 );
             }
             assert!(
                 !branch.contains("params.city.w"),
-                "`{name}.wgsl` still has the causeway as a LAND term in its city coast — \
+                "`{name}.wesl` still has the causeway as a LAND term in its city coast — \
                  the bay has to run on under the bridge or there is nothing to cross"
             );
         }
@@ -5083,7 +5083,7 @@ mod ground_uniform_tests {
         // `w` is the SCENE FLAG, and its one job is holding the town's ground and its sea
         // fixed. A component nobody reads is a component that goes stale — this one carries
         // "Last City is always the same place", which is the whole of `BD-…`'s complaint.
-        let src = include_str!("../assets/shaders/ground_biome.wgsl");
+        let src = include_str!("../assets/shaders/ground_biome.wesl");
         assert!(
             src.contains("params.city.w > 0.0"),
             "the fragment stage never asks whether it is in the City — the plaza and the \
@@ -5213,7 +5213,7 @@ mod ground_uniform_tests {
     /// where the player could see it.
     #[test]
     fn every_coast_helper_is_actually_called() {
-        let wgsl = include_str!("../assets/shaders/ground_biome.wgsl");
+        let wgsl = include_str!("../assets/shaders/ground_biome.wesl");
         for f in [
             "sea_depth_at",
             "inland_water_at",
@@ -5226,10 +5226,10 @@ mod ground_uniform_tests {
         ] {
             let defined = wgsl.contains(&format!("fn {f}("));
             let calls = wgsl.matches(&format!("{f}(")).count();
-            assert!(defined, "ground_biome.wgsl should define `{f}`");
+            assert!(defined, "ground_biome.wesl should define `{f}`");
             assert!(
                 calls >= 2,
-                "`{f}` is DEFINED in ground_biome.wgsl and never called ({calls} occurrence). \
+                "`{f}` is DEFINED in ground_biome.wesl and never called ({calls} occurrence). \
                  A shader helper with no call site renders nothing, and nothing else in this \
                  suite notices — which is exactly how inland water shipped invisible."
             );
@@ -5249,8 +5249,8 @@ mod ground_uniform_tests {
     #[test]
     fn the_ranges_are_drawn_the_way_the_server_collides_with_them() {
         for (name, src) in [
-            ("ground_biome.wgsl", include_str!("../assets/shaders/ground_biome.wgsl")),
-            ("ground_prepass.wgsl", include_str!("../assets/shaders/ground_prepass.wgsl")),
+            ("ground_biome.wesl", include_str!("../assets/shaders/ground_biome.wesl")),
+            ("ground_prepass.wesl", include_str!("../assets/shaders/ground_prepass.wesl")),
         ] {
             assert!(src.contains("fn ridge_wedge("), "{name} must define `ridge_wedge`");
             assert!(
@@ -5288,8 +5288,8 @@ mod ground_uniform_tests {
         let want = meld_proto::terrain::MAX_RIDGES * 2;
         assert_eq!(RIDGE_SLOTS, want, "two vec4s per range");
         for (name, src) in [
-            ("ground_biome.wgsl", include_str!("../assets/shaders/ground_biome.wgsl")),
-            ("ground_prepass.wgsl", include_str!("../assets/shaders/ground_prepass.wgsl")),
+            ("ground_biome.wesl", include_str!("../assets/shaders/ground_biome.wesl")),
+            ("ground_prepass.wesl", include_str!("../assets/shaders/ground_prepass.wesl")),
         ] {
             assert!(
                 src.contains(&format!("ridges: array<vec4<f32>, {want}>")),
@@ -5309,7 +5309,7 @@ mod ground_uniform_tests {
     #[test]
     fn the_region_decomposition_matches_the_shader() {
         use meld_proto::regions::MAX_SECTORS;
-        let wgsl = include_str!("../assets/shaders/ground_biome.wgsl");
+        let wgsl = include_str!("../assets/shaders/ground_biome.wesl");
         let bits = MAX_SECTORS.trailing_zeros();
 
         // The cap on sectors per ring, and the key packing that depends on it.
@@ -5376,15 +5376,15 @@ mod ground_uniform_tests {
     /// and never called from a fragment, and WGSL does not complain about an unused function.
     #[test]
     fn every_region_helper_is_actually_called() {
-        let wgsl = include_str!("../assets/shaders/ground_biome.wgsl");
+        let wgsl = include_str!("../assets/shaders/ground_biome.wesl");
         for f in [
             "rg_hash32", "rg_sectors", "rg_ring_offset", "rg_warp_at", "rg_ring_at",
             "rg_fan_t", "rg_sector_in", "rg_biome_of", "rg_biome_at", "rg_edge", "rg_tex_of",
         ] {
-            assert!(wgsl.contains(&format!("fn {f}(")), "ground_biome.wgsl should define `{f}`");
+            assert!(wgsl.contains(&format!("fn {f}(")), "ground_biome.wesl should define `{f}`");
             assert!(
                 wgsl.matches(&format!("{f}(")).count() >= 2,
-                "`{f}` is defined in ground_biome.wgsl and never called — a shader helper \
+                "`{f}` is defined in ground_biome.wesl and never called — a shader helper \
                  with no call site renders nothing, and nothing else in this suite notices"
             );
         }
@@ -5398,7 +5398,7 @@ mod ground_uniform_tests {
     /// level — sunk into it, or hovering over it — and every test stays green.
     #[test]
     fn a_bridge_deck_is_the_same_height_in_both_worlds() {
-        let wgsl = include_str!("../assets/shaders/ground_biome.wgsl");
+        let wgsl = include_str!("../assets/shaders/ground_biome.wesl");
         for (name, v) in [
             ("BRIDGE_DECK_RISE", meld_proto::terrain::BRIDGE_DECK_RISE),
             ("BRIDGE_PARAPET_RISE", meld_proto::terrain::BRIDGE_PARAPET_RISE),
@@ -5406,7 +5406,7 @@ mod ground_uniform_tests {
         ] {
             assert!(
                 wgsl.contains(&format!("{v:?}")),
-                "`terrain::{name}` is {v:?} and `bridge_at` in ground_biome.wgsl does not \
+                "`terrain::{name}` is {v:?} and `bridge_at` in ground_biome.wesl does not \
                  carry that literal — the deck the client DRAWS is not the deck \
                  `terrain_height` stands the party on"
             );
@@ -5416,10 +5416,10 @@ mod ground_uniform_tests {
     #[test]
     fn the_basin_shore_slope_matches_the_shader() {
         let want = format!("/ {:?};", meld_proto::coast::BASIN_SHORE_SLOPE);
-        let biome = include_str!("../assets/shaders/ground_biome.wgsl");
+        let biome = include_str!("../assets/shaders/ground_biome.wesl");
         assert!(
             biome.contains(&want),
-            "ground_biome.wgsl must divide a basin's vertical margin by \
+            "ground_biome.wesl must divide a basin's vertical margin by \
              `coast::BASIN_SHORE_SLOPE` ({want:?}) — a mismatch gives every lake a different \
              shore in the renderer than the server collides with"
         );
@@ -5427,7 +5427,7 @@ mod ground_uniform_tests {
         // ground's depth/shadow pass and carries no basin math at all, because inland water
         // must never displace the ground (its hollow is already in the heightmap). The two
         // files agree on the uniform's LAYOUT, not on what each reads from it.
-        let prepass = include_str!("../assets/shaders/ground_prepass.wgsl");
+        let prepass = include_str!("../assets/shaders/ground_prepass.wesl");
         assert!(
             !prepass.contains("fn inland_water_at("),
             "the prepass must not carry inland-water math — displacing a basin excavates \
@@ -5440,7 +5440,7 @@ mod ground_uniform_tests {
         let size = <biome_params::BiomeParams as ShaderType>::min_size().get();
         assert_eq!(size % 16, 0, "a uniform struct must round to 16 bytes, got {size}");
 
-        let wgsl = include_str!("../assets/shaders/ground_biome.wgsl");
+        let wgsl = include_str!("../assets/shaders/ground_biome.wesl");
         let body = wgsl
             .split_once("struct BiomeParams {")
             .expect("the shader declares BiomeParams")

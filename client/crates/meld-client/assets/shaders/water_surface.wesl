@@ -1,7 +1,7 @@
 // Standing water that is a MESH rather than a stretch of ground: the maze's ponds, bog
 // pools and frozen ponds, and Last City's sea.
 //
-// The open ocean is shaded by `ground_biome.wgsl` instead, because out there the depth is
+// The open ocean is shaded by `ground_biome.wesl` instead, because out there the depth is
 // analytic (`sea_depth_at`) and there is no water mesh at all. These surfaces have no such
 // luxury — a pool basin is half a unit deep and the city's sea plane sits five centimetres
 // over its own grass — so depth is taken from the SHAPE instead of measured: a pool is
@@ -11,14 +11,14 @@
 // law over the distance from the surface to whatever the depth buffer says is behind it,
 // which for our water is a couple of centimetres and resolves to "no water at all".
 //
-// The wave field is shared with the ocean (`meld::water_wave`) so the two never drift.
+// The wave field is shared with the ocean (`water_wave.wesl`) so the two never drift.
 
-#import bevy_pbr::{
+import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing, alpha_discard},
     forward_io::{VertexOutput, FragmentOutput},
-}
-#import meld::water_wave::{wave_height, water_normal}
+};
+import super::water_wave::{wave_height, water_normal};
 
 struct WaterSurface {
     /// `(seconds, wave_scale, steepness, mode)` — mode 0 is a basin (deep in the middle),
@@ -29,7 +29,7 @@ struct WaterSurface {
     edge: vec4<f32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> water: WaterSurface;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterSurface;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -78,7 +78,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // same reason the ocean uses 3: our camera looks DOWN at a fixed pitch, and a true
     // curve leaves water matte from every angle a player actually has.
     let fres = pow(clamp(1.0 - max(dot(n_water, pbr_input.V), 0.0), 0.0, 1.0), 3.0);
-    // Dimmed with the open sea's (see `ground_biome.wgsl`): a near-white sky reflected at
+    // Dimmed with the open sea's (see `ground_biome.wesl`): a near-white sky reflected at
     // our permanently-glancing camera pitch is what made every body of water in the game
     // read as pale slate. A pond keeps MORE of it than the sea does — it is shallow, so the
     // sky on its surface is most of what says "liquid" — but 0.85 of near-white was a
@@ -102,7 +102,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         mix(pbr_input.material.perceptual_roughness, 0.06, openness);
 
     pbr_input.material.base_color = vec4<f32>(col, pbr_input.material.base_color.a);
-    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    pbr_input.material.base_color = alpha_discard(
+        pbr_input.material.flags,
+        pbr_input.material.alpha_cutoff,
+        pbr_input.material.base_color
+    );
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);

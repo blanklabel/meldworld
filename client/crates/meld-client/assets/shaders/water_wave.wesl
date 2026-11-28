@@ -1,9 +1,7 @@
-#define_import_path meld::water_wave
-
 // The wave field and its normal, shared by every water surface in the game.
 //
 // ⚠️ THIS IS A LIBRARY BECAUSE THERE ARE THREE WATERS AND THEY MUST NOT DRIFT. The open
-// sea is painted by the ground shader (`ground_biome.wgsl`), the maze's ponds and bogs are
+// sea is painted by the ground shader (`ground_biome.wesl`), the maze's ponds and bogs are
 // prop meshes, and Last City's sea is three planes in a scene with its own coordinates.
 // The first version of this shipped with the wave code living only in the ground shader,
 // so the ocean moved and every other body of water in the game stayed a flat slate slab —

@@ -17,6 +17,7 @@
 //! Usage is `commands.spawn(glass::panel(Val::Px(480.0)))` and
 //! `commands.spawn(glass::scrim()).with_children(|c| { c.spawn(glass::panel(..)); })`.
 
+use crate::legacy_ui::Interaction;
 use bevy::prelude::*;
 
 /// One `u64` for a panel's inputs, so an immediate-mode UI system can ask "did anything I

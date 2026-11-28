@@ -6,6 +6,7 @@
 //! of diving directly (see `city_input`), and the dive only actually starts
 //! once exactly 4 classes are confirmed.
 
+use crate::legacy_ui::{Button, Interaction};
 use meld_client::glass;
 use meld_client::net::ClientCmd;
 

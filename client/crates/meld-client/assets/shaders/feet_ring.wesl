@@ -24,7 +24,7 @@
 // Rust side hands in that bearing (`front`). Reading the mesh's own seam instead is what put
 // the pool behind the body for a whole build.
 
-#import bevy_pbr::forward_io::VertexOutput
+import bevy_pbr::render::forward_io::VertexOutput;
 
 struct RingParams {
     // x = filled fraction 0..1, y = the fraction the red bed reaches, z = seconds,
@@ -47,7 +47,7 @@ struct RingParams {
     wave: array<vec4<f32>, 12>,
 };
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> ring: RingParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> ring: RingParams;
 
 const TAU: f32 = 6.2831853;
 // Life, and what life cost. Green is ALWAYS life — the level is read from how much there is,

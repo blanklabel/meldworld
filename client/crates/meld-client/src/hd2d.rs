@@ -425,7 +425,7 @@ pub fn spawn_camera(commands: &mut Commands, look: &Look, initial: Transform) ->
     // give the ground a prepass vertex entry applying the same `total_height` first.
     //
     // ⚠️ **THAT PREREQUISITE WAS MET LATER, FOR A DIFFERENT REASON, AND NOBODY CAME BACK
-    // HERE.** `ground_prepass.wgsl` exists — it was written so the terrain would stop
+    // HERE.** `ground_prepass.wesl` exists — it was written so the terrain would stop
     // shadowing itself with an undisplaced sheet — and it applies exactly the same
     // `total_height` the main pass does, held to it byte-for-byte by
     // `the_two_ground_shaders_share_one_height_field`. The shadow map and the depth prepass
@@ -1416,7 +1416,7 @@ pub const BLOB_MAX_RADIUS: f32 = 1.035;
 /// pitch, which reads as a pool that is there from one angle and gone from another.
 ///
 /// A pool is therefore shallow by construction, which is exactly why the OPEN SEA is shaded
-/// in `ground_biome.wgsl` from an analytic depth (`sea_depth_at`, tens of world units)
+/// in `ground_biome.wesl` from an analytic depth (`sea_depth_at`, tens of world units)
 /// rather than from geometry. Giving pools water of that quality means giving them an
 /// analytic depth too; the bowl only sets their silhouette.
 pub const WATER_BASIN_DEPTH: f32 = 0.45;

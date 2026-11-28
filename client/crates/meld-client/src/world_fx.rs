@@ -148,7 +148,6 @@ pub(crate) fn init_shift_dust(
 
     let dot = soft_dot(&mut images);
     let writer = ExprWriter::new();
-    let texture_slot = writer.lit(0u32).expr();
 
     // A patch of ground rather than a point: each emitter throws up a column a few units
     // across, so the seeded points read as a disturbance running through the land instead
@@ -218,7 +217,7 @@ pub(crate) fn init_shift_dust(
     size.add_key(1.0, Vec3::splat(0.05));
 
     let mut module = writer.finish();
-    module.add_texture_slot("dot");
+    module.add_texture_slot("dot", SlotDimension::D2);
     let effect = effects.add(
         EffectAsset::new(768, SpawnerSettings::once(80.0.into()), module)
             .with_name("shift_dust")
@@ -236,7 +235,7 @@ pub(crate) fn init_shift_dust(
             .update(drag)
             .update(fade_colour)
             .render(ParticleTextureModifier {
-                texture_slot,
+                texture_slot: 0,
                 sample_mapping: ImageSampleMapping::ModulateOpacityFromR,
             })
             .render(SizeOverLifetimeModifier { gradient: size, screen_space_size: false }),
@@ -431,7 +430,6 @@ pub(crate) fn init_payout_fx(
 
     let dot = soft_dot(&mut images);
     let writer = ExprWriter::new();
-    let texture_slot = writer.lit(0u32).expr();
 
     let init_pos = SetPositionSphereModifier {
         center: writer.lit(Vec3::Y * 0.5).expr(),
@@ -474,7 +472,7 @@ pub(crate) fn init_payout_fx(
     size.add_key(1.0, Vec3::splat(0.03));
 
     let mut module = writer.finish();
-    module.add_texture_slot("dot");
+    module.add_texture_slot("dot", SlotDimension::D2);
 
     let effect = effects.add(
         EffectAsset::new(128, SpawnerSettings::once(26.0.into()), module)
@@ -490,7 +488,7 @@ pub(crate) fn init_payout_fx(
             .update(accel)
             .update(drag)
             .render(ParticleTextureModifier {
-                texture_slot,
+                texture_slot: 0,
                 sample_mapping: ImageSampleMapping::ModulateOpacityFromR,
             })
             .render(ColorOverLifetimeModifier { gradient: colour, ..default() })
@@ -709,7 +707,6 @@ pub(crate) fn init_extract_fx(
 
     let dot = soft_dot(&mut images);
     let writer = ExprWriter::new();
-    let texture_slot = writer.lit(0u32).expr();
 
     // Born on a ring on the GROUND around the hero, not in a cloud around them: the motes
     // have to be seen leaving the floor for the column to read as a lift rather than as a
@@ -759,7 +756,7 @@ pub(crate) fn init_extract_fx(
     size.add_key(1.0, Vec3::splat(0.04));
 
     let mut module = writer.finish();
-    module.add_texture_slot("dot");
+    module.add_texture_slot("dot", SlotDimension::D2);
 
     let effect = effects.add(
         EffectAsset::new(1024, SpawnerSettings::rate(150.0.into()), module)
@@ -773,7 +770,7 @@ pub(crate) fn init_extract_fx(
             .update(lift)
             .update(pull)
             .render(ParticleTextureModifier {
-                texture_slot,
+                texture_slot: 0,
                 sample_mapping: ImageSampleMapping::ModulateOpacityFromR,
             })
             .render(ColorOverLifetimeModifier { gradient: colour, ..default() })
@@ -844,7 +841,6 @@ pub(crate) fn init_levelup_fx(
 
     let dot = soft_dot(&mut images);
     let writer = ExprWriter::new();
-    let texture_slot = writer.lit(0u32).expr();
 
     // A ring at the feet rather than a cloud on the body: the motes rise PAST the hero, so
     // the sprite stays readable and the lift is something happening to them rather than a
@@ -888,7 +884,7 @@ pub(crate) fn init_levelup_fx(
     size.add_key(1.0, Vec3::splat(0.04));
 
     let mut module = writer.finish();
-    module.add_texture_slot("dot");
+    module.add_texture_slot("dot", SlotDimension::D2);
 
     let effect = effects.add(
         EffectAsset::new(192, SpawnerSettings::once(64.0.into()), module)
@@ -901,7 +897,7 @@ pub(crate) fn init_levelup_fx(
             .init(init_colour)
             .update(drag)
             .render(ParticleTextureModifier {
-                texture_slot,
+                texture_slot: 0,
                 sample_mapping: ImageSampleMapping::ModulateOpacityFromR,
             })
             .render(ColorOverLifetimeModifier { gradient: colour, ..default() })

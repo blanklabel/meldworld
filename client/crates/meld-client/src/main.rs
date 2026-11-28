@@ -25,6 +25,7 @@ use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamp
 // `Affine2` (was: ground uv_transform) is now referenced fully-qualified in apply_sky.
 
 use meld_client::glass;
+use meld_client::legacy_ui;
 use meld_client::hd2d::{self};
 use meld_client::net;
 use net::{ClientCmd, CombatantView, EntityKind, GearLine, Net, SkillLine};

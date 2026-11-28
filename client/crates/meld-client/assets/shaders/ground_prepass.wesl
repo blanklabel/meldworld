@@ -20,14 +20,13 @@
 // `world_render::terrain_height` — the ground you see must be the ground you walk on, and now
 // also the ground that casts.
 //
-// ==== SHARED FIELD: byte-identical to ground_biome.wgsl, enforced by test ====
+// ==== SHARED FIELD: byte-identical to ground_biome.wesl, enforced by test ====
 
-#import bevy_pbr::{
-    mesh_functions,
-    prepass_io::{Vertex, VertexOutput},
-    view_transformations::position_world_to_clip,
-}
-#import meld::water_wave::sea_swell
+import bevy_pbr::{
+    render::{mesh_functions, view_transformations::position_world_to_clip},
+    prepass::io::{Vertex, VertexOutput},
+};
+import super::water_wave::sea_swell;
 
 struct BiomeParams {
     // THE REGION DECOMPOSITION (`meld_proto::regions`): (arc_half, ring_step, cell_width,
@@ -135,7 +134,7 @@ struct BiomeParams {
     city: vec4<f32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(106) var<uniform> params: BiomeParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> params: BiomeParams;
 
 // Continuous overworld terrain height — MUST match `world_render::terrain_height` in
 // Rust exactly (that places entities/camera; this displaces the ground vertices).
@@ -190,7 +189,7 @@ fn strait_depth_at(wxz: vec2<f32>, k: i32) -> f32 {
 // SHADOW pass — vertex-stage only — and inland water must never displace the ground: a basin
 // sits at its own elevation and its hollow is already in the heightmap, so dipping it would
 // excavate every lake below its own bed. Painting inland water is a fragment-stage job and
-// lives in `ground_biome.wgsl` alone. The uniform still declares `basins`/`rivers` because
+// lives in `ground_biome.wesl` alone. The uniform still declares `basins`/`rivers` because
 // the two files must agree on the buffer LAYOUT, not on what they read from it.
 
 fn rg_seg_dist(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -514,21 +513,17 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     world_position.y += total_height(world_position.xz);
     out.world_position = world_position;
     out.position = position_world_to_clip(world_position.xyz);
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
-    out.unclipped_depth = out.position.z;
-    out.position.z = min(out.position.z, 1.0);
-#endif
-#ifdef VERTEX_UVS_A
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+        out.unclipped_depth = out.position.z;
+        out.position.z = min(out.position.z, 1.0);
+    }
+    @if(VERTEX_UVS_A)
     out.uv = vertex.uv;
-#endif
-#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
+    @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = terrain_normal(world_position.xz);
-#endif
-#ifdef MOTION_VECTOR_PREPASS
+    @if(MOTION_VECTOR_PREPASS)
     out.previous_world_position = world_position;
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
-#endif
     return out;
 }

@@ -2,6 +2,7 @@
 //! chests, HUD/minimap, party-follower entourage, and the perk overlays (lamp,
 //! nameplates). Extracted from `main.rs` during the module reorg.
 
+use crate::legacy_ui::{Button, Interaction};
 use std::collections::HashSet;
 
 use meld_client::glass;

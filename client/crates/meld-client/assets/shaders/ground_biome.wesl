@@ -12,16 +12,16 @@
 // matches each section's real creatures/obstacles. `rings[i] = (outer_radius, biome,
 // _, _)`, sorted ascending, `count` live entries; `update_ground_biome_rings` fills it.
 
-#import bevy_pbr::{
+import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{Vertex, VertexOutput, FragmentOutput},
     mesh_functions,
     view_transformations::position_world_to_clip,
-}
-// The wave field lives in one place — see `water_wave.wgsl`. The sea, the maze's pools and
+};
+// The wave field lives in one place — see `water_wave.wesl`. The sea, the maze's pools and
 // Last City's water all read the same crests.
-#import meld::water_wave::{wave_height, water_normal, sea_swell}
+import super::water_wave::{wave_height, water_normal, sea_swell};
 
 // Continuous overworld terrain height — MUST match `world_render::terrain_height` in
 // Rust exactly (that places entities/camera; this displaces the ground vertices).
@@ -144,37 +144,37 @@ struct BiomeParams {
     city: vec4<f32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var t_forest: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var t_desert: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var t_ashfall: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(103) var t_tundra: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var t_mire: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(105) var samp: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(106) var<uniform> params: BiomeParams;
-@group(#{MATERIAL_BIND_GROUP}) @binding(107) var t_water_clear: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(108) var t_water_bog: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(109) var t_water_ice: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var t_forest: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var t_desert: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var t_ashfall: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var t_tundra: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var t_mire: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var samp: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> params: BiomeParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var t_water_clear: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var t_water_bog: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var t_water_ice: texture_2d<f32>;
 // Side-view rock for the steep parts of the same plane. See `cliff_color`.
-@group(#{MATERIAL_BIND_GROUP}) @binding(110) var t_cliff_forest: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(111) var t_cliff_desert: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(112) var t_cliff_ashfall: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(113) var t_cliff_tundra: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(114) var t_cliff_mire: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(115) var t_dungeon_floor: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(116) var t_amber_wood: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(117) var t_seized_engine: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(118) var t_nestiphian_cradle: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(119) var t_hearth_plains: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(120) var t_seraphic_oubliette: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(121) var t_cliff_amber_wood: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(122) var t_cliff_seized_engine: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(123) var t_cliff_nestiphian_cradle: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(124) var t_cliff_hearth_plains: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(125) var t_cliff_seraphic_oubliette: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var t_cliff_forest: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var t_cliff_desert: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var t_cliff_ashfall: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var t_cliff_tundra: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(114) var t_cliff_mire: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(115) var t_dungeon_floor: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(116) var t_amber_wood: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(117) var t_seized_engine: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(118) var t_nestiphian_cradle: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(119) var t_hearth_plains: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(120) var t_seraphic_oubliette: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(121) var t_cliff_amber_wood: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(122) var t_cliff_seized_engine: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(123) var t_cliff_nestiphian_cradle: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(124) var t_cliff_hearth_plains: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(125) var t_cliff_seraphic_oubliette: texture_2d<f32>;
 // A bridge's deck (worn flagstone) and its parapets (a rampart wall) — both ground textures
 // the tiling work already shipped, so a bridge needs no art of its own.
-@group(#{MATERIAL_BIND_GROUP}) @binding(126) var t_bridge_deck: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(127) var t_bridge_parapet: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(126) var t_bridge_deck: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(127) var t_bridge_parapet: texture_2d<f32>;
 
 // The sea's tile for the biome it borders — the same mapping the pond/bog-pool/
 // frozen-pond props use (`WorldAssets::water_mats`), so a tundra shore is ice and a mire
@@ -1313,7 +1313,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // ground plane is tessellated.
         //
         // ⚠️ EXCEPT WHERE THE SEA IS FROZEN. A tundra coast draws with the ice tile, and ice
-        // does not swell — the same rule the frozen ponds follow in `water_surface.wgsl`. The
+        // does not swell — the same rule the frozen ponds follow in `water_surface.wesl`. The
         // shore keeps its foam line (a frozen sea still meets the land somewhere) but the
         // surface holds still, so the ice fields read as solid rather than as a blue ocean
         // wearing a white texture.

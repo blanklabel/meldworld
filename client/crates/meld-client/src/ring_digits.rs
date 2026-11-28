@@ -23,7 +23,7 @@
 //!
 //! ⚠️ **AND THE BLOCKER ON IT WAS STALE.** A forward decal needs a `DepthPrepass`, which this
 //! camera deliberately lacked because the ground's displacement had no prepass vertex stage
-//! and the prepass rasterised the world flat. `ground_prepass.wgsl` was written later for an
+//! and the prepass rasterised the world flat. `ground_prepass.wesl` was written later for an
 //! unrelated reason — the terrain was shadowing itself with that same undisplaced sheet — and
 //! it applies exactly the same `total_height`. The prerequisite was met the day that file
 //! landed; the note saying otherwise outlived its own cause. See `hd2d::spawn_camera`.
@@ -70,7 +70,7 @@ pub(crate) const MAX_GLYPHS: usize = 9;
 ///
 /// ⚠️ **THE MARGIN IS DOING MORE WORK THAN THE DOCS ASK FOR.** Bevy wants padding because a
 /// decal seen at a steep angle smears its edge texels. Here it also covers a gap in the
-/// pipeline: this camera runs Order-Independent Transparency, and under OIT `pbr.wgsl` hands
+/// pipeline: this camera runs Order-Independent Transparency, and under OIT `pbr.wesl` hands
 /// the fragment to `oit_draw` and DISCARDS it before the decal's own edge-fade alpha is
 /// applied — so the fade that normally stops a decal printing on distant geometry never runs
 /// at all. What keeps these digits on the tube rather than smeared down the ground beside it
@@ -128,7 +128,7 @@ pub(crate) struct RingDigit {
 }
 
 /// **OUR OWN DECAL MATERIAL, NOT `bevy_pbr`'s.** One glyph, projected orthographically along
-/// this quad's normal onto whatever the depth prepass has behind it — see `ring_digit.wgsl`
+/// this quad's normal onto whatever the depth prepass has behind it — see `ring_digit.wesl`
 /// for the line of Bevy's own decal shader that made this necessary, and the four rounds of
 /// constant-tuning that did not.
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
@@ -140,7 +140,7 @@ pub(crate) struct RingDigitDecal {
 
 impl Material for RingDigitDecal {
     fn fragment_shader() -> ShaderRef {
-        "shaders/ring_digit.wgsl".into()
+        "shaders/ring_digit.wesl".into()
     }
     /// Blended, so the glyph sits on the tube rather than punching a hole in it — and so it
     /// writes no depth, which keeps overlapping glyph quads from occluding one another.

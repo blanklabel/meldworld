@@ -15,7 +15,7 @@
 // per fast fighter, all moved by the CPU every frame. This is a single quad; the motion is
 // the noise field scrolling inside it.
 
-#import bevy_ui::ui_vertex_output::UiVertexOutput
+import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 struct FireParams {
     // x = seconds, y = how far back the tail reaches in uv, z = per-fighter seed,

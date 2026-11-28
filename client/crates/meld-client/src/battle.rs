@@ -4,6 +4,7 @@
 //! here is every page that is a LIST — skills, items, targets, a Psyker's manifestations.
 //! Extracted from `main.rs` during the module reorg.
 
+use crate::legacy_ui::{Button, Interaction};
 use std::collections::{HashMap, HashSet};
 
 use bevy::input::mouse::MouseWheel;
@@ -3606,10 +3607,10 @@ pub(crate) fn render_ally_parties(
             AllyPartyStrips,
             Node {
                 border_radius: BorderRadius {
-                                top_left: Val::Px(0.0),
-                                top_right: Val::Px(0.0),
-                                bottom_left: Val::Px(12.0),
-                                bottom_right: Val::Px(12.0),
+                                top_left: Val::Px(0.0).into(),
+                                top_right: Val::Px(0.0).into(),
+                                bottom_left: Val::Px(12.0).into(),
+                                bottom_right: Val::Px(12.0).into(),
                             },
                 position_type: PositionType::Absolute,
                 // UNDER the charging line, which owns the top of the battle screen. Asked

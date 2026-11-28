@@ -14,7 +14,7 @@
 // ⚠️ **AND IT IS A DISC MESH.** The annulus, the wedges and the gaps between them are all cut
 // in the fragment stage, so the count can change with the page without rebuilding geometry.
 
-#import bevy_pbr::forward_io::VertexOutput
+import bevy_pbr::render::forward_io::VertexOutput;
 
 struct WheelParams {
     // x = how many wedges, y = which one the cursor is on (its index, -1 for none),
@@ -40,7 +40,7 @@ struct WheelParams {
     // completely the wrong colour and nothing else, no error anywhere.
 };
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> wheel: WheelParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> wheel: WheelParams;
 
 const TAU: f32 = 6.2831853;
 // The band the wedges occupy, as a fraction of the mesh radius. Thick, because a wedge has to

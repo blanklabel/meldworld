@@ -324,7 +324,7 @@ pub(crate) fn mock_battle_setup(
 /// The mockup resolves nothing (no server, no engine), so the elemental bursts and the
 /// screen wash are unreachable in a screenshot without this. That matters more than a
 /// convenience: `make check` never boots the real Bevy app, so a WGSL error in
-/// `ability_fx.wgsl` compiles, tests green, and shows up as an invisible effect in front of
+/// `ability_fx.wesl` compiles, tests green, and shows up as an invisible effect in front of
 /// a player. This is the fixture that makes the shader observable.
 ///
 /// `MELD_FX=all` walks every element in turn on a cadence, which is the one run that proves

@@ -13,7 +13,7 @@
 //! ⚠️ **WEDGES, NOT CHIPS.** Five pills floating near a hero are five separate things that
 //! happen to be nearby; a divided ring is ONE thing that belongs to it, and it is what makes
 //! the hero read as standing inside its own menu. A `Node` is an alpha-blended rounded
-//! rectangle and cannot be a wedge, so the ring is a ground material (`command_wheel.wgsl`)
+//! rectangle and cannot be a wedge, so the ring is a ground material (`command_wheel.wesl`)
 //! and each label is UI text projected onto its own wedge — the same split the health ring's
 //! curved digits use.
 //!
@@ -29,6 +29,7 @@
 //! altogether, which retires the worst reading of that hazard rather than guarding it twice.
 //! Every chip carries its own letter key, so a direct press is never hidden.
 
+use crate::legacy_ui::{Button, Interaction};
 use bevy::asset::Asset;
 use bevy::light::NotShadowCaster;
 use bevy::reflect::TypePath;
@@ -78,7 +79,7 @@ pub(crate) struct RadialChip;
 pub(crate) struct AutoChipRoot;
 
 /// The band the wedges occupy, as a fraction of the wheel mesh's radius — mirrored from
-/// `command_wheel.wgsl`, which cuts them, and held against it by test. The Rust side needs
+/// `command_wheel.wesl`, which cuts them, and held against it by test. The Rust side needs
 /// them because every label is placed along the middle of that band.
 pub(crate) const W_IN: f32 = 0.56;
 pub(crate) const W_OUT: f32 = 0.97;
@@ -443,7 +444,7 @@ pub(crate) const CHIP_BASE: Color = Color::srgba(0.04, 0.05, 0.09, 0.84);
 ///
 /// ⚠️ **THE HIGHLIGHT IS THE WEDGE, NOT A BOX OVER IT.** Lighting a rectangle on top of a
 /// sector is what made the tiles read as plates parked on the ring rather than as its faces,
-/// so both the cursor and the hover are drawn by `command_wheel.wgsl`. This only tells it
+/// so both the cursor and the hover are drawn by `command_wheel.wesl`. This only tells it
 /// which wedge the pointer found.
 pub(crate) fn style_radial(
     chips: Query<(&WheelLabel, &Interaction), With<RadialChip>>,
@@ -716,13 +717,13 @@ pub(crate) fn rebuild_radial_menu(
 /// The wheel's own material.
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub(crate) struct CommandWheel {
-    /// `(wedge count, cursor wedge, seconds, bearing)` — see `command_wheel.wgsl`.
+    /// `(wedge count, cursor wedge, seconds, bearing)` — see `command_wheel.wesl`.
     #[uniform(100)]
     pub(crate) params: Vec4,
     /// The acting side's colour, with the wheel's overall opacity in `a`.
     #[uniform(100)]
     pub(crate) tint: Vec4,
-    /// `(hovered wedge, openness, _, _)` — see `command_wheel.wgsl`.
+    /// `(hovered wedge, openness, _, _)` — see `command_wheel.wesl`.
     #[uniform(100)]
     pub(crate) state: Vec4,
     /// One colour per SECTOR, sector 0 being the empty front. `wedge_hues` says why it is
@@ -733,7 +734,7 @@ pub(crate) struct CommandWheel {
 
 impl Material for CommandWheel {
     fn fragment_shader() -> ShaderRef {
-        "shaders/command_wheel.wgsl".into()
+        "shaders/command_wheel.wesl".into()
     }
     /// Paint on the ground, like the health ring it sits inside.
     fn alpha_mode(&self) -> AlphaMode {
@@ -835,7 +836,7 @@ pub(crate) fn drive_command_wheel(
         tf.translation.y = c.y + WHEEL_LIFT;
     }
     // ⚠️ **THE DISC HAS TO TURN TO FACE THE CAMERA, AND FOR A LONG TIME IT DID NOT.**
-    // `command_wheel.wgsl` measures its sectors with `atan2` in the MESH's own space, so the
+    // `command_wheel.wesl` measures its sectors with `atan2` in the MESH's own space, so the
     // bearing it is handed is relative to a fixed world axis — while every label here is placed
     // relative to `front`, the direction from THIS body toward the camera. Those are the same
     // line only for a hero standing on the arena's centre line. For anybody else the two frames
@@ -1061,7 +1062,7 @@ mod tests {
 
     /// **THE DISC'S OWN FRAME IS THE ONE THE LABELS ARE PLACED IN.**
     ///
-    /// ⚠️ `command_wheel.wgsl` measures its sectors with `atan2` in the MESH's space, so the
+    /// ⚠️ `command_wheel.wesl` measures its sectors with `atan2` in the MESH's space, so the
     /// wedge at bearing zero is wherever the mesh points. Every label is placed relative to
     /// `front` — the direction from THIS body toward the camera — and the disc carried **no yaw
     /// at all**, so the two frames were the same one only for a hero standing on the arena's
@@ -1185,7 +1186,7 @@ mod tests {
     /// here ships green and stands the words off their own wedges.
     #[test]
     fn the_band_is_where_the_shader_cuts_it() {
-        let src = include_str!("../assets/shaders/command_wheel.wgsl");
+        let src = include_str!("../assets/shaders/command_wheel.wesl");
         let read = |name: &str| -> f32 {
             let line = src
                 .lines()

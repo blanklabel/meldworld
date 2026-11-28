@@ -14,6 +14,7 @@
 //! "reach level N", no trigger hints — finding out is the game. Only what a hero
 //! actually has is listed.
 
+use crate::legacy_ui::{Button, Interaction};
 use meld_client::glass;
 
 use super::*;

@@ -3,6 +3,7 @@
 //! Extracted from `main.rs` during the module reorg.
 
 
+use crate::legacy_ui::{Button, Interaction};
 use meld_client::glass;
 
 use meld_client::net::{self, ClientCmd};

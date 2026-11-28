@@ -145,10 +145,10 @@ impl RingWave {
     /// Drop something in at `at` (0..1 around the ring), with `amp` as its size.
     pub(crate) fn splash(&mut self, at: f32, amp: f32) {
         let centre = at.rem_euclid(1.0) * WAVE_N as f32;
-        for i in 0..WAVE_N {
+        for (i, v) in self.v.iter_mut().enumerate() {
             // Distance the short way round, since the two ends of the array are neighbours.
             let d = ((i as f32 - centre).abs()).min(WAVE_N as f32 - (i as f32 - centre).abs());
-            self.v[i] += amp * (-d * d / WAVE_SPLASH_WIDTH).exp();
+            *v += amp * (-d * d / WAVE_SPLASH_WIDTH).exp();
         }
     }
 
@@ -198,7 +198,7 @@ pub(crate) const TEXT_RADIUS: f32 = RING_MAJOR;
 /// The ring material. One per combatant, driven every frame it changes.
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub(crate) struct FeetRing {
-    /// `(fill, ghost, seconds, active)` — see `feet_ring.wgsl`.
+    /// `(fill, ghost, seconds, active)` — see `feet_ring.wesl`.
     #[uniform(100)]
     pub(crate) params: Vec4,
     /// The SIDE this body is on, worn as the outer rim. Health is never read from it: green is
@@ -220,7 +220,7 @@ pub(crate) struct FeetRing {
 
 impl Material for FeetRing {
     fn fragment_shader() -> ShaderRef {
-        "shaders/feet_ring.wgsl".into()
+        "shaders/feet_ring.wesl".into()
     }
     /// ⚠️ **OPAQUE, because it is now a solid thing inside a transparent one.** Blending the
     /// liquid made sense while it was paint on the ground; inside a glass shell it has to be
@@ -358,7 +358,7 @@ pub(crate) fn arc_scale(project: impl Fn(f32) -> Option<Vec2>) -> Option<f32> {
 /// to see and the full half goes grey) were not a band to be threaded. They were the shape
 /// being wrong.
 ///
-/// So the tube is ONE torus and `feet_ring.wgsl` draws its empty part as empty glass instead
+/// So the tube is ONE torus and `feet_ring.wesl` draws its empty part as empty glass instead
 /// of discarding it. The vessel is then the same object as its contents by construction, and
 /// nothing can stack on anything.
 pub(crate) fn spawn_ring(
@@ -672,7 +672,7 @@ pub(crate) fn resource_shown(c: Option<&CombatantView>) -> Option<Resource> {
 /// The resource hoop's material. One per body that banks something.
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub(crate) struct ResourceRing {
-    /// `(fill, units, seconds, front bearing in turns)` — see `resource_ring.wgsl`.
+    /// `(fill, units, seconds, front bearing in turns)` — see `resource_ring.wesl`.
     #[uniform(100)]
     pub(crate) params: Vec4,
     /// This resource's own colour, opacity in `a`.
@@ -685,7 +685,7 @@ pub(crate) struct ResourceRing {
 
 impl Material for ResourceRing {
     fn fragment_shader() -> ShaderRef {
-        "shaders/resource_ring.wgsl".into()
+        "shaders/resource_ring.wesl".into()
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Opaque
@@ -1060,7 +1060,7 @@ mod tests {
     /// anywhere. `make check` never builds a pipeline, so nothing else can catch it.
     #[test]
     fn the_resource_shader_and_its_uniform_agree() {
-        let wgsl = include_str!("../assets/shaders/resource_ring.wgsl");
+        let wgsl = include_str!("../assets/shaders/resource_ring.wesl");
         let body = wgsl
             .split_once("struct ResourceParams {")
             .expect("the shader's uniform block is gone")

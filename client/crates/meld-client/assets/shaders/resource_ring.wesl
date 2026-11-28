@@ -11,7 +11,7 @@
 // exactly when the wheel is open. The hole in the middle of the health ring is empty ground
 // the body is already standing on.
 //
-// ⚠️ **IT IS NOT LIQUID, AND THAT IS THE POINT.** `feet_ring.wgsl` next door is a pool with a
+// ⚠️ **IT IS NOT LIQUID, AND THAT IS THE POINT.** `feet_ring.wesl` next door is a pool with a
 // surface, a bed and waves — health is a level that drains. A resource is CHARGE: it has no
 // surface, it flickers harder the more of it there is, and at capacity it runs a light round
 // itself. Drawing them in the same language is what would make two concentric tori read as
@@ -32,7 +32,7 @@
 // ⚠️ The health ring keeps its full sweep and does NOT want this: its interesting end is
 // already at the front, and a pool needs a vessel that goes all the way round to drain into.
 
-#import bevy_pbr::forward_io::VertexOutput
+import bevy_pbr::render::forward_io::VertexOutput;
 
 struct ResourceParams {
     // x = filled fraction 0..1, y = how many WHOLE UNITS the resource is counted in
@@ -48,7 +48,7 @@ struct ResourceParams {
     pulse: vec4<f32>,
 };
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> res: ResourceParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> res: ResourceParams;
 
 const TAU: f32 = 6.2831853;
 // How wide the edge of the charge is, in fractions of the half-ring. Tighter than the health
@@ -75,7 +75,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let spend = clamp(res.pulse.y, 0.0, 1.0);
 
     // How far round from the camera-facing arc, as a fraction of the half-ring — the same
-    // measure `feet_ring.wgsl` takes, so the two hoops agree about where the front is.
+    // measure `feet_ring.wesl` takes, so the two hoops agree about where the front is.
     let rel = fract(in.uv.x - front + 1.0);
     let signed = rel - select(0.0, 1.0, rel > 0.5);
     let d = abs(signed) * 2.0;

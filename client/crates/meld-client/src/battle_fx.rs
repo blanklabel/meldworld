@@ -14,12 +14,12 @@
 //!    material and transform writes on the billboard that already exists
 //!    ([`react_to_conditions`]). No shader: this is the cheapest, most reliable tier and
 //!    it is where most of the readability actually comes from.
-//! 2. **Impact bursts** — one WGSL material ([`AbilityFx`], `ability_fx.wgsl`) with a
+//! 2. **Impact bursts** — one WGSL material ([`AbilityFx`], `ability_fx.wesl`) with a
 //!    `kind` uniform, on a camera-facing quad over the struck combatant. ONE shader for
 //!    every element rather than one per element, for the same reason the ability registry
 //!    beats a list of keys: sixteen shaders is sixteen things to keep in step.
 //! 3. **Screen wash** — the same idea at full-frame scale ([`ScreenWash`],
-//!    `screen_wash.wgsl`), on a quad parented to the battle camera. Only for a blow that
+//!    `screen_wash.wesl`), on a quad parented to the battle camera. Only for a blow that
 //!    hit the whole party or the whole field, because a wash on every basic attack is a
 //!    strobe.
 //!
@@ -88,12 +88,18 @@ pub(crate) struct AbilityFx {
 
 impl Material for AbilityFx {
     fn fragment_shader() -> ShaderRef {
-        "shaders/ability_fx.wgsl".into()
+        "shaders/ability_fx.wesl".into()
     }
     /// ADDITIVE — see the module note. An impact adds light to the arena; it never
     /// occludes the art beneath it.
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Add
+    }
+    /// ⚠️ OFF THE OIT PATH. The game camera runs OIT, and for an `Add` material Bevy then
+    /// turns blending OFF and expects the shader to hand its colour to `oit_draw`. This shader
+    /// writes its light directly, so on that path every burst is an opaque card.
+    fn enable_oit() -> bool {
+        false
     }
     /// ⚠️ CULLING OFF. The quad is billboarded to face the camera, and the camera can
     /// orbit past its plane — the same lesson `SkyDome` records, where a custom `Material`
@@ -123,10 +129,14 @@ pub(crate) struct ScreenWash {
 
 impl Material for ScreenWash {
     fn fragment_shader() -> ShaderRef {
-        "shaders/screen_wash.wgsl".into()
+        "shaders/screen_wash.wesl".into()
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Add
+    }
+    /// See [`AbilityFx::enable_oit`].
+    fn enable_oit() -> bool {
+        false
     }
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
@@ -684,7 +694,7 @@ mod tests {
     /// shader's own constants and hold the Rust table against them.
     #[test]
     fn the_kind_numbers_match_the_shader() {
-        let src = include_str!("../assets/shaders/ability_fx.wgsl");
+        let src = include_str!("../assets/shaders/ability_fx.wesl");
         let want = [
             ("KIND_PHYSICAL", DamageType::Slash),
             ("KIND_FIRE", DamageType::Fire),
@@ -709,7 +719,7 @@ mod tests {
                 .find(|l| l.trim_start().starts_with(&format!("const {name}:")))
                 .unwrap_or_else(|| {
                     panic!(
-                        "ability_fx.wgsl has no `{name}` — the Rust table names a kind the \
+                        "ability_fx.wesl has no `{name}` — the Rust table names a kind the \
                          shader does not implement"
                     )
                 });
@@ -996,7 +1006,6 @@ pub(crate) fn init_death_burst(
 
     let dot = crate::world_fx::soft_dot(&mut images);
     let writer = ExprWriter::new();
-    let texture_slot = writer.lit(0u32).expr();
 
     // Start scattered through the body's own volume rather than at a point: the motes are
     // what the creature was made of, so they come apart from where it stood.
@@ -1045,7 +1054,7 @@ pub(crate) fn init_death_burst(
     size.add_key(1.0, Vec3::splat(0.02));
 
     let mut module = writer.finish();
-    module.add_texture_slot("dot");
+    module.add_texture_slot("dot", SlotDimension::D2);
     let effect = effects.add(
         EffectAsset::new(256, SpawnerSettings::once(48.0.into()), module)
             .with_name("death_burst")
@@ -1061,7 +1070,7 @@ pub(crate) fn init_death_burst(
             .update(accel)
             .update(drag)
             .render(ParticleTextureModifier {
-                texture_slot,
+                texture_slot: 0,
                 sample_mapping: ImageSampleMapping::ModulateOpacityFromR,
             })
             .render(ColorOverLifetimeModifier {
@@ -1259,7 +1268,6 @@ fn state_burst(
     use bevy_hanabi::*;
 
     let writer = ExprWriter::new();
-    let texture_slot = writer.lit(0u32).expr();
 
     let init_pos = SetPositionSphereModifier {
         center: writer.lit(Vec3::Y * 0.95).expr(),
@@ -1293,7 +1301,7 @@ fn state_burst(
     size.add_key(1.0, Vec3::splat(b.size.1));
 
     let mut module = writer.finish();
-    module.add_texture_slot("dot");
+    module.add_texture_slot("dot", SlotDimension::D2);
 
     effects.add(
         EffectAsset::new(256, SpawnerSettings::once(b.count.into()), module)
@@ -1306,7 +1314,7 @@ fn state_burst(
             .init(init_colour)
             .update(accel)
             .render(ParticleTextureModifier {
-                texture_slot,
+                texture_slot: 0,
                 sample_mapping: ImageSampleMapping::ModulateOpacityFromR,
             })
             .render(ColorOverLifetimeModifier { gradient: colour, ..default() })
