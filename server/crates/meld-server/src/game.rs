@@ -5047,24 +5047,26 @@ impl GameState {
     /// Skipping a party of four to admit a solo behind them is what makes a queue
     /// unfair in exactly the way that gets noticed, and it can starve a big group
     /// forever on a world with steady solo churn.
-    fn drain_queue(&mut self, world_key: &str) -> Vec<Outgoing> {
+    fn drain_queue(&mut self, world_key: &str) -> (Vec<Outgoing>, bool) {
         let cap = self.balance.world.max_divers_per_world;
         let mut out = Vec::new();
+        let mut runaway = false;
         // A belt to the `admitting` brace: this loop pops, so anything that put a group
         // back would spin it. Bounded by the line's own length, so a regression costs a
         // dropped admission and a log line rather than a hung game loop.
-        let mut guard = self.queues.get(world_key).map_or(0, |q| q.len()) + 1;
+        let mut pops_left = self.queues.get(world_key).map_or(0, |q| q.len());
         loop {
-            guard = guard.saturating_sub(1);
-            if guard == 0 {
-                tracing::error!(key = %world_key, "world.queue: drain did not terminate");
-                break;
-            }
             let seated = self.seated_count(world_key);
             let Some(next) = self.queues.get(world_key).and_then(|q| q.first()) else { break };
             if seated + next.party.len() > cap {
                 break;
             }
+            if pops_left == 0 {
+                tracing::error!(key = %world_key, "world.queue: drain did not terminate");
+                runaway = true;
+                break;
+            }
+            pops_left -= 1;
             let group = self.queues.get_mut(world_key).and_then(|q| {
                 if q.is_empty() {
                     None
@@ -5093,7 +5095,7 @@ impl GameState {
         }
         self.queues.retain(|_, g| !g.is_empty());
         out.extend(self.queue_positions(world_key));
-        out
+        (out, runaway)
     }
 
     /// How many divers the Router has seated in this world. THE answer for admission —
@@ -5422,7 +5424,7 @@ impl GameState {
         // A seat just opened. Anyone waiting for THIS world moves up, and the head of
         // the line goes in if it now fits — `drain_queue` is the only admission path, so
         // a freed seat cannot be taken by a fresh arrival that never queued.
-        let admitted = self.drain_queue(&key);
+        let (admitted, _) = self.drain_queue(&key);
         self.dispatch(admitted);
     }
 
@@ -16318,6 +16320,31 @@ mod sharding_tests {
         );
         assert!(g.sessions[&ids[2]].world.is_none(), "the second one is still waiting");
         assert_eq!(g.queues["5"].len(), 1);
+    }
+
+    /// Running out of line is the normal way a drain ends, so it must not trip the guard
+    /// that exists to catch a group being put back.
+    #[tokio::test]
+    async fn draining_to_the_end_of_the_line_is_not_a_runaway() {
+        let mut b = Balance::load_default().unwrap();
+        b.world.max_divers_per_world = 1;
+        let (mut g, _rx, ids) = router(3).await;
+        g.balance = Arc::new(b.clone());
+
+        let (_, runaway) = g.drain_queue("5");
+        assert!(!runaway, "a seat opening with nobody waiting is not a runaway");
+
+        for pid in &ids {
+            g.dive_as(vec![pid.clone()], pid, false, Some(5));
+        }
+        assert_eq!(g.queues["5"].len(), 2);
+
+        b.world.max_divers_per_world = 3;
+        g.balance = Arc::new(b);
+        let (_, runaway) = g.drain_queue("5");
+        assert!(!runaway, "admitting everyone in line is not a runaway");
+        assert!(ids.iter().all(|p| g.sessions[p].world.as_deref() == Some("5")));
+        assert!(!g.queues.contains_key("5"));
     }
 
     /// The head of the line either goes in or nobody does. Skipping a big party to admit
