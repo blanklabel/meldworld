@@ -15,7 +15,7 @@
 // (`anchor_sky_dome`) so it never moves relative to the viewer, which is what makes a dome
 // read as infinitely far away rather than as a ball you could walk to.
 
-#import bevy_pbr::forward_io::VertexOutput
+import bevy_pbr::render::forward_io::VertexOutput;
 
 struct SkyDome {
     /// Colour at the horizon.
@@ -28,7 +28,7 @@ struct SkyDome {
     sun_col: vec4<f32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> sky: SkyDome;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> sky: SkyDome;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {

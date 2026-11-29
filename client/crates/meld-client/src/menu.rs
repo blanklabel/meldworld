@@ -14,6 +14,8 @@
 //! "reach level N", no trigger hints — finding out is the game. Only what a hero
 //! actually has is listed.
 
+use bevy::ui_widgets::Button;
+use bevy::ui::Pressed;
 use meld_client::glass;
 
 use super::*;
@@ -1761,13 +1763,13 @@ pub(crate) fn build_row(
 /// Tapping the Map column's "Set up a smith station" row raises one — the touch twin of
 /// pressing Enter on it.
 pub(crate) fn build_station_click(
-    rows: Query<(&Interaction, &BuildStationButton), Changed<Interaction>>,
+    rows: Query<&BuildStationButton, Added<Pressed>>,
     mut overlay: ResMut<Overlay>,
     backpack: Res<RunBackpack>,
     net: NonSend<NetRes>,
 ) {
-    for (interaction, btn) in &rows {
-        if *interaction == Interaction::Pressed && carried_for(&backpack, btn.kind).is_some() {
+    for btn in &rows {
+        if carried_for(&backpack, btn.kind).is_some() {
             net.0.send(ClientCmd::BuildStation { kind: btn.kind.into() });
             overlay.kind = None;
         }
@@ -1777,15 +1779,12 @@ pub(crate) fn build_station_click(
 /// Tapping a "Raise a …" row builds it where you stand — the touch twin of pressing
 /// Enter on it. One handler for every function; the registry decides what the rows are.
 pub(crate) fn build_structure_click(
-    rows: Query<(&Interaction, &BuildStructureButton), Changed<Interaction>>,
+    rows: Query<&BuildStructureButton, Added<Pressed>>,
     mut overlay: ResMut<Overlay>,
     backpack: Res<RunBackpack>,
     mut build: ResMut<crate::builder::BuildMode>,
 ) {
-    for (interaction, btn) in &rows {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &rows {
         // ⚠️ THIS GATE ASKED FOR ORE, AND THAT IS WHY NOTHING WAS CLICKABLE. The row's
         // LABEL was fixed to ask the registry and this handler was not — so a player
         // carrying eight timber saw "Raise a Wall (8 Heartoak Log)" lit up, clicked it, and
@@ -1810,16 +1809,14 @@ pub(crate) fn build_structure_click(
 /// Tapping the Map column's "Return to town" row spends a Town Portal — the same
 /// explicit action as pressing Enter on it, for touch.
 pub(crate) fn return_to_town_click(
-    rows: Query<&Interaction, (Changed<Interaction>, With<ReturnToTownButton>)>,
+    rows: Query<(), (With<ReturnToTownButton>, Added<Pressed>)>,
     mut overlay: ResMut<Overlay>,
     backpack: Res<RunBackpack>,
     net: NonSend<NetRes>,
 ) {
-    for interaction in &rows {
-        if *interaction == Interaction::Pressed && backpack.count("town_portal") > 0 {
-            net.0.send(ClientCmd::TownPortal);
-            overlay.kind = None;
-        }
+    if !rows.is_empty() && backpack.count("town_portal") > 0 {
+        net.0.send(ClientCmd::TownPortal);
+        overlay.kind = None;
     }
 }
 
@@ -1827,27 +1824,22 @@ pub(crate) fn return_to_town_click(
 /// The server decides whether it lands — this only avoids offering the obviously
 /// hopeless (a fight-only potion, a full hero, a revive on someone standing).
 pub(crate) fn use_item_click(
-    potions: Query<(&Interaction, &UseItemButton), Changed<Interaction>>,
-    targets: Query<(&Interaction, &UseOnHeroButton), Changed<Interaction>>,
-    gives: Query<(&Interaction, &GiveToHeroButton), Changed<Interaction>>,
-    takes: Query<(&Interaction, &TakeBackButton), Changed<Interaction>>,
+    potions: Query<&UseItemButton, Added<Pressed>>,
+    targets: Query<&UseOnHeroButton, Added<Pressed>>,
+    gives: Query<&GiveToHeroButton, Added<Pressed>>,
+    takes: Query<&TakeBackButton, Added<Pressed>>,
     mut menu: ResMut<MainMenu>,
     net: NonSend<NetRes>,
 ) {
-    for (interaction, btn) in &potions {
+    for btn in &potions {
         // Staging is NOT gated on `usable_in_field` any more: a fight-only potion still
         // has to be handed to a hero, and refusing to open the pane for it made exactly
         // the potions that need a pouch the ones you could not put in one.
-        if *interaction == Interaction::Pressed {
-            menu.item_kind = Some(btn.item_kind.clone());
-            menu.pane = Some(MenuPane::UseOn);
-            menu.cursor = 0;
-        }
+        menu.item_kind = Some(btn.item_kind.clone());
+        menu.pane = Some(MenuPane::UseOn);
+        menu.cursor = 0;
     }
-    for (interaction, btn) in &gives {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &gives {
         let Some(kind) = menu.item_kind.clone() else { continue };
         net.0.send(ClientCmd::MoveItem {
             item_kind: kind,
@@ -1858,20 +1850,14 @@ pub(crate) fn use_item_click(
         // three trips back through the inventory list.
         menu.cursor = 0;
     }
-    for (interaction, btn) in &takes {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &takes {
         net.0.send(ClientCmd::MoveItem {
             item_kind: btn.item_kind.clone(),
             hero_slot: btn.slot as i32,
             to_pouch: false,
         });
     }
-    for (interaction, btn) in &targets {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &targets {
         let Some(kind) = menu.item_kind.clone() else { continue };
         net.0.send(ClientCmd::UseItem { item_kind: kind, hero_slot: btn.slot as i32 });
         menu.pane = None;
@@ -1895,49 +1881,43 @@ pub(crate) fn use_item_click(
 /// So the click says so itself, immediately and locally, and the server's own words
 /// overwrite it a moment later through the same notice line.
 pub(crate) fn equip_best_click(
-    rows: Query<(&Interaction, &EquipBestButton), Changed<Interaction>>,
+    rows: Query<&EquipBestButton, Added<Pressed>>,
     net: NonSend<NetRes>,
     mut notice: ResMut<Notice>,
     clock: Res<Time>,
 ) {
-    for (interaction, btn) in &rows {
-        if *interaction == Interaction::Pressed {
-            net.0.equip_best(btn.member);
-            notice.say("dressing this hero from the spare gear...", clock.elapsed_secs_f64());
-        }
+    for btn in &rows {
+        net.0.equip_best(btn.member);
+        notice.say("dressing this hero from the spare gear...", clock.elapsed_secs_f64());
     }
 }
 
 pub(crate) fn main_menu_click(
-    nav: Query<(&Interaction, &NavButton), Changed<Interaction>>,
-    panes: Query<(&Interaction, &PaneButton), Changed<Interaction>>,
+    nav: Query<&NavButton, Added<Pressed>>,
+    panes: Query<&PaneButton, Added<Pressed>>,
     mut menu: ResMut<MainMenu>,
     mut picker: ResMut<EquipPicker>,
     mut equip_sel: ResMut<EquipSelection>,
 ) {
-    for (interaction, NavButton(section)) in &nav {
-        if *interaction == Interaction::Pressed {
-            // Clicking the open section again folds it away, so the nav doubles as
-            // the way back out.
-            if menu.section == Some(*section) {
-                menu.section = None;
-                menu.pane = None;
-            } else {
-                menu.section = Some(*section);
-                menu.pane = None;
-            }
-            menu.cursor = 0;
-            picker.category = None;
+    for NavButton(section) in &nav {
+        // Clicking the open section again folds it away, so the nav doubles as
+        // the way back out.
+        if menu.section == Some(*section) {
+            menu.section = None;
+            menu.pane = None;
+        } else {
+            menu.section = Some(*section);
+            menu.pane = None;
         }
+        menu.cursor = 0;
+        picker.category = None;
     }
-    for (interaction, btn) in &panes {
-        if *interaction == Interaction::Pressed {
-            menu.member = btn.member;
-            equip_sel.hero_slot = btn.member;
-            menu.pane = Some(btn.pane);
-            menu.cursor = 0;
-            picker.category = None;
-        }
+    for btn in &panes {
+        menu.member = btn.member;
+        equip_sel.hero_slot = btn.member;
+        menu.pane = Some(btn.pane);
+        menu.cursor = 0;
+        picker.category = None;
     }
 }
 

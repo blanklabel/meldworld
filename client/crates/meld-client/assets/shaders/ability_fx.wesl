@@ -16,7 +16,7 @@
 // impact writes `rgb * a` with `a` falling to zero everywhere it is not drawing, so the
 // hero under it survives — see `AlphaMode::Add` on the Rust side.
 
-#import bevy_pbr::forward_io::VertexOutput
+import bevy_pbr::render::forward_io::VertexOutput;
 
 struct FxParams {
     // x = kind (see KIND_* below), y = age 0..1, z = per-cast seed, w = strength 0..1.
@@ -25,7 +25,7 @@ struct FxParams {
     tint: vec4<f32>,
 };
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> fx: FxParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fx: FxParams;
 
 const KIND_PHYSICAL: f32 = 0.0;
 const KIND_FIRE:     f32 = 1.0;

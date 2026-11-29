@@ -2,6 +2,9 @@
 //! Extracted from `main.rs` during the module reorg.
 
 
+use bevy::ui_widgets::Button;
+use bevy::picking::hover::Hovered;
+use bevy::ui::Pressed;
 use meld_client::glass;
 use bevy::gltf::GltfAssetLabel;
 
@@ -546,7 +549,7 @@ pub(crate) fn highlight_tap_action_bar(
 /// keyboard shortcuts, so touch and keyboard stay interchangeable.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn city_action_buttons(
-    q: Query<(&Interaction, &CityActionButton), Changed<Interaction>>,
+    q: Query<&CityActionButton, Added<Pressed>>,
     net: NonSend<NetRes>,
     mut session: ResMut<Session>,
     mut city: ResMut<CityUi>,
@@ -556,10 +559,7 @@ pub(crate) fn city_action_buttons(
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    for (interaction, btn) in &q {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &q {
         match btn.0 {
             CityAct::Dive => {
                 if !session.entered {
@@ -1995,7 +1995,7 @@ mod tests {
     #[test]
     fn every_hero_can_be_renamed_in_turn() {
         let mut app = yard_app();
-        app.world_mut().spawn((YardRenameButton(0), Interaction::Pressed));
+        app.world_mut().spawn((YardRenameButton(0), Pressed));
         app.update();
         assert_eq!(app.world().resource::<HeroRename>().slot, Some(0));
         type_name(&mut app, "a");
@@ -2004,7 +2004,7 @@ mod tests {
             app.world().resource::<HeroRename>().slot.is_none(),
             "Enter has to close the field, or the next click cannot open one"
         );
-        app.world_mut().spawn((YardRenameButton(1), Interaction::Pressed));
+        app.world_mut().spawn((YardRenameButton(1), Pressed));
         app.update();
         assert_eq!(
             app.world().resource::<HeroRename>().slot,
@@ -2048,7 +2048,7 @@ mod tests {
         let mut app = yard_app();
         app.world_mut().resource_mut::<LoadoutData>().list =
             vec![meld_client::net::LoadoutLine { name: "Reapers".into(), classes: vec!["explorer".into()] }];
-        app.world_mut().spawn((LoadoutRenameButton("Reapers".into()), Interaction::Pressed));
+        app.world_mut().spawn((LoadoutRenameButton("Reapers".into()), Pressed));
         app.update();
         let city = app.world().resource::<CityUi>();
         assert_eq!(city.loadout_rename.as_deref(), Some("Reapers"), "the click must arm the edit");
@@ -2150,7 +2150,7 @@ mod tests {
         });
         app.world_mut().resource_mut::<Session>().party =
             vec!["explorer".into(), "explorer".into(), "explorer".into(), "explorer".into()];
-        let card = app.world_mut().spawn((PartySlotButton(2), Interaction::Pressed)).id();
+        let card = app.world_mut().spawn((PartySlotButton(2), Pressed)).id();
         app.update();
         assert_eq!(
             app.world().resource::<CityUi>().yard_picker,
@@ -2158,7 +2158,7 @@ mod tests {
             "clicking a hero card should open the picker for that hero"
         );
         app.world_mut().entity_mut(card).despawn();
-        app.world_mut().spawn((PartyClassButton("hunter"), Interaction::Pressed));
+        app.world_mut().spawn((PartyClassButton("hunter"), Pressed));
         app.update();
         let session = app.world().resource::<Session>();
         assert_eq!(session.party[2], "hunter", "the class landed on the wrong hero");
@@ -4961,11 +4961,13 @@ fn yard_locked_card(parent: &mut ChildSpawnerCommands, i: usize) {
 /// Clicks inside the Drill Yard: pick a slot, assign a class, or close.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn party_panel_buttons(
-    slots_q: Query<(&Interaction, &PartySlotButton), Changed<Interaction>>,
-    class_q: Query<(&Interaction, &PartyClassButton), Changed<Interaction>>,
-    done_q: Query<&Interaction, (Changed<Interaction>, With<PartyDoneButton>)>,
-    rename_q: Query<(&Interaction, &YardRenameButton), Changed<Interaction>>,
-    cancel_q: Query<&Interaction, (Changed<Interaction>, With<PartyPickerCancel>)>,
+    slots_q: Query<&PartySlotButton, Added<Pressed>>,
+    slot_hover_q: Query<(&Hovered, &PartySlotButton), Changed<Hovered>>,
+    class_q: Query<&PartyClassButton, Added<Pressed>>,
+    class_hover_q: Query<(&Hovered, &PartyClassButton), Changed<Hovered>>,
+    done_q: Query<(), (With<PartyDoneButton>, Added<Pressed>)>,
+    rename_q: Query<&YardRenameButton, Added<Pressed>>,
+    cancel_q: Query<(), (With<PartyPickerCancel>, Added<Pressed>)>,
     keys: Res<ButtonInput<KeyCode>>,
     unlocks: Res<UnlocksRes>,
     hero_names: Res<AccountHeroNames>,
@@ -4981,36 +4983,31 @@ pub(crate) fn party_panel_buttons(
     // `MELD_YARD_FOCUS` pins the detail column for a capture, and a pin the cursor can
     // shove off the moment it crosses a card is not a pin.
     let pinned = crate::flags::yard_focus_preview_flag().is_some();
-    for (i, b) in &slots_q {
-        match *i {
-            Interaction::Pressed => {
-                session.party_cursor = b.0;
-                if let Some(k) = session.party.get(b.0).filter(|_| !pinned) {
-                    city.yard_focus = k.clone();
-                }
-                if rename.slot.is_none() {
-                    city.yard_picker = Some(b.0);
-                }
-            }
-            Interaction::Hovered => {
-                if let Some(k) = session.party.get(b.0).filter(|_| !pinned) {
-                    city.yard_focus = k.clone();
-                }
-            }
-            Interaction::None => {}
+    for (_, b) in slot_hover_q.iter().filter(|(h, _)| h.get()) {
+        if let Some(k) = session.party.get(b.0).filter(|_| !pinned) {
+            city.yard_focus = k.clone();
         }
     }
-    for (i, b) in &class_q {
-        if *i == Interaction::Hovered && !pinned {
+    for (_, b) in class_hover_q.iter().filter(|(h, _)| h.get()) {
+        if !pinned {
             city.yard_focus = b.0.to_string();
+        }
+    }
+    for b in &slots_q {
+        session.party_cursor = b.0;
+        if let Some(k) = session.party.get(b.0).filter(|_| !pinned) {
+            city.yard_focus = k.clone();
+        }
+        if rename.slot.is_none() {
+            city.yard_picker = Some(b.0);
         }
     }
     let start_rename = |rename: &mut HeroRename, slot: usize| {
         rename.slot = Some(slot);
         rename.buffer = hero_names.names.get(slot).cloned().unwrap_or_default();
     };
-    for (i, b) in &rename_q {
-        if *i == Interaction::Pressed && rename.slot.is_none() {
+    for b in &rename_q {
+        if rename.slot.is_none() {
             // A rename and the picker want the same click and the same keyboard, so
             // starting one closes the other.
             city.yard_picker = None;
@@ -5018,10 +5015,8 @@ pub(crate) fn party_panel_buttons(
             start_rename(&mut rename, b.0);
         }
     }
-    for i in &cancel_q {
-        if *i == Interaction::Pressed {
-            city.yard_picker = None;
-        }
+    if !cancel_q.is_empty() {
+        city.yard_picker = None;
     }
     // Esc backs out of the picker. Guarded on a rename NOT being open, because Esc there
     // drops the name you are typing and `yard_rename_input` owns that key.
@@ -5037,10 +5032,7 @@ pub(crate) fn party_panel_buttons(
     // into the name field on the way. The visible Rename button is the way in; the
     // in-dive party screen keeps its [R], where there is no field to type into.
     let slots = (unlocks.party_slots.max(1) as usize).min(4);
-    for (i, b) in &class_q {
-        if *i != Interaction::Pressed {
-            continue;
-        }
+    for b in &class_q {
         if session.party.len() < slots {
             session.party.resize(slots, "explorer".to_string());
         }
@@ -5060,13 +5052,11 @@ pub(crate) fn party_panel_buttons(
         // hero would make every choice provisional and the last click the one that counts.
         city.yard_picker = None;
     }
-    for i in &done_q {
-        if *i == Interaction::Pressed {
-            city.party_open = false;
-            city.yard_picker = None;
-            session.party_chosen = true;
-            city.notice = "Party set.".to_string();
-        }
+    if !done_q.is_empty() {
+        city.party_open = false;
+        city.yard_picker = None;
+        session.party_chosen = true;
+        city.notice = "Party set.".to_string();
     }
 }
 
@@ -5210,20 +5200,17 @@ pub(crate) fn loadout_name_caret(
 /// Clicks on the saved-loadout rows: load one into the live party, delete one, or
 /// save the current party under the typed name.
 pub(crate) fn loadout_buttons(
-    load_q: Query<(&Interaction, &LoadoutLoadButton), Changed<Interaction>>,
-    del_q: Query<(&Interaction, &LoadoutDeleteButton), Changed<Interaction>>,
-    ren_q: Query<(&Interaction, &LoadoutRenameButton), Changed<Interaction>>,
-    save_q: Query<&Interaction, (Changed<Interaction>, With<LoadoutSaveButton>)>,
+    load_q: Query<&LoadoutLoadButton, Added<Pressed>>,
+    del_q: Query<&LoadoutDeleteButton, Added<Pressed>>,
+    ren_q: Query<&LoadoutRenameButton, Added<Pressed>>,
+    save_q: Query<(), (With<LoadoutSaveButton>, Added<Pressed>)>,
     net: NonSend<NetRes>,
     loadouts: Res<LoadoutData>,
     unlocks: Res<UnlocksRes>,
     mut session: ResMut<Session>,
     mut city: ResMut<CityUi>,
 ) {
-    for (i, b) in &load_q {
-        if *i != Interaction::Pressed {
-            continue;
-        }
+    for b in &load_q {
         if let Some(l) = loadouts.list.iter().find(|l| l.name == b.0) {
             // The SERVER applies it — it re-clamps the classes and re-equips the gear
             // it captured, skipping anything since broken, sold or lost. This local
@@ -5252,17 +5239,15 @@ pub(crate) fn loadout_buttons(
             }
         }
     }
-    for (i, b) in &del_q {
-        if *i == Interaction::Pressed {
-            // A rename edit open on the row that just went has nothing left to land on,
-            // and leaving it armed would point the next Enter at a party that is gone.
-            if city.loadout_rename.as_deref() == Some(b.0.as_str()) {
-                city.loadout_rename = None;
-                city.loadout_name.clear();
-            }
-            net.0.delete_loadout(b.0.clone());
-            city.notice = format!("Deleted \"{}\".", b.0);
+    for b in &del_q {
+        // A rename edit open on the row that just went has nothing left to land on,
+        // and leaving it armed would point the next Enter at a party that is gone.
+        if city.loadout_rename.as_deref() == Some(b.0.as_str()) {
+            city.loadout_rename = None;
+            city.loadout_name.clear();
         }
+        net.0.delete_loadout(b.0.clone());
+        city.notice = format!("Deleted \"{}\".", b.0);
     }
     // ⚠️ **RENAME OPENS AN EDIT; IT DOES NOT SUBMIT ONE.** It used to take whatever
     // happened to be in the name field and apply it on the spot, which made the button
@@ -5275,18 +5260,12 @@ pub(crate) fn loadout_buttons(
     // name it HAS and takes the cursor, type, Enter. `loadout_name_input` commits it —
     // one place that knows whether this field is naming a new save or editing an old one,
     // because "what does Enter do here" cannot be answered twice.
-    for (i, b) in &ren_q {
-        if *i != Interaction::Pressed {
-            continue;
-        }
+    for b in &ren_q {
         city.loadout_rename = Some(b.0.clone());
         city.loadout_name = b.0.clone();
         city.notice.clear();
     }
-    for i in &save_q {
-        if *i != Interaction::Pressed {
-            continue;
-        }
+    for _ in &save_q {
         // The typed name if there is one, else the next free "Party N" — an empty
         // field should still save something rather than refuse.
         let typed = city.loadout_name.trim().to_string();
@@ -5777,7 +5756,7 @@ pub(crate) fn travel_to(
 
 /// Clicks on the travel column.
 pub(crate) fn travel_click(
-    q: Query<(&Interaction, &TravelButton), Changed<Interaction>>,
+    q: Query<&TravelButton, Added<Pressed>>,
     net: NonSend<NetRes>,
     mut city: ResMut<CityUi>,
     mut craft: ResMut<CraftData>,
@@ -5785,10 +5764,7 @@ pub(crate) fn travel_click(
     mut player: Query<&mut Transform, With<CityPlayer>>,
 ) {
     let Ok(mut tf) = player.single_mut() else { return };
-    for (interaction, btn) in &q {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &q {
         // Click a district you are ALREADY standing in and it opens — so a second click on
         // the same chip is what a double-click means, with no timer to guess at. Travel used
         // to land you inside the radius and then wait for an [E] the player had never been
@@ -6157,31 +6133,26 @@ pub(crate) fn counter_click(
     // The six chip queries travel as ONE param: this system is at Bevy's 16-param ceiling,
     // the same reason `city_input` above groups its boards.
     chips: (
-        Query<(&Interaction, &CounterRowButton), Changed<Interaction>>,
-        Query<(&Interaction, &CounterNavButton), Changed<Interaction>>,
-        Query<(&Interaction, &CounterCloseButton), Changed<Interaction>>,
-        Query<(&Interaction, &CounterQtyButton), Changed<Interaction>>,
-        Query<(&Interaction, &CounterCommitButton), Changed<Interaction>>,
-        Query<(&Interaction, &CounterCancelButton), Changed<Interaction>>,
+        Query<&CounterRowButton, Added<Pressed>>,
+        Query<&CounterNavButton, Added<Pressed>>,
+        Query<&CounterCloseButton, Added<Pressed>>,
+        Query<&CounterQtyButton, Added<Pressed>>,
+        Query<&CounterCommitButton, Added<Pressed>>,
+        Query<&CounterCancelButton, Added<Pressed>>,
     ),
     mut pick: ResMut<CounterPick>,
     roster: Res<crate::PartyRoster>,
 ) {
     let (rows, navs, closes, qtys, commits, cancels) =
         (&chips.0, &chips.1, &chips.2, &chips.3, &chips.4, &chips.5);
-    let (rows, navs, closes, qtys, commits, cancels) =
+    let (mut rows, mut navs, mut closes, mut qtys, mut commits, mut cancels) =
         (rows.iter(), navs.iter(), closes.iter(), qtys.iter(), commits.iter(), cancels.iter());
-    for (interaction, _) in closes {
-        if *interaction == Interaction::Pressed {
-            pick.clear();
-            city.close_counters();
-            return;
-        }
+    if closes.next().is_some() {
+        pick.clear();
+        city.close_counters();
+        return;
     }
-    for (interaction, btn) in navs {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    if let Some(btn) = navs.next() {
         // Resolved by NAME off the view the chip was drawn from, the way a row's action is
         // — never by "the shop is open, so flip it", which is what left the Bounty Board's
         // own pair inert.
@@ -6206,39 +6177,30 @@ pub(crate) fn counter_click(
         pick.clear();
         return;
     }
-    for (interaction, _) in cancels {
-        if *interaction == Interaction::Pressed {
-            pick.clear();
-            return;
-        }
+    if cancels.next().is_some() {
+        pick.clear();
+        return;
     }
-    for (interaction, btn) in qtys {
-        if *interaction == Interaction::Pressed {
-            let max = counter_pick_max(&city, &shop, &inv, &craft, &shop_selling, &pick);
-            pick.nudge(btn.0, max);
-            return;
-        }
+    if let Some(btn) = qtys.next() {
+        let max = counter_pick_max(&city, &shop, &inv, &craft, &shop_selling, &pick);
+        pick.nudge(btn.0, max);
+        return;
     }
-    for (interaction, _) in commits {
-        if *interaction == Interaction::Pressed {
-            commit_counter_pick(
-                &net,
-                &mut city,
-                &shop,
-                &inv,
-                &mut craft,
-                &hunts,
-                &shop_selling,
-                &mut pick,
-                &roster,
-            );
-            return;
-        }
+    if commits.next().is_some() {
+        commit_counter_pick(
+            &net,
+            &mut city,
+            &shop,
+            &inv,
+            &mut craft,
+            &hunts,
+            &shop_selling,
+            &mut pick,
+            &roster,
+        );
+        return;
     }
-    for (interaction, btn) in rows {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    if let Some(btn) = rows.next() {
         // A SWITCH is the exception: the anvil's slot, its quench and which piece is on the
         // bench cost nothing and are undone by another press, so confirming one would be two
         // clicks for no decision.
@@ -6267,7 +6229,6 @@ pub(crate) fn counter_click(
         if city.hunts_open && btn.0 < hunts.hunts.len() {
             hunts.cursor = btn.0;
         }
-        return;
     }
 }
 

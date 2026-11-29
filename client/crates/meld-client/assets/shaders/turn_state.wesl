@@ -1,6 +1,6 @@
 // WHAT IS BEING DONE TO A FIGHTER'S PLACE IN THE TURN ORDER.
 //
-// Two states share one shader, picked by `kind` — the same argument `ability_fx.wgsl` makes
+// Two states share one shader, picked by `kind` — the same argument `ability_fx.wesl` makes
 // for putting sixteen damage types in one file: a second shader is a second thing to keep in
 // step, and the day a third state is added the two that exist should already say how.
 //
@@ -20,7 +20,7 @@
 // attempts at the flame failed on exactly that before a `UiMaterial` fixed it in one go.
 // The ring these replaced was the best a rectangle can do, and it looked like a rectangle.
 
-#import bevy_ui::ui_vertex_output::UiVertexOutput
+import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 struct StateParams {
     // y is always the kind. The rest is read per kind, because a punch and a standing wall

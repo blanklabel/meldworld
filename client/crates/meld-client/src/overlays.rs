@@ -3,6 +3,8 @@
 //! Extracted from `main.rs` during the module reorg.
 
 
+use bevy::picking::hover::Hovered;
+use bevy::ui::Pressed;
 use meld_client::glass;
 use meld_client::net::{ClientCmd, GearLine};
 use meld_proto::enums::Insurance;
@@ -268,12 +270,12 @@ pub(crate) struct GearHold {
 /// row, starts over — a hold is one continuous press on one thing.
 pub(crate) fn track_gear_hold(
     time: Res<Time>,
-    pressed: Query<(&Interaction, &GearButton)>,
+    pressed: Query<&GearButton, With<Pressed>>,
     mut hold: ResMut<GearHold>,
 ) {
-    match pressed.iter().find(|(i, _)| **i == Interaction::Pressed) {
-        Some((_, g)) if g.gear_id == hold.gear_id => hold.held += time.delta_secs(),
-        Some((_, g)) => {
+    match pressed.iter().next() {
+        Some(g) if g.gear_id == hold.gear_id => hold.held += time.delta_secs(),
+        Some(g) => {
             hold.gear_id = g.gear_id.clone();
             hold.held = 0.0;
         }
@@ -287,7 +289,7 @@ pub(crate) fn track_gear_hold(
 pub(crate) fn render_gear_tooltip(
     mut commands: Commands,
     windows: Query<&Window>,
-    hovered: Query<(&Interaction, &GearButton, &GlobalTransform, &ComputedNode)>,
+    hovered: Query<(&Hovered, Has<Pressed>, &GearButton, &GlobalTransform, &ComputedNode)>,
     hold: Res<GearHold>,
     inv: Res<InventoryData>,
     run_gear: Res<RunGearData>,
@@ -301,15 +303,15 @@ pub(crate) fn render_gear_tooltip(
     // A mouse asks by hovering; a finger asks by holding. Hover wins when both are true
     // (a desktop touchscreen reports a hover under the finger), and the two want DIFFERENT
     // anchors: a cursor has somewhere to sit beside, a finger is already covering the row.
-    let hover = hovered.iter().find(|(i, ..)| **i == Interaction::Hovered);
+    let hover = hovered.iter().find(|(h, pressed, ..)| h.get() && !pressed);
     let holding = (hold.held >= GEAR_HOLD_SECS)
         .then(|| {
             hovered
                 .iter()
-                .find(|(i, g, ..)| **i == Interaction::Pressed && g.gear_id == hold.gear_id)
+                .find(|(_, pressed, g, ..)| *pressed && g.gear_id == hold.gear_id)
         })
         .flatten();
-    let Some((_, g, tf, node)) = hover.or(holding) else {
+    let Some((_, _, g, tf, node)) = hover.or(holding) else {
         return;
     };
     let by_hover = hover.is_some();
@@ -438,7 +440,7 @@ pub(crate) fn render_gear_tooltip(
 /// to the hero the picker was opened for and closes back to the main screen;
 /// the server enforces the rules (one per hero+category, not broken), and a
 /// rejected change (409) is a silent no-op — the refresh re-shows the truth.
-/// `Changed<Interaction>` makes each click fire exactly once.
+/// `Added<Pressed>` makes each click fire exactly once.
 pub(crate) fn gear_click(
     net: NonSend<NetRes>,
     mut picker: ResMut<EquipPicker>,
@@ -446,34 +448,29 @@ pub(crate) fn gear_click(
     // No `BackgroundColor`: hovering is `glass::repaint_hovered_chips`'s job now, for every
     // chip in the game. This arm used to restore its own idea of the rest colour, so a WORN
     // piece lit gold, hovered blue and came back transparent.
-    rows: Query<(&Interaction, &GearButton), Changed<Interaction>>,
+    rows: Query<&GearButton, Added<Pressed>>,
 ) {
-    for (interaction, g) in &rows {
-        match *interaction {
-            Interaction::Pressed => {
-                if !g.gear_id.is_empty() && !g.blocked {
-                    let target = Some(g.target_hero_slot);
-                    match g.source {
-                        GearSource::Vault => match &g.free_first {
-                            // Both hands: put the off-hand away first, rather than
-                            // bouncing the player off a 409 (GR-5).
-                            Some(off) => net.0.equip_gear_freeing(
-                                off.clone(),
-                                g.gear_id.clone(),
-                                g.target_hero_slot,
-                            ),
-                            None => net.0.equip_gear(g.gear_id.clone(), target),
-                        },
-                        GearSource::RunLoot => net.0.send(ClientCmd::EquipLoot {
-                            gear_id: g.gear_id.clone(),
-                            hero_slot: target.map(|s| s as i32),
-                        }),
-                    }
-                    picker.category = None;
-                    cursor.index = 0;
-                }
+    for g in &rows {
+        if !g.gear_id.is_empty() && !g.blocked {
+            let target = Some(g.target_hero_slot);
+            match g.source {
+                GearSource::Vault => match &g.free_first {
+                    // Both hands: put the off-hand away first, rather than
+                    // bouncing the player off a 409 (GR-5).
+                    Some(off) => net.0.equip_gear_freeing(
+                        off.clone(),
+                        g.gear_id.clone(),
+                        g.target_hero_slot,
+                    ),
+                    None => net.0.equip_gear(g.gear_id.clone(), target),
+                },
+                GearSource::RunLoot => net.0.send(ClientCmd::EquipLoot {
+                    gear_id: g.gear_id.clone(),
+                    hero_slot: target.map(|s| s as i32),
+                }),
             }
-            Interaction::Hovered | Interaction::None => {}
+            picker.category = None;
+            cursor.index = 0;
         }
     }
 }
@@ -483,13 +480,11 @@ pub(crate) fn gear_click(
 pub(crate) fn category_button_click(
     mut picker: ResMut<EquipPicker>,
     mut cursor: ResMut<OverlayCursor>,
-    rows: Query<(&Interaction, &CategoryButton), Changed<Interaction>>,
+    rows: Query<&CategoryButton, Added<Pressed>>,
 ) {
-    for (interaction, c) in &rows {
-        if *interaction == Interaction::Pressed {
-            picker.category = Some(c.category);
-            cursor.index = 0;
-        }
+    for c in &rows {
+        picker.category = Some(c.category);
+        cursor.index = 0;
     }
 }
 
@@ -502,14 +497,12 @@ pub(crate) fn picker_unequip_click(
     equip_sel: Res<EquipSelection>,
     mut picker: ResMut<EquipPicker>,
     mut cursor: ResMut<OverlayCursor>,
-    rows: Query<(&Interaction, &PickerUnequipButton), Changed<Interaction>>,
+    rows: Query<&PickerUnequipButton, Added<Pressed>>,
 ) {
-    for (interaction, u) in &rows {
-        if *interaction == Interaction::Pressed {
-            unequip_category(&net.0, &inv, &run_gear, u.category, equip_sel.hero_slot);
-            picker.category = None;
-            cursor.index = 0;
-        }
+    for u in &rows {
+        unequip_category(&net.0, &inv, &run_gear, u.category, equip_sel.hero_slot);
+        picker.category = None;
+        cursor.index = 0;
     }
 }
 
@@ -517,13 +510,11 @@ pub(crate) fn picker_unequip_click(
 pub(crate) fn picker_back_click(
     mut picker: ResMut<EquipPicker>,
     mut cursor: ResMut<OverlayCursor>,
-    rows: Query<&Interaction, (Changed<Interaction>, With<PickerBackButton>)>,
+    rows: Query<(), (With<PickerBackButton>, Added<Pressed>)>,
 ) {
-    for interaction in &rows {
-        if *interaction == Interaction::Pressed {
-            picker.category = None;
-            cursor.index = 0;
-        }
+    if !rows.is_empty() {
+        picker.category = None;
+        cursor.index = 0;
     }
 }
 
@@ -531,12 +522,10 @@ pub(crate) fn picker_back_click(
 /// (server persists it + re-sends the roster, which re-renders the button).
 pub(crate) fn formation_click(
     net: NonSend<NetRes>,
-    rows: Query<(&Interaction, &FormationButton), Changed<Interaction>>,
+    rows: Query<&FormationButton, Added<Pressed>>,
 ) {
-    for (interaction, f) in &rows {
-        if *interaction == Interaction::Pressed {
-            net.0.send(ClientCmd::SetFormation { slot: f.slot, back_row: !f.back_row });
-        }
+    for f in &rows {
+        net.0.send(ClientCmd::SetFormation { slot: f.slot, back_row: !f.back_row });
     }
 }
 
@@ -545,12 +534,10 @@ pub(crate) fn formation_click(
 /// silent no-op; the refresh re-shows the truth).
 pub(crate) fn withdraw_click(
     net: NonSend<NetRes>,
-    rows: Query<(&Interaction, &WithdrawButton), Changed<Interaction>>,
+    rows: Query<&WithdrawButton, Added<Pressed>>,
 ) {
-    for (interaction, w) in &rows {
-        if *interaction == Interaction::Pressed {
-            net.0.withdraw_material(w.item_kind.clone(), 1);
-        }
+    for w in &rows {
+        net.0.withdraw_material(w.item_kind.clone(), 1);
     }
 }
 

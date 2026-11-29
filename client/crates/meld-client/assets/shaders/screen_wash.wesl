@@ -12,7 +12,7 @@
 // waiting for a tuning mistake; additive means the worst case is "too bright", never
 // "the fight disappeared".
 
-#import bevy_pbr::forward_io::VertexOutput
+import bevy_pbr::render::forward_io::VertexOutput;
 
 struct WashParams {
     // x = kind (matches ability_fx's KIND_*), y = age 0..1, z = seed, w = strength 0..1.
@@ -20,7 +20,7 @@ struct WashParams {
     tint: vec4<f32>,
 };
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> wash: WashParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> wash: WashParams;
 
 fn hash21(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2<f32>(123.34, 456.21));

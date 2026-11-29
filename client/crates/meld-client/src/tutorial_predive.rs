@@ -6,6 +6,8 @@
 //! of diving directly (see `city_input`), and the dive only actually starts
 //! once exactly 4 classes are confirmed.
 
+use bevy::ui_widgets::Button;
+use bevy::ui::Pressed;
 use meld_client::glass;
 use meld_client::net::ClientCmd;
 
@@ -169,19 +171,16 @@ pub(crate) fn tutorial_predive_buttons(
     mut session: ResMut<Session>,
     mut next: ResMut<NextState<Screen>>,
     net: NonSend<NetRes>,
-    advance_q: Query<&Interaction, (With<PreDiveAdvanceBtn>, Changed<Interaction>)>,
-    skip_q: Query<&Interaction, (With<PreDiveSkipBtn>, Changed<Interaction>)>,
-    chip_q: Query<(&Interaction, &PreDiveClassChip), Changed<Interaction>>,
+    advance_q: Query<(), (With<PreDiveAdvanceBtn>, Added<Pressed>)>,
+    skip_q: Query<(), (With<PreDiveSkipBtn>, Added<Pressed>)>,
+    chip_q: Query<&PreDiveClassChip, Added<Pressed>>,
 ) {
-    if skip_q.iter().any(|i| *i == Interaction::Pressed) {
+    if !skip_q.is_empty() {
         predive.stage = None;
         predive.picks.clear();
         return;
     }
-    for (interaction, chip) in &chip_q {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for chip in &chip_q {
         if let Some(pos) = predive.picks.iter().position(|k| *k == chip.0) {
             predive.picks.remove(pos);
         } else if predive.picks.len() < 4 {
@@ -190,7 +189,7 @@ pub(crate) fn tutorial_predive_buttons(
         // Past 4, a chip press is a silent no-op — the same "refused rather
         // than erroring" idiom a disabled menu row uses elsewhere.
     }
-    if advance_q.iter().any(|i| *i == Interaction::Pressed) {
+    if !advance_q.is_empty() {
         match predive.stage {
             Some(PreDiveStage::Welcome) => predive.stage = Some(PreDiveStage::Picking),
             Some(PreDiveStage::Picking) if predive.picks.len() == 4 => {

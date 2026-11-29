@@ -201,7 +201,7 @@ pub(crate) fn aim_flag() -> Option<String> {
 /// The mockup is deliberately STATIC — no server, no engine, nothing resolves — so without
 /// this there is no way to see a battle effect at all except by walking a real party into a
 /// real fight and hoping the creature happens to cast. `make check` never boots the app, so
-/// a WGSL error in `ability_fx.wgsl` would otherwise reach `main` with every test green;
+/// a WGSL error in `ability_fx.wesl` would otherwise reach `main` with every test green;
 /// this is the fixture that makes the shader observable. Same argument as `MELD_TALLY`
 /// holding a haul on screen.
 ///

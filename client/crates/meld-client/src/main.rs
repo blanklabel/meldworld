@@ -25,6 +25,7 @@ use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamp
 // `Affine2` (was: ground uv_transform) is now referenced fully-qualified in apply_sky.
 
 use meld_client::glass;
+use bevy::ui_widgets::Button;
 use meld_client::hd2d::{self};
 use meld_client::net;
 use net::{ClientCmd, CombatantView, EntityKind, GearLine, Net, SkillLine};
@@ -316,6 +317,14 @@ fn main() {
         )
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
+        // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
+        // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
+        // every click meant for a button on another layer. With markers on, only what is
+        // `Pickable` (every `Button`, below) is hit-tested, and nothing else gets in the way.
+        .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true })
+        .register_required_components::<Button, bevy::picking::Pickable>()
+        .register_required_components::<Button, bevy::picking::hover::Hovered>()
+        .register_required_components::<Button, Node>()
         .init_state::<Screen>()
         // The biome-blending ground material (see `GroundBiome`).
         // ⚠️ **`MELD_FPS=1` PRINTS FRAME TIME.** Reported from play as "the overworld chugs",
@@ -2928,8 +2937,8 @@ struct BattleMenu {
     /// is a combatant id (Target) or a manifestation kind (Revoke).
     rows: Vec<(String, String)>,
     /// Signature of the last-rendered command panel (shown?, active hero, page).
-    /// `rebuild_command_menu` respawns only when this changes, so button
-    /// `Interaction` survives across frames within one stable state.
+    /// `rebuild_command_menu` respawns only when this changes, so a button's
+    /// `Pressed`/`Hovered` survives across frames within one stable state.
     sig: String,
 }
 
@@ -2976,7 +2985,7 @@ struct OverlayRoot;
 /// "Already worn" is NOT carried here: it is the chip's own spawned fill
 /// (`glass::chip(worn)`) and `glass::ChipBase` restores it, so the highlight cannot
 /// disagree with the state that drew it. It used to be a field this system re-derived a
-/// colour from on every `Interaction::None`, which is why a worn piece came back
+/// colour from every time a chip went back to rest, which is why a worn piece came back
 /// transparent the first time the cursor crossed it.
 #[derive(Component)]
 struct GearButton {

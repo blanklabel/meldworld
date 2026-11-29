@@ -17,6 +17,8 @@
 //! Usage is `commands.spawn(glass::panel(Val::Px(480.0)))` and
 //! `commands.spawn(glass::scrim()).with_children(|c| { c.spawn(glass::panel(..)); })`.
 
+use bevy::picking::hover::Hovered;
+use bevy::ui::Pressed;
 use bevy::prelude::*;
 
 /// One `u64` for a panel's inputs, so an immediate-mode UI system can ask "did anything I
@@ -304,7 +306,7 @@ pub const CHIP_PRESS: Color = Color::srgba(0.34, 0.42, 0.68, 0.92);
 /// city, and the counters read exactly as dead as the status line they replaced. Reported
 /// from play as *"I can't use the forge or anything"* — while the clicks were landing.
 ///
-/// Five screens had solved it privately, each with its own `Interaction::Hovered` arm
+/// Five screens had solved it privately, each with its own hover arm
 /// repainting to its own idea of the rest colour — which is why a worn gear chip hovered
 /// gold and came back transparent. It is the chip's own property now, so a chip cannot be
 /// spawned without it and a new panel gets hover the day it is written rather than the day
@@ -312,7 +314,7 @@ pub const CHIP_PRESS: Color = Color::srgba(0.34, 0.42, 0.68, 0.92);
 /// a list every new caller has to be added to.
 #[derive(Component, Clone, Copy)]
 pub struct ChipBase {
-    /// The fill it was spawned with, restored on `Interaction::None`.
+    /// The fill it was spawned with, restored when it is neither hovered nor pressed.
     pub rest: Color,
     /// Destructive: lights [`CHIP_HOVER_WARN`] rather than [`CHIP_HOVER`].
     pub warn: bool,
@@ -320,8 +322,10 @@ pub struct ChipBase {
 
 /// Light every hovered chip, everywhere, from one system.
 ///
-/// `Changed<Interaction>` makes this cost nothing on a still cursor, and the fill is
-/// written only when it actually moved — a `DerefMut` on `BackgroundColor` flags the
+/// ⚠️ It reads the live `Hovered`/`Pressed` state every frame instead of reacting to a
+/// change: a release REMOVES `Pressed`, which no change filter sees, so a filtered version
+/// leaves a clicked chip stuck in its pressed fill. The fill is written only when it
+/// actually moved — a `DerefMut` on `BackgroundColor` flags the
 /// component changed whether or not the value did, and a flagged node is re-extracted.
 /// **THE WHEEL SCROLLS WHATEVER IS UNDER THE CURSOR.**
 ///
@@ -336,8 +340,8 @@ pub struct ChipBase {
 /// the screens somebody remembered, and this is the second time that argument has been made
 /// in this file; a node that can scroll gets scrolling the day it is spawned.
 ///
-/// The hit test is done here rather than through `Interaction`, which only exists on
-/// `Button`s — a scrollable column is not a button, and making it one would give every list
+/// The hit test is done here rather than through picking, which only hit-tests `Button`s
+/// (`UiPickingSettings` in `main`) — a scrollable column is not a button, and making it one would give every list
 /// in the game a hover highlight and swallow clicks meant for the rows inside it.
 /// **Innermost wins**: columns nest, and scrolling the outer one when the cursor is over an
 /// inner list moves the thing the player is not looking at.
@@ -394,19 +398,19 @@ pub fn scroll_hovered(
 const LINE_SCROLL: f32 = 56.0;
 
 pub fn repaint_hovered_chips(
-    mut chips: Query<(&Interaction, &ChipBase, &mut BackgroundColor), Changed<Interaction>>,
+    mut chips: Query<(&Hovered, Has<Pressed>, &ChipBase, &mut BackgroundColor)>,
 ) {
-    for (interaction, base, mut bg) in &mut chips {
-        let want = match *interaction {
-            Interaction::Pressed => CHIP_PRESS,
-            Interaction::Hovered => {
-                if base.warn {
-                    CHIP_HOVER_WARN
-                } else {
-                    CHIP_HOVER
-                }
+    for (hovered, pressed, base, mut bg) in &mut chips {
+        let want = if pressed {
+            CHIP_PRESS
+        } else if hovered.get() {
+            if base.warn {
+                CHIP_HOVER_WARN
+            } else {
+                CHIP_HOVER
             }
-            Interaction::None => base.rest,
+        } else {
+            base.rest
         };
         if bg.0 != want {
             *bg = BackgroundColor(want);

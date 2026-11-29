@@ -121,7 +121,6 @@ fn falling(effects: &mut Assets<bevy_hanabi::EffectAsset>, f: Falling) -> Handle
     use bevy_hanabi::*;
 
     let writer = ExprWriter::new();
-    let texture_slot = writer.lit(0u32).expr();
 
     // Born on a horizontal disc over the camera. A disc rather than a sphere because weather
     // arrives from ABOVE: a sphere spends most of its particles beside the viewer, where a
@@ -161,7 +160,7 @@ fn falling(effects: &mut Assets<bevy_hanabi::EffectAsset>, f: Falling) -> Handle
     size.add_key(1.0, Vec3::new(f.size.x, f.size.y, f.size.x));
 
     let mut module = writer.finish();
-    module.add_texture_slot("dot");
+    module.add_texture_slot("dot", SlotDimension::D2);
 
     // Capacity is rate x lifetime: what can be alive at once. Under-sizing it silently caps
     // the fall partway up the disc, which reads as the weather stopping at a ceiling.
@@ -180,7 +179,7 @@ fn falling(effects: &mut Assets<bevy_hanabi::EffectAsset>, f: Falling) -> Handle
             .init(init_age)
             .init(init_colour)
             .render(ParticleTextureModifier {
-                texture_slot,
+                texture_slot: 0,
                 sample_mapping: ImageSampleMapping::ModulateOpacityFromR,
             })
             .render(SizeOverLifetimeModifier { gradient: size, screen_space_size: false }),
@@ -248,7 +247,6 @@ pub(crate) fn init_weather_fx(
     // through `falling`: they hang in the near air, glow, and fade in and out where they
     // stand, which is what reads as a firefly.
     let writer = ExprWriter::new();
-    let texture_slot = writer.lit(0u32).expr();
     let init_pos = SetPositionCircleModifier {
         center: writer.lit(Vec3::Y * 1.4).expr(),
         axis: writer.lit(Vec3::Y).expr(),
@@ -289,7 +287,7 @@ pub(crate) fn init_weather_fx(
     mote_col.add_key(0.7, Vec4::new(1.0, 1.0, 1.0, 1.0));
     mote_col.add_key(1.0, Vec4::new(1.0, 1.0, 1.0, 0.0));
     let mut mote_module = writer.finish();
-    mote_module.add_texture_slot("dot");
+    mote_module.add_texture_slot("dot", SlotDimension::D2);
     let motes = effects.add(
         EffectAsset::new(2048, SpawnerSettings::rate(150.0.into()), mote_module)
             .with_name("motes")
@@ -302,7 +300,7 @@ pub(crate) fn init_weather_fx(
             .init(init_age)
             .init(init_colour)
             .render(ParticleTextureModifier {
-                texture_slot,
+                texture_slot: 0,
                 sample_mapping: ImageSampleMapping::ModulateOpacityFromR,
             })
             .render(ColorOverLifetimeModifier { gradient: mote_col, ..default() })

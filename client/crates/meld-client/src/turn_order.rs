@@ -223,7 +223,7 @@ pub(crate) fn lane_of(c: &CombatantView, mine: bool) -> Lane {
 /// quad whose motion is a noise field scrolling inside it.
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub(crate) struct FireTrail {
-    /// `(seconds, fill 0..1, seed, aspect)` — see `turn_fire.wgsl`.
+    /// `(seconds, fill 0..1, seed, aspect)` — see `turn_fire.wesl`.
     #[uniform(0)]
     pub(crate) params: Vec4,
     /// The charge line's own colour, with an overall opacity in `a`.
@@ -233,7 +233,7 @@ pub(crate) struct FireTrail {
 
 impl UiMaterial for FireTrail {
     fn fragment_shader() -> ShaderRef {
-        "shaders/turn_fire.wgsl".into()
+        "shaders/turn_fire.wesl".into()
     }
 
     /// **ADDITIVE.** Flames compile light where they overlap, and — the part that matters
@@ -273,7 +273,7 @@ pub(crate) struct TurnWard {
 /// and this is the same lesson applied without spending them again.
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub(crate) struct StateFx {
-    /// `(seconds | age, kind, seed | ball x, flash)` — see `turn_state.wgsl`.
+    /// `(seconds | age, kind, seed | ball x, flash)` — see `turn_state.wesl`.
     #[uniform(0)]
     pub(crate) params: Vec4,
     /// The state's colour, with an overall opacity in `a`.
@@ -288,7 +288,7 @@ pub(crate) struct StateFx {
 
 impl UiMaterial for StateFx {
     fn fragment_shader() -> ShaderRef {
-        "shaders/turn_state.wgsl".into()
+        "shaders/turn_state.wesl".into()
     }
 
     /// Additive, like everything else on this bar: the icon it describes is never occluded.
@@ -1087,7 +1087,7 @@ pub(crate) fn animate_turn_bar(
         }
     }
     // **THE FLAME.** One quad per fast fighter, spanning its own charge line; everything
-    // that moves inside it is the shader's noise field (see `turn_fire.wgsl`).
+    // that moves inside it is the shader's noise field (see `turn_fire.wesl`).
     //
     // ⚠️ The MATERIAL is written every frame while a fighter is fast, which is a deliberate
     // exception to "only write what moved" — a flame that holds still is not a flame. It is

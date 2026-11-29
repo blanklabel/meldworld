@@ -2,6 +2,9 @@
 //! chests, HUD/minimap, party-follower entourage, and the perk overlays (lamp,
 //! nameplates). Extracted from `main.rs` during the module reorg.
 
+use bevy::ui_widgets::Button;
+use bevy::picking::hover::Hovered;
+use bevy::ui::Pressed;
 use std::collections::HashSet;
 
 use meld_client::glass;
@@ -37,7 +40,7 @@ pub(crate) struct HeatBarBand;
 #[derive(Component)]
 pub(crate) struct HeatBarMark;
 
-/// Marks a tappable on-screen action button (touch-native via Bevy UI `Interaction`).
+/// Marks a tappable on-screen action button (touch-native: a tap inserts `Pressed`).
 #[derive(Component)]
 pub(crate) struct TouchActionButton(pub(crate) OverworldAct);
 
@@ -535,14 +538,11 @@ pub(crate) fn action_button(parent: &mut ChildSpawnerCommands, act: OverworldAct
 /// the player's head, where the prompts are — a corner button that had to guess which action
 /// you meant was a worse version of tapping the thing you are looking at.
 pub(crate) fn touch_action_buttons(
-    q: Query<(&Interaction, &TouchActionButton), Changed<Interaction>>,
+    q: Query<&TouchActionButton, Added<Pressed>>,
     mut overlay: ResMut<Overlay>,
     mut tab: ResMut<OverlayTab>,
 ) {
-    for (interaction, btn) in &q {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &q {
         match btn.0 {
             OverworldAct::Menu => {
                 // Toggle the overlay open to the Status tab, where distance/biome and
@@ -1245,7 +1245,7 @@ pub(crate) fn overworld_click_menu(
     session: Res<Session>,
     look: Res<hd2d::Look>,
     net: NonSend<NetRes>,
-    ui_hit: Query<&Interaction, With<Button>>,
+    ui_hit: Query<(&Hovered, Has<Pressed>), With<Button>>,
     mut overlay: ResMut<Overlay>,
     mut inv: ResMut<InventoryData>,
     mut press: Local<Option<Vec2>>,
@@ -1273,7 +1273,7 @@ pub(crate) fn overworld_click_menu(
         point = Some(t.position());
     }
     let Some(p) = point else { return };
-    if ui_hit.iter().any(|i| *i != Interaction::None) {
+    if ui_hit.iter().any(|(h, pressed)| h.get() || pressed) {
         return; // clicked a UI button, not the world
     }
     let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
@@ -1339,7 +1339,7 @@ pub(crate) fn psyker_hold_click(
     look: Res<hd2d::Look>,
     net: NonSend<NetRes>,
     overlay: Res<Overlay>,
-    ui_hit: Query<&Interaction, With<Button>>,
+    ui_hit: Query<(&Hovered, Has<Pressed>), With<Button>>,
     mut press: Local<Option<Vec2>>,
 ) {
     if overlay.kind.is_some() || session.channeling || perks.0.psyker_hold_targets == 0 {
@@ -1364,7 +1364,7 @@ pub(crate) fn psyker_hold_click(
         point = Some(t.position());
     }
     let Some(p) = point else { return };
-    if ui_hit.iter().any(|i| *i != Interaction::None) {
+    if ui_hit.iter().any(|(h, pressed)| h.get() || pressed) {
         return;
     }
     let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
@@ -1441,7 +1441,7 @@ pub(crate) fn gather_steer(
     world: Res<Overworld>,
     windows: Query<&Window>,
     cam_q: WorldCamera,
-    ui_hit: Query<&Interaction, With<Button>>,
+    ui_hit: Query<(&Hovered, Has<Pressed>), With<Button>>,
     mut steer: ResMut<Steer>,
     mut tap: ResMut<TapTarget>,
     mut stick: ResMut<Joystick>,
@@ -1528,7 +1528,7 @@ pub(crate) fn gather_steer(
 
     // 3) Tap-to-move — a fresh tap on the world (not the joystick zone, not a UI
     // button) sets a destination; we steer toward it until we arrive.
-    let ui_busy = ui_hit.iter().any(|i| *i != Interaction::None);
+    let ui_busy = ui_hit.iter().any(|(h, pressed)| h.get() || pressed);
     if !ui_busy {
         if let (Some((cam, cam_tf)), Some(zone)) = (cam_q.iter().next(), joy_zone) {
             for t in touches.iter_just_pressed() {
@@ -5595,43 +5595,37 @@ pub(crate) struct ActionHudWatchTap;
 
 /// Tapping the [V] chip watches the nearest fight — the touch twin of the key.
 pub(crate) fn action_hud_watch_tap(
-    q: Query<&Interaction, (Changed<Interaction>, With<ActionHudWatchTap>)>,
+    q: Query<(), (With<ActionHudWatchTap>, Added<Pressed>)>,
     net: NonSend<NetRes>,
 ) {
-    for interaction in &q {
-        if *interaction == Interaction::Pressed {
-            net.0.send(ClientCmd::WatchBattle);
-        }
+    if !q.is_empty() {
+        net.0.send(ClientCmd::WatchBattle);
     }
 }
 
 /// Tapping the [N] chip asks for the bench's temporary boon — the same thing the key does.
 pub(crate) fn action_hud_boon_tap(
-    q: Query<&Interaction, (Changed<Interaction>, With<ActionHudBoonTap>)>,
+    q: Query<(), (With<ActionHudBoonTap>, Added<Pressed>)>,
     net: NonSend<NetRes>,
     world: Res<Overworld>,
     session: Res<Session>,
     inv: Res<InventoryData>,
 ) {
-    for interaction in &q {
-        if *interaction == Interaction::Pressed {
-            ask_for_boon(&net.0, &world, &session, &inv);
-        }
+    if !q.is_empty() {
+        ask_for_boon(&net.0, &world, &session, &inv);
     }
 }
 
 /// Tapping the plate over your head does whatever [E] would, including stopping a channel.
 pub(crate) fn action_hud_tap(
-    q: Query<&Interaction, (Changed<Interaction>, With<ActionHudTap>)>,
+    q: Query<(), (With<ActionHudTap>, Added<Pressed>)>,
     net: NonSend<NetRes>,
     world: Res<Overworld>,
     session: Res<Session>,
     mut station: ResMut<StationUi>,
 ) {
-    for interaction in &q {
-        if *interaction == Interaction::Pressed {
-            do_interact(&net.0, &world, &session, &mut station);
-        }
+    if !q.is_empty() {
+        do_interact(&net.0, &world, &session, &mut station);
     }
 }
 
