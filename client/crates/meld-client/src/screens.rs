@@ -3,7 +3,8 @@
 //! Extracted from `main.rs` during the module reorg.
 
 
-use crate::legacy_ui::{Button, Interaction};
+use bevy::ui_widgets::Button;
+use bevy::ui::Pressed;
 use meld_client::glass;
 
 use meld_client::net::{self, ClientCmd};
@@ -425,14 +426,14 @@ pub(crate) fn edit_login_field(
 /// without this every keystroke on the login screen is discarded.
 #[allow(clippy::type_complexity)]
 pub(crate) fn join_field_click(
-    user: Query<&Interaction, (Changed<Interaction>, With<JoinUserField>)>,
-    pass: Query<&Interaction, (Changed<Interaction>, With<JoinPassField>)>,
+    user: Query<(), (With<JoinUserField>, Added<Pressed>)>,
+    pass: Query<(), (With<JoinPassField>, Added<Pressed>)>,
     mut login: ResMut<LoginFocus>,
 ) {
-    if user.iter().any(|i| *i == Interaction::Pressed) {
+    if !user.is_empty() {
         login.0 = Some(0);
     }
-    if pass.iter().any(|i| *i == Interaction::Pressed) {
+    if !pass.is_empty() {
         login.0 = Some(1);
     }
 }
@@ -1215,16 +1216,13 @@ pub(crate) fn render_lobby(
 /// entry, which stays on the keyboard).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lobby_buttons(
-    q: Query<(&Interaction, &LobbyButton), Changed<Interaction>>,
+    q: Query<&LobbyButton, Added<Pressed>>,
     net: NonSend<NetRes>,
     session: Res<Session>,
     mut lobby: ResMut<LobbyData>,
     mut next: ResMut<NextState<Screen>>,
 ) {
-    for (interaction, btn) in &q {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &q {
         match btn.0 {
             LobbyAct::Create => {
                 net.0.send(ClientCmd::LobbyCreate {
@@ -1419,15 +1417,12 @@ pub(crate) fn ended_input(
 
 /// Tap handler for the Ended screen buttons — same effects as [`ended_input`].
 pub(crate) fn ended_buttons(
-    q: Query<(&Interaction, &EndedButton), Changed<Interaction>>,
+    q: Query<&EndedButton, Added<Pressed>>,
     mut session: ResMut<Session>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    for (interaction, btn) in &q {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    for btn in &q {
         match btn.0 {
             EndedAct::Continue => {
                 session.channeling = false;

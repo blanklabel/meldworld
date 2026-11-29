@@ -13,8 +13,6 @@ default-run = "meld-client"
 # `webp` decodes the login screen's baked backdrop frames. It is NOT `jpeg`
 # because every zune-jpeg 0.5.x fails to build on the current rustc.
 bevy = { version = "0.20", features = ["mp3", "webp"] }
-# Not re-exported by Bevy, and must stay on the same version Bevy uses.
-accesskit = "0.24"
 # Networking: ewebsock for the
 # realtime WebSocket, ehttp for the auth HTTP calls. Both are poll/callback based
 # and need no tokio, which keeps the client off the server's async stack.

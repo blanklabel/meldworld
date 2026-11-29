@@ -4334,7 +4334,6 @@ dependencies = [
 name = "meld-client"
 version = "0.1.0"
 dependencies = [
- "accesskit",
  "bevy",
  "bevy_ecs_tilemap",
  "bevy_embedded_assets",

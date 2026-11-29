@@ -414,6 +414,7 @@ pub fn spawn_camera(commands: &mut Commands, look: &Look, initial: Transform) ->
         Msaa::Off,
         bevy::core_pipeline::oit::OrderIndependentTransparencySettings::default(),
         bevy::anti_alias::fxaa::Fxaa::default(),
+        bevy::ui::picking_backend::UiPickingCamera,
     ));
     // **THE DEPTH PREPASS, AND WHY IT IS SAFE NOW.** A prepass was added once for
     // `bevy_water` and it BROKE THE MAZE: `GroundBiome` displaces the ground into rolling

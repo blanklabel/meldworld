@@ -4,7 +4,8 @@
 //! server) so a returning player never sees a one-frame flash of first-timer
 //! UI while their real "already seen it" flags are still in flight.
 
-use crate::legacy_ui::{Button, Interaction};
+use bevy::ui_widgets::Button;
+use bevy::ui::Pressed;
 use meld_client::glass;
 use meld_client::net::{ClientCmd, Net};
 
@@ -237,14 +238,14 @@ fn tour_back(tutorial: &mut Tutorial) {
 pub(crate) fn tour_buttons(
     mut tutorial: ResMut<Tutorial>,
     net: NonSend<NetRes>,
-    advance_q: Query<&Interaction, (With<TourAdvanceBtn>, Changed<Interaction>)>,
-    back_q: Query<&Interaction, (With<TourBackBtn>, Changed<Interaction>)>,
+    advance_q: Query<(), (With<TourAdvanceBtn>, Added<Pressed>)>,
+    back_q: Query<(), (With<TourBackBtn>, Added<Pressed>)>,
 ) {
-    if advance_q.iter().any(|i| *i == Interaction::Pressed) {
+    if !advance_q.is_empty() {
         tour_advance(&mut tutorial, &net.0);
         return;
     }
-    if back_q.iter().any(|i| *i == Interaction::Pressed) {
+    if !back_q.is_empty() {
         tour_back(&mut tutorial);
     }
 }
@@ -270,9 +271,9 @@ pub(crate) fn tour_keyboard(
 /// Toggles the "don't show this tutorial again" checkbox.
 pub(crate) fn tour_checkbox_click(
     mut tutorial: ResMut<Tutorial>,
-    q: Query<&Interaction, (With<TourSkipCheckbox>, Changed<Interaction>)>,
+    q: Query<(), (With<TourSkipCheckbox>, Added<Pressed>)>,
 ) {
-    if q.iter().any(|i| *i == Interaction::Pressed) {
+    if !q.is_empty() {
         // `render_town_tour` rebuilds every frame regardless, so this flips
         // the checkbox glyph on the very next frame without any extra signal.
         tutorial.skip_checked = !tutorial.skip_checked;
@@ -296,7 +297,7 @@ pub(crate) fn first_run_popup(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     mut tutorial: ResMut<Tutorial>,
-    dismiss_q: Query<&Interaction, (With<FirstRunDismissBtn>, Changed<Interaction>)>,
+    dismiss_q: Query<(), (With<FirstRunDismissBtn>, Added<Pressed>)>,
     root_q: Query<Entity, With<FirstRunPopupRoot>>,
 ) {
     // Same rule as the town tour above, and the same predicate: autoplay takes no
@@ -314,7 +315,7 @@ pub(crate) fn first_run_popup(
     let dismiss = keys.just_pressed(KeyCode::Space)
         || keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(KeyCode::Escape)
-        || dismiss_q.iter().any(|i| *i == Interaction::Pressed);
+        || !dismiss_q.is_empty();
     if dismiss {
         tutorial.show_run_popup = false;
         for e in &root_q {
@@ -445,8 +446,8 @@ pub(crate) fn dungeon_explain_card(
     mut tutorial_run: ResMut<TutorialRun>,
     scene: Res<crate::world_render::DungeonSceneRes>,
     mut was_active: Local<bool>,
-    keep_q: Query<&Interaction, (With<TutorialKeepGoingBtn>, Changed<Interaction>)>,
-    town_q: Query<&Interaction, (With<TutorialGoTownBtn>, Changed<Interaction>)>,
+    keep_q: Query<(), (With<TutorialKeepGoingBtn>, Added<Pressed>)>,
+    town_q: Query<(), (With<TutorialGoTownBtn>, Added<Pressed>)>,
     root_q: Query<Entity, With<TutorialExplainRoot>>,
 ) {
     let just_entered = scene.active && !*was_active;
@@ -466,8 +467,8 @@ pub(crate) fn dungeon_explain_card(
     let keep = keys.just_pressed(KeyCode::Space)
         || keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(KeyCode::Escape)
-        || keep_q.iter().any(|i| *i == Interaction::Pressed);
-    let go_town = town_q.iter().any(|i| *i == Interaction::Pressed);
+        || !keep_q.is_empty();
+    let go_town = !town_q.is_empty();
     if keep || go_town {
         if go_town {
             net.0.send(ClientCmd::TownPortal);
@@ -532,7 +533,7 @@ pub(crate) fn chest_explain_card(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     mut tutorial_run: ResMut<TutorialRun>,
-    dismiss_q: Query<&Interaction, (With<ChestExplainDismissBtn>, Changed<Interaction>)>,
+    dismiss_q: Query<(), (With<ChestExplainDismissBtn>, Added<Pressed>)>,
     root_q: Query<Entity, With<ChestExplainRoot>>,
 ) {
     if !tutorial_run.chest_explain {
@@ -544,7 +545,7 @@ pub(crate) fn chest_explain_card(
     let dismiss = keys.just_pressed(KeyCode::Space)
         || keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(KeyCode::Escape)
-        || dismiss_q.iter().any(|i| *i == Interaction::Pressed);
+        || !dismiss_q.is_empty();
     if dismiss {
         tutorial_run.chest_explain = false;
         for e in &root_q {
@@ -632,9 +633,9 @@ pub(crate) fn exit_tutorial_click(
     net: NonSend<NetRes>,
     mut tutorial_run: ResMut<TutorialRun>,
     backpack: Res<RunBackpack>,
-    q: Query<&Interaction, (With<ExitTutorialBtn>, Changed<Interaction>)>,
+    q: Query<(), (With<ExitTutorialBtn>, Added<Pressed>)>,
 ) {
-    if q.iter().any(|i| *i == Interaction::Pressed) && backpack.count("town_portal") > 0 {
+    if !q.is_empty() && backpack.count("town_portal") > 0 {
         net.0.send(ClientCmd::TownPortal);
         tutorial_run.step = None;
     }

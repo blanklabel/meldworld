@@ -4,7 +4,9 @@
 //! here is every page that is a LIST — skills, items, targets, a Psyker's manifestations.
 //! Extracted from `main.rs` during the module reorg.
 
-use crate::legacy_ui::{Button, Interaction};
+use bevy::ui_widgets::Button;
+use bevy::picking::hover::Hovered;
+use bevy::ui::Pressed;
 use std::collections::{HashMap, HashSet};
 
 use bevy::input::mouse::MouseWheel;
@@ -1336,7 +1338,7 @@ pub(crate) fn battle_click_target(
     touches: Res<Touches>,
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    ui_hit: Query<&Interaction, With<Button>>,
+    ui_hit: Query<(&Hovered, Has<Pressed>), With<Button>>,
     actors: Query<(&BattleActor, &GlobalTransform)>,
     backpack: Res<RunBackpack>,
     roster: Res<crate::PartyRoster>,
@@ -1365,7 +1367,7 @@ pub(crate) fn battle_click_target(
         point = Some(touch.position());
     }
     let Some(p) = point else { return };
-    if ui_hit.iter().any(|i| *i != Interaction::None) {
+    if ui_hit.iter().any(|(h, pressed)| h.get() || pressed) {
         return; // a UI button (the command window) — not the arena
     }
     // The tutorial's paced command-menu explainer swallows this path too — it
@@ -2221,18 +2223,12 @@ pub(crate) fn menu_click(
     roster: Res<crate::PartyRoster>,
     mut menu: ResMut<BattleMenu>,
     mut battle: ResMut<BattleData>,
-    rows: Query<(&Interaction, &MenuRow), Changed<Interaction>>,
+    pressed_rows: Query<&MenuRow, Added<Pressed>>,
+    hovered_rows: Query<(&Hovered, &MenuRow), Changed<Hovered>>,
     mut tutorial_run: ResMut<TutorialRun>,
 ) {
-    let mut pressed = None;
-    let mut hovered = None;
-    for (interaction, row) in &rows {
-        match *interaction {
-            Interaction::Pressed => pressed = Some(row.index),
-            Interaction::Hovered => hovered = Some(row.index),
-            Interaction::None => {}
-        }
-    }
+    let pressed = pressed_rows.iter().last().map(|row| row.index);
+    let hovered = hovered_rows.iter().filter(|(h, _)| h.get()).last().map(|(_, row)| row.index);
     // A press wins: it carries its own cursor move below, and the pointer is over the row
     // it is pressing anyway.
     if let Some(index) = hovered.filter(|_| pressed.is_none()) {
@@ -2256,16 +2252,14 @@ pub(crate) fn menu_click(
 pub(crate) fn party_select_click(
     mut menu: ResMut<BattleMenu>,
     mut battle: ResMut<BattleData>,
-    cells: Query<(&Interaction, &PartyCellButton), Changed<Interaction>>,
+    cells: Query<&PartyCellButton, Added<Pressed>>,
 ) {
     if menu.level != MenuLevel::Root {
         return;
     }
     let mut pick = None;
-    for (interaction, cell) in &cells {
-        if *interaction == Interaction::Pressed {
-            pick = Some(cell.id.clone());
-        }
+    for cell in &cells {
+        pick = Some(cell.id.clone());
     }
     if let Some(id) = pick {
         if battle.your_ids.contains(&id) && battle.alive(&id) && commandable(&battle, &id) {
@@ -2281,7 +2275,7 @@ pub(crate) fn party_select_click(
 /// a LIST: a Psyker's root, and Skill/Item/Target/Revoke for everybody. A martial hero's root
 /// is the arc around its own body and is drawn by `battle_radial`, which this stands down for.
 /// The panel is rebuilt only when its signature (shown? · which hero · which page)
-/// changes, so button `Interaction` survives across frames within one state.
+/// changes, so a button's `Pressed`/`Hovered` survives across frames within one state.
 pub(crate) fn rebuild_command_menu(
     mut commands: Commands,
     battle: Res<BattleData>,
@@ -2298,7 +2292,7 @@ pub(crate) fn rebuild_command_menu(
     // to decay naturally, since `battle.active` isn't cleared until the NEXT battle
     // starts and would otherwise keep Attack/Flee live and clickable on top of the
     // summary. Hiding the WINDOW is also what stops `menu_click`: with no rows spawned
-    // there is no `Interaction` to press, so the click path needs no guard of its own.
+    // there is no button to press, so the click path needs no guard of its own.
     // ⚠️ **AND THE TARGET PAGE DRAWS NOTHING AT ALL.** Aiming is done on the bodies now
     // (`highlight_target`): every legal target wears an orb in the order's own colour and the
     // cursor's one burns brightest. The panel it replaces was a column of
@@ -2529,8 +2523,8 @@ pub(crate) fn rebuild_command_menu(
                             for (i, (label, row_enabled, cost)) in rows.iter().enumerate() {
                                 // Greyed out AND non-interactive: a skill the hero can't
                                 // currently afford (or a spent once-per-battle call) has
-                                // no `Button`, so it never receives `Interaction` at
-                                // all — clicking it is structurally impossible, and
+                                // no `Button`, so it is never `Pickable` and never
+                                // pressed — clicking it is structurally impossible, and
                                 // `select_entry` refuses it too (keyboard Enter/digits).
                                 let row_enabled = *row_enabled;
                                 let text_color =
@@ -2704,14 +2698,14 @@ fn battle_intro_advance(tutorial_run: &mut TutorialRun) {
 /// Next/Skip clicks.
 pub(crate) fn battle_intro_buttons(
     mut tutorial_run: ResMut<TutorialRun>,
-    next_q: Query<&Interaction, (With<BattleIntroNextBtn>, Changed<Interaction>)>,
-    skip_q: Query<&Interaction, (With<BattleIntroSkipBtn>, Changed<Interaction>)>,
+    next_q: Query<(), (With<BattleIntroNextBtn>, Added<Pressed>)>,
+    skip_q: Query<(), (With<BattleIntroSkipBtn>, Added<Pressed>)>,
 ) {
-    if skip_q.iter().any(|i| *i == Interaction::Pressed) {
+    if !skip_q.is_empty() {
         tutorial_run.battle_intro = None;
         return;
     }
-    if next_q.iter().any(|i| *i == Interaction::Pressed) {
+    if !next_q.is_empty() {
         battle_intro_advance(&mut tutorial_run);
     }
 }
@@ -2735,15 +2729,13 @@ pub(crate) fn battle_intro_keyboard(
 /// Toggle auto-battle from its tap button (the keyboard [T] path is
 /// `auto_battle_toggle`). Marks the command menu dirty so the label rebuilds.
 pub(crate) fn auto_battle_click(
-    q: Query<&Interaction, (With<AutoBattleButton>, Changed<Interaction>)>,
+    q: Query<(), (With<AutoBattleButton>, Added<Pressed>)>,
     mut auto: ResMut<AutoBattle>,
     mut menu: ResMut<BattleMenu>,
 ) {
-    for interaction in &q {
-        if *interaction == Interaction::Pressed {
-            auto.0 = !auto.0;
-            menu.dirty = true;
-        }
+    if !q.is_empty() {
+        auto.0 = !auto.0;
+        menu.dirty = true;
     }
 }
 
@@ -2754,7 +2746,7 @@ pub(crate) fn style_command_menu(
     // The arc around the acting hero styles itself (`battle_radial::style_radial`): its chips
     // stand over the fight rather than inside a panel, so they may never fall to transparent.
     mut rows: Query<
-        (&MenuRow, &Interaction, &mut BackgroundColor),
+        (&MenuRow, &Hovered, Has<Pressed>, &mut BackgroundColor),
         Without<crate::battle_radial::RadialChip>,
     >,
 ) {
@@ -2765,11 +2757,11 @@ pub(crate) fn style_command_menu(
     } else {
         Color::NONE
     };
-    for (row, interaction, mut bg) in &mut rows {
+    for (row, hovered, pressed, mut bg) in &mut rows {
         let selected = row.index == menu.cursor;
-        *bg = BackgroundColor(if *interaction == Interaction::Pressed || selected {
+        *bg = BackgroundColor(if pressed || selected {
             glass::ACTIVE // translucent gold selection
-        } else if *interaction == Interaction::Hovered {
+        } else if hovered.get() {
             Color::srgba(0.5, 0.6, 0.9, 0.25)
         } else {
             base
@@ -3554,9 +3546,9 @@ pub(crate) struct AllyCollapseBtn;
 /// Flip [`AllyPanel::collapsed`] when the ally box header is clicked.
 pub(crate) fn ally_collapse_click(
     mut panel: ResMut<AllyPanel>,
-    btn: Query<&Interaction, (Changed<Interaction>, With<AllyCollapseBtn>)>,
+    btn: Query<(), (With<AllyCollapseBtn>, Added<Pressed>)>,
 ) {
-    if btn.iter().any(|i| *i == Interaction::Pressed) {
+    if !btn.is_empty() {
         panel.collapsed = !panel.collapsed;
     }
 }

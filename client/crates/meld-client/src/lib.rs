@@ -11,7 +11,6 @@
 
 pub mod glass;
 pub mod hd2d;
-pub mod legacy_ui;
 pub mod net;
 
 // The self-contained QA/demo build boots the server in-process; see the module.

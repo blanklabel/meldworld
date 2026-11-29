@@ -29,7 +29,9 @@
 //! altogether, which retires the worst reading of that hazard rather than guarding it twice.
 //! Every chip carries its own letter key, so a direct press is never hidden.
 
-use crate::legacy_ui::{Button, Interaction};
+use bevy::ui_widgets::Button;
+use bevy::picking::hover::Hovered;
+use bevy::ui::Pressed;
 use bevy::asset::Asset;
 use bevy::light::NotShadowCaster;
 use bevy::reflect::TypePath;
@@ -447,16 +449,16 @@ pub(crate) const CHIP_BASE: Color = Color::srgba(0.04, 0.05, 0.09, 0.84);
 /// so both the cursor and the hover are drawn by `command_wheel.wesl`. This only tells it
 /// which wedge the pointer found.
 pub(crate) fn style_radial(
-    chips: Query<(&WheelLabel, &Interaction), With<RadialChip>>,
+    chips: Query<(&WheelLabel, &Hovered, Has<Pressed>), With<RadialChip>>,
     mut mats: ResMut<Assets<CommandWheel>>,
     disc: Query<&MeshMaterial3d<CommandWheel>, With<CommandWheelDisc>>,
 ) {
     let over = chips
         .iter()
-        .find(|(_, i)| matches!(**i, Interaction::Hovered | Interaction::Pressed))
+        .find(|(_, h, pressed)| h.get() || *pressed)
         // +1 for the same reason the cursor is shifted: the shader counts SECTORS, and
         // sector 0 is the empty front.
-        .map(|(l, _)| (l.wedge + 1) as f32)
+        .map(|(l, ..)| (l.wedge + 1) as f32)
         .unwrap_or(-1.0);
     let Ok(mat) = disc.single() else { return };
     if let Some(mut m) = mats.get_mut(&mat.0) {
