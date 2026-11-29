@@ -104,19 +104,6 @@ async fn dive(heroes: usize, budget: Duration) -> Dive {
     let ticket = login["realtime_ticket"].as_str().unwrap().to_string();
     let player_id = login["player"]["player_id"].as_str().unwrap().to_string();
 
-    // Grant the party SLOTS this dive is meant to test. Party size is the slots an
-    // account has EARNED, capped by `party_size_per_player` — raising the cap alone
-    // leaves a fresh account fielding one hero, which is the whole arc collapsed.
-    if heroes > 1 {
-        let db = meld_db::Db::connect(&std::env::var("MELD_DATABASE_URL").unwrap(), 4)
-            .await
-            .unwrap();
-        let keys: Vec<String> = (2..=heroes).map(|n| format!("party_slot_{n}")).collect();
-        db.grant_unlocks(uuid::Uuid::parse_str(&player_id).unwrap(), &keys)
-            .await
-            .unwrap();
-    }
-
     let (mut ws, _) = connect_async(format!("ws://{addr}/v1/realtime")).await.unwrap();
     let mut seq = 1u32;
     let mut input_seq = 0u32;
@@ -131,7 +118,7 @@ async fn dive(heroes: usize, budget: Duration) -> Dive {
     let balance_ref = meld_balance::Balance::load_default().unwrap();
     let mut nav = meld_qa::Nav::default();
     let mut in_battle = false;
-    let mut my_c = String::new();
+    let mut mine: Vec<String> = Vec::new();
     let mut bid = String::new();
     let mut out = Dive {
         heroes,
@@ -163,7 +150,13 @@ async fn dive(heroes: usize, budget: Duration) -> Dive {
                 let v: Value = serde_json::from_str(&t).unwrap();
                 match v["type"].as_str().unwrap_or("") {
                     "session.authenticated" => {
-                        ws.send(Message::Text(json!({"type":"run.enter_maze","seq":seq,"ts":0,"payload":{"tutorial":true}}).to_string())).await.unwrap();
+                        // ⚠️ THE PARTY IS NAMED. A tutorial dive sizes its party from the
+                        // classes the client asks for, not from the account's earned slots,
+                        // so asking for none fields ONE hero at every size and the arc
+                        // compares a lone hero with itself. Explorers throughout, so the
+                        // sizes differ only in how many heroes stand in the fight.
+                        let party = vec!["explorer"; heroes];
+                        ws.send(Message::Text(json!({"type":"run.enter_maze","seq":seq,"ts":0,"payload":{"tutorial":true,"party":party}}).to_string())).await.unwrap();
                         seq += 1;
                     }
                     "world.snapshot" => nav.observe(&v["payload"], &player_id),
@@ -183,12 +176,28 @@ async fn dive(heroes: usize, budget: Duration) -> Dive {
                     "battle.started" => {
                         in_battle = true;
                         fight_started = Some(Instant::now());
-                        my_c = v["payload"]["your_combatant_id"].as_str().unwrap_or_default().to_string();
-                        bid = v["payload"]["battle_id"].as_str().unwrap_or_default().to_string();
+                        let p = &v["payload"];
+                        mine = p["your_combatant_ids"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|c| c.as_str().map(str::to_string))
+                            .collect();
+                        if mine.is_empty() {
+                            mine.extend(p["your_combatant_id"].as_str().map(str::to_string));
+                        }
+                        bid = p["battle_id"].as_str().unwrap_or_default().to_string();
                     }
+                    // ⚠️ EVERY HERO GETS ITS OWN ORDER. An order with no actor commands only the
+                    // first hero, so a bot that names none fights a party of four as one hero
+                    // plus three sitting out their 15s auto-act window — a lone hero's pace,
+                    // which makes "a full party's fights are shorter" a coin flip on load.
                     "battle.turn_ready"
-                        if v["payload"]["combatant_id"].as_str() == Some(my_c.as_str()) =>
+                        if v["payload"]["combatant_id"]
+                            .as_str()
+                            .is_some_and(|c| mine.iter().any(|m| m == c)) =>
                     {
+                        let actor = v["payload"]["combatant_id"].as_str().unwrap_or_default().to_string();
                         // Name the target. An attack with an empty `target_ids` is
                         // REJECTED, and a rejected order is not a fast no-op: the hero
                         // keeps its turn until the 15s auto-act window expires, so a
@@ -202,7 +211,8 @@ async fn dive(heroes: usize, budget: Duration) -> Dive {
                             .to_string();
                         ws.send(Message::Text(json!({"type":"battle.submit_action","seq":seq,"ts":0,
                             "payload":{"battle_id":bid,"action_id":uuid::Uuid::new_v4().to_string(),
-                                       "action":"attack","skill_kind":null,"item_id":null,"target_ids":[target]}
+                                       "action":"attack","actor_combatant_id":actor,
+                                       "skill_kind":null,"item_id":null,"target_ids":[target]}
                         }).to_string())).await.unwrap();
                         seq += 1;
                     }
