@@ -14744,9 +14744,9 @@ mod tests {
         arena.monsters.truncate(2);
         // Force a hostile pair adjacent: an aggressive attacker vs a weak rival.
         // Widen both area bounds so neither is snapped back to its home area.
-        for k in 0..2 {
-            arena.monsters[k].area_min_x = f64::NEG_INFINITY;
-            arena.monsters[k].area_max_x = f64::INFINITY;
+        for m in arena.monsters.iter_mut().take(2) {
+            m.area_min_x = f64::NEG_INFINITY;
+            m.area_max_x = f64::INFINITY;
         }
         arena.monsters[0].faction = "beast".to_string();
         arena.monsters[0].aggression = "aggressive".to_string();
@@ -14777,9 +14777,9 @@ mod tests {
         let mut arena = Arena::generate(b, 5, true);
         assert!(arena.monsters.len() >= 2);
         arena.monsters.truncate(2);
-        for k in 0..2 {
-            arena.monsters[k].area_min_x = f64::NEG_INFINITY;
-            arena.monsters[k].area_max_x = f64::INFINITY;
+        for m in arena.monsters.iter_mut().take(2) {
+            m.area_min_x = f64::NEG_INFINITY;
+            m.area_max_x = f64::INFINITY;
         }
         arena.monsters[0].faction = "beast".to_string();
         arena.monsters[0].aggression = "passive".to_string();
@@ -14905,8 +14905,8 @@ mod tests {
         let mut arena = a_lone_hostile_pair(&b);
         // Big pools and 1-damage blows, so the only thing that could move the HP up is
         // the regen and the only thing that could move it down is the skirmish.
-        for k in 0..2 {
-            arena.monsters[k].hp = arena.monsters[k].max_hp / 2;
+        for m in arena.monsters.iter_mut().take(2) {
+            m.hp = m.max_hp / 2;
         }
         let before: i32 = arena.monsters.iter().map(|m| m.hp).sum();
         // ⚠️ That a clash HAPPENED, not that one is still live at the end of an arbitrary
