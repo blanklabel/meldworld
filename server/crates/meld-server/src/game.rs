@@ -14862,8 +14862,10 @@ mod dungeon_entrance_tests {
     /// Driven through the real `stream_dungeon_entrances` + `snapshot_msgs` rather than a
     /// hand-built entity, and with the REAL `dungeon_spawn_chance` — a forced 1.0 would
     /// prove the plumbing while saying nothing about whether a world produces one. Seed 99
-    /// is pinned because it is measured to place `bleak_falls_barrow` at d1339, 16 units
-    /// off `route_point_at(1339)`, so a party that starts there is standing next to it.
+    /// is pinned because it is measured to place entrances by d1400. WHERE they land is not
+    /// pinned: the world is shaped with `sin` and `cos`, which answer slightly differently on
+    /// each platform, so a depth that is next to a door on Windows is nowhere near one on
+    /// Linux. The player is stood beside whichever door the world placed.
     #[test]
     fn a_rolled_entrance_reaches_the_players_snapshot() {
         let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
@@ -14878,9 +14880,6 @@ mod dungeon_entrance_tests {
         }
         w.run.add_party(vec![("p1".into(), "p1".into(), CharacterClass::Explorer, "r1".into())]);
         w.arena.add_avatar("p1".into(), 5.0);
-        // Stand the player where a party starting at this depth lands.
-        let at = w.arena.route_point_at(1339.0);
-        w.arena.avatar_mut("p1").expect("avatar").position = at;
         // The real streaming pass — entrances are placed inside the world tick.
         let _ = w.tick();
         assert!(
@@ -14888,6 +14887,8 @@ mod dungeon_entrance_tests {
             "seed 99 streamed to d1339 placed no dungeon entrance at all — the roll or the \
              biome pool is broken upstream of the wire"
         );
+        let door = w.entrances[0].position;
+        w.arena.avatar_mut("p1").expect("avatar").position = door;
         let tags: Vec<String> = w
             .snapshot_msgs()
             .iter()
