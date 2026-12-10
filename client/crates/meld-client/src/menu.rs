@@ -254,6 +254,33 @@ pub(crate) struct PaneButton {
 #[derive(Component)]
 pub(crate) struct MainMenuRoot;
 
+/// Column one, which has room under the nav rows for the guided dive's instruction.
+#[derive(Component)]
+pub(crate) struct MenuNavColumn;
+
+/// Above the HUD and the guided dive's coaching, below the cards that want an answer.
+const MENU_Z: i32 = 500;
+
+/// Shut the menu on leaving the overworld. Nothing that draws or closes it runs on the
+/// battle screen, so a menu left open when a creature arrived stayed over the fight with
+/// no way out.
+pub(crate) fn close_menu(
+    mut commands: Commands,
+    mut overlay: ResMut<Overlay>,
+    mut picker: ResMut<EquipPicker>,
+    mut rename: ResMut<HeroRename>,
+    roots: Query<Entity, Or<(With<MainMenuRoot>, With<crate::overlays::GearTooltipRoot>)>>,
+) {
+    overlay.kind = None;
+    picker.category = None;
+    // A rename left open swallows every menu key once the menu is gone.
+    rename.slot = None;
+    rename.buffer.clear();
+    for e in &roots {
+        commands.entity(e).despawn();
+    }
+}
+
 /// The hero rows column two's Party pane shows: the live run's roster when there is
 /// one, else the account's saved names (browsing from town between dives).
 fn party_lines(roster: &PartyRoster, names: &AccountHeroNames) -> Vec<meld_client::net::HeroLine> {
@@ -501,12 +528,12 @@ pub(crate) fn render_main_menu(
     let depth = menu.depth();
 
     commands
-        .spawn((MainMenuRoot, glass::scrim()))
+        .spawn((MainMenuRoot, GlobalZIndex(MENU_Z), glass::scrim()))
         .with_children(|root| {
             root.spawn(glass::columns()).with_children(|cols| {
                 // ---- column one: the nav. Always present, so you can always see
                 // where you are and step back out.
-                cols.spawn(glass::column(glass::COL_NAV)).with_children(|nav| {
+                cols.spawn((MenuNavColumn, glass::column(glass::COL_NAV))).with_children(|nav| {
                     nav.spawn(glass::text("MENU", 26.0, glass::TITLE));
                     nav.spawn(glass::divider());
                     for (i, s) in visible_sections(&unlocks.owned).iter().enumerate() {
@@ -1279,7 +1306,16 @@ fn explored_map(
         }
         for ((cx, cy), what) in &explored.seen {
             let (x, y) = (*cx as f32 * MAP_CELL, *cy as f32 * MAP_CELL);
-            plot(panel, x, y, (step * 1.6).max(5.0), landmark_color(*what));
+            if *what == crate::overworld::Landmark::Entrance {
+                // Held wholly inside the panel: a door at the edge of the walked ground
+                // would otherwise be cut in half.
+                let wide = (step * 2.4).clamp(12.0, 18.0);
+                let (px, py) = map_to_px(x, y, bounds, W, H);
+                let (px, py) = (px.clamp(wide, W - wide), py.clamp(wide, H - wide));
+                crate::overworld::spawn_entrance_icon(panel, px, py, wide);
+            } else {
+                plot(panel, x, y, (step * 1.6).max(5.0), landmark_color(*what));
+            }
         }
         let (hx, hy) = explored.here;
         plot(panel, hx, hy, (step * 1.8).max(7.0), Color::WHITE);
@@ -1300,7 +1336,10 @@ pub(crate) fn map_legend(
     if perks.0.explorer_map >= 3 {
         plots.push("nodes");
     }
-    if perks.0.shifter_dungeon_radius > 0.0 {
+    // A Shifter's, or one a practice dive has already put on the map.
+    let door_seen =
+        explored.seen.values().any(|l| *l == crate::overworld::Landmark::Entrance);
+    if perks.0.shifter_dungeon_radius > 0.0 || door_seen {
         plots.push("doors");
     }
     format!(
@@ -1373,11 +1412,12 @@ fn equipment_pane(
                 .with_children(|b| {
                     b.spawn(glass::text("Remove", 18.0, glass::TEXT));
                 });
+            let held = (inv.gear.as_slice(), run_gear.gear.as_slice());
             for g in category_gear(&inv.gear, cat, member, class) {
-                gear_row(col, g, member, GearSource::Vault, class, &inv.gear);
+                gear_row(col, g, member, GearSource::Vault, class, &inv.gear, held);
             }
             for g in category_gear(&run_gear.gear, cat, member, class) {
-                gear_row(col, g, member, GearSource::RunLoot, class, &run_gear.gear);
+                gear_row(col, g, member, GearSource::RunLoot, class, &run_gear.gear, held);
             }
             col.spawn((Button, PickerBackButton, glass::chip(false))).with_children(|b| {
                 b.spawn(glass::text("Back", 18.0, glass::DIM));
@@ -1494,9 +1534,15 @@ fn gear_row(
     class: Option<&str>,
     // Everything this hero could be wearing, so a two-hander knows what it displaces.
     worn_pool: &[GearLine],
+    // (Vault, this run's loot), for what the piece would be measured against.
+    held: (&[GearLine], &[GearLine]),
 ) {
     let blocked = gear_block_reason(g, class);
     let worn = g.equipped_hero_slot == Some(member);
+    let delta = blocked
+        .is_none()
+        .then(|| crate::overlays::gear_delta(g, member, class, held.0, held.1))
+        .flatten();
     col.spawn((
         Button,
         GearButton {
@@ -1523,6 +1569,10 @@ fn gear_row(
         ));
         if let Some(why) = blocked {
             b.spawn(glass::text(format!("   {why}"), 14.0, glass::WARN));
+        }
+        if let Some(delta) = delta {
+            let (words, color) = crate::overlays::delta_label(&g.slot, delta);
+            b.spawn(glass::text(format!("   {words}"), 14.0, color));
         }
     });
 }

@@ -3021,6 +3021,65 @@ pub(crate) fn terrain_height(x: f32, z: f32) -> f32 {
     deck_over(x, z, &bridges(), &ground_no_bridge)
 }
 
+/// **The ground at `(x, z)` as it is DRAWN** — what a sprite has to stand on to be seen.
+///
+/// [`terrain_height`] is the smooth surface. The mesh only samples it at the corners of
+/// [`GROUND_LOD`]'s finest cell and runs flat between them, so wherever the field creases
+/// inside a cell (the beach ramp around the hub does) the two disagree by more than a
+/// pickup is tall, and a node placed on the smooth one is under the ground.
+pub(crate) fn drawn_height(x: f32, z: f32) -> f32 {
+    on_lattice(x, z, GROUND_LOD[0].0, terrain_height)
+}
+
+/// `height` sampled on a `cell` lattice and interpolated across the triangle `(x, z)` is in,
+/// split on the same diagonal as [`ground_lod_mesh`].
+fn on_lattice(x: f32, z: f32, cell: f32, height: impl Fn(f32, f32) -> f32) -> f32 {
+    let (ix, iz) = ((x / cell).floor(), (z / cell).floor());
+    let (u, v) = (x / cell - ix, z / cell - iz);
+    let at = |dx: f32, dz: f32| height((ix + dx) * cell, (iz + dz) * cell);
+    if v >= u {
+        at(0.0, 0.0) * (1.0 - v) + at(0.0, 1.0) * (v - u) + at(1.0, 1.0) * u
+    } else {
+        at(0.0, 0.0) * (1.0 - u) + at(1.0, 0.0) * (u - v) + at(1.0, 1.0) * v
+    }
+}
+
+#[cfg(test)]
+mod drawn_ground_tests {
+    use super::*;
+
+    /// Reads the ground off the mesh itself, so the lattice and the diagonal cannot drift
+    /// apart from what is drawn.
+    #[test]
+    fn what_stands_on_the_ground_stands_on_the_triangle_that_is_drawn() {
+        // A surface with a crease inside a cell, like the one around the hub.
+        let field = |x: f32, z: f32| (x * 0.7).sin() * 3.0 + (z * 0.9 - x * 0.4).cos() * 2.0;
+        let mesh = ground_lod_mesh();
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|a| a.as_float3())
+            .expect("positions");
+        let indices: Vec<usize> = mesh.indices().expect("indices").iter().collect();
+        let cell = GROUND_LOD[0].0;
+        let mut checked = 0;
+        for tri in indices.chunks(3) {
+            let p: Vec<[f32; 3]> = tri.iter().map(|&i| positions[i]).collect();
+            if p.iter().any(|q| q[0].abs() > cell * 3.0 || q[2].abs() > cell * 3.0) {
+                continue;
+            }
+            // A point well inside the triangle, off its centre.
+            let w = [0.5, 0.3, 0.2];
+            let x: f32 = (0..3).map(|i| w[i] * p[i][0]).sum();
+            let z: f32 = (0..3).map(|i| w[i] * p[i][2]).sum();
+            let drawn: f32 = (0..3).map(|i| w[i] * field(p[i][0], p[i][2])).sum();
+            let got = on_lattice(x, z, cell, field);
+            assert!((got - drawn).abs() < 1e-3, "at ({x}, {z}): {got} against {drawn}");
+            checked += 1;
+        }
+        assert!(checked > 20);
+    }
+}
+
 /// **The ground at `(x, z)` with whatever span is overhead standing on it** — `natural`
 /// plus the deck, or `natural` where no span reaches.
 ///

@@ -13052,8 +13052,8 @@ mod deep_ladder_tests {
         }
 
         let mut b = field(3, 1);
-        for a in 0..3 {
-            b.fighters[a].hp = 10;
+        for f in b.fighters.iter_mut().take(3) {
+            f.hp = 10;
         }
         let before: Vec<i32> = (0..3).map(|a| b.fighters[a].atk).collect();
         cast(&mut b, "great_work", None);

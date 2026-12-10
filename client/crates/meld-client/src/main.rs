@@ -654,7 +654,9 @@ fn main() {
                 despawn::<tutorial::TutorialCaptionRoot>,
                 despawn::<tutorial::TutorialExplainRoot>,
                 despawn::<tutorial::ChestExplainRoot>,
+                despawn::<tutorial::EquippedCardRoot>,
                 despawn::<tutorial::ExitTutorialRoot>,
+                menu::close_menu,
             ),
         )
         .add_systems(
@@ -703,6 +705,19 @@ fn main() {
             Update,
             tutorial::render_tutorial_caption.run_if(in_state(Screen::Overworld)),
         )
+        // Not gated by screen: a fight starting is one of the ways the Equip step ends.
+        .add_systems(Update, tutorial::finish_equip_step)
+        .add_systems(Update, tutorial::follow_tutorial_fight)
+        // After every Update system's commands have landed, so it marks the buttons the
+        // menu has just rebuilt rather than the ones it is about to replace.
+        // Both edges are needed: layering is not part of Bevy's Prepare..Layout chain, so
+        // ordering against Prepare alone can still leave a new arrow drawn under the menu.
+        .add_systems(
+            PostUpdate,
+            tutorial::guide_equip
+                .before(bevy::ui::UiSystems::Prepare)
+                .before(bevy::ui::UiSystems::Stack),
+        )
         // The Shift's debris. Ungated by screen on purpose: a landing can arrive while the
         // party is in a fight or a dungeon, and an emitter that was never spawned because
         // the queue was drained on the wrong screen is a Shift that happened to nobody.
@@ -725,6 +740,7 @@ fn main() {
             (
                 tutorial::dungeon_explain_card,
                 tutorial::chest_explain_card,
+                tutorial::equipped_card,
                 tutorial::render_exit_tutorial_button,
                 tutorial::exit_tutorial_click,
             )
@@ -757,7 +773,7 @@ fn main() {
                 build_world_walls,
                 sync_chests,
                 // Grouped: Bevy's system tuples cap at 20 elements.
-                (pulse_collectibles, update_reach_halo),
+                (pulse_collectibles, glow_practice_nodes, update_reach_halo),
                 // Overworld class perks ("party sense").
                 update_explorer_lamp,
                 update_mob_nameplates,
@@ -1656,23 +1672,34 @@ enum TutorialStep {
     /// Covers both harvesting the starter node and opening the starter chest —
     /// see `TutorialRun::harvested`/`chest_opened` for which of the two is owed.
     Harvest,
+    /// Put the chest's weapon on, pointed through the menu one button at a time. Ends
+    /// when a piece of run loot is worn, on Skip, or when a fight starts anyway.
+    Equip,
+    /// It is on: the "Equipped!" card is up.
+    Equipped,
     Fight,
     Dungeon,
     /// The "What is a Dungeon?" card is up — expanded to also BE the
     /// walkthrough's completion moment (Keep going / Go back to town), so
     /// there is no separate "Done" step stacked after it.
     Explain,
+    /// "Keep going" was chosen: the player still has to get home and bank the haul.
+    Extract,
 }
 
-/// The first tutorial battle's paced, one-at-a-time Attack/Defend/Skill/Flee
-/// explainer — a sub-state of `TutorialStep::Fight`. Each step brightens its own chip on the
-/// arc around the acting hero (`battle_radial`), in place, rather than pointing at one.
+/// The first tutorial battle's paced, one-at-a-time explainer of the battle screen — a
+/// sub-state of `TutorialStep::Fight`. The four verb steps brighten their own chip on the arc
+/// around the acting hero (`battle_radial`), in place, rather than pointing at one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum BattleIntroStep {
+    TurnBar,
+    Rings,
     Attack,
     Defend,
     Skill,
     Flee,
+    Aim,
+    Auto,
 }
 
 #[derive(Resource, Default)]
@@ -1695,14 +1722,23 @@ struct TutorialRun {
     /// True once that explainer has been shown at all — never re-armed, so a
     /// LATER chest (e.g. the dungeon's own loot chest) doesn't show it again.
     chest_explained: bool,
+    /// This dive is a guided one. Unlike `step` it stays set after the walkthrough is
+    /// finished or exited, so the run-summary screen can still explain what was banked.
+    guided: bool,
+    /// A fight has been seen through on this dive, so there is none left to ask for.
+    fought: bool,
 }
 
 impl TutorialRun {
-    /// Arm the Fight step and its battle-intro walkthrough together — the two
-    /// always begin in lockstep, so every call site sets them as one unit.
+    /// Arm the Fight step and its battle-intro walkthrough together. A creature can get
+    /// there before the walkthrough does, and then the next step is the one after it.
     fn arm_fight(&mut self) {
-        self.step = Some(TutorialStep::Fight);
-        self.battle_intro = Some(BattleIntroStep::Attack);
+        if self.fought {
+            self.step = Some(TutorialStep::Dungeon);
+        } else {
+            self.step = Some(TutorialStep::Fight);
+            self.battle_intro = Some(BattleIntroStep::TurnBar);
+        }
     }
 }
 
@@ -2505,8 +2541,12 @@ struct EndInfo {
     banked: usize,
     /// Chits banked (extracted) or forfeited (died) with this run.
     chits: i64,
-    /// Count of red-chest gear banked to the Vault on extraction.
+    /// Count of gear pieces banked to the Vault on extraction.
     gear: usize,
+    /// What was banked (gear name or item kind, count), listed after a guided dive.
+    haul: Vec<(String, i32)>,
+    /// The run that ended was a guided dive.
+    guided: bool,
     /// What the last fight cost in gear durability, `(hero name, points, ephemeral pieces
     /// burned)` per hero that fell (GR-2). Shown on the DEATH screen above all: a wipe is
     /// where the bill is largest, so it is where the player most needs to see it.

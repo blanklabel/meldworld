@@ -41,9 +41,12 @@ jobs:
   # locally and most of its tests sweep every biome and every seed, so widening the world
   # widens them: six biomes to eleven took the local suite 831s -> 949s. It needs no Bevy
   # build deps and no client cache.
+  #
+  # 120 minutes: green runs reached 62-69, then one was cut off at 75 with its last group of
+  # world tests still going. Faster tests are the better answer than raising this again.
   server:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 

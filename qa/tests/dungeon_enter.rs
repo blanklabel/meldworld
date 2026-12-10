@@ -28,6 +28,12 @@ async fn start_server() -> String {
     // This test is about what happens INSIDE a dungeon, not where doors are allowed
     // to be, so it opts out of the hub exclusion that keeps them off the doorstep.
     balance.worldgen.dungeon_min_distance = 0.0;
+    // No fights. The bot only walks: a creature on the road starts a fight it never takes a
+    // turn in, and it dies before it reaches a door.
+    balance.world.touch_radius_tiles = -1.0;
+    // No side trails. A door anchors on one whenever there is one, and the bot walks only
+    // the clear path, so without this it passes the door and never gets in.
+    balance.worldgen.web_trails_per_area = 0.0;
     let balance = Arc::new(balance);
     let config = meld_server::Config {
         bind_addr: "127.0.0.1:0".to_string(),

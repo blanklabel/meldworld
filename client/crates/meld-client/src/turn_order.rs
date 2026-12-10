@@ -427,7 +427,7 @@ pub(crate) fn punch_alpha_at(u: f32) -> f32 {
 /// How hard the impact is flashing, `age01` through. It exists only across the hitstop.
 pub(crate) fn punch_flash(age01: f32) -> f32 {
     let a = age01.clamp(0.0, 1.0);
-    if a < PUNCH_ARRIVE || a > PUNCH_ARRIVE + PUNCH_HOLD {
+    if !(PUNCH_ARRIVE..=PUNCH_ARRIVE + PUNCH_HOLD).contains(&a) {
         return 0.0;
     }
     let k = (a - PUNCH_ARRIVE) / PUNCH_HOLD;

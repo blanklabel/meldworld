@@ -870,6 +870,9 @@ insured_power_mult = 1.15
 # [TUNABLE]
 durability_loss_per_fall = 30
 gear_atk_per_tier = 3.0
+# Attack on the weapon in the guided dive's chest. It has to beat the +3 blade a new
+# account starts with, or putting it on teaches nothing. Extracting banks it. [TUNABLE]
+tutorial_chest_atk = 5
 gear_atk_jitter = 0.4
 # The MEAN durability of a rolled piece, jittered per drop. With the loss above, 80
 # is ~3 deaths (2 on a poor roll, 4 on a good one) — which is the intended feel: a
@@ -1748,6 +1751,11 @@ monster_spacing_jitter = 0.45    # ± fraction on each gap
 lateral_jitter = 0.4             # creature y offset from the corridor centre-line
                                  # (kept < touch_radius so an east walk still meets it)
 first_monster_x = 8.0            # the single tutorial creature (area 0) sits here
+# The tutorial's first node and chest, one each side of the walk to that creature [TUNABLE].
+# Sideways is bent into the fan: at 4 ahead, 3 aside left them ~2 tiles apart, on top of
+# each other. At 5 and 9 they are ~7 apart.
+tutorial_pickup_ahead = 5.0
+tutorial_pickup_lateral = 9.0
 first_area_portal_gap = 6.0      # area 0's portal is this far past that creature (→ x=14)
 portal_setback = 3.0             # a portal sits this many tiles before an area's end
 world_margin = 10.0              # walkable distance past the final portal

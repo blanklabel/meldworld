@@ -3377,7 +3377,7 @@ impl Db {
         match &self.backend {
             Backend::Pg(pool) => {
                 let rows = sqlx::query(
-                    "SELECT equipped_hero_slot, atk_bonus, def_bonus, spd_bonus, class_key, max_durability, damage_modifiers, slot, family, armor_weight, affixes, unique_key, set_key FROM gear
+                    "SELECT equipped_hero_slot, tier, atk_bonus, def_bonus, spd_bonus, class_key, max_durability, damage_modifiers, slot, family, armor_weight, affixes, unique_key, set_key FROM gear
                      WHERE owner_player_id = $1 AND equipped_hero_slot IS NOT NULL",
                 )
                 .bind(player_id)
@@ -3400,32 +3400,20 @@ impl Db {
                     ) {
                         let hero_class = hero_classes.get(slot as usize).cloned();
                         if let Some(b) = bonuses.get_mut(slot as usize) {
-                            b.atk += row.get::<i32, _>("atk_bonus");
-                            b.def += row.get::<i32, _>("def_bonus");
-                            b.spd += row.get::<i32, _>("spd_bonus");
-                            append_modifier_entries(
-                                &mut b.modifiers,
-                                &row.get::<String, _>("damage_modifiers"),
-                            );
-                            let weight = row.get::<String, _>("armor_weight");
-                            if !weight.is_empty() {
-                                b.armor_weights.push(weight);
-                            }
-                            note_weapon(
-                                b,
-                                &row.get::<String, _>("slot"),
-                                &row.get::<String, _>("family"),
-                            );
-                            apply_affixes(
-                                b,
-                                &row.get::<String, _>("affixes"),
-                                hero_class.as_deref(),
-                            );
-                            apply_chase_tiers(
-                                b,
-                                &row.get::<String, _>("unique_key"),
-                                &row.get::<String, _>("set_key"),
-                            );
+                            let piece = VaultPiece {
+                                slot: &row.get::<String, _>("slot"),
+                                tier: row.get("tier"),
+                                atk: row.get("atk_bonus"),
+                                def: row.get("def_bonus"),
+                                spd: row.get("spd_bonus"),
+                                damage_modifiers: &row.get::<String, _>("damage_modifiers"),
+                                family: &row.get::<String, _>("family"),
+                                armor_weight: &row.get::<String, _>("armor_weight"),
+                                affixes: &row.get::<String, _>("affixes"),
+                                unique_key: &row.get::<String, _>("unique_key"),
+                                set_key: &row.get::<String, _>("set_key"),
+                            };
+                            dress(b, piece, hero_class.as_deref());
                         }
                     }
                 }
@@ -3441,16 +3429,20 @@ impl Db {
                         if wearable(slot as usize, &g.class_key, &g.slot, &g.family, &g.armor_weight) {
                             let hero_class = hero_classes.get(slot as usize).cloned();
                             if let Some(b) = bonuses.get_mut(slot as usize) {
-                                apply_affixes(b, &g.affixes, hero_class.as_deref());
-                                apply_chase_tiers(b, &g.unique_key, &g.set_key);
-                                b.atk += g.atk_bonus;
-                                b.def += g.def_bonus;
-                                b.spd += g.spd_bonus;
-                                append_modifier_entries(&mut b.modifiers, &g.damage_modifiers);
-                                if !g.armor_weight.is_empty() {
-                                    b.armor_weights.push(g.armor_weight.clone());
-                                }
-                                note_weapon(b, &g.slot, &g.family);
+                                let piece = VaultPiece {
+                                    slot: &g.slot,
+                                    tier: g.tier,
+                                    atk: g.atk_bonus,
+                                    def: g.def_bonus,
+                                    spd: g.spd_bonus,
+                                    damage_modifiers: &g.damage_modifiers,
+                                    family: &g.family,
+                                    armor_weight: &g.armor_weight,
+                                    affixes: &g.affixes,
+                                    unique_key: &g.unique_key,
+                                    set_key: &g.set_key,
+                                };
+                                dress(b, piece, hero_class.as_deref());
                             }
                         }
                     }
@@ -3978,39 +3970,43 @@ fn note_weapon(b: &mut GearBonus, slot: &str, family: &str) {
     }
 }
 
-/// Fold one item's AD-1 affixes into a hero's running bonus, from the gear row's JSON.
-///
-/// The FOLD itself is `meld_proto::equipment::fold_affixes` — this only parses. It used to
-/// hold the match too, and because it lived here it only ever ran on Vault gear: an affix on
-/// a piece found mid-dive reached the fight through a different path that copied atk/def/spd
-/// and dropped everything else.
-fn apply_affixes(b: &mut GearBonus, raw: &str, hero_class: Option<&str>) {
-    let class = hero_class.and_then(meld_proto::equipment::class_from_key);
-    meld_proto::equipment::fold_affixes(b, &meld_proto::affixes::from_json(raw), class);
+/// What a worn Vault row says about itself, borrowed from whichever backend read it.
+struct VaultPiece<'a> {
+    slot: &'a str,
+    tier: i32,
+    atk: i32,
+    def: i32,
+    spd: i32,
+    damage_modifiers: &'a str,
+    family: &'a str,
+    armor_weight: &'a str,
+    affixes: &'a str,
+    unique_key: &'a str,
+    set_key: &'a str,
 }
 
-/// Fold one item's AD-1 chase-tier facts into a hero's running bonus: a unique's
-/// **drawback** (its affixes already came through `apply_affixes`, since they are
-/// stored on the row like any other) and its set membership.
-///
-/// Set *counting* happens per hero here; the payout is party-wide and therefore
-/// belongs to battle assembly, which is the only place that sees the whole party.
-fn apply_chase_tiers(b: &mut GearBonus, unique_key: &str, set_key: &str) {
-    use meld_proto::uniques::{self as uq, Drawback};
-    if let Some(u) = uq::unique(unique_key) {
-        match u.drawback {
-            Drawback::Atk(n) => b.penalty_atk += n,
-            Drawback::Def(n) => b.penalty_def += n,
-            Drawback::Spd(n) => b.penalty_spd += n,
-            Drawback::MaxHp(n) => b.penalty_max_hp += n,
-        }
+/// Add one worn piece to a hero's bonus, keeping its own share so a run can set it aside.
+/// The folds themselves are `meld_proto::equipment`'s, shared with gear found mid-dive.
+fn dress(b: &mut GearBonus, piece: VaultPiece, hero_class: Option<&str>) {
+    use meld_proto::equipment as eq;
+    let mut own = GearBonus { atk: piece.atk, def: piece.def, spd: piece.spd, ..Default::default() };
+    append_modifier_entries(&mut own.modifiers, piece.damage_modifiers);
+    if !piece.armor_weight.is_empty() {
+        own.armor_weights.push(piece.armor_weight.to_string());
     }
-    if !set_key.is_empty() && uq::set(set_key).is_some() {
-        match b.set_pieces.iter_mut().find(|(k, _)| k == set_key) {
-            Some((_, count)) => *count += 1,
-            None => b.set_pieces.push((set_key.to_string(), 1)),
-        }
-    }
+    note_weapon(&mut own, piece.slot, piece.family);
+    let class = hero_class.and_then(eq::class_from_key);
+    eq::fold_affixes(&mut own, &meld_proto::affixes::from_json(piece.affixes), class);
+    eq::fold_chase_tiers(&mut own, piece.unique_key, piece.set_key);
+    b.absorb(&own);
+    b.pieces.push(eq::WornPiece {
+        slot: piece.slot.to_string(),
+        tier: piece.tier,
+        atk: piece.atk,
+        def: piece.def,
+        spd: piece.spd,
+        bonus: own,
+    });
 }
 
 /// A red-chest gear item to bank into the Vault on extraction.
@@ -4698,6 +4694,14 @@ mod tests {
         assert_eq!(db.set_equipped(p, ids[1], Some(0)).await.unwrap(), EquipResult::SlotOccupied);
         // The hero's aggregated bonuses carry the ring's elemental profile.
         let bonuses = db.equipped_gear_bonuses(p, 4, &[]).await.unwrap();
+        // The totals are the sum of the pieces kept beside them, so setting one aside
+        // mid-run takes exactly its share.
+        let mut sum = GearBonus::default();
+        for piece in &bonuses[0].pieces {
+            sum.absorb(&piece.bonus);
+        }
+        sum.pieces = bonuses[0].pieces.clone();
+        assert_eq!(sum, bonuses[0]);
         assert!(bonuses[0].modifiers.iter().any(|(k, m)| k == "FIRE" && *m == 0.75));
     }
 

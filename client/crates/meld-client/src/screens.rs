@@ -1262,7 +1262,7 @@ pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>) {
                 end.banked, end.chits
             );
             if end.gear > 0 {
-                msg.push_str(&format!(" - {} red-chest gear", end.gear));
+                msg.push_str(&format!(" - {} gear", end.gear));
             }
             (msg, Color::srgb(0.4, 0.9, 0.95))
         }
@@ -1303,6 +1303,20 @@ pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>) {
                 },
                 TextColor(color),
             ));
+            // A guided dive says what getting home just did: the one lesson a new player
+            // cannot learn from a count.
+            if end.guided && end.outcome == "extracted" {
+                for line in guided_haul_lines(&end.haul) {
+                    p.spawn((
+                        Text::new(line),
+                        TextFont {
+                            font_size: FontSize::Px(18.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.85, 0.92, 1.0)),
+                    ));
+                }
+            }
             // The wipe's bill, itemised per hero. A TPK is the largest durability charge
             // in the game and the one a player is least able to infer, since every hero
             // in the party paid it at once.
@@ -1359,6 +1373,23 @@ pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>) {
                 ended_button(row, EndedAct::Quit, "Quit", Color::srgb(0.55, 0.3, 0.3));
             });
         });
+}
+
+/// What a guided dive's extraction screen adds under the headline.
+fn guided_haul_lines(haul: &[(String, i32)]) -> Vec<String> {
+    const SHOWN: usize = 8;
+    let mut lines = vec!["That was an extraction: what you carried is in your Vault.".to_string()];
+    lines.extend(haul.iter().take(SHOWN).map(|(kind, qty)| {
+        format!("   {} x{qty}", crate::icons::display_name(kind))
+    }));
+    if haul.len() > SHOWN {
+        lines.push(format!("   ...and {} more", haul.len() - SHOWN));
+    }
+    lines.push(
+        "Open the storage chest in town to see it. Die before getting home and it is lost."
+            .to_string(),
+    );
+    lines
 }
 
 /// A tap action on the run-summary screen (mirrors ENTER / ESC).

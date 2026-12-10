@@ -682,6 +682,125 @@ pub struct GearBonus {
     /// Raw per-item elemental entries (DamageType wire key → multiplier) from every equipped
     /// piece — folded (`1 + Σ(mᵢ−1)`) and clamped to 0.0–2.0 at battle assembly (spec §5).
     pub modifiers: Vec<(String, f64)>,
+    /// Each Vault piece behind these totals, so a run can set one aside when loot takes its
+    /// slot. A total alone cannot be un-summed.
+    pub pieces: Vec<WornPiece>,
+}
+
+/// One worn Vault piece's own share of a [`GearBonus`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WornPiece {
+    /// The item category, one of [`SLOTS`].
+    pub slot: String,
+    pub tier: i32,
+    /// The rolled stats without affixes, which is what "equip best" ranks pieces by.
+    pub atk: i32,
+    pub def: i32,
+    pub spd: i32,
+    pub bonus: GearBonus,
+}
+
+/// How many pieces of one category a hero wears at once.
+pub fn category_capacity(slot: &str) -> usize {
+    if slot == "accessory" {
+        2
+    } else {
+        1
+    }
+}
+
+impl GearBonus {
+    /// Add another piece's share to this total.
+    pub fn absorb(&mut self, other: &GearBonus) {
+        // Named in full, with no `..`, so a new field cannot be left out of the sum.
+        let GearBonus {
+            atk,
+            def,
+            spd,
+            barrier,
+            regen,
+            evasion,
+            adrenaline,
+            focus_slots,
+            start_gauge_pct,
+            mender_regen_pct,
+            dodge_pct,
+            undead_bane_pct,
+            tempered_pct,
+            spell_power_pct,
+            rooted_pct,
+            main_hand,
+            brand,
+            penalty_atk,
+            penalty_def,
+            penalty_spd,
+            penalty_max_hp,
+            set_pieces,
+            ward,
+            element_power,
+            armor_weights,
+            synergies,
+            modifiers,
+            pieces,
+        } = other;
+        self.atk += atk;
+        self.def += def;
+        self.spd += spd;
+        self.barrier += barrier;
+        self.regen += regen;
+        self.evasion += evasion;
+        self.adrenaline += adrenaline;
+        self.focus_slots += focus_slots;
+        self.start_gauge_pct += start_gauge_pct;
+        self.mender_regen_pct += mender_regen_pct;
+        self.dodge_pct += dodge_pct;
+        self.undead_bane_pct += undead_bane_pct;
+        self.tempered_pct += tempered_pct;
+        self.spell_power_pct += spell_power_pct;
+        self.rooted_pct += rooted_pct;
+        self.main_hand = self.main_hand.take().or_else(|| main_hand.clone());
+        self.brand = self.brand.take().or_else(|| brand.clone());
+        self.penalty_atk += penalty_atk;
+        self.penalty_def += penalty_def;
+        self.penalty_spd += penalty_spd;
+        self.penalty_max_hp += penalty_max_hp;
+        for (key, count) in set_pieces {
+            match self.set_pieces.iter_mut().find(|(k, _)| k == key) {
+                Some((_, held)) => *held += count,
+                None => self.set_pieces.push((key.clone(), *count)),
+            }
+        }
+        self.ward += ward;
+        self.element_power.extend_from_slice(element_power);
+        self.armor_weights.extend_from_slice(armor_weights);
+        self.synergies.extend_from_slice(synergies);
+        self.modifiers.extend_from_slice(modifiers);
+        self.pieces.extend_from_slice(pieces);
+    }
+}
+
+/// Fold one item's AD-1 chase-tier facts into a hero's running bonus: a unique's
+/// **drawback** (its affixes come through [`fold_affixes`], since they are stored on the item
+/// like any other) and its set membership.
+///
+/// Set *counting* happens per hero here; the payout is party-wide and therefore belongs to
+/// battle assembly, which is the only place that sees the whole party.
+pub fn fold_chase_tiers(b: &mut GearBonus, unique_key: &str, set_key: &str) {
+    use crate::uniques::{self as uq, Drawback};
+    if let Some(u) = uq::unique(unique_key) {
+        match u.drawback {
+            Drawback::Atk(n) => b.penalty_atk += n,
+            Drawback::Def(n) => b.penalty_def += n,
+            Drawback::Spd(n) => b.penalty_spd += n,
+            Drawback::MaxHp(n) => b.penalty_max_hp += n,
+        }
+    }
+    if !set_key.is_empty() && uq::set(set_key).is_some() {
+        match b.set_pieces.iter_mut().find(|(k, _)| k == set_key) {
+            Some((_, count)) => *count += 1,
+            None => b.set_pieces.push((set_key.to_string(), 1)),
+        }
+    }
 }
 
 #[cfg(test)]

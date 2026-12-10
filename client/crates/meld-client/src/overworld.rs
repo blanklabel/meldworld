@@ -560,11 +560,11 @@ pub(crate) fn touch_action_buttons(
 
 /// Server (x, y) → HD-2D world space: x east, **z = server y** (south, +Z toward
 /// the camera parked behind the player). Y is up: `height` above the rolling ground,
-/// which sits at `terrain_height(x, z)` — so everything placed through here rides the
+/// which sits at `drawn_height(x, z)` — so everything placed through here rides the
 /// continuous heightmap the ground shader displaces to (Phase A). Moving entities
 /// (avatar/mobs) re-apply it per frame in the interp/camera systems.
 pub(crate) fn world_pos(x: f32, y: f32, height: f32) -> Vec3 {
-    Vec3::new(x, height + crate::world_render::terrain_height(x, y), y)
+    Vec3::new(x, height + crate::world_render::drawn_height(x, y), y)
 }
 
 /// Exponential rate the rendered overworld positions chase the 20 Hz server
@@ -1928,7 +1928,7 @@ pub(crate) fn sync_overworld_sprites(
             || (tf.translation.z - before_xz.1).abs() > 1e-4
         {
             tf.translation.y = e.level as f32 * STEP_HEIGHT
-                + crate::world_render::terrain_height(tf.translation.x, tf.translation.z);
+                + crate::world_render::drawn_height(tf.translation.x, tf.translation.z);
         }
     }
     for (id, e) in &world.entities {
@@ -2286,6 +2286,94 @@ pub(crate) fn sync_overworld_sprites(
                 );
             }
         }
+    }
+}
+
+/// The ring and light a practice dive puts under a harvest node, so that "the glowing node"
+/// its coaching names is one. Elsewhere the node art stands on its own.
+#[derive(Component)]
+pub(crate) struct NodeGlow;
+
+/// The node light at the top of its pulse.
+const NODE_GLOW_LIGHT: f32 = 90_000.0;
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub(crate) fn glow_practice_nodes(
+    mut commands: Commands,
+    time: Res<Time>,
+    tutorial_run: Res<TutorialRun>,
+    world: Res<Overworld>,
+    nodes: Query<(Entity, &WorldEntity, &Transform, Option<&Children>), Without<NodeGlow>>,
+    lit: Query<(), With<NodeGlow>>,
+    mut rings: Query<&mut Transform, (With<NodeGlow>, With<Mesh3d>)>,
+    mut lights: Query<&mut PointLight, With<NodeGlow>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut ring_art: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+) {
+    if !tutorial_run.guided {
+        return;
+    }
+    for (root, we, at, children) in &nodes {
+        if !world.entities.get(&we.0).is_some_and(|e| e.kind == EntityKind::Resource) {
+            continue;
+        }
+        if children.is_some_and(|c| c.iter().any(|child| lit.contains(child))) {
+            continue;
+        }
+        let (mesh, mat) = ring_art
+            .get_or_insert_with(|| {
+                (
+                    meshes.add(Torus { minor_radius: 0.09, major_radius: 0.95 }),
+                    mats.add(StandardMaterial {
+                        base_color: Color::linear_rgb(0.5, 3.0, 1.3),
+                        unlit: true,
+                        ..default()
+                    }),
+                )
+            })
+            .clone();
+        // Laid along the slope it sits on, or the uphill half of the ring is in the ground.
+        let ground = crate::world_render::drawn_height;
+        let (x, z, d) = (at.translation.x, at.translation.z, 0.8);
+        let up = Vec3::new(
+            ground(x - d, z) - ground(x + d, z),
+            2.0 * d,
+            ground(x, z - d) - ground(x, z + d),
+        )
+        .normalize_or(Vec3::Y);
+        // A node that is a 3D model is scaled at its root; the glow is not part of it.
+        let unscale = 1.0 / at.scale.x.max(0.001);
+        commands.entity(root).with_children(|p| {
+            p.spawn((
+                NodeGlow,
+                Mesh3d(mesh),
+                MeshMaterial3d(mat),
+                Transform::from_xyz(0.0, 0.15 * unscale, 0.0)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, up))
+                    .with_scale(Vec3::splat(unscale)),
+            ));
+            p.spawn((
+                NodeGlow,
+                PointLight {
+                    color: Color::srgb(0.55, 1.0, 0.7),
+                    intensity: NODE_GLOW_LIGHT,
+                    range: 7.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_xyz(0.0, 1.4 * unscale, 0.6 * unscale),
+            ));
+        });
+    }
+    let pulse = (time.elapsed_secs() * std::f32::consts::TAU * 0.8).sin() * 0.5 + 0.5;
+    for mut ring in &mut rings {
+        // The ring's own scale carries `unscale`; breathe around it rather than over it.
+        let base = ring.scale.y;
+        ring.scale = Vec3::new(base * (0.9 + 0.3 * pulse), base, base * (0.9 + 0.3 * pulse));
+    }
+    for mut light in &mut lights {
+        light.intensity = NODE_GLOW_LIGHT * (0.45 + 0.55 * pulse);
     }
 }
 
@@ -2881,20 +2969,69 @@ pub(crate) struct MinimapRoot;
 #[derive(Component)]
 pub(crate) struct MinimapDot;
 
+/// The violet a dungeon door glows, on the map as in the world.
+const ENTRANCE_VIOLET: Color = Color::srgb(0.85, 0.55, 1.0);
+
+/// A dungeon door on a map: an archway with a dark way through, centred at (`cx`,`cy`) px.
+/// A shape rather than a dot, because every other thing on the map is a dot.
+pub(crate) fn spawn_entrance_icon<'a>(
+    p: &'a mut ChildSpawnerCommands,
+    cx: f32,
+    cy: f32,
+    width: f32,
+) -> EntityCommands<'a> {
+    let height = width * 1.15;
+    let mut arch = p.spawn((
+        Node {
+            border_radius: BorderRadius::px(width / 2.0, width / 2.0, 1.0, 1.0),
+            position_type: PositionType::Absolute,
+            left: Val::Px(cx - width / 2.0),
+            top: Val::Px(cy - height / 2.0),
+            width: Val::Px(width),
+            height: Val::Px(height),
+            border: UiRect::all(Val::Px(1.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::FlexEnd,
+            ..default()
+        },
+        BackgroundColor(ENTRANCE_VIOLET),
+        BorderColor::all(Color::WHITE),
+    ));
+    arch.with_children(|a| {
+        let way = width * 0.4;
+        a.spawn((
+            Node {
+                border_radius: BorderRadius::px(way / 2.0, way / 2.0, 0.0, 0.0),
+                width: Val::Px(way),
+                height: Val::Px(height * 0.5),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.12, 0.03, 0.2)),
+        ));
+    });
+    arch
+}
+
 /// Rebuild the corner minimap's blips over its ground. The Explorer's map perk gates it.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn update_minimap(
     mut commands: Commands,
     perks: Res<PerksRes>,
     world: Res<Overworld>,
     session: Res<Session>,
     view: Res<crate::minimap::MapView>,
+    tutorial_run: Res<TutorialRun>,
     mut root_q: Query<(Entity, &mut Node), With<MinimapRoot>>,
     old: Query<Entity, With<MinimapDot>>,
 ) {
     // Rebuild on change, not on frame: the dots are placed from the snapshot, which lands
     // ten times a second, and from the map's framing — see `battle::render_enemy_panel`.
-    if !(old.is_empty() || world.is_changed() || perks.is_changed() || view.is_changed()) {
+    if !(old.is_empty()
+        || world.is_changed()
+        || perks.is_changed()
+        || view.is_changed()
+        || tutorial_run.is_changed())
+    {
         return;
     }
     for e in &old {
@@ -2918,30 +3055,37 @@ pub(crate) fn update_minimap(
     let units = view.units.max(0.0001);
     let scale = R / (units * crate::minimap::corner_tiles_half());
     let shifter_sense = perks.0.shifter_dungeon_radius;
+    // The guided dive is asking the player to find a door right now.
+    let seeking = tutorial_run.step == Some(TutorialStep::Dungeon);
+    let door = if seeking { 16.0 } else { 11.0 };
     commands.entity(root).with_children(|p| {
         spawn_dot(p, HALF, HALF, 6.0, Color::srgb(1.0, 1.0, 1.0));
         for e in world.entities.values() {
+            let (dx, dy) = ((e.x - me.x) * scale, (e.y - me.y) * scale);
+            let off_map = dx.abs() > R || dy.abs() > R;
+            if e.kind == EntityKind::Entrance {
+                // Doors are the Shifter's to see, except on a practice dive. While that
+                // dive asks for one, a door past the edge is pinned there to point the way.
+                let sensed = shifter_sense > 0.0
+                    && ((e.x - me.x).powi(2) + (e.y - me.y).powi(2)).sqrt() <= shifter_sense;
+                if !(tutorial_run.guided || sensed) || (off_map && !seeking) {
+                    continue;
+                }
+                let edge = R - door * 0.6;
+                let (x, y) = (HALF + dx.clamp(-edge, edge), HALF + dy.clamp(-edge, edge));
+                spawn_entrance_icon(p, x, y, door).insert(MinimapDot);
+                continue;
+            }
             let (col, size) = match e.kind {
                 EntityKind::Monster => (Color::srgb(1.0, 0.4, 0.35), 5.0),
                 EntityKind::Portal => (Color::srgb(0.4, 0.85, 1.0), 6.0),
                 EntityKind::Chest if tier >= 2 => (Color::srgb(1.0, 0.82, 0.3), 5.0),
                 EntityKind::Resource if tier >= 3 => (Color::srgb(0.5, 0.95, 0.5), 4.0),
-                EntityKind::Entrance if shifter_sense > 0.0 => {
-                    (Color::srgb(0.85, 0.55, 1.0), 7.0)
-                }
                 _ => continue,
             };
-            if e.kind == EntityKind::Entrance {
-                let d = ((e.x - me.x).powi(2) + (e.y - me.y).powi(2)).sqrt();
-                if d > shifter_sense {
-                    continue;
-                }
+            if !off_map {
+                spawn_dot(p, HALF + dx, HALF + dy, size, col);
             }
-            let (dx, dy) = ((e.x - me.x) * scale, (e.y - me.y) * scale);
-            if dx.abs() > R || dy.abs() > R {
-                continue;
-            }
-            spawn_dot(p, HALF + dx, HALF + dy, size, col);
         }
     });
 }
@@ -4720,6 +4864,7 @@ pub(crate) fn remember_explored(
     perks: Res<PerksRes>,
     world: Res<Overworld>,
     session: Res<Session>,
+    tutorial_run: Res<TutorialRun>,
     mut map: ResMut<ExploredMap>,
 ) {
     let tier = perks.0.explorer_map;
@@ -4741,10 +4886,18 @@ pub(crate) fn remember_explored(
             EntityKind::Portal => Landmark::Portal,
             EntityKind::Chest if tier >= 2 => Landmark::Chest,
             EntityKind::Resource if tier >= 3 => Landmark::Resource,
-            EntityKind::Entrance if shifter_sense > 0.0 => Landmark::Entrance,
+            // Doors are the Shifter's to see, except on a practice dive, which has to be
+            // able to point at one for any class.
+            EntityKind::Entrance if tutorial_run.guided || shifter_sense > 0.0 => {
+                Landmark::Entrance
+            }
             _ => continue,
         };
-        let limit = if what == Landmark::Entrance { shifter_sense } else { reach };
+        let limit = match what {
+            Landmark::Entrance if tutorial_run.guided => reach.max(shifter_sense),
+            Landmark::Entrance => shifter_sense,
+            _ => reach,
+        };
         if ((e.x - me.x).powi(2) + (e.y - me.y).powi(2)).sqrt() > limit {
             continue;
         }
@@ -4793,7 +4946,7 @@ pub(crate) fn map_to_px(
 pub(crate) fn landmark_color(what: Landmark) -> Color {
     match what {
         Landmark::Portal => Color::srgb(0.4, 0.85, 1.0),
-        Landmark::Entrance => Color::srgb(0.85, 0.55, 1.0),
+        Landmark::Entrance => ENTRANCE_VIOLET,
         Landmark::Chest => Color::srgb(1.0, 0.82, 0.3),
         Landmark::Resource => Color::srgb(0.5, 0.95, 0.5),
     }
@@ -4835,6 +4988,7 @@ mod explored_map_tests {
         app.insert_resource(Session { player_id: "me".into(), ..Default::default() });
         app.init_resource::<Overworld>();
         app.init_resource::<ExploredMap>();
+        app.init_resource::<TutorialRun>();
         app.add_systems(Update, remember_explored);
         app
     }
@@ -4857,6 +5011,27 @@ mod explored_map_tests {
         let map = app.world().resource::<ExploredMap>();
         assert!(!map.walked);
         assert!(map.visited.is_empty());
+    }
+
+    // Doors are the Shifter's to see; a practice dive has to point at one for anybody.
+    #[test]
+    fn without_a_shifter_a_dungeon_door_is_mapped_only_on_a_practice_dive() {
+        for guided in [false, true] {
+            let perks = meld_client::net::PerksLine {
+                explorer_map: 1,
+                explorer_map_radius: 30.0,
+                ..Default::default()
+            };
+            let mut app = app_with(perks);
+            app.world_mut().resource_mut::<TutorialRun>().guided = guided;
+            app.world_mut()
+                .resource_mut::<Overworld>()
+                .entities
+                .insert("door".into(), at(EntityKind::Entrance, 12.0, 0.0));
+            walk_to(&mut app, 0.0, 0.0);
+            let seen = &app.world().resource::<ExploredMap>().seen;
+            assert_eq!(seen.contains_key(&map_cell(12.0, 0.0)), guided);
+        }
     }
 
     #[test]
