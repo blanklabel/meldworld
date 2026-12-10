@@ -2068,8 +2068,9 @@ pub(crate) fn menu_keyboard(
     let class = battle.active_class();
     // AUTO-BATTLE: available to every party from the first fight (see [`AutoBattle`]).
     // When toggled on it drives the same per-class defaults as `MELD_AUTOPLAY`, submitting
-    // intents with no human reaction delay.
-    if autoplay.0 || auto.0 {
+    // intents with no human reaction delay. Not past the guided dive's explainer, which holds
+    // every other order until it has been read.
+    if autoplay.0 || (auto.0 && tutorial_run.battle_intro.is_none()) {
         let idle: Vec<String> = battle
             .your_ids
             .iter()
@@ -2606,21 +2607,44 @@ pub(crate) struct BattleIntroNextBtn;
 #[derive(Component)]
 pub(crate) struct BattleIntroSkipBtn;
 
-const BATTLE_INTRO_SEQUENCE: [BattleIntroStep; 4] = [
+const BATTLE_INTRO_SEQUENCE: [BattleIntroStep; 8] = [
+    BattleIntroStep::TurnBar,
+    BattleIntroStep::Rings,
     BattleIntroStep::Attack,
     BattleIntroStep::Defend,
     BattleIntroStep::Skill,
     BattleIntroStep::Flee,
+    BattleIntroStep::Aim,
+    BattleIntroStep::Auto,
 ];
 
 fn battle_intro_text(step: BattleIntroStep) -> &'static str {
     match step {
-        BattleIntroStep::Attack => "Attack — always available, no cost. Your basic hit.",
+        BattleIntroStep::TurnBar => {
+            "The bar across the top is who acts next. Icons slide right as they charge (foes \
+             above the line, your party below) and act when they reach GO. The fight does not \
+             wait for you."
+        }
+        BattleIntroStep::Rings => {
+            "The ring at each fighter's feet is its health: green is what is left, red is what \
+             has been lost."
+        }
+        BattleIntroStep::Attack => {
+            "Attack — always available, no cost. Your basic hit. Orders sit on the wheel at your \
+             hero's feet: arrows and Enter, or click."
+        }
         BattleIntroStep::Defend => {
             "Defend — braces: halves the next hit, and your next turn comes round sooner."
         }
         BattleIntroStep::Skill => "Skill — spends your class's own resource for a stronger move.",
         BattleIntroStep::Flee => "Flee — pulls your whole party out of the fight together.",
+        BattleIntroStep::Aim => {
+            "With more than one foe you pick the target in the arena: arrows move the marker, \
+             Enter strikes, Esc backs out."
+        }
+        BattleIntroStep::Auto => {
+            "Press T for auto-battle: your heroes fight on their own until you press T again."
+        }
     }
 }
 
@@ -2641,7 +2665,8 @@ pub(crate) fn battle_intro_card(
     for e in &root_q {
         commands.entity(e).despawn();
     }
-    let is_last = step == BattleIntroStep::Flee;
+    let at = BATTLE_INTRO_SEQUENCE.iter().position(|s| *s == step).unwrap_or(0);
+    let is_last = at + 1 == BATTLE_INTRO_SEQUENCE.len();
     commands
         .spawn((
             BattleIntroRoot,
@@ -2662,7 +2687,11 @@ pub(crate) fn battle_intro_card(
         .with_children(|root| {
             root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(420.0)))
                 .with_children(|p| {
-                    p.spawn(glass::text("Guided Dive", 12.0, glass::DIM));
+                    p.spawn(glass::text(
+                        format!("Guided Dive   {} / {}", at + 1, BATTLE_INTRO_SEQUENCE.len()),
+                        12.0,
+                        glass::DIM,
+                    ));
                     p.spawn(glass::text(battle_intro_text(step), 15.0, glass::TEXT));
                     p.spawn(Node {
                         flex_direction: FlexDirection::Row,

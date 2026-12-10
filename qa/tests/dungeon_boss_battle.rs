@@ -20,6 +20,10 @@ async fn start_server() -> String {
     // This test is about what happens INSIDE a dungeon, not where doors are allowed
     // to be, so it opts out of the hub exclusion that keeps them off the doorstep.
     balance.worldgen.dungeon_min_distance = 0.0;
+    // No fights on the road (the boss fight inside is unaffected, and is the only one this
+    // test may end on), and no side trails, so the door stands on the path the bot walks.
+    balance.world.touch_radius_tiles = -1.0;
+    balance.worldgen.web_trails_per_area = 0.0;
     balance.worldgen.dungeon_trap_damage = 1; // don't let the corridor trap matter
     // Pin WHICH dungeon loads. The point of this test is that a bot can fight and beat
     // a dungeon boss — not that it can solve an authored maze.
@@ -170,7 +174,8 @@ async fn a_bot_fights_and_kills_the_dungeon_boss() {
                             let state = e["avatar_state"].as_str().unwrap_or("");
                             let (ex, ey) = (e["position"]["x"].as_f64().unwrap_or(0.0), e["position"]["y"].as_f64().unwrap_or(0.0));
                             if e["entity_id"].as_str() == Some(pid.as_str()) { my = (ex, ey); }
-                            if state.starts_with("entrance:") { entrance = Some((e["entity_id"].as_str().unwrap().to_string(), ex, ey)); }
+                            // Only a door within reach: steering at a far one cuts through the trees.
+                            if state.starts_with("entrance:") && (ex - my.0).hypot(ey - my.1) < 1.8 { entrance = Some((e["entity_id"].as_str().unwrap().to_string(), ex, ey)); }
                             if state.starts_with("obstacle:dungeon_wall") { entered = true; }
                             // The boss is a `mob:` prop on the floor. Walking east and
                             // hoping only works when it happens to be due east with

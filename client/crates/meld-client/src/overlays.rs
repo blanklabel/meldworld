@@ -242,6 +242,95 @@ pub(crate) fn gear_slot_stat(g: &GearLine) -> i32 {
     }
 }
 
+/// What putting a piece on would do to its slot's headline stat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GearDelta {
+    /// The slot has room, so nothing is given up.
+    Free,
+    /// Gain (or loss) against the piece it would replace.
+    Change(i32),
+}
+
+/// `g` against what hero `member` (of `class`) wears in its slot. `None` when they are
+/// wearing `g`.
+pub(crate) fn gear_delta(
+    g: &GearLine,
+    member: usize,
+    class: Option<&str>,
+    vault: &[GearLine],
+    run: &[GearLine],
+) -> Option<GearDelta> {
+    if g.equipped_hero_slot == Some(member) {
+        return None;
+    }
+    let worn_in = |pool: &[GearLine]| -> Vec<i32> {
+        pool.iter()
+            .filter(|w| w.slot == g.slot && w.equipped_hero_slot == Some(member))
+            // A broken or wrong-class piece gives this hero nothing, so holds no slot.
+            .filter(|w| gear_block_reason(w, class).is_none())
+            .map(gear_slot_stat)
+            .collect()
+    };
+    // The server's rule: this dive's loot fills the category first, and the best Vault
+    // pieces keep whatever room is left.
+    let room = meld_proto::equipment::category_capacity(&g.slot);
+    let mut worn = worn_in(run);
+    let mut banked = worn_in(vault);
+    banked.sort_unstable_by_key(|s| std::cmp::Reverse(*s));
+    banked.truncate(room.saturating_sub(worn.len()));
+    worn.extend(banked);
+    if worn.len() < room {
+        return Some(GearDelta::Free);
+    }
+    worn.into_iter().min().map(|w| GearDelta::Change(gear_slot_stat(g) - w))
+}
+
+/// The words and colour for a [`GearDelta`].
+pub(crate) fn delta_label(slot: &str, delta: GearDelta) -> (String, Color) {
+    let stat = match slot {
+        "main_hand" => "atk",
+        "accessory" => "spd",
+        _ => "def",
+    };
+    match delta {
+        GearDelta::Free => ("slot is empty".to_string(), glass::GOOD),
+        GearDelta::Change(n) if n > 0 => (format!("+{n} {stat} vs worn"), glass::GOOD),
+        GearDelta::Change(0) => (format!("same {stat} as worn"), glass::DIM),
+        GearDelta::Change(n) => (format!("{n} {stat} vs worn"), glass::WARN),
+    }
+}
+
+/// The loot card's word on one drop: which hero gains most by wearing it. `None` when
+/// there is nothing to say (no party known, or already worn).
+fn drop_hint(
+    g: &GearLine,
+    heroes: &[meld_client::net::HeroLine],
+    vault: &[GearLine],
+    run: &[GearLine],
+) -> Option<(String, Color)> {
+    if heroes.is_empty() {
+        return None;
+    }
+    let mut able = heroes
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| gear_block_reason(g, Some(&h.class_key)).is_none())
+        .peekable();
+    if able.peek().is_none() {
+        return Some(("no one in the party can wear it".to_string(), glass::DIM));
+    }
+    let (hero, delta) = able
+        .filter_map(|(i, h)| {
+            gear_delta(g, i, Some(&h.class_key), vault, run).map(|d| (h, d))
+        })
+        .max_by_key(|(_, d)| match d {
+            GearDelta::Free => gear_slot_stat(g),
+            GearDelta::Change(n) => *n,
+        })?;
+    let (words, color) = delta_label(&g.slot, delta);
+    Some((format!("{}: {words}", hero.name), color))
+}
+
 /// A floating box near the cursor with an item's full stat breakdown while
 /// hovering it in the Equip picker — the row text alone only shows the one
 /// stat that slot cares about; this spells out tier/durability/insurance too.
@@ -606,6 +695,9 @@ pub(crate) fn render_loot_report(
     mut next: ResMut<NextState<Screen>>,
     existing: Query<Entity, With<LootReportRoot>>,
     wa: Option<Res<WorldAssets>>,
+    run_gear: Res<RunGearData>,
+    inv: Res<InventoryData>,
+    roster: Res<PartyRoster>,
 ) {
     if report.active {
         report.elapsed += time.delta_secs();
@@ -744,6 +836,19 @@ pub(crate) fn render_loot_report(
                                 Text::new(ins.label().to_string()),
                                 TextFont { font_size: FontSize::Px(14.0), ..default() },
                                 TextColor(insurance_color(*ins)),
+                            ));
+                        }
+                        // Better or worse than what is worn. Left unsaid until the Vault
+                        // loadout is known, rather than calling a filled slot empty.
+                        let hint = (inv.loaded || !inv.gear.is_empty())
+                            .then(|| run_gear.gear.iter().rev().find(|g| g.name == *name))
+                            .flatten()
+                            .and_then(|g| drop_hint(g, &roster.heroes, &inv.gear, &run_gear.gear));
+                        if let Some((words, color)) = hint {
+                            row.spawn((
+                                Text::new(words),
+                                TextFont { font_size: FontSize::Px(14.0), ..default() },
+                                TextColor(color),
                             ));
                         }
                     });
@@ -1243,6 +1348,60 @@ pub(crate) fn locked_roster_lines(owned: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// P1-3: a new player cannot tell a good drop from a bad one by "+3" alone.
+#[cfg(test)]
+mod gear_delta_tests {
+    use super::*;
+
+    fn piece(id: &str, slot: &str, atk: i32, spd: i32, worn: Option<usize>) -> GearLine {
+        GearLine {
+            gear_id: id.into(),
+            name: id.into(),
+            slot: slot.into(),
+            class_key: String::new(),
+            insurance: "standard".into(),
+            family: String::new(),
+            armor_weight: String::new(),
+            tier: 1,
+            equipped_hero_slot: worn,
+            max_durability: 20,
+            base_max_durability: 20,
+            atk_bonus: atk,
+            def_bonus: 0,
+            spd_bonus: spd,
+            affixes: Vec::new(),
+            unique_key: String::new(),
+            set_key: String::new(),
+            reroll_cost: 0,
+        }
+    }
+
+    #[test]
+    fn a_weapon_is_measured_against_the_one_this_hero_wears() {
+        let vault = [piece("blade", "main_hand", 1, 0, Some(0))];
+        let new = piece("new", "main_hand", 3, 0, None);
+        assert_eq!(gear_delta(&new, 0, None, &vault, &[]), Some(GearDelta::Change(2)));
+        // Somebody else's blade is not this hero's.
+        assert_eq!(gear_delta(&new, 1, None, &vault, &[]), Some(GearDelta::Free));
+        // This dive's loot takes the Vault piece's place.
+        let run = [piece("found", "main_hand", 5, 0, Some(0))];
+        assert_eq!(gear_delta(&new, 0, None, &vault, &run), Some(GearDelta::Change(-2)));
+        assert_eq!(gear_delta(&run[0], 0, None, &vault, &run), None, "it is what they wear");
+    }
+
+    #[test]
+    fn a_second_accessory_replaces_nothing_and_a_third_replaces_the_weaker() {
+        let one = [piece("charm", "accessory", 0, 1, Some(0))];
+        let ring = piece("ring", "accessory", 0, 2, None);
+        assert_eq!(gear_delta(&ring, 0, None, &one, &[]), Some(GearDelta::Free));
+        let two = [one[0].clone(), piece("band", "accessory", 0, 3, Some(0))];
+        assert_eq!(gear_delta(&ring, 0, None, &two, &[]), Some(GearDelta::Change(1)));
+        // One found and one banked fill both slots; the weaker of the pair makes room.
+        let found = [piece("loop", "accessory", 0, 4, Some(0))];
+        assert_eq!(gear_delta(&ring, 0, None, &one, &found), Some(GearDelta::Change(1)));
+    }
+}
+
 /// GR-2: the report card has to carry the COST as well as the haul. A fight that took a
 /// hero down bills that hero's kit, and the card is the only place the player is standing
 /// when it happens — the Vault is a dive away.
@@ -1259,6 +1418,9 @@ mod report_cost_tests {
         // The card hands the walk out of the battle screen to the stat screens now, so
         // it reads their queue.
         app.init_resource::<LevelUpQueue>();
+        app.init_resource::<RunGearData>();
+        app.init_resource::<InventoryData>();
+        app.init_resource::<PartyRoster>();
         app.add_systems(Update, render_loot_report);
         app.update();
         let mut q = app.world_mut().query::<&Text>();
@@ -1384,6 +1546,9 @@ mod the_fight_finishes_on_its_own_screen {
         app.insert_resource(report);
         app.insert_resource(lu);
         app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<RunGearData>();
+        app.init_resource::<InventoryData>();
+        app.init_resource::<PartyRoster>();
         app
     }
 

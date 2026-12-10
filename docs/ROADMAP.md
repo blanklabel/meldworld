@@ -134,6 +134,37 @@ through feel & clarity, not more mechanics.
     client arms from that fact alone; the intent flag is gone. **The deeper cause is
     single-world:** while `GameState` holds one `Option<WorldActor>`, "give me a normal run"
     cannot be honoured while a tutorial world is up — that is `SC-3`'s multi-world.
+  - ✅ *The guided dive now teaches equipping and extracting.* Its first chest always holds a
+    weapon one of the party can wear (`meld_world::starter_gear`, +3 attack against the
+    starting blade's +1), an **Equip** step asks for it to be put on, "Keep going" leads to a
+    **bring it home** step, and the extraction screen lists what was banked. The first-dive
+    briefing says how to get home.
+  - ✅ *Gear says whether it is an upgrade:* the equip picker compares each piece with what
+    that hero wears, and the loot report names the hero who gains most from each drop.
+  - ✅ *The first fight explains the screen:* turn bar, health rings, aiming and auto-battle,
+    ahead of and after the four verbs.
+  - ✅ *One bug off it: **a found helm replaced the whole suit.*** The Vault loadout reached
+    the run as one total, so loot worn mid-dive overwrote all defence (or speed) with its own
+    number, and "equip best" never compared against the Vault. `GearBonus` now keeps each
+    worn piece, loot sets aside only what is in its own category, and brings its own ward,
+    drawback and set membership.
+  - ✅ *Playtest follow-ups:* the equip step now points at one button at a time (a glow, an
+    arrow and a line in the menu's first column) and confirms with an "Equipped!" card; the
+    coaching sits under the menu rather than over it; and a fight starting shuts the menu,
+    which had been left over the battle with no way to close it. The dungeon step now says what
+    the door looks like and shows it, and doors are an archway icon on both maps rather than a
+    dot. They stay **the Shifter's to see, except on a practice dive**, where any party with a map
+    gets them and the minimap pins the one being asked for to its edge. Practice-dive nodes
+    now glow, and the first node and chest sit ~7 tiles apart rather than ~2.
+  - ✅ *One bug off it: **the dive stuck on "A creature is near".*** Only a hand-given order
+    finished that step, so auto battle never did, and a creature reaching the party early left
+    it asking for a fight already won. The step now ends with the fight, an early fight gets
+    the explainer, and auto battle waits while the explainer is up.
+  - ✅ *One bug off it: **sprites could be under the ground.*** They were placed on the smooth
+    height field while the mesh draws flat triangles on a 5-unit lattice, which on the beach
+    ramp round the hub differ by more than a pickup is tall. Entities now stand on the drawn
+    triangle (`drawn_height`).
+  - 🟡 *Open:* a "what next?" goal line, and level legibility beyond the level-up screen.
 - → **LC-2** (fix the reversed-walk bug — a visible rough edge new players hit). ✅ *done.*
 
 **Definition of done (Phase 1):** a new player can — with a friend — dive, get *exciting*
@@ -153,7 +184,7 @@ entirely on today's build, **before** any ecology, building, persistence, bosses
 > is the one untouched piece, and Phase 1 itself says it may trail. ③ is **in** — the
 > Vanguard board (`P1-1`) plus the light Hunt Board cut (`AD-4`). ④ is where the gap is:
 > `P1-2`'s feel pass and `LC-2` are done, and **`P1-3` — onboarding and progression
-> legibility — has not been started.** Two of the six 🟡 tails outside Phase 1 are also
+> legibility — is partly done** (see its notes). Two of the six 🟡 tails outside Phase 1 are also
 > genuinely small: `PG-1` wants Psi Points + the Shifter's entrance beacon, and `DG-4`
 > wants a player verb that reaches `attempt_disarm`, which is written and unreachable.
 

@@ -505,12 +505,6 @@ fn hash_str(s: &str) -> u64 {
     h
 }
 
-/// Combine a hero's Vault-equipped bonus (this run's baseline, loaded from the
-/// account's persistent loadout at dive time) with any run-loot gear they've
-/// equipped *this run* (`run.equip_loot`) — worn loot overrides the vault
-/// baseline for its own stat lane (main_hand→atk, protective pieces→def,
-/// accessory→spd) rather than stacking, mirroring the per-category capacity
-/// the Vault already enforces. `hero_slot` is the party slot index (0-based).
 /// A smith's temporary EDGE on a hero's kit (MS-1 `enhance`). Run-scoped: it lives in
 /// the world and dies with the dive, which is what keeps a temporary buff from becoming
 /// a way to launder power home.
@@ -524,6 +518,46 @@ struct Edge {
     regen: i32,
 }
 
+/// The Vault bonus without the pieces this run's loot has taken the place of. A category
+/// holds one piece (two accessories); loot fills it first and the best Vault pieces keep
+/// whatever room is left.
+fn without_displaced(vault: GearBonus, worn: &[&LootGear]) -> GearBonus {
+    use meld_proto::equipment as eq;
+    let two_hander = worn.iter().any(|g| {
+        g.slot == "main_hand"
+            && eq::ItemFamily::from_wire(&g.family).is_some_and(|f| f.reserves_off_hand())
+    });
+    let raw = |p: &eq::WornPiece| (p.atk + p.def + p.spd, p.tier);
+    let mut kept: Vec<&eq::WornPiece> = Vec::new();
+    for category in eq::SLOTS {
+        if category == "off_hand" && two_hander {
+            continue;
+        }
+        let taken = worn.iter().filter(|g| g.slot == category).count();
+        let mut mine: Vec<&eq::WornPiece> =
+            vault.pieces.iter().filter(|p| p.slot == category).collect();
+        mine.sort_by_key(|p| std::cmp::Reverse(raw(p)));
+        mine.truncate(eq::category_capacity(category).saturating_sub(taken));
+        kept.extend(mine);
+    }
+    // Nothing set aside: keep the total as it came, which may hold more than its pieces
+    // (the `MELD_GEAR_TIER` dressing).
+    if kept.len() == vault.pieces.len() {
+        return vault;
+    }
+    let mut bonus = GearBonus::default();
+    for p in kept {
+        bonus.absorb(&p.bonus);
+        bonus.pieces.push(p.clone());
+    }
+    bonus
+}
+
+/// Combine a hero's Vault-equipped bonus (this run's baseline, loaded from the account's
+/// persistent loadout at dive time) with the run loot they have equipped *this run*
+/// (`run.equip_loot`). Loot takes the place of the Vault piece in its own category rather
+/// than stacking on it; every other piece still counts. `hero_slot` is the party slot index
+/// (0-based).
 fn effective_gear_bonus(
     vault: GearBonus,
     looted: &[LootGear],
@@ -537,22 +571,22 @@ fn effective_gear_bonus(
     // identical declarations, and a field added to one side compiled fine on the other while
     // the copy silently dropped it — gear that rolled in the Vault reaching nothing in the
     // fight. Anything that needs adding now has one place to be added.
-    let mut bonus = vault;
-    for g in looted {
-        if g.equipped_hero_slot != Some(hero_slot) {
-            continue;
-        }
+    let worn: Vec<&LootGear> =
+        looted.iter().filter(|g| g.equipped_hero_slot == Some(hero_slot)).collect();
+    let mut bonus = without_displaced(vault, &worn);
+    for g in worn {
         // Armour looted THIS run answers for damage types too — the piece is being worn,
         // so leaving its weight out would mean run-scoped plate protected nothing.
         if !g.armor_weight.is_empty() {
             bonus.armor_weights.push(g.armor_weight.clone());
         }
-        match g.slot.as_str() {
-            "main_hand" => bonus.atk = g.atk_bonus,
-            "off_hand" | "head" | "chest" | "legs" => bonus.def = g.def_bonus,
-            "accessory" => bonus.spd = g.spd_bonus,
-            _ => {}
-        }
+        bonus.atk += g.atk_bonus;
+        bonus.def += g.def_bonus;
+        bonus.spd += g.spd_bonus;
+        // The piece it displaced took its ward, drawback and set with it, so this one has to
+        // bring its own.
+        bonus.modifiers.extend(g.damage_modifiers.iter().cloned());
+        meld_proto::equipment::fold_chase_tiers(&mut bonus, &g.unique_key, &g.set_key);
         // AND ITS AFFIXES. This loop used to copy the three stat numbers and nothing else,
         // so every affix on a piece found THIS RUN was inert until it was banked — no
         // brand, no ward, no synergy, no keyword, for the whole dive you were carrying it.
@@ -2216,6 +2250,8 @@ fn dress_for_dev(
                     let class = classes.get(i).copied().unwrap_or(CharacterClass::Explorer);
                     let ck = meld_run::class_key(class);
                     let mut b = vault;
+                    // A synthetic set has no pieces to displace; loot stacks on it.
+                    b.pieces.clear();
                     for slot in meld_proto::equipment::SLOTS {
                         // A two-handed class has no off-hand to fill, so dressing one would
                         // be a piece it could never wear.
@@ -8388,16 +8424,21 @@ impl WorldActor {
     ///
     /// Candidates are what NOBODY is wearing plus what this hero already has on: a press
     /// never strips a teammate, so it stays predictable and easy to undo.
+    ///
+    /// Loot also has to beat the Vault piece it would displace. The second list is the
+    /// categories where the Vault wins outright, so any loot this hero wears there comes off.
     fn best_loot_picks(
         looted: &[LootGear],
+        vault: &[meld_proto::equipment::WornPiece],
         hero_slot: i32,
         class: CharacterClass,
         weights: [f64; 3],
-    ) -> Vec<(usize, &'static str)> {
+    ) -> (Vec<(usize, &'static str)>, Vec<&'static str>) {
         let score = |g: &LootGear| {
             meld_proto::equipment::gear_score(g.atk_bonus, g.def_bonus, g.spd_bonus, g.tier, weights)
         };
         let mut picks: Vec<(usize, &'static str)> = Vec::new();
+        let mut vault_wins: Vec<&'static str> = Vec::new();
         for wear_slot in meld_proto::equipment::SLOTS {
             let best = looted
                 .iter()
@@ -8420,7 +8461,23 @@ impl WorldActor {
                 .max_by(|(_, a), (_, b)| score(a).total_cmp(&score(b)))
                 .map(|(i, _)| i);
             if let Some(i) = best {
-                picks.push((i, wear_slot));
+                // The Vault piece loot would push out: the weakest one, and only once the
+                // category is full.
+                let held: Vec<f64> = vault
+                    .iter()
+                    .filter(|p| p.slot == wear_slot)
+                    .map(|p| meld_proto::equipment::gear_score(p.atk, p.def, p.spd, p.tier, weights))
+                    .collect();
+                let displaced = (held.len() >= meld_proto::equipment::category_capacity(wear_slot))
+                    .then(|| held.into_iter().min_by(f64::total_cmp))
+                    .flatten();
+                match displaced {
+                    Some(d) if score(&looted[i]) < d => vault_wins.push(wear_slot),
+                    // A tie leaves things as they are.
+                    Some(d) if score(&looted[i]) == d
+                        && looted[i].equipped_hero_slot != Some(hero_slot) => {}
+                    _ => picks.push((i, wear_slot)),
+                }
             }
         }
         // A two-hander reserves the off-hand, so drop the off-hand pick rather than wearing
@@ -8433,7 +8490,7 @@ impl WorldActor {
         if two_handed {
             picks.retain(|(_, wear_slot)| *wear_slot != "off_hand");
         }
-        picks
+        (picks, vault_wins)
     }
 
     /// Dress one hero in the best of THIS RUN'S loot — the run-scoped twin of the Vault's
@@ -8481,10 +8538,22 @@ impl WorldActor {
             .copied()
             .unwrap_or([1.0, 1.0, 1.0]);
         let slot = req.hero_slot;
+        let vault = self
+            .gear_bonuses
+            .get(player_id)
+            .and_then(|v| v.get(slot as usize))
+            .map(|b| b.pieces.clone())
+            .unwrap_or_default();
         let Some(r) = self.run.run_mut(player_id) else {
             return (vec![error(player_id, ErrorCode::InvalidState, "Not in a run.", Some(raw.seq))], Vec::new());
         };
-        let picks = Self::best_loot_picks(&r.looted_gear, slot, class, weights);
+        let (picks, vault_wins) =
+            Self::best_loot_picks(&r.looted_gear, &vault, slot, class, weights);
+        for g in r.looted_gear.iter_mut() {
+            if g.equipped_hero_slot == Some(slot) && vault_wins.contains(&g.slot.as_str()) {
+                g.equipped_hero_slot = None;
+            }
+        }
         // Everything this hero wore in a category the picks replace comes off first, so the
         // per-(hero, category) capacity can never be exceeded by a press of one button.
         for (i, wear_slot) in &picks {
@@ -10968,7 +11037,16 @@ impl WorldActor {
         // Deterministic per (chest, player); the chest can only be opened once.
         let seed = self.arena.seed ^ hash_str(&req.entity_id) ^ hash_str(player_id);
         // The lid already said what is in here — see `Chest::insurance`.
-        let loot = meld_world::roll_chest_loot(&balance, distance, CHEST_RICHNESS, seed, promised);
+        let mut loot = meld_world::roll_chest_loot(&balance, distance, CHEST_RICHNESS, seed, promised);
+        // The guided dive's first chest (`chest-0`) always holds a weapon the party can wear.
+        if self.tutorial && req.entity_id == "chest-0" {
+            let classes: Vec<&str> = self
+                .party_classes
+                .get(player_id)
+                .map(|comp| comp.iter().map(|c| meld_run::class_key(*c)).collect())
+                .unwrap_or_default();
+            loot.gear = meld_world::starter_gear(&balance, distance, &classes, seed).or(loot.gear);
+        }
         let loot_item = ItemStack {
             item_id: Uuid::now_v7().to_string(),
             item_kind: loot.material.to_string(),
@@ -16593,6 +16671,41 @@ mod sharding_tests {
         assert_eq!(g.worlds[&guided].arena.seed, g.worlds[&real].arena.seed, "same seed");
     }
 
+    /// The walkthrough's equip step needs something to equip, so the guided dive's first
+    /// chest always pays a weapon one of the party can wear.
+    #[tokio::test]
+    async fn the_guided_dive_chest_holds_a_weapon_the_party_can_wear() {
+        let (mut g, _rx, ids) = router(1).await;
+        let pid = ids[0].clone();
+        g.dive_as(vec![pid.clone()], &pid, true, None);
+        let key = g.sessions[&pid].world.clone().unwrap();
+        let w = g.worlds.get_mut(&key).unwrap();
+        let at = w
+            .arena
+            .chests
+            .iter()
+            .find(|c| c.entity_id == "chest-0")
+            .expect("the guided dive has a starter chest")
+            .position;
+        w.arena.avatar_mut(&pid).unwrap().position = at;
+
+        let open = RawEnvelope {
+            msg_type: "world.open_chest".to_string(),
+            seq: 1,
+            ts: 0,
+            payload: serde_json::json!({ "entity_id": "chest-0" }),
+        };
+        w.handle_open_chest(&pid, open);
+
+        let party: Vec<&str> =
+            w.party_classes[&pid].iter().map(|c| meld_run::class_key(*c)).collect();
+        let loot = &w.run.run_mut(&pid).unwrap().looted_gear;
+        assert!(
+            loot.iter().any(|l| l.slot == "main_hand" && party.contains(&l.class_key.as_str())),
+            "no wearable weapon for {party:?} in {loot:?}"
+        );
+    }
+
     /// **An unnamed dive is a matchmaking request, not a request for solitude.** Every
     /// `qa/` bot that meets another one dives without naming a world, and so does every
     /// player who has not been told seeds exist — so "put me somewhere" has to keep
@@ -16737,7 +16850,7 @@ mod equip_loot_best_tests {
             loot("sharp", "main_hand", 9, 0, "sword", ""),
             loot("hat", "head", 0, 4, "", ""),
         ];
-        let picks = WorldActor::best_loot_picks(&looted, 0, CharacterClass::Explorer, [1.0, 1.0, 1.0]);
+        let picks = WorldActor::best_loot_picks(&looted, &[], 0, CharacterClass::Explorer, [1.0, 1.0, 1.0]).0;
         let names = picked(&picks, &looted);
         assert!(names.contains(&"sharp"), "the better weapon is the one worn: {names:?}");
         assert!(!names.contains(&"plain"), "the worse weapon in the same slot stays off");
@@ -16753,12 +16866,87 @@ mod equip_loot_best_tests {
             loot("mine", "main_hand", 3, 0, "sword", ""),
         ];
         looted[0].equipped_hero_slot = Some(1);
-        let picks = WorldActor::best_loot_picks(&looted, 0, CharacterClass::Explorer, [1.0, 1.0, 1.0]);
+        let picks = WorldActor::best_loot_picks(&looted, &[], 0, CharacterClass::Explorer, [1.0, 1.0, 1.0]).0;
         assert_eq!(
             picked(&picks, &looted),
             vec!["mine"],
             "slot 0 dresses from what is spare, never off slot 1's back"
         );
+    }
+
+    /// A Vault piece with these rolled stats, carrying them as its own share.
+    fn vaulted(slot: &str, atk: i32, def: i32, spd: i32) -> meld_proto::equipment::WornPiece {
+        meld_proto::equipment::WornPiece {
+            slot: slot.into(),
+            tier: 0,
+            atk,
+            def,
+            spd,
+            bonus: GearBonus { atk, def, spd, ..Default::default() },
+        }
+    }
+
+    fn vault_of(pieces: Vec<meld_proto::equipment::WornPiece>) -> GearBonus {
+        let mut b = GearBonus::default();
+        for p in &pieces {
+            b.absorb(&p.bonus);
+        }
+        b.pieces = pieces;
+        b
+    }
+
+    /// One found helm replaces the Vault helm, not the whole suit of armour.
+    #[test]
+    fn found_armour_replaces_only_the_piece_in_its_own_slot() {
+        let vault = vault_of(vec![
+            vaulted("main_hand", 4, 0, 0),
+            vaulted("head", 0, 2, 0),
+            vaulted("chest", 0, 5, 0),
+            vaulted("legs", 0, 3, 0),
+        ]);
+        let mut found = vec![loot("helm", "head", 0, 6, "", ""), loot("greave", "legs", 0, 1, "", "")];
+        for g in &mut found {
+            g.equipped_hero_slot = Some(0);
+        }
+        let b = effective_gear_bonus(vault, &found, 0, None, CharacterClass::Explorer);
+        assert_eq!(b.def, 6 + 5 + 1, "found helm and legs, plus the Vault chest");
+        assert_eq!(b.atk, 4, "the weapon was never touched");
+    }
+
+    #[test]
+    fn a_found_ring_keeps_the_better_vault_accessory_beside_it() {
+        let vault = vault_of(vec![vaulted("accessory", 0, 0, 5), vaulted("accessory", 0, 0, 1)]);
+        let mut ring = loot("ring", "accessory", 0, 0, "", "");
+        ring.spd_bonus = 3;
+        ring.equipped_hero_slot = Some(0);
+        let b = effective_gear_bonus(vault, &[ring], 0, None, CharacterClass::Explorer);
+        assert_eq!(b.spd, 5 + 3, "two accessory slots: the weaker Vault one makes room");
+    }
+
+    #[test]
+    fn equip_best_leaves_a_better_vault_piece_alone() {
+        let vault = [vaulted("main_hand", 5, 0, 0)];
+        let mut looted = vec![loot("weak", "main_hand", 3, 0, "sword", "")];
+        looted[0].equipped_hero_slot = Some(0);
+        let (picks, vault_wins) = WorldActor::best_loot_picks(
+            &looted,
+            &vault,
+            0,
+            CharacterClass::Explorer,
+            [1.0, 1.0, 1.0],
+        );
+        assert!(picks.is_empty(), "a worse weapon is not the best one");
+        assert_eq!(vault_wins, vec!["main_hand"], "and the one already on comes off");
+
+        let better = vec![loot("strong", "main_hand", 9, 0, "sword", "")];
+        let (picks, _) = WorldActor::best_loot_picks(
+            &better,
+            &vault,
+            0,
+            CharacterClass::Explorer,
+            [1.0, 1.0, 1.0],
+        );
+        assert_eq!(picked(&picks, &better), vec!["strong"]);
     }
 
     /// Broken gear cannot be worn (CANON D6), and a piece this hero's class cannot wear is
@@ -16771,7 +16959,7 @@ mod equip_loot_best_tests {
             loot("usable", "main_hand", 2, 0, "sword", ""),
         ];
         looted[0].max_durability = 0;
-        let picks = WorldActor::best_loot_picks(&looted, 0, CharacterClass::Explorer, [1.0, 1.0, 1.0]);
+        let picks = WorldActor::best_loot_picks(&looted, &[], 0, CharacterClass::Explorer, [1.0, 1.0, 1.0]).0;
         assert_eq!(
             picked(&picks, &looted),
             vec!["usable"],

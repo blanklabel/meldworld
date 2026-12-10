@@ -889,6 +889,8 @@ pub enum ServerMsg {
         banked: usize,
         chits: i64,
         gear: usize,
+        /// What was banked: gear names, then item kinds, each with a count.
+        haul: Vec<(String, i32)>,
     },
     /// Vault + gear, for the overworld inventory screen.
     InventoryData {
@@ -3500,7 +3502,14 @@ impl Inner {
                             .ok()
                             .and_then(|v| v.as_str().map(String::from))
                             .unwrap_or_default();
-                        let banked = m.banked.map(|b| b.len()).unwrap_or(0);
+                        let items = m.banked.unwrap_or_default();
+                        let banked = items.len();
+                        let haul: Vec<(String, i32)> = m
+                            .gear_banked
+                            .iter()
+                            .map(|g| (g.name.clone(), 1))
+                            .chain(items.iter().map(|i| (i.item_kind.clone(), i.quantity)))
+                            .collect();
                         // ⚠️ **THIS RUN'S LOOT DIES WITH THE RUN.** It was cleared only on
                         // the NEXT `run.started`, so back in town the Equip tab still listed
                         // every piece the dive had turned up — and those rows equip over
@@ -3517,6 +3526,7 @@ impl Inner {
                             banked,
                             chits: m.chits,
                             gear: m.gear_banked.len(),
+                            haul,
                         });
                     }
                 }

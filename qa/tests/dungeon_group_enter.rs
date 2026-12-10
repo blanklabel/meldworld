@@ -25,6 +25,12 @@ async fn start_server() -> String {
     // This test is about what happens INSIDE a dungeon, not where doors are allowed
     // to be, so it opts out of the hub exclusion that keeps them off the doorstep.
     balance.worldgen.dungeon_min_distance = 0.0;
+    // No fights. The bots only walk: a creature on the road starts a fight they never take a
+    // turn in, and they die before they reach a door.
+    balance.world.touch_radius_tiles = -1.0;
+    // No side trails. A door anchors on one whenever there is one, and the bot walks only
+    // the clear path, so without this it passes the door and never gets in.
+    balance.worldgen.web_trails_per_area = 0.0;
     let balance = Arc::new(balance);
     let config = meld_server::Config {
         bind_addr: "127.0.0.1:0".to_string(),
@@ -150,7 +156,8 @@ impl Bot {
                                 let state = e["avatar_state"].as_str().unwrap_or("");
                                 let (ex, ey) = (e["position"]["x"].as_f64().unwrap_or(0.0), e["position"]["y"].as_f64().unwrap_or(0.0));
                                 if e["entity_id"].as_str() == Some(self.pid.as_str()) { my = (ex, ey); }
-                                if state.starts_with("entrance:") { entrance = Some((e["entity_id"].as_str().unwrap().to_string(), ex, ey)); }
+                                // Only a door within reach: steering at a far one cuts through the trees.
+                                if state.starts_with("entrance:") && (ex - my.0).hypot(ey - my.1) < 1.8 { entrance = Some((e["entity_id"].as_str().unwrap().to_string(), ex, ey)); }
                                 if state.starts_with("obstacle:dungeon_wall") { return true; }
                             }
                         }

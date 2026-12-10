@@ -23,6 +23,12 @@ async fn start_server() -> String {
     // to be, so it opts out of the hub exclusion that keeps them off the doorstep.
     balance.worldgen.dungeon_min_distance = 0.0;
     balance.worldgen.dungeon_trap_damage = 99999; // one step is lethal
+    // No fights. The bot only walks: a creature on the road would kill it before the trap
+    // could, and the test would be measuring the wrong death.
+    balance.world.touch_radius_tiles = -1.0;
+    // No side trails. A door anchors on one whenever there is one, and the bot walks only
+    // the clear path, so without this it passes the door and never gets in.
+    balance.worldgen.web_trails_per_area = 0.0;
     let balance = Arc::new(balance);
     let config = meld_server::Config {
         bind_addr: "127.0.0.1:0".to_string(),
@@ -156,7 +162,8 @@ async fn stepping_on_a_dungeon_trap_kills_the_run() {
                             let state = e["avatar_state"].as_str().unwrap_or("");
                             let (ex, ey) = (e["position"]["x"].as_f64().unwrap_or(0.0), e["position"]["y"].as_f64().unwrap_or(0.0));
                             if e["entity_id"].as_str() == Some(pid.as_str()) { my = (ex, ey); }
-                            if state.starts_with("entrance:") { entrance = Some((e["entity_id"].as_str().unwrap().to_string(), ex, ey)); }
+                            // Only a door within reach: steering at a far one cuts through the trees.
+                            if state.starts_with("entrance:") && (ex - my.0).hypot(ey - my.1) < 1.8 { entrance = Some((e["entity_id"].as_str().unwrap().to_string(), ex, ey)); }
                             if state.starts_with("obstacle:dungeon_wall") { entered = true; }
                         }
                     }

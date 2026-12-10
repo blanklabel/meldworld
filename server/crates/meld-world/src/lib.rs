@@ -1075,6 +1075,36 @@ pub fn roll_chest_loot(
     roll_loot(balance, distance, monster_count, 1.0, seed, Some(promised))
 }
 
+/// The weapon in the guided dive's starter chest: a common main-hand piece one of `classes`
+/// can wear, so the walkthrough's equip step always has something to equip. An ordinary roll
+/// never drops gear this close to the hub (`gear_ramp_start_distance`).
+///
+/// Its attack is `[loot] tutorial_chest_atk`: a hub-depth roll is weaker than the blade a new
+/// account starts with, and putting it on would be no upgrade. Standard, so extracting
+/// banks it.
+pub fn starter_gear(
+    balance: &Balance,
+    distance: i64,
+    classes: &[&str],
+    seed: u64,
+) -> Option<GearDrop> {
+    // Slot and class are uniform draws (1 in 6, 1 in 10), so a few hundred tries cannot miss.
+    // `Insured` is only how the roll is made to yield a piece; the tier is set below.
+    let mut gear = (0..2000u64)
+        .filter_map(|i| {
+            roll_loot(balance, distance, 1, 1.0, seed.wrapping_add(i), Some(Insurance::Insured))
+                .gear
+        })
+        .find(|g| {
+            g.slot == "main_hand"
+                && g.rarity == "common"
+                && classes.contains(&g.class_key.as_str())
+        })?;
+    gear.insurance = Insurance::Standard;
+    gear.atk_bonus = balance.loot.tutorial_chest_atk;
+    Some(gear)
+}
+
 pub fn roll_creature_loot(
     balance: &Balance,
     distance: i64,
@@ -4751,13 +4781,13 @@ impl Arena {
                 entity_id: format!("res-{}", self.resources.len()),
                 remaining: node_stock(balance, &starter_kind),
                 kind: starter_kind,
-                position: Position::new(wg.first_monster_x * 0.5, 3.0),
+                position: Position::new(wg.tutorial_pickup_ahead, wg.tutorial_pickup_lateral),
                 elevation: 0,
             });
             // A guaranteed starter treasure chest opposite the node, so a new
             // player sees the loot loop (open → chits/materials) in area 0.
-            let starter_chest_x = wg.first_monster_x * 0.5;
-            let starter_chest = Position::new(starter_chest_x, -3.0);
+            let starter_chest =
+                Position::new(wg.tutorial_pickup_ahead, -wg.tutorial_pickup_lateral);
             self.chests.push(Chest {
                 opened_tick: 0,
                 entity_id: format!("chest-{}", self.chests.len()),
@@ -14100,6 +14130,21 @@ mod tests {
             .map(|l| (l.chits, l.material, l.material_qty, l.gear))
             .collect();
         assert_eq!(with, without, "turning potions off must change nothing else");
+    }
+
+    #[test]
+    fn the_starter_chest_weapon_fits_the_party_that_opens_it() {
+        let b = corridor_balance();
+        for class in CLASS_KEYS {
+            for seed in 0..20 {
+                let g = starter_gear(&b, 10, &[class], seed).expect("a weapon for every class");
+                assert_eq!(g.slot, "main_hand");
+                assert_eq!(g.class_key, class);
+                assert_eq!(g.insurance, Insurance::Standard, "extracting banks it");
+                // A new account's hero 0 already holds the +3 Chipped Blade.
+                assert!(g.atk_bonus > 3, "no upgrade on the starting blade: +{}", g.atk_bonus);
+            }
+        }
     }
 
     #[test]

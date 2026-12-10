@@ -444,6 +444,8 @@ pub struct Loot {
     /// another rather than merely better rolled.
     pub durability_loss_per_fall: i32,
     pub gear_atk_per_tier: f64,
+    /// Attack on the weapon in the guided dive's starter chest.
+    pub tutorial_chest_atk: i32,
     pub gear_atk_jitter: f64,
     /// Mean max durability of a rolled piece; every drop jitters around it.
     pub gear_base_durability: i32,
@@ -1308,6 +1310,11 @@ pub struct WorldGen {
     pub monster_spacing_jitter: f64,
     pub lateral_jitter: f64,
     pub first_monster_x: f64,
+    /// How far along the tutorial's walk its first node and chest sit, and how far to either
+    /// side of it. Corridor units: the fan bends the sideways one into an angle, which near
+    /// the hub is a small arc.
+    pub tutorial_pickup_ahead: f64,
+    pub tutorial_pickup_lateral: f64,
     pub first_area_portal_gap: f64,
     pub portal_setback: f64,
     pub world_margin: f64,

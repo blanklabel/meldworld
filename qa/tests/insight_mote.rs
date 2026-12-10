@@ -88,7 +88,9 @@ async fn drinking_an_insight_mote_actually_grants_xp() {
 
     let mut mover = tokio::time::interval(Duration::from_millis(80));
     mover.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    // Two fights and the walk between run in real time, and how far off the second one is
+    // depends on the world drawn: passing runs have taken 105-216s.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(360);
 
     // Win a fight to be handed a mote, then find a second fight and drink it there —
     // an item is a battle action, so the mote cannot be used on the walk between.

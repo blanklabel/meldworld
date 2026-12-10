@@ -358,6 +358,8 @@ pub(crate) fn pump_net(
                 // decide: the flag is set when a world is CREATED, so a normal dive that
                 // joins a live tutorial world IS a tutorial run whatever it asked for, and
                 // a `[T]` dive into a world that already exists is not one.
+                announce.tutorial_run.guided = tutorial;
+                announce.tutorial_run.fought = false;
                 if tutorial {
                     announce.tutorial_run.step = Some(TutorialStep::Harvest);
                     announce.tutorial_run.harvested = false;
@@ -774,7 +776,7 @@ pub(crate) fn pump_net(
                 {
                     announce.tutorial_run.chest_opened = true;
                     if announce.tutorial_run.harvested {
-                        announce.tutorial_run.arm_fight();
+                        announce.tutorial_run.step = Some(TutorialStep::Equip);
                     }
                 }
                 // A one-shot explainer, first chest EVER this dive — additive to the
@@ -813,12 +815,14 @@ pub(crate) fn pump_net(
                 session.channel_fill_ms = 0;
                 session.status = String::new();
             }
-            ServerMsg::RunEnded { result, banked, chits, gear } => {
+            ServerMsg::RunEnded { result, banked, chits, gear, haul } => {
                 session.channeling = false;
                 end.outcome = result;
                 end.banked = banked;
                 end.chits = chits;
                 end.gear = gear;
+                end.haul = haul;
+                end.guided = announce.tutorial_run.guided;
                 next.set(Screen::Ended);
                 // Dying, fleeing, or extracting some other way than the tutorial's
                 // own "Go back to town" button must not leave stale walkthrough
@@ -899,7 +903,7 @@ pub(crate) fn pump_net(
                 {
                     announce.tutorial_run.harvested = true;
                     if announce.tutorial_run.chest_opened {
-                        announce.tutorial_run.arm_fight();
+                        announce.tutorial_run.step = Some(TutorialStep::Equip);
                     }
                 }
             }
