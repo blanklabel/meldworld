@@ -2041,7 +2041,7 @@ mod taper_tests {
         // behind an unused WGSL function, and a bridge nobody rendered that parties walked
         // across — so the constants are READ OUT of the shader rather than trusted.
         let src = include_str!(
-            "../../../client/crates/meld-client/assets/shaders/ground_biome.wgsl"
+            "../../../client/crates/meld-client/assets/shaders/ground_biome.wesl"
         );
         let grab = |name: &str| -> f32 {
             let at = src.find(name).unwrap_or_else(|| panic!("{name} missing from the shader"));

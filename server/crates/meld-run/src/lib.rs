@@ -2771,8 +2771,8 @@ mod tests {
         }
         let quarter = full.hero_xp[0];
         assert!(quarter > 0);
-        for slot in 0..4 {
-            assert_eq!(full.hero_xp[slot], quarter, "an even split is not even");
+        for share in full.hero_xp.iter().take(4) {
+            assert_eq!(*share, quarter, "an even split is not even");
         }
 
         let mut alone = fresh_run();
