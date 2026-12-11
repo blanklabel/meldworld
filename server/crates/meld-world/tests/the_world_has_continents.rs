@@ -17,6 +17,9 @@
 //! 2. every one of them is crossable, and
 //! 3. nothing — path, portal, creature, node, chest or prop — ends up in the water.
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+
 use meld_balance::Balance;
 use meld_proto::coast;
 use meld_world::Arena;
@@ -26,7 +29,21 @@ fn balance() -> Balance {
 }
 
 /// A world streamed far enough out to hold several continents.
+///
+/// Built once per seed and handed out as copies. These tests ask for six seeds some forty
+/// times between them, and streaming a world to d2400 is nearly all of what they cost.
 fn deep_world(seed: u64) -> Arena {
+    type Cell = Arc<OnceLock<Mutex<Arena>>>;
+    static WORLDS: LazyLock<Mutex<HashMap<u64, Cell>>> = LazyLock::new(Default::default);
+    // The map's lock is let go before building, so different seeds build side by side and
+    // only a test after the SAME seed waits.
+    let cell = WORLDS.lock().unwrap().entry(seed).or_default().clone();
+    let world = cell.get_or_init(|| Mutex::new(build_deep_world(seed)));
+    let copy = world.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    copy
+}
+
+fn build_deep_world(seed: u64) -> Arena {
     let b = balance();
     let mut a = Arena::generate(&b, seed, false);
     let mut reach = 0.0;
