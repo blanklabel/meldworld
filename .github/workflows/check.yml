@@ -36,17 +36,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The SERVER workspace: clippy over every target (which also compiles the `qa/` tests)
-  # and the DB-free suite. This is the half that GROWS — `meld-world` alone is ~16 min
-  # locally and most of its tests sweep every biome and every seed, so widening the world
-  # widens them: six biomes to eleven took the local suite 831s -> 949s. It needs no Bevy
-  # build deps and no client cache.
+  # The SERVER workspace, split three ways: clippy over every target (which also compiles the
+  # `qa/` tests) with every crate's tests but `meld-world`'s, then `meld-world`'s unit tests,
+  # then its integration tests. This is the half that GROWS — most `meld-world` tests sweep
+  # every biome and every seed, so widening the world widens them. It needs no Bevy build deps
+  # and no client cache.
   #
-  # 120 minutes: green runs reached 62-69, then one was cut off at 75 with its last group of
-  # world tests still going. Faster tests are the better answer than raising this again.
+  # As one job it reached 79 minutes and was once cut off mid-test by its own timeout. A test
+  # that needs a streamed world should share one (see `deep_world` in
+  # `the_world_has_continents.rs`) rather than push this limit up.
   server:
+    strategy:
+      # One part failing says nothing about the others, and their results are worth having.
+      fail-fast: false
+      matrix:
+        target: [check-server-rest, check-world-unit, check-world-integration]
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -57,8 +63,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
+          key: ${{ matrix.target }}
 
-      - run: make check-server
+      - run: make ${{ matrix.target }}
 
   # The CLIENT workspace — a separate cargo workspace sharing only `meld-proto` by path, so
   # `cargo test --workspace` at the repo root never touches it. A variant added to a shared

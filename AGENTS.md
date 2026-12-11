@@ -1586,6 +1586,13 @@ genuinely independent: separate cargo workspaces sharing only `meld-proto` by pa
 neither reads the other's output. **Put a new check in the half it belongs to**; `make check`
 locally still runs both, in the same order, which is the property worth protecting.
 
+**And `server` is itself three jobs**: `check-server-rest`, `check-world-unit` and
+`check-world-integration`, which `check-server` composes. `meld-world` generating worlds was
+nearly all of a 79-minute run, and `cargo test` runs one test file at a time. A test that needs
+a streamed world should build it once and hand out copies (`deep_world` in
+`server/crates/meld-world/tests/the_world_has_continents.rs`): that file went from 34 minutes
+in CI to about 6 here, with every assertion kept.
+
 **It covers BOTH workspaces, and that is the point.** The Bevy client is a separate cargo
 workspace sharing only `meld-proto` by path, so `cargo test --workspace` at the repo root
 **never touches it** — a variant added to a shared enum can pass every server-side check and
