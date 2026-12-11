@@ -32,7 +32,8 @@ export MELD_ADDR
 
 .DEFAULT_GOAL := help
 .PHONY: help play play-dev play-solo dist release look server smoke check \
-        check-server check-client test stop
+        check-server check-server-rest check-world-unit check-world-integration \
+        check-client test stop
 
 help:
 	@echo "MELDWORLD — common tasks:"
@@ -155,11 +156,28 @@ smoke:
 # `make check` still runs BOTH, which is the property worth protecting: the command that
 # gates a merge is the command a developer runs, so the two cannot drift. Adding a check
 # still means editing this file rather than the workflow — put it in the half it belongs to.
-check-server:
+#
+# ⚠️ **AND THE SERVER HALF IS THREE, FOR THE SAME REASON.** It reached 79 minutes, nearly all
+# of it `meld-world` generating worlds — and `cargo test` runs one test file at a time, so
+# the slow files queued behind each other. `meld-world`'s two groups are named by KIND
+# (`--lib`, every integration test) and the rest by EXCLUSION, so a new test file or crate
+# lands in a group without anyone listing it.
+check-server: check-server-rest check-world-unit check-world-integration
+
+check-server-rest:
 	@echo "→ server workspace: clippy (all targets, warnings are errors)"
 	cargo clippy --workspace --all-targets -- -D warnings
 	@echo "→ server workspace: tests (meld-qa needs Postgres — that is 'make test')"
-	cargo test --workspace --exclude meld-qa
+	cargo test --workspace --exclude meld-qa --exclude meld-world
+
+check-world-unit:
+	@echo "→ meld-world: unit and doc tests"
+	cargo test -p meld-world --lib
+	cargo test -p meld-world --doc
+
+check-world-integration:
+	@echo "→ meld-world: integration tests"
+	cargo test -p meld-world --test '*'
 
 check-client:
 	@echo "→ client workspace: clippy (all targets, warnings are errors)"
