@@ -44,6 +44,7 @@ mod battle_rings; // each combatant's health, painted on the ground at its feet
 mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
+mod goal_hud; // the dive screen's next goal, and the party's levels
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
 mod minimap; // the corner map's GROUND: a bevy_ecs_tilemap grid rendered to a texture
@@ -414,6 +415,7 @@ fn main() {
         .init_resource::<OverlayCursor>()
         .init_resource::<InventoryData>()
         .init_resource::<RunGearData>()
+        .init_resource::<goal_hud::XpGains>()
         .init_resource::<ProgressData>()
         .init_resource::<AccountHeroNames>()
         .init_resource::<VanguardBoardData>()
@@ -639,6 +641,8 @@ fn main() {
             OnExit(Screen::Overworld),
             (
                 despawn::<OverworldRoot>,
+                despawn::<goal_hud::GoalLineRoot>,
+                despawn::<goal_hud::PartyStripRoot>,
                 despawn::<OverlayRoot>,
                 despawn::<WorldEntity>,
                 despawn::<PartyFollower>,
@@ -690,6 +694,13 @@ fn main() {
                 (update_overworld_hud, update_run_stats, update_action_hud),
                 render_overlay,
             )
+                .run_if(in_state(Screen::Overworld)),
+        )
+        // What to aim for next, and each hero's level. Its own call: the set above is
+        // at Bevy's tuple limit.
+        .add_systems(
+            Update,
+            (goal_hud::render_goal_line, goal_hud::render_party_strip)
                 .run_if(in_state(Screen::Overworld)),
         )
         // Onboarding: the first-dive briefing.

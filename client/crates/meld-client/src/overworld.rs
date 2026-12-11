@@ -1427,6 +1427,60 @@ pub(crate) struct JoystickBase;
 #[derive(Component)]
 pub(crate) struct JoystickKnob;
 
+/// How far along the trail the demo driver aims, in tiles.
+const TRAIL_LOOKAHEAD: f32 = 4.0;
+/// Further than this from every stretch of trail (a dungeon floor, say), it is not on it.
+const TRAIL_LOST: f32 = 60.0;
+
+/// The way onward along the trail from `at`: toward the point a few tiles further on than
+/// the nearest spot on it. `None` with no trail, at its end, or nowhere near it.
+fn trail_heading(points: &[(f32, f32)], at: Vec2) -> Option<Vec2> {
+    let (seg, spot) = points
+        .windows(2)
+        .enumerate()
+        .map(|(i, w)| {
+            let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
+            let along = ((at - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            (i, a.lerp(b, along))
+        })
+        .min_by(|x, y| at.distance_squared(x.1).total_cmp(&at.distance_squared(y.1)))?;
+    if at.distance(spot) > TRAIL_LOST {
+        return None;
+    }
+    let (mut from, mut left) = (spot, TRAIL_LOOKAHEAD);
+    for &p in &points[seg + 1..] {
+        let p = Vec2::from(p);
+        let step = from.distance(p);
+        if step >= left {
+            from = from.move_towards(p, left);
+            break;
+        }
+        left -= step;
+        from = p;
+    }
+    (from - at).try_normalize()
+}
+
+#[cfg(test)]
+mod trail_tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_follows_the_trail_round_a_bend() {
+        let trail = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)];
+        assert_eq!(trail_heading(&trail, Vec2::new(1.0, 0.0)), Some(Vec2::X));
+        // Off to one side, it heads back toward the trail as it goes on.
+        let back = trail_heading(&trail, Vec2::new(1.0, 3.0)).unwrap();
+        assert!(back.x > 0.0 && back.y < 0.0, "{back}");
+        // Near the corner it turns, where heading east would walk off.
+        let turn = trail_heading(&trail, Vec2::new(10.0, 1.0)).unwrap();
+        assert_eq!(turn, Vec2::Y);
+        assert_eq!(trail_heading(&trail, Vec2::new(10.0, 10.0)), None, "the end");
+        assert_eq!(trail_heading(&trail, Vec2::new(500.0, 500.0)), None);
+        assert_eq!(trail_heading(&[], Vec2::ZERO), None);
+    }
+}
+
 /// Collect this frame's movement from keyboard OR the virtual joystick OR a
 /// tap-to-move target, into [`Steer`] (server frame). Priority: direct input
 /// (keyboard/joystick) overrides and cancels any tap-to-move.
@@ -1445,6 +1499,7 @@ pub(crate) fn gather_steer(
     mut steer: ResMut<Steer>,
     mut tap: ResMut<TapTarget>,
     mut stick: ResMut<Joystick>,
+    trail: Res<WorldPath>,
 ) {
     steer.0 = Vec2::ZERO;
     if overlay.kind.is_some() || session.channeling {
@@ -1486,7 +1541,12 @@ pub(crate) fn gather_steer(
         mv = -mv;
     }
     if autoplay.0 && !world_idle_flag() {
-        mv += Vec2::new(1.0, 0.0); // demo walks world-east, camera-independent
+        // The demo keeps to the trail: a straight line east snags on the first trees.
+        mv += world
+            .entities
+            .get(&session.player_id)
+            .and_then(|me| trail_heading(&trail.points, Vec2::new(me.x, me.y)))
+            .unwrap_or(Vec2::X);
     }
     if mv != Vec2::ZERO {
         steer.0 = mv;

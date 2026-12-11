@@ -121,7 +121,7 @@ through feel & clarity, not more mechanics.
     diamond.
   - Verified natively (`MELD_BATTLE`, whose mockup is now the fixture for both bugs — a
     second **live** enemy that is not `enemies.first()`, and two numbers on one target).
-- [ ] **P1-3 — New-player onboarding & progression legibility.** The first hour: teach the
+- [x] **P1-3 — New-player onboarding & progression legibility.** The first hour: teach the
   loop, and make "am I getting stronger?" legible (gear power, level, what to do next).
   - ✅ *One bug off it: **the tutorial is a property of the WORLD and it never said so.***
     `wants_tutorial` is read only when a world is CREATED, so a player who pressed ENTER
@@ -164,7 +164,12 @@ through feel & clarity, not more mechanics.
     height field while the mesh draws flat triangles on a 5-unit lattice, which on the beach
     ramp round the hub differ by more than a pickup is tall. Entities now stand on the drawn
     triangle (`drawn_height`).
-  - 🟡 *Open:* a "what next?" goal line, and level legibility beyond the level-up screen.
+  - ✅ *The dive screen says what to do next.* One line at the top, the first that applies: raise
+    a fallen hero (only with a Waking Salt in hand), put on a found upgrade, the accepted hunt
+    closest to done, else push farther out. It names the distance only to a party with the
+    Explorer's map, and stays off a practice dive, which has its own steps.
+  - ✅ *Levels are on screen.* A strip carries each hero's level and experience bar and calls out
+    what a fight paid; the party menu says how far the next level is and what it teaches.
 - → **LC-2** (fix the reversed-walk bug — a visible rough edge new players hit). ✅ *done.*
 
 **Definition of done (Phase 1):** a new player can — with a friend — dive, get *exciting*
@@ -183,8 +188,8 @@ entirely on today's build, **before** any ecology, building, persistence, bosses
 > `MS-1`'s crafting/Forge/Broker and `LC-4`'s in-town inventory ship; `EC-1` player stalls
 > is the one untouched piece, and Phase 1 itself says it may trail. ③ is **in** — the
 > Vanguard board (`P1-1`) plus the light Hunt Board cut (`AD-4`). ④ is where the gap is:
-> `P1-2`'s feel pass and `LC-2` are done, and **`P1-3` — onboarding and progression
-> legibility — is partly done** (see its notes). Two of the six 🟡 tails outside Phase 1 are also
+> `P1-2`'s feel pass and `LC-2` are done, and so is **`P1-3`** — onboarding and progression
+> legibility (see its notes). Two of the six 🟡 tails outside Phase 1 are also
 > genuinely small: `PG-1` wants Psi Points + the Shifter's entrance beacon, and `DG-4`
 > wants a player verb that reaches `attempt_disarm`, which is written and unreachable.
 
