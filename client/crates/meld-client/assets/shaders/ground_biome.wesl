@@ -612,6 +612,10 @@ fn natural_height(wxz: vec2<f32>) -> f32 {
 // are sampled through `natural_height`, never through this, or the deck would be asking
 // itself how high it is.
 fn total_height(wxz: vec2<f32>) -> f32 {
+    // A delve's floor (`dungeon == 2`) is level: none of the world above shapes it.
+    if (params.dungeon == 2u) {
+        return 0.0;
+    }
     let span = bridge_at(wxz);
     let natural = natural_height(wxz);
     if (span.w > 0.0) {
@@ -1222,6 +1226,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let w = 0.5 * (1.0 - smoothstep(0.0, max(params.region_blend, 0.001), e.x));
             blended = mix(blended, biome_color(rg_tex_of(i32(e.y)), uv), w);
         }
+    }
+
+    // A DELVE'S FLOOR is one flagstone. Return before the world above gets to paint its
+    // water, shores, cliffs, bridges or shade over ground that is nowhere near any of them.
+    if (params.dungeon == 2u) {
+        pbr_input.material.base_color =
+            pbr_input.material.base_color * ground_sample(t_dungeon_floor, uv);
+        var floor_out: FragmentOutput;
+        floor_out.color = apply_pbr_lighting(pbr_input);
+        floor_out.color = main_pass_post_lighting_processing(pbr_input, floor_out.color);
+        return floor_out;
     }
 
     // THE SEA. Painted over whatever biome the ring says, because the coast is a fact

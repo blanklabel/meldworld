@@ -47,6 +47,7 @@ mod flags; // launch-time `MELD_*` / `?query` toggles
 mod goal_hud; // the dive screen's next goal, and the party's levels
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
+mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
 mod minimap; // the corner map's GROUND: a bevy_ecs_tilemap grid rendered to a texture
 mod mocks; // offline screenshot/demo seeds
 mod music; // one looping background track per screen (assets/music/*.mp3)
@@ -391,6 +392,7 @@ fn main() {
         .insert_resource(Sky::opening(&crate::feel::WorldFeel::from_flags()))
         .init_resource::<Ashfall>()
         .init_resource::<DungeonSceneRes>()
+        .init_resource::<floor_map::FloorMap>()
         .init_resource::<MoveClock>()
         .init_resource::<Predict>()
         .init_resource::<LoginFocus>()
@@ -729,6 +731,16 @@ fn main() {
                 .before(bevy::ui::UiSystems::Prepare)
                 .before(bevy::ui::UiSystems::Stack),
         )
+        // After every system that shows scenery has had its say (DG-11).
+        .add_systems(
+            PostUpdate,
+            world_render::delve_hides_the_outdoors
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+        )
+        .add_systems(
+            PostUpdate,
+            size_delve_figures.before(bevy::transform::TransformSystems::Propagate),
+        )
         // The Shift's debris. Ungated by screen on purpose: a landing can arrive while the
         // party is in a fight or a dungeon, and an emitter that was never spawned because
         // the queue was drained on the wrong screen is a Shift that happened to nobody.
@@ -788,7 +800,13 @@ fn main() {
                 // Overworld class perks ("party sense").
                 update_explorer_lamp,
                 update_mob_nameplates,
-                (minimap::track_map_view, minimap::repaint, update_minimap, update_minimap_distance),
+                (
+                    minimap::track_map_view,
+                    minimap::repaint,
+                    update_minimap,
+                    update_minimap_distance,
+                    floor_map::update,
+                ),
                 (remember_explored, station_input, heat_input, update_heat_bar),
                 overworld::update_blind_mask,
                 overworld::update_hurt_flash,

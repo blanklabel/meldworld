@@ -111,6 +111,7 @@ pub(crate) fn update_ambient_scatter(
     sky: Option<Res<crate::world_render::Sky>>,
     frame: Res<crate::WorldFrame>,
     state: Res<State<crate::Screen>>,
+    dungeon: Res<crate::world_render::DungeonSceneRes>,
     players: Query<(&WorldEntity, &Transform), Without<GrassBlade>>,
     mut blades: Query<(
         &mut GrassBlade,
@@ -126,8 +127,12 @@ pub(crate) fn update_ambient_scatter(
     let now_epoch = crate::world_render::region_epoch();
     let stale = *epoch != now_epoch;
     *epoch = now_epoch;
-    let Some(p) = player_pos(&session, &players) else {
-        for (_, _, mut v, _) in &mut blades {
+    // No player to centre on, or a delve, where nothing grows.
+    let bare = dungeon.active && dungeon.delve;
+    let Some(p) = player_pos(&session, &players).filter(|_| !bare) else {
+        for (mut blade, _, mut v, _) in &mut blades {
+            // Forgotten, so it is placed afresh on the way back out.
+            blade.last = None;
             if !matches!(*v, Visibility::Hidden) {
                 *v = Visibility::Hidden;
             }

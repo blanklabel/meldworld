@@ -35,6 +35,20 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
 }
 
 fn structural(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    // DG-11: a floor's level range has to be a range, and a delve has to state one on
+    // every floor, because that range is the whole of its difficulty.
+    for (floor, g) in d.grids.iter().enumerate() {
+        match g.levels {
+            Some([lo, hi]) if lo == 0 || hi < lo => {
+                errs.push(DungeonError::BadLevels { floor, reason: format!("[{lo}, {hi}] is not a range") })
+            }
+            None if d.delve => errs.push(DungeonError::BadLevels {
+                floor,
+                reason: "every floor of a delve needs `levels`".into(),
+            }),
+            _ => {}
+        }
+    }
     match d.entrances.len() {
         1 => {
             if d.entrances[0].floor != 0 {

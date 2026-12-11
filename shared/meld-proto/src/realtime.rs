@@ -360,6 +360,10 @@ pub mod world {
         pub width: u32,
         #[serde(default)]
         pub height: u32,
+        /// This floor belongs to a delve (DG-11). The client draws its walls low, so a
+        /// wide passage does not hide the party, and maps the floor as it is walked.
+        #[serde(default)]
+        pub delve: bool,
     }
     impl Message for DungeonScene {
         const TYPE: &'static str = "world.dungeon_scene";
@@ -2289,6 +2293,7 @@ mod tests {
             floor: 1,
             width: 24,
             height: 18,
+            delve: true,
         };
         let s = serde_json::to_string(&scene).unwrap();
         let back: world::DungeonScene = serde_json::from_str(&s).unwrap();

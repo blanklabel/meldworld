@@ -893,6 +893,19 @@ fn serialize_payload<M: Message>(m: &M) -> Arc<serde_json::value::RawValue> {
     Arc::from(serde_json::value::to_raw_value(m).expect("payload serializes"))
 }
 
+/// `MELD_DELVE` is set (DEV/QA), which also seats a full party whatever the account
+/// has earned: a fresh one has a single hero, and that tests nothing.
+fn testing_delve() -> bool {
+    std::env::var_os("MELD_DELVE").is_some()
+}
+
+/// The party a delve under test fields: what was asked for, or four mixed heroes when
+/// only one was (all a fresh account can ask for).
+fn delve_test_party(asked: Option<Vec<CharacterClass>>) -> Vec<CharacterClass> {
+    use CharacterClass::{Dragoon, Explorer, Hunter, Resonant};
+    asked.filter(|p| p.len() > 1).unwrap_or_else(|| vec![Explorer, Hunter, Dragoon, Resonant])
+}
+
 /// Clamp a requested party to what an account owns: at most `party_slots` heroes,
 /// and every class one the player has earned. An unowned class becomes an Explorer
 /// rather than an error — the dive still happens.
@@ -1470,6 +1483,19 @@ struct DungeonFight<'a> {
     count: u32,
     biome: &'a str,
     eff_dist: i64,
+    /// The floor it stands on, which is where a delve's monster levels come from.
+    floor: usize,
+}
+
+/// What winning a delve fight pays (DG-11). Its monsters are built for the fight rather
+/// than standing in the arena, so the reward is totted up here, as they are built.
+#[derive(Clone, Copy)]
+struct DelvePay {
+    xp: i64,
+    level: i32,
+    distance: i64,
+    count: i32,
+    loot_mult: f64,
 }
 
 /// One player's level-up to announce: the run's headline number moved, and it was ONE
@@ -1488,6 +1514,14 @@ struct Advanced {
     hero_to: i32,
 }
 
+/// A gathering node in a live dungeon, as the party reaching for it sees it.
+struct DungeonNode {
+    key: u64,
+    id: String,
+    kind: &'static str,
+    remaining: i32,
+}
+
 /// Dungeon context carried by a boss-fight [`BattleSlot`] (DG-3b).
 #[derive(Clone)]
 struct DungeonBattle {
@@ -1496,6 +1530,8 @@ struct DungeonBattle {
     /// room spawn (`room_clear(id)`). Activated on victory. It was `boss_id` while a boss
     /// was the only thing a dungeon could make you fight.
     cleared_id: String,
+    /// `Some` in a delve. Elsewhere a dungeon fight pays as it always has.
+    pay: Option<DelvePay>,
     /// The bounty this door's boss IS, or empty (AD-4). A dungeon boss is built here
     /// rather than placed in the arena, so the contract rides the battle instead of a
     /// `MonsterSpawn`.
@@ -2376,6 +2412,25 @@ struct DungeonEntrance {
 
 /// A static dungeon-floor prop as a snapshot entity (DG-3b crude render — walls,
 /// doors, exits, etc. mapped onto existing client tags until DG-6b).
+/// The middle of a cell, nudged away from the walls beside it (DG-11): creatures drawn
+/// round the centre of such a cell would stand partly inside the stone.
+fn off_the_walls(grid: &meld_dungeon_content::Grid, x: usize, y: usize) -> Position {
+    const NUDGE: f64 = 0.25;
+    let wall = |dx: i64, dy: i64| {
+        let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+        nx >= 0
+            && ny >= 0
+            && (nx as usize) < grid.width
+            && (ny as usize) < grid.height
+            && grid.at(nx as usize, ny as usize).tile == Tile::Wall
+    };
+    let push = |low: bool, high: bool| NUDGE * (f64::from(u8::from(low)) - f64::from(u8::from(high)));
+    Position::new(
+        x as f64 + 0.5 + push(wall(-1, 0), wall(1, 0)),
+        y as f64 + 0.5 + push(wall(0, -1), wall(0, 1)),
+    )
+}
+
 fn dungeon_prop(entity_id: String, position: Position, tag: &str) -> wm::SnapshotEntity {
     wm::SnapshotEntity {
         entity_id,
@@ -3260,6 +3315,81 @@ impl WorldActor {
 
     // --- DG-3b: dungeon subinstances (enter / move / exit + per-space snapshot) ---
 
+    /// Put a freshly formed party straight into the delve `name` (`MELD_DELVE`). It
+    /// goes in by the ordinary descent, through an entrance that exists only for the
+    /// moment of using it.
+    fn start_in_delve(&mut self, party: &[String], name: &str) {
+        let Some(def) = meld_dungeon_content::by_name(name).filter(|d| d.delve) else {
+            tracing::warn!(name, "MELD_DELVE names no delve");
+            return;
+        };
+        let Some(first) = party.first() else { return };
+        let Some(position) = self.arena.avatar(first).map(|a| a.position) else { return };
+        self.entrances.push(DungeonEntrance {
+            entity_id: format!("delve-{first}"),
+            dungeon: def.name.as_str(),
+            position,
+        });
+        let at = self.entrances.len() - 1;
+        let _ = self.enter_dungeon(first, at);
+        self.entrances.remove(at);
+    }
+
+    /// Beaten delve packs get up again once their time is out (DG-11).
+    fn respawn_delve_packs(&mut self, now: u64) {
+        let after = self.balance.worldgen.delve_respawn_secs * 1000;
+        let clear_of = self.balance.worldgen.delve_respawn_clear_tiles;
+        for dungeon in self.dungeons.values_mut() {
+            dungeon.respawn(now, after, clear_of);
+        }
+    }
+
+    /// Units a fresh node of `kind` holds, by its material's class (`[harvest]`).
+    fn node_stock(&self, kind: &str) -> i32 {
+        let class = self
+            .balance
+            .resource
+            .get(kind)
+            .and_then(|r| meld_proto::materials::material(&r.material))
+            .map(|m| m.class.wire())
+            .unwrap_or("");
+        self.balance.harvest.node_yield(class).0
+    }
+
+    /// The dungeon node `entity_id` (`dnode-<id>`), if `pid` stands within reach of it
+    /// and it still has something to give.
+    fn dungeon_node(&self, pid: &str, entity_id: &str) -> Option<DungeonNode> {
+        let (key, floor) = self.dungeon_of(pid)?;
+        let d = self.dungeons.get(&key)?;
+        let id = entity_id.strip_prefix("dnode-")?;
+        let at = d.def().placements.iter().find(|p| p.id == id)?;
+        let reach = self.balance.world.interaction_radius_tiles;
+        if !matches!(d.def().objects.get(id), Some(ObjectKind::Node))
+            || !d.is_present(id)
+            || at.floor != floor
+            || d.occupant(pid)?.pos.distance_to(&meld_dungeon_run::cell_center(at.x, at.y)) > reach
+        {
+            return None;
+        }
+        let kind = meld_world::dungeon_node_kind(d.def().floor_biome(floor), d.node_roll(id));
+        let remaining = d.node_remaining(id, self.node_stock(kind));
+        (remaining > 0).then_some(DungeonNode { key, id: id.to_string(), kind, remaining })
+    }
+
+    fn take_dungeon_node(&mut self, pid: &str, entity_id: &str) -> Option<String> {
+        let node = self.dungeon_node(pid, entity_id)?;
+        let stock = self.node_stock(node.kind);
+        let took = self.dungeons.get_mut(&node.key)?.take_from_node(&node.id, stock);
+        took.then(|| node.kind.to_string())
+    }
+
+    fn refund_dungeon_node(&mut self, pid: &str, entity_id: &str) {
+        let Some((key, _)) = self.dungeon_of(pid) else { return };
+        if let (Some(d), Some(id)) = (self.dungeons.get_mut(&key), entity_id.strip_prefix("dnode-")) {
+            d.refund_node(id);
+        }
+    }
+
     /// The `(key, floor)` of the dungeon a player is in, if any.
     fn dungeon_of(&self, pid: &str) -> Option<(u64, usize)> {
         match self.location.get(pid) {
@@ -3316,7 +3446,14 @@ impl WorldActor {
         let depth_step = self.balance.worldgen.dungeon_depth_level_step;
         let key = self.next_dungeon_key;
         self.next_dungeon_key += 1;
-        self.dungeons.insert(key, DungeonInstance::new(key, def, level, depth_step));
+        let mut dungeon = DungeonInstance::new(key, def, level, depth_step);
+        if def.delve {
+            // Every descent rolls afresh: which chests and nodes turned up, and how
+            // strong each pack is.
+            let seed = self.arena.seed ^ hash_str(&format!("delve-{key}")) ^ now_ms();
+            dungeon = dungeon.roll(seed, self.balance.world_scaling.mlevel_divisor);
+        }
+        self.dungeons.insert(key, dungeon);
         // The initiator descends, plus any teammate gathered at the entrance — a co-op
         // group of up to 4 enters *together* into one fresh subinstance (design §3;
         // `[ai] join_radius`, same proximity rule as opting into a fight). A dungeon
@@ -3386,6 +3523,18 @@ impl WorldActor {
         let Some((key, floor)) = self.dungeon_of(pid) else {
             return Vec::new();
         };
+        // A delve says which move it has seen, as the overworld does, so the client can
+        // walk ahead of the server instead of lurching from one snapshot to the next.
+        if self.dungeons.get(&key).is_some_and(|d| d.def().delve) {
+            if let Some(a) = self.arena.avatar_mut(pid) {
+                a.last_input_seq = intent.input_seq;
+            }
+        }
+        // Moving breaks a gather down here too (only a delve has anything to gather).
+        let broke = self.end_harvest(pid, "moved");
+        if !broke.is_empty() {
+            return broke;
+        }
         let step = self.dungeon_step(pid);
         // Move + activate + stair within one scoped borrow; capture the outcome.
         let (final_floor, final_pos, exiting, cell_changed) = {
@@ -3421,17 +3570,56 @@ impl WorldActor {
         // DG-3b(3/n): entering the boss's cell starts the boss fight (once, until
         // it's dead — its gated chest unlocks on victory). Guarded to cell-entry.
         if cell_changed {
-            let boss = self.dungeons.get(&key).and_then(|d| {
-                let id = d.object_at(final_floor, final_pos)?.clone();
+            // A delve fight starts from a few cells off, so a monster in a wide passage
+            // cannot be sidled past; it holds off while the party is still getting clear
+            // of the last one.
+            let reach = self.balance.worldgen.delve_fight_reach;
+            let delve = self.dungeons.get(&key).is_some_and(|d| d.def().delve);
+            let held = delve
+                && (self.battle_of_player(pid).is_some()
+                    || self.battle_immune_until.get(pid).is_some_and(|until| *until > now_ms()));
+            let foe_here = |d: &DungeonInstance<'_>, boss: bool| -> Option<String> {
+                let wanted = |id: &str| {
+                    !d.is_active(id)
+                        && matches!(
+                            (d.def().objects.get(id), boss),
+                            (Some(ObjectKind::Boss { .. }), true) | (Some(ObjectKind::Spawn { .. }), false)
+                        )
+                };
+                if !d.def().delve {
+                    return d.object_at(final_floor, final_pos).filter(|id| wanted(id)).cloned();
+                }
+                let (px, py) = (final_pos.x.floor() as i64, final_pos.y.floor() as i64);
+                d.def()
+                    .placements
+                    .iter()
+                    .find(|p| {
+                        p.floor == final_floor
+                            && (p.x as i64 - px).abs() <= reach
+                            && (p.y as i64 - py).abs() <= reach
+                            && wanted(&p.id)
+                            // Not through a wall or a shut door.
+                            && d.walkable(
+                                final_floor,
+                                meld_dungeon_run::cell_center(
+                                    (px as usize + p.x) / 2,
+                                    (py as usize + p.y) / 2,
+                                ),
+                            )
+                    })
+                    .map(|p| p.id.clone())
+            };
+            let boss = self.dungeons.get(&key).filter(|_| !held).and_then(|d| {
+                let id = foe_here(d, true)?;
                 match d.def().objects.get(&id) {
-                    Some(ObjectKind::Boss { sprite, .. }) if !d.is_active(&id) => Some((id, sprite.clone())),
+                    Some(ObjectKind::Boss { sprite, .. }) => Some((id, sprite.clone())),
                     _ => None,
                 }
             });
             if let Some((boss_id, sprite)) = boss {
                 let (biome, eff) = {
                     let d = &self.dungeons[&key];
-                    (d.def().biome.to_string(), d.effective_distance(final_floor))
+                    (d.def().floor_biome(final_floor).to_string(), d.effective_distance(final_floor))
                 };
                 return self.start_dungeon_battle(
                     pid,
@@ -3442,6 +3630,7 @@ impl WorldActor {
                         count: 1,
                         biome: &biome,
                         eff_dist: eff,
+                        floor: final_floor,
                     },
                 );
             }
@@ -3449,17 +3638,17 @@ impl WorldActor {
             // it is cleared — the same shape as the boss above, which is the point: a
             // dungeon could previously place a boss and nothing else, so "a fight guards
             // this door" and "a BOSS guards this door" were the same sentence.
-            let spawn = self.dungeons.get(&key).and_then(|d| {
-                let id = d.object_at(final_floor, final_pos)?.clone();
+            let spawn = self.dungeons.get(&key).filter(|_| !held).and_then(|d| {
+                let id = foe_here(d, false)?;
                 match d.def().objects.get(&id) {
-                    Some(ObjectKind::Spawn { count }) if !d.is_active(&id) => Some((id, *count)),
+                    Some(ObjectKind::Spawn { count }) => Some((id, *count)),
                     _ => None,
                 }
             });
             if let Some((spawn_id, count)) = spawn {
                 let (biome, eff) = {
                     let d = &self.dungeons[&key];
-                    (d.def().biome.to_string(), d.effective_distance(final_floor))
+                    (d.def().floor_biome(final_floor).to_string(), d.effective_distance(final_floor))
                 };
                 return self.start_dungeon_battle(
                     pid,
@@ -3470,6 +3659,7 @@ impl WorldActor {
                         count,
                         biome: &biome,
                         eff_dist: eff,
+                        floor: final_floor,
                     },
                 );
             }
@@ -3626,15 +3816,19 @@ impl WorldActor {
                 .and_then(|(key, floor)| {
                     let def = self.dungeons.get(&key)?.def();
                     let g = def.grids.get(floor)?;
-                    Some((def.biome.clone(), g.width as u32, g.height as u32))
+                    Some((def.floor_biome(floor).to_string(), g.width as u32, g.height as u32))
                 })
                 .unwrap_or_default()
         } else {
             (String::new(), 0, 0)
         };
+        let delve = self
+            .dungeon_of(pid)
+            .and_then(|(key, _)| self.dungeons.get(&key))
+            .is_some_and(|d| d.def().delve);
         Some(out_msg(
             pid,
-            &ww::DungeonScene { active: desired.0, theme, floor: desired.1 as u32, width, height },
+            &ww::DungeonScene { active: desired.0, theme, floor: desired.1 as u32, width, height, delve },
         ))
     }
 
@@ -3709,8 +3903,16 @@ impl WorldActor {
                             Some(k) if k.is_barrier() && !d.is_open(id) => {
                                 entities.push(dungeon_prop(format!("ddoor-{id}"), pos, "obstacle:dungeon_door:0.5"));
                             }
-                            Some(ObjectKind::Chest { .. }) => {
-                                entities.push(dungeon_prop(format!("dchest-{id}"), pos, "chest:1:0"));
+                            Some(ObjectKind::Chest { .. }) if d.is_present(id) => {
+                                let tag = format!("chest:1:{}", u8::from(def.delve && d.is_opened(id)));
+                                entities.push(dungeon_prop(format!("dchest-{id}"), pos, &tag));
+                            }
+                            Some(ObjectKind::Node) if d.is_present(id) => {
+                                let kind = meld_world::dungeon_node_kind(def.floor_biome(floor), d.node_roll(id));
+                                if d.node_remaining(id, self.node_stock(kind)) > 0 {
+                                    let tag = format!("resource:{kind}");
+                                    entities.push(dungeon_prop(format!("dnode-{id}"), pos, &tag));
+                                }
                             }
                             Some(ObjectKind::Boss { sprite, .. }) => {
                                 // A dungeon boss carries its authored sprite in the KIND
@@ -3724,7 +3926,9 @@ impl WorldActor {
                                 if meld_proto::bosses::is_boss(sprite) {
                                     tag.push_str(&format!(":boss:{sprite}"));
                                 }
-                                entities.push(dungeon_prop(format!("dboss-{id}"), pos, &tag));
+                                let mut boss = dungeon_prop(format!("dboss-{id}"), pos, &tag);
+                                boss.mob_level = grid.levels.map(|[_, hi]| hi as i32);
+                                entities.push(boss);
                             }
                             // DG-10: a room's guards, drawn as the biome creatures they
                             // ARE so the party can see what is keeping the door before
@@ -3737,25 +3941,42 @@ impl WorldActor {
                             // invisible mandatory encounter is worse than none.
                             Some(ObjectKind::Spawn { count }) if !d.is_active(id) => {
                                 let n = (*count).max(1) as usize;
-                                for i in 0..n {
-                                    let kind =
-                                        meld_world::dungeon_creature_kind(&def.biome, i);
+                                // A delve's guards stand out from any wall beside them.
+                                let pos = if def.delve { off_the_walls(grid, x, y) } else { pos };
+                                // A delve shows one monster for the whole group: its
+                                // strongest, so the level on its plate promises no less
+                                // than the fight holds.
+                                let drawn = if def.delve {
+                                    let lead = (0..n)
+                                        .max_by_key(|&i| d.creature_level(floor, id, i))
+                                        .unwrap_or(0);
+                                    lead..lead + 1
+                                } else {
+                                    0..n
+                                };
+                                for i in drawn {
+                                    let kind = meld_world::dungeon_creature_kind(
+                                        def.floor_biome(floor),
+                                        d.roster_index(id, i),
+                                    );
                                     // Fanned around the cell rather than stacked on its
                                     // centre: `count` bodies drawn at one point read as
                                     // ONE creature, which is the whole fact the party
                                     // needs before deciding to walk in. The fight still
                                     // triggers off the cell, so this is presentation.
                                     let a = std::f64::consts::TAU * i as f64 / n as f64;
-                                    let r = if n > 1 { 0.30 } else { 0.0 };
+                                    let r = if n > 1 && !def.delve { 0.30 } else { 0.0 };
                                     let at = Position::new(
                                         pos.x + r * a.cos(),
                                         pos.y + r * a.sin(),
                                     );
-                                    entities.push(dungeon_prop(
+                                    let mut body = dungeon_prop(
                                         format!("dspawn-{id}-{i}"),
                                         at,
                                         &format!("mob:{kind}:hostile"),
-                                    ));
+                                    );
+                                    body.mob_level = d.creature_level(floor, id, i).map(|l| l as i32);
+                                    entities.push(body);
                                 }
                             }
                             // Stairs were never sent, so nothing downstream could see
@@ -3828,17 +4049,28 @@ impl WorldActor {
         // The cull, applied last so nothing can be added below it and quietly escape:
         // one rule over everything this floor emitted. The party's own avatars always
         // survive it — a player must be able to see their own heroes in the dark.
-        if let Some(sight) = dark_sight {
-            let eyes: Vec<Position> = self
-                .dungeons
-                .get(&key)
-                .map(|d| {
-                    d.occupants()
-                        .filter(|(_, o)| o.floor == floor)
-                        .map(|(_, o)| o.pos)
-                        .collect()
+        let delve = self.dungeons.get(&key).is_some_and(|d| d.def().delve);
+        let eyes: Vec<Position> = self
+            .dungeons
+            .get(&key)
+            .map(|d| {
+                d.occupants()
+                    .filter(|(_, o)| o.floor == floor)
+                    .map(|(_, o)| o.pos)
+                    .collect()
+            })
+            .unwrap_or_default();
+        // A delve floor is large, so a player is sent the stretch round the party rather
+        // than all of it.
+        if delve {
+            let view = self.balance.worldgen.delve_view_tiles;
+            entities.retain(|e| {
+                eyes.iter().any(|from| {
+                    (e.position.x - from.x).abs() <= view && (e.position.y - from.y).abs() <= view
                 })
-                .unwrap_or_default();
+            });
+        }
+        if let Some(sight) = dark_sight {
             entities.retain(|e| {
                 e.entity_id == pid
                     || eyes.iter().any(|from| {
@@ -4432,7 +4664,7 @@ impl WorldActor {
     /// mechanics via `boss_kind`). Tagged with dungeon context so `finish_dungeon_battle`
     /// unlocks the boss-gated chest on victory / cleans up on defeat.
     fn start_dungeon_battle(&mut self, pid: &str, key: u64, fight: DungeonFight<'_>) -> Vec<Outgoing> {
-        let DungeonFight { cleared_id, boss_kind, count, biome, eff_dist } = fight;
+        let DungeonFight { cleared_id, boss_kind, count, biome, eff_dist, floor } = fight;
         let seed = now_ms();
         let balance = self.balance.clone();
         let bonuses = self.gear_bonuses.clone();
@@ -4485,7 +4717,36 @@ impl WorldActor {
             player_combatants.insert(r.player_id.clone(), cids);
         }
 
+        for p in &party_players {
+            inst.harvest.remove(p);
+        }
         let boss_entity = format!("dboss-{key}-{cleared_id}");
+        // A delve states each floor's monster levels: the boss is the top of the range,
+        // the rest are drawn from it. `None` everywhere else.
+        let delve = inst.dungeons.get(&key).filter(|d| d.def().delve);
+        // CO-OP in a delve grows the fight with the table: each player beyond the first
+        // adds monsters to a group (a boss, one body, gains health below).
+        let extra_players = if delve.is_some() { party_players.len().saturating_sub(1) } else { 0 };
+        let base_bodies = if boss_kind.is_some() { 1 } else { count.max(1) as usize };
+        let bodies = if boss_kind.is_some() {
+            1
+        } else {
+            let wz = &balance.worldgen;
+            let grown = base_bodies + extra_players * wz.delve_coop_foes_per_player.max(0) as usize;
+            grown.min((wz.delve_coop_max_foes.max(0) as usize).max(base_bodies))
+        };
+        let in_delve: Option<Vec<(i64, usize)>> = delve.map(|d| {
+            (0..bodies)
+                .map(|i| {
+                    let level = match boss_kind {
+                        Some(_) => d.def().grids[floor].levels.map(|[_, hi]| hi),
+                        None => d.creature_level(floor, cleared_id, i),
+                    };
+                    let at = level.map_or(eff_dist, |l| d.distance_for_level(l));
+                    (at, d.roster_index(cleared_id, i))
+                })
+                .collect()
+        });
         // AD-4: a bounty whose venue is a DESCENT waits at the bottom of one. If this
         // player holds such a contract and the door is deep enough for it, the thing
         // keeping the door IS their mark — built from the contract, so the fight it names
@@ -4496,7 +4757,9 @@ impl WorldActor {
             .into_iter()
             .flatten()
             .find(|(id, spec)| {
-                spec.venue == meld_proto::bounties::Venue::Dungeon
+                // A delve's bosses are its own; a contract waits for an ordinary descent.
+                in_delve.is_none()
+                    && spec.venue == meld_proto::bounties::Venue::Dungeon
                     && !inst.marks_placed.contains(id)
                     && eff_dist >= spec.distance as i64
             })
@@ -4505,7 +4768,7 @@ impl WorldActor {
         // bottom of this descent), or a `DG-10` room spawn of ordinary creatures. Both end
         // in `finish_dungeon_battle` activating `cleared_id`, so `boss_dead` and
         // `room_clear` are the same mechanism seen from two sides.
-        let enemies: Vec<meld_world::MonsterSpawn> = match boss_kind {
+        let mut enemies: Vec<meld_world::MonsterSpawn> = match boss_kind {
             Some(kind) => vec![match &mark {
                 Some((id, spec)) => meld_world::MonsterSpawn::bounty_mark_at(
                     &balance,
@@ -4521,23 +4784,47 @@ impl WorldActor {
                     boss_entity,
                     biome,
                     kind,
-                    eff_dist,
+                    in_delve.as_ref().map_or(eff_dist, |b| b[0].0),
                     seed,
                 ),
             }],
-            None => (0..count.max(1) as usize)
+            None => (0..bodies)
                 .map(|i| {
+                    let (at, index) = in_delve.as_ref().map_or((eff_dist, i), |b| b[i]);
                     meld_world::MonsterSpawn::dungeon_creature(
                         &balance,
                         format!("{boss_entity}-{i}"),
                         biome,
-                        eff_dist,
-                        i,
+                        at,
+                        index,
                         seed,
                     )
                 })
                 .collect(),
         };
+        if boss_kind.is_some() && extra_players > 0 {
+            let grown = 1.0 + extra_players as f64 * balance.worldgen.delve_coop_boss_hp_per_player;
+            for m in &mut enemies {
+                m.max_hp = (f64::from(m.max_hp) * grown).round() as i32;
+                m.hp = m.max_hp;
+            }
+        }
+        let xp_percent = inst
+            .dungeons
+            .get(&key)
+            .and_then(|d| d.def().grids.get(floor)?.xp_percent)
+            .unwrap_or(100);
+        let pay = in_delve.as_ref().map(|b| DelvePay {
+            // What a hero is paid does not grow with the table: the extra monsters are
+            // the extra difficulty, and a group pays as the group it was drawn as.
+            xp: enemies.iter().map(|m| m.xp_reward).sum::<i64>() * i64::from(xp_percent) / 100
+                * base_bodies as i64
+                / enemies.len().max(1) as i64,
+            level: enemies.iter().map(|m| m.level).max().unwrap_or(1),
+            distance: b.iter().map(|(at, _)| *at).max().unwrap_or(eff_dist),
+            count: base_bodies as i32,
+            loot_mult: if boss_kind.is_some() { balance.encounters.gatekeeper_loot_mult } else { 1.0 },
+        });
         // A bounty mark is a BOSS's business: it waits at the bottom of a descent, not in
         // a guard room. Only consume the contract when one was actually built.
         if boss_kind.is_some() {
@@ -4582,6 +4869,7 @@ impl WorldActor {
             dungeon: Some(DungeonBattle {
                 key,
                 cleared_id: cleared_id.to_string(),
+                pay,
                 bounty: mark.as_ref().map(|(id, _)| id.clone()).unwrap_or_default(),
                 mark_boss: mark.as_ref().map(|(_, s)| s.boss_kind.clone()).unwrap_or_default(),
             }),
@@ -4626,6 +4914,7 @@ impl WorldActor {
                 if let Some(dj) = self.dungeons.get_mut(&d.key) {
                     // boss_dead(<id>) unlocks the vault; room_clear(<id>) opens the door.
                     dj.activate(&d.cleared_id);
+                    dj.fell(&d.cleared_id, now_ms());
                 }
                 for pid in members {
                     if self.dungeon_of(pid).is_some() {
@@ -5221,6 +5510,7 @@ impl GameState {
             for w in self.worlds.values_mut() {
                 channels.extend(w.advance_harvests());
                 channels.extend(w.advance_building());
+                w.respawn_delve_packs(now_ms());
             }
             self.dispatch(channels);
             self.hibernate_worlds();
@@ -6110,6 +6400,8 @@ impl GameState {
         let owned = self.sessions.get(player_id).and_then(|s| s.unlocks.clone());
         let party_comp = if wants_tutorial {
             party_comp.map(clamp_tutorial_party)
+        } else if testing_delve() {
+            Some(delve_test_party(party_comp))
         } else {
             match (&owned, party_comp) {
                 (Some(owned), Some(p)) => Some(clamp_party_to_unlocks(p, owned)),
@@ -6866,7 +7158,7 @@ impl GameState {
             // — trust its own length here instead of deriving the size from unlocks,
             // or a fresh account's correct 4-class pick would be silently truncated
             // back down to 1 right here.
-            let party_size = if inst.tutorial {
+            let party_size = if inst.tutorial || testing_delve() {
                 explicit.as_ref().map(|p| p.len()).unwrap_or(1).clamp(1, party_cap)
             } else {
                 owned
@@ -7149,6 +7441,13 @@ impl GameState {
         if let Some(w) = self.worlds.get_mut(&world_key) {
             for (pid, targets) in quarry {
                 w.quarry.insert(pid, targets);
+            }
+        }
+        // `MELD_DELVE=<name>` — DEV/QA, off unless set: the dive starts already inside
+        // that delve, which is otherwise reached only through a dungeon entrance (DG-11).
+        if let Ok(name) = std::env::var("MELD_DELVE") {
+            if let Some(w) = self.worlds.get_mut(&world_key) {
+                w.start_in_delve(&party_ids, &name);
             }
         }
         out
@@ -10449,7 +10748,16 @@ impl WorldActor {
                 Vec::new(),
             );
         }
-        let Some(kind) = self.arena.can_harvest(player_id, &req.entity_id) else {
+        let in_dungeon = self.dungeon_of(player_id).is_some();
+        let here = if in_dungeon {
+            self.dungeon_node(player_id, &req.entity_id).map(|n| (n.kind.to_string(), n.remaining))
+        } else {
+            self.arena.can_harvest(player_id, &req.entity_id).map(|kind| {
+                let node = self.arena.resources.iter().find(|n| n.entity_id == req.entity_id);
+                (kind, node.map_or(1, |n| n.remaining))
+            })
+        };
+        let Some((kind, units)) = here else {
             return (
                 vec![error(
                     player_id,
@@ -10474,13 +10782,7 @@ impl WorldActor {
         let now = now_ms();
         // `completes_at` is when the node would run dry if nobody interrupted — the
         // horizon the client draws its bar against, not a promise.
-        let remaining = self
-            .arena
-            .resources
-            .iter()
-            .find(|n| n.entity_id == req.entity_id)
-            .map(|n| n.remaining.max(0) as u64)
-            .unwrap_or(1);
+        let remaining = units.max(0) as u64;
         self.harvest.insert(
             player_id.to_string(),
             Harvest {
@@ -10489,7 +10791,9 @@ impl WorldActor {
                 tick_ms,
             },
         );
-        if let Some(a) = self.arena.avatar_mut(player_id) {
+        // A party in a dungeon keeps its `in_dungeon` state: the overworld avatar is
+        // parked, and ending a gather must not stand it back up.
+        if let Some(a) = self.arena.avatar_mut(player_id).filter(|_| !in_dungeon) {
             a.state = "channeling".to_string();
         }
         let members: Vec<String> = self.run.runs.iter().map(|r| r.player_id.clone()).collect();
@@ -10945,12 +11249,22 @@ impl WorldActor {
             let material = hash_str(&node_id) ^ hash_str(&pid) ^ now;
             let free = roll_unit(material) < perks.keeper_free_unit_chance as f64;
             let extra = roll_unit(material ^ 0xA5A5_A5A5) < perks.keeper_extra_unit_chance as f64;
-            let Some(kind) = self.arena.take_one(&pid, &node_id) else {
+            let in_dungeon = self.dungeon_of(&pid).is_some();
+            let taken = if in_dungeon {
+                self.take_dungeon_node(&pid, &node_id)
+            } else {
+                self.arena.take_one(&pid, &node_id)
+            };
+            let Some(kind) = taken else {
                 out.extend(self.end_harvest(&pid, "moved"));
                 continue;
             };
             if free {
-                self.arena.refund_one(&node_id);
+                if in_dungeon {
+                    self.refund_dungeon_node(&pid, &node_id);
+                } else {
+                    self.arena.refund_one(&node_id);
+                }
             }
             let Some(res) = balance.resource.get(&kind) else {
                 out.extend(self.end_harvest(&pid, "cancelled"));
@@ -10982,13 +11296,16 @@ impl WorldActor {
                     gear_added: Vec::new(),
                 },
             ));
-            let dry = self
-                .arena
-                .resources
-                .iter()
-                .find(|n| n.entity_id == node_id)
-                .map(|n| n.depleted())
-                .unwrap_or(true);
+            let dry = if in_dungeon {
+                self.dungeon_node(&pid, &node_id).is_none()
+            } else {
+                self.arena
+                    .resources
+                    .iter()
+                    .find(|n| n.entity_id == node_id)
+                    .map(|n| n.depleted())
+                    .unwrap_or(true)
+            };
             if dry {
                 // Taking the whole vein rather than skimming it is what the Open Flower
                 // recruits on (CL-1's milestone shape: the world reports the fact, the
@@ -12710,6 +13027,7 @@ impl WorldActor {
         };
         let monster_ids = inst.battles[bidx].monster_ids.clone();
         let battle_pos = inst.battles[bidx].pos;
+        let delve_pay = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.pay);
         // Combined XP for the whole encounter (touched creature + its group): each
         // creature's own fixed `xp_reward`, summed, and nothing else. It is not scaled by
         // the party facing it, because neither is the creature — a fixed pool divided among
@@ -12719,7 +13037,8 @@ impl WorldActor {
             .iter()
             .filter_map(|id| inst.arena.monster_by_id(id))
             .map(|m| m.xp_reward)
-            .sum();
+            .sum::<i64>()
+            + delve_pay.map_or(0, |p| p.xp);
         // The toughest thing in the encounter is what a hero learns from, and what
         // `xp_after_level_gap` weighs its own level against.
         let encounter_level: i32 = monster_ids
@@ -12727,7 +13046,7 @@ impl WorldActor {
             .filter_map(|id| inst.arena.monster_by_id(id))
             .map(|m| m.level)
             .max()
-            .unwrap_or(1);
+            .unwrap_or_else(|| delve_pay.map_or(1, |p| p.level));
         tracing::info!(battle_id = %battle_id, ?outcome, "battle ended");
         // The outcome applies to every party merged into THIS battle (raid).
         let bp = inst.battles[bidx].parties.clone();
@@ -13113,8 +13432,8 @@ impl WorldActor {
                 // craft), depth-scaled chits, and — deep enough — red-chest gear
                 // (economy.md S1; meld_world::roll_creature_loot). Seeded per kill
                 // like the Town Portal roll (instance ⊕ player ⊕ clock).
-                let loot_distance = battle_pos.distance_floor();
-                let monster_count = monster_ids.len() as i32;
+                let loot_distance = delve_pay.map_or_else(|| battle_pos.distance_floor(), |p| p.distance);
+                let monster_count = delve_pay.map_or(monster_ids.len() as i32, |p| p.count);
                 // FS-4: the reward spike — the fattest encounter class among the felled
                 // creatures drives the loot multiplier (gatekeeper > elite > standard).
                 let loot_mult = monster_ids
@@ -13132,7 +13451,7 @@ impl WorldActor {
                         "elite" => balance.encounters.elite_loot_mult,
                         _ => 1.0,
                     })
-                    .fold(1.0_f64, f64::max);
+                    .fold(delve_pay.map_or(1.0, |p| p.loot_mult), f64::max);
                 for (pid, run_level, _xp) in &runs_snapshot {
                     let loot = meld_world::roll_creature_loot(
                         &balance,
@@ -16966,5 +17285,295 @@ mod equip_loot_best_tests {
             vec!["usable"],
             "the broken one and another class's one are not worn just because they score high"
         );
+    }
+}
+
+/// DG-11: the delve, played through the real game loop.
+#[cfg(test)]
+mod delve_tests {
+    use super::*;
+
+    /// A party of one standing inside The Long Stair.
+    fn descend() -> (WorldActor, u64) {
+        let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
+        std::mem::forget(rx);
+        w.run.add_party(vec![("p1".into(), "p1".into(), CharacterClass::Explorer, "r1".into())]);
+        w.arena.add_avatar("p1".into(), 5.0);
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer; 4]);
+        w.hero_hp.insert("p1".into(), vec![9999; 4]);
+        // By the same door `MELD_DELVE` uses.
+        w.start_in_delve(&["p1".to_string()], "long_stair");
+        assert!(w.entrances.iter().all(|e| e.dungeon != "long_stair"), "a door left behind");
+        let (key, _) = w.dungeon_of("p1").expect("inside");
+        (w, key)
+    }
+
+    /// Beating everything on a floor once takes a party of four about ten levels further:
+    /// level 10 by the stair on floor one, level 100 at the bottom (DG-11).
+    #[test]
+    fn clearing_each_floor_once_keeps_the_party_level_with_it() {
+        let (mut w, key) = descend();
+        let balance = w.balance.clone();
+        for seed in [7, 4242] {
+            let inst = w.dungeons.remove(&key).unwrap();
+            w.dungeons.insert(key, inst.roll(seed, balance.world_scaling.mlevel_divisor));
+            let d = &w.dungeons[&key];
+            let def = d.def();
+            let mut run = w.run.run_mut("p1").expect("run").clone();
+            for (floor, grid) in def.grids.iter().enumerate() {
+                let biome = def.floor_biome(floor);
+                let pct = i64::from(grid.xp_percent.unwrap_or(100));
+                for p in def.placements.iter().filter(|p| p.floor == floor) {
+                    let foes: Vec<meld_world::MonsterSpawn> = match def.objects.get(&p.id) {
+                        Some(ObjectKind::Spawn { count }) => (0..*count as usize)
+                            .map(|i| {
+                                let level = d.creature_level(floor, &p.id, i).expect("level");
+                                meld_world::MonsterSpawn::dungeon_creature(
+                                    &balance,
+                                    "m".into(),
+                                    biome,
+                                    d.distance_for_level(level),
+                                    d.roster_index(&p.id, i),
+                                    seed,
+                                )
+                            })
+                            .collect(),
+                        Some(ObjectKind::Boss { sprite, .. }) => {
+                            let top = grid.levels.expect("levels")[1];
+                            let at = d.distance_for_level(top);
+                            vec![meld_world::MonsterSpawn::dungeon_boss(
+                                &balance, "b".into(), biome, sprite, at, seed,
+                            )]
+                        }
+                        _ => continue,
+                    };
+                    let pool = foes.iter().map(|m| m.xp_reward).sum::<i64>() * pct / 100;
+                    let level = foes.iter().map(|m| m.level).max().expect("a foe");
+                    for slot in 0..4 {
+                        let paid = meld_run::xp_after_level_gap(
+                            pool,
+                            level,
+                            run.hero_level(slot),
+                            &balance,
+                        );
+                        run.award_hero_xp(slot, 4, 4, paid, &balance);
+                    }
+                }
+                let target = (floor as i32 + 1) * 10;
+                let reached = run.hero_level(0);
+                assert!(
+                    (target - 1..=target + 4).contains(&reached),
+                    "floor {} leaves the party at {reached}, wanted about {target} (seed {seed})",
+                    floor + 1
+                );
+            }
+        }
+    }
+
+    /// A beaten pack gets up again once its time is out, but never beside the party, and
+    /// a boss stays down.
+    #[test]
+    fn beaten_packs_get_up_again_and_bosses_do_not() {
+        let (mut w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let def = w.dungeons[&key].def();
+        let pack = def
+            .placements
+            .iter()
+            .find(|p| p.floor == 0 && (p.x, p.y) == (x, y))
+            .map(|p| p.id.clone())
+            .expect("the pack");
+        let boss = def
+            .placements
+            .iter()
+            .find(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. })))
+            .map(|p| p.id.clone())
+            .expect("a boss");
+        let after = w.balance.worldgen.delve_respawn_secs * 1000;
+        let d = w.dungeons.get_mut(&key).unwrap();
+        for id in [&pack, &boss] {
+            d.activate(id);
+            d.fell(id, 1_000);
+        }
+        d.set_pos("p1", 0, Position::new(x as f64 + 2.5, y as f64 + 0.5));
+        w.respawn_delve_packs(1_000 + after);
+        assert!(w.dungeons[&key].is_active(&pack), "got up on top of the party");
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, Position::new(0.5, 0.5));
+        w.respawn_delve_packs(after);
+        assert!(w.dungeons[&key].is_active(&pack), "got up early");
+        w.respawn_delve_packs(1_000 + after);
+        assert!(!w.dungeons[&key].is_active(&pack), "never got up");
+        assert!(w.dungeons[&key].is_active(&boss), "a boss got up");
+        // And it can be beaten again.
+        w.dungeons.get_mut(&key).unwrap().activate(&pack);
+        assert!(w.dungeons[&key].is_active(&pack));
+    }
+
+    /// Stand just short of the cell next to `(x, y)` on `floor` and take one step.
+    fn walk_up_to(w: &mut WorldActor, key: u64, floor: usize, x: usize, y: usize) {
+        let from = Position::new(x as f64 - 1.05, y as f64 + 0.5);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, from);
+        w.location.insert("p1".into(), Location::InDungeon { key, floor });
+        let intent: wm::MoveIntent = serde_json::from_value(serde_json::json!({
+            "move_dir": { "x": 1.0, "y": 0.0 },
+            "input_seq": 1,
+            "client_pos": { "x": 0.0, "y": 0.0 }
+        }))
+        .expect("move intent");
+        let _ = w.dungeon_move("p1", &intent);
+    }
+
+    /// The first pack on `floor`, by position.
+    fn pack_on(w: &WorldActor, key: u64, floor: usize) -> (usize, usize) {
+        let def = w.dungeons[&key].def();
+        def.placements
+            .iter()
+            .find(|p| p.floor == floor && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+            .map(|p| (p.x, p.y))
+            .expect("a pack")
+    }
+
+    /// A party of `n` players, each with four heroes, inside The Long Stair.
+    fn descend_together(n: usize) -> (WorldActor, u64) {
+        let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
+        std::mem::forget(rx);
+        let ids: Vec<String> = (1..=n).map(|i| format!("p{i}")).collect();
+        w.run.add_party(
+            ids.iter()
+                .enumerate()
+                .map(|(i, id)| (id.clone(), id.clone(), CharacterClass::Explorer, format!("r{}", i + 1)))
+                .collect(),
+        );
+        for id in &ids {
+            w.arena.add_avatar(id.clone(), 5.0);
+            w.party_classes.insert(id.clone(), vec![CharacterClass::Explorer; 4]);
+            w.hero_hp.insert(id.clone(), vec![9999; 4]);
+        }
+        w.start_in_delve(&ids, "long_stair");
+        let (key, _) = w.dungeon_of("p1").expect("inside");
+        (w, key)
+    }
+
+    /// The floor is only sent from the party outwards, and only what is near.
+    #[test]
+    fn a_player_is_sent_the_floor_near_the_party() {
+        let (w, key) = descend();
+        let view = w.balance.worldgen.delve_view_tiles;
+        let seen = w.dungeon_snapshot("p1", key, 0, 0);
+        let snapshot: serde_json::Value = serde_json::from_str(seen.payload.get()).expect("json");
+        let entities = snapshot["entities"].as_array().expect("entities");
+        let me = entities
+            .iter()
+            .find(|e| e["entity_id"] == "p1")
+            .map(|e| (e["position"]["x"].as_f64().unwrap(), e["position"]["y"].as_f64().unwrap()))
+            .expect("the party is in it");
+        assert!(entities.len() > 20, "the walls round the party are sent");
+        assert!(entities.len() < 400, "{} entities: the whole floor", entities.len());
+        for e in entities {
+            let (x, y) = (e["position"]["x"].as_f64().unwrap(), e["position"]["y"].as_f64().unwrap());
+            assert!((x - me.0).abs() <= view && (y - me.1).abs() <= view, "{e} is out of view");
+        }
+    }
+
+    /// Each player past the first grows every group, and gives a boss more health; what a
+    /// hero is paid stays what it was.
+    #[test]
+    fn more_players_mean_a_harder_fight_but_not_a_richer_one() {
+        let mut results = Vec::new();
+        for players in [1usize, 2, 4] {
+            let (mut w, key) = descend_together(players);
+            let (x, y) = pack_on(&w, key, 0);
+            walk_up_to(&mut w, key, 0, x, y);
+            let battle = w.battles.first().expect("a fight");
+            let foes = battle.battle.wire_combatants().1.len();
+            let pay = battle.dungeon.as_ref().and_then(|d| d.pay).expect("delve pay");
+            results.push((players, foes, pay.count));
+        }
+        let (_, solo, base) = results[0];
+        assert_eq!(results[1].1, (solo + 1).min(8), "two players add one monster");
+        assert_eq!(results[2].1, (solo + 3).min(8), "four players add three");
+        assert!(results.iter().all(|(_, _, c)| *c == base), "pay is for the group as drawn");
+    }
+
+    #[test]
+    fn one_monster_stands_for_a_group_of_two_or_three() {
+        let (mut w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        // The floor is only sent near the party, so stand it by the group.
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, Position::new(x as f64 - 3.5, y as f64 + 0.5));
+        let (id, count) = {
+            let def = w.dungeons[&key].def();
+            let at = def.placements.iter().find(|p| p.floor == 0 && (p.x, p.y) == (x, y));
+            let id = at.expect("the group").id.clone();
+            let Some(ObjectKind::Spawn { count }) = def.objects.get(&id) else {
+                panic!("not a group");
+            };
+            (id, *count as usize)
+        };
+        assert!((2..=3).contains(&count), "a group of {count}");
+        let seen = w.dungeon_snapshot("p1", key, 0, 0);
+        let seen = seen.payload.get();
+        assert_eq!(seen.matches(&format!("dspawn-{id}-")).count(), 1, "one on the map");
+        walk_up_to(&mut w, key, 0, x, y);
+        let pay = w.battles.first().and_then(|b| b.dungeon.as_ref()).and_then(|d| d.pay);
+        assert_eq!(pay.expect("a delve fight").count as usize, count, "all of them fight");
+    }
+
+    #[test]
+    fn walking_up_to_a_pack_starts_a_fight_at_the_floors_levels() {
+        for floor in [0usize, 4, 9] {
+            let (mut w, key) = descend();
+            let (x, y) = pack_on(&w, key, floor);
+            walk_up_to(&mut w, key, floor, x, y);
+            let pay = w.battles.first().and_then(|b| b.dungeon.as_ref()).and_then(|d| d.pay);
+            let pay = pay.unwrap_or_else(|| panic!("floor {floor}: no delve fight"));
+            let (lo, hi) = (floor as i32 * 10 + 1, floor as i32 * 10 + 10);
+            assert!((lo..=hi).contains(&pay.level), "floor {floor}: level {}", pay.level);
+            assert!(pay.xp > 0, "floor {floor}: a fight worth nothing");
+            assert!(pay.distance >= (lo as f64 * 12.5) as i64, "floor {floor}: loot from {}", pay.distance);
+        }
+    }
+
+    #[test]
+    fn winning_a_delve_fight_pays_experience_and_loot() {
+        let (mut w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        walk_up_to(&mut w, key, 0, x, y);
+        let bid = w.battles.first().expect("a fight").battle_id.clone();
+        let (_, _) = w.handle_battle_end(&bid, BattleOutcome::Victory);
+        let run = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
+        assert!(run.hero_xp.iter().any(|x| *x > 0) || run.run_level > 1, "no experience");
+        assert!(!run.backpack.is_empty(), "no loot");
+    }
+
+    #[test]
+    fn a_node_in_the_delve_can_be_gathered() {
+        let (mut w, key) = descend();
+        let (id, x, y) = {
+            let d = &w.dungeons[&key];
+            d.def()
+                .placements
+                .iter()
+                .find(|p| {
+                    p.floor == 0
+                        && matches!(d.def().objects.get(&p.id), Some(ObjectKind::Node))
+                        && d.is_present(&p.id)
+                })
+                .map(|p| (p.id.clone(), p.x, p.y))
+                .expect("a node turned up on floor one")
+        };
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, meld_dungeon_run::cell_center(x, y));
+        let request = RawEnvelope {
+            msg_type: "run.harvest".into(),
+            seq: 1,
+            ts: 0,
+            payload: serde_json::json!({ "entity_id": format!("dnode-{id}") }),
+        };
+        let _ = w.handle_harvest("p1", request);
+        w.harvest.get_mut("p1").expect("gathering").next_at = 0;
+        let _ = w.advance_harvests();
+        let run = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
+        assert!(!run.backpack.is_empty(), "nothing gathered");
+        assert_eq!(w.arena.avatar("p1").expect("avatar").state, "in_dungeon");
     }
 }

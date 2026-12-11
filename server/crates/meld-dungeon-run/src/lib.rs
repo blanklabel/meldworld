@@ -82,6 +82,15 @@ fn cell_of(p: Position) -> Option<(usize, usize)> {
     Some((p.x as usize, p.y as usize))
 }
 
+/// A stable draw from a copy's seed, an object id and a salt.
+fn mix(seed: u64, id: &str, salt: u64) -> u64 {
+    let mut s = id
+        .bytes()
+        .fold(seed ^ 0xCBF2_9CE4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3));
+    s ^= salt.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    splitmix64(&mut s)
+}
+
 /// How many presses of the activation log to keep (see `DungeonInstance::activate`).
 ///
 /// A bound on memory, not a game rule, so it is a const rather than a `[TUNABLE]`: the log
@@ -124,6 +133,8 @@ pub struct DungeonInstance<'a> {
     traps: HashMap<Id, TrapState>,
     /// Chest ids already looted (DG-5/C) — a chest opens once.
     opened_chests: HashSet<Id>,
+    /// When each beaten pack of a delve fell (wall-clock ms), until it stands again.
+    fallen: HashMap<Id, u64>,
     /// When each timer's clock STARTED, in world ticks (DG-10). Absent until its
     /// `started_by` fires.
     timer_started: HashMap<Id, u64>,
@@ -140,6 +151,16 @@ pub struct DungeonInstance<'a> {
     /// Shared by the group, because a trap one member found is a trap the party knows
     /// about.
     found_traps: HashSet<Id>,
+    /// This copy's own dice (DG-11): which chests and nodes appeared, what each monster's
+    /// level is. Zero until [`Self::roll`], which no ordinary dungeon needs.
+    seed: u64,
+    /// Chests and nodes that sat this run out (DG-11). Hidden, and not openable.
+    absent: HashSet<Id>,
+    /// Units already taken from each gathering node.
+    gathered: HashMap<Id, i32>,
+    /// Distance per monster level, for turning a floor's `levels` into the effective
+    /// distance everything else is scaled by (`[world_scaling] mlevel_divisor`).
+    level_distance: f64,
 }
 
 impl<'a> DungeonInstance<'a> {
@@ -164,7 +185,12 @@ impl<'a> DungeonInstance<'a> {
                 .map(|(id, _)| (id.clone(), TrapState::Armed))
                 .collect(),
             opened_chests: HashSet::new(),
+            fallen: HashMap::new(),
             found_traps: HashSet::new(),
+            seed: 0,
+            absent: HashSet::new(),
+            gathered: HashMap::new(),
+            level_distance: 0.0,
             timer_started: HashMap::new(),
             blocks: def
                 .placements
@@ -175,11 +201,102 @@ impl<'a> DungeonInstance<'a> {
         }
     }
 
+    /// Roll this copy's run (DG-11): on every floor that caps its chests or nodes, pick
+    /// that many of the placed ones and leave the rest out. `mlevel_divisor` is the
+    /// distance one monster level is worth.
+    pub fn roll(mut self, seed: u64, mlevel_divisor: f64) -> Self {
+        self.seed = seed;
+        self.level_distance = mlevel_divisor;
+        self.absent.clear();
+        for (floor, grid) in self.def.grids.iter().enumerate() {
+            for (quota, chests) in [(grid.chests, true), (grid.nodes, false)] {
+                let Some(quota) = quota else { continue };
+                let wanted = |k: &ObjectKind| match k {
+                    ObjectKind::Chest { .. } => chests,
+                    ObjectKind::Node => !chests,
+                    _ => false,
+                };
+                let mut ids: Vec<&Id> = self
+                    .def
+                    .placements
+                    .iter()
+                    .filter(|p| p.floor == floor && self.def.objects.get(&p.id).is_some_and(wanted))
+                    .map(|p| &p.id)
+                    .collect();
+                // Shuffled by a hash of (run, id); the first `quota` stay.
+                ids.sort_by_key(|id| mix(seed, id, 0));
+                self.absent.extend(ids.into_iter().skip(quota).cloned());
+            }
+        }
+        self
+    }
+
+    /// Whether object `id` is part of this run — false only for a chest or node that
+    /// sat it out.
+    pub fn is_present(&self, id: &str) -> bool {
+        !self.absent.contains(id)
+    }
+
+    /// The level of body `index` of the fight `id` on `floor`, drawn from the floor's
+    /// range. `None` where the floor states none. The same answer every time for one
+    /// copy, so what is drawn on the floor is what is fought.
+    pub fn creature_level(&self, floor: usize, id: &str, index: usize) -> Option<u32> {
+        let [lo, hi] = self.def.grids.get(floor)?.levels?;
+        let span = u64::from(hi.saturating_sub(lo)) + 1;
+        Some(lo + (mix(self.seed, id, index as u64 + 1) % span) as u32)
+    }
+
+    /// The effective distance a monster of `level` is built at.
+    pub fn distance_for_level(&self, level: u32) -> i64 {
+        (f64::from(level) * self.level_distance).round() as i64
+    }
+
+    /// Which entry of the biome's roster body `index` of spawn `id` is drawn from. Ordinary
+    /// dungeons take them in order; a delve starts each pack somewhere else, so ten floors
+    /// of rooms do not all hold the same three creatures.
+    pub fn roster_index(&self, id: &str, index: usize) -> usize {
+        if self.def.delve {
+            index + (mix(self.seed, id, 0) % 97) as usize
+        } else {
+            index
+        }
+    }
+
+    /// A roll for node `id`, for choosing what grows there.
+    pub fn node_roll(&self, id: &str) -> u64 {
+        mix(self.seed, id, 0)
+    }
+
+    /// Units left in node `id`, given a fresh node's `stock`.
+    pub fn node_remaining(&self, id: &str, stock: i32) -> i32 {
+        (stock - self.gathered.get(id).copied().unwrap_or(0)).max(0)
+    }
+
+    /// Take one unit from node `id`. `false` once it is empty, or if it is no node of
+    /// this run.
+    pub fn take_from_node(&mut self, id: &str, stock: i32) -> bool {
+        if !matches!(self.def.objects.get(id), Some(ObjectKind::Node))
+            || !self.is_present(id)
+            || self.node_remaining(id, stock) == 0
+        {
+            return false;
+        }
+        *self.gathered.entry(id.to_string()).or_insert(0) += 1;
+        true
+    }
+
+    /// Put one unit back (the Keeper's "whole vein").
+    pub fn refund_node(&mut self, id: &str) {
+        if let Some(n) = self.gathered.get_mut(id) {
+            *n = (*n - 1).max(0);
+        }
+    }
+
     /// Whether chest `id` can be looted right now: it is a chest, its `when`
     /// condition (if any) is satisfied by the active set (e.g. `boss_dead(...)`
     /// after the boss falls), and it hasn't been opened yet (DG-5/C).
     pub fn chest_openable(&self, id: &str) -> bool {
-        if self.opened_chests.contains(id) {
+        if self.opened_chests.contains(id) || !self.is_present(id) {
             return false;
         }
         match self.def.objects.get(id) {
@@ -192,6 +309,10 @@ impl<'a> DungeonInstance<'a> {
 
     /// Mark chest `id` looted; returns `false` if it wasn't openable (sealed /
     /// already looted / not a chest).
+    pub fn is_opened(&self, id: &str) -> bool {
+        self.opened_chests.contains(id)
+    }
+
     pub fn open_chest(&mut self, id: &str) -> bool {
         if !self.chest_openable(id) {
             return false;
@@ -308,7 +429,18 @@ impl<'a> DungeonInstance<'a> {
                 }
             }
         }
-        let dest = if self.walkable(floor, full) {
+        let dest = if self.def.delve {
+            // A delve's hero has a width, so no part of it hangs into a wall (DG-11).
+            let open = |x: i64, y: i64| {
+                x >= 0 && y >= 0 && self.walkable(floor, cell_center(x as usize, y as usize))
+            };
+            let (x, y) = meld_proto::delve::slide(
+                (cur.x, cur.y),
+                (full.x - cur.x, full.y - cur.y),
+                open,
+            );
+            Position { x, y }
+        } else if self.walkable(floor, full) {
             full
         } else {
             // Slide: keep whichever single-axis component clears a wall.
@@ -335,7 +467,12 @@ impl<'a> DungeonInstance<'a> {
     /// The effective distance to scale a `floor`'s mobs / traps / rolled loot by:
     /// `level + floor × depth_step` (design §6). Deeper = harder *and* richer.
     pub fn effective_distance(&self, floor: usize) -> i64 {
-        self.level + floor as i64 * self.depth_step
+        // A floor that states its levels is as deep as the middle of them, wherever the
+        // entrance stood (DG-11).
+        match self.def.grids.get(floor).and_then(|g| g.levels) {
+            Some([lo, hi]) if self.level_distance > 0.0 => self.distance_for_level((lo + hi) / 2),
+            _ => self.level + floor as i64 * self.depth_step,
+        }
     }
 
     // --- spatial queries -------------------------------------------------
@@ -562,6 +699,49 @@ impl<'a> DungeonInstance<'a> {
 
     pub fn is_active(&self, id: &str) -> bool {
         self.active.contains(id)
+    }
+
+    /// The pack `id` was beaten at `now_ms`. In a delve it gets up again later; a boss
+    /// does not, nor does anything a door is waiting on.
+    pub fn fell(&mut self, id: &str, now_ms: u64) {
+        let pack = matches!(self.def.objects.get(id), Some(ObjectKind::Spawn { .. }));
+        let waited_on = self.def.objects.values().filter_map(|k| k.condition()).any(|c| {
+            let mut named = Vec::new();
+            c.referenced(&mut named);
+            named.iter().any(|(other, _)| other == id)
+        });
+        if self.def.delve && pack && !waited_on {
+            self.fallen.insert(id.to_string(), now_ms);
+        }
+    }
+
+    /// Stand up every pack that fell `after_ms` ago or longer, except where a player is
+    /// within `clear_of` cells: nothing appears on top of the party. Returns how many.
+    pub fn respawn(&mut self, now_ms: u64, after_ms: u64, clear_of: f64) -> usize {
+        if self.fallen.is_empty() {
+            return 0;
+        }
+        let due: Vec<Id> = self
+            .fallen
+            .iter()
+            .filter(|(_, at)| now_ms.saturating_sub(**at) >= after_ms)
+            .map(|(id, _)| id.clone())
+            .filter(|id| {
+                !self.def.placements.iter().filter(|p| p.id == *id).any(|p| {
+                    let at = Position::new(p.x as f64 + 0.5, p.y as f64 + 0.5);
+                    self.occupants
+                        .values()
+                        .any(|o| o.floor == p.floor && o.pos.distance_to(&at) <= clear_of)
+                })
+            })
+            .collect();
+        for id in &due {
+            self.fallen.remove(id);
+            self.active.remove(id);
+            // Or beating it again straight away would read as a repeated press.
+            self.activation_order.retain(|other| other != id);
+        }
+        due.len()
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -1698,5 +1878,84 @@ grid = """
         let (lf, lp) = cell(def, "L1");
         let mut d = DungeonInstance::new(1, def, 0, 0);
         assert_eq!(d.attempt_disarm(lf, lp, 50, false, 100.0, 0.0, 0), DisarmOutcome::NotATrap);
+    }
+}
+
+#[cfg(test)]
+mod delve_tests {
+    use super::*;
+
+    fn stair(seed: u64) -> DungeonInstance<'static> {
+        let def = meld_dungeon_content::by_name("long_stair").unwrap();
+        DungeonInstance::new(1, def, 0, 25).roll(seed, 12.5)
+    }
+
+    fn here(d: &DungeonInstance<'_>, floor: usize, want: impl Fn(&ObjectKind) -> bool) -> Vec<Id> {
+        d.def()
+            .placements
+            .iter()
+            .filter(|p| p.floor == floor && d.def().objects.get(&p.id).is_some_and(&want))
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn each_run_shows_a_different_few_of_the_chests_and_nodes() {
+        let chest = |k: &ObjectKind| matches!(k, ObjectKind::Chest { .. });
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..40 {
+            let d = stair(seed);
+            for floor in 0..10 {
+                let shown: Vec<Id> =
+                    here(&d, floor, chest).into_iter().filter(|id| d.is_present(id)).collect();
+                assert_eq!(shown.len(), 2, "floor {floor}");
+                seen.extend(shown);
+                let nodes = here(&d, floor, |k| matches!(k, ObjectKind::Node));
+                assert_eq!(nodes.iter().filter(|id| d.is_present(id)).count(), 3);
+            }
+        }
+        assert!(seen.len() > 20, "the same chests every time");
+    }
+
+    #[test]
+    fn a_chest_that_sat_the_run_out_cannot_be_opened() {
+        let d = stair(7);
+        for id in here(&d, 0, |k| matches!(k, ObjectKind::Chest { .. })) {
+            assert_eq!(d.chest_openable(&id), d.is_present(&id));
+        }
+    }
+
+    #[test]
+    fn monsters_stay_inside_their_floors_range_and_depth_follows() {
+        let d = stair(3);
+        for floor in 0..10 {
+            let (lo, hi) = (floor as u32 * 10 + 1, floor as u32 * 10 + 10);
+            let mut met = std::collections::HashSet::new();
+            for id in here(&d, floor, |k| matches!(k, ObjectKind::Spawn { .. })) {
+                for body in 0..3 {
+                    let level = d.creature_level(floor, &id, body).unwrap();
+                    assert!((lo..=hi).contains(&level), "floor {floor}: {level}");
+                    met.insert(level);
+                    // Drawn and fought must agree.
+                    assert_eq!(d.creature_level(floor, &id, body), Some(level));
+                }
+            }
+            assert!(met.len() > 3, "floor {floor}: every monster the same level");
+            assert_eq!(d.effective_distance(floor), d.distance_for_level((lo + hi) / 2));
+        }
+    }
+
+    #[test]
+    fn a_node_gives_its_stock_and_no_more() {
+        let mut d = stair(11);
+        let id = here(&d, 0, |k| matches!(k, ObjectKind::Node))
+            .into_iter()
+            .find(|id| d.is_present(id))
+            .unwrap();
+        for _ in 0..3 {
+            assert!(d.take_from_node(&id, 3));
+        }
+        assert!(!d.take_from_node(&id, 3));
+        assert_eq!(d.node_remaining(&id, 3), 0);
     }
 }

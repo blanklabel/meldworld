@@ -63,6 +63,26 @@ pub struct Grid {
     /// renderer.
     #[serde(default)]
     pub dark: bool,
+    /// This floor's biome, when it differs from the dungeon's (DG-11). Read through
+    /// [`DungeonDef::floor_biome`].
+    #[serde(default)]
+    pub biome: Option<String>,
+    /// The monster levels met on this floor, `[lowest, highest]` (DG-11). Absent, the
+    /// floor is scaled off where the entrance stood, as every dungeon was before.
+    #[serde(default)]
+    pub levels: Option<[u32; 2]>,
+    /// How many of the chests placed on this floor appear on a given run (DG-11).
+    /// Absent, all of them do.
+    #[serde(default)]
+    pub chests: Option<usize>,
+    /// The same for gathering nodes.
+    #[serde(default)]
+    pub nodes: Option<usize>,
+    /// What this floor's fights pay in experience, as a percentage of the usual (DG-11).
+    /// A delve's floors are ten monster levels apart, and at normal pay a party falls
+    /// further behind with each.
+    #[serde(default)]
+    pub xp_percent: Option<u32>,
 }
 
 impl Grid {
@@ -153,6 +173,9 @@ pub enum ObjectKind {
     Spawn { count: u32 },
     /// Treasure. Openable when `when` holds (or always, if `None`).
     Chest { when: Option<Condition>, loot: ChestLoot },
+    /// A gathering node (DG-11). Like a spawn it names no content: the material comes
+    /// from the biome of the floor it stands on. It never blocks the way.
+    Node,
     /// A stair linking two floors. Its two endpoints (a `Down` on floor `n`, an
     /// `Up` on floor `n+1`) share this id; the direction lives on each
     /// [`Placement`], so both endpoints register the same `Stair` kind.
@@ -426,9 +449,19 @@ pub struct DungeonDef {
     pub entrances: Vec<Placement>,
     /// End-exit cells back to the overworld (validation requires ≥ 1).
     pub exits: Vec<Placement>,
+    /// A **delve** (DG-11): a long dungeon built to be run again and again. It is never
+    /// placed in the world on its own; fights in it pay by the monsters' levels, and
+    /// walking next to a fight starts it.
+    #[serde(default)]
+    pub delve: bool,
 }
 
 impl DungeonDef {
+    /// The biome `floor` is drawn and populated from.
+    pub fn floor_biome(&self, floor: usize) -> &str {
+        self.grids.get(floor).and_then(|g| g.biome.as_deref()).unwrap_or(&self.biome)
+    }
+
     /// All placements of `id` (one for most objects, two for a stair).
     pub fn placements_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Placement> + 'a {
         self.placements.iter().filter(move |p| p.id == id)

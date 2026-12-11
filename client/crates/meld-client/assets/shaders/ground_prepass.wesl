@@ -470,6 +470,10 @@ fn natural_height(wxz: vec2<f32>) -> f32 {
 // are sampled through `natural_height`, never through this, or the deck would be asking
 // itself how high it is.
 fn total_height(wxz: vec2<f32>) -> f32 {
+    // A delve's floor (`dungeon == 2`) is level: none of the world above shapes it.
+    if (params.dungeon == 2u) {
+        return 0.0;
+    }
     let span = bridge_at(wxz);
     let natural = natural_height(wxz);
     if (span.w > 0.0) {

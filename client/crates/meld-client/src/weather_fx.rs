@@ -325,6 +325,7 @@ pub(crate) fn drive_weather_fx(
     sky: Res<crate::world_render::Sky>,
     stats: Res<crate::RunStats>,
     ashfall: Res<crate::world_render::Ashfall>,
+    dungeon: Res<crate::world_render::DungeonSceneRes>,
     mut q: Query<(&WeatherKind, &mut Transform, &mut bevy_hanabi::EffectSpawner), Without<Camera3d>>,
 ) {
     if !fx.spawned {
@@ -382,7 +383,8 @@ pub(crate) fn drive_weather_fx(
     let Some(cam) = cam_q.iter().next() else {
         return;
     };
-    let outdoors = *state.get() == crate::Screen::Overworld;
+    // A delve has no weather (DG-11), fireflies included.
+    let outdoors = *state.get() == crate::Screen::Overworld && !(dungeon.active && dungeon.delve);
     // The same predicates the old CPU drivers asked, so the weather cannot start disagreeing
     // with itself about whether it is raining.
     //

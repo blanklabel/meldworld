@@ -239,7 +239,9 @@ pub(crate) fn pump_net(
                 );
                 terrain.sections.insert(section.index, section);
             }
-            ServerMsg::DungeonScene { active, theme, floor, width, height } => {
+            ServerMsg::DungeonScene { active, theme, floor, width, height, delve } => {
+                // Before the snapshot that follows is stood on the ground.
+                crate::world_render::set_ground_flat(active && delve);
                 // DG-6b: flip the client-only dungeon re-skin. Mark dirty only on a real
                 // change so the enclosure builder rebuilds on descent / floor-change /
                 // exit, not every message.
@@ -247,12 +249,14 @@ pub(crate) fn pump_net(
                     || dungeon_scene.theme != theme
                     || dungeon_scene.floor != floor
                     || dungeon_scene.width != width
-                    || dungeon_scene.height != height;
+                    || dungeon_scene.height != height
+                    || dungeon_scene.delve != delve;
                 dungeon_scene.active = active;
                 dungeon_scene.theme = theme;
                 dungeon_scene.floor = floor;
                 dungeon_scene.width = width;
                 dungeon_scene.height = height;
+                dungeon_scene.delve = delve;
                 dungeon_scene.dirty |= changed;
             }
             ServerMsg::WorldFrame { x_min, x_max, lateral, west_return_border, radial_arc_degrees, seams } => {
@@ -289,6 +293,7 @@ pub(crate) fn pump_net(
                 sky: world_sky,
                 world_tick,
             } => {
+                dungeon_scene.leave_delve();
                 // Seed this run's terrain BEFORE the ground/entities render, so the shader
                 // + every entity Y grow the same per-run-varied hills (no "same hill by the
                 // hub every run").
@@ -818,6 +823,7 @@ pub(crate) fn pump_net(
                 session.status = String::new();
             }
             ServerMsg::RunEnded { result, banked, chits, gear, haul } => {
+                dungeon_scene.leave_delve();
                 session.channeling = false;
                 end.outcome = result;
                 end.banked = banked;

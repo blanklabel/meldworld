@@ -11,6 +11,9 @@ pub enum DungeonError {
     #[error("floor {floor}: grid is empty")]
     EmptyFloor { floor: usize },
 
+    #[error("floor {floor}: bad levels: {reason}")]
+    BadLevels { floor: usize, reason: String },
+
     #[error("unknown glyph {glyph:?} at floor {floor} ({x},{y}) — add it to [legend] or use a structural char (#/./space/>/<)")]
     UnknownGlyph { glyph: char, floor: usize, x: usize, y: usize },
 

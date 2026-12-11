@@ -2450,10 +2450,23 @@ pub(crate) fn tile_ground_detail(
     kit: Option<Res<DetailKit>>,
     state: Res<State<Screen>>,
     frame: Res<crate::WorldFrame>,
+    dungeon: Res<DungeonSceneRes>,
     mut q: Query<(&mut GroundDetail, &mut Transform, &mut Visibility), Without<Camera3d>>,
     mut last: Local<Option<(IVec2, u64)>>,
 ) {
     let _t = Spike::new("tile_ground_detail");
+
+    // Nothing grows through a delve's floor.
+    if dungeon.active && dungeon.delve {
+        for (mut d, _, mut vis) in &mut q {
+            d.cell = None;
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+        }
+        *last = None;
+        return;
+    }
 
     let (Ok(cam), Some(kit)) = (cam_q.single(), kit) else { return };
     let focus = ground_focus(cam);
@@ -2595,6 +2608,17 @@ pub(crate) fn set_terrain_offset(ox: f32, oz: f32) {
 pub(crate) fn terrain_offset() -> (f32, f32) {
     use std::sync::atomic::Ordering::Relaxed;
     (f32::from_bits(TERRAIN_OFF_X.load(Relaxed)), f32::from_bits(TERRAIN_OFF_Z.load(Relaxed)))
+}
+
+/// A delve is level underfoot (DG-11), whatever the world above does at those
+/// coordinates. The ground shader reads the same fact from its `dungeon` uniform.
+static GROUND_FLAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_ground_flat(flat: bool) {
+    // Only a change re-grounds what is standing on it.
+    if GROUND_FLAT.swap(flat, std::sync::atomic::Ordering::Relaxed) != flat {
+        bump_terrain_epoch();
+    }
 }
 
 /// This run's authored CLIMBABLE peaks (mountains), world-space `[cx, cz, radius,
@@ -3009,6 +3033,9 @@ fn city_bay_height(x: f32, z: f32) -> f32 {
 /// pure land height and wrong the moment a sea is involved (a flat scene must still dip
 /// into its bay) — so the scaling belongs on the inside, with the rule.
 pub(crate) fn terrain_height(x: f32, z: f32) -> f32 {
+    if GROUND_FLAT.load(std::sync::atomic::Ordering::Relaxed) {
+        return 0.0;
+    }
     // **A DECK SITS AT THE HEIGHT OF THE LAND IT JOINS**, interpolated along the span — see
     // `terrain::bridge_span_at` for why it used to sit at a level of its own and what that
     // cost (a 4.4-unit cliff at every bridge end, and creatures gliding across it). Held no
@@ -3298,7 +3325,8 @@ pub(crate) fn update_ground_biome_rings(
     // Underground stands on a floor. Set beside `terrain_amp` because they answer the
     // same question — what KIND of place is this — and splitting them is how one of the
     // two ends up stale in a scene the other already knows about.
-    mat.extension.params.dungeon = u32::from(dungeon.active);
+    // 2 is a delve: the same floor, level and bare.
+    mat.extension.params.dungeon = u32::from(dungeon.active) + u32::from(dungeon.active && dungeon.delve);
     // Publish the SAME coast + flatten state to the placement side, right here, so
     // `terrain_height` answers for the surface this uniform is about to draw. Everything
     // in the world floated over every shoreline for as long as these were two answers.
@@ -4157,8 +4185,21 @@ pub(crate) struct DungeonSceneRes {
     pub(crate) floor: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// A delve's floor (DG-11): low walls, and a floor plan for a corner map.
+    pub(crate) delve: bool,
     /// Set by the net pump when a field changes; consumed by the builder.
     pub(crate) dirty: bool,
+}
+
+impl DungeonSceneRes {
+    /// A run began or ended. The server only speaks of dungeons when a player moves in or
+    /// out of one, so a run that ends inside a delve would leave the sky above it bare.
+    pub(crate) fn leave_delve(&mut self) {
+        if self.delve {
+            *self = DungeonSceneRes { dirty: true, ..default() };
+            set_ground_flat(false);
+        }
+    }
 }
 
 /// Marks the client-only dungeon enclosure props (the tree/rock ring). Kept OFF
@@ -4166,6 +4207,28 @@ pub(crate) struct DungeonSceneRes {
 /// down explicitly by [`manage_dungeon_scene`] and by the `OnExit(Overworld)` sweep.
 #[derive(Component)]
 pub(crate) struct DungeonDecor;
+
+/// A delve shows nothing of the world above it (DG-11): its walls, clouds and skyline.
+/// Runs after everything else, since several of these are shown again every frame.
+pub(crate) fn delve_hides_the_outdoors(
+    dungeon: Res<DungeonSceneRes>,
+    mut outdoors: Query<
+        &mut Visibility,
+        Or<(With<WorldWall>, With<Cloud>, With<Backdrop>, With<VolcanoProp>)>,
+    >,
+    mut was: Local<bool>,
+) {
+    let delving = dungeon.active && dungeon.delve;
+    if delving || *was {
+        let want = if delving { Visibility::Hidden } else { Visibility::Inherited };
+        for mut v in &mut outdoors {
+            if *v != want {
+                *v = want;
+            }
+        }
+    }
+    *was = delving;
+}
 
 /// DG-6b: build or tear down the dungeon enclosure when the scene changes. On
 /// descent it rings the play area `[0,width] × [0,height]` with a DEEP, DENSE belt
@@ -4200,7 +4263,8 @@ pub(crate) fn manage_dungeon_scene(
     for mut v in &mut overworld_framing {
         *v = tvis;
     }
-    if !scene.active {
+    // A delve is bare stone: no belt of the world's trees standing round it.
+    if !scene.active || scene.delve {
         return;
     }
 
@@ -4553,6 +4617,7 @@ pub(crate) fn drive_rain(
     cam_q: Query<&Transform, With<Camera3d>>,
     time: Res<Time>,
     sky: Res<Sky>,
+    dungeon: Res<DungeonSceneRes>,
     mut cloud_q: Query<
         (&mut RainCloud, &mut Transform, &mut Visibility),
         (Without<Camera3d>, Without<RainDrop>),
@@ -4563,7 +4628,7 @@ pub(crate) fn drive_rain(
     >,
 ) {
     let cam = cam_q.single().map(|t| t.translation).unwrap_or(Vec3::ZERO);
-    let raining = sky.weather > 0.05;
+    let raining = sky.weather > 0.05 && !(dungeon.active && dungeon.delve);
     let vis = if raining { Visibility::Inherited } else { Visibility::Hidden };
     let dt = time.delta_secs();
     // Drift the rain cloud on the wind, wrapping in a tight band so it keeps passing

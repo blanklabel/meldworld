@@ -1994,6 +1994,13 @@ pub fn dungeon_creature_kind(biome: &str, index: usize) -> &'static str {
     roster.get(index % roster.len().max(1)).copied().unwrap_or("forest_bloom_stalker")
 }
 
+/// What grows at a dungeon node (DG-11): one of the floor biome's own resources, picked by
+/// the node's roll.
+pub fn dungeon_node_kind(biome: &str, roll: u64) -> &'static str {
+    let found = resources_for_biome(biome);
+    found.get((roll % found.len().max(1) as u64) as usize).copied().unwrap_or("bloom_herb")
+}
+
 impl MonsterSpawn {
     /// Build a spawn for `kind` at `position`, scaling the creature's base stats
     /// by `stat_mult` at that position's floored distance. `seed` drives its wander.

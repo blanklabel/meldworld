@@ -1887,6 +1887,17 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
       Shifter along, and a party without one can step on the same armed trap twice with
       nothing on screen to say it is there. Small, and it is the difference between "the
       Shifter is better at traps" and "traps only exist for a Shifter".
+  - [ ] **DG-11 — The delve: a ten-floor rogue-lite dungeon.** 🟡 *Playable behind a
+    switch, not yet in the game.* A delve is a dungeon kept out of the world's pool, whose
+    floors state their own biome and monster levels, whose fights pay by those levels, and
+    whose chests and gathering nodes turn up in different places each run. **The Long
+    Stair** is the first (levels 1-100, bosses on floors 2/4/6/8/10, a way home past each).
+    Beaten packs get up again, each floor is worth about ten levels, and the corner map
+    draws the floor as it is walked.
+    Try it with `MELD_DELVE=long_stair`; behaviour in
+    [`behaviors/dungeons.md`](behaviors/dungeons.md). **Open:** playtest and tune the
+    difficulty curve; decide how players reach it; more delves, one picked at random per
+    run.
 - [x] **WG-2 — Random starting biome (except the first run).** Every dive now starts
   in a random biome, *except* an account's very first dive — the gentle Forest-first
   onboarding (fixed biome order + centred area-0), gated on the persistent
