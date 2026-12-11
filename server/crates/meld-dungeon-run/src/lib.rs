@@ -82,12 +82,17 @@ fn cell_of(p: Position) -> Option<(usize, usize)> {
     Some((p.x as usize, p.y as usize))
 }
 
-/// A stable draw from a copy's seed, an object id and a salt.
-fn mix(seed: u64, id: &str, salt: u64) -> u64 {
+/// Which independent draw of an object a call wants: the same copy and object give the same
+/// answer for one stream and an unrelated one for another. Not a secret and not cryptography —
+/// only a repeatable shuffle for the game.
+const DRAW_OF_OBJECT: u64 = 0;
+
+/// A stable draw from a copy's seed, an object id and the stream of draws wanted.
+fn mix(seed: u64, id: &str, stream: u64) -> u64 {
     let mut s = id
         .bytes()
         .fold(seed ^ 0xCBF2_9CE4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3));
-    s ^= salt.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    s ^= stream.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     splitmix64(&mut s)
 }
 
@@ -224,7 +229,7 @@ impl<'a> DungeonInstance<'a> {
                     .map(|p| &p.id)
                     .collect();
                 // Shuffled by a hash of (run, id); the first `quota` stay.
-                ids.sort_by_key(|id| mix(seed, id, 0));
+                ids.sort_by_key(|id| mix(seed, id, DRAW_OF_OBJECT));
                 self.absent.extend(ids.into_iter().skip(quota).cloned());
             }
         }
@@ -256,7 +261,7 @@ impl<'a> DungeonInstance<'a> {
     /// of rooms do not all hold the same three creatures.
     pub fn roster_index(&self, id: &str, index: usize) -> usize {
         if self.def.delve {
-            index + (mix(self.seed, id, 0) % 97) as usize
+            index + (mix(self.seed, id, DRAW_OF_OBJECT) % 97) as usize
         } else {
             index
         }
@@ -264,7 +269,7 @@ impl<'a> DungeonInstance<'a> {
 
     /// A roll for node `id`, for choosing what grows there.
     pub fn node_roll(&self, id: &str) -> u64 {
-        mix(self.seed, id, 0)
+        mix(self.seed, id, DRAW_OF_OBJECT)
     }
 
     /// Units left in node `id`, given a fresh node's `stock`.
