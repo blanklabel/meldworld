@@ -844,8 +844,9 @@ pub(crate) fn render_main_menu(
                                             if let Some(res) = hero_resource(&h.class_key) {
                                                 txt.spawn(glass::text(res, 15.0, glass::DIM));
                                             }
+                                            crate::goal_hud::xp_bar(txt, h, 0);
                                             txt.spawn(glass::text(
-                                                format!("EXP {} / {}", h.xp, h.xp_to_next.max(1)),
+                                                crate::goal_hud::level_progress_line(h),
                                                 15.0,
                                                 glass::DIM,
                                             ));

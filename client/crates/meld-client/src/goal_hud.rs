@@ -1,0 +1,545 @@
+//! P1-3: the two things a new player could not read off the dive screen — what to do
+//! next, and whether the party is getting any stronger.
+//!
+//! [`goal_line`] picks the one sentence at the top; the strip at the bottom left carries
+//! each hero's level and the experience toward the next one.
+
+use super::*;
+
+use meld_client::net::{HeroLine, HuntLine};
+
+/// How long a "+12 XP" stays up after a hero earns it.
+const GAIN_SECS: f64 = 6.0;
+
+/// Clear of the notice line, which owns the top left and can run to the middle.
+const GOAL_TOP: f32 = 44.0;
+
+const XP_FILL: Color = Color::srgb(0.45, 0.68, 1.0);
+// Dark, so an empty bar reads as empty: a faint white one blends up to a full grey bar.
+const XP_TRACK: Color = Color::srgba(0.0, 0.0, 0.0, 0.65);
+const XP_DOWN: Color = Color::srgba(1.0, 1.0, 1.0, 0.35);
+
+#[derive(Component)]
+pub(crate) struct GoalLineRoot;
+
+#[derive(Component)]
+pub(crate) struct PartyStripRoot;
+
+/// What the goal line is chosen from.
+pub(crate) struct GoalFacts<'a> {
+    pub heroes: &'a [HeroLine],
+    /// Waking Salts the party is carrying.
+    pub salts: i32,
+    /// This dive's loot.
+    pub found: &'a [GearLine],
+    /// The Vault, for what is already worn from it.
+    pub vault: &'a [GearLine],
+    pub hunts: &'a [HuntLine],
+    pub distance: i64,
+    /// The party carries the Explorer's map, so it may be told how far out it is.
+    pub has_map: bool,
+    pub in_dungeon: bool,
+}
+
+/// The one thing worth doing next. The first that applies wins.
+pub(crate) fn goal_line(f: &GoalFacts) -> Option<String> {
+    if f.salts > 0 {
+        if let Some(h) = f.heroes.iter().find(|h| h.hp <= 0) {
+            return Some(format!("Get {} back up with a Waking Salt", h.name));
+        }
+    }
+    if let Some((item, hero)) = unworn_upgrade(f) {
+        return Some(format!("Equip {item} on {hero}"));
+    }
+    if let Some(line) = hunt_goal(f.hunts) {
+        return Some(line);
+    }
+    // A dungeon's depth is not the road's, so there is nothing to push toward in one.
+    if f.in_dungeon {
+        return None;
+    }
+    // The number is the map's to give: without one the party is meant to be guessing.
+    Some(if f.has_map {
+        let next = (f.distance.max(0) / 100 + 1) * 100;
+        format!("Push to {next} m for stronger foes and richer loot")
+    } else {
+        "Push farther out for stronger foes and richer loot".to_string()
+    })
+}
+
+/// The found piece that would help most, and who it would help.
+fn unworn_upgrade(f: &GoalFacts) -> Option<(String, String)> {
+    let mut best: Option<(i32, &GearLine, &HeroLine)> = None;
+    for g in f.found.iter().filter(|g| g.equipped_hero_slot.is_none()) {
+        for (slot, h) in f.heroes.iter().enumerate() {
+            if gear_block_reason(g, Some(&h.class_key)).is_some() {
+                continue;
+            }
+            let gain = match gear_delta(g, slot, Some(&h.class_key), f.vault, f.found) {
+                Some(GearDelta::Free) => gear_slot_stat(g),
+                Some(GearDelta::Change(n)) => n,
+                None => continue,
+            };
+            if gain > 0 && best.is_none_or(|(b, _, _)| gain > b) {
+                best = Some((gain, g, h));
+            }
+        }
+    }
+    best.map(|(_, g, h)| (g.name.clone(), h.name.clone()))
+}
+
+/// The accepted hunt closest to done, or else one waiting to be claimed.
+fn hunt_goal(hunts: &[HuntLine]) -> Option<String> {
+    let taken = || hunts.iter().filter(|h| h.accepted && !h.claimed);
+    let share = |h: &HuntLine| h.progress as f32 / h.target.max(1) as f32;
+    if let Some(h) = taken()
+        .filter(|h| !h.claimable)
+        .max_by(|a, b| share(a).total_cmp(&share(b)))
+    {
+        return Some(format!("Hunt: {}, {} of {}", h.name, h.progress, h.target));
+    }
+    taken()
+        .find(|h| h.claimable)
+        .map(|h| format!("Hunt done: claim {} at the Bounty Board", h.name))
+}
+
+/// What the next level teaches this class, if it teaches anything.
+pub(crate) fn next_lesson(class_key: &str, level: i32) -> Option<&'static str> {
+    meld_proto::skills::skills_for_class(class_key)
+        .into_iter()
+        .find(|s| s.unlock == level + 1)
+        .map(|s| s.name)
+}
+
+/// The line under a hero's experience bar.
+pub(crate) fn level_progress_line(h: &HeroLine) -> String {
+    let left = (h.xp_to_next - h.xp).max(0);
+    let next = h.level + 1;
+    match next_lesson(&h.class_key, h.level) {
+        Some(lesson) => format!("{left} XP to Lv {next}  \u{b7}  teaches {lesson}"),
+        None => format!("{left} XP to Lv {next}"),
+    }
+}
+
+/// A hero's progress toward the next level, with what was just earned picked out.
+pub(crate) fn xp_bar(p: &mut ChildSpawnerCommands, h: &HeroLine, gained: i64) {
+    let need = h.xp_to_next.max(1) as f32;
+    let have = (h.xp as f32 / need).clamp(0.0, 1.0);
+    let fresh = (gained as f32 / need).clamp(0.0, have);
+    let old_color = if h.hp <= 0 { XP_DOWN } else { XP_FILL };
+    p.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(5.0),
+            border_radius: BorderRadius::all(Val::Px(3.0)),
+            overflow: Overflow::clip(),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(XP_TRACK),
+    ))
+    .with_children(|bar| {
+        for (frac, color) in [(have - fresh, old_color), (fresh, glass::GOOD)] {
+            bar.spawn((
+                Node {
+                    width: Val::Percent(frac * 100.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(color),
+            ));
+        }
+    });
+}
+
+/// What a hero just earned, while it is still news.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Gain {
+    pub xp: i64,
+    pub levelled: bool,
+    pub until: f64,
+}
+
+/// What each hero stood at when last looked, so a change can be called out. Looked at on
+/// the dive screen only, so what a fight paid shows on the walk out of it.
+#[derive(Resource, Default)]
+pub(crate) struct XpGains {
+    seen: Vec<(String, i32, i64)>,
+    live: Vec<Option<Gain>>,
+}
+
+impl XpGains {
+    pub(crate) fn watch(&mut self, heroes: &[HeroLine], now: f64) {
+        self.live.resize(heroes.len(), None);
+        for (slot, h) in heroes.iter().enumerate() {
+            let gain = match self.seen.get(slot) {
+                Some((name, level, xp)) if *name == h.name => {
+                    if h.level > *level {
+                        Some((0, true))
+                    } else if h.level == *level && h.xp > *xp {
+                        Some((h.xp - xp, false))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some((xp, levelled)) = gain {
+                self.live[slot] = Some(Gain { xp, levelled, until: now + GAIN_SECS });
+            }
+        }
+        self.seen = heroes.iter().map(|h| (h.name.clone(), h.level, h.xp)).collect();
+        for g in &mut self.live {
+            if g.is_some_and(|g| g.until <= now) {
+                *g = None;
+            }
+        }
+    }
+
+    pub(crate) fn of(&self, slot: usize) -> Option<Gain> {
+        self.live.get(slot).copied().flatten()
+    }
+}
+
+pub(crate) fn render_goal_line(
+    mut commands: Commands,
+    roster: Res<PartyRoster>,
+    backpack: Res<RunBackpack>,
+    found: Res<RunGearData>,
+    inv: Res<InventoryData>,
+    hunts: Res<HuntBoardData>,
+    stats: Res<RunStats>,
+    perks: Res<PerksRes>,
+    dungeon: Res<world_render::DungeonSceneRes>,
+    overlay: Res<Overlay>,
+    tutorial_run: Res<TutorialRun>,
+    existing: Query<Entity, With<GoalLineRoot>>,
+    mut shown: Local<String>,
+) {
+    // A guided dive has its own steps to say, and an open menu has the player's attention.
+    let line = (!tutorial_run.guided && overlay.kind.is_none() && !roster.heroes.is_empty())
+        .then(|| {
+            let carried: i32 = backpack.count("waking_salt")
+                + backpack
+                    .pouches
+                    .iter()
+                    .flatten()
+                    .filter(|(kind, _)| kind == "waking_salt")
+                    .map(|(_, qty)| *qty)
+                    .sum::<i32>();
+            goal_line(&GoalFacts {
+                heroes: &roster.heroes,
+                salts: carried,
+                found: &found.gear,
+                vault: &inv.gear,
+                hunts: &hunts.hunts,
+                distance: stats.distance,
+                has_map: perks.0.explorer_map > 0,
+                in_dungeon: dungeon.active,
+            })
+        })
+        .flatten();
+    let Some(line) = line else {
+        for e in &existing {
+            commands.entity(e).despawn();
+        }
+        shown.clear();
+        return;
+    };
+    if *shown == line && !existing.is_empty() {
+        return;
+    }
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    shown.clone_from(&line);
+    commands
+        .spawn((
+            GoalLineRoot,
+            GlobalZIndex(-1),
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(GOAL_TOP),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(10.0),
+                    max_width: Val::Percent(60.0),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                },
+                BackgroundColor(glass::GLASS_THIN),
+                BorderColor::all(glass::EDGE_SOFT),
+            ))
+            .with_children(|pill| {
+                pill.spawn(glass::text("Next", 14.0, glass::TITLE));
+                pill.spawn(glass::text(line, 17.0, glass::TEXT));
+            });
+        });
+}
+
+pub(crate) fn render_party_strip(
+    mut commands: Commands,
+    roster: Res<PartyRoster>,
+    overlay: Res<Overlay>,
+    time: Res<Time>,
+    mut gains: ResMut<XpGains>,
+    existing: Query<Entity, With<PartyStripRoot>>,
+    mut shown: Local<String>,
+) {
+    gains.watch(&roster.heroes, time.elapsed_secs_f64());
+    if overlay.kind.is_some() || roster.heroes.is_empty() {
+        for e in &existing {
+            commands.entity(e).despawn();
+        }
+        shown.clear();
+        return;
+    }
+    let key: String = roster
+        .heroes
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            format!(
+                "{}|{}|{}|{}|{}|{:?};",
+                h.name,
+                h.level,
+                h.xp,
+                h.xp_to_next,
+                h.hp <= 0,
+                gains.of(i).map(|g| (g.xp, g.levelled))
+            )
+        })
+        .collect();
+    if *shown == key && !existing.is_empty() {
+        return;
+    }
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    *shown = key;
+    commands
+        .spawn((
+            PartyStripRoot,
+            GlobalZIndex(-1),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(14.0),
+                bottom: Val::Px(14.0),
+                width: Val::Px(250.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(7.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(glass::GLASS_THIN),
+            BorderColor::all(glass::EDGE_SOFT),
+        ))
+        .with_children(|strip| {
+            for (i, h) in roster.heroes.iter().enumerate() {
+                let down = h.hp <= 0;
+                let gain = gains.of(i);
+                strip
+                    .spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(2.0),
+                        ..default()
+                    })
+                    .with_children(|hero| {
+                        hero.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            column_gap: Val::Px(8.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            let name = if down {
+                                format!("{} (down)", h.name)
+                            } else {
+                                h.name.clone()
+                            };
+                            let color = if down { glass::WARN } else { glass::TEXT };
+                            row.spawn(glass::text(name, 15.0, color));
+                            row.spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                column_gap: Val::Px(8.0),
+                                ..default()
+                            })
+                            .with_children(|right| {
+                                if let Some(g) = gain {
+                                    let news = if g.levelled {
+                                        "Level up!".to_string()
+                                    } else {
+                                        format!("+{} XP", g.xp)
+                                    };
+                                    right.spawn(glass::text(news, 15.0, glass::GOOD));
+                                }
+                                right.spawn(glass::text(format!("Lv {}", h.level), 15.0, color));
+                            });
+                        });
+                        xp_bar(hero, h, gain.map_or(0, |g| g.xp));
+                    });
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hero(name: &str, class_key: &str, level: i32, xp: i64, hp: i32) -> HeroLine {
+        HeroLine {
+            name: name.into(),
+            class_key: class_key.into(),
+            level,
+            str_: 0,
+            mnd: 0,
+            dex: 0,
+            wll: 0,
+            max_hp: 40,
+            hp,
+            xp,
+            xp_to_next: 80,
+            back_row: false,
+            afflictions: Vec::new(),
+        }
+    }
+
+    fn charm(id: &str, spd: i32, worn: Option<usize>) -> GearLine {
+        GearLine {
+            gear_id: id.into(),
+            name: id.into(),
+            slot: "accessory".into(),
+            class_key: String::new(),
+            insurance: "standard".into(),
+            family: String::new(),
+            armor_weight: String::new(),
+            tier: 1,
+            equipped_hero_slot: worn,
+            max_durability: 20,
+            base_max_durability: 20,
+            atk_bonus: 0,
+            def_bonus: 0,
+            spd_bonus: spd,
+            affixes: Vec::new(),
+            unique_key: String::new(),
+            set_key: String::new(),
+            reroll_cost: 0,
+        }
+    }
+
+    fn hunt(name: &str, progress: i32, accepted: bool, claimable: bool) -> HuntLine {
+        HuntLine {
+            name: name.into(),
+            progress,
+            target: 5,
+            accepted,
+            claimable,
+            ..default()
+        }
+    }
+
+    fn facts<'a>(heroes: &'a [HeroLine]) -> GoalFacts<'a> {
+        GoalFacts {
+            heroes,
+            salts: 0,
+            found: &[],
+            vault: &[],
+            hunts: &[],
+            distance: 140,
+            has_map: true,
+            in_dungeon: false,
+        }
+    }
+
+    #[test]
+    fn how_far_out_is_only_said_to_a_party_with_a_map() {
+        let party = [hero("Mara", "hunter", 3, 0, 40)];
+        assert_eq!(
+            goal_line(&facts(&party)).unwrap(),
+            "Push to 200 m for stronger foes and richer loot"
+        );
+        let blind = GoalFacts { has_map: false, ..facts(&party) };
+        assert_eq!(
+            goal_line(&blind).unwrap(),
+            "Push farther out for stronger foes and richer loot"
+        );
+        let inside = GoalFacts { in_dungeon: true, ..facts(&party) };
+        assert_eq!(goal_line(&inside), None);
+    }
+
+    #[test]
+    fn a_fallen_hero_comes_first_only_with_a_salt_to_spend() {
+        let party = [hero("Mara", "hunter", 3, 0, 40), hero("Corin", "hunter", 2, 0, 0)];
+        assert!(goal_line(&facts(&party)).unwrap().starts_with("Push"));
+        let salted = GoalFacts { salts: 1, ..facts(&party) };
+        assert_eq!(goal_line(&salted).unwrap(), "Get Corin back up with a Waking Salt");
+    }
+
+    #[test]
+    fn a_found_piece_is_asked_for_only_when_it_would_help() {
+        let party = [hero("Mara", "hunter", 3, 0, 40)];
+        let worn = [charm("band", 3, Some(0)), charm("ring", 3, Some(0))];
+        let weaker = [charm("twist", 2, None)];
+        let f = GoalFacts { vault: &worn, found: &weaker, ..facts(&party) };
+        assert!(goal_line(&f).unwrap().starts_with("Push"));
+        let better = [charm("loop", 5, None)];
+        let f = GoalFacts { vault: &worn, found: &better, ..facts(&party) };
+        assert_eq!(goal_line(&f).unwrap(), "Equip loop on Mara");
+    }
+
+    #[test]
+    fn the_hunt_closest_to_done_is_the_one_named() {
+        let party = [hero("Mara", "hunter", 3, 0, 40)];
+        let board = [
+            hunt("Boar Cull", 2, true, false),
+            hunt("Wolf Cull", 4, true, false),
+            hunt("Not Mine", 5, false, false),
+        ];
+        let f = GoalFacts { hunts: &board, ..facts(&party) };
+        assert_eq!(goal_line(&f).unwrap(), "Hunt: Wolf Cull, 4 of 5");
+        let done = [hunt("Boar Cull", 5, true, true)];
+        let f = GoalFacts { hunts: &done, ..facts(&party) };
+        assert_eq!(goal_line(&f).unwrap(), "Hunt done: claim Boar Cull at the Bounty Board");
+    }
+
+    #[test]
+    fn earned_experience_is_called_out_then_goes_quiet() {
+        let mut gains = XpGains::default();
+        gains.watch(&[hero("Mara", "hunter", 3, 10, 40)], 0.0);
+        assert_eq!(gains.of(0), None, "the first look has nothing to compare");
+        gains.watch(&[hero("Mara", "hunter", 3, 22, 40)], 1.0);
+        assert_eq!(gains.of(0).map(|g| (g.xp, g.levelled)), Some((12, false)));
+        gains.watch(&[hero("Mara", "hunter", 3, 22, 40)], 1.0 + GAIN_SECS);
+        assert_eq!(gains.of(0), None);
+        gains.watch(&[hero("Mara", "hunter", 4, 2, 40)], 20.0);
+        assert_eq!(gains.of(0).map(|g| g.levelled), Some(true));
+        // A new dive starts everyone over, which is not news.
+        gains.watch(&[hero("Mara", "hunter", 1, 0, 40)], 30.0);
+        assert_eq!(gains.of(0), None);
+    }
+
+    #[test]
+    fn the_progress_line_names_what_the_next_level_teaches() {
+        let class = "hunter";
+        let kit = meld_proto::skills::skills_for_class(class);
+        let learned = kit.iter().find(|s| s.unlock > 1).expect("the Hunter learns something");
+        let h = hero("Mara", class, learned.unlock - 1, 56, 40);
+        assert_eq!(
+            level_progress_line(&h),
+            format!("24 XP to Lv {}  \u{b7}  teaches {}", learned.unlock, next_lesson(class, h.level).unwrap())
+        );
+    }
+}

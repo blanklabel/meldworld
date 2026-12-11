@@ -326,6 +326,8 @@ pub(crate) fn pump_net(
                 // Fresh dive: drop any terrain from the previous run before the new
                 // section stream arrives (server sends them right after this).
                 terrain.sections.clear();
+                // Which hunts are taken, for the goal line.
+                net.0.fetch_hunts();
                 // A new dive is a blank map: the previous run's walk belonged to a
                 // world that no longer exists (instances are discarded on close).
                 explored.forget();
@@ -943,6 +945,12 @@ pub(crate) fn pump_net(
                 hunts.loaded = true;
             }
             ServerMsg::HuntProgress { name, progress, target, complete } => {
+                // The goal line reads these rows, and the board is only re-read in town.
+                if let Some(h) = hunts.hunts.iter_mut().find(|h| h.name == name) {
+                    h.progress = progress;
+                    h.target = target;
+                    h.claimable = complete;
+                }
                 notice.say(
                     if complete {
                         format!("{name} complete - claim it at the Bounty Board")
