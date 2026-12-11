@@ -44,7 +44,13 @@ pub fn all() -> &'static [DungeonDef] {
 pub fn for_biome(biome: &str) -> impl Iterator<Item = &'static DungeonDef> {
     // Own the key so the returned iterator borrows nothing but the 'static registry.
     let biome = biome.to_string();
-    registry().iter().filter(move |d| d.biome == biome)
+    // A delve is never placed in the world on its own (DG-11).
+    registry().iter().filter(move |d| !d.delve && d.biome == biome)
+}
+
+/// The delves (DG-11): the long, repeatable dungeons, kept apart from the world's own pool.
+pub fn delves() -> impl Iterator<Item = &'static DungeonDef> {
+    registry().iter().filter(|d| d.delve)
 }
 
 /// Look a dungeon up by its unique `name`.
@@ -223,7 +229,8 @@ mod tests {
 
     #[test]
     fn for_biome_filters() {
-        for d in all() {
+        // Delves are the exception: they are kept out on purpose (DG-11).
+        for d in all().iter().filter(|d| !d.delve) {
             assert!(
                 for_biome(&d.biome).any(|x| x.name == d.name),
                 "{:?} appears in its biome pool {:?}",
@@ -232,5 +239,137 @@ mod tests {
             );
         }
         assert_eq!(for_biome("no_such_biome").count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod delve_tests {
+    use super::*;
+    use std::collections::{HashSet, VecDeque};
+
+    fn long_stair() -> &'static DungeonDef {
+        by_name("long_stair").expect("the delve is embedded")
+    }
+
+    fn on_floor(d: &DungeonDef, floor: usize, want: impl Fn(&ObjectKind) -> bool) -> usize {
+        d.placements
+            .iter()
+            .filter(|p| p.floor == floor && d.objects.get(&p.id).is_some_and(&want))
+            .count()
+    }
+
+    /// A delve is played on purpose. If one ever turned up behind an ordinary entrance, a
+    /// first-time player would walk into a hundred-level dungeon.
+    #[test]
+    fn a_delve_is_never_placed_in_the_world() {
+        assert!(delves().any(|d| d.name == "long_stair"));
+        for d in all().iter().filter(|d| d.delve) {
+            assert!(for_biome(&d.biome).all(|found| found.name != d.name), "{} is in the pool", d.name);
+        }
+    }
+
+    #[test]
+    fn ten_floors_climb_ten_levels_each() {
+        let d = long_stair();
+        assert_eq!(d.grids.len(), 10);
+        for (floor, g) in d.grids.iter().enumerate() {
+            let lo = floor as u32 * 10 + 1;
+            assert_eq!(g.levels, Some([lo, lo + 9]), "floor {}", floor + 1);
+        }
+    }
+
+    #[test]
+    fn a_boss_holds_every_second_floor_and_no_other() {
+        let d = long_stair();
+        for floor in 0..10 {
+            let bosses = on_floor(d, floor, |k| matches!(k, ObjectKind::Boss { .. }));
+            assert_eq!(bosses, usize::from(floor % 2 == 1), "floor {}", floor + 1);
+        }
+    }
+
+    #[test]
+    fn every_floor_has_fights_and_enough_spots_for_its_chests_and_nodes() {
+        let d = long_stair();
+        for (floor, g) in d.grids.iter().enumerate() {
+            assert!(on_floor(d, floor, |k| matches!(k, ObjectKind::Spawn { .. })) >= 6);
+            let chests = on_floor(d, floor, |k| matches!(k, ObjectKind::Chest { .. }));
+            let nodes = on_floor(d, floor, |k| matches!(k, ObjectKind::Node));
+            // More spots than appear, or there is nothing random about it.
+            assert!(g.chests.is_some_and(|n| n > 0 && n < chests), "floor {} chests", floor + 1);
+            assert!(g.nodes.is_some_and(|n| n > 0 && n < nodes), "floor {} nodes", floor + 1);
+        }
+    }
+
+    /// Shortest walk from `from` to `to` over open floor, doors shut, avoiding `blocked`.
+    fn walk(
+        d: &DungeonDef,
+        floor: usize,
+        from: (usize, usize),
+        to: (usize, usize),
+        blocked: &HashSet<(usize, usize)>,
+    ) -> Option<Vec<(usize, usize)>> {
+        let g = &d.grids[floor];
+        let open = |(x, y): (usize, usize)| {
+            let c = g.at(x, y);
+            c.tile == Tile::Floor
+                && !c.object.as_ref().is_some_and(|id| d.objects[id].is_barrier())
+        };
+        let mut came = std::collections::HashMap::from([(from, from)]);
+        let mut queue = VecDeque::from([from]);
+        while let Some(at) = queue.pop_front() {
+            if at == to {
+                let mut path = vec![at];
+                while *path.last().unwrap() != from {
+                    path.push(came[path.last().unwrap()]);
+                }
+                return Some(path);
+            }
+            let (x, y) = at;
+            for next in [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))] {
+                if next.0 < g.width && next.1 < g.height && open(next) && !blocked.contains(&next) && !came.contains_key(&next) {
+                    came.insert(next, at);
+                    queue.push_back(next);
+                }
+            }
+        }
+        None
+    }
+
+    /// Shut off the middle of the shortest route and there is still a way through: from
+    /// where you arrive to whatever takes you on (the boss, or the stair down). The fifteen
+    /// cells round each end are left open, since every route has to leave and arrive. What
+    /// is shut reaches six cells either side, the whole width of a passage.
+    #[test]
+    fn every_floor_has_more_than_one_way_through() {
+        let d = long_stair();
+        for floor in 0..d.grids.len() {
+            let cell = |want: &dyn Fn(&Placement) -> bool| {
+                d.placements.iter().find(|p| p.floor == floor && want(p)).map(|p| (p.x, p.y))
+            };
+            let from = cell(&|p| p.dir == Some(StairDir::Up))
+                .unwrap_or((d.entrances[0].x, d.entrances[0].y));
+            let to = cell(&|p| matches!(d.objects[&p.id], ObjectKind::Boss { .. }))
+                .or_else(|| cell(&|p| p.dir == Some(StairDir::Down)))
+                .expect("every floor leads somewhere");
+            let route = walk(d, floor, from, to, &HashSet::new())
+                .unwrap_or_else(|| panic!("floor {}: no way through", floor + 1));
+            let far = |a: (usize, usize), b: (usize, usize)| a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)) > 15;
+            let blocked: HashSet<_> = route
+                .iter()
+                .filter(|c| far(**c, from) && far(**c, to))
+                .flat_map(|&(x, y)| {
+                    (x.saturating_sub(6)..=x + 6)
+                        .flat_map(move |bx| (y.saturating_sub(6)..=y + 6).map(move |by| (bx, by)))
+                })
+                // Not past the ends' own allowance, or the radius eats the first junction.
+                .filter(|c| far(*c, from) && far(*c, to))
+                .collect();
+            assert!(!blocked.is_empty(), "floor {}: too short to test", floor + 1);
+            assert!(
+                walk(d, floor, from, to, &blocked).is_some(),
+                "floor {}: only one way through",
+                floor + 1
+            );
+        }
     }
 }

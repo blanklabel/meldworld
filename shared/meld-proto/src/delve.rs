@@ -1,0 +1,94 @@
+//! How a body moves between a delve's walls (DG-11). Shared so the client's prediction
+//! stops exactly where the server does.
+
+/// Half the width of a hero, in tiles: how far its centre stays from a wall. Under half a
+/// tile, so the middle of any floor cell is always somewhere a hero can stand.
+pub const BODY_RADIUS: f64 = 0.4;
+
+fn cell(v: f64) -> i64 {
+    v.floor() as i64
+}
+
+/// Is every corner of a body at `p` over an open cell?
+fn fits(p: (f64, f64), open: &impl Fn(i64, i64) -> bool) -> bool {
+    [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+        .iter()
+        .all(|(sx, sy)| open(cell(p.0 + sx * BODY_RADIUS), cell(p.1 + sy * BODY_RADIUS)))
+}
+
+/// Move from `from` by `delta`, sliding along walls and easing into a doorway that is only
+/// clipped at its edge. `open` says whether a cell can be stood in.
+pub fn slide(
+    from: (f64, f64),
+    delta: (f64, f64),
+    open: impl Fn(i64, i64) -> bool,
+) -> (f64, f64) {
+    let full = (from.0 + delta.0, from.1 + delta.1);
+    // Put somewhere a body does not fit: let it walk out by its centre alone.
+    if !fits(from, &open) {
+        return if open(cell(full.0), cell(full.1)) { full } else { from };
+    }
+    if fits(full, &open) {
+        return full;
+    }
+    let (x, y) = ((full.0, from.1), (from.0, full.1));
+    if delta.0 != 0.0 && fits(x, &open) {
+        return x;
+    }
+    if delta.1 != 0.0 && fits(y, &open) {
+        return y;
+    }
+    // Blocked head-on. If the cell straight ahead is open, step toward the middle of our
+    // own row or column until the body clears the edge.
+    let step = delta.0.hypot(delta.1);
+    let (cx, cy) = (cell(from.0), cell(from.1));
+    let toward = |v: f64, c: i64| (c as f64 + 0.5 - v).clamp(-step, step);
+    if delta.0.abs() > delta.1.abs() && open(cx + delta.0.signum() as i64, cy) {
+        return (from.0, from.1 + toward(from.1, cy));
+    }
+    if delta.1.abs() > delta.0.abs() && open(cx, cy + delta.1.signum() as i64) {
+        return (from.0 + toward(from.0, cx), from.1);
+    }
+    from
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wall along column 3, with a one-cell doorway in row 5.
+    fn open(x: i64, y: i64) -> bool {
+        x != 3 || y == 5
+    }
+
+    fn walk(mut p: (f64, f64), d: (f64, f64), n: usize) -> (f64, f64) {
+        for _ in 0..n {
+            p = slide(p, d, open);
+        }
+        p
+    }
+
+    #[test]
+    fn a_body_stops_short_of_a_wall() {
+        let p = walk((1.5, 1.5), (0.2, 0.0), 50);
+        assert!(p.0 <= 3.0 - BODY_RADIUS && p.0 > 3.0 - BODY_RADIUS - 0.2, "{p:?}");
+    }
+
+    #[test]
+    fn it_slides_along_a_wall() {
+        let p = walk((2.5, 1.5), (0.14, 0.14), 20);
+        assert!(p.0 <= 3.0 - BODY_RADIUS && p.1 > 3.5, "{p:?}");
+    }
+
+    #[test]
+    fn a_doorway_met_off_centre_is_walked_through() {
+        let p = walk((1.5, 5.9), (0.2, 0.0), 30);
+        assert!(p.0 > 4.5, "{p:?}");
+    }
+
+    #[test]
+    fn a_body_already_against_a_wall_can_leave() {
+        let p = walk((2.9, 1.5), (-0.2, 0.0), 5);
+        assert!(p.0 < 2.0, "{p:?}");
+    }
+}

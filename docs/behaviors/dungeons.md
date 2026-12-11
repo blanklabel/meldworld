@@ -105,9 +105,32 @@ Driven by `world.dungeon_scene`, the client renders an in-dungeon floor as an en
 - **Mood:** the sky/light dim to a themed, enclosed half-light; overworld terraces and biome-edge cliff/treeline framing are hidden while underground and restored on exit.
 - **The boss** (a `mob:<boss-key>:hostile` cell whose sprite is an authored named boss, e.g. `hollowbishop`) renders as an **animated, camera-facing `CharSprite`** — its 8-direction idle/walk frames driven by `animate_chars`, looming larger than a hero — not the single frozen billboard the fallback creatures use. Regular single-art creatures keep the billboard. When the authored sprite is one of the ten named bosses ([`meld_proto::bosses`](../../shared/meld-proto/src/bosses.rs)) the cell also carries the `:boss:<key>` token the overworld uses, so it wears its **title** on a name plate down here too; bespoke art that is not a named boss stays untitled rather than being labelled a guess.
 
+## Delves — long dungeons built to be run again
+
+A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-authored dungeon with the rules above, plus:
+
+- **Never placed in the world.** It is left out of every biome's pool. For now it is reached only through the development switches: `MELD_DELVE=<name>` starts a dive inside it, and `MELD_DUNGEON=<name>` loads it from any entrance.
+- **Each floor states its own `biome` and monster `levels = [low, high]`.** The creatures, bosses, gathering materials and scenery come from that biome. Each creature's level is drawn from the range; a boss takes the top of it. Chests and traps scale off the middle.
+- **Fights pay by level.** Experience, chits, materials and gear are worked out from the monsters fought, not from where the entrance stood.
+- **A fight starts from two cells off** (`[worldgen] delve_fight_reach`), never through a wall, so a monster in a passage cannot be sidled past. It holds off during the grace period after a battle.
+- **A player is sent the stretch of floor round the party**, `delve_view_tiles` either way of any member, not the whole floor; the floor plan remembers the walls, stairs and doors it has passed.
+- **Co-op grows the fight, not the pay.** Each player past the first adds `delve_coop_foes_per_player` monsters to every group (up to `delve_coop_max_foes`), and a boss, being one body, gains `delve_coop_boss_hp_per_player` of its health. What each hero is paid, and the loot rolled, are those of the group as drawn. This is the delve's own rule: `encounter_party_scale` stays retired everywhere else.
+- **One monster on the map to a group.** A `spawn * <count>` shows only its strongest, and all of them fight. In The Long Stair each is two or three, spread across floors of 121 by 85 with passages seven cells wide, wide enough for a full co-op table to walk abreast.
+- **`chests = n` / `nodes = n` on a floor** make a different `n` of the drawn spots turn up on each descent.
+- **Gathering nodes** (`node` in the legend) give units into the backpack the same way overworld nodes do.
+- **Map shorthand:** `spawn * <count>`, `chest *` and `node *` make a new object at every cell bearing the symbol.
+- **`xp_percent` on a floor** scales what its fights pay. Floors are ten monster levels apart, so at normal pay a party falls further behind with each; the percentages are set so that beating everything on a floor once takes four heroes about ten levels further (level 10 by floor one's stair, 100 at the bottom).
+- **Beaten packs get up again** after `[worldgen] delve_respawn_secs`, though never within `delve_respawn_clear_tiles` of a player. Bosses stay down, as does anything a door is waiting on.
+- **The corner map becomes a floor plan:** walls, doors, stairs and ways out, filled in as the party walks and remembered floor by floor. Monsters, chests and nodes appear on it under the same Explorer map tiers as the overworld map.
+- **Walls are drawn low**, so a wide passage does not hide the party behind the wall in front of it.
+- **The floor is level and bare.** None of the world above reaches into a delve: no hills or water, no trees, grass, rocks, clouds, skyline or weather. Heroes and creatures are drawn smaller than outdoors, to the scale of the passages.
+- **Nobody stands in a wall.** A hero keeps its own width from the stone (`meld_proto::delve`, shared by the server and the client's prediction), is eased into a doorway met off-centre, and the rest of the party walks in file where the leader walked.
+
+**The Long Stair** (`content/delve/long_stair.dungeon.toml`) is the first: ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor.
+
 ## Tunables
 
-`[worldgen]`: `dungeon_spawn_chance`, `dungeon_depth_level_step`, `dungeon_trap_damage`. `[ai]`: `join_radius` (group entry). `[world]`: `interaction_radius_tiles` (entrance/chest reach). Boss scaling reuses `[world_scaling]` + `[encounters]` (Gatekeeper multipliers); disarm reuses a Dex-check tunable.
+`[worldgen]`: `dungeon_spawn_chance`, `dungeon_depth_level_step`, `dungeon_trap_damage`, `delve_respawn_secs`, `delve_respawn_clear_tiles`, `delve_fight_reach`, `delve_view_tiles`, `delve_coop_foes_per_player`, `delve_coop_max_foes`, `delve_coop_boss_hp_per_player`. `[ai]`: `join_radius` (group entry). `[world]`: `interaction_radius_tiles` (entrance/chest reach). Boss scaling reuses `[world_scaling]` + `[encounters]` (Gatekeeper multipliers); disarm reuses a Dex-check tunable.
 
 ## Edge cases
 

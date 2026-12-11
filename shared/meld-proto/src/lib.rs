@@ -22,6 +22,7 @@ pub mod bosses;
 pub mod bounties;
 pub mod common;
 pub mod consumables;
+pub mod delve;
 pub mod enums;
 pub mod envelope;
 pub mod equipment;

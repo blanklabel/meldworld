@@ -184,6 +184,8 @@ struct RawDungeon {
     name: String,
     biome: String,
     #[serde(default)]
+    delve: bool,
+    #[serde(default)]
     legend: BTreeMap<String, String>,
     #[serde(default, rename = "floor")]
     floors: Vec<RawFloor>,
@@ -215,6 +217,16 @@ struct RawFloor {
     /// Unlit: the party sees only what is near them (DG-10).
     #[serde(default)]
     dark: bool,
+    #[serde(default)]
+    biome: Option<String>,
+    #[serde(default)]
+    levels: Option<[u32; 2]>,
+    #[serde(default)]
+    chests: Option<usize>,
+    #[serde(default)]
+    nodes: Option<usize>,
+    #[serde(default)]
+    xp_percent: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -295,6 +307,9 @@ struct LegendEntry {
     id: Id,
     dir: Option<StairDir>,
     plate_momentary: bool,
+    /// For a `*` entry (DG-11): what each cell bearing the glyph becomes. Such a glyph
+    /// stamps a new object per cell instead of naming one.
+    each: Option<ObjectKind>,
 }
 
 enum KindTag {
@@ -311,6 +326,7 @@ enum KindTag {
     Spawn,
     Block,
     Chest,
+    Node,
     Stair,
     Teleporter,
 }
@@ -435,18 +451,47 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                             x,
                             y,
                         })?;
-                        register_object(&mut objects, e)?;
-                        placements.push(Placement { id: e.id.clone(), floor: fidx, x, y, dir: e.dir });
-                        Cell { tile: Tile::Floor, object: Some(e.id.clone()) }
+                        let id = match &e.each {
+                            Some(kind) => {
+                                let id = format!("{}_{fidx}_{x}_{y}", e.id);
+                                insert_once(&mut objects, &id, kind.clone())?;
+                                id
+                            }
+                            None => {
+                                register_object(&mut objects, e)?;
+                                e.id.clone()
+                            }
+                        };
+                        placements.push(Placement { id: id.clone(), floor: fidx, x, y, dir: e.dir });
+                        Cell { tile: Tile::Floor, object: Some(id) }
                     }
                 };
                 cells.push(cell);
             }
         }
-        grids.push(Grid { width, height, cells, dark: f.dark });
+        grids.push(Grid {
+            width,
+            height,
+            cells,
+            dark: f.dark,
+            biome: f.biome.clone(),
+            levels: f.levels,
+            chests: f.chests,
+            nodes: f.nodes,
+            xp_percent: f.xp_percent,
+        });
     }
 
-    Ok(DungeonDef { name: raw.name, biome: raw.biome, grids, objects, placements, entrances, exits })
+    Ok(DungeonDef {
+        name: raw.name,
+        biome: raw.biome,
+        grids,
+        objects,
+        placements,
+        entrances,
+        exits,
+        delve: raw.delve,
+    })
 }
 
 fn cond(id: &str, s: &str) -> Result<Condition, DungeonError> {
@@ -485,6 +530,29 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
     let bad = |reason: &str| DungeonError::BadLegend { glyph: ch, reason: reason.to_string() };
     let ty = toks.first().ok_or_else(|| bad("empty legend entry"))?;
     let need_id = || toks.get(1).map(|s| s.to_string()).ok_or_else(|| bad("missing object id"));
+    // `spawn * 2`, `chest *`, `node *`: one object per cell, all alike. Only the kinds
+    // nothing else needs to refer to by name.
+    if toks.get(1) == Some(&"*") {
+        let (kind_tag, kind) = match *ty {
+            "spawn" => {
+                let count = match toks.get(2) {
+                    Some(n) => n.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad("bad spawn count"))?,
+                    None => 1,
+                };
+                (KindTag::Spawn, ObjectKind::Spawn { count })
+            }
+            "chest" => (KindTag::Chest, ObjectKind::Chest { when: None, loot: ChestLoot::Rolled }),
+            "node" => (KindTag::Node, ObjectKind::Node),
+            _ => return Err(bad("only spawn, chest and node can be `*`")),
+        };
+        return Ok(LegendEntry {
+            kind_tag,
+            id: ty.to_string(),
+            dir: None,
+            plate_momentary: true,
+            each: Some(kind),
+        });
+    }
     let (kind_tag, id, dir, plate_momentary) = match *ty {
         "lever" => (KindTag::Lever, need_id()?, None, true),
         "key" => (KindTag::Key, need_id()?, None, true),
@@ -498,6 +566,7 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
         "spawn" => (KindTag::Spawn, need_id()?, None, true),
         "block" => (KindTag::Block, need_id()?, None, true),
         "chest" => (KindTag::Chest, need_id()?, None, true),
+        "node" => (KindTag::Node, need_id()?, None, true),
         "plate" => {
             let momentary = match toks.get(2).copied() {
                 None | Some("momentary") => true,
@@ -527,7 +596,7 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
         }
         o => return Err(bad(&format!("unknown object type {o:?}"))),
     };
-    Ok(LegendEntry { kind_tag, id, dir, plate_momentary })
+    Ok(LegendEntry { kind_tag, id, dir, plate_momentary, each: None })
 }
 
 /// Register (or cross-check) an object from a legend entry. Param-less kinds are
@@ -550,6 +619,7 @@ fn register_object(objects: &mut BTreeMap<Id, ObjectKind>, e: &LegendEntry) -> R
         ),
         KindTag::Stair => insert_once(objects, &e.id, ObjectKind::Stair),
         KindTag::Block => insert_once(objects, &e.id, ObjectKind::Block),
+        KindTag::Node => insert_once(objects, &e.id, ObjectKind::Node),
         KindTag::Teleporter => require(
             objects,
             &e.id,

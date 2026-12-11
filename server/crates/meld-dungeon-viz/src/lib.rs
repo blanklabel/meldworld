@@ -143,6 +143,7 @@ fn style(kind: &ObjectKind, dir: Option<StairDir>) -> (&'static str, &'static st
         // (a fight holding a door) at ordinary strength.
         ObjectKind::Spawn { .. } => ("M", "#a05fb4"),
         ObjectKind::Chest { .. } => ("$", "#148f77"),
+        ObjectKind::Node => ("N", "#4f8f3a"),
         // A timer has no cell and is never actually drawn (validation exempts it from
         // being placed) — but `style` matches the model, so it gets a face rather than an
         // `unreachable!()` panic sitting in a rendering path.
@@ -183,7 +184,7 @@ fn collect_markers(def: &DungeonDef) -> HashMap<(usize, usize, usize), Marker> {
 /// The legend's rows. Module-scope so `every_marker_kind_is_in_the_legend` can hold it
 /// against [`style`] — a hand-written list beside a `match` is a list the next variant
 /// gets left off, and a marker with no legend row is a symbol the reader cannot decode.
-const ITEMS: [(&str, &str, &str); 20] = [
+const ITEMS: [(&str, &str, &str); 21] = [
     ("IN", "#3aa35a", "entrance"),
     ("OUT", "#c0392b", "exit"),
     ("▼", "#2d6cdf", "stairs down"),
@@ -204,6 +205,7 @@ const ITEMS: [(&str, &str, &str); 20] = [
     ("B", "#7b2d8e", "boss"),
     ("M", "#a05fb4", "room guards"),
     ("$", "#148f77", "chest"),
+    ("N", "#4f8f3a", "gathering node"),
 ];
 
 fn draw_legend(out: &mut String, x: usize, y: usize, w: usize) -> usize {
@@ -253,6 +255,7 @@ mod tests {
             (Boss { sprite: "s".into(), on_enter_spawn: true }, None),
             (Spawn { count: 2 }, None),
             (Chest { when: None, loot: ChestLoot::Rolled }, None),
+            (Node, None),
             (Stair, Some(StairDir::Down)),
             (Stair, Some(StairDir::Up)),
             (Mover { when: Condition::Ref("x".into()) }, None),
@@ -269,12 +272,12 @@ mod tests {
             match k {
                 Lever | Plate { .. } | Key | Pedestal { .. } | Trap { .. } | Door { .. }
                 | Gate { .. } | Boss { .. } | Spawn { .. } | Chest { .. } | Stair
-                | Block | Mover { .. } | Timer { .. } | Teleporter { .. } => {}
+                | Block | Mover { .. } | Timer { .. } | Teleporter { .. } | Node => {}
             }
         }
         for want in [
             "Lever", "Plate", "Key", "Pedestal", "Trap", "Door", "Gate", "Boss", "Spawn",
-            "Chest", "Stair", "Teleporter", "Block", "Mover", "Timer",
+            "Chest", "Node", "Stair", "Teleporter", "Block", "Mover", "Timer",
         ] {
             assert!(
                 every.iter().any(|(k, _)| format!("{k:?}").starts_with(want)),

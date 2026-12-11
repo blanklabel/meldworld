@@ -5,7 +5,7 @@
 use bevy::ui_widgets::Button;
 use bevy::picking::hover::Hovered;
 use bevy::ui::Pressed;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use meld_client::glass;
 use bevy::input::mouse::{MouseMotion, MouseWheel};
@@ -134,7 +134,7 @@ const HURT_FLASH_MIN: f32 = 0.06;
 
 /// The side length of each compass letter's little backing chip — see
 /// `spawn_compass_label`.
-const COMPASS_LABEL_SIZE: f32 = 14.0;
+pub(crate) const COMPASS_LABEL_SIZE: f32 = 14.0;
 
 /// The corner minimap's on-screen size (both width and height — it's a square panel).
 /// `HALF`/`R` in `update_minimap` and the depth-readout's position below the panel are
@@ -142,7 +142,7 @@ const COMPASS_LABEL_SIZE: f32 = 14.0;
 pub(crate) const MINIMAP_SIZE: f32 = 161.0; // 140 * 1.15, rounded to a whole pixel
 /// The panel's own border thickness — subtracted from `MINIMAP_SIZE / 2.0` to get the
 /// dot field's usable radius (`R` in `update_minimap`), so dots never draw under the edge.
-const MINIMAP_BORDER: f32 = 2.0;
+pub(crate) const MINIMAP_BORDER: f32 = 2.0;
 
 /// How hard a wash goes for losing `lost` of a `pool`-sized party: 0..1, full at
 /// [`HURT_FLASH_FULL_AT`].
@@ -575,6 +575,9 @@ pub(crate) const OW_SMOOTH_RATE: f32 = 16.0;
 /// Fast enough that walking into a tree stops the extrapolation within two ticks, slow
 /// enough that one jittered receipt cannot move it far.
 const OW_SPEED_EMA: f32 = 0.35;
+/// How fast a delve hero is eased toward the server's position while it walks. Low, so the
+/// 50 ms steps in that position do not show; the walk itself is dead-reckoned.
+const DELVE_LEAN_RATE: f32 = 3.0;
 
 /// Client render-unload radii (world units from the player). The server sends EVERY
 /// entity in the instance each snapshot; as you dive deep that set grows without
@@ -1696,6 +1699,86 @@ pub(crate) fn emit_move(
 /// Reconcile the 3D overworld scene with the latest server snapshot: move entities
 /// that persist, spawn newcomers as HD-2D visuals (billboard sprites for players,
 /// lit primitives for monsters/portals/resources/terrain), and despawn the gone.
+/// The cells of this delve floor that cannot be stood in: its walls, shut doors and
+/// blocks, as the snapshot drew them.
+fn delve_walls(world: &Overworld) -> HashSet<(i64, i64)> {
+    world
+        .entities
+        .iter()
+        .filter(|(id, _)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)))
+        .map(|(_, e)| (e.x.floor() as i64, e.y.floor() as i64))
+        .collect()
+}
+
+/// A delve's passages are tight, so its heroes and stairways are drawn smaller (DG-11).
+/// Scaling the root shrinks the sprite and its shadow together and leaves the feet on the floor.
+pub(crate) fn size_delve_figures(
+    dungeon: Res<world_render::DungeonSceneRes>,
+    world: Res<Overworld>,
+    mut figures: Query<(&mut Transform, Option<&WorldEntity>), Or<(With<PartyFollower>, With<WorldEntity>)>>,
+) {
+    const HERO: f32 = 0.7;
+    const STAIRWAY: f32 = 0.55;
+    let delving = dungeon.active && dungeon.delve;
+    for (mut tf, entity) in &mut figures {
+        // A follower has no world entity of its own.
+        let size = match entity {
+            None => HERO,
+            Some(we) => match world.entities.get(&we.0).map(|e| &e.kind) {
+                Some(EntityKind::Player) => HERO,
+                Some(EntityKind::Portal) => STAIRWAY,
+                _ => continue,
+            },
+        };
+        let size = Vec3::splat(if delving { size } else { 1.0 });
+        if tf.scale != size {
+            tf.scale = size;
+        }
+    }
+}
+
+/// How far apart a delve's heroes walk, in tiles.
+const FILE_GAP: f32 = 0.75;
+
+/// The point `back` tiles behind the leader along the ground they have covered (newest
+/// first), or its far end if they have not walked that far yet.
+fn back_along(trail: &VecDeque<Vec3>, back: f32) -> Option<Vec3> {
+    let mut left = back;
+    let mut from = *trail.front()?;
+    for &to in trail.iter().skip(1) {
+        let span = from.distance(to);
+        if span >= left && span > 0.0 {
+            return Some(from.lerp(to, left / span));
+        }
+        left -= span;
+        from = to;
+    }
+    Some(from)
+}
+
+/// Where a party stands behind a leader who has not walked anywhere yet: in a line along
+/// the first side with room for it.
+fn file_behind(lead: Vec3, length: f32, walls: &HashSet<(i64, i64)>) -> VecDeque<Vec3> {
+    let open = |x: i64, y: i64| !walls.contains(&(x, y));
+    for (dx, dz) in [(-1.0f32, 0.0f32), (0.0, 1.0), (1.0, 0.0), (0.0, -1.0)] {
+        let step = 0.1f32;
+        let mut at = (f64::from(lead.x), f64::from(lead.z));
+        let mut line = VecDeque::from([lead]);
+        for i in 1..=(length / step).ceil() as usize {
+            let next = meld_proto::delve::slide(at, (f64::from(dx * step), f64::from(dz * step)), open);
+            if (next.0 - at.0).hypot(next.1 - at.1) < f64::from(step) * 0.9 {
+                break;
+            }
+            at = next;
+            line.push_back(lead + Vec3::new(dx, 0.0, dz) * (i as f32 * step));
+        }
+        if line.len() as f32 * step >= length {
+            return line;
+        }
+    }
+    VecDeque::from([lead])
+}
+
 pub(crate) fn sync_overworld_sprites(
     mut commands: Commands,
     mut world: ResMut<Overworld>,
@@ -1846,6 +1929,7 @@ pub(crate) fn sync_overworld_sprites(
     let epoch = crate::world_render::terrain_epoch();
     let ground_moved = *last_epoch != epoch;
     *last_epoch = epoch;
+    let walls = (dungeon.active && dungeon.delve).then(|| delve_walls(&world));
     for (entity, we, mut tf) in &mut q {
         let Some(e) = world.entities.get(&we.0) else {
             commands.entity(entity).despawn();
@@ -1943,16 +2027,64 @@ pub(crate) fn sync_overworld_sprites(
                         {
                             predict.pending.pop_front();
                         }
-                        let lead: Vec2 = predict
+                        let moves = predict
                             .pending
                             .iter()
                             .take(PREDICT_MAX_REPLAY)
-                            .map(|(_, d)| *d * predict.step)
-                            .sum();
-                        (e.x + lead.x, e.y + lead.y)
+                            .map(|(_, d)| *d * predict.step);
+                        match &walls {
+                            // A delve's walls stop the replay where they stop the server.
+                            Some(walls) => {
+                                let open = |x: i64, y: i64| !walls.contains(&(x, y));
+                                let at = moves.fold((f64::from(e.x), f64::from(e.y)), |p, d| {
+                                    meld_proto::delve::slide(p, (d.x.into(), d.y.into()), open)
+                                });
+                                (at.0 as f32, at.1 as f32)
+                            }
+                            None => {
+                                let lead: Vec2 = moves.sum();
+                                (e.x + lead.x, e.y + lead.y)
+                            }
+                        }
                     };
-                    tf.translation.x += (tx - tf.translation.x) * k;
-                    tf.translation.z += (ty - tf.translation.z) * k;
+                    // Taking a stair moves you across the floor: arrive there rather than
+                    // gliding to it through the walls.
+                    if walls.is_some() && (tx - tf.translation.x).hypot(ty - tf.translation.z) > 3.0 {
+                        tf.translation.x = tx;
+                        tf.translation.z = ty;
+                    }
+                    match &walls {
+                        // ⚠️ **A DELVE WALKS AT A CONSTANT PACE, AND ONLY LEANS ON THE SERVER.**
+                        // The chase above moves in 50 ms lurches — one per intent sent — and
+                        // its speed swings by half its mean from frame to frame, which is
+                        // plainly choppy down a straight passage. Here the hero is walked every
+                        // frame at its learned pace, stopped by the same walls the server
+                        // stops it at, and eased toward where the server (plus what it has not
+                        // yet heard) says it is, slowly enough that the 50 ms steps in that
+                        // target do not show.
+                        Some(walls) => {
+                            let heading = steer.0.clamp_length_max(1.0);
+                            let pace = predict.step * MOVE_INTENT_HZ;
+                            let mut lean = k;
+                            if heading != Vec2::ZERO && pace > 0.5 {
+                                let open = |x: i64, y: i64| !walls.contains(&(x, y));
+                                let by = heading * pace * time.delta_secs().min(0.05);
+                                let (x, z) = meld_proto::delve::slide(
+                                    (f64::from(tf.translation.x), f64::from(tf.translation.z)),
+                                    (f64::from(by.x), f64::from(by.y)),
+                                    open,
+                                );
+                                (tf.translation.x, tf.translation.z) = (x as f32, z as f32);
+                                lean = 1.0 - (-time.delta_secs() * DELVE_LEAN_RATE).exp();
+                            }
+                            tf.translation.x += (tx - tf.translation.x) * lean;
+                            tf.translation.z += (ty - tf.translation.z) * lean;
+                        }
+                        None => {
+                            tf.translation.x += (tx - tf.translation.x) * k;
+                            tf.translation.z += (ty - tf.translation.z) * k;
+                        }
+                    }
                     crate::world_render::note_step(
                         (tf.translation.x - before.0).hypot(tf.translation.z - before.1),
                         time.delta_secs(),
@@ -2031,11 +2163,16 @@ pub(crate) fn sync_overworld_sprites(
                 // Kind stays the fallback, so those dungeon props still resolve.
                 let kind = creature_kind(e.name.as_deref().unwrap_or(""));
                 let boss_key = e.boss.as_deref().unwrap_or(&kind);
+                // A delve's passages are drawn to the hero's scale, and creatures at their
+                // outdoor size stand twice as tall. Bosses keep more of theirs.
+                let (shrink, boss_shrink) =
+                    if dungeon.active && dungeon.delve { (0.55, 0.75) } else { (1.0, 1.0) };
                 if let Some(frames) = wa.boss_frames(boss_key) {
-                    let scale = match e.encounter_class.as_deref() {
-                        Some("gatekeeper") => 2.6,
-                        _ => 2.0,
-                    };
+                    let scale = boss_shrink
+                        * match e.encounter_class.as_deref() {
+                            Some("gatekeeper") => 2.6,
+                            _ => 2.0,
+                        };
                     let tint = if e.battling {
                         Color::srgb(1.5, 0.6, 0.5) // fighting → hot
                     } else {
@@ -2055,7 +2192,7 @@ pub(crate) fn sync_overworld_sprites(
                 // reaches for a set of its own.
                 let leader = e.encounter_class.as_deref() == Some("leader");
                 if let Some(frames) = wa.creature_frames(&kind, leader) {
-                    let scale = 2.0 * pack_scale_for(e.encounter_class.as_deref());
+                    let scale = 2.0 * shrink * pack_scale_for(e.encounter_class.as_deref());
                     let tint = if e.battling {
                         Color::srgb(1.4, 0.75, 0.55)
                     } else {
@@ -2095,6 +2232,7 @@ pub(crate) fn sync_overworld_sprites(
                     Some("elite") => (1.6 * 1.4, Color::srgb(1.5, 0.8, 0.55)),
                     _ => (1.6, tint),
                 };
+                let size = size * shrink;
                 spawn_billboard_entity(&mut commands, &mut mats, &wa, id, e, tex, size, tint, 0.55, None, None);
             }
             EntityKind::Portal => {
@@ -2179,7 +2317,7 @@ pub(crate) fn sync_overworld_sprites(
                 let theme = if dungeon.active { dungeon.theme.as_str() } else { "" };
                 spawn_obstacle(
                     &mut commands, &mut mats, &mut sprite_mats, &mut meshes, &wa, id, e, theme,
-                    &water_bodies,
+                    &water_bodies, dungeon.active && dungeon.delve,
                 );
             }
             // Chests are static and change look when opened — a dedicated
@@ -2919,6 +3057,10 @@ pub(crate) fn sync_party_followers(
     roster: Res<PartyRoster>,
     lead_q: Query<(&WorldEntity, &Transform, &CharSprite), Without<PartyFollower>>,
     mut followers: Query<(Entity, &PartyFollower, &mut Transform), With<PartyFollower>>,
+    dungeon: Res<world_render::DungeonSceneRes>,
+    world: Res<Overworld>,
+    // A delve: where the leader has been, newest first, and on which floor.
+    mut trail: Local<(VecDeque<Vec3>, u32)>,
 ) {
     // WHO is actually on this dive comes from the server's roster, not from
     // `session.party` — that is the composition the client *asked* for, it defaults to a
@@ -2957,6 +3099,25 @@ pub(crate) fn sync_party_followers(
     let fwd = Vec3::new(f.x, 0.0, f.y);
     let right = Vec3::new(-f.y, 0.0, f.x);
     // Per-slot trailing offset (behind the lead, fanned into a V).
+    let delve = dungeon.active && dungeon.delve;
+    if delve {
+        // A passage has no room for a V: the party walks in file where the leader walked.
+        let length = FILE_GAP * 3.0;
+        let (path, floor) = &mut *trail;
+        let moved_floor = *floor != dungeon.floor
+            || path.front().is_none_or(|p| p.distance(lead_pos) > 2.0);
+        // Not before the walls have arrived, or the line is laid straight through them.
+        let walls = delve_walls(&world);
+        if (moved_floor || path.len() < 2) && !walls.is_empty() {
+            *path = file_behind(lead_pos, length, &walls);
+            *floor = dungeon.floor;
+        } else if path.front().is_some_and(|p| p.distance(lead_pos) >= 0.08) {
+            path.push_front(lead_pos);
+            path.truncate(64);
+        }
+    } else if !trail.0.is_empty() {
+        trail.0.clear();
+    }
     let slot_offset = |slot: usize| -> Vec3 {
         let (back, side) = match slot {
             1 => (2.0, -1.3),
@@ -2978,6 +3139,13 @@ pub(crate) fn sync_party_followers(
     // Steer existing followers toward their formation slot (smooth, frame-rate independent).
     let k = 1.0 - (-time.delta_secs() * 6.0).exp();
     for (_, f, mut t) in &mut followers {
+        if delve {
+            let at = back_along(&trail.0, FILE_GAP * f.slot as f32).unwrap_or(lead_pos);
+            if t.translation != at {
+                t.translation = at;
+            }
+            continue;
+        }
         let target = lead_pos + slot_offset(f.slot);
         t.translation.x += (target.x - t.translation.x) * k;
         t.translation.z += (target.z - t.translation.z) * k;
@@ -3081,6 +3249,7 @@ pub(crate) fn update_minimap(
     session: Res<Session>,
     view: Res<crate::minimap::MapView>,
     tutorial_run: Res<TutorialRun>,
+    dungeon: Res<world_render::DungeonSceneRes>,
     mut root_q: Query<(Entity, &mut Node), With<MinimapRoot>>,
     old: Query<Entity, With<MinimapDot>>,
 ) {
@@ -3099,7 +3268,9 @@ pub(crate) fn update_minimap(
     }
     let Ok((root, mut node)) = root_q.single_mut() else { return };
     let tier = perks.0.explorer_map;
-    let display = if tier >= 1 { Display::Flex } else { Display::None };
+    // A delve shows its floor plan here instead (`floor_map`).
+    let delving = dungeon.active && dungeon.delve;
+    let display = if tier >= 1 && !delving { Display::Flex } else { Display::None };
     if node.display != display {
         node.display = display;
     }
@@ -3171,7 +3342,7 @@ pub(crate) fn spawn_dot(p: &mut ChildSpawnerCommands, cx: f32, cy: f32, size: f3
 /// over whatever terrain colour happens to be under it. Exactly one of `left`/`right`
 /// and one of `top`/`bottom` should be `Some` — the other pair centres the chip on
 /// the opposite pair of edges via its own fixed `COMPASS_LABEL_SIZE`.
-fn spawn_compass_label(
+pub(crate) fn spawn_compass_label(
     p: &mut ChildSpawnerCommands,
     label: &'static str,
     left: Option<f32>,
@@ -3668,10 +3839,22 @@ pub(crate) fn wounded(e: &OwEntity) -> bool {
 
 /// The depth readout under the minimap: distance, its tier, and the biome it is in.
 /// Rides the Explorer's map perk, so it appears and vanishes with the panel above it.
+/// `seized_engine` as a player should read it: `Seized Engine`.
+fn title_case(key: &str) -> String {
+    key.split('_')
+        .map(|word| {
+            let mut c = word.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn update_minimap_distance(
     perks: Res<PerksRes>,
     stats: Res<RunStats>,
     tell: Res<crate::ShiftTell>,
+    dungeon: Res<world_render::DungeonSceneRes>,
     clock: Res<Time>,
     mut q: Query<(&mut Text, &mut Node), With<MinimapDistance>>,
 ) {
@@ -3681,7 +3864,21 @@ pub(crate) fn update_minimap_distance(
         return;
     }
     node.display = Display::Flex;
-    let mut line = format!("{} m  \u{b7}  T{}  \u{b7}  {}", stats.distance, stats.tier, stats.biome);
+    // Just under whichever map is up: a delve's floor plan is the taller one.
+    let above = if dungeon.active && dungeon.delve {
+        crate::floor_map::panel_height(dungeon.width, dungeon.height)
+    } else {
+        MINIMAP_SIZE
+    };
+    if node.top != Val::Px(14.0 + above + 6.0) {
+        node.top = Val::Px(14.0 + above + 6.0);
+    }
+    let mut line = if dungeon.active && dungeon.delve {
+        // How far along the road says nothing down here; which floor does.
+        format!("Floor {}  \u{b7}  {}", dungeon.floor + 1, title_case(&dungeon.theme))
+    } else {
+        format!("{} m  \u{b7}  T{}  \u{b7}  {}", stats.distance, stats.tier, stats.biome)
+    };
     // The countdown lives on the line that already answers "where am I", because the
     // question a tell raises is "am I in it" — and the ring's own burning edge on the
     // ground is what answers "where is it".
@@ -4081,6 +4278,7 @@ pub(crate) fn spawn_obstacle(
     // covered by one of these drops that rim to the waterline, so touching pools fuse into
     // a single body with one outer bank (see `hd2d::blob_basin_mesh_merged`).
     water_bodies: &[(f32, f32, f32)],
+    low_walls: bool,
 ) {
     let name = e.name.as_deref().unwrap_or("");
     let r = e.radius.max(0.4);
@@ -4109,7 +4307,12 @@ pub(crate) fn spawn_obstacle(
                 _ => Color::srgb(0.74, 0.74, 0.80),        // grey dungeon stone
             }
         };
-        let height: f32 = if is_door { 2.2 } else { 3.2 };
+        let height: f32 = match (is_door, low_walls) {
+            (false, false) => 3.2,
+            (true, false) => 2.2,
+            (false, true) => 0.55,
+            (true, true) => 0.45,
+        };
         let mat = mats.add(StandardMaterial {
             base_color: tint,
             base_color_texture: Some(wa.wall_tex.clone()),

@@ -1296,6 +1296,20 @@ pub struct WorldGen {
     /// DG-3b/DG-4: base HP a sprung dungeon trap deals (scaled up by dungeon depth).
     pub dungeon_trap_damage: i32,
     pub dungeon_dark_sight: f64,
+    /// How long a beaten pack in a delve stays down (DG-11).
+    pub delve_respawn_secs: u64,
+    /// A pack does not get up while a player is within this many cells of it.
+    pub delve_respawn_clear_tiles: f64,
+    /// A delve fight starts when a foe is within this many cells, with floor between.
+    pub delve_fight_reach: i64,
+    /// How far from any party member a delve floor is sent, in cells either way.
+    pub delve_view_tiles: f64,
+    /// Monsters added to each group, for every player in the party beyond the first.
+    pub delve_coop_foes_per_player: i64,
+    /// The most monsters a delve group grows to.
+    pub delve_coop_max_foes: i64,
+    /// A boss gains this fraction of its health for every player beyond the first.
+    pub delve_coop_boss_hp_per_player: f64,
     pub dungeon_dark_lantern_mult: f64,
     pub dungeon_disarm_dex_divisor: f64,
     pub dungeon_disarm_shifter_bonus: f64,
