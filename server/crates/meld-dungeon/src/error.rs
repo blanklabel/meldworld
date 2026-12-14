@@ -53,6 +53,9 @@ pub enum DungeonError {
     #[error("chest {id:?}: {reason}")]
     BadChest { id: String, reason: String },
 
+    #[error("floor {floor}: goal cannot be met: {reason}")]
+    BadGoal { floor: usize, reason: String },
+
     #[error("unsolvable: no route from the entrance reaches an exit ({reason})")]
     Unsolvable { reason: String },
 }

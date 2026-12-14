@@ -1075,6 +1075,7 @@ dependencies = [
  "meld-dungeon",
  "meld-proto",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

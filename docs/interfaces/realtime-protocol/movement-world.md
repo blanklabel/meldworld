@@ -494,3 +494,23 @@ Two things trigger it, and they share one predicate:
   can end up inside geometry, with no event behind it, and walks them to the nearest open
   ground. Active avatars only — nobody is pulled out of a battle or a channel by a safety
   net.
+
+---
+
+### `world.floor_goal` (S2C)
+
+The goals of the delve floor the player stands on and how far along they are (DG-13, CANON D26, [`behaviors/dungeons.md`](../../behaviors/dungeons.md) §Floor goals). Sent when the player reaches a floor with goals, when any part of it changes, and every `[worldgen] floor_goal_sync_ticks` while its clock runs; once with only `floor` and `way_on_open` when the player leaves such a floor. The client counts the clock down between messages.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| floor | integer (u32) | No (default 0) | The floor index, 0-based. |
+| boss_beaten | boolean | No | Present when the floor has `beat_boss`: whether every boss on it is dead. |
+| reach_level | integer (u32) | No | The floor's level goal, when it has one. |
+| short | array of `[name, levels]` | No | This player's heroes still short of `reach_level`, and by how many levels. |
+| time_limit_ms | integer (u64) | No | The floor's time limit, when it has one. |
+| remaining_ms | integer (u64) | No | Time left on the shared clock as of this message; absent before it starts. |
+| way_on_open | boolean | No (default false) | Whether this player may take the floor's way on now. |
+
+```json
+{"type": "world.floor_goal", "seq": 812, "ts": 1783728200000, "payload": {"floor": 3, "boss_beaten": false, "reach_level": 30, "short": [["Ada", 2]], "time_limit_ms": 240000, "remaining_ms": 61500, "way_on_open": false}}
+```

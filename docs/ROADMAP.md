@@ -1920,7 +1920,7 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
     beat the clock (running out ends the run like a wipe), or reach a level (every hero at
     least `L`). Behaviour: [`behaviors/dungeons.md`](behaviors/dungeons.md) §Dungeon mode.
     The items below are the work, each with a task on the Golem board.
-  - [ ] **DG-12 — The dungeon-mode entrance in the Last City.** A district on the travel
+  - [x] **DG-12 — The dungeon-mode entrance in the Last City.** A district on the travel
     column (with a plain-language purpose, like every district) that starts a delve run for
     the party with `[E]` and no env var. A delve's **way home becomes an extraction**: it
     returns the party to the Last City and banks the backpack. ⚠️ Today a delve exit only
@@ -1928,7 +1928,7 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
     in dungeon mode is nowhere; that has to change with the entrance, not after it.
     Done when a player in town can walk to it, run a delve and come home with their haul,
     shown by a `qa/` test or a native screenshot.
-  - [ ] **DG-13 — Floor goals: what opens a floor's way on.** A delve floor declares
+  - [x] **DG-13 — Floor goals: what opens a floor's way on.** A delve floor declares
     `beat_boss`, `time_limit` (seconds) or `reach_level` (`L`) in its TOML; the server keeps
     the way on shut until it holds; the goal and its progress (time left, heroes short of
     `L`) reach the client. The clock runs on world ticks, starts when the party first sets
@@ -1940,6 +1940,12 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
     cannot be met. The Long Stair's boss floors move onto `beat_boss` and play exactly as
     today. In co-op the clock is shared: one countdown from the first arrival, and any
     party still on the floor at zero is TPK'd.
+    - Landed with DG-12: **The Long Stair** district sends `run.enter_maze {dungeon_mode}`,
+      and any way out of a delve extracts to town. Floor goals are validated at build time
+      (`check_time_limits` walks a lower bound against `avatar_speed_tiles_per_sec`), gated
+      in `meld-dungeon-run`, and fed to the client on `world.floor_goal`. A co-op lobby is
+      created for either mode (`lobby.create {dungeon_mode}`), and a clock that runs out
+      mid-fight puts the party down in that fight (`Battle::fell_where_they_stand`).
   - [ ] **DG-14 — Tune the Long Stair's difficulty curve.** Play it (the `mcp/` harness),
     record a table per floor here, land tuning in the delve TOML / `balance.toml` with a
     test that holds the intended shape as ratios, and have a fresh party reach floor 10.

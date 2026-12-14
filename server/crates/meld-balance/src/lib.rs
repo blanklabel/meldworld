@@ -1300,6 +1300,8 @@ pub struct WorldGen {
     pub delve_respawn_secs: u64,
     /// A pack does not get up while a player is within this many cells of it.
     pub delve_respawn_clear_tiles: f64,
+    /// How often a running floor clock is restated to the client, in world ticks (DG-13).
+    pub floor_goal_sync_ticks: u64,
     /// A delve fight starts when a foe is within this many cells, with floor between.
     pub delve_fight_reach: i64,
     /// How far from any party member a delve floor is sent, in cells either way.

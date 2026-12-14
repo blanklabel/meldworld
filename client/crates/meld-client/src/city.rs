@@ -38,6 +38,8 @@ pub(crate) enum CityAction {
     Party,
     /// The Bounty Board: the posted hunts and their rewards (AD-4).
     Hunts,
+    /// The Long Stair: start a dungeon-mode run, floor by floor (DG-12).
+    Delve,
 }
 
 /// A city action reachable by an on-screen (touch) button — always available, so a
@@ -149,6 +151,14 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
         radius: 5.0,
         action: CityAction::Vanguard,
     },
+    District {
+        label: "The Long Stair",
+        purpose: "dungeon mode: delve floor by floor",
+        x: -16.0,
+        z: 3.0,
+        radius: 4.5,
+        action: CityAction::Delve,
+    },
 ];
 
 /// Static city props: `(model path under assets/models, x, z, yaw°, scale)`. The
@@ -176,6 +186,10 @@ pub(crate) const CITY_PROPS: &[(&str, f32, f32, f32, f32)] = &[
     ("fantasy-town/blade", 15.0, -12.0, 0.0, 1.4),
     ("pirate/crate", 16.5, -14.0, 0.0, 1.2),
     ("graveyard/iron-fence", 13.0, -13.0, 90.0, 1.5),
+    // The Long Stair — a crypt mouth with a fire at its door (west).
+    ("graveyard/crypt-small", -16.0, 3.0, 90.0, 2.4),
+    ("graveyard/crypt-small-roof", -16.0, 3.0, 90.0, 2.4),
+    ("graveyard/fire-basket", -13.0, 5.5, 0.0, 1.4),
     // The Vanguard Wall — carved gravestones + candles (northwest).
     ("graveyard/gravestone-cross-large", -15.0, -14.0, 180.0, 2.0),
     ("graveyard/gravestone-wide", -16.8, -13.0, 180.0, 1.6),
@@ -572,6 +586,7 @@ pub(crate) fn city_action_buttons(
                         party: session.party.clone(),
                         tutorial: false,
                         hub: session.hub.clone(),
+                        dungeon_mode: false,
                     });
                 }
             }
@@ -1157,7 +1172,9 @@ pub(crate) fn city_input(
         predive.stage = Some(tutorial_predive::PreDiveStage::Welcome);
         return;
     }
-    if dive && !session.entered {
+    let delve = keys.just_pressed(KeyCode::KeyE)
+        && city.near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Delve));
+    if (dive || delve) && !session.entered {
         session.entered = true;
         session.coop = false;
         next.set(Screen::Descending);
@@ -1165,6 +1182,7 @@ pub(crate) fn city_input(
             party: session.party.clone(),
             tutorial: false,
             hub: session.hub.clone(),
+            dungeon_mode: delve && !dive,
         });
         return;
     }
@@ -1674,6 +1692,7 @@ pub(crate) fn district_prompt(d: &District) -> String {
         CityAction::Craft => "[E] work",
         CityAction::Vanguard | CityAction::Hunts => "[E] read",
         CityAction::Party => "[E] muster",
+        CityAction::Delve => "[E] descend",
     };
     format!("{} - {}    {key}", d.label, d.purpose)
 }
@@ -5490,7 +5509,7 @@ pub(crate) fn yard_rename_input(
 /// local so a test can hold it against `CITY_DISTRICTS` — the column advertises these keys,
 /// and a district past the end of the list would silently have none. (It already did: this
 /// started as `[1]-[6]` against seven districts.)
-pub(crate) const TRAVEL_KEYS: [KeyCode; 7] = [
+pub(crate) const TRAVEL_KEYS: [KeyCode; 8] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
     KeyCode::Digit3,
@@ -5498,6 +5517,7 @@ pub(crate) const TRAVEL_KEYS: [KeyCode; 7] = [
     KeyCode::Digit5,
     KeyCode::Digit6,
     KeyCode::Digit7,
+    KeyCode::Digit8,
 ];
 
 /// A district chip in the town's travel column: click it to go there and open it.
@@ -5693,7 +5713,7 @@ pub(crate) fn toggle_district(
     match CITY_DISTRICTS[i].action {
         // Diving and the Vault are handled by their own callers (a dive changes screen; the
         // Vault opens the shared inventory overlay).
-        CityAction::Dive | CityAction::Vault => {}
+        CityAction::Dive | CityAction::Vault | CityAction::Delve => {}
         CityAction::Party => {
             city.party_open = true;
             city.notice.clear();

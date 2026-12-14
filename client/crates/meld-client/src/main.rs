@@ -1170,6 +1170,10 @@ struct LobbyData {
     /// rather than what is true.
     seed: Option<u64>,
     my_ready: bool,
+    /// Whether the group is going down a delve (DG-12), as the server reports it.
+    dungeon_mode: bool,
+    /// The mode a lobby created from this screen will ask for.
+    want_dungeon: bool,
 }
 
 // ------------------------------------------------------------- resources ---

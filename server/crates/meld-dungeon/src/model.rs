@@ -83,6 +83,37 @@ pub struct Grid {
     /// further behind with each.
     #[serde(default)]
     pub xp_percent: Option<u32>,
+    /// What opens this floor's way on: its stair down and its exits (DG-13, CANON D26).
+    #[serde(default)]
+    pub goals: FloorGoals,
+}
+
+/// A floor's goals (DG-13, CANON D26). They stack: every one declared must hold.
+///
+/// `beat_boss` and `reach_level` keep the way on shut until they hold. `time_limit` shuts
+/// nothing: it is a race to the way on, and running out is a TPK.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FloorGoals {
+    /// Every boss placed on the floor must be dead.
+    #[serde(default)]
+    pub beat_boss: bool,
+    /// Seconds from the group's first arrival to reach the way on.
+    #[serde(default)]
+    pub time_limit: Option<u32>,
+    /// Every hero in the party must be at least this level. Judged per party.
+    #[serde(default)]
+    pub reach_level: Option<u32>,
+}
+
+impl FloorGoals {
+    pub fn any(&self) -> bool {
+        self.beat_boss || self.time_limit.is_some() || self.reach_level.is_some()
+    }
+
+    /// Whether any goal keeps the way on shut until it holds.
+    pub fn gates(&self) -> bool {
+        self.beat_boss || self.reach_level.is_some()
+    }
 }
 
 impl Grid {
@@ -465,6 +496,38 @@ impl DungeonDef {
     /// All placements of `id` (one for most objects, two for a stair).
     pub fn placements_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Placement> + 'a {
         self.placements.iter().filter(move |p| p.id == id)
+    }
+
+    /// The goals declared on `floor` (none when it declares none).
+    pub fn floor_goals(&self, floor: usize) -> FloorGoals {
+        self.grids.get(floor).map(|g| g.goals).unwrap_or_default()
+    }
+
+    /// The cells of `floor`'s way on: the down end of each stair, and each exit. Not the
+    /// entrance, which is the way back.
+    pub fn way_on(&self, floor: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let stairs = self.placements.iter().filter(move |p| {
+            p.floor == floor
+                && p.dir == Some(StairDir::Down)
+                && matches!(self.objects.get(&p.id), Some(ObjectKind::Stair))
+        });
+        let exits = self.exits.iter().filter(move |e| e.floor == floor);
+        stairs.chain(exits).map(|p| (p.x, p.y))
+    }
+
+    /// Whether `(x, y)` on `floor` is part of that floor's way on.
+    pub fn is_way_on(&self, floor: usize, x: usize, y: usize) -> bool {
+        self.way_on(floor).any(|c| c == (x, y))
+    }
+
+    /// The bosses placed on `floor`.
+    pub fn bosses_on(&self, floor: usize) -> impl Iterator<Item = &Id> + '_ {
+        self.placements
+            .iter()
+            .filter(move |p| {
+                p.floor == floor && matches!(self.objects.get(&p.id), Some(ObjectKind::Boss { .. }))
+            })
+            .map(|p| &p.id)
     }
 
     /// How many bodies this dungeon needs at once — 1 for anything a lone player can

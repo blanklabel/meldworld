@@ -1716,6 +1716,9 @@ struct WorldActor {
     /// floor))` — so the per-tick loop emits the re-skin cue only on a transition
     /// (descend / floor change / exit), not every tick. Purely presentational.
     dungeon_scene_sent: HashMap<String, (bool, usize)>,
+    /// DG-13: the last `world.floor_goal` sent to each player, its countdown left out, so
+    /// it is re-sent on a change rather than every tick.
+    floor_goal_sent: HashMap<String, ww::FloorGoal>,
     /// CL-1 milestones raised by handlers that cannot return a `WorldEffect`
     /// (a descent, for one). Drained on the next `tick`, so a milestone is never
     /// lost just because its call path returns only messages.
@@ -3315,9 +3318,9 @@ impl WorldActor {
 
     // --- DG-3b: dungeon subinstances (enter / move / exit + per-space snapshot) ---
 
-    /// Put a freshly formed party straight into the delve `name` (`MELD_DELVE`). It
-    /// goes in by the ordinary descent, through an entrance that exists only for the
-    /// moment of using it.
+    /// Put a freshly formed group straight into the delve `name` (dungeon mode, or
+    /// `MELD_DELVE`): exactly the players in `party`, by the ordinary descent, through an
+    /// entrance that exists only for the moment of using it.
     fn start_in_delve(&mut self, party: &[String], name: &str) {
         let Some(def) = meld_dungeon_content::by_name(name).filter(|d| d.delve) else {
             tracing::warn!(name, "MELD_DELVE names no delve");
@@ -3331,8 +3334,119 @@ impl WorldActor {
             position,
         });
         let at = self.entrances.len() - 1;
-        let _ = self.enter_dungeon(first, at);
+        let _ = self.descend(first, at, Some(party));
         self.entrances.remove(at);
+    }
+
+    /// The lowest level among `pid`'s heroes, which a `reach_level` goal reads.
+    fn party_floor_level(&self, pid: &str) -> u32 {
+        let Some(r) = self.run.runs.iter().find(|r| r.player_id == pid) else { return 0 };
+        let slots = self.party_classes.get(pid).map_or(1, |c| c.len().max(1));
+        (0..slots)
+            .map(|i| r.hero_levels.get(i).copied().unwrap_or(r.start_level).max(1) as u32)
+            .min()
+            .unwrap_or(1)
+    }
+
+    /// DG-13 (CANON D26): keep every delver's party level current for `reach_level`,
+    /// run the floors' shared clocks, TPK whoever is still on a floor when its clock
+    /// reaches zero, and tell each delver where their floor's goals stand.
+    ///
+    /// A party in a fight when its clock runs out falls where it stands in that fight.
+    fn tick_floor_goals(&mut self, now: u64, effects: &mut Vec<WorldEffect>) -> Vec<Outgoing> {
+        let tick_ms = self.balance.battle.tick_ms.max(1);
+        let delvers: Vec<String> = self.location.keys().cloned().collect();
+        let levels: Vec<(String, u32)> =
+            delvers.iter().map(|p| (p.clone(), self.party_floor_level(p))).collect();
+        let mut expired = Vec::new();
+        for d in self.dungeons.values_mut() {
+            for (pid, level) in &levels {
+                d.set_party_level(pid, *level);
+            }
+            expired.extend(d.tick_floor_clocks(now, tick_ms));
+        }
+        let mut out = Vec::new();
+        for pid in expired {
+            // In a fight, the party falls where it stands and the fight's own end does
+            // the rest: a lone party loses it, and one beside allies is caught here once
+            // the fight is over.
+            if let Some(slot) = self.battles.iter_mut().find(|b| b.player_combatants.contains_key(&pid)) {
+                let cids = slot.player_combatants.get(&pid).cloned().unwrap_or_default();
+                slot.battle.fell_where_they_stand(&cids);
+                continue;
+            }
+            let mut fell = Vec::new();
+            if let Some(hp) = self.hero_hp.get_mut(&pid) {
+                for (slot, h) in hp.iter_mut().enumerate() {
+                    if *h > 0 {
+                        *h = 0;
+                        fell.push((pid.clone(), slot as i32));
+                    }
+                }
+            }
+            self.charge_non_battle_falls(&fell);
+            out.extend(self.world_death(&pid));
+            effects.push(WorldEffect::ReleaseFromRun(pid));
+        }
+        let heartbeat = now.is_multiple_of(self.balance.worldgen.floor_goal_sync_ticks.max(1));
+        let players: Vec<String> = self.run.runs.iter().map(|r| r.player_id.clone()).collect();
+        for pid in players {
+            let goal = self.floor_goal_of(&pid, now, tick_ms);
+            let key = goal.as_ref().map(|g| ww::FloorGoal { remaining_ms: None, ..g.clone() });
+            let last = self.floor_goal_sent.get(&pid);
+            match (key, goal) {
+                (Some(key), Some(goal)) => {
+                    let ticking = goal.remaining_ms.is_some();
+                    if last != Some(&key) || (ticking && heartbeat) {
+                        self.floor_goal_sent.insert(pid.clone(), key);
+                        out.push(out_msg(&pid, &goal));
+                    }
+                }
+                _ => {
+                    if self.floor_goal_sent.remove(&pid).is_some() {
+                        out.push(out_msg(&pid, &ww::FloorGoal::default()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Where `pid`'s delve floor goals stand, or `None` off a floor with goals.
+    fn floor_goal_of(&self, pid: &str, now: u64, tick_ms: u64) -> Option<ww::FloorGoal> {
+        let (key, floor) = self.dungeon_of(pid)?;
+        let d = self.dungeons.get(&key)?;
+        let goals = d.def().floor_goals(floor);
+        if !goals.any() {
+            return None;
+        }
+        let short = match goals.reach_level {
+            Some(want) => {
+                let r = self.run.runs.iter().find(|r| r.player_id == pid)?;
+                let names = self.hero_names.get(pid);
+                let slots = self.party_classes.get(pid).map_or(1, |c| c.len().max(1));
+                (0..slots)
+                    .filter_map(|i| {
+                        let level = r.hero_levels.get(i).copied().unwrap_or(r.start_level).max(1) as u32;
+                        let name = names
+                            .and_then(|n| n.get(i))
+                            .cloned()
+                            .unwrap_or_else(|| format!("Hero {}", i + 1));
+                        (level < want).then(|| (name, want - level))
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        Some(ww::FloorGoal {
+            floor: floor as u32,
+            boss_beaten: goals.beat_boss.then(|| d.bosses_beaten(floor)),
+            reach_level: goals.reach_level,
+            short,
+            time_limit_ms: goals.time_limit.map(|s| u64::from(s) * 1000),
+            remaining_ms: d.clock_left(floor, now, tick_ms).map(|t| t * tick_ms),
+            way_on_open: d.way_on_open(pid, floor),
+        })
     }
 
     /// Beaten delve packs get up again once their time is out (DG-11).
@@ -3429,6 +3543,13 @@ impl WorldActor {
     /// place the player at the entrance cell, and freeze their overworld avatar at
     /// the entry position (restored on exit — you return exactly where you came in).
     fn enter_dungeon(&mut self, pid: &str, entrance_idx: usize) -> Vec<Outgoing> {
+        self.descend(pid, entrance_idx, None)
+    }
+
+    /// [`Self::enter_dungeon`], with the group that goes in named rather than gathered by
+    /// who is standing at the door. A dungeon-mode run is set out on from a shared world's
+    /// hub, where whoever else happens to be standing is not part of it.
+    fn descend(&mut self, pid: &str, entrance_idx: usize, group: Option<&[String]>) -> Vec<Outgoing> {
         let Some((name, entrance_pos)) = self.entrances.get(entrance_idx).map(|e| (e.dungeon, e.position))
         else {
             return Vec::new();
@@ -3469,7 +3590,11 @@ impl WorldActor {
             .collect::<Vec<_>>()
             .into_iter()
             .filter(|(id, pos)| {
-                self.dungeon_of(id).is_none() && pos.distance_to(&entrance_pos) <= join_radius
+                self.dungeon_of(id).is_none()
+                    && match group {
+                        Some(g) => g.contains(id),
+                        None => pos.distance_to(&entrance_pos) <= join_radius,
+                    }
             })
             .map(|(id, _)| id)
             .collect();
@@ -3781,6 +3906,13 @@ impl WorldActor {
     /// which is still parked at the entry position.
     fn exit_dungeon(&mut self, pid: &str, key: u64) -> Vec<Outgoing> {
         if let Some(d) = self.dungeons.get_mut(&key) {
+            // DG-12: a delve is a whole run, so its way out is the way home, haul banked.
+            if d.def().delve {
+                self.extraction.insert(
+                    pid.to_string(),
+                    Extraction { completes_at: now_ms(), method: "delve".to_string() },
+                );
+            }
             d.remove(pid);
             if d.is_empty() {
                 self.dungeons.remove(&key);
@@ -4986,6 +5118,8 @@ struct Dive {
     /// at the BACK, and the loop pops the next one and does the same forever. Found by
     /// `a_latecomer_cannot_jump_the_line` HANGING rather than failing.
     admitting: bool,
+    /// A dungeon-mode run (DG-12): the party starts inside a delve, not on the overworld.
+    dungeon_mode: bool,
 }
 
 impl Dive {
@@ -5020,6 +5154,7 @@ impl Dive {
             hub: None,
             seed: None,
             admitting: false,
+            dungeon_mode: false,
         }
     }
 }
@@ -5072,6 +5207,8 @@ struct Lobby {
     /// before readying up: which place they are agreeing to go to. `None` rolls a fresh
     /// seed at `lobby.start`, which is what every co-op dive did before worlds had names.
     seed: Option<u64>,
+    /// The group is going down a delve (DG-12), settled at create like `seed`.
+    dungeon_mode: bool,
 }
 
 struct GameState {
@@ -5414,6 +5551,7 @@ impl GameState {
                 tutorial: group.tutorial,
                 hub: None,
                 seed: Some(group.seed),
+                dungeon_mode: false,
                 // The head of the line, past the cap check above: admit, never re-queue.
                 admitting: true,
             }));
@@ -6375,7 +6513,8 @@ impl GameState {
         let solo = req.as_ref().map(|e| e.solo).unwrap_or(false);
         // Read up front (not just before `form_run` as before): the guided
         // [T]-dive's party clamp right below needs to know it's tutorial-flagged too.
-        let wants_tutorial = req.as_ref().and_then(|e| e.tutorial).unwrap_or(false);
+        let dungeon_mode = req.as_ref().is_some_and(|e| e.dungeon_mode);
+        let wants_tutorial = !dungeon_mode && req.as_ref().and_then(|e| e.tutorial).unwrap_or(false);
         let party_comp = req.as_ref().and_then(|e| e.party.clone()).filter(|p| !p.is_empty());
         let chosen = req
             .as_ref()
@@ -6484,6 +6623,7 @@ impl GameState {
             hub: wants_hub,
             seed: wants_seed,
             admitting: false,
+            dungeon_mode,
         })
     }
 
@@ -6506,6 +6646,7 @@ impl GameState {
     }
 
     fn form_run(&mut self, dive: Dive) -> Vec<Outgoing> {
+        let dungeon_mode = dive.dungeon_mode;
         let (party_ids, initiator, client_seq, wants_tutorial, wants_hub, wants_seed, admitting) =
             dive.into_parts();
         let initiator = initiator.as_str();
@@ -6775,6 +6916,7 @@ impl GameState {
                 next_dungeon_key: 0,
                 entrances_scanned: 0,
                 dungeon_scene_sent: HashMap::new(),
+                floor_goal_sent: HashMap::new(),
                 pending_effects: Vec::new(),
                 skill_levels: HashMap::new(),
                 quarry: HashMap::new(),
@@ -7445,10 +7587,11 @@ impl GameState {
         }
         // `MELD_DELVE=<name>` — DEV/QA, off unless set: the dive starts already inside
         // that delve, which is otherwise reached only through a dungeon entrance (DG-11).
-        if let Ok(name) = std::env::var("MELD_DELVE") {
-            if let Some(w) = self.worlds.get_mut(&world_key) {
-                w.start_in_delve(&party_ids, &name);
-            }
+        let delve = std::env::var("MELD_DELVE").ok().or_else(|| {
+            dungeon_mode.then(|| meld_dungeon_content::delves().next().map(|d| d.name.clone())).flatten()
+        });
+        if let (Some(name), Some(w)) = (delve, self.worlds.get_mut(&world_key)) {
+            w.start_in_delve(&party_ids, &name);
         }
         out
     }
@@ -7479,6 +7622,7 @@ impl GameState {
             host_player_id: lobby.host.clone(),
             members,
             seed: lobby.seed,
+            dungeon_mode: lobby.dungeon_mode,
         };
         lobby
             .members
@@ -7515,6 +7659,7 @@ impl GameState {
         }
         let req = serde_json::from_value::<wl::Create>(raw.payload).ok();
         let seed = req.as_ref().and_then(|c| c.seed);
+        let dungeon_mode = req.as_ref().is_some_and(|c| c.dungeon_mode);
         let party = self.lobby_party(req.and_then(|c| c.party));
         // A short, unique join code.
         let mut code = new_lobby_code();
@@ -7532,6 +7677,7 @@ impl GameState {
                     ready: false,
                 }],
                 seed,
+                dungeon_mode,
             },
         );
         self.player_lobby.insert(player_id.to_string(), code.clone());
@@ -7677,6 +7823,7 @@ impl GameState {
             self.player_lobby.remove(pid);
         }
         let seed = lobby.seed;
+        let dungeon_mode = lobby.dungeon_mode;
         self.lobbies.remove(&code);
         let ids: Vec<String> = members.into_iter().map(|(pid, _)| pid).collect();
         // Co-op dives are always the normal randomized run (the tutorial is a solo,
@@ -7691,6 +7838,7 @@ impl GameState {
             hub: None,
             seed,
             admitting: false,
+            dungeon_mode,
         })
     }
 
@@ -11815,6 +11963,7 @@ impl WorldActor {
         }
         let mut out = Vec::new();
         let mut effects: Vec<WorldEffect> = std::mem::take(&mut self.pending_effects);
+        out.extend(self.tick_floor_goals(now, &mut effects));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure
         // functions of `(seed, tick)` on both sides, so the only thing that has to cross
@@ -14926,6 +15075,7 @@ mod shifting_lands_tests {
             next_dungeon_key: 0,
             entrances_scanned: 0,
             dungeon_scene_sent: HashMap::new(),
+                floor_goal_sent: HashMap::new(),
             pending_effects: Vec::new(),
             edges: HashMap::new(),
             skill_levels: HashMap::new(),
@@ -16544,6 +16694,45 @@ mod sharding_tests {
         assert!(w.run.runs.iter().any(|r| r.player_id == ids[1]));
     }
 
+    /// DG-12: a co-op lobby created for dungeon mode takes its whole group down ONE delve
+    /// together, and nobody else who happens to be in that world goes with them.
+    #[tokio::test]
+    async fn a_dungeon_mode_lobby_goes_down_one_delve_together() {
+        let (mut g, _rx, ids) = router(3).await;
+        let raw = |t: &str, seq: u32, payload: serde_json::Value| RawEnvelope {
+            msg_type: t.into(),
+            seq,
+            ts: 0,
+            payload,
+        };
+        g.dive_as(vec![ids[2].clone()], &ids[2], false, None);
+        let _ = g.handle_lobby_create(&ids[0], raw(wl::Create::TYPE, 1, serde_json::json!({ "dungeon_mode": true })));
+        let code = g.player_lobby[&ids[0]].clone();
+        let _ = g.handle_lobby_join(&ids[1], raw(wl::Join::TYPE, 1, serde_json::json!({ "code": code })));
+        for p in &ids[..2] {
+            let _ = g.handle_lobby_ready(p, raw(wl::Ready::TYPE, 2, serde_json::json!({ "ready": true })));
+        }
+        let _ = g.handle_lobby_start(&ids[0], 3);
+        let key = g.sessions[&ids[0]].world.clone().expect("in a world");
+        assert_eq!(g.sessions[&ids[2]].world.as_deref(), Some(key.as_str()), "a stranger shares the world");
+        let w = &g.worlds[&key];
+        let a = w.dungeon_of(&ids[0]).expect("the host is inside");
+        assert_eq!(w.dungeon_of(&ids[1]).map(|d| d.0), Some(a.0), "the joiner is in the same copy");
+        assert!(w.dungeon_of(&ids[2]).is_none(), "the stranger at the hub stayed on the overworld");
+    }
+
+    /// DG-12: a dungeon-mode dive starts the party inside a delve, with no env var.
+    #[tokio::test]
+    async fn a_dungeon_mode_dive_starts_inside_a_delve() {
+        let (mut g, _rx, ids) = router(1).await;
+        g.form_run(Dive { dungeon_mode: true, ..Dive::arriving(vec![ids[0].clone()], &ids[0]) });
+        let key = g.sessions[&ids[0]].world.clone().expect("in a world");
+        let w = &g.worlds[&key];
+        let (dkey, floor) = w.dungeon_of(&ids[0]).expect("inside a dungeon");
+        assert_eq!(floor, 0);
+        assert!(w.dungeons[&dkey].def().delve, "the dungeon is a delve");
+    }
+
     /// **A dormant world wakes at NOW, in closed form** (`SC-3`). The whole claim: it
     /// keeps changing while nobody is in it, and catching up must not cost a tick per
     /// tick — a dormant week is 6,048,000 of them, ~26 h of CPU on the one task.
@@ -17575,5 +17764,102 @@ mod delve_tests {
         let run = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
         assert!(!run.backpack.is_empty(), "nothing gathered");
         assert_eq!(w.arena.avatar("p1").expect("avatar").state, "in_dungeon");
+    }
+
+    /// DG-12: a delve's way out is the way home — the run is extracted, haul and all.
+    #[test]
+    fn leaving_a_delve_banks_the_haul() {
+        let (mut w, key) = descend();
+        w.run.run_mut("p1").expect("run").chits = 7;
+        let _ = w.exit_dungeon("p1", key);
+        assert_eq!(w.extraction.get("p1").map(|e| e.method.as_str()), Some("delve"));
+        let banked = w.harvest_extractions(now_ms());
+        assert_eq!(banked.len(), 1);
+        assert_eq!((banked[0].player_id.as_str(), banked[0].chits), ("p1", 7));
+        assert!(w.run_ended("p1"), "the run is over, and it was not a death");
+    }
+
+    /// Put `p1` inside a one-floor delve with `goals`, as its own copy.
+    fn inside(goals: &str) -> (WorldActor, u64) {
+        let (mut w, key) = descend();
+        let src = format!(
+            r#"
+name = "goaltest"
+biome = "forest"
+delve = true
+[legend]
+g = "spawn W1"
+[spawn.W1]
+count = 1
+[[floor]]
+levels = [1, 40]
+{goals}
+grid = """
+#######
+#>.g.<#
+#######
+"""
+"#
+        );
+        let def: &'static meld_dungeon_content::DungeonDef =
+            Box::leak(Box::new(meld_dungeon_content::parse_and_validate(&src).expect("valid")));
+        let mut d = DungeonInstance::new(key, def, 0, 0);
+        d.enter("p1");
+        w.dungeons.insert(key, d);
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: 0 });
+        (w, key)
+    }
+
+    /// DG-13: a floor clock that reaches zero with the party still on the floor is a TPK,
+    /// and every hero's fall is charged.
+    #[test]
+    fn running_out_of_time_is_a_tpk() {
+        let (mut w, _) = inside("time_limit = 1");
+        let ticks = 1000 / w.balance.battle.tick_ms.max(1);
+        let mut effects = Vec::new();
+        let out = w.tick_floor_goals(100, &mut effects);
+        assert!(out.iter().any(|o| o.msg_type == ww::FloorGoal::TYPE), "the clock is shown");
+        assert!(effects.is_empty() && !w.run_ended("p1"));
+        let _ = w.tick_floor_goals(100 + ticks - 1, &mut effects);
+        assert!(!w.run_ended("p1"), "one tick is left");
+        let _ = w.tick_floor_goals(100 + ticks, &mut effects);
+        assert!(w.run_ended("p1"), "time ran out with the party on the floor");
+        assert!(w.hero_hp["p1"].iter().all(|h| *h == 0), "every hero fell");
+        assert!(effects.iter().any(|e| matches!(e, WorldEffect::ReleaseFromRun(p) if p == "p1")));
+    }
+
+    /// DG-13: a level goal reads the party's LOWEST hero, and names who is short.
+    #[test]
+    fn a_level_goal_reads_the_lowest_hero() {
+        let (mut w, key) = inside("reach_level = 30");
+        w.run.run_mut("p1").expect("run").hero_levels = vec![30, 31, 30, 29];
+        let mut effects = Vec::new();
+        let _ = w.tick_floor_goals(1, &mut effects);
+        assert!(!w.dungeons[&key].way_on_open("p1", 0), "one hero is a level short");
+        let goal = w.floor_goal_of("p1", 1, 100).expect("a goal");
+        assert_eq!(goal.short.len(), 1);
+        assert_eq!(goal.short[0].1, 1);
+        w.run.run_mut("p1").expect("run").hero_levels[3] = 30;
+        let _ = w.tick_floor_goals(2, &mut effects);
+        assert!(w.dungeons[&key].way_on_open("p1", 0));
+    }
+
+    /// DG-13: the Long Stair's boss floors keep their stair down shut until the boss falls.
+    #[test]
+    fn the_long_stair_holds_each_boss_floor_until_its_boss_falls() {
+        let (mut w, key) = descend();
+        let def = w.dungeons[&key].def();
+        let boss_floors: Vec<usize> =
+            (0..def.grids.len()).filter(|f| def.floor_goals(*f).beat_boss).collect();
+        assert_eq!(boss_floors, vec![1, 3, 5, 7, 9]);
+        let (x, y) = def.way_on(1).next().expect("floor 1 has a way on");
+        let bosses: Vec<String> = def.bosses_on(1).cloned().collect();
+        let d = w.dungeons.get_mut(&key).unwrap();
+        d.set_pos("p1", 1, meld_dungeon_run::cell_center(x, y));
+        assert!(d.stair_dest_for("p1").is_none(), "shut while the boss lives");
+        for b in &bosses {
+            d.activate(b);
+        }
+        assert!(d.stair_dest_for("p1").is_some(), "open once it is dead");
     }
 }

@@ -39,10 +39,39 @@ pub(crate) struct GoalFacts<'a> {
     /// The party carries the Explorer's map, so it may be told how far out it is.
     pub has_map: bool,
     pub in_dungeon: bool,
+    /// The delve floor's goals, already worded (DG-13). Outranks everything else.
+    pub floor_goal: Option<String>,
+}
+
+/// A delve floor's goals as one line, `elapsed_ms` after the message that carried them.
+pub(crate) fn floor_goal_line(g: &meld_proto::realtime::world::FloorGoal, elapsed_ms: u64) -> String {
+    let mut parts = Vec::new();
+    match g.boss_beaten {
+        Some(false) => parts.push("beat the boss".to_string()),
+        Some(true) => parts.push("boss beaten".to_string()),
+        None => {}
+    }
+    if let Some(level) = g.reach_level {
+        if g.short.is_empty() {
+            parts.push(format!("level {level} reached"));
+        } else {
+            let short: Vec<String> = g.short.iter().map(|(n, by)| format!("{n} -{by}")).collect();
+            parts.push(format!("every hero to level {level} ({})", short.join(", ")));
+        }
+    }
+    if let Some(left) = g.remaining_ms {
+        let secs = left.saturating_sub(elapsed_ms).div_ceil(1000);
+        parts.push(format!("{}:{:02} left", secs / 60, secs % 60));
+    }
+    let open = if g.way_on_open { " - the way on is open" } else { "" };
+    format!("Floor {}: {}{open}", g.floor + 1, parts.join(" · "))
 }
 
 /// The one thing worth doing next. The first that applies wins.
 pub(crate) fn goal_line(f: &GoalFacts) -> Option<String> {
+    if let Some(line) = &f.floor_goal {
+        return Some(line.clone());
+    }
     if f.salts > 0 {
         if let Some(h) = f.heroes.iter().find(|h| h.hp <= 0) {
             return Some(format!("Get {} back up with a Waking Salt", h.name));
@@ -215,7 +244,14 @@ pub(crate) fn render_goal_line(
     tutorial_run: Res<TutorialRun>,
     existing: Query<Entity, With<GoalLineRoot>>,
     mut shown: Local<String>,
+    time: Res<Time>,
+    mut goal_seen: Local<(Option<meld_proto::realtime::world::FloorGoal>, f64)>,
 ) {
+    if goal_seen.0 != dungeon.goal {
+        *goal_seen = (dungeon.goal.clone(), time.elapsed_secs_f64());
+    }
+    let elapsed_ms = ((time.elapsed_secs_f64() - goal_seen.1) * 1000.0) as u64;
+    let floor_goal = dungeon.goal.as_ref().filter(|_| dungeon.active).map(|g| floor_goal_line(g, elapsed_ms));
     // A guided dive has its own steps to say, and an open menu has the player's attention.
     let line = (!tutorial_run.guided && overlay.kind.is_none() && !roster.heroes.is_empty())
         .then(|| {
@@ -236,6 +272,7 @@ pub(crate) fn render_goal_line(
                 distance: stats.distance,
                 has_map: perks.0.explorer_map > 0,
                 in_dungeon: dungeon.active,
+                floor_goal: floor_goal.clone(),
             })
         })
         .flatten();
@@ -461,6 +498,7 @@ mod tests {
             distance: 140,
             has_map: true,
             in_dungeon: false,
+            floor_goal: None,
         }
     }
 
@@ -541,5 +579,25 @@ mod tests {
             level_progress_line(&h),
             format!("24 XP to Lv {}  \u{b7}  teaches {}", learned.unlock, next_lesson(class, h.level).unwrap())
         );
+    }
+
+    #[test]
+    fn a_floor_goal_names_every_goal_and_counts_down() {
+        let g = meld_proto::realtime::world::FloorGoal {
+            floor: 3,
+            boss_beaten: Some(false),
+            reach_level: Some(30),
+            short: vec![("Ada".to_string(), 2)],
+            time_limit_ms: Some(240_000),
+            remaining_ms: Some(61_500),
+            way_on_open: false,
+        };
+        assert_eq!(
+            floor_goal_line(&g, 1_500),
+            "Floor 4: beat the boss · every hero to level 30 (Ada -2) · 1:00 left"
+        );
+        let party = [hero("A", "explorer", 1, 0, 10)];
+        let f = GoalFacts { floor_goal: Some("Floor 1".into()), ..facts(&party) };
+        assert_eq!(goal_line(&f).as_deref(), Some("Floor 1"), "the floor's goal comes first");
     }
 }

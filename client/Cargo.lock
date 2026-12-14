@@ -4379,6 +4379,7 @@ version = "0.1.0"
 dependencies = [
  "meld-dungeon",
  "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]

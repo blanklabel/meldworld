@@ -369,6 +369,38 @@ pub mod world {
         const TYPE: &'static str = "world.dungeon_scene";
     }
 
+    /// S2C — the goals of the delve floor the player stands on, and how far along they
+    /// are (DG-13, CANON D26). Sent when the player reaches a floor, when any part of it
+    /// changes, and every few seconds while a clock runs; once with no goals when the
+    /// floor has none or the player leaves.
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct FloorGoal {
+        /// The floor index (0-based).
+        #[serde(default)]
+        pub floor: u32,
+        /// `Some` when the floor must have its bosses beaten: whether they are.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub boss_beaten: Option<bool>,
+        /// The floor's level goal, when it has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reach_level: Option<u32>,
+        /// Heroes of this player's party still short of `reach_level`: name and levels short.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub short: Vec<(String, u32)>,
+        /// The floor's time limit in milliseconds, when it has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub time_limit_ms: Option<u64>,
+        /// Milliseconds left on the shared clock as of this message. `None` before it starts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub remaining_ms: Option<u64>,
+        /// Whether this player may take the floor's way on now.
+        #[serde(default)]
+        pub way_on_open: bool,
+    }
+    impl Message for FloorGoal {
+        const TYPE: &'static str = "world.floor_goal";
+    }
+
     /// S2C — the tell. A region of the Shifting Lands is about to swap (CANON D20/§W2):
     /// the sky over the ring `[inner_radius, outer_radius]` turns, and the player has
     /// `lands_in_ms` to be somewhere else.
@@ -800,6 +832,10 @@ pub mod run {
         /// land in rides back on `Started.world_seed` and the client must display THAT.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub seed: Option<u64>,
+        /// Start a dungeon-mode run (DG-12, CANON D26): the party goes straight into a
+        /// delve the server picks. Absent, the dive is into the world.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub dungeon_mode: bool,
     }
     impl Message for EnterMaze {
         const TYPE: &'static str = "run.enter_maze";
@@ -2112,6 +2148,10 @@ pub mod lobby {
         /// are agreeing to go to. It rides back on every `lobby.state`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub seed: Option<u64>,
+        /// The group is forming up for a dungeon-mode run (DG-12), not a world dive.
+        /// Settled at create time for the same reason as `seed`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub dungeon_mode: bool,
     }
     impl Message for Create {
         const TYPE: &'static str = "lobby.create";
@@ -2171,6 +2211,9 @@ pub mod lobby {
         /// showed a number here before one was chosen would be inventing the answer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub seed: Option<u64>,
+        /// The group is going down a delve (DG-12) rather than into the world.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub dungeon_mode: bool,
     }
     impl Message for State {
         const TYPE: &'static str = "lobby.state";
@@ -2303,6 +2346,31 @@ mod tests {
             serde_json::from_str(r#"{"active":false}"#).unwrap();
         assert!(!exit.active);
         assert_eq!(exit.theme, "");
+    }
+
+    #[test]
+    fn floor_goal_round_trips_and_a_bare_one_means_no_goals() {
+        assert_eq!(world::FloorGoal::TYPE, "world.floor_goal");
+        let goal = world::FloorGoal {
+            floor: 3,
+            boss_beaten: Some(false),
+            reach_level: Some(30),
+            short: vec![("Ada".to_string(), 2)],
+            time_limit_ms: Some(240_000),
+            remaining_ms: Some(61_500),
+            way_on_open: false,
+        };
+        let s = serde_json::to_string(&goal).unwrap();
+        assert_eq!(serde_json::from_str::<world::FloorGoal>(&s).unwrap(), goal);
+        let none: world::FloorGoal = serde_json::from_str(r#"{"floor":0,"way_on_open":true}"#).unwrap();
+        assert_eq!((none.boss_beaten, none.reach_level, none.time_limit_ms), (None, None, None));
+    }
+
+    #[test]
+    fn a_world_dive_does_not_say_dungeon_mode_on_the_wire() {
+        let dive: run::EnterMaze = serde_json::from_str("{}").unwrap();
+        assert!(!dive.dungeon_mode);
+        assert!(!serde_json::to_string(&dive).unwrap().contains("dungeon_mode"));
     }
 
     #[test]

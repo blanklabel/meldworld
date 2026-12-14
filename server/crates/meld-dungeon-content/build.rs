@@ -15,6 +15,9 @@ fn main() {
     let content = manifest.join("content");
     println!("cargo:rerun-if-changed=content");
     println!("cargo:rerun-if-changed=build.rs");
+    let balance = manifest.join("../../../balance/balance.toml");
+    println!("cargo:rerun-if-changed={}", balance.display());
+    let walk_speed = walk_speed(&balance);
 
     let mut files = Vec::new();
     collect(&content, &mut files);
@@ -26,7 +29,15 @@ fn main() {
         let src = std::fs::read_to_string(path)
             .unwrap_or_else(|e| panic!("dungeon content: cannot read {}: {e}", path.display()));
         let rel = path.strip_prefix(&manifest).unwrap_or(path);
-        match meld_dungeon::parse_and_validate(&src) {
+        let checked = meld_dungeon::parse_and_validate(&src).and_then(|def| {
+            let errs = meld_dungeon::check_time_limits(&def, walk_speed);
+            if errs.is_empty() {
+                Ok(def)
+            } else {
+                Err(errs)
+            }
+        });
+        match checked {
             Ok(def) => defs.push(def),
             Err(errs) => {
                 // One hard, located compile error per broken dungeon.
@@ -55,6 +66,18 @@ fn main() {
     // Note: build-time validation is silent on success and a hard `panic!` (compile
     // error) on failure — we deliberately don't emit a `cargo:warning` on success,
     // which would show as a spurious warning on every build.
+}
+
+/// `[world] avatar_speed_tiles_per_sec` from the balance file.
+fn walk_speed(path: &Path) -> f64 {
+    let src = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("dungeon content: cannot read {}: {e}", path.display()));
+    let table: toml::Table = src.parse().unwrap_or_else(|e| panic!("balance.toml: {e}"));
+    table
+        .get("world")
+        .and_then(|w| w.get("avatar_speed_tiles_per_sec"))
+        .and_then(toml::Value::as_float)
+        .expect("balance.toml has [world] avatar_speed_tiles_per_sec")
 }
 
 /// Recursively collect every `*.dungeon.toml` under `dir` (missing dir = none).

@@ -1608,6 +1608,20 @@ impl Battle {
             .collect()
     }
 
+    /// The listed fighters fall where they stand, with nothing landing on them: a delve
+    /// floor's clock ran out under them (DG-13). Each one still standing counts a fall, so
+    /// the durability tax is charged by the battle's own end like any other.
+    pub fn fell_where_they_stand(&mut self, combatant_ids: &[String]) {
+        for f in self.fighters.iter_mut().filter(|f| combatant_ids.contains(&f.combatant_id)) {
+            if f.alive {
+                f.falls += 1;
+            }
+            f.alive = false;
+            f.hp = 0;
+            f.barrier = 0;
+        }
+    }
+
     /// Put an affliction back on a fighter at battle start — what the run remembered.
     /// No expiry: it holds until cured, exactly as it did in the fight that inflicted it.
     pub fn afflict(&mut self, combatant_id: &str, name: &str) {
@@ -1688,6 +1702,11 @@ impl Battle {
     pub fn tick(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         if self.ended {
+            return events;
+        }
+        // A side can be emptied from outside a turn (`fell_where_they_stand`).
+        if !self.any_player_alive() {
+            self.check_terminal(&mut events);
             return events;
         }
         self.tick_count += 1;
@@ -8216,6 +8235,30 @@ mod tests {
             "a hero raised and killed again fell TWICE — which an end-of-fight `hp == 0` \
              read cannot see, and which is exactly what the durability tax charges for"
         );
+    }
+
+    /// DG-13: a floor clock running out puts the party down mid-fight. Each hero standing
+    /// counts one fall, a hero already down counts none, and a lone party loses the fight.
+    #[test]
+    fn falling_where_you_stand_counts_once_and_ends_a_lone_partys_fight() {
+        let b = balance();
+        let mut battle = Battle::new(
+            "b1".into(),
+            EncounterClass::Standard,
+            vec![player("a", 1), player("b", 1)],
+            vec![monster("m", 1000, 1)],
+            &b,
+            7,
+        );
+        let _ = battle.apply_damage(1, 9999);
+        battle.fell_where_they_stand(&["a".to_string(), "b".to_string()]);
+        battle.fell_where_they_stand(&["a".to_string(), "b".to_string()]);
+        assert_eq!((battle.combatant_falls("a"), battle.combatant_falls("b")), (1, 1));
+        assert_eq!(battle.combatant_hp("a"), Some(0));
+        let ended = battle.tick().into_iter().any(|e| {
+            matches!(e, Event::Ended { outcome: BattleOutcome::Defeat })
+        });
+        assert!(ended, "nobody is left standing, so the fight is lost");
     }
 
     /// FLAWLESS is "not a single point of party HP lost", and the END STATE cannot answer

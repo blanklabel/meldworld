@@ -17,3 +17,5 @@ meld-proto.workspace = true
 # The build script reuses the real parser/validator so the compile IS the gate.
 meld-dungeon = { path = "../meld-dungeon" }
 serde_json = { workspace = true }
+# A floor's time limit is checked against the walking speed in balance.toml.
+toml = { workspace = true }

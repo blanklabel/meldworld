@@ -259,6 +259,10 @@ pub(crate) fn pump_net(
                 dungeon_scene.delve = delve;
                 dungeon_scene.dirty |= changed;
             }
+            ServerMsg::FloorGoal(g) => {
+                let any = g.boss_beaten.is_some() || g.reach_level.is_some() || g.time_limit_ms.is_some();
+                dungeon_scene.goal = any.then_some(g);
+            }
             ServerMsg::WorldFrame { x_min, x_max, lateral, west_return_border, radial_arc_degrees, seams } => {
                 world_frame.have = true;
                 world_frame.x_min = x_min as f32;
@@ -378,10 +382,11 @@ pub(crate) fn pump_net(
                     announce.tutorial_run.step = None;
                 }
             }
-            ServerMsg::LobbyState { code, host, members, seed } => {
+            ServerMsg::LobbyState { code, host, members, seed, dungeon_mode } => {
                 lobby.in_lobby = true;
                 lobby.code = code;
                 lobby.seed = seed;
+                lobby.dungeon_mode = dungeon_mode;
                 lobby.my_ready = members
                     .iter()
                     .find(|(id, _, _)| id == &session.player_id)

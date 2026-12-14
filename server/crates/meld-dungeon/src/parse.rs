@@ -227,6 +227,12 @@ struct RawFloor {
     nodes: Option<usize>,
     #[serde(default)]
     xp_percent: Option<u32>,
+    #[serde(default)]
+    beat_boss: bool,
+    #[serde(default)]
+    time_limit: Option<u32>,
+    #[serde(default)]
+    reach_level: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -479,6 +485,11 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             chests: f.chests,
             nodes: f.nodes,
             xp_percent: f.xp_percent,
+            goals: crate::model::FloorGoals {
+                beat_boss: f.beat_boss,
+                time_limit: f.time_limit,
+                reach_level: f.reach_level,
+            },
         });
     }
 
