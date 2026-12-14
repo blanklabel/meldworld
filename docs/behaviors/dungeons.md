@@ -48,9 +48,11 @@ A **dungeon** is a hand-authored, multi-floor sub-space — the opposite pole fr
 - **Movement** inside a dungeon is scoped to the current floor: you slide along walls, and a **closed door/gate blocks** passage.
 - **Puzzles** are emitters wired to barriers by a boolean `when` grammar. Reaching an emitter activates it, and any barrier whose condition then holds opens:
   - **Emitters:** `lever` (latches on), `plate` (pressed), `key` (`has_key`), `boss_dead` (the boss defeated).
-  - **Barriers:** `door` / `gate`, opening when `when` holds.
-  - **Grammar:** `all[…]`, `any[…]`, `not X`, `seq[…]` (in order), `count(n, […])` (N-of-M), plus atoms and `has_key(id)` / `boss_dead(id)`.
+  - **Barriers:** `door` / `gate`, opening when `when` holds and staying open. A `mover` is the one barrier that **shuts again**: it is open exactly while its `when` holds.
+  - **Timers:** a `timer` is active for `ticks` world ticks after its `started_by` emitter fires, then stops. Only a `mover` may name one, so a timed way through is a door that drops when the clock runs out. Pressing the trigger again after the clock has run out **starts it again**, so a missed window can be retried. (The Sunken Vault's sluice is the first.)
+  - **Grammar:** `all[…]`, `any[…]`, `not X`, `seq[…]` (in order), `count(n, […])` (N-of-M), plus atoms and `has_key(id)` / `boss_dead(id)`. `not` is refused on a door or gate (it would open at the start and never shut); it belongs on a mover.
   - Ordered/`all` plate gates enable **co-op puzzles** — e.g. a gate needing bodies on several plates.
+  - **No mover can strand anyone.** The validator proves an exit is reachable from every reachable cell with every mover shut, and a hero standing on a mover when it shuts can always walk off it: the cell you are standing in never blocks your own step.
 - **Stairs** join floors: stepping onto a stair endpoint transitions you to its paired endpoint on the neighbouring floor. Stairs are the only way to change floor.
 
 ## Traps
@@ -59,7 +61,7 @@ A **dungeon** is a hand-authored, multi-floor sub-space — the opposite pole fr
 
 - Every trap starts **armed**. Stepping onto an armed trap's cell **fires it**, dealing HP damage to the stepping player's party: `dungeon_trap_damage` **[TUNABLE]** base, scaled up by the floor's `effective_distance`. Firing does not disarm it (a persistent hazard); it fires again on re-entering the cell.
 - A trap fires only when you **enter** its cell, not while you linger on it.
-- **Disarmable** traps (authored flag) can be neutralised via a **Dex check the Shifter is far better at**: `p = dex / dex_divisor (+ shifter_bonus)`, clamped; on success the trap is inert, on **failure it springs**. A non-disarmable trap can't be disarmed — you route around it.
+- **Disarmable** traps (authored flag) can be neutralised via a **Dex check the Shifter is far better at**: `p = dex / dex_divisor (+ shifter_bonus)`, clamped; on success the trap is inert, on **failure it springs**. A non-disarmable trap can't be disarmed — you route around it. The player verb is `run.disarm_trap`, aimed at a trap within `interaction_radius_tiles`; the check uses the nimblest hero still standing, and each attempt is a fresh roll.
 - A trap that reduces the party to 0 HP is a **death** (below).
 
 ## Boss combat

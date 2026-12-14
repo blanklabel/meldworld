@@ -11808,7 +11808,7 @@ impl WorldActor {
         self.tick_count += 1;
         // DG-10: dungeon clocks advance on the WORLD tick, not wall-clock, so a timed door
         // is as replayable as everything else down there. Cheap — it is a no-op for a
-        // dungeon with no timers, which is all of them until content asks for one.
+        // dungeon with no timers (the Sunken Vault's sluice is the one that has one).
         let now = self.tick_count;
         for d in self.dungeons.values_mut() {
             d.tick_timers(now);

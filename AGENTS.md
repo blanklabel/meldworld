@@ -40,6 +40,11 @@ next**, as checkboxes with stable IDs (`LC-2`, `GR-3`, …). It sits above
   behavior changed. A merged item with an unchecked box is a bug. Partial work
   stays unchecked; record progress in the item's sub-bullets.
 - This file is a merge hotspot — edit only *your* item's line.
+- **Claim the item's task on the Golem board** (project **Meldworld**,
+  `5c45f964-0b57-4957-8ad0-1199157efc63`), attach your PR to it, and submit it when the
+  PR merges. Every open roadmap item has a task there, named by its ID and filed under a
+  workstream; see the roadmap's "How to use" for the list. The first release is
+  **dungeon mode**, so the dungeon workstreams come before *World mode (future release)*.
 
 ## Spec hierarchy — read this before changing behavior
 

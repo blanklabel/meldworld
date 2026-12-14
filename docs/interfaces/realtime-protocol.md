@@ -193,6 +193,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `run.strike` | A blow, at the marker's position on the bar | [run-social.md](realtime-protocol/run-social.md) |
 | S2C | `run.smith_result` | What the smith did, or why they would not | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.enter_dungeon` | Descend into an authored dungeon | [run-social.md](realtime-protocol/run-social.md) |
+| C2S | `run.disarm_trap` | Try to disarm a dungeon trap in reach (DG-4) | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.join_battle` | Opt into a fight already in progress nearby | — *undocumented* |
 | C2S | `run.watch_battle` | WATCH the nearest fight in reach without joining (`SOC-3`) | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.stop_watching` | Stop watching (idempotent) | [run-social.md](realtime-protocol/run-social.md) |

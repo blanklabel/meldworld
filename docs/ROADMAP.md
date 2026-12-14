@@ -27,6 +27,14 @@
   hotspot — keep your edit to *your* item's line.
 - **Status legend:** `- [ ]` not started · `- [ ]` + 🟡 note = partially built ·
   `- [x]` done. IDs are permanent; don't renumber.
+- **The work is tracked on the Golem board too.** Project **Meldworld**
+  (`5c45f964-0b57-4957-8ad0-1199157efc63`) holds one task per open item, named by its
+  ID, in five workstreams: *Dungeon mode: the expedition loop*, *Dungeon floors: bosses,
+  traps and challenge*, *Between dives: Last City, gear and progression*, *Platform:
+  multiplayer, scale, performance and monetization*, and *World mode (future release)*.
+  Claim the item's task before you start, attach the PR to it, and submit it when the
+  PR merges. This file stays the record of what is built; the board is who is on what.
+  The first release is **dungeon mode**, so prefer the dungeon workstreams over world mode.
 
 Ordering below is roughly by dependency and value, not a hard sequence — several
 epics can run in parallel. **Phase 1 (right below) is the curated MVP cut — aim agents
@@ -189,9 +197,8 @@ entirely on today's build, **before** any ecology, building, persistence, bosses
 > is the one untouched piece, and Phase 1 itself says it may trail. ③ is **in** — the
 > Vanguard board (`P1-1`) plus the light Hunt Board cut (`AD-4`). ④ is where the gap is:
 > `P1-2`'s feel pass and `LC-2` are done, and so is **`P1-3`** — onboarding and progression
-> legibility (see its notes). Two of the six 🟡 tails outside Phase 1 are also
-> genuinely small: `PG-1` wants Psi Points + the Shifter's entrance beacon, and `DG-4`
-> wants a player verb that reaches `attempt_disarm`, which is written and unreachable.
+> legibility (see its notes). One 🟡 tail outside Phase 1 is also genuinely small:
+> `PG-1` wants Psi Points + the Shifter's entrance beacon. (`DG-4`, the other, is closed.)
 
 ---
 
@@ -1686,20 +1693,28 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
       `behaviors/dungeons.md`) ✅ merged. With 3/n + the client render done, dungeons
       are **complete end-to-end** (co-op entry, traverse, puzzles, stairs, traps,
       death, boss combat, loot, exit, rendered) — WG-1 ticks.
-  - [ ] **DG-4** — traps + puzzles live. 🟡 *DG-4a (the engine) shipped:* the
-    puzzle emitter/barrier runtime already lives in `meld-dungeon-run` (DG-3a —
-    reaching a lever/plate/key/boss opens the doors/gates whose condition holds),
-    and DG-4a adds the **trap state machine** (armed→disarmed) with `spring_trap`
-    (fires on contact, severity rides the stamped distance) and `attempt_disarm`
-    (the **Dex check the Shifter is far better at**; failure springs it;
-    non-disarmable traps must be routed around). Pure, 7 tests. **Remaining —
-    DG-4b:** the `spawn`/`mover`/`timer` receivers (need model additions), the
-    `run.interact` wire message, and interact dispatch in the loop — with DG-3b.
-    *Applying trap hits landed:* movement calls `spring_trap` and `apply_trap_hit` is in
-    the loop (a trap can kill a party, through `world_death`). What is still unreachable is
-    `attempt_disarm` — the Dex check exists, pure and tested, with **no player verb that
-    calls it**, so every trap is currently a hazard to route around and the Shifter's edge
-    at them is unspendable.
+  - [x] **DG-4** — traps + puzzles live. ✅ *DG-4a (the engine):* the trap state machine
+    (armed→disarmed), `spring_trap` (fires on contact, severity rides the stamped distance)
+    and `attempt_disarm` (the **Dex check the Shifter is far better at**; failure springs
+    it). Trap hits land through `apply_trap_hit` and can kill a party via `world_death`.
+    *DG-4b closed by its neighbours and one last pass:* the disarm verb is
+    `run.disarm_trap` (DG-9); `spawn`, `timer` and the redesigned `mover` are live (DG-10);
+    and the specced `run.interact` was never needed, since every emitter fires on CONTACT
+    and `[E]` already covers the deliberate verbs (entrances, chests). The close-out pass:
+    - *No dungeon used a timer or a mover*, so both passed every test while no player
+      could meet one. The **Sunken Vault's sluice** is the first: a lever starts a 4 s
+      clock, a sand-gate stands open while it runs, and the cistern behind it holds a chest
+      and its own ladder down, so the gate dropping behind a party never seals it in.
+      `the_sunken_vault_sluice_is_run_at_a_walk_and_retried_when_missed` walks it at the
+      game's real pace.
+    - *A missed window shut the way for the rest of the dungeon.* The trigger stays active,
+      so a fresh press could never be seen. Pressing it after the clock runs out now
+      re-arms the timer: a timed door is retryable, like a combination lock.
+    - *A hero on a mover when it shut was stuck there for good.* The stranding proof
+      counts that cell as safe because "they step off", but a step is a fraction of a cell
+      and `try_move` asked only whether the destination was walkable. The cell you are
+      standing in never blocks your own step now, in `try_move` and in the shared
+      `meld_proto::delve::slide`, so the client's delve prediction agrees with the server.
   - [x] **DG-5** — loot: `DungeonInstance::resolve_chest` turns a chest's
     `ChestLoot` into a reward scaled by the floor's `effective_distance` (deeper =
     richer, off the *stamped* distance not local position) — **rolled** (reuses

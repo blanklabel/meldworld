@@ -120,6 +120,36 @@ Descend into a hand-designed dungeon whose entrance the avatar is standing next 
 
 ---
 
+### `run.disarm_trap` (C2S)
+
+Try to disarm a dungeon trap in reach (DG-4). A Dex check, using the nimblest hero still standing, that a living **Shifter** in the party makes far likelier; **failure springs the trap**, so it is a gamble against routing around the cell.
+
+**Source:** ROADMAP DG-4 / DG-9; [`behaviors/dungeons.md`](../../behaviors/dungeons.md) §Traps.
+**Direction:** C2S — sent by a player inside a dungeon, not in battle.
+**Idempotency:** Non-idempotent; each attempt is a fresh roll (seeded off the world tick, never wall-clock).
+
+**Payload**
+
+| Field | Type | Required | Nullable | Default | Description |
+|-------|------|----------|----------|---------|-------------|
+| entity_id | string | Yes | No | — | The trap's snapshot entity (`dtrap-<id>`; the bare authored id is accepted too). |
+
+**Server validation**
+
+- Not in a dungeon, or in battle → `invalid_state`.
+- No such trap in this dungeon → `not_found`; on another floor or farther than `interaction_radius_tiles` → `out_of_range`.
+- The trap is authored `disarmable = false`, or is already disarmed → `invalid_state`.
+
+**Results in** — on success the trap is inert and drops out of the next `world.snapshot` (only armed traps are sent, so its marker clearing is the confirmation). On failure it springs, exactly as stepping on it would.
+
+**Example**
+
+```json
+{"type": "run.disarm_trap", "seq": 530, "ts": 1783729160000, "payload": {"entity_id": "dtrap-reed_snare"}}
+```
+
+---
+
 ### `run.cancel_extraction` (C2S)
 
 Voluntarily cancels the sender's own active extraction channel.

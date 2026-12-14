@@ -17,12 +17,17 @@ fn fits(p: (f64, f64), open: &impl Fn(i64, i64) -> bool) -> bool {
 }
 
 /// Move from `from` by `delta`, sliding along walls and easing into a doorway that is only
-/// clipped at its edge. `open` says whether a cell can be stood in.
+/// clipped at its edge. `open_cell` says whether a cell can be stood in.
+///
+/// The cell the body stands in always counts as open, so a hero can walk off a mover
+/// that shut under them.
 pub fn slide(
     from: (f64, f64),
     delta: (f64, f64),
-    open: impl Fn(i64, i64) -> bool,
+    open_cell: impl Fn(i64, i64) -> bool,
 ) -> (f64, f64) {
+    let here = (cell(from.0), cell(from.1));
+    let open = |x: i64, y: i64| (x, y) == here || open_cell(x, y);
     let full = (from.0 + delta.0, from.1 + delta.1);
     // Put somewhere a body does not fit: let it walk out by its centre alone.
     if !fits(from, &open) {
@@ -84,6 +89,16 @@ mod tests {
     fn a_doorway_met_off_centre_is_walked_through() {
         let p = walk((1.5, 5.9), (0.2, 0.0), 30);
         assert!(p.0 > 4.5, "{p:?}");
+    }
+
+    #[test]
+    fn a_body_whose_own_cell_shut_under_it_walks_off() {
+        let shut = |x: i64, y: i64| (x, y) != (3, 1) && x >= 0 && y >= 0;
+        let mut p = (3.5, 1.5);
+        for _ in 0..10 {
+            p = slide(p, (0.0, 0.2), shut);
+        }
+        assert!(cell(p.1) >= 2, "{p:?}");
     }
 
     #[test]
