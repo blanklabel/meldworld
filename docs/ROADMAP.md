@@ -1932,11 +1932,13 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
     `beat_boss`, `time_limit` (seconds) or `reach_level` (`L`) in its TOML; the server keeps
     the way on shut until it holds; the goal and its progress (time left, heroes short of
     `L`) reach the client. The clock runs on world ticks, starts when the party first sets
-    foot on the floor and stops when anyone reaches the way on; running out ends the run as
-    a wipe. `reach_level` counts every hero. The Long Stair's boss floors move onto
-    `beat_boss` and play exactly as today. Four details are still open in D26 (timeout and
-    durability, co-op counting, several goals on one floor, pausing in battle); settle them
-    with the owner before building the part each touches.
+    foot on the floor and stops when anyone reaches the way on, and does not pause for
+    battles; running out is a TPK (every hero falls, every per-fall cost charged).
+    `reach_level` counts every hero and gates **each party on its own**, so in co-op a
+    party that qualifies goes on and leaves the rest behind. A floor may declare several
+    goals, all of which must hold, and the content gate refuses a combination it can show
+    cannot be met. The Long Stair's boss floors move onto `beat_boss` and play exactly as
+    today. One detail is still open in D26: in co-op, is the clock shared or per party?
   - [ ] **DG-14 — Tune the Long Stair's difficulty curve.** Play it (the `mcp/` harness),
     record a table per floor here, land tuning in the delve TOML / `balance.toml` with a
     test that holds the intended shape as ratios, and have a fresh party reach floor 10.

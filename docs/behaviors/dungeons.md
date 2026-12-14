@@ -149,17 +149,14 @@ The game ships first as **dungeon mode**: a run is an expedition down a delve's 
 Each delve floor declares the **goal** that opens its **way on**: its stair down, and any exit beyond it. Until the goal is met the way on is shut, and the floor says what it is waiting for.
 
 - **Beat the boss** (`beat_boss`). The floor's named boss must be defeated. The Long Stair's boss floors (2, 4, 6, 8, 10) already work this way, with a door held by `boss_dead`; the goal names what that door was standing in for.
-- **Beat the clock** (`time_limit`, seconds authored per floor). The clock starts the first time any member of the party sets foot on the floor and stops the moment any member reaches its way on. Fights along the way are optional: it is a race. **If the clock runs out the run ends, as a party wipe does** — the party is sent home and the backpack is lost. The clock runs on world ticks, never wall-clock, so it is the same for every player and replayable. The time left is on screen for the whole floor.
-- **Reach a level** (`reach_level`, level `L` authored per floor). The way on opens once **every hero in the party** is at least level `L`; one strong hero cannot carry the rest past it. The heroes still short of `L`, and by how much, are on screen.
+- **Beat the clock** (`time_limit`, seconds authored per floor). The clock starts the first time any member of the party sets foot on the floor and stops the moment any member reaches its way on. Fights along the way are optional: it is a race. **If the clock runs out it is a TPK**: every hero falls, the run ends as a party wipe does, the backpack is lost, and every per-fall cost (the durability tax, the ephemeral burn) is charged for every hero. The clock runs on world ticks, never wall-clock, so it is the same for every player and replayable, and it **keeps running during battles**. The time left is on screen for the whole floor.
+- **Reach a level** (`reach_level`, level `L` authored per floor). The way on opens once **every hero in the party** is at least level `L`; one strong hero cannot carry the rest past it. The heroes still short of `L`, and by how much, are on screen. **Each party is judged on its own**: in a co-op group, a party whose heroes have all reached `L` may go on while any party that has not is left behind. A party may therefore leave its allies and finish the dungeon without them.
 
-A floor with no goal declared is open, as every floor is today.
+A floor may declare **more than one goal**, and then all of them must hold. Only a combination that can be met is allowed: the content gate refuses one it can show cannot be (a time limit shorter than the walk to the way on, say). A floor with no goal declared is open, as every floor is today.
 
 ### Open questions (CANON §D26)
 
-- Does a timeout also charge the per-fall durability tax (D6) when no hero fell?
-- In a co-op group, does `reach_level` count every player's heroes, or does each player need only their own?
-- May one floor declare more than one goal, all of which must hold?
-- Does the clock pause while the party is in a battle?
+- In a co-op group, is the clock shared by the whole group, or does each party run its own?
 
 ## Tunables
 
