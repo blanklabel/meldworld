@@ -22,11 +22,11 @@ mod validate;
 
 pub use error::DungeonError;
 pub use model::{
-    Cell, ChestItem, ChestLoot, Condition, DungeonDef, Grid, Id, ObjectKind, Placement, RefKind,
-    StairDir, Tile,
+    Cell, ChestItem, ChestLoot, Condition, DungeonDef, FloorGoals, Grid, Id, ObjectKind, Placement,
+    RefKind, StairDir, Tile,
 };
 pub use parse::{parse_condition, parse_str};
-pub use validate::validate;
+pub use validate::{check_time_limits, validate};
 
 /// The reference dungeon (also a build-time fixture). Embedded so tests — and
 /// later the `build.rs` codegen — never depend on a filesystem path.
@@ -658,5 +658,99 @@ grid = """
 """
 "#;
         assert!(validate(&parse_str(src).unwrap()).is_empty());
+    }
+
+    // --- floor goals (DG-13) ---
+
+    const GOAL_FLOOR: &str = r#"
+name = "goals"
+biome = "forest"
+[legend]
+b = "boss B1"
+g = "spawn W1"
+[boss.B1]
+sprite = "ironmaw"
+[spawn.W1]
+count = 2
+[[floor]]
+GOALS
+grid = """
+############
+#>.g..b...<#
+############
+"""
+"#;
+
+    fn with_goals(goals: &str) -> Result<DungeonDef, Vec<DungeonError>> {
+        parse_and_validate(&GOAL_FLOOR.replace("GOALS", goals))
+    }
+
+    #[test]
+    fn floor_goals_stack() {
+        let d = with_goals("beat_boss = true\ntime_limit = 30\nreach_level = 5").unwrap();
+        let g = d.floor_goals(0);
+        assert!(g.beat_boss);
+        assert_eq!((g.time_limit, g.reach_level), (Some(30), Some(5)));
+        assert!(g.gates());
+        assert!(!with_goals("").unwrap().floor_goals(0).any());
+    }
+
+    #[test]
+    fn the_way_on_is_the_stair_down_and_the_exits_never_the_entrance() {
+        let d = with_goals("").unwrap();
+        assert_eq!(d.way_on(0).collect::<Vec<_>>(), vec![(10, 1)]);
+        assert!(!d.is_way_on(0, 1, 1), "the entrance is the way back");
+    }
+
+    #[test]
+    fn a_goal_that_cannot_be_met_is_refused() {
+        let no_boss = GOAL_FLOOR.replace("b...<", "....<").replace("GOALS", "beat_boss = true");
+        let errs = parse_and_validate(&no_boss).unwrap_err();
+        assert!(errs.iter().any(|e| matches!(e, DungeonError::BadGoal { .. })), "{errs:?}");
+        for bad in ["time_limit = 0", "reach_level = 0", "reach_level = 256"] {
+            assert!(with_goals(bad).is_err(), "{bad} should be refused");
+        }
+        let nothing_to_fight = GOAL_FLOOR.replace(".g..b", ".....").replace("GOALS", "reach_level = 5");
+        assert!(parse_and_validate(&nothing_to_fight).is_err());
+    }
+
+    #[test]
+    fn a_boss_behind_its_own_way_on_is_unsolvable() {
+        let src = r#"
+name = "behind"
+biome = "forest"
+[legend]
+b = "boss B1"
+s = "stair S1 down"
+u = "stair S1 up"
+[boss.B1]
+sprite = "ironmaw"
+[[floor]]
+beat_boss = true
+grid = """
+#######
+#>.b.s#
+#######
+"""
+[[floor]]
+grid = """
+#######
+#u...<#
+#######
+"""
+"#;
+        let mut d = parse_str(src).unwrap();
+        assert!(validate(&d).is_empty(), "the boss is in reach before the stair");
+        d = parse_str(&src.replace("#>.b.s#", "#>.s.b#")).unwrap();
+        let errs = validate(&d);
+        assert!(errs.iter().any(|e| matches!(e, DungeonError::Unsolvable { .. })), "{errs:?}");
+    }
+
+    #[test]
+    fn a_time_limit_shorter_than_the_walk_is_refused() {
+        let d = with_goals("beat_boss = true\ntime_limit = 2").unwrap();
+        assert!(check_time_limits(&d, 6.0).is_empty(), "nine cells at six a second fits two seconds");
+        let errs = check_time_limits(&d, 3.0);
+        assert!(errs.iter().any(|e| matches!(e, DungeonError::BadGoal { floor: 0, .. })), "{errs:?}");
     }
 }

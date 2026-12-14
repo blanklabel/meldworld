@@ -66,6 +66,9 @@ pub struct Occupant {
     /// forever. A move step is a fraction of a cell, so walking on never escapes by
     /// itself. Cleared as soon as they stand on any other cell.
     pub arrived_on: Option<(usize, usize)>,
+    /// The level of this player's lowest hero, which a `reach_level` goal reads (DG-13).
+    /// The driver keeps it current.
+    pub party_level: u32,
 }
 
 /// The centre of grid cell `(x, y)` in continuous dungeon-local coordinates
@@ -80,6 +83,11 @@ fn cell_of(p: Position) -> Option<(usize, usize)> {
         return None;
     }
     Some((p.x as usize, p.y as usize))
+}
+
+/// A time limit of `secs` in world ticks of `tick_ms`.
+fn limit_ticks(secs: u32, tick_ms: u64) -> u64 {
+    secs as u64 * 1000 / tick_ms.max(1)
 }
 
 /// Which independent draw of an object a call wants: the same copy and object give the same
@@ -166,6 +174,11 @@ pub struct DungeonInstance<'a> {
     /// Distance per monster level, for turning a floor's `levels` into the effective
     /// distance everything else is scaled by (`[world_scaling] mlevel_divisor`).
     level_distance: f64,
+    /// The world tick each timed floor's clock started (DG-13): the first tick anyone of
+    /// the group stood on it. One clock per floor, shared by the group.
+    floor_clock: HashMap<usize, u64>,
+    /// Players who reached a floor's way on in time, so its clock no longer holds them.
+    beat_clock: HashSet<(String, usize)>,
 }
 
 impl<'a> DungeonInstance<'a> {
@@ -197,6 +210,8 @@ impl<'a> DungeonInstance<'a> {
             gathered: HashMap::new(),
             level_distance: 0.0,
             timer_started: HashMap::new(),
+            floor_clock: HashMap::new(),
+            beat_clock: HashSet::new(),
             blocks: def
                 .placements
                 .iter()
@@ -352,9 +367,70 @@ impl<'a> DungeonInstance<'a> {
         // the same tick you entered.
         self.occupants.insert(
             player_id.to_string(),
-            Occupant { floor: e.floor, pos, arrived_on: Some((e.x, e.y)) },
+            Occupant { floor: e.floor, pos, arrived_on: Some((e.x, e.y)), party_level: 0 },
         );
         pos
+    }
+
+    /// Record the level of `player_id`'s lowest hero, for `reach_level`.
+    pub fn set_party_level(&mut self, player_id: &str, level: u32) {
+        if let Some(o) = self.occupants.get_mut(player_id) {
+            o.party_level = level;
+        }
+    }
+
+    /// Whether every boss on `floor` is dead.
+    pub fn bosses_beaten(&self, floor: usize) -> bool {
+        self.def.bosses_on(floor).all(|b| self.active.contains(b))
+    }
+
+    /// Whether `floor`'s way on is open to `player_id`: its bosses are dead and their
+    /// party has reached its level. Judged per party, so one party can go on and leave
+    /// another behind.
+    pub fn way_on_open(&self, player_id: &str, floor: usize) -> bool {
+        let goals = self.def.floor_goals(floor);
+        let level = self.occupants.get(player_id).map_or(0, |o| o.party_level);
+        (!goals.beat_boss || self.bosses_beaten(floor))
+            && goals.reach_level.is_none_or(|l| level >= l)
+    }
+
+    /// Whether `(floor, x, y)` is part of a way on that is shut to `player_id`.
+    fn shut_to(&self, player_id: &str, floor: usize, x: usize, y: usize) -> bool {
+        self.def.floor_goals(floor).gates()
+            && self.def.is_way_on(floor, x, y)
+            && !self.way_on_open(player_id, floor)
+    }
+
+    /// Ticks left on `floor`'s clock at world tick `now`, once it has started.
+    pub fn clock_left(&self, floor: usize, now: u64, tick_ms: u64) -> Option<u64> {
+        let limit = limit_ticks(self.def.floor_goals(floor).time_limit?, tick_ms);
+        let started = *self.floor_clock.get(&floor)?;
+        Some(limit.saturating_sub(now.saturating_sub(started)))
+    }
+
+    /// Whether `player_id` has reached `floor`'s way on, so its clock no longer holds them.
+    pub fn beat_the_clock(&self, player_id: &str, floor: usize) -> bool {
+        self.beat_clock.contains(&(player_id.to_string(), floor))
+    }
+
+    /// Advance the timed floors' clocks to world tick `now` and return who ran out of
+    /// time: everyone still on a timed floor whose clock has reached zero and who has not
+    /// reached its way on. Each of those is a TPK.
+    pub fn tick_floor_clocks(&mut self, now: u64, tick_ms: u64) -> Vec<String> {
+        let def = self.def;
+        let mut out = Vec::new();
+        for (pid, o) in &self.occupants {
+            if def.floor_goals(o.floor).time_limit.is_none() {
+                continue;
+            }
+            let started = *self.floor_clock.entry(o.floor).or_insert(now);
+            let limit = limit_ticks(def.floor_goals(o.floor).time_limit.unwrap_or(0), tick_ms);
+            if now.saturating_sub(started) >= limit && !self.beat_clock.contains(&(pid.clone(), o.floor)) {
+                out.push(pid.clone());
+            }
+        }
+        out.sort();
+        out
     }
 
     pub fn remove(&mut self, player_id: &str) -> Option<Occupant> {
@@ -391,6 +467,9 @@ impl<'a> DungeonInstance<'a> {
     /// it, so arriving does not immediately send them back.
     pub fn take_stair(&mut self, player_id: &str, floor: usize, pos: Position) {
         if let Some(o) = self.occupants.get_mut(player_id) {
+            if floor > o.floor {
+                self.beat_clock.insert((player_id.to_string(), o.floor));
+            }
             o.floor = floor;
             o.pos = pos;
             o.arrived_on = cell_of(pos);
@@ -404,6 +483,10 @@ impl<'a> DungeonInstance<'a> {
     pub fn stair_dest_for(&self, player_id: &str) -> Option<(usize, Position)> {
         let o = self.occupants.get(player_id)?;
         if o.arrived_on.is_some() && o.arrived_on == cell_of(o.pos) {
+            return None;
+        }
+        let (x, y) = cell_of(o.pos)?;
+        if self.shut_to(player_id, o.floor, x, y) {
             return None;
         }
         self.stair_dest(o.floor, o.pos)
@@ -437,12 +520,14 @@ impl<'a> DungeonInstance<'a> {
         // Your own cell never blocks you: a mover can shut under a party, and a step is a
         // fraction of a cell. `delve::slide` carries the same rule for the client.
         let here = cell_of(cur);
-        let passable = |p: Position| self.walkable(floor, p) || (here.is_some() && cell_of(p) == here);
+        let open_to = |p: Position| {
+            self.walkable(floor, p)
+                && !cell_of(p).is_some_and(|(x, y)| self.shut_to(player_id, floor, x, y))
+        };
+        let passable = |p: Position| open_to(p) || (here.is_some() && cell_of(p) == here);
         let dest = if self.def.delve {
             // A delve's hero has a width, so no part of it hangs into a wall (DG-11).
-            let open = |x: i64, y: i64| {
-                x >= 0 && y >= 0 && self.walkable(floor, cell_center(x as usize, y as usize))
-            };
+            let open = |x: i64, y: i64| x >= 0 && y >= 0 && open_to(cell_center(x as usize, y as usize));
             let (x, y) = meld_proto::delve::slide(
                 (cur.x, cur.y),
                 (full.x - cur.x, full.y - cur.y),
@@ -467,7 +552,7 @@ impl<'a> DungeonInstance<'a> {
         // step is a fraction of a cell, so clearing it here unconditionally would put
         // the ping-pong straight back.
         let arrived_on = prev_arrived.filter(|c| Some(*c) == cell_of(dest));
-        self.occupants.insert(player_id.to_string(), Occupant { floor, pos: dest, arrived_on });
+        self.occupants.insert(player_id.to_string(), Occupant { floor, pos: dest, arrived_on, ..occ });
         Some(dest)
     }
 
@@ -622,6 +707,9 @@ impl<'a> DungeonInstance<'a> {
     pub fn at_exit_for(&self, player_id: &str) -> bool {
         let Some(o) = self.occupants.get(player_id) else { return false };
         if o.arrived_on.is_some() && o.arrived_on == cell_of(o.pos) {
+            return false;
+        }
+        if cell_of(o.pos).is_some_and(|(x, y)| self.shut_to(player_id, o.floor, x, y)) {
             return false;
         }
         self.at_exit(o.floor, o.pos)
@@ -2073,5 +2161,103 @@ mod delve_tests {
         }
         assert!(!d.take_from_node(&id, 3));
         assert_eq!(d.node_remaining(&id, 3), 0);
+    }
+
+    fn goal_floor(goals: &str) -> DungeonDef {
+        let src = format!(
+            r#"
+name = "goalroom"
+biome = "forest"
+delve = true
+[legend]
+b = "boss B1"
+g = "spawn W1"
+s = "stair S1 down"
+u = "stair S1 up"
+[boss.B1]
+sprite = "ironmaw"
+[spawn.W1]
+count = 2
+[[floor]]
+levels = [1, 10]
+{goals}
+grid = """
+##########
+#>.g.b..s#
+##########
+"""
+[[floor]]
+levels = [11, 20]
+grid = """
+##########
+#u......<#
+##########
+"""
+"#
+        );
+        meld_dungeon_content::parse_and_validate(&src).expect("valid")
+    }
+
+    /// Walk `pid` east along floor 0's corridor until they stop or change floor.
+    fn walk_east(d: &mut DungeonInstance<'_>, pid: &str) {
+        for _ in 0..80 {
+            d.try_move(pid, 1.0, 0.0, 0.25);
+            if let Some((f, p)) = d.stair_dest_for(pid) {
+                d.take_stair(pid, f, p);
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn beat_boss_holds_the_stair_until_the_boss_falls() {
+        let def = goal_floor("beat_boss = true");
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("p1");
+        walk_east(&mut d, "p1");
+        assert_eq!(d.occupant("p1").unwrap().floor, 0, "the stair is shut while the boss lives");
+        assert!(d.occupant("p1").unwrap().pos.x < 8.0, "and the hero stopped short of it");
+        d.activate("B1");
+        walk_east(&mut d, "p1");
+        assert_eq!(d.occupant("p1").unwrap().floor, 1, "the boss is dead, so the stair is open");
+    }
+
+    #[test]
+    fn reach_level_is_judged_per_party() {
+        let def = goal_floor("reach_level = 5");
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("strong");
+        d.enter("weak");
+        d.set_party_level("strong", 5);
+        d.set_party_level("weak", 4);
+        walk_east(&mut d, "strong");
+        walk_east(&mut d, "weak");
+        assert_eq!(d.occupant("strong").unwrap().floor, 1, "a party at level goes on");
+        assert_eq!(d.occupant("weak").unwrap().floor, 0, "a party short of it is left behind");
+        assert!(!d.way_on_open("weak", 0));
+    }
+
+    #[test]
+    fn the_shared_clock_spares_whoever_reached_the_way_on() {
+        let def = goal_floor("time_limit = 2");
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("quick");
+        d.enter("slow");
+        assert!(d.tick_floor_clocks(10, 100).is_empty(), "the clock starts on the first tick");
+        assert_eq!(d.clock_left(0, 15, 100), Some(15));
+        walk_east(&mut d, "quick");
+        assert!(d.beat_the_clock("quick", 0));
+        assert!(d.tick_floor_clocks(29, 100).is_empty(), "one tick of the two seconds is left");
+        assert_eq!(d.tick_floor_clocks(30, 100), vec!["slow".to_string()], "only the party still on the floor");
+    }
+
+    #[test]
+    fn a_floor_with_no_goals_is_open_and_untimed() {
+        let def = goal_floor("");
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("p1");
+        assert!(d.tick_floor_clocks(1_000, 100).is_empty());
+        walk_east(&mut d, "p1");
+        assert_eq!(d.occupant("p1").unwrap().floor, 1);
     }
 }

@@ -16,6 +16,8 @@ Starts the party's run: the server creates the `MazeInstance` (with its own worl
 
 **Payload** — empty object `{}` (the server already knows the sender's party and current hub; nothing client-supplied is trusted).
 
+**`dungeon_mode`** (boolean, optional, default `false`; DG-12, CANON D26) — start a dungeon-mode run: the party goes straight into a delve the server picks instead of onto the overworld. Leaving the delve by any way out extracts the run to the Last City, backpack banked. Omitted on a world dive. A dungeon-mode dive is never the tutorial.
+
 **Server validation**
 
 - Sender not in a hub, or not the party leader → `invalid_state` / `forbidden`.

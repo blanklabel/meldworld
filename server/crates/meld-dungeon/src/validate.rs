@@ -22,6 +22,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     timers(d, &mut errs);
     stairs(d, &mut errs);
     teleporters(d, &mut errs);
+    goals(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -60,6 +61,133 @@ fn structural(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
     if d.exits.is_empty() {
         errs.push(DungeonError::ExitCount { found: 0 });
     }
+}
+
+/// The highest level a hero can reach (CANON's level cap).
+const MAX_LEVEL: u32 = 255;
+
+/// The pseudo-barrier the solvability search uses for a floor's gated way on.
+fn goal_gate(floor: usize) -> Id {
+    format!("goal:{floor}")
+}
+
+/// A floor's goals must be ones a party can meet (DG-13, CANON D26). Only what can be
+/// shown impossible is refused; whether a party levels fast enough is for play to say.
+fn goals(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for (floor, g) in d.grids.iter().enumerate() {
+        let goals = g.goals;
+        let bad = |reason: &str| DungeonError::BadGoal { floor, reason: reason.into() };
+        if !goals.any() {
+            continue;
+        }
+        if d.way_on(floor).next().is_none() {
+            errs.push(bad("the floor has no stair down or exit for a goal to open"));
+        }
+        if goals.beat_boss && d.bosses_on(floor).next().is_none() {
+            errs.push(bad("beat_boss, but no boss is placed on the floor"));
+        }
+        if goals.time_limit == Some(0) {
+            errs.push(bad("time_limit must be at least one second"));
+        }
+        match goals.reach_level {
+            Some(l) if l == 0 || l > MAX_LEVEL => {
+                errs.push(bad(&format!("reach_level {l} is outside 1..={MAX_LEVEL}")))
+            }
+            Some(l) if l > 1 => {
+                let fights = d.placements.iter().any(|p| {
+                    p.floor <= floor
+                        && matches!(d.objects.get(&p.id), Some(ObjectKind::Spawn { .. } | ObjectKind::Boss { .. }))
+                });
+                if !fights {
+                    errs.push(bad(&format!("reach_level {l}, but there is nothing to fight on or above the floor")));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A floor's time limit must leave time to walk to its way on, through its bosses when
+/// it must beat them: refused when even the shortest walk at `tiles_per_sec` overruns
+/// it. The walk is a lower bound (every barrier open, any step diagonal), so a limit
+/// this lets through may still be hard, never impossible on distance alone.
+pub fn check_time_limits(d: &DungeonDef, tiles_per_sec: f64) -> Vec<DungeonError> {
+    let mut errs = Vec::new();
+    for (floor, g) in d.grids.iter().enumerate() {
+        let Some(limit) = g.goals.time_limit else { continue };
+        let arrivals: Vec<(usize, usize)> = if floor == 0 {
+            d.entrances.iter().filter(|e| e.floor == 0).map(|e| (e.x, e.y)).collect()
+        } else {
+            d.placements
+                .iter()
+                .filter(|p| {
+                    p.floor == floor
+                        && p.dir == Some(StairDir::Up)
+                        && matches!(d.objects.get(&p.id), Some(ObjectKind::Stair))
+                })
+                .map(|p| (p.x, p.y))
+                .collect()
+        };
+        let way_on: Vec<(usize, usize)> = d.way_on(floor).collect();
+        let bosses: Vec<(usize, usize)> = if g.goals.beat_boss {
+            d.bosses_on(floor)
+                .filter_map(|id| d.placements_of(id).next())
+                .map(|p| (p.x, p.y))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let to_way_on = |from: (usize, usize)| -> Option<usize> {
+            let dist = walk_distances(g, from);
+            way_on.iter().filter_map(|c| dist.get(c).copied()).min()
+        };
+        let best = arrivals
+            .iter()
+            .filter_map(|&a| {
+                if bosses.is_empty() {
+                    return to_way_on(a);
+                }
+                let from_a = walk_distances(g, a);
+                bosses.iter().map(|&b| Some(from_a.get(&b)? + to_way_on(b)?)).collect::<Option<Vec<_>>>()?.into_iter().max()
+            })
+            .min();
+        if let Some(cells) = best {
+            let secs = cells as f64 / tiles_per_sec.max(f64::EPSILON);
+            if secs > limit as f64 {
+                errs.push(DungeonError::BadGoal {
+                    floor,
+                    reason: format!(
+                        "time_limit {limit}s is shorter than the fastest walk to the way on (about {}s)",
+                        secs.ceil()
+                    ),
+                });
+            }
+        }
+    }
+    errs
+}
+
+/// Steps from `from` to every floor cell of `g`, moving to any of the eight neighbours.
+fn walk_distances(g: &Grid, from: (usize, usize)) -> std::collections::HashMap<(usize, usize), usize> {
+    let mut dist = std::collections::HashMap::new();
+    let mut q = VecDeque::new();
+    dist.insert(from, 0);
+    q.push_back(from);
+    while let Some((x, y)) = q.pop_front() {
+        let here = dist[&(x, y)];
+        for (dx, dy) in [(-1i64, -1i64), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+            let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+            if nx < 0 || ny < 0 || nx as usize >= g.width || ny as usize >= g.height {
+                continue;
+            }
+            let n = (nx as usize, ny as usize);
+            if g.at(n.0, n.1).tile == Tile::Floor && !dist.contains_key(&n) {
+                dist.insert(n, here + 1);
+                q.push_back(n);
+            }
+        }
+    }
+    dist
 }
 
 /// Each object placed exactly once (a stair: exactly one Down + one Up), and
@@ -385,6 +513,18 @@ fn solvable(d: &DungeonDef) -> Result<(), DungeonError> {
                 }
             }
         }
+        // A floor's goals open its way on once its bosses are dead. A level is assumed
+        // reachable; `goals` refuses a floor with nothing to fight for it.
+        for (floor, g) in d.grids.iter().enumerate() {
+            let gate = goal_gate(floor);
+            if g.goals.gates()
+                && !open.contains(&gate)
+                && (!g.goals.beat_boss || d.bosses_on(floor).all(|b| active.contains(b)))
+            {
+                open.insert(gate);
+                changed = true;
+            }
+        }
         if !changed {
             return Err(DungeonError::Unsolvable { reason: blocked_reason(d, &open) });
         }
@@ -415,8 +555,13 @@ fn no_closing_can_strand(d: &DungeonDef) -> Result<(), DungeonError> {
     }
     let links = stair_links(d);
     // Everywhere a party can get, with movers allowed to open (the generous set).
-    let all_open: HashSet<Id> =
-        d.objects.iter().filter(|(_, k)| k.is_barrier()).map(|(id, _)| id.clone()).collect();
+    let all_open: HashSet<Id> = d
+        .objects
+        .iter()
+        .filter(|(_, k)| k.is_barrier())
+        .map(|(id, _)| id.clone())
+        .chain((0..d.grids.len()).map(goal_gate))
+        .collect();
     let start = (d.entrances[0].floor, d.entrances[0].x, d.entrances[0].y);
     let (reachable, _) = flood(d, start, &links, &all_open);
 
@@ -518,6 +663,9 @@ fn walkable(d: &DungeonDef, (f, x, y): Node, open: &HashSet<Id>) -> bool {
     if cell.tile != Tile::Floor {
         return false;
     }
+    if d.grids[f].goals.gates() && d.is_way_on(f, x, y) && !open.contains(&goal_gate(f)) {
+        return false;
+    }
     match &cell.object {
         None => true,
         Some(id) => match d.objects.get(id) {
@@ -564,11 +712,16 @@ fn stair_links(d: &DungeonDef) -> BTreeMap<Node, Node> {
 
 /// A human-readable hint at which barriers stayed shut when the search stalled.
 fn blocked_reason(d: &DungeonDef, open: &HashSet<Id>) -> String {
+    let gates: Vec<Id> = (0..d.grids.len())
+        .filter(|f| d.grids[*f].goals.gates() && !open.contains(&goal_gate(*f)))
+        .map(goal_gate)
+        .collect();
     let shut: Vec<&str> = d
         .objects
         .iter()
         .filter(|(id, k)| k.is_barrier() && !open.contains(*id))
         .map(|(id, _)| id.as_str())
+        .chain(gates.iter().map(String::as_str))
         .collect();
     if shut.is_empty() {
         "the exit is walled off from the entrance".into()

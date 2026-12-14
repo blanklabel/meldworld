@@ -163,6 +163,7 @@ Shared object shapes referenced by the detail files.
 | S2C | `world.snapshot` | Periodic dynamic-entity state in interest radius | [movement-world.md](realtime-protocol/movement-world.md) |
 | S2C | `world.terrain_section` | One section's elevation grid + connectors + trail (D24) | — *undocumented* |
 | S2C | `world.dungeon_scene` | An authored dungeon's scene to render | — *undocumented* |
+| S2C | `world.floor_goal` | A delve floor's goals and their progress (DG-13) | [movement-world.md](realtime-protocol/movement-world.md) |
 | S2C | `battle.started` | Touch-triggered battle opens | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.party_joined` | A second party merges into an active battle | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.reinforcements` | A pack leader called; creatures answered from the overworld | [battle.md](realtime-protocol/battle.md) |
@@ -215,7 +216,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `onboarding.town_seen` | Caller dismissed the town welcome tour | — *undocumented* |
 | C2S | `onboarding.run_seen` | Caller dismissed the first-dive briefing | — *undocumented* |
 | S2C | `onboarding.status` | What this account has already dismissed | — *undocumented* |
-| C2S | `lobby.create` | Create a lobby (caller becomes host) | — *undocumented* |
+| C2S | `lobby.create` | Create a lobby (caller becomes host); `dungeon_mode` forms it up for a delve (DG-12) | — *undocumented* |
 | C2S | `lobby.join` | Join an existing lobby by code | — *undocumented* |
 | C2S | `lobby.ready` | Toggle the caller's ready flag | — *undocumented* |
 | C2S | `lobby.leave` | Leave the current lobby | — *undocumented* |

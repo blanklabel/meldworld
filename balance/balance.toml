@@ -1726,6 +1726,9 @@ dungeon_dark_sight = 4.5
 # on top of the party. Bosses stay down. [TUNABLE]
 delve_respawn_secs = 300
 delve_respawn_clear_tiles = 8.0
+# DG-13 — how often a running floor clock is restated to the client, in world ticks. The
+# client counts down between restatements; this only stops it drifting. [TUNABLE]
+floor_goal_sync_ticks = 50
 # A delve's passages are five cells wide, so a fight starts from two cells off and a
 # monster in the middle of one cannot be walked round. Never through a wall. [TUNABLE]
 delve_fight_reach = 2

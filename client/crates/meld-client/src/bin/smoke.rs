@@ -87,6 +87,7 @@ fn main() {
                         // The smoke bot always dives from the Center Hub: it asserts the
                         // whole loop from a fresh account, which has reached nowhere else.
                         hub: None,
+                        dungeon_mode: false,
                     });
                 }
                 ServerMsg::RunStarted { .. } => {
@@ -158,6 +159,7 @@ fn main() {
                 | ServerMsg::WorldWeb { .. }
                 | ServerMsg::TerrainSection { .. }
                 | ServerMsg::DungeonScene { .. }
+                | ServerMsg::FloorGoal(_)
                 | ServerMsg::WorldFrame { .. }
                 | ServerMsg::Snapshot { .. }
                 | ServerMsg::CombatantsJoined { .. }

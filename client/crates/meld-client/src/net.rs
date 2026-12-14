@@ -29,7 +29,7 @@ pub const GUEST_PASSWORD: &str = "meld-guest-password";
 pub enum ClientCmd {
     Connect { username: String, password: String },
     /// Enter the maze with the built party (one class key per hero slot).
-    EnterMaze { party: Vec<String>, tutorial: bool, hub: Option<String> },
+    EnterMaze { party: Vec<String>, tutorial: bool, hub: Option<String>, dungeon_mode: bool },
     Move { dx: f64, dy: f64 },
     /// Battle commands. `actor` is which of the player's heroes acts; `target` is the
     /// chosen combatant (an enemy for Attack/offensive Skill, an ally for a
@@ -103,7 +103,7 @@ pub enum ClientCmd {
     /// immediately (unlike the Vault's HTTP equip, which is next-dive-only).
     EquipLoot { gear_id: String, hero_slot: Option<i32> },
     /// Co-op lobby.
-    LobbyCreate { party: Vec<String>, seed: Option<u64> },
+    LobbyCreate { party: Vec<String>, seed: Option<u64>, dungeon_mode: bool },
     LobbyJoin { code: String, party: Vec<String> },
     LobbyReady { ready: bool },
     LobbyStart,
@@ -766,6 +766,8 @@ pub enum ServerMsg {
     /// (`active`) — theme + play-area bounds drive the client-only enclosure — or to
     /// restore the overworld look (`!active`). Purely presentational.
     DungeonScene { active: bool, theme: String, floor: u32, width: u32, height: u32, delve: bool },
+    /// DG-13: the delve floor's goals and how far along they are.
+    FloorGoal(ww::FloorGoal),
     /// Walkable bounds + biome seams — the client frames the map with cliffs/water
     /// walls + gated chokepoints.
     WorldFrame {
@@ -1006,6 +1008,8 @@ pub enum ServerMsg {
         /// SC-3 — the world this group is forming up to enter, as the SERVER reports it.
         /// `None` means the seed is not decided yet and `lobby.start` will roll one.
         seed: Option<u64>,
+        /// DG-12 — the group is going down a delve rather than into the world.
+        dungeon_mode: bool,
     },
     /// FS-5 — the world's tick, restated periodically so the client's own estimate of
     /// the clock cannot drift. Everything about the sky is derived from it locally.
@@ -2247,9 +2251,15 @@ impl Inner {
             // The client's direct enter is always a solo (private) dive; co-op
             // goes through the lobby. (Bot tests that want grouping send raw JSON
             // without `solo`.)
-            ClientCmd::EnterMaze { party, tutorial, hub } => self.send_env(
+            ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode } => self.send_env(
                 wr::EnterMaze::TYPE,
-                json!({ "party": party, "solo": true, "tutorial": tutorial, "hub": hub }),
+                json!({
+                    "party": party,
+                    "solo": true,
+                    "tutorial": tutorial,
+                    "hub": hub,
+                    "dungeon_mode": dungeon_mode,
+                }),
             ),
             ClientCmd::Move { dx, dy } => {
                 self.input_seq += 1;
@@ -2425,9 +2435,10 @@ impl Inner {
                 wr::EquipLoot::TYPE,
                 json!({ "gear_id": gear_id, "hero_slot": hero_slot }),
             ),
-            ClientCmd::LobbyCreate { party, seed } => {
-                self.send_env(wl::Create::TYPE, json!({ "party": party, "seed": seed }))
-            }
+            ClientCmd::LobbyCreate { party, seed, dungeon_mode } => self.send_env(
+                wl::Create::TYPE,
+                json!({ "party": party, "seed": seed, "dungeon_mode": dungeon_mode }),
+            ),
             ClientCmd::LobbyJoin { code, party } => {
                 self.send_env(wl::Join::TYPE, json!({ "code": code, "party": party }))
             }
@@ -3259,6 +3270,7 @@ impl Inner {
                     host: raw.payload["host_player_id"].as_str().unwrap_or("").to_string(),
                     members,
                     seed: raw.payload["seed"].as_u64(),
+                    dungeon_mode: raw.payload["dungeon_mode"].as_bool().unwrap_or(false),
                 });
             }
             // FS-5 — the world clock, restated. The whole sky is derived from it.
@@ -3288,6 +3300,11 @@ impl Inner {
                         height: s.height,
                         delve: s.delve,
                     });
+                }
+            }
+            "world.floor_goal" => {
+                if let Ok(g) = serde_json::from_value::<ww::FloorGoal>(raw.payload) {
+                    self.out.push_back(ServerMsg::FloorGoal(g));
                 }
             }
             "battle.started" => {

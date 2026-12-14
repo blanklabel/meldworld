@@ -4189,6 +4189,8 @@ pub(crate) struct DungeonSceneRes {
     pub(crate) delve: bool,
     /// Set by the net pump when a field changes; consumed by the builder.
     pub(crate) dirty: bool,
+    /// The goals of the floor the party stands on (DG-13), when it has any.
+    pub(crate) goal: Option<meld_proto::realtime::world::FloorGoal>,
 }
 
 impl DungeonSceneRes {
