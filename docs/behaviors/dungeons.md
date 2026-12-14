@@ -2,7 +2,7 @@
 
 A **dungeon** is a hand-authored, multi-floor sub-space — the opposite pole from the infinite seeded overworld. As you roam the streaming overworld, a biome section can host a **dungeon entrance**; stepping up to it and choosing to descend drops your group into the dungeon's own space, laid out by a designer with **puzzles, stairs, traps, a boss, and treasure**. It is a **committed space**: no Town Portal reaches inside, so you leave only by walking to a **marked door** — the authored end-exit, or the entrance you came in by — or by **dying**. Every dungeon is a **per-entry-fresh** copy shared by the group that entered it (up to 4), so co-op parties each get their own run at the content.
 
-**Source:** GDD.md §2.1 (the maze); CANON.md §D25 (dungeons), §D6 (death/durability), §S (server-authoritative); ROADMAP WG-1. Design of record: [`../proposals/dungeons.md`](../proposals/dungeons.md).
+**Source:** GDD.md §2.1 (the maze); CANON.md §D25 (dungeons), §D26 (dungeon mode, floor goals), §D6 (death/durability), §S (server-authoritative); ROADMAP WG-1. Design of record: [`../proposals/dungeons.md`](../proposals/dungeons.md).
 
 **Related:** [world-generation.md](./world-generation.md) (the overworld the entrance sits in, distance→difficulty), [run-lifecycle.md](./run-lifecycle.md) (death ends the run the same way), [combat-atb.md](./combat-atb.md) (the boss fight runs on the ATB engine), [../interfaces/realtime-protocol/run-social.md](../interfaces/realtime-protocol/run-social.md) (`run.enter_dungeon`, `run.open_chest`).
 
@@ -111,7 +111,7 @@ Driven by `world.dungeon_scene`, the client renders an in-dungeon floor as an en
 
 A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-authored dungeon with the rules above, plus:
 
-- **Never placed in the world.** It is left out of every biome's pool. For now it is reached only through the development switches: `MELD_DELVE=<name>` starts a dive inside it, and `MELD_DUNGEON=<name>` loads it from any entrance.
+- **Never placed in the world.** It is left out of every biome's pool. It is meant to be reached from the Last City (see Dungeon mode below); for now it is reached only through the development switches: `MELD_DELVE=<name>` starts a dive inside it, and `MELD_DUNGEON=<name>` loads it from any entrance.
 - **Each floor states its own `biome` and monster `levels = [low, high]`.** The creatures, bosses, gathering materials and scenery come from that biome. Each creature's level is drawn from the range; a boss takes the top of it. Chests and traps scale off the middle.
 - **Fights pay by level.** Experience, chits, materials and gear are worked out from the monsters fought, not from where the entrance stood.
 - **A fight starts from two cells off** (`[worldgen] delve_fight_reach`), never through a wall, so a monster in a passage cannot be sidled past. It holds off during the grace period after a battle.
@@ -129,6 +129,37 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 - **Nobody stands in a wall.** A hero keeps its own width from the stone (`meld_proto::delve`, shared by the server and the client's prediction), is eased into a doorway met off-centre, and the rest of the party walks in file where the leader walked.
 
 **The Long Stair** (`content/delve/long_stair.dungeon.toml`) is the first: ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor.
+
+## Dungeon mode — the first release
+
+**Source:** CANON.md §D26 (release order, floor goals), §D22 (Run Level), §D6 (death). **Status:** specified, not yet built — the entrance is `DG-12`, floor goals `DG-13`, the locked world-mode entrance `DG-16`. Until then a delve is reached only through `MELD_DELVE`.
+
+The game ships first as **dungeon mode**: a run is an expedition down a delve's floors, set out on from the Last City. The persistent overworld is **world mode**, a later release.
+
+### Setting out and coming home
+
+- **The Last City has a dungeon-mode entrance**: a district on the travel column, with a plain-language purpose like every other, that the player walks to and enters with `[E]`. Entering starts a delve run for the player's party (and the group gathered with them, up to 4 players, as any dungeon entry does).
+- **Every hero starts the run at level 1** and levels inside it (D22). Levels do not carry from one run to the next.
+- **A way home is an extraction.** Stepping onto a delve floor's authored exit returns the party to the Last City and banks the backpack, exactly as any extraction does. (Today a delve's exit only returns the player to the overworld spot they entered from; dungeon mode replaces that.)
+- **A party wipe ends the run** and the backpack is lost, as any death (D6).
+- **World mode's entrance is in town too, shown and locked.** It names what it leads to and says it is not open yet; pressing `[E]` on it does nothing but say so. Walking out of the city does not start a world-mode run.
+
+### Floor goals
+
+Each delve floor declares the **goal** that opens its **way on**: its stair down, and any exit beyond it. Until the goal is met the way on is shut, and the floor says what it is waiting for.
+
+- **Beat the boss** (`beat_boss`). The floor's named boss must be defeated. The Long Stair's boss floors (2, 4, 6, 8, 10) already work this way, with a door held by `boss_dead`; the goal names what that door was standing in for.
+- **Beat the clock** (`time_limit`, seconds authored per floor). The clock starts the first time any member of the party sets foot on the floor and stops the moment any member reaches its way on. Fights along the way are optional: it is a race. **If the clock runs out the run ends, as a party wipe does** — the party is sent home and the backpack is lost. The clock runs on world ticks, never wall-clock, so it is the same for every player and replayable. The time left is on screen for the whole floor.
+- **Reach a level** (`reach_level`, level `L` authored per floor). The way on opens once **every hero in the party** is at least level `L`; one strong hero cannot carry the rest past it. The heroes still short of `L`, and by how much, are on screen.
+
+A floor with no goal declared is open, as every floor is today.
+
+### Open questions (CANON §D26)
+
+- Does a timeout also charge the per-fall durability tax (D6) when no hero fell?
+- In a co-op group, does `reach_level` count every player's heroes, or does each player need only their own?
+- May one floor declare more than one goal, all of which must hold?
+- Does the clock pause while the party is in a battle?
 
 ## Tunables
 
