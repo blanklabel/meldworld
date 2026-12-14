@@ -1938,7 +1938,8 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
     party that qualifies goes on and leaves the rest behind. A floor may declare several
     goals, all of which must hold, and the content gate refuses a combination it can show
     cannot be met. The Long Stair's boss floors move onto `beat_boss` and play exactly as
-    today. One detail is still open in D26: in co-op, is the clock shared or per party?
+    today. In co-op the clock is shared: one countdown from the first arrival, and any
+    party still on the floor at zero is TPK'd.
   - [ ] **DG-14 — Tune the Long Stair's difficulty curve.** Play it (the `mcp/` harness),
     record a table per floor here, land tuning in the delve TOML / `balance.toml` with a
     test that holds the intended shape as ratios, and have a fresh party reach floor 10.
