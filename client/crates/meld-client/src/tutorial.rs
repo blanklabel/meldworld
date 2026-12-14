@@ -170,10 +170,10 @@ fn spawn_step_card(p: &mut ChildSpawnerCommands, caption: &str, step_idx: u8) {
 }
 
 fn spawn_tutorial_tip_card(p: &mut ChildSpawnerCommands) {
-    p.spawn(glass::text("Tutorial", 20.0, glass::TITLE));
+    p.spawn(glass::text("The way out", 20.0, glass::TITLE));
     p.spawn(glass::divider());
     p.spawn(glass::text(
-        "Not sure where to start? Press [T] at The Threshold for a guided practice dive — a gentler run to test the game out before you risk a real one.",
+        "The Long Stair [8] is the way out of town: a delve, floor by floor, deeper and harder as you go. The Threshold to the north leads to world mode, which is not open yet.",
         14.0,
         glass::TEXT,
     ));
@@ -184,7 +184,7 @@ fn spawn_gotit_card(p: &mut ChildSpawnerCommands) {
     p.spawn(glass::text("You're all set", 20.0, glass::TITLE));
     p.spawn(glass::divider());
     p.spawn(glass::text(
-        "Explore town, then step through The Threshold whenever you're ready to dive.",
+        "Explore town, then take The Long Stair whenever you're ready to delve.",
         14.0,
         glass::TEXT,
     ));

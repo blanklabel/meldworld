@@ -117,6 +117,13 @@ pub(crate) fn yard_preview_flag() -> bool {
     std::env::var("MELD_YARD").is_ok()
 }
 
+/// Stand at district `n` (1-based, the travel key's number) on arrival (`MELD_CITY_AT`, with
+/// `MELD_CITY`): the camera follows the avatar, and a district at the far end of town is
+/// otherwise out of frame.
+pub(crate) fn city_at_flag() -> Option<usize> {
+    std::env::var("MELD_CITY_AT").ok()?.parse::<usize>().ok()?.checked_sub(1)
+}
+
 /// Land with one hero's CLASS PICKER already open (`MELD_YARD_PICK=<slot>`, 0-based, with
 /// `MELD_YARD`) — the picker is a click deep and a capture is one frame. Its own variable
 /// rather than a value on `MELD_YARD`, because every other flag here is `=1` and

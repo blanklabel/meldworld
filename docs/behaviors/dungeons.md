@@ -132,17 +132,17 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 
 ## Dungeon mode — the first release
 
-**Source:** CANON.md §D26 (release order, floor goals), §D22 (Run Level), §D6 (death). **Status:** the entrance (`DG-12`) and floor goals (`DG-13`) are built; the locked world-mode entrance is `DG-16`. While there is one delve, the entrance always runs it (`DG-15` picks one per run).
+**Source:** CANON.md §D26 (release order, floor goals), §D22 (Run Level), §D6 (death). **Status:** the entrance (`DG-12`), floor goals (`DG-13`) and the locked world-mode entrance (`DG-16`) are built. While there is one delve, the entrance always runs it (`DG-15` picks one per run).
 
 The game ships first as **dungeon mode**: a run is an expedition down a delve's floors, set out on from the Last City. The persistent overworld is **world mode**, a later release.
 
 ### Setting out and coming home
 
-- **The Last City has a dungeon-mode entrance**: **The Long Stair**, a district on the travel column ("dungeon mode: delve floor by floor"), that the player walks to and enters with `[E]`. Entering starts a delve run for the player's party. A co-op lobby is created for one mode or the other (`[UP/DOWN]` on the lobby screen, shown to everyone who joins), and a dungeon-mode lobby takes its whole group down one delve together. Exactly the group goes in: a dungeon-mode run sets out from a shared world's hub, and nobody else standing there is swept along.
+- **The Last City has a dungeon-mode entrance**: **The Long Stair**, a district on the travel column ("dungeon mode: delve floor by floor"), that the player walks to and enters with `[E]`. Entering starts a delve run for the player's party. `[ENTER]` anywhere in town, and the city's Delve button, do the same. A co-op lobby is always a dungeon-mode lobby while world mode is locked, and takes its whole group down one delve together. Exactly the group goes in: a dungeon-mode run sets out from a shared world's hub, and nobody else standing there is swept along.
 - **Every hero starts the run at level 1** and levels inside it (D22). Levels do not carry from one run to the next.
 - **A way home is an extraction.** Stepping onto any way out of a delve, an authored exit or the entrance on the first floor, returns the party to the Last City and banks the backpack, exactly as any extraction does.
 - **A party wipe ends the run** and the backpack is lost, as any death (D6).
-- **World mode's entrance is in town too, shown and locked.** It names what it leads to and says it is not open yet; pressing `[E]` on it does nothing but say so. Walking out of the city does not start a world-mode run.
+- **World mode's entrance is in town too, shown and locked.** **The Threshold**, the barred archway to the north ("world mode: not open yet"), names what it leads to and says it is not open yet; pressing `[E]` on it does nothing but say so and point at The Long Stair. Nothing in town starts a world-mode run: not the Threshold, not `[ENTER]`, not a co-op lobby, and not `[T]`, since the guided practice dive is a world-mode run and is locked with it. World mode stays reachable for development: `MELD_AUTOPLAY` still dives into the world, and the server still accepts a world dive (`qa/` and `mcp/` drive it).
 
 ### Floor goals
 

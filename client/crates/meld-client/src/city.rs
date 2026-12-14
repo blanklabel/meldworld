@@ -24,8 +24,8 @@ use super::*;
 /// What interacting with a district does.
 #[derive(Clone, Copy)]
 pub(crate) enum CityAction {
-    /// The Threshold: step onto the plane (solo dive).
-    Dive,
+    /// The Threshold: world mode's way out, shown and locked until it ships (DG-16).
+    World,
     /// The Vault-Deep: toggle the banked chits/materials/gear panel.
     Vault,
     /// The Vanguard Wall: light it with the live seasonal leaderboard (P1-1).
@@ -97,11 +97,11 @@ pub(crate) struct District {
 pub(crate) const CITY_DISTRICTS: &[District] = &[
     District {
         label: "The Threshold",
-        purpose: "check your kit, then dive",
+        purpose: "world mode: not open yet",
         x: 0.0,
         z: -19.0,
         radius: 5.5,
-        action: CityAction::Dive,
+        action: CityAction::World,
     },
     District {
         label: "The Vault-Deep",
@@ -164,8 +164,12 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
 /// Static city props: `(model path under assets/models, x, z, yaw°, scale)`. The
 /// GLBs are Kenney CC0 kits; scales are eyeballed to a ~1-unit grid.
 pub(crate) const CITY_PROPS: &[(&str, f32, f32, f32, f32)] = &[
-    // The Threshold — a great archway onto the plane (far north).
+    // The Threshold — a great archway onto the plane (far north), barred.
     ("fantasy-town/wall-arch-top", 0.0, -19.0, 0.0, 5.0),
+    ("graveyard/iron-fence", -3.9, -19.0, 0.0, 2.6),
+    ("graveyard/iron-fence", -1.3, -19.0, 0.0, 2.6),
+    ("graveyard/iron-fence", 1.3, -19.0, 0.0, 2.6),
+    ("graveyard/iron-fence", 3.9, -19.0, 0.0, 2.6),
     // The Vault-Deep — a large crypt strongroom + a hoard chest (west).
     ("graveyard/crypt-large", -13.0, -5.0, 90.0, 2.6),
     ("graveyard/crypt-large-roof", -13.0, -5.0, 90.0, 2.6),
@@ -491,7 +495,7 @@ pub(crate) fn city_hud(
             .with_children(|bar| {
                 for (act, label) in [
                     (CityAct::Party, "Party"),
-                    (CityAct::Dive, "Run"),
+                    (CityAct::Dive, "Delve"),
                     (CityAct::Vault, "Vault"),
                     (CityAct::Coop, "Co-op"),
                     (CityAct::Quit, "Exit Game"),
@@ -586,7 +590,7 @@ pub(crate) fn city_action_buttons(
                         party: session.party.clone(),
                         tutorial: false,
                         hub: session.hub.clone(),
-                        dungeon_mode: false,
+                        dungeon_mode: true,
                     });
                 }
             }
@@ -1102,7 +1106,7 @@ pub(crate) fn city_input(
     // `roster` rides here for the same reason `pick` does: the Requisition dresses the hero
     // it just bought for, so the commit has to know who is on the roster.
     (tutorial, mut pick, roster): (Res<Tutorial>, ResMut<CounterPick>, Res<crate::PartyRoster>),
-    mut predive: ResMut<tutorial_predive::TutorialPreDive>,
+    predive: Res<tutorial_predive::TutorialPreDive>,
 ) {
     let (hunts, bounties) = (&mut boards.0, &boards.1);
     // The welcome tour has its own keyboard handler (`tutorial::tour_keyboard`)
@@ -1152,29 +1156,22 @@ pub(crate) fn city_input(
     if overlay.kind == Some(OverlayKind::Inventory) {
         return;
     }
-    // Dive: ENTER anywhere, E while standing at The Threshold, or autoplay (which
-    // ?city / CityIdle suppresses so the hub can be inspected).
     let at_threshold = city
         .near
-        .is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Dive));
+        .is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::World));
     // PG-2's hub chooser is deliberately absent: the registry and the "have you been
     // there" gate exist, but nothing spawns a dive AT a hub's distance yet, so choosing
     // one would only change your starting level. See `form_run`.
-    let dive = keys.just_pressed(KeyCode::Enter)
-        || (keys.just_pressed(KeyCode::KeyE) && at_threshold)
-        || (autoplay.0 && !city_idle.0);
-    // T = the guided TUTORIAL dive (offered, never forced): opens the pre-dive
-    // welcome + 4-class picker rather than diving straight away — the actual
-    // `EnterMaze` is sent once a real 4-hero pick is confirmed there (see
-    // `tutorial_predive::tutorial_predive_buttons`). A normal dive (ENTER/E/
-    // autoplay) is unaffected: still a randomized run, sent immediately.
-    if keys.just_pressed(KeyCode::KeyT) && !session.entered {
-        predive.stage = Some(tutorial_predive::PreDiveStage::Welcome);
+    if keys.just_pressed(KeyCode::KeyT) || (keys.just_pressed(KeyCode::KeyE) && at_threshold) {
+        city.notice = WORLD_LOCKED.to_string();
         return;
     }
-    let delve = keys.just_pressed(KeyCode::KeyE)
-        && city.near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Delve));
-    if (dive || delve) && !session.entered {
+    // Autoplay drives the overworld, and is the one way into world mode while it is locked.
+    let world = autoplay.0 && !city_idle.0;
+    let delve = keys.just_pressed(KeyCode::Enter)
+        || (keys.just_pressed(KeyCode::KeyE)
+            && city.near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Delve)));
+    if (world || delve) && !session.entered {
         session.entered = true;
         session.coop = false;
         next.set(Screen::Descending);
@@ -1182,7 +1179,7 @@ pub(crate) fn city_input(
             party: session.party.clone(),
             tutorial: false,
             hub: session.hub.clone(),
-            dungeon_mode: delve && !dive,
+            dungeon_mode: !world,
         });
         return;
     }
@@ -1647,7 +1644,7 @@ pub(crate) fn render_city(
             let d = &CITY_DISTRICTS[i];
             district_prompt(d)
         } else {
-            "WASD move    [E] enter a district    [ENTER] run    [T] tutorial    [C] co-op    [V] storage chest"
+            "WASD move    [E] enter a district    [ENTER] delve    [C] co-op    [V] storage chest"
                 .to_string()
         };
         // The counters live in the centred three-column panel now — a shop is a menu, and
@@ -1679,20 +1676,24 @@ pub(crate) fn render_city(
 /// the one key that does it.
 ///
 /// The name alone is scenery to anyone who has not been told what a Drill Yard is.
+/// What the Threshold, and the old practice-dive key, say while world mode is locked.
+pub(crate) const WORLD_LOCKED: &str =
+    "World mode is not open yet. The Long Stair [8] is the way out of town.";
+
 pub(crate) fn district_prompt(d: &District) -> String {
     let key = match d.action {
-        // **THE LAST THING YOU DO BEFORE DIVING IS CHECK YOUR KIT, so the gate says where
-        // it is.** The party-and-gear screen is `[V]` from anywhere in town, which is a key
-        // you have to already know — and standing at the gate about to leave is exactly the
-        // moment a player wants it and the one place nothing mentioned it. Reported from
-        // play as there being no way to change gear or fill a bag before departing.
-        CityAction::Dive => "[V] party & gear    [E]/[ENTER] run",
+        CityAction::World => "[E] locked",
         CityAction::Vault => "[E] open",
         CityAction::Shop => "[E] browse",
         CityAction::Craft => "[E] work",
         CityAction::Vanguard | CityAction::Hunts => "[E] read",
         CityAction::Party => "[E] muster",
-        CityAction::Delve => "[E] descend",
+        // **THE LAST THING YOU DO BEFORE DIVING IS CHECK YOUR KIT, so the gate says where
+        // it is.** The party-and-gear screen is `[V]` from anywhere in town, which is a key
+        // you have to already know — and standing at the gate about to leave is exactly the
+        // moment a player wants it and the one place nothing mentioned it. Reported from
+        // play as there being no way to change gear or fill a bag before departing.
+        CityAction::Delve => "[V] party & gear    [E]/[ENTER] descend",
     };
     format!("{} - {}    {key}", d.label, d.purpose)
 }
@@ -1854,6 +1855,21 @@ mod tests {
                 d.purpose
             );
         }
+    }
+
+    /// DG-16: world mode's entrance stands in town, says it is not open, and is the only
+    /// district whose key does nothing but say so. The Long Stair is the way out.
+    #[test]
+    fn the_world_entrance_is_shown_and_locked() {
+        let world: Vec<_> =
+            CITY_DISTRICTS.iter().filter(|d| matches!(d.action, CityAction::World)).collect();
+        assert_eq!(world.len(), 1, "exactly one world-mode entrance");
+        let prompt = district_prompt(world[0]);
+        assert!(prompt.contains("world mode") && prompt.contains("not open"), "{prompt}");
+        assert!(prompt.contains("[E] locked") && !prompt.contains("ENTER"), "{prompt}");
+        assert!(WORLD_LOCKED.contains("The Long Stair"), "the lock points at the way out");
+        let delve = CITY_DISTRICTS.iter().find(|d| matches!(d.action, CityAction::Delve));
+        assert!(delve.is_some_and(|d| district_prompt(d).contains("[ENTER]")), "ENTER delves");
     }
 
     #[test]
@@ -5713,7 +5729,7 @@ pub(crate) fn toggle_district(
     match CITY_DISTRICTS[i].action {
         // Diving and the Vault are handled by their own callers (a dive changes screen; the
         // Vault opens the shared inventory overlay).
-        CityAction::Dive | CityAction::Vault | CityAction::Delve => {}
+        CityAction::World | CityAction::Vault | CityAction::Delve => {}
         CityAction::Party => {
             city.party_open = true;
             city.notice.clear();
@@ -5804,7 +5820,16 @@ pub(crate) fn travel_keys(
     mut city: ResMut<CityUi>,
     session: Res<Session>,
     mut player: Query<&mut Transform, With<CityPlayer>>,
+    mut landed: Local<bool>,
 ) {
+    if !*landed {
+        if let Ok(mut tf) = player.single_mut() {
+            *landed = true;
+            if let Some(i) = crate::flags::city_at_flag().filter(|i| *i < CITY_DISTRICTS.len()) {
+                travel_to(i, &mut city, &mut tf);
+            }
+        }
+    }
     // While a counter is open the number keys buy things, and the yard types names.
     if city.party_open
         || city.any_counter_open()
