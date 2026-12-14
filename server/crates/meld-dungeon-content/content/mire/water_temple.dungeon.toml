@@ -8,10 +8,11 @@
 #            a mandatory fight: the LONGSHOT and the second switch are both behind him.
 #   Floor 2  low water — the boss-key hall, an optional two-body vault, and MORPHA.
 #
-# The three water levels are three FLOORS rather than a rising surface, because
-# `meld-dungeon`'s barriers are MONOTONE — an open door never shuts. A water level that
-# only ever falls is exactly what a monotone barrier can express; a level you raise and
-# lower again is not, and faking it would be a mechanic wearing the name.
+# The three water levels are three FLOORS rather than a rising surface, because a door or
+# gate is MONOTONE — once open it never shuts. A water level that only ever falls is
+# exactly what that can express. Raising it again became expressible with DG-10's
+# `mover` (a barrier open exactly while its condition holds); this temple has not been
+# rebuilt around one, and doing so is a redesign, not a patch.
 #
 # `bodies_required() == 2`, and it is the OPTIONAL vault that wants them
 # (`count(2,[P1,P2,P3])` over momentary plates). Nothing on the critical path needs a

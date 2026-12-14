@@ -434,6 +434,10 @@ impl<'a> DungeonInstance<'a> {
                 }
             }
         }
+        // Your own cell never blocks you: a mover can shut under a party, and a step is a
+        // fraction of a cell. `delve::slide` carries the same rule for the client.
+        let here = cell_of(cur);
+        let passable = |p: Position| self.walkable(floor, p) || (here.is_some() && cell_of(p) == here);
         let dest = if self.def.delve {
             // A delve's hero has a width, so no part of it hangs into a wall (DG-11).
             let open = |x: i64, y: i64| {
@@ -445,15 +449,15 @@ impl<'a> DungeonInstance<'a> {
                 open,
             );
             Position { x, y }
-        } else if self.walkable(floor, full) {
+        } else if passable(full) {
             full
         } else {
             // Slide: keep whichever single-axis component clears a wall.
             let sx = Position { x: full.x, y: cur.y };
             let sy = Position { x: cur.x, y: full.y };
-            if self.walkable(floor, sx) {
+            if passable(sx) {
                 sx
-            } else if self.walkable(floor, sy) {
+            } else if passable(sy) {
                 sy
             } else {
                 cur
@@ -662,6 +666,16 @@ impl<'a> DungeonInstance<'a> {
         // out of a guessed-wrong combination would have been to die. A combination lock
         // must be retryable.
         //
+        // The trigger stays active after its clock runs out, so a missed timed door
+        // could never be retried: a press after the clock has run out re-arms it.
+        let def = self.def;
+        for (tid, kind) in &def.objects {
+            if let ObjectKind::Timer { started_by, .. } = kind {
+                if started_by == id && self.timer_started.contains_key(tid) && !self.active.contains(tid) {
+                    self.timer_started.remove(tid);
+                }
+            }
+        }
         // Repeating the SAME press is still a no-op, so standing on a plate and jiggling
         // neither floods the log nor evicts an earlier press. That dedupe is what makes
         // the cap below a safety net rather than something a player can walk into.
@@ -1452,6 +1466,103 @@ grid = """
 
         d.tick_timers(111);
         assert!(!d.is_open("MV1"), "and then it runs out and shuts again");
+
+        d.activate("L1");
+        assert!(!d.is_open("MV1"), "pressing it again does not open it on the spot");
+        d.tick_timers(120);
+        assert!(d.is_open("MV1"), "but it starts the clock again: a missed window can be retried");
+        d.tick_timers(131);
+        assert!(!d.is_open("MV1"), "and the second window runs out like the first");
+    }
+
+    /// Walked at half the real pace, so the window holds with room to spare.
+    #[test]
+    fn the_sunken_vault_sluice_is_run_at_a_walk_and_retried_when_missed() {
+        let def = desert();
+        let b = balance();
+        let step = b.world.avatar_speed_tiles_per_sec / b.world.overworld_sim_hz as f64;
+        let moves_per_tick = (b.battle.tick_ms * b.world.overworld_sim_hz / 1000 / 2).max(1);
+        let mut d = DungeonInstance::new(1, def, 100, 20);
+        d.enter("p1");
+        let (lf, lever) = cell(def, "L2");
+        let (_, gate) = cell(def, "SG1");
+        d.set_pos("p1", lf, lever);
+        d.activate_at(lf, lever);
+        let mut tick = 1;
+        d.tick_timers(tick);
+        assert!(d.is_open("SG1"), "pulling the sluice lever opens the sand-gate");
+        let mut through = false;
+        for _ in 0..200 {
+            for _ in 0..moves_per_tick {
+                let at = d.occupant("p1").unwrap().pos;
+                let (dx, dy) = if at.x < gate.x - 0.05 { (1.0, 0.0) } else { (0.0, 1.0) };
+                d.try_move("p1", dx, dy, step);
+            }
+            tick += 1;
+            d.tick_timers(tick);
+            if d.occupant("p1").unwrap().pos.y > gate.y + 0.6 {
+                through = true;
+                break;
+            }
+        }
+        assert!(through, "a walking party makes the gate before the clock runs out");
+        assert!(d.chest_openable("cistern"), "and the cistern's chest is there to open");
+
+        d.enter("p2");
+        d.set_pos("p2", lf, lever);
+        d.tick_timers(tick + 100);
+        assert!(!d.is_open("SG1"), "the window has closed");
+        d.activate_at(lf, lever);
+        d.tick_timers(tick + 101);
+        assert!(d.is_open("SG1"), "pulling the lever again starts the clock again");
+    }
+
+    #[test]
+    fn a_mover_that_shuts_under_you_can_be_walked_off() {
+        for delve in [false, true] {
+            let src = format!(
+                r#"
+name = "clockroom"
+biome = "forest"
+delve = {delve}
+[legend]
+a = "lever L1"
+M = "mover MV1"
+[timer.CLK]
+ticks = 10
+started_by = "L1"
+[mover.MV1]
+when = "CLK"
+[[floor]]
+levels = [1, 10]
+grid = """
+##############
+#>.a....M....#
+#............#
+#<...........#
+##############
+"""
+"#
+            );
+            let def = meld_dungeon_content::parse_and_validate(&src).expect("valid");
+            let mut d = DungeonInstance::new(1, &def, 100, 20);
+            d.enter("p1");
+            d.activate("L1");
+            d.tick_timers(1);
+            let (mf, mpos) = cell(&def, "MV1");
+            d.set_pos("p1", mf, mpos);
+            d.tick_timers(20);
+            assert!(!d.is_open("MV1"), "the clock ran out with the hero on the mover");
+            for _ in 0..10 {
+                d.try_move("p1", 0.0, 1.0, 0.2);
+            }
+            let at = d.occupant("p1").unwrap().pos;
+            assert!(
+                cell_of(at) != cell_of(mpos),
+                "delve={delve}: the hero is still inside the shut mover at {at:?}"
+            );
+            assert!(d.walkable(mf, at), "delve={delve}: and stepped off onto open floor");
+        }
     }
 
     // --- entrance placement ---
