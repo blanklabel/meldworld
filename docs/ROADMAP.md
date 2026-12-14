@@ -1902,17 +1902,52 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
       Shifter along, and a party without one can step on the same armed trap twice with
       nothing on screen to say it is there. Small, and it is the difference between "the
       Shifter is better at traps" and "traps only exist for a Shifter".
-  - [ ] **DG-11 — The delve: a ten-floor rogue-lite dungeon.** 🟡 *Playable behind a
-    switch, not yet in the game.* A delve is a dungeon kept out of the world's pool, whose
+  - [x] **DG-11 — The delve: a ten-floor rogue-lite dungeon.** ✅ *The delve itself
+    ships; what it was waiting on is split into `DG-12`-`DG-15`.* A delve is a dungeon kept out of the world's pool, whose
     floors state their own biome and monster levels, whose fights pay by those levels, and
     whose chests and gathering nodes turn up in different places each run. **The Long
     Stair** is the first (levels 1-100, bosses on floors 2/4/6/8/10, a way home past each).
     Beaten packs get up again, each floor is worth about ten levels, and the corner map
     draws the floor as it is walked.
     Try it with `MELD_DELVE=long_stair`; behaviour in
-    [`behaviors/dungeons.md`](behaviors/dungeons.md). **Open:** playtest and tune the
-    difficulty curve; decide how players reach it; more delves, one picked at random per
-    run.
+    [`behaviors/dungeons.md`](behaviors/dungeons.md). Its three open items became their
+    own: how players reach it (`DG-12`), tuning the difficulty curve (`DG-14`), and more
+    delves picked per run (`DG-15`).
+  - **DUNGEON MODE IS THE FIRST RELEASE** (CANON **D26**, owner decision 2026-12-11). The
+    game ships as an expedition roguelite down a delve's floors, entered from the Last City;
+    the persistent overworld becomes **world mode**, a later release, behind a locked town
+    entrance. Each delve floor declares a **goal** that opens its way on: beat the boss,
+    beat the clock (running out ends the run like a wipe), or reach a level (every hero at
+    least `L`). Behaviour: [`behaviors/dungeons.md`](behaviors/dungeons.md) §Dungeon mode.
+    The items below are the work, each with a task on the Golem board.
+  - [ ] **DG-12 — The dungeon-mode entrance in the Last City.** A district on the travel
+    column (with a plain-language purpose, like every district) that starts a delve run for
+    the party with `[E]` and no env var. A delve's **way home becomes an extraction**: it
+    returns the party to the Last City and banks the backpack. ⚠️ Today a delve exit only
+    drops the player back at the overworld spot they entered from (`exit_dungeon`), which
+    in dungeon mode is nowhere; that has to change with the entrance, not after it.
+    Done when a player in town can walk to it, run a delve and come home with their haul,
+    shown by a `qa/` test or a native screenshot.
+  - [ ] **DG-13 — Floor goals: what opens a floor's way on.** A delve floor declares
+    `beat_boss`, `time_limit` (seconds) or `reach_level` (`L`) in its TOML; the server keeps
+    the way on shut until it holds; the goal and its progress (time left, heroes short of
+    `L`) reach the client. The clock runs on world ticks, starts when the party first sets
+    foot on the floor and stops when anyone reaches the way on; running out ends the run as
+    a wipe. `reach_level` counts every hero. The Long Stair's boss floors move onto
+    `beat_boss` and play exactly as today. Four details are still open in D26 (timeout and
+    durability, co-op counting, several goals on one floor, pausing in battle); settle them
+    with the owner before building the part each touches.
+  - [ ] **DG-14 — Tune the Long Stair's difficulty curve.** Play it (the `mcp/` harness),
+    record a table per floor here, land tuning in the delve TOML / `balance.toml` with a
+    test that holds the intended shape as ratios, and have a fresh party reach floor 10.
+  - [ ] **DG-15 — More delves, one picked per run.** At least three delves in different
+    biomes, mixing the three floor goals once `DG-13` lands; the dungeon-mode entrance
+    picks one per run from the run seed (never a global RNG); `MELD_DELVE` still forces a
+    named one; each passes the solvability gate and has been played to its last floor.
+  - [ ] **DG-16 — World mode's entrance in town, shown and locked.** A separate, named
+    entrance for world mode that says it is not open yet; `[E]` on it does nothing else.
+    Walking out of the city stops starting a world-mode run, so dungeon mode is the only
+    way out until world mode ships. Native screenshot of both entrances.
 - [x] **WG-2 — Random starting biome (except the first run).** Every dive now starts
   in a random biome, *except* an account's very first dive — the gentle Forest-first
   onboarding (fixed biome order + centred area-0), gated on the persistent
