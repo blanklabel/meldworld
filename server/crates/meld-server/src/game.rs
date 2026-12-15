@@ -3813,8 +3813,8 @@ impl WorldActor {
             // it is cleared — the same shape as the boss above, which is the point: a
             // dungeon could previously place a boss and nothing else, so "a fight guards
             // this door" and "a BOSS guards this door" were the same sentence.
-            // A delve's packs move, so their touch is checked every tick instead
-            // (`touch_delve_packs`), not only when the party enters a cell.
+            // A delve's packs move, so their touch is checked every tick in
+            // `step_delve_packs`, not only when the party enters a cell.
             let spawn = self.dungeons.get(&key).filter(|_| !held && !delve).and_then(|d| {
                 let id = foe_here(d, false)?;
                 match d.def().objects.get(&id) {
@@ -4126,7 +4126,6 @@ impl WorldActor {
                             // invisible mandatory encounter is worse than none.
                             Some(ObjectKind::Spawn { count }) if !d.is_active(id) => {
                                 let n = (*count).max(1) as usize;
-                                // A delve's pack stands wherever it has wandered to (DG-19).
                                 let pos = match d.pack(id) {
                                     Some(body) if def.delve => body.pos,
                                     _ => pos,
