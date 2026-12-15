@@ -29,14 +29,14 @@ pub const DELVES: &[Delve] = &[
     },
 ];
 
-pub const FIRST_DELVE_EARNS: &[&str] = &["party_slot_2", "class_hunter", "class_resonant"];
+/// Not the Resonant: it needs a wipe, and a lone hero who never wipes would otherwise be
+/// held in the first delve for good.
+pub const FIRST_DELVE_EARNS: &[&str] = &["party_slot_2", "class_hunter"];
 
 pub fn by_key(key: &str) -> Option<&'static Delve> {
     DELVES.iter().find(|d| d.key == key)
 }
 
-/// Finished means owning everything it is built to earn, not having reached its bottom:
-/// a party that walked out at floor 3 still has the Resonant to come back for.
 pub fn first_delve_done(owned: &[String]) -> bool {
     FIRST_DELVE_EARNS.iter().all(|k| owned.iter().any(|o| o == k))
 }
@@ -63,6 +63,17 @@ mod tests {
         }
         assert_eq!(steer(&owned), DEEP);
         assert!(first_delve_done(&owned));
+    }
+
+    #[test]
+    fn finishing_the_first_delve_never_waits_on_a_wipe() {
+        for k in FIRST_DELVE_EARNS {
+            let u = crate::unlocks::unlock(k).unwrap();
+            assert!(
+                !matches!(u.trigger, crate::unlocks::Trigger::PartyWipe { .. }),
+                "{k}: a player who never loses could never leave the first delve"
+            );
+        }
     }
 
     #[test]

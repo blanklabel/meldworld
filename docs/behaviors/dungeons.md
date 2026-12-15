@@ -136,7 +136,7 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 
 - **Floor 1** (levels 1-2) and **floor 2** (2-5) meet a lone hero one or two creatures at a time. Floor 2 holds a small boss (`hp_percent` sizes it against an ordinary boss of its level), with an exit beyond it.
 - **Floor 3** (5-9) holds its way on shut until every hero is level 10 (`reach_level`), the bar that earns the second party slot. An exit stands beside its stair, and taking it earns the Hunter.
-- **Floor 4** (10-14) holds a full-size boss that beats a lone hero. The wipe earns the Resonant; a party that brings one back takes it.
+- **Floor 4** (10-14) ends on a boss that strikes as hard as an ordinary boss of its level, with its health cut (`hp_percent`). Measured, a lone level-12 hero and a level-11 hero-and-healer pair both take it with most of their health left. At double the health the pair loses, so no size makes it a healer check: the Resonant comes from the account's first wipe (`PartyWipe`), wherever it happens.
 - Floors 1-2 pay `xp_percent` under 100, so level 10 arrives on floor 3 rather than before the first boss.
 
 ## Dungeon mode — the first release
@@ -148,7 +148,7 @@ The game ships first as **dungeon mode**: a run is an expedition down a delve's 
 ### Setting out and coming home
 
 - **The Last City has a mouth for each delve**: **The Sunken Garden** ("the first delve: earn your party here") and **The Long Stair** ("ten floors, deeper and harder"), districts on the travel column that the player walks to and enters with `[E]`. Entering starts a delve run for the player's party. `[ENTER]` anywhere in town, and the city's Delve button, go down the delve the account is steered to: the Sunken Garden until it is finished, then the Long Stair. `run.enter_maze` and `lobby.create` carry the delve's name (`delve`); a dive naming none, or naming something that is not a delve, goes down the gentlest.
-- **The Sunken Garden is the way in** (`DG-21`). An account has finished it once it owns everything it is built to earn: the second slot, the Hunter and the Resonant (`meld_proto::delves::first_delve_done`). Until then:
+- **The Sunken Garden is the way in** (`DG-21`). An account has finished it once it owns the second slot and the Hunter (`meld_proto::delves::first_delve_done`). The Resonant needs a wipe, so it is not part of finishing: a lone hero who never loses would otherwise be held in the garden for good. Until then:
   - On login the client goes straight down it instead of stopping in town. This happens once per launch; a player who comes home part-way is left in town, to field the Hunter they just earned, for instance.
   - The server sends every dungeon-mode dive down it, whatever delve was asked for, if anyone in the party has not finished it. A veteran who brings a new player along goes down the garden with them.
   - The Long Stair's mouth does not open, and says why. A co-op lobby is always a dungeon-mode lobby while world mode is locked, and takes its whole group down one delve together. Exactly the group goes in: a dungeon-mode run sets out from a shared world's hub, and nobody else standing there is swept along.

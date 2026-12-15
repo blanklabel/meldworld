@@ -6,11 +6,10 @@
 #               behind it
 #   floor 3     a reach-level floor: it opens at level 10, which is also what earns the
 #               second party slot. Its exit home earns the Hunter (an extraction).
-#   floor 4     the healer check. Its boss is built to beat a lone hero, and the wipe is
-#               what earns the Resonant. Come back with one and it falls.
+#   floor 4     the last boss, a whole boss's blows on a cut pool of health.
 #
 # It is the way into the game: a new account goes straight down it on login, and every
-# dungeon-mode dive goes down it until the account owns all three of the above
+# dungeon-mode dive goes down it until the account owns the second slot and the Hunter
 # (`meld_proto::delves::first_delve_done`). After that it is the Last City's ninth
 # district, and the Long Stair opens. MELD_DELVE=sunken_garden forces it for QA.
 #
@@ -150,7 +149,9 @@ sprite = "briarlord"
 on_enter_spawn = true
 hp_percent = 25
 
-# The healer check: a whole boss, which one hero cannot outlast.
+# Measured: at 30% a hero and a healer lose to it; at 15% they take it with most of their
+# health left, and so does a lone level-12 hero. No size here beats one and not the other.
 [boss.B2]
 sprite = "gloamhound"
 on_enter_spawn = true
+hp_percent = 15

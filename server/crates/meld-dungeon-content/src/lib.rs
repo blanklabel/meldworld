@@ -497,13 +497,10 @@ mod first_delve_tests {
         assert_eq!(hunter.requires, Some("party_slot_2"));
     }
 
-    /// The last floor's boss is full size: a lone hero who walks into it wipes, which is how
-    /// a new account earns the Resonant — and the exit past it is the way home for a pair.
     #[test]
-    fn the_last_boss_is_the_healer_check() {
+    fn the_last_floor_ends_on_a_boss_with_a_way_home() {
         let d = garden();
-        let bosses = bosses_on(d, 3);
-        assert_eq!(bosses, vec![None], "one boss, at an ordinary boss's size");
+        assert_eq!(bosses_on(d, 3).len(), 1);
         assert!(d.floor_goals(3).beat_boss);
         assert!(has_exit(d, 3));
         let resonant = unlocks::unlock("class_resonant").unwrap();
