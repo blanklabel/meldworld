@@ -11,7 +11,7 @@ is the human table of contents.
 
 | Doc | What it is |
 |---|---|
-| [`ROADMAP.md`](ROADMAP.md) | **The live worklist** — what we're building next, as checkable items with stable IDs. Tick boxes here when you land work. |
+| [`ROADMAP.md`](ROADMAP.md) | **Frozen history** of the old worklist and the notes behind every finished item. What we're building next lives on the Golem board (project Meldworld); never add to or tick this file. |
 | [`GDD.md`](GDD.md) | Game Design Document — the vision. Source of truth for *intent*. |
 | [`CANON.md`](CANON.md) | Authoritative resolutions of GDD gaps: names, enums, formulas, `[TUNABLE]`s. **Wins over the GDD on conflict.** |
 | [`BUILD-PLAN.md`](BUILD-PLAN.md) | Milestones (M0–M…) and team/task decomposition (T1–T6). |
@@ -125,6 +125,6 @@ is the human table of contents.
 ## What's built vs. next
 
 There's no static status snapshot — they rot. Trust the **code** for what's live
-and [`ROADMAP.md`](ROADMAP.md) for what's next. (The GDD also predates shipped
+and the Golem board (project Meldworld) for what's next. (The GDD also predates shipped
 features like Last City and verticality; where it disagrees with the code, the
 code wins.)
