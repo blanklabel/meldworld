@@ -16,9 +16,8 @@ Difficulty, monster level, and loot scale purely with **distance** from the orig
 
 This started as an **architecture spike** and has grown into a working vertical
 slice on the real stack — the core loop plus Last City, verticality, per-character
-gear, and extraction all ship. Trust the **code** for what's live and
-[`ROADMAP.md`](docs/ROADMAP.md) for what's next; larger systems (full economy/meta,
-Gatekeepers, chunk streaming, seasons) are scoped there.
+gear, and extraction all ship. Trust the **code** for what's live and the
+[Golem board](#the-roadmap-is-the-golem-board) for what's next.
 
 ## Docs live in `docs/`
 
@@ -27,24 +26,25 @@ index, [`docs/README.md`](docs/README.md). Only `AGENTS.md`/`CLAUDE.md` and the
 repo `README.md` stay at the root. If you cite a doc in a code comment, use its
 `docs/…` path.
 
-## The roadmap is the worklist — check items off
+## The roadmap is the Golem board
 
-[`docs/ROADMAP.md`](docs/ROADMAP.md) is the **live list of what we're building
-next**, as checkboxes with stable IDs (`LC-2`, `GR-3`, …). It sits above
-`BUILD-PLAN.md` and below the spec. **When you pick up work:**
+What we're building next lives **only** on the Golem board: project **Meldworld**
+(`5c45f964-0b57-4957-8ad0-1199157efc63`), one task per item, named by a stable ID
+(`DG-17`, `SOC-4`, …) and filed under a workstream. There is no roadmap file to keep in
+step with it. **When you pick up work:**
 
-- Find (or add) its roadmap item; cite the **ID** in your branch name, commits,
-  and PR title.
-- **Tick its checkbox** (`- [ ]` → `- [x]`) in `docs/ROADMAP.md` in the *same PR*
-  that lands it — and update its `behaviors/`/`interfaces/` spec if observable
-  behavior changed. A merged item with an unchecked box is a bug. Partial work
-  stays unchecked; record progress in the item's sub-bullets.
-- This file is a merge hotspot — edit only *your* item's line.
-- **Claim the item's task on the Golem board** (project **Meldworld**,
-  `5c45f964-0b57-4957-8ad0-1199157efc63`), attach your PR to it, and submit it when the
-  PR merges. Every open roadmap item has a task there, named by its ID and filed under a
-  workstream; see the roadmap's "How to use" for the list. The first release is
-  **dungeon mode**, so the dungeon workstreams come before *World mode (future release)*.
+- Claim its task (or post one, under the right workstream, with the next free ID for
+  its epic); cite the **ID** in your branch name, commits and PR title.
+- Attach the PR to the task, and update its `behaviors/`/`interfaces/` spec if
+  observable behavior changed.
+- Submit the task when the PR merges. That is what marks it done.
+- The first release is **dungeon mode**, so the dungeon workstreams come before
+  *World mode (future release)*.
+
+[`docs/ROADMAP.md`](docs/ROADMAP.md) is **frozen history**: the worklist as it stood
+when the board took over, with the measured notes behind every finished item. Many
+board tasks still point at an entry there for background. Read it; never add to it or
+tick it.
 
 ## Spec hierarchy — read this before changing behavior
 
@@ -55,7 +55,7 @@ Behavior is specified top-down; **on conflict, the higher doc wins**:
 3. [`behaviors/`](docs/behaviors/) + [`interfaces/`](docs/interfaces/) — the spec: observable behavior (behaviors) and wire/data contracts (interfaces). Each references its CANON source.
 4. [`BUILD-PLAN.md`](docs/BUILD-PLAN.md) — milestones (M0–M…) and task IDs (T1–T6) the code is executed against.
 
-*What to build next* comes from [`docs/ROADMAP.md`](docs/ROADMAP.md) (above); the
+*What to build next* comes from the Golem board (above); the
 four docs here specify *how it must behave*. When you add or change a gameplay
 rule, cite its spec (`combat-atb.md`, `CANON §B`, etc.) in the code comment, as the
 existing code does.
@@ -3713,6 +3713,6 @@ something the player just watched themselves do trains them to dismiss banners.
 - **Realtime protocol** (session, movement, battle, run/social messages): [`interfaces/realtime-protocol.md`](docs/interfaces/realtime-protocol.md) + [`interfaces/realtime-protocol/`](docs/interfaces/realtime-protocol/)
 - **HTTP API** (auth, runs/world, vault/gear, crafting, economy, leaderboards): [`interfaces/http-api.md`](docs/interfaces/http-api.md) + [`interfaces/http-api/`](docs/interfaces/http-api/)
 - **Data models**: [`interfaces/data-models.md`](docs/interfaces/data-models.md) + [`interfaces/data-models/`](docs/interfaces/data-models/)
-- **What we're building next (checkable worklist)**: [`ROADMAP.md`](docs/ROADMAP.md)
+- **What we're building next**: the Golem board, project Meldworld (see [The roadmap is the Golem board](#the-roadmap-is-the-golem-board)); [`ROADMAP.md`](docs/ROADMAP.md) is the frozen history of the old worklist
 - **Milestones & tasks**: [`BUILD-PLAN.md`](docs/BUILD-PLAN.md)
 - **Feature proposals**: [`proposals/last-city.md`](docs/proposals/last-city.md) (the hub), [`proposals/verticality.md`](docs/proposals/verticality.md), [`proposals/crafting-and-professions.md`](docs/proposals/crafting-and-professions.md) (crafting depth; why professions are Meld skills, not classes)

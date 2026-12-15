@@ -59,8 +59,9 @@ fight you didn't pick.
 > **Status:** MELDWORLD is a working vertical slice on its real production stack —
 > a thin-but-honest cut of the full game. You can play the whole core loop today.
 > Larger systems (the full economy and meta-progression, seasons, gatekeepers,
-> world chunk streaming) are scoped and on the way. See
-> [`docs/ROADMAP.md`](docs/ROADMAP.md) for exactly what's live versus planned.
+> world chunk streaming) are scoped and on the way. What's next is
+> tracked on the project's task board; [`docs/ROADMAP.md`](docs/ROADMAP.md) is the
+> frozen record of what was built along the way.
 
 ---
 

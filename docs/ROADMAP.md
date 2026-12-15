@@ -1,4 +1,12 @@
-# MELDWORLD Roadmap
+# MELDWORLD Roadmap (frozen)
+
+> **FROZEN. This file is no longer the worklist.** What we're building next lives only
+> on the Golem board: project **Meldworld** (`5c45f964-0b57-4957-8ad0-1199157efc63`), one
+> task per item, named by its ID. This file is kept as history: the worklist as it stood
+> when the board took over, and the measured notes behind every finished item. Board
+> tasks may point at an entry here for background. **Do not add items, tick boxes or
+> record progress here**; do it on the task. The instructions below describe how this
+> file used to work.
 
 > **This is the live worklist.** It sits above the milestone plan in
 > [`BUILD-PLAN.md`](BUILD-PLAN.md) (which decomposes teams/tasks) and below the
