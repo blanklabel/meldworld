@@ -1953,10 +1953,14 @@ design for this epic: [`proposals/worldgen-wg.md`](proposals/worldgen-wg.md).
     biomes, mixing the three floor goals once `DG-13` lands; the dungeon-mode entrance
     picks one per run from the run seed (never a global RNG); `MELD_DELVE` still forces a
     named one; each passes the solvability gate and has been played to its last floor.
-  - [ ] **DG-16 — World mode's entrance in town, shown and locked.** A separate, named
+  - [x] **DG-16 — World mode's entrance in town, shown and locked.** A separate, named
     entrance for world mode that says it is not open yet; `[E]` on it does nothing else.
     Walking out of the city stops starting a world-mode run, so dungeon mode is the only
     way out until world mode ships. Native screenshot of both entrances.
+    - Done: **The Threshold** is the barred world-mode archway and says so; `[ENTER]`,
+      the Delve button and every co-op lobby now start dungeon mode; `[T]`'s practice
+      dive is a world-mode run and is locked with it. Client-side only: `MELD_AUTOPLAY`
+      and the server's world dive (what `qa/` and `mcp/` use) still reach world mode.
 - [x] **WG-2 — Random starting biome (except the first run).** Every dive now starts
   in a random biome, *except* an account's very first dive — the gentle Forest-first
   onboarding (fixed biome order + centred area-0), gated on the persistent

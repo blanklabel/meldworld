@@ -25,6 +25,7 @@ pub(crate) struct TutorialPreDive {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PreDiveStage {
+    #[expect(dead_code, reason = "the [T] practice dive is a world-mode run, locked until world mode ships (DG-16)")]
     Welcome,
     Picking,
 }

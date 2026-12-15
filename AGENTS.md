@@ -1727,7 +1727,8 @@ the whole dance for one biome.
 the wasm client, and `flags.rs` is one reader per flag now instead of two.
 `MELD_PARTY` / `MELD_CLASS` preset the party, `MELD_AUTOPLAY` self-drives the loop, and
 `MELD_CITY` (+ `MELD_WALL` for the Vanguard Wall, `MELD_SHOP` for the counter,
-`MELD_FORGE` for the Forge & Alembic, `MELD_YARD` for the Drill Yard) parks in Last City
+`MELD_FORGE` for the Forge & Alembic, `MELD_YARD` for the Drill Yard, `MELD_CITY_AT=<n>` to
+stand at district `n`) parks in Last City
 — handy for deterministic screenshot states. `MELD_TALLY` holds an extraction haul on
 screen, since the real one rolls off on a timer long enough to be gone before a capture
 lands. `MELD_YARD` does two more things for the same reason: it stands the town tour down

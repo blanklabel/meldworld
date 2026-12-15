@@ -905,7 +905,6 @@ pub(crate) fn lobby_ui(mut commands: Commands, mut worlds: ResMut<WorldListData>
             })
             .with_children(|row| {
                 for (act, label) in [
-                    (LobbyAct::Mode, "World / Dungeon"),
                     (LobbyAct::Create, "Create Lobby"),
                     (LobbyAct::Ready, "Ready"),
                     (LobbyAct::Start, "Start"),
@@ -920,8 +919,6 @@ pub(crate) fn lobby_ui(mut commands: Commands, mut worlds: ResMut<WorldListData>
 /// A tap action in the co-op lobby (mirrors the keyboard, except code entry).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum LobbyAct {
-    /// Before creating: switch between a world dive and a delve (DG-12).
-    Mode,
     Create,
     Ready,
     Start,
@@ -1010,10 +1007,6 @@ pub(crate) fn lobby_input(
             lobby.editing_seed = !lobby.editing_seed;
             return;
         }
-        if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowDown) {
-            lobby.want_dungeon = !lobby.want_dungeon;
-            return;
-        }
         // Not in a lobby yet: create one, or type a code and join.
         if keys.just_pressed(KeyCode::Enter) {
             // ENTER with no code = create; with a code = join. A seed only means anything
@@ -1023,7 +1016,7 @@ pub(crate) fn lobby_input(
                 net.0.send(ClientCmd::LobbyCreate {
                     party: session.party.clone(),
                     seed: lobby.seed_input.parse::<u64>().ok(),
-                    dungeon_mode: lobby.want_dungeon,
+                    dungeon_mode: true,
                 });
             } else {
                 net.0.send(ClientCmd::LobbyJoin {
@@ -1126,7 +1119,7 @@ fn leave_lobby_state(lobby: &mut LobbyData, next: &mut NextState<Screen>) {
 /// it, and it had already been wrong once.
 pub(crate) fn lobby_button_visible(act: LobbyAct, in_lobby: bool, host_is_me: bool) -> bool {
     match act {
-        LobbyAct::Create | LobbyAct::Mode => !in_lobby,
+        LobbyAct::Create => !in_lobby,
         LobbyAct::Ready => in_lobby,
         LobbyAct::Leave => true,
         LobbyAct::Start => in_lobby && host_is_me,
@@ -1198,9 +1191,9 @@ pub(crate) fn render_lobby(
             }
             browser.push_str("\n  (press a number to pick one)");
         }
-        let mode = mode_line(lobby.want_dungeon);
+        let mode = mode_line(true);
         **t = format!(
-            "Join code: {}{code_caret}\n     World: {}{seed_caret}   ({world})\n      Mode: {mode}   [UP/DOWN] switch\n\n             [TAB] switch field\n\ntype a code + ENTER to join someone,\n             or ENTER with no code to create a lobby\n{browser}\n\n[ESC] back to the city",
+            "Join code: {}{code_caret}\n     World: {}{seed_caret}   ({world})\n      Mode: {mode}\n\n             [TAB] switch field\n\ntype a code + ENTER to join someone,\n             or ENTER with no code to create a lobby\n{browser}\n\n[ESC] back to the city",
             lobby.code_input, lobby.seed_input,
         );
         return;
@@ -1246,12 +1239,11 @@ pub(crate) fn lobby_buttons(
 ) {
     for btn in &q {
         match btn.0 {
-            LobbyAct::Mode => lobby.want_dungeon = !lobby.want_dungeon,
             LobbyAct::Create => {
                 net.0.send(ClientCmd::LobbyCreate {
                     party: session.party.clone(),
                     seed: lobby.seed_input.parse::<u64>().ok(),
-                    dungeon_mode: lobby.want_dungeon,
+                    dungeon_mode: true,
                 });
             }
             LobbyAct::Ready => {
@@ -1617,8 +1609,6 @@ mod tests {
         assert!(lobby_button_visible(LobbyAct::Start, true, true));
         assert!(!lobby_button_visible(LobbyAct::Start, true, false));
         assert!(!lobby_button_visible(LobbyAct::Start, false, true));
-        assert!(lobby_button_visible(LobbyAct::Mode, false, true), "the mode is chosen before creating");
-        assert!(!lobby_button_visible(LobbyAct::Mode, true, true), "and is settled once the lobby exists");
     }
 
     /// **LEAVING FORGETS YOU WERE READY.** `my_ready` survived both exits, so the next
