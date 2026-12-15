@@ -1732,6 +1732,19 @@ floor_goal_sync_ticks = 50
 # A delve's passages are five cells wide, so a fight starts from two cells off and a
 # monster in the middle of one cannot be walked round. Never through a wall. [TUNABLE]
 delve_fight_reach = 2
+# DG-19 — a delve's packs MOVE: each wanders a leash around its spawn cell, stands a while,
+# wanders again, and runs down a player it can see (never through a wall or a shut door).
+# A fight starts when one reaches you, and one that reached you by chasing ambushes you.
+# Speeds are cells a second; a hero walks about 4, so a chase can be outrun on open floor.
+# A Phoenix Guard or Iron Hull in the party shrinks the sight the same way it shrinks an
+# overworld creature's aggro radius. [TUNABLE]
+delve_pack_wander_speed = 1.2
+delve_pack_chase_speed = 3.2
+delve_pack_leash_tiles = 5.0
+delve_pack_chase_leash_tiles = 12.0
+delve_pack_sight_tiles = 6.0
+delve_pack_rest_ticks = 25
+delve_pack_touch_tiles = 1.3
 # A floor is big, and a snapshot that carried all of it was 80-160 KB, ten times a second,
 # to every player. A player is sent what lies this many cells either way of any party
 # member (the screen shows about half of it), and the client remembers the walls it has
