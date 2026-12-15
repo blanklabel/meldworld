@@ -16,7 +16,9 @@ Starts the party's run: the server creates the `MazeInstance` (with its own worl
 
 **Payload** — empty object `{}` (the server already knows the sender's party and current hub; nothing client-supplied is trusted).
 
-**`dungeon_mode`** (boolean, optional, default `false`; DG-12, CANON D26) — start a dungeon-mode run: the party goes straight into a delve the server picks instead of onto the overworld. Leaving the delve by any way out extracts the run to the Last City, backpack banked. Omitted on a world dive. A dungeon-mode dive is never the tutorial.
+**`dungeon_mode`** (boolean, optional, default `false`; DG-12, CANON D26) — start a dungeon-mode run: the party goes straight into a delve instead of onto the overworld. Leaving the delve by any way out extracts the run to the Last City, backpack banked. Omitted on a world dive. A dungeon-mode dive is never the tutorial.
+
+**`delve`** (string, optional; DG-21) — which delve a dungeon-mode dive goes down, by its content name (`sunken_garden`, `long_stair`; `meld_proto::delves`). Absent, or naming something that is not a delve, the party goes down the gentlest. While anyone in the party has not finished the first delve (`meld_proto::delves::first_delve_done`), the server sends the party down it whatever this names. `lobby.create` carries the same field for a co-op group, and `lobby.state` echoes it.
 
 **Server validation**
 

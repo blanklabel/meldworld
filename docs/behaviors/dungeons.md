@@ -130,17 +130,28 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 - **The floor is level and bare.** None of the world above reaches into a delve: no hills or water, no trees, grass, rocks, clouds, skyline or weather. Heroes and creatures are drawn smaller than outdoors, to the scale of the passages.
 - **Nobody stands in a wall.** A hero keeps its own width from the stone (`meld_proto::delve`, shared by the server and the client's prediction), is eased into a doorway met off-centre, and the rest of the party walks in file where the leader walked.
 
-**The Long Stair** (`content/delve/long_stair.dungeon.toml`) is the first: ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor.
+**The Long Stair** (`content/delve/long_stair.dungeon.toml`): ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor.
+
+**The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors and leave with a party:
+
+- **Floor 1** (levels 1-2) and **floor 2** (2-5) meet a lone hero one or two creatures at a time. Floor 2 holds a small boss (`hp_percent` sizes it against an ordinary boss of its level), with an exit beyond it.
+- **Floor 3** (5-9) holds its way on shut until every hero is level 10 (`reach_level`), the bar that earns the second party slot. An exit stands beside its stair, and taking it earns the Hunter.
+- **Floor 4** (10-14) ends on a boss that strikes as hard as an ordinary boss of its level, with its health cut (`hp_percent`). Measured, a lone level-12 hero and a level-11 hero-and-healer pair both take it with most of their health left. At double the health the pair loses, so no size makes it a healer check: the Resonant comes from the account's first wipe (`PartyWipe`), wherever it happens.
+- Floors 1-2 pay `xp_percent` under 100, so level 10 arrives on floor 3 rather than before the first boss.
 
 ## Dungeon mode — the first release
 
-**Source:** CANON.md §D26 (release order, floor goals), §D22 (Run Level), §D6 (death). **Status:** the entrance (`DG-12`), floor goals (`DG-13`) and the locked world-mode entrance (`DG-16`) are built. While there is one delve, the entrance always runs it (`DG-15` picks one per run).
+**Source:** CANON.md §D26 (release order, floor goals), §D22 (Run Level), §D6 (death). **Status:** the entrance (`DG-12`), floor goals (`DG-13`), the locked world-mode entrance (`DG-16`) and the first delve (`DG-21`) are built.
 
 The game ships first as **dungeon mode**: a run is an expedition down a delve's floors, set out on from the Last City. The persistent overworld is **world mode**, a later release.
 
 ### Setting out and coming home
 
-- **The Last City has a dungeon-mode entrance**: **The Long Stair**, a district on the travel column ("dungeon mode: delve floor by floor"), that the player walks to and enters with `[E]`. Entering starts a delve run for the player's party. `[ENTER]` anywhere in town, and the city's Delve button, do the same. A co-op lobby is always a dungeon-mode lobby while world mode is locked, and takes its whole group down one delve together. Exactly the group goes in: a dungeon-mode run sets out from a shared world's hub, and nobody else standing there is swept along.
+- **The Last City has a mouth for each delve**: **The Sunken Garden** ("the first delve: earn your party here") and **The Long Stair** ("ten floors, deeper and harder"), districts on the travel column that the player walks to and enters with `[E]`. Entering starts a delve run for the player's party. `[ENTER]` anywhere in town, and the city's Delve button, go down the delve the account is steered to: the Sunken Garden until it is finished, then the Long Stair. `run.enter_maze` and `lobby.create` carry the delve's name (`delve`); a dive naming none, or naming something that is not a delve, goes down the gentlest.
+- **The Sunken Garden is the way in** (`DG-21`). An account has finished it once it owns the second slot and the Hunter (`meld_proto::delves::first_delve_done`). The Resonant needs a wipe, so it is not part of finishing: a lone hero who never loses would otherwise be held in the garden for good. Until then:
+  - On login the client goes straight down it instead of stopping in town. This happens once per launch; a player who comes home part-way is left in town, to field the Hunter they just earned, for instance.
+  - The server sends every dungeon-mode dive down it, whatever delve was asked for, if anyone in the party has not finished it. A veteran who brings a new player along goes down the garden with them.
+  - The Long Stair's mouth does not open, and says why. A co-op lobby is always a dungeon-mode lobby while world mode is locked, and takes its whole group down one delve together. Exactly the group goes in: a dungeon-mode run sets out from a shared world's hub, and nobody else standing there is swept along.
 - **Every hero starts the run at level 1** and levels inside it (D22). Levels do not carry from one run to the next.
 - **A way home is an extraction.** Stepping onto any way out of a delve, an authored exit or the entrance on the first floor, returns the party to the Last City and banks the backpack, exactly as any extraction does.
 - **A party wipe ends the run** and the backpack is lost, as any death (D6).

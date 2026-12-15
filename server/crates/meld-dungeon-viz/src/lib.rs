@@ -252,7 +252,7 @@ mod tests {
             (Trap { kind: "pit".into(), disarmable: false }, None),
             (Door { when: Condition::Ref("x".into()) }, None),
             (Gate { when: Condition::Ref("x".into()) }, None),
-            (Boss { sprite: "s".into(), on_enter_spawn: true }, None),
+            (Boss { sprite: "s".into(), on_enter_spawn: true, hp_percent: None }, None),
             (Spawn { count: 2 }, None),
             (Chest { when: None, loot: ChestLoot::Rolled }, None),
             (Node, None),

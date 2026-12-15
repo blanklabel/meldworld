@@ -53,6 +53,11 @@ pub fn delves() -> impl Iterator<Item = &'static DungeonDef> {
     registry().iter().filter(|d| d.delve)
 }
 
+/// The delve a new party belongs in (DG-21): the one whose deepest floor tops out lowest.
+pub fn gentlest_delve() -> Option<&'static DungeonDef> {
+    delves().min_by_key(|d| d.grids.iter().filter_map(|g| g.levels).map(|[_, hi]| hi).max())
+}
+
 /// Look a dungeon up by its unique `name`.
 pub fn by_name(name: &str) -> Option<&'static DungeonDef> {
     registry().iter().find(|d| d.name == name)
@@ -371,5 +376,135 @@ mod delve_tests {
                 floor + 1
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod first_delve_tests {
+    use super::*;
+    use meld_proto::delves;
+    use meld_proto::unlocks::{self, Trigger};
+
+    fn garden() -> &'static DungeonDef {
+        by_name(delves::FIRST).expect("the first delve is shipped content")
+    }
+
+    fn bosses_on(d: &DungeonDef, floor: usize) -> Vec<Option<u32>> {
+        d.placements
+            .iter()
+            .filter(|p| p.floor == floor)
+            .filter_map(|p| match d.objects.get(&p.id) {
+                Some(ObjectKind::Boss { hp_percent, .. }) => Some(*hp_percent),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn largest_pack_on(d: &DungeonDef, floor: usize) -> u32 {
+        d.placements
+            .iter()
+            .filter(|p| p.floor == floor)
+            .filter_map(|p| match d.objects.get(&p.id) {
+                Some(ObjectKind::Spawn { count }) => Some(*count),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn has_exit(d: &DungeonDef, floor: usize) -> bool {
+        d.exits.iter().any(|p| p.floor == floor)
+    }
+
+    /// The two registries agree: every delve the client can offer is content the server
+    /// can load, and every delve in content is one the town knows how to name.
+    #[test]
+    fn the_named_delves_are_the_shipped_delves() {
+        let mut content: Vec<&str> = delves().map(|d| d.name.as_str()).collect();
+        let mut named: Vec<&str> = delves::DELVES.iter().map(|d| d.key).collect();
+        content.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(content, named);
+    }
+
+    /// A party that names no delve goes down the gentle one.
+    #[test]
+    fn the_first_delve_is_the_gentlest() {
+        assert_eq!(
+            gentlest_delve().map(|d| d.name.as_str()),
+            Some(delves::FIRST)
+        );
+    }
+
+    #[test]
+    fn its_floors_climb_gently_from_level_one() {
+        let d = garden();
+        assert_eq!(d.grids.len(), 4, "a short delve: four floors");
+        let levels: Vec<[u32; 2]> = d
+            .grids
+            .iter()
+            .map(|g| g.levels.expect("levelled"))
+            .collect();
+        assert_eq!(levels[0][0], 1, "floor 1 opens on level-1 creatures");
+        for w in levels.windows(2) {
+            assert!(
+                w[0][0] <= w[1][0] && w[0][1] <= w[1][1],
+                "levels only climb: {levels:?}"
+            );
+        }
+        for f in 0..3 {
+            assert!(
+                largest_pack_on(d, f) <= 2,
+                "floor {} meets a lone hero two bodies at a time at most",
+                f + 1
+            );
+        }
+    }
+
+    /// Floor 2's boss is the first boss a new player meets, sized for one hero.
+    #[test]
+    fn the_first_boss_is_a_small_one_with_a_way_home_behind_it() {
+        let d = garden();
+        let bosses = bosses_on(d, 1);
+        assert_eq!(bosses.len(), 1);
+        assert!(
+            bosses[0].is_some_and(|p| p < 100),
+            "it is smaller than an ordinary boss"
+        );
+        assert!(
+            d.floor_goals(1).beat_boss,
+            "and it stands between you and the way on"
+        );
+        assert!(has_exit(d, 1), "so a party can bank the boss and go home");
+    }
+
+    /// Floor 3 holds the way on shut until the hero is at the second slot's bar, with an exit
+    /// beside the stair — reaching the bar and walking out IS slot 2 and the Hunter.
+    #[test]
+    fn the_level_gate_is_the_second_slot_bar() {
+        let slot2 = unlocks::unlock("party_slot_2").expect("slot 2 is an unlock");
+        let Trigger::HeroesAtLevel { heroes: 1, level } = slot2.trigger else {
+            panic!("slot 2 is earned by one hero reaching a level");
+        };
+        let d = garden();
+        assert_eq!(d.floor_goals(2).reach_level, Some(level as u32));
+        assert!(
+            has_exit(d, 2),
+            "an exit stands past the gate: extracting earns the Hunter"
+        );
+        let hunter = unlocks::unlock("class_hunter").unwrap();
+        assert!(matches!(hunter.trigger, Trigger::Extracted));
+        assert_eq!(hunter.requires, Some("party_slot_2"));
+    }
+
+    #[test]
+    fn the_last_floor_ends_on_a_boss_with_a_way_home() {
+        let d = garden();
+        assert_eq!(bosses_on(d, 3).len(), 1);
+        assert!(d.floor_goals(3).beat_boss);
+        assert!(has_exit(d, 3));
+        let resonant = unlocks::unlock("class_resonant").unwrap();
+        assert!(matches!(resonant.trigger, Trigger::PartyWipe { heroes: 1 }));
+        assert_eq!(resonant.requires, None, "a lone hero can earn it");
     }
 }

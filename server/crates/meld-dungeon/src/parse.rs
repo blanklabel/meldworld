@@ -252,6 +252,8 @@ struct RawBoss {
     sprite: String,
     #[serde(default)]
     on_enter_spawn: bool,
+    #[serde(default)]
+    hp_percent: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -370,7 +372,14 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         );
     }
     for (id, b) in &raw.boss {
-        objects.insert(id.clone(), ObjectKind::Boss { sprite: b.sprite.clone(), on_enter_spawn: b.on_enter_spawn });
+        objects.insert(
+            id.clone(),
+            ObjectKind::Boss {
+                sprite: b.sprite.clone(),
+                on_enter_spawn: b.on_enter_spawn,
+                hp_percent: b.hp_percent,
+            },
+        );
     }
     for (id, s) in &raw.spawn {
         if s.count == 0 {

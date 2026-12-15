@@ -978,6 +978,7 @@ pub(crate) fn lobby_input(
     mut lobby: ResMut<LobbyData>,
     mut worlds: ResMut<WorldListData>,
     mut next: ResMut<NextState<Screen>>,
+    unlocks: Res<crate::UnlocksRes>,
 ) {
     // SC-9 — ask for the world list once on arrival. Once, not per frame: a browser that
     // refires on every redraw is a request storm against an endpoint whose answer changes
@@ -1017,6 +1018,7 @@ pub(crate) fn lobby_input(
                     party: session.party.clone(),
                     seed: lobby.seed_input.parse::<u64>().ok(),
                     dungeon_mode: true,
+                    delve: Some(meld_proto::delves::steer(&unlocks.owned).to_string()),
                 });
             } else {
                 net.0.send(ClientCmd::LobbyJoin {
@@ -1127,11 +1129,12 @@ pub(crate) fn lobby_button_visible(act: LobbyAct, in_lobby: bool, host_is_me: bo
 }
 
 /// What a lobby is forming up to do, in the words the town uses for it.
-pub(crate) fn mode_line(dungeon: bool) -> &'static str {
+pub(crate) fn mode_line(dungeon: bool, delve: Option<&str>) -> String {
     if dungeon {
-        "dungeon mode - down The Long Stair"
+        let name = delve.and_then(meld_proto::delves::by_key).map_or("a delve", |d| d.name);
+        format!("dungeon mode - down {name}")
     } else {
-        "a world dive"
+        "a world dive".to_string()
     }
 }
 
@@ -1139,6 +1142,7 @@ pub(crate) fn render_lobby(
     lobby: Res<LobbyData>,
     worlds: Res<WorldListData>,
     session: Res<Session>,
+    unlocks: Res<crate::UnlocksRes>,
     mut q: Query<&mut Text, With<LobbyText>>,
     mut btns: Query<(&LobbyButton, &mut Node), Without<LobbyText>>,
 ) {
@@ -1191,7 +1195,7 @@ pub(crate) fn render_lobby(
             }
             browser.push_str("\n  (press a number to pick one)");
         }
-        let mode = mode_line(true);
+        let mode = mode_line(true, Some(meld_proto::delves::steer(&unlocks.owned)));
         **t = format!(
             "Join code: {}{code_caret}\n     World: {}{seed_caret}   ({world})\n      Mode: {mode}\n\n             [TAB] switch field\n\ntype a code + ENTER to join someone,\n             or ENTER with no code to create a lobby\n{browser}\n\n[ESC] back to the city",
             lobby.code_input, lobby.seed_input,
@@ -1207,7 +1211,7 @@ pub(crate) fn render_lobby(
     };
     let mut lines = vec![
         format!("Code: {}    {world}", lobby.code),
-        format!("Mode: {}", mode_line(lobby.dungeon_mode)),
+        format!("Mode: {}", mode_line(lobby.dungeon_mode, lobby.delve.as_deref())),
         String::new(),
     ];
     for (id, username, ready) in &lobby.members {
@@ -1236,6 +1240,7 @@ pub(crate) fn lobby_buttons(
     session: Res<Session>,
     mut lobby: ResMut<LobbyData>,
     mut next: ResMut<NextState<Screen>>,
+    unlocks: Res<crate::UnlocksRes>,
 ) {
     for btn in &q {
         match btn.0 {
@@ -1244,6 +1249,7 @@ pub(crate) fn lobby_buttons(
                     party: session.party.clone(),
                     seed: lobby.seed_input.parse::<u64>().ok(),
                     dungeon_mode: true,
+                    delve: Some(meld_proto::delves::steer(&unlocks.owned).to_string()),
                 });
             }
             LobbyAct::Ready => {

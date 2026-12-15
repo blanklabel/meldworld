@@ -893,6 +893,42 @@ fn serialize_payload<M: Message>(m: &M) -> Arc<serde_json::value::RawValue> {
     Arc::from(serde_json::value::to_raw_value(m).expect("payload serializes"))
 }
 
+/// `first_unfinished` overrides the ask: a veteran who brings a new player along goes down
+/// the first delve with them.
+fn delve_to_enter(asked: Option<&str>, first_unfinished: bool) -> Option<String> {
+    let asked = if first_unfinished { Some(meld_proto::delves::FIRST) } else { asked };
+    asked
+        .and_then(meld_dungeon_content::by_name)
+        .filter(|d| d.delve)
+        .or_else(meld_dungeon_content::gentlest_delve)
+        .map(|d| d.name.clone())
+}
+
+#[cfg(test)]
+mod delve_choice_tests {
+    use super::delve_to_enter;
+    use meld_proto::delves::{DEEP, FIRST};
+
+    /// DG-21: a named delve is honoured; naming nothing, or naming something that is not a
+    /// delve (an ordinary dungeon, a typo), sends the party down the gentle one.
+    #[test]
+    fn a_dive_goes_down_the_delve_it_names_or_the_first_one() {
+        assert_eq!(delve_to_enter(Some(DEEP), false).as_deref(), Some(DEEP));
+        assert_eq!(delve_to_enter(Some(FIRST), false).as_deref(), Some(FIRST));
+        assert_eq!(delve_to_enter(None, false).as_deref(), Some(FIRST));
+        assert_eq!(delve_to_enter(Some("guardia_forest"), false).as_deref(), Some(FIRST));
+        assert_eq!(delve_to_enter(Some("no_such_place"), false).as_deref(), Some(FIRST));
+    }
+
+    /// DG-21: the first delve is the way in. A party with anyone in it who has not finished
+    /// it goes down it, whatever the client asked for.
+    #[test]
+    fn a_party_that_has_not_finished_the_first_delve_goes_down_it() {
+        assert_eq!(delve_to_enter(Some(DEEP), true).as_deref(), Some(FIRST));
+        assert_eq!(delve_to_enter(None, true).as_deref(), Some(FIRST));
+    }
+}
+
 /// `MELD_DELVE` is set (DEV/QA), which also seats a full party whatever the account
 /// has earned: a fresh one has a single hero, and that tests nothing.
 fn testing_delve() -> bool {
@@ -4911,6 +4947,10 @@ impl WorldActor {
         // A delve states each floor's monster levels: the boss is the top of the range,
         // the rest are drawn from it. `None` everywhere else.
         let delve = inst.dungeons.get(&key).filter(|d| d.def().delve);
+        let boss_hp_percent = inst.dungeons.get(&key).and_then(|d| match d.def().objects.get(cleared_id) {
+            Some(ObjectKind::Boss { hp_percent, .. }) => *hp_percent,
+            _ => None,
+        });
         // CO-OP in a delve grows the fight with the table: each player beyond the first
         // adds monsters to a group (a boss, one body, gains health below).
         let extra_players = if delve.is_some() { party_players.len().saturating_sub(1) } else { 0 };
@@ -4989,6 +5029,12 @@ impl WorldActor {
                 })
                 .collect(),
         };
+        if let (Some(_), Some(pct)) = (boss_kind, boss_hp_percent) {
+            for m in &mut enemies {
+                m.max_hp = (i64::from(m.max_hp) * i64::from(pct) / 100).max(1) as i32;
+                m.hp = m.max_hp;
+            }
+        }
         if boss_kind.is_some() && extra_players > 0 {
             let grown = 1.0 + extra_players as f64 * balance.worldgen.delve_coop_boss_hp_per_player;
             for m in &mut enemies {
@@ -5176,6 +5222,8 @@ struct Dive {
     admitting: bool,
     /// A dungeon-mode run (DG-12): the party starts inside a delve, not on the overworld.
     dungeon_mode: bool,
+    /// Which delve it goes down, as asked (DG-21). Resolved by [`delve_to_enter`].
+    delve: Option<String>,
 }
 
 impl Dive {
@@ -5211,6 +5259,7 @@ impl Dive {
             seed: None,
             admitting: false,
             dungeon_mode: false,
+            delve: None,
         }
     }
 }
@@ -5265,6 +5314,8 @@ struct Lobby {
     seed: Option<u64>,
     /// The group is going down a delve (DG-12), settled at create like `seed`.
     dungeon_mode: bool,
+    /// Which one, when the host named it (DG-21).
+    delve: Option<String>,
 }
 
 struct GameState {
@@ -5608,6 +5659,7 @@ impl GameState {
                 hub: None,
                 seed: Some(group.seed),
                 dungeon_mode: false,
+                delve: None,
                 // The head of the line, past the cap check above: admit, never re-queue.
                 admitting: true,
             }));
@@ -6680,6 +6732,7 @@ impl GameState {
             seed: wants_seed,
             admitting: false,
             dungeon_mode,
+            delve: req.as_ref().and_then(|e| e.delve.clone()),
         })
     }
 
@@ -6703,6 +6756,7 @@ impl GameState {
 
     fn form_run(&mut self, dive: Dive) -> Vec<Outgoing> {
         let dungeon_mode = dive.dungeon_mode;
+        let asked_delve = dive.delve.clone();
         let (party_ids, initiator, client_seq, wants_tutorial, wants_hub, wants_seed, admitting) =
             dive.into_parts();
         let initiator = initiator.as_str();
@@ -7644,7 +7698,15 @@ impl GameState {
         // `MELD_DELVE=<name>` — DEV/QA, off unless set: the dive starts already inside
         // that delve, which is otherwise reached only through a dungeon entrance (DG-11).
         let delve = std::env::var("MELD_DELVE").ok().or_else(|| {
-            dungeon_mode.then(|| meld_dungeon_content::delves().next().map(|d| d.name.clone())).flatten()
+            // An account whose unlocks have not loaded yet is not held to it: nothing is
+            // known about it, and holding it would send a veteran down the first delve.
+            let first_unfinished = party_ids.iter().any(|p| {
+                self.sessions
+                    .get(p)
+                    .and_then(|s| s.unlocks.as_deref())
+                    .is_some_and(|owned| !meld_proto::delves::first_delve_done(owned))
+            });
+            dungeon_mode.then(|| delve_to_enter(asked_delve.as_deref(), first_unfinished)).flatten()
         });
         if let (Some(name), Some(w)) = (delve, self.worlds.get_mut(&world_key)) {
             w.start_in_delve(&party_ids, &name);
@@ -7679,6 +7741,7 @@ impl GameState {
             members,
             seed: lobby.seed,
             dungeon_mode: lobby.dungeon_mode,
+            delve: lobby.delve.clone(),
         };
         lobby
             .members
@@ -7716,6 +7779,7 @@ impl GameState {
         let req = serde_json::from_value::<wl::Create>(raw.payload).ok();
         let seed = req.as_ref().and_then(|c| c.seed);
         let dungeon_mode = req.as_ref().is_some_and(|c| c.dungeon_mode);
+        let delve = req.as_ref().and_then(|c| c.delve.clone());
         let party = self.lobby_party(req.and_then(|c| c.party));
         // A short, unique join code.
         let mut code = new_lobby_code();
@@ -7734,6 +7798,7 @@ impl GameState {
                 }],
                 seed,
                 dungeon_mode,
+                delve,
             },
         );
         self.player_lobby.insert(player_id.to_string(), code.clone());
@@ -7880,6 +7945,7 @@ impl GameState {
         }
         let seed = lobby.seed;
         let dungeon_mode = lobby.dungeon_mode;
+        let delve = lobby.delve.clone();
         self.lobbies.remove(&code);
         let ids: Vec<String> = members.into_iter().map(|(pid, _)| pid).collect();
         // Co-op dives are always the normal randomized run (the tutorial is a solo,
@@ -7895,6 +7961,7 @@ impl GameState {
             seed,
             admitting: false,
             dungeon_mode,
+            delve,
         })
     }
 

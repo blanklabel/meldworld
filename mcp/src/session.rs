@@ -47,6 +47,11 @@ pub struct Boot {
     /// knew what they were walking into would bring. Armour weight only answers blades,
     /// points and hammers, so without this a fire fight cannot show gear mattering at all.
     pub ward: Option<String>,
+    pub delve: Option<String>,
+    /// The unlocks the account starts with, beyond the Explorer it is born with. `None`
+    /// grants everything, so a requested party is fielded as asked; `Some(vec![])` is a
+    /// brand-new account, and what it earns is what the run reports.
+    pub unlocks: Option<Vec<String>>,
 }
 
 impl Default for Boot {
@@ -65,6 +70,8 @@ impl Default for Boot {
             dungeon: None,
             potions: None,
             ward: None,
+            delve: None,
+            unlocks: None,
         }
     }
 }
@@ -247,6 +254,8 @@ pub struct State {
     /// `run.party` heroes, verbatim — name/class/level/attributes/abilities.
     pub heroes: Vec<Value>,
     pub perks: Vec<String>,
+    /// The last floor-goal line logged, so a resend that changed nothing says nothing.
+    pub last_goal: String,
     pub backpack: HashMap<String, i64>,
     pub base_level: i32,
     pub run_active: bool,
@@ -300,6 +309,7 @@ pub enum Steer {
     Stop,
     Dir(f64, f64),
     Toward(String),
+    At(f64, f64),
 }
 
 enum Cmd {
@@ -390,11 +400,13 @@ impl Session {
         // Every class and every party slot. `run.enter_maze` CLAMPS a party to what the
         // account owns, so without this a four-hero request silently collapses to one
         // Explorer — the composition would look honoured and simply not be.
-        let keys: Vec<String> = meld_proto::unlocks::UNLOCKS
-            .iter()
-            .map(|u| u.key.to_string())
-            .collect();
-        if let Ok(pid) = uuid::Uuid::parse_str(&player_id) {
+        let keys: Vec<String> = boot.unlocks.clone().unwrap_or_else(|| {
+            meld_proto::unlocks::UNLOCKS
+                .iter()
+                .map(|u| u.key.to_string())
+                .collect()
+        });
+        if let (Ok(pid), false) = (uuid::Uuid::parse_str(&player_id), keys.is_empty()) {
             let _ = built.db.grant_unlocks(pid, &keys).await;
         }
 
@@ -411,6 +423,7 @@ impl Session {
 
         let party: Vec<Value> = boot.party.iter().map(|c| json!(c)).collect();
         let tutorial = boot.tutorial;
+        let delve = boot.delve.clone();
         let st = state.clone();
         let nudge = bump.clone();
         tokio::spawn(async move {
@@ -438,6 +451,7 @@ impl Session {
                                     Steer::Stop => String::new(),
                                     Steer::Dir(x, y) => format!("heading ({x:.2}, {y:.2})"),
                                     Steer::Toward(id) => format!("walking at {id}"),
+                                    Steer::At(x, y) => format!("walking to ({x:.0}, {y:.0})"),
                                 };
                                 steer = s;
                             }
@@ -463,8 +477,13 @@ impl Session {
                         let dive = apply(&mut g, &v);
                         drop(g);
                         if dive {
+                            let mut payload = json!({"tutorial": tutorial, "solo": true, "party": party});
+                            if let Some(d) = &delve {
+                                payload["dungeon_mode"] = json!(true);
+                                payload["delve"] = json!(d);
+                            }
                             let _ = send_env(&mut ws, &mut seq, json!({"type":"run.enter_maze",
-                                "payload":{"tutorial": tutorial, "solo": true, "party": party}}))
+                                "payload": payload}))
                                 .await;
                         }
                         nudge.notify_waiters();
@@ -557,6 +576,11 @@ fn heading_for(s: &State, steer: &Steer) -> Option<(f64, f64)> {
     match steer {
         Steer::Stop => None,
         Steer::Dir(x, y) => Some((*x, *y)),
+        Steer::At(x, y) => {
+            let (dx, dy) = (x - s.pos.0, y - s.pos.1);
+            let d = (dx * dx + dy * dy).sqrt();
+            (d > 0.3).then(|| (dx / d, dy / d))
+        }
         Steer::Toward(id) => {
             // A target that has left the snapshot is a target that has been fought, felled
             // or culled — keep walking at its last known spot and the avatar marches into
@@ -656,17 +680,67 @@ fn apply(s: &mut State, v: &Value) -> bool {
                 }
             }
         }
+        // The banner-less copy at connect is the account's inventory, not news.
+        "run.unlocked" if p["banner"].as_bool().unwrap_or(false) => {
+            for u in p["unlocks"].as_array().unwrap_or(&empty) {
+                s.note(format!(
+                    "*** UNLOCKED: {} ***",
+                    u["name"].as_str().unwrap_or("?")
+                ));
+            }
+        }
+        "world.dungeon_scene" => {
+            if p["active"].as_bool().unwrap_or(false) {
+                s.note(format!(
+                    "now on floor {} ({})",
+                    p["floor"].as_i64().unwrap_or(0) + 1,
+                    p["theme"].as_str().unwrap_or("?")
+                ));
+            }
+        }
+        "world.floor_goal" => {
+            let mut goal = Vec::new();
+            if let Some(b) = p["boss_beaten"].as_bool() {
+                goal.push(format!("boss {}", if b { "beaten" } else { "standing" }));
+            }
+            if let Some(l) = p["reach_level"].as_u64() {
+                goal.push(format!("reach level {l}"));
+            }
+            if let Some(ms) = p["remaining_ms"].as_u64() {
+                goal.push(format!("{}s left", ms / 1000));
+            }
+            if !goal.is_empty() {
+                let open = p["way_on_open"].as_bool().unwrap_or(false);
+                let line = format!(
+                    "floor goal: {} — way on {}",
+                    goal.join(", "),
+                    if open { "OPEN" } else { "shut" }
+                );
+                if s.last_goal != line {
+                    s.last_goal = line.clone();
+                    s.note(line);
+                }
+            }
+        }
         "run.perks" => {
             s.perks = p["perks"]
                 .as_array()
                 .map(|a| a.iter().map(|x| x.to_string()).collect())
                 .unwrap_or_default();
         }
-        "run.level_up" => s.note(format!(
-            "level up: hero {} is now {}",
-            p["hero_slot"].as_i64().unwrap_or(0),
-            p["level"].as_i64().unwrap_or(0)
-        )),
+        // `{new_run_level, levels_gained, heroes: [{slot, name, level, ..}]}` — it read
+        // `hero_slot`/`level` off the top, which do not exist, so every level-up a played
+        // session ever logged was "hero 0 is now 0".
+        "run.level_up" => {
+            for h in p["heroes"].as_array().unwrap_or(&empty) {
+                s.note(format!(
+                    "level up: hero {} ({}) is now L{}",
+                    h["slot"].as_i64().unwrap_or(0),
+                    h["name"].as_str().unwrap_or("?"),
+                    h["level"].as_i64().unwrap_or(0)
+                ));
+            }
+        }
         // The wire shape is `{changes: [{item, delta, cause}], chits_delta, gear_added}`
         // — NOT `{added, removed}` with a `count`, which is what this read for as long as
         // it has existed. Both lookups missed silently (`unwrap_or(&empty)`), so the

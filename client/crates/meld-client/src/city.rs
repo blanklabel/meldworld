@@ -38,8 +38,9 @@ pub(crate) enum CityAction {
     Party,
     /// The Bounty Board: the posted hunts and their rewards (AD-4).
     Hunts,
-    /// The Long Stair: start a dungeon-mode run, floor by floor (DG-12).
-    Delve,
+    /// A delve's mouth: start a dungeon-mode run down the `meld_proto::delves` key it
+    /// names (DG-12, DG-21).
+    Delve(&'static str),
 }
 
 /// A city action reachable by an on-screen (touch) button — always available, so a
@@ -153,11 +154,19 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
     },
     District {
         label: "The Long Stair",
-        purpose: "dungeon mode: delve floor by floor",
+        purpose: "ten floors, deeper and harder",
         x: -16.0,
         z: 3.0,
         radius: 4.5,
-        action: CityAction::Delve,
+        action: CityAction::Delve(meld_proto::delves::DEEP),
+    },
+    District {
+        label: "The Sunken Garden",
+        purpose: "the first delve: earn your party here",
+        x: 15.0,
+        z: 11.0,
+        radius: 4.5,
+        action: CityAction::Delve(meld_proto::delves::FIRST),
     },
 ];
 
@@ -194,6 +203,12 @@ pub(crate) const CITY_PROPS: &[(&str, f32, f32, f32, f32)] = &[
     ("graveyard/crypt-small", -16.0, 3.0, 90.0, 2.4),
     ("graveyard/crypt-small-roof", -16.0, 3.0, 90.0, 2.4),
     ("graveyard/fire-basket", -13.0, 5.5, 0.0, 1.4),
+    ("fantasy-town/hedge-large-gate", 15.0, 12.5, 0.0, 1.6),
+    ("fantasy-town/stairs-stone", 15.0, 10.5, 180.0, 1.4),
+    ("fantasy-town/hedge-large", 12.4, 12.5, 0.0, 1.6),
+    ("fantasy-town/hedge-large", 17.6, 12.5, 0.0, 1.6),
+    ("fantasy-town/tree-high-round", 18.5, 14.0, 0.0, 1.5),
+    ("fantasy-town/tree", 11.8, 14.2, 0.0, 1.4),
     // The Vanguard Wall — carved gravestones + candles (northwest).
     ("graveyard/gravestone-cross-large", -15.0, -14.0, 180.0, 2.0),
     ("graveyard/gravestone-wide", -16.8, -13.0, 180.0, 1.6),
@@ -576,6 +591,7 @@ pub(crate) fn city_action_buttons(
     mut inv: ResMut<InventoryData>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
+    unlocks: Res<crate::UnlocksRes>,
 ) {
     for btn in &q {
         match btn.0 {
@@ -591,6 +607,7 @@ pub(crate) fn city_action_buttons(
                         tutorial: false,
                         hub: session.hub.clone(),
                         dungeon_mode: true,
+                        delve: Some(delve_to_take(None, &unlocks.owned).to_string()),
                     });
                 }
             }
@@ -1105,7 +1122,14 @@ pub(crate) fn city_input(
     // the system is at Bevy's 16-param ceiling.
     // `roster` rides here for the same reason `pick` does: the Requisition dresses the hero
     // it just bought for, so the commit has to know who is on the roster.
-    (tutorial, mut pick, roster): (Res<Tutorial>, ResMut<CounterPick>, Res<crate::PartyRoster>),
+    // `unlocks` rides here too: a delve taken from anywhere but its own mouth is the one
+    // the account is steered to (DG-21), and that turns on what it owns.
+    (tutorial, mut pick, roster, unlocks): (
+        Res<Tutorial>,
+        ResMut<CounterPick>,
+        Res<crate::PartyRoster>,
+        Res<crate::UnlocksRes>,
+    ),
     predive: Res<tutorial_predive::TutorialPreDive>,
 ) {
     let (hunts, bounties) = (&mut boards.0, &boards.1);
@@ -1168,9 +1192,20 @@ pub(crate) fn city_input(
     }
     // Autoplay drives the overworld, and is the one way into world mode while it is locked.
     let world = autoplay.0 && !city_idle.0;
+    let at_delve = city.near.and_then(|i| match CITY_DISTRICTS[i].action {
+        CityAction::Delve(key) => Some(key),
+        _ => None,
+    });
     let delve = keys.just_pressed(KeyCode::Enter)
-        || (keys.just_pressed(KeyCode::KeyE)
-            && city.near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Delve)));
+        || (keys.just_pressed(KeyCode::KeyE) && at_delve.is_some());
+    if delve
+        && !world
+        && at_delve == Some(meld_proto::delves::DEEP)
+        && !meld_proto::delves::first_delve_done(&unlocks.owned)
+    {
+        city.notice = DEEP_DELVE_LOCKED.to_string();
+        return;
+    }
     if (world || delve) && !session.entered {
         session.entered = true;
         session.coop = false;
@@ -1180,6 +1215,7 @@ pub(crate) fn city_input(
             tutorial: false,
             hub: session.hub.clone(),
             dungeon_mode: !world,
+            delve: (!world).then(|| delve_to_take(at_delve, &unlocks.owned).to_string()),
         });
         return;
     }
@@ -1677,8 +1713,71 @@ pub(crate) fn render_city(
 ///
 /// The name alone is scenery to anyone who has not been told what a Drill Yard is.
 /// What the Threshold, and the old practice-dive key, say while world mode is locked.
-pub(crate) const WORLD_LOCKED: &str =
-    "World mode is not open yet. The Long Stair [8] is the way out of town.";
+pub(crate) const WORLD_LOCKED: &str = "World mode is not open yet. The Sunken Garden [9] and The Long Stair [8] are the ways out of town.";
+
+/// The server holds the same rule (`delve_to_enter`); this only keeps the descent screen
+/// honest about where you are going.
+pub(crate) fn delve_to_take(at: Option<&'static str>, owned: &[String]) -> &'static str {
+    if !meld_proto::delves::first_delve_done(owned) {
+        return meld_proto::delves::FIRST;
+    }
+    at.unwrap_or_else(|| meld_proto::delves::steer(owned))
+}
+
+pub(crate) const DEEP_DELVE_LOCKED: &str =
+    "The Long Stair opens once you have finished The Sunken Garden [9].";
+
+/// Whether a DEV/QA flag is holding the town still for a capture, so a brand-new account
+/// (which every embedded run is) is not marched down the first delve out of the frame.
+fn a_flag_holds_the_town() -> bool {
+    use crate::flags::*;
+    autoplay_flag()
+        || city_idle_flag()
+        || shop_preview_flag()
+        || forge_preview_flag()
+        || heat_preview_flag()
+        || tally_preview_flag()
+        || wall_preview_flag()
+        || hunts_preview_flag()
+        || yard_preview_flag()
+        || demo_flag()
+}
+
+/// Once per launch: a player who comes home part-way, to field the Hunter it just earned,
+/// is left in town to do so.
+pub(crate) fn send_a_new_account_down_the_first_delve(
+    net: NonSend<NetRes>,
+    unlocks: Res<crate::UnlocksRes>,
+    mut session: ResMut<Session>,
+    mut city: ResMut<CityUi>,
+    mut next: ResMut<NextState<Screen>>,
+    mut decided: Local<bool>,
+) {
+    if *decided || !unlocks.loaded {
+        return;
+    }
+    *decided = true;
+    if a_flag_holds_the_town()
+        || session.entered
+        || meld_proto::delves::first_delve_done(&unlocks.owned)
+    {
+        return;
+    }
+    // The Drill Yard asks a party-less account to muster one; an account that has not
+    // finished the first delve has exactly one hero to muster, so it is not asked.
+    city.party_open = false;
+    city.notice.clear();
+    session.entered = true;
+    session.coop = false;
+    next.set(Screen::Descending);
+    net.0.send(ClientCmd::EnterMaze {
+        party: session.party.clone(),
+        tutorial: false,
+        hub: session.hub.clone(),
+        dungeon_mode: true,
+        delve: Some(meld_proto::delves::FIRST.to_string()),
+    });
+}
 
 pub(crate) fn district_prompt(d: &District) -> String {
     let key = match d.action {
@@ -1693,7 +1792,7 @@ pub(crate) fn district_prompt(d: &District) -> String {
         // you have to already know — and standing at the gate about to leave is exactly the
         // moment a player wants it and the one place nothing mentioned it. Reported from
         // play as there being no way to change gear or fill a bag before departing.
-        CityAction::Delve => "[V] party & gear    [E]/[ENTER] descend",
+        CityAction::Delve(_) => "[V] party & gear    [E]/[ENTER] descend",
     };
     format!("{} - {}    {key}", d.label, d.purpose)
 }
@@ -1868,8 +1967,41 @@ mod tests {
         assert!(prompt.contains("world mode") && prompt.contains("not open"), "{prompt}");
         assert!(prompt.contains("[E] locked") && !prompt.contains("ENTER"), "{prompt}");
         assert!(WORLD_LOCKED.contains("The Long Stair"), "the lock points at the way out");
-        let delve = CITY_DISTRICTS.iter().find(|d| matches!(d.action, CityAction::Delve));
+        let delve = CITY_DISTRICTS.iter().find(|d| matches!(d.action, CityAction::Delve(_)));
         assert!(delve.is_some_and(|d| district_prompt(d).contains("[ENTER]")), "ENTER delves");
+    }
+
+    #[test]
+    fn every_delve_has_a_mouth_in_town() {
+        for want in meld_proto::delves::DELVES {
+            let at: Vec<(usize, &District)> = CITY_DISTRICTS
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| matches!(d.action, CityAction::Delve(k) if k == want.key))
+                .collect();
+            assert_eq!(at.len(), 1, "{} needs exactly one mouth in town", want.key);
+            let (i, d) = at[0];
+            assert_eq!(d.label, want.name, "the district wears the delve's own name");
+            assert_eq!(d.purpose, want.purpose, "and says what the registry says it is for");
+            assert!(
+                WORLD_LOCKED.contains(&format!("{} [{}]", want.name, i + 1)),
+                "the Threshold's lock points at {} by its travel key",
+                want.name
+            );
+        }
+    }
+
+    /// DG-21: from the plaza (or the tap Dive button) a brand-new account goes down the
+    /// gentle delve, while standing at a mouth goes down THAT delve.
+    #[test]
+    fn a_new_account_dives_into_the_first_delve() {
+        use meld_proto::delves::{DEEP, FIRST, FIRST_DELVE_EARNS};
+        assert_eq!(delve_to_take(None, &[]), FIRST);
+        assert_eq!(delve_to_take(Some(DEEP), &[]), FIRST, "the first delve is the way in");
+        let owned: Vec<String> = FIRST_DELVE_EARNS.iter().map(|k| k.to_string()).collect();
+        assert_eq!(delve_to_take(None, &owned), DEEP, "steered on once the first is done");
+        assert_eq!(delve_to_take(Some(FIRST), &owned), FIRST, "the mouth you stand at wins");
+        assert!(DEEP_DELVE_LOCKED.contains("The Sunken Garden [9]"));
     }
 
     #[test]
@@ -4292,7 +4424,15 @@ pub(crate) fn prompt_party_if_unset(
     // and gets asked before the answer has even arrived. Both, because
     // `seed_party_from_account` needs both before it can set `party_chosen` — asking on
     // the roster alone re-prompts a returning player whose unlocks were still in flight.
-    if *asked || !hero_names.loaded || !unlocks.loaded || autoplay.0 || session.party_from_flags {
+    // `entered`: the account was sent down the first delve on arrival (DG-21), and there is
+    // nothing to muster for a dive that has already started.
+    if *asked
+        || !hero_names.loaded
+        || !unlocks.loaded
+        || autoplay.0
+        || session.party_from_flags
+        || session.entered
+    {
         return;
     }
     *asked = true;
@@ -5525,7 +5665,7 @@ pub(crate) fn yard_rename_input(
 /// local so a test can hold it against `CITY_DISTRICTS` — the column advertises these keys,
 /// and a district past the end of the list would silently have none. (It already did: this
 /// started as `[1]-[6]` against seven districts.)
-pub(crate) const TRAVEL_KEYS: [KeyCode; 8] = [
+pub(crate) const TRAVEL_KEYS: [KeyCode; 9] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
     KeyCode::Digit3,
@@ -5534,6 +5674,7 @@ pub(crate) const TRAVEL_KEYS: [KeyCode; 8] = [
     KeyCode::Digit6,
     KeyCode::Digit7,
     KeyCode::Digit8,
+    KeyCode::Digit9,
 ];
 
 /// A district chip in the town's travel column: click it to go there and open it.
@@ -5729,7 +5870,7 @@ pub(crate) fn toggle_district(
     match CITY_DISTRICTS[i].action {
         // Diving and the Vault are handled by their own callers (a dive changes screen; the
         // Vault opens the shared inventory overlay).
-        CityAction::World | CityAction::Vault | CityAction::Delve => {}
+        CityAction::World | CityAction::Vault | CityAction::Delve(_) => {}
         CityAction::Party => {
             city.party_open = true;
             city.notice.clear();

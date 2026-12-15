@@ -216,7 +216,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `onboarding.town_seen` | Caller dismissed the town welcome tour | — *undocumented* |
 | C2S | `onboarding.run_seen` | Caller dismissed the first-dive briefing | — *undocumented* |
 | S2C | `onboarding.status` | What this account has already dismissed | — *undocumented* |
-| C2S | `lobby.create` | Create a lobby (caller becomes host); `dungeon_mode` forms it up for a delve (DG-12) | — *undocumented* |
+| C2S | `lobby.create` | Create a lobby (caller becomes host); `dungeon_mode` forms it up for a delve (DG-12), `delve` names which (DG-21) | — *undocumented* |
 | C2S | `lobby.join` | Join an existing lobby by code | — *undocumented* |
 | C2S | `lobby.ready` | Toggle the caller's ready flag | — *undocumented* |
 | C2S | `lobby.leave` | Leave the current lobby | — *undocumented* |

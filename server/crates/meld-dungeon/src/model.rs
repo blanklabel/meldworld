@@ -187,7 +187,14 @@ pub enum ObjectKind {
     /// name — kept distinct for authoring clarity / bigger presentation).
     Gate { when: Condition },
     /// The dungeon boss. `on_enter_spawn` reveals it when its room is entered.
-    Boss { sprite: String, on_enter_spawn: bool },
+    /// `hp_percent` sizes it against an ordinary boss of its level (DG-21): a delve's
+    /// first boss can be one a lone hero is meant to beat. Absent, 100.
+    Boss {
+        sprite: String,
+        on_enter_spawn: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hp_percent: Option<u32>,
+    },
     /// An ORDINARY encounter guarding a room (DG-10): `count` creatures drawn from the
     /// dungeon's own biome roster. Walking in starts the fight; winning satisfies
     /// `room_clear(id)`.
