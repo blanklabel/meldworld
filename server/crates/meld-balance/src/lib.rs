@@ -1304,6 +1304,18 @@ pub struct WorldGen {
     pub floor_goal_sync_ticks: u64,
     /// A delve fight starts when a foe is within this many cells, with floor between.
     pub delve_fight_reach: i64,
+    /// DG-19: how fast a delve pack wanders and chases, in cells a second.
+    pub delve_pack_wander_speed: f64,
+    pub delve_pack_chase_speed: f64,
+    /// How far from its spawn cell a delve pack wanders, and how far it will chase.
+    pub delve_pack_leash_tiles: f64,
+    pub delve_pack_chase_leash_tiles: f64,
+    /// How far a delve pack sees a player, in cells.
+    pub delve_pack_sight_tiles: f64,
+    /// Ticks a delve pack stands between one wander and the next.
+    pub delve_pack_rest_ticks: u64,
+    /// A delve pack this close to a player, with floor between, starts the fight.
+    pub delve_pack_touch_tiles: f64,
     /// How far from any party member a delve floor is sent, in cells either way.
     pub delve_view_tiles: f64,
     /// Monsters added to each group, for every player in the party beyond the first.

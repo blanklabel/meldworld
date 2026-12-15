@@ -1485,6 +1485,8 @@ struct DungeonFight<'a> {
     eff_dist: i64,
     /// The floor it stands on, which is where a delve's monster levels come from.
     floor: usize,
+    /// A delve pack that ran the party down opens on an ambush (DG-19).
+    opening: meld_battle::Opening,
 }
 
 /// What winning a delve fight pays (DG-11). Its monsters are built for the fight rather
@@ -2415,25 +2417,6 @@ struct DungeonEntrance {
 
 /// A static dungeon-floor prop as a snapshot entity (DG-3b crude render — walls,
 /// doors, exits, etc. mapped onto existing client tags until DG-6b).
-/// The middle of a cell, nudged away from the walls beside it (DG-11): creatures drawn
-/// round the centre of such a cell would stand partly inside the stone.
-fn off_the_walls(grid: &meld_dungeon_content::Grid, x: usize, y: usize) -> Position {
-    const NUDGE: f64 = 0.25;
-    let wall = |dx: i64, dy: i64| {
-        let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-        nx >= 0
-            && ny >= 0
-            && (nx as usize) < grid.width
-            && (ny as usize) < grid.height
-            && grid.at(nx as usize, ny as usize).tile == Tile::Wall
-    };
-    let push = |low: bool, high: bool| NUDGE * (f64::from(u8::from(low)) - f64::from(u8::from(high)));
-    Position::new(
-        x as f64 + 0.5 + push(wall(-1, 0), wall(1, 0)),
-        y as f64 + 0.5 + push(wall(0, -1), wall(0, 1)),
-    )
-}
-
 fn dungeon_prop(entity_id: String, position: Position, tag: &str) -> wm::SnapshotEntity {
     wm::SnapshotEntity {
         entity_id,
@@ -3449,6 +3432,72 @@ impl WorldActor {
         })
     }
 
+    /// Move every delve pack one tick and start the fights the ones that reached a player
+    /// hold (DG-19). A player in a fight, or just out of one, is neither seen nor touched.
+    fn step_delve_packs(&mut self, now: u64, dt: f64) -> Vec<Outgoing> {
+        let w = &self.balance.worldgen;
+        let cfg = meld_dungeon_run::PackStep {
+            wander_speed: w.delve_pack_wander_speed,
+            chase_speed: w.delve_pack_chase_speed,
+            leash: w.delve_pack_leash_tiles,
+            chase_leash: w.delve_pack_chase_leash_tiles,
+            sight: w.delve_pack_sight_tiles,
+            rest_ticks: w.delve_pack_rest_ticks,
+        };
+        let touch = w.delve_pack_touch_tiles;
+        let wall = now_ms();
+        let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.def().delve).map(|(k, _)| *k).collect();
+        let mut fights: Vec<(String, u64, String, bool, usize)> = Vec::new();
+        for key in keys {
+            let frozen: HashSet<String> = self
+                .battles
+                .iter()
+                .filter_map(|b| b.dungeon.as_ref())
+                .filter(|db| db.key == key)
+                .map(|db| db.cleared_id.clone())
+                .collect();
+            let free: Vec<(String, usize, Position)> = self.dungeons[&key]
+                .occupants()
+                .filter(|(pid, _)| {
+                    self.battle_of_player(pid).is_none()
+                        && !self.battle_immune_until.get(*pid).is_some_and(|until| *until > wall)
+                })
+                .map(|(pid, o)| (pid.clone(), o.floor, o.pos))
+                .collect();
+            let quarry: Vec<meld_dungeon_run::Quarry> = free
+                .iter()
+                .map(|(pid, floor, pos)| {
+                    let p = self.perks_for(pid);
+                    let sight_mult = f64::from(p.phoenix_guard_aggro_mult.min(p.iron_hull_aggro_mult));
+                    meld_dungeon_run::Quarry { floor: *floor, pos: *pos, sight_mult }
+                })
+                .collect();
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            d.step_packs(now, dt, &cfg, &quarry, &frozen);
+            let mut taken: HashSet<String> = frozen;
+            for (pid, floor, pos) in &free {
+                if let Some((id, body)) = d.pack_touching(*floor, *pos, touch) {
+                    if taken.insert(id.clone()) {
+                        fights.push((pid.clone(), key, id.clone(), body.hunting, *floor));
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (pid, key, id, hunting, floor) in fights {
+            let Some(d) = self.dungeons.get(&key) else { continue };
+            let Some(ObjectKind::Spawn { count }) = d.def().objects.get(&id) else { continue };
+            let (count, biome, eff) = (*count, d.def().floor_biome(floor).to_string(), d.effective_distance(floor));
+            let opening = if hunting { meld_battle::Opening::Ambush } else { meld_battle::Opening::Rolled };
+            out.extend(self.start_dungeon_battle(
+                &pid,
+                key,
+                DungeonFight { cleared_id: &id, boss_kind: None, count, biome: &biome, eff_dist: eff, floor, opening },
+            ));
+        }
+        out
+    }
+
     /// Beaten delve packs get up again once their time is out (DG-11).
     fn respawn_delve_packs(&mut self, now: u64) {
         let after = self.balance.worldgen.delve_respawn_secs * 1000;
@@ -3756,6 +3805,7 @@ impl WorldActor {
                         biome: &biome,
                         eff_dist: eff,
                         floor: final_floor,
+                        opening: meld_battle::Opening::Rolled,
                     },
                 );
             }
@@ -3763,7 +3813,9 @@ impl WorldActor {
             // it is cleared — the same shape as the boss above, which is the point: a
             // dungeon could previously place a boss and nothing else, so "a fight guards
             // this door" and "a BOSS guards this door" were the same sentence.
-            let spawn = self.dungeons.get(&key).filter(|_| !held).and_then(|d| {
+            // A delve's packs move, so their touch is checked every tick in
+            // `step_delve_packs`, not only when the party enters a cell.
+            let spawn = self.dungeons.get(&key).filter(|_| !held && !delve).and_then(|d| {
                 let id = foe_here(d, false)?;
                 match d.def().objects.get(&id) {
                     Some(ObjectKind::Spawn { count }) => Some((id, *count)),
@@ -3785,6 +3837,7 @@ impl WorldActor {
                         biome: &biome,
                         eff_dist: eff,
                         floor: final_floor,
+                        opening: meld_battle::Opening::Rolled,
                     },
                 );
             }
@@ -4073,8 +4126,10 @@ impl WorldActor {
                             // invisible mandatory encounter is worse than none.
                             Some(ObjectKind::Spawn { count }) if !d.is_active(id) => {
                                 let n = (*count).max(1) as usize;
-                                // A delve's guards stand out from any wall beside them.
-                                let pos = if def.delve { off_the_walls(grid, x, y) } else { pos };
+                                let pos = match d.pack(id) {
+                                    Some(body) if def.delve => body.pos,
+                                    _ => pos,
+                                };
                                 // A delve shows one monster for the whole group: its
                                 // strongest, so the level on its plate promises no less
                                 // than the fight holds.
@@ -4796,7 +4851,7 @@ impl WorldActor {
     /// mechanics via `boss_kind`). Tagged with dungeon context so `finish_dungeon_battle`
     /// unlocks the boss-gated chest on victory / cleans up on defeat.
     fn start_dungeon_battle(&mut self, pid: &str, key: u64, fight: DungeonFight<'_>) -> Vec<Outgoing> {
-        let DungeonFight { cleared_id, boss_kind, count, biome, eff_dist, floor } = fight;
+        let DungeonFight { cleared_id, boss_kind, count, biome, eff_dist, floor, opening } = fight;
         let seed = now_ms();
         let balance = self.balance.clone();
         let bonuses = self.gear_bonuses.clone();
@@ -4981,8 +5036,9 @@ impl WorldActor {
             // A DUNGEON BOSS is fought through a door you opened: nobody chose the moment
             // out from under anybody, so it rolls like any other fight. It must not be an
             // ambush in particular — a boss on a full gauge before the party has drawn
-            // breath is the free-turn case the roll cap exists to prevent.
-            meld_battle::Opening::Rolled,
+            // breath is the free-turn case the roll cap exists to prevent. Only a delve
+            // pack that ran the party down ambushes (DG-19).
+            opening,
         );
         let battle_ref = battle;
         let slot = BattleSlot {
@@ -5028,7 +5084,7 @@ impl WorldActor {
                     your_combatant_ids: yours,
                     triggered_by: Some(pid.to_string()),
                     spectating: false,
-                    opening: meld_battle::Opening::Rolled.wire().to_string(),
+                    opening: opening.wire().to_string(),
                 },
             ));
         }
@@ -11964,6 +12020,7 @@ impl WorldActor {
         let mut out = Vec::new();
         let mut effects: Vec<WorldEffect> = std::mem::take(&mut self.pending_effects);
         out.extend(self.tick_floor_goals(now, &mut effects));
+        out.extend(self.step_delve_packs(now, dt));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure
         // functions of `(seed, tick)` on both sides, so the only thing that has to cross
@@ -17610,6 +17667,8 @@ mod delve_tests {
         }))
         .expect("move intent");
         let _ = w.dungeon_move("p1", &intent);
+        // A delve pack's touch is checked on the tick, since the pack moves too (DG-19).
+        let _ = w.step_delve_packs(1, 0.1);
     }
 
     /// The first pack on `floor`, by position.
@@ -17682,6 +17741,33 @@ mod delve_tests {
         assert_eq!(results[1].1, (solo + 1).min(8), "two players add one monster");
         assert_eq!(results[2].1, (solo + 3).min(8), "four players add three");
         assert!(results.iter().all(|(_, _, c)| *c == base), "pay is for the group as drawn");
+    }
+
+    /// A pack that sees a player runs them down, and the fight it starts is an ambush
+    /// (DG-19); a player still shaking off the last fight is left alone.
+    #[test]
+    fn a_pack_that_runs_you_down_ambushes_you() {
+        let (mut w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let home = w.dungeons[&key].pack(&{
+            let def = w.dungeons[&key].def();
+            def.placements.iter().find(|p| p.floor == 0 && (p.x, p.y) == (x, y)).unwrap().id.clone()
+        }).unwrap().home;
+        let stand = [(-3.0, 0.0), (3.0, 0.0), (0.0, -3.0), (0.0, 3.0)]
+            .into_iter()
+            .map(|(dx, dy)| Position::new(home.x + dx, home.y + dy))
+            .find(|p| w.dungeons[&key].walkable(0, *p))
+            .expect("open floor near the pack");
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+        w.battle_immune_until.insert("p1".into(), now_ms() + 60_000);
+        for now in 1..40 {
+            assert!(w.step_delve_packs(now, 0.1).is_empty(), "a fight with a player who just left one");
+        }
+        w.battle_immune_until.clear();
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+        let started = (40..100).map(|now| w.step_delve_packs(now, 0.1)).find(|out| !out.is_empty());
+        let started = started.expect("the pack never reached the player");
+        assert!(started.iter().any(|m| m.payload.get().contains(r#""opening":"ambush""#)), "not an ambush");
     }
 
     #[test]

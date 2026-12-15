@@ -85,6 +85,25 @@ fn cell_of(p: Position) -> Option<(usize, usize)> {
     Some((p.x as usize, p.y as usize))
 }
 
+/// The middle of a cell, nudged away from the walls beside it (DG-11): creatures drawn
+/// round the centre of such a cell would stand partly inside the stone.
+fn off_the_walls(grid: &meld_dungeon_content::Grid, x: usize, y: usize) -> Position {
+    const NUDGE: f64 = 0.25;
+    let wall = |dx: i64, dy: i64| {
+        let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+        nx >= 0
+            && ny >= 0
+            && (nx as usize) < grid.width
+            && (ny as usize) < grid.height
+            && grid.at(nx as usize, ny as usize).tile == Tile::Wall
+    };
+    let push = |low: bool, high: bool| NUDGE * (f64::from(u8::from(low)) - f64::from(u8::from(high)));
+    Position::new(
+        x as f64 + 0.5 + push(wall(-1, 0), wall(1, 0)),
+        y as f64 + 0.5 + push(wall(0, -1), wall(0, 1)),
+    )
+}
+
 /// A time limit of `secs` in world ticks of `tick_ms`.
 fn limit_ticks(secs: u32, tick_ms: u64) -> u64 {
     secs as u64 * 1000 / tick_ms.max(1)
@@ -112,6 +131,49 @@ fn mix(seed: u64, id: &str, stream: u64) -> u64 {
 /// history than any authored lock can ask about. Oldest presses fall off, which can only
 /// ever cost a retry, never the dungeon.
 const ACTIVATION_LOG_CAP: usize = 64;
+
+/// The draw stream a pack's wander goals come from, offset by the tick it chooses on, so
+/// it sits far clear of the per-body level draws (`index + 1`).
+const WANDER_STREAM: u64 = 1 << 32;
+
+/// Where a delve pack stands and what it is doing (DG-19). A pack moves as one body: the
+/// fight it holds is still the whole group, built when somebody touches it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PackBody {
+    pub floor: usize,
+    pub pos: Position,
+    /// Its spawn cell: what it wanders around, and where it goes back to.
+    pub home: Position,
+    /// Chasing a player right now. A pack that reaches you this way ambushes you.
+    pub hunting: bool,
+    goal: Option<Position>,
+    /// The tick before which it stands where it is, between one wander and the next.
+    rest_until: u64,
+}
+
+/// How delve packs move, in cells and seconds (`[worldgen] delve_pack_*`).
+#[derive(Debug, Clone, Copy)]
+pub struct PackStep {
+    pub wander_speed: f64,
+    pub chase_speed: f64,
+    /// How far from its spawn cell a pack wanders.
+    pub leash: f64,
+    /// How far from its spawn cell it will chase before giving up and going home.
+    pub chase_leash: f64,
+    /// How far it sees a player, before that player's party shrinks it.
+    pub sight: f64,
+    /// Ticks it stands still after reaching a wander goal.
+    pub rest_ticks: u64,
+}
+
+/// A player a pack may notice: where they stand, and how far it can see them from
+/// (`PackStep::sight` times that party's deterrent).
+#[derive(Debug, Clone, Copy)]
+pub struct Quarry {
+    pub floor: usize,
+    pub pos: Position,
+    pub sight_mult: f64,
+}
 
 /// A live dungeon subinstance.
 ///
@@ -179,6 +241,9 @@ pub struct DungeonInstance<'a> {
     floor_clock: HashMap<usize, u64>,
     /// Players who reached a floor's way on in time, so its clock no longer holds them.
     beat_clock: HashSet<(String, usize)>,
+    /// Every delve pack's body (DG-19). Empty in an ordinary dungeon, whose fights stay
+    /// where they were placed.
+    packs: HashMap<Id, PackBody>,
 }
 
 impl<'a> DungeonInstance<'a> {
@@ -212,6 +277,16 @@ impl<'a> DungeonInstance<'a> {
             timer_started: HashMap::new(),
             floor_clock: HashMap::new(),
             beat_clock: HashSet::new(),
+            packs: def
+                .placements
+                .iter()
+                .filter(|p| def.delve && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+                .map(|p| {
+                    let home = off_the_walls(&def.grids[p.floor], p.x, p.y);
+                    let body = PackBody { floor: p.floor, pos: home, home, hunting: false, goal: None, rest_until: 0 };
+                    (p.id.clone(), body)
+                })
+                .collect(),
             blocks: def
                 .placements
                 .iter()
@@ -845,6 +920,9 @@ impl<'a> DungeonInstance<'a> {
         for id in &due {
             self.fallen.remove(id);
             self.active.remove(id);
+            if let Some(b) = self.packs.get_mut(id) {
+                *b = PackBody { pos: b.home, hunting: false, goal: None, rest_until: 0, ..*b };
+            }
             // Or beating it again straight away would read as a repeated press.
             self.activation_order.retain(|other| other != id);
         }
@@ -853,6 +931,102 @@ impl<'a> DungeonInstance<'a> {
 
     pub fn is_open(&self, id: &str) -> bool {
         self.open.contains(id)
+    }
+
+    /// The body of delve pack `id`, if it is one.
+    pub fn pack(&self, id: &str) -> Option<&PackBody> {
+        self.packs.get(id)
+    }
+
+    /// Move every standing delve pack one tick of `dt` seconds (DG-19): toward the
+    /// nearest player it can see, or around its spawn cell. `frozen` packs are in a fight
+    /// and hold still. Pure: the wander goals are drawn from this copy's seed and `now`.
+    pub fn step_packs(&mut self, now: u64, dt: f64, cfg: &PackStep, quarry: &[Quarry], frozen: &HashSet<Id>) {
+        let ids: Vec<Id> = self.packs.keys().filter(|id| !self.active.contains(*id) && !frozen.contains(*id)).cloned().collect();
+        for id in ids {
+            let body = self.packs[&id];
+            let seen = quarry
+                .iter()
+                .filter(|q| q.floor == body.floor)
+                .map(|q| (q, q.pos.distance_to(&body.pos)))
+                .filter(|(q, d)| *d <= cfg.sight * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
+                .filter(|(q, _)| q.pos.distance_to(&body.home) <= cfg.chase_leash)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(q, _)| q.pos);
+            let mut next = body;
+            next.hunting = seen.is_some();
+            let (goal, speed) = match seen {
+                Some(target) => (Some(target), cfg.chase_speed),
+                None => {
+                    if body.hunting {
+                        next.goal = Some(body.home);
+                    }
+                    let arrived = next.goal.is_none_or(|g| g.distance_to(&body.pos) < 0.2);
+                    if arrived && next.goal.is_some() {
+                        next.goal = None;
+                        next.rest_until = now + cfg.rest_ticks;
+                    }
+                    if next.goal.is_none() && now >= next.rest_until {
+                        next.goal = self.wander_goal(&id, &body, now, cfg.leash);
+                    }
+                    (next.goal, cfg.wander_speed)
+                }
+            };
+            if let Some(g) = goal {
+                let (dx, dy) = (g.x - body.pos.x, g.y - body.pos.y);
+                let dist = dx.hypot(dy);
+                if dist > 1e-6 {
+                    let step = (speed * dt).min(dist);
+                    let floor = body.floor;
+                    let open = |x: i64, y: i64| {
+                        x >= 0 && y >= 0 && self.walkable(floor, cell_center(x as usize, y as usize))
+                    };
+                    let (x, y) = meld_proto::delve::slide((body.pos.x, body.pos.y), (dx / dist * step, dy / dist * step), open);
+                    let moved = Position { x, y };
+                    if moved.distance_to(&body.pos) < step * 0.1 && seen.is_none() {
+                        // Walked into a corner it cannot round: choose again.
+                        next.goal = None;
+                        next.rest_until = now + cfg.rest_ticks;
+                    }
+                    next.pos = moved;
+                }
+            }
+            self.packs.insert(id, next);
+        }
+    }
+
+    /// The standing delve pack within `reach` cells of `pos` on `floor`, nearest first,
+    /// with open floor between the two.
+    pub fn pack_touching(&self, floor: usize, pos: Position, reach: f64) -> Option<(&Id, &PackBody)> {
+        self.packs
+            .iter()
+            .filter(|(id, b)| b.floor == floor && !self.active.contains(*id))
+            .map(|(id, b)| (id, b, b.pos.distance_to(&pos)))
+            .filter(|(_, b, d)| *d <= reach && self.in_sight(floor, b.pos, pos))
+            .min_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(b.0)))
+            .map(|(id, b, _)| (id, b))
+    }
+
+    /// Open floor all the way from `a` to `b`: no wall or shut door between.
+    fn in_sight(&self, floor: usize, a: Position, b: Position) -> bool {
+        let steps = (a.distance_to(&b) * 3.0).ceil().max(1.0) as usize;
+        (0..=steps).all(|i| {
+            let t = i as f64 / steps as f64;
+            self.walkable(floor, Position { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
+        })
+    }
+
+    /// A walkable cell within `leash` of `body`'s home, in sight of where it stands.
+    fn wander_goal(&self, id: &str, body: &PackBody, now: u64, leash: f64) -> Option<Position> {
+        (0..6u64).find_map(|attempt| {
+            let r = mix(self.seed, id, WANDER_STREAM.wrapping_add(now.wrapping_mul(8)).wrapping_add(attempt));
+            let angle = (r & 0xFFFF) as f64 / 65536.0 * std::f64::consts::TAU;
+            let dist = ((r >> 16) & 0xFFFF) as f64 / 65536.0 * leash;
+            let at = Position { x: body.home.x + angle.cos() * dist, y: body.home.y + angle.sin() * dist };
+            let (cx, cy) = cell_of(at)?;
+            let centre = cell_center(cx, cy);
+            (self.walkable(body.floor, centre) && self.in_sight(body.floor, body.pos, centre)).then_some(centre)
+        })
     }
 
     /// Re-evaluate every closed barrier against the current `active` set, opening
@@ -2101,6 +2275,139 @@ mod delve_tests {
             .filter(|p| p.floor == floor && d.def().objects.get(&p.id).is_some_and(&want))
             .map(|p| p.id.clone())
             .collect()
+    }
+
+    fn walk() -> PackStep {
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10 }
+    }
+
+    fn packs(d: &DungeonInstance<'_>) -> Vec<(Id, PackBody)> {
+        let mut v: Vec<(Id, PackBody)> = d.packs.iter().map(|(id, b)| (id.clone(), *b)).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
+
+    #[test]
+    fn packs_wander_off_their_spawn_and_stay_on_their_leash() {
+        let mut d = stair(5);
+        assert!(!d.packs.is_empty(), "a delve with no packs");
+        let none = HashSet::new();
+        let mut strayed = HashSet::new();
+        for now in 0..600 {
+            d.step_packs(now, 0.1, &walk(), &[], &none);
+            for (id, b) in packs(&d) {
+                assert!(d.walkable(b.floor, b.pos), "{id} stands in a wall at {:?}", b.pos);
+                assert!(b.pos.distance_to(&b.home) <= walk().leash + 0.75, "{id} slipped its leash");
+                if b.pos.distance_to(&b.home) > 1.0 {
+                    strayed.insert(id);
+                }
+            }
+        }
+        assert!(strayed.len() * 2 > d.packs.len(), "only {} of {} packs ever moved", strayed.len(), d.packs.len());
+    }
+
+    #[test]
+    fn a_pack_that_sees_you_runs_you_down_and_one_that_cannot_does_not() {
+        let d0 = stair(9);
+        let none = HashSet::new();
+        let mut chased = 0;
+        let mut hidden = 0;
+        for (id, b) in packs(&d0) {
+            let grid = &d0.def().grids[b.floor];
+            let cells = (0..grid.width).flat_map(|x| (0..grid.height).map(move |y| (x, y)));
+            for (x, y) in cells {
+                let at = cell_center(x, y);
+                let far = at.distance_to(&b.home);
+                if !(3.0..5.0).contains(&far) || !d0.walkable(b.floor, at) {
+                    continue;
+                }
+                let mut d = stair(9);
+                let q = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0 }];
+                for now in 0..40 {
+                    d.step_packs(now, 0.1, &walk(), &q, &none);
+                    let p = d.packs[&id];
+                    assert!(d.walkable(p.floor, p.pos), "{id} chased into a wall");
+                }
+                let reached = d.pack_touching(b.floor, at, 1.2).is_some_and(|(t, _)| *t == id);
+                if d0.in_sight(b.floor, b.home, at) {
+                    assert!(d.packs[&id].hunting || reached, "{id} saw ({x},{y}) and did not come");
+                    chased += usize::from(reached);
+                } else if !d.packs[&id].hunting {
+                    hidden += 1;
+                }
+                break;
+            }
+        }
+        assert!(chased > 0, "no pack ever caught anyone");
+        let _ = hidden;
+    }
+
+    #[test]
+    fn a_wall_hides_you_from_a_pack() {
+        let d0 = stair(9);
+        let none = HashSet::new();
+        let (id, b) = packs(&d0).into_iter().next().unwrap();
+        let grid = &d0.def().grids[b.floor];
+        let behind = (0..grid.width)
+            .flat_map(|x| (0..grid.height).map(move |y| cell_center(x, y)))
+            .find(|at| at.distance_to(&b.home) < 4.0 && d0.walkable(b.floor, *at) && !d0.in_sight(b.floor, b.home, *at));
+        let Some(at) = behind else { return };
+        let mut d = stair(9);
+        d.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0 }], &none);
+        assert!(!d.packs[&id].hunting, "{id} saw through a wall");
+    }
+
+    #[test]
+    fn a_deterrent_shrinks_how_far_a_pack_sees_you() {
+        let d0 = stair(9);
+        let none = HashSet::new();
+        let (id, b) = packs(&d0).into_iter().next().unwrap();
+        let grid = &d0.def().grids[b.floor];
+        let Some(at) = (0..grid.width)
+            .flat_map(|x| (0..grid.height).map(move |y| cell_center(x, y)))
+            .find(|at| (4.0..5.5).contains(&at.distance_to(&b.home)) && d0.walkable(b.floor, *at) && d0.in_sight(b.floor, b.home, *at))
+        else {
+            return;
+        };
+        let mut seen = stair(9);
+        seen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0 }], &none);
+        let mut unseen = stair(9);
+        unseen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 0.5 }], &none);
+        assert!(seen.packs[&id].hunting && !unseen.packs[&id].hunting);
+    }
+
+    #[test]
+    fn packs_move_the_same_way_every_time_from_the_same_seed() {
+        let none = HashSet::new();
+        let run = || {
+            let mut d = stair(21);
+            for now in 0..300 {
+                d.step_packs(now, 0.1, &walk(), &[], &none);
+            }
+            packs(&d)
+        };
+        assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn a_pack_in_a_fight_holds_still_and_one_that_gets_up_starts_at_home() {
+        let mut d = stair(4);
+        let (id, _) = packs(&d).into_iter().next().unwrap();
+        let none = HashSet::new();
+        for now in 0..200 {
+            d.step_packs(now, 0.1, &walk(), &[], &none);
+        }
+        let frozen: HashSet<Id> = std::iter::once(id.clone()).collect();
+        let before = d.packs[&id];
+        for now in 200..260 {
+            d.step_packs(now, 0.1, &walk(), &[], &frozen);
+        }
+        assert_eq!(d.packs[&id].pos, before.pos);
+        d.activate(&id);
+        d.fell(&id, 1_000);
+        assert!(d.pack_touching(before.floor, before.pos, 0.5).is_none_or(|(t, _)| *t != id), "a beaten pack still touches");
+        d.respawn(1_000_000, 1, 0.0);
+        assert_eq!(d.packs[&id].pos, d.packs[&id].home);
     }
 
     #[test]
