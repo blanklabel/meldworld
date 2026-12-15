@@ -173,7 +173,7 @@ fn spawn_tutorial_tip_card(p: &mut ChildSpawnerCommands) {
     p.spawn(glass::text("The way out", 20.0, glass::TITLE));
     p.spawn(glass::divider());
     p.spawn(glass::text(
-        "The Long Stair [8] is the way out of town: a delve, floor by floor, deeper and harder as you go. The Threshold to the north leads to world mode, which is not open yet.",
+        "The Sunken Garden [9] is your first delve: short and gentle, and where you earn a second hero, the Hunter and the Resonant. The Long Stair [8] goes deeper and harder. The Threshold to the north leads to world mode, which is not open yet.",
         14.0,
         glass::TEXT,
     ));
@@ -184,7 +184,7 @@ fn spawn_gotit_card(p: &mut ChildSpawnerCommands) {
     p.spawn(glass::text("You're all set", 20.0, glass::TITLE));
     p.spawn(glass::divider());
     p.spawn(glass::text(
-        "Explore town, then take The Long Stair whenever you're ready to delve.",
+        "Explore town, then take The Sunken Garden whenever you're ready to delve.",
         14.0,
         glass::TEXT,
     ));

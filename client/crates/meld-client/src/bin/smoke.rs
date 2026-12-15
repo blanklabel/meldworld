@@ -88,6 +88,7 @@ fn main() {
                         // whole loop from a fresh account, which has reached nowhere else.
                         hub: None,
                         dungeon_mode: false,
+                        delve: None,
                     });
                 }
                 ServerMsg::RunStarted { .. } => {

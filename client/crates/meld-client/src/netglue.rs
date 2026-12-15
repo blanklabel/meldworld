@@ -382,11 +382,12 @@ pub(crate) fn pump_net(
                     announce.tutorial_run.step = None;
                 }
             }
-            ServerMsg::LobbyState { code, host, members, seed, dungeon_mode } => {
+            ServerMsg::LobbyState { code, host, members, seed, dungeon_mode, delve } => {
                 lobby.in_lobby = true;
                 lobby.code = code;
                 lobby.seed = seed;
                 lobby.dungeon_mode = dungeon_mode;
+                lobby.delve = delve;
                 lobby.my_ready = members
                     .iter()
                     .find(|(id, _, _)| id == &session.player_id)

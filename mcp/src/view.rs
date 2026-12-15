@@ -63,6 +63,8 @@ pub fn look(s: &State) -> String {
         .entities
         .iter()
         .filter(|e| e.id != s.player_id)
+        // A delve floor sends every wall cell, and sixteen of them is the whole list.
+        .filter(|e| !e.state.starts_with("obstacle:dungeon_wall"))
         .map(|e| (e.dist_to(s.pos), e))
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));

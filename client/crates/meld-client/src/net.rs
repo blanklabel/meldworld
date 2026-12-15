@@ -29,7 +29,13 @@ pub const GUEST_PASSWORD: &str = "meld-guest-password";
 pub enum ClientCmd {
     Connect { username: String, password: String },
     /// Enter the maze with the built party (one class key per hero slot).
-    EnterMaze { party: Vec<String>, tutorial: bool, hub: Option<String>, dungeon_mode: bool },
+    EnterMaze {
+        party: Vec<String>,
+        tutorial: bool,
+        hub: Option<String>,
+        dungeon_mode: bool,
+        delve: Option<String>,
+    },
     Move { dx: f64, dy: f64 },
     /// Battle commands. `actor` is which of the player's heroes acts; `target` is the
     /// chosen combatant (an enemy for Attack/offensive Skill, an ally for a
@@ -103,7 +109,7 @@ pub enum ClientCmd {
     /// immediately (unlike the Vault's HTTP equip, which is next-dive-only).
     EquipLoot { gear_id: String, hero_slot: Option<i32> },
     /// Co-op lobby.
-    LobbyCreate { party: Vec<String>, seed: Option<u64>, dungeon_mode: bool },
+    LobbyCreate { party: Vec<String>, seed: Option<u64>, dungeon_mode: bool, delve: Option<String> },
     LobbyJoin { code: String, party: Vec<String> },
     LobbyReady { ready: bool },
     LobbyStart,
@@ -1010,6 +1016,7 @@ pub enum ServerMsg {
         seed: Option<u64>,
         /// DG-12 — the group is going down a delve rather than into the world.
         dungeon_mode: bool,
+        delve: Option<String>,
     },
     /// FS-5 — the world's tick, restated periodically so the client's own estimate of
     /// the clock cannot drift. Everything about the sky is derived from it locally.
@@ -2251,7 +2258,7 @@ impl Inner {
             // The client's direct enter is always a solo (private) dive; co-op
             // goes through the lobby. (Bot tests that want grouping send raw JSON
             // without `solo`.)
-            ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode } => self.send_env(
+            ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode, delve } => self.send_env(
                 wr::EnterMaze::TYPE,
                 json!({
                     "party": party,
@@ -2259,6 +2266,7 @@ impl Inner {
                     "tutorial": tutorial,
                     "hub": hub,
                     "dungeon_mode": dungeon_mode,
+                    "delve": delve,
                 }),
             ),
             ClientCmd::Move { dx, dy } => {
@@ -2435,9 +2443,9 @@ impl Inner {
                 wr::EquipLoot::TYPE,
                 json!({ "gear_id": gear_id, "hero_slot": hero_slot }),
             ),
-            ClientCmd::LobbyCreate { party, seed, dungeon_mode } => self.send_env(
+            ClientCmd::LobbyCreate { party, seed, dungeon_mode, delve } => self.send_env(
                 wl::Create::TYPE,
-                json!({ "party": party, "seed": seed, "dungeon_mode": dungeon_mode }),
+                json!({ "party": party, "seed": seed, "dungeon_mode": dungeon_mode, "delve": delve }),
             ),
             ClientCmd::LobbyJoin { code, party } => {
                 self.send_env(wl::Join::TYPE, json!({ "code": code, "party": party }))
@@ -3271,6 +3279,7 @@ impl Inner {
                     members,
                     seed: raw.payload["seed"].as_u64(),
                     dungeon_mode: raw.payload["dungeon_mode"].as_bool().unwrap_or(false),
+                    delve: raw.payload["delve"].as_str().map(String::from),
                 });
             }
             // FS-5 — the world clock, restated. The whole sky is derived from it.

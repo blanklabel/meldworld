@@ -115,6 +115,9 @@ fn tool_schemas() -> Value {
                     "end_fight_at": { "type": "number", "description": "DEV: place the END FIGHT at this distance instead of d3200. Must exceed the hub safe radius (13)." },
                     "biome": { "type": "string", "description": "DEV: pin every section to one biome (forest, desert, ashfall, tundra, mire)." },
                     "ward": { "type": "string", "description": "DEV: dress the gear set with an elemental ward (FIRE, ICE, MIND, …) — what a prepared party brings. Armour WEIGHT only answers slash/blunt/pierce." },
+                    "delve": { "type": "string", "description": "Go down this delve in dungeon mode (long_stair, sunken_garden) instead of diving into the world." },
+                    "unlocks": { "type": "array", "items": { "type": "string" },
+                                 "description": "The account's unlocks beyond the Explorer (party_slot_2, class_hunter, …). Omit to own everything; [] is a brand-new account, which fields one Explorer and earns the rest in play." },
                     "potions": { "type": "integer", "description": "DEV: deal this many salves AND elixirs into the pouches instead of the 3/1 starting kit — a party that shopped before diving. A salve heals 40% of max HP." }
                 }
             }
@@ -131,6 +134,7 @@ fn tool_schemas() -> Value {
                 "type": "object",
                 "properties": {
                     "toward": { "type": "string", "description": "An entity id from look. Steering re-aims each tick, so a roaming creature is still caught." },
+                    "at": { "type": "array", "items": { "type": "number" }, "description": "A spot [x, y] to walk straight to — a delve floor's cells are one unit each." },
                     "dir": { "type": "string", "description": "A compass heading (e, ne, n, nw, w, sw, s, se) when you just want to explore. East is outward." },
                     "max_ms": { "type": "integer", "description": "Walking budget in ms (default 8000, max 120000)." }
                 }
@@ -252,6 +256,12 @@ async fn call(game: &mut Option<Session>, name: &str, args: &Value) -> Result<St
         boot.potions = args["potions"].as_i64().map(|v| v as i32);
         boot.ward = args["ward"].as_str().map(|w| w.to_uppercase());
         boot.dungeon = args["dungeon"].as_str().map(String::from);
+        boot.delve = args["delve"].as_str().map(String::from);
+        boot.unlocks = args["unlocks"].as_array().map(|a| {
+            a.iter()
+                .filter_map(|u| u.as_str().map(String::from))
+                .collect()
+        });
         // Drop the old game FIRST: its server is holding a port and a game loop, and two
         // live sessions would both be reading the process-global MELD_* overrides.
         *game = None;
@@ -374,13 +384,24 @@ fn tail(log: &[String]) -> String {
 async fn walk(s: &Session, args: &Value) -> Result<String, String> {
     let budget = Duration::from_millis(args["max_ms"].as_u64().unwrap_or(8000).min(120_000));
     let toward = args["toward"].as_str().map(String::from);
+    let at = args["at"]
+        .as_array()
+        .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
     let steer = match (&toward, args["dir"].as_str()) {
         (Some(id), _) => Steer::Toward(id.clone()),
+        (None, _) if at.is_some() => {
+            let (x, y) = at.unwrap_or_default();
+            Steer::At(x, y)
+        }
         (None, Some(d)) => {
             let (x, y) = compass(d).ok_or_else(|| format!("'{d}' is not a compass heading"))?;
             Steer::Dir(x, y)
         }
-        _ => return Err("walk needs `toward` (an entity id) or `dir` (a heading)".into()),
+        _ => {
+            return Err(
+                "walk needs `toward` (an entity id), `at` (a spot) or `dir` (a heading)".into(),
+            )
+        }
     };
     s.steer(steer);
     let target = toward.clone();
@@ -393,9 +414,10 @@ async fn walk(s: &Session, args: &Value) -> Result<String, String> {
             // 1.0: stopping at a comfortable-looking 4 units from a creature stops you
             // just short of the contact that starts the fight, and "walked at it and
             // nothing happened" is indistinguishable from a broken world.
-            match &target {
-                Some(id) => st.ent(id).is_some_and(|e| e.dist_to(st.pos) < 1.2),
-                None => false,
+            match (&target, at) {
+                (Some(id), _) => st.ent(id).is_some_and(|e| e.dist_to(st.pos) < 1.2),
+                (None, Some((x, y))) => (x - st.pos.0).hypot(y - st.pos.1) < 0.5,
+                (None, None) => false,
             }
         })
         .await;

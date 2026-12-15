@@ -578,6 +578,10 @@ fn main() {
                 .run_if(in_state(Screen::City)),
         )
         .add_systems(Update, city::stroll_city_folk.run_if(in_state(Screen::City)))
+        .add_systems(
+            Update,
+            city::send_a_new_account_down_the_first_delve.run_if(in_state(Screen::City)),
+        )
         // Onboarding: the town welcome tour. A separate call rather than folded into
         // the City tuple above, which is already at Bevy's practical flat-tuple ceiling.
         .add_systems(
@@ -1172,6 +1176,7 @@ struct LobbyData {
     my_ready: bool,
     /// Whether the group is going down a delve (DG-12), as the server reports it.
     dungeon_mode: bool,
+    delve: Option<String>,
 }
 
 // ------------------------------------------------------------- resources ---

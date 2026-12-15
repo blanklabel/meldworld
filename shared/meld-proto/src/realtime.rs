@@ -833,9 +833,13 @@ pub mod run {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub seed: Option<u64>,
         /// Start a dungeon-mode run (DG-12, CANON D26): the party goes straight into a
-        /// delve the server picks. Absent, the dive is into the world.
+        /// delve. Absent, the dive is into the world.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub dungeon_mode: bool,
+        /// Which delve a dungeon-mode run goes down (DG-21), by its content name. Absent,
+        /// or naming no delve, the server sends the party down the gentlest one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub delve: Option<String>,
     }
     impl Message for EnterMaze {
         const TYPE: &'static str = "run.enter_maze";
@@ -2152,6 +2156,9 @@ pub mod lobby {
         /// Settled at create time for the same reason as `seed`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub dungeon_mode: bool,
+        /// Which delve the group goes down (DG-21). Absent, the gentlest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub delve: Option<String>,
     }
     impl Message for Create {
         const TYPE: &'static str = "lobby.create";
@@ -2214,6 +2221,9 @@ pub mod lobby {
         /// The group is going down a delve (DG-12) rather than into the world.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub dungeon_mode: bool,
+        /// Which delve, when the host named one (DG-21).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub delve: Option<String>,
     }
     impl Message for State {
         const TYPE: &'static str = "lobby.state";

@@ -1,0 +1,79 @@
+//! The floors themselves are authored content (`meld-dungeon-content`), which the client
+//! does not have. This is the part both sides read: the name a delve goes by in town, and
+//! the rule that sends a new account to the gentle one first. `meld-dungeon-content` holds
+//! the two lists to each other, so a delve cannot ship without a row here.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Delve {
+    /// Its content name, which is what `run.enter_maze` carries.
+    pub key: &'static str,
+    pub name: &'static str,
+    /// What it is for, in a few words, for the district and the lobby.
+    pub purpose: &'static str,
+}
+
+pub const FIRST: &str = "sunken_garden";
+
+pub const DEEP: &str = "long_stair";
+
+pub const DELVES: &[Delve] = &[
+    Delve {
+        key: FIRST,
+        name: "The Sunken Garden",
+        purpose: "the first delve: earn your party here",
+    },
+    Delve {
+        key: DEEP,
+        name: "The Long Stair",
+        purpose: "ten floors, deeper and harder",
+    },
+];
+
+pub const FIRST_DELVE_EARNS: &[&str] = &["party_slot_2", "class_hunter", "class_resonant"];
+
+pub fn by_key(key: &str) -> Option<&'static Delve> {
+    DELVES.iter().find(|d| d.key == key)
+}
+
+/// Finished means owning everything it is built to earn, not having reached its bottom:
+/// a party that walked out at floor 3 still has the Resonant to come back for.
+pub fn first_delve_done(owned: &[String]) -> bool {
+    FIRST_DELVE_EARNS.iter().all(|k| owned.iter().any(|o| o == k))
+}
+
+pub fn steer(owned: &[String]) -> &'static str {
+    if first_delve_done(owned) {
+        DEEP
+    } else {
+        FIRST
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_account_is_sent_to_the_first_delve_until_it_has_what_it_offers() {
+        assert_eq!(steer(&["class_explorer".to_string()]), FIRST);
+        let mut owned = vec!["class_explorer".to_string()];
+        for k in FIRST_DELVE_EARNS {
+            assert_eq!(steer(&owned), FIRST, "still short of {k}");
+            owned.push(k.to_string());
+        }
+        assert_eq!(steer(&owned), DEEP);
+        assert!(first_delve_done(&owned));
+    }
+
+    #[test]
+    fn what_the_first_delve_earns_is_real_unlocks() {
+        for k in FIRST_DELVE_EARNS {
+            assert!(crate::unlocks::unlock(k).is_some(), "{k} is no unlock");
+        }
+    }
+
+    #[test]
+    fn both_named_delves_are_listed() {
+        assert!(by_key(FIRST).is_some() && by_key(DEEP).is_some());
+    }
+}
