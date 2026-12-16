@@ -788,6 +788,8 @@ pin_the_prey_drain = 0.45
 status_slow_mult = 0.5               # ATB fill mult while webbed/chilled/bound/…
 poison_dot_fraction = 0.05           # poison: max_hp fraction lost per victim turn
 burn_dot_fraction = 0.04             # burn: max_hp fraction lost per victim turn
+wasting_dot_fraction = 0.15          # wasting (DG-22): the same, until ANOTHER hero heals you. Above
+                                     # explorer_field_dressing_fraction, or a lone hero stalls it out
 basic_attack_weight = 3              # weight of the basic attack in every AI roll
 steal_chits_fraction = 0.10          # chit-steal: fraction of carried chits taken
 

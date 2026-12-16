@@ -639,7 +639,7 @@ impl Fighter {
 /// Whether a timed ability status is a damage-over-time (poison/burn) rather
 /// than an ATB-slowing bind (web/chill/bind).
 fn is_dot_status(name: &str) -> bool {
-    name == "poison" || name == "burn"
+    matches!(name, "poison" | "burn" | "wasting")
 }
 
 /// Which timed statuses actually SLOW the gauge. Named explicitly, because the gauge used
@@ -1104,6 +1104,7 @@ pub struct Battle {
     status_slow_mult: f64,
     poison_dot_fraction: f64,
     burn_dot_fraction: f64,
+    wasting_dot_fraction: f64,
     basic_attack_weight: i32,
     /// FS-4 raid bias, applied to a party-wide ability's roll weight and cooldown per party
     /// past the first. See `Fighter::raid_parties`.
@@ -1474,6 +1475,7 @@ impl Battle {
             status_slow_mult: balance.battle.status_slow_mult,
             poison_dot_fraction: balance.battle.poison_dot_fraction,
             burn_dot_fraction: balance.battle.burn_dot_fraction,
+            wasting_dot_fraction: balance.battle.wasting_dot_fraction,
             basic_attack_weight: balance.battle.basic_attack_weight,
             raid_wide_weight_per_party: balance.encounters.raid_wide_weight_per_party,
             raid_wide_cooldown_per_party: balance.encounters.raid_wide_cooldown_per_party,
@@ -4628,10 +4630,10 @@ impl Battle {
             if !self.fighters[i].alive {
                 break;
             }
-            let (frac, ty) = if name == "burn" {
-                (self.burn_dot_fraction, DamageType::Fire)
-            } else {
-                (self.poison_dot_fraction, DamageType::Poison)
+            let (frac, ty) = match name.as_str() {
+                "burn" => (self.burn_dot_fraction, DamageType::Fire),
+                "wasting" => (self.wasting_dot_fraction, DamageType::Shadow),
+                _ => (self.poison_dot_fraction, DamageType::Poison),
             };
             let raw = ((self.fighters[i].max_hp as f64) * frac).round() as i32;
             if raw > 0 {
@@ -4953,6 +4955,12 @@ impl Battle {
         }];
         let calmed = self.shake_off(actor_i, meld_proto::statuses::CLEARED_BY_HEALING);
         out.extend(calmed);
+        // The same side, because an absorbed hit heals too, and its "healer" is the enemy.
+        if self.active_actor.is_some_and(|healer| {
+            healer != actor_i && self.fighters[healer].kind == self.fighters[actor_i].kind
+        }) {
+            out.extend(self.shake_off(actor_i, meld_proto::statuses::CLEARED_BY_ANOTHERS_HEALING));
+        }
         out
     }
 
@@ -12311,6 +12319,32 @@ mod tests {
 
         let _ = battle.apply_heal(i, 50);
         assert!(!held(&battle).contains(&"frenzied".into()), "healing left the frenzy");
+    }
+
+    /// DG-22: a wasting is closed by a teammate's heal and by nothing a hero does for itself.
+    #[test]
+    fn only_a_teammates_heal_closes_a_wasting() {
+        let b = balance();
+        let mut battle = Battle::new(
+            "b".into(),
+            EncounterClass::Standard,
+            vec![player("a", 20), player("c", 20)],
+            vec![monster("m", 500, 1)],
+            &b,
+            42,
+        );
+        let [me, friend, foe] = ["a", "c", "m"].map(|id| battle.idx(id).unwrap());
+        battle.fighters[me].hp = 1;
+        battle.fighters[me].timed_statuses.push(("wasting".into(), u64::MAX));
+        for (healer, closes) in [(me, false), (foe, false), (friend, true)] {
+            battle.active_actor = Some(healer);
+            let _ = battle.apply_heal(me, 5);
+            assert_eq!(!battle.has(me, "wasting"), closes, "healed by {healer}");
+        }
+        assert!(
+            b.battle.wasting_dot_fraction > b.battle.explorer_field_dressing_fraction,
+            "a lone Explorer heals itself faster than the wound drains it"
+        );
     }
 
     /// A party where nobody can act is DEAD, not deadlocked. Paralysis skips the turn, so

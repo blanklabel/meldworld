@@ -432,6 +432,17 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
     }
 }
 
+/// The bite of a boss authored with `wasting = true` (DG-22): the fight that asks for a
+/// healer. It is added to that one boss rather than written into a kind's pool, so the same
+/// beast met anywhere else is unchanged.
+///
+/// Its weight is above every boss's rarest row, so it can never become what the boss answers
+/// an interruption with (`CN-7`).
+pub fn wasting_bite() -> MonsterAbility {
+    ability("wasting_bite", "Wasting Bite! An ally must heal it.", 4, 40, 0, 1, None,
+        vec![dmg(Attack, 0.5, Shadow, SingleEnemy), status("wasting", 60, SingleEnemy)])
+}
+
 /// What a named boss actually IS (FS-4). A boss overlays a host creature, and used
 /// to inherit that host's faction — so a Choirmother riding a forest beast fought as
 /// a beast. Lineage is the boss's own: it drives overworld skirmishing, battle
