@@ -55,11 +55,12 @@ pub enum Trigger {
     /// and one that gets easier as gear improves, which is the intended pull
     /// toward the loot chase.
     HeroesAtLevel { heroes: i32, level: i32 },
-    /// An elite creature is felled.
+    /// A champion is felled: an elite, a Gatekeeper, or a dungeon's boss.
     EliteFelled,
     /// A dungeon is entered for the first time.
     DungeonEntered,
-    /// The party survives an undead rite (an undead boss and its minions).
+    /// The party survives an undead rite (an undead boss and its minions), or beats an
+    /// undead boss in a dungeon.
     SurvivedUndeadRite,
     /// A dive is extracted successfully — you came back, and you brought the proof.
     Extracted,
@@ -183,7 +184,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         name: "Phoenix Guard",
         kind: UnlockKind::Class(CharacterClass::PhoenixGuard),
         trigger: Trigger::SurvivedUndeadRite,
-        trigger_text: "Survive an undead rite — a risen boss and its dead.",
+        trigger_text: "Survive an undead rite, or beat a risen boss in a dungeon.",
         banner: "The Order walks out of fires nothing else survives, and one of them saw you \
                  do it. A Phoenix Guard is the wall: the most HP and armour in the game, it \
                  soaks what was aimed at everyone else and burns undead ordinary steel barely \
@@ -232,7 +233,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         // people who have personally put down something that was going to reach the gate,
         // so this is the trigger it was waiting for.
         trigger: Trigger::EliteFelled,
-        trigger_text: "Fell a champion — an Elite, alone or with a party behind you.",
+        trigger_text: "Fell a champion: an Elite in the wild, or a dungeon's boss.",
         banner: "You closed a breach. The Wall Defense Force does not care where it \
                  happened. A Rift Drop-Trooper does not walk to the fight: it tears a hole \
                  in the world, steps out of reach entirely, and comes down on whatever it \
