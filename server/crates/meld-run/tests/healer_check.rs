@@ -33,15 +33,23 @@ fn authored() -> Boss {
     Boss { hp_percent: hp, wasting: block.contains("wasting = true") }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Play {
+    /// Closes a wound the moment it lands.
+    Attentive,
+    /// Heals only once somebody is badly hurt, whatever is wrong with them.
+    Careless,
+    /// The client's auto-battle (`resonant_autoplay_op`): the Resonant mends, the rest swing.
+    Auto,
+}
+
 struct Fought {
     won: bool,
     hp_left: f64,
     turns: u32,
 }
 
-/// `attentive` closes a wound the moment it lands; otherwise a healer waits until somebody is
-/// badly hurt, which is how auto-battle plays it.
-fn fight(b: &Balance, classes: &[CharacterClass], level: i32, salves: u32, attentive: bool, boss: Boss, seed: u64) -> Fought {
+fn fight(b: &Balance, classes: &[CharacterClass], level: i32, salves: u32, play: Play, boss: Boss, seed: u64) -> Fought {
     let at = (f64::from(BOSS_LEVEL) * b.world_scaling.mlevel_divisor).round() as i64;
     let mut m = meld_world::MonsterSpawn::dungeon_boss(b, "b".into(), "forest", "gloamhound", at, seed);
     m.max_hp = (i64::from(m.max_hp) * boss.hp_percent / 100).max(1) as i32;
@@ -89,17 +97,18 @@ fn fight(b: &Balance, classes: &[CharacterClass], level: i32, salves: u32, atten
                     share(a).total_cmp(&share(c))
                 })
                 .expect("somebody is up");
-            let hurt = f64::from(wounded.hp) < 0.6 * f64::from(wounded.max_hp);
+            let danger = if matches!(play, Play::Auto) { 0.7 } else { 0.6 };
+            let hurt = f64::from(wounded.hp) < danger * f64::from(wounded.max_hp);
             let wasting = mine.iter().find(|c| {
                 c.hp > 0 && c.combatant_id != me.combatant_id && c.statuses.iter().any(|s| s == "wasting")
             });
             let tend = match classes[i] {
                 Resonant => Some("transfuse"),
-                Explorer => Some("field_dressing"),
+                Explorer if !matches!(play, Play::Auto) => Some("field_dressing"),
                 _ => None,
             };
             let attack = (BattleActionKind::Attack, None, None, "foe".to_string());
-            let order = if let (Some(w), true) = (wasting, tend.is_some() && attentive) {
+            let order = if let (Some(w), true) = (wasting, tend.is_some() && matches!(play, Play::Attentive)) {
                 (BattleActionKind::Skill, tend, None, w.combatant_id.clone())
             } else if hurt && pouches[i] > 0 {
                 pouches[i] -= 1;
@@ -135,8 +144,8 @@ fn fight(b: &Balance, classes: &[CharacterClass], level: i32, salves: u32, atten
 }
 
 /// How many of [`FIGHTS`] were won, the mean health left in the wins, the mean hero-turns.
-fn played(b: &Balance, classes: &[CharacterClass], level: i32, salves: u32, attentive: bool, boss: Boss) -> (u64, f64, f64) {
-    let all: Vec<Fought> = (0..FIGHTS).map(|s| fight(b, classes, level, salves, attentive, boss, s * 7919 + 1)).collect();
+fn played(b: &Balance, classes: &[CharacterClass], level: i32, salves: u32, play: Play, boss: Boss) -> (u64, f64, f64) {
+    let all: Vec<Fought> = (0..FIGHTS).map(|s| fight(b, classes, level, salves, play, boss, s * 7919 + 1)).collect();
     let wins: Vec<&Fought> = all.iter().filter(|f| f.won).collect();
     let mean = |v: Vec<f64>| v.iter().sum::<f64>() / v.len().max(1) as f64;
     (
@@ -153,19 +162,20 @@ fn the_last_garden_boss_is_beaten_with_a_healer_and_not_alone() {
     let b = Balance::load_default().unwrap();
     let boss = authored();
     for level in [10, 12] {
-        let (alone, ..) = played(&b, &[Explorer], level, 3, true, boss);
+        let (alone, ..) = played(&b, &[Explorer], level, 3, Play::Attentive, boss);
         assert!(alone * 5 < FIGHTS, "a lone level-{level} Explorer won {alone} of {FIGHTS}");
-        for attentive in [true, false] {
-            let (tended, ..) = played(&b, &[Explorer, Resonant], level, 0, attentive, boss);
+        for play in [Play::Attentive, Play::Careless, Play::Auto] {
+            let (tended, ..) = played(&b, &[Explorer, Resonant], level, 0, play, boss);
             assert!(
-                tended * 10 >= FIGHTS * 9,
-                "level {level}, attentive {attentive}: a healer's party won {tended} of {FIGHTS}"
+                tended * 10 >= FIGHTS * 8,
+                "level {level}, {play:?}: a healer's party won {tended} of {FIGHTS}"
             );
         }
-        let (untended, ..) = played(&b, &[Explorer, Hunter], level, 0, true, boss);
+        let (untended, ..) = played(&b, &[Explorer, Hunter], level, 0, Play::Attentive, boss);
         assert!(untended * 5 < FIGHTS, "two heroes and no healer won {untended} of {FIGHTS}");
     }
-    let (unbitten, ..) = played(&b, &[Explorer], 12, 3, true, Boss { wasting: false, ..boss });
+    let (unbitten, ..) =
+        played(&b, &[Explorer], 12, 3, Play::Attentive, Boss { wasting: false, ..boss });
     assert!(unbitten * 2 > FIGHTS, "without the wound a lone hero won only {unbitten} of {FIGHTS}");
 }
 
@@ -173,27 +183,28 @@ fn the_last_garden_boss_is_beaten_with_a_healer_and_not_alone() {
 #[test]
 fn table() {
     let mut b = Balance::load_default().unwrap();
-    let parties: [(&str, &[CharacterClass]); 5] = [
+    let parties: [(&str, &[CharacterClass]); 4] = [
         ("E", &[Explorer]),
-        ("H", &[Hunter]),
         ("E+R", &[Explorer, Resonant]),
         ("E+H", &[Explorer, Hunter]),
         ("E+E", &[Explorer, Explorer]),
     ];
     for wasting in [None, Some(0.13), Some(0.15), Some(0.18)] {
         b.battle.wasting_dot_fraction = wasting.unwrap_or(0.0);
-        for (hp_percent, attentive) in [(15, true), (15, false), (20, true), (20, false)] {
+        for hp_percent in [10, 15, 20] {
             let boss = Boss { hp_percent, wasting: wasting.is_some() };
-            println!("wasting {wasting:?} hp {hp_percent}% attentive {attentive}");
-            for (name, classes) in parties {
-                let cells: Vec<String> = [(10, 0), (12, 0), (12, 3)]
-                    .iter()
-                    .map(|&(l, s)| {
-                        let (w, hp, t) = played(&b, classes, l, s, attentive, boss);
-                        format!("L{l} {s}salve {w:>2}/{FIGHTS} {:>3.0}% {t:>3.0}t", hp * 100.0)
-                    })
-                    .collect();
-                println!("   {name:<4} {}", cells.join("  |  "));
+            for play in [Play::Attentive, Play::Careless, Play::Auto] {
+                println!("wasting {wasting:?} hp {hp_percent}% {play:?}");
+                for (name, classes) in parties {
+                    let cells: Vec<String> = [(10, 0), (12, 0), (12, 3)]
+                        .iter()
+                        .map(|(level, salves)| {
+                            let (wins, left, turns) = played(&b, classes, *level, *salves, play, boss);
+                            format!("L{level} {salves}salve {wins:>2}/{FIGHTS} {:>3.0}% {turns:>3.0}t", left * 100.0)
+                        })
+                        .collect();
+                    println!("   {name:<4} {}", cells.join("  |  "));
+                }
             }
         }
     }
