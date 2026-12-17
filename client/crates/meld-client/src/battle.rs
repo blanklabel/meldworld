@@ -3206,7 +3206,11 @@ pub(crate) fn condition_tint(statuses: &[String]) -> Option<(Color, &'static str
     let num = |p: &str| {
         statuses.iter().find_map(|s| s.strip_prefix(p).and_then(|n| n.parse::<i32>().ok()))
     };
-    // Afflictions first: what is being done to you outranks what is helping you.
+    // Afflictions first: what is being done to you outranks what is helping you. A wasting
+    // leads them all, because only a teammate can answer it.
+    if has("wasting") {
+        return Some((Color::srgb(0.55, 0.16, 0.36), "wasting")); // bruise
+    }
     if has("poison") || has("burn") {
         return Some((Color::srgb(0.42, 0.22, 0.55), "poison")); // purple
     }
@@ -3365,6 +3369,7 @@ fn status_icon_ink(glyph: &str) -> f32 {
         "\u{f0208}" => 16.52, // eye
         "\u{f046e}" => 14.98, // run-fast
         "\u{f068c}" => 13.50, // skull
+        "\u{f02d4}" => 14.98, // heart-broken
         "\u{f0498}" => 13.50, // shield
         "\u{f060c}" => 11.25, // lightning-bolt
         "\u{f0238}" => 10.85, // fire
@@ -3436,6 +3441,9 @@ fn status_effects(statuses: &[String]) -> Vec<(&'static str, Color, &'static str
     // just crawled. A snail is the one icon everybody already reads as "slowed".
     if is_slowed(statuses) {
         v.push(("\u{f1677}", Color::srgb(0.62, 0.76, 0.8), "Slowed")); // snail
+    }
+    if has("wasting") {
+        v.push(("\u{f02d4}", Color::srgb(0.95, 0.35, 0.6), "Wasting")); // heart-broken
     }
     if has("poison") {
         v.push(("\u{f068c}", Color::srgb(0.58, 0.9, 0.4), "Poison")); // skull
@@ -4128,6 +4136,7 @@ mod pack_tests {
         };
         assert_eq!(t(&[]), None, "a clean hero keeps the neutral glass");
         assert_eq!(t(&["poison"]), Some("poison"));
+        assert_eq!(t(&["poison", "wasting"]), Some("wasting"), "only a teammate answers it");
         assert_eq!(t(&["marked"]), Some("marked"));
         assert_eq!(t(&["web"]), Some("slow"), "web/chill/bind all read as slow");
         assert_eq!(t(&["chill"]), Some("slow"));
@@ -4172,13 +4181,14 @@ mod pack_tests {
             "distracted".to_string(),
             "hasted".to_string(),
             "poison".to_string(),
+            "wasting".to_string(),
             "burn".to_string(),
             "barrier:5".to_string(),
             "regen:3".to_string(),
             "evasion:20".to_string(),
         ];
         let icons = status_effects(&all);
-        assert_eq!(icons.len(), 9, "every badge should be offered: {icons:?}");
+        assert_eq!(icons.len(), 10, "every badge should be offered: {icons:?}");
         for (glyph, _, label) in icons {
             let ink = status_icon_ink(glyph);
             assert!(

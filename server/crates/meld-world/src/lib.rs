@@ -1817,6 +1817,8 @@ pub struct MonsterSpawn {
     /// source of both the scaling and the name — derive one from the other and they cannot
     /// disagree about how big the fight is.
     pub expects_parties: u8,
+    /// This boss carries [`abilities::wasting_bite`] on top of its own kit (DG-22).
+    pub wasting: bool,
     pub position: Position,
     /// Where it spawned — passive/territorial creatures leash to it.
     pub home: Position,
@@ -2018,6 +2020,7 @@ impl MonsterSpawn {
             monster_kind: kind.to_string(),
             affix: String::new(),
             expects_parties: 1,
+            wasting: false,
             position,
             home: position,
             area_min_x: f64::NEG_INFINITY,

@@ -252,6 +252,7 @@ pub(crate) fn mock_battle_setup(
     // And `stalker` is the fixture's KO'd creature, which the bar does not draw at all.
     add(&mut battle, "h2", &["pinned"]);
     add(&mut battle, "h4", &["staggered"]);
+    add(&mut battle, "h2", &["wasting"]);
     add(&mut battle, "wight", &["surged", "streak:3"]);
     add(&mut battle, "h1", &["streak:4"]);
     // A FRENZIED creature, so the rage tint + swell have a subject in the fixture. It is

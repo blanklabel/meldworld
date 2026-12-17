@@ -5057,10 +5057,11 @@ impl WorldActor {
         // A delve states each floor's monster levels: the boss is the top of the range,
         // the rest are drawn from it. `None` everywhere else.
         let delve = inst.dungeons.get(&key).filter(|d| d.def().delve);
-        let boss_hp_percent = inst.dungeons.get(&key).and_then(|d| match d.def().objects.get(cleared_id) {
-            Some(ObjectKind::Boss { hp_percent, .. }) => *hp_percent,
-            _ => None,
-        });
+        let (boss_hp_percent, boss_wasting) =
+            match inst.dungeons.get(&key).and_then(|d| d.def().objects.get(cleared_id)) {
+                Some(ObjectKind::Boss { hp_percent, wasting, .. }) => (*hp_percent, *wasting),
+                _ => (None, false),
+            };
         // CO-OP in a delve grows the fight with the table: each player beyond the first
         // adds monsters to a group (a boss, one body, gains health below).
         let extra_players = if delve.is_some() { party_players.len().saturating_sub(1) } else { 0 };
@@ -5139,6 +5140,9 @@ impl WorldActor {
                 })
                 .collect(),
         };
+        for m in &mut enemies {
+            m.wasting = boss_wasting;
+        }
         if let (Some(_), Some(pct)) = (boss_kind, boss_hp_percent) {
             for m in &mut enemies {
                 m.max_hp = (i64::from(m.max_hp) * i64::from(pct) / 100).max(1) as i32;

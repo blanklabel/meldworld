@@ -19,7 +19,7 @@
 /// Conditions that are done TO a fighter and must be cured.
 pub const AFFLICTIONS: &[&str] = &[
     // Damage over time.
-    "poison", "burn",
+    "poison", "burn", "wasting",
     // Slows — every rate cut the engine applies (`status_slow_mult` and the Psyker's tiers).
     "slowed", "web", "chill", "bind",
     // Being easier to hit, or worse at hitting.
@@ -75,7 +75,7 @@ pub enum Family {
 /// Which family an affliction belongs to. `None` for anything that is not an affliction.
 pub fn family_of(name: &str) -> Option<Family> {
     Some(match name {
-        "poison" | "burn" => Family::Venom,
+        "poison" | "burn" | "wasting" => Family::Venom,
         // Paralysis is a binding taken to its end — the same answer frees you.
         "slowed" | "web" | "chill" | "bind" | "paralyzed" => Family::Bindings,
         "marked" | "distracted" | "blinded" => Family::Senses,
@@ -105,6 +105,11 @@ pub const CLEARED_BY_A_HIT: &[&str] = &["dread", "confused"];
 /// Conditions that **healing** ends. A frenzy is someone else steering; care takes the wheel
 /// back, which is what makes a mender the answer to it rather than a damage race.
 pub const CLEARED_BY_HEALING: &[&str] = &["frenzied"];
+
+/// Conditions that healing ends only when **somebody else** does it (DG-22). A wasting
+/// drains faster than a hero can mend itself, so a hero fighting alone has no answer to it
+/// and a party with a healer has an easy one: it is how a fight asks for a healer.
+pub const CLEARED_BY_ANOTHERS_HEALING: &[&str] = &["wasting"];
 
 #[cfg(test)]
 mod tests {

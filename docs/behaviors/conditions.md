@@ -15,6 +15,7 @@ keeps the old timer.
 |---|---|---|---|
 | `poison` | Damage each turn, a fraction of your own max HP | **Bites per step.** Floors at 1 HP — it grinds, it does not finish | Venom |
 | `burn` | As poison, fire-typed | As poison | Venom |
+| `wasting` | `wasting_dot_fraction` of your own max HP each turn, more than a hero can mend alone. Only a boss authored `wasting = true` inflicts it (`DG-22`) | As poison | Venom |
 | `slowed` / `web` / `chill` / `bind` | Gauge fills slower | **Drags a march** to `bindings_move_mult` of your speed | Bindings |
 | `paralyzed` | **Cannot act.** The gauge fills and the turn is spent standing there. Each held turn you try to break it, on **Will** | — | Bindings |
 | `marked` | Everyone hits you harder | — | Senses |
@@ -41,9 +42,10 @@ say about being blinded.
 | **Panacea** (tier 3) | Everything, and priced like it |
 | **A physical hit** | `dread`, `confused` — on a creature as much as a hero |
 | **Any healing** | `frenzied` |
+| **Another hero's healing**, a skill or a poured potion | `wasting` |
 | **Will** | `paralyzed`, a small chance each held turn |
 
-The last three matter most: they are the answers that are not a bottle. A martial party with no
+The last four matter most: they are the answers that are not a bottle. A martial party with no
 mender can slap a frightened ally back into the fight, and the same works on the creature it is
 hitting.
 

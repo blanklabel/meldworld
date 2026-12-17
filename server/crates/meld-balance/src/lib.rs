@@ -408,6 +408,8 @@ pub struct Battle {
     pub poison_dot_fraction: f64,
     /// Burn DoT per victim turn, as a fraction of max HP.
     pub burn_dot_fraction: f64,
+    /// Wasting DoT per victim turn, as a fraction of max HP, until an ally heals it (DG-22).
+    pub wasting_dot_fraction: f64,
     /// Weight of the implicit basic attack mixed into every ability roll.
     pub basic_attack_weight: i32,
     /// Fraction of a victim's carried chits a `steal chits` effect takes.

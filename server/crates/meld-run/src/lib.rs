@@ -1105,6 +1105,9 @@ pub fn enemy_fighters(
             let ability_key = if m.boss_kind.is_empty() { &m.monster_kind } else { &m.boss_kind };
             f.boss_kind = m.boss_kind.clone();
             f.abilities = meld_world::abilities::creature_abilities(ability_key);
+            if m.wasting {
+                f.abilities.push(meld_world::abilities::wasting_bite());
+            }
             // A RAID boss answers the crowd it is sized for with its WIDE half (FS-4). Only
             // the COUNT is carried: the engine biases how the pool is rolled, rather than
             // anything here rewriting the kit — the authored weights are read as *rarity*
