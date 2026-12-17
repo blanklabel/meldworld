@@ -1019,3 +1019,56 @@ async fn interact(s: &Session, args: &Value) -> Result<String, String> {
     };
     Ok(format!("{body}{}", tail(&log)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hero(id: &str, class: &str, hp: i32) -> session::Comb {
+        session::Comb {
+            id: id.into(),
+            side: session::Side::Ally,
+            name: id.into(),
+            class: class.into(),
+            level: 12,
+            hp,
+            max_hp: 100,
+            gauge: 1.0,
+            statuses: vec![],
+            mine: true,
+        }
+    }
+
+    /// A level-12 Resonant's deepest ally row is Ward, a barrier, so it is the first thing
+    /// a hurt party's healer reaches for.
+    #[test]
+    fn the_healer_learns_which_of_its_skills_heal() {
+        let mut st = session::State::default();
+        let healer = hero("r", "resonant", 100);
+        let hurt = hero("e", "explorer", 20);
+        let mut cast = Vec::new();
+        for _ in 0..4 {
+            let Order::Skill(key) = choose_order(&healer, &[&healer, &hurt], &[], &st.mends) else {
+                panic!("a hurt party's healer did not reach for a skill");
+            };
+            let healed = key == "transfuse";
+            let effect = if healed {
+                json!({ "kind": "heal", "target_id": "e", "amount": 15, "hp_after": 35 })
+            } else {
+                json!({ "kind": "status", "target_id": "e", "status": "barrier", "hp_after": 20 })
+            };
+            st.aimed = Some(("r".into(), key.clone(), "e".into()));
+            session::apply(&mut st, &json!({ "type": "battle.action_resolved", "payload": {
+                "actor_id": "r", "action": "skill", "skill_kind": key,
+                "effects": [{ "kind": "heal", "target_id": "r", "amount": 2, "hp_after": 100 }, effect],
+            }}));
+            cast.push(key);
+        }
+        assert!(cast[0] != "transfuse", "the test should start on a row that does not heal");
+        let first_heal = cast.iter().position(|k| k == "transfuse").expect("never found its heal");
+        assert!(cast[first_heal..].iter().all(|k| k == "transfuse"), "{cast:?}");
+        let mut tried = cast[..first_heal].to_vec();
+        tried.dedup();
+        assert_eq!(tried.len(), first_heal, "recast a skill that did not heal: {cast:?}");
+    }
+}

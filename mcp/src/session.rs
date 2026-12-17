@@ -603,7 +603,7 @@ fn heading_for(s: &State, steer: &Steer) -> Option<(f64, f64)> {
 }
 
 /// Fold one authoritative message into the state. Returns true when it is time to dive.
-fn apply(s: &mut State, v: &Value) -> bool {
+pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
     let p = &v["payload"];
     let empty: Vec<Value> = Vec::new();
     match v["type"].as_str().unwrap_or("") {
