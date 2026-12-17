@@ -1580,7 +1580,7 @@ struct DungeonBattle {
     /// the arena, so `handle_battle_end` cannot look one up to see what it was.
     boss: Option<DungeonBossKind>,
     /// What a hunt counts when this fight is won, `(monster_kind, encounter_class)` per
-    /// body, for the same reason. Empty for a boss: a boss counts as clearing a dungeon.
+    /// body, for the same reason.
     felled: Vec<(String, String)>,
 }
 
@@ -5220,11 +5220,7 @@ impl WorldActor {
                 boss: boss_kind.map(|_| {
                     if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
                 }),
-                felled: if boss_kind.is_some() {
-                    Vec::new()
-                } else {
-                    enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect()
-                },
+                felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
             }),
         };
         let (mut allies, enemies) = slot.battle.wire_combatants();
@@ -18130,7 +18126,7 @@ mod delve_tests {
     }
 
     /// DG-24: a dungeon's monsters count toward the board's hunts by their own kind and
-    /// class, as the wild's do, and only its boss counts as clearing a dungeon.
+    /// class, as the wild's do. Its boss is a Gatekeeper, and only the boss clears a dungeon.
     #[test]
     fn a_delve_fight_counts_toward_the_boards_hunts() {
         let (w, key) = descend();
@@ -18143,10 +18139,11 @@ mod delve_tests {
         assert!(!pack.iter().any(|f| matches!(f, HuntFact::DungeonCleared)), "a pack is not a dungeon");
         let boss = hunts_for_beating("B1");
         assert_eq!(boss.iter().filter(|f| matches!(f, HuntFact::DungeonCleared)).count(), 1, "{boss:?}");
-        assert!(
-            !boss.iter().any(|f| matches!(f, HuntFact::Felled { .. })),
-            "a delve boss is not a Gatekeeper of the wild: {boss:?}"
-        );
+        let gatekeepers = boss
+            .iter()
+            .filter(|f| matches!(f, HuntFact::Felled { class, .. } if class == "gatekeeper"))
+            .count();
+        assert_eq!(gatekeepers, 1, "a delve boss is a Gatekeeper: {boss:?}");
     }
 
     /// DG-23: a delve's boss is a champion, and one of undead lineage is a rite. A pack of
