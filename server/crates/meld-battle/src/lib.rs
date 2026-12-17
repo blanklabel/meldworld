@@ -2404,6 +2404,9 @@ impl Battle {
         let Some(key) = skill_kind else {
             return Ok(());
         };
+        if !self.owns_skill(i, key) {
+            return Err(Reject::ValidationError("not this hero's skill"));
+        }
         if !meld_proto::skills::is_unlocked(key, self.fighters[i].level) {
             return Err(Reject::ValidationError("skill not unlocked at this level"));
         }
@@ -2422,6 +2425,12 @@ impl Battle {
             }
         }
         Ok(())
+    }
+
+    /// A key the registry does not know is not refused here: it falls through to "unknown
+    /// skill" in the resolver, which says more.
+    fn owns_skill(&self, i: usize, key: &str) -> bool {
+        meld_proto::skills::skill_owner(key).is_none_or(|owner| owner == self.fighters[i].class_key)
     }
 
     /// Is this combatant sitting on a full gauge waiting to be told what to do? The one
@@ -3500,6 +3509,9 @@ impl Battle {
         // A skill the hero hasn't leveled into yet is rejected server-side (the
         // client also greys it out; this is the authoritative backstop).
         if let Some(k) = skill_kind {
+            if !self.owns_skill(actor_i, k) {
+                return Err(Reject::ValidationError("not this hero's skill"));
+            }
             if !meld_proto::skills::is_unlocked(k, self.fighters[actor_i].level) {
                 return Err(Reject::ValidationError("skill not unlocked at this level"));
             }
@@ -7835,7 +7847,7 @@ mod tests {
         let mut battle = Battle::new(
             "b".into(),
             EncounterClass::Standard,
-            vec![player("scout", 10), player("mate", 1)],
+            vec![classed(player("scout", 10), "explorer"), player("mate", 1)],
             vec![monster("m1", 9_999, 1)],
             &b,
             7,
@@ -7875,7 +7887,7 @@ mod tests {
         let mut battle = Battle::new(
             "b".into(),
             EncounterClass::Standard,
-            vec![player("scout", 10), player("mate", 10)],
+            vec![classed(player("scout", 10), "explorer"), player("mate", 10)],
             vec![monster("m1", 5_000, 1)],
             &b,
             7,
@@ -7957,7 +7969,7 @@ mod tests {
         let mut battle = Battle::new(
             "b".into(),
             EncounterClass::Standard,
-            vec![player("scout", 10), player("mate", 10)],
+            vec![classed(player("scout", 10), "explorer"), player("mate", 10)],
             vec![monster("m1", 100_000, 1)],
             &b,
             7,
@@ -8042,7 +8054,7 @@ mod tests {
     #[test]
     fn a_hunter_banks_adrenaline_by_attacking_and_then_spends_it() {
         let b = Balance::load_default().unwrap();
-        let mut hero = player("h1", 10);
+        let mut hero = classed(player("h1", 10), "hunter");
         // What `party_fighters` grants a Hunter.
         hero.adrenaline_max = b.battle.hunter_adrenaline_max;
         let mut battle = Battle::new(
@@ -9783,7 +9795,7 @@ mod tests {
         let b = balance();
         // Transfuse: heal = round(46 * 0.4) = 18 to the wounded ally; cost =
         // round(18 * 0.5) = 9 off the Resonant's own HP.
-        let mut caster = player("c", 400);
+        let mut caster = classed(player("c", 400), "resonant");
         caster.hp = 46;
         caster.max_hp = 46;
         let mut ally = player("a", 1); // slow: never acts, stays wounded
@@ -9816,7 +9828,7 @@ mod tests {
         let b = balance();
         // Two hurt allies: a1 is the most wounded (the auto-target), a2 is the one the
         // player aims at. Passing target_ids=[a2] must heal a2, leaving a1 untouched.
-        let mut caster = player("c", 400);
+        let mut caster = classed(player("c", 400), "resonant");
         caster.hp = 46;
         caster.max_hp = 46; // → transfuse heal = round(46*0.4) = 18
         let mut a1 = player("a1", 1);
@@ -9946,7 +9958,7 @@ mod tests {
         let mut battle = Battle::new(
             "b1".into(),
             EncounterClass::Standard,
-            vec![explorer("a", 110, 1)],
+            vec![hunter("a", 110, 1)],
             vec![monster("m", 1000, 1)],
             &b,
             7,
@@ -10088,6 +10100,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("a").unwrap();
+        battle.fighters[at].class_key = "hunter".into();
         let ai = battle.fighters.iter().position(|f| f.combatant_id == "a").unwrap();
         battle.fighters[ai].hp = 18;
         battle.fighters[ai].adrenaline = 35;
@@ -10250,6 +10264,41 @@ mod tests {
     }
 
     /// A player fighter at a chosen level (so level-gated skills are unlocked).
+    fn classed(mut f: Fighter, class: &str) -> Fighter {
+        f.class_key = class.into();
+        f
+    }
+
+    /// DG-25: a hero casts its own class's kit and nothing else, whatever a patched client
+    /// sends. Refused in `precheck`, so a refusal moves nothing and the turn comes back.
+    #[test]
+    fn a_hero_is_refused_every_skill_but_its_own_classes() {
+        let b = balance();
+        for class in meld_proto::skills::all_classes() {
+            if class == "psyker" {
+                continue;
+            }
+            let mut hero = classed(leveled_player("h", 10, 255), &class);
+            hero.adrenaline_max = 100;
+            hero.adrenaline = 100;
+            let battle = Battle::new(
+                "b".into(),
+                EncounterClass::Standard,
+                vec![hero],
+                vec![monster("m", 500, 1)],
+                &b,
+                7,
+            );
+            for skill in meld_proto::skills::SKILLS {
+                let refused = matches!(
+                    battle.precheck(0, BattleActionKind::Skill, Some(skill.key), Some("m")),
+                    Err(Reject::ValidationError("not this hero's skill"))
+                );
+                assert_eq!(refused, skill.class != class, "a {class} casting {}", skill.key);
+            }
+        }
+    }
+
     fn leveled_player(id: &str, speed: i32, level: i32) -> Fighter {
         let mut f = player(id, speed);
         f.level = level;
@@ -10267,7 +10316,7 @@ mod tests {
             let mut battle = Battle::new(
                 "b".into(),
                 EncounterClass::Standard,
-                vec![player("s", 400)],
+                vec![classed(player("s", 400), "shifter")],
                 vec![monster_def("m", 200, 1, 10)],
                 &b,
                 7,
@@ -10302,6 +10351,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("s").unwrap();
+        battle.fighters[at].class_key = "shifter".into();
         tick_to_ready(&mut battle, "s");
         battle
             .submit("s", "a1".into(), BattleActionKind::Skill, None, Some("flicker".into()), None)
@@ -10336,6 +10387,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("s").unwrap();
+        battle.fighters[at].class_key = "shifter".into();
         tick_to_ready(&mut battle, "s");
         // Seed the monster with a partial gauge so the drain is observable.
         let mi = battle.fighters.iter().position(|f| f.combatant_id == "m").unwrap();
@@ -10609,7 +10662,7 @@ mod tests {
         let mut battle = Battle::new(
             "b".into(),
             EncounterClass::Standard,
-            vec![explorer("h", 400, 1)],
+            vec![hunter("h", 400, 1)],
             vec![monster_def("m", 5000, 1, 4)],
             &b,
             7,
@@ -10649,7 +10702,7 @@ mod tests {
         let mut battle = Battle::new(
             "b".into(),
             EncounterClass::Standard,
-            vec![player("k", 400)], // atk 12
+            vec![classed(player("k", 400), "phoenix_guard")], // atk 12
             vec![monster_def("m", 500, 1, 4)],
             &b,
             7,
@@ -10679,6 +10732,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("k").unwrap();
+        battle.fighters[at].class_key = "phoenix_guard".into();
         tick_to_ready(&mut battle, "k");
         battle
             .submit("k", "a1".into(), BattleActionKind::Skill, None, Some("rite_of_rest".into()), None)
@@ -10704,6 +10759,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("k").unwrap();
+        battle.fighters[at].class_key = "phoenix_guard".into();
         tick_to_ready(&mut battle, "k");
         let mi = battle.fighters.iter().position(|f| f.combatant_id == "m").unwrap();
         battle.fighters[mi].gauge = 0.9;
@@ -10727,6 +10784,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("k").unwrap();
+        battle.fighters[at].class_key = "phoenix_guard".into();
         tick_to_ready(&mut battle, "k");
         battle
             .submit("k", "a1".into(), BattleActionKind::Skill, None, Some("purging_light".into()), None)
@@ -11165,6 +11224,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("s").unwrap();
+        battle.fighters[at].class_key = "shifter".into();
         tick_to_ready(&mut battle, "s");
         let events = battle
             .submit(
@@ -11200,7 +11261,7 @@ mod tests {
             Battle::new(
                 "b".into(),
                 EncounterClass::Standard,
-                vec![leveled_player("s", 400, level)],
+                vec![classed(leveled_player("s", 400, level), "shifter")],
                 vec![monster("m", 500, 1)],
                 &b,
                 7,
@@ -11240,7 +11301,7 @@ mod tests {
             let mut battle = Battle::new(
                 "b".into(),
                 EncounterClass::Standard,
-                vec![explorer("h", 400, level)],
+                vec![hunter("h", 400, level)],
                 vec![monster("m", 4000, 1)],
                 &b,
                 7,
@@ -11286,6 +11347,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("r").unwrap();
+        battle.fighters[at].class_key = "resonant".into();
         // Hurt the party, and the healer with them.
         let wounded = {
             let i = battle.fighters.iter().position(|f| f.combatant_id == "r").unwrap();
@@ -11477,6 +11540,8 @@ mod tests {
             &b,
             7,
         );
+        let at = battle.idx("k").unwrap();
+        battle.fighters[at].class_key = "rift_knight".into();
         tick_to_ready(&mut battle, "k");
         let target = battle.fighters[1].combatant_id.clone();
         battle
@@ -11553,10 +11618,9 @@ mod tests {
             let mut bt = Battle::new(
                 "b".into(),
                 EncounterClass::Standard,
-                vec![leveled_player(
-                    "h",
-                    40,
-                    meld_proto::skills::unlock_level("resonant_wake"),
+                vec![classed(
+                    leveled_player("h", 40, meld_proto::skills::unlock_level("resonant_wake")),
+                    "iron_hull",
                 )],
                 vec![m],
                 &b,
@@ -12994,6 +13058,7 @@ mod deep_ladder_tests {
     /// registry routing is under test too, not just the arm.
     fn cast(b: &mut Battle, skill: &str, target: Option<&str>) {
         b.fighters[0].gauge = 1.0;
+        b.fighters[0].class_key = meld_proto::skills::skill_owner(skill).unwrap().into();
         let t = target.map(|s| s.to_string());
         b.resolve_skill(0, t.as_deref(), Some(skill), None)
             .unwrap_or_else(|e| panic!("{skill} did not resolve: {e:?}"));
