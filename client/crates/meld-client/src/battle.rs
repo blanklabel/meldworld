@@ -1643,6 +1643,23 @@ pub(crate) fn default_target(battle: &BattleData, kind: QueuedKind) -> Option<St
     }
 }
 
+/// What auto-battle has hero `h` do: each class plays its own kit (the Psyker channels
+/// Foci, the Resonant mends, the Hunter spends Adrenaline), at the default target.
+pub(crate) fn autoplay_kind(battle: &BattleData, h: &str) -> QueuedKind {
+    let Some(view) = battle.view(h) else {
+        return QueuedKind::Attack;
+    };
+    match hero_class(view).as_str() {
+        "psyker" => psyker_autoplay_op(view),
+        "resonant" => resonant_autoplay_op(battle),
+        "shifter" => shifter_autoplay_op(view),
+        "explorer" => explorer_autoplay_op(battle, view),
+        "hunter" => hunter_autoplay_op(view),
+        "phoenix_guard" => phoenix_guard_autoplay_op(view),
+        _ => QueuedKind::Attack,
+    }
+}
+
 /// The hero the command panel should focus: a living hero whose gauge is FULL and which
 /// has not already locked an order. `None` — and the panel is hidden — whenever nobody is
 /// waiting on you.
@@ -2078,17 +2095,7 @@ pub(crate) fn menu_keyboard(
             .cloned()
             .collect();
         for h in idle {
-            // Each hero autoplays by its own class: Psyker channels Foci, Resonant
-            // mends the party, everyone else swings — each at a sensible default target.
-            let hc = battle.view(&h).map(hero_class).unwrap_or_else(|| "explorer".into());
-            let kind = match hc.as_str() {
-                "psyker" => battle.view(&h).map(psyker_autoplay_op).unwrap_or(QueuedKind::Hold),
-                "resonant" => resonant_autoplay_op(&battle),
-                "shifter" => battle.view(&h).map(shifter_autoplay_op).unwrap_or(QueuedKind::Attack),
-                "explorer" => battle.view(&h).map(explorer_autoplay_op).unwrap_or(QueuedKind::Attack),
-                "phoenix_guard" => battle.view(&h).map(phoenix_guard_autoplay_op).unwrap_or(QueuedKind::Attack),
-                _ => QueuedKind::Attack,
-            };
+            let kind = autoplay_kind(&battle, &h);
             let target = default_target(&battle, kind);
             battle.queued.insert(h, Order { kind, target });
         }

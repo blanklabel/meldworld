@@ -16,6 +16,7 @@
 mod session;
 mod view;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -635,7 +636,7 @@ async fn play_out_battle(s: &Session, use_kit: bool, deadline: tokio::time::Inst
                     let ord = me
                         .as_ref()
                         .filter(|_| use_kit)
-                        .map(|c| choose_order(c, &party, &pouch))
+                        .map(|c| choose_order(c, &party, &pouch, &st.mends))
                         .unwrap_or(Order::Attack);
                     let mut poured: Option<String> = None;
                     let (action, skill, item) = match ord {
@@ -668,6 +669,10 @@ async fn play_out_battle(s: &Session, use_kit: bool, deadline: tokio::time::Inst
             }
         };
         let (bid, actor, action, skill, item, target) = order;
+        if let Some(k) = skill.as_deref().filter(|k| !k.contains(':')) {
+            let aimed = (actor.clone(), k.to_string(), target.clone().unwrap_or_default());
+            s.state.lock().await.aimed = Some(aimed);
+        }
         s.send(json!({ "type": "battle.submit_action", "payload": {
             "battle_id": bid,
             "action_id": uuid::Uuid::new_v4().to_string(),
@@ -739,7 +744,12 @@ enum Order {
 /// - A **Hunter** pays in Adrenaline it earns by ATTACKING. Opening with its capstone means
 ///   every turn is refused and the class contributes nothing at all.
 /// - A party that is dying wants its **healer** to heal.
-fn choose_order(me: &session::Comb, party: &[&session::Comb], pouch: &[(String, i64)]) -> Order {
+fn choose_order(
+    me: &session::Comb,
+    party: &[&session::Comb],
+    pouch: &[(String, i64)],
+    mends: &HashMap<String, bool>,
+) -> Order {
     use meld_proto::skills::Target;
     let tok = |p: &str| me.statuses.iter().find_map(|s| s.strip_prefix(p));
     let spent = |k: &str| me.statuses.iter().any(|s| s == &format!("spent:{k}"));
@@ -777,7 +787,8 @@ fn choose_order(me: &session::Comb, party: &[&session::Comb], pouch: &[(String, 
         if let Some(sk) = owned
             .iter()
             .filter(|s| matches!(s.target, Target::Ally | Target::Party) && !spent(s.key))
-            .max_by_key(|s| s.unlock)
+            .filter(|s| mends.get(s.key) != Some(&false))
+            .max_by_key(|s| (mends.get(s.key) == Some(&true), s.unlock))
         {
             return Order::Skill(sk.key.to_string());
         }
