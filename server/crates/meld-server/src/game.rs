@@ -1579,6 +1579,9 @@ struct DungeonBattle {
     /// The boss this fight is against, if it is one. A dungeon's monsters are never in
     /// the arena, so `handle_battle_end` cannot look one up to see what it was.
     boss: Option<DungeonBossKind>,
+    /// What a hunt counts when this fight is won, `(monster_kind, encounter_class)` per
+    /// body, for the same reason.
+    felled: Vec<(String, String)>,
 }
 
 /// What beating a dungeon's boss counts as towards an unlock (DG-23).
@@ -5217,6 +5220,7 @@ impl WorldActor {
                 boss: boss_kind.map(|_| {
                     if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
                 }),
+                felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
             }),
         };
         let (mut allies, enemies) = slot.battle.wire_combatants();
@@ -13070,8 +13074,6 @@ impl WorldActor {
                     // torn down, so we can fix up dungeon state after (guarded — a
                     // `None` dungeon tag leaves overworld battles byte-identical).
                     let dctx = self.battle_by_id(battle_id).and_then(|s| s.dungeon.clone());
-                    // Fighters only: clearing a dungeon is credited to the party that
-                    // put the boss down, never to whoever stood at the door watching.
                     let members = if dctx.is_some() {
                         self.fighters_of_battle(battle_id)
                     } else {
@@ -13082,10 +13084,6 @@ impl WorldActor {
                     effects.extend(beff);
                     if let Some(d) = dctx {
                         if outcome == BattleOutcome::Victory {
-                            effects.extend(members.iter().map(|pid| WorldEffect::Hunt {
-                                player_id: pid.clone(),
-                                fact: HuntFact::DungeonCleared,
-                            }));
                             // AD-4: and if the door was keeping someone's MARK, the
                             // contract is finished — for its owner, whoever else swung.
                             if !d.bounty.is_empty() {
@@ -13721,7 +13719,16 @@ impl WorldActor {
                         }
                     }
                 }
+                if let Some(d) = inst.battles[bidx].dungeon.as_ref() {
+                    felled.extend(d.felled.iter().cloned());
+                }
                 for r in inst.run.runs.iter().filter(|r| bp.contains(&r.party_id)) {
+                    if dungeon_boss.is_some() {
+                        effects.push(WorldEffect::Hunt {
+                            player_id: r.player_id.clone(),
+                            fact: HuntFact::DungeonCleared,
+                        });
+                    }
                     for (creature, class) in &felled {
                         effects.push(WorldEffect::Hunt {
                             player_id: r.player_id.clone(),
@@ -18093,6 +18100,50 @@ mod delve_tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Win the fight guarding object `id` of The Long Stair; the hunt facts it reported.
+    fn hunts_for_beating(id: &str) -> Vec<HuntFact> {
+        let (mut w, key) = descend();
+        let (floor, x, y) = {
+            let p = w.dungeons[&key].def().placements.iter().find(|p| p.id == id).expect("placed");
+            (p.floor, p.x, p.y)
+        };
+        for step in [1, 0] {
+            if w.battles.is_empty() {
+                walk_up_to(&mut w, key, floor, x - step, y);
+            }
+        }
+        let bid = w.battles.first().unwrap_or_else(|| panic!("{id}: no fight")).battle_id.clone();
+        let (_, effects) = w.handle_battle_end(&bid, BattleOutcome::Victory);
+        effects
+            .into_iter()
+            .filter_map(|e| match e {
+                WorldEffect::Hunt { fact, .. } => Some(fact),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// DG-24: a dungeon's monsters count toward the board's hunts by their own kind and
+    /// class, as the wild's do. Its boss is a Gatekeeper, and only the boss clears a dungeon.
+    #[test]
+    fn a_delve_fight_counts_toward_the_boards_hunts() {
+        let (w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let pack = w.dungeons[&key].def().placements.iter().find(|p| (p.floor, p.x, p.y) == (0, x, y));
+        let pack = hunts_for_beating(&pack.expect("a pack").id);
+        let felled: Vec<_> = pack.iter().filter(|f| matches!(f, HuntFact::Felled { .. })).collect();
+        assert!(!felled.is_empty(), "a pack counted for nothing: {pack:?}");
+        assert!(felled.iter().all(|f| matches!(f, HuntFact::Felled { class, .. } if class == "standard")));
+        assert!(!pack.iter().any(|f| matches!(f, HuntFact::DungeonCleared)), "a pack is not a dungeon");
+        let boss = hunts_for_beating("B1");
+        assert_eq!(boss.iter().filter(|f| matches!(f, HuntFact::DungeonCleared)).count(), 1, "{boss:?}");
+        let gatekeepers = boss
+            .iter()
+            .filter(|f| matches!(f, HuntFact::Felled { class, .. } if class == "gatekeeper"))
+            .count();
+        assert_eq!(gatekeepers, 1, "a delve boss is a Gatekeeper: {boss:?}");
     }
 
     /// DG-23: a delve's boss is a champion, and one of undead lineage is a rite. A pack of
