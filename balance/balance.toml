@@ -1750,6 +1750,14 @@ delve_pack_touch_tiles = 1.3
 # member (the screen shows about half of it), and the client remembers the walls it has
 # passed. [TUNABLE]
 delve_view_tiles = 20.0
+# DG-20 — FOG OF WAR on a delve floor. A hero sees this many cells round itself, never
+# through stone or a shut door, and the group remembers the layout of everything any of it
+# has seen. What stands out of sight (creatures, chests, nodes, traps) is not sent at all,
+# the same server-side rule a dark floor and blindness follow. An Explorer's lantern adds
+# `delve_lantern_sight_mult` cells per unit of its brightness over the base lantern (one
+# unit at level 1, climbing with level). [TUNABLE]
+delve_sight_tiles = 9.0
+delve_lantern_sight_mult = 0.5
 # CO-OP in a delve scales the FIGHT, not the creature (`encounter_party_scale` stays
 # retired everywhere else): each player beyond the first adds this many monsters to every
 # group, up to the cap, and a boss, being one body, gains health instead. What a fight pays
@@ -1757,7 +1765,10 @@ delve_view_tiles = 20.0
 delve_coop_foes_per_player = 1
 delve_coop_max_foes = 8
 delve_coop_boss_hp_per_player = 1.0
-# What each point of the Explorer's `explorer_glow` perk is worth down here. The order
+# What each UNIT of the Explorer's lantern is worth down here, in cells: one unit is the
+# base lantern (`explorer_glow_base`), so a level-1 Explorer adds this much and it climbs
+# with level. It was read per POINT of the light's intensity (180,000 of them), which let
+# any party with an Explorer see the whole of a dark floor. The order
 # whose whole fantasy is a lantern should be the answer to a dark floor, and generously —
 # but not so generously that a dark floor stops being dark for everyone else. [TUNABLE]
 dungeon_dark_lantern_mult = 1.6

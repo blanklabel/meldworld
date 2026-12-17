@@ -409,8 +409,9 @@ pub(crate) fn pump_net(
                 lobby.code.clear();
                 lobby.seed = None;
             }
-            ServerMsg::Snapshot { entities, last_input_seq, delta, removed } => {
+            ServerMsg::Snapshot { entities, last_input_seq, delta, removed, fog } => {
                 world.last_input_seq = last_input_seq;
+                world.fog = fog;
                 // A full snapshot replaces the world; a delta upserts what changed and drops
                 // what left. Everything else in the map is still exactly what the server
                 // holds — that is the contract `wm::Snapshot::delta` states.
