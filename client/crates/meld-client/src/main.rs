@@ -2025,11 +2025,7 @@ fn hunter_skill(kind: &str) -> (i32, i32) {
     (meld_proto::skills::unlock_level(kind), cost)
 }
 
-/// Autoplay heuristic for a Explorer hero: build Adrenaline with basic attacks, then
-/// release. Heal with Second Wind when badly hurt and it can afford it; otherwise if
-/// it has leveled into Frenzy it banks toward that big hit, else cashes in Power
-/// Strike as soon as it can afford it.
-fn explorer_autoplay_op(view: &CombatantView) -> QueuedKind {
+fn hunter_autoplay_op(view: &CombatantView) -> QueuedKind {
     let adr = status_num(&view.statuses, "adrenaline:");
     let (sw_lv, sw_cost) = hunter_skill("second_wind");
     let hurt = (view.hp as f32) < 0.4 * view.max_hp.max(1) as f32;
@@ -2046,6 +2042,27 @@ fn explorer_autoplay_op(view: &CombatantView) -> QueuedKind {
         return QueuedKind::Skill("power_strike");
     }
     QueuedKind::Attack // build Adrenaline
+}
+
+/// Blazes the creature the party is hitting before swinging, because the mark makes every
+/// ally hit it harder.
+fn explorer_autoplay_op(battle: &BattleData, view: &CombatantView) -> QueuedKind {
+    let opener = meld_proto::skills::skills_for_class_at("explorer", view.level)
+        .into_iter()
+        .filter(|s| s.target == meld_proto::skills::Target::Enemy)
+        .min_by_key(|s| s.unlock);
+    let Some(opener) = opener else {
+        return QueuedKind::Attack;
+    };
+    let kind = QueuedKind::Skill(opener.key);
+    let blazed = crate::battle::default_target(battle, kind)
+        .and_then(|t| battle.view(&t))
+        .is_none_or(|t| t.statuses.iter().any(|s| s == "marked"));
+    if blazed {
+        QueuedKind::Attack
+    } else {
+        kind
+    }
 }
 
 /// Autoplay heuristic for a Shifter hero: blink (Flicker) to stay slippery when it
@@ -3253,6 +3270,32 @@ mod tests {
         }
     }
 
+    /// DG-26: a Hunter on auto-battle spends the Adrenaline it banked. Its logic was filed
+    /// under the Explorer, which has none, so a Hunter only ever attacked.
+    #[test]
+    fn an_autoplaying_hunter_spends_its_adrenaline() {
+        let mut b = battle();
+        b.combatants[0] = cv("h1", true, 40, 40, &["class:hunter", "adrenaline:100", "adrenaline_max:100"]);
+        let QueuedKind::Skill(key) = crate::battle::autoplay_kind(&b, "h1") else {
+            panic!("a Hunter with a full bank only attacked");
+        };
+        assert_eq!(meld_proto::skills::skill_owner(key), Some("hunter"));
+    }
+
+    /// DG-26: on auto-battle an Explorer blazes the creature the party is hitting, then swings.
+    #[test]
+    fn an_autoplaying_explorer_blazes_then_swings() {
+        let mut b = battle();
+        let me = cv("h1", true, 40, 40, &["class:explorer"]);
+        let QueuedKind::Skill(key) = explorer_autoplay_op(&b, &me) else {
+            panic!("an Explorer facing an unmarked creature should open with its mark");
+        };
+        assert_eq!(meld_proto::skills::skill_owner(key), Some("explorer"));
+        let target = crate::battle::default_target(&b, QueuedKind::Skill(key)).unwrap();
+        b.combatants.iter_mut().find(|c| c.id == target).unwrap().statuses.push("marked".into());
+        assert_eq!(explorer_autoplay_op(&b, &me), QueuedKind::Attack, "already blazed");
+    }
+
     /// **THE PANEL ONLY OPENS WHEN SOMEBODY IS WAITING ON YOU.** It used to fall back to
     /// "any un-ordered live hero", so the command window sat on screen for the whole fight
     /// asking a hero with a quarter-full gauge what it would like to do in six seconds.
@@ -3829,13 +3872,13 @@ mod autoplay_tests {
         };
         for level in 1..meld_proto::skills::unlock_level("second_wind") {
             assert_ne!(
-                explorer_autoplay_op(&hurt_hunter(level)),
+                hunter_autoplay_op(&hurt_hunter(level)),
                 QueuedKind::Skill("second_wind"),
                 "autoplay pressed Second Wind at level {level}, before the hero learns it"
             );
         }
         assert_eq!(
-            explorer_autoplay_op(&hurt_hunter(meld_proto::skills::unlock_level("second_wind"))),
+            hunter_autoplay_op(&hurt_hunter(meld_proto::skills::unlock_level("second_wind"))),
             QueuedKind::Skill("second_wind"),
             "a hurt Hunter that HAS learned Second Wind should use it"
         );

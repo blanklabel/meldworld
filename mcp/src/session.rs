@@ -279,6 +279,12 @@ pub struct State {
     /// Set the moment the end fight is felled — the one event this whole harness exists for.
     pub world_end: Option<String>,
     pub steering: String,
+    /// Whether each ally-aimed skill restored HP to the hero it was aimed at, learned from
+    /// what it did the last time it was cast. The registry does not say which skills heal,
+    /// so the policy finds out the way a player does.
+    pub mends: HashMap<String, bool>,
+    /// The skill order in flight, as `(actor, skill, target)`, until it resolves.
+    pub aimed: Option<(String, String, String)>,
 }
 
 impl State {
@@ -597,7 +603,7 @@ fn heading_for(s: &State, steer: &Steer) -> Option<(f64, f64)> {
 }
 
 /// Fold one authoritative message into the state. Returns true when it is time to dive.
-fn apply(s: &mut State, v: &Value) -> bool {
+pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
     let p = &v["payload"];
     let empty: Vec<Value> = Vec::new();
     match v["type"].as_str().unwrap_or("") {
@@ -923,6 +929,19 @@ fn apply(s: &mut State, v: &Value) -> bool {
         "battle.action_resolved" => {
             let actor = p["actor_id"].as_str().unwrap_or_default().to_string();
             let auto = p["auto"].as_bool().unwrap_or(false);
+            if let Some((who, skill, target)) = s.aimed.take_if(|(who, ..)| *who == actor) {
+                // A heal on the caster could be its own regen ticking, so it proves nothing.
+                // An empty target is a party-wide skill: it heals if anyone else gained HP.
+                if target != who && p["skill_kind"].as_str() == Some(skill.as_str()) {
+                    let healed = p["effects"].as_array().unwrap_or(&empty).iter().any(|e| {
+                        let on = e["target_id"].as_str().unwrap_or_default();
+                        e["kind"].as_str() == Some("heal")
+                            && on != who
+                            && (target.is_empty() || on == target)
+                    });
+                    s.mends.insert(skill, healed);
+                }
+            }
             if let Some(b) = s.battle.as_mut() {
                 b.ready.retain(|r| *r != actor);
                 for e in p["effects"].as_array().unwrap_or(&empty) {
