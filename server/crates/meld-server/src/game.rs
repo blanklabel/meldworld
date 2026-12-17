@@ -1576,6 +1576,17 @@ struct DungeonBattle {
     bounty: String,
     /// Which named boss the mark fights as, for the telling.
     mark_boss: String,
+    /// The boss this fight is against, if it is one. A dungeon's monsters are never in
+    /// the arena, so `handle_battle_end` cannot look one up to see what it was.
+    boss: Option<DungeonBossKind>,
+}
+
+/// What beating a dungeon's boss counts as towards an unlock (DG-23).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DungeonBossKind {
+    Champion,
+    /// A champion of undead lineage: beating it survives a rite as well.
+    Risen,
 }
 
 /// What a watching session is pointed at (`SOC-3`). Two sources, one client feed:
@@ -5161,6 +5172,7 @@ impl WorldActor {
                 inst.marks_placed.insert(id.clone());
             }
         }
+        let boss_is_undead = enemies.iter().any(|m| m.faction == "undead");
         let cids: Vec<String> = (0..enemies.len())
             .map(|i| if i == 0 { boss_cid.clone() } else { Uuid::now_v7().to_string() })
             .collect();
@@ -5202,6 +5214,9 @@ impl WorldActor {
                 pay,
                 bounty: mark.as_ref().map(|(id, _)| id.clone()).unwrap_or_default(),
                 mark_boss: mark.as_ref().map(|(_, s)| s.boss_kind.clone()).unwrap_or_default(),
+                boss: boss_kind.map(|_| {
+                    if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
+                }),
             }),
         };
         let (mut allies, enemies) = slot.battle.wire_combatants();
@@ -13680,7 +13695,9 @@ impl WorldActor {
                 // CL-1 milestones from a won fight. Read off the creatures BEFORE
                 // they leave the arena: what was in the encounter is what earns the
                 // class, and a moment later there is nothing left to ask.
-                let (mut felled_champion, mut felled_rite) = (false, false);
+                let dungeon_boss = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.boss);
+                let mut felled_champion = dungeon_boss.is_some();
+                let mut felled_rite = dungeon_boss == Some(DungeonBossKind::Risen);
                 // AD-4 reads the same carcasses: what a hunt counts is the creature's
                 // OWN kind and class, taken before the encounter leaves the arena.
                 let mut felled: Vec<(String, String)> = Vec::new();
@@ -18051,6 +18068,82 @@ mod delve_tests {
         let run = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
         assert!(run.hero_xp.iter().any(|x| *x > 0) || run.run_level > 1, "no experience");
         assert!(!run.backpack.is_empty(), "no loot");
+    }
+
+    /// Win the fight guarding object `id` of The Long Stair; what it was a milestone for.
+    fn milestones_for_beating(id: &str) -> Vec<meld_proto::unlocks::Milestone> {
+        let (mut w, key) = descend();
+        let (floor, x, y) = {
+            let p = w.dungeons[&key].def().placements.iter().find(|p| p.id == id).expect("placed");
+            (p.floor, p.x, p.y)
+        };
+        // A boss is fought from two cells off and a pack from one.
+        for step in [1, 0] {
+            if w.battles.is_empty() {
+                walk_up_to(&mut w, key, floor, x - step, y);
+            }
+        }
+        let battle = w.battles.first().unwrap_or_else(|| panic!("{id}: no fight"));
+        let bid = battle.battle_id.clone();
+        let (_, effects) = w.handle_battle_end(&bid, BattleOutcome::Victory);
+        effects
+            .into_iter()
+            .filter_map(|e| match e {
+                WorldEffect::Milestone { milestone, .. } => Some(milestone),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// DG-23: a delve's boss is a champion, and one of undead lineage is a rite. A pack of
+    /// ordinary monsters is neither.
+    #[test]
+    fn a_delve_boss_earns_what_a_champion_and_a_rite_earn() {
+        use meld_proto::unlocks::Milestone::{EliteFelled, SurvivedUndeadRite};
+        let ironmaw = milestones_for_beating("B1");
+        assert!(ironmaw.contains(&EliteFelled), "{ironmaw:?}");
+        assert!(!ironmaw.contains(&SurvivedUndeadRite), "a machine is not the dead");
+        let choirmother = milestones_for_beating("B2");
+        assert!(choirmother.contains(&EliteFelled) && choirmother.contains(&SurvivedUndeadRite));
+        let (w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let pack = w.dungeons[&key].def().placements.iter().find(|p| (p.floor, p.x, p.y) == (0, x, y));
+        let pack = milestones_for_beating(&pack.expect("a pack").id);
+        assert!(!pack.contains(&EliteFelled) && !pack.contains(&SurvivedUndeadRite), "{pack:?}");
+    }
+
+    /// **EVERY CLASS CAN BE EARNED WITHOUT LEAVING DUNGEON MODE** (DG-23). The match has no
+    /// wildcard, so a new trigger has to say where a delve raises it before this compiles.
+    #[test]
+    fn every_class_can_be_unlocked_in_a_delve() {
+        use meld_proto::unlocks::{Trigger, UnlockKind, UNLOCKS};
+        let defs: Vec<_> = meld_dungeon_content::delves().collect();
+        let bosses: Vec<&str> = defs
+            .iter()
+            .flat_map(|d| d.objects.values())
+            .filter_map(|o| match o {
+                ObjectKind::Boss { sprite, .. } => Some(sprite.as_str()),
+                _ => None,
+            })
+            .collect();
+        let nodes = defs.iter().any(|d| d.objects.values().any(|o| matches!(o, ObjectKind::Node)));
+        for u in UNLOCKS.iter().filter(|u| !matches!(u.kind, UnlockKind::Title)) {
+            let earned = match u.trigger {
+                Trigger::Start | Trigger::DungeonEntered | Trigger::Extracted | Trigger::PartyWipe { .. } => true,
+                // Forged at the town anvil, from what delve nodes give.
+                Trigger::GearForged | Trigger::NodeExhausted => nodes,
+                Trigger::HeroesAtLevel { level, .. } => defs
+                    .iter()
+                    .flat_map(|d| &d.grids)
+                    .any(|g| g.levels.is_some_and(|[_, top]| i64::from(top) >= i64::from(level))),
+                Trigger::EliteFelled => !bosses.is_empty(),
+                Trigger::SurvivedUndeadRite => {
+                    bosses.iter().any(|b| meld_world::abilities::boss_faction(b) == Some("undead"))
+                }
+                Trigger::PacifistDepth { .. } => false,
+            };
+            assert!(earned, "{} cannot be earned in dungeon mode", u.key);
+        }
     }
 
     #[test]
