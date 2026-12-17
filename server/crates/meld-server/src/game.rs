@@ -17914,8 +17914,6 @@ mod delve_tests {
                 assert!(fog.at(x, y) >= 1, "{id} sent from a cell nobody has seen");
             }
         }
-        // Walk the party across the floor: what it saw at the start stays explored, and
-        // nothing out of sight is ever sent.
         let grid = &w.dungeons[&key].def().grids[0];
         let far = (0..grid.width)
             .flat_map(|x| (0..grid.height).map(move |y| Position::new(x as f64 + 0.5, y as f64 + 0.5)))

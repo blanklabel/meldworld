@@ -1039,7 +1039,6 @@ impl<'a> DungeonInstance<'a> {
         for y in (fy - span).max(0)..=(fy + span).min(grid.height as i64 - 1) {
             for x in (fx - span).max(0)..=(fx + span).min(grid.width as i64 - 1) {
                 let (x, y) = (x as usize, y as usize);
-                // The nearest point of the cell, a hair inside it.
                 let near = Position {
                     x: from.x.clamp(x as f64 + 0.05, x as f64 + 0.95),
                     y: from.y.clamp(y as f64 + 0.05, y as f64 + 0.95),

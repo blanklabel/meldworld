@@ -87,8 +87,6 @@ pub(crate) fn draw(
             bevy::light::NotShadowCaster,
             bevy::light::NotShadowReceiver,
         ));
-        // A fresh floor starts black, and the explored set carries over if it is one the
-        // group has walked before.
         repaint_all(&mut fog, &mut images);
     }
     if !world.is_changed() {
