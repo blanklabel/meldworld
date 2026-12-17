@@ -47,6 +47,7 @@ mod flags; // launch-time `MELD_*` / `?query` toggles
 mod goal_hud; // the dive screen's next goal, and the party's levels
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
+mod delve_fog; // fog of war over a delve floor: black, remembered, in sight
 mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
 mod minimap; // the corner map's GROUND: a bevy_ecs_tilemap grid rendered to a texture
 mod mocks; // offline screenshot/demo seeds
@@ -393,6 +394,7 @@ fn main() {
         .init_resource::<Ashfall>()
         .init_resource::<DungeonSceneRes>()
         .init_resource::<floor_map::FloorMap>()
+        .init_resource::<delve_fog::FogOfWar>()
         .init_resource::<MoveClock>()
         .init_resource::<Predict>()
         .init_resource::<LoginFocus>()
@@ -655,6 +657,7 @@ fn main() {
                 despawn::<PathTrail>,
                 despawn::<WorldWall>,
                 despawn::<world_render::DungeonDecor>,
+                despawn::<delve_fog::FogPlane>,
                 despawn::<ChestEntity>,
                 despawn::<LootReportRoot>,
                 // The guided-dive walkthrough's own UI is only ever managed by
@@ -810,6 +813,7 @@ fn main() {
                     update_minimap,
                     update_minimap_distance,
                     floor_map::update,
+                    delve_fog::draw,
                 ),
                 (remember_explored, station_input, heat_input, update_heat_bar),
                 overworld::update_blind_mask,
@@ -1353,6 +1357,8 @@ struct Overworld {
     /// Everything sent after it is still in flight, and is what the local avatar replays
     /// on top of the authoritative position — see `Predict`.
     last_input_seq: u32,
+    /// A delve floor's fog of war as of the last snapshot (DG-20).
+    fog: Option<meld_proto::realtime::movement::DelveFog>,
 }
 
 /// One captured position sample, stamped with the client-clock time (seconds) it

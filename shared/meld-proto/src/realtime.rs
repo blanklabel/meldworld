@@ -164,6 +164,36 @@ pub mod movement {
         pub delta: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub removed: Vec<Id>,
+        /// A delve floor's fog of war round the player this is addressed to (DG-20).
+        /// Absent everywhere else.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fog: Option<DelveFog>,
+    }
+
+    /// What the group knows of a window of a delve floor (DG-20). `cells` is `w × h`
+    /// characters, row by row from `(x0, y0)`: `'0'` never seen, `'1'` explored but out of
+    /// sight now, `'2'` in sight. What stands on a cell out of sight is never sent, so the
+    /// client draws the floor it remembers dimmed and the rest black.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct DelveFog {
+        pub floor: u32,
+        pub x0: u32,
+        pub y0: u32,
+        pub w: u32,
+        pub h: u32,
+        pub cells: String,
+    }
+
+    impl DelveFog {
+        /// What the group knows of cell `(x, y)`: 0 never seen, 1 explored, 2 in sight.
+        /// Outside the window, 0.
+        pub fn at(&self, x: u32, y: u32) -> u8 {
+            if x < self.x0 || y < self.y0 || x >= self.x0 + self.w || y >= self.y0 + self.h {
+                return 0;
+            }
+            let i = ((y - self.y0) * self.w + (x - self.x0)) as usize;
+            self.cells.as_bytes().get(i).map_or(0, |c| c.saturating_sub(b'0'))
+        }
     }
 
     /// C2S — ask for [`Snapshot::delta`] snapshots (or back to full ones). The next

@@ -222,7 +222,17 @@ pub(crate) fn update(
     let cells = (size.0 as i32, size.1 as i32);
     let FloorMap { seen, memory, .. } = &mut *map;
     let seen = seen.entry(scene.floor).or_default();
-    reveal(seen, cells, party);
+    // The server's fog says what the group has actually seen (DG-20), round corners and
+    // all; a circle round the party is the fallback for a snapshot without it.
+    match world.fog.as_ref().filter(|f| f.floor == scene.floor) {
+        Some(fog) => seen.extend(
+            (fog.y0..fog.y0 + fog.h)
+                .flat_map(|y| (fog.x0..fog.x0 + fog.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| fog.at(x, y) >= 1)
+                .map(|(x, y)| (x as i32, y as i32)),
+        ),
+        None => reveal(seen, cells, party),
+    }
     let memory = memory.entry(scene.floor).or_default();
     for (&cell, &mark) in &marks {
         if mark.is_fixed() && seen.contains(&cell) {

@@ -805,6 +805,8 @@ pub enum ServerMsg {
         /// with `removed` naming what left (see `wm::Snapshot::delta`).
         delta: bool,
         removed: Vec<String>,
+        /// A delve floor's fog of war (DG-20); absent anywhere else.
+        fog: Option<meld_proto::realtime::movement::DelveFog>,
     },
     BattleStarted {
         battle_id: String,
@@ -2607,6 +2609,7 @@ impl Inner {
             last_input_seq: s.last_input_seq,
             delta: s.delta,
             removed: s.removed,
+            fog: s.fog,
         });
     }
 

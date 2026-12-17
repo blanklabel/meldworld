@@ -244,6 +244,8 @@ pub struct DungeonInstance<'a> {
     /// Every delve pack's body (DG-19). Empty in an ordinary dungeon, whose fights stay
     /// where they were placed.
     packs: HashMap<Id, PackBody>,
+    /// The cells the group has seen, by floor (DG-20). Shared by everyone in this copy.
+    explored: HashMap<usize, HashSet<(usize, usize)>>,
 }
 
 impl<'a> DungeonInstance<'a> {
@@ -287,6 +289,7 @@ impl<'a> DungeonInstance<'a> {
                     (p.id.clone(), body)
                 })
                 .collect(),
+            explored: HashMap::new(),
             blocks: def
                 .placements
                 .iter()
@@ -1008,6 +1011,76 @@ impl<'a> DungeonInstance<'a> {
     }
 
     /// Open floor all the way from `a` to `b`: no wall or shut door between.
+    /// Whether a cell stops the eye: stone, the void past the floor, or a shut door. A
+    /// block does not, since it is no taller than a hero.
+    fn opaque(&self, floor: usize, x: usize, y: usize) -> bool {
+        let Some(grid) = self.def.grids.get(floor) else { return true };
+        if x >= grid.width || y >= grid.height {
+            return true;
+        }
+        let cell = grid.at(x, y);
+        if cell.tile != Tile::Floor {
+            return true;
+        }
+        cell.object
+            .as_ref()
+            .and_then(|id| self.def.objects.get(id).map(|k| (id, k)))
+            .is_some_and(|(id, k)| k.is_barrier() && !self.open.contains(id))
+    }
+
+    /// The cells seen from `from` within `radius` (DG-20). A cell is seen when the line to
+    /// its nearest point crosses nothing opaque before reaching it, so the near face of a
+    /// wall is seen and what stands behind it is not.
+    pub fn sight(&self, floor: usize, from: Position, radius: f64) -> Vec<(usize, usize)> {
+        let Some(grid) = self.def.grids.get(floor) else { return Vec::new() };
+        let span = radius.ceil() as i64 + 1;
+        let (fx, fy) = (from.x.floor() as i64, from.y.floor() as i64);
+        let mut seen = Vec::new();
+        for y in (fy - span).max(0)..=(fy + span).min(grid.height as i64 - 1) {
+            for x in (fx - span).max(0)..=(fx + span).min(grid.width as i64 - 1) {
+                let (x, y) = (x as usize, y as usize);
+                // The nearest point of the cell, a hair inside it.
+                let near = Position {
+                    x: from.x.clamp(x as f64 + 0.05, x as f64 + 0.95),
+                    y: from.y.clamp(y as f64 + 0.05, y as f64 + 0.95),
+                };
+                if from.distance_to(&near) <= radius && self.clear_line(floor, from, near, (x, y)) {
+                    seen.push((x, y));
+                }
+            }
+        }
+        seen
+    }
+
+    /// Nothing opaque between `a` and the cell `to`, which `b` lies in.
+    fn clear_line(&self, floor: usize, a: Position, b: Position, to: (usize, usize)) -> bool {
+        let steps = (a.distance_to(&b) * 4.0).ceil().max(1.0) as usize;
+        for i in 0..=steps {
+            let t = i as f64 / steps as f64;
+            let Some(cell) = cell_of(Position { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }) else {
+                return false;
+            };
+            if cell == to {
+                return true;
+            }
+            if self.opaque(floor, cell.0, cell.1) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Mark what is seen from `from` as explored for the whole group (DG-20).
+    pub fn reveal(&mut self, floor: usize, from: Position, radius: f64) {
+        let seen = self.sight(floor, from, radius);
+        self.explored.entry(floor).or_default().extend(seen);
+    }
+
+    /// Whether anyone in this copy has seen the cell (DG-20).
+    pub fn explored(&self, floor: usize, x: usize, y: usize) -> bool {
+        self.explored.get(&floor).is_some_and(|e| e.contains(&(x, y)))
+    }
+
     fn in_sight(&self, floor: usize, a: Position, b: Position) -> bool {
         let steps = (a.distance_to(&b) * 3.0).ceil().max(1.0) as usize;
         (0..=steps).all(|i| {
@@ -2340,6 +2413,83 @@ mod delve_tests {
         }
         assert!(chased > 0, "no pack ever caught anyone");
         let _ = hidden;
+    }
+
+    /// The cells of `floor` a hero can stand in.
+    fn open_cells(d: &DungeonInstance<'_>, floor: usize) -> Vec<(usize, usize)> {
+        let grid = &d.def().grids[floor];
+        (0..grid.width)
+            .flat_map(|x| (0..grid.height).map(move |y| (x, y)))
+            .filter(|&(x, y)| d.walkable(floor, cell_center(x, y)))
+            .collect()
+    }
+
+    /// From any standing place you see your own cell and the walls round you, and never
+    /// a cell whose straight line from you runs through stone (DG-20).
+    #[test]
+    fn you_see_up_to_the_walls_and_not_through_them() {
+        let d = stair(3);
+        let mut hidden_by_stone = 0;
+        for &(x, y) in open_cells(&d, 0).iter().step_by(97) {
+            let eye = cell_center(x, y);
+            let seen: HashSet<(usize, usize)> = d.sight(0, eye, 9.0).into_iter().collect();
+            assert!(seen.contains(&(x, y)), "({x},{y}) cannot see where it stands");
+            for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                let (nx, ny) = ((x as i64 + dx) as usize, (y as i64 + dy) as usize);
+                if d.opaque(0, nx, ny) {
+                    assert!(seen.contains(&(nx, ny)), "({x},{y}) cannot see the wall beside it");
+                }
+            }
+            for &(tx, ty) in &open_cells(&d, 0) {
+                let at = cell_center(tx, ty);
+                if eye.distance_to(&at) > 8.0 {
+                    continue;
+                }
+                let steps = (eye.distance_to(&at) * 8.0).ceil() as usize;
+                let blocked = (0..=steps).any(|i| {
+                    let t = i as f64 / steps.max(1) as f64;
+                    let p = Position { x: eye.x + (at.x - eye.x) * t, y: eye.y + (at.y - eye.y) * t };
+                    let (cx, cy) = (p.x as usize, p.y as usize);
+                    // Stone well inside the line, not a corner it grazes.
+                    d.opaque(0, cx, cy) && (p.x.fract() - 0.5).abs() < 0.3 && (p.y.fract() - 0.5).abs() < 0.3
+                });
+                if blocked {
+                    hidden_by_stone += 1;
+                    let near = Position {
+                        x: eye.x.clamp(tx as f64 + 0.05, tx as f64 + 0.95),
+                        y: eye.y.clamp(ty as f64 + 0.05, ty as f64 + 0.95),
+                    };
+                    if !d.clear_line(0, eye, near, (tx, ty)) {
+                        assert!(!seen.contains(&(tx, ty)), "({x},{y}) sees ({tx},{ty}) through stone");
+                    }
+                }
+            }
+        }
+        assert!(hidden_by_stone > 0, "no wall ever stood between two places");
+    }
+
+    /// What one of the group has seen stays explored for all of them, after they move on
+    /// (DG-20).
+    #[test]
+    fn what_the_group_has_seen_stays_explored() {
+        let mut d = stair(3);
+        let cells = open_cells(&d, 0);
+        let (a, b) = (cells[0], cells[cells.len() - 1]);
+        assert!(!d.explored(0, a.0, a.1), "explored before anyone looked");
+        d.reveal(0, cell_center(a.0, a.1), 9.0);
+        d.reveal(0, cell_center(b.0, b.1), 9.0);
+        for (x, y) in d.sight(0, cell_center(a.0, a.1), 9.0) {
+            assert!(d.explored(0, x, y), "({x},{y}) forgotten once the eye moved on");
+        }
+        assert!(d.explored(0, b.0, b.1));
+        assert!(!d.explored(1, a.0, a.1), "a floor nobody stood on is explored");
+        let far = cells.iter().find(|c| {
+            cell_center(c.0, c.1).distance_to(&cell_center(a.0, a.1)) > 30.0
+                && cell_center(c.0, c.1).distance_to(&cell_center(b.0, b.1)) > 30.0
+        });
+        if let Some(&(x, y)) = far {
+            assert!(!d.explored(0, x, y), "({x},{y}) explored from thirty cells off");
+        }
     }
 
     #[test]

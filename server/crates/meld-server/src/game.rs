@@ -3316,6 +3316,7 @@ impl WorldActor {
                     last_input_seq,
                     delta,
                     removed,
+                    fog: None,
                 },
             ));
         }
@@ -4059,6 +4060,48 @@ impl WorldActor {
     /// boss as their usual tags. The client re-skins the surround from the paired
     /// `world.dungeon_scene` cue (see `dungeon_scene_delta`). No interest cull (a
     /// floor is small).
+    /// How bright a party's lantern is, in units of the base lantern: 0 with no Explorer,
+    /// 1 at level 1, climbing with level.
+    fn lantern_units(&self, perks: &wr::Perks) -> f64 {
+        let base = self.balance.perks.explorer_glow_base as f64;
+        if base > 0.0 { perks.explorer_glow as f64 / base } else { 0.0 }
+    }
+
+    /// How far `pid` sees on a delve floor (DG-20), in cells: further with an Explorer's
+    /// lantern, and only as far as a dark floor allows.
+    fn delve_sight(&self, pid: &str, key: u64, floor: usize) -> f64 {
+        let wg = &self.balance.worldgen;
+        let lantern = self.lantern_units(&self.perks_for(pid));
+        let dark = self
+            .dungeons
+            .get(&key)
+            .and_then(|d| d.def().grids.get(floor))
+            .is_some_and(|g| g.dark);
+        if dark {
+            wg.dungeon_dark_sight + lantern * wg.dungeon_dark_lantern_mult
+        } else {
+            wg.delve_sight_tiles + lantern * wg.delve_lantern_sight_mult
+        }
+    }
+
+    /// Every delve floor's explored set grows by what its occupants can see (DG-20).
+    fn reveal_delves(&mut self) {
+        let eyes: Vec<(u64, usize, Position, f64)> = self
+            .dungeons
+            .iter()
+            .filter(|(_, d)| d.def().delve)
+            .flat_map(|(key, d)| d.occupants().map(move |(pid, o)| (*key, pid.clone(), o.floor, o.pos)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(key, pid, floor, pos)| (key, floor, pos, self.delve_sight(&pid, key, floor)))
+            .collect();
+        for (key, floor, pos, sight) in eyes {
+            if let Some(d) = self.dungeons.get_mut(&key) {
+                d.reveal(floor, pos, sight);
+            }
+        }
+    }
+
     fn dungeon_snapshot(&self, pid: &str, key: u64, floor: usize, server_tick: i64) -> Outgoing {
         let mut entities: Vec<wm::SnapshotEntity> = Vec::new();
         // Shifter trap sense: armed traps within the Runner's radius are revealed.
@@ -4077,12 +4120,26 @@ impl WorldActor {
             .filter(|g| g.dark)
             .map(|_| {
                 self.balance.worldgen.dungeon_dark_sight
-                    + perks.explorer_glow as f64 * self.balance.worldgen.dungeon_dark_lantern_mult
+                    + self.lantern_units(&perks) * self.balance.worldgen.dungeon_dark_lantern_mult
             });
         let sensed_from = self
             .dungeons
             .get(&key)
             .and_then(|d| d.occupants().find(|(o, _)| *o == pid).map(|(_, occ)| occ.pos));
+        // DG-20: on a delve floor the party is sent the layout it has explored, and what
+        // stands on the floor only where one of it can see now. Server-side for the same
+        // reason the dark floor is: a client told everything can be patched to draw it.
+        let in_sight: Option<HashSet<(usize, usize)>> = self.dungeons.get(&key).filter(|d| d.def().delve).map(|d| {
+            d.occupants()
+                .filter(|(_, o)| o.floor == floor)
+                .flat_map(|(opid, o)| d.sight(floor, o.pos, self.delve_sight(opid, key, floor)))
+                .collect()
+        });
+        let seen = |x: usize, y: usize| in_sight.as_ref().is_none_or(|s| s.contains(&(x, y)));
+        let known = |x: usize, y: usize| {
+            seen(x, y) || self.dungeons.get(&key).is_some_and(|d| d.explored(floor, x, y))
+        };
+        let cell_under = |p: Position| (p.x.max(0.0) as usize, p.y.max(0.0) as usize);
         if let Some(d) = self.dungeons.get(&key) {
             let def = d.def();
             for (opid, occ) in d.occupants() {
@@ -4102,7 +4159,7 @@ impl WorldActor {
             // authored them — they are the one piece of dungeon geometry that moves, so
             // reading them off the cell would draw yesterday's puzzle.
             for (id, (bf, bx, by)) in d.block_positions() {
-                if bf == floor {
+                if bf == floor && known(bx, by) {
                     entities.push(dungeon_prop(
                         format!("dblock-{id}"),
                         Position::new(bx as f64 + 0.5, by as f64 + 0.5),
@@ -4113,6 +4170,9 @@ impl WorldActor {
             if let Some(grid) = def.grids.get(floor) {
                 for y in 0..grid.height {
                     for x in 0..grid.width {
+                        if !known(x, y) {
+                            continue;
+                        }
                         let cell = grid.at(x, y);
                         let pos = Position::new(x as f64 + 0.5, y as f64 + 0.5);
                         if cell.tile == Tile::Wall {
@@ -4124,18 +4184,18 @@ impl WorldActor {
                             Some(k) if k.is_barrier() && !d.is_open(id) => {
                                 entities.push(dungeon_prop(format!("ddoor-{id}"), pos, "obstacle:dungeon_door:0.5"));
                             }
-                            Some(ObjectKind::Chest { .. }) if d.is_present(id) => {
+                            Some(ObjectKind::Chest { .. }) if d.is_present(id) && seen(x, y) => {
                                 let tag = format!("chest:1:{}", u8::from(def.delve && d.is_opened(id)));
                                 entities.push(dungeon_prop(format!("dchest-{id}"), pos, &tag));
                             }
-                            Some(ObjectKind::Node) if d.is_present(id) => {
+                            Some(ObjectKind::Node) if d.is_present(id) && seen(x, y) => {
                                 let kind = meld_world::dungeon_node_kind(def.floor_biome(floor), d.node_roll(id));
                                 if d.node_remaining(id, self.node_stock(kind)) > 0 {
                                     let tag = format!("resource:{kind}");
                                     entities.push(dungeon_prop(format!("dnode-{id}"), pos, &tag));
                                 }
                             }
-                            Some(ObjectKind::Boss { sprite, .. }) => {
+                            Some(ObjectKind::Boss { sprite, .. }) if seen(x, y) => {
                                 // A dungeon boss carries its authored sprite in the KIND
                                 // slot (its art is its identity down here), and names
                                 // itself with the same `boss:` token the overworld uses
@@ -4166,6 +4226,10 @@ impl WorldActor {
                                     Some(body) if def.delve => body.pos,
                                     _ => pos,
                                 };
+                                let (px, py) = cell_under(pos);
+                                if !seen(px, py) {
+                                    continue;
+                                }
                                 // A delve shows one monster for the whole group: its
                                 // strongest, so the level on its plate promises no less
                                 // than the fight holds.
@@ -4234,7 +4298,8 @@ impl WorldActor {
                             // Shifter-only in practice. A disarmed trap is furniture and
                             // stays unmarked either way.
                             Some(ObjectKind::Trap { kind, .. })
-                                if d.trap_state(id) == Some(meld_dungeon_run::TrapState::Armed)
+                                if seen(x, y)
+                                    && d.trap_state(id) == Some(meld_dungeon_run::TrapState::Armed)
                                     && (d.trap_found(id)
                                         || (trap_radius > 0.0
                                             && sensed_from.is_some_and(|from| {
@@ -4263,6 +4328,7 @@ impl WorldActor {
                     .chain(def.entrances.iter())
                                         .filter(|e| e.floor == floor)
                     .enumerate()
+                    .filter(|(_, e)| known(e.x, e.y))
                 {
                     let pos = Position::new(e.x as f64 + 0.5, e.y as f64 + 0.5);
                     entities.push(dungeon_prop(format!("dexit-{floor}-{n}"), pos, "portal"));
@@ -4302,8 +4368,38 @@ impl WorldActor {
                     })
             });
         }
+        let fog = match (self.dungeons.get(&key), sensed_from) {
+            (Some(d), Some(me)) if in_sight.is_some() => d.def().grids.get(floor).map(|grid| {
+                let view = self.balance.worldgen.delve_view_tiles as i64;
+                let (mx, my) = (me.x.floor() as i64, me.y.floor() as i64);
+                let (x0, y0) = ((mx - view).max(0) as usize, (my - view).max(0) as usize);
+                let x1 = ((mx + view) as usize).min(grid.width.saturating_sub(1));
+                let y1 = ((my + view) as usize).min(grid.height.saturating_sub(1));
+                let mut cells = String::with_capacity((x1 + 1 - x0) * (y1 + 1 - y0));
+                for y in y0..=y1 {
+                    for x in x0..=x1 {
+                        cells.push(if seen(x, y) {
+                            '2'
+                        } else if d.explored(floor, x, y) {
+                            '1'
+                        } else {
+                            '0'
+                        });
+                    }
+                }
+                wm::DelveFog {
+                    floor: floor as u32,
+                    x0: x0 as u32,
+                    y0: y0 as u32,
+                    w: (x1 + 1 - x0) as u32,
+                    h: (y1 + 1 - y0) as u32,
+                    cells,
+                }
+            }),
+            _ => None,
+        };
         let last_input_seq = self.arena.avatar(pid).map(|a| a.last_input_seq).unwrap_or(0);
-        out_msg(pid, &wm::Snapshot { server_tick, entities, last_input_seq, delta: false, removed: Vec::new() })
+        out_msg(pid, &wm::Snapshot { server_tick, entities, last_input_seq, delta: false, removed: Vec::new(), fog })
     }
 
     /// The caller's hero roster (name/class/level/attributes) for the party panel.
@@ -12087,6 +12183,7 @@ impl WorldActor {
         let mut out = Vec::new();
         let mut effects: Vec<WorldEffect> = std::mem::take(&mut self.pending_effects);
         out.extend(self.tick_floor_goals(now, &mut effects));
+        self.reveal_delves();
         out.extend(self.step_delve_packs(now, dt));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure
@@ -17790,6 +17887,62 @@ mod delve_tests {
         }
     }
 
+    /// On a delve floor a player is sent the layout the group has explored, what stands
+    /// on the floor only where one of it can see now, and the fog to draw over the rest
+    /// (DG-20).
+    #[test]
+    fn a_delve_is_sent_what_the_party_has_seen_and_nothing_out_of_sight() {
+        let (mut w, key) = descend();
+        let start = w.dungeons[&key].occupants().find(|(p, _)| *p == "p1").unwrap().1.pos;
+        w.reveal_delves();
+        let looked = |w: &WorldActor| {
+            let seen = w.dungeon_snapshot("p1", key, 0, 0);
+            let snap: wm::Snapshot = serde_json::from_str(seen.payload.get()).expect("snapshot");
+            snap
+        };
+        let snap = looked(&w);
+        let fog = snap.fog.clone().expect("a delve snapshot carries its fog");
+        assert!(fog.cells.contains('2') && fog.cells.contains('0'), "fog {:?}", fog.cells.chars().take(80).collect::<String>());
+        let mut things = 0;
+        for e in &snap.entities {
+            let (x, y) = (e.position.x.floor() as u32, e.position.y.floor() as u32);
+            let id = e.entity_id.as_str();
+            if ["dspawn-", "dchest-", "dnode-", "dboss-", "dtrap-"].iter().any(|p| id.starts_with(p)) {
+                things += 1;
+                assert_eq!(fog.at(x, y), 2, "{id} sent from out of sight");
+            } else if id.starts_with("dwall-") || id.starts_with("ddoor-") || id.starts_with("dstair-") {
+                assert!(fog.at(x, y) >= 1, "{id} sent from a cell nobody has seen");
+            }
+        }
+        // Walk the party across the floor: what it saw at the start stays explored, and
+        // nothing out of sight is ever sent.
+        let grid = &w.dungeons[&key].def().grids[0];
+        let far = (0..grid.width)
+            .flat_map(|x| (0..grid.height).map(move |y| Position::new(x as f64 + 0.5, y as f64 + 0.5)))
+            .filter(|p| w.dungeons[&key].walkable(0, *p) && p.distance_to(&start) > 25.0)
+            .step_by(37)
+            .take(6)
+            .collect::<Vec<_>>();
+        assert!(!far.is_empty());
+        for at in far {
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, at);
+            w.reveal_delves();
+            let snap = looked(&w);
+            let fog = snap.fog.expect("fog");
+            for e in &snap.entities {
+                let id = e.entity_id.as_str();
+                if ["dspawn-", "dchest-", "dnode-", "dboss-", "dtrap-"].iter().any(|p| id.starts_with(p)) {
+                    things += 1;
+                    let (x, y) = (e.position.x.floor() as u32, e.position.y.floor() as u32);
+                    assert_eq!(fog.at(x, y), 2, "{id} sent from out of sight");
+                }
+            }
+        }
+        assert!(things > 0, "nothing was ever in sight to check");
+        let (sx, sy) = (start.x as usize, start.y as usize);
+        assert!(w.dungeons[&key].explored(0, sx, sy), "the start was forgotten");
+    }
+
     /// Each player past the first grows every group, and gives a boss more health; what a
     /// hero is paid stays what it was.
     #[test]
@@ -17841,8 +17994,6 @@ mod delve_tests {
     fn one_monster_stands_for_a_group_of_two_or_three() {
         let (mut w, key) = descend();
         let (x, y) = pack_on(&w, key, 0);
-        // The floor is only sent near the party, so stand it by the group.
-        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, Position::new(x as f64 - 3.5, y as f64 + 0.5));
         let (id, count) = {
             let def = w.dungeons[&key].def();
             let at = def.placements.iter().find(|p| p.floor == 0 && (p.x, p.y) == (x, y));
@@ -17853,6 +18004,22 @@ mod delve_tests {
             (id, *count as usize)
         };
         assert!((2..=3).contains(&count), "a group of {count}");
+        // Only what the party can see is sent (DG-20), so stand it in sight of the group.
+        let body = w.dungeons[&key].pack(&id).unwrap().pos;
+        let (bx, by) = (body.x as usize, body.y as usize);
+        let stand = {
+            let d = &w.dungeons[&key];
+            let grid = &d.def().grids[0];
+            (0..grid.width)
+                .flat_map(|x| (0..grid.height).map(move |y| Position::new(x as f64 + 0.5, y as f64 + 0.5)))
+                .find(|p| {
+                    (3.0..4.5).contains(&p.distance_to(&body))
+                        && d.walkable(0, *p)
+                        && d.sight(0, *p, 6.0).contains(&(bx, by))
+                })
+                .expect("somewhere in sight of the group")
+        };
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
         let seen = w.dungeon_snapshot("p1", key, 0, 0);
         let seen = seen.payload.get();
         assert_eq!(seen.matches(&format!("dspawn-{id}-")).count(), 1, "one on the map");

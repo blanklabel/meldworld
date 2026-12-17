@@ -1318,6 +1318,8 @@ pub struct WorldGen {
     pub delve_pack_touch_tiles: f64,
     /// How far from any party member a delve floor is sent, in cells either way.
     pub delve_view_tiles: f64,
+    pub delve_sight_tiles: f64,
+    pub delve_lantern_sight_mult: f64,
     /// Monsters added to each group, for every player in the party beyond the first.
     pub delve_coop_foes_per_player: i64,
     /// The most monsters a delve group grows to.
