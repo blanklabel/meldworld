@@ -259,6 +259,9 @@ pub struct DungeonInstance {
     held: HashSet<usize>,
     /// How many waves each survive floor has sent.
     waves_sent: HashMap<usize, u64>,
+    /// Who has rested on which shop floor (DG-33), so walking back up and down again
+    /// does not rest a party twice.
+    rested: HashSet<(String, usize)>,
     /// Every delve pack's body (DG-19). Empty in an ordinary dungeon, whose fights stay
     /// where they were placed.
     packs: HashMap<Id, PackBody>,
@@ -305,6 +308,7 @@ impl DungeonInstance {
             beat_clock: HashSet::new(),
             held: HashSet::new(),
             waves_sent: HashMap::new(),
+            rested: HashSet::new(),
             packs: def
                 .placements
                 .iter()
@@ -561,6 +565,18 @@ impl DungeonInstance {
     }
 
     /// Whether survive floor `floor` has been held.
+    /// Whether `player` arriving on `floor` rests there: true the first time they reach a
+    /// shop floor, and never again for that floor.
+    pub fn rest_on(&mut self, player: &str, floor: usize) -> bool {
+        self.def.grids.get(floor).is_some_and(|g| g.shop) && self.rested.insert((player.to_string(), floor))
+    }
+
+    /// How many floors stand above shop `floor`, not counting other shops: what its prices
+    /// mark up by.
+    pub fn depth_of_shop(&self, floor: usize) -> usize {
+        self.def.grids.iter().take(floor).filter(|g| !g.shop).count()
+    }
+
     pub fn floor_held(&self, floor: usize) -> bool {
         self.held.contains(&floor)
     }
@@ -2739,13 +2755,18 @@ mod delve_tests {
         assert_eq!(d.packs[&id].pos, d.packs[&id].home);
     }
 
+    /// The floors that are depths: every one but the shop.
+    fn depths(d: &DungeonInstance) -> Vec<usize> {
+        (0..d.def().grids.len()).filter(|f| !d.def().grids[*f].shop).collect()
+    }
+
     #[test]
     fn each_run_shows_a_different_few_of_the_chests_and_nodes() {
         let chest = |k: &ObjectKind| matches!(k, ObjectKind::Chest { .. });
         let mut seen = std::collections::HashSet::new();
         for seed in 0..40 {
             let d = stair(seed);
-            for floor in 0..10 {
+            for floor in depths(&d) {
                 let shown: Vec<Id> =
                     here(&d, floor, chest).into_iter().filter(|id| d.is_present(id)).collect();
                 assert_eq!(shown.len(), 2, "floor {floor}");
@@ -2768,8 +2789,8 @@ mod delve_tests {
     #[test]
     fn monsters_stay_inside_their_floors_range_and_depth_follows() {
         let d = stair(3);
-        for floor in 0..10 {
-            let (lo, hi) = (floor as u32 * 10 + 1, floor as u32 * 10 + 10);
+        for (depth, floor) in depths(&d).into_iter().enumerate() {
+            let (lo, hi) = (depth as u32 * 10 + 1, depth as u32 * 10 + 10);
             let mut met = std::collections::HashSet::new();
             for id in here(&d, floor, |k| matches!(k, ObjectKind::Spawn { .. })) {
                 for body in 0..3 {

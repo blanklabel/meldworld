@@ -60,7 +60,8 @@ pub(crate) fn descend_stage_flag() -> Option<String> {
 }
 
 /// Open the Apothecary's shelf on arrival (with `MELD_CITY`) — a stable frame for
-/// screenshotting the shop without walking to the district. Native: `MELD_SHOP`.
+/// screenshotting the shop without walking to the district. Native: `MELD_SHOP`. In a
+/// delve it opens a shop floor's counter as soon as its vendor is in reach (DG-33).
 ///
 pub(crate) fn shop_preview_flag() -> bool {
     std::env::var("MELD_SHOP").is_ok()

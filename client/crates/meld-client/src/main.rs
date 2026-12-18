@@ -45,6 +45,7 @@ mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
 mod goal_hud; // the dive screen's next goal, and the party's levels
+mod delve_shop; // DG-33: a delve shop floor's vendor
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
 mod delve_fog; // fog of war over a delve floor: black, remembered, in sight
@@ -651,6 +652,7 @@ fn main() {
                 despawn::<OverworldRoot>,
                 despawn::<goal_hud::GoalLineRoot>,
                 despawn::<goal_hud::PartyStripRoot>,
+                despawn::<delve_shop::DelveShopRoot>,
                 despawn::<OverlayRoot>,
                 despawn::<WorldEntity>,
                 despawn::<PartyFollower>,
@@ -709,7 +711,13 @@ fn main() {
         // at Bevy's tuple limit.
         .add_systems(
             Update,
-            (goal_hud::render_goal_line, goal_hud::render_party_strip)
+            (
+                goal_hud::render_goal_line,
+                goal_hud::render_party_strip,
+                delve_shop::open_for_capture,
+                delve_shop::delve_shop_input,
+                delve_shop::render_delve_shop.after(delve_shop::delve_shop_input),
+            )
                 .run_if(in_state(Screen::Overworld)),
         )
         // Onboarding: the first-dive briefing.

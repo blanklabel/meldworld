@@ -83,6 +83,10 @@ pub struct Grid {
     /// further behind with each.
     #[serde(default)]
     pub xp_percent: Option<u32>,
+    /// A shop floor (DG-33, CANON D27): a safe stop between floors with a vendor, no
+    /// monsters and no goal. A drawn delve stands it between floors its seed chooses.
+    #[serde(default)]
+    pub shop: bool,
     /// What opens this floor's way on: its stair down and its exits (DG-13, CANON D26).
     #[serde(default)]
     pub goals: FloorGoals,
@@ -221,6 +225,8 @@ pub enum ObjectKind {
     /// A gathering node (DG-11). Like a spawn it names no content: the material comes
     /// from the biome of the floor it stands on. It never blocks the way.
     Node,
+    /// A shopkeeper (DG-33): sells to whoever stands at them for the chits they carry.
+    Vendor,
     /// A stair linking two floors. Its two endpoints (a `Down` on floor `n`, an
     /// `Up` on floor `n+1`) share this id; the direction lives on each
     /// [`Placement`], so both endpoints register the same `Stair` kind.

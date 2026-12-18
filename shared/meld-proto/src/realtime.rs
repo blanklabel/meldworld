@@ -430,6 +430,9 @@ pub mod world {
         /// Whether this player may take the floor's way on now.
         #[serde(default)]
         pub way_on_open: bool,
+        /// A shop floor (DG-33): no goal, a vendor, and a rest for whoever arrives.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub shop: bool,
     }
     impl Message for FloorGoal {
         const TYPE: &'static str = "world.floor_goal";
@@ -1616,6 +1619,43 @@ pub mod run {
         const TYPE: &'static str = "run.open_chest";
     }
 
+    /// C2S — trade with a delve shop's vendor (DG-33). With no `item_kind` it only asks
+    /// what is for sale; with one it buys `quantity` of it for the chits carried this dive.
+    /// Either way the answer is a [`ShopStock`].
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Shop {
+        pub entity_id: Id,
+        #[serde(default)]
+        pub item_kind: Option<String>,
+        #[serde(default = "one_unit")]
+        pub quantity: i32,
+    }
+    impl Message for Shop {
+        const TYPE: &'static str = "run.shop";
+    }
+
+    fn one_unit() -> i32 {
+        1
+    }
+
+    /// S2C — what a delve shop's vendor sells and at what price, and the chits the party
+    /// carries (DG-33). Prices already include the depth the shop stands at.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct ShopStock {
+        pub entity_id: Id,
+        pub rows: Vec<ShopRow>,
+        pub chits: i64,
+    }
+    impl Message for ShopStock {
+        const TYPE: &'static str = "run.shop_stock";
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct ShopRow {
+        pub item_kind: String,
+        pub price: i64,
+    }
+
     /// C2S — attempt to DISARM the dungeon trap the avatar is standing on (DG-4).
     ///
     /// A Dex check the **Shifter** is far better at, and **failure springs the trap** — so
@@ -2404,6 +2444,7 @@ mod tests {
             time_limit_ms: Some(240_000),
             remaining_ms: Some(61_500),
             way_on_open: false,
+            shop: false,
         };
         let s = serde_json::to_string(&goal).unwrap();
         assert_eq!(serde_json::from_str::<world::FloorGoal>(&s).unwrap(), goal);

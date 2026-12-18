@@ -1513,6 +1513,7 @@ price_bloom_salve = 25
 price_bulwark_tonic = 40
 price_mending_draught = 35
 price_town_portal = 60
+price_waking_salt = 90     # the delve shop's raise (DG-33); not on the town shelf [TUNABLE]
 price_markup_per_tier = 2.5     # each shop tier above 0 costs this much more [TUNABLE]
 # Each step up a potion's own effect ladder (ConsumableDef::potency) multiplies its
 # magnitude by this. Step 0 is the standard dose, so the trophy line can sit above
@@ -1752,6 +1753,14 @@ delve_reach_level_share = 0.5
 delve_survive_wave_secs = 90
 delve_survive_wave_packs = 2
 delve_survive_pack_share = 0.15
+# DG-33 — a drawn delve stands this many shop floors between its floors, at gaps its seed
+# picks. A shop floor is safe: arriving rests the party (every hero to full, the fallen
+# raised), and its vendor sells `delve_shop_stock` for the chits the party carries, each
+# `delve_shop_markup_per_depth` dearer than town per floor above it: a shop after the
+# second floor charges 1.5x, after the eighth 3x. [TUNABLE]
+delve_shop_floors = 3
+delve_shop_stock = ["bloom_salve", "bulwark_tonic", "mending_draught", "waking_salt", "town_portal"]
+delve_shop_markup_per_depth = 0.25
 # A delve's passages are five cells wide, so a fight starts from two cells off and a
 # monster in the middle of one cannot be walked round. Never through a wall. [TUNABLE]
 delve_fight_reach = 2

@@ -56,6 +56,9 @@ pub enum DungeonError {
     #[error("floor {floor}: goal cannot be met: {reason}")]
     BadGoal { floor: usize, reason: String },
 
+    #[error("floor {floor}: bad shop ({reason})")]
+    BadShop { floor: usize, reason: String },
+
     #[error("unsolvable: no route from the entrance reaches an exit ({reason})")]
     Unsolvable { reason: String },
 }
