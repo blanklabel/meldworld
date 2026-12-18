@@ -59,9 +59,13 @@ pub(crate) fn floor_goal_line(g: &meld_proto::realtime::world::FloorGoal, elapse
             parts.push(format!("every hero to level {level} ({})", short.join(", ")));
         }
     }
-    if let Some(left) = g.remaining_ms {
-        let secs = left.saturating_sub(elapsed_ms).div_ceil(1000);
-        parts.push(format!("{}:{:02} left", secs / 60, secs % 60));
+    let secs = g.remaining_ms.map(|left| left.saturating_sub(elapsed_ms).div_ceil(1000));
+    match (g.survive_ms, secs) {
+        (Some(_), _) if g.way_on_open => parts.push("held".to_string()),
+        (Some(_), Some(secs)) => parts.push(format!("hold out {}:{:02}", secs / 60, secs % 60)),
+        (Some(_), None) => parts.push("hold out".to_string()),
+        (None, Some(secs)) => parts.push(format!("{}:{:02} left", secs / 60, secs % 60)),
+        (None, None) => {}
     }
     let open = if g.way_on_open { " - the way on is open" } else { "" };
     format!("Floor {}: {}{open}", g.floor + 1, parts.join(" · "))
@@ -588,6 +592,7 @@ mod tests {
             boss_beaten: Some(false),
             reach_level: Some(30),
             short: vec![("Ada".to_string(), 2)],
+            survive_ms: None,
             time_limit_ms: Some(240_000),
             remaining_ms: Some(61_500),
             way_on_open: false,
@@ -596,6 +601,15 @@ mod tests {
             floor_goal_line(&g, 1_500),
             "Floor 4: beat the boss · every hero to level 30 (Ada -2) · 1:00 left"
         );
+        let hold = meld_proto::realtime::world::FloorGoal {
+            floor: 2,
+            survive_ms: Some(450_000),
+            remaining_ms: Some(91_000),
+            ..Default::default()
+        };
+        assert_eq!(floor_goal_line(&hold, 1_000), "Floor 3: hold out 1:30");
+        let held = meld_proto::realtime::world::FloorGoal { way_on_open: true, remaining_ms: Some(0), ..hold };
+        assert_eq!(floor_goal_line(&held, 0), "Floor 3: held - the way on is open");
         let party = [hero("A", "explorer", 1, 0, 10)];
         let f = GoalFacts { floor_goal: Some("Floor 1".into()), ..facts(&party) };
         assert_eq!(goal_line(&f).as_deref(), Some("Floor 1"), "the floor's goal comes first");

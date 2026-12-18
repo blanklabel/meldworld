@@ -417,6 +417,10 @@ pub mod world {
         /// Heroes of this player's party still short of `reach_level`: name and levels short.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub short: Vec<(String, u32)>,
+        /// How long the floor must be held against its waves, in milliseconds, when it is a
+        /// survive floor (DG-32). Its clock is `remaining_ms`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub survive_ms: Option<u64>,
         /// The floor's time limit in milliseconds, when it has one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub time_limit_ms: Option<u64>,
@@ -2396,6 +2400,7 @@ mod tests {
             boss_beaten: Some(false),
             reach_level: Some(30),
             short: vec![("Ada".to_string(), 2)],
+            survive_ms: None,
             time_limit_ms: Some(240_000),
             remaining_ms: Some(61_500),
             way_on_open: false,

@@ -260,7 +260,10 @@ pub(crate) fn pump_net(
                 dungeon_scene.dirty |= changed;
             }
             ServerMsg::FloorGoal(g) => {
-                let any = g.boss_beaten.is_some() || g.reach_level.is_some() || g.time_limit_ms.is_some();
+                let any = g.boss_beaten.is_some()
+                    || g.reach_level.is_some()
+                    || g.time_limit_ms.is_some()
+                    || g.survive_ms.is_some();
                 dungeon_scene.goal = any.then_some(g);
             }
             ServerMsg::WorldFrame { x_min, x_max, lateral, west_return_border, radial_arc_degrees, seams } => {

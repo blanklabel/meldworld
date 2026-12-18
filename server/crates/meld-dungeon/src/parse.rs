@@ -235,6 +235,8 @@ struct RawFloor {
     time_limit: Option<u32>,
     #[serde(default)]
     reach_level: Option<u32>,
+    #[serde(default)]
+    survive: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -503,6 +505,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                 beat_boss: f.beat_boss,
                 time_limit: f.time_limit,
                 reach_level: f.reach_level,
+                survive: f.survive,
             },
         });
     }

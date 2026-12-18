@@ -15,6 +15,12 @@ pub struct DrawRules {
     /// A level gate asks for this share of the way from the floor's lowest monster level
     /// to its highest.
     pub reach_level_share: f64,
+    /// A survive floor sends a wave every `survive_wave_secs`, of `survive_wave_packs`
+    /// packs, and lasts as many waves as it takes to send `survive_pack_share` of the
+    /// floor's packs.
+    pub survive_wave_secs: u32,
+    pub survive_wave_packs: u32,
+    pub survive_pack_share: f64,
 }
 
 fn splitmix64(s: &mut u64) -> u64 {
@@ -37,7 +43,7 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// and the rest with the rest, so a boss still stands every other depth. Monster levels
 /// belong to the depth, and so does the XP the depth pays: a floor with fewer monsters
 /// pays more for each. Everything else comes with the floor. A boss floor keeps
-/// `beat_boss`; every other floor draws an escape clock or a level gate.
+/// `beat_boss`; every other floor draws an escape clock, a level gate or a hold.
 pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
     let n = def.grids.len();
     let mut rng = seed ^ 0xD27D_27D2_7D27_D27D;
@@ -105,12 +111,14 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
         if out.bosses_on(depth).next().is_some() {
             continue;
         }
-        let escape = splitmix64(&mut rng).is_multiple_of(2);
+        let roll = splitmix64(&mut rng) % 3;
         let level = out.grids[depth].levels.map(|[lo, hi]| {
             lo + ((hi.saturating_sub(lo)) as f64 * rules.reach_level_share).round() as u32
         });
-        out.grids[depth].goals = match (escape, level) {
-            (false, Some(level)) => FloorGoals { reach_level: Some(level), ..Default::default() },
+        let packs = spawns(&out, depth);
+        out.grids[depth].goals = match (roll, level) {
+            (1, Some(level)) => FloorGoals { reach_level: Some(level), ..Default::default() },
+            (2, _) if packs > 0 => FloorGoals { survive: Some(hold_secs(packs, rules)), ..Default::default() },
             _ => FloorGoals { time_limit: escape_limit(&out, depth, rules), ..Default::default() },
         };
     }
@@ -129,12 +137,22 @@ fn bodies(d: &DungeonDef, floor: usize) -> u32 {
         .sum()
 }
 
-fn escape_limit(d: &DungeonDef, floor: usize, rules: &DrawRules) -> Option<u32> {
-    let walk = fastest_walk(d, floor)? as f64 / rules.tiles_per_sec.max(f64::EPSILON);
-    let packs = d
-        .placements
+/// How many packs are placed on `floor`.
+fn spawns(d: &DungeonDef, floor: usize) -> usize {
+    d.placements
         .iter()
         .filter(|p| p.floor == floor && matches!(d.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
-        .count();
-    Some((walk * rules.escape_walk_mult + packs as f64 * rules.escape_secs_per_pack).ceil() as u32)
+        .count()
+}
+
+fn escape_limit(d: &DungeonDef, floor: usize, rules: &DrawRules) -> Option<u32> {
+    let walk = fastest_walk(d, floor)? as f64 / rules.tiles_per_sec.max(f64::EPSILON);
+    Some((walk * rules.escape_walk_mult + spawns(d, floor) as f64 * rules.escape_secs_per_pack).ceil() as u32)
+}
+
+/// A hold long enough for its waves to send `survive_pack_share` of `packs`.
+fn hold_secs(packs: usize, rules: &DrawRules) -> u32 {
+    let sent = (packs as f64 * rules.survive_pack_share).ceil().max(1.0);
+    let waves = (sent / f64::from(rules.survive_wave_packs.max(1))).ceil() as u32;
+    waves.max(1) * rules.survive_wave_secs.max(1)
 }
