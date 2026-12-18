@@ -11,7 +11,7 @@
 # It is the way into the game: a new account goes straight down it on login, and every
 # dungeon-mode dive goes down it until the account owns the second slot and the Hunter
 # (`meld_proto::delves::first_delve_done`). After that it is the Last City's ninth
-# district, and the Long Stair opens. MELD_DELVE=sunken_garden forces it for QA.
+# district, and the Underfold opens. MELD_DELVE=sunken_garden forces it for QA.
 #
 # Monster levels are low and groups small. `xp_percent` is under 100 on floors 1-2 so the
 # level-10 bar lands on floor 3, the floor built to hold it, rather than before the first

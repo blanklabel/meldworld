@@ -116,7 +116,7 @@ fn tool_schemas() -> Value {
                     "end_fight_at": { "type": "number", "description": "DEV: place the END FIGHT at this distance instead of d3200. Must exceed the hub safe radius (13)." },
                     "biome": { "type": "string", "description": "DEV: pin every section to one biome (forest, desert, ashfall, tundra, mire)." },
                     "ward": { "type": "string", "description": "DEV: dress the gear set with an elemental ward (FIRE, ICE, MIND, …) — what a prepared party brings. Armour WEIGHT only answers slash/blunt/pierce." },
-                    "delve": { "type": "string", "description": "Go down this delve in dungeon mode (long_stair, sunken_garden) instead of diving into the world." },
+                    "delve": { "type": "string", "description": "Go down this delve in dungeon mode (underfold, sunken_garden) instead of diving into the world." },
                     "unlocks": { "type": "array", "items": { "type": "string" },
                                  "description": "The account's unlocks beyond the Explorer (party_slot_2, class_hunter, …). Omit to own everything; [] is a brand-new account, which fields one Explorer and earns the rest in play." },
                     "potions": { "type": "integer", "description": "DEV: deal this many salves AND elixirs into the pouches instead of the 3/1 starting kit — a party that shopped before diving. A salve heals 40% of max HP." }

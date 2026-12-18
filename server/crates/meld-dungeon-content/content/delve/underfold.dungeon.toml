@@ -1,11 +1,14 @@
-# The Long Stair — a ten-floor DELVE (DG-11).
+# The Underfold — a ten-floor DELVE (DG-11).
+#
+# The Stabilizers hold only the surface; below the Last City the planes still fold and
+# slide (CANON D27). It was the Long Stair.
 #
 # Built to be run many times. Monster levels climb ten a floor, from 1-10 at the top to
 # 91-100 at the bottom, and a boss holds the stair on floors 2, 4, 6, 8 and 10. Beyond
 # each boss is a way home, so a party can leave with what it has or go deeper.
 #
-# A delve is NOT placed in the world. It is entered from the Last City's Long Stair
-# district (dungeon mode, DG-12), or with MELD_DELVE=long_stair to start inside it.
+# A delve is NOT placed in the world. It is entered from the Last City's Underfold
+# district (dungeon mode, DG-12), or with MELD_DELVE=underfold to start inside it.
 #
 # Every floor has at least two routes through. `chests` and `nodes` say how many of the
 # ones drawn here turn up on a given run.
@@ -14,7 +17,7 @@
 # everything on it once takes a party of four about ten levels further. Beaten packs get
 # up again after a while ([worldgen] delve_respawn_secs); bosses stay down.
 
-name  = "long_stair"
+name  = "underfold"
 biome = "forest"
 delve = true
 
