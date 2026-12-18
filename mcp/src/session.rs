@@ -712,8 +712,11 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             if let Some(l) = p["reach_level"].as_u64() {
                 goal.push(format!("reach level {l}"));
             }
+            let hold = p["survive_ms"].is_u64();
             if let Some(ms) = p["remaining_ms"].as_u64() {
-                goal.push(format!("{}s left", ms / 1000));
+                goal.push(format!("{}s {}", ms / 1000, if hold { "to hold" } else { "left" }));
+            } else if hold {
+                goal.push("hold out".to_string());
             }
             if !goal.is_empty() {
                 let open = p["way_on_open"].as_bool().unwrap_or(false);

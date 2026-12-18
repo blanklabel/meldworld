@@ -508,8 +508,9 @@ The goals of the delve floor the player stands on and how far along they are (DG
 | boss_beaten | boolean | No | Present when the floor has `beat_boss`: whether every boss on it is dead. |
 | reach_level | integer (u32) | No | The floor's level goal, when it has one. |
 | short | array of `[name, levels]` | No | This player's heroes still short of `reach_level`, and by how many levels. |
+| survive_ms | integer (u64) | No | How long a survive floor must be held, when it is one (DG-32). Its clock is `remaining_ms`. |
 | time_limit_ms | integer (u64) | No | The floor's time limit, when it has one. |
-| remaining_ms | integer (u64) | No | Time left on the shared clock as of this message; absent before it starts. |
+| remaining_ms | integer (u64) | No | Time left on the shared clock as of this message, a race's or a hold's; absent before it starts. |
 | way_on_open | boolean | No (default false) | Whether this player may take the floor's way on now. |
 
 ```json

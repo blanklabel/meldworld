@@ -147,6 +147,9 @@ pub struct PackBody {
     pub home: Position,
     /// Chasing a player right now. A pack that reaches you this way ambushes you.
     pub hunting: bool,
+    /// Sent at the party by a survive floor's wave (DG-32): it walks the maze to them
+    /// from anywhere on the floor, and keeps coming until the floor is held.
+    pub summoned: bool,
     goal: Option<Position>,
     /// The tick before which it stands where it is, between one wander and the next.
     rest_until: u64,
@@ -165,6 +168,16 @@ pub struct PackStep {
     pub sight: f64,
     /// Ticks it stands still after reaching a wander goal.
     pub rest_ticks: u64,
+}
+
+/// How a survive floor sends its waves (DG-32, `[worldgen] delve_survive_*`).
+#[derive(Debug, Clone, Copy)]
+pub struct Waves {
+    pub every_secs: u32,
+    pub packs: usize,
+    /// A beaten pack gets back up to join a wave, but never within this many cells of a
+    /// player.
+    pub clear_of: f64,
 }
 
 /// A player a pack may notice: where they stand, and how far it can see them from
@@ -242,6 +255,10 @@ pub struct DungeonInstance {
     floor_clock: HashMap<usize, u64>,
     /// Players who reached a floor's way on in time, so its clock no longer holds them.
     beat_clock: HashSet<(String, usize)>,
+    /// Survive floors whose clock has run out, so their way on is open (DG-32).
+    held: HashSet<usize>,
+    /// How many waves each survive floor has sent.
+    waves_sent: HashMap<usize, u64>,
     /// Every delve pack's body (DG-19). Empty in an ordinary dungeon, whose fights stay
     /// where they were placed.
     packs: HashMap<Id, PackBody>,
@@ -286,13 +303,23 @@ impl DungeonInstance {
             timer_started: HashMap::new(),
             floor_clock: HashMap::new(),
             beat_clock: HashSet::new(),
+            held: HashSet::new(),
+            waves_sent: HashMap::new(),
             packs: def
                 .placements
                 .iter()
                 .filter(|p| def.delve && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
                 .map(|p| {
                     let home = off_the_walls(&def.grids[p.floor], p.x, p.y);
-                    let body = PackBody { floor: p.floor, pos: home, home, hunting: false, goal: None, rest_until: 0 };
+                    let body = PackBody {
+                        floor: p.floor,
+                        pos: home,
+                        home,
+                        hunting: false,
+                        summoned: false,
+                        goal: None,
+                        rest_until: 0,
+                    };
                     (p.id.clone(), body)
                 })
                 .collect(),
@@ -477,6 +504,7 @@ impl DungeonInstance {
         let level = self.occupants.get(player_id).map_or(0, |o| o.party_level);
         (!goals.beat_boss || self.bosses_beaten(floor))
             && goals.reach_level.is_none_or(|l| level >= l)
+            && (goals.survive.is_none() || self.held.contains(&floor))
     }
 
     /// Whether `(floor, x, y)` is part of a way on that is shut to `player_id`.
@@ -488,7 +516,8 @@ impl DungeonInstance {
 
     /// Ticks left on `floor`'s clock at world tick `now`, once it has started.
     pub fn clock_left(&self, floor: usize, now: u64, tick_ms: u64) -> Option<u64> {
-        let limit = limit_ticks(self.def.floor_goals(floor).time_limit?, tick_ms);
+        let goals = self.def.floor_goals(floor);
+        let limit = limit_ticks(goals.time_limit.or(goals.survive)?, tick_ms);
         let started = *self.floor_clock.get(&floor)?;
         Some(limit.saturating_sub(now.saturating_sub(started)))
     }
@@ -501,21 +530,158 @@ impl DungeonInstance {
     /// Advance the timed floors' clocks to world tick `now` and return who ran out of
     /// time: everyone still on a timed floor whose clock has reached zero and who has not
     /// reached its way on. Each of those is a TPK.
+    ///
+    /// A survive floor's clock starts the same way, and when it runs out the floor is held:
+    /// its way on opens and the packs it sent go home.
     pub fn tick_floor_clocks(&mut self, now: u64, tick_ms: u64) -> Vec<String> {
         let def = Arc::clone(&self.def);
         let mut out = Vec::new();
+        let mut held = Vec::new();
         for (pid, o) in &self.occupants {
-            if def.floor_goals(o.floor).time_limit.is_none() {
-                continue;
-            }
+            let goals = def.floor_goals(o.floor);
+            let Some(secs) = goals.time_limit.or(goals.survive) else { continue };
             let started = *self.floor_clock.entry(o.floor).or_insert(now);
-            let limit = limit_ticks(def.floor_goals(o.floor).time_limit.unwrap_or(0), tick_ms);
-            if now.saturating_sub(started) >= limit && !self.beat_clock.contains(&(pid.clone(), o.floor)) {
+            let over = now.saturating_sub(started) >= limit_ticks(secs, tick_ms);
+            if over && goals.survive.is_some() {
+                held.push(o.floor);
+            }
+            if over && goals.time_limit.is_some() && !self.beat_clock.contains(&(pid.clone(), o.floor)) {
                 out.push(pid.clone());
+            }
+        }
+        for floor in held {
+            if self.held.insert(floor) {
+                for b in self.packs.values_mut().filter(|b| b.floor == floor) {
+                    b.summoned = false;
+                }
             }
         }
         out.sort();
         out
+    }
+
+    /// Whether survive floor `floor` has been held.
+    pub fn floor_held(&self, floor: usize) -> bool {
+        self.held.contains(&floor)
+    }
+
+    /// Send every survive floor's waves that are due by world tick `now` (DG-32): the
+    /// first as the floor's clock starts, then one every `w.every_secs`. A wave is the
+    /// `w.packs` packs that can walk to the party soonest, standing ones before beaten
+    /// ones, which get back up for it. Returns how many packs were sent.
+    pub fn send_waves(&mut self, now: u64, tick_ms: u64, w: &Waves) -> usize {
+        let def = Arc::clone(&self.def);
+        let every = limit_ticks(w.every_secs, tick_ms).max(1);
+        let mut floors: Vec<usize> = self
+            .floor_clock
+            .keys()
+            .copied()
+            .filter(|f| def.floor_goals(*f).survive.is_some() && !self.held.contains(f))
+            .collect();
+        floors.sort_unstable();
+        let mut sent = 0;
+        for floor in floors {
+            let due = now.saturating_sub(self.floor_clock[&floor]) / every + 1;
+            if self.waves_sent.get(&floor).is_some_and(|n| *n >= due) {
+                continue;
+            }
+            let players: Vec<Position> =
+                self.occupants.values().filter(|o| o.floor == floor).map(|o| o.pos).collect();
+            if players.is_empty() {
+                continue;
+            }
+            self.waves_sent.insert(floor, due);
+            let field = self.walk_field(floor, &players);
+            let steps = |p: Position| cell_of(p).and_then(|c| field.get(&c).copied());
+            let mut picks: Vec<(bool, u32, Id)> = self
+                .packs
+                .iter()
+                .filter(|(_, b)| b.floor == floor && !b.summoned)
+                .filter_map(|(id, b)| {
+                    let beaten = self.active.contains(id);
+                    if beaten
+                        && (!self.fallen.contains_key(id)
+                            || players.iter().any(|p| p.distance_to(&b.home) <= w.clear_of))
+                    {
+                        return None;
+                    }
+                    Some((beaten, steps(if beaten { b.home } else { b.pos })?, id.clone()))
+                })
+                .collect();
+            picks.sort();
+            for (beaten, _, id) in picks.into_iter().take(w.packs) {
+                if beaten {
+                    self.fallen.remove(&id);
+                    self.active.remove(&id);
+                    self.activation_order.retain(|other| *other != id);
+                }
+                if let Some(b) = self.packs.get_mut(&id) {
+                    let pos = if beaten { b.home } else { b.pos };
+                    *b = PackBody { pos, hunting: true, summoned: true, goal: None, rest_until: 0, ..*b };
+                }
+                sent += 1;
+            }
+        }
+        sent
+    }
+
+    /// Steps from the nearest of `from` to every cell of `floor` a pack can walk.
+    fn walk_field(&self, floor: usize, from: &[Position]) -> HashMap<(usize, usize), u32> {
+        let mut dist = HashMap::new();
+        let mut queue = std::collections::VecDeque::new();
+        for c in from.iter().filter_map(|p| cell_of(*p)) {
+            if dist.insert(c, 0).is_none() {
+                queue.push_back(c);
+            }
+        }
+        while let Some((x, y)) = queue.pop_front() {
+            let d = dist[&(x, y)];
+            for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                if nx < 0 || ny < 0 {
+                    continue;
+                }
+                let n = (nx as usize, ny as usize);
+                if !dist.contains_key(&n) && self.walkable(floor, cell_center(n.0, n.1)) {
+                    dist.insert(n, d + 1);
+                    queue.push_back(n);
+                }
+            }
+        }
+        dist
+    }
+
+    /// Where a summoned pack heads this tick: straight at the nearest player it has a
+    /// clear line to, or else one cell down the walk toward the nearest player on its floor.
+    fn summoned_goal(
+        &self,
+        body: &PackBody,
+        quarry: &[Quarry],
+        fields: &mut HashMap<usize, HashMap<(usize, usize), u32>>,
+    ) -> Option<Position> {
+        let near: Vec<Position> = quarry.iter().filter(|q| q.floor == body.floor).map(|q| q.pos).collect();
+        let direct = near
+            .iter()
+            .filter(|p| self.in_sight(body.floor, body.pos, **p))
+            .min_by(|a, b| a.distance_to(&body.pos).total_cmp(&b.distance_to(&body.pos)));
+        if let Some(p) = direct {
+            return Some(*p);
+        }
+        if near.is_empty() {
+            return None;
+        }
+        let field = fields.entry(body.floor).or_insert_with(|| self.walk_field(body.floor, &near));
+        let (x, y) = cell_of(body.pos)?;
+        let here = *field.get(&(x, y))?;
+        [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .filter_map(|(dx, dy)| {
+                let n = ((x as i64 + dx).try_into().ok()?, (y as i64 + dy).try_into().ok()?);
+                Some((*field.get(&n)?, n))
+            })
+            .filter(|(d, _)| *d < here)
+            .min()
+            .map(|(_, (nx, ny))| cell_center(nx, ny))
     }
 
     pub fn remove(&mut self, player_id: &str) -> Option<Occupant> {
@@ -931,7 +1097,7 @@ impl DungeonInstance {
             self.fallen.remove(id);
             self.active.remove(id);
             if let Some(b) = self.packs.get_mut(id) {
-                *b = PackBody { pos: b.home, hunting: false, goal: None, rest_until: 0, ..*b };
+                *b = PackBody { pos: b.home, hunting: false, summoned: false, goal: None, rest_until: 0, ..*b };
             }
             // Or beating it again straight away would read as a repeated press.
             self.activation_order.retain(|other| other != id);
@@ -953,20 +1119,27 @@ impl DungeonInstance {
     /// and hold still. Pure: the wander goals are drawn from this copy's seed and `now`.
     pub fn step_packs(&mut self, now: u64, dt: f64, cfg: &PackStep, quarry: &[Quarry], frozen: &HashSet<Id>) {
         let ids: Vec<Id> = self.packs.keys().filter(|id| !self.active.contains(*id) && !frozen.contains(*id)).cloned().collect();
+        let mut fields = HashMap::new();
         for id in ids {
             let body = self.packs[&id];
-            let seen = quarry
+            let seen = if body.summoned {
+                self.summoned_goal(&body, quarry, &mut fields)
+            } else {
+                quarry
                 .iter()
                 .filter(|q| q.floor == body.floor)
                 .map(|q| (q, q.pos.distance_to(&body.pos)))
                 .filter(|(q, d)| *d <= cfg.sight * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
                 .filter(|(q, _)| q.pos.distance_to(&body.home) <= cfg.chase_leash)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(q, _)| q.pos);
+                .map(|(q, _)| q.pos)
+            };
             let mut next = body;
-            next.hunting = seen.is_some();
+            next.hunting = seen.is_some() || body.summoned;
             let (goal, speed) = match seen {
                 Some(target) => (Some(target), cfg.chase_speed),
+                // Its quarry is out of reach for now, in a fight: it waits.
+                None if body.summoned => (None, 0.0),
                 None => {
                     if body.hunting {
                         next.goal = Some(body.home);
@@ -2712,6 +2885,114 @@ grid = """
         assert!(d.beat_the_clock("quick", 0));
         assert!(d.tick_floor_clocks(29, 100).is_empty(), "one tick of the two seconds is left");
         assert_eq!(d.tick_floor_clocks(30, 100), vec!["slow".to_string()], "only the party still on the floor");
+    }
+
+    /// A winding hall: a pack at either far end has no line to the party at the entrance.
+    fn survive_floor() -> DungeonDef {
+        meld_dungeon_content::parse_and_validate(
+            r#"
+name = "holdroom"
+biome = "forest"
+delve = true
+[legend]
+g = "spawn W1"
+h = "spawn W2"
+s = "stair S1 down"
+u = "stair S1 up"
+[spawn.W1]
+count = 1
+[spawn.W2]
+count = 1
+[[floor]]
+levels = [1, 10]
+survive = 120
+grid = """
+############
+#>........s#
+##########.#
+#h.........#
+#.##########
+#.........g#
+############
+"""
+[[floor]]
+levels = [11, 20]
+grid = """
+####
+#u<#
+####
+"""
+"#,
+        )
+        .expect("valid")
+    }
+
+    const WAVES: Waves = Waves { every_secs: 60, packs: 1, clear_of: 3.0 };
+
+    fn hold(d: &mut DungeonInstance, now: u64) -> usize {
+        let _ = d.tick_floor_clocks(now, 100);
+        d.send_waves(now, 100, &WAVES)
+    }
+
+    #[test]
+    fn a_survive_floor_sends_its_waves_on_the_clock_and_opens_when_held() {
+        let def = survive_floor();
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("p1");
+        assert!(!d.way_on_open("p1", 0), "shut until the floor is held");
+        assert_eq!(hold(&mut d, 10), 1, "the first wave comes as the clock starts");
+        assert_eq!(hold(&mut d, 11), 0);
+        assert_eq!(hold(&mut d, 609), 0, "a tick short of a minute");
+        assert_eq!(hold(&mut d, 610), 1, "the second wave a minute in");
+        assert_eq!(packs(&d).iter().filter(|(_, b)| b.summoned).count(), 2);
+        assert_eq!(d.clock_left(0, 1_000, 100), Some(210));
+        assert_eq!(hold(&mut d, 1_210), 0, "the floor is held, so no third wave");
+        assert!(d.floor_held(0) && d.way_on_open("p1", 0));
+        assert!(packs(&d).iter().all(|(_, b)| !b.summoned), "the waves go home");
+        walk_east_to_stair(&mut d);
+    }
+
+    fn walk_east_to_stair(d: &mut DungeonInstance) {
+        walk_east(d, "p1");
+        assert_eq!(d.occupant("p1").unwrap().floor, 1, "the way on is open");
+    }
+
+    #[test]
+    fn a_wave_walks_the_maze_to_the_party() {
+        let def = survive_floor();
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        let me = d.enter("p1");
+        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0 }];
+        for now in 0..400u64 {
+            let _ = hold(&mut d, now);
+            d.step_packs(now, 0.1, &walk(), &quarry, &HashSet::new());
+            if d.pack_touching(0, me, 1.5).is_some() {
+                return;
+            }
+        }
+        panic!("no wave reached the party: {:?}", packs(&d));
+    }
+
+    #[test]
+    fn a_beaten_pack_gets_back_up_for_a_wave() {
+        let def = survive_floor();
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("p1");
+        for id in ["W1", "W2"] {
+            d.activate(id);
+            d.fell(id, 0);
+        }
+        assert_eq!(hold(&mut d, 10), 1);
+        let up: Vec<_> = packs(&d).into_iter().filter(|(_, b)| b.summoned).collect();
+        assert_eq!(up.len(), 1);
+        assert!(!d.is_active(&up[0].0), "it stood up");
+        assert_eq!(up[0].1.pos, up[0].1.home, "where it was placed");
+        assert_eq!(up[0].0, "W1", "W2 is nearer by walk, but its spawn is beside the party");
+        for _ in 0..30 {
+            d.try_move("p1", 1.0, 0.0, 0.25);
+        }
+        assert_eq!(hold(&mut d, 610), 1);
+        assert!(packs(&d).iter().all(|(_, b)| b.summoned), "with the party gone from beside it, W2 comes next");
     }
 
     #[test]

@@ -89,6 +89,20 @@ fn goals(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         if goals.time_limit == Some(0) {
             errs.push(bad("time_limit must be at least one second"));
         }
+        if goals.survive == Some(0) {
+            errs.push(bad("survive must be at least one second"));
+        }
+        let packs = || {
+            d.placements
+                .iter()
+                .any(|p| p.floor == floor && matches!(d.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+        };
+        if goals.survive.is_some() && !packs() {
+            errs.push(bad("survive, but the floor has no packs to send"));
+        }
+        if goals.survive.is_some() && goals.time_limit.is_some() {
+            errs.push(bad("survive and time_limit would share one clock"));
+        }
         match goals.reach_level {
             Some(l) if l == 0 || l > MAX_LEVEL => {
                 errs.push(bad(&format!("reach_level {l} is outside 1..={MAX_LEVEL}")))

@@ -513,8 +513,15 @@ mod first_delve_tests {
 mod drawn_delve_tests {
     use super::*;
 
-    const RULES: DrawRules =
-        DrawRules { tiles_per_sec: 6.0, escape_walk_mult: 3.0, escape_secs_per_pack: 15.0, reach_level_share: 0.5 };
+    const RULES: DrawRules = DrawRules {
+        tiles_per_sec: 6.0,
+        escape_walk_mult: 3.0,
+        escape_secs_per_pack: 15.0,
+        reach_level_share: 0.5,
+        survive_wave_secs: 90,
+        survive_wave_packs: 2,
+        survive_pack_share: 0.15,
+    };
 
     fn underfold() -> &'static DungeonDef {
         by_name("underfold").expect("the delve is embedded")
@@ -556,9 +563,10 @@ mod drawn_delve_tests {
                 assert_eq!(boss, base.bosses_on(f).next().is_some(), "a boss every other depth");
                 let g = d.grids[f].goals;
                 if boss {
-                    assert!(g.beat_boss && g.time_limit.is_none() && g.reach_level.is_none());
+                    assert!(g.beat_boss && g.time_limit.is_none() && g.reach_level.is_none() && g.survive.is_none());
                 } else {
-                    assert!(!g.beat_boss && (g.time_limit.is_some() != g.reach_level.is_some()), "seed {seed} floor {f}");
+                    let drawn = [g.time_limit.is_some(), g.reach_level.is_some(), g.survive.is_some()];
+                    assert!(!g.beat_boss && drawn.iter().filter(|x| **x).count() == 1, "seed {seed} floor {f}");
                 }
             }
             orders.insert(b);
@@ -569,7 +577,7 @@ mod drawn_delve_tests {
     #[test]
     fn a_drawn_goal_takes_its_number_from_the_floor() {
         let base = underfold();
-        let (mut escapes, mut gates) = (0, 0);
+        let (mut escapes, mut gates, mut holds) = (0, 0, 0);
         for seed in 0..200 {
             let d = draw(base, seed, &RULES);
             for f in 0..d.grids.len() {
@@ -584,8 +592,23 @@ mod drawn_delve_tests {
                     let [lo, hi] = d.grids[f].levels.unwrap();
                     assert!(lo < level && level < hi, "seed {seed} floor {f}: {level} not inside {lo}-{hi}");
                 }
+                if let Some(secs) = g.survive {
+                    holds += 1;
+                    let packs = d
+                        .placements
+                        .iter()
+                        .filter(|p| p.floor == f && matches!(d.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+                        .count() as f64;
+                    let sent = (secs / RULES.survive_wave_secs * RULES.survive_wave_packs) as f64;
+                    assert!(secs % RULES.survive_wave_secs == 0, "a hold is whole waves");
+                    assert!(sent >= packs * RULES.survive_pack_share, "seed {seed} floor {f}: {sent} of {packs}");
+                    assert!(sent < packs * RULES.survive_pack_share + f64::from(RULES.survive_wave_packs));
+                }
             }
         }
-        assert!(escapes > 200 && gates > 200, "both goals are drawn: {escapes} escapes, {gates} gates");
+        assert!(
+            escapes > 150 && gates > 150 && holds > 150,
+            "every goal is drawn: {escapes} escapes, {gates} gates, {holds} holds"
+        );
     }
 }

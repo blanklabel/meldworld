@@ -709,11 +709,14 @@ grid = """
         let no_boss = GOAL_FLOOR.replace("b...<", "....<").replace("GOALS", "beat_boss = true");
         let errs = parse_and_validate(&no_boss).unwrap_err();
         assert!(errs.iter().any(|e| matches!(e, DungeonError::BadGoal { .. })), "{errs:?}");
-        for bad in ["time_limit = 0", "reach_level = 0", "reach_level = 256"] {
+        for bad in ["time_limit = 0", "reach_level = 0", "reach_level = 256", "survive = 0", "survive = 60\ntime_limit = 60"] {
             assert!(with_goals(bad).is_err(), "{bad} should be refused");
         }
         let nothing_to_fight = GOAL_FLOOR.replace(".g..b", ".....").replace("GOALS", "reach_level = 5");
         assert!(parse_and_validate(&nothing_to_fight).is_err());
+        let nothing_to_send = GOAL_FLOOR.replace(".g..b", ".....").replace("GOALS", "survive = 60");
+        assert!(parse_and_validate(&nothing_to_send).is_err(), "a hold needs packs to send");
+        assert!(with_goals("survive = 60").is_ok());
     }
 
     #[test]

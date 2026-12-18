@@ -1311,6 +1311,10 @@ pub struct WorldGen {
     /// CANON D27: a drawn level gate asks for this share of the way from the floor's
     /// lowest monster level to its highest.
     pub delve_reach_level_share: f64,
+    /// DG-32: a survive floor's waves, and how long a drawn hold lasts.
+    pub delve_survive_wave_secs: u32,
+    pub delve_survive_wave_packs: u32,
+    pub delve_survive_pack_share: f64,
     /// A delve fight starts when a foe is within this many cells, with floor between.
     pub delve_fight_reach: i64,
     /// DG-19: how fast a delve pack wanders and chases, in cells a second.

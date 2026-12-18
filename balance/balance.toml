@@ -1742,6 +1742,16 @@ delve_escape_secs_per_pack = 15.0
 # A level gate asks for this share of the way from the floor's lowest monster level to
 # its highest: 0.5 asks a party arriving at 21 on a 21-30 floor to reach 26. [TUNABLE]
 delve_reach_level_share = 0.5
+# DG-32 — a survive floor sends waves of its own packs at whoever is on it, and opens its
+# way on when the hold runs out. A wave is the `delve_survive_wave_packs` packs nearest
+# the party by walk, beaten ones getting back up for it, every `delve_survive_wave_secs`.
+# A drawn hold lasts as many waves as it takes to send `delve_survive_pack_share` of the
+# floor's packs: 15% of a 58-pack floor is 9 packs, five waves, 7:30. Played at level
+# 30 a pack took about 55 s walking included, so two a wave every 90 s leaves a little
+# breath between waves. [TUNABLE]
+delve_survive_wave_secs = 90
+delve_survive_wave_packs = 2
+delve_survive_pack_share = 0.15
 # A delve's passages are five cells wide, so a fight starts from two cells off and a
 # monster in the middle of one cannot be walked round. Never through a wall. [TUNABLE]
 delve_fight_reach = 2

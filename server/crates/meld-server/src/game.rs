@@ -3392,12 +3392,19 @@ impl WorldActor {
         let delvers: Vec<String> = self.location.keys().cloned().collect();
         let levels: Vec<(String, u32)> =
             delvers.iter().map(|p| (p.clone(), self.party_floor_level(p))).collect();
+        let w = &self.balance.worldgen;
+        let waves = meld_dungeon_run::Waves {
+            every_secs: w.delve_survive_wave_secs,
+            packs: w.delve_survive_wave_packs as usize,
+            clear_of: w.delve_respawn_clear_tiles,
+        };
         let mut expired = Vec::new();
         for d in self.dungeons.values_mut() {
             for (pid, level) in &levels {
                 d.set_party_level(pid, *level);
             }
             expired.extend(d.tick_floor_clocks(now, tick_ms));
+            d.send_waves(now, tick_ms, &waves);
         }
         let mut out = Vec::new();
         for pid in expired {
@@ -3476,6 +3483,7 @@ impl WorldActor {
             floor: floor as u32,
             boss_beaten: goals.beat_boss.then(|| d.bosses_beaten(floor)),
             reach_level: goals.reach_level,
+            survive_ms: goals.survive.map(|s| u64::from(s) * 1000),
             short,
             time_limit_ms: goals.time_limit.map(|s| u64::from(s) * 1000),
             remaining_ms: d.clock_left(floor, now, tick_ms).map(|t| t * tick_ms),
@@ -3675,6 +3683,9 @@ impl WorldActor {
                 escape_walk_mult: w.delve_escape_walk_mult,
                 escape_secs_per_pack: w.delve_escape_secs_per_pack,
                 reach_level_share: w.delve_reach_level_share,
+                survive_wave_secs: w.delve_survive_wave_secs,
+                survive_wave_packs: w.delve_survive_wave_packs,
+                survive_pack_share: w.delve_survive_pack_share,
             };
             DungeonInstance::from_owned(key, meld_dungeon_content::draw(def, seed, &rules), level, depth_step)
         } else {
@@ -18301,6 +18312,24 @@ grid = """
         assert!(w.run_ended("p1"), "time ran out with the party on the floor");
         assert!(w.hero_hp["p1"].iter().all(|h| *h == 0), "every hero fell");
         assert!(effects.iter().any(|e| matches!(e, WorldEffect::ReleaseFromRun(p) if p == "p1")));
+    }
+
+    /// DG-32: a survive floor sends its first wave as the party arrives, shows the hold
+    /// counting down, and opens the way on when it runs out — without a TPK.
+    #[test]
+    fn holding_a_survive_floor_opens_its_way_on() {
+        let (mut w, key) = inside("survive = 1");
+        let ticks = 1000 / w.balance.battle.tick_ms.max(1);
+        let mut effects = Vec::new();
+        let out = w.tick_floor_goals(100, &mut effects);
+        assert!(w.dungeons[&key].pack("W1").is_some_and(|b| b.summoned), "the first wave is sent");
+        let shown = out.iter().find(|o| o.msg_type == ww::FloorGoal::TYPE).expect("the hold is shown");
+        let shown: ww::FloorGoal = serde_json::from_str(shown.payload.get()).expect("a floor goal");
+        assert_eq!(shown.survive_ms, Some(1000));
+        assert!(!w.dungeons[&key].way_on_open("p1", 0));
+        let _ = w.tick_floor_goals(100 + ticks, &mut effects);
+        assert!(w.dungeons[&key].way_on_open("p1", 0), "held");
+        assert!(!w.run_ended("p1") && effects.is_empty(), "a hold that runs out is not a TPK");
     }
 
     /// DG-13: a level goal reads the party's LOWEST hero, and names who is short.
