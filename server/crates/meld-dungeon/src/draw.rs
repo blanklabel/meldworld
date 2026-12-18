@@ -1,7 +1,7 @@
 //! A drawn delve (CANON D27): each run reshuffles which authored floor stands at each
 //! depth and what goal it carries, from the run seed alone.
 
-use crate::model::{DungeonDef, FloorGoals, ObjectKind, StairDir};
+use crate::model::{DungeonDef, FloorGoals, ObjectKind, Placement, StairDir};
 use crate::validate::fastest_walk;
 
 /// The derived numbers behind a drawn goal. Coefficients, so they come from balance.
@@ -21,6 +21,8 @@ pub struct DrawRules {
     pub survive_wave_secs: u32,
     pub survive_wave_packs: u32,
     pub survive_pack_share: f64,
+    /// How many shop floors stand between a run's floors, at gaps the seed picks.
+    pub shop_floors: u32,
 }
 
 fn splitmix64(s: &mut u64) -> u64 {
@@ -43,83 +45,116 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// and the rest with the rest, so a boss still stands every other depth. Monster levels
 /// belong to the depth, and so does the XP the depth pays: a floor with fewer monsters
 /// pays more for each. Everything else comes with the floor. A boss floor keeps
-/// `beat_boss`; every other floor draws an escape clock, a level gate or a hold.
+/// `beat_boss`; every other floor draws an escape clock, a level gate or a hold. A shop
+/// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors.
 pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
-    let n = def.grids.len();
+    let floors: Vec<usize> = (0..def.grids.len()).filter(|f| !def.grids[*f].shop).collect();
+    let shop = (0..def.grids.len()).find(|f| def.grids[*f].shop);
+    let n = floors.len();
     let mut rng = seed ^ 0xD27D_27D2_7D27_D27D;
     let is_boss = |f: usize| def.bosses_on(f).next().is_some();
-    let mut order: Vec<usize> = (0..n).collect();
+    let mut order = floors.clone();
     if n > 2 {
         for boss in [true, false] {
-            let slots: Vec<usize> = (1..n - 1).filter(|&f| is_boss(f) == boss).collect();
-            let mut drawn = slots.clone();
+            let slots: Vec<usize> = (1..n - 1).filter(|&d| is_boss(floors[d]) == boss).collect();
+            let mut drawn: Vec<usize> = slots.iter().map(|&d| floors[d]).collect();
             shuffle(&mut drawn, &mut rng);
             for (slot, from) in slots.into_iter().zip(drawn) {
                 order[slot] = from;
             }
         }
     }
-    let mut depth_of = vec![0; n];
+    let mut gaps: Vec<usize> = (0..n.saturating_sub(1)).collect();
+    shuffle(&mut gaps, &mut rng);
+    gaps.truncate(if shop.is_some() { rules.shop_floors as usize } else { 0 });
+
+    let mut seq: Vec<(usize, Option<usize>)> = Vec::new();
     for (depth, &from) in order.iter().enumerate() {
-        depth_of[from] = depth;
+        seq.push((from, Some(depth)));
+        if let Some(shop) = shop.filter(|_| gaps.contains(&depth)) {
+            seq.push((shop, None));
+        }
     }
 
     let mut out = def.clone();
-    out.grids = order
+    out.grids = seq
         .iter()
-        .enumerate()
-        .map(|(depth, &from)| {
+        .map(|&(from, depth)| {
             let mut g = def.grids[from].clone();
-            g.levels = def.grids[depth].levels;
-            g.xp_percent = def.grids[depth].xp_percent.map(|pct| {
-                let (want, have) = (bodies(def, depth), bodies(def, from));
-                if have == 0 {
-                    pct
-                } else {
-                    (pct as u64 * want as u64).div_ceil(have as u64) as u32
-                }
-            });
+            if let Some(depth) = depth {
+                let at = floors[depth];
+                g.levels = def.grids[at].levels;
+                g.xp_percent = def.grids[at].xp_percent.map(|pct| {
+                    let (want, have) = (bodies(def, at), bodies(def, from));
+                    if have == 0 {
+                        pct
+                    } else {
+                        (pct as u64 * want as u64).div_ceil(have as u64) as u32
+                    }
+                });
+            }
             g
         })
         .collect();
-    for p in out.placements.iter_mut().chain(out.entrances.iter_mut()).chain(out.exits.iter_mut()) {
-        p.floor = depth_of[p.floor];
-    }
-
-    let stair_down_from = |f: usize| {
-        def.placements
-            .iter()
-            .find(|p| p.floor == f && p.dir == Some(StairDir::Down))
-            .map(|p| p.id.clone())
+    let is_stair = |p: &Placement| matches!(def.objects.get(&p.id), Some(ObjectKind::Stair));
+    let copied = |list: &[Placement]| -> Vec<Placement> {
+        seq.iter()
+            .enumerate()
+            .flat_map(|(at, &(from, _))| {
+                list.iter()
+                    .filter(move |p| p.floor == from && !is_stair(p))
+                    .map(move |p| Placement { floor: at, ..p.clone() })
+            })
+            .collect()
     };
-    let links: Vec<Option<String>> = (0..n.saturating_sub(1)).map(stair_down_from).collect();
-    for p in out.placements.iter_mut() {
-        if !matches!(def.objects.get(&p.id), Some(ObjectKind::Stair)) {
-            continue;
+    out.placements = copied(&def.placements);
+    for p in out.placements.iter_mut().filter(|p| seq[p.floor].1.is_none()) {
+        let id = format!("{}@{}", p.id, p.floor);
+        if let Some(kind) = def.objects.get(&p.id) {
+            out.objects.insert(id.clone(), kind.clone());
         }
-        let link = match p.dir {
-            Some(StairDir::Down) => links.get(p.floor),
-            Some(StairDir::Up) => p.floor.checked_sub(1).and_then(|d| links.get(d)),
-            None => None,
-        };
-        if let Some(Some(id)) = link {
-            p.id = id.clone();
+        let g = &mut out.grids[p.floor];
+        let w = g.width;
+        g.cells[p.y * w + p.x].object = Some(id.clone());
+        p.id = id;
+    }
+    if let Some(shop) = shop {
+        for p in def.placements.iter().filter(|p| p.floor == shop && !is_stair(p)) {
+            out.objects.remove(&p.id);
+        }
+    }
+    out.entrances = copied(&def.entrances);
+    out.exits = copied(&def.exits);
+
+    out.objects.retain(|_, k| !matches!(k, ObjectKind::Stair));
+    let stair_of = |from: usize, dir: StairDir| {
+        def.placements.iter().find(|p| p.floor == from && p.dir == Some(dir) && is_stair(p))
+    };
+    for at in 0..seq.len().saturating_sub(1) {
+        let id = format!("stair-{at}");
+        out.objects.insert(id.clone(), ObjectKind::Stair);
+        for (floor, dir) in [(at, StairDir::Down), (at + 1, StairDir::Up)] {
+            let Some(p) = stair_of(seq[floor].0, dir) else { continue };
+            let g = &mut out.grids[floor];
+            let w = g.width;
+            g.cells[p.y * w + p.x].object = Some(id.clone());
+            out.placements.push(Placement { id: id.clone(), floor, x: p.x, y: p.y, dir: Some(dir) });
         }
     }
 
-    for depth in 0..n {
-        if out.bosses_on(depth).next().is_some() {
+    for (at, &(_, depth)) in seq.iter().enumerate() {
+        if depth.is_none() || out.bosses_on(at).next().is_some() {
             continue;
         }
         let roll = splitmix64(&mut rng) % 3;
-        let level = out.grids[depth].levels.map(|[lo, hi]| {
+        let level = out.grids[at].levels.map(|[lo, hi]| {
             lo + ((hi.saturating_sub(lo)) as f64 * rules.reach_level_share).round() as u32
         });
-        let packs = spawns(&out, depth);
-        out.grids[depth].goals = match (roll, level) {
+        let packs = spawns(&out, at);
+        out.grids[at].goals = match (roll, level) {
             (1, Some(level)) => FloorGoals { reach_level: Some(level), ..Default::default() },
             (2, _) if packs > 0 => FloorGoals { survive: Some(hold_secs(packs, rules)), ..Default::default() },
-            _ => FloorGoals { time_limit: escape_limit(&out, depth, rules), ..Default::default() },
+            _ => FloorGoals { time_limit: escape_limit(&out, at, rules), ..Default::default() },
         };
     }
     out

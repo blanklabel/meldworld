@@ -23,6 +23,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     stairs(d, &mut errs);
     teleporters(d, &mut errs);
     goals(d, &mut errs);
+    shops(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -43,7 +44,7 @@ fn structural(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
             Some([lo, hi]) if lo == 0 || hi < lo => {
                 errs.push(DungeonError::BadLevels { floor, reason: format!("[{lo}, {hi}] is not a range") })
             }
-            None if d.delve => errs.push(DungeonError::BadLevels {
+            None if d.delve && !g.shop => errs.push(DungeonError::BadLevels {
                 floor,
                 reason: "every floor of a delve needs `levels`".into(),
             }),
@@ -69,6 +70,34 @@ const MAX_LEVEL: u32 = 255;
 /// The pseudo-barrier the solvability search uses for a floor's gated way on.
 fn goal_gate(floor: usize) -> Id {
     format!("goal:{floor}")
+}
+
+/// A shop floor is a safe stop (DG-33): a vendor, nothing to fight and nothing to do but
+/// buy and go on. A vendor stands nowhere else.
+fn shops(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for p in &d.placements {
+        let kind = d.objects.get(&p.id);
+        let shop = d.grids.get(p.floor).is_some_and(|g| g.shop);
+        let bad = |reason: &str| DungeonError::BadShop { floor: p.floor, reason: reason.into() };
+        match kind {
+            Some(ObjectKind::Vendor) if !shop => errs.push(bad("a vendor stands only on a shop floor")),
+            Some(ObjectKind::Spawn { .. } | ObjectKind::Boss { .. }) if shop => {
+                errs.push(bad("a shop floor is safe, so nothing fights on it"))
+            }
+            _ => {}
+        }
+    }
+    for (floor, g) in d.grids.iter().enumerate().filter(|(_, g)| g.shop) {
+        let bad = |reason: &str| DungeonError::BadShop { floor, reason: reason.into() };
+        if g.goals.any() {
+            errs.push(bad("a shop floor has no goal"));
+        }
+        let vendors =
+            d.placements.iter().any(|p| p.floor == floor && matches!(d.objects.get(&p.id), Some(ObjectKind::Vendor)));
+        if !vendors {
+            errs.push(bad("a shop floor needs a vendor"));
+        }
+    }
 }
 
 /// A floor's goals must be ones a party can meet (DG-13, CANON D26). Only what can be

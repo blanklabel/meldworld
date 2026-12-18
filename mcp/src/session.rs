@@ -712,6 +712,9 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             if let Some(l) = p["reach_level"].as_u64() {
                 goal.push(format!("reach level {l}"));
             }
+            if p["shop"].as_bool() == Some(true) {
+                goal.push("a SHOP: the party rested; interact shop at the vendor".to_string());
+            }
             let hold = p["survive_ms"].is_u64();
             if let Some(ms) = p["remaining_ms"].as_u64() {
                 goal.push(format!("{}s {}", ms / 1000, if hold { "to hold" } else { "left" }));
@@ -730,6 +733,17 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                     s.note(line);
                 }
             }
+        }
+        "run.shop_stock" => {
+            let rows: Vec<String> = p["rows"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|r| format!("{} {}", r["item_kind"].as_str().unwrap_or("?"), r["price"]))
+                        .collect()
+                })
+                .unwrap_or_default();
+            s.note(format!("shop ({} chits carried): {}", p["chits"], rows.join(", ")));
         }
         "run.perks" => {
             s.perks = p["perks"]

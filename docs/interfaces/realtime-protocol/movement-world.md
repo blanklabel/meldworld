@@ -512,6 +512,7 @@ The goals of the delve floor the player stands on and how far along they are (DG
 | time_limit_ms | integer (u64) | No | The floor's time limit, when it has one. |
 | remaining_ms | integer (u64) | No | Time left on the shared clock as of this message, a race's or a hold's; absent before it starts. |
 | way_on_open | boolean | No (default false) | Whether this player may take the floor's way on now. |
+| shop | boolean | No (default false) | A shop floor (DG-33): no goal, a vendor, and a rest on arrival. Sent on such a floor though it has no goal. |
 
 ```json
 {"type": "world.floor_goal", "seq": 812, "ts": 1783728200000, "payload": {"floor": 3, "boss_beaten": false, "reach_level": 30, "short": [["Ada", 2]], "time_limit_ms": 240000, "remaining_ms": 61500, "way_on_open": false}}

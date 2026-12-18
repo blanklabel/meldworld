@@ -193,14 +193,15 @@ fn tool_schemas() -> Value {
         },
         {
             "name": "interact",
-            "description": "The world verbs [E], [V] and the build menu cover, named explicitly: harvest a node, open a chest, descend an entrance, extract, pin a creature (Psyker), join a teammate's fight, WATCH a fight without joining it (a player's battle or two mobs clashing), drink a potion, raise/mend/pack down a structure.",
+            "description": "The world verbs [E], [V] and the build menu cover, named explicitly: harvest a node, open a chest, descend an entrance, extract, pin a creature (Psyker), join a teammate's fight, WATCH a fight without joining it (a player's battle or two mobs clashing), drink a potion, raise/mend/pack down a structure, trade at a delve shop's vendor.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "verb": { "type": "string",
-                              "enum": ["harvest", "chest", "descend", "extract", "town_portal", "hold", "join", "watch", "stop_watching", "use_item", "cancel", "build", "repair", "demolish"] },
+                              "enum": ["harvest", "chest", "descend", "extract", "town_portal", "hold", "join", "watch", "stop_watching", "use_item", "cancel", "build", "repair", "demolish", "shop"] },
                     "entity_id": { "type": "string", "description": "The thing being acted on, for the verbs that take one." },
-                    "item": { "type": "string", "description": "Consumable key, for use_item." },
+                    "item": { "type": "string", "description": "Consumable key, for use_item, or to buy at a shop (leave out to see what it sells)." },
+                    "quantity": { "type": "integer", "description": "How many to buy, for shop. Default 1." },
                     "function": { "type": "string", "description": "What to raise, for build: anchor (holds its region against the Shift) or wall (blocks movement). Costs ore you are carrying." },
                     "hero": { "type": "integer", "description": "Party slot that drinks it, for use_item." }
                 },
@@ -1002,6 +1003,10 @@ async fn interact(s: &Session, args: &Value) -> Result<String, String> {
             "function": args["function"].as_str().ok_or("build needs a function (anchor|wall)")?}}),
         "repair" => json!({"type":"run.repair_structure","payload":{"entity_id": need_ent()?}}),
         "demolish" => json!({"type":"run.demolish_structure","payload":{"entity_id": need_ent()?}}),
+        "shop" => json!({"type":"run.shop","payload":{
+            "entity_id": need_ent()?,
+            "item_kind": args["item"].as_str(),
+            "quantity": args["quantity"].as_i64().unwrap_or(1)}}),
         "use_item" => json!({"type":"run.use_item","payload":{
             "item_kind": args["item"].as_str().ok_or("use_item needs an item")?,
             "hero_slot": args["hero"].as_i64().unwrap_or(0)}}),

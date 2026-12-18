@@ -25,7 +25,7 @@ use meld_proto::realtime::{
     session as ws, world as ww, Message,
 };
 use meld_proto::RawEnvelope;
-use meld_dungeon_content::{ObjectKind, Tile};
+use meld_dungeon_content::{ObjectKind, StairDir, Tile};
 use meld_dungeon_run::{DungeonInstance, Location, TrapHit};
 use meld_run::{build_battle, InstanceRun};
 use meld_world::{Arena, Area};
@@ -3370,6 +3370,44 @@ impl WorldActor {
         let at = self.entrances.len() - 1;
         let _ = self.descend(first, at, Some(party));
         self.entrances.remove(at);
+        // `MELD_DELVE_FLOOR=<n>|shop` (DEV/QA): start on floor `n` (0-based), where its stair
+        // up arrives, or beside the vendor of the first shop floor.
+        if let Ok(want) = std::env::var("MELD_DELVE_FLOOR") {
+            self.drop_to_floor(party, &want);
+        }
+    }
+
+    fn drop_to_floor(&mut self, party: &[String], want: &str) {
+        let Some((key, _)) = party.first().and_then(|p| self.dungeon_of(p)) else { return };
+        let Some(d) = self.dungeons.get_mut(&key) else { return };
+        let grids = &d.def().grids;
+        let floor = match want {
+            "shop" => grids.iter().position(|g| g.shop),
+            n => n.parse().ok().filter(|f: &usize| *f < grids.len()),
+        };
+        let Some(floor) = floor else {
+            tracing::warn!(want, "MELD_DELVE_FLOOR names no floor");
+            return;
+        };
+        let here = |p: &&meld_dungeon_content::Placement| p.floor == floor;
+        let vendor = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Vendor)));
+        let stair = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Up));
+        let pos = match (vendor, stair) {
+            (Some(v), _) => meld_dungeon_run::cell_center(v.x, v.y + 1),
+            (None, Some(s)) => meld_dungeon_run::cell_center(s.x, s.y),
+            (None, None) => return,
+        };
+        let mut rested = Vec::new();
+        for pid in party {
+            d.take_stair(pid, floor, pos);
+            if d.rest_on(pid, floor) {
+                rested.push(pid.clone());
+            }
+            self.location.insert(pid.clone(), Location::InDungeon { key, floor });
+        }
+        for pid in rested {
+            let _ = self.rest_party(&pid);
+        }
     }
 
     /// The lowest level among `pid`'s heroes, which a `reach_level` goal reads.
@@ -3458,7 +3496,8 @@ impl WorldActor {
         let (key, floor) = self.dungeon_of(pid)?;
         let d = self.dungeons.get(&key)?;
         let goals = d.def().floor_goals(floor);
-        if !goals.any() {
+        let shop = d.def().grids.get(floor).is_some_and(|g| g.shop);
+        if !goals.any() && !shop {
             return None;
         }
         let short = match goals.reach_level {
@@ -3488,6 +3527,7 @@ impl WorldActor {
             time_limit_ms: goals.time_limit.map(|s| u64::from(s) * 1000),
             remaining_ms: d.clock_left(floor, now, tick_ms).map(|t| t * tick_ms),
             way_on_open: d.way_on_open(pid, floor),
+            shop,
         })
     }
 
@@ -3686,6 +3726,7 @@ impl WorldActor {
                 survive_wave_secs: w.delve_survive_wave_secs,
                 survive_wave_packs: w.delve_survive_wave_packs,
                 survive_pack_share: w.delve_survive_pack_share,
+                shop_floors: w.delve_shop_floors,
             };
             DungeonInstance::from_owned(key, meld_dungeon_content::draw(def, seed, &rules), level, depth_step)
         } else {
@@ -3812,6 +3853,9 @@ impl WorldActor {
         if exiting {
             return self.exit_dungeon(pid, key);
         }
+        if final_floor != floor && self.dungeons.get_mut(&key).is_some_and(|d| d.rest_on(pid, final_floor)) {
+            return self.rest_party(pid);
+        }
         // DG-3b(3/n): entering the boss's cell starts the boss fight (once, until
         // it's dead — its gated chest unlocks on victory). Guarded to cell-entry.
         if cell_changed {
@@ -3925,6 +3969,97 @@ impl WorldActor {
             return self.apply_trap_hit(pid, &hit);
         }
         Vec::new()
+    }
+
+    /// A shop floor rests the party that reaches it (DG-33, CANON D27): every hero back to
+    /// full, the fallen raised, whatever had hold of them gone.
+    fn rest_party(&mut self, pid: &str) -> Vec<Outgoing> {
+        let full: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
+        self.hero_hp.insert(pid.to_string(), full);
+        self.hero_afflictions.remove(pid);
+        let (synergies, combos) = self.party_depth(pid);
+        vec![out_msg(
+            pid,
+            &wr::Party {
+                heroes: self.party_views(pid),
+                synergies,
+                combos,
+                abilities: self.party_ability_views(pid),
+            },
+        )]
+    }
+
+    /// Trade at a delve shop's vendor (DG-33): what it sells, and a purchase when one is
+    /// asked for. Paid in the chits carried this dive, so what is spent here is no longer
+    /// at risk and what is bought is.
+    fn dungeon_shop(&mut self, pid: &str, req: wr::Shop, seq: u32) -> Vec<Outgoing> {
+        let vendor = req.entity_id.strip_prefix("dvendor-").unwrap_or(&req.entity_id).to_string();
+        let radius = self.balance.world.interaction_radius_tiles;
+        let w = &self.balance.worldgen;
+        let Some((key, _)) = self.dungeon_of(pid) else {
+            return vec![error(pid, ErrorCode::InvalidState, "Not in a dungeon.", Some(seq))];
+        };
+        let Some(d) = self.dungeons.get(&key) else {
+            return vec![error(pid, ErrorCode::InvalidState, "Not in a dungeon.", Some(seq))];
+        };
+        let placement = d
+            .def()
+            .placements
+            .iter()
+            .find(|p| p.id == vendor && matches!(d.def().objects.get(&p.id), Some(ObjectKind::Vendor)));
+        let near = match (placement, d.occupant(pid)) {
+            (Some(p), Some(o)) => {
+                o.floor == p.floor && o.pos.distance_to(&meld_dungeon_run::cell_center(p.x, p.y)) <= radius
+            }
+            _ => false,
+        };
+        let Some(p) = placement.filter(|_| near) else {
+            return vec![error(pid, ErrorCode::OutOfRange, "No vendor in reach.", Some(seq))];
+        };
+        let markup = 1.0 + w.delve_shop_markup_per_depth * d.depth_of_shop(p.floor) as f64;
+        let rows: Vec<wr::ShopRow> = w
+            .delve_shop_stock
+            .iter()
+            .filter_map(|k| {
+                let price = (self.balance.consumable.price(k)? as f64 * markup).round() as i64;
+                Some(wr::ShopRow { item_kind: k.clone(), price })
+            })
+            .collect();
+        let mut out = Vec::new();
+        if let Some(kind) = req.item_kind {
+            let Some(row) = rows.iter().find(|r| r.item_kind == kind) else {
+                return vec![error(pid, ErrorCode::NotFound, "Not for sale here.", Some(seq))];
+            };
+            if !(1..=99).contains(&req.quantity) {
+                return vec![error(pid, ErrorCode::ValidationError, "Buy between 1 and 99.", Some(seq))];
+            }
+            let cost = row.price * i64::from(req.quantity);
+            let Some(r) = self.run.run_mut(pid) else {
+                return vec![error(pid, ErrorCode::InvalidState, "Not in a run.", Some(seq))];
+            };
+            if r.chits < cost {
+                return vec![error(pid, ErrorCode::InvalidState, "Not enough chits.", Some(seq))];
+            }
+            let item = ItemStack {
+                item_id: Uuid::now_v7().to_string(),
+                item_kind: kind,
+                quantity: req.quantity,
+                insurance: None,
+            };
+            r.chits -= cost;
+            r.backpack.push(item.clone());
+            out.push(out_msg(
+                pid,
+                &wr::BackpackUpdate {
+                    changes: vec![wr::BackpackChange { item, delta: "added".to_string(), cause: "shop".to_string() }],
+                    chits_delta: -cost,
+                    gear_added: Vec::new(),
+                },
+            ));
+        }
+        let chits = self.run.runs.iter().find(|r| r.player_id == pid).map_or(0, |r| r.chits);
+        out.push(out_msg(pid, &wr::ShopStock { entity_id: req.entity_id, rows, chits }));
+        out
     }
 
     /// Convert a sprung [`TrapHit`] to HP damage on the stepping player's party and
@@ -4228,6 +4363,9 @@ impl WorldActor {
                                     let tag = format!("resource:{kind}");
                                     entities.push(dungeon_prop(format!("dnode-{id}"), pos, &tag));
                                 }
+                            }
+                            Some(ObjectKind::Vendor) => {
+                                entities.push(dungeon_prop(format!("dvendor-{id}"), pos, "vendor"));
                             }
                             Some(ObjectKind::Boss { sprite, .. }) if seen(x, y) => {
                                 // A dungeon boss carries its authored sprite in the KIND
@@ -6542,6 +6680,11 @@ impl GameState {
                 self.apply_world_effects(eff);
                 out
             }
+            wr::Shop::TYPE => match (self.world_of_mut(player_id), serde_json::from_value::<wr::Shop>(raw.payload)) {
+                (Some(w), Ok(r)) => w.dungeon_shop(player_id, r, raw.seq),
+                (None, _) => vec![error(player_id, ErrorCode::InvalidState, "Not in a run.", Some(raw.seq))],
+                (_, Err(_)) => vec![error(player_id, ErrorCode::ValidationError, "bad shop", Some(raw.seq))],
+            },
             wr::DisarmTrap::TYPE => {
                 let req: Result<wr::DisarmTrap, _> = serde_json::from_value(raw.payload);
                 match (self.world_of_mut(player_id), req) {
@@ -17778,7 +17921,8 @@ mod delve_tests {
             let d = &w.dungeons[&key];
             let def = d.def();
             let mut run = w.run.run_mut("p1").expect("run").clone();
-            for (floor, grid) in def.grids.iter().enumerate() {
+            let floors = def.grids.iter().enumerate().filter(|(_, g)| !g.shop);
+            for (depth, (floor, grid)) in floors.enumerate() {
                 let biome = def.floor_biome(floor);
                 let pct = i64::from(grid.xp_percent.unwrap_or(100));
                 for p in def.placements.iter().filter(|p| p.floor == floor) {
@@ -17817,12 +17961,12 @@ mod delve_tests {
                         run.award_hero_xp(slot, 4, 4, paid, &balance);
                     }
                 }
-                let target = (floor as i32 + 1) * 10;
+                let target = (depth as i32 + 1) * 10;
                 let reached = run.hero_level(0);
                 assert!(
                     (target - 1..=target + 4).contains(&reached),
-                    "floor {} leaves the party at {reached}, wanted about {target} (seed {seed})",
-                    floor + 1
+                    "depth {} leaves the party at {reached}, wanted about {target} (seed {seed})",
+                    depth + 1
                 );
             }
         }
@@ -17881,6 +18025,12 @@ mod delve_tests {
         let _ = w.dungeon_move("p1", &intent);
         // A delve pack's touch is checked on the tick, since the pack moves too (DG-19).
         let _ = w.step_delve_packs(1, 0.1);
+    }
+
+    /// The floor index of the `depth`-th floor that is not a shop.
+    fn depth_floor(w: &WorldActor, key: u64, depth: usize) -> usize {
+        let def = w.dungeons[&key].def();
+        (0..def.grids.len()).filter(|f| !def.grids[*f].shop).nth(depth).expect("that deep")
     }
 
     /// The first pack on `floor`, by position.
@@ -18076,13 +18226,14 @@ mod delve_tests {
 
     #[test]
     fn walking_up_to_a_pack_starts_a_fight_at_the_floors_levels() {
-        for floor in [0usize, 4, 9] {
+        for depth in [0usize, 4, 9] {
             let (mut w, key) = descend();
+            let floor = depth_floor(&w, key, depth);
             let (x, y) = pack_on(&w, key, floor);
             walk_up_to(&mut w, key, floor, x, y);
             let pay = w.battles.first().and_then(|b| b.dungeon.as_ref()).and_then(|d| d.pay);
             let pay = pay.unwrap_or_else(|| panic!("floor {floor}: no delve fight"));
-            let (lo, hi) = (floor as i32 * 10 + 1, floor as i32 * 10 + 10);
+            let (lo, hi) = (depth as i32 * 10 + 1, depth as i32 * 10 + 10);
             assert!((lo..=hi).contains(&pay.level), "floor {floor}: level {}", pay.level);
             assert!(pay.xp > 0, "floor {floor}: a fight worth nothing");
             assert!(pay.distance >= (lo as f64 * 12.5) as i64, "floor {floor}: loot from {}", pay.distance);
@@ -18296,6 +18447,111 @@ grid = """
         (w, key)
     }
 
+    /// A floor with a stair down to a shop floor and its vendor (DG-33).
+    fn above_a_shop() -> (WorldActor, u64) {
+        let (mut w, key) = descend();
+        let src = r#"
+name = "shoptest"
+biome = "forest"
+delve = true
+[legend]
+A = "stair S1 down"
+J = "stair S1 up"
+V = "vendor V1"
+[[floor]]
+levels = [1, 10]
+grid = """
+#######
+#>..A.#
+#######
+"""
+[[floor]]
+shop = true
+grid = """
+##############
+#J.V........<#
+##############
+"""
+"#;
+        let def: &'static meld_dungeon_content::DungeonDef =
+            Box::leak(Box::new(meld_dungeon_content::parse_and_validate(src).expect("valid")));
+        let mut d = DungeonInstance::new(key, def, 0, 0);
+        d.enter("p1");
+        w.dungeons.insert(key, d);
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: 0 });
+        (w, key)
+    }
+
+    fn step_east(w: &mut WorldActor, key: u64, floor: usize, x: usize, y: usize) -> Vec<Outgoing> {
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, Position::new(x as f64 - 0.02, y as f64 + 0.5));
+        w.location.insert("p1".into(), Location::InDungeon { key, floor });
+        let intent: wm::MoveIntent = serde_json::from_value(serde_json::json!({
+            "move_dir": { "x": 1.0, "y": 0.0 },
+            "input_seq": 1,
+            "client_pos": { "x": 0.0, "y": 0.0 }
+        }))
+        .expect("move intent");
+        w.dungeon_move("p1", &intent)
+    }
+
+    /// DG-33: reaching a shop floor rests the party once: everyone full, the fallen up,
+    /// afflictions gone.
+    #[test]
+    fn a_shop_floor_rests_the_party_that_reaches_it() {
+        let (mut w, key) = above_a_shop();
+        w.hero_hp.insert("p1".into(), vec![0, 1, 1, 1]);
+        w.hero_afflictions.insert("p1".into(), vec![vec!["poison".into()], vec![], vec![], vec![]]);
+        let out = step_east(&mut w, key, 0, 4, 1);
+        assert_eq!(w.dungeon_of("p1"), Some((key, 1)), "down the stair");
+        assert!(out.iter().any(|o| o.msg_type == wr::Party::TYPE), "the roster says so");
+        let full: Vec<i32> = w.party_views("p1").iter().map(|h| h.max_hp).collect();
+        assert_eq!(w.hero_hp["p1"], full);
+        assert!(!w.hero_afflictions.contains_key("p1"));
+        assert!(w.floor_goal_of("p1", 1, 100).is_some_and(|g| g.shop && g.way_on_open));
+        w.hero_hp.insert("p1".into(), vec![1; 4]);
+        let _ = step_east(&mut w, key, 0, 4, 1);
+        assert_eq!(w.hero_hp["p1"], vec![1; 4], "a shop rests a party once");
+    }
+
+    /// DG-33: the vendor sells for the chits carried this dive, dearer with depth.
+    #[test]
+    fn the_vendor_sells_for_chits_carried_this_dive() {
+        let (mut w, key) = above_a_shop();
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, meld_dungeon_run::cell_center(2, 1));
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: 1 });
+        w.run.run_mut("p1").expect("run").chits = 100;
+        let ask = |kind: Option<&str>, quantity: i32| wr::Shop {
+            entity_id: "dvendor-V1".into(),
+            item_kind: kind.map(str::to_string),
+            quantity,
+        };
+        let stock_of = |out: &[Outgoing]| -> wr::ShopStock {
+            let o = out.iter().find(|o| o.msg_type == wr::ShopStock::TYPE).expect("the stock");
+            serde_json::from_str(o.payload.get()).expect("a shop stock")
+        };
+        let stock = stock_of(&w.dungeon_shop("p1", ask(None, 1), 1));
+        assert_eq!(stock.rows.len(), w.balance.worldgen.delve_shop_stock.len());
+        let markup = 1.0 + w.balance.worldgen.delve_shop_markup_per_depth;
+        let salve = stock.rows.iter().find(|r| r.item_kind == "bloom_salve").expect("salve");
+        let town = w.balance.consumable.price("bloom_salve").unwrap();
+        assert_eq!(salve.price, (town as f64 * markup).round() as i64);
+        assert!(salve.price > town, "a floor down is dearer than town");
+
+        let out = w.dungeon_shop("p1", ask(Some("bloom_salve"), 2), 2);
+        let left = 100 - 2 * salve.price;
+        assert_eq!(stock_of(&out).chits, left);
+        assert_eq!(w.run.run_mut("p1").unwrap().chits, left);
+        assert!(w.run.run_mut("p1").unwrap().backpack.iter().any(|i| i.item_kind == "bloom_salve" && i.quantity == 2));
+
+        let broke = w.dungeon_shop("p1", ask(Some("town_portal"), 9), 3);
+        assert!(broke.iter().all(|o| o.msg_type != wr::ShopStock::TYPE), "refused");
+        assert_eq!(w.run.run_mut("p1").unwrap().chits, left, "nothing spent on a refusal");
+
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, meld_dungeon_run::cell_center(11, 1));
+        let far = w.dungeon_shop("p1", ask(None, 1), 4);
+        assert!(far.iter().all(|o| o.msg_type != wr::ShopStock::TYPE), "out of reach");
+    }
+
     /// DG-13: a floor clock that reaches zero with the party still on the floor is a TPK,
     /// and every hero's fall is charged.
     #[test]
@@ -18353,13 +18609,15 @@ grid = """
     fn the_underfold_holds_each_boss_floor_until_its_boss_falls() {
         let (mut w, key) = descend();
         let def = w.dungeons[&key].def();
-        let boss_floors: Vec<usize> =
-            (0..def.grids.len()).filter(|f| def.floor_goals(*f).beat_boss).collect();
-        assert_eq!(boss_floors, vec![1, 3, 5, 7, 9]);
-        let (x, y) = def.way_on(1).next().expect("floor 1 has a way on");
-        let bosses: Vec<String> = def.bosses_on(1).cloned().collect();
+        let depths: Vec<usize> = (0..def.grids.len()).filter(|f| !def.grids[*f].shop).collect();
+        let boss_depths: Vec<usize> =
+            (0..depths.len()).filter(|d| def.floor_goals(depths[*d]).beat_boss).collect();
+        assert_eq!(boss_depths, vec![1, 3, 5, 7, 9]);
+        let floor = depths[1];
+        let (x, y) = def.way_on(floor).next().expect("the floor has a way on");
+        let bosses: Vec<String> = def.bosses_on(floor).cloned().collect();
         let d = w.dungeons.get_mut(&key).unwrap();
-        d.set_pos("p1", 1, meld_dungeon_run::cell_center(x, y));
+        d.set_pos("p1", floor, meld_dungeon_run::cell_center(x, y));
         assert!(d.stair_dest_for("p1").is_none(), "shut while the boss lives");
         for b in &bosses {
             d.activate(b);

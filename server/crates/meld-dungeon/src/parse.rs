@@ -230,6 +230,8 @@ struct RawFloor {
     #[serde(default)]
     xp_percent: Option<u32>,
     #[serde(default)]
+    shop: bool,
+    #[serde(default)]
     beat_boss: bool,
     #[serde(default)]
     time_limit: Option<u32>,
@@ -341,6 +343,7 @@ enum KindTag {
     Block,
     Chest,
     Node,
+    Vendor,
     Stair,
     Teleporter,
 }
@@ -501,6 +504,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             chests: f.chests,
             nodes: f.nodes,
             xp_percent: f.xp_percent,
+            shop: f.shop,
             goals: crate::model::FloorGoals {
                 beat_boss: f.beat_boss,
                 time_limit: f.time_limit,
@@ -596,6 +600,7 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
         "block" => (KindTag::Block, need_id()?, None, true),
         "chest" => (KindTag::Chest, need_id()?, None, true),
         "node" => (KindTag::Node, need_id()?, None, true),
+        "vendor" => (KindTag::Vendor, need_id()?, None, true),
         "plate" => {
             let momentary = match toks.get(2).copied() {
                 None | Some("momentary") => true,
@@ -649,6 +654,7 @@ fn register_object(objects: &mut BTreeMap<Id, ObjectKind>, e: &LegendEntry) -> R
         KindTag::Stair => insert_once(objects, &e.id, ObjectKind::Stair),
         KindTag::Block => insert_once(objects, &e.id, ObjectKind::Block),
         KindTag::Node => insert_once(objects, &e.id, ObjectKind::Node),
+        KindTag::Vendor => insert_once(objects, &e.id, ObjectKind::Vendor),
         KindTag::Teleporter => require(
             objects,
             &e.id,
