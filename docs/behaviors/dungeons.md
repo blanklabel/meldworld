@@ -178,7 +178,7 @@ A floor may declare **more than one goal**, and then all of them must hold. Only
 
 CANON D27. **The Underfold** replaces the Long Stair's name (content key `underfold`, `MELD_DELVE=underfold`). The Stabilizers hold only the surface; below it the planes still fold and slide, so no two descents meet the same floors in the same order.
 
-- **The run seed draws the floors.** Which authored floor stands at each depth, and what goal it carries, are drawn from the run seed, never a global RNG, so a run is replayable and every member of a co-op group meets the same Underfold.
+- **The run seed draws the floors.** Which authored floor stands at each depth, and what goal it carries, are drawn from the run seed, never a global RNG, so a run is replayable and every member of a co-op group meets the same Underfold. The first floor (with the entrance) and the last (the final boss) stay where they are; between them boss floors trade places with boss floors and the rest with the rest, so a boss still stands every other depth.
 - **Depth sets the monsters' levels; the floor sets the place.** A floor's monster levels come from the depth it was drawn to, with the same ten-levels-a-depth climb as before. Its map, biome, routes, chests and nodes come with the floor.
 - **Boss floors are about beating the boss.** A boss floor is drawn like any other, but its goal is always `beat_boss`. Harder bosses may only be drawn at the deeper depths.
 - **Every other floor draws its goal:**
