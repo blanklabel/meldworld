@@ -508,3 +508,84 @@ mod first_delve_tests {
         assert_eq!(resonant.requires, None, "a lone hero can earn it");
     }
 }
+
+#[cfg(test)]
+mod drawn_delve_tests {
+    use super::*;
+
+    const RULES: DrawRules =
+        DrawRules { tiles_per_sec: 6.0, escape_walk_mult: 3.0, escape_secs_per_pack: 15.0, reach_level_share: 0.5 };
+
+    fn underfold() -> &'static DungeonDef {
+        by_name("underfold").expect("the delve is embedded")
+    }
+
+    fn biomes(d: &DungeonDef) -> Vec<String> {
+        (0..d.grids.len()).map(|f| d.floor_biome(f).to_string()).collect()
+    }
+
+    #[test]
+    fn only_the_underfold_is_drawn() {
+        assert!(underfold().drawn);
+        assert!(!by_name("sunken_garden").unwrap().drawn, "its floor-3 gate earns slot 2");
+    }
+
+    #[test]
+    fn every_draw_of_the_underfold_is_a_delve_the_gate_accepts() {
+        for seed in 0..200 {
+            let d = draw(underfold(), seed, &RULES);
+            assert_eq!(validate(&d), Vec::new(), "seed {seed}");
+            assert_eq!(check_time_limits(&d, RULES.tiles_per_sec), Vec::new(), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_draw_moves_the_floors_but_not_the_depths() {
+        let base = underfold();
+        let n = base.grids.len();
+        let mut orders = std::collections::HashSet::new();
+        for seed in 0..200 {
+            let d = draw(base, seed, &RULES);
+            assert_eq!(d, draw(base, seed, &RULES), "a seed draws one Underfold");
+            let b = biomes(&d);
+            assert_eq!(b[0], base.floor_biome(0), "the entrance floor stays first");
+            assert_eq!(b[n - 1], base.floor_biome(n - 1), "the last floor stays last");
+            for f in 0..n {
+                assert_eq!(d.grids[f].levels, base.grids[f].levels, "levels belong to the depth");
+                let boss = d.bosses_on(f).next().is_some();
+                assert_eq!(boss, base.bosses_on(f).next().is_some(), "a boss every other depth");
+                let g = d.grids[f].goals;
+                if boss {
+                    assert!(g.beat_boss && g.time_limit.is_none() && g.reach_level.is_none());
+                } else {
+                    assert!(!g.beat_boss && (g.time_limit.is_some() != g.reach_level.is_some()), "seed {seed} floor {f}");
+                }
+            }
+            orders.insert(b);
+        }
+        assert!(orders.len() > 20, "only {} orders in 200 draws", orders.len());
+    }
+
+    #[test]
+    fn a_drawn_goal_takes_its_number_from_the_floor() {
+        let base = underfold();
+        let (mut escapes, mut gates) = (0, 0);
+        for seed in 0..200 {
+            let d = draw(base, seed, &RULES);
+            for f in 0..d.grids.len() {
+                let g = d.grids[f].goals;
+                if let Some(limit) = g.time_limit {
+                    escapes += 1;
+                    let walk = fastest_walk(&d, f).unwrap() as f64 / RULES.tiles_per_sec;
+                    assert!(limit as f64 >= walk * RULES.escape_walk_mult, "seed {seed} floor {f}");
+                }
+                if let Some(level) = g.reach_level {
+                    gates += 1;
+                    let [lo, hi] = d.grids[f].levels.unwrap();
+                    assert!(lo < level && level < hi, "seed {seed} floor {f}: {level} not inside {lo}-{hi}");
+                }
+            }
+        }
+        assert!(escapes > 200 && gates > 200, "both goals are drawn: {escapes} escapes, {gates} gates");
+    }
+}

@@ -1304,6 +1304,13 @@ pub struct WorldGen {
     pub delve_respawn_clear_tiles: f64,
     /// How often a running floor clock is restated to the client, in world ticks (DG-13).
     pub floor_goal_sync_ticks: u64,
+    /// CANON D27: a drawn escape clock allows this many times the fastest walk to the way
+    /// on, plus `delve_escape_secs_per_pack` for each pack on the floor.
+    pub delve_escape_walk_mult: f64,
+    pub delve_escape_secs_per_pack: f64,
+    /// CANON D27: a drawn level gate asks for this share of the way from the floor's
+    /// lowest monster level to its highest.
+    pub delve_reach_level_share: f64,
     /// A delve fight starts when a foe is within this many cells, with floor between.
     pub delve_fight_reach: i64,
     /// DG-19: how fast a delve pack wanders and chases, in cells a second.

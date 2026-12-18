@@ -1758,7 +1758,7 @@ struct WorldActor {
     location: HashMap<String, Location>,
     /// DG-3b: live dungeon subinstances, keyed by a minted [`DungeonKey`]. Per-entry
     /// fresh — created on entry, dropped when the last occupant leaves.
-    dungeons: HashMap<u64, DungeonInstance<'static>>,
+    dungeons: HashMap<u64, DungeonInstance>,
     /// Monotonic source of unique dungeon keys.
     next_dungeon_key: u64,
     /// High-water mark: sections `0..entrances_scanned` have already been rolled for
@@ -3667,11 +3667,20 @@ impl WorldActor {
         let depth_step = self.balance.worldgen.dungeon_depth_level_step;
         let key = self.next_dungeon_key;
         self.next_dungeon_key += 1;
-        let mut dungeon = DungeonInstance::new(key, def, level, depth_step);
+        let seed = self.arena.seed ^ hash_str(&format!("delve-{key}")) ^ now_ms();
+        let mut dungeon = if def.drawn {
+            let w = &self.balance.worldgen;
+            let rules = meld_dungeon_content::DrawRules {
+                tiles_per_sec: self.balance.world.avatar_speed_tiles_per_sec,
+                escape_walk_mult: w.delve_escape_walk_mult,
+                escape_secs_per_pack: w.delve_escape_secs_per_pack,
+                reach_level_share: w.delve_reach_level_share,
+            };
+            DungeonInstance::from_owned(key, meld_dungeon_content::draw(def, seed, &rules), level, depth_step)
+        } else {
+            DungeonInstance::new(key, def, level, depth_step)
+        };
         if def.delve {
-            // Every descent rolls afresh: which chests and nodes turned up, and how
-            // strong each pack is.
-            let seed = self.arena.seed ^ hash_str(&format!("delve-{key}")) ^ now_ms();
             dungeon = dungeon.roll(seed, self.balance.world_scaling.mlevel_divisor);
         }
         self.dungeons.insert(key, dungeon);
@@ -3803,7 +3812,7 @@ impl WorldActor {
             let held = delve
                 && (self.battle_of_player(pid).is_some()
                     || self.battle_immune_until.get(pid).is_some_and(|until| *until > now_ms()));
-            let foe_here = |d: &DungeonInstance<'_>, boss: bool| -> Option<String> {
+            let foe_here = |d: &DungeonInstance, boss: bool| -> Option<String> {
                 let wanted = |id: &str| {
                     !d.is_active(id)
                         && matches!(

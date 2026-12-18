@@ -20,6 +20,7 @@
 name  = "underfold"
 biome = "forest"
 delve = true
+drawn = true
 
 [legend]
 # one monster on the map to a spot; the number is how many fight

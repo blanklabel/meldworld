@@ -15,6 +15,7 @@
 //! assert_eq!(d.biome, "forest");
 //! ```
 
+mod draw;
 mod error;
 mod model;
 mod parse;
@@ -26,7 +27,8 @@ pub use model::{
     RefKind, StairDir, Tile,
 };
 pub use parse::{parse_condition, parse_str};
-pub use validate::{check_time_limits, validate};
+pub use draw::{draw, DrawRules};
+pub use validate::{check_time_limits, fastest_walk, validate};
 
 /// The reference dungeon (also a build-time fixture). Embedded so tests — and
 /// later the `build.rs` codegen — never depend on a filesystem path.
