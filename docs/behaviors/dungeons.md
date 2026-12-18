@@ -174,6 +174,24 @@ The goals and their progress reach the client on `world.floor_goal`, and the div
 
 A floor may declare **more than one goal**, and then all of them must hold. Only a combination that can be met is allowed: the content gate refuses one it can show cannot be (a time limit shorter than the walk to the way on, say). A floor with no goal declared is open, as every floor is today.
 
+### The Underfold: a drawn delve
+
+CANON D27. **The Underfold** replaces the Long Stair's name (content key `underfold`, `MELD_DELVE=underfold`). The Stabilizers hold only the surface; below it the planes still fold and slide, so no two descents meet the same floors in the same order.
+
+- **The run seed draws the floors.** Which authored floor stands at each depth, and what goal it carries, are drawn from the run seed, never a global RNG, so a run is replayable and every member of a co-op group meets the same Underfold.
+- **Depth sets the monsters' levels; the floor sets the place.** A floor's monster levels come from the depth it was drawn to, with the same ten-levels-a-depth climb as before. Its map, biome, routes, chests and nodes come with the floor.
+- **Boss floors are about beating the boss.** A boss floor is drawn like any other, but its goal is always `beat_boss`. Harder bosses may only be drawn at the deeper depths.
+- **Every other floor draws its goal:**
+  - **Escape**: D26's `time_limit` race, unchanged. Reach the way on before the clock runs out, or the party is lost.
+  - **Reach a level**: D26's `reach_level`, unchanged.
+  - **Survive** (planned): hold out against waves of monsters until the way on opens.
+- **A drawn goal's number is derived, not authored.** The time limit comes from the floor's walk to its way on plus an allowance for fighting; the level target comes from the monster levels of the depth the floor was drawn to. A new floor needs no goal numbers written for it.
+- **Shop floors** (planned) stand between floors: a safe stop to buy and rest, with no goal.
+- **A floor may be several levels** (planned): a small dungeon of its own, with the goal judged at its last level.
+- **The Sunken Garden is not drawn.** Its floors and goals stay authored, because its floor-3 `reach_level` is how a new account earns party slot 2.
+
+Building order, one PR each: this design; the rename; seeded floor order and goals (escape and reach a level); the survive goal; shop floors; depth-gated bosses; multi-level floors.
+
 
 ## Tunables
 
