@@ -13,6 +13,10 @@
 # `xp_percent` is what the floor's fights pay against the usual, set so that beating
 # everything on it once takes a party of four about ten levels further. Beaten packs get
 # up again after a while ([worldgen] delve_respawn_secs); bosses stay down.
+#
+# Floor 3 is timed: fifteen minutes to reach its stair down, or the party is lost. The
+# clock decides how much of the floor a party takes, so it is sized to fight for most of
+# it and then run. Played with a level-30 party, a pack took about 55 s, walking included.
 
 name  = "long_stair"
 biome = "forest"
@@ -245,6 +249,7 @@ levels = [21, 30]
 chests = 2
 nodes = 3
 xp_percent = 410
+time_limit = 900
 grid = """
                                                                                                                          
                                                                                                                          

@@ -133,7 +133,7 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 - **The floor is level and bare.** None of the world above reaches into a delve: no hills or water, no trees, grass, rocks, clouds, skyline or weather. Heroes and creatures are drawn smaller than outdoors, to the scale of the passages.
 - **Nobody stands in a wall.** A hero keeps its own width from the stone (`meld_proto::delve`, shared by the server and the client's prediction), is eased into a doorway met off-centre, and the rest of the party walks in file where the leader walked.
 
-**The Long Stair** (`content/delve/long_stair.dungeon.toml`): ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor.
+**The Long Stair** (`content/delve/long_stair.dungeon.toml`): ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor. Floor 3 is timed: fifteen minutes from arriving to its stair down.
 
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors and leave with a party:
 

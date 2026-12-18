@@ -479,6 +479,13 @@ mod first_delve_tests {
     }
 
     /// Floor 3 holds the way on shut until the hero is at the second slot's bar, with an exit
+    #[test]
+    fn the_long_stairs_third_floor_is_a_race() {
+        let d = by_name("long_stair").unwrap();
+        assert_eq!(d.floor_goals(2).time_limit, Some(900));
+        assert!(!d.floor_goals(2).beat_boss && d.floor_goals(2).reach_level.is_none());
+    }
+
     /// beside the stair — reaching the bar and walking out IS slot 2 and the Hunter.
     #[test]
     fn the_level_gate_is_the_second_slot_bar() {
