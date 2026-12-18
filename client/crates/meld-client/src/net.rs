@@ -79,6 +79,8 @@ pub enum ClientCmd {
     RepairStructure { entity_id: String },
     /// DG-4 — try to defuse a dungeon trap in reach. Failure springs it.
     DisarmTrap { entity_id: String },
+    /// Ask a delve shop's vendor what it sells, or buy `quantity` of `item_kind` (DG-33).
+    Shop { entity_id: String, item_kind: Option<String>, quantity: i32 },
     DemolishStructure { entity_id: String },
     /// Ask whoever raised this station to do a piece of work for you: the smith's
     /// services on YOUR OWN gear, or a brew at a Keeper's alembic.
@@ -196,6 +198,8 @@ pub enum EntityKind {
     /// Only ever sent when the party's Shift-sense reaches it — the server decides
     /// what is visible, so an unaccompanied party genuinely cannot see these.
     Trap,
+    /// A delve shop's vendor (DG-33). Press [E] to trade.
+    Vendor,
 }
 
 /// A dynamic overworld entity.
@@ -774,6 +778,7 @@ pub enum ServerMsg {
     DungeonScene { active: bool, theme: String, floor: u32, width: u32, height: u32, delve: bool },
     /// DG-13: the delve floor's goals and how far along they are.
     FloorGoal(ww::FloorGoal),
+    DelveShop(wr::ShopStock),
     /// Walkable bounds + biome seams — the client frames the map with cliffs/water
     /// walls + gated chokepoints.
     WorldFrame {
@@ -2412,6 +2417,10 @@ impl Inner {
             ClientCmd::DisarmTrap { entity_id } => {
                 self.send_env(wr::DisarmTrap::TYPE, json!({ "entity_id": entity_id }))
             }
+            ClientCmd::Shop { entity_id, item_kind, quantity } => self.send_env(
+                wr::Shop::TYPE,
+                json!({ "entity_id": entity_id, "item_kind": item_kind, "quantity": quantity }),
+            ),
             ClientCmd::DemolishStructure { entity_id } => {
                 self.send_env(wr::DemolishStructure::TYPE, json!({ "entity_id": entity_id }))
             }
@@ -2504,6 +2513,7 @@ impl Inner {
                 let (kind, monster_kind, faction) = match e.avatar_state.as_deref() {
                     Some("portal") => (EntityKind::Portal, None, None),
                     Some("stair") => (EntityKind::Stair, None, None),
+                    Some("vendor") => (EntityKind::Vendor, None, None),
                     Some(s) if s.starts_with("trap:") => (
                         EntityKind::Trap,
                         Some(s["trap:".len()..].to_string()),
@@ -3317,6 +3327,11 @@ impl Inner {
             "world.floor_goal" => {
                 if let Ok(g) = serde_json::from_value::<ww::FloorGoal>(raw.payload) {
                     self.out.push_back(ServerMsg::FloorGoal(g));
+                }
+            }
+            "run.shop_stock" => {
+                if let Ok(s) = serde_json::from_value::<wr::ShopStock>(raw.payload) {
+                    self.out.push_back(ServerMsg::DelveShop(s));
                 }
             }
             "battle.started" => {

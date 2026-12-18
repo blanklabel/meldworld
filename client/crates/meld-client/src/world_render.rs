@@ -4191,6 +4191,9 @@ pub(crate) struct DungeonSceneRes {
     pub(crate) dirty: bool,
     /// The goals of the floor the party stands on (DG-13), when it has any.
     pub(crate) goal: Option<meld_proto::realtime::world::FloorGoal>,
+    /// A delve shop's counter while it is open (DG-33): what it sells and the chits the
+    /// party carries. Closed by walking away, by Esc, or by leaving the floor.
+    pub(crate) shop: Option<meld_proto::realtime::run::ShopStock>,
 }
 
 impl DungeonSceneRes {

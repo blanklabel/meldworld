@@ -949,6 +949,7 @@ pub struct Consumable {
     pub price_mending_draught: i64,
     pub price_town_portal: i64,
     pub price_markup_per_tier: f64,
+    pub price_waking_salt: i64,
     pub potency_per_step: f64,
 }
 
@@ -969,6 +970,7 @@ impl Consumable {
             "bulwark_tonic" => self.price_bulwark_tonic,
             "mending_draught" => self.price_mending_draught,
             "town_portal" => self.price_town_portal,
+            "waking_salt" => self.price_waking_salt,
             _ => return None,
         })
     }
@@ -1315,6 +1317,11 @@ pub struct WorldGen {
     pub delve_survive_wave_secs: u32,
     pub delve_survive_wave_packs: u32,
     pub delve_survive_pack_share: f64,
+    /// DG-33: how many shop floors a drawn delve stands between its floors, what they
+    /// sell, and how much dearer each depth makes it.
+    pub delve_shop_floors: u32,
+    pub delve_shop_stock: Vec<String>,
+    pub delve_shop_markup_per_depth: f64,
     /// A delve fight starts when a foe is within this many cells, with floor between.
     pub delve_fight_reach: i64,
     /// DG-19: how fast a delve pack wanders and chases, in cells a second.

@@ -263,9 +263,14 @@ pub(crate) fn pump_net(
                 let any = g.boss_beaten.is_some()
                     || g.reach_level.is_some()
                     || g.time_limit_ms.is_some()
-                    || g.survive_ms.is_some();
+                    || g.survive_ms.is_some()
+                    || g.shop;
+                if dungeon_scene.goal.as_ref().is_some_and(|old| old.floor != g.floor) {
+                    dungeon_scene.shop = None;
+                }
                 dungeon_scene.goal = any.then_some(g);
             }
+            ServerMsg::DelveShop(s) => dungeon_scene.shop = Some(s),
             ServerMsg::WorldFrame { x_min, x_max, lateral, west_return_border, radial_arc_degrees, seams } => {
                 world_frame.have = true;
                 world_frame.x_min = x_min as f32;
