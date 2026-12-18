@@ -1731,6 +1731,17 @@ delve_respawn_clear_tiles = 8.0
 # DG-13 — how often a running floor clock is restated to the client, in world ticks. The
 # client counts down between restatements; this only stops it drifting. [TUNABLE]
 floor_goal_sync_ticks = 50
+# CANON D27 — the Underfold draws each floor's goal, and its number is DERIVED from the
+# floor. An escape clock is the fastest walk to the way on times `delve_escape_walk_mult`,
+# plus `delve_escape_secs_per_pack` for every pack on the floor: generous on purpose, so
+# the clock decides how much of the floor a party fights for rather than whether it can.
+# Played at level 30 on the old Long Stair's third floor, a pack took about 55 s walking
+# included; 15 s a pack lets a party take about a quarter of a 58-pack floor. [TUNABLE]
+delve_escape_walk_mult = 3.0
+delve_escape_secs_per_pack = 15.0
+# A level gate asks for this share of the way from the floor's lowest monster level to
+# its highest: 0.5 asks a party arriving at 21 on a 21-30 floor to reach 26. [TUNABLE]
+delve_reach_level_share = 0.5
 # A delve's passages are five cells wide, so a fight starts from two cells off and a
 # monster in the middle of one cannot be walked round. Never through a wall. [TUNABLE]
 delve_fight_reach = 2

@@ -26,6 +26,7 @@
 //! ```
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use meld_balance::Balance;
 use meld_dungeon_content::{ChestItem, ChestLoot, DungeonDef, Id, ObjectKind, StairDir, Tile};
@@ -182,9 +183,9 @@ pub struct Quarry {
 /// design §6). Traps' armed/disarm state and damage are **DG-4**; here traps are
 /// non-blocking floor. Movement collision / interaction *timing* are the driver's
 /// (DG-3b); this exposes the queries + transitions it needs.
-pub struct DungeonInstance<'a> {
+pub struct DungeonInstance {
     pub key: DungeonKey,
-    def: &'a DungeonDef,
+    def: Arc<DungeonDef>,
     /// The stamped effective distance for floor 0 (the entrance's overworld
     /// distance-from-origin), the difficulty/loot axis. See [`Self::effective_distance`].
     level: i64,
@@ -248,21 +249,27 @@ pub struct DungeonInstance<'a> {
     explored: HashMap<usize, HashSet<(usize, usize)>>,
 }
 
-impl<'a> DungeonInstance<'a> {
+impl DungeonInstance {
     /// Instantiate `def` as a fresh live subinstance. `level` is the stamped
     /// effective distance for floor 0 (compute it from the entrance's overworld
     /// `distance_floor()` at entry); `depth_step` is the per-floor difficulty bump.
-    pub fn new(key: DungeonKey, def: &'a DungeonDef, level: i64, depth_step: i64) -> Self {
+    pub fn new(key: DungeonKey, def: &DungeonDef, level: i64, depth_step: i64) -> Self {
+        Self::from_owned(key, def.clone(), level, depth_step)
+    }
+
+    /// As [`Self::new`], for a definition made for this run alone, such as a drawn delve.
+    pub fn from_owned(key: DungeonKey, def: DungeonDef, level: i64, depth_step: i64) -> Self {
+        let def = Arc::new(def);
         DungeonInstance {
             key,
-            def,
+            stair_links: build_stair_links(&def),
+            def: Arc::clone(&def),
             level,
             depth_step,
             active: HashSet::new(),
             activation_order: Vec::new(),
             open: HashSet::new(),
             occupants: HashMap::new(),
-            stair_links: build_stair_links(def),
             traps: def
                 .objects
                 .iter()
@@ -420,7 +427,7 @@ impl<'a> DungeonInstance<'a> {
     }
 
     pub fn def(&self) -> &DungeonDef {
-        self.def
+        &self.def
     }
 
     pub fn name(&self) -> &str {
@@ -495,7 +502,7 @@ impl<'a> DungeonInstance<'a> {
     /// time: everyone still on a timed floor whose clock has reached zero and who has not
     /// reached its way on. Each of those is a TPK.
     pub fn tick_floor_clocks(&mut self, now: u64, tick_ms: u64) -> Vec<String> {
-        let def = self.def;
+        let def = Arc::clone(&self.def);
         let mut out = Vec::new();
         for (pid, o) in &self.occupants {
             if def.floor_goals(o.floor).time_limit.is_none() {
@@ -684,7 +691,7 @@ impl<'a> DungeonInstance<'a> {
     /// Returns the barriers that changed state, which for a timer is usually a MOVER
     /// shutting: the one place in this engine where the way through closes on its own.
     pub fn tick_timers(&mut self, now: u64) -> Vec<Id> {
-        let def = self.def;
+        let def = Arc::clone(&self.def);
         let mut touched = false;
         for (id, kind) in &def.objects {
             let ObjectKind::Timer { ticks, started_by } = kind else { continue };
@@ -834,7 +841,7 @@ impl<'a> DungeonInstance<'a> {
         //
         // The trigger stays active after its clock runs out, so a missed timed door
         // could never be retried: a press after the clock has run out re-arms it.
-        let def = self.def;
+        let def = Arc::clone(&self.def);
         for (tid, kind) in &def.objects {
             if let ObjectKind::Timer { started_by, .. } = kind {
                 if started_by == id && self.timer_started.contains_key(tid) && !self.active.contains(tid) {
@@ -1106,7 +1113,7 @@ impl<'a> DungeonInstance<'a> {
     /// (a newly-opened barrier reveals cells, but activating *those* emitters
     /// re-runs this).
     fn reeval(&mut self) -> Vec<Id> {
-        let def = self.def; // copy the &ref so the loop doesn't borrow `self`
+        let def = Arc::clone(&self.def);
         let mut opened = Vec::new();
         for (id, kind) in &def.objects {
             if !kind.is_barrier() {
@@ -1167,7 +1174,7 @@ pub enum DisarmOutcome {
     NotATrap,
 }
 
-impl DungeonInstance<'_> {
+impl DungeonInstance {
     /// A trap's current state, if `id` is a trap.
     pub fn trap_state(&self, id: &str) -> Option<TrapState> {
         self.traps.get(id).copied()
@@ -1217,7 +1224,7 @@ impl DungeonInstance<'_> {
         shifter_bonus: f64,
         seed: u64,
     ) -> DisarmOutcome {
-        let def = self.def;
+        let def = Arc::clone(&self.def);
         let Some(id) = self.object_at(floor, pos).cloned() else {
             return DisarmOutcome::NotATrap;
         };
@@ -1263,7 +1270,7 @@ pub struct ChestReward {
     pub authored: Vec<ChestItem>,
 }
 
-impl DungeonInstance<'_> {
+impl DungeonInstance {
     /// Resolve `chest_id`'s loot (design §6). `Rolled`/`Hybrid` chests roll off the
     /// chest's floor's [`Self::effective_distance`] — so **deeper = richer** and the
     /// whole thing rides the *dungeon's stamped distance*, not the meaningless
@@ -2335,12 +2342,12 @@ grid = """
 mod delve_tests {
     use super::*;
 
-    fn stair(seed: u64) -> DungeonInstance<'static> {
+    fn stair(seed: u64) -> DungeonInstance {
         let def = meld_dungeon_content::by_name("underfold").unwrap();
         DungeonInstance::new(1, def, 0, 25).roll(seed, 12.5)
     }
 
-    fn here(d: &DungeonInstance<'_>, floor: usize, want: impl Fn(&ObjectKind) -> bool) -> Vec<Id> {
+    fn here(d: &DungeonInstance, floor: usize, want: impl Fn(&ObjectKind) -> bool) -> Vec<Id> {
         d.def()
             .placements
             .iter()
@@ -2353,7 +2360,7 @@ mod delve_tests {
         PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10 }
     }
 
-    fn packs(d: &DungeonInstance<'_>) -> Vec<(Id, PackBody)> {
+    fn packs(d: &DungeonInstance) -> Vec<(Id, PackBody)> {
         let mut v: Vec<(Id, PackBody)> = d.packs.iter().map(|(id, b)| (id.clone(), *b)).collect();
         v.sort_by(|a, b| a.0.cmp(&b.0));
         v
@@ -2415,7 +2422,7 @@ mod delve_tests {
     }
 
     /// The cells of `floor` a hero can stand in.
-    fn open_cells(d: &DungeonInstance<'_>, floor: usize) -> Vec<(usize, usize)> {
+    fn open_cells(d: &DungeonInstance, floor: usize) -> Vec<(usize, usize)> {
         let grid = &d.def().grids[floor];
         (0..grid.width)
             .flat_map(|x| (0..grid.height).map(move |y| (x, y)))
@@ -2655,7 +2662,7 @@ grid = """
     }
 
     /// Walk `pid` east along floor 0's corridor until they stop or change floor.
-    fn walk_east(d: &mut DungeonInstance<'_>, pid: &str) {
+    fn walk_east(d: &mut DungeonInstance, pid: &str) {
         for _ in 0..80 {
             d.try_move(pid, 1.0, 0.0, 0.25);
             if let Some((f, p)) = d.stair_dest_for(pid) {

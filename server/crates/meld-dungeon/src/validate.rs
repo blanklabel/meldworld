@@ -115,43 +115,7 @@ pub fn check_time_limits(d: &DungeonDef, tiles_per_sec: f64) -> Vec<DungeonError
     let mut errs = Vec::new();
     for (floor, g) in d.grids.iter().enumerate() {
         let Some(limit) = g.goals.time_limit else { continue };
-        let arrivals: Vec<(usize, usize)> = if floor == 0 {
-            d.entrances.iter().filter(|e| e.floor == 0).map(|e| (e.x, e.y)).collect()
-        } else {
-            d.placements
-                .iter()
-                .filter(|p| {
-                    p.floor == floor
-                        && p.dir == Some(StairDir::Up)
-                        && matches!(d.objects.get(&p.id), Some(ObjectKind::Stair))
-                })
-                .map(|p| (p.x, p.y))
-                .collect()
-        };
-        let way_on: Vec<(usize, usize)> = d.way_on(floor).collect();
-        let bosses: Vec<(usize, usize)> = if g.goals.beat_boss {
-            d.bosses_on(floor)
-                .filter_map(|id| d.placements_of(id).next())
-                .map(|p| (p.x, p.y))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let to_way_on = |from: (usize, usize)| -> Option<usize> {
-            let dist = walk_distances(g, from);
-            way_on.iter().filter_map(|c| dist.get(c).copied()).min()
-        };
-        let best = arrivals
-            .iter()
-            .filter_map(|&a| {
-                if bosses.is_empty() {
-                    return to_way_on(a);
-                }
-                let from_a = walk_distances(g, a);
-                bosses.iter().map(|&b| Some(from_a.get(&b)? + to_way_on(b)?)).collect::<Option<Vec<_>>>()?.into_iter().max()
-            })
-            .min();
-        if let Some(cells) = best {
+        if let Some(cells) = fastest_walk(d, floor) {
             let secs = cells as f64 / tiles_per_sec.max(f64::EPSILON);
             if secs > limit as f64 {
                 errs.push(DungeonError::BadGoal {
@@ -165,6 +129,48 @@ pub fn check_time_limits(d: &DungeonDef, tiles_per_sec: f64) -> Vec<DungeonError
         }
     }
     errs
+}
+
+/// The fewest cells a party walks from arriving on `floor` to its way on, past every boss
+/// its goals ask for. `None` when the way on cannot be reached.
+pub fn fastest_walk(d: &DungeonDef, floor: usize) -> Option<usize> {
+    let g = d.grids.get(floor)?;
+    let arrivals: Vec<(usize, usize)> = if floor == 0 {
+        d.entrances.iter().filter(|e| e.floor == 0).map(|e| (e.x, e.y)).collect()
+    } else {
+        d.placements
+            .iter()
+            .filter(|p| {
+                p.floor == floor
+                    && p.dir == Some(StairDir::Up)
+                    && matches!(d.objects.get(&p.id), Some(ObjectKind::Stair))
+            })
+            .map(|p| (p.x, p.y))
+            .collect()
+    };
+    let way_on: Vec<(usize, usize)> = d.way_on(floor).collect();
+    let bosses: Vec<(usize, usize)> = if g.goals.beat_boss {
+        d.bosses_on(floor)
+            .filter_map(|id| d.placements_of(id).next())
+            .map(|p| (p.x, p.y))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let to_way_on = |from: (usize, usize)| -> Option<usize> {
+        let dist = walk_distances(g, from);
+        way_on.iter().filter_map(|c| dist.get(c).copied()).min()
+    };
+    arrivals
+        .iter()
+        .filter_map(|&a| {
+            if bosses.is_empty() {
+                return to_way_on(a);
+            }
+            let from_a = walk_distances(g, a);
+            bosses.iter().map(|&b| Some(from_a.get(&b)? + to_way_on(b)?)).collect::<Option<Vec<_>>>()?.into_iter().max()
+        })
+        .min()
 }
 
 /// Steps from `from` to every floor cell of `g`, moving to any of the eight neighbours.

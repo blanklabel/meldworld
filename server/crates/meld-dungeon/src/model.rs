@@ -495,6 +495,10 @@ pub struct DungeonDef {
     /// walking next to a fight starts it.
     #[serde(default)]
     pub delve: bool,
+    /// Each run draws this delve's floor order and goals from its seed (CANON D27): see
+    /// [`crate::draw`].
+    #[serde(default)]
+    pub drawn: bool,
 }
 
 impl DungeonDef {

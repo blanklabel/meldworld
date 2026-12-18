@@ -186,6 +186,8 @@ struct RawDungeon {
     #[serde(default)]
     delve: bool,
     #[serde(default)]
+    drawn: bool,
+    #[serde(default)]
     legend: BTreeMap<String, String>,
     #[serde(default, rename = "floor")]
     floors: Vec<RawFloor>,
@@ -514,6 +516,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         entrances,
         exits,
         delve: raw.delve,
+        drawn: raw.drawn,
     })
 }
 

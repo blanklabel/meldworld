@@ -133,7 +133,7 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 - **The floor is level and bare.** None of the world above reaches into a delve: no hills or water, no trees, grass, rocks, clouds, skyline or weather. Heroes and creatures are drawn smaller than outdoors, to the scale of the passages.
 - **Nobody stands in a wall.** A hero keeps its own width from the stone (`meld_proto::delve`, shared by the server and the client's prediction), is eased into a doorway met off-centre, and the rest of the party walks in file where the leader walked.
 
-**The Underfold** (`content/delve/underfold.dungeon.toml`): ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor.
+**The Underfold** (`content/delve/underfold.dungeon.toml`): ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor. **Each run draws its floors** (CANON D27, `meld_dungeon::draw`): the first floor and the last stay where they are, and between them boss floors trade places with boss floors and the rest with the rest. Monster levels belong to the depth, and so does the XP a depth pays: a smaller floor pays more for each monster. Every floor without a boss draws an escape clock (the fastest walk to the way on times `delve_escape_walk_mult`, plus `delve_escape_secs_per_pack` a pack) or a level gate (`delve_reach_level_share` of the way through the floor's levels).
 
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors and leave with a party:
 
@@ -195,7 +195,7 @@ Building order, one PR each: this design; the rename; seeded floor order and goa
 
 ## Tunables
 
-`[worldgen]`: `dungeon_spawn_chance`, `dungeon_depth_level_step`, `dungeon_trap_damage`, `delve_respawn_secs`, `delve_respawn_clear_tiles`, `delve_fight_reach`, `delve_pack_wander_speed`, `delve_pack_chase_speed`, `delve_pack_leash_tiles`, `delve_pack_chase_leash_tiles`, `delve_pack_sight_tiles`, `delve_pack_rest_ticks`, `delve_pack_touch_tiles`, `delve_view_tiles`, `delve_sight_tiles`, `delve_lantern_sight_mult`, `delve_coop_foes_per_player`, `delve_coop_max_foes`, `delve_coop_boss_hp_per_player`, `floor_goal_sync_ticks`. `[ai]`: `join_radius` (group entry). `[world]`: `interaction_radius_tiles` (entrance/chest reach). Boss scaling reuses `[world_scaling]` + `[encounters]` (Gatekeeper multipliers); disarm reuses a Dex-check tunable.
+`[worldgen]`: `dungeon_spawn_chance`, `dungeon_depth_level_step`, `dungeon_trap_damage`, `delve_respawn_secs`, `delve_respawn_clear_tiles`, `delve_fight_reach`, `delve_pack_wander_speed`, `delve_pack_chase_speed`, `delve_pack_leash_tiles`, `delve_pack_chase_leash_tiles`, `delve_pack_sight_tiles`, `delve_pack_rest_ticks`, `delve_pack_touch_tiles`, `delve_view_tiles`, `delve_sight_tiles`, `delve_lantern_sight_mult`, `delve_coop_foes_per_player`, `delve_coop_max_foes`, `delve_coop_boss_hp_per_player`, `floor_goal_sync_ticks`, `delve_escape_walk_mult`, `delve_escape_secs_per_pack`, `delve_reach_level_share`. `[ai]`: `join_radius` (group entry). `[world]`: `interaction_radius_tiles` (entrance/chest reach). Boss scaling reuses `[world_scaling]` + `[encounters]` (Gatekeeper multipliers); disarm reuses a Dex-check tunable.
 
 ## Edge cases
 
