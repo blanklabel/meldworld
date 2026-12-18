@@ -17731,7 +17731,7 @@ mod equip_loot_best_tests {
 mod delve_tests {
     use super::*;
 
-    /// A party of one standing inside The Long Stair.
+    /// A party of one standing inside The Underfold.
     fn descend() -> (WorldActor, u64) {
         let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
         std::mem::forget(rx);
@@ -17740,8 +17740,8 @@ mod delve_tests {
         w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer; 4]);
         w.hero_hp.insert("p1".into(), vec![9999; 4]);
         // By the same door `MELD_DELVE` uses.
-        w.start_in_delve(&["p1".to_string()], "long_stair");
-        assert!(w.entrances.iter().all(|e| e.dungeon != "long_stair"), "a door left behind");
+        w.start_in_delve(&["p1".to_string()], "underfold");
+        assert!(w.entrances.iter().all(|e| e.dungeon != "underfold"), "a door left behind");
         let (key, _) = w.dungeon_of("p1").expect("inside");
         (w, key)
     }
@@ -17873,7 +17873,7 @@ mod delve_tests {
             .expect("a pack")
     }
 
-    /// A party of `n` players, each with four heroes, inside The Long Stair.
+    /// A party of `n` players, each with four heroes, inside The Underfold.
     fn descend_together(n: usize) -> (WorldActor, u64) {
         let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
         std::mem::forget(rx);
@@ -17889,7 +17889,7 @@ mod delve_tests {
             w.party_classes.insert(id.clone(), vec![CharacterClass::Explorer; 4]);
             w.hero_hp.insert(id.clone(), vec![9999; 4]);
         }
-        w.start_in_delve(&ids, "long_stair");
+        w.start_in_delve(&ids, "underfold");
         let (key, _) = w.dungeon_of("p1").expect("inside");
         (w, key)
     }
@@ -18081,7 +18081,7 @@ mod delve_tests {
         assert!(!run.backpack.is_empty(), "no loot");
     }
 
-    /// Win the fight guarding object `id` of The Long Stair; what it was a milestone for.
+    /// Win the fight guarding object `id` of The Underfold; what it was a milestone for.
     fn milestones_for_beating(id: &str) -> Vec<meld_proto::unlocks::Milestone> {
         let (mut w, key) = descend();
         let (floor, x, y) = {
@@ -18106,7 +18106,7 @@ mod delve_tests {
             .collect()
     }
 
-    /// Win the fight guarding object `id` of The Long Stair; the hunt facts it reported.
+    /// Win the fight guarding object `id` of The Underfold; the hunt facts it reported.
     fn hunts_for_beating(id: &str) -> Vec<HuntFact> {
         let (mut w, key) = descend();
         let (floor, x, y) = {
@@ -18310,9 +18310,9 @@ grid = """
         assert!(w.dungeons[&key].way_on_open("p1", 0));
     }
 
-    /// DG-13: the Long Stair's boss floors keep their stair down shut until the boss falls.
+    /// DG-13: the Underfold's boss floors keep their stair down shut until the boss falls.
     #[test]
-    fn the_long_stair_holds_each_boss_floor_until_its_boss_falls() {
+    fn the_underfold_holds_each_boss_floor_until_its_boss_falls() {
         let (mut w, key) = descend();
         let def = w.dungeons[&key].def();
         let boss_floors: Vec<usize> =

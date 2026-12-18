@@ -14,7 +14,7 @@ pub struct Delve {
 
 pub const FIRST: &str = "sunken_garden";
 
-pub const DEEP: &str = "long_stair";
+pub const DEEP: &str = "underfold";
 
 pub const DELVES: &[Delve] = &[
     Delve {
@@ -24,7 +24,7 @@ pub const DELVES: &[Delve] = &[
     },
     Delve {
         key: DEEP,
-        name: "The Long Stair",
+        name: "The Underfold",
         purpose: "ten floors, deeper and harder",
     },
 ];

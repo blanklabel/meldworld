@@ -2336,7 +2336,7 @@ mod delve_tests {
     use super::*;
 
     fn stair(seed: u64) -> DungeonInstance<'static> {
-        let def = meld_dungeon_content::by_name("long_stair").unwrap();
+        let def = meld_dungeon_content::by_name("underfold").unwrap();
         DungeonInstance::new(1, def, 0, 25).roll(seed, 12.5)
     }
 

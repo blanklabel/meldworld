@@ -1,4 +1,4 @@
-//! DG-12 end-to-end: a bot asks for a dungeon-mode dive (what the Last City's Long Stair
+//! DG-12 end-to-end: a bot asks for a dungeon-mode dive (what the Last City's Underfold
 //! district sends), lands inside a delve with no env var, walks back out the door, and is
 //! extracted home rather than dropped on the overworld.
 //!

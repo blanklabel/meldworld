@@ -252,8 +252,8 @@ mod delve_tests {
     use super::*;
     use std::collections::{HashSet, VecDeque};
 
-    fn long_stair() -> &'static DungeonDef {
-        by_name("long_stair").expect("the delve is embedded")
+    fn underfold() -> &'static DungeonDef {
+        by_name("underfold").expect("the delve is embedded")
     }
 
     fn on_floor(d: &DungeonDef, floor: usize, want: impl Fn(&ObjectKind) -> bool) -> usize {
@@ -267,7 +267,7 @@ mod delve_tests {
     /// first-time player would walk into a hundred-level dungeon.
     #[test]
     fn a_delve_is_never_placed_in_the_world() {
-        assert!(delves().any(|d| d.name == "long_stair"));
+        assert!(delves().any(|d| d.name == "underfold"));
         for d in all().iter().filter(|d| d.delve) {
             assert!(for_biome(&d.biome).all(|found| found.name != d.name), "{} is in the pool", d.name);
         }
@@ -275,7 +275,7 @@ mod delve_tests {
 
     #[test]
     fn ten_floors_climb_ten_levels_each() {
-        let d = long_stair();
+        let d = underfold();
         assert_eq!(d.grids.len(), 10);
         for (floor, g) in d.grids.iter().enumerate() {
             let lo = floor as u32 * 10 + 1;
@@ -285,7 +285,7 @@ mod delve_tests {
 
     #[test]
     fn a_boss_holds_every_second_floor_and_no_other() {
-        let d = long_stair();
+        let d = underfold();
         for floor in 0..10 {
             let bosses = on_floor(d, floor, |k| matches!(k, ObjectKind::Boss { .. }));
             assert_eq!(bosses, usize::from(floor % 2 == 1), "floor {}", floor + 1);
@@ -294,7 +294,7 @@ mod delve_tests {
 
     #[test]
     fn every_floor_has_fights_and_enough_spots_for_its_chests_and_nodes() {
-        let d = long_stair();
+        let d = underfold();
         for (floor, g) in d.grids.iter().enumerate() {
             assert!(on_floor(d, floor, |k| matches!(k, ObjectKind::Spawn { .. })) >= 6);
             let chests = on_floor(d, floor, |k| matches!(k, ObjectKind::Chest { .. }));
@@ -346,7 +346,7 @@ mod delve_tests {
     /// is shut reaches six cells either side, the whole width of a passage.
     #[test]
     fn every_floor_has_more_than_one_way_through() {
-        let d = long_stair();
+        let d = underfold();
         for floor in 0..d.grids.len() {
             let cell = |want: &dyn Fn(&Placement) -> bool| {
                 d.placements.iter().find(|p| p.floor == floor && want(p)).map(|p| (p.x, p.y))

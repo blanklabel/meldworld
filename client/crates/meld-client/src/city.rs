@@ -153,7 +153,7 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
         action: CityAction::Vanguard,
     },
     District {
-        label: "The Long Stair",
+        label: "The Underfold",
         purpose: "ten floors, deeper and harder",
         x: -16.0,
         z: 3.0,
@@ -199,7 +199,7 @@ pub(crate) const CITY_PROPS: &[(&str, f32, f32, f32, f32)] = &[
     ("fantasy-town/blade", 15.0, -12.0, 0.0, 1.4),
     ("pirate/crate", 16.5, -14.0, 0.0, 1.2),
     ("graveyard/iron-fence", 13.0, -13.0, 90.0, 1.5),
-    // The Long Stair — a crypt mouth with a fire at its door (west).
+    // The Underfold — a crypt mouth with a fire at its door (west).
     ("graveyard/crypt-small", -16.0, 3.0, 90.0, 2.4),
     ("graveyard/crypt-small-roof", -16.0, 3.0, 90.0, 2.4),
     ("graveyard/fire-basket", -13.0, 5.5, 0.0, 1.4),
@@ -1713,7 +1713,7 @@ pub(crate) fn render_city(
 ///
 /// The name alone is scenery to anyone who has not been told what a Drill Yard is.
 /// What the Threshold, and the old practice-dive key, say while world mode is locked.
-pub(crate) const WORLD_LOCKED: &str = "World mode is not open yet. The Sunken Garden [9] and The Long Stair [8] are the ways out of town.";
+pub(crate) const WORLD_LOCKED: &str = "World mode is not open yet. The Sunken Garden [9] and The Underfold [8] are the ways out of town.";
 
 /// The server holds the same rule (`delve_to_enter`); this only keeps the descent screen
 /// honest about where you are going.
@@ -1725,7 +1725,7 @@ pub(crate) fn delve_to_take(at: Option<&'static str>, owned: &[String]) -> &'sta
 }
 
 pub(crate) const DEEP_DELVE_LOCKED: &str =
-    "The Long Stair opens once you have finished The Sunken Garden [9].";
+    "The Underfold opens once you have finished The Sunken Garden [9].";
 
 /// Whether a DEV/QA flag is holding the town still for a capture, so a brand-new account
 /// (which every embedded run is) is not marched down the first delve out of the frame.
@@ -1957,7 +1957,7 @@ mod tests {
     }
 
     /// DG-16: world mode's entrance stands in town, says it is not open, and is the only
-    /// district whose key does nothing but say so. The Long Stair is the way out.
+    /// district whose key does nothing but say so. The Underfold is the way out.
     #[test]
     fn the_world_entrance_is_shown_and_locked() {
         let world: Vec<_> =
@@ -1966,7 +1966,7 @@ mod tests {
         let prompt = district_prompt(world[0]);
         assert!(prompt.contains("world mode") && prompt.contains("not open"), "{prompt}");
         assert!(prompt.contains("[E] locked") && !prompt.contains("ENTER"), "{prompt}");
-        assert!(WORLD_LOCKED.contains("The Long Stair"), "the lock points at the way out");
+        assert!(WORLD_LOCKED.contains("The Underfold"), "the lock points at the way out");
         let delve = CITY_DISTRICTS.iter().find(|d| matches!(d.action, CityAction::Delve(_)));
         assert!(delve.is_some_and(|d| district_prompt(d).contains("[ENTER]")), "ENTER delves");
     }
