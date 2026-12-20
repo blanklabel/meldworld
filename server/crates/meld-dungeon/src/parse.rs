@@ -188,6 +188,8 @@ struct RawDungeon {
     #[serde(default)]
     drawn: bool,
     #[serde(default)]
+    boss_tiers: Vec<Vec<String>>,
+    #[serde(default)]
     legend: BTreeMap<String, String>,
     #[serde(default, rename = "floor")]
     floors: Vec<RawFloor>,
@@ -520,6 +522,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         exits,
         delve: raw.delve,
         drawn: raw.drawn,
+        boss_tiers: raw.boss_tiers,
     })
 }
 

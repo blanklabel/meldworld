@@ -23,6 +23,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     stairs(d, &mut errs);
     teleporters(d, &mut errs);
     goals(d, &mut errs);
+    boss_tiers(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -33,6 +34,29 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
         }
     }
     errs
+}
+
+/// DG-34: a boss ladder only means something on a drawn delve, every tier has to hold a
+/// boss, and a boss stands in one tier only, or the ladder says two things about it.
+fn boss_tiers(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    if d.boss_tiers.is_empty() {
+        return;
+    }
+    let bad = |reason: String| DungeonError::BadTable { id: "boss_tiers".into(), reason };
+    if !d.drawn {
+        errs.push(bad("only a drawn delve draws its bosses".into()));
+    }
+    let mut seen = HashSet::new();
+    for (tier, bosses) in d.boss_tiers.iter().enumerate() {
+        if bosses.is_empty() {
+            errs.push(bad(format!("tier {tier} holds no boss")));
+        }
+        for b in bosses {
+            if !seen.insert(b.as_str()) {
+                errs.push(bad(format!("{b:?} stands in more than one tier")));
+            }
+        }
+    }
 }
 
 fn structural(d: &DungeonDef, errs: &mut Vec<DungeonError>) {

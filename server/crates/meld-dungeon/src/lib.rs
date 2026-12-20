@@ -719,6 +719,25 @@ grid = """
         assert!(with_goals("survive = 60").is_ok());
     }
 
+    /// DG-34: a boss ladder only on a drawn delve, every tier holding a boss, and no boss
+    /// in two tiers.
+    #[test]
+    fn a_boss_ladder_that_says_nothing_is_refused() {
+        let ladder = |head: &str| {
+            GOAL_FLOOR.replace("biome = \"forest\"", &format!("biome = \"forest\"\n{head}")).replace("GOALS", "")
+        };
+        let ok = ladder("drawn = true\nboss_tiers = [[\"gloamhound\"], [\"ironmaw\"]]");
+        assert_eq!(parse_and_validate(&ok).unwrap().boss_tiers.len(), 2);
+        for bad in [
+            "boss_tiers = [[\"gloamhound\"]]",
+            "drawn = true\nboss_tiers = [[\"gloamhound\"], []]",
+            "drawn = true\nboss_tiers = [[\"gloamhound\"], [\"gloamhound\"]]",
+        ] {
+            let errs = parse_and_validate(&ladder(bad)).unwrap_err();
+            assert!(errs.iter().any(|e| matches!(e, DungeonError::BadTable { id, .. } if id == "boss_tiers")), "{bad}: {errs:?}");
+        }
+    }
+
     #[test]
     fn a_boss_behind_its_own_way_on_is_unsolvable() {
         let src = r#"

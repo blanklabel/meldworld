@@ -503,6 +503,9 @@ pub struct DungeonDef {
     /// [`crate::draw`].
     #[serde(default)]
     pub drawn: bool,
+    /// Easiest tier first (CANON D27, DG-34). Empty, each boss floor keeps its authored boss.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boss_tiers: Vec<Vec<String>>,
 }
 
 impl DungeonDef {

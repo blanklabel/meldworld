@@ -22,6 +22,17 @@ biome = "forest"
 delve = true
 drawn = true
 
+# Which boss stands on each boss floor is drawn too, by depth (DG-34). Easiest tier first,
+# in the registry's own order (meld_proto::bosses): a tier's bosses may stand on its own
+# boss floor or the next one down, so the hardest are only met deep and the deepest floors
+# never draw the easiest. Levels still come from the depth. The last floor keeps its own.
+boss_tiers = [
+    ["gloamhound", "rustfang"],
+    ["choirmother", "pyrewarden"],
+    ["sepulcher", "hollowbishop"],
+    ["ironmaw", "weepingcolossus", "miredrowned"],
+]
+
 [legend]
 # one monster on the map to a spot; the number is how many fight
 w = "spawn * 2"
