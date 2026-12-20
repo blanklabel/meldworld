@@ -123,7 +123,7 @@ pub(crate) fn render_delve_shop(
             GlobalZIndex(60),
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(230.0),
+                top: Val::Px(250.0),
                 left: Val::Px(0.0),
                 width: Val::Vw(100.0),
                 ..default()

@@ -655,13 +655,12 @@ pub(crate) fn hd2d_follow(
     let target = Vec3::new(pos.x, 1.0 + pos.y, pos.z);
     // DG-6b: inside a dungeon, pull the camera TIGHT — a Dragon-Quest dungeon rig where
     // you see only the room around you and must move to explore. Close fog seals the view
-    // so a room reads as an enclosed space. The tilt rides the player's own orbit a few
-    // degrees steeper rather than being pinned: pinned at 49 it sat at the clamp, looking
-    // nearly straight down, and a drag could not move it.
+    // so a room reads as an enclosed space. The tilt is the player's own orbit rather than
+    // pinned: pinned at 49 it sat at the clamp, looking nearly straight down, and a drag
+    // could not move it.
     let mut look_eff = (*look).clone();
     if dungeon.active {
         look_eff.cam_dist = 13.0;
-        look_eff.cam_pitch = (look.cam_pitch + 5.0).min(50.0);
         look_eff.focus = 13.0;
         look_eff.fog_start = 20.0;
         look_eff.fog_end = 64.0;
