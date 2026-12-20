@@ -270,8 +270,13 @@ mod delve_tests {
         by_name("underfold").expect("the delve is embedded")
     }
 
-    /// The floors that are depths: every one but the shop.
+    /// The floors that are depths: every one but the shop, each by its first level.
     fn depths(d: &DungeonDef) -> Vec<usize> {
+        (0..d.grids.len()).filter(|f| !d.grids[*f].shop && !d.grids[*f].continues).collect()
+    }
+
+    /// Every level of every depth (DG-35): what a party walks, fights and loots.
+    fn levels(d: &DungeonDef) -> Vec<usize> {
         (0..d.grids.len()).filter(|f| !d.grids[*f].shop).collect()
     }
 
@@ -316,7 +321,8 @@ mod delve_tests {
     fn a_boss_holds_every_second_floor_and_no_other() {
         let d = underfold();
         for (depth, &floor) in depths(d).iter().enumerate() {
-            let bosses = on_floor(d, floor, |k| matches!(k, ObjectKind::Boss { .. }));
+            let bosses: usize =
+                d.floor_span(floor).map(|l| on_floor(d, l, |k| matches!(k, ObjectKind::Boss { .. }))).sum();
             assert_eq!(bosses, usize::from(depth % 2 == 1), "depth {}", depth + 1);
         }
     }
@@ -324,7 +330,7 @@ mod delve_tests {
     #[test]
     fn every_floor_has_fights_and_enough_spots_for_its_chests_and_nodes() {
         let d = underfold();
-        for floor in depths(d) {
+        for floor in levels(d) {
             let g = &d.grids[floor];
             assert!(on_floor(d, floor, |k| matches!(k, ObjectKind::Spawn { .. })) >= 6);
             let chests = on_floor(d, floor, |k| matches!(k, ObjectKind::Chest { .. }));
@@ -377,7 +383,7 @@ mod delve_tests {
     #[test]
     fn every_floor_has_more_than_one_way_through() {
         let d = underfold();
-        for floor in depths(d) {
+        for floor in levels(d) {
             let cell = |want: &dyn Fn(&Placement) -> bool| {
                 d.placements.iter().find(|p| p.floor == floor && want(p)).map(|p| (p.x, p.y))
             };
@@ -574,7 +580,7 @@ mod drawn_delve_tests {
     }
 
     fn depths(d: &DungeonDef) -> Vec<usize> {
-        (0..d.grids.len()).filter(|f| !d.grids[*f].shop).collect()
+        (0..d.grids.len()).filter(|f| !d.grids[*f].shop && !d.grids[*f].continues).collect()
     }
 
     #[test]
@@ -592,10 +598,14 @@ mod drawn_delve_tests {
             assert_eq!(b[0], base.floor_biome(at[0]), "the entrance floor stays first");
             assert_eq!(b[n - 1], base.floor_biome(at[n - 1]), "the last floor stays last");
             for (depth, (&f, &was)) in here.iter().zip(&at).enumerate() {
-                assert_eq!(d.grids[f].levels, base.grids[was].levels, "levels belong to the depth");
-                let boss = d.bosses_on(f).next().is_some();
-                assert_eq!(boss, base.bosses_on(was).next().is_some(), "a boss every other depth");
-                let g = d.grids[f].goals;
+                for level in d.floor_span(f) {
+                    assert_eq!(d.grids[level].levels, base.grids[was].levels, "levels belong to the depth");
+                }
+                let last = d.last_level(f);
+                assert!((f..last).all(|l| !d.grids[l].goals.any()), "seed {seed}: a goal above the last level");
+                let boss = d.bosses_on(last).next().is_some();
+                assert_eq!(boss, base.bosses_on(base.last_level(was)).next().is_some(), "a boss every other depth");
+                let g = d.grids[last].goals;
                 if boss {
                     assert!(g.beat_boss && g.time_limit.is_none() && g.reach_level.is_none() && g.survive.is_none());
                 } else {
@@ -608,16 +618,60 @@ mod drawn_delve_tests {
         assert!(orders.len() > 20, "only {} orders in 200 draws", orders.len());
     }
 
+    /// CANON D27 (DG-35): the desert floor is three levels, drawn as one floor wherever
+    /// it lands, paying what its depth pays across all three.
+    #[test]
+    fn a_floor_of_three_levels_is_drawn_as_one() {
+        let base = underfold();
+        let deep: Vec<usize> = depths(base).into_iter().filter(|&f| base.floor_span(f).count() > 1).collect();
+        assert_eq!(deep.len(), 1, "one floor of several levels");
+        assert_eq!(base.floor_span(deep[0]).count(), 3);
+        let paid = |d: &DungeonDef, f: usize| -> u64 {
+            d.floor_span(f)
+                .map(|l| {
+                    let bodies: u64 = d
+                        .placements
+                        .iter()
+                        .filter(|p| p.floor == l)
+                        .filter_map(|p| match d.objects.get(&p.id) {
+                            Some(ObjectKind::Spawn { count }) => Some(u64::from(*count)),
+                            _ => None,
+                        })
+                        .sum();
+                    bodies * u64::from(d.grids[l].xp_percent.unwrap_or(100))
+                })
+                .sum()
+        };
+        let mut slots = std::collections::HashSet::new();
+        for seed in 0..200 {
+            let d = draw(base, seed, &RULES);
+            let at = depths(&d);
+            let (depth, &f) = at.iter().enumerate().find(|(_, &f)| d.floor_span(f).count() == 3).expect("drawn whole");
+            slots.insert(depth);
+            for (i, level) in d.floor_span(f).enumerate() {
+                assert_eq!(d.floor_biome(level), "desert", "seed {seed}");
+                let (number, at_level, of) = d.place_of(level);
+                assert_eq!((at_level, of), (i + 1, 3));
+                assert_eq!(number, d.place_of(f).0, "one floor number for every level");
+            }
+            let slot = depths(base)[depth];
+            let (want, have) = (paid(base, slot), paid(&d, f));
+            assert!(have.abs_diff(want) * 50 <= want, "seed {seed}: pays {have} at a depth worth {want}");
+        }
+        assert!(slots.len() >= 3, "it stands at more than one depth: {slots:?}");
+    }
+
     #[test]
     fn shops_stand_between_floors_where_the_seed_puts_them() {
         let base = underfold();
         let n = depths(base).len();
+        let grids = (0..base.grids.len()).filter(|f| !base.grids[*f].shop).count();
         let mut gaps = std::collections::HashSet::new();
         for seed in 0..200 {
             let d = draw(base, seed, &RULES);
             let shops: Vec<usize> = (0..d.grids.len()).filter(|f| d.grids[*f].shop).collect();
             assert_eq!(shops.len(), RULES.shop_floors as usize, "seed {seed}");
-            assert_eq!(d.grids.len(), n + shops.len());
+            assert_eq!(d.grids.len(), grids + shops.len());
             for &f in &shops {
                 assert!(f > 0 && f + 1 < d.grids.len(), "a shop is between floors");
                 assert!(!d.grids[f - 1].shop && !d.grids[f + 1].shop, "never two in a row");
@@ -638,7 +692,8 @@ mod drawn_delve_tests {
                 let g = d.grids[f].goals;
                 if let Some(limit) = g.time_limit {
                     escapes += 1;
-                    let walk = fastest_walk(&d, f).unwrap() as f64 / RULES.tiles_per_sec;
+                    let cells: usize = d.floor_span(f).map(|l| fastest_walk(&d, l).unwrap()).sum();
+                    let walk = cells as f64 / RULES.tiles_per_sec;
                     assert!(limit as f64 >= walk * RULES.escape_walk_mult, "seed {seed} floor {f}");
                 }
                 if let Some(level) = g.reach_level {

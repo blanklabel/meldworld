@@ -43,10 +43,23 @@ pub(crate) struct GoalFacts<'a> {
     pub floor_goal: Option<String>,
 }
 
+/// "Floor 3", or "Floor 3, level 1 of 3" on a floor of several levels (DG-35). `place`
+/// is the server's `(number, level, levels)`; a number of 0 was not sent, so the grid
+/// index stands in.
+pub(crate) fn floor_label(floor: u32, (number, level, levels): (u32, u32, u32)) -> String {
+    let number = if number > 0 { number } else { floor + 1 };
+    if levels > 1 {
+        format!("Floor {number}, level {level} of {levels}")
+    } else {
+        format!("Floor {number}")
+    }
+}
+
 /// A delve floor's goals as one line, `elapsed_ms` after the message that carried them.
 pub(crate) fn floor_goal_line(g: &meld_proto::realtime::world::FloorGoal, elapsed_ms: u64) -> String {
+    let label = floor_label(g.floor, (g.number, g.level, g.levels));
     if g.shop {
-        return format!("Floor {}: a shop. The party has rested - [E] at the vendor to trade", g.floor + 1);
+        return format!("{label}: a shop. The party has rested - [E] at the vendor to trade");
     }
     let mut parts = Vec::new();
     match g.boss_beaten {
@@ -70,8 +83,13 @@ pub(crate) fn floor_goal_line(g: &meld_proto::realtime::world::FloorGoal, elapse
         (None, Some(secs)) => parts.push(format!("{}:{:02} left", secs / 60, secs % 60)),
         (None, None) => {}
     }
-    let open = if g.way_on_open { " - the way on is open" } else { "" };
-    format!("Floor {}: {}{open}", g.floor + 1, parts.join(" · "))
+    let open = match (g.way_on_open, g.level < g.levels) {
+        (true, true) => format!(" - the way on is open, on level {}", g.levels),
+        (true, false) => " - the way on is open".to_string(),
+        (false, true) => format!(" - the way on is on level {}", g.levels),
+        (false, false) => String::new(),
+    };
+    format!("{label}: {}{open}", parts.join(" · "))
 }
 
 /// The one thing worth doing next. The first that applies wins.
@@ -599,7 +617,7 @@ mod tests {
             time_limit_ms: Some(240_000),
             remaining_ms: Some(61_500),
             way_on_open: false,
-            shop: false,
+            ..Default::default()
         };
         assert_eq!(
             floor_goal_line(&g, 1_500),
@@ -619,5 +637,27 @@ mod tests {
         let party = [hero("A", "explorer", 1, 0, 10)];
         let f = GoalFacts { floor_goal: Some("Floor 1".into()), ..facts(&party) };
         assert_eq!(goal_line(&f).as_deref(), Some("Floor 1"), "the floor's goal comes first");
+    }
+
+    /// DG-35: a floor of several levels is one floor number, its level beside it, and
+    /// the line says where its way on is.
+    #[test]
+    fn a_floor_of_several_levels_names_the_level_and_where_the_way_on_is() {
+        let g = meld_proto::realtime::world::FloorGoal {
+            floor: 4,
+            number: 3,
+            level: 1,
+            levels: 3,
+            time_limit_ms: Some(300_000),
+            remaining_ms: Some(133_000),
+            ..Default::default()
+        };
+        assert_eq!(floor_goal_line(&g, 0), "Floor 3, level 1 of 3: 2:13 left - the way on is on level 3");
+        let raced = meld_proto::realtime::world::FloorGoal { way_on_open: true, ..g.clone() };
+        assert_eq!(floor_goal_line(&raced, 0), "Floor 3, level 1 of 3: 2:13 left - the way on is open, on level 3");
+        let last = meld_proto::realtime::world::FloorGoal { floor: 6, level: 3, way_on_open: true, ..g.clone() };
+        assert_eq!(floor_goal_line(&last, 0), "Floor 3, level 3 of 3: 2:13 left - the way on is open");
+        assert_eq!(floor_label(4, (3, 0, 0)), "Floor 3");
+        assert_eq!(floor_label(4, (0, 0, 0)), "Floor 5", "an older server sends no number");
     }
 }

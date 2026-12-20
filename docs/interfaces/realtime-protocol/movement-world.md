@@ -504,7 +504,10 @@ The goals of the delve floor the player stands on and how far along they are (DG
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| floor | integer (u32) | No (default 0) | The floor index, 0-based. |
+| floor | integer (u32) | No (default 0) | The grid the player stands on, 0-based. On a floor of several levels (DG-35) the goal fields below are the floor's, judged at its last level. |
+| number | integer (u32) | No (default 0) | The floor's number as a player counts it, from 1, a shop counted. Every level of a floor carries the same one. 0 when not sent: read `floor + 1`. |
+| level | integer (u32) | No (default 0) | Which level of the floor this is, from 1. Sent only on a floor of several levels. |
+| levels | integer (u32) | No (default 0) | How many levels the floor has. Sent only when more than one. `world.dungeon_scene` carries `number`, `level` and `levels` too. |
 | boss_beaten | boolean | No | Present when the floor has `beat_boss`: whether every boss on it is dead. |
 | reach_level | integer (u32) | No | The floor's level goal, when it has one. |
 | short | array of `[name, levels]` | No | This player's heroes still short of `reach_level`, and by how many levels. |

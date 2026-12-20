@@ -87,6 +87,10 @@ pub struct Grid {
     /// monsters and no goal. A drawn delve stands it between floors its seed chooses.
     #[serde(default)]
     pub shop: bool,
+    /// The next level down of the floor above (DG-35, CANON D27): a floor may be several
+    /// levels, a small dungeon of its own, drawn as one and judged at its last level.
+    #[serde(default)]
+    pub continues: bool,
     /// What opens this floor's way on: its stair down and its exits (DG-13, CANON D26).
     #[serde(default)]
     pub goals: FloorGoals,
@@ -545,6 +549,26 @@ impl DungeonDef {
     /// Whether `(x, y)` on `floor` is part of that floor's way on.
     pub fn is_way_on(&self, floor: usize, x: usize, y: usize) -> bool {
         self.way_on(floor).any(|c| c == (x, y))
+    }
+
+    /// The grids that are levels of the floor `grid` belongs to (DG-35), first to last.
+    pub fn floor_span(&self, grid: usize) -> std::ops::RangeInclusive<usize> {
+        let first = (0..=grid).rev().find(|&g| !self.grids.get(g).is_some_and(|g| g.continues)).unwrap_or(0);
+        let last = (grid + 1..self.grids.len()).take_while(|&g| self.grids[g].continues).last().unwrap_or(grid);
+        first..=last
+    }
+
+    /// The last level of the floor `grid` belongs to: where its goal is judged.
+    pub fn last_level(&self, grid: usize) -> usize {
+        *self.floor_span(grid).end()
+    }
+
+    /// `(floor, level, levels)`, all from 1: which floor `grid` is counting a shop as one,
+    /// and which of that floor's levels.
+    pub fn place_of(&self, grid: usize) -> (usize, usize, usize) {
+        let span = self.floor_span(grid);
+        let floor = (0..=*span.start()).filter(|&g| !self.grids[g].continues).count();
+        (floor, grid - span.start() + 1, span.end() - span.start() + 1)
     }
 
     /// The bosses placed on `floor`.

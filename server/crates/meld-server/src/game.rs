@@ -1141,6 +1141,17 @@ fn snapshot_stamp(e: &wm::SnapshotEntity) -> u64 {
     h.finish()
 }
 
+/// Where `grid` stands in its delve for the HUD (DG-35): the floor's number, and which
+/// of its levels when it has more than one.
+fn place_on_wire(def: &meld_dungeon_content::DungeonDef, grid: usize) -> (u32, u32, u32) {
+    if grid >= def.grids.len() {
+        return (0, 0, 0);
+    }
+    let (number, level, levels) = def.place_of(grid);
+    let (level, levels) = if levels > 1 { (level, levels) } else { (0, 0) };
+    (number as u32, level as u32, levels as u32)
+}
+
 fn out_msg<M: Message>(player_id: &str, m: &M) -> Outgoing {
     Outgoing {
         player_id: player_id.to_string(),
@@ -3548,10 +3559,12 @@ impl WorldActor {
 
     /// Where `pid`'s delve floor goals stand, or `None` off a floor with goals.
     fn floor_goal_of(&self, pid: &str, now: u64, tick_ms: u64) -> Option<ww::FloorGoal> {
-        let (key, floor) = self.dungeon_of(pid)?;
+        let (key, here) = self.dungeon_of(pid)?;
         let d = self.dungeons.get(&key)?;
+        let floor = d.def().last_level(here);
         let goals = d.def().floor_goals(floor);
         let shop = d.def().grids.get(floor).is_some_and(|g| g.shop);
+        let (number, level, levels) = place_on_wire(d.def(), here);
         if !goals.any() && !shop {
             return None;
         }
@@ -3574,7 +3587,7 @@ impl WorldActor {
             None => Vec::new(),
         };
         Some(ww::FloorGoal {
-            floor: floor as u32,
+            floor: here as u32,
             boss_beaten: goals.beat_boss.then(|| d.bosses_beaten(floor)),
             reach_level: goals.reach_level,
             survive_ms: goals.survive.map(|s| u64::from(s) * 1000),
@@ -3583,6 +3596,9 @@ impl WorldActor {
             remaining_ms: d.clock_left(floor, now, tick_ms).map(|t| t * tick_ms),
             way_on_open: d.way_on_open(pid, floor),
             shop,
+            number,
+            level,
+            levels,
         })
     }
 
@@ -4282,13 +4298,22 @@ impl WorldActor {
         } else {
             (String::new(), 0, 0)
         };
-        let delve = self
-            .dungeon_of(pid)
-            .and_then(|(key, _)| self.dungeons.get(&key))
-            .is_some_and(|d| d.def().delve);
+        let dungeon = self.dungeon_of(pid).and_then(|(key, _)| self.dungeons.get(&key));
+        let delve = dungeon.is_some_and(|d| d.def().delve);
+        let (number, level, levels) = dungeon.map_or((0, 0, 0), |d| place_on_wire(d.def(), desired.1));
         Some(out_msg(
             pid,
-            &ww::DungeonScene { active: desired.0, theme, floor: desired.1 as u32, width, height, delve },
+            &ww::DungeonScene {
+                active: desired.0,
+                theme,
+                floor: desired.1 as u32,
+                width,
+                height,
+                delve,
+                number,
+                level,
+                levels,
+            },
         ))
     }
 
@@ -18377,44 +18402,47 @@ mod delve_tests {
             let d = &w.dungeons[&key];
             let def = d.def();
             let mut run = w.run.run_mut("p1").expect("run").clone();
-            let floors = def.grids.iter().enumerate().filter(|(_, g)| !g.shop);
-            for (depth, (floor, grid)) in floors.enumerate() {
-                let biome = def.floor_biome(floor);
-                let pct = i64::from(grid.xp_percent.unwrap_or(100));
-                for p in def.placements.iter().filter(|p| p.floor == floor) {
-                    let foes: Vec<meld_world::MonsterSpawn> = match def.objects.get(&p.id) {
-                        Some(ObjectKind::Spawn { count }) => (0..*count as usize)
-                            .map(|i| {
-                                let level = d.creature_level(floor, &p.id, i).expect("level");
-                                meld_world::MonsterSpawn::dungeon_creature(
-                                    &balance,
-                                    "m".into(),
-                                    biome,
-                                    d.distance_for_level(level),
-                                    d.roster_index(&p.id, i),
-                                    seed,
-                                )
-                            })
-                            .collect(),
-                        Some(ObjectKind::Boss { sprite, .. }) => {
-                            let top = grid.levels.expect("levels")[1];
-                            let at = d.distance_for_level(top);
-                            vec![meld_world::MonsterSpawn::dungeon_boss(
-                                &balance, "b".into(), biome, sprite, at, seed,
-                            )]
+            let firsts = (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues);
+            for (depth, first) in firsts.enumerate() {
+                for floor in def.floor_span(first) {
+                    let grid = &def.grids[floor];
+                    let biome = def.floor_biome(floor);
+                    let pct = i64::from(grid.xp_percent.unwrap_or(100));
+                    for p in def.placements.iter().filter(|p| p.floor == floor) {
+                        let foes: Vec<meld_world::MonsterSpawn> = match def.objects.get(&p.id) {
+                            Some(ObjectKind::Spawn { count }) => (0..*count as usize)
+                                .map(|i| {
+                                    let level = d.creature_level(floor, &p.id, i).expect("level");
+                                    meld_world::MonsterSpawn::dungeon_creature(
+                                        &balance,
+                                        "m".into(),
+                                        biome,
+                                        d.distance_for_level(level),
+                                        d.roster_index(&p.id, i),
+                                        seed,
+                                    )
+                                })
+                                .collect(),
+                            Some(ObjectKind::Boss { sprite, .. }) => {
+                                let top = grid.levels.expect("levels")[1];
+                                let at = d.distance_for_level(top);
+                                vec![meld_world::MonsterSpawn::dungeon_boss(
+                                    &balance, "b".into(), biome, sprite, at, seed,
+                                )]
+                            }
+                            _ => continue,
+                        };
+                        let pool = foes.iter().map(|m| m.xp_reward).sum::<i64>() * pct / 100;
+                        let level = foes.iter().map(|m| m.level).max().expect("a foe");
+                        for slot in 0..4 {
+                            let paid = meld_run::xp_after_level_gap(
+                                pool,
+                                level,
+                                run.hero_level(slot),
+                                &balance,
+                            );
+                            run.award_hero_xp(slot, 4, 4, paid, &balance);
                         }
-                        _ => continue,
-                    };
-                    let pool = foes.iter().map(|m| m.xp_reward).sum::<i64>() * pct / 100;
-                    let level = foes.iter().map(|m| m.level).max().expect("a foe");
-                    for slot in 0..4 {
-                        let paid = meld_run::xp_after_level_gap(
-                            pool,
-                            level,
-                            run.hero_level(slot),
-                            &balance,
-                        );
-                        run.award_hero_xp(slot, 4, 4, paid, &balance);
                     }
                 }
                 let target = (depth as i32 + 1) * 10;
@@ -18483,10 +18511,10 @@ mod delve_tests {
         let _ = w.step_delve_packs(1, 0.1);
     }
 
-    /// The floor index of the `depth`-th floor that is not a shop.
+    /// The first level of the `depth`-th floor that is not a shop.
     fn depth_floor(w: &WorldActor, key: u64, depth: usize) -> usize {
         let def = w.dungeons[&key].def();
-        (0..def.grids.len()).filter(|f| !def.grids[*f].shop).nth(depth).expect("that deep")
+        (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues).nth(depth).expect("that deep")
     }
 
     /// The first pack on `floor`, by position.
@@ -19020,6 +19048,65 @@ grid = """
         assert_eq!(w.hero_hp["p1"], vec![1; 4], "a shop rests a party once");
     }
 
+    /// DG-35: on a level above a floor's last, the HUD shows the floor's goal and clock,
+    /// which level this is, and one floor number for the whole floor.
+    #[test]
+    fn the_hud_names_a_floors_level_and_shows_its_goal() {
+        let (mut w, key) = descend();
+        let src = r#"
+name = "levelstest"
+biome = "forest"
+delve = true
+[legend]
+A = "stair S1 down"
+J = "stair S1 up"
+B = "stair S2 down"
+K = "stair S2 up"
+[[floor]]
+levels = [1, 10]
+grid = """
+#######
+#>..A.#
+#######
+"""
+[[floor]]
+continues = true
+levels = [1, 10]
+time_limit = 60
+grid = """
+#######
+#J..B.#
+#######
+"""
+[[floor]]
+levels = [11, 20]
+grid = """
+#######
+#K...<#
+#######
+"""
+"#;
+        let def: &'static meld_dungeon_content::DungeonDef =
+            Box::leak(Box::new(meld_dungeon_content::parse_and_validate(src).expect("valid")));
+        let mut d = DungeonInstance::new(key, def, 0, 0);
+        d.enter("p1");
+        w.dungeons.insert(key, d);
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: 0 });
+        let _ = w.dungeons.get_mut(&key).unwrap().tick_floor_clocks(10, 100);
+        let goal = w.floor_goal_of("p1", 10, 100).expect("the floor's goal, a level above it");
+        assert_eq!((goal.floor, goal.number, goal.level, goal.levels), (0, 1, 1, 2));
+        assert_eq!(goal.time_limit_ms, Some(60_000));
+        assert_eq!(goal.remaining_ms, Some(60_000), "the floor's clock has started");
+        let _ = step_east(&mut w, key, 0, 4, 1);
+        assert_eq!(w.dungeon_of("p1"), Some((key, 1)));
+        let goal = w.floor_goal_of("p1", 20, 100).expect("a goal");
+        assert_eq!((goal.floor, goal.number, goal.level, goal.levels), (1, 1, 2, 2));
+        assert_eq!(goal.remaining_ms, Some(59_000), "the same clock");
+        let scene = w.dungeon_scene_delta("p1").expect("a scene");
+        let scene: ww::DungeonScene = serde_json::from_str(scene.payload.get()).expect("scene");
+        assert_eq!((scene.number, scene.level, scene.levels), (1, 2, 2));
+    }
+
     /// DG-33: the vendor sells for the chits carried this dive, dearer with depth.
     #[test]
     fn the_vendor_sells_for_chits_carried_this_dive() {
@@ -19116,9 +19203,10 @@ grid = """
     fn the_underfold_holds_each_boss_floor_until_its_boss_falls() {
         let (mut w, key) = descend();
         let def = w.dungeons[&key].def();
-        let depths: Vec<usize> = (0..def.grids.len()).filter(|f| !def.grids[*f].shop).collect();
+        let depths: Vec<usize> =
+            (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues).collect();
         let boss_depths: Vec<usize> =
-            (0..depths.len()).filter(|d| def.floor_goals(depths[*d]).beat_boss).collect();
+            (0..depths.len()).filter(|d| def.floor_goals(def.last_level(depths[*d])).beat_boss).collect();
         assert_eq!(boss_depths, vec![1, 3, 5, 7, 9]);
         let floor = depths[1];
         let (x, y) = def.way_on(floor).next().expect("the floor has a way on");

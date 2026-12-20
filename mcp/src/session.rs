@@ -697,11 +697,12 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
         }
         "world.dungeon_scene" => {
             if p["active"].as_bool().unwrap_or(false) {
-                s.note(format!(
-                    "now on floor {} ({})",
-                    p["floor"].as_i64().unwrap_or(0) + 1,
-                    p["theme"].as_str().unwrap_or("?")
-                ));
+                let number = p["number"].as_i64().filter(|n| *n > 0).unwrap_or(p["floor"].as_i64().unwrap_or(0) + 1);
+                let level = match (p["level"].as_i64(), p["levels"].as_i64()) {
+                    (Some(l), Some(of)) => format!(", level {l} of {of}"),
+                    _ => String::new(),
+                };
+                s.note(format!("now on floor {number}{level} ({})", p["theme"].as_str().unwrap_or("?")));
             }
         }
         "world.floor_goal" => {
@@ -723,8 +724,12 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             }
             if !goal.is_empty() {
                 let open = p["way_on_open"].as_bool().unwrap_or(false);
+                let at = match p["levels"].as_i64() {
+                    Some(of) => format!(" on level {of}"),
+                    None => String::new(),
+                };
                 let line = format!(
-                    "floor goal: {} — way on {}",
+                    "floor goal: {} — way on{at} {}",
                     goal.join(", "),
                     if open { "OPEN" } else { "shut" }
                 );

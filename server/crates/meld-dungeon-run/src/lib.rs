@@ -522,8 +522,10 @@ impl DungeonInstance {
             && !self.way_on_open(player_id, floor)
     }
 
-    /// Ticks left on `floor`'s clock at world tick `now`, once it has started.
+    /// Ticks left on `floor`'s clock at world tick `now`, once it has started. A level
+    /// above a floor's last reads the floor's clock (DG-35).
     pub fn clock_left(&self, floor: usize, now: u64, tick_ms: u64) -> Option<u64> {
+        let floor = self.def.last_level(floor);
         let goals = self.def.floor_goals(floor);
         let limit = limit_ticks(goals.time_limit.or(goals.survive)?, tick_ms);
         let started = *self.floor_clock.get(&floor)?;
@@ -541,19 +543,27 @@ impl DungeonInstance {
     ///
     /// A survive floor's clock starts the same way, and when it runs out the floor is held:
     /// its way on opens and the packs it sent go home.
+    ///
+    /// A floor of several levels (DG-35) has one clock, kept by its last level. An escape
+    /// clock starts on whichever level the group reaches first and holds every level; a
+    /// hold starts on the last level, where its waves are.
     pub fn tick_floor_clocks(&mut self, now: u64, tick_ms: u64) -> Vec<String> {
         let def = Arc::clone(&self.def);
         let mut out = Vec::new();
         let mut held = Vec::new();
         for (pid, o) in &self.occupants {
-            let goals = def.floor_goals(o.floor);
+            let last = def.last_level(o.floor);
+            let goals = def.floor_goals(last);
             let Some(secs) = goals.time_limit.or(goals.survive) else { continue };
-            let started = *self.floor_clock.entry(o.floor).or_insert(now);
+            if goals.survive.is_some() && o.floor != last {
+                continue;
+            }
+            let started = *self.floor_clock.entry(last).or_insert(now);
             let over = now.saturating_sub(started) >= limit_ticks(secs, tick_ms);
             if over && goals.survive.is_some() {
-                held.push(o.floor);
+                held.push(last);
             }
-            if over && goals.time_limit.is_some() && !self.beat_clock.contains(&(pid.clone(), o.floor)) {
+            if over && goals.time_limit.is_some() && !self.beat_clock.contains(&(pid.clone(), last)) {
                 out.push(pid.clone());
             }
         }
@@ -568,19 +578,19 @@ impl DungeonInstance {
         out
     }
 
-    /// Whether survive floor `floor` has been held.
     /// Whether `player` arriving on `floor` rests there: true the first time they reach a
     /// shop floor, and never again for that floor.
     pub fn rest_on(&mut self, player: &str, floor: usize) -> bool {
         self.def.grids.get(floor).is_some_and(|g| g.shop) && self.rested.insert((player.to_string(), floor))
     }
 
-    /// How many floors stand above shop `floor`, not counting other shops: what its prices
-    /// mark up by.
+    /// How many floors stand above shop `floor`, not counting other shops or a floor's
+    /// lower levels: what its prices mark up by.
     pub fn depth_of_shop(&self, floor: usize) -> usize {
-        self.def.grids.iter().take(floor).filter(|g| !g.shop).count()
+        self.def.grids.iter().take(floor).filter(|g| !g.shop && !g.continues).count()
     }
 
+    /// Whether survive floor `floor` has been held.
     pub fn floor_held(&self, floor: usize) -> bool {
         self.held.contains(&floor)
     }
@@ -2808,9 +2818,9 @@ mod delve_tests {
         assert_eq!(d.packs[&id].pos, d.packs[&id].home);
     }
 
-    /// The floors that are depths: every one but the shop.
+    /// The floors that are depths: every one but the shop, each by its first level.
     fn depths(d: &DungeonInstance) -> Vec<usize> {
-        (0..d.def().grids.len()).filter(|f| !d.def().grids[*f].shop).collect()
+        (0..d.def().grids.len()).filter(|f| !d.def().grids[*f].shop && !d.def().grids[*f].continues).collect()
     }
 
     #[test]
@@ -2860,13 +2870,14 @@ mod delve_tests {
         let mut seen = std::collections::HashSet::new();
         for seed in 0..40 {
             let d = stair(seed);
-            for floor in depths(&d) {
+            for floor in (0..d.def().grids.len()).filter(|f| !d.def().grids[*f].shop) {
+                let g = &d.def().grids[floor];
                 let shown: Vec<Id> =
                     here(&d, floor, chest).into_iter().filter(|id| d.is_present(id)).collect();
-                assert_eq!(shown.len(), 2, "floor {floor}");
+                assert_eq!(Some(shown.len()), g.chests, "floor {floor}");
                 seen.extend(shown);
                 let nodes = here(&d, floor, |k| matches!(k, ObjectKind::Node));
-                assert_eq!(nodes.iter().filter(|id| d.is_present(id)).count(), 3);
+                assert_eq!(Some(nodes.iter().filter(|id| d.is_present(id)).count()), g.nodes);
             }
         }
         assert!(seen.len() > 20, "the same chests every time");
@@ -2883,7 +2894,10 @@ mod delve_tests {
     #[test]
     fn monsters_stay_inside_their_floors_range_and_depth_follows() {
         let d = stair(3);
-        for (depth, floor) in depths(&d).into_iter().enumerate() {
+        for (floor, depth) in depths(&d).into_iter().enumerate().flat_map(|(depth, f)| {
+            let span = d.def().floor_span(f);
+            span.map(move |level| (level, depth))
+        }) {
             let (lo, hi) = (depth as u32 * 10 + 1, depth as u32 * 10 + 10);
             let mut met = std::collections::HashSet::new();
             for id in here(&d, floor, |k| matches!(k, ObjectKind::Spawn { .. })) {
@@ -3000,6 +3014,82 @@ grid = """
         assert!(d.beat_the_clock("quick", 0));
         assert!(d.tick_floor_clocks(29, 100).is_empty(), "one tick of the two seconds is left");
         assert_eq!(d.tick_floor_clocks(30, 100), vec!["slow".to_string()], "only the party still on the floor");
+    }
+
+    /// A floor of two levels (DG-35) with `goals` on its last, then the floor after it.
+    fn two_level_floor(goals: &str) -> DungeonDef {
+        let src = format!(
+            r#"
+name = "twolevels"
+biome = "forest"
+delve = true
+[legend]
+g = "spawn W1"
+s = "stair S1 down"
+u = "stair S1 up"
+t = "stair S2 down"
+v = "stair S2 up"
+[spawn.W1]
+count = 2
+[[floor]]
+levels = [1, 10]
+grid = """
+##########
+#>......s#
+##########
+"""
+[[floor]]
+continues = true
+levels = [1, 10]
+{goals}
+grid = """
+##########
+#u..g...t#
+##########
+"""
+[[floor]]
+levels = [11, 20]
+grid = """
+##########
+#v......<#
+##########
+"""
+"#
+        );
+        meld_dungeon_content::parse_and_validate(&src).expect("valid")
+    }
+
+    /// CANON D27 (DG-35): an escape clock holds every level of its floor, and only the
+    /// last level's way on beats it.
+    #[test]
+    fn an_escape_clock_runs_across_every_level_of_its_floor() {
+        let def = two_level_floor("time_limit = 2");
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("quick");
+        d.enter("slow");
+        assert!(d.tick_floor_clocks(10, 100).is_empty(), "it starts on the first level");
+        assert_eq!(d.clock_left(0, 15, 100), Some(15), "the first level reads the floor's clock");
+        walk_east(&mut d, "quick");
+        assert_eq!(d.occupant("quick").unwrap().floor, 1, "a level above the last has no goal to shut it");
+        assert_eq!(d.clock_left(1, 15, 100), Some(15), "the same clock, not a fresh one");
+        assert!(!d.beat_the_clock("quick", 1), "reaching the next level is not the way on");
+        walk_east(&mut d, "quick");
+        assert_eq!(d.occupant("quick").unwrap().floor, 2);
+        assert!(d.beat_the_clock("quick", 1));
+        assert_eq!(d.tick_floor_clocks(30, 100), vec!["slow".to_string()], "still on the first level");
+    }
+
+    #[test]
+    fn a_hold_starts_on_the_last_level_where_its_waves_are() {
+        let def = two_level_floor("survive = 60");
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("p1");
+        assert!(d.tick_floor_clocks(10, 100).is_empty());
+        assert_eq!(d.clock_left(0, 10, 100), None, "no hold on the level above");
+        walk_east(&mut d, "p1");
+        assert_eq!(d.occupant("p1").unwrap().floor, 1);
+        let _ = d.tick_floor_clocks(20, 100);
+        assert_eq!(d.clock_left(1, 20, 100), Some(600), "it starts as they reach it");
     }
 
     /// A winding hall: a pack at either far end has no line to the party at the entrance.

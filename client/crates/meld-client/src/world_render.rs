@@ -4187,6 +4187,8 @@ pub(crate) struct DungeonSceneRes {
     pub(crate) height: u32,
     /// A delve's floor (DG-11): low walls, and a floor plan for a corner map.
     pub(crate) delve: bool,
+    /// Which floor this is and which of its levels (DG-35), as the server numbers them.
+    pub(crate) place: (u32, u32, u32),
     /// Set by the net pump when a field changes; consumed by the builder.
     pub(crate) dirty: bool,
     /// The goals of the floor the party stands on (DG-13), when it has any.

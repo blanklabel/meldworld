@@ -256,6 +256,10 @@ pub mod movement {
 pub mod world {
     use super::*;
 
+    fn is_zero(n: &u32) -> bool {
+        *n == 0
+    }
+
     /// S2C — **what tick the world is on** (`FS-5`). The sky's whole payload.
     ///
     /// Time of day and the weather phase are pure functions of `(seed, tick)`
@@ -394,6 +398,16 @@ pub mod world {
         /// wide passage does not hide the party, and maps the floor as it is walked.
         #[serde(default)]
         pub delve: bool,
+        /// Which drawn floor this is, from 1, a shop counting as one (DG-35). 0 when not
+        /// sent, and the client counts `floor + 1`.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub number: u32,
+        /// Which level of a floor of several this is, from 1, and how many it has. Both 0
+        /// on a floor of one level.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub level: u32,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub levels: u32,
     }
     impl Message for DungeonScene {
         const TYPE: &'static str = "world.dungeon_scene";
@@ -433,6 +447,16 @@ pub mod world {
         /// A shop floor (DG-33): no goal, a vendor, and a rest for whoever arrives.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub shop: bool,
+        /// Which drawn floor this is, from 1, a shop counting as one (DG-35). 0 when not
+        /// sent, and the client counts `floor + 1`.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub number: u32,
+        /// Which level of a floor of several this is, from 1, and how many it has. Both 0
+        /// on a floor of one level.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub level: u32,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub levels: u32,
     }
     impl Message for FloorGoal {
         const TYPE: &'static str = "world.floor_goal";
@@ -2428,6 +2452,9 @@ mod tests {
             width: 24,
             height: 18,
             delve: true,
+            number: 2,
+            level: 2,
+            levels: 3,
         };
         let s = serde_json::to_string(&scene).unwrap();
         let back: world::DungeonScene = serde_json::from_str(&s).unwrap();
@@ -2452,11 +2479,17 @@ mod tests {
             remaining_ms: Some(61_500),
             way_on_open: false,
             shop: false,
+            number: 3,
+            level: 1,
+            levels: 3,
         };
         let s = serde_json::to_string(&goal).unwrap();
         assert_eq!(serde_json::from_str::<world::FloorGoal>(&s).unwrap(), goal);
         let none: world::FloorGoal = serde_json::from_str(r#"{"floor":0,"way_on_open":true}"#).unwrap();
         assert_eq!((none.boss_beaten, none.reach_level, none.time_limit_ms), (None, None, None));
+        assert_eq!((none.number, none.level, none.levels), (0, 0, 0), "an older server sends no place");
+        let one = world::FloorGoal { level: 0, levels: 0, ..goal };
+        assert!(!serde_json::to_string(&one).unwrap().contains("levels"), "a floor of one level says nothing");
     }
 
     #[test]
