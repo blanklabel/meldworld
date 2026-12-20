@@ -161,6 +161,20 @@ mod tests {
         assert!(checked > 0, "the pool has bosses to check");
     }
 
+    /// A drawn boss (DG-34) stands on a floor authored for another, so it has to be a NAMED
+    /// boss: one with art, a kit and a title. A bespoke dungeon sprite has no kit of its own.
+    #[test]
+    fn every_drawn_boss_is_a_named_boss() {
+        let mut checked = 0;
+        for d in all() {
+            for b in d.boss_tiers.iter().flatten() {
+                assert!(meld_proto::bosses::is_boss(b), "{}'s boss_tiers names {b:?}, not a named boss", d.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "a delve draws its bosses");
+    }
+
     /// A TRAP'S `kind` PICKS ITS ART, and there are exactly six sets drawn.
     ///
     /// Same free-string trap as the sprite above, one object type over: `kind` reaches the
@@ -610,5 +624,52 @@ mod drawn_delve_tests {
             escapes > 150 && gates > 150 && holds > 150,
             "every goal is drawn: {escapes} escapes, {gates} gates, {holds} holds"
         );
+    }
+
+    fn boss_on(d: &DungeonDef, floor: usize) -> Option<&str> {
+        d.bosses_on(floor).find_map(|id| match d.objects.get(id) {
+            Some(ObjectKind::Boss { sprite, .. }) => Some(sprite.as_str()),
+            _ => None,
+        })
+    }
+
+    fn tier_of(d: &DungeonDef, boss: &str) -> Option<usize> {
+        d.boss_tiers.iter().position(|t| t.iter().any(|b| b == boss))
+    }
+
+    /// CANON D27 (DG-34).
+    #[test]
+    fn a_harder_boss_is_only_met_deeper() {
+        let base = underfold();
+        let n = base.grids.len();
+        let top = base.boss_tiers.len() - 1;
+        assert!(top >= 2, "a ladder with depth to it");
+        let last = boss_on(base, n - 1).unwrap();
+        assert_eq!(tier_of(base, last), None, "the final boss is not in the draw");
+        let mut met = std::collections::BTreeSet::new();
+        let mut at_rank: Vec<std::collections::BTreeSet<String>> = vec![Default::default(); 4];
+        for seed in 0..200 {
+            let d = draw(base, seed, &RULES);
+            let floors: Vec<usize> = (0..n).filter(|&f| d.bosses_on(f).next().is_some()).collect();
+            let (&end, middle) = floors.split_last().unwrap();
+            assert_eq!(boss_on(&d, end), Some(last), "seed {seed}: the last floor keeps its boss");
+            let mut seen = vec![last];
+            for (rank, &f) in middle.iter().enumerate() {
+                let boss = boss_on(&d, f).unwrap();
+                let tier = tier_of(&d, boss).unwrap_or_else(|| panic!("seed {seed}: {boss} not in the ladder"));
+                let deepest = rank.min(top);
+                assert!(tier <= deepest, "seed {seed}: tier {tier} {boss} drawn shallow, at boss floor {rank}");
+                assert!(tier + 1 >= deepest, "seed {seed}: tier {tier} {boss} drawn too deep, at boss floor {rank}");
+                assert!(!seen.contains(&boss), "seed {seed}: {boss} met twice");
+                seen.push(boss);
+                met.insert(boss.to_string());
+                if let Some(s) = at_rank.get_mut(rank) {
+                    s.insert(boss.to_string());
+                }
+            }
+        }
+        let ladder: std::collections::BTreeSet<String> = base.boss_tiers.iter().flatten().cloned().collect();
+        assert_eq!(met, ladder, "every boss in the ladder is drawn");
+        assert!(at_rank.iter().all(|s| s.len() >= 2), "every boss floor varies: {at_rank:?}");
     }
 }

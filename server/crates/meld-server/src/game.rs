@@ -18103,7 +18103,23 @@ mod delve_tests {
 
     /// Win the fight guarding object `id` of The Underfold; what it was a milestone for.
     fn milestones_for_beating(id: &str) -> Vec<meld_proto::unlocks::Milestone> {
-        let (mut w, key) = descend();
+        milestones_for_beating_if(id, |_| true).1
+    }
+
+    /// As [`milestones_for_beating`], descending again until the boss drawn at `id` (DG-34)
+    /// is one `want` accepts; also the boss it was.
+    fn milestones_for_beating_if(id: &str, want: impl Fn(&str) -> bool) -> (String, Vec<meld_proto::unlocks::Milestone>) {
+        let (mut w, key, boss) = (0..64)
+            .map(|_| {
+                let (w, key) = descend();
+                let boss = match w.dungeons[&key].def().objects.get(id) {
+                    Some(ObjectKind::Boss { sprite, .. }) => sprite.clone(),
+                    _ => String::new(),
+                };
+                (w, key, boss)
+            })
+            .find(|(_, _, boss)| want(boss))
+            .unwrap_or_else(|| panic!("{id}: no descent drew the boss wanted"));
         let (floor, x, y) = {
             let p = w.dungeons[&key].def().placements.iter().find(|p| p.id == id).expect("placed");
             (p.floor, p.x, p.y)
@@ -18117,13 +18133,14 @@ mod delve_tests {
         let battle = w.battles.first().unwrap_or_else(|| panic!("{id}: no fight"));
         let bid = battle.battle_id.clone();
         let (_, effects) = w.handle_battle_end(&bid, BattleOutcome::Victory);
-        effects
+        let milestones = effects
             .into_iter()
             .filter_map(|e| match e {
                 WorldEffect::Milestone { milestone, .. } => Some(milestone),
                 _ => None,
             })
-            .collect()
+            .collect();
+        (boss, milestones)
     }
 
     /// Win the fight guarding object `id` of The Underfold; the hunt facts it reported.
@@ -18175,16 +18192,49 @@ mod delve_tests {
     #[test]
     fn a_delve_boss_earns_what_a_champion_and_a_rite_earn() {
         use meld_proto::unlocks::Milestone::{EliteFelled, SurvivedUndeadRite};
-        let ironmaw = milestones_for_beating("B1");
-        assert!(ironmaw.contains(&EliteFelled), "{ironmaw:?}");
-        assert!(!ironmaw.contains(&SurvivedUndeadRite), "a machine is not the dead");
-        let choirmother = milestones_for_beating("B2");
-        assert!(choirmother.contains(&EliteFelled) && choirmother.contains(&SurvivedUndeadRite));
+        // The boss at each spot is drawn (DG-34), so ask for the lineage each half needs.
+        let undead = |b: &str| meld_world::abilities::boss_faction(b) == Some("undead");
+        let (living, beat) = milestones_for_beating_if("B1", |b| !undead(b));
+        assert!(beat.contains(&EliteFelled), "{living}: {beat:?}");
+        assert!(!beat.contains(&SurvivedUndeadRite), "{living} is not the dead");
+        let (dead, beat) = milestones_for_beating_if("B2", undead);
+        assert!(beat.contains(&EliteFelled) && beat.contains(&SurvivedUndeadRite), "{dead}: {beat:?}");
         let (w, key) = descend();
         let (x, y) = pack_on(&w, key, 0);
         let pack = w.dungeons[&key].def().placements.iter().find(|p| (p.floor, p.x, p.y) == (0, x, y));
         let pack = milestones_for_beating(&pack.expect("a pack").id);
         assert!(!pack.contains(&EliteFelled) && !pack.contains(&SurvivedUndeadRite), "{pack:?}");
+    }
+
+    /// DG-34: the boss a party walks into is the one the run drew for that floor (its kit,
+    /// title and lineage ride `boss:<key>`), and the last floor's is the one authored there.
+    #[test]
+    fn the_boss_a_party_meets_is_the_one_the_draw_put_there() {
+        let authored_last = match meld_dungeon_content::by_name("underfold").unwrap().objects.get("B5") {
+            Some(ObjectKind::Boss { sprite, .. }) => sprite.clone(),
+            _ => panic!("the last boss"),
+        };
+        for id in ["B1", "B2", "B3", "B4", "B5"] {
+            let (mut w, key) = descend();
+            let (boss, floor, x, y) = {
+                let def = w.dungeons[&key].def();
+                let p = def.placements.iter().find(|p| p.id == id).expect("placed");
+                let Some(ObjectKind::Boss { sprite, .. }) = def.objects.get(id) else { panic!("{id}") };
+                (sprite.clone(), p.floor, p.x, p.y)
+            };
+            if id == "B5" {
+                assert_eq!(boss, authored_last, "the last floor keeps its boss");
+            }
+            for step in [1, 0] {
+                if w.battles.is_empty() {
+                    walk_up_to(&mut w, key, floor, x - step, y);
+                }
+            }
+            let battle = w.battles.first().unwrap_or_else(|| panic!("{id}: no fight"));
+            let foes = battle.battle.wire_combatants().1;
+            let want = format!("boss:{boss}");
+            assert!(foes.iter().any(|f| f.statuses.contains(&want)), "{id} on floor {floor}: no {want} in {foes:?}");
+        }
     }
 
     /// **EVERY CLASS CAN BE EARNED WITHOUT LEAVING DUNGEON MODE** (DG-23). The match has no
@@ -18200,6 +18250,7 @@ mod delve_tests {
                 ObjectKind::Boss { sprite, .. } => Some(sprite.as_str()),
                 _ => None,
             })
+            .chain(defs.iter().flat_map(|d| d.boss_tiers.iter().flatten().map(String::as_str)))
             .collect();
         let nodes = defs.iter().any(|d| d.objects.values().any(|o| matches!(o, ObjectKind::Node)));
         for u in UNLOCKS.iter().filter(|u| !matches!(u.kind, UnlockKind::Title)) {

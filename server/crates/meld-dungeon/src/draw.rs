@@ -122,7 +122,44 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
             _ => FloorGoals { time_limit: escape_limit(&out, depth, rules), ..Default::default() },
         };
     }
+    draw_bosses(&mut out, seed);
     out
+}
+
+/// CANON D27 (DG-34). A tier may stand one boss floor deeper than its rank and no further,
+/// so the deep floors never draw the easiest. Its own stream of the seed, so adding it
+/// moved no floor order or goal.
+fn draw_bosses(d: &mut DungeonDef, seed: u64) {
+    let Some(top) = d.boss_tiers.len().checked_sub(1) else { return };
+    let boss_floors: Vec<usize> = (0..d.grids.len()).filter(|&f| d.bosses_on(f).next().is_some()).collect();
+    let Some((&last, middle)) = boss_floors.split_last() else { return };
+    let sprite_of = |d: &DungeonDef, id: &str| match d.objects.get(id) {
+        Some(ObjectKind::Boss { sprite, .. }) => Some(sprite.clone()),
+        _ => None,
+    };
+    let mut used: Vec<String> = d.bosses_on(last).filter_map(|id| sprite_of(d, id)).collect();
+    let mut rng = seed ^ 0xD34B_055D_34B0_55D3;
+    for (rank, &floor) in middle.iter().enumerate() {
+        let deepest = rank.min(top);
+        let open = |from: usize| -> Vec<String> {
+            d.boss_tiers[from..=deepest].iter().flatten().filter(|b| !used.contains(b)).cloned().collect()
+        };
+        let mut pool = open(deepest.saturating_sub(1));
+        if pool.is_empty() {
+            pool = open(0);
+        }
+        if pool.is_empty() {
+            continue;
+        }
+        let pick = pool[(splitmix64(&mut rng) % pool.len() as u64) as usize].clone();
+        let ids: Vec<String> = d.bosses_on(floor).cloned().collect();
+        for id in ids {
+            if let Some(ObjectKind::Boss { sprite, .. }) = d.objects.get_mut(&id) {
+                *sprite = pick.clone();
+            }
+        }
+        used.push(pick);
+    }
 }
 
 /// How many monsters fight on `floor`, which is what its XP is paid against.
