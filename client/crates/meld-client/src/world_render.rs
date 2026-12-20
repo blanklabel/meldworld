@@ -1620,10 +1620,10 @@ pub(crate) fn setup(
         },
         portal_sprite: ld("fx/portal_arch.png"),
         // A faint emissive ground-ring keeps the portal glowing under the billboard.
-        portal_mesh: meshes.add(Torus::new(0.18, 1.15)),
+        portal_mesh: meshes.add(Torus::new(1.0, 1.15)),
         portal_mat: mats.add(StandardMaterial {
             base_color: Color::srgb(0.1, 0.4, 0.5),
-            emissive: LinearRgba::rgb(0.4, 5.0, 6.0),
+            emissive: LinearRgba::rgb(0.1, 1.5, 1.8),
             ..default()
         }),
         rock_mesh: meshes.add(Cuboid::new(1.0, 0.7, 1.0)),
@@ -4191,6 +4191,9 @@ pub(crate) struct DungeonSceneRes {
     pub(crate) dirty: bool,
     /// The goals of the floor the party stands on (DG-13), when it has any.
     pub(crate) goal: Option<meld_proto::realtime::world::FloorGoal>,
+    /// A delve shop's counter while it is open (DG-33): what it sells and the chits the
+    /// party carries. Closed by walking away, by Esc, or by leaving the floor.
+    pub(crate) shop: Option<meld_proto::realtime::run::ShopStock>,
 }
 
 impl DungeonSceneRes {

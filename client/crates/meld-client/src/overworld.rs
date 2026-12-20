@@ -653,15 +653,14 @@ pub(crate) fn hd2d_follow(
     };
     // Rise with the player's terrace (pos.y already carries the smoothed elevation).
     let target = Vec3::new(pos.x, 1.0 + pos.y, pos.z);
-    // DG-6b: inside a dungeon, pull the camera TIGHT and steeper — a Dragon-Quest
-    // dungeon rig where you see only the room around you and must move to explore,
-    // instead of the pulled-back overworld survey that reveals the whole floor. Close
-    // fog seals the view so a room reads as an enclosed space. (Look is cheap to clone
-    // per-frame; overworld path is unchanged.)
+    // DG-6b: inside a dungeon, pull the camera TIGHT — a Dragon-Quest dungeon rig where
+    // you see only the room around you and must move to explore. Close fog seals the view
+    // so a room reads as an enclosed space. The tilt is the player's own orbit rather than
+    // pinned: pinned at 49 it sat at the clamp, looking nearly straight down, and a drag
+    // could not move it.
     let mut look_eff = (*look).clone();
     if dungeon.active {
         look_eff.cam_dist = 13.0;
-        look_eff.cam_pitch = 49.0;
         look_eff.focus = 13.0;
         look_eff.fog_start = 20.0;
         look_eff.fog_end = 64.0;
@@ -979,7 +978,7 @@ pub(crate) fn overworld_input(
         // wipes itself on a corridor of them is worse than one that walks around — the
         // same "deliberate answer to the prompt, never an unattended one" rule as the
         // co-op door above.
-        if matches!(target, Interact::DisarmTrap { .. }) {
+        if matches!(target, Interact::DisarmTrap { .. } | Interact::Shop { .. }) {
             return;
         }
         // Autoplay acts on its own, but throttled: firing every frame would flood the
@@ -1001,6 +1000,9 @@ pub(crate) fn overworld_input(
             net.0.send(ClientCmd::RepairStructure { entity_id })
         }
         Interact::DisarmTrap { entity_id, .. } => net.0.send(ClientCmd::DisarmTrap { entity_id }),
+        Interact::Shop { entity_id } => {
+            net.0.send(ClientCmd::Shop { entity_id, item_kind: None, quantity: 1 })
+        }
         // A station is a bench, not a one-shot: [E] opens it and the keys work from
         // there, the same way the city anvil does.
         Interact::UseStation { entity_id, kind, jobs } => {
@@ -1038,6 +1040,8 @@ pub(crate) enum Interact {
     /// Defuse a dungeon trap you are standing NEXT TO (DG-4). `kind` names it, because
     /// what you are about to touch is the one thing the prompt has to say.
     DisarmTrap { entity_id: String, kind: String },
+    /// Trade with a delve shop's vendor (DG-33).
+    Shop { entity_id: String },
     Extract,
 }
 
@@ -1055,6 +1059,7 @@ impl Interact {
                 format!("Use the {bench} ({jobs} left)")
             }
             Interact::DisarmTrap { kind, .. } => format!("Disarm the {kind} trap"),
+            Interact::Shop { .. } => "Trade with the vendor".into(),
             Interact::MendStructure { name, hp_pct, .. } => {
                 let what = meld_proto::structures::structure(name)
                     .map(|d| d.name)
@@ -1076,7 +1081,8 @@ impl Interact {
             | Interact::EnterDungeon { entity_id }
             | Interact::UseStation { entity_id, .. }
             | Interact::MendStructure { entity_id, .. }
-            | Interact::DisarmTrap { entity_id, .. } => Some(entity_id),
+            | Interact::DisarmTrap { entity_id, .. }
+            | Interact::Shop { entity_id } => Some(entity_id),
             Interact::JoinFight | Interact::Extract => None,
         }
     }
@@ -1157,6 +1163,7 @@ pub(crate) fn interact_target(world: &Overworld, session: &Session) -> Option<In
                 jobs: e.bodies_required,
             }),
             EntityKind::Portal => Some(Interact::Extract),
+            EntityKind::Vendor => Some(Interact::Shop { entity_id: id.clone() }),
             // A trap is reached from BESIDE it, never from on top: stepping onto the cell
             // is what springs it (`spring_trap` fires on the move), so the reach check is
             // the whole affordance. Only a revealed trap is ever in the snapshot, so this
@@ -2403,6 +2410,27 @@ pub(crate) fn sync_overworld_sprites(
                     }
                 }
                 add_ground_ring(&mut commands, &wa, root);
+            }
+            EntityKind::Vendor => {
+                // The town Apothecary's keeper, come down to sell from a shop floor
+                // (DG-33): a face a player already knows means "a shop".
+                let tex = wa
+                    .npc_frames("npc_apothecary_keeper")
+                    .map(|f| f.idle[0].clone())
+                    .unwrap_or_else(|| wa.portal_sprite.clone());
+                spawn_billboard_entity(
+                    &mut commands,
+                    &mut mats,
+                    &wa,
+                    id,
+                    e,
+                    tex,
+                    3.4,
+                    Color::srgb(1.22, 1.19, 1.12),
+                    0.85,
+                    None,
+                    None,
+                );
             }
             EntityKind::Stair => {
                 // The way down, and it has to out-read the walls around it: dungeon
@@ -4215,8 +4243,7 @@ fn add_ground_ring(commands: &mut Commands, wa: &WorldAssets, root: Entity) {
         p.spawn((
             Mesh3d(wa.portal_mesh.clone()),
             MeshMaterial3d(wa.portal_mat.clone()),
-            Transform::from_xyz(0.0, 0.08, 0.0)
-                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+            Transform::from_xyz(0.0, 0.08, 0.0),
         ));
     });
 }
@@ -6013,6 +6040,9 @@ pub(crate) fn do_interact(
         }
         Some(Interact::MendStructure { entity_id, .. }) => {
             net.send(ClientCmd::RepairStructure { entity_id })
+        }
+        Some(Interact::Shop { entity_id }) => {
+            net.send(ClientCmd::Shop { entity_id, item_kind: None, quantity: 1 })
         }
         Some(Interact::Extract) => net.send(ClientCmd::Extract),
         None => {}

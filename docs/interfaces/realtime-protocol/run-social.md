@@ -154,6 +154,59 @@ Try to disarm a dungeon trap in reach (DG-4). A Dex check, using the nimblest he
 
 ---
 
+### `run.shop` (C2S)
+
+Trade with a delve shop's vendor (DG-33, CANON D27). With no `item_kind` it only asks what the vendor sells; with one it buys `quantity` of it, paid from the chits carried this dive (`PlayerRun.chits`, lost on death). Either way the answer is a `run.shop_stock`.
+
+**Source:** [`behaviors/dungeons.md`](../../behaviors/dungeons.md) §The Underfold.
+**Direction:** C2S — sent by a player standing at a vendor on a shop floor.
+**Idempotency:** Non-idempotent; each purchase spends chits.
+
+**Payload**
+
+| Field | Type | Required | Nullable | Default | Description |
+|-------|------|----------|----------|---------|-------------|
+| entity_id | string | Yes | No | — | The vendor's snapshot entity (`dvendor-<id>`; the bare id is accepted too). |
+| item_kind | string | No | Yes | null | What to buy. Absent or null asks for the stock. |
+| quantity | integer (i32) | No | No | 1 | How many, 1 to 99. |
+
+**Server validation**
+
+- Not in a dungeon → `invalid_state`.
+- No vendor by that id, on another floor, or farther than `interaction_radius_tiles` → `out_of_range`.
+- `item_kind` not in `[worldgen] delve_shop_stock` → `not_found`; `quantity` outside 1..=99 → `validation_error`.
+- The price times `quantity` is more than the chits carried → `invalid_state` ("Not enough chits."); nothing is spent.
+
+**Results in** — a purchase sends `run.backpack_update` (the items `added` with cause `shop`, and a negative `chits_delta`), then `run.shop_stock`.
+
+**Example**
+
+```json
+{"type": "run.shop", "seq": 531, "ts": 1783729161000, "payload": {"entity_id": "dvendor-V1@3", "item_kind": "bloom_salve", "quantity": 2}}
+```
+
+---
+
+### `run.shop_stock` (S2C)
+
+What a delve shop's vendor sells and at what price, and the chits the player carries (DG-33). Each price is the town price (`[consumable] price_<kind>`) times `1 + delve_shop_markup_per_depth × floors above the shop`, rounded.
+
+**Payload**
+
+| Field | Type | Required | Nullable | Default | Description |
+|-------|------|----------|----------|---------|-------------|
+| entity_id | string | Yes | No | — | The vendor asked. |
+| rows | array of `{item_kind, price}` | Yes | No | — | The stock, in `delve_shop_stock` order. |
+| chits | integer (i64) | Yes | No | — | Chits carried this dive, after any purchase. |
+
+**Example**
+
+```json
+{"type": "run.shop_stock", "seq": 902, "ts": 1783729161050, "payload": {"entity_id": "dvendor-V1@3", "rows": [{"item_kind": "bloom_salve", "price": 44}, {"item_kind": "waking_salt", "price": 158}], "chits": 212}}
+```
+
+---
+
 ### `run.cancel_extraction` (C2S)
 
 Voluntarily cancels the sender's own active extraction channel.

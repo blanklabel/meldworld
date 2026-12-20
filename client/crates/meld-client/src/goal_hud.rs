@@ -45,6 +45,9 @@ pub(crate) struct GoalFacts<'a> {
 
 /// A delve floor's goals as one line, `elapsed_ms` after the message that carried them.
 pub(crate) fn floor_goal_line(g: &meld_proto::realtime::world::FloorGoal, elapsed_ms: u64) -> String {
+    if g.shop {
+        return format!("Floor {}: a shop. The party has rested - [E] at the vendor to trade", g.floor + 1);
+    }
     let mut parts = Vec::new();
     match g.boss_beaten {
         Some(false) => parts.push("beat the boss".to_string()),
@@ -596,6 +599,7 @@ mod tests {
             time_limit_ms: Some(240_000),
             remaining_ms: Some(61_500),
             way_on_open: false,
+            shop: false,
         };
         assert_eq!(
             floor_goal_line(&g, 1_500),
@@ -610,6 +614,8 @@ mod tests {
         assert_eq!(floor_goal_line(&hold, 1_000), "Floor 3: hold out 1:30");
         let held = meld_proto::realtime::world::FloorGoal { way_on_open: true, remaining_ms: Some(0), ..hold };
         assert_eq!(floor_goal_line(&held, 0), "Floor 3: held - the way on is open");
+        let shop = meld_proto::realtime::world::FloorGoal { floor: 4, shop: true, way_on_open: true, ..Default::default() };
+        assert!(floor_goal_line(&shop, 0).starts_with("Floor 5: a shop"));
         let party = [hero("A", "explorer", 1, 0, 10)];
         let f = GoalFacts { floor_goal: Some("Floor 1".into()), ..facts(&party) };
         assert_eq!(goal_line(&f).as_deref(), Some("Floor 1"), "the floor's goal comes first");
