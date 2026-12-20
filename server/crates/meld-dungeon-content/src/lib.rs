@@ -690,7 +690,7 @@ mod drawn_delve_tests {
         let mut at_rank: Vec<std::collections::BTreeSet<String>> = vec![Default::default(); 4];
         for seed in 0..200 {
             let d = draw(base, seed, &RULES);
-            let floors: Vec<usize> = (0..n).filter(|&f| d.bosses_on(f).next().is_some()).collect();
+            let floors: Vec<usize> = (0..d.grids.len()).filter(|&f| d.bosses_on(f).next().is_some()).collect();
             let (&end, middle) = floors.split_last().unwrap();
             assert_eq!(boss_on(&d, end), Some(last), "seed {seed}: the last floor keeps its boss");
             let mut seen = vec![last];
