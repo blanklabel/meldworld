@@ -82,7 +82,7 @@ fn payout_path(world: &Overworld, session: &Session) -> Option<(Vec3, Vec3)> {
     let to = Vec3::new(me.x, crate::world_render::terrain_height(me.x, me.y) + 1.1, me.y);
     let from = match crate::overworld::interact_target(world, session) {
         Some(crate::overworld::Interact::Harvest { entity_id, .. })
-        | Some(crate::overworld::Interact::OpenChest { entity_id }) => world
+        | Some(crate::overworld::Interact::OpenChest { entity_id, .. }) => world
             .entities
             .get(&entity_id)
             .map(|e| Vec3::new(e.x, crate::world_render::terrain_height(e.x, e.y) + 0.4, e.y))
@@ -454,6 +454,7 @@ pub(crate) fn pump_net(
                             held: e.held,
                             boss: e.boss,
                             bodies_required: e.bodies_required,
+                            sensed: e.sensed,
                         },
                     );
                 }

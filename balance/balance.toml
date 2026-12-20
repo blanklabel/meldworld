@@ -2291,7 +2291,7 @@ hunter_reveal_per_level = 2.0
 shifter_dungeon_at = 1              # run level that starts revealing dungeon entrances
 shifter_dungeon_radius_base = 45.0  # world-units at which an entrance shows itself
 shifter_dungeon_radius_per_level = 3.0
-shifter_item_sense_at = 2           # run level to tell insured loot from ephemeral
+shifter_item_sense_at = 2           # run level to read what an unopened delve chest holds
 # Trap sense: a Runner reads a dungeon's rigged cells before anyone stands on one.
 # Radius is in dungeon CELLS, and only armed traps are ever revealed — a disarmed
 # one is furniture. Without this the Shifter's whole disarm advantage only mattered
@@ -2299,6 +2299,12 @@ shifter_item_sense_at = 2           # run level to tell insured loot from epheme
 shifter_trap_sense_at = 1
 shifter_trap_radius_base = 4.0
 shifter_trap_radius_per_level = 0.15
+# Way Sense (CL-4): on a delve floor the stairs, pads and ways out within this many CELLS
+# show themselves before anyone has walked into sight of them. Wider than trap sense —
+# a way down is worth knowing about from across a room, a trap only from a step off.
+shifter_way_sense_at = 1
+shifter_way_radius_base = 10.0
+shifter_way_radius_per_level = 0.2
 # Psyker — TELEKINESIS, the one thing the order does that nobody else can. Tapping a
 # creature pins it where it stands: it stops moving, chasing and skirmishing, but it stays
 # touchable, and a fight begun against a pinned creature opens with the whole party's
@@ -2342,13 +2348,20 @@ iron_hull_wake_mult_floor = 0.5        # …never to nothing; a monk is not invi
 iron_hull_listen_at = 2                # run level that starts feeling creatures through the ground
 iron_hull_listen_radius_base = 24.0
 iron_hull_listen_radius_per_level = 1.8
+# …and underground (CL-4): a delve pack moving within this many CELLS is heard, and drawn,
+# through walls and out of sight. Earned at `iron_hull_listen_at`. Deliberately short of
+# `[worldgen] delve_view_tiles`, which still bounds what is sent at all.
+iron_hull_hear_radius_base = 7.0
+iron_hull_hear_radius_per_level = 0.1
 
-# THE WALL DEFENSE FORCE, on the overworld. Recall Blade reaches for loot instead of a
-# weapon, and Inertial Nullification turns every cliff into a route DOWN. [TUNABLE]
+# THE WALL DEFENSE FORCE, between fights. Recall Blade reaches for loot instead of a
+# weapon, and Rift-Ready (CL-4): a drop-trooper is never caught from behind, so a creature
+# or delve pack that runs the party down opens an ordinary fight rather than an ambush.
+# (Inertial Nullification, stepping off terraces, went with the terraces.) [TUNABLE]
 rift_knight_recall_at = 1              # run level at which loose loot comes to your hand…
 rift_knight_recall_radius_base = 9.0   # …from this far
 rift_knight_recall_radius_per_level = 0.9
-rift_knight_drop_at = 3                # run level at which a terrace may be stepped off anywhere
+rift_knight_unambushed_at = 3          # run level from which nothing ambushes the party
 phoenix_guard_aggro_reduction_per_level = 0.04
 phoenix_guard_aggro_mult_floor = 0.4   # mobs never fully ignore an Phoenix Guard party
 phoenix_guard_trample_radius = 0.0     # stretch: trample obstacles this small (0 = off)

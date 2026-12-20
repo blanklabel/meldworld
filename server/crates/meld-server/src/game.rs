@@ -2007,6 +2007,7 @@ impl WorldActor {
                 .arena
                 .stations
                 .iter()
+                .filter(|s| s.in_world())
                 .map(|s| StationDto {
                     id: s.entity_id.clone(),
                     kind: s.kind.clone(),
@@ -2236,6 +2237,7 @@ fn restore_world(
             owner_player_id: s.owner.clone(),
             uses_left: s.uses_left,
             stock: s.stock.clone(),
+            delve: None,
         })
         .collect();
     arena
@@ -2467,6 +2469,55 @@ struct DungeonEntrance {
 
 /// A static dungeon-floor prop as a snapshot entity (DG-3b crude render — walls,
 /// doors, exits, etc. mapped onto existing client tags until DG-6b).
+/// Where a bench stands, or would (`CL-4`): a spot in the open world, or in a delve floor's
+/// cells. See [`WorldActor::bench_site`].
+#[derive(Debug, Clone, Copy)]
+struct BenchSite {
+    pos: Position,
+    elevation: u8,
+    delve: Option<(u64, usize)>,
+}
+
+impl BenchSite {
+    /// Whether `bench` stands within `radius` of this spot, in the same place: the same
+    /// delve floor, or the open world on the same level.
+    fn holds(&self, bench: &meld_world::Station, radius: f64) -> bool {
+        bench.delve == self.delve && bench.elevation == self.elevation && bench.position.distance_to(&self.pos) <= radius
+    }
+}
+
+/// How a fight opens when something ran the party down from behind: an ambush, unless a Rift
+/// Knight is along (`CL-4`, Rift-Ready), in which case it is an ordinary rolled opening.
+fn caught_from_behind(perks: &wr::Perks) -> meld_battle::Opening {
+    if perks.rift_knight_unambushed {
+        meld_battle::Opening::Rolled
+    } else {
+        meld_battle::Opening::Ambush
+    }
+}
+
+/// Dungeons out-reward open-world chests at equal distance (the risk premium). One number
+/// for the chest that is opened and the chest a Shifter weighs before it is (`CL-4`), or the
+/// sense would describe a different roll from the one the party gets.
+const DUNGEON_CHEST_RICHNESS: i32 = 6;
+
+/// The `:weak:<types>` marker a Hunter reads over a delve boss (`CL-4`): every damage type its
+/// profile takes more than full damage from, worst first. Read off
+/// `creature_damage_modifiers`, the same profile `meld-run` builds the boss's fighter with, so
+/// the plate and the fight cannot disagree. Empty when it fears nothing.
+fn weak_marker(kind: &str) -> String {
+    let mut weak: Vec<(meld_proto::DamageType, f64)> = meld_world::abilities::creature_damage_modifiers(kind)
+        .into_iter()
+        .filter(|(_, m)| *m > 1.0)
+        .collect();
+    if weak.is_empty() {
+        return String::new();
+    }
+    weak.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let names: Vec<String> = weak.iter().map(|(t, _)| format!("{t:?}").to_lowercase()).collect();
+    format!(":weak:{}", names.join(","))
+}
+
 fn dungeon_prop(entity_id: String, position: Position, tag: &str) -> wm::SnapshotEntity {
     wm::SnapshotEntity {
         entity_id,
@@ -2682,6 +2733,10 @@ pub(crate) fn compute_perks(
                 out.shifter_trap_radius = p.shifter_trap_radius_base
                     + p.shifter_trap_radius_per_level * above(p.shifter_trap_sense_at);
             }
+            if lvl >= p.shifter_way_sense_at {
+                out.shifter_way_radius = p.shifter_way_radius_base
+                    + p.shifter_way_radius_per_level * above(p.shifter_way_sense_at);
+            }
         }
         // Psyker — telekinesis. Seeing went to the Hunter and the map is the Explorer's,
         // so what is left for the order of manifestations is a VERB: it reaches out and
@@ -2763,16 +2818,16 @@ pub(crate) fn compute_perks(
             if lvl >= p.iron_hull_listen_at {
                 out.iron_hull_listen_radius = p.iron_hull_listen_radius_base
                     + p.iron_hull_listen_radius_per_level * above(p.iron_hull_listen_at);
+                out.iron_hull_hear_radius = p.iron_hull_hear_radius_base
+                    + p.iron_hull_hear_radius_per_level * above(p.iron_hull_listen_at);
             }
         }
-        // Rift Knight — Recall Blade reaching past the body it was meant for, and Inertial
-        // Nullification: the order that treats a sixty-foot drop as a route.
         if has(CharacterClass::RiftKnight) {
             if lvl >= p.rift_knight_recall_at {
                 out.rift_knight_recall_radius = p.rift_knight_recall_radius_base
                     + p.rift_knight_recall_radius_per_level * above(p.rift_knight_recall_at);
             }
-            out.rift_knight_drop = lvl >= p.rift_knight_drop_at;
+            out.rift_knight_unambushed = lvl >= p.rift_knight_unambushed_at;
         }
         out
     }
@@ -3010,7 +3065,7 @@ impl WorldActor {
         // Player-raised field stations, tagged `station:<kind>:<uses>` so the client can
         // draw the bench and count its remaining jobs in the prompt. A spent station is
         // gone from the snapshot, which is how it reads as used up.
-        for st in self.arena.stations.iter().filter(|s| !s.spent() && cull.sees(&s.position)) {
+        for st in self.arena.stations.iter().filter(|s| !s.spent() && s.in_world() && cull.sees(&s.position)) {
             entities.push(wm::SnapshotEntity {
                 entity_id: st.entity_id.clone(),
                 position: st.position,
@@ -3546,7 +3601,7 @@ impl WorldActor {
         let touch = w.delve_pack_touch_tiles;
         let wall = now_ms();
         let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.def().delve).map(|(k, _)| *k).collect();
-        let mut fights: Vec<(String, u64, String, bool, usize)> = Vec::new();
+        let mut fights: Vec<(String, u64, String, meld_battle::Opening, usize)> = Vec::new();
         for key in keys {
             let frozen: HashSet<String> = self
                 .battles
@@ -3563,6 +3618,8 @@ impl WorldActor {
                 })
                 .map(|(pid, o)| (pid.clone(), o.floor, o.pos))
                 .collect();
+            let caught: HashMap<String, meld_battle::Opening> =
+                free.iter().map(|(pid, _, _)| (pid.clone(), caught_from_behind(&self.perks_for(pid)))).collect();
             let quarry: Vec<meld_dungeon_run::Quarry> = free
                 .iter()
                 .map(|(pid, floor, pos)| {
@@ -3577,17 +3634,25 @@ impl WorldActor {
             for (pid, floor, pos) in &free {
                 if let Some((id, body)) = d.pack_touching(*floor, *pos, touch) {
                     if taken.insert(id.clone()) {
-                        fights.push((pid.clone(), key, id.clone(), body.hunting, *floor));
+                        // A pin outranks a hunt, as it does in the open (CL-4): the party
+                        // stopped the thing where it stood, so the moment is the party's.
+                        let opening = if d.pinned(id, now) {
+                            meld_battle::Opening::Surprise
+                        } else if body.hunting {
+                            caught.get(pid).copied().unwrap_or(meld_battle::Opening::Ambush)
+                        } else {
+                            meld_battle::Opening::Rolled
+                        };
+                        fights.push((pid.clone(), key, id.clone(), opening, *floor));
                     }
                 }
             }
         }
         let mut out = Vec::new();
-        for (pid, key, id, hunting, floor) in fights {
+        for (pid, key, id, opening, floor) in fights {
             let Some(d) = self.dungeons.get(&key) else { continue };
             let Some(ObjectKind::Spawn { count }) = d.def().objects.get(&id) else { continue };
             let (count, biome, eff) = (*count, d.def().floor_biome(floor).to_string(), d.effective_distance(floor));
-            let opening = if hunting { meld_battle::Opening::Ambush } else { meld_battle::Opening::Rolled };
             out.extend(self.start_dungeon_battle(
                 &pid,
                 key,
@@ -3816,8 +3881,10 @@ impl WorldActor {
                 a.last_input_seq = intent.input_seq;
             }
         }
-        // Moving breaks a gather down here too (only a delve has anything to gather).
-        let broke = self.end_harvest(pid, "moved");
+        // Moving breaks a gather down here too (only a delve has anything to gather), and
+        // raising or packing up a bench (CL-4).
+        let mut broke = self.end_harvest(pid, "moved");
+        broke.extend(self.end_building(pid, "moved"));
         if !broke.is_empty() {
             return broke;
         }
@@ -4105,6 +4172,7 @@ impl WorldActor {
                 d.remove(pid);
                 if d.is_empty() {
                     self.dungeons.remove(&key);
+                    self.close_delve_benches(key);
                 }
             }
         }
@@ -4175,6 +4243,7 @@ impl WorldActor {
             d.remove(pid);
             if d.is_empty() {
                 self.dungeons.remove(&key);
+                self.close_delve_benches(key);
             }
         }
         self.location.remove(pid);
@@ -4253,20 +4322,27 @@ impl WorldActor {
         }
     }
 
-    /// Every delve floor's explored set grows by what its occupants can see (DG-20).
+    /// Every delve floor's explored set grows by what its occupants can see (DG-20), and by
+    /// the ways off it a Shifter can feel (`CL-4`).
     fn reveal_delves(&mut self) {
-        let eyes: Vec<(u64, usize, Position, f64)> = self
+        let eyes: Vec<(u64, usize, Position, f64, f64)> = self
             .dungeons
             .iter()
             .filter(|(_, d)| d.def().delve)
             .flat_map(|(key, d)| d.occupants().map(move |(pid, o)| (*key, pid.clone(), o.floor, o.pos)))
             .collect::<Vec<_>>()
             .into_iter()
-            .map(|(key, pid, floor, pos)| (key, floor, pos, self.delve_sight(&pid, key, floor)))
+            .map(|(key, pid, floor, pos)| {
+                let ways = f64::from(self.perks_for(&pid).shifter_way_radius);
+                (key, floor, pos, self.delve_sight(&pid, key, floor), ways)
+            })
             .collect();
-        for (key, floor, pos, sight) in eyes {
+        for (key, floor, pos, sight, ways) in eyes {
             if let Some(d) = self.dungeons.get_mut(&key) {
                 d.reveal(floor, pos, sight);
+                if ways > 0.0 {
+                    d.sense_ways(floor, pos, ways);
+                }
             }
         }
     }
@@ -4278,6 +4354,14 @@ impl WorldActor {
         // client that could see every trap by asking would be a client that cheats.
         let perks = self.perks_for(pid);
         let trap_radius = perks.shifter_trap_radius as f64;
+        // CL-4: the rest of what a party's classes read on a delve floor. Each is the
+        // server's to decide, for the reason the trap sense is: a tag the client was sent
+        // and merely declined to draw is a tag a patched client draws.
+        let hear_radius = perks.iron_hull_hear_radius as f64;
+        let prey_sense = perks.hunter_intel > 0;
+        let tick = self.tick_count;
+        // Drawn by a perk rather than by sight, so the sight culls below let them through.
+        let mut sensed: HashSet<String> = HashSet::new();
         // DG-10: on an UNLIT floor the party is only sent what it can see. A cull rather
         // than a shader, for the same reason blindness is one — a client told everything
         // and merely declining to draw it is a client that can be patched. The Explorer's
@@ -4324,6 +4408,15 @@ impl WorldActor {
                     ..Default::default()
                 });
             }
+            // CL-4: a bench the party raised on this floor, in the tag the open world uses,
+            // so the client draws it and offers its work the same way.
+            for st in self.arena.stations.iter().filter(|s| !s.spent() && s.delve == Some((key, floor))) {
+                entities.push(dungeon_prop(
+                    st.entity_id.clone(),
+                    st.position,
+                    &format!("station:{}:{}", st.kind, st.uses_left),
+                ));
+            }
             // DG-10: pushable blocks, drawn where they STAND rather than where the grid
             // authored them — they are the one piece of dungeon geometry that moves, so
             // reading them off the cell would draw yesterday's puzzle.
@@ -4339,10 +4432,14 @@ impl WorldActor {
             if let Some(grid) = def.grids.get(floor) {
                 for y in 0..grid.height {
                     for x in 0..grid.width {
-                        if !known(x, y) {
+                        let cell = grid.at(x, y);
+                        // A pack is placed on a cell nobody may have seen, and can be heard
+                        // from there (CL-4); the Spawn arm decides by where its body is.
+                        let audible = hear_radius > 0.0
+                            && cell.object.as_ref().is_some_and(|id| matches!(def.objects.get(id), Some(ObjectKind::Spawn { .. })));
+                        if !known(x, y) && !audible {
                             continue;
                         }
-                        let cell = grid.at(x, y);
                         let pos = Position::new(x as f64 + 0.5, y as f64 + 0.5);
                         if cell.tile == Tile::Wall {
                             entities.push(dungeon_prop(format!("dwall-{floor}-{x}-{y}"), pos, "obstacle:dungeon_wall:0.5"));
@@ -4354,7 +4451,19 @@ impl WorldActor {
                                 entities.push(dungeon_prop(format!("ddoor-{id}"), pos, "obstacle:dungeon_door:0.5"));
                             }
                             Some(ObjectKind::Chest { .. }) if d.is_present(id) && seen(x, y) => {
-                                let tag = format!("chest:1:{}", u8::from(def.delve && d.is_opened(id)));
+                                let opened = def.delve && d.is_opened(id);
+                                let mut tag = format!("chest:1:{}", u8::from(opened));
+                                // CL-4: a Shifter checks the weight. The roll is the one
+                                // opening it will make for THIS player, so it is exact.
+                                if def.delve && perks.shifter_item_sense && !opened {
+                                    let seed = d.key ^ hash_str(id) ^ hash_str(pid);
+                                    let gear = d
+                                        .resolve_chest(id, &self.balance, DUNGEON_CHEST_RICHNESS, 1.0, seed)
+                                        .and_then(|r| r.rolled)
+                                        .and_then(|l| l.gear)
+                                        .map_or_else(|| "none".to_string(), |g| g.rarity);
+                                    tag.push_str(&format!(":gear:{gear}"));
+                                }
                                 entities.push(dungeon_prop(format!("dchest-{id}"), pos, &tag));
                             }
                             Some(ObjectKind::Node) if d.is_present(id) && seen(x, y) => {
@@ -4379,6 +4488,11 @@ impl WorldActor {
                                 if meld_proto::bosses::is_boss(sprite) {
                                     tag.push_str(&format!(":boss:{sprite}"));
                                 }
+                                // CL-4: a Hunter reads what it is weak to before the fight,
+                                // off the same profile the fight builds it with.
+                                if prey_sense {
+                                    tag.push_str(&weak_marker(sprite));
+                                }
                                 let mut boss = dungeon_prop(format!("dboss-{id}"), pos, &tag);
                                 boss.mob_level = grid.levels.map(|[_, hi]| hi as i32);
                                 entities.push(boss);
@@ -4399,9 +4513,24 @@ impl WorldActor {
                                     _ => pos,
                                 };
                                 let (px, py) = cell_under(pos);
-                                if !seen(px, py) {
+                                let heard = def.delve
+                                    && hear_radius > 0.0
+                                    && sensed_from.is_some_and(|from| from.distance_to(&pos) <= hear_radius);
+                                if !seen(px, py) && !heard {
                                     continue;
                                 }
+                                let pinned = def.delve && d.pinned(id, tick);
+                                let group = (def.delve && prey_sense).then(|| {
+                                    let mut kinds: Vec<&str> = (0..n)
+                                        .map(|i| {
+                                            meld_world::dungeon_creature_kind(def.floor_biome(floor), d.roster_index(id, i))
+                                        })
+                                        .collect();
+                                    kinds.dedup();
+                                    kinds.sort_unstable();
+                                    kinds.dedup();
+                                    format!(":group:{n}:kinds:{}", kinds.join(","))
+                                });
                                 // A delve shows one monster for the whole group: its
                                 // strongest, so the level on its plate promises no less
                                 // than the fight holds.
@@ -4429,11 +4558,17 @@ impl WorldActor {
                                         pos.x + r * a.cos(),
                                         pos.y + r * a.sin(),
                                     );
-                                    let mut body = dungeon_prop(
-                                        format!("dspawn-{id}-{i}"),
-                                        at,
-                                        &format!("mob:{kind}:hostile"),
-                                    );
+                                    let mut tag = format!("mob:{kind}:hostile");
+                                    if pinned {
+                                        tag.push_str(":held");
+                                    }
+                                    if let Some(g) = &group {
+                                        tag.push_str(g);
+                                    }
+                                    let mut body = dungeon_prop(format!("dspawn-{id}-{i}"), at, &tag);
+                                    if !seen(px, py) {
+                                        sensed.insert(body.entity_id.clone());
+                                    }
                                     body.mob_level = d.creature_level(floor, id, i).map(|l| l as i32);
                                     entities.push(body);
                                 }
@@ -4526,7 +4661,8 @@ impl WorldActor {
         if delve {
             let view = self.balance.worldgen.delve_view_tiles;
             entities.retain(|e| {
-                eyes.iter().any(|from| {
+                sensed.contains(&e.entity_id)
+                    || eyes.iter().any(|from| {
                     (e.position.x - from.x).abs() <= view && (e.position.y - from.y).abs() <= view
                 })
             });
@@ -4534,6 +4670,7 @@ impl WorldActor {
         if let Some(sight) = dark_sight {
             entities.retain(|e| {
                 e.entity_id == pid
+                    || sensed.contains(&e.entity_id)
                     || eyes.iter().any(|from| {
                         let (dx, dy) = (e.position.x - from.x, e.position.y - from.y);
                         dx.hypot(dy) <= sight
@@ -4789,18 +4926,17 @@ impl WorldActor {
     /// PLACE: it only reaches `alembic_field_radius`, only on its own level, and only
     /// while the still still has brews in it — a spent bench is cold.
     fn alembic_field_regen(&self, player_id: &str) -> f32 {
-        let Some(a) = self.arena.avatar(player_id) else { return 0.0 };
+        let Some(site) = self.bench_site(player_id) else { return 0.0 };
         let f = &self.balance.forge;
         // A Keeper deep enough puts ROOTS under its still: the field reaches further and
         // heals harder, which is the only rest a party without a Resonant gets.
         let perks = self.perks_for(player_id);
         let reach = f.alembic_field_radius * perks.keeper_field_radius_mult as f64;
-        let warm = self.arena.stations.iter().any(|s| {
-            s.kind == "alembic"
-                && !s.spent()
-                && s.elevation == a.elevation
-                && a.position.distance_to(&s.position) <= reach
-        });
+        let warm = self
+            .arena
+            .stations
+            .iter()
+            .any(|s| s.kind == "alembic" && !s.spent() && site.holds(s, reach));
         if warm {
             f.alembic_regen_per_sec * perks.keeper_field_regen_mult
         } else {
@@ -5035,6 +5171,7 @@ impl WorldActor {
         // A PIN outranks a hunt: if the party stopped the thing where it stood, the party
         // chose the moment whatever that creature wanted a moment ago. Anything else the
         // party walked into is a ROLL.
+        let caught = caught_from_behind(&inst.perks_for(toucher));
         let touched = &inst.arena.monsters[monster_idx];
         let opening = if touched.held_for > 0.0 {
             meld_battle::Opening::Surprise
@@ -5047,7 +5184,7 @@ impl WorldActor {
             match hero.map(|a| {
                 meld_world::approach_of(&a.position, a.facing, &touched.position, touched.facing)
             }) {
-                Some(meld_world::Approach::AtYourBack) => meld_battle::Opening::Ambush,
+                Some(meld_world::Approach::AtYourBack) => caught,
                 Some(meld_world::Approach::AtItsBack) => meld_battle::Opening::Surprise,
                 _ => meld_battle::Opening::Rolled,
             }
@@ -5163,6 +5300,9 @@ impl WorldActor {
         let Some(party_id) = self.party_id_of(pid) else {
             return Vec::new();
         };
+        let builders: Vec<String> =
+            self.run.runs.iter().filter(|r| r.party_id == party_id).map(|r| r.player_id.clone()).collect();
+        let broke: Vec<Outgoing> = builders.iter().flat_map(|p| self.end_building(p, "battle_started")).collect();
         let inst = &mut *self;
         let battle_id = Uuid::now_v7().to_string();
         let boss_cid = Uuid::now_v7().to_string();
@@ -5393,7 +5533,7 @@ impl WorldActor {
             }
         }
         let encounter_class = slot.battle.encounter_class;
-        let mut out = Vec::new();
+        let mut out = broke;
         for p in &party_players {
             let yours = slot.player_combatants.get(p).cloned().unwrap_or_default();
             out.push(out_msg(
@@ -5442,6 +5582,7 @@ impl WorldActor {
                             dj.remove(pid);
                             if dj.is_empty() {
                                 self.dungeons.remove(&key);
+                                self.close_delve_benches(key);
                             }
                         }
                     }
@@ -8514,17 +8655,7 @@ impl WorldActor {
         // Movement is ignored while in battle (avatar not `active`). A sub-unit direction is
         // used AS GIVEN by `apply_move` (it only normalises magnitudes above 1), so scaling it
         // is how being webbed or chilled slows a march.
-        // …and a Rift Drop-Trooper may step off a terrace rather than walk to a connector.
-        // Read here rather than inside the arena: `meld-world` is pure and knows nothing
-        // about classes or perks, so the server answers the question and hands in the bool.
-        let may_drop = self.perks_for(player_id).rift_knight_drop;
-        self.arena.apply_move_with(
-            player_id,
-            intent.move_dir.x * drag,
-            intent.move_dir.y * drag,
-            intent.input_seq,
-            may_drop,
-        );
+        self.arena.apply_move(player_id, intent.move_dir.x * drag, intent.move_dir.y * drag, intent.input_seq);
         // A bite re-sends the roster. That message already carries every hero's CURRENT HP
         // and afflictions, so the party strip, the over-head condition line and the client's
         // own "somebody just took damage" flash all come off one thing the client already
@@ -10731,9 +10862,7 @@ impl WorldActor {
                 stock: ore_kind.clone(),
             },
         );
-        if let Some(a) = self.arena.avatar_mut(player_id) {
-            a.state = "channeling".to_string();
-        }
+        self.mark_channeling(player_id);
         let update = wr::BackpackUpdate {
             changes: vec![wr::BackpackChange {
                 item: ItemStack {
@@ -10921,10 +11050,47 @@ impl WorldActor {
 
     /// Is there a live bench within reach of where this player stands?
     fn station_here(&self, player_id: &str, radius: f64) -> bool {
-        let Some(a) = self.arena.avatar(player_id) else { return false };
-        self.arena.stations.iter().any(|s| {
-            !s.spent() && s.elevation == a.elevation && a.position.distance_to(&s.position) <= radius
-        })
+        let Some(site) = self.bench_site(player_id) else { return false };
+        self.arena.stations.iter().any(|s| !s.spent() && site.holds(s, radius))
+    }
+
+    /// Show an overworld avatar as channeling. Not one in a delve: its avatar is parked at
+    /// the door as `in_dungeon`, which is what keeps it out of the world, and a delve
+    /// channel is broken by `dungeon_move` rather than read off the avatar.
+    fn mark_channeling(&mut self, player_id: &str) {
+        if self.dungeon_of(player_id).is_some() {
+            return;
+        }
+        if let Some(a) = self.arena.avatar_mut(player_id) {
+            a.state = "channeling".to_string();
+        }
+    }
+
+    /// Where a bench this player raised would stand (`CL-4`): on the delve floor they are
+    /// on, in its cells, or at their avatar in the open. One answer for raising a bench,
+    /// working at one, packing it up and standing in an alembic's field, so a bench in a
+    /// delve and one in the world are reached by the same rule.
+    fn bench_site(&self, player_id: &str) -> Option<BenchSite> {
+        match self.dungeon_of(player_id) {
+            Some((key, floor)) => {
+                let pos = self.dungeons.get(&key)?.occupant(player_id)?.pos;
+                Some(BenchSite { pos, elevation: 0, delve: Some((key, floor)) })
+            }
+            None => {
+                let a = self.arena.avatar(player_id)?;
+                Some(BenchSite { pos: a.position, elevation: a.elevation, delve: None })
+            }
+        }
+    }
+
+    fn bench_at(&self, player_id: &str, entity_id: &str, radius: f64) -> Option<&meld_world::Station> {
+        let site = self.bench_site(player_id)?;
+        self.arena.stations.iter().find(|s| s.entity_id == entity_id && !s.spent() && site.holds(s, radius))
+    }
+
+    /// The benches left on a delve's floors go with it (`CL-4`): nobody can reach them again.
+    fn close_delve_benches(&mut self, key: u64) {
+        self.arena.stations.retain(|s| s.delve.map(|(k, _)| k) != Some(key));
     }
 
     /// Tell the instance a channel opened. Every channel in the game says the same thing
@@ -10983,7 +11149,7 @@ impl WorldActor {
             return reject(ErrorCode::InvalidState, "Already channeling.");
         }
         let radius = self.balance.forge.station_radius;
-        let Some(station) = self.arena.station_at(player_id, &req.entity_id, radius) else {
+        let Some(station) = self.bench_at(player_id, &req.entity_id, radius) else {
             return reject(ErrorCode::OutOfRange, "No bench in reach.");
         };
         if station.owner_player_id != player_id {
@@ -11001,9 +11167,7 @@ impl WorldActor {
                 stock: String::new(),
             },
         );
-        if let Some(a) = self.arena.avatar_mut(player_id) {
-            a.state = "channeling".to_string();
-        }
+        self.mark_channeling(player_id);
         (
             self.announce_channel(player_id, &format!("pack:{kind}"), now + ms, ms, Some(seq)),
             Vec::new(),
@@ -11032,15 +11196,20 @@ impl WorldActor {
             let perks = self.perks_for(&pid);
             match &b.tearing_down {
                 None => {
-                    if self
-                        .arena
-                        .place_station(
-                            &pid,
-                            &b.kind,
-                            forge.station_uses + perks.smithwright_bench_uses,
-                            forge.station_radius,
-                            &b.stock,
-                        )
+                    let site = self.bench_site(&pid);
+                    if site
+                        .and_then(|site| {
+                            self.arena.place_station_at(
+                                &pid,
+                                &b.kind,
+                                forge.station_uses + perks.smithwright_bench_uses,
+                                forge.station_radius,
+                                &b.stock,
+                                site.pos,
+                                site.elevation,
+                                site.delve,
+                            )
+                        })
                         .is_none()
                     {
                         // Someone else raised one here while this was going up. The stock
@@ -11165,7 +11334,7 @@ impl WorldActor {
             return reject(ErrorCode::InvalidState, "Resolve the battle first.");
         }
         let radius = self.balance.forge.station_radius;
-        let Some(station) = self.arena.station_at(player_id, &req.entity_id, radius) else {
+        let Some(station) = self.bench_at(player_id, &req.entity_id, radius) else {
             return reject(ErrorCode::OutOfRange, "No bench in reach.");
         };
         let kind = station.kind.clone();
@@ -11236,6 +11405,12 @@ impl WorldActor {
                 return Vec::new();
             }
         }
+        if self.dungeon_of(player_id).is_some() {
+            if self.pin_delve_pack(player_id, &req.entity_id, &perks) {
+                self.hold_last_ms.insert(player_id.to_string(), now);
+            }
+            return Vec::new();
+        }
         // Already at the limit? Count what this player is still holding.
         let live = self.arena.monsters.iter().filter(|m| m.held_for > 0.0).count();
         if live >= perks.psyker_hold_targets as usize {
@@ -11257,6 +11432,34 @@ impl WorldActor {
         m.held_for = seconds;
         self.hold_last_ms.insert(player_id.to_string(), now);
         Vec::new()
+    }
+
+    /// The Psyker's pin on a delve floor (`CL-4`): the pack `entity_id` draws as
+    /// (`dspawn-<pack>-<n>`) is held where it stands for the pin's length, if it is on this
+    /// floor, in reach, and in sight — a Psyker does not pin what it cannot see. The limit on
+    /// how many may be held at once counts this delve's pins.
+    fn pin_delve_pack(&mut self, player_id: &str, entity_id: &str, perks: &wr::Perks) -> bool {
+        let Some((key, floor)) = self.dungeon_of(player_id) else { return false };
+        let Some(pack) = entity_id.strip_prefix("dspawn-").and_then(|rest| rest.rsplit_once('-')).map(|(id, _)| id)
+        else {
+            return false;
+        };
+        let now = self.tick_count;
+        let ticks = (f64::from(perks.psyker_hold_seconds) * 1000.0 / self.balance.battle.tick_ms.max(1) as f64)
+            .ceil() as u64;
+        let reach = f64::from(perks.psyker_hold_radius);
+        let Some(d) = self.dungeons.get_mut(&key) else { return false };
+        let Some(me) = d.occupant(player_id).map(|o| o.pos) else { return false };
+        let held = d.packs_pinned(now);
+        let Some(body) = d.pack(pack).copied() else { return false };
+        if held >= perks.psyker_hold_targets as usize
+            || body.floor != floor
+            || body.pos.distance_to(&me) > reach
+            || !d.in_sight(floor, me, body.pos)
+        {
+            return false;
+        }
+        d.pin_pack(pack, now + ticks)
     }
 
     fn handle_harvest(
@@ -12091,8 +12294,6 @@ impl WorldActor {
 
     /// are granted verbatim. Reuses the run-backpack banking of `handle_open_chest`.
     fn open_dungeon_chest(&mut self, pid: &str, entity_id: &str, seq: u32) -> (Vec<Outgoing>, Vec<WorldEffect>) {
-        // Dungeons out-reward open-world chests at equal distance (the risk premium).
-        const DUNGEON_CHEST_RICHNESS: i32 = 6;
         let chest_id = entity_id.strip_prefix("dchest-").unwrap_or(entity_id).to_string();
         let balance = self.balance.clone();
         let radius = self.balance.world.interaction_radius_tiles;
@@ -14998,6 +15199,48 @@ mod crafter_perk_tests {
         // Both in the party and both halves are lit.
         let both = perks(&[Smithwright, Keeper], 50);
         assert!(both.smithwright_ore_radius > 0.0 && both.keeper_reagent_radius > 0.0);
+    }
+
+    /// Whether the perk the registry calls `key` is lit in `p`. A registry row with no arm
+    /// here fails, so the table and what the server computes cannot drift apart (`CL-4`).
+    fn perk_lit(p: &wr::Perks, key: &str) -> bool {
+        match key {
+            "explorer_lantern" => p.explorer_glow > 0.0,
+            "explorer_map" => p.explorer_map > 0,
+            "hunter_prey_sense" => p.hunter_intel > 0,
+            "hunter_threat" => p.hunter_threat > 0,
+            "shifter_trap_sense" => p.shifter_trap_radius > 0.0,
+            "shifter_way_sense" => p.shifter_way_radius > 0.0,
+            "shifter_item_sense" => p.shifter_item_sense,
+            "shifter_door_sense" => p.shifter_dungeon_radius > 0.0,
+            "psyker_pin" => p.psyker_hold_targets > 0,
+            "psyker_mind_link" => p.psyker_mind_link,
+            "resonant_regen" => p.resonant_regen > 0.0,
+            "smithwright_ore_sense" => p.smithwright_ore_radius > 0.0,
+            "smithwright_bench" => p.smithwright_setup_mult < 1.0 && p.smithwright_pack_full,
+            "keeper_reagent_sense" => p.keeper_reagent_radius > 0.0,
+            "keeper_yield" => p.keeper_extra_unit_chance > 0.0 && p.keeper_free_unit_chance > 0.0,
+            "keeper_rooted" => p.keeper_field_regen_mult > 1.0,
+            "phoenix_guard_bulwark" => p.phoenix_guard_aggro_mult < 1.0,
+            "iron_hull_wake" => p.iron_hull_aggro_mult < 1.0,
+            "iron_hull_listen" => p.iron_hull_listen_radius > 0.0 && p.iron_hull_hear_radius > 0.0,
+            "rift_knight_recall" => p.rift_knight_recall_radius > 0.0,
+            "rift_knight_unambushed" => p.rift_knight_unambushed,
+            other => panic!("{other} is in the perk registry and nothing computes it"),
+        }
+    }
+
+    /// Every perk the registry names is earned by its own class and by nobody without it
+    /// (`CL-4`), which is what makes the class blurbs, built from that table, true.
+    #[test]
+    fn every_registered_perk_is_earned_by_its_class() {
+        let b = meld_balance::Balance::load_default().unwrap();
+        let nobody = compute_perks(&b.perks, &[], 255);
+        for def in meld_proto::perks::PERKS {
+            let class = meld_proto::equipment::class_from_key(def.class).expect("a real class");
+            assert!(perk_lit(&compute_perks(&b.perks, &[class], 255), def.key), "{} is never earned", def.key);
+            assert!(!perk_lit(&nobody, def.key), "{} is earned with nobody in the party", def.key);
+        }
     }
 
     /// EVERY class earns something for walking around. Read off the class list rather
@@ -17907,6 +18150,219 @@ mod delve_tests {
         assert!(w.entrances.iter().all(|e| e.dungeon != "underfold"), "a door left behind");
         let (key, _) = w.dungeon_of("p1").expect("inside");
         (w, key)
+    }
+
+    fn descend_as(classes: &[CharacterClass], level: i32) -> (WorldActor, u64) {
+        let (mut w, key) = descend();
+        w.party_classes.insert("p1".into(), classes.to_vec());
+        w.run.run_mut("p1").expect("run").run_level = level;
+        (w, key)
+    }
+
+    fn somewhere(w: &WorldActor, key: u64, floor: usize, want: impl Fn(&DungeonInstance, Position) -> bool) -> Option<Position> {
+        let d = &w.dungeons[&key];
+        let grid = &d.def().grids[floor];
+        (0..grid.width)
+            .flat_map(|x| (0..grid.height).map(move |y| meld_dungeon_run::cell_center(x, y)))
+            .find(|p| d.walkable(floor, *p) && want(d, *p))
+    }
+
+    fn a_pack_in_sight(w: &WorldActor, key: u64) -> (String, Position, Position) {
+        let def = w.dungeons[&key].def();
+        let id = def
+            .placements
+            .iter()
+            .find(|p| p.floor == 0 && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+            .map(|p| p.id.clone())
+            .expect("a pack");
+        let body = w.dungeons[&key].pack(&id).expect("a body").pos;
+        let cell = (body.x as usize, body.y as usize);
+        let stand = somewhere(w, key, 0, |d, p| {
+            (3.0..4.5).contains(&p.distance_to(&body)) && d.sight(0, p, 6.0).contains(&cell)
+        })
+        .expect("somewhere in sight of the pack");
+        (id, body, stand)
+    }
+
+    fn snapshot_of(w: &WorldActor, key: u64) -> String {
+        w.dungeon_snapshot("p1", key, 0, 0).payload.get().to_string()
+    }
+
+    #[test]
+    fn a_hunter_reads_the_size_and_kinds_of_a_pack() {
+        for (classes, reads) in [(vec![CharacterClass::Hunter], true), (vec![CharacterClass::Explorer], false)] {
+            let (mut w, key) = descend_as(&classes, 1);
+            let (id, _, stand) = a_pack_in_sight(&w, key);
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+            let seen = snapshot_of(&w, key);
+            assert!(seen.contains(&format!("dspawn-{id}-")), "the pack is not in sight");
+            assert_eq!(seen.contains(":group:"), reads, "{classes:?}");
+            assert_eq!(seen.contains(":kinds:"), reads, "{classes:?}");
+        }
+    }
+
+    /// CL-4: what a boss is weak to comes off the same profile its fighter is built with.
+    #[test]
+    fn a_boss_weakness_is_its_own_profile() {
+        let weak = weak_marker("pyrewarden");
+        assert!(weak.starts_with(":weak:water"), "{weak}");
+        assert!(!weak.contains("fire"), "a fire boss is weak to fire? {weak}");
+        for (boss, _) in meld_proto::bosses::BOSSES {
+            assert!(!weak_marker(boss).is_empty(), "{boss} fears nothing");
+        }
+    }
+
+    #[test]
+    fn a_shifter_feels_the_stairs_before_finding_them() {
+        for (classes, feels) in [(vec![CharacterClass::Shifter], true), (vec![CharacterClass::Explorer], false)] {
+            let (mut w, key) = descend_as(&classes, 1);
+            let radius = f64::from(compute_perks(&w.balance.perks, &[CharacterClass::Shifter], 1).shifter_way_radius);
+            let def = w.dungeons[&key].def();
+            let ways: Vec<(usize, usize, usize)> = def
+                .placements
+                .iter()
+                .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Stair)))
+                .map(|p| (p.floor, p.x, p.y))
+                .collect();
+            let (floor, stair, stand) = ways
+                .iter()
+                .find_map(|&(f, x, y)| {
+                    let at = meld_dungeon_run::cell_center(x, y);
+                    somewhere(&w, key, f, |d, p| {
+                        (2.0..radius - 0.5).contains(&p.distance_to(&at)) && !d.sight(f, p, 30.0).contains(&(x, y))
+                    })
+                    .map(|p| (f, (x, y), p))
+                })
+                .expect("a stair out of sight but within reach of the sense");
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, stand);
+            w.location.insert("p1".into(), Location::InDungeon { key, floor });
+            w.reveal_delves();
+            assert_eq!(w.dungeons[&key].explored(floor, stair.0, stair.1), feels, "{classes:?}");
+        }
+    }
+
+    #[test]
+    fn an_iron_hull_hears_a_pack_behind_a_wall() {
+        for (classes, hears) in [(vec![CharacterClass::IronHull], true), (vec![CharacterClass::Explorer], false)] {
+            let (mut w, key) = descend_as(&classes, 10);
+            let reach = f64::from(compute_perks(&w.balance.perks, &[CharacterClass::IronHull], 10).iron_hull_hear_radius);
+            let def = w.dungeons[&key].def();
+            let packs: Vec<(String, usize)> = def
+                .placements
+                .iter()
+                .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+                .map(|p| (p.id.clone(), p.floor))
+                .collect();
+            let (id, floor, stand) = packs
+                .iter()
+                .find_map(|(id, f)| {
+                    let body = w.dungeons[&key].pack(id)?.pos;
+                    let cell = (body.x as usize, body.y as usize);
+                    somewhere(&w, key, *f, |d, p| {
+                        (1.5..reach - 0.5).contains(&p.distance_to(&body)) && !d.sight(*f, p, 30.0).contains(&cell)
+                    })
+                    .map(|p| (id.clone(), *f, p))
+                })
+                .expect("somewhere near a pack with a wall between");
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, stand);
+            w.location.insert("p1".into(), Location::InDungeon { key, floor });
+            let seen = w.dungeon_snapshot("p1", key, floor, 0).payload.get().to_string();
+            assert_eq!(seen.contains(&format!("dspawn-{id}-")), hears, "{classes:?}");
+        }
+    }
+
+    #[test]
+    fn a_shifter_knows_what_a_chest_holds() {
+        for (classes, knows) in [(vec![CharacterClass::Shifter], true), (vec![CharacterClass::Explorer], false)] {
+            let (mut w, key) = descend_as(&classes, 5);
+            let d = &w.dungeons[&key];
+            let chest = d
+                .def()
+                .placements
+                .iter()
+                .find(|p| p.floor == 0 && matches!(d.def().objects.get(&p.id), Some(ObjectKind::Chest { .. })) && d.is_present(&p.id))
+                .map(|p| (p.x, p.y))
+                .expect("a chest on floor one");
+            let stand = somewhere(&w, key, 0, |d, p| p.distance_to(&meld_dungeon_run::cell_center(chest.0, chest.1)) < 4.0 && d.sight(0, p, 6.0).contains(&chest))
+                .expect("in sight of the chest");
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+            let seen = snapshot_of(&w, key);
+            assert!(seen.contains("chest:1:0"), "the chest is not in sight");
+            assert_eq!(seen.contains(":gear:"), knows, "{classes:?}");
+        }
+    }
+
+    #[test]
+    fn a_psyker_pins_a_pack_and_the_fight_is_a_surprise() {
+        let (mut w, key) = descend_as(&[CharacterClass::Psyker], 1);
+        let (id, body, stand) = a_pack_in_sight(&w, key);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+        let pin = RawEnvelope {
+            msg_type: "run.psyker_hold".into(),
+            seq: 1,
+            ts: 0,
+            payload: serde_json::json!({ "entity_id": format!("dspawn-{id}-0") }),
+        };
+        let _ = w.handle_psyker_hold("p1", pin);
+        let now = w.tick_count;
+        assert!(w.dungeons[&key].pinned(&id, now), "the pack was not pinned");
+        assert!(snapshot_of(&w, key).contains(":held"), "a pinned pack does not read as pinned");
+        let beside = somewhere(&w, key, 0, |d, p| p.distance_to(&body) < 1.0 && d.in_sight(0, p, body))
+            .unwrap_or(body);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, beside);
+        let started = w.step_delve_packs(now, 0.1);
+        assert!(started.iter().any(|m| m.payload.get().contains(r#""opening":"surprise""#)), "not a surprise");
+    }
+
+    #[test]
+    fn a_rift_knight_is_never_ambushed() {
+        let (mut w, key) = descend_as(&[CharacterClass::RiftKnight], 10);
+        let (_, body, _) = a_pack_in_sight(&w, key);
+        let stand = [(-3.0, 0.0), (3.0, 0.0), (0.0, -3.0), (0.0, 3.0)]
+            .into_iter()
+            .map(|(dx, dy)| Position::new(body.x + dx, body.y + dy))
+            .find(|p| w.dungeons[&key].walkable(0, *p) && w.dungeons[&key].in_sight(0, *p, body))
+            .expect("open floor near the pack");
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+        let started = (1..100).map(|now| w.step_delve_packs(now, 0.1)).find(|out| !out.is_empty());
+        let started = started.expect("the pack never reached the party");
+        let text: String = started.iter().map(|m| m.payload.get()).collect();
+        assert!(text.contains(r#""opening":"rolled""#), "ambushed anyway");
+    }
+
+    /// CL-4 (Don's call): a bench can be raised on a delve floor. It stands where the
+    /// party is, is drawn on that floor only, and goes when the delve does.
+    #[test]
+    fn a_bench_goes_up_on_a_delve_floor_and_stays_there() {
+        let (mut w, key) = descend_as(&[CharacterClass::Smithwright], 5);
+        let forging = w.balance.forge.station_min_forging_level;
+        w.skill_levels.insert("p1".into(), HashMap::from([("forging".to_string(), forging)]));
+        w.run.run_mut("p1").expect("run").backpack.push(ItemStack {
+            item_id: "ore".into(),
+            item_kind: "dune_iron".into(),
+            quantity: 20,
+            insurance: None,
+        });
+        let here = w.dungeons[&key].occupant("p1").unwrap().pos;
+        let build = RawEnvelope {
+            msg_type: "run.build_station".into(),
+            seq: 1,
+            ts: 0,
+            payload: serde_json::json!({ "kind": "smith" }),
+        };
+        let (out, _) = w.handle_build_station("p1", build);
+        assert!(out.iter().all(|m| !m.payload.get().contains("\"code\"")), "refused: {:?}", out.iter().map(|m| m.payload.get()).collect::<Vec<_>>());
+        assert_eq!(w.arena.avatar("p1").unwrap().state, "in_dungeon", "the parked avatar was moved");
+        w.building.get_mut("p1").expect("going up").completes_at = 0;
+        let _ = w.advance_building();
+        let bench = w.arena.stations.first().expect("a bench").clone();
+        assert_eq!(bench.delve, Some((key, 0)));
+        assert_eq!(bench.position, here, "the bench is not where the party stands");
+        assert!(snapshot_of(&w, key).contains("station:smith:"), "not drawn on its floor");
+        assert!(w.bench_at("p1", &bench.entity_id, w.balance.forge.station_radius).is_some(), "cannot be worked at");
+        assert!(w.arena.station_at("p1", &bench.entity_id, 1.0e9).is_none(), "it stands in the open world too");
+        let _ = w.exit_dungeon("p1", key);
+        assert!(w.arena.stations.is_empty(), "the bench outlived its delve");
     }
 
     /// Beating everything on a floor once takes a party of four about ten levels further:

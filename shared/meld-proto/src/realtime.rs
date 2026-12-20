@@ -1285,15 +1285,17 @@ pub mod run {
         #[serde(default)]
         pub explorer_map_radius: f32,
         /// Hunter prey-sense tier: 0 none · 1 mob level · 2 +HP bar · 3 +battle ATB
-        /// reveal. Knowing what you are hunting is the Hunters' guild's whole job.
+        /// reveal. Knowing what you are hunting is the Hunters' guild's whole job. On a delve
+        /// floor any tier also reads a pack's size and kinds and a boss's weaknesses, which
+        /// ride the creature's tag (`group:`/`kinds:`/`weak:`, `CL-4`).
         #[serde(default)]
         pub hunter_intel: u8,
         /// World-units within which a Shifter reveals DUNGEON entrances (0 = none).
         /// Shift-sense reads the instability that a door leaks.
         #[serde(default)]
         pub shifter_dungeon_radius: f32,
-        /// Whether a Shifter can tell insured loot from ephemeral before picking it
-        /// up — "check the weight", in the crew's own cant.
+        /// Whether a Shifter can tell what an unopened delve chest holds — "check the
+        /// weight", in the crew's own cant. The chest's tag carries it (`CL-4`).
         #[serde(default)]
         pub shifter_item_sense: bool,
         /// Dungeon CELLS within which a Shifter reveals armed traps (0 = none). The
@@ -1381,15 +1383,18 @@ pub mod run {
         /// through a micro-portal from this far away, instead of being walked over.
         #[serde(default)]
         pub rift_knight_recall_radius: f32,
-        /// Rift Knight — Inertial Nullification: it may step OFF a terrace anywhere and
-        /// land on its feet, instead of walking to a connector. The order's whole doctrine
-        /// is that a sixty-foot drop is a route.
-        ///
-        /// Descent only. Rising still needs a connector — "no free climbing" is what keeps
-        /// a terrace a real piece of terrain, and a party that could go up anywhere would
-        /// walk over the world rather than through it.
+        /// Rift Knight — Rift-Ready: a creature or delve pack that runs the party down opens
+        /// an ordinary fight rather than an ambush (`CL-4`).
         #[serde(default)]
-        pub rift_knight_drop: bool,
+        pub rift_knight_unambushed: bool,
+        /// Shifter — Way Sense: delve CELLS within which stairs, pads and exits show
+        /// themselves before anyone has found them (0 = none).
+        #[serde(default)]
+        pub shifter_way_radius: f32,
+        /// Iron Hull — Hull-Listening underground: delve CELLS within which a moving pack is
+        /// heard, and drawn, through walls and out of sight (0 = none).
+        #[serde(default)]
+        pub iron_hull_hear_radius: f32,
     }
     fn one_f32() -> f32 {
         1.0
@@ -1433,7 +1438,9 @@ pub mod run {
                 iron_hull_aggro_mult: 1.0,
                 iron_hull_listen_radius: 0.0,
                 rift_knight_recall_radius: 0.0,
-                rift_knight_drop: false,
+                rift_knight_unambushed: false,
+                shifter_way_radius: 0.0,
+                iron_hull_hear_radius: 0.0,
             }
         }
     }
