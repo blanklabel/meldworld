@@ -653,15 +653,15 @@ pub(crate) fn hd2d_follow(
     };
     // Rise with the player's terrace (pos.y already carries the smoothed elevation).
     let target = Vec3::new(pos.x, 1.0 + pos.y, pos.z);
-    // DG-6b: inside a dungeon, pull the camera TIGHT and steeper — a Dragon-Quest
-    // dungeon rig where you see only the room around you and must move to explore,
-    // instead of the pulled-back overworld survey that reveals the whole floor. Close
-    // fog seals the view so a room reads as an enclosed space. (Look is cheap to clone
-    // per-frame; overworld path is unchanged.)
+    // DG-6b: inside a dungeon, pull the camera TIGHT — a Dragon-Quest dungeon rig where
+    // you see only the room around you and must move to explore. Close fog seals the view
+    // so a room reads as an enclosed space. The tilt rides the player's own orbit a few
+    // degrees steeper rather than being pinned: pinned at 49 it sat at the clamp, looking
+    // nearly straight down, and a drag could not move it.
     let mut look_eff = (*look).clone();
     if dungeon.active {
         look_eff.cam_dist = 13.0;
-        look_eff.cam_pitch = 49.0;
+        look_eff.cam_pitch = (look.cam_pitch + 5.0).min(50.0);
         look_eff.focus = 13.0;
         look_eff.fog_start = 20.0;
         look_eff.fog_end = 64.0;
@@ -2419,7 +2419,7 @@ pub(crate) fn sync_overworld_sprites(
                     .npc_frames("npc_apothecary_keeper")
                     .map(|f| f.idle[0].clone())
                     .unwrap_or_else(|| wa.portal_sprite.clone());
-                let root = spawn_billboard_entity(
+                spawn_billboard_entity(
                     &mut commands,
                     &mut mats,
                     &wa,
@@ -2432,7 +2432,6 @@ pub(crate) fn sync_overworld_sprites(
                     None,
                     None,
                 );
-                add_ground_ring(&mut commands, &wa, root);
             }
             EntityKind::Stair => {
                 // The way down, and it has to out-read the walls around it: dungeon
@@ -4245,8 +4244,7 @@ fn add_ground_ring(commands: &mut Commands, wa: &WorldAssets, root: Entity) {
         p.spawn((
             Mesh3d(wa.portal_mesh.clone()),
             MeshMaterial3d(wa.portal_mat.clone()),
-            Transform::from_xyz(0.0, 0.08, 0.0)
-                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+            Transform::from_xyz(0.0, 0.08, 0.0),
         ));
     });
 }

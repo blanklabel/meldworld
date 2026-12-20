@@ -155,6 +155,9 @@ pub(crate) fn display_name(kind: &str) -> String {
     if kind == "chits" {
         return "chits".to_string();
     }
+    if kind == "town_portal" {
+        return "Town Portal".to_string();
+    }
     if let Some(m) = meld_proto::materials::material(kind) {
         return m.name.to_string();
     }

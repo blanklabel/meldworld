@@ -31,7 +31,7 @@ const ROW_KEYS: [KeyCode; 9] = [
 
 /// What a row says: the item's name and its price, and why it is dim when it is.
 pub(crate) fn row_label(i: usize, row: &ShopRow, chits: i64) -> (String, bool) {
-    let name = meld_proto::consumables::consumable(&row.item_kind).map_or(row.item_kind.as_str(), |c| c.name);
+    let name = crate::icons::display_name(&row.item_kind);
     let short = if row.price > chits { "  (short)" } else { "" };
     (format!("[{}]  {name}  {} chits{short}", i + 1, row.price), row.price <= chits)
 }
@@ -123,7 +123,7 @@ pub(crate) fn render_delve_shop(
             GlobalZIndex(60),
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(90.0),
+                top: Val::Px(230.0),
                 left: Val::Px(0.0),
                 width: Val::Vw(100.0),
                 ..default()
@@ -158,9 +158,13 @@ pub(crate) fn render_delve_shop(
                 });
                 cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|detail| {
                     for row in &stock.rows {
-                        let Some(c) = meld_proto::consumables::consumable(&row.item_kind) else { continue };
-                        detail.spawn(glass::text(c.name.to_string(), 14.0, glass::TITLE));
-                        detail.spawn(glass::text(c.description.to_string(), 12.0, glass::DIM));
+                        let about = match meld_proto::consumables::consumable(&row.item_kind) {
+                            Some(c) => c.description,
+                            None if row.item_kind == "town_portal" => "Opens the way home.",
+                            None => continue,
+                        };
+                        detail.spawn(glass::text(crate::icons::display_name(&row.item_kind), 14.0, glass::TITLE));
+                        detail.spawn(glass::text(about.to_string(), 12.0, glass::DIM));
                     }
                 });
             });
@@ -180,5 +184,7 @@ mod tests {
         let (label, can) = row_label(2, &row, 31);
         assert!(label.starts_with("[3]") && !label.contains("short") && can);
         assert!(!label.contains("bloom_salve"), "the name, not the key: {label}");
+        let portal = ShopRow { item_kind: "town_portal".into(), price: 105 };
+        assert!(row_label(4, &portal, 0).0.contains("Town Portal"));
     }
 }

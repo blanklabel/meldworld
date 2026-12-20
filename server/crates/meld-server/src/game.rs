@@ -3393,7 +3393,7 @@ impl WorldActor {
         let vendor = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Vendor)));
         let stair = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Up));
         let pos = match (vendor, stair) {
-            (Some(v), _) => meld_dungeon_run::cell_center(v.x, v.y + 1),
+            (Some(v), _) => meld_dungeon_run::cell_center(v.x, v.y + 2),
             (None, Some(s)) => meld_dungeon_run::cell_center(s.x, s.y),
             (None, None) => return,
         };
