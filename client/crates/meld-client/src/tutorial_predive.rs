@@ -39,26 +39,6 @@ pub(crate) struct PreDiveSkipBtn;
 #[derive(Component)]
 pub(crate) struct PreDiveClassChip(&'static str);
 
-/// Each live class's overworld passive, in the player's own words — the
-/// battle-role half already lives in `screens::CLASS_INFO`; this is the new
-/// half. Written from the actual mechanics (`compute_perks`, server's
-/// `game.rs`), not invented lore.
-fn overworld_passive_blurb(key: &str) -> &'static str {
-    match key {
-        "explorer" => "Overworld: a corner minimap reveals monsters and the way out, then chests, then resources at range — plus a brighter lamp at night.",
-        "hunter" => "Overworld: shows a monster's level over its head (then its HP, then more), flags dangerous ones, and spots monsters from farther away.",
-        "psyker" => "Overworld: can tap a monster to pin it in place from range, and keeps co-op teammates visible however far off they wander.",
-        "resonant" => "Overworld: regenerates its own HP passively just from walking around, no potions needed.",
-        "shifter" => "Overworld: senses dungeon entrances and armed traps from range before you'd otherwise see them.",
-        "phoenix_guard" => "Overworld: monsters notice the party from a shorter range — a calmer walk with one along.",
-        "smithwright" => "Overworld: senses ore veins from farther away than anyone else can.",
-        "keeper" => "Overworld: senses reagent beds from farther away than anyone else can.",
-        "iron_hull" => "Overworld: shrinks monster aggro range and spots monsters from farther away, both at once.",
-        "rift_knight" => "Overworld: can step off ledges directly instead of walking to a connector, and pulls in ground loot from range.",
-        _ => "",
-    }
-}
-
 /// Immediate-mode despawn/rebuild on stage/pick changes, mirroring
 /// `tutorial::render_town_tour`'s own style.
 pub(crate) fn render_tutorial_predive(
@@ -137,7 +117,7 @@ fn spawn_predive_picker(p: &mut ChildSpawnerCommands, picks: &[&'static str]) {
             .with_children(|card| {
                 card.spawn(glass::text(c.name, 14.0, glass::TITLE));
                 card.spawn(glass::text(c.role, 11.0, glass::TEXT));
-                card.spawn(glass::text(overworld_passive_blurb(c.key), 10.0, glass::DIM));
+                card.spawn(glass::text(meld_proto::perks::class_blurb(c.key), 10.0, glass::DIM));
             });
         }
     });

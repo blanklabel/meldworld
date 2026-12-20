@@ -256,6 +256,22 @@ pub struct EntityView {
     /// 0 on everything ordinary — a label on a normal creature is a label players learn
     /// to ignore, and then the raid ones stop working.
     pub expects_parties: u8,
+    pub sensed: Sensed,
+}
+
+/// What a class perk reads off an entity in a delve, beyond what anyone can see (CL-4).
+/// Server-decided and per-viewer, like `quarry`: the tag only carries it for the player
+/// whose party earned the read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Sensed {
+    /// A Hunter's read of a delve pack: how many bodies stand in it (0 = not read).
+    pub group: u8,
+    pub kinds: Vec<String>,
+    /// A Hunter's read of a boss: the damage types it is weak to, worst first.
+    pub weak: Vec<String>,
+    /// A Shifter's read of an unopened delve chest: the rarity of the gear inside, or
+    /// `none` when it holds no gear.
+    pub chest_gear: Option<String>,
 }
 
 /// One saved party composition (PT-2).
@@ -2510,6 +2526,7 @@ impl Inner {
                 let mut held = false;
                 let mut clashing = false;
                 let mut boss: Option<String> = None;
+                let mut sensed = Sensed::default();
                 let (kind, monster_kind, faction) = match e.avatar_state.as_deref() {
                     Some("portal") => (EntityKind::Portal, None, None),
                     Some("stair") => (EntityKind::Stair, None, None),
@@ -2520,13 +2537,10 @@ impl Inner {
                         None,
                     ),
                     Some(s) if s.starts_with("chest:") => {
-                        // chest:<tier>:<open>
-                        opened = s.ends_with(":1");
-                        chest_tier = s["chest:".len()..]
-                            .split(':')
-                            .next()
-                            .and_then(|t| t.parse().ok())
-                            .unwrap_or(0);
+                        let t = parse_chest_state(s);
+                        opened = t.opened;
+                        chest_tier = t.tier;
+                        sensed.chest_gear = t.gear.map(str::to_string);
                         (EntityKind::Chest, None, None)
                     }
                     Some(s) if s.starts_with("mob:") => {
@@ -2536,6 +2550,9 @@ impl Inner {
                         clashing = t.clashing;
                         boss = t.boss.map(str::to_string);
                         expects_parties = t.parties;
+                        sensed.group = t.group;
+                        sensed.kinds = split_list(t.kinds);
+                        sensed.weak = split_list(t.weak);
                         (
                             EntityKind::Monster,
                             Some(t.kind.to_string()),
@@ -2611,6 +2628,7 @@ impl Inner {
                     boss,
                     clashing,
                     bodies_required,
+                    sensed,
                 }
             })
             .collect();
@@ -3633,6 +3651,11 @@ struct MobTag<'a> {
     /// How many PARTIES this fight is sized for, when that is more than one (`FS-4`).
     /// Absent on everything ordinary, so a plate only ever appears where it is a warning.
     parties: u8,
+    /// CL-4, a Hunter in a delve: how many bodies this pack holds (`group:<n>`)…
+    group: u8,
+    kinds: Option<&'a str>,
+    /// CL-4, a Hunter facing a boss: what it is weak to, worst first (`weak:<a,b>`).
+    weak: Option<&'a str>,
 }
 
 /// Split a monster's `avatar_state` — `mob:<kind>:<faction>[:token…]` — into its parts.
@@ -3662,7 +3685,39 @@ fn parse_mob_state(state: &str) -> MobTag<'_> {
             "parties" => {
                 tag.parties = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0)
             }
+            "group" => tag.group = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0),
+            "kinds" => tag.kinds = parts.next().filter(|k| !k.is_empty()),
+            "weak" => tag.weak = parts.next().filter(|k| !k.is_empty()),
             _ => {}
+        }
+    }
+    tag
+}
+
+fn split_list(v: Option<&str>) -> Vec<String> {
+    v.map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ChestTag<'a> {
+    tier: i32,
+    opened: bool,
+    gear: Option<&'a str>,
+}
+
+/// Split `chest:<tier>:<open>[:gear:<rarity>]`. Read by position and then by key, because
+/// "ends with `:1`" stops meaning *opened* the moment anything rides after the flag.
+fn parse_chest_state(state: &str) -> ChestTag<'_> {
+    let mut parts = state.strip_prefix("chest:").unwrap_or(state).split(':');
+    let mut tag = ChestTag {
+        tier: parts.next().and_then(|t| t.parse().ok()).unwrap_or(0),
+        opened: parts.next() == Some("1"),
+        ..Default::default()
+    };
+    while let Some(m) = parts.next() {
+        if m == "gear" {
+            tag.gear = parts.next().filter(|g| !g.is_empty());
         }
     }
     tag
@@ -4178,6 +4233,47 @@ mod mob_state_tests {
         assert_eq!(
             parse_mob_state("mob:dune_wyrm:wyrm:held:quarry"),
             MobTag { quarry: true, held: true, ..tag("dune_wyrm", "wyrm") }
+        );
+    }
+
+    #[test]
+    fn a_hunters_read_of_a_pack_and_a_boss_is_parsed_whole() {
+        assert_eq!(
+            parse_mob_state("mob:bog_stinger:beast:held:group:3:kinds:bog_stinger,thornback_boar"),
+            MobTag {
+                held: true,
+                group: 3,
+                kinds: Some("bog_stinger,thornback_boar"),
+                ..tag("bog_stinger", "beast")
+            }
+        );
+        assert_eq!(
+            parse_mob_state("mob:bog_stinger:undead:boss:choirmother:weak:fire,blunt:quarry"),
+            MobTag {
+                boss: Some("choirmother"),
+                weak: Some("fire,blunt"),
+                quarry: true,
+                ..tag("bog_stinger", "undead")
+            }
+        );
+        assert_eq!(split_list(Some("fire,blunt")), vec!["fire".to_string(), "blunt".to_string()]);
+        assert!(split_list(None).is_empty());
+    }
+
+    /// A chest's open flag is read by POSITION, because CL-4 appends a Shifter's read after
+    /// it — "ends with `:1`" would call every sensed chest closed and a future suffix ending
+    /// in 1 opened.
+    #[test]
+    fn a_chest_tag_reads_its_flag_and_a_shifters_read() {
+        assert_eq!(parse_chest_state("chest:2:1"), ChestTag { tier: 2, opened: true, gear: None });
+        assert_eq!(parse_chest_state("chest:1:0"), ChestTag { tier: 1, opened: false, gear: None });
+        assert_eq!(
+            parse_chest_state("chest:1:0:gear:rare"),
+            ChestTag { tier: 1, opened: false, gear: Some("rare") }
+        );
+        assert_eq!(
+            parse_chest_state("chest:1:0:gear:none"),
+            ChestTag { tier: 1, opened: false, gear: Some("none") }
         );
     }
 

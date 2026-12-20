@@ -34,6 +34,7 @@ pub mod hunts;
 pub mod limits;
 pub mod materials;
 pub mod names;
+pub mod perks;
 pub mod realtime;
 pub mod skills;
 pub mod sky;

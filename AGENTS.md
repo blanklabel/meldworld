@@ -2223,6 +2223,24 @@ release and nothing said so.
   sometimes pays two units), *Rooted Ground* (the alembic's regen field reaches further and
   heals harder), *The Whole Vein* (a unit sometimes costs the bed no stock).
 
+**A PERK SAYS WHERE IT WORKS, BECAUSE THE FIRST RELEASE IS A DELVE** (`CL-4`).
+`compute_perks` was written for the overworld, and in a delve half the roster's perks read
+fields a delve never fills: the Hunter's intel tiers, the Shifter's entrance and item sense,
+the Psyker's pin (it read `arena.monsters` only), the crafters' node sense, the Rift Knight's
+ledge drop. [`meld_proto::perks`](shared/meld-proto/src/perks.rs) is the registry: every perk
+carries a `Venue` (delve / world / both), the class cards print it (`class_blurb`), and
+`every_class_has_a_perk_in_a_delve` reads the class list off `skills::all_classes`. The delve
+halves are all server-side reads of the delve's own state: a Hunter's plate gets a pack's
+size and kinds and a boss's weaknesses (`group:`/`kinds:`/`weak:` tokens), a Shifter marks
+the floor's stairs explored and reads a chest's EXACT contents (the roll is seeded per player,
+so reading it is the opening it will make), an Iron Hull's party is sent packs behind walls,
+a Psyker pins a PACK (`PackBody::pinned_until`, skipped by `step_packs`) into a Surprise, and
+a Rift Knight is never ambushed. ⚠️ **Benches stand in a delve now**: a `Station` carries
+`delve: Option<(key, floor)>`, `station_at`/the overworld snapshot/the world save all ask
+`in_world()`, and `close_delve_benches` drops them when the delve ends — a bench placed at
+the frozen overworld avatar while its owner stood on floor 3 was the bug that forced the
+question. **Ask `bench_site(pid)`, never the avatar**, for where a crafter is.
+
 **A passive must not do the job the class is FOR.** The Resonant's walking regen used to
 mend the whole party between fights, so a party carrying the best healer in the game never
 needed healing and its kit went unspent. It now tends **only the Resonants themselves**; the

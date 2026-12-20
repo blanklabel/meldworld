@@ -150,6 +150,9 @@ pub struct PackBody {
     /// Sent at the party by a survive floor's wave (DG-32): it walks the maze to them
     /// from anywhere on the floor, and keeps coming until the floor is held.
     pub summoned: bool,
+    /// Pinned where it stands by a Psyker (`CL-4`) until this tick: it neither moves nor
+    /// chases, and a fight begun against it is the party's moment.
+    pub pinned_until: u64,
     goal: Option<Position>,
     /// The tick before which it stands where it is, between one wander and the next.
     rest_until: u64,
@@ -321,6 +324,7 @@ impl DungeonInstance {
                         home,
                         hunting: false,
                         summoned: false,
+                        pinned_until: 0,
                         goal: None,
                         rest_until: 0,
                     };
@@ -1113,7 +1117,7 @@ impl DungeonInstance {
             self.fallen.remove(id);
             self.active.remove(id);
             if let Some(b) = self.packs.get_mut(id) {
-                *b = PackBody { pos: b.home, hunting: false, summoned: false, goal: None, rest_until: 0, ..*b };
+                *b = PackBody { pos: b.home, hunting: false, summoned: false, pinned_until: 0, goal: None, rest_until: 0, ..*b };
             }
             // Or beating it again straight away would read as a repeated press.
             self.activation_order.retain(|other| other != id);
@@ -1130,11 +1134,42 @@ impl DungeonInstance {
         self.packs.get(id)
     }
 
+    /// Pin standing pack `id` where it is until tick `until` (`CL-4`, a Psyker's
+    /// telekinesis). A pack already in a fight, or summoned by a survive floor's wave, is not
+    /// pinned: a wave that could be held off by one cast is not a wave.
+    pub fn pin_pack(&mut self, id: &str, until: u64) -> bool {
+        if self.active.contains(id) {
+            return false;
+        }
+        match self.packs.get_mut(id) {
+            Some(b) if !b.summoned => {
+                b.pinned_until = until;
+                b.hunting = false;
+                b.goal = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn packs_pinned(&self, now: u64) -> usize {
+        self.packs.values().filter(|b| b.pinned_until > now).count()
+    }
+
+    pub fn pinned(&self, id: &str, now: u64) -> bool {
+        self.packs.get(id).is_some_and(|b| b.pinned_until > now)
+    }
+
     /// Move every standing delve pack one tick of `dt` seconds (DG-19): toward the
     /// nearest player it can see, or around its spawn cell. `frozen` packs are in a fight
     /// and hold still. Pure: the wander goals are drawn from this copy's seed and `now`.
     pub fn step_packs(&mut self, now: u64, dt: f64, cfg: &PackStep, quarry: &[Quarry], frozen: &HashSet<Id>) {
-        let ids: Vec<Id> = self.packs.keys().filter(|id| !self.active.contains(*id) && !frozen.contains(*id)).cloned().collect();
+        let ids: Vec<Id> = self
+            .packs
+            .iter()
+            .filter(|(id, b)| !self.active.contains(*id) && !frozen.contains(*id) && b.pinned_until <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
         let mut fields = HashMap::new();
         for id in ids {
             let body = self.packs[&id];
@@ -1271,12 +1306,30 @@ impl DungeonInstance {
         self.explored.entry(floor).or_default().extend(seen);
     }
 
+    /// A Shifter's Way Sense (`CL-4`): every way off `floor` within `radius` cells of `from`
+    /// (a stair, a pad, the way in, the way out) counts as found, so it is drawn and mapped
+    /// before anyone has walked into sight of it. Only the one cell each, never the route to
+    /// it: knowing where the way down is does not tell you how to get there.
+    pub fn sense_ways(&mut self, floor: usize, from: Position, radius: f64) {
+        let def = &self.def;
+        let ways: Vec<(usize, usize)> = def
+            .placements
+            .iter()
+            .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Stair | ObjectKind::Teleporter { .. })))
+            .chain(def.exits.iter())
+            .chain(def.entrances.iter())
+            .filter(|p| p.floor == floor && cell_center(p.x, p.y).distance_to(&from) <= radius)
+            .map(|p| (p.x, p.y))
+            .collect();
+        self.explored.entry(floor).or_default().extend(ways);
+    }
+
     /// Whether anyone in this copy has seen the cell (DG-20).
     pub fn explored(&self, floor: usize, x: usize, y: usize) -> bool {
         self.explored.get(&floor).is_some_and(|e| e.contains(&(x, y)))
     }
 
-    fn in_sight(&self, floor: usize, a: Position, b: Position) -> bool {
+    pub fn in_sight(&self, floor: usize, a: Position, b: Position) -> bool {
         let steps = (a.distance_to(&b) * 3.0).ceil().max(1.0) as usize;
         (0..=steps).all(|i| {
             let t = i as f64 / steps as f64;
@@ -2758,6 +2811,47 @@ mod delve_tests {
     /// The floors that are depths: every one but the shop.
     fn depths(d: &DungeonInstance) -> Vec<usize> {
         (0..d.def().grids.len()).filter(|f| !d.def().grids[*f].shop).collect()
+    }
+
+    #[test]
+    fn a_pinned_pack_stands_still_until_the_pin_runs_out() {
+        let mut d = stair(4);
+        let (id, body) = packs(&d).into_iter().next().unwrap();
+        let none = HashSet::new();
+        let right_by = [Quarry { floor: body.floor, pos: body.pos, sight_mult: 1.0 }];
+        assert!(d.pin_pack(&id, 100));
+        assert!(d.pinned(&id, 99) && !d.pinned(&id, 100));
+        for now in 0..100 {
+            d.step_packs(now, 0.1, &walk(), &right_by, &none);
+        }
+        assert_eq!(d.packs[&id].pos, body.pos, "a pinned pack moved");
+        assert!(!d.packs[&id].hunting, "a pinned pack hunted");
+        let moved = (100..400).any(|now| {
+            d.step_packs(now, 0.1, &walk(), &[], &none);
+            d.packs[&id].pos != body.pos
+        });
+        assert!(moved, "the pin never let go");
+        d.activate(&id);
+        assert!(!d.pin_pack(&id, 1_000), "a pack in a fight was pinned");
+    }
+
+    #[test]
+    fn way_sense_finds_the_stairs_and_only_the_stairs() {
+        let mut d = stair(3);
+        let def = d.def().clone();
+        let stair_at = def
+            .placements
+            .iter()
+            .find(|p| p.floor == 0 && matches!(def.objects.get(&p.id), Some(ObjectKind::Stair)))
+            .map(|p| (p.x, p.y))
+            .expect("a stair on the first floor");
+        let from = cell_center(stair_at.0, stair_at.1);
+        assert!(!d.explored(0, stair_at.0, stair_at.1));
+        d.sense_ways(0, from, 3.0);
+        assert!(d.explored(0, stair_at.0, stair_at.1), "the stair was not sensed");
+        let grid = &def.grids[0];
+        let found = (0..grid.width).flat_map(|x| (0..grid.height).map(move |y| (x, y))).filter(|&(x, y)| d.explored(0, x, y)).count();
+        assert!(found <= 3, "way sense revealed {found} cells, not just the ways");
     }
 
     #[test]

@@ -1681,6 +1681,11 @@ pub struct Perks {
     pub shifter_trap_sense_at: i32,
     pub shifter_trap_radius_base: f32,
     pub shifter_trap_radius_per_level: f32,
+    /// Way Sense (`CL-4`): delve cells within which stairs, pads and exits show themselves
+    /// unfound.
+    pub shifter_way_sense_at: i32,
+    pub shifter_way_radius_base: f32,
+    pub shifter_way_radius_per_level: f32,
     /// Extra minimap coverage per run level above the unlock.
     pub explorer_map_radius_per_level: f32,
     // --- Hunter: threat sense (the long-range half of the predator's eye). ---
@@ -1726,12 +1731,16 @@ pub struct Perks {
     pub iron_hull_listen_at: i32,
     pub iron_hull_listen_radius_base: f32,
     pub iron_hull_listen_radius_per_level: f32,
-    /// The Wall Defense Force on the overworld: Recall Blade reaching for loot, and
-    /// Inertial Nullification making every cliff a route down.
+    /// Hull-Listening underground (`CL-4`): delve cells within which a pack is heard
+    /// through walls.
+    pub iron_hull_hear_radius_base: f32,
+    pub iron_hull_hear_radius_per_level: f32,
+    /// The Wall Defense Force between fights: Recall Blade reaching for loot, and Rift-Ready
+    /// — nothing runs the party down into an ambush (`CL-4`).
     pub rift_knight_recall_at: i32,
     pub rift_knight_recall_radius_base: f32,
     pub rift_knight_recall_radius_per_level: f32,
-    pub rift_knight_drop_at: i32,
+    pub rift_knight_unambushed_at: i32,
     pub phoenix_guard_aggro_reduction_per_level: f64,
     /// Lowest the aggro multiplier can fall to (a floor so mobs never fully ignore).
     pub phoenix_guard_aggro_mult_floor: f64,

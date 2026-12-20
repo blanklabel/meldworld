@@ -2597,11 +2597,20 @@ pub struct Station {
     /// The material it was built from, so packing it up hands back the same stock rather
     /// than something the world had to guess at.
     pub stock: String,
+    /// The delve floor it stands on, as `(dungeon key, floor)`, for a bench raised
+    /// underground (`CL-4`); its `position` is then in that floor's cells, not the world's.
+    /// `None` for one standing in the open. A delve bench is not the world's terrain and is
+    /// never saved with it: it goes when its delve does.
+    pub delve: Option<(u64, usize)>,
 }
 
 impl Station {
     pub fn spent(&self) -> bool {
         self.uses_left <= 0
+    }
+
+    pub fn in_world(&self) -> bool {
+        self.delve.is_none()
     }
 }
 
@@ -7920,7 +7929,7 @@ impl Arena {
                 if self.monsters.iter().any(|m| m.position.distance_to(&at) < radius + 1.5)
                     || self.resources.iter().any(|r| r.position.distance_to(&at) < radius + 1.5)
                     || self.chests.iter().any(|c| c.position.distance_to(&at) < radius + 1.5)
-                    || self.stations.iter().any(|st| st.position.distance_to(&at) < radius + 2.0)
+                    || self.stations.iter().any(|st| st.in_world() && st.position.distance_to(&at) < radius + 2.0)
                 {
                     continue;
                 }
@@ -10195,12 +10204,41 @@ impl Arena {
             let a = self.avatar(player_id)?;
             (a.position, a.elevation)
         };
+        self.place_station_at(player_id, kind, uses, radius, stock, position, elevation, None)
+    }
+
+    /// [`Self::place_station`] at a spot the caller names: a delve floor (`CL-4`) is not
+    /// where the avatar stands, so the server says where the bench goes and on which floor.
+    /// Refused within `radius` of a live bench in the SAME place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn place_station_at(
+        &mut self,
+        player_id: &str,
+        kind: &str,
+        uses: i32,
+        radius: f64,
+        stock: &str,
+        position: Position,
+        elevation: u8,
+        delve: Option<(u64, usize)>,
+    ) -> Option<&Station> {
         if self.stations.iter().any(|s| {
-            !s.spent() && s.elevation == elevation && s.position.distance_to(&position) <= radius
+            !s.spent()
+                && s.delve == delve
+                && s.elevation == elevation
+                && s.position.distance_to(&position) <= radius
         }) {
             return None;
         }
-        let entity_id = format!("station-{}-{}", kind, self.stations.len());
+        // Numbered past the highest live one, not by count: benches come and go (packed up,
+        // or left behind in a delve), and a count reuses the id of one still standing.
+        let next = self
+            .stations
+            .iter()
+            .filter_map(|s| s.entity_id.rsplit('-').next()?.parse::<usize>().ok())
+            .max()
+            .map_or(0, |n| n + 1);
+        let entity_id = format!("station-{kind}-{next}");
         self.stations.push(Station {
             entity_id,
             kind: kind.to_string(),
@@ -10209,6 +10247,7 @@ impl Arena {
             owner_player_id: player_id.to_string(),
             uses_left: uses,
             stock: stock.to_string(),
+            delve,
         });
         self.stations.last()
     }
@@ -10223,6 +10262,7 @@ impl Arena {
         self.stations.iter().find(|s| {
             s.entity_id == entity_id
                 && !s.spent()
+                && s.in_world()
                 && s.elevation == pelev
                 && ppos.distance_to(&s.position) <= radius
         })
@@ -10991,7 +11031,7 @@ impl Arena {
                 }
                 if self.monsters.iter().any(|m| m.position.distance_to(&world) < radius + 1.5)
                     || self.resources.iter().any(|r| r.position.distance_to(&world) < radius + 1.5)
-                    || self.stations.iter().any(|s| s.position.distance_to(&world) < radius + 2.0)
+                    || self.stations.iter().any(|s| s.in_world() && s.position.distance_to(&world) < radius + 2.0)
                 {
                     continue;
                 }

@@ -178,7 +178,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `run.enter_maze` | Start the party's run; create the MazeInstance | [run-social.md](realtime-protocol/run-social.md) |
 | S2C | `run.started` | Authoritative run/instance state at entry | [run-social.md](realtime-protocol/run-social.md) |
 | S2C | `run.party` | The caller's hero roster (name/class/level/attributes/HP) | [run-social.md](realtime-protocol/run-social.md) |
-| S2C | `run.perks` | The caller's earned overworld class perks | — *undocumented* |
+| S2C | `run.perks` | The caller's earned class perks, in the world and in a delve (`CL-4`: `shifter_way_radius`, `iron_hull_hear_radius`, `rift_knight_unambushed`; `rift_knight_drop` removed). A delve snapshot adds per-viewer tag tokens: `mob:…:group:<n>:kinds:<a,b>` and `:weak:<types>` for a Hunter, `chest:<tier>:<open>:gear:<rarity\|none>` for a Shifter | — *undocumented* |
 | S2C | `run.level_up` | One or more heroes levelled on this victory | [run-social.md](realtime-protocol/run-social.md) |
 | S2C | `run.unlocked` | Account-permanent unlocks just landed (`CL-1`) | — *undocumented* |
 | S2C | `run.hunt_progress` | A posted hunt moved (`AD-4`) | [run-social.md](realtime-protocol/run-social.md) |

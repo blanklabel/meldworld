@@ -994,7 +994,7 @@ pub(crate) fn overworld_input(
     match target {
         Interact::JoinFight => net.0.send(ClientCmd::JoinBattle),
         Interact::Harvest { entity_id, .. } => net.0.send(ClientCmd::Harvest { entity_id }),
-        Interact::OpenChest { entity_id } => net.0.send(ClientCmd::OpenChest { entity_id }),
+        Interact::OpenChest { entity_id, .. } => net.0.send(ClientCmd::OpenChest { entity_id }),
         Interact::EnterDungeon { entity_id } => net.0.send(ClientCmd::EnterDungeon { entity_id }),
         Interact::MendStructure { entity_id, .. } => {
             net.0.send(ClientCmd::RepairStructure { entity_id })
@@ -1029,7 +1029,9 @@ pub(crate) fn overworld_input(
 pub(crate) enum Interact {
     JoinFight,
     Harvest { entity_id: String, label: String },
-    OpenChest { entity_id: String },
+    /// `holds` is a Shifter's read of what is inside (CL-4): the gear's rarity, `none`
+    /// for a chest with no gear in it, and `None` when nobody in the party can tell.
+    OpenChest { entity_id: String, holds: Option<String> },
     EnterDungeon { entity_id: String },
     /// Work at a field station someone raised. `jobs` is what it has left, so the
     /// prompt can say whether it is worth walking over to.
@@ -1052,7 +1054,8 @@ impl Interact {
         match self {
             Interact::JoinFight => "Join the fight".into(),
             Interact::Harvest { label, .. } => format!("Gather {label}"),
-            Interact::OpenChest { .. } => "Open the chest".into(),
+            Interact::OpenChest { holds: None, .. } => "Open the chest".into(),
+            Interact::OpenChest { holds: Some(r), .. } => chest_read(r),
             Interact::EnterDungeon { .. } => "Descend".into(),
             Interact::UseStation { kind, jobs, .. } => {
                 let bench = if kind == "alembic" { "still" } else { "forge" };
@@ -1077,7 +1080,7 @@ impl Interact {
     pub(crate) fn entity_id(&self) -> Option<&str> {
         match self {
             Interact::Harvest { entity_id, .. }
-            | Interact::OpenChest { entity_id }
+            | Interact::OpenChest { entity_id, .. }
             | Interact::EnterDungeon { entity_id }
             | Interact::UseStation { entity_id, .. }
             | Interact::MendStructure { entity_id, .. }
@@ -1155,7 +1158,10 @@ pub(crate) fn interact_target(world: &Overworld, session: &Session) -> Option<In
                 entity_id: id.clone(),
                 label: node_label(e.name.as_deref().unwrap_or("")),
             }),
-            EntityKind::Chest if !e.opened => Some(Interact::OpenChest { entity_id: id.clone() }),
+            EntityKind::Chest if !e.opened => Some(Interact::OpenChest {
+                entity_id: id.clone(),
+                holds: e.sensed.chest_gear.clone(),
+            }),
             EntityKind::Entrance => Some(Interact::EnterDungeon { entity_id: id.clone() }),
             EntityKind::Station => Some(Interact::UseStation {
                 entity_id: id.clone(),
@@ -3645,6 +3651,7 @@ pub(crate) fn update_mob_nameplates(
                 intel,
                 ent.mob_level,
                 bar,
+                &ent.sensed,
             ));
             wanted.push(Want { id: we.0.as_str(), at: s, key, ent, marker, marker_col });
         }
@@ -3757,6 +3764,22 @@ pub(crate) fn update_mob_nameplates(
                         TextFont { font_size: FontSize::Px(12.0), ..default() },
                         TextColor(Color::srgb(0.95, 0.95, 1.0)),
                     ));
+                }
+                // CL-4: a Hunter in a delve reads the whole pack off one body, and a boss's
+                // weak spots, before anyone commits to the fight. Server-sent only to the
+                // party that earned it, so there is no perk check to repeat here.
+                for (line, col) in [
+                    (pack_read(&ent.sensed), Color::srgb(0.85, 0.9, 0.8)),
+                    (weak_read(&ent.sensed), Color::srgb(1.0, 0.8, 0.45)),
+                ] {
+                    if let Some(line) = line {
+                        c.spawn((
+                            Text::new(line),
+                            TextFont { font_size: FontSize::Px(10.0), ..default() },
+                            TextColor(col),
+                            TextLayout::no_wrap(),
+                        ));
+                    }
                 }
                 // A clash's whole tension is who is losing it, and a WOUND is the reason
                 // to hurry — so neither bar is perk-gated. The clash resolves in seconds
@@ -3876,6 +3899,33 @@ fn title_case(key: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The open-chest prompt once a Shifter has hefted it (CL-4): whether there is gear
+/// inside, and how rare. The point is the decision — an empty chest in a trapped corner
+/// is not worth the walk.
+pub(crate) fn chest_read(rarity: &str) -> String {
+    if rarity == "none" {
+        "Open the chest (no gear inside)".into()
+    } else {
+        format!("Open the chest ({} gear inside)", title_case(rarity))
+    }
+}
+
+pub(crate) fn pack_read(s: &net::Sensed) -> Option<String> {
+    (s.group > 0).then(|| {
+        let kinds: Vec<String> = s.kinds.iter().map(|k| title_case(k)).collect();
+        if kinds.is_empty() {
+            format!("Pack of {}", s.group)
+        } else {
+            format!("Pack of {}: {}", s.group, kinds.join(", "))
+        }
+    })
+}
+
+pub(crate) fn weak_read(s: &net::Sensed) -> Option<String> {
+    (!s.weak.is_empty())
+        .then(|| format!("Weak: {}", s.weak.iter().map(|w| title_case(w)).collect::<Vec<_>>().join(", ")))
 }
 
 pub(crate) fn update_minimap_distance(
@@ -4734,10 +4784,29 @@ mod tests {
     /// place rather than a thing, so they light nothing — and every other action names its
     /// entity, or the glow would have nowhere to go.
     #[test]
+    fn a_delve_read_becomes_a_line_the_player_can_act_on() {
+        let chest = |holds: Option<&str>| {
+            Interact::OpenChest { entity_id: "c".into(), holds: holds.map(str::to_string) }.verb()
+        };
+        assert_eq!(chest(None), "Open the chest");
+        assert_eq!(chest(Some("rare")), "Open the chest (Rare gear inside)");
+        assert_eq!(chest(Some("none")), "Open the chest (no gear inside)");
+
+        let mut s = net::Sensed::default();
+        assert_eq!(pack_read(&s), None);
+        assert_eq!(weak_read(&s), None);
+        s.group = 3;
+        s.kinds = vec!["bog_stinger".into(), "thornback_boar".into()];
+        s.weak = vec!["fire".into(), "blunt".into()];
+        assert_eq!(pack_read(&s).as_deref(), Some("Pack of 3: Bog Stinger, Thornback Boar"));
+        assert_eq!(weak_read(&s).as_deref(), Some("Weak: Fire, Blunt"));
+    }
+
+    #[test]
     fn every_thing_shaped_action_names_its_entity() {
         let cases = [
             (Interact::Harvest { entity_id: "n1".into(), label: "Bog Myrrh".into() }, Some("n1")),
-            (Interact::OpenChest { entity_id: "c1".into() }, Some("c1")),
+            (Interact::OpenChest { entity_id: "c1".into(), holds: None }, Some("c1")),
             (Interact::EnterDungeon { entity_id: "d1".into() }, Some("d1")),
             (
                 Interact::UseStation { entity_id: "s1".into(), kind: "smith".into(), jobs: 2 },
@@ -4831,6 +4900,7 @@ mod tests {
             boss: None,
             bodies_required: 1,
             expects_parties: 0,
+            sensed: Default::default(),
         }
     }
 
@@ -4970,7 +5040,7 @@ mod tests {
         world.entities.remove("res-1");
         world.entities.insert("dchest-vault".into(), ent(EntityKind::Chest, 0.5, 0.0));
         assert!(
-            matches!(interact_target(&world, &session), Some(Interact::OpenChest { entity_id }) if entity_id == "dchest-vault"),
+            matches!(interact_target(&world, &session), Some(Interact::OpenChest { entity_id, .. }) if entity_id == "dchest-vault"),
             "a chest in reach should be offered"
         );
         // An already-opened chest is not offered again.
@@ -5269,6 +5339,7 @@ mod explored_map_tests {
             boss: None,
             bodies_required: 1,
             expects_parties: 0,
+            sensed: Default::default(),
         }
     }
 
@@ -5701,6 +5772,7 @@ mod station_tests {
             boss: None,
             bodies_required: 1,
             expects_parties: 0,
+            sensed: Default::default(),
         };
         world.entities.insert("me".into(), me.clone());
         me.kind = EntityKind::Station;
@@ -6023,7 +6095,7 @@ pub(crate) fn do_interact(
     match interact_target(world, session) {
         Some(Interact::JoinFight) => net.send(ClientCmd::JoinBattle),
         Some(Interact::Harvest { entity_id, .. }) => net.send(ClientCmd::Harvest { entity_id }),
-        Some(Interact::OpenChest { entity_id }) => net.send(ClientCmd::OpenChest { entity_id }),
+        Some(Interact::OpenChest { entity_id, .. }) => net.send(ClientCmd::OpenChest { entity_id }),
         Some(Interact::EnterDungeon { entity_id }) => {
             net.send(ClientCmd::EnterDungeon { entity_id })
         }
