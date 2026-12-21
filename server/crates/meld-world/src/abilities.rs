@@ -8,8 +8,10 @@
 //! attack. Execution lives in `meld-battle`; this module is pure data.
 
 use meld_proto::abilities::{
-    AbilityEffect, AbilityEffectKind, AbilityTarget, MonsterAbility, ScalingBase, StealTargetKind,
+    AbilityEffect, AbilityEffectKind, AbilityTarget, Condition, MonsterAbility, ScalingBase,
+    StealTargetKind,
 };
+use Condition::{Extremis, Injured};
 use meld_proto::enums::{DamageType, TargetProfile};
 
 /// Shorthand constructors — the tables below stay readable.
@@ -82,7 +84,7 @@ fn ability(
     cooldown_ticks: i32,
     telegraph_ticks: i32,
     min_level: i32,
-    hp_threshold_pct: Option<f64>,
+    when: Option<Condition>,
     effects: Vec<AbilityEffect>,
 ) -> MonsterAbility {
     MonsterAbility {
@@ -91,7 +93,7 @@ fn ability(
         weight,
         cooldown_ticks,
         telegraph_ticks,
-        hp_threshold_pct,
+        when,
         min_level,
         effects,
     }
@@ -131,7 +133,7 @@ pub const AFFLICTION_MIN_LEVEL: i32 = 16;
 
 /// The full (level-unfiltered) ability pool for a creature kind. The battle
 /// engine gates entries by the spawn's level (`min_level`), cooldown, and
-/// `hp_threshold_pct` at selection time — the pool itself is permanent per
+/// its `when` condition at selection time — the pool itself is permanent per
 /// kind across all runs.
 pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
     match kind {
@@ -146,7 +148,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![status("web", 60, SingleEnemy)]),
             ability("toxic_spores", "Toxic Spores!", 2, 100, 10, AFFLICTION_MIN_LEVEL, None,
                 vec![dmg(Magic, 0.9, Poison, AllEnemies), status("poison", 60, AllEnemies)]),
-            ability("verdant_mend", "Verdant Mend!", 2, 150, 0, 15, Some(0.5),
+            ability("verdant_mend", "Verdant Mend!", 2, 150, 0, 15, Some(Injured),
                 vec![heal(MaxHp, 0.25, SelfCast)]),
             ability("bloom_frenzy", "Bloom Frenzy!", 2, 50, 0, 20, None,
                 vec![dmg(Attack, 1.4, Slash, SingleEnemy)]),
@@ -179,7 +181,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
         "sand_shade" => vec![
             ability("shadow_rake", "Shadow Rake!", 3, 40, 0, 1, None,
                 vec![dmg(Magic, 1.0, Shadow, SingleEnemy)]),
-            ability("mirage", "Mirage!", 2, 150, 0, 12, Some(0.7),
+            ability("mirage", "Mirage!", 2, 150, 0, 12, Some(Injured),
                 vec![heal(MaxHp, 0.15, SelfCast)]),
             ability("chit_snatch", "Chit Snatch!", 1, 120, 0, 18, None,
                 vec![steal(StealTargetKind::Chits, SingleEnemy)]),
@@ -191,7 +193,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Attack, 1.3, Blunt, SingleEnemy)]),
             ability("quake", "Quake!", 2, 200, 30, 20, None,
                 vec![dmg(Attack, 0.9, Earth, AllEnemies)]),
-            ability("stone_skin", "Stone Skin!", 1, 250, 10, 30, Some(0.5),
+            ability("stone_skin", "Stone Skin!", 1, 250, 10, 30, Some(Injured),
                 vec![heal(MaxHp, 0.3, SelfCast)]),
         ],
         // --------------------------------------------------------- ashfall --
@@ -210,7 +212,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Attack, 1.2, Blunt, SingleEnemy)]),
             ability("lava_surge", "Lava Surge!", 2, 180, 25, 15, None,
                 vec![dmg(Magic, 1.0, Fire, AllEnemies), status("burn", 60, AllEnemies)]),
-            ability("core_vent", "CORE VENT!", 2, 250, 30, 30, Some(0.4),
+            ability("core_vent", "CORE VENT!", 2, 250, 30, 30, Some(Injured),
                 vec![dmg(Magic, 1.5, Fire, AllEnemies)]),
         ],
         "ember_wisp" => vec![
@@ -218,7 +220,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Magic, 0.8, Fire, SingleEnemy), status("burn", 40, SingleEnemy)]),
             ability("wisp_haste", "Wisp Haste!", 2, 100, 0, 12, None,
                 vec![atb(0.4, SelfCast)]),
-            ability("flare_pop", "Flare Pop!", 2, 300, 10, 26, Some(0.35),
+            ability("flare_pop", "Flare Pop!", 2, 300, 10, 26, Some(Injured),
                 vec![dmg(Magic, 1.8, Fire, SingleEnemy)]),
         ],
         // ---------------------------------------------------------- tundra --
@@ -262,7 +264,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Attack, 1.25, Blunt, SingleEnemy)]),
             ability("spore_cloud", "Spore Cloud!", 2, 160, 15, 16, None,
                 vec![dmg(Magic, 0.6, Poison, AllEnemies), status("poison", 60, AllEnemies)]),
-            ability("regrowth", "Regrowth!", 2, 200, 0, 22, Some(0.5),
+            ability("regrowth", "Regrowth!", 2, 200, 0, 22, Some(Injured),
                 vec![heal(MaxHp, 0.25, SelfCast)]),
         ],
         "bog_stinger" => vec![
@@ -292,45 +294,59 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Magic, 1.0, Shadow, AllEnemies), status("chill", 60, AllEnemies)]),
             ability("umbral_pack", "UMBRAL PACK!", 2, 300, 30, 45, None,
                 vec![dmg(Attack, 1.45, Shadow, AllEnemies), status("dread", 80, AllEnemies)]),
+            ability("hunted_howl", "Hunted Howl!", 2, 200, 0, 8, Some(Injured),
+                vec![status("hasted", 80, SelfCast), atb(0.3, SelfCast)]),
+            ability("last_light_devoured", "LAST LIGHT DEVOURED!", 3, 400, 24, 12, Some(Extremis),
+                vec![dmg(Attack, 1.5, Shadow, AllEnemies), atb(-0.2, AllEnemies)]),
         ],
         "rustfang" => vec![
             ability("rust_gnash", "Rust Gnash!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.1, Blunt, SingleEnemy)]),
             ability("spark_coil", "Spark Coil!", 2, 140, 0, 8, None,
                 vec![dmg(Magic, 0.8, Lightning, SingleEnemy), atb(0.2, SelfCast)]),
-            ability("overdrive_maul", "Overdrive Maul!", 2, 200, 14, 16, Some(0.5),
+            ability("overdrive_maul", "Overdrive Maul!", 2, 200, 14, 16, Some(Injured),
                 vec![dmg(Attack, 1.7, Lightning, SingleEnemy)]),
             ability("scrapstorm", "SCRAPSTORM!", 2, 250, 24, 12, None,
                 vec![dmg(Attack, 1.0, Pierce, AllEnemies), status("corrode", 60, AllEnemies)]),
             ability("corrosion_bloom", "CORROSION BLOOM!", 2, 300, 30, 45, None,
                 vec![dmg(Magic, 1.35, Water, AllEnemies), status("corrode", 90, AllEnemies)]),
+            ability("exposed_coil", "Exposed Coil!", 2, 200, 0, 8, Some(Injured),
+                vec![dmg(Magic, 1.0, Lightning, SingleEnemy), status("hasted", 60, SelfCast)]),
+            ability("meltdown", "MELTDOWN!", 3, 400, 24, 12, Some(Extremis),
+                vec![dmg(Attack, 1.6, Lightning, AllEnemies)]),
         ],
         "choirmother" => vec![
             ability("discordant_note", "Discordant Note!", 3, 40, 0, 1, None,
                 vec![dmg(Magic, 0.9, Mind, SingleEnemy)]),
-            ability("mournful_hymn", "Mournful Hymn!", 2, 160, 0, 6, Some(0.5),
+            ability("mournful_hymn", "Mournful Hymn!", 2, 160, 0, 6, Some(Injured),
                 vec![heal(MaxHp, 0.2, SelfCast), status("resolve", 80, SelfCast)]),
             ability("choir_of_the_lost", "CHOIR OF THE LOST!", 2, 260, 24, 12, None,
                 vec![dmg(Magic, 1.1, Mind, AllEnemies), status("dread", 60, AllEnemies)]),
             ability("requiem_unending", "REQUIEM UNENDING!", 2, 300, 30, 45, None,
                 vec![dmg(Magic, 1.4, Mind, AllEnemies), status("dread", 90, AllEnemies), atb(-0.2, AllEnemies)]),
+            ability("dirge_for_the_living", "Dirge for the Living!", 2, 200, 0, 8, Some(Injured),
+                vec![dmg(Magic, 0.8, Mind, AllEnemies), atb(-0.15, AllEnemies)]),
+            ability("final_verse", "THE FINAL VERSE!", 3, 400, 24, 12, Some(Extremis),
+                vec![dmg(Magic, 1.6, Mind, AllEnemies)]),
         ],
         "pyrewarden" => vec![
             ability("cinder_lash", "Cinder Lash!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.1, Fire, SingleEnemy)]),
-            ability("kindled_shell", "Kindled Shell!", 2, 180, 0, 6, Some(0.6),
+            ability("kindled_shell", "Kindled Shell!", 2, 180, 0, 6, Some(Injured),
                 vec![heal(MaxHp, 0.15, SelfCast), status("burn_ward", 80, SelfCast)]),
             ability("pyre_eruption", "PYRE ERUPTION!", 2, 260, 24, 12, None,
                 vec![dmg(Magic, 1.2, Fire, AllEnemies), status("burn", 60, AllEnemies)]),
-            ability("second_kindling", "SECOND KINDLING!", 2, 300, 30, 45, Some(0.5),
-                vec![heal(MaxHp, 0.25, SelfCast), dmg(Magic, 1.3, Fire, AllEnemies)]),
+            ability("banked_coals", "Banked Coals!", 2, 200, 0, AFFLICTION_MIN_LEVEL, Some(Injured),
+                vec![dmg(Attack, 1.2, Fire, SingleEnemy), status("burn", 60, SingleEnemy)]),
+            ability("second_kindling", "SECOND KINDLING!", 3, 400, 30, 12, Some(Extremis),
+                vec![dmg(Magic, 1.6, Fire, AllEnemies), status("hasted", 80, SelfCast)]),
         ],
         "sepulcher" => vec![
             ability("tomb_claw", "Tomb Claw!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.1, Shadow, SingleEnemy)]),
             ability("grave_siphon", "Grave Siphon!", 2, 150, 0, 6, None,
                 vec![dmg(Magic, 0.9, Shadow, SingleEnemy), heal(MaxHp, 0.12, SelfCast)]),
-            ability("epitaph_of_ruin", "EPITAPH OF RUIN!", 1, 300, 28, 14, Some(0.45),
+            ability("epitaph_of_ruin", "EPITAPH OF RUIN!", 1, 300, 28, 14, Some(Injured),
                 vec![dmg(Magic, 1.5, Ethereal, SingleEnemy), status("dread", 70, SingleEnemy)]),
             // Its mid-tier WIDE row. Every other boss has one around this rung; these three
             // (sepulcher, rustfang, gloamhound) had their only party-wide ability gated at
@@ -341,6 +357,10 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Magic, 1.0, Ethereal, AllEnemies), status("dread", 60, AllEnemies)]),
             ability("mausoleum_collapse", "MAUSOLEUM COLLAPSE!", 2, 330, 34, 45, None,
                 vec![dmg(Attack, 1.6, Earth, AllEnemies), status("dread", 90, AllEnemies)]),
+            ability("open_graves", "Open Graves!", 2, 200, 0, AFFLICTION_MIN_LEVEL, Some(Injured),
+                vec![dmg(Magic, 0.7, Shadow, AllEnemies), status("chill", 60, AllEnemies)]),
+            ability("last_interment", "THE LAST INTERMENT!", 3, 400, 28, 12, Some(Extremis),
+                vec![dmg(Attack, 1.7, Earth, AllEnemies)]),
         ],
         "hollowbishop" => vec![
             ability("hollow_gaze", "Hollow Gaze!", 3, 40, 0, 1, None,
@@ -351,6 +371,10 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Magic, 1.0, Mind, AllEnemies), status("numb", 60, AllEnemies)]),
             ability("excommunication", "EXCOMMUNICATION!", 2, 320, 32, 45, None,
                 vec![dmg(Magic, 1.5, Ethereal, AllEnemies), status("curse", 120, AllEnemies)]),
+            ability("penitence", "Penitence!", 2, 200, 0, 8, Some(Injured),
+                vec![dmg(Magic, 1.2, Mind, SingleEnemy), atb(0.4, SelfCast)]),
+            ability("benediction_of_ash", "BENEDICTION OF ASH!", 3, 400, 26, 12, Some(Extremis),
+                vec![dmg(Magic, 1.6, Ethereal, AllEnemies), atb(-0.25, AllEnemies)]),
         ],
         "ironmaw" => vec![
             ability("crush_bite", "Crush Bite!", 3, 40, 0, 1, None,
@@ -359,10 +383,14 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Attack, 1.3, Lightning, SingleEnemy), status("bind", 50, SingleEnemy)]),
             ability("magnetic_surge", "Magnetic Surge!", 2, 220, 0, 14, None,
                 vec![atb(-0.35, AllEnemies)]),
-            ability("ironmaw_rampage", "IRONMAW RAMPAGE!", 1, 320, 30, 20, Some(0.4),
+            ability("ironmaw_rampage", "IRONMAW RAMPAGE!", 1, 320, 30, 20, Some(Injured),
                 vec![dmg(Attack, 1.6, Lightning, AllEnemies)]),
             ability("scrap_avalanche", "SCRAP AVALANCHE!", 2, 320, 32, 45, None,
                 vec![dmg(Attack, 1.6, Blunt, AllEnemies), status("stagger", 80, AllEnemies)]),
+            ability("overclock", "Overclock!", 2, 200, 0, 8, Some(Injured),
+                vec![status("hasted", 100, SelfCast)]),
+            ability("core_breach", "CORE BREACH!", 3, 400, 28, 12, Some(Extremis),
+                vec![dmg(Attack, 1.8, Blunt, AllEnemies)]),
         ],
         "weepingcolossus" => vec![
             ability("tremor_step", "Tremor Step!", 3, 50, 0, 1, None,
@@ -371,10 +399,14 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Magic, 0.8, Ethereal, AllEnemies), status("dread", 50, AllEnemies)]),
             ability("crushing_grief", "Crushing Grief!", 2, 210, 0, 14, None,
                 vec![atb(-0.3, SingleEnemy), dmg(Attack, 0.7, Earth, SingleEnemy)]),
-            ability("collapsing_sorrow", "COLLAPSING SORROW!", 1, 340, 32, 22, Some(0.4),
+            ability("collapsing_sorrow", "COLLAPSING SORROW!", 1, 340, 32, 22, Some(Injured),
                 vec![dmg(Attack, 1.7, Earth, AllEnemies)]),
             ability("flood_of_years", "FLOOD OF YEARS!", 2, 340, 34, 45, None,
                 vec![dmg(Magic, 1.5, Water, AllEnemies), atb(-0.3, AllEnemies)]),
+            ability("cracked_shell_weeps", "The Cracked Shell Weeps!", 2, 200, 0, AFFLICTION_MIN_LEVEL, Some(Injured),
+                vec![dmg(Magic, 1.0, Water, AllEnemies), status("chill", 60, AllEnemies)]),
+            ability("the_last_tear", "THE LAST TEAR!", 3, 400, 34, 12, Some(Extremis),
+                vec![dmg(Attack, 1.8, Earth, AllEnemies)]),
         ],
         "miredrowned" => vec![
             ability("silt_claw", "Silt Claw!", 3, 40, 0, 1, None,
@@ -385,20 +417,28 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Attack, 0.7, Water, SingleEnemy), status("bind", 60, SingleEnemy)]),
             ability("bog_miasma", "Bog Miasma!", 2, 220, 0, AFFLICTION_MIN_LEVEL, None,
                 vec![status("poison", 100, AllEnemies)]),
-            ability("depths_reclaim", "THE DEPTHS RECLAIM!", 1, 340, 30, 24, Some(0.4),
+            ability("depths_reclaim", "THE DEPTHS RECLAIM!", 1, 340, 30, 24, Some(Injured),
                 vec![dmg(Magic, 1.4, Poison, AllEnemies), status("poison", 80, AllEnemies)]),
             ability("drowning_procession", "DROWNING PROCESSION!", 2, 300, 30, 45, None,
                 vec![dmg(Magic, 1.4, Water, AllEnemies), status("numb", 90, AllEnemies)]),
+            ability("undertow", "Undertow!", 2, 200, 0, AFFLICTION_MIN_LEVEL, Some(Injured),
+                vec![status("bind", 60, AllEnemies), atb(-0.2, AllEnemies)]),
+            ability("swallowed_by_the_mire", "SWALLOWED BY THE MIRE!", 3, 400, 28, AFFLICTION_MIN_LEVEL, Some(Extremis),
+                vec![dmg(Magic, 1.6, Water, AllEnemies), status("poison", 80, AllEnemies)]),
         ],
         "ashenleviathan" => vec![
             ability("ash_maw", "Ash Maw!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.15, Fire, SingleEnemy)]),
             ability("cinder_wave", "Cinder Wave!", 2, 180, 14, 8, None,
                 vec![dmg(Magic, 0.9, Fire, AllEnemies), status("burn", 60, AllEnemies)]),
-            ability("infernal_maw", "Infernal Maw!", 2, 240, 0, 16, Some(0.5),
+            ability("infernal_maw", "Infernal Maw!", 2, 240, 0, 16, Some(Injured),
                 vec![dmg(Magic, 1.3, Infernal, SingleEnemy)]),
-            ability("ashfall_apocalypse", "ASHFALL APOCALYPSE!", 1, 360, 34, 26, Some(0.35),
+            ability("ashfall_apocalypse", "ASHFALL APOCALYPSE!", 1, 360, 34, 26, Some(Injured),
                 vec![dmg(Level, 0.35, Infernal, AllEnemies), status("burn", 100, AllEnemies)]),
+            ability("molten_scales", "Molten Scales!", 2, 200, 0, 8, Some(Injured),
+                vec![dmg(Magic, 1.0, Fire, SingleEnemy), status("hasted", 80, SelfCast)]),
+            ability("last_breath_of_ash", "THE LAST BREATH OF ASH!", 3, 400, 30, 12, Some(Extremis),
+                vec![dmg(Magic, 1.7, Infernal, AllEnemies)]),
         ],
         // THE BRIAR LORD — a fae court sealed in a barrow (dungeon-only, see
         // `meld_proto::bosses::DUNGEON_ONLY`). Its shape is CONTROL rather than tonnage:
@@ -424,8 +464,12 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
             // wound back out of the ground rather than answering in kind.
             ability("barrow_tithe", "THE BARROW'S TITHE!", 1, 300, 26, 30, None,
                 vec![heal(MaxHp, 0.2, SelfCast), status("dread", 80, AllEnemies)]),
-            ability("thorns_of_the_deep_wood", "THORNS OF THE DEEP WOOD!", 2, 330, 34, 45, Some(0.5),
+            ability("thorns_of_the_deep_wood", "THORNS OF THE DEEP WOOD!", 2, 330, 34, 45, Some(Injured),
                 vec![dmg(Attack, 1.5, Slash, AllEnemies), status("poison", 90, AllEnemies)]),
+            ability("the_court_rises", "The Court Rises!", 2, 200, 0, AFFLICTION_MIN_LEVEL, Some(Injured),
+                vec![status("hasted", 80, SelfCast), status("web", 60, SingleEnemy)]),
+            ability("winter_comes_to_court", "WINTER COMES TO THE COURT!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
+                vec![dmg(Magic, 1.6, Ice, AllEnemies), status("chill", 60, AllEnemies)]),
         ],
         // Unknown kinds fight with basic attacks only (still a full combatant).
         _ => vec![],
@@ -1063,6 +1107,27 @@ mod tests {
     ///
     /// The threshold is derived from balance rather than written down, so retuning where
     /// gatekeepers start retunes what a boss must be able to do when it gets there.
+    /// The rebuke ignores conditions, so an Extremis rebuke would fire the last stand at full
+    /// health; an Extremis heal would let a boss climb back out of it.
+    #[test]
+    fn every_boss_has_an_injured_and_an_extremis_skill() {
+        for (boss, _) in meld_proto::bosses::BOSSES {
+            let kit = creature_abilities(boss);
+            for when in [Injured, Extremis] {
+                assert!(kit.iter().any(|a| a.when == Some(when)), "{boss} has no {when:?} skill");
+            }
+            let rebuke = kit.iter().min_by_key(|a| a.weight).unwrap();
+            assert_ne!(rebuke.when, Some(Extremis), "{boss}'s rebuke is its last stand");
+            for a in kit.iter().filter(|a| a.when == Some(Extremis)) {
+                assert!(
+                    a.effects.iter().all(|e| e.effect_kind != AbilityEffectKind::Heal),
+                    "{boss}'s {} heals in Extremis",
+                    a.ability_kind
+                );
+            }
+        }
+    }
+
     #[test]
     fn every_boss_can_go_wide_at_the_level_a_gatekeeper_is_first_met() {
         let b = meld_balance::Balance::load_default().unwrap();
@@ -1079,7 +1144,7 @@ mod tests {
             assert!(
                 pool.iter().any(|a| a.reaches_the_whole_party()
                     && a.min_level <= first_gate
-                    && a.hp_threshold_pct.is_none()),
+                    && a.when.is_none()),
                 "{kind} cannot go wide at level {first_gate}, where the first gatekeeper \
                  stands - a raid tier has nothing to escalate"
             );

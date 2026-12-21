@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use meld_balance::Balance;
 use meld_proto::abilities::{
-    AbilityEffectKind, AbilityTarget, MonsterAbility, ScalingBase, StealTargetKind,
+    AbilityEffectKind, AbilityTarget, Condition, MonsterAbility, ScalingBase, StealTargetKind,
 };
 use meld_proto::common::Combatant as WireCombatant;
 use meld_proto::enums::{
@@ -115,6 +115,9 @@ pub struct Fighter {
     /// fighter takes `staggered_damage_mult` more from everything. Without it a knock buys
     /// only tempo, which is thin for an ability that could have been damage.
     pub staggered: bool,
+    /// The health shares under which a creature is Injured and then in Extremis (DG-37), set
+    /// by the battle for every creature; a hero has none.
+    pub condition_at: Option<(f64, f64)>,
     /// How many more of its own turns this fighter must take before its gauge can be knocked
     /// again. Set when a knock lands, decremented each time it acts.
     ///
@@ -398,6 +401,7 @@ impl Fighter {
             dodge: 0.0,
             undead_bane: 0.0,
             staggered: false,
+            condition_at: None,
             gauge_guard_turns: 0,
             snared_turns: 0,
             stagger_hold_until: 0,
@@ -464,6 +468,22 @@ impl Fighter {
     /// side), `boss:<key>` (FS-4 named-boss sprite/animation), `barrier:<n>`,
     /// `regen:<n>`, and (Psyker) `focus_slots:<n>` + `focus:<kind>:<stacks>` per
     /// Manifestation.
+    /// How hurt this creature is, read off its own health (DG-37).
+    pub fn condition(&self) -> Option<Condition> {
+        let (injured, extremis) = self.condition_at?;
+        if !self.alive || self.max_hp <= 0 {
+            return None;
+        }
+        let share = self.hp as f64 / self.max_hp as f64;
+        if share <= extremis {
+            Some(Condition::Extremis)
+        } else if share <= injured {
+            Some(Condition::Injured)
+        } else {
+            None
+        }
+    }
+
     fn build_wire_statuses(&self) -> Vec<String> {
         let mut v = Vec::new();
         if !self.class_key.is_empty() {
@@ -520,6 +540,9 @@ impl Fighter {
         // only infer from damage numbers.
         if self.staggered {
             v.push("staggered".to_string());
+        }
+        if let Some(c) = self.condition() {
+            v.push(c.token().to_string());
         }
         // A Snare drags the gauge for a counted number of turns rather than to a deadline, so
         // it cannot ride out on `timed_statuses` with the rest of the slows. It still has to
@@ -594,6 +617,7 @@ impl Fighter {
         self.adrenaline.hash(&mut h);
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
+        self.condition().hash(&mut h);
         self.snared_turns.hash(&mut h);
         self.streak.hash(&mut h);
         self.surged.hash(&mut h);
@@ -1044,6 +1068,7 @@ pub struct Battle {
     phoenix_guard_swell_drain: f64,
     gauge_guard_turns: u8,
     staggered_damage_mult: f64,
+    condition_at: (f64, f64),
     phoenix_guard_root_barrier_fraction: f64,
     phoenix_guard_shock_mult: f64,
     phoenix_guard_toll_mult: f64,
@@ -1281,6 +1306,10 @@ impl Battle {
         fighters.extend(enemies);
         for f in &mut fighters {
             f.alive = f.hp > 0;
+            if f.kind != CombatantKind::Player {
+                f.condition_at =
+                    Some((balance.battle.injured_hp_fraction, balance.battle.extremis_hp_fraction));
+            }
             f.base_atk = f.atk;
             // Heroes' basic attacks are typed by class (unless the builder
             // already set one); monsters get theirs from creature content.
@@ -1416,6 +1445,7 @@ impl Battle {
             phoenix_guard_undead_mult: balance.battle.phoenix_guard_undead_mult,
             gauge_guard_turns: balance.battle.gauge_guard_turns,
             staggered_damage_mult: balance.battle.staggered_damage_mult,
+            condition_at: (balance.battle.injured_hp_fraction, balance.battle.extremis_hp_fraction),
             phoenix_guard_vigil_barrier_fraction: balance
                 .battle
                 .phoenix_guard_vigil_barrier_fraction,
@@ -1513,6 +1543,9 @@ impl Battle {
             f.gauge = 0.0;
             f.awaiting = false;
             f.alive = f.hp > 0;
+            if f.kind != CombatantKind::Player {
+                f.condition_at = Some(self.condition_at);
+            }
             if f.kind == CombatantKind::Player && f.basic_attack_type == DamageType::None {
                 f.basic_attack_type = UNARMED_ATTACK_TYPE;
             }
@@ -5234,14 +5267,9 @@ impl Battle {
                 return self.begin_ability(actor_i, idx, events);
             }
         }
-        let (hp_pct, level, has_pool) = {
+        let (condition, level, has_pool) = {
             let f = &self.fighters[actor_i];
-            let pct = if f.max_hp > 0 {
-                f.hp as f64 / f.max_hp as f64
-            } else {
-                1.0
-            };
-            (pct, f.level, !f.abilities.is_empty())
+            (f.condition(), f.level, !f.abilities.is_empty())
         };
         if !has_pool {
             // No authored pool (unknown kind): the classic basic-attack turn.
@@ -5259,7 +5287,7 @@ impl Battle {
                         .copied()
                         .unwrap_or(0)
                         <= now
-                    && a.hp_threshold_pct.is_none_or(|t| hp_pct <= t)
+                    && a.when.is_none_or(|w| condition >= Some(w))
             })
             .map(|(idx, a)| {
                 let w = f64::from(a.weight.max(1));
@@ -8890,7 +8918,7 @@ mod tests {
             weight: 1,
             cooldown_ticks: 10_000,
             telegraph_ticks: 5,
-            hp_threshold_pct: None,
+            when: None,
             min_level: 1,
             effects: Vec::new(),
         };
@@ -10805,7 +10833,7 @@ mod tests {
             weight: 100_000, // overwhelms basic_attack_weight in the roll
             cooldown_ticks: 0,
             telegraph_ticks: telegraph,
-            hp_threshold_pct: None,
+            when: None,
             min_level: 1,
             effects: vec![],
         }
@@ -10866,7 +10894,7 @@ mod tests {
                 weight,
                 cooldown_ticks: 40,
                 telegraph_ticks: 0,
-                hp_threshold_pct: None,
+                when: None,
                 min_level: 1,
                 effects: vec![meld_proto::abilities::AbilityEffect {
                     effect_kind: meld_proto::abilities::AbilityEffectKind::Damage,
@@ -12706,7 +12734,7 @@ mod tests {
             weight: 100_000,
             cooldown_ticks: 0,
             telegraph_ticks: 0,
-            hp_threshold_pct: Some(0.5),
+            when: Some(Condition::Injured),
             min_level: 1,
             effects: vec![meld_proto::abilities::AbilityEffect {
                 effect_kind: AbilityEffectKind::Heal,
@@ -12733,6 +12761,60 @@ mod tests {
             BattleActionKind::Attack,
             "full-HP monster can't use its desperation heal"
         );
+    }
+
+    /// DG-37: a creature reads Injured at half health and Extremis at a tenth, says so on the
+    /// wire, and a hero never does.
+    #[test]
+    fn a_creature_is_injured_at_half_and_in_extremis_at_a_tenth() {
+        let b = balance();
+        let mut battle = Battle::new(
+            "b".into(),
+            EncounterClass::Standard,
+            vec![player("a", 1)],
+            vec![monster("m1", 1000, 1)],
+            &b,
+            42,
+        );
+        let m = battle.fighters.iter().position(|f| f.combatant_id == "m1").unwrap();
+        let a = battle.fighters.iter().position(|f| f.combatant_id == "a").unwrap();
+        let at = |battle: &mut Battle, hp: i32| {
+            battle.fighters[m].hp = hp;
+            (battle.fighters[m].condition(), battle.fighters[m].build_wire_statuses())
+        };
+        let injured = (b.battle.injured_hp_fraction * 1000.0) as i32;
+        let extremis = (b.battle.extremis_hp_fraction * 1000.0) as i32;
+        assert_eq!(at(&mut battle, injured + 1).0, None);
+        let (c, wire) = at(&mut battle, injured);
+        assert_eq!(c, Some(Condition::Injured));
+        assert!(wire.iter().any(|s| s == "injured") && !wire.iter().any(|s| s == "extremis"));
+        let (c, wire) = at(&mut battle, extremis);
+        assert_eq!(c, Some(Condition::Extremis));
+        assert!(wire.iter().any(|s| s == "extremis") && !wire.iter().any(|s| s == "injured"));
+        battle.fighters[a].hp = 1;
+        assert_eq!(battle.fighters[a].condition(), None, "a hero has no condition");
+    }
+
+    /// DG-37: an ability gated on Extremis stays out of the pool while the creature is only
+    /// Injured, and an Injured one stays in it once the creature is in Extremis.
+    #[test]
+    fn an_extremis_skill_waits_for_extremis() {
+        let b = balance();
+        let pick = |hp: i32, when: Condition| {
+            let mut m = monster("m1", 1000, 300);
+            m.hp = hp;
+            let mut nuke = spec_ability(0, vec![dmg_effect(1.0, DamageType::Fire)]);
+            nuke.when = Some(when);
+            m.abilities = vec![nuke];
+            let mut battle =
+                Battle::new("b".into(), EncounterClass::Standard, vec![player("a", 1)], vec![m], &b, 42);
+            run_until_monster_acts(&mut battle, 50).1[0].action
+        };
+        let injured = (b.battle.injured_hp_fraction * 1000.0) as i32;
+        let extremis = (b.battle.extremis_hp_fraction * 1000.0) as i32;
+        assert_eq!(pick(injured, Condition::Extremis), BattleActionKind::Attack);
+        assert_eq!(pick(extremis, Condition::Extremis), BattleActionKind::Skill);
+        assert_eq!(pick(extremis, Condition::Injured), BattleActionKind::Skill);
     }
 
     #[test]

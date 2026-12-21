@@ -354,6 +354,8 @@ pub struct Battle {
     pub gauge_guard_turns: u8,
     /// What a knocked-down fighter takes from everything until it is back up.
     pub staggered_damage_mult: f64,
+    pub injured_hp_fraction: f64,
+    pub extremis_hp_fraction: f64,
     pub phoenix_guard_vigil_barrier_fraction: f64,
     pub phoenix_guard_eradication_mult: f64,
     pub phoenix_guard_eradication_missing_bonus: f64,
