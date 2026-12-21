@@ -293,10 +293,15 @@ pub(crate) struct FirstRunDismissBtn;
 /// dismissed (button or Space/Enter/Escape) rather than timing out. `run_seen`
 /// and the C2S ack already happened at arm-time (`netglue.rs`'s `RunStarted`
 /// handler), so dismissing here only clears the local "show it" flag.
+///
+/// Not gated on a screen: a creature can open a fight while the card is still up, and the
+/// card must still close over the battle.
 pub(crate) fn first_run_popup(
     mut commands: Commands,
+    screen: Res<State<Screen>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut tutorial: ResMut<Tutorial>,
+    mut in_run: Local<bool>,
     dismiss_q: Query<(), (With<FirstRunDismissBtn>, Added<Pressed>)>,
     root_q: Query<Entity, With<FirstRunPopupRoot>>,
 ) {
@@ -304,6 +309,11 @@ pub(crate) fn first_run_popup(
     // onboarding. Nobody is at the keyboard to dismiss this card, so it sat over a third
     // of every captured frame for the whole demo/screenshot run.
     if crate::flags::autoplay_flag() || crate::flags::yard_preview_flag() {
+        tutorial.show_run_popup = false;
+    }
+    if popup_screen(screen.get()) {
+        *in_run = true;
+    } else if run_over(screen.get()) && std::mem::take(&mut *in_run) {
         tutorial.show_run_popup = false;
     }
     if !tutorial.show_run_popup {
@@ -323,7 +333,7 @@ pub(crate) fn first_run_popup(
         }
         return;
     }
-    if root_q.is_empty() {
+    if root_q.is_empty() && popup_screen(screen.get()) {
         commands
             .spawn((FirstRunPopupRoot, GlobalZIndex(1000), glass::scrim()))
             .with_children(|root| {
@@ -336,7 +346,7 @@ pub(crate) fn first_run_popup(
                             "Death is real, and it will happen. You lose this run's gear and level — never your account, classes, or Vault.",
                             "Every run starts fresh at hero level 1. What you loot from monsters is what keeps you alive further down.",
                             "New classes and party slots are earned permanently by playing — they're never lost to a bad run.",
-                            "Only what you get home is kept: stand at an extraction portal and press [E], or spend a Town Portal ([C], Map, Return to town). You start without one.",
+                            "Only what you get home is kept: walk onto a marked way out, the exit past a floor's boss or the door you came in by. No Town Portal works down here.",
                         ] {
                             p.spawn(glass::text(line, 14.0, glass::TEXT));
                         }
@@ -353,6 +363,37 @@ pub(crate) fn first_run_popup(
                         });
                     });
             });
+    }
+}
+
+/// Where the first-run card may stand: wherever the run it belongs to is on screen.
+fn popup_screen(screen: &Screen) -> bool {
+    matches!(screen, Screen::Overworld | Screen::Battle)
+}
+
+/// Back from the run the card belonged to: it goes, unread or not. Asked only on the way
+/// out of a run, since `run.started` can land while the city is still on screen.
+fn run_over(screen: &Screen) -> bool {
+    matches!(screen, Screen::City | Screen::Ended | Screen::Join | Screen::Lobby)
+}
+
+#[cfg(test)]
+mod first_run_tests {
+    use super::*;
+
+    /// A fight that opens under the card must not strand it there, and a run that ends
+    /// under it must take it down.
+    #[test]
+    fn the_first_run_card_outlives_a_fight_but_not_the_run() {
+        assert!(popup_screen(&Screen::Overworld));
+        assert!(popup_screen(&Screen::Battle), "a pack that reaches you mid-read opens a fight");
+        for gone in [Screen::City, Screen::Ended, Screen::Join, Screen::Lobby] {
+            assert!(!popup_screen(&gone) && run_over(&gone), "{gone:?} is no place for a dive's card");
+        }
+        assert!(
+            !popup_screen(&Screen::Descending) && !run_over(&Screen::Descending),
+            "the run starts under the descent screen: the card waits for it rather than going"
+        );
     }
 }
 

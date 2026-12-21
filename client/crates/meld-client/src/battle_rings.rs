@@ -208,7 +208,7 @@ pub(crate) struct FeetRing {
     /// `(heal, hit, barrier, flow)`.
     #[uniform(100)]
     pub(crate) pulse: Vec4,
-    /// `(front bearing in turns, _, _, _)` — where the camera-facing arc is on the torus's own
+    /// `(front bearing in turns, pool r, g, b)` — where the camera-facing arc is on the torus's own
     /// `u`. ⚠️ Handed in rather than read off the mesh: `u` starts wherever the generator began
     /// winding, and reading that seam instead is what put the pool behind the body once already.
     #[uniform(100)]
@@ -459,6 +459,24 @@ pub(crate) fn ring_follows_body<R: Component + AtTheFeetOf>(
 
 /// Drive every ring: its fill, the ghost trailing a hit, and whether this body is the one
 /// being asked for an order.
+/// A creature's condition is its pool's colour, never a word. `POOL_LIFE` mirrors the
+/// shader's `LIFE`.
+pub(crate) fn pool_rgb(statuses: &[String]) -> Vec3 {
+    use meld_proto::abilities::Condition;
+    let has = |c: Condition| statuses.iter().any(|s| s == c.token());
+    if has(Condition::Extremis) {
+        POOL_EXTREMIS
+    } else if has(Condition::Injured) {
+        POOL_INJURED
+    } else {
+        POOL_LIFE
+    }
+}
+
+pub(crate) const POOL_LIFE: Vec3 = Vec3::new(0.16, 0.86, 0.36);
+pub(crate) const POOL_INJURED: Vec3 = Vec3::new(0.95, 0.85, 0.18);
+pub(crate) const POOL_EXTREMIS: Vec3 = Vec3::new(1.0, 0.52, 0.08);
+
 pub(crate) fn drive_rings(
     time: Res<Time>,
     battle: Res<BattleData>,
@@ -546,6 +564,8 @@ pub(crate) fn drive_rings(
         // ⚠️ **THE TORUS'S `u = 0` IS WHEREVER ITS GENERATOR STARTED WINDING**, which has
         // nothing to do with the camera. Bevy winds it from +x, so the bearing of the viewer in
         // the ring's own frame is `atan2(dz, dx)` turned into turns.
+        let pool = pool_rgb(&c.statuses);
+        (mat.view.y, mat.view.z, mat.view.w) = (pool.x, pool.y, pool.z);
         if let Some(eye) = eye {
             let to_eye = eye - gt.translation();
             let turns = to_eye.z.atan2(to_eye.x) / std::f32::consts::TAU;
@@ -817,6 +837,22 @@ pub(crate) fn drive_resource_rings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DG-37's conditions are the pool's colour, never a word: green, yellow, orange.
+    #[test]
+    fn a_creatures_condition_is_the_colour_of_its_pool() {
+        let v = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(pool_rgb(&v(&[])), POOL_LIFE);
+        assert_eq!(pool_rgb(&v(&["injured"])), POOL_INJURED);
+        assert_eq!(pool_rgb(&v(&["extremis"])), POOL_EXTREMIS);
+        assert_eq!(pool_rgb(&v(&["injured", "extremis"])), POOL_EXTREMIS);
+        let shader = include_str!("../assets/shaders/feet_ring.wesl");
+        let l = POOL_LIFE;
+        assert!(
+            shader.contains(&format!("const LIFE: vec3<f32> = vec3<f32>({:.2}, {:.2}, {:.2});", l.x, l.y, l.z)),
+            "the healthy pool and the shader's LIFE have drifted apart"
+        );
+    }
 
     fn cv(id: &str, ally: bool, hp: i32, max: i32) -> CombatantView {
         CombatantView {
