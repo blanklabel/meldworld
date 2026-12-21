@@ -161,7 +161,7 @@ pub fn party_line(s: &State) -> String {
     let mut out = String::from("party:\n");
     for (i, h) in s.heroes.iter().enumerate() {
         out.push_str(&format!(
-            "  [{i}] {:<14} {:<14} L{:<4} {}/{} hp   str{} mnd{} dex{} wll{}\n",
+            "  [{i}] {:<14} {:<14} L{:<4} {}/{} hp   str{} mnd{} dex{} wll{}   xp {}/{}\n",
             h["name"].as_str().unwrap_or("?"),
             h["class_key"].as_str().unwrap_or("?"),
             h["level"].as_i64().unwrap_or(0),
@@ -171,6 +171,8 @@ pub fn party_line(s: &State) -> String {
             h["mnd"].as_i64().unwrap_or(0),
             h["dex"].as_i64().unwrap_or(0),
             h["wll"].as_i64().unwrap_or(0),
+            h["xp"].as_i64().unwrap_or(0),
+            h["xp_to_next"].as_i64().unwrap_or(0),
         ));
     }
     out
