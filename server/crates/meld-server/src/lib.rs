@@ -23,6 +23,11 @@ pub struct Built {
     pub db: Db,
 }
 
+/// The Apothecary's shelf, in display order: a heal, a Barrier, a Regen, a cure for dread,
+/// and a way home — what a player who died with nothing needs.
+pub(crate) const APOTHECARY_SHELF: &[&str] =
+    &["bloom_salve", "bulwark_tonic", "mending_draught", "clarity_draught", "town_portal"];
+
 /// Connect the DB, spawn the game loop, and assemble the combined router
 /// (`/v1/*` HTTP API + `/v1/realtime` WebSocket).
 pub async fn build(config: &Config) -> Result<Built, String> {
@@ -53,9 +58,7 @@ pub async fn build(config: &Config) -> Result<Built, String> {
         meld_forging_xp: balance.meld.forging_xp_per_craft,
         party_size_per_player: balance.battle.party_size_per_player as i32,
         balance: balance.clone(),
-        // The Apothecary's shelf, in display order: a heal, a Barrier, a Regen, and
-        // a way home — the four things a player who died with nothing needs.
-        shop_prices: ["bloom_salve", "bulwark_tonic", "mending_draught", "town_portal"]
+        shop_prices: APOTHECARY_SHELF
             .iter()
             .filter_map(|k| balance.consumable.price(k).map(|p| ((*k).to_string(), p)))
             .collect(),

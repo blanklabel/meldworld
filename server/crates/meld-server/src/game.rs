@@ -893,6 +893,19 @@ fn serialize_payload<M: Message>(m: &M) -> Arc<serde_json::value::RawValue> {
     Arc::from(serde_json::value::to_raw_value(m).expect("payload serializes"))
 }
 
+/// The grid `MELD_DELVE_FLOOR` names: `shop`, a grid index, or `d<N>`, the Nth floor of
+/// this run's draw.
+fn delve_floor_named(grids: &[meld_dungeon_content::Grid], want: &str) -> Option<usize> {
+    match want {
+        "shop" => grids.iter().position(|g| g.shop),
+        d if d.starts_with('d') => {
+            let depth = d[1..].parse::<usize>().ok()?.checked_sub(1)?;
+            (0..grids.len()).filter(|&f| !grids[f].shop && !grids[f].continues).nth(depth)
+        }
+        n => n.parse().ok().filter(|f: &usize| *f < grids.len()),
+    }
+}
+
 /// `first_unfinished` overrides the ask: a veteran who brings a new player along goes down
 /// the first delve with them.
 fn delve_to_enter(asked: Option<&str>, first_unfinished: bool) -> Option<String> {
@@ -3436,8 +3449,8 @@ impl WorldActor {
         let at = self.entrances.len() - 1;
         let _ = self.descend(first, at, Some(party));
         self.entrances.remove(at);
-        // `MELD_DELVE_FLOOR=<n>|shop` (DEV/QA): start on floor `n` (0-based), where its stair
-        // up arrives, or beside the vendor of the first shop floor.
+        // `MELD_DELVE_FLOOR` (DEV/QA): start where that floor's stair up arrives, or by the
+        // vendor of a shop; `:boss` starts beside its boss, to measure the fight alone.
         if let Ok(want) = std::env::var("MELD_DELVE_FLOOR") {
             self.drop_to_floor(party, &want);
         }
@@ -3447,18 +3460,20 @@ impl WorldActor {
         let Some((key, _)) = party.first().and_then(|p| self.dungeon_of(p)) else { return };
         let Some(d) = self.dungeons.get_mut(&key) else { return };
         let grids = &d.def().grids;
-        let floor = match want {
-            "shop" => grids.iter().position(|g| g.shop),
-            n => n.parse().ok().filter(|f: &usize| *f < grids.len()),
+        let (want, at_boss) = match want.strip_suffix(":boss") {
+            Some(w) => (w, true),
+            None => (want, false),
         };
-        let Some(floor) = floor else {
+        let Some(floor) = delve_floor_named(grids, want) else {
             tracing::warn!(want, "MELD_DELVE_FLOOR names no floor");
             return;
         };
         let here = |p: &&meld_dungeon_content::Placement| p.floor == floor;
         let vendor = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Vendor)));
         let stair = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Up));
+        let boss = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Boss { .. })));
         let pos = match (vendor, stair) {
+            _ if at_boss && boss.is_some() => boss.map(|b| meld_dungeon_run::cell_center(b.x - 2, b.y)).unwrap(),
             (Some(v), _) => meld_dungeon_run::cell_center(v.x, v.y + 1),
             (None, Some(s)) => meld_dungeon_run::cell_center(s.x, s.y),
             (None, None) => return,
@@ -7595,6 +7610,7 @@ impl GameState {
             // so the 3-salve starting kit measures an UNPREPARED party at the apex.
             ("bloom_salve", dev_potions().unwrap_or(self.balance.runs.starting_salves)),
             ("elixir", dev_potions().unwrap_or(self.balance.runs.starting_elixirs)),
+            ("clarity_draught", dev_potions().unwrap_or(0)),
         ];
         // `MELD_STOCK=<n>`: every structural material, n units each. Deliberately ALL of
         // them rather than one — the interesting question is whether each structure's row
@@ -18870,6 +18886,53 @@ mod delve_tests {
             let want = format!("boss:{boss}");
             assert!(foes.iter().any(|f| f.statuses.contains(&want)), "{id} on floor {floor}: no {want} in {foes:?}");
         }
+    }
+
+    /// DG-28: at 25% of a gatekeeper, Choirmother's Hymn mended as fast as a party at the
+    /// floor's level could hurt her.
+    #[test]
+    fn a_delve_boss_is_a_few_creatures_of_its_level() {
+        let b = Balance::load_default().unwrap();
+        let def = meld_dungeon_content::by_name("underfold").unwrap();
+        let creatures = |id: &str| match def.objects.get(id) {
+            Some(ObjectKind::Boss { hp_percent, .. }) => {
+                b.encounters.gatekeeper_hp_mult * f64::from(hp_percent.unwrap_or(100)) / 100.0
+            }
+            _ => panic!("{id} is not a boss"),
+        };
+        for id in ["B1", "B2", "B3", "B4"] {
+            let n = creatures(id);
+            assert!((2.0..=4.5).contains(&n), "{id} is {n:.1} creatures of its level");
+            assert!(creatures("B5") > n, "{id} outweighs the last boss");
+        }
+    }
+
+    /// DG-28: Choirmother's Choir dreads the whole party and nothing in her kit shakes it, so
+    /// the cure has to be something a delver can buy, in town and between floors.
+    #[test]
+    fn a_delver_can_buy_what_lifts_dread() {
+        use meld_proto::consumables::{consumable, ConsumableEffect};
+        let lifts = |k: &str| consumable(k).is_some_and(|c| matches!(c.effect, ConsumableEffect::Cleanse));
+        let b = Balance::load_default().unwrap();
+        let delve = &b.worldgen.delve_shop_stock;
+        assert!(delve.iter().any(|k| lifts(k) && b.consumable.price(k).is_some()), "{delve:?}");
+        assert!(crate::APOTHECARY_SHELF.iter().any(|k| lifts(k) && b.consumable.price(k).is_some()));
+    }
+
+    /// `MELD_DELVE_FLOOR=d<N>` is the Nth floor of the run's own draw, which a grid index
+    /// cannot promise once shops and lower levels are drawn in between.
+    #[test]
+    fn a_depth_names_a_floor_whatever_the_draw_put_between() {
+        let (w, key) = descend();
+        let grids = &w.dungeons[&key].def().grids;
+        let floors: Vec<usize> =
+            (1..=10).map(|n| delve_floor_named(grids, &format!("d{n}")).expect("ten floors")).collect();
+        assert!(floors.windows(2).all(|p| p[0] < p[1]), "{floors:?}");
+        assert!(floors.iter().all(|&f| !grids[f].shop && !grids[f].continues), "{floors:?}");
+        assert!(grids.iter().any(|g| g.shop) && grids.iter().any(|g| g.continues), "nothing drawn between");
+        assert_eq!(floors[9], grids.len() - 1, "the tenth is the last");
+        assert_eq!(delve_floor_named(grids, "d0"), None);
+        assert_eq!(delve_floor_named(grids, "d11"), None);
     }
 
     /// **EVERY CLASS CAN BE EARNED WITHOUT LEAVING DUNGEON MODE** (DG-23). The match has no

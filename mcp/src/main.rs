@@ -642,6 +642,11 @@ async fn play_out_battle(s: &Session, use_kit: bool, deadline: tokio::time::Inst
                     let mut poured: Option<String> = None;
                     let (action, skill, item) = match ord {
                         Order::Attack => ("attack", None, None),
+                        Order::Defend => ("defend", None, None),
+                        Order::Raise { skill, target } => {
+                            poured = Some(target);
+                            ("skill", Some(skill), None)
+                        }
                         Order::Drink { item, target } => {
                             poured = Some(target);
                             ("item", None, Some(item))
@@ -728,6 +733,8 @@ enum Order {
     /// ever drinks on the acting hero leaves heroes dying with full pouches, and makes
     /// stocking up worth nothing (measured: 8 potions each performed the same as 3).
     Drink { item: String, target: String },
+    Defend,
+    Raise { skill: String, target: String },
 }
 
 /// What this hero should do. Not a strategy — but it has to be competent enough that a
@@ -763,6 +770,23 @@ fn choose_order(
     // measured, that policy turned a victory with a hero standing into a defeat at 67%.
     // So: among the heroes actually in danger, pour it where the most HP comes back, and
     // never waste the overflow on someone barely scratched.
+    if let Some(down) = party.iter().find(|c| !c.alive()) {
+        for k in ["waking_salt", "quintessence"] {
+            if carrying(k) {
+                return Order::Drink { item: k.to_string(), target: down.id.clone() };
+            }
+        }
+        if let Some(sk) = owned.iter().find(|s| ["revitalize", "terras_gift", "second_life"].contains(&s.key) && !spent(s.key)) {
+            return Order::Raise { skill: sk.key.to_string(), target: down.id.clone() };
+        }
+    }
+    let dreaded = |c: &&&session::Comb| c.alive() && c.statuses.iter().any(|s| s == "dread");
+    if carrying("clarity_draught") {
+        if let Some(d) = party.iter().filter(|c| c.id == me.id).find(dreaded).or_else(|| party.iter().find(dreaded)) {
+            return Order::Drink { item: "clarity_draught".to_string(), target: d.id.clone() };
+        }
+    }
+
     const DANGER: f64 = 0.6;
     let restored = |c: &session::Comb| {
         (((c.max_hp as f64) * 0.4).round() as i32).min(c.max_hp - c.hp)
@@ -793,6 +817,21 @@ fn choose_order(
         {
             return Order::Skill(sk.key.to_string());
         }
+    }
+
+    // The server refuses an order on an enemy under `dread`, and the hero sits the turn out.
+    let unbanked = me.class == "hunter"
+        && tok("adrenaline:").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0)
+            < tok("adrenaline_max:").and_then(|v| v.parse().ok()).unwrap_or(100);
+    if me.statuses.iter().any(|s| s == "dread") {
+        return owned
+            .iter()
+            .filter(|_| !unbanked)
+            .filter(|s| matches!(s.target, Target::Ally | Target::Party | Target::Caster) && !spent(s.key))
+            .filter(|s| mends.get(s.key) != Some(&false))
+            .max_by_key(|s| (mends.get(s.key) == Some(&true), s.unlock))
+            .map(|s| Order::Skill(s.key.to_string()))
+            .unwrap_or(Order::Defend);
     }
 
     if me.class == "hunter" {
