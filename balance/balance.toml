@@ -1759,13 +1759,25 @@ delve_survive_wave_secs = 90
 delve_survive_wave_packs = 2
 delve_survive_pack_share = 0.15
 # DG-33 — a drawn delve stands this many shop floors between its floors, at gaps its seed
-# picks. A shop floor is safe: arriving rests the party (every hero to full, the fallen
-# raised), and its vendor sells `delve_shop_stock` for the chits the party carries, each
+# picks. A shop floor is safe: nothing on it fights, and its vendor rents an inn (DG-36,
+# below) and sells `delve_shop_stock` for the chits the party carries, each
 # `delve_shop_markup_per_depth` dearer than town per floor above it: a shop after the
 # second floor charges 1.5x, after the eighth 3x. [TUNABLE]
 delve_shop_floors = 3
 delve_shop_stock = ["bloom_salve", "bulwark_tonic", "mending_draught", "clarity_draught", "waking_salt", "town_portal"]
 delve_shop_markup_per_depth = 0.25
+# DG-36 — the shop floor no longer rests the party for nothing. Its vendor keeps an inn:
+# every hero to full and the fallen raised, for chits carried this dive. Priced off the
+# deepest monster level on the floor above, because a fight pays `chits_per_mlevel` per
+# level per creature: at 30 a level the inn costs about the chits of six fights on the
+# floor that wore the party down, whatever the depth. [TUNABLE]
+delve_inn_chits_per_level = 30.0
+# DG-36 — beating a floor pays each standing hero `delve_floor_clear_levels` of their next
+# level. On an escape floor the payout runs from `delve_floor_clear_escape_floor` of that,
+# for a party that made the way on as the clock ran out, to all of it for one that left at
+# once: the faster you are out, the more the floor pays. [TUNABLE]
+delve_floor_clear_levels = 1.5
+delve_floor_clear_escape_floor = 0.25
 # A delve's passages are five cells wide, so a fight starts from two cells off and a
 # monster in the middle of one cannot be walked round. Never through a wall. [TUNABLE]
 delve_fight_reach = 2

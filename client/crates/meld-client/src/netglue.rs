@@ -293,6 +293,7 @@ pub(crate) fn pump_net(
                     || g.reach_level.is_some()
                     || g.time_limit_ms.is_some()
                     || g.survive_ms.is_some()
+                    || g.packs_left.is_some()
                     || g.shop;
                 if dungeon_scene.goal.as_ref().is_some_and(|old| old.floor != g.floor) {
                     dungeon_scene.shop = None;

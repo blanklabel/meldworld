@@ -1326,6 +1326,14 @@ pub struct WorldGen {
     pub delve_shop_floors: u32,
     pub delve_shop_stock: Vec<String>,
     pub delve_shop_markup_per_depth: f64,
+    /// DG-36: a shop's inn rests the party for this many chits per level of the deepest
+    /// monster on the floor above it.
+    pub delve_inn_chits_per_level: f64,
+    /// DG-36: beating a floor pays every standing hero this share of their next level. An
+    /// escape floor pays `delve_floor_clear_escape_floor` of it for a party that made it
+    /// with no time to spare, rising to all of it for one that left at once.
+    pub delve_floor_clear_levels: f64,
+    pub delve_floor_clear_escape_floor: f64,
     /// A delve fight starts when a foe is within this many cells, with floor between.
     pub delve_fight_reach: i64,
     /// DG-19: how fast a delve pack wanders and chases, in cells a second.

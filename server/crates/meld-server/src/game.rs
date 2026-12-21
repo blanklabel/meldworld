@@ -3478,26 +3478,20 @@ impl WorldActor {
             (None, Some(s)) => meld_dungeon_run::cell_center(s.x, s.y),
             (None, None) => return,
         };
-        let mut rested = Vec::new();
         for pid in party {
             d.take_stair(pid, floor, pos);
-            if d.rest_on(pid, floor) {
-                rested.push(pid.clone());
-            }
             self.location.insert(pid.clone(), Location::InDungeon { key, floor });
-        }
-        for pid in rested {
-            let _ = self.rest_party(&pid);
         }
     }
 
-    /// The lowest level among `pid`'s heroes, which a `reach_level` goal reads.
+    /// The highest level among `pid`'s heroes, which a `reach_level` goal reads: one hero
+    /// at the level opens the way on (DG-36).
     fn party_floor_level(&self, pid: &str) -> u32 {
         let Some(r) = self.run.runs.iter().find(|r| r.player_id == pid) else { return 0 };
         let slots = self.party_classes.get(pid).map_or(1, |c| c.len().max(1));
         (0..slots)
             .map(|i| r.hero_levels.get(i).copied().unwrap_or(r.start_level).max(1) as u32)
-            .min()
+            .max()
             .unwrap_or(1)
     }
 
@@ -3588,15 +3582,19 @@ impl WorldActor {
                 let r = self.run.runs.iter().find(|r| r.player_id == pid)?;
                 let names = self.hero_names.get(pid);
                 let slots = self.party_classes.get(pid).map_or(1, |c| c.len().max(1));
-                (0..slots)
-                    .filter_map(|i| {
-                        let level = r.hero_levels.get(i).copied().unwrap_or(r.start_level).max(1) as u32;
+                let nearest = (0..slots)
+                    .map(|i| (i, r.hero_levels.get(i).copied().unwrap_or(r.start_level).max(1) as u32))
+                    .max_by_key(|&(i, level)| (level, std::cmp::Reverse(i)));
+                nearest
+                    .filter(|&(_, level)| level < want)
+                    .map(|(i, level)| {
                         let name = names
                             .and_then(|n| n.get(i))
                             .cloned()
                             .unwrap_or_else(|| format!("Hero {}", i + 1));
-                        (level < want).then(|| (name, want - level))
+                        (name, want - level)
                     })
+                    .into_iter()
                     .collect()
             }
             None => Vec::new(),
@@ -3606,6 +3604,7 @@ impl WorldActor {
             boss_beaten: goals.beat_boss.then(|| d.bosses_beaten(floor)),
             reach_level: goals.reach_level,
             survive_ms: goals.survive.map(|s| u64::from(s) * 1000),
+            packs_left: goals.clear.then(|| d.packs_left(floor) as u32),
             short,
             time_limit_ms: goals.time_limit.map(|s| u64::from(s) * 1000),
             remaining_ms: d.clock_left(floor, now, tick_ms).map(|t| t * tick_ms),
@@ -3951,8 +3950,8 @@ impl WorldActor {
         if exiting {
             return self.exit_dungeon(pid, key);
         }
-        if final_floor != floor && self.dungeons.get_mut(&key).is_some_and(|d| d.rest_on(pid, final_floor)) {
-            return self.rest_party(pid);
+        if self.dungeons.get_mut(&key).is_some_and(|d| d.def().delve && d.clears_floor(pid, floor, final_floor)) {
+            return self.pay_floor_clear(pid, key, floor);
         }
         // DG-3b(3/n): entering the boss's cell starts the boss fight (once, until
         // it's dead — its gated chest unlocks on victory). Guarded to cell-entry.
@@ -4069,8 +4068,62 @@ impl WorldActor {
         Vec::new()
     }
 
-    /// A shop floor rests the party that reaches it (DG-33, CANON D27): every hero back to
-    /// full, the fallen raised, whatever had hold of them gone.
+    /// Beating a delve floor pays every standing hero a share of their next level (DG-36,
+    /// CANON D27). An escape floor pays more the more of its clock was left.
+    fn pay_floor_clear(&mut self, pid: &str, key: u64, floor: usize) -> Vec<Outgoing> {
+        let tick_ms = self.balance.battle.tick_ms.max(1);
+        let w = &self.balance.worldgen;
+        let Some(d) = self.dungeons.get(&key) else { return Vec::new() };
+        let goals = d.def().floor_goals(floor);
+        let speed = match (goals.time_limit, d.clock_left(floor, self.tick_count, tick_ms)) {
+            (Some(secs), Some(left)) => {
+                let limit = (u64::from(secs) * 1000).div_ceil(tick_ms).max(1);
+                let base = w.delve_floor_clear_escape_floor.clamp(0.0, 1.0);
+                base + (1.0 - base) * (left as f64 / limit as f64).clamp(0.0, 1.0)
+            }
+            _ => 1.0,
+        };
+        let share = w.delve_floor_clear_levels * speed;
+        let standing: Vec<usize> = match self.hero_hp.get(pid) {
+            Some(hp) => (0..hp.len()).filter(|&i| hp[i] > 0).collect(),
+            None => (0..self.party_classes.get(pid).map_or(1, |c| c.len().max(1))).collect(),
+        };
+        let size = self.party_classes.get(pid).map_or(1, |c| c.len().max(1));
+        let balance = self.balance.clone();
+        let Some(r) = self.run.runs.iter_mut().find(|r| r.player_id == pid) else { return Vec::new() };
+        let old = r.run_level;
+        let mut raised = Vec::new();
+        for slot in standing {
+            let before = r.hero_level(slot);
+            let xp = (meld_run::xp_to_next(before, &balance) as f64 * share).round() as i64;
+            if r.award_hero_xp(slot, 1, size, xp, &balance) > 0 {
+                raised.push((slot, before, r.hero_level(slot)));
+            }
+        }
+        let new = r.run_level;
+        for &(slot, _, _) in &raised {
+            self.cure_on_level_up(pid, slot);
+        }
+        let mut out = Vec::new();
+        if !raised.is_empty() {
+            let heroes = self.hero_level_ups(pid, &raised);
+            out.push(out_msg(pid, &wr::LevelUp { new_run_level: new, levels_gained: new - old, heroes }));
+        }
+        let (synergies, combos) = self.party_depth(pid);
+        out.push(out_msg(
+            pid,
+            &wr::Party {
+                heroes: self.party_views(pid),
+                synergies,
+                combos,
+                abilities: self.party_ability_views(pid),
+            },
+        ));
+        out
+    }
+
+    /// A delve shop's inn rests the party that pays for it (DG-36, CANON D27): every hero
+    /// back to full, the fallen raised, whatever had hold of them gone.
     fn rest_party(&mut self, pid: &str) -> Vec<Outgoing> {
         let full: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
         self.hero_hp.insert(pid.to_string(), full);
@@ -4115,16 +4168,29 @@ impl WorldActor {
             return vec![error(pid, ErrorCode::OutOfRange, "No vendor in reach.", Some(seq))];
         };
         let markup = 1.0 + w.delve_shop_markup_per_depth * d.depth_of_shop(p.floor) as f64;
-        let rows: Vec<wr::ShopRow> = w
-            .delve_shop_stock
-            .iter()
-            .filter_map(|k| {
+        let deepest = d.def().grids[..p.floor].iter().rev().find_map(|g| g.levels).map_or(1, |[_, hi]| hi);
+        let inn = (w.delve_inn_chits_per_level * f64::from(deepest)).round().max(1.0) as i64;
+        let rows: Vec<wr::ShopRow> = std::iter::once(wr::ShopRow { item_kind: wr::INN_REST.to_string(), price: inn })
+            .chain(w.delve_shop_stock.iter().filter_map(|k| {
                 let price = (self.balance.consumable.price(k)? as f64 * markup).round() as i64;
                 Some(wr::ShopRow { item_kind: k.clone(), price })
-            })
+            }))
             .collect();
         let mut out = Vec::new();
-        if let Some(kind) = req.item_kind {
+        if req.item_kind.as_deref() == Some(wr::INN_REST) {
+            let Some(r) = self.run.run_mut(pid) else {
+                return vec![error(pid, ErrorCode::InvalidState, "Not in a run.", Some(seq))];
+            };
+            if r.chits < inn {
+                return vec![error(pid, ErrorCode::InvalidState, "Not enough chits.", Some(seq))];
+            }
+            r.chits -= inn;
+            out.push(out_msg(
+                pid,
+                &wr::BackpackUpdate { changes: Vec::new(), chits_delta: -inn, gear_added: Vec::new() },
+            ));
+            out.extend(self.rest_party(pid));
+        } else if let Some(kind) = req.item_kind {
             let Some(row) = rows.iter().find(|r| r.item_kind == kind) else {
                 return vec![error(pid, ErrorCode::NotFound, "Not for sale here.", Some(seq))];
             };
@@ -19092,25 +19158,88 @@ grid = """
         w.dungeon_move("p1", &intent)
     }
 
-    /// DG-33: reaching a shop floor rests the party once: everyone full, the fallen up,
-    /// afflictions gone.
+    /// DG-36: beating a floor pays each standing hero a share of their next level, once,
+    /// and reaching the shop below it rests nobody for free.
     #[test]
-    fn a_shop_floor_rests_the_party_that_reaches_it() {
+    fn beating_a_floor_pays_its_standing_heroes_once() {
         let (mut w, key) = above_a_shop();
+        let r = w.run.run_mut("p1").expect("run");
+        (r.hero_levels, r.hero_xp) = (vec![5; 4], vec![0; 4]);
         w.hero_hp.insert("p1".into(), vec![0, 1, 1, 1]);
-        w.hero_afflictions.insert("p1".into(), vec![vec!["poison".into()], vec![], vec![], vec![]]);
         let out = step_east(&mut w, key, 0, 4, 1);
         assert_eq!(w.dungeon_of("p1"), Some((key, 1)), "down the stair");
         assert!(out.iter().any(|o| o.msg_type == wr::Party::TYPE), "the roster says so");
-        let full: Vec<i32> = w.party_views("p1").iter().map(|h| h.max_hp).collect();
-        assert_eq!(w.hero_hp["p1"], full);
-        assert!(!w.hero_afflictions.contains_key("p1"));
-        assert!(w.floor_goal_of("p1", 1, 100).is_some_and(|g| g.shop && g.way_on_open));
-        w.hero_hp.insert("p1".into(), vec![1; 4]);
+        assert_eq!(w.hero_hp["p1"], vec![0, 1, 1, 1], "a shop floor no longer rests for free");
+        let share = w.balance.worldgen.delve_floor_clear_levels;
+        let r = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
+        assert_eq!((r.hero_levels[0], r.hero_xp[0]), (5, 0), "the fallen earn nothing");
+        let paid = |i: usize| xp_total(r.hero_levels[i], r.hero_xp[i], &w.balance) - xp_total(5, 0, &w.balance);
+        let want = (meld_run::xp_to_next(5, &w.balance) as f64 * share).round() as i64;
+        assert!((1..4).all(|i| paid(i) == want), "each standing hero gets {share} of a level");
+        let before = r.hero_xp.clone();
         let _ = step_east(&mut w, key, 0, 4, 1);
-        assert_eq!(w.hero_hp["p1"], vec![1; 4], "a shop rests a party once");
+        let r = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
+        assert_eq!(r.hero_xp, before, "a floor pays once");
     }
 
+    fn xp_total(level: i32, xp: i64, b: &meld_balance::Balance) -> i64 {
+        meld_run::xp_total_to_level(level, b) + xp
+    }
+
+    /// DG-36: an escape floor pays more the more of its clock was left.
+    #[test]
+    fn a_faster_escape_pays_more() {
+        let pay_after = |secs_used: u64| -> i64 {
+            let (mut w, key) = descend();
+            let src = r#"
+name = "escapetest"
+biome = "forest"
+delve = true
+[legend]
+A = "stair S1 down"
+J = "stair S1 up"
+[[floor]]
+levels = [1, 10]
+time_limit = 100
+grid = """
+#######
+#>..A.#
+#######
+"""
+[[floor]]
+levels = [11, 20]
+grid = """
+#######
+#J...<#
+#######
+"""
+"#;
+            let def: &'static meld_dungeon_content::DungeonDef =
+                Box::leak(Box::new(meld_dungeon_content::parse_and_validate(src).expect("valid")));
+            let mut d = DungeonInstance::new(key, def, 0, 0);
+            d.enter("p1");
+            w.dungeons.insert(key, d);
+            w.location.insert("p1".into(), Location::InDungeon { key, floor: 0 });
+            let r = w.run.run_mut("p1").expect("run");
+            (r.hero_levels, r.hero_xp) = (vec![5; 4], vec![0; 4]);
+            w.hero_hp.insert("p1".into(), vec![1; 4]);
+            let per_sec = 1000 / w.balance.battle.tick_ms.max(1);
+            let _ = w.dungeons.get_mut(&key).unwrap().tick_floor_clocks(0, w.balance.battle.tick_ms);
+            w.tick_count = secs_used * per_sec;
+            let _ = step_east(&mut w, key, 0, 4, 1);
+            let r = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
+            xp_total(r.hero_levels[0], r.hero_xp[0], &w.balance)
+        };
+        let (fast, slow, last) = (pay_after(0), pay_after(50), pay_after(100));
+        assert!(fast > slow && slow > last, "{fast} > {slow} > {last}");
+        let b = meld_balance::Balance::load_default().expect("balance");
+        let base = xp_total(5, 0, &b);
+        let full = (fast - base) as f64;
+        let floor = (last - base) as f64 / full;
+        assert!((floor - b.worldgen.delve_floor_clear_escape_floor).abs() < 0.01, "made it on the bell: {floor}");
+    }
+
+    /// DG-36: the inn rests the party for chits, priced off the floor above.
     /// DG-35: on a level above a floor's last, the HUD shows the floor's goal and clock,
     /// which level this is, and one floor number for the whole floor.
     #[test]
@@ -19170,6 +19299,29 @@ grid = """
         assert_eq!((scene.number, scene.level, scene.levels), (1, 2, 2));
     }
 
+    #[test]
+    fn the_inn_rests_the_party_for_chits() {
+        let (mut w, key) = above_a_shop();
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, meld_dungeon_run::cell_center(2, 1));
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: 1 });
+        w.hero_hp.insert("p1".into(), vec![0, 1, 1, 1]);
+        w.hero_afflictions.insert("p1".into(), vec![vec!["poison".into()], vec![], vec![], vec![]]);
+        let price = (w.balance.worldgen.delve_inn_chits_per_level * 10.0).round() as i64;
+        let rest = wr::Shop { entity_id: "dvendor-V1".into(), item_kind: Some(wr::INN_REST.into()), quantity: 1 };
+        w.run.run_mut("p1").expect("run").chits = price - 1;
+        let broke = w.dungeon_shop("p1", rest.clone(), 1);
+        assert!(broke.iter().all(|o| o.msg_type != wr::Party::TYPE), "refused");
+        assert_eq!(w.hero_hp["p1"], vec![0, 1, 1, 1], "no rest on credit");
+        w.run.run_mut("p1").expect("run").chits = price + 5;
+        let out = w.dungeon_shop("p1", rest, 2);
+        assert!(out.iter().any(|o| o.msg_type == wr::Party::TYPE), "the roster says so");
+        let full: Vec<i32> = w.party_views("p1").iter().map(|h| h.max_hp).collect();
+        assert_eq!(w.hero_hp["p1"], full, "everyone full, the fallen raised");
+        assert!(!w.hero_afflictions.contains_key("p1"));
+        assert_eq!(w.run.run_mut("p1").unwrap().chits, 5);
+        assert!(w.run.run_mut("p1").unwrap().backpack.iter().all(|i| i.item_kind != wr::INN_REST));
+    }
+
     /// DG-33: the vendor sells for the chits carried this dive, dearer with depth.
     #[test]
     fn the_vendor_sells_for_chits_carried_this_dive() {
@@ -19187,7 +19339,8 @@ grid = """
             serde_json::from_str(o.payload.get()).expect("a shop stock")
         };
         let stock = stock_of(&w.dungeon_shop("p1", ask(None, 1), 1));
-        assert_eq!(stock.rows.len(), w.balance.worldgen.delve_shop_stock.len());
+        assert_eq!(stock.rows.len(), w.balance.worldgen.delve_shop_stock.len() + 1, "the inn and the stock");
+        assert_eq!(stock.rows[0].item_kind, wr::INN_REST);
         let markup = 1.0 + w.balance.worldgen.delve_shop_markup_per_depth;
         let salve = stock.rows.iter().find(|r| r.item_kind == "bloom_salve").expect("salve");
         let town = w.balance.consumable.price("bloom_salve").unwrap();
@@ -19245,20 +19398,22 @@ grid = """
         assert!(!w.run_ended("p1") && effects.is_empty(), "a hold that runs out is not a TPK");
     }
 
-    /// DG-13: a level goal reads the party's LOWEST hero, and names who is short.
+    /// DG-36: a level goal opens once ONE hero reaches it, and until then names the hero
+    /// nearest it.
     #[test]
-    fn a_level_goal_reads_the_lowest_hero() {
+    fn a_level_goal_opens_on_one_hero() {
         let (mut w, key) = inside("reach_level = 30");
-        w.run.run_mut("p1").expect("run").hero_levels = vec![30, 31, 30, 29];
+        w.run.run_mut("p1").expect("run").hero_levels = vec![27, 28, 26, 28];
         let mut effects = Vec::new();
         let _ = w.tick_floor_goals(1, &mut effects);
-        assert!(!w.dungeons[&key].way_on_open("p1", 0), "one hero is a level short");
+        assert!(!w.dungeons[&key].way_on_open("p1", 0), "nobody is there yet");
         let goal = w.floor_goal_of("p1", 1, 100).expect("a goal");
-        assert_eq!(goal.short.len(), 1);
-        assert_eq!(goal.short[0].1, 1);
+        assert_eq!(goal.short.len(), 1, "only the hero nearest it");
+        assert_eq!(goal.short[0].1, 2);
         w.run.run_mut("p1").expect("run").hero_levels[3] = 30;
         let _ = w.tick_floor_goals(2, &mut effects);
-        assert!(w.dungeons[&key].way_on_open("p1", 0));
+        assert!(w.dungeons[&key].way_on_open("p1", 0), "one hero at the level is enough");
+        assert!(w.floor_goal_of("p1", 2, 100).expect("a goal").short.is_empty());
     }
 
     /// DG-13: the Underfold's boss floors keep their stair down shut until the boss falls.

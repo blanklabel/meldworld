@@ -711,10 +711,13 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                 goal.push(format!("boss {}", if b { "beaten" } else { "standing" }));
             }
             if let Some(l) = p["reach_level"].as_u64() {
-                goal.push(format!("reach level {l}"));
+                goal.push(format!("reach level {l} (one hero)"));
+            }
+            if let Some(n) = p["packs_left"].as_u64() {
+                goal.push(format!("clear the floor: {n} packs left"));
             }
             if p["shop"].as_bool() == Some(true) {
-                goal.push("a SHOP: the party rested; interact shop at the vendor".to_string());
+                goal.push("a SHOP: interact shop at the vendor to rest at the inn (inn_rest) or buy".to_string());
             }
             let hold = p["survive_ms"].is_u64();
             if let Some(ms) = p["remaining_ms"].as_u64() {
