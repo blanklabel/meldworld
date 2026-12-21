@@ -308,7 +308,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
         "choirmother" => vec![
             ability("discordant_note", "Discordant Note!", 3, 40, 0, 1, None,
                 vec![dmg(Magic, 0.9, Mind, SingleEnemy)]),
-            ability("mournful_hymn", "Mournful Hymn!", 2, 160, 0, 6, None,
+            ability("mournful_hymn", "Mournful Hymn!", 2, 160, 0, 6, Some(0.5),
                 vec![heal(MaxHp, 0.2, SelfCast), status("resolve", 80, SelfCast)]),
             ability("choir_of_the_lost", "CHOIR OF THE LOST!", 2, 260, 24, 12, None,
                 vec![dmg(Magic, 1.1, Mind, AllEnemies), status("dread", 60, AllEnemies)]),
