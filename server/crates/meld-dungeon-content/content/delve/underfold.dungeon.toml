@@ -1137,21 +1137,27 @@ grid = """
                                                                                                                          
 """
 
+# A middle boss is 18% of an overworld gatekeeper, about four creatures of its level. At
+# 25% a boss that mends a share of itself outlasts a party at its floor's level (DG-28).
 [boss.B1]
 sprite = "ironmaw"
 on_enter_spawn = true
+hp_percent = 18
 
 [boss.B2]
 sprite = "choirmother"
 on_enter_spawn = true
+hp_percent = 18
 
 [boss.B3]
 sprite = "weepingcolossus"
 on_enter_spawn = true
+hp_percent = 18
 
 [boss.B4]
 sprite = "hollowbishop"
 on_enter_spawn = true
+hp_percent = 18
 
 [boss.B5]
 sprite = "ashenleviathan"

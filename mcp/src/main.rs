@@ -642,6 +642,7 @@ async fn play_out_battle(s: &Session, use_kit: bool, deadline: tokio::time::Inst
                     let mut poured: Option<String> = None;
                     let (action, skill, item) = match ord {
                         Order::Attack => ("attack", None, None),
+                        Order::Defend => ("defend", None, None),
                         Order::Drink { item, target } => {
                             poured = Some(target);
                             ("item", None, Some(item))
@@ -728,6 +729,7 @@ enum Order {
     /// ever drinks on the acting hero leaves heroes dying with full pouches, and makes
     /// stocking up worth nothing (measured: 8 potions each performed the same as 3).
     Drink { item: String, target: String },
+    Defend,
 }
 
 /// What this hero should do. Not a strategy — but it has to be competent enough that a
@@ -793,6 +795,21 @@ fn choose_order(
         {
             return Order::Skill(sk.key.to_string());
         }
+    }
+
+    // The server refuses an order on an enemy under `dread`, and the hero sits the turn out.
+    let unbanked = me.class == "hunter"
+        && tok("adrenaline:").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0)
+            < tok("adrenaline_max:").and_then(|v| v.parse().ok()).unwrap_or(100);
+    if me.statuses.iter().any(|s| s == "dread") {
+        return owned
+            .iter()
+            .filter(|_| !unbanked)
+            .filter(|s| matches!(s.target, Target::Ally | Target::Party | Target::Caster) && !spent(s.key))
+            .filter(|s| mends.get(s.key) != Some(&false))
+            .max_by_key(|s| (mends.get(s.key) == Some(&true), s.unlock))
+            .map(|s| Order::Skill(s.key.to_string()))
+            .unwrap_or(Order::Defend);
     }
 
     if me.class == "hunter" {
