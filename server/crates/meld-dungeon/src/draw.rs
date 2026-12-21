@@ -46,13 +46,14 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// belong to the depth, and so does the XP the depth pays: a floor with fewer monsters
 /// pays more for each. Everything else comes with the floor. A boss floor keeps
 /// `beat_boss`; every other floor draws an escape clock, a level gate or a hold. A shop
-/// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors.
+/// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors. A
+/// floor of several levels (DG-35) moves as one and is judged at its last level.
 pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
-    let floors: Vec<usize> = (0..def.grids.len()).filter(|f| !def.grids[*f].shop).collect();
+    let floors: Vec<usize> = (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues).collect();
     let shop = (0..def.grids.len()).find(|f| def.grids[*f].shop);
     let n = floors.len();
     let mut rng = seed ^ 0xD27D_27D2_7D27_D27D;
-    let is_boss = |f: usize| def.bosses_on(f).next().is_some();
+    let is_boss = |f: usize| def.floor_span(f).any(|g| def.bosses_on(g).next().is_some());
     let mut order = floors.clone();
     if n > 2 {
         for boss in [true, false] {
@@ -70,7 +71,7 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
 
     let mut seq: Vec<(usize, Option<usize>)> = Vec::new();
     for (depth, &from) in order.iter().enumerate() {
-        seq.push((from, Some(depth)));
+        seq.extend(def.floor_span(from).map(|level| (level, Some(depth))));
         if let Some(shop) = shop.filter(|_| gaps.contains(&depth)) {
             seq.push((shop, None));
         }
@@ -85,7 +86,7 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
                 let at = floors[depth];
                 g.levels = def.grids[at].levels;
                 g.xp_percent = def.grids[at].xp_percent.map(|pct| {
-                    let (want, have) = (bodies(def, at), bodies(def, from));
+                    let (want, have) = (floor_bodies(def, at), floor_bodies(def, from));
                     if have == 0 {
                         pct
                     } else {
@@ -146,6 +147,10 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
         if depth.is_none() || out.bosses_on(at).next().is_some() {
             continue;
         }
+        if out.grids.get(at + 1).is_some_and(|g| g.continues) {
+            out.grids[at].goals = FloorGoals::default();
+            continue;
+        }
         let roll = splitmix64(&mut rng) % 3;
         let level = out.grids[at].levels.map(|[lo, hi]| {
             lo + ((hi.saturating_sub(lo)) as f64 * rules.reach_level_share).round() as u32
@@ -197,6 +202,11 @@ fn draw_bosses(d: &mut DungeonDef, seed: u64) {
     }
 }
 
+/// How many monsters fight across every level of the floor `grid` belongs to.
+fn floor_bodies(d: &DungeonDef, grid: usize) -> u32 {
+    d.floor_span(grid).map(|level| bodies(d, level)).sum()
+}
+
 /// How many monsters fight on `floor`, which is what its XP is paid against.
 fn bodies(d: &DungeonDef, floor: usize) -> u32 {
     d.placements
@@ -217,9 +227,16 @@ fn spawns(d: &DungeonDef, floor: usize) -> usize {
         .count()
 }
 
+/// The escape clock for the floor `floor` is the last level of: it runs from the floor's
+/// first level, so it allows for the walk and the packs of every level.
 fn escape_limit(d: &DungeonDef, floor: usize, rules: &DrawRules) -> Option<u32> {
-    let walk = fastest_walk(d, floor)? as f64 / rules.tiles_per_sec.max(f64::EPSILON);
-    Some((walk * rules.escape_walk_mult + spawns(d, floor) as f64 * rules.escape_secs_per_pack).ceil() as u32)
+    let (mut cells, mut packs) = (0, 0);
+    for level in d.floor_span(floor) {
+        cells += fastest_walk(d, level)?;
+        packs += spawns(d, level);
+    }
+    let walk = cells as f64 / rules.tiles_per_sec.max(f64::EPSILON);
+    Some((walk * rules.escape_walk_mult + packs as f64 * rules.escape_secs_per_pack).ceil() as u32)
 }
 
 /// A hold long enough for its waves to send `survive_pack_share` of `packs`.

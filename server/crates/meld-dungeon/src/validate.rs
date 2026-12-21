@@ -25,6 +25,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     goals(d, &mut errs);
     boss_tiers(d, &mut errs);
     shops(d, &mut errs);
+    floor_levels(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -120,6 +121,21 @@ fn shops(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
             d.placements.iter().any(|p| p.floor == floor && matches!(d.objects.get(&p.id), Some(ObjectKind::Vendor)));
         if !vendors {
             errs.push(bad("a shop floor needs a vendor"));
+        }
+    }
+}
+
+/// DG-35: a floor of several levels is judged at its last, so the levels above it carry
+/// no goal and no boss, and a shop is a stop of its own rather than a level of a floor.
+fn floor_levels(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for (floor, g) in d.grids.iter().enumerate() {
+        let bad = |reason: &str| DungeonError::BadLevel { floor, reason: reason.into() };
+        let below = d.grids.get(floor + 1).is_some_and(|n| n.continues);
+        if g.continues && (floor == 0 || g.shop || d.grids[floor - 1].shop) {
+            errs.push(bad("only a floor's lower levels continue it, and a shop is never one"));
+        }
+        if below && (g.goals.any() || d.bosses_on(floor).next().is_some()) {
+            errs.push(bad("a floor's goal and boss stand on its last level"));
         }
     }
 }

@@ -704,6 +704,61 @@ grid = """
         assert!(!d.is_way_on(0, 1, 1), "the entrance is the way back");
     }
 
+    /// Three grids, the middle one a lower level of the first (DG-35). `FIRST`, `SECOND`
+    /// and `THIRD` stand for each grid's extra keys.
+    const LEVELS: &str = r#"
+name = "levels"
+biome = "forest"
+[legend]
+s = "stair S1 down"
+w = "stair S1 up"
+t = "stair S2 down"
+u = "stair S2 up"
+[[floor]]
+FIRST
+grid = """
+#######
+#>...s#
+#######
+"""
+[[floor]]
+SECOND
+grid = """
+#######
+#w...t#
+#######
+"""
+[[floor]]
+THIRD
+grid = """
+#######
+#u...<#
+#######
+"""
+"#;
+
+    fn levels_with(first: &str, second: &str, third: &str) -> Result<DungeonDef, Vec<DungeonError>> {
+        parse_and_validate(&LEVELS.replace("FIRST", first).replace("SECOND", second).replace("THIRD", third))
+    }
+
+    #[test]
+    fn a_floor_of_several_levels_is_judged_at_its_last() {
+        let d = levels_with("", "continues = true\ntime_limit = 60", "").unwrap();
+        assert_eq!(d.floor_span(0), 0..=1);
+        assert_eq!(d.floor_span(1), 0..=1);
+        assert_eq!(d.floor_span(2), 2..=2);
+        assert_eq!(d.last_level(0), 1);
+        assert_eq!(d.place_of(0), (1, 1, 2));
+        assert_eq!(d.place_of(1), (1, 2, 2));
+        assert_eq!(d.place_of(2), (2, 1, 1));
+        let refused = |r: Result<DungeonDef, Vec<DungeonError>>| {
+            r.unwrap_err().iter().any(|e| matches!(e, DungeonError::BadLevel { .. }))
+        };
+        assert!(refused(levels_with("continues = true", "", "")), "the first grid continues nothing");
+        assert!(refused(levels_with("time_limit = 60", "continues = true", "")), "a goal above the last level");
+        assert!(refused(levels_with("", "shop = true\ncontinues = true", "")), "a shop is never a level");
+    }
+
     #[test]
     fn a_goal_that_cannot_be_met_is_refused() {
         let no_boss = GOAL_FLOOR.replace("b...<", "....<").replace("GOALS", "beat_boss = true");

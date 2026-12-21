@@ -791,7 +791,7 @@ pub enum ServerMsg {
     /// DG-6b: the client's cue to re-skin the environment as a secluded dungeon
     /// (`active`) — theme + play-area bounds drive the client-only enclosure — or to
     /// restore the overworld look (`!active`). Purely presentational.
-    DungeonScene { active: bool, theme: String, floor: u32, width: u32, height: u32, delve: bool },
+    DungeonScene { active: bool, theme: String, floor: u32, width: u32, height: u32, delve: bool, place: (u32, u32, u32) },
     /// DG-13: the delve floor's goals and how far along they are.
     FloorGoal(ww::FloorGoal),
     DelveShop(wr::ShopStock),
@@ -3339,6 +3339,7 @@ impl Inner {
                         width: s.width,
                         height: s.height,
                         delve: s.delve,
+                        place: (s.number, s.level, s.levels),
                     });
                 }
             }

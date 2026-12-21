@@ -234,6 +234,8 @@ struct RawFloor {
     #[serde(default)]
     shop: bool,
     #[serde(default)]
+    continues: bool,
+    #[serde(default)]
     beat_boss: bool,
     #[serde(default)]
     time_limit: Option<u32>,
@@ -507,6 +509,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             nodes: f.nodes,
             xp_percent: f.xp_percent,
             shop: f.shop,
+            continues: f.continues,
             goals: crate::model::FloorGoals {
                 beat_boss: f.beat_boss,
                 time_limit: f.time_limit,

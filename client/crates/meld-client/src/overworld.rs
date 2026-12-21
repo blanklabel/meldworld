@@ -3953,7 +3953,7 @@ pub(crate) fn update_minimap_distance(
     }
     let mut line = if dungeon.active && dungeon.delve {
         // How far along the road says nothing down here; which floor does.
-        format!("Floor {}  \u{b7}  {}", dungeon.floor + 1, title_case(&dungeon.theme))
+        format!("{}  \u{b7}  {}", crate::goal_hud::floor_label(dungeon.floor, dungeon.place), title_case(&dungeon.theme))
     } else {
         format!("{} m  \u{b7}  T{}  \u{b7}  {}", stats.distance, stats.tier, stats.biome)
     };
