@@ -3648,6 +3648,8 @@ impl WorldActor {
                 })
                 .map(|(pid, o)| (pid.clone(), o.floor, o.pos))
                 .collect();
+            let facing: HashMap<String, (f64, f64)> =
+                self.dungeons[&key].occupants().map(|(pid, o)| (pid.clone(), o.facing)).collect();
             let caught: HashMap<String, meld_battle::Opening> =
                 free.iter().map(|(pid, _, _)| (pid.clone(), caught_from_behind(&self.perks_for(pid)))).collect();
             let quarry: Vec<meld_dungeon_run::Quarry> = free
@@ -3666,12 +3668,20 @@ impl WorldActor {
                     if taken.insert(id.clone()) {
                         // A pin outranks a hunt, as it does in the open (CL-4): the party
                         // stopped the thing where it stood, so the moment is the party's.
+                        // And whose back it was, read off the two facings as in the open:
+                        // a delve pack chases whatever it sees, so `hunting` made every
+                        // fight down here an ambush and a party never acted first.
+                        let hero_facing = facing.get(pid).copied().unwrap_or((0.0, 0.0));
                         let opening = if d.pinned(id, now) {
                             meld_battle::Opening::Surprise
-                        } else if body.hunting {
-                            caught.get(pid).copied().unwrap_or(meld_battle::Opening::Ambush)
                         } else {
-                            meld_battle::Opening::Rolled
+                            match meld_world::approach_of(pos, hero_facing, &body.pos, body.facing) {
+                                meld_world::Approach::AtYourBack => {
+                                    caught.get(pid).copied().unwrap_or(meld_battle::Opening::Ambush)
+                                }
+                                meld_world::Approach::AtItsBack => meld_battle::Opening::Surprise,
+                                meld_world::Approach::Even => meld_battle::Opening::Rolled,
+                            }
                         };
                         fights.push((pid.clone(), key, id.clone(), opening, *floor));
                     }
@@ -18431,6 +18441,7 @@ mod delve_tests {
             .find(|p| w.dungeons[&key].walkable(0, *p) && w.dungeons[&key].in_sight(0, *p, body))
             .expect("open floor near the pack");
         w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+        w.dungeons.get_mut(&key).unwrap().set_facing("p1", (stand.x - body.x, stand.y - body.y));
         let started = (1..100).map(|now| w.step_delve_packs(now, 0.1)).find(|out| !out.is_empty());
         let started = started.expect("the pack never reached the party");
         let text: String = started.iter().map(|m| m.payload.get()).collect();
@@ -18570,7 +18581,9 @@ mod delve_tests {
         w.respawn_delve_packs(after);
         assert!(w.dungeons[&key].is_active(&pack), "got up early");
         w.respawn_delve_packs(1_000 + after);
-        assert!(!w.dungeons[&key].is_active(&pack), "never got up");
+        // The run's draw makes some first floors a clear (DG-36), where nothing gets up.
+        let clear = w.dungeons[&key].def().floor_goals(0).clear;
+        assert_eq!(w.dungeons[&key].is_active(&pack), clear, "got up on a clear floor, or never got up");
         assert!(w.dungeons[&key].is_active(&boss), "a boss got up");
         // And it can be beaten again.
         w.dungeons.get_mut(&key).unwrap().activate(&pack);
@@ -18725,16 +18738,24 @@ mod delve_tests {
         assert!(results.iter().all(|(_, _, c)| *c == base), "pay is for the group as drawn");
     }
 
-    /// A pack that sees a player runs them down, and the fight it starts is an ambush
-    /// (DG-19); a player still shaking off the last fight is left alone.
+    /// A pack that sees a player runs them down (DG-19). Reaching them from behind is an
+    /// ambush and face to face is an ordinary rolled fight (DG-38): a pack chases whatever
+    /// it sees, so a chase alone cannot be what makes one. A player still shaking off the
+    /// last fight is left alone.
     #[test]
     fn a_pack_that_runs_you_down_ambushes_you() {
+        assert!(opening_when_run_down(true).contains(r#""opening":"ambush""#), "not an ambush");
+        assert!(opening_when_run_down(false).contains(r#""opening":"rolled""#), "ambushed face to face");
+    }
+
+    fn opening_when_run_down(back_turned: bool) -> String {
         let (mut w, key) = descend();
         let (x, y) = pack_on(&w, key, 0);
-        let home = w.dungeons[&key].pack(&{
+        let id = {
             let def = w.dungeons[&key].def();
             def.placements.iter().find(|p| p.floor == 0 && (p.x, p.y) == (x, y)).unwrap().id.clone()
-        }).unwrap().home;
+        };
+        let home = w.dungeons[&key].pack(&id).unwrap().home;
         let stand = [(-3.0, 0.0), (3.0, 0.0), (0.0, -3.0), (0.0, 3.0)]
             .into_iter()
             .map(|(dx, dy)| Position::new(home.x + dx, home.y + dy))
@@ -18747,9 +18768,16 @@ mod delve_tests {
         }
         w.battle_immune_until.clear();
         w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
-        let started = (40..100).map(|now| w.step_delve_packs(now, 0.1)).find(|out| !out.is_empty());
+        let started = (40..100).find_map(|now| {
+            let at = w.dungeons[&key].pack(&id).unwrap().pos;
+            let me = w.dungeons[&key].occupant("p1").unwrap().pos;
+            let away = (me.x - at.x, me.y - at.y);
+            let facing = if back_turned { away } else { (-away.0, -away.1) };
+            w.dungeons.get_mut(&key).unwrap().set_facing("p1", facing);
+            Some(w.step_delve_packs(now, 0.1)).filter(|out| !out.is_empty())
+        });
         let started = started.expect("the pack never reached the player");
-        assert!(started.iter().any(|m| m.payload.get().contains(r#""opening":"ambush""#)), "not an ambush");
+        started.iter().map(|m| m.payload.get()).collect()
     }
 
     #[test]

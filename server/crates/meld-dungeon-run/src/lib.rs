@@ -70,6 +70,9 @@ pub struct Occupant {
     /// The level of this player's lowest hero, which a `reach_level` goal reads (DG-13).
     /// The driver keeps it current.
     pub party_level: u32,
+    /// The way this player last asked to move, so a pack can be told to have come up
+    /// behind them or in front. Zero until they move.
+    pub facing: (f64, f64),
 }
 
 /// The centre of grid cell `(x, y)` in continuous dungeon-local coordinates
@@ -145,7 +148,7 @@ pub struct PackBody {
     pub pos: Position,
     /// Its spawn cell: what it wanders around, and where it goes back to.
     pub home: Position,
-    /// Chasing a player right now. A pack that reaches you this way ambushes you.
+    /// Chasing a player right now. Whether it ambushes them is read off the facings.
     pub hunting: bool,
     /// Sent at the party by a survive floor's wave (DG-32): it walks the maze to them
     /// from anywhere on the floor, and keeps coming until the floor is held.
@@ -153,6 +156,8 @@ pub struct PackBody {
     /// Pinned where it stands by a Psyker (`CL-4`) until this tick: it neither moves nor
     /// chases, and a fight begun against it is the party's moment.
     pub pinned_until: u64,
+    /// The way it last moved. Zero until it does.
+    pub facing: (f64, f64),
     goal: Option<Position>,
     /// The tick before which it stands where it is, between one wander and the next.
     rest_until: u64,
@@ -325,6 +330,7 @@ impl DungeonInstance {
                         hunting: false,
                         summoned: false,
                         pinned_until: 0,
+                        facing: (0.0, 0.0),
                         goal: None,
                         rest_until: 0,
                     };
@@ -377,13 +383,48 @@ impl DungeonInstance {
         !self.absent.contains(id)
     }
 
-    /// The level of body `index` of the fight `id` on `floor`, drawn from the floor's
-    /// range. `None` where the floor states none. The same answer every time for one
-    /// copy, so what is drawn on the floor is what is fought.
+    /// The level of body `index` of the fight `id` on `floor`, within the floor's range.
+    /// `None` where the floor states none. The same answer every time for one copy, so
+    /// what is drawn on the floor is what is fought.
+    ///
+    /// It climbs with how far the fight stands from where the party arrives on the floor:
+    /// drawn evenly from the range, a level-1 party walked into a level-8 pack at the door
+    /// of the Underfold's first floor and died before it could act.
     pub fn creature_level(&self, floor: usize, id: &str, index: usize) -> Option<u32> {
         let [lo, hi] = self.def.grids.get(floor)?.levels?;
-        let span = u64::from(hi.saturating_sub(lo)) + 1;
-        Some(lo + (mix(self.seed, id, index as u64 + 1) % span) as u32)
+        let Some(into) = self.depth_into(floor, id) else {
+            let span = u64::from(hi.saturating_sub(lo)) + 1;
+            return Some(lo + (mix(self.seed, id, index as u64 + 1) % span) as u32);
+        };
+        Some(lo + (into * f64::from(hi.saturating_sub(lo))).round() as u32)
+    }
+
+    /// How far into `floor` fight `id` stands, 0 at the nearest arrival (the entrance, or
+    /// a stair up) to 1 at the fight furthest from one. `None` where it cannot be told.
+    fn depth_into(&self, floor: usize, id: &str) -> Option<f64> {
+        let def = &self.def;
+        let arrivals: Vec<(f64, f64)> = def
+            .entrances
+            .iter()
+            .filter(|e| e.floor == floor)
+            .map(|e| (e.x as f64, e.y as f64))
+            .chain(
+                def.placements
+                    .iter()
+                    .filter(|p| p.floor == floor && p.dir == Some(StairDir::Up))
+                    .map(|p| (p.x as f64, p.y as f64)),
+            )
+            .collect();
+        let from_door = |x: usize, y: usize| {
+            arrivals.iter().map(|(ax, ay)| (x as f64 - ax).hypot(y as f64 - ay)).fold(f64::INFINITY, f64::min)
+        };
+        let fights = def.placements.iter().filter(|p| {
+            p.floor == floor && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. }))
+        });
+        let furthest = fights.map(|p| from_door(p.x, p.y)).fold(0.0, f64::max);
+        let here = def.placements.iter().find(|p| p.floor == floor && p.id == id)?;
+        let near = from_door(here.x, here.y);
+        (furthest.is_finite() && furthest > 0.0 && near.is_finite()).then(|| (near / furthest).clamp(0.0, 1.0))
     }
 
     /// The effective distance a monster of `level` is built at.
@@ -487,7 +528,7 @@ impl DungeonInstance {
         // the same tick you entered.
         self.occupants.insert(
             player_id.to_string(),
-            Occupant { floor: e.floor, pos, arrived_on: Some((e.x, e.y)), party_level: 0 },
+            Occupant { floor: e.floor, pos, arrived_on: Some((e.x, e.y)), party_level: 0, facing: (0.0, 0.0) },
         );
         pos
     }
@@ -739,6 +780,13 @@ impl DungeonInstance {
 
     /// Update a player's floor/position (after a validated move). No-op if absent.
     /// Leaving the cell a stair delivered them onto re-arms that stair.
+    /// Point `player_id` the way their last move would have.
+    pub fn set_facing(&mut self, player_id: &str, facing: (f64, f64)) {
+        if let Some(o) = self.occupants.get_mut(player_id) {
+            o.facing = facing;
+        }
+    }
+
     pub fn set_pos(&mut self, player_id: &str, floor: usize, pos: Position) {
         if let Some(o) = self.occupants.get_mut(player_id) {
             o.floor = floor;
@@ -838,7 +886,8 @@ impl DungeonInstance {
         // step is a fraction of a cell, so clearing it here unconditionally would put
         // the ping-pong straight back.
         let arrived_on = prev_arrived.filter(|c| Some(*c) == cell_of(dest));
-        self.occupants.insert(player_id.to_string(), Occupant { floor, pos: dest, arrived_on, ..occ });
+        let facing = if mag > 1e-6 { (nx, ny) } else { occ.facing };
+        self.occupants.insert(player_id.to_string(), Occupant { floor, pos: dest, arrived_on, facing, ..occ });
         Some(dest)
     }
 
@@ -1246,6 +1295,7 @@ impl DungeonInstance {
                     };
                     let (x, y) = meld_proto::delve::slide((body.pos.x, body.pos.y), (dx / dist * step, dy / dist * step), open);
                     let moved = Position { x, y };
+                    next.facing = (dx / dist, dy / dist);
                     if moved.distance_to(&body.pos) < step * 0.1 && seen.is_none() {
                         // Walked into a corner it cannot round: choose again.
                         next.goal = None;
@@ -2930,6 +2980,27 @@ mod delve_tests {
             }
             assert!(met.len() > 3, "floor {floor}: every monster the same level");
             assert_eq!(d.effective_distance(floor), d.distance_for_level((lo + hi) / 2));
+        }
+    }
+
+    #[test]
+    fn a_floors_monsters_climb_from_its_door() {
+        let d = stair(3);
+        for floor in 0..d.def().grids.len() {
+            let Some([lo, hi]) = d.def().grids[floor].levels else { continue };
+            let fights = here(&d, floor, |k| matches!(k, ObjectKind::Spawn { .. }));
+            if fights.len() < 2 {
+                continue;
+            }
+            let mut by_depth: Vec<(f64, u32)> = fights
+                .iter()
+                .map(|id| (d.depth_into(floor, id).expect("depth"), d.creature_level(floor, id, 0).unwrap()))
+                .collect();
+            by_depth.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(by_depth[0].1, lo + ((by_depth[0].0 * f64::from(hi - lo)).round() as u32));
+            assert!(by_depth[0].1 <= lo + (hi - lo) / 2, "floor {floor}: the nearest fight is not near the bottom");
+            assert_eq!(by_depth.last().unwrap().1, hi, "floor {floor}: the furthest fight is not at the top");
+            assert!(by_depth.windows(2).all(|w| w[0].1 <= w[1].1), "floor {floor}: a level falls going in");
         }
     }
 
