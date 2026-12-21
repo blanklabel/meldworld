@@ -721,10 +721,7 @@ fn main() {
                 .run_if(in_state(Screen::Overworld)),
         )
         // Onboarding: the first-dive briefing.
-        .add_systems(
-            Update,
-            tutorial::first_run_popup.run_if(in_state(Screen::Overworld)),
-        )
+        .add_systems(Update, tutorial::first_run_popup)
         // Onboarding: the [T]-dive step-by-step walkthrough. The caption card is
         // Overworld-only — once a fight actually starts, the highlighted Attack
         // tile in the command menu is the coaching, and the caption would only

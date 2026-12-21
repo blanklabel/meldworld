@@ -7,34 +7,6 @@ use meld_client::net::{ClientCmd, CombatantView, ServerMsg};
 
 use super::*;
 
-/// What a creature shouts as it turns Injured or goes into Extremis (DG-37): the moment its
-/// Injured and Extremis skills come online, which nothing else on screen marks.
-fn condition_shout(was: &[String], now: &[String]) -> Option<&'static str> {
-    use meld_proto::abilities::Condition;
-    let has = |v: &[String], c: Condition| v.iter().any(|s| s == c.token());
-    if has(now, Condition::Extremis) && !has(was, Condition::Extremis) {
-        Some("EXTREMIS!")
-    } else if has(now, Condition::Injured) && !has(was, Condition::Injured) && !has(was, Condition::Extremis) {
-        Some("INJURED!")
-    } else {
-        None
-    }
-}
-
-#[cfg(test)]
-mod condition_shout_tests {
-    use super::condition_shout;
-
-    #[test]
-    fn a_creature_shouts_once_on_each_threshold() {
-        let v = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(condition_shout(&v(&[]), &v(&["injured"])), Some("INJURED!"));
-        assert_eq!(condition_shout(&v(&["injured"]), &v(&["injured"])), None);
-        assert_eq!(condition_shout(&v(&["injured"]), &v(&["extremis"])), Some("EXTREMIS!"));
-        assert_eq!(condition_shout(&v(&["extremis"]), &v(&["injured"])), None, "healed back up is no news");
-    }
-}
-
 pub(crate) fn despawn<T: Component>(mut commands: Commands, q: Query<Entity, With<T>>) {
     for e in &q {
         commands.entity(e).despawn();
@@ -738,16 +710,6 @@ pub(crate) fn pump_net(
             ServerMsg::Gauge { updates } => {
                 for (id, gauge, hp, statuses) in updates {
                     if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == id) {
-                        if let Some(text) = condition_shout(&c.statuses, &statuses) {
-                            hitfx.callouts.retain(|k| k.combatant_id != id || k.flashing);
-                            hitfx.callouts.push(Callout {
-                                combatant_id: id.clone(),
-                                text: text.to_string(),
-                                age: 0.0,
-                                ttl: 2.2,
-                                flashing: false,
-                            });
-                        }
                         c.gauge = gauge;
                         c.hp = hp;
                         c.statuses = statuses;

@@ -35,7 +35,8 @@ struct RingParams {
     // x = a heal just landed (1 → 0), y = a hit just landed (1 → 0), z = the Barrier held as a
     // fraction of max HP, w = the level's FLOW (positive draining, negative filling).
     pulse: vec4<f32>,
-    // x = the bearing of the camera-facing arc, in turns round `u`. y/z/w spare.
+    // x = the bearing of the camera-facing arc, in turns round `u`. y/z/w = the pool's colour
+    // (`battle_rings::pool_rgb`): LIFE, or yellow once Injured, orange in Extremis.
     view: vec4<f32>,
     // The surface: 48 heights round the ring, four to a vec4, simulated in Rust as a damped
     // wave equation (`battle_rings::RingWave`).
@@ -127,7 +128,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // only reflects the scene comes out the far side as grey — the bar went pale the moment the
     // glass became visible enough to read. A pool that glows survives its own container, which
     // is also what a health bar should do: be the brightest thing on the body.
-    var col = mix(LOSS, LIFE, green);
+    let life = select(LIFE, ring.view.yzw, dot(ring.view.yzw, vec3<f32>(1.0)) > 0.0);
+    var col = mix(LOSS, life, green);
     col = col * (1.05 + 0.45 * lambert + 0.20 * crest);
     // A bright meniscus where the liquid meets the glass, lifted by the wave passing under it.
     col = mix(col, mix(col, vec3<f32>(1.0), 0.55), climb * (0.30 + 0.25 * crest));
@@ -137,7 +139,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // — which came back from play as people thinking they were being healed.
     let edge = 1.0 - smoothstep(0.0, BLEND * 0.9, abs(d - fill));
     let has_line = (1.0 - step(0.999, fill)) * step(0.001, fill);
-    col = mix(col, mix(LIFE, vec3<f32>(1.0), 0.5), edge * has_line * 0.45);
+    col = mix(col, mix(life, vec3<f32>(1.0), 0.5), edge * has_line * 0.45);
     col = mix(col, vec3<f32>(0.72, 1.0, 0.80), edge * heal * 0.8);
     col = mix(col, vec3<f32>(1.0, 0.72, 0.62), red * hit * 0.4);
 

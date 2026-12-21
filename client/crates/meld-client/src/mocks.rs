@@ -182,25 +182,25 @@ pub(crate) fn mock_battle_setup(
             // generic single-png billboard, and the fixture screenshots the one rendering
             // path the game no longer uses. Every foe here is a species with installed art.
             name: "Thornback Boar".into(),
-            hp: 44,
+            hp: 24,
             max_hp: 60,
             gauge: 0.65,
             is_player: false,
             player_id: None,
             level: 1,
-            statuses: vec![],
+            statuses: vec!["injured".into()],
         },
         // A second LIVE foe: the pack case, and the one whose numbers were mis-anchored.
         CombatantView {
             id: "wight".into(),
             name: "Bog Stinger".into(),
-            hp: 31,
+            hp: 4,
             max_hp: 48,
             gauge: 0.4,
             is_player: false,
             player_id: None,
             level: 1,
-            statuses: vec![],
+            statuses: vec!["injured".into(), "extremis".into()],
         },
         // A third foe, downed — shows the KO gray-out (death indicator).
         CombatantView {

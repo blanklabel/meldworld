@@ -575,6 +575,25 @@ pub(crate) const OW_SMOOTH_RATE: f32 = 16.0;
 /// Fast enough that walking into a tree stops the extrapolation within two ticks, slow
 /// enough that one jittered receipt cannot move it far.
 const OW_SPEED_EMA: f32 = 0.35;
+/// Further than any walk covers in one intent: a stair, a portal or a correction moved
+/// the avatar, and that is no evidence of how fast it walks (one intent is ~0.3 units).
+const STEP_TELEPORT: f32 = 2.0;
+/// The same, for a whole tick's travel.
+const TELEPORT_JUMP: f32 = 3.0;
+
+/// How far one intent moves the avatar. A stair's jump must not be learned: the half-step
+/// gate means an inflated step can never come back down, and the hero would dead-reckon
+/// far ahead of the server forever. A refused step (zero) is not learned either, or the
+/// next open stretch under-leads.
+fn learn_step(step: f32, per: f32) -> f32 {
+    if per > STEP_TELEPORT || per <= step * 0.5 {
+        step
+    } else if step <= 1e-4 {
+        per
+    } else {
+        step + (per - step) * OW_SPEED_EMA
+    }
+}
 /// How fast a delve hero is eased toward the server's position while it walks. Low, so the
 /// 50 ms steps in that position do not show; the walk itself is dead-reckoned.
 const DELVE_LEAN_RATE: f32 = 3.0;
@@ -1865,13 +1884,7 @@ pub(crate) fn sync_overworld_sprites(
                 // would drag the estimate down, which then under-leads the next open
                 // stretch; the queue drains on its own when blocked, so the lead is
                 // already small there and the constant is what the next free stride wants.
-                if per > predict.step * 0.5 {
-                    predict.step = if predict.step <= 1e-4 {
-                        per
-                    } else {
-                        predict.step + (per - predict.step) * OW_SPEED_EMA
-                    };
-                }
+                predict.step = learn_step(predict.step, per);
             }
             predict.last_pos = Some(here);
         }
@@ -1883,7 +1896,8 @@ pub(crate) fn sync_overworld_sprites(
             (interp.states.get(&session.player_id), world.entities.get(&session.player_id))
         {
             let dt = (now - cur.t).clamp(0.05, 0.30);
-            let observed = (e.x - cur.x).hypot(e.y - cur.y) / dt;
+            let moved = (e.x - cur.x).hypot(e.y - cur.y);
+            let observed = moved / dt;
             // ⚠️ **STANDING STILL IS NOT EVIDENCE ABOUT HOW FAST YOU WALK.** This folded
             // in a sample every tick including every idle one, so `speed` decayed to zero
             // while the player stood there — and since the extrapolation below is SCALED by
@@ -1900,7 +1914,7 @@ pub(crate) fn sync_overworld_sprites(
             // the character, not a per-moment velocity — so it is only evidence while the
             // avatar is actually walking. The first real sample is ADOPTED rather than
             // blended, or the very first walk of a session pays the same ramp.
-            if steer.0 != Vec2::ZERO && observed > 0.01 {
+            if steer.0 != Vec2::ZERO && observed > 0.01 && moved < TELEPORT_JUMP {
                 if interp.speed <= 0.01 {
                     interp.speed = observed;
                 } else {
@@ -4752,6 +4766,22 @@ pub(crate) fn overworld_camera_control(
     } else {
         *pinch = None;
         *two_mid = None;
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    #[test]
+    fn a_stair_does_not_teach_the_avatar_to_sprint() {
+        let walk = 0.3;
+        assert_eq!(learn_step(walk, 30.0), walk, "a stair across the floor is no stride");
+        assert_eq!(learn_step(0.0, 30.0), 0.0, "nor is it the first stride learned");
+        assert_eq!(learn_step(walk, 0.0), walk, "a refused step teaches nothing either");
+        assert!((learn_step(0.0, walk) - walk).abs() < 1e-6, "the first real stride is adopted");
+        let faster = learn_step(walk, 0.45);
+        assert!(faster > walk && faster < 0.45, "a road's quicker pace is still learned");
     }
 }
 

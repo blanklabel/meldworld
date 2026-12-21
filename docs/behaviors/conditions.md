@@ -34,8 +34,10 @@ keeps the old timer.
 A creature is **Injured** at `[battle] injured_hp_fraction` (half) of its max HP and in
 **Extremis** at `extremis_hp_fraction` (a tenth). Neither is applied or cured: both are read off
 its health every time, so healing it back over the line ends them. They ride the wire as
-`injured` / `extremis`, and the client shouts INJURED! or EXTREMIS! over it as it crosses each
-line. A hero has neither.
+`injured` / `extremis`, and the client never names them: the pool in the creature's health ring
+turns **yellow** once it is Injured and **orange** in Extremis (`battle_rings::pool_rgb`; owner
+decision 2026-12-21, after nobody read the words EXTREMIS! or INJURED! as anything). A hero has
+neither.
 
 They are the only two health gates a creature ability has (`MonsterAbility::when`). The old
 per-ability thresholds (35% to 70%) all became Injured, so a player learns two moments in every
