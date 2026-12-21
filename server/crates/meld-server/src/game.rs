@@ -7610,6 +7610,7 @@ impl GameState {
             // so the 3-salve starting kit measures an UNPREPARED party at the apex.
             ("bloom_salve", dev_potions().unwrap_or(self.balance.runs.starting_salves)),
             ("elixir", dev_potions().unwrap_or(self.balance.runs.starting_elixirs)),
+            ("clarity_draught", dev_potions().unwrap_or(0)),
         ];
         // `MELD_STOCK=<n>`: every structural material, n units each. Deliberately ALL of
         // them rather than one — the interesting question is whether each structure's row
@@ -18904,6 +18905,18 @@ mod delve_tests {
             assert!((2.0..=4.5).contains(&n), "{id} is {n:.1} creatures of its level");
             assert!(creatures("B5") > n, "{id} outweighs the last boss");
         }
+    }
+
+    /// DG-28: Choirmother's Choir dreads the whole party and nothing in her kit shakes it, so
+    /// the cure has to be something a delver can buy, in town and between floors.
+    #[test]
+    fn a_delver_can_buy_what_lifts_dread() {
+        use meld_proto::consumables::{consumable, ConsumableEffect};
+        let lifts = |k: &str| consumable(k).is_some_and(|c| matches!(c.effect, ConsumableEffect::Cleanse));
+        let b = Balance::load_default().unwrap();
+        let delve = &b.worldgen.delve_shop_stock;
+        assert!(delve.iter().any(|k| lifts(k) && b.consumable.price(k).is_some()), "{delve:?}");
+        assert!(crate::APOTHECARY_SHELF.iter().any(|k| lifts(k) && b.consumable.price(k).is_some()));
     }
 
     /// `MELD_DELVE_FLOOR=d<N>` is the Nth floor of the run's own draw, which a grid index

@@ -950,6 +950,7 @@ pub struct Consumable {
     pub price_town_portal: i64,
     pub price_markup_per_tier: f64,
     pub price_waking_salt: i64,
+    pub price_clarity_draught: i64,
     pub potency_per_step: f64,
 }
 
@@ -971,6 +972,7 @@ impl Consumable {
             "mending_draught" => self.price_mending_draught,
             "town_portal" => self.price_town_portal,
             "waking_salt" => self.price_waking_salt,
+            "clarity_draught" => self.price_clarity_draught,
             _ => return None,
         })
     }
