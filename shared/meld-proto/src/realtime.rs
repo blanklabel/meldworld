@@ -428,13 +428,17 @@ pub mod world {
         /// The floor's level goal, when it has one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub reach_level: Option<u32>,
-        /// Heroes of this player's party still short of `reach_level`: name and levels short.
+        /// While no hero of this player's party has reached `reach_level`, the one nearest
+        /// it: name and levels short (DG-36). Empty once one has.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub short: Vec<(String, u32)>,
         /// How long the floor must be held against its waves, in milliseconds, when it is a
         /// survive floor (DG-32). Its clock is `remaining_ms`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub survive_ms: Option<u64>,
+        /// `Some` on a clear floor (DG-36): how many of its packs are still standing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub packs_left: Option<u32>,
         /// The floor's time limit in milliseconds, when it has one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub time_limit_ms: Option<u64>,
@@ -444,7 +448,7 @@ pub mod world {
         /// Whether this player may take the floor's way on now.
         #[serde(default)]
         pub way_on_open: bool,
-        /// A shop floor (DG-33): no goal, a vendor, and a rest for whoever arrives.
+        /// A shop floor (DG-33): no goal, and a vendor with an inn (DG-36).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub shop: bool,
         /// Which drawn floor this is, from 1, a shop counting as one (DG-35). 0 when not
@@ -1681,6 +1685,10 @@ pub mod run {
         const TYPE: &'static str = "run.shop_stock";
     }
 
+    /// The row a delve shop's vendor rents its inn under (DG-36): buying it rests the party
+    /// rather than putting anything in the pack.
+    pub const INN_REST: &str = "inn_rest";
+
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct ShopRow {
         pub item_kind: String,
@@ -2475,6 +2483,7 @@ mod tests {
             reach_level: Some(30),
             short: vec![("Ada".to_string(), 2)],
             survive_ms: None,
+            packs_left: Some(4),
             time_limit_ms: Some(240_000),
             remaining_ms: Some(61_500),
             way_on_open: false,
@@ -2487,6 +2496,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<world::FloorGoal>(&s).unwrap(), goal);
         let none: world::FloorGoal = serde_json::from_str(r#"{"floor":0,"way_on_open":true}"#).unwrap();
         assert_eq!((none.boss_beaten, none.reach_level, none.time_limit_ms), (None, None, None));
+        assert_eq!(none.packs_left, None, "not a clear floor");
         assert_eq!((none.number, none.level, none.levels), (0, 0, 0), "an older server sends no place");
         let one = world::FloorGoal { level: 0, levels: 0, ..goal };
         assert!(!serde_json::to_string(&one).unwrap().contains("levels"), "a floor of one level says nothing");

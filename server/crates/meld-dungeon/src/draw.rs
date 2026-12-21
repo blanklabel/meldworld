@@ -45,7 +45,8 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// and the rest with the rest, so a boss still stands every other depth. Monster levels
 /// belong to the depth, and so does the XP the depth pays: a floor with fewer monsters
 /// pays more for each. Everything else comes with the floor. A boss floor keeps
-/// `beat_boss`; every other floor draws an escape clock, a level gate or a hold. A shop
+/// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, a clear, or
+/// no goal at all (DG-36). A shop
 /// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors. A
 /// floor of several levels (DG-35) moves as one and is judged at its last level.
 pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
@@ -151,7 +152,7 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
             out.grids[at].goals = FloorGoals::default();
             continue;
         }
-        let roll = splitmix64(&mut rng) % 3;
+        let roll = splitmix64(&mut rng) % 5;
         let level = out.grids[at].levels.map(|[lo, hi]| {
             lo + ((hi.saturating_sub(lo)) as f64 * rules.reach_level_share).round() as u32
         });
@@ -159,6 +160,8 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
         out.grids[at].goals = match (roll, level) {
             (1, Some(level)) => FloorGoals { reach_level: Some(level), ..Default::default() },
             (2, _) if packs > 0 => FloorGoals { survive: Some(hold_secs(packs, rules)), ..Default::default() },
+            (3, _) if packs > 0 => FloorGoals { clear: true, ..Default::default() },
+            (4, _) => FloorGoals::default(),
             _ => FloorGoals { time_limit: escape_limit(&out, at, rules), ..Default::default() },
         };
     }

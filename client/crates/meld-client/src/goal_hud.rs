@@ -59,7 +59,7 @@ pub(crate) fn floor_label(floor: u32, (number, level, levels): (u32, u32, u32)) 
 pub(crate) fn floor_goal_line(g: &meld_proto::realtime::world::FloorGoal, elapsed_ms: u64) -> String {
     let label = floor_label(g.floor, (g.number, g.level, g.levels));
     if g.shop {
-        return format!("{label}: a shop. The party has rested - [E] at the vendor to trade");
+        return format!("{label}: a shop - [E] at the vendor to rest at the inn and trade");
     }
     let mut parts = Vec::new();
     match g.boss_beaten {
@@ -72,8 +72,14 @@ pub(crate) fn floor_goal_line(g: &meld_proto::realtime::world::FloorGoal, elapse
             parts.push(format!("level {level} reached"));
         } else {
             let short: Vec<String> = g.short.iter().map(|(n, by)| format!("{n} -{by}")).collect();
-            parts.push(format!("every hero to level {level} ({})", short.join(", ")));
+            parts.push(format!("a hero to level {level} ({})", short.join(", ")));
         }
+    }
+    match g.packs_left {
+        Some(0) => parts.push("floor cleared".to_string()),
+        Some(1) => parts.push("clear the floor (1 pack left)".to_string()),
+        Some(n) => parts.push(format!("clear the floor ({n} packs left)")),
+        None => {}
     }
     let secs = g.remaining_ms.map(|left| left.saturating_sub(elapsed_ms).div_ceil(1000));
     match (g.survive_ms, secs) {
@@ -621,7 +627,7 @@ mod tests {
         };
         assert_eq!(
             floor_goal_line(&g, 1_500),
-            "Floor 4: beat the boss · every hero to level 30 (Ada -2) · 1:00 left"
+            "Floor 4: beat the boss · a hero to level 30 (Ada -2) · 1:00 left"
         );
         let hold = meld_proto::realtime::world::FloorGoal {
             floor: 2,
@@ -632,6 +638,10 @@ mod tests {
         assert_eq!(floor_goal_line(&hold, 1_000), "Floor 3: hold out 1:30");
         let held = meld_proto::realtime::world::FloorGoal { way_on_open: true, remaining_ms: Some(0), ..hold };
         assert_eq!(floor_goal_line(&held, 0), "Floor 3: held - the way on is open");
+        let clear = meld_proto::realtime::world::FloorGoal { floor: 1, packs_left: Some(12), ..Default::default() };
+        assert_eq!(floor_goal_line(&clear, 0), "Floor 2: clear the floor (12 packs left)");
+        let cleared = meld_proto::realtime::world::FloorGoal { packs_left: Some(0), way_on_open: true, ..clear };
+        assert_eq!(floor_goal_line(&cleared, 0), "Floor 2: floor cleared - the way on is open");
         let shop = meld_proto::realtime::world::FloorGoal { floor: 4, shop: true, way_on_open: true, ..Default::default() };
         assert!(floor_goal_line(&shop, 0).starts_with("Floor 5: a shop"));
         let party = [hero("A", "explorer", 1, 0, 10)];

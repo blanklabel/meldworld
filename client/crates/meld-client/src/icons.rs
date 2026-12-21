@@ -105,6 +105,9 @@ pub(crate) fn glyph(kind: &str) -> (&'static str, Color) {
     if kind == "town_portal" {
         return (nf::SCRIPT.0, arcane);
     }
+    if kind == meld_proto::realtime::run::INN_REST {
+        return (nf::HEART_PLUS.0, green);
+    }
     if let Some(c) = meld_proto::consumables::consumable(kind) {
         return match c.effect {
             E::Heal | E::FullHeal => (nf::FLASK.0, green),
@@ -157,6 +160,9 @@ pub(crate) fn display_name(kind: &str) -> String {
     }
     if kind == "town_portal" {
         return "Town Portal".to_string();
+    }
+    if kind == meld_proto::realtime::run::INN_REST {
+        return "Rest at the inn".to_string();
     }
     if let Some(m) = meld_proto::materials::material(kind) {
         return m.name.to_string();

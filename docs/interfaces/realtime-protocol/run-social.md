@@ -167,7 +167,7 @@ Trade with a delve shop's vendor (DG-33, CANON D27). With no `item_kind` it only
 | Field | Type | Required | Nullable | Default | Description |
 |-------|------|----------|----------|---------|-------------|
 | entity_id | string | Yes | No | — | The vendor's snapshot entity (`dvendor-<id>`; the bare id is accepted too). |
-| item_kind | string | No | Yes | null | What to buy. Absent or null asks for the stock. |
+| item_kind | string | No | Yes | null | What to buy. Absent or null asks for the stock. `inn_rest` rents the inn (DG-36): it rests the party instead of adding to the pack, one rest per message whatever `quantity` says. |
 | quantity | integer (i32) | No | No | 1 | How many, 1 to 99. |
 
 **Server validation**
@@ -177,7 +177,9 @@ Trade with a delve shop's vendor (DG-33, CANON D27). With no `item_kind` it only
 - `item_kind` not in `[worldgen] delve_shop_stock` → `not_found`; `quantity` outside 1..=99 → `validation_error`.
 - The price times `quantity` is more than the chits carried → `invalid_state` ("Not enough chits."); nothing is spent.
 
-**Results in** — a purchase sends `run.backpack_update` (the items `added` with cause `shop`, and a negative `chits_delta`), then `run.shop_stock`.
+**Results in** — a purchase sends `run.backpack_update` (the items `added` with cause `shop`, and a negative `chits_delta`), then `run.shop_stock`. A rest at the inn sends `run.backpack_update` with no changes and a negative `chits_delta`, then `run.party` (every hero at full HP, the fallen raised), then `run.shop_stock`.
+
+The stock's first row is always `inn_rest`, priced at `[worldgen] delve_inn_chits_per_level` times the deepest monster level on the floor above.
 
 **Example**
 

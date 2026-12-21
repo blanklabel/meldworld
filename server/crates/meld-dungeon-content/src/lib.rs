@@ -608,9 +608,10 @@ mod drawn_delve_tests {
                 let g = d.grids[last].goals;
                 if boss {
                     assert!(g.beat_boss && g.time_limit.is_none() && g.reach_level.is_none() && g.survive.is_none());
+                    assert!(!g.clear);
                 } else {
-                    let drawn = [g.time_limit.is_some(), g.reach_level.is_some(), g.survive.is_some()];
-                    assert!(!g.beat_boss && drawn.iter().filter(|x| **x).count() == 1, "seed {seed} depth {depth}");
+                    let drawn = [g.time_limit.is_some(), g.reach_level.is_some(), g.survive.is_some(), g.clear];
+                    assert!(!g.beat_boss && drawn.iter().filter(|x| **x).count() <= 1, "seed {seed} depth {depth}");
                 }
             }
             orders.insert(b);
@@ -685,11 +686,24 @@ mod drawn_delve_tests {
     #[test]
     fn a_drawn_goal_takes_its_number_from_the_floor() {
         let base = underfold();
-        let (mut escapes, mut gates, mut holds) = (0, 0, 0);
+        let (mut escapes, mut gates, mut holds, mut clears, mut plain) = (0, 0, 0, 0, 0);
         for seed in 0..200 {
             let d = draw(base, seed, &RULES);
             for f in 0..d.grids.len() {
                 let g = d.grids[f].goals;
+                if g.clear {
+                    clears += 1;
+                    let packs = d
+                        .placements
+                        .iter()
+                        .filter(|p| p.floor == f && matches!(d.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+                        .count();
+                    assert!(packs > 0, "seed {seed} floor {f}: a clear with nothing to beat");
+                }
+                let last = d.last_level(f) == f;
+                if last && !d.grids[f].shop && !g.any() {
+                    plain += 1;
+                }
                 if let Some(limit) = g.time_limit {
                     escapes += 1;
                     let cells: usize = d.floor_span(f).map(|l| fastest_walk(&d, l).unwrap()).sum();
@@ -716,8 +730,8 @@ mod drawn_delve_tests {
             }
         }
         assert!(
-            escapes > 150 && gates > 150 && holds > 150,
-            "every goal is drawn: {escapes} escapes, {gates} gates, {holds} holds"
+            [escapes, gates, holds, clears, plain].iter().all(|n| *n > 150),
+            "every goal is drawn: {escapes} escapes, {gates} gates, {holds} holds, {clears} clears, {plain} plain"
         );
     }
 

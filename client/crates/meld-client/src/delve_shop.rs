@@ -1,11 +1,12 @@
-//! DG-33: a delve shop's counter. The vendor on a shop floor sells the Apothecary's goods
-//! for the chits the party carries this dive, dearer the deeper the shop stands. [E] at
-//! the vendor opens it; a number key or a tap buys one; walking away or Esc closes it.
+//! DG-33: a delve shop's counter. The vendor on a shop floor rents an inn (DG-36) and sells
+//! the Apothecary's goods for the chits the party carries this dive, dearer the deeper the
+//! shop stands. [E] at the vendor opens it; a number key or a tap buys one; walking away or
+//! Esc closes it.
 
 use super::*;
 
 use bevy::ui::Pressed;
-use meld_proto::realtime::run::{ShopRow, ShopStock};
+use meld_proto::realtime::run::{ShopRow, ShopStock, INN_REST};
 
 #[derive(Component)]
 pub(crate) struct DelveShopRoot;
@@ -133,7 +134,7 @@ pub(crate) fn render_delve_shop(
             scrim.spawn(glass::columns()).with_children(|cols| {
                 cols.spawn(glass::column(glass::COL_NAV)).with_children(|nav| {
                     nav.spawn(glass::text("Shop".to_string(), 19.0, glass::TITLE));
-                    nav.spawn(glass::text("A safe floor: rest and resupply".to_string(), 12.0, glass::DIM));
+                    nav.spawn(glass::text("A safe floor: rest at the inn, resupply".to_string(), 12.0, glass::DIM));
                     nav.spawn(glass::divider());
                     nav.spawn(glass::text(format!("{} chits carried", stock.chits), 15.0, glass::TEXT));
                     nav.spawn(glass::text("Lost if the party dies".to_string(), 12.0, glass::DIM));
@@ -161,6 +162,7 @@ pub(crate) fn render_delve_shop(
                         let about = match meld_proto::consumables::consumable(&row.item_kind) {
                             Some(c) => c.description,
                             None if row.item_kind == "town_portal" => "Opens the way home.",
+                            None if row.item_kind == INN_REST => "Every hero back to full, the fallen raised.",
                             None => continue,
                         };
                         detail.spawn(glass::text(crate::icons::display_name(&row.item_kind), 14.0, glass::TITLE));
@@ -186,5 +188,7 @@ mod tests {
         assert!(!label.contains("bloom_salve"), "the name, not the key: {label}");
         let portal = ShopRow { item_kind: "town_portal".into(), price: 105 };
         assert!(row_label(4, &portal, 0).0.contains("Town Portal"));
+        let inn = ShopRow { item_kind: INN_REST.into(), price: 300 };
+        assert!(row_label(0, &inn, 300).0.starts_with("[1]  Rest at the inn  300 chits"));
     }
 }

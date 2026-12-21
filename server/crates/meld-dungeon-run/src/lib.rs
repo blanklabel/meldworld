@@ -262,9 +262,9 @@ pub struct DungeonInstance {
     held: HashSet<usize>,
     /// How many waves each survive floor has sent.
     waves_sent: HashMap<usize, u64>,
-    /// Who has rested on which shop floor (DG-33), so walking back up and down again
-    /// does not rest a party twice.
-    rested: HashSet<(String, usize)>,
+    /// Who has beaten which floor (DG-36), so walking back up and down again does not
+    /// pay for it twice.
+    cleared: HashSet<(String, usize)>,
     /// Every delve pack's body (DG-19). Empty in an ordinary dungeon, whose fights stay
     /// where they were placed.
     packs: HashMap<Id, PackBody>,
@@ -311,7 +311,7 @@ impl DungeonInstance {
             beat_clock: HashSet::new(),
             held: HashSet::new(),
             waves_sent: HashMap::new(),
-            rested: HashSet::new(),
+            cleared: HashSet::new(),
             packs: def
                 .placements
                 .iter()
@@ -513,6 +513,7 @@ impl DungeonInstance {
         (!goals.beat_boss || self.bosses_beaten(floor))
             && goals.reach_level.is_none_or(|l| level >= l)
             && (goals.survive.is_none() || self.held.contains(&floor))
+            && (!goals.clear || self.packs_left(floor) == 0)
     }
 
     /// Whether `(floor, x, y)` is part of a way on that is shut to `player_id`.
@@ -578,10 +579,14 @@ impl DungeonInstance {
         out
     }
 
-    /// Whether `player` arriving on `floor` rests there: true the first time they reach a
-    /// shop floor, and never again for that floor.
-    pub fn rest_on(&mut self, player: &str, floor: usize) -> bool {
-        self.def.grids.get(floor).is_some_and(|g| g.shop) && self.rested.insert((player.to_string(), floor))
+    /// Whether `player` leaving `from` for `to` beats a floor (DG-36): true the first time
+    /// they go down from a floor's last level, never for a shop, and never again for that
+    /// floor.
+    pub fn clears_floor(&mut self, player: &str, from: usize, to: usize) -> bool {
+        to > from
+            && self.def.last_level(from) == from
+            && self.def.grids.get(from).is_some_and(|g| !g.shop)
+            && self.cleared.insert((player.to_string(), from))
     }
 
     /// How many floors stand above shop `floor`, not counting other shops or a floor's
@@ -1098,9 +1103,23 @@ impl DungeonInstance {
             c.referenced(&mut named);
             named.iter().any(|(other, _)| other == id)
         });
-        if self.def.delve && pack && !waited_on {
+        let floor = self.def.placements.iter().find(|p| p.id == id).map(|p| self.def.last_level(p.floor));
+        let cleared = floor.is_some_and(|f| self.def.floor_goals(f).clear);
+        if self.def.delve && pack && !waited_on && !cleared {
             self.fallen.insert(id.to_string(), now_ms);
         }
+    }
+
+    /// The packs on `floor` and the levels above it that are still standing, for a clear
+    /// goal (DG-36).
+    pub fn packs_left(&self, floor: usize) -> usize {
+        let span = self.def.floor_span(floor);
+        self.def
+            .placements
+            .iter()
+            .filter(|p| span.contains(&p.floor) && matches!(self.def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+            .filter(|p| !self.active.contains(&p.id))
+            .count()
     }
 
     /// Stand up every pack that fell `after_ms` ago or longer, except where a player is
@@ -3000,6 +3019,23 @@ grid = """
         assert_eq!(d.occupant("strong").unwrap().floor, 1, "a party at level goes on");
         assert_eq!(d.occupant("weak").unwrap().floor, 0, "a party short of it is left behind");
         assert!(!d.way_on_open("weak", 0));
+    }
+
+    /// DG-36: a clear floor's way on opens once every pack on it is beaten, and on it a
+    /// beaten pack stays down.
+    #[test]
+    fn a_clear_floor_opens_when_every_pack_is_down_and_they_stay_down() {
+        let def = goal_floor("clear = true");
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("p");
+        assert_eq!(d.packs_left(0), 1);
+        assert!(!d.way_on_open("p", 0), "the pack still stands");
+        d.activate("W1");
+        d.fell("W1", 1_000);
+        assert_eq!(d.packs_left(0), 0);
+        assert!(d.way_on_open("p", 0), "the floor is clear");
+        assert_eq!(d.respawn(10_000_000, 1, 0.0), 0, "nothing gets back up on a clear floor");
+        assert!(d.way_on_open("p", 0));
     }
 
     #[test]

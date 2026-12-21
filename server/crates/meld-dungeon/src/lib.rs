@@ -772,6 +772,10 @@ grid = """
         let nothing_to_send = GOAL_FLOOR.replace(".g..b", ".....").replace("GOALS", "survive = 60");
         assert!(parse_and_validate(&nothing_to_send).is_err(), "a hold needs packs to send");
         assert!(with_goals("survive = 60").is_ok());
+        let nothing_to_clear = GOAL_FLOOR.replace(".g..b", ".....").replace("GOALS", "clear = true");
+        assert!(parse_and_validate(&nothing_to_clear).is_err(), "a clear needs packs to beat");
+        assert!(with_goals("clear = true\nsurvive = 60").is_err(), "a hold stands packs back up");
+        assert!(with_goals("clear = true").is_ok());
     }
 
     /// DG-34: a boss ladder only on a drawn delve, every tier holding a boss, and no boss

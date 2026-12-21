@@ -98,7 +98,8 @@ pub struct Grid {
 
 /// A floor's goals (DG-13, CANON D26). They stack: every one declared must hold.
 ///
-/// `beat_boss`, `reach_level` and `survive` keep the way on shut until they hold.
+/// `beat_boss`, `reach_level`, `survive` and `clear` keep the way on shut until they hold.
+/// A floor with none of them is just a floor: its way on is open from the start.
 /// `time_limit` shuts nothing: it is a race to the way on, and running out is a TPK.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FloorGoals {
@@ -108,23 +109,27 @@ pub struct FloorGoals {
     /// Seconds from the group's first arrival to reach the way on.
     #[serde(default)]
     pub time_limit: Option<u32>,
-    /// Every hero in the party must be at least this level. Judged per party.
+    /// One hero in the party must be at least this level (DG-36). Judged per party.
     #[serde(default)]
     pub reach_level: Option<u32>,
     /// Seconds from the group's first arrival that the floor sends waves of its own packs
     /// at whoever is on it (DG-32). The way on opens when they run out.
     #[serde(default)]
     pub survive: Option<u32>,
+    /// Every pack on the floor must be beaten, and on this floor a beaten pack stays
+    /// down (DG-36).
+    #[serde(default)]
+    pub clear: bool,
 }
 
 impl FloorGoals {
     pub fn any(&self) -> bool {
-        self.beat_boss || self.time_limit.is_some() || self.reach_level.is_some() || self.survive.is_some()
+        self.gates() || self.time_limit.is_some()
     }
 
     /// Whether any goal keeps the way on shut until it holds.
     pub fn gates(&self) -> bool {
-        self.beat_boss || self.reach_level.is_some() || self.survive.is_some()
+        self.beat_boss || self.reach_level.is_some() || self.survive.is_some() || self.clear
     }
 }
 
