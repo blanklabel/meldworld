@@ -29,6 +29,25 @@ keeps the old timer.
 
 `hasted`, `barrier`, `regen`, `evasion`, `insight`.
 
+## How hurt a creature is (DG-37)
+
+A creature is **Injured** at `[battle] injured_hp_fraction` (half) of its max HP and in
+**Extremis** at `extremis_hp_fraction` (a tenth). Neither is applied or cured: both are read off
+its health every time, so healing it back over the line ends them. They ride the wire as
+`injured` / `extremis`, and the client shouts INJURED! or EXTREMIS! over it as it crosses each
+line. A hero has neither.
+
+They are the only two health gates a creature ability has (`MonsterAbility::when`). The old
+per-ability thresholds (35% to 70%) all became Injured, so a player learns two moments in every
+fight instead of six. Extremis includes Injured: an Injured skill stays in the pool to the end.
+
+Every named boss has one skill for each (`every_boss_has_an_injured_and_an_extremis_skill`). The
+Extremis one is a telegraphed last stand, a heavy blow on the whole party with a long cooldown,
+so a party that sees it coming can finish the boss before it lands. It never heals, or a boss
+could climb back out of the stand it is meant to end on, and it is never the boss's rebuke: the
+rebuke ignores conditions, so a boss at full health would answer an interruption with its last
+stand. Ordinary species get theirs later.
+
 ## What lifts an affliction
 
 A cure answers a **condition**, not a checklist. A poultice draws venom out and has nothing to

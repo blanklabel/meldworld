@@ -79,6 +79,24 @@ pub struct AbilityEffect {
     pub steal_target_kind: Option<StealTargetKind>,
 }
 
+/// Ordered: a creature in Extremis also counts as Injured (DG-37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Condition {
+    Injured,
+    Extremis,
+}
+
+impl Condition {
+    /// The wire status token a creature in this condition carries.
+    pub fn token(self) -> &'static str {
+        match self {
+            Condition::Injured => "injured",
+            Condition::Extremis => "extremis",
+        }
+    }
+}
+
 /// One option in a monster's ability pool, attached to its definition.
 /// Pools are permanent per creature kind but expand with level via
 /// `min_level` (a L1 spider knows `web`; the L99 one also has `poisonado`).
@@ -94,9 +112,9 @@ pub struct MonsterAbility {
     pub cooldown_ticks: i32,
     /// If > 0, the monster shouts but delays execution (channeling).
     pub telegraph_ticks: i32,
-    /// If set, ability is only in the pool while HP ≤ this fraction (0.0–1.0).
+    /// If set, the ability is only in the pool while the creature is at least this hurt.
     #[serde(default)]
-    pub hp_threshold_pct: Option<f64>,
+    pub when: Option<Condition>,
     /// Level gate — the ability joins the pool once the monster's level
     /// reaches this (the "pool grows with level" mechanic).
     #[serde(default)]

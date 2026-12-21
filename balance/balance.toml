@@ -590,6 +590,10 @@ gauge_guard_turns = 2
 # that could have been damage. Applied in `apply_damage_reaching`, the one point every hit
 # passes through, like the blaze bonus beside it. [TUNABLE]
 staggered_damage_mult = 1.35
+# DG-37: a creature at or under these shares of its max HP is Injured, then in Extremis, and
+# the abilities gated on each come online. [TUNABLE]
+injured_hp_fraction = 0.5
+extremis_hp_fraction = 0.1
 # Unbroken Vigil (Redeemer, L13): Barrier for the WHOLE party, as a fraction of each
 # ally's own max HP — smaller than the self-only Rite of Rest, because it lands on
 # four heroes instead of one.
