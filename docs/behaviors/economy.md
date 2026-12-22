@@ -152,7 +152,7 @@ board changes that arithmetic and needs its own cap before it ships.
 |---|------|--------|
 | K1 | Hub tax on stall sales | `round_up(price × tax_rate(seller))`, rate `max(5%, 10% − 0.05% × mercantile_level)` |
 | K2 | Hub tax on contract payouts | `round_up(reward × tax_rate(poster))`, same rate formula |
-| K3 | Apothecary purchases | `[consumable] price_*` per unit — basics only (a heal, a Barrier, a Regen, a way home) |
+| K3 | Apothecary purchases | `[consumable] price_*` per unit — basics only (a heal, a Barrier, a Regen, a cure for dread). The Town Portal is stocked and sold only while `[release] world_mode_open` is true, since no delve takes one; portals already owned stay |
 | K4 | Forge fees | `[forge] gear_chit_cost` per forge, `reroll_chit_cost` per affix reroll |
 | K5 | Repair fees | `[forge] repair_chit_cost_per_point` × points actually restored |
 

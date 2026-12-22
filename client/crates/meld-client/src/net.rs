@@ -553,6 +553,8 @@ pub struct BountyBoard {
     pub rank: i32,
     pub rank_title: String,
     pub rank_xp_to_next: i64,
+    /// Why nothing is on offer, when nothing is.
+    pub notice: String,
     pub active: Vec<BountyLine>,
     pub history: Vec<BountyLine>,
 }
@@ -1010,6 +1012,8 @@ pub enum ServerMsg {
         entries: Vec<VanguardLine>,
         you: Option<i32>,
     },
+    /// The delve boards, from `GET /v1/leaderboards/delves`. No delves means the read failed.
+    DelveBoards(Box<meld_proto::http::DelveBoardsResponse>),
     /// Persistent per-account hero names (`GET /v1/heroes`), for the Equip/Status
     /// tabs when there's no active run's `PartyRoster` to source names from
     /// (e.g. opening the storage chest from the City).
@@ -1077,6 +1081,7 @@ struct Inner {
     worlds_rx: Option<mpsc::Receiver<Vec<WorldLine>>>,
     hunts_rx: Option<mpsc::Receiver<Vec<HuntLine>>>,
     bounties_rx: Option<mpsc::Receiver<BountyBoard>>,
+    delves_rx: Option<mpsc::Receiver<meld_proto::http::DelveBoardsResponse>>,
     shop_rx: Option<mpsc::Receiver<(String, Vec<ShopLine>)>>,
     gear_shop_rx: Option<mpsc::Receiver<Vec<GearShopLine>>>,
     recipes_rx: Option<mpsc::Receiver<Vec<RecipeLine>>>,
@@ -1127,6 +1132,7 @@ pub fn start(base: String) -> Net {
             worlds_rx: None,
         hunts_rx: None,
         bounties_rx: None,
+        delves_rx: None,
         shop_rx: None,
             gear_shop_rx: None,
             recipes_rx: None,
@@ -1315,6 +1321,11 @@ impl Net {
         self.0.borrow_mut().fetch_worlds();
     }
 
+    /// Kick off a GET of the delve boards (→ `DelveBoards`) — the Vanguard Wall.
+    pub fn fetch_delve_boards(&self) {
+        self.0.borrow_mut().fetch_delve_boards();
+    }
+
     /// Kick off an authenticated GET of the live Vanguard Board
     /// (→ `VanguardBoard`) — the Vanguard Wall in Last City.
     pub fn fetch_vanguard(&self) {
@@ -1459,6 +1470,12 @@ impl Inner {
             if let Ok(hunts) = rx.try_recv() {
                 self.hunts_rx = None;
                 self.out.push_back(ServerMsg::HuntBoard { hunts });
+            }
+        }
+        if let Some(rx) = &self.delves_rx {
+            if let Ok(boards) = rx.try_recv() {
+                self.delves_rx = None;
+                self.out.push_back(ServerMsg::DelveBoards(Box::new(boards)));
             }
         }
         if let Some(rx) = &self.bounties_rx {
@@ -2151,6 +2168,24 @@ impl Inner {
                 }
             }
             let _ = tx.send(worlds);
+        });
+    }
+
+    /// GET `/v1/leaderboards/delves`; the token is what gets the caller's own standing.
+    fn fetch_delve_boards(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.delves_rx = Some(rx);
+        let mut req = ehttp::Request::get(format!("{}/v1/leaderboards/delves", self.base));
+        if !self.session_token.is_empty() {
+            req.headers.insert("Authorization", format!("Bearer {}", self.session_token));
+        }
+        ehttp::fetch(req, move |res| {
+            let boards = reply_json(&res).and_then(|v| serde_json::from_value(v).ok());
+            let _ = tx.send(boards.unwrap_or(meld_proto::http::DelveBoardsResponse {
+                season: 0,
+                world_mode_open: false,
+                delves: Vec::new(),
+            }));
         });
     }
 
@@ -3764,6 +3799,7 @@ fn bounty_board(res: &Result<ehttp::Response, String>) -> BountyBoard {
         rank: v["rank"].as_i64().unwrap_or(0) as i32,
         rank_title: v["rank_title"].as_str().unwrap_or("Unblooded").to_string(),
         rank_xp_to_next: v["rank_xp_to_next"].as_i64().unwrap_or(0),
+        notice: v["notice"].as_str().unwrap_or("").to_string(),
         active: lines("active"),
         history: lines("history"),
     }

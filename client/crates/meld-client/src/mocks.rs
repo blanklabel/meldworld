@@ -622,6 +622,7 @@ pub(crate) fn mock_overlay_setup(
             rank: 1,
             rank_title: meld_proto::bounties::rank_title(1).to_string(),
             rank_xp_to_next: 38,
+            notice: String::new(),
             active: vec![
                 mark("Ironmaw the Unburied", "ironmaw", 231, "overworld", "active", 47_000),
                 mark("Pyrewarden of Nine Wounds", "pyrewarden", 268, "dungeon", "active", 12_400),

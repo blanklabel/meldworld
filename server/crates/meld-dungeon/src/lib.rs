@@ -27,7 +27,7 @@ pub use model::{
     RefKind, StairDir, Tile,
 };
 pub use parse::{parse_condition, parse_str};
-pub use draw::{draw, DrawRules};
+pub use draw::{draw, possible_depths, DrawRules};
 pub use validate::{check_time_limits, fastest_walk, validate};
 
 /// The reference dungeon (also a build-time fixture). Embedded so tests — and

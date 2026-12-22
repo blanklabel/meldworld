@@ -83,7 +83,7 @@ async fn the_board_posts_refuses_what_nobody_earned_and_counts_a_real_kill() {
     let rows = board(&base, &http, &token).await;
     assert_eq!(
         rows.len(),
-        meld_proto::hunts::HUNTS.len(),
+        meld_proto::hunts::HUNTS.iter().filter(|h| h.posted(false)).count(),
         "every posted hunt is on the board, touched or not"
     );
     for r in &rows {
@@ -314,6 +314,33 @@ async fn the_board_posts_refuses_what_nobody_earned_and_counts_a_real_kill() {
 
     // A hunt the kill has nothing to do with stays where it was: the board counts the
     // creature's own kind, not "something died".
-    let mire = rows.iter().find(|r| r["key"] == json!("drain_the_mire")).unwrap();
-    assert_eq!(mire["progress"], json!(0));
+    let wyrm = rows.iter().find(|r| r["key"] == json!("the_wyrm_contract")).unwrap();
+    assert_eq!(wyrm["progress"], json!(0));
+
+    a_world_hunt_already_earned_is_still_paid(&base, &http).await;
+}
+
+/// A world hunt is not posted while world mode is locked, so a new account cannot take
+/// it; one already held stays on the board until it is paid.
+async fn a_world_hunt_already_earned_is_still_paid(base: &str, http: &reqwest::Client) {
+    let (token, _ticket, player_id) = fresh_player(base, http).await;
+    let accept = format!("{base}/v1/hunts/the_far_frontier/accept");
+    let res = http.post(&accept).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(res.status(), 409, "an unposted hunt was taken");
+
+    let db = meld_db::Db::connect(&std::env::var("MELD_DATABASE_URL").unwrap(), 4)
+        .await
+        .unwrap();
+    let id = uuid::Uuid::parse_str(&player_id).unwrap();
+    db.accept_hunt(id, "the_far_frontier").await.unwrap();
+    db.credit_hunt(id, "the_far_frontier", 1, 1).await.unwrap();
+
+    let rows = board(base, http, &token).await;
+    let held = rows.iter().find(|r| r["key"] == json!("the_far_frontier")).expect("vanished");
+    assert_eq!(held["claimable"], json!(true));
+    let claim = format!("{base}/v1/hunts/the_far_frontier/claim");
+    let res = http.post(&claim).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let rows = board(base, http, &token).await;
+    assert!(rows.iter().all(|r| r["key"] != json!("the_far_frontier")), "paid and still listed");
 }

@@ -37,6 +37,7 @@ pub struct Balance {
     pub meld: Meld,
     pub material: Material,
     pub hunt: Hunt,
+    pub release: Release,
     pub bounty: Bounty,
     pub harvest: Harvest,
     pub combat_math: CombatMath,
@@ -1182,6 +1183,12 @@ pub struct Hunt {
     pub reward_material_qty_per_tier: i32,
     pub quarry_sense_radius: f64,
     pub quarry_sense_hunter_radius: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Release {
+    /// Whether world mode can be played.
+    pub world_mode_open: bool,
 }
 
 impl Hunt {

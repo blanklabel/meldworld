@@ -146,7 +146,7 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
     },
     District {
         label: "The Vanguard Wall",
-        purpose: "the season's deepest-run rankings",
+        purpose: "this season's rankings",
         x: -15.0,
         z: -14.0,
         radius: 5.0,
@@ -357,6 +357,7 @@ pub(crate) fn city_hud(
     mut pick: ResMut<CounterPick>,
     mut unlocks: ResMut<UnlocksRes>,
     mut loadouts: ResMut<LoadoutData>,
+    mut board: ResMut<VanguardBoardData>,
 ) {
     inv.loaded = false;
     net.0.fetch_inventory();
@@ -367,13 +368,18 @@ pub(crate) fn city_hud(
     // real player toggles it with [E] at the wall.
     city.board_open = crate::flags::wall_preview_flag();
     if city.board_open {
-        net.0.fetch_vanguard();
+        board.tab = crate::flags::wall_preview_tab();
+        net.0.fetch_delve_boards();
     }
     city.craft_open = crate::flags::forge_preview_flag();
     if city.craft_open {
         net.0.fetch_recipes();
     }
     city.hunts_open = crate::flags::hunts_preview_flag();
+    if crate::flags::hunts_preview_bounties() {
+        city.bounty_tab = true;
+        net.0.fetch_bounties();
+    }
     // `MELD_YARD` opens the party screen on arrival, and `MELD_YARD_PICK=<slot>` opens that
     // hero's class picker with it — the picker is a click deep, and a capture is one frame.
     //
@@ -1113,7 +1119,7 @@ pub(crate) fn city_input(
     mut craft: ResMut<CraftData>,
     // The two boards travel as one param: this system is at Bevy's 16-param ceiling, and
     // the Bounty Board's own two sides are the natural pair to group.
-    mut boards: (ResMut<HuntBoardData>, Res<BountyData>),
+    mut boards: (ResMut<HuntBoardData>, Res<BountyData>, ResMut<VanguardBoardData>),
     mut shop_selling: ResMut<ShopSelling>,
     // Grouped for the same reason as `boards` above: this system is already at
     // Bevy's 16-param ceiling.
@@ -1303,6 +1309,15 @@ pub(crate) fn city_input(
                 return;
             }
         }
+    }
+    // The Vanguard Wall: [B] turns it to the next delve board (AD-6).
+    if city.board_open && keys.just_pressed(KeyCode::KeyB) {
+        let n = boards.2.delves.as_ref().map_or(0, |d| d.delves.len() * 2);
+        if n > 0 {
+            boards.2.tab = (boards.2.tab + 1) % n;
+            pick.clear();
+        }
+        return;
     }
     // The Bounty Board: ↑/↓ walk the hunts, [1]-[8] (or ENTER on the row) claim one, and
     // [B] turns the board around to the Den's own contracts.
@@ -1816,6 +1831,21 @@ pub(crate) fn city_vault_text(inv: &InventoryData) -> String {
         "The Vault-Deep:  {} chits    {} materials    {} gear     [V] open",
         inv.chits, mat_count, spare_gear
     )
+}
+
+#[cfg(test)]
+/// The Wall with the world open and nothing on it.
+pub(crate) fn overworld_board() -> VanguardBoardData {
+    VanguardBoardData {
+        loaded: true,
+        season: 1,
+        delves: Some(meld_proto::http::DelveBoardsResponse {
+            season: 1,
+            world_mode_open: true,
+            delves: Vec::new(),
+        }),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -2387,7 +2417,7 @@ mod tests {
         let mut board = VanguardBoardData::default();
         assert!(wall_view(&board).flat().contains("flickers awake"));
 
-        board.loaded = true;
+        board = overworld_board();
         board.season = 2;
         let empty = wall_view(&board).flat();
         assert!(empty.contains("Season 2"), "{empty}");
@@ -2788,6 +2818,114 @@ fn clear_time(ms: i64) -> String {
 }
 
 pub(crate) fn wall_view(board: &VanguardBoardData) -> CounterView {
+    match &board.delves {
+        Some(d) if d.world_mode_open => vanguard_view(board),
+        Some(d) => delve_wall_view(d, board.tab),
+        None => CounterView {
+            title: "The Vanguard Wall".into(),
+            footer: vec!["[E]/[ESC] leave".into()],
+            detail: vec!["The Vanguard Wall flickers awake...".into()],
+            ..default()
+        },
+    }
+}
+
+/// The nav actions of the delve wall, in tab order.
+const DELVE_TABS: [&str; 4] = ["delve0", "delve1", "delve2", "delve3"];
+
+fn group_words(n: i32) -> String {
+    if n > 1 {
+        format!("group of {n}")
+    } else {
+        "solo".to_string()
+    }
+}
+
+/// What a delve record is ranked on: how long a clear took, or the floor and when.
+pub(crate) fn delve_score(e: &meld_proto::http::DelveEntry, fastest: bool) -> String {
+    if fastest {
+        clear_time(e.time_ms)
+    } else {
+        format!("floor {} in {}", e.depth, clear_time(e.time_ms))
+    }
+}
+
+/// The Wall in dungeon mode (AD-6): each delve's deepest floor and fastest clear.
+fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: usize) -> CounterView {
+    let mut v = CounterView {
+        title: "The Vanguard Wall".into(),
+        subtitle: "the delves' best this season".into(),
+        footer: vec!["[B] next board   [E]/[ESC] leave".into()],
+        ..default()
+    };
+    let tab = tab % (boards.delves.len() * 2).max(1);
+    let Some(delve) = boards.delves.get(tab / 2) else {
+        v.footer = vec!["[E]/[ESC] leave".into()];
+        v.detail = vec!["The Wall is dark just now. Leave and come back to read it again.".into()];
+        return v;
+    };
+    v.nav = boards
+        .delves
+        .iter()
+        .flat_map(|d| {
+            let name = d.name.trim_start_matches("The ");
+            [format!("{name}: depth"), format!("{name}: speed")]
+        })
+        .zip(DELVE_TABS)
+        .enumerate()
+        .map(|(i, (label, action))| CounterTab::tab(label, i == tab, action))
+        .collect();
+    v.nav.push(CounterTab::legend(format!("Season {}", boards.season), false));
+    let fastest = tab % 2 == 1;
+    let standings = if fastest { &delve.fastest } else { &delve.deepest };
+    let heading = if fastest { "Fastest clear" } else { "Deepest floor" };
+    let score = |e: &meld_proto::http::DelveEntry| delve_score(e, fastest);
+    v.detail = vec![format!("{heading}: {}", delve.name)];
+    if standings.entries.is_empty() {
+        v.detail.push(if fastest {
+            format!(
+                "Nobody has finished {} this season. Take every floor and walk out of the last one.",
+                delve.name
+            )
+        } else {
+            format!("Nobody has cleared a floor of {} this season. Clear one and your name is first.", delve.name)
+        });
+        return v;
+    }
+    v.rows = standings
+        .entries
+        .iter()
+        .take(10)
+        .map(|e| {
+            let party: Vec<String> =
+                e.classes.iter().map(|c| crate::overworld::class_display(c)).collect();
+            let mut describe = vec![format!("{}: {}", e.username, score(e))];
+            describe.push(if e.group_size > 1 {
+                format!("Went down as a group of {}", e.group_size)
+            } else {
+                "Went down solo".to_string()
+            });
+            if !party.is_empty() {
+                describe.push(format!("Party: {}", party.join(", ")));
+            }
+            CounterRow::new(
+                e.rank.to_string(),
+                format!("{} - {} ({})", e.username, score(e), group_words(e.group_size)),
+            )
+            .saying(describe)
+            .committed_by("Close")
+        })
+        .collect();
+    v.detail.push(match &standings.you {
+        Some(e) => format!("You are #{}: {} ({}).", e.rank, score(e), group_words(e.group_size)),
+        None if fastest => "You have not finished it this season.".into(),
+        None => "You have not cleared a floor of it this season.".into(),
+    });
+    v.detail.push("Press a name to see their party.".into());
+    v
+}
+
+fn vanguard_view(board: &VanguardBoardData) -> CounterView {
     let mut v = CounterView {
         title: "The Vanguard Wall".into(),
         subtitle: "who got deepest this season".into(),
@@ -2926,7 +3064,9 @@ pub(crate) fn hunts_view(board: &HuntBoardData) -> CounterView {
                 format!("Taken. {}/{}", h.progress, h.target)
             });
             describe.push(h.blurb.clone());
-            let row = CounterRow::new((i + 1).to_string(), format!("{}{mark}{state}", h.name))
+            // Only eight rows have a number key; held world hunts can push past that.
+            let key = if i < 8 { (i + 1).to_string() } else { String::new() };
+            let row = CounterRow::new(key, format!("{}{mark}{state}", h.name))
                 .cursor(i == board.cursor)
                 .saying(describe)
                 .committed_by(if h.claimed {
@@ -2998,7 +3138,11 @@ pub(crate) fn bounty_view(board: &BountyData) -> CounterView {
         false,
     ));
     if board.active.is_empty() {
-        v.detail = vec!["The Den has nothing posted for you.".into()];
+        v.detail = vec![if board.notice.is_empty() {
+            "The Den has nothing posted for you.".into()
+        } else {
+            board.notice.clone()
+        }];
         return v;
     }
     v.rows = board
@@ -3024,6 +3168,9 @@ pub(crate) fn bounty_view(board: &BountyData) -> CounterView {
             b.where_to_look.clone(),
             format!("Pays {}c and {} rank XP", b.reward_chits, b.reward_rank_xp),
         ];
+    }
+    if !board.notice.is_empty() {
+        v.detail.push(board.notice.clone());
     }
     v.detail.push(format!(
         "Hunter rank {} - {}. {} XP to the next.",
@@ -3587,6 +3734,12 @@ mod shop_tests {
                 star: Some("Unburied".into()),
                 clear_ms: Some(185_000),
             }],
+            delves: Some(meld_proto::http::DelveBoardsResponse {
+                season: 1,
+                world_mode_open: true,
+                delves: Vec::new(),
+            }),
+            tab: 0,
         };
         let v = wall_view(&board);
         let d = v.rows[0].describe.join("\n");
@@ -3691,6 +3844,45 @@ mod shop_tests {
         assert!(pick.row.is_none());
     }
 
+    #[test]
+    fn a_locked_world_hangs_the_delve_boards_on_the_wall() {
+        use meld_proto::http::{DelveBoards, DelveBoardsResponse, DelveEntry, DelveStandings};
+        let entry = |rank: i32, name: &str, group: i32| DelveEntry {
+            rank,
+            player_id: name.into(),
+            username: name.into(),
+            depth: 4,
+            ticks: 650,
+            time_ms: 65_000,
+            group_size: group,
+            classes: vec!["phoenix_guard".into()],
+            achieved_at: 0,
+        };
+        let delve = |key: &str, name: &str| DelveBoards {
+            delve: key.into(),
+            name: name.into(),
+            deepest: DelveStandings { entries: vec![entry(1, "mara", 2)], you: None },
+            fastest: DelveStandings { entries: Vec::new(), you: None },
+        };
+        let mut board = VanguardBoardData {
+            delves: Some(DelveBoardsResponse {
+                season: 1,
+                world_mode_open: false,
+                delves: vec![delve("sunken_garden", "The Sunken Garden"), delve("underfold", "The Underfold")],
+            }),
+            ..Default::default()
+        };
+        let v = wall_view(&board);
+        assert_eq!(v.nav.iter().filter(|t| t.action.is_some()).count(), 4);
+        assert!(v.rows[0].label.contains("mara - floor 4 in"), "{}", v.rows[0].label);
+        assert!(v.rows[0].label.ends_with("(group of 2)"), "{}", v.rows[0].label);
+        assert!(v.detail.iter().any(|l| l.starts_with("You have not cleared a floor")));
+        board.tab = 3;
+        let v = wall_view(&board);
+        assert!(v.rows.is_empty());
+        assert!(v.detail.iter().any(|l| l.starts_with("Nobody has finished The Underfold")), "{:?}", v.detail);
+    }
+
     /// The three-column convention only reads as three columns if all three have something
     /// in them. A counter that leaves nav or detail blank collapses back into "a list of
     /// rows", which is the shape this replaced.
@@ -3708,7 +3900,7 @@ mod shop_tests {
             recipes: vec![recipe("Bloom Salve", 1, true, &[("bloom_herb", 2)])],
             ..Default::default()
         };
-        let board = VanguardBoardData { loaded: true, season: 1, ..Default::default() };
+        let board = overworld_board();
         for (name, v) in [
             ("shop/buy", shop_view(&shop, &inv, false)),
             ("shop/sell", shop_view(&shop, &inv, true)),
@@ -3746,7 +3938,7 @@ mod shop_tests {
         let shop = ShopData { loaded: true, vendor: "The Apothecary".into(), ..Default::default() };
         let inv = InventoryData::default();
         let craft = CraftData { loaded: true, ..Default::default() };
-        let board = VanguardBoardData { loaded: true, season: 1, ..Default::default() };
+        let board = overworld_board();
         // Both boards are checked EMPTY on purpose: an empty board is the frame most
         // likely to drop its nav on an early return, and it is exactly when a player
         // wants to look at the other half.
@@ -3875,7 +4067,7 @@ mod shop_tests {
     /// the handful, this fails rather than the stepper silently answering 1.
     #[test]
     fn only_a_priced_counter_has_an_amount_to_step() {
-        let board = VanguardBoardData { loaded: true, season: 1, ..Default::default() };
+        let board = overworld_board();
         let hunts = HuntBoardData { loaded: true, hunts: vec![], ..Default::default() };
         let bounties = BountyData { loaded: true, ..Default::default() };
         for (name, v) in [
@@ -5900,7 +6092,7 @@ pub(crate) fn toggle_district(
             city.board_open = !city.board_open;
             if city.board_open {
                 city.notice.clear();
-                net.0.fetch_vanguard();
+                net.0.fetch_delve_boards();
             }
         }
         CityAction::Hunts => {
@@ -6314,7 +6506,7 @@ pub(crate) fn counter_click(
     mut shop_selling: ResMut<ShopSelling>,
     mut craft: ResMut<CraftData>,
     mut hunts: ResMut<HuntBoardData>,
-    board: Res<VanguardBoardData>,
+    mut board: ResMut<VanguardBoardData>,
     bounties: Res<BountyData>,
     // The six chip queries travel as ONE param: this system is at Bevy's 16-param ceiling,
     // the same reason `city_input` above groups its boards.
@@ -6351,6 +6543,9 @@ pub(crate) fn counter_click(
             Some("workshop") => craft.repair_tab = false,
             Some("repair_tab") => craft.repair_tab = true,
             Some("hunts") => city.bounty_tab = false,
+            Some(tab) if DELVE_TABS.contains(&tab) => {
+                board.tab = DELVE_TABS.iter().position(|t| *t == tab).unwrap_or(0);
+            }
             Some("bounties") => {
                 city.bounty_tab = true;
                 // The Den is fetched on demand, exactly as `[B]` does it.

@@ -941,6 +941,12 @@ pub(crate) fn pump_net(
                 net.0.fetch_recipes();
             }
             ServerMsg::WorldList { worlds } => world_list.worlds = worlds,
+            ServerMsg::DelveBoards(boards) => {
+                if boards.world_mode_open {
+                    net.0.fetch_vanguard();
+                }
+                vanguard.delves = Some(*boards);
+            }
             ServerMsg::VanguardBoard { season, entries, you } => {
                 vanguard.season = season;
                 vanguard.entries = entries;
@@ -951,6 +957,7 @@ pub(crate) fn pump_net(
                 bounties.rank = board.rank;
                 bounties.rank_title = board.rank_title;
                 bounties.rank_xp_to_next = board.rank_xp_to_next;
+                bounties.notice = board.notice.clone();
                 bounties.active = board.active;
                 bounties.history = board.history;
                 bounties.loaded = true;

@@ -88,10 +88,14 @@ pub(crate) fn tally_preview_flag() -> bool {
 }
 
 /// Light the Vanguard Wall on arrival (with `MELD_CITY`) — a stable frame for
-/// screenshotting the seasonal board without having to walk over and press [E].
-/// `MELD_WALL`.
+/// screenshotting the board without having to walk over and press [E].
+/// `MELD_WALL`; `2`-`4` open on that delve board rather than the first.
 pub(crate) fn wall_preview_flag() -> bool {
     std::env::var("MELD_WALL").is_ok()
+}
+
+pub(crate) fn wall_preview_tab() -> usize {
+    std::env::var("MELD_WALL").ok().and_then(|v| v.trim().parse::<usize>().ok()).map_or(0, |n| n.saturating_sub(1))
 }
 
 /// PICK a counter row on arrival, so the detail column's description + amount + commit
@@ -103,9 +107,13 @@ pub(crate) fn pick_preview_flag() -> Option<usize> {
 }
 
 /// Open the Bounty Board's hunts on arrival in Last City (AD-4) — a stable frame for
-/// screenshots. Native: `MELD_HUNTS=1`.
+/// screenshots. Native: `MELD_HUNTS=1`, or `MELD_HUNTS=bounties` for the Den's side.
 pub(crate) fn hunts_preview_flag() -> bool {
     std::env::var("MELD_HUNTS").is_ok()
+}
+
+pub(crate) fn hunts_preview_bounties() -> bool {
+    std::env::var("MELD_HUNTS").is_ok_and(|v| v == "bounties")
 }
 
 /// Open the **Drill Yard** on arrival (with `MELD_CITY`) — a stable frame for the party
