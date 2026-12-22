@@ -618,16 +618,16 @@ fn back(x: f32) -> f32 {
     1.0 + 2.7 * u * u * u + 1.7 * u * u
 }
 
-fn rand(i: usize, salt: u32) -> f32 {
-    let mut h = (i as u32).wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
+fn rand(i: usize, stream: u32) -> f32 {
+    let mut h = (i as u32).wrapping_mul(0x9E37_79B9) ^ stream.wrapping_mul(0x85EB_CA6B);
     h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
     h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
     ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
 }
 
 /// -1..1.
-fn swing(i: usize, salt: u32) -> f32 {
-    rand(i, salt) * 2.0 - 1.0
+fn swing(i: usize, stream: u32) -> f32 {
+    rand(i, stream) * 2.0 - 1.0
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -695,10 +695,10 @@ impl Scene<'_> {
         self.show.loose.get(order).map(|at| self.show.age - at)
     }
 
-    fn bits(&self, page: &mut Page, count: usize, salt: u32, f: impl Fn(usize, f32) -> (Vec2, f32, Vec3, f32, bool)) {
+    fn bits(&self, page: &mut Page, count: usize, stream: u32, f: impl Fn(usize, f32) -> (Vec2, f32, Vec3, f32, bool)) {
         for k in 0..count {
-            let life = 0.9 + rand(k, salt) * 0.9;
-            let u = ((self.t + rand(k, salt + 1) * life) / life).fract();
+            let life = 0.9 + rand(k, stream) * 0.9;
+            let u = ((self.t + rand(k, stream + 1) * life) / life).fract();
             let (at, size, rgb, alpha, light) = f(k, u);
             let tag = [f32::from(u8::from(light)), 0.0, 0.0];
             page.prop(Part::Spark, at, Vec2::splat(size), 0.0, tag, rgb, alpha * self.alpha);
