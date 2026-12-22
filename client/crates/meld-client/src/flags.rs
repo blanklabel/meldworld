@@ -24,6 +24,12 @@ pub(crate) fn world_idle_flag() -> bool {
     std::env::var("MELD_IDLE").is_ok()
 }
 
+/// With autoplay in a delve, look for the way down and take it instead of walking east —
+/// a floor change without a player. `MELD_TAKE_STAIRS`.
+pub(crate) fn take_stairs_flag() -> bool {
+    std::env::var("MELD_TAKE_STAIRS").is_ok()
+}
+
 /// Connect, then **park in The Last City** (the hub city) instead of diving — a stable
 /// City frame for screenshotting / iterating on the hub. Reuses the autoplay
 /// connect path but gates the auto-dive. `MELD_CITY`.

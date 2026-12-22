@@ -46,6 +46,8 @@ use bevy::render::render_resource::{
 };
 use bevy_ecs_tilemap::prelude::*;
 
+use crate::world_render::Outdoors;
+
 /// The minimap's own render layer. Nothing else in the client uses a layer at all
 /// (everything sits on the default 0), so the tilemap is invisible to the game cameras
 /// and the game is invisible to the minimap camera — including the UI, which would
@@ -131,13 +133,8 @@ pub(crate) struct MinimapTiles {
     last: Option<(Vec2, f32)>,
 }
 
-/// Build the render target, its camera, and the tile grid. Runs once at startup.
-pub(crate) fn setup(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut images: ResMut<Assets<Image>>,
-    array_texture_loader: Res<ArrayTextureLoader>,
-) {
+/// Build the render target and its camera. Runs once at startup.
+pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     // The texture the minimap camera draws into and the UI panel samples.
     let mut target = Image::new_fill(
         Extent3d { width: TARGET_W, height: TARGET_H, depth_or_array_layers: 1 },
@@ -174,23 +171,33 @@ pub(crate) fn setup(
         Msaa::Off,
         RenderLayers::layer(LAYER),
     ));
+    commands.insert_resource(MinimapTiles { image, tiles: Vec::new(), last: None });
+}
 
+/// Lay the grid the map is painted on: at launch, and again on the way out of a delve,
+/// which maps itself (`floor_map`).
+pub(crate) fn lay_tiles(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    array_texture_loader: Res<ArrayTextureLoader>,
+    mut map: ResMut<MinimapTiles>,
+) {
     let size = TilemapSize { x: TILES_X, y: TILES_Y };
-    let map = commands.spawn_empty().id();
+    let grid = commands.spawn(Outdoors).id();
     let mut storage = TileStorage::empty(size);
     let mut tiles = Vec::with_capacity((TILES_X * TILES_Y) as usize);
     for y in 0..TILES_Y {
         for x in 0..TILES_X {
             let pos = TilePos { x, y };
             let e = commands
-                .spawn(TileBundle {
+                .spawn((Outdoors, TileBundle {
                     position: pos,
-                    tilemap_id: TilemapId(map),
+                    tilemap_id: TilemapId(grid),
                     // Nothing is known before the first snapshot; an invisible tile is how
                     // the map says so.
                     visible: TileVisible(false),
                     ..default()
-                })
+                }))
                 .id();
             storage.set(&pos, e);
             tiles.push(e);
@@ -210,7 +217,7 @@ pub(crate) fn setup(
     // never leave 0..1.
     let texture =
         TilemapTexture::Vector(TILE_FILES.iter().map(|f| crate::world_render::load_tiled(&assets, f)).collect());
-    commands.entity(map).insert((
+    commands.entity(grid).insert((
         TilemapBundle {
             grid_size: tile_size.into(),
             map_type: TilemapType::Square,
@@ -227,7 +234,8 @@ pub(crate) fn setup(
     // needs it is not the frame that builds it.
     array_texture_loader.add(TilemapArrayTexture { texture, tile_size, ..default() });
 
-    commands.insert_resource(MinimapTiles { image, tiles, last: None });
+    map.tiles = tiles;
+    map.last = None;
 }
 
 /// What one minimap cell shows: which tile, and how bright.
@@ -423,12 +431,16 @@ pub(crate) struct MinimapCamera;
 /// Render the map's ground only while a map is on screen. The camera drew its 5,184 tiles
 /// to the offscreen texture every frame in every state — the Join screen, a battle, the
 /// city — for a panel that only the Overworld shows, and only once the map perk is owned.
+/// A delve stands on none of this ground.
 pub(crate) fn gate_minimap_camera(
     view: Res<MapView>,
+    dungeon: Res<crate::world_render::DungeonSceneRes>,
     state: Res<State<crate::Screen>>,
     mut cams: Query<&mut Camera, With<MinimapCamera>>,
 ) {
-    let want = view.open && *state.get() == crate::Screen::Overworld;
+    let want = view.open
+        && crate::world_render::above_ground(dungeon)
+        && *state.get() == crate::Screen::Overworld;
     for mut cam in &mut cams {
         if cam.is_active != want {
             cam.is_active = want;
