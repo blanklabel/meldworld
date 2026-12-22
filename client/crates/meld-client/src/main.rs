@@ -2147,14 +2147,14 @@ fn shifter_autoplay_op(view: &CombatantView) -> QueuedKind {
     QueuedKind::Skill("backstab")
 }
 
-/// Autoplay heuristic for an Phoenix Guard hero: smash with the heaviest kinetic strike
-/// it has unlocked — Kinetic Shock once available (L3), otherwise Swell Strike (L1).
+/// The heaviest single strike it has learned that is not a once-a-fight call.
 fn phoenix_guard_autoplay_op(view: &CombatantView) -> QueuedKind {
-    if view.level >= meld_proto::skills::unlock_level("kinetic_shock") {
-        QueuedKind::Skill("kinetic_shock")
-    } else {
-        QueuedKind::Skill("swell_strike")
-    }
+    meld_proto::skills::skills_for_class_at("phoenix_guard", view.level)
+        .into_iter()
+        .filter(|s| s.target == meld_proto::skills::Target::Enemy)
+        .filter(|s| !meld_proto::skills::is_once_per_battle(s.key))
+        .max_by_key(|s| s.unlock)
+        .map_or(QueuedKind::Attack, |s| QueuedKind::Skill(s.key))
 }
 
 /// Autoplay heuristic for a Psyker hero: fill free slots with unlocked
@@ -3357,6 +3357,27 @@ mod tests {
             panic!("a Hunter with a full bank only attacked");
         };
         assert_eq!(meld_proto::skills::skill_owner(key), Some("hunter"));
+    }
+
+    #[test]
+    fn auto_battle_only_orders_what_the_server_would_accept() {
+        use meld_proto::skills;
+        for class in skills::all_classes() {
+            let status = format!("class:{class}");
+            for level in 1..=255 {
+                for (hp, extra) in [(40, "adrenaline:0"), (40, "adrenaline:100"), (5, "adrenaline:100")] {
+                    let mut b = battle();
+                    b.combatants[0] = cv("h1", true, hp, 40, &[&status, extra, "focus_slots:12"]);
+                    b.combatants[0].level = level;
+                    let (QueuedKind::Skill(key) | QueuedKind::Focus(_, key)) = crate::battle::autoplay_kind(&b, "h1")
+                    else {
+                        continue;
+                    };
+                    assert_eq!(skills::skill_owner(key), Some(class.as_str()), "{class} at {level}: {key}");
+                    assert!(skills::is_unlocked(key, level), "{class} at {level}: {key}");
+                }
+            }
+        }
     }
 
     /// DG-26: on auto-battle an Explorer blazes the creature the party is hitting, then swings.
