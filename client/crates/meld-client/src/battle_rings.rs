@@ -196,7 +196,7 @@ pub(crate) fn roll_toward(shown: f32, target: f32, dt: f32) -> f32 {
 pub(crate) const TEXT_RADIUS: f32 = RING_MAJOR;
 
 /// The ring material. One per combatant, driven every frame it changes.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct FeetRing {
     /// `(fill, ghost, seconds, active)` — see `feet_ring.wesl`.
     #[uniform(100)]
@@ -268,6 +268,11 @@ pub(crate) fn ring_color(c: &CombatantView, mine: bool) -> Color {
     } else {
         Color::srgb(0.55, 0.95, 0.65)
     }
+}
+
+/// Grows with each unanswered trial and cools with each answer. Deliberately never a number.
+pub(crate) fn grudge_heat(statuses: &[String]) -> f32 {
+    1.0 - 0.5_f32.powi(status_num(statuses, meld_proto::trials::GRUDGE_TOKEN).max(0))
 }
 
 /// The Barrier a combatant is holding, as a fraction of its own max HP. It is TEMP HP — a
@@ -373,7 +378,7 @@ pub(crate) fn spawn_ring(
     let c = col.to_linear();
     let mat = rings.add(FeetRing {
         params: Vec4::new(fill, fill, 0.0, 0.0),
-        tint: Vec4::new(c.red, c.green, c.blue, 1.0),
+        tint: Vec4::new(c.red, c.green, c.blue, 0.0),
         pulse: Vec4::ZERO,
         view: Vec4::ZERO,
         wave: [Vec4::ZERO; WAVE_VEC4S],
@@ -561,6 +566,7 @@ pub(crate) fn drive_rings(
         mat.params = Vec4::new(fill, ring.ghost, t, if active { 1.0 } else { 0.0 });
         mat.pulse = Vec4::new(ring.heal, ring.hit, barrier_fill(c), ring.flow);
         mat.wave = ring.wave.packed();
+        mat.tint.w = grudge_heat(&c.statuses);
         // ⚠️ **THE TORUS'S `u = 0` IS WHEREVER ITS GENERATOR STARTED WINDING**, which has
         // nothing to do with the camera. Bevy winds it from +x, so the bearing of the viewer in
         // the ring's own frame is `atan2(dz, dx)` turned into turns.
@@ -690,7 +696,7 @@ pub(crate) fn resource_shown(c: Option<&CombatantView>) -> Option<Resource> {
 }
 
 /// The resource hoop's material. One per body that banks something.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct ResourceRing {
     /// `(fill, units, seconds, front bearing in turns)` — see `resource_ring.wesl`.
     #[uniform(100)]
@@ -839,6 +845,13 @@ mod tests {
     use super::*;
 
     /// DG-37's conditions are the pool's colour, never a word: green, yellow, orange.
+    #[test]
+    fn a_grudge_burns_hotter_with_each_miss_and_goes_out() {
+        let heat = |n: u8| grudge_heat(&[format!("{}{n}", meld_proto::trials::GRUDGE_TOKEN)]);
+        assert_eq!((grudge_heat(&[]), heat(0)), (0.0, 0.0));
+        assert!((1..=4).all(|n| heat(n) > heat(n - 1) + 0.05) && heat(4) < 1.0);
+    }
+
     #[test]
     fn a_creatures_condition_is_the_colour_of_its_pool() {
         let v = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();

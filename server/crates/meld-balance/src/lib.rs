@@ -37,6 +37,7 @@ pub struct Balance {
     pub meld: Meld,
     pub material: Material,
     pub hunt: Hunt,
+    pub release: Release,
     pub bounty: Bounty,
     pub harvest: Harvest,
     pub combat_math: CombatMath,
@@ -57,6 +58,45 @@ pub struct Balance {
     pub world_persist: WorldPersist,
     pub weather: Weather,
     pub building: Building,
+    pub boss_trials: BossTrials,
+}
+
+/// Every hit is a share of the hero's max HP.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BossTrials {
+    pub first_ticks: u64,
+    pub every_ticks: u64,
+    pub again_ticks: u64,
+    pub window_ticks: u64,
+    pub marked_window_ticks: u64,
+    pub refrain_window_ticks: u64,
+    pub fold_ticks: u64,
+    pub crack_ticks: u64,
+    pub crack_blows_per_hero: f64,
+    pub early_blow_asks: f64,
+    pub break_hp_share: f64,
+    pub blows_per_hero: u32,
+    pub shell_damage_mult: f64,
+    pub body_hp_share: f64,
+    pub body_atk_share: f64,
+    pub body_splash_mult: f64,
+    pub knock_break_share: f64,
+    pub marked_hit: f64,
+    pub marked_hit_guarded: f64,
+    pub wide_hit: f64,
+    pub offence_hit: f64,
+    pub offence_cap: f64,
+    pub grip_bite: f64,
+    pub missed_heal: f64,
+    pub self_heal_fade: f64,
+    pub miss_growth: f64,
+    pub miss_max: f64,
+    pub grudge_max: u32,
+    pub grudge_hide: f64,
+    pub grudge_wrath: f64,
+    pub rage_after_ticks: u64,
+    pub rage_step_ticks: u64,
+    pub rage_growth: f64,
 }
 
 /// The distance at which each biome starts appearing in a randomized run, keyed by
@@ -1182,6 +1222,12 @@ pub struct Hunt {
     pub reward_material_qty_per_tier: i32,
     pub quarry_sense_radius: f64,
     pub quarry_sense_hunter_radius: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Release {
+    /// Whether world mode can be played.
+    pub world_mode_open: bool,
 }
 
 impl Hunt {

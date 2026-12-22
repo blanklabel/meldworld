@@ -16,5 +16,7 @@ tracing.workspace = true
 rand.workspace = true
 meld-proto.workspace = true
 meld-world.workspace = true
+meld-dungeon = { path = "../meld-dungeon" }
+meld-dungeon-content = { path = "../meld-dungeon-content" }
 meld-balance.workspace = true
 meld-db.workspace = true

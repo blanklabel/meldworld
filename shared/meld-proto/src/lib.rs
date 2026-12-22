@@ -11,6 +11,7 @@
 //! - [`synergies`] — class-pair synergies and sequenced ability combos (AD-2).
 //! - [`consumables`] — potions, what they do, and the recipes that make them (GR-4/MS-1).
 //! - [`materials`] — every crafting material and its class (reagent/ore/trophy) (MS-1).
+//! - [`trials`] — the timed test each named boss puts to the party (FS-4).
 //! - [`common`] — shared payload objects (`Position`, `ItemStack`, `Combatant`).
 //! - [`realtime`] — C2S/S2C message payloads by domain.
 //! - [`http`] — HTTP request/response DTOs.
@@ -44,6 +45,7 @@ pub mod synergies;
 pub mod coast;
 pub mod regions;
 pub mod terrain;
+pub mod trials;
 pub mod unlocks;
 pub mod warbands;
 pub mod uniques;

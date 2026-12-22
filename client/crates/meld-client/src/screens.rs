@@ -282,7 +282,8 @@ pub(crate) fn join_ui(
                 // party is mustered in town (the Drill Yard), where the unlock set is
                 // known. What belongs on a login screen is a reason to log in.
                 p.spawn((
-                    Text::new("The Vanguard \u{2014} deepest of the season"),
+                    Text::new("The Vanguard Wall"),
+                    JoinBoardTitle,
                     TextFont { font_size: FontSize::Px(16.0), ..default() },
                     TextColor(glass::TITLE),
                     Node { margin: UiRect::top(Val::Px(12.0)), ..default() },
@@ -438,30 +439,62 @@ pub(crate) fn join_field_click(
     }
 }
 
-/// The Vanguard board line on the login screen.
+/// The season board on the login screen, and its heading.
 #[derive(Component)]
 pub(crate) struct JoinBoardText;
 
-/// Fill the login screen's Vanguard board once the fetch lands.
-pub(crate) fn join_board_refresh(
-    board: Res<VanguardBoardData>,
-    mut q: Query<&mut Text, With<JoinBoardText>>,
-) {
-    let Ok(mut t) = q.single_mut() else { return };
-    if !board.loaded {
-        return;
+#[derive(Component)]
+pub(crate) struct JoinBoardTitle;
+
+/// The login board's heading and rows, once the fetch behind it has landed: the deepest
+/// distance with world mode open, the deep delve's deepest floor while it is locked.
+fn join_board_words(board: &VanguardBoardData) -> Option<(&'static str, String)> {
+    let delves = board.delves.as_ref()?;
+    let (title, empty, rows) = if delves.world_mode_open {
+        if !board.loaded {
+            return None;
+        }
+        let rows: Vec<_> = board
+            .entries
+            .iter()
+            .map(|e| (e.rank, &e.username, format!("{} m", e.max_distance)))
+            .collect();
+        ("The Vanguard \u{2014} deepest of the season", "No one has come back deep enough yet.", rows)
+    } else {
+        let deep = delves.delves.iter().find(|d| d.delve == meld_proto::delves::DEEP);
+        let rows: Vec<(i32, &String, String)> = deep
+            .into_iter()
+            .flat_map(|d| &d.deepest.entries)
+            .map(|e| (e.rank, &e.username, crate::city::delve_score(e, false)))
+            .collect();
+        let empty = match deep {
+            Some(_) => "No floor cleared yet this season. Be the first.",
+            None => "The Wall is dark just now.",
+        };
+        ("The Underfold \u{2014} deepest floor this season", empty, rows)
+    };
+    if rows.is_empty() {
+        return Some((title, empty.to_string()));
     }
-    if board.entries.is_empty() {
-        **t = "No one has come back deep enough yet.".to_string();
-        return;
-    }
-    **t = board
-        .entries
+    let body = rows
         .iter()
         .take(8)
-        .map(|e| format!("{:>2}.  {:<20}  {} m", e.rank, e.username, e.max_distance))
+        .map(|(rank, name, score)| format!("{rank:>2}.  {name:<20}  {score}"))
         .collect::<Vec<_>>()
         .join("\n");
+    Some((title, body))
+}
+
+/// Fill the login screen's board once the fetch lands.
+pub(crate) fn join_board_refresh(
+    board: Res<VanguardBoardData>,
+    mut title_q: Query<&mut Text, (With<JoinBoardTitle>, Without<JoinBoardText>)>,
+    mut body_q: Query<&mut Text, With<JoinBoardText>>,
+) {
+    let Some((title, body)) = join_board_words(&board) else { return };
+    let (Ok(mut t), Ok(mut b)) = (title_q.single_mut(), body_q.single_mut()) else { return };
+    **t = title.to_string();
+    **b = body;
 }
 
 /// Join-screen keyboard. Autoplay auto-connects as a guest. Otherwise: when a login
@@ -1569,6 +1602,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// World mode is locked, so the overworld's distances are a board nobody can get onto.
+    #[test]
+    fn a_locked_world_shows_the_underfolds_floors_on_the_login_screen() {
+        use meld_proto::http::{DelveBoards, DelveBoardsResponse, DelveEntry, DelveStandings};
+        let board_with = |entries: Vec<DelveEntry>| VanguardBoardData {
+            delves: Some(DelveBoardsResponse {
+                season: 1,
+                world_mode_open: false,
+                delves: vec![DelveBoards {
+                    delve: meld_proto::delves::DEEP.into(),
+                    name: "The Underfold".into(),
+                    deepest: DelveStandings { entries, you: None },
+                    fastest: DelveStandings { entries: Vec::new(), you: None },
+                }],
+            }),
+            ..Default::default()
+        };
+        assert_eq!(join_board_words(&VanguardBoardData::default()), None);
+        let (title, body) = join_board_words(&board_with(Vec::new())).unwrap();
+        assert!(title.contains("Underfold"), "{title}");
+        assert_eq!(body, "No floor cleared yet this season. Be the first.");
+        let (_, body) = join_board_words(&board_with(vec![DelveEntry {
+            rank: 1,
+            player_id: "p".into(),
+            username: "mara".into(),
+            depth: 4,
+            ticks: 650,
+            time_ms: 65_000,
+            group_size: 1,
+            classes: Vec::new(),
+            achieved_at: 0,
+        }]))
+        .unwrap();
+        assert_eq!(body, " 1.  mara                  floor 4 in 1m 05s");
     }
 
     /// And the ability that used to be called "Set Anchor" is gone from the setting: an

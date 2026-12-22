@@ -142,6 +142,7 @@ fn main() {
                 | ServerMsg::WatchEnded { .. }
                 | ServerMsg::HeroNames { .. }
                 | ServerMsg::VanguardBoard { .. }
+                | ServerMsg::DelveBoards(_)
                 | ServerMsg::ShopStock { .. }
                 | ServerMsg::GearShopStock { .. }
                 | ServerMsg::Recipes { .. }
@@ -173,6 +174,7 @@ fn main() {
                 | ServerMsg::ProgressData { .. }
                 | ServerMsg::LobbyState { .. }
                 | ServerMsg::LobbyClosed
+                | ServerMsg::Grew { .. }
                 | ServerMsg::RunEnded { .. } => {}
             }
         }

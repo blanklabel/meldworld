@@ -283,8 +283,14 @@ pub(crate) fn mock_battle_setup(
     add(&mut battle, "wight", &["pack:minion"]);
     // `MELD_BATTLE=coop` seeds a few joined allied parties so the surround layout
     // (each player's lineup on its own edge, enemies shrunk in the middle) can be
-    // screenshotted. `MELD_BATTLE=1` stays a solo fight.
-    if std::env::var("MELD_BATTLE").as_deref() == Ok("coop") {
+    // `coop2` and `coop3` seed one and two allies; `MELD_BATTLE=1` stays solo.
+    let joined = match std::env::var("MELD_BATTLE").as_deref() {
+        Ok("coop") => 7,
+        Ok("coop3") => 5,
+        Ok("coop2") => 3,
+        _ => 0,
+    };
+    if joined > 0 {
         let ally = |id: &str, owner: &str, name: &str, class: &str, hp, gauge| CombatantView {
             id: id.into(),
             name: name.into(),
@@ -304,7 +310,7 @@ pub(crate) fn mock_battle_setup(
             ally("b2", "ally_b", "Cael", "explorer", 37, 0.35),
             ally("c1", "ally_c", "Doon", "resonant", 31, 0.6),
             ally("c2", "ally_c", "Fisk", "explorer", 40, 0.15),
-        ]);
+        ].into_iter().take(joined));
     }
     // Pre-pick a target so the shimmering reticle is visible in a static screenshot
     // (in play it's set by tapping an enemy — see `battle_click_target`).
@@ -622,6 +628,7 @@ pub(crate) fn mock_overlay_setup(
             rank: 1,
             rank_title: meld_proto::bounties::rank_title(1).to_string(),
             rank_xp_to_next: 38,
+            notice: String::new(),
             active: vec![
                 mark("Ironmaw the Unburied", "ironmaw", 231, "overworld", "active", 47_000),
                 mark("Pyrewarden of Nine Wounds", "pyrewarden", 268, "dungeon", "active", 12_400),
@@ -1074,5 +1081,167 @@ pub(crate) fn mock_aim(
     // exactly one target is legal, and retrying then would re-queue every frame forever.
     if menu.level == MenuLevel::Target {
         *done = true;
+    }
+}
+
+/// Seconds.
+const WORDS_WINDOW: f32 = 12.0;
+const WORDS_LOOP: f32 = 17.0;
+
+/// As coarse as the server: whole seconds left, progress in tenths.
+fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, f32, crate::boss_words::Phase) {
+    use crate::boss_words::{Kind, Phase};
+    let left = if row.kind == Kind::Shade { 1.0 } else { (WORDS_WINDOW - at).max(0.0).ceil() / WORDS_WINDOW };
+    // Answered by leaving them alone.
+    let restraint = matches!(row.kind, Kind::Fire | Kind::Hush);
+    let steps: &[f32] = match (row.kind, answered) {
+        (Kind::Thorn | Kind::Fold, _) => &[],
+        (Kind::Shade, true) => &[5.0, 9.0],
+        (Kind::Shade, false) => &[6.0],
+        (Kind::Grave, true) => &[4.0, 6.5, 9.0],
+        _ if restraint != answered => &[3.5, 5.0, 6.5, 8.0, 9.5],
+        _ => &[4.5, 8.0],
+    };
+    let done = steps.iter().filter(|s| at >= **s).count() as f32;
+    let progress = match (row.kind, answered, restraint) {
+        (Kind::Shade, ..) => done / 2.0,
+        (Kind::Grave, true, _) => done / 3.0,
+        (_, true, true) => 0.0,
+        // Damage share rather than a blow count.
+        (Kind::Song | Kind::Jaw, true, _) => ((at - 3.0) / 6.5).clamp(0.0, 1.0),
+        (Kind::Song | Kind::Jaw, false, _) => ((at - 3.0) / 12.5).clamp(0.0, 0.4),
+        _ => done / 5.0,
+    };
+    let progress = (progress * 10.0 + 1e-3).floor() / 10.0;
+    let verdict = if progress >= 1.0 && answered { 9.8 } else { WORDS_WINDOW };
+    let phase = match (at >= verdict, answered) {
+        (false, _) => Phase::Open,
+        (true, true) => Phase::Answered,
+        (true, false) => Phase::Missed,
+    };
+    (progress, left, phase)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mock_boss_words(
+    time: Res<Time>,
+    mut battle: ResMut<BattleData>,
+    mut hitfx: ResMut<HitFx>,
+    mut target: ResMut<BattleTarget>,
+    mut words: ResMut<crate::boss_words::BossWords>,
+    mut asked: Local<(String, f32)>,
+    mut poll: Local<f32>,
+) {
+    use crate::boss_words as bw;
+    if !battle_mockup_flag() {
+        return;
+    }
+    *poll -= time.delta_secs();
+    let mut fresh = false;
+    if *poll <= 0.0 {
+        *poll = 0.2;
+        let spec = crate::flags::words_flag().unwrap_or_default();
+        if spec != asked.0 {
+            *asked = (spec, 0.0);
+            fresh = true;
+        }
+    }
+    if asked.0.is_empty() || asked.0 == "none" {
+        if fresh {
+            words.input = None;
+            words.held = false;
+        }
+        return;
+    }
+    let (rest, still) = match asked.0.split_once('@') {
+        Some((a, b)) => (a.to_string(), b.parse::<f32>().ok()),
+        None => (asked.0.clone(), None),
+    };
+    let (rest, hero) = match rest.split_once('>') {
+        Some((a, b)) => (a.to_string(), b.to_string()),
+        None => (rest, "h3".to_string()),
+    };
+    let (name, ending) = match rest.split_once(':') {
+        Some((a, b)) => (a, Some(b == "answered")),
+        None => (rest.as_str(), None),
+    };
+    let (boss, index) = name.strip_suffix('2').map_or((name, 0), |b| (b, 1));
+    let Some(row) = bw::row_of(boss, index) else {
+        if fresh {
+            warn!("MELD_WORDS: no such move `{name}`; try one of {:?}", bw::ROWS.iter().map(|r| r.boss).collect::<Vec<_>>());
+        }
+        return;
+    };
+    let id = format!("boss_{boss}");
+    let summoned: &[(&str, &str)] = match row.kind {
+        bw::Kind::Shade => &[("shade_l", bw::SHADE), ("shade_r", bw::SHADE)],
+        bw::Kind::Grave => &[("stone", bw::HEADSTONE)],
+        _ => &[],
+    };
+    if fresh {
+        info!("MELD_WORDS: {}", asked.0);
+        // Mockup clutter stands where the words do.
+        hitfx.callouts.clear();
+        hitfx.items.clear();
+        target.selected = None;
+        battle.combatants.retain(|c| c.is_player || c.id == "grendel" || c.id.starts_with("boss_"));
+        for (id, name) in summoned {
+            let body = CombatantView {
+                id: (*id).into(),
+                name: (*name).into(),
+                hp: 60,
+                max_hp: 60,
+                gauge: 0.3,
+                is_player: false,
+                player_id: None,
+                level: 1,
+                statuses: vec![],
+            };
+            if *id == "shade_l" { battle.combatants.insert(0, body) } else { battle.combatants.push(body) }
+        }
+        if let Some(c) = battle.combatants.iter_mut().find(|c| !c.is_player && c.id != "stone" && !c.id.starts_with("shade_")) {
+            // A new id, because the arena only redraws new ones.
+            c.id = id.clone();
+            c.name = meld_proto::bosses::display_name(boss).unwrap_or(boss).to_string();
+            c.statuses = vec![format!("boss:{boss}")];
+        }
+        words.restart();
+    }
+    let input = |at: f32, answered: bool| {
+        let (progress, left, phase) = words_script(row, at, answered);
+        bw::WordsInput {
+            boss: boss.into(),
+            row: index,
+            boss_id: id.clone(),
+            marked: Some(hero.clone()),
+            bodies: summoned.iter().map(|(id, _)| id.to_string()).collect(),
+            goal: 5,
+            progress,
+            left,
+            phase,
+        }
+    };
+    asked.1 += time.delta_secs();
+    let (at, answered) = match still {
+        Some(at) => (at, ending.unwrap_or(true)),
+        None => (asked.1 % WORDS_LOOP, ending.unwrap_or((asked.1 / WORDS_LOOP) as i32 % 2 == 0)),
+    };
+    let now = input(at, answered);
+    let progress = now.progress;
+    if still.is_some() {
+        if fresh {
+            words.hold_at(at, &battle, |t| input(t, answered));
+        }
+    } else {
+        words.held = false;
+        words.input = Some(now);
+    }
+    for (k, (id, _)) in summoned.iter().enumerate() {
+        let Some(c) = battle.combatants.iter().position(|c| c.id == *id) else { continue };
+        let share = if row.kind == bw::Kind::Grave { 1.0 - progress } else if progress > k as f32 * 0.5 + 0.3 { 0.0 } else { 1.0 };
+        let hp = (60.0 * share) as i32;
+        if battle.combatants[c].hp != hp {
+            battle.combatants[c].hp = hp;
+        }
     }
 }

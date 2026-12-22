@@ -77,7 +77,7 @@ pub(crate) struct FxWash {
 }
 
 /// The impact material. `kind` picks the element inside one shader.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct AbilityFx {
     /// `(kind, age 0..1, seed, strength)`.
     #[uniform(100)]
@@ -119,7 +119,7 @@ impl Material for AbilityFx {
 /// The full-frame wash. Same uniform shape as [`AbilityFx`] on purpose: one `kind`
 /// vocabulary across both shaders, so a new element cannot mean one thing to the impact
 /// and another to the screen.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct ScreenWash {
     #[uniform(100)]
     pub(crate) params: Vec4,
@@ -388,6 +388,7 @@ pub(crate) fn spawn_ability_fx(
                 },
                 Mesh3d(quad.clone()),
                 MeshMaterial3d(mat),
+                (bevy::light::NotShadowCaster, crate::hd2d::NoShadowEver),
                 Transform::from_translation(tf.translation + Vec3::Y * feel.fx_height)
                     .with_scale(Vec3::splat(scale)),
                 // The same billboarding every sprite in the arena uses, so an impact
@@ -423,6 +424,7 @@ pub(crate) fn spawn_ability_fx(
                 FxWash { age: 0.0, ttl: feel.wash_ttl },
                 Mesh3d(meshes.add(Rectangle::new(40.0, 40.0))),
                 MeshMaterial3d(mat),
+                bevy::light::NotShadowCaster,
                 Transform::from_xyz(0.0, 0.0, -8.0),
             ));
         });

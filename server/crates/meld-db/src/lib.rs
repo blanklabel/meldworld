@@ -447,6 +447,26 @@ impl Db {
         )
         .execute(pool)
         .await?;
+        // The delve boards (AD-6, behaviors/endgame-seasons.md): one row per player per
+        // delve per board per season, that player's best. Times are world ticks.
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS delve_board (
+                season      INTEGER NOT NULL,
+                delve       TEXT NOT NULL,
+                board       TEXT NOT NULL,
+                player_id   UUID NOT NULL REFERENCES players(player_id),
+                depth       INTEGER NOT NULL,
+                ticks       BIGINT NOT NULL,
+                group_size  INTEGER NOT NULL,
+                classes     TEXT NOT NULL DEFAULT '',
+                achieved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                PRIMARY KEY (season, delve, board, player_id)
+            )
+            "#,
+        )
+        .execute(pool)
+        .await?;
         // **THE PER-WORLD BOARD** (`SC-9`) — deepest reached in ONE world.
         //
         // A separate table rather than a `world_key` column on `vanguard`, for two
@@ -706,6 +726,152 @@ impl Db {
                     }
                 }
                 Ok(false)
+            }
+        }
+    }
+
+    /// Post a finished delve floor. It counts toward the deepest-floor board, and toward
+    /// the fastest-clear board too when it was the delve's last floor. Only a personal
+    /// best is kept, so returns which boards moved: `(deepest, fastest)`.
+    pub async fn record_delve_floor(
+        &self,
+        player_id: Uuid,
+        season: i32,
+        delve: &str,
+        posting: &DelvePosting,
+        last_floor: bool,
+    ) -> Result<(bool, bool), DbError> {
+        let deepest = self.record_delve_best(player_id, season, delve, DelveBoard::Deepest, posting).await?;
+        let fastest = last_floor
+            && self.record_delve_best(player_id, season, delve, DelveBoard::Fastest, posting).await?;
+        Ok((deepest, fastest))
+    }
+
+    async fn record_delve_best(
+        &self,
+        player_id: Uuid,
+        season: i32,
+        delve: &str,
+        board: DelveBoard,
+        posting: &DelvePosting,
+    ) -> Result<bool, DbError> {
+        if posting.depth <= 0 {
+            return Ok(false);
+        }
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let beats = match board {
+                    DelveBoard::Deepest => {
+                        "delve_board.depth < $5 OR (delve_board.depth = $5 AND delve_board.ticks > $6)"
+                    }
+                    DelveBoard::Fastest => "delve_board.ticks > $6",
+                };
+                let res = sqlx::query(&format!(
+                    "INSERT INTO delve_board (season, delve, board, player_id, depth, ticks, group_size, classes)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                     ON CONFLICT (season, delve, board, player_id) DO UPDATE
+                       SET depth = $5, ticks = $6, group_size = $7, classes = $8, achieved_at = now()
+                       WHERE {beats}"
+                ))
+                .bind(season)
+                .bind(delve)
+                .bind(board.key())
+                .bind(player_id)
+                .bind(posting.depth)
+                .bind(posting.ticks)
+                .bind(posting.group_size)
+                .bind(posting.classes.join(","))
+                .execute(pool)
+                .await?;
+                Ok(res.rows_affected() > 0)
+            }
+            Backend::Mem(m) => {
+                let mut m = m.lock().unwrap();
+                let key = (season, delve.to_string(), board, player_id);
+                let beats = m.delve_board.get(&key).is_none_or(|(old, _)| match board {
+                    DelveBoard::Deepest => {
+                        posting.depth > old.depth
+                            || (posting.depth == old.depth && posting.ticks < old.ticks)
+                    }
+                    DelveBoard::Fastest => posting.ticks < old.ticks,
+                });
+                if beats {
+                    m.delve_board.insert(key, (posting.clone(), Utc::now()));
+                }
+                Ok(beats)
+            }
+        }
+    }
+
+    /// One delve board for one season, best first: deeper then quicker on the deepest
+    /// board, quicker on the fastest, and then whoever got there first.
+    pub async fn delve_board(
+        &self,
+        season: i32,
+        delve: &str,
+        board: DelveBoard,
+        limit: i64,
+    ) -> Result<Vec<DelveRow>, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let rows: Vec<PgDelveRow> = sqlx::query_as(&format!(
+                    "SELECT d.player_id, p.username, d.depth, d.ticks, d.group_size, d.classes, d.achieved_at
+                       FROM delve_board d JOIN players p USING (player_id)
+                      WHERE d.season = $1 AND d.delve = $2 AND d.board = $3
+                      ORDER BY {} LIMIT $4",
+                    board.order()
+                ))
+                .bind(season)
+                .bind(delve)
+                .bind(board.key())
+                .bind(limit)
+                .fetch_all(pool)
+                .await?;
+                Ok(rows.into_iter().map(delve_row).collect())
+            }
+            Backend::Mem(m) => {
+                let mut rows = m.lock().unwrap().delve_rows(season, delve, board);
+                rows.truncate(limit.max(0) as usize);
+                Ok(rows)
+            }
+        }
+    }
+
+    /// Where a player stands on a delve board, counted against the whole of it.
+    pub async fn delve_placement(
+        &self,
+        season: i32,
+        delve: &str,
+        board: DelveBoard,
+        player_id: Uuid,
+    ) -> Result<Option<(DelveRow, i64)>, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let row: Option<PgPlacedDelveRow> =
+                    sqlx::query_as(&format!(
+                        "SELECT * FROM (
+                             SELECT d.player_id, p.username, d.depth, d.ticks, d.group_size,
+                                    d.classes, d.achieved_at,
+                                    row_number() OVER (ORDER BY {}) AS rank
+                               FROM delve_board d JOIN players p USING (player_id)
+                              WHERE d.season = $1 AND d.delve = $2 AND d.board = $3
+                         ) ranked WHERE player_id = $4",
+                        board.order()
+                    ))
+                    .bind(season)
+                    .bind(delve)
+                    .bind(board.key())
+                    .bind(player_id)
+                    .fetch_optional(pool)
+                    .await?;
+                Ok(row.map(|r| (delve_row((r.0, r.1, r.2, r.3, r.4, r.5, r.6)), r.7)))
+            }
+            Backend::Mem(m) => {
+                let rows = m.lock().unwrap().delve_rows(season, delve, board);
+                Ok(rows
+                    .into_iter()
+                    .zip(1i64..)
+                    .find(|(r, _)| r.player_id == player_id))
             }
         }
     }
@@ -4163,6 +4329,8 @@ struct Mem {
     worlds: HashMap<String, WorldSave>,
     /// vanguard (max_distance, achieved_at), keyed by (season, player_id).
     vanguard: HashMap<(i32, Uuid), MemVanguard>,
+    /// delve_board, keyed by (season, delve, board, player_id).
+    delve_board: MemDelveBoard,
     /// SC-9 — the per-WORLD board, keyed by (season, world_key, player_id). One best per
     /// player per world, where `vanguard` above holds one best per player per season.
     vanguard_world: HashMap<(i32, String, Uuid), MemVanguard>,
@@ -4183,6 +4351,35 @@ struct MemBounty {
     state: String,
     expires_at: DateTime<Utc>,
     created_at: DateTime<Utc>,
+}
+
+impl Mem {
+    fn delve_rows(&self, season: i32, delve: &str, board: DelveBoard) -> Vec<DelveRow> {
+        let mut rows: Vec<DelveRow> = self
+            .delve_board
+            .iter()
+            .filter(|((s, d, b, _), _)| *s == season && d == delve && *b == board)
+            .filter_map(|((_, _, _, pid), (posting, at))| {
+                self.players.get(pid).map(|p| DelveRow {
+                    player_id: *pid,
+                    username: p.username.clone(),
+                    posting: posting.clone(),
+                    achieved_at: *at,
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            let by_depth = match board {
+                DelveBoard::Deepest => b.posting.depth.cmp(&a.posting.depth),
+                DelveBoard::Fastest => std::cmp::Ordering::Equal,
+            };
+            by_depth
+                .then(a.posting.ticks.cmp(&b.posting.ticks))
+                .then(a.achieved_at.cmp(&b.achieved_at))
+                .then(a.player_id.cmp(&b.player_id))
+        });
+        rows
+    }
 }
 
 struct MemPlayer {
@@ -5056,6 +5253,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delve_boards_keep_only_personal_bests_and_break_ties_by_time_then_by_who_was_first() {
+        let db = mem().await;
+        let season = current_season();
+        let mut ids = Vec::new();
+        for name in ["delve_a", "delve_b", "delve_c"] {
+            let password = Uuid::new_v4().to_string();
+            ids.push(db.register(name, &password).await.unwrap().player_id);
+        }
+        let [a, b, c] = ids[..] else { unreachable!() };
+        let at = |depth, ticks| DelvePosting {
+            depth,
+            ticks,
+            group_size: 2,
+            classes: vec!["explorer".into(), "psyker".into()],
+        };
+        let post = |pid, p: DelvePosting, last| {
+            let db = db.clone();
+            async move { db.record_delve_floor(pid, season, "underfold", &p, last).await.unwrap() }
+        };
+
+        assert_eq!(post(a, at(3, 500), false).await, (true, false));
+        assert_eq!(post(a, at(2, 100), false).await, (false, false), "shallower is no better");
+        assert_eq!(post(a, at(3, 600), false).await, (false, false), "slower is no better");
+        assert_eq!(post(a, at(3, 400), false).await, (true, false), "quicker to the same floor");
+        assert_eq!(post(a, at(4, 900), false).await, (true, false), "deeper beats quicker");
+        assert_eq!(post(b, at(4, 700), false).await, (true, false));
+        assert_eq!(post(c, at(4, 900), false).await, (true, false));
+
+        let who = |rows: Vec<DelveRow>| rows.into_iter().map(|r| r.player_id).collect::<Vec<_>>();
+        let deepest = db.delve_board(season, "underfold", DelveBoard::Deepest, 100).await.unwrap();
+        assert_eq!(who(deepest.clone()), [b, a, c], "quicker first, then whoever got there first");
+        assert_eq!(deepest[1].posting, at(4, 900));
+        assert!(db.delve_board(season, "underfold", DelveBoard::Fastest, 100).await.unwrap().is_empty());
+
+        assert_eq!(post(a, at(10, 9_000), true).await, (true, true));
+        assert_eq!(post(a, at(10, 9_500), true).await, (false, false), "a worse run changes nothing");
+        assert_eq!(post(b, at(10, 8_000), true).await, (true, true));
+        assert_eq!(post(a, at(10, 7_000), true).await, (true, true));
+        let fastest = db.delve_board(season, "underfold", DelveBoard::Fastest, 100).await.unwrap();
+        assert_eq!(who(fastest), [a, b]);
+
+        let (row, rank) = db
+            .delve_placement(season, "underfold", DelveBoard::Deepest, c)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((rank, row.posting.depth), (3, 4));
+        assert_eq!(who(db.delve_board(season, "underfold", DelveBoard::Deepest, 1).await.unwrap()), [a]);
+        assert!(db.delve_board(season, "sunken_garden", DelveBoard::Deepest, 100).await.unwrap().is_empty());
+        assert!(db.delve_board(season - 1, "underfold", DelveBoard::Deepest, 100).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn vanguard_board_ranks_deepest_first_and_records_only_personal_bests() {
         let db = mem().await;
         let deep_password = Uuid::new_v4().to_string();
@@ -5748,6 +5998,64 @@ pub struct VanguardRow {
     pub flees: i32,
     pub star: Option<String>,
     pub clear_ms: Option<i64>,
+}
+
+// ---------------------------------------------------------- the delve boards ---
+
+/// Which of a delve's two boards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DelveBoard {
+    Deepest,
+    Fastest,
+}
+
+impl DelveBoard {
+    fn key(self) -> &'static str {
+        match self {
+            DelveBoard::Deepest => "deepest",
+            DelveBoard::Fastest => "fastest",
+        }
+    }
+
+    /// The ranking, as SQL. `Mem::delve_rows` is the same order in Rust.
+    fn order(self) -> &'static str {
+        match self {
+            DelveBoard::Deepest => "d.depth DESC, d.ticks ASC, d.achieved_at ASC, d.player_id ASC",
+            DelveBoard::Fastest => "d.ticks ASC, d.achieved_at ASC, d.player_id ASC",
+        }
+    }
+}
+
+/// One finished delve floor, as a board records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelvePosting {
+    /// Floors finished, from 1.
+    pub depth: i32,
+    /// World ticks from the start of the run to this floor being finished.
+    pub ticks: i64,
+    /// How many players went down together.
+    pub group_size: i32,
+    /// The class keys of this player's own party.
+    pub classes: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DelveRow {
+    pub player_id: Uuid,
+    pub username: String,
+    pub posting: DelvePosting,
+    pub achieved_at: DateTime<Utc>,
+}
+
+type PgDelveRow = (Uuid, String, i32, i64, i32, String, DateTime<Utc>);
+/// A [`PgDelveRow`] with its rank.
+type PgPlacedDelveRow = (Uuid, String, i32, i64, i32, String, DateTime<Utc>, i64);
+/// (season, delve, board, player) → the best and when it was set.
+type MemDelveBoard = HashMap<(i32, String, DelveBoard, Uuid), (DelvePosting, DateTime<Utc>)>;
+
+fn delve_row((player_id, username, depth, ticks, group_size, classes, achieved_at): PgDelveRow) -> DelveRow {
+    let classes = classes.split(',').filter(|c| !c.is_empty()).map(str::to_string).collect();
+    DelveRow { player_id, username, posting: DelvePosting { depth, ticks, group_size, classes }, achieved_at }
 }
 
 /// Seasons are back-to-back 13-week UTC epochs with no off-season gap

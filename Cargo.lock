@@ -1016,6 +1016,8 @@ dependencies = [
  "chrono",
  "meld-balance",
  "meld-db",
+ "meld-dungeon",
+ "meld-dungeon-content",
  "meld-proto",
  "meld-world",
  "rand 0.8.7",

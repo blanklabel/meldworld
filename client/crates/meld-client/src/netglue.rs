@@ -479,6 +479,7 @@ pub(crate) fn pump_net(
                 battle.ready.clear();
                 battle.acting.clear();
                 battle.queued.clear();
+                battle.trial_news.clear();
                 battle.spectating = spectating;
                 // NOBODY is being commanded yet. The command panel is raised by a hero's
                 // gauge filling (`pick_active`), and pointing it at hero 1 before the bell
@@ -494,7 +495,9 @@ pub(crate) fn pump_net(
                 // moment the eye is everywhere at once because the battle screen has just
                 // arrived. The biggest swing a fight can hand you unasked deserves the
                 // middle of the frame: `BattleOpening` (see `battle.rs`).
-                if !spectating {
+                // Nor for a party that walked in on somebody else's fight.
+                let walked_in = opening == "rolled" && battle.combatants.iter().any(|c| c.is_player && !battle.your_ids.contains(&c.id));
+                if !spectating && !walked_in {
                     opening_card.raise(&opening);
                 }
                 reset_menu(&mut menu);
@@ -542,13 +545,17 @@ pub(crate) fn pump_net(
                 // bubble for the channel window and put the caster in its
                 // charging pose. Bubble TTL ~ the longest telegraph (3 s).
                 hitfx.callouts.retain(|c| c.combatant_id != combatant_id);
-                hitfx.callouts.push(Callout {
-                    combatant_id: combatant_id.clone(),
-                    text,
-                    age: 0.0,
-                    ttl: 3.0,
-                    flashing: true,
-                });
+                if crate::trial_feed::performed(&battle, &combatant_id, &text) {
+                    battle.trial_news.push(crate::trial_feed::Said::Opened);
+                } else {
+                    hitfx.callouts.push(Callout {
+                        combatant_id: combatant_id.clone(),
+                        text,
+                        age: 0.0,
+                        ttl: 3.0,
+                        flashing: true,
+                    });
+                }
                 hitfx.act_clip.insert(combatant_id, "attack".to_string());
             }
             ServerMsg::ActionResolved {
@@ -567,7 +574,9 @@ pub(crate) fn pump_net(
                 hitfx.callouts.retain(|c| !(c.combatant_id == actor && c.flashing));
                 // An instant monster ability's shout pops briefly over the
                 // arena (telegraphed ones already arrived via `Telegraph`).
-                if let Some(text) = callout {
+                let said = crate::trial_feed::said_by(&effects);
+                battle.trial_news.extend(said);
+                if let Some(text) = callout.filter(|_| said.is_none()) {
                     hitfx.callouts.retain(|c| c.combatant_id != actor);
                     hitfx.callouts.push(Callout {
                         combatant_id: actor.clone(),
@@ -684,6 +693,13 @@ pub(crate) fn pump_net(
                 for c in combatants {
                     if !battle.combatants.iter().any(|x| x.id == c.id) {
                         battle.combatants.push(c);
+                    }
+                }
+            }
+            ServerMsg::Grew { combatants } => {
+                for c in combatants {
+                    if let Some(old) = battle.combatants.iter_mut().find(|x| x.id == c.id) {
+                        (old.hp, old.max_hp) = (c.hp, c.max_hp);
                     }
                 }
             }
@@ -941,6 +957,12 @@ pub(crate) fn pump_net(
                 net.0.fetch_recipes();
             }
             ServerMsg::WorldList { worlds } => world_list.worlds = worlds,
+            ServerMsg::DelveBoards(boards) => {
+                if boards.world_mode_open {
+                    net.0.fetch_vanguard();
+                }
+                vanguard.delves = Some(*boards);
+            }
             ServerMsg::VanguardBoard { season, entries, you } => {
                 vanguard.season = season;
                 vanguard.entries = entries;
@@ -951,6 +973,7 @@ pub(crate) fn pump_net(
                 bounties.rank = board.rank;
                 bounties.rank_title = board.rank_title;
                 bounties.rank_xp_to_next = board.rank_xp_to_next;
+                bounties.notice = board.notice.clone();
                 bounties.active = board.active;
                 bounties.history = board.history;
                 bounties.loaded = true;

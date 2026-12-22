@@ -180,6 +180,7 @@ fn tool_schemas() -> Value {
                 "properties": {
                     "policy": { "type": "string", "enum": ["attack", "kit"],
                                 "description": "attack = basic attacks only. kit = each hero's best unlocked skill, falling back to attack. Default kit." },
+                    "trials": { "type": "string", "enum": ["answer", "ignore"], "description": "What to do about a boss's trial: answer it, or fight on as though it said nothing. Default answer." },
                     "max_ms": { "type": "integer", "description": "Give up after this long (default 120000)." }
                 }
             }
@@ -192,6 +193,7 @@ fn tool_schemas() -> Value {
                 "properties": {
                     "to_distance": { "type": "integer", "description": "Stop on reaching this distance from the origin (default 500). Creature level is roughly distance/12.5, so d500 is level-40 country." },
                     "policy": { "type": "string", "enum": ["attack", "kit"], "description": "How to fight what it meets. Default kit." },
+                    "trials": { "type": "string", "enum": ["answer", "ignore"], "description": "What to do about a boss's trial: answer it, or fight on as though it said nothing. Default answer." },
                     "max_ms": { "type": "integer", "description": "Give up after this long (default 300000, max 3600000)." }
                 }
             }
@@ -629,10 +631,23 @@ fn pick_target(b: &session::Battle, pick: Option<&Value>, skill: Option<&str>) -
     }
 }
 
+#[derive(Clone, Copy)]
+struct Policy {
+    kit: bool,
+    /// A basic-attack policy never does.
+    answers: bool,
+}
+
+impl Policy {
+    fn from_args(args: &Value) -> Policy {
+        Policy { kit: args["policy"].as_str() != Some("attack"), answers: args["trials"].as_str() != Some("ignore") }
+    }
+}
+
 /// Play the fight in progress to its end, on the policy. Shared by `auto_battle` (measure one
 /// encounter) and `travel` (measure a journey), because a journey is mostly fights and a
 /// second copy of this loop is a second place for the policy to drift.
-async fn play_out_battle(s: &Session, use_kit: bool, deadline: tokio::time::Instant) {
+async fn play_out_battle(s: &Session, policy: Policy, deadline: tokio::time::Instant) {
     loop {
         let now = tokio::time::Instant::now();
         if now >= deadline {
@@ -660,8 +675,11 @@ async fn play_out_battle(s: &Session, use_kit: bool, deadline: tokio::time::Inst
                     let pouch = pouches.get(slot).cloned().unwrap_or_default();
                     let ord = me
                         .as_ref()
-                        .filter(|_| use_kit)
-                        .map(|c| choose_order(c, &party, &pouch, &st.mends))
+                        .filter(|_| policy.kit)
+                        .map(|c| {
+                            let order = choose_order(c, &party, &pouch, &st.mends);
+                            if policy.answers { answer_trial(c, &b.enemies(), order) } else { order }
+                        })
                         .unwrap_or(Order::Attack);
                     let mut poured: Option<String> = None;
                     let (action, skill, item) = match ord {
@@ -722,14 +740,14 @@ async fn play_out_battle(s: &Session, use_kit: bool, deadline: tokio::time::Inst
 
 async fn auto_battle(s: &Session, args: &Value) -> Result<String, String> {
     let budget = Duration::from_millis(args["max_ms"].as_u64().unwrap_or(120_000).min(600_000));
-    let use_kit = args["policy"].as_str().unwrap_or("kit") == "kit";
+    let policy = Policy::from_args(args);
     let deadline = tokio::time::Instant::now() + budget;
 
     let opening = {
         let st = s.state.lock().await;
         st.battle.as_ref().map(|b| b.opening_hp).unwrap_or(0)
     };
-    play_out_battle(s, use_kit, deadline).await;
+    play_out_battle(s, policy, deadline).await;
 
     let mut st = s.state.lock().await;
     let log = st.drain_log();
@@ -883,6 +901,27 @@ fn choose_order(
         .unwrap_or(Order::Attack)
 }
 
+fn answer_trial(me: &session::Comb, foes: &[&session::Comb], order: Order) -> Order {
+    use meld_proto::skills::{target_of, Target};
+    use meld_proto::trials::{answer, Answer, MARK_TOKEN};
+    let has = |t: &str| me.statuses.iter().any(|s| s == t);
+    let strikes = match &order {
+        Order::Attack => true,
+        Order::Skill(k) => matches!(target_of(k), Target::Enemy | Target::AllEnemies),
+        _ => false,
+    };
+    match foes.iter().find_map(|c| answer(&c.statuses, has(MARK_TOKEN))) {
+        Some(Answer::Defend) => Order::Defend,
+        Some(Answer::HoldFire) if strikes => Order::Defend,
+        Some(Answer::NoSkills) => match order {
+            Order::Skill(_) | Order::Raise { .. } if me.class == "psyker" || has("dread") => Order::Defend,
+            Order::Skill(_) | Order::Raise { .. } => Order::Attack,
+            other => other,
+        },
+        _ => order,
+    }
+}
+
 /// The direction of the next clear-path waypoint AHEAD of us, as a unit vector.
 ///
 /// "Ahead" is by radius rather than by list order: the party may be dropped anywhere along the
@@ -921,7 +960,7 @@ fn next_waypoint(st: &session::State) -> Option<(f64, f64)> {
 async fn travel(s: &Session, args: &Value) -> Result<String, String> {
     let target = args["to_distance"].as_i64().unwrap_or(500);
     let budget = Duration::from_millis(args["max_ms"].as_u64().unwrap_or(300_000).min(3_600_000));
-    let use_kit = args["policy"].as_str().unwrap_or("kit") == "kit";
+    let policy = Policy::from_args(args);
     let deadline = tokio::time::Instant::now() + budget;
 
     let (start_d, start_level) = {
@@ -988,7 +1027,7 @@ async fn travel(s: &Session, args: &Value) -> Result<String, String> {
             s.steer(Steer::Stop);
             let before = s.state.lock().await.battle.as_ref().map(|b| b.opening_hp).unwrap_or(0);
             fights += 1;
-            play_out_battle(s, use_kit, deadline).await;
+            play_out_battle(s, policy, deadline).await;
             let st = s.state.lock().await;
             if let Some(b) = st.last_battle.as_ref() {
                 hp_spent += (before - b.party_hp()).max(0) as i64;
@@ -1105,6 +1144,44 @@ mod tests {
             statuses: vec![],
             mine: true,
         }
+    }
+
+    #[test]
+    fn the_policy_does_what_a_trial_asks() {
+        use meld_proto::trials::{Watch, MARK_TOKEN};
+        let facing = |watch: Watch, mut me: session::Comb, mark: bool, order: Order| {
+            let mut boss = hero("boss", "", 100);
+            boss.statuses.push(format!("trial:{}", watch.token()));
+            if mark {
+                me.statuses.push(MARK_TOKEN.into());
+            }
+            answer_trial(&me, &[&boss], order)
+        };
+        let skill = |k: &str| Order::Skill(k.into());
+        for class in meld_proto::skills::all_classes() {
+            let me = || hero("a", &class, 100);
+            assert!(matches!(facing(Watch::Guards, me(), false, Order::Attack), Order::Defend));
+            assert!(matches!(facing(Watch::Marked, me(), true, Order::Attack), Order::Defend));
+            assert!(matches!(facing(Watch::Marked, me(), false, Order::Attack), Order::Attack));
+            assert!(matches!(facing(Watch::RefrainStrikes, me(), false, Order::Attack), Order::Defend));
+            let quiet = facing(Watch::RefrainSkills, me(), false, skill("transfuse"));
+            assert!(!matches!(quiet, Order::Skill(_) | Order::Raise { .. }), "{class}");
+        }
+        let mend = facing(Watch::RefrainStrikes, hero("a", "resonant", 9), false, skill("transfuse"));
+        assert!(matches!(mend, Order::Skill(_)), "a heal is no strike");
+        let shut = facing(Watch::Timing, hero("a", "hunter", 9), false, Order::Attack);
+        assert!(matches!(shut, Order::Defend), "a shut boss is left alone");
+    }
+
+    #[test]
+    fn a_policy_answers_trials_unless_told_to_ignore_them() {
+        let read = |args: Value| {
+            let p = Policy::from_args(&args);
+            (p.kit, p.answers)
+        };
+        assert_eq!(read(json!({})), (true, true));
+        assert_eq!(read(json!({ "trials": "ignore" })), (true, false));
+        assert_eq!(read(json!({ "policy": "attack", "trials": "answer" })), (false, true));
     }
 
     /// A level-12 Resonant's deepest ally row is Ward, a barrier, so it is the first thing

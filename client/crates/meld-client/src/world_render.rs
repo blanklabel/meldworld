@@ -1005,7 +1005,7 @@ pub(crate) struct WorldAssets {
     /// stall, and the frames after it thrashing what would not fit. A dive visits one
     /// biome and meets a handful of species; the other hundred are paid for and never
     /// drawn.
-    server: AssetServer,
+    pub(crate) server: AssetServer,
     pub(crate) monster_pool: Vec<Handle<Image>>,
     /// Real 3D prop models (Kenney Nature Kit, CC0) keyed by terrain-obstacle kind →
     /// several `(scene, baked_scale)` variants (picked per-entity by id hash), so the
@@ -1180,7 +1180,6 @@ pub(crate) fn setup(
     mut ground_mats: ResMut<Assets<GroundMat>>,
     mut water_mats: ResMut<Assets<WaterMat>>,
     mut sky_mats: ResMut<Assets<SkyDome>>,
-    mut images: ResMut<Assets<Image>>,
     assets: Res<AssetServer>,
     look: Res<hd2d::Look>,
 ) {
@@ -1733,6 +1732,55 @@ pub(crate) fn setup(
         .collect(),
     });
 
+    // THE SKY DOME: a big inside-out sphere centred on the camera, carrying the gradient +
+    // sun. Radius sits inside the far plane but outside everything else the world draws, and
+    // `cull_mode: Front` so we see its inside. `NotShadowCaster` because a sky that shadows
+    // the world is the same class of bug as the ground shadowing itself.
+    let sky_dome_mat = sky_mats.add(SkyDome {
+        horizon: Vec4::new(0.62, 0.76, 0.92, 1.0),
+        zenith: Vec4::new(0.24, 0.46, 0.82, 1.0),
+        sun_dir: Vec4::new(0.0, 1.0, 0.0, 1.0),
+        sun_col: Vec4::new(1.0, 0.96, 0.86, 0.6),
+    });
+    commands.spawn((
+        SkyDomeMesh,
+        NotShadowCaster,
+        Mesh3d(meshes.add(Sphere::new(900.0).mesh().ico(4).unwrap())),
+        MeshMaterial3d(sky_dome_mat),
+        Transform::default(),
+    ));
+}
+
+/// Scenery that belongs to the open air and to no snapshot: clouds, stars, skyline, ground
+/// cover, and the map's tiles. None of it exists while the party is in a delve (DG-40).
+#[derive(Component, Default)]
+pub(crate) struct Outdoors;
+
+pub(crate) fn above_ground(dungeon: Res<DungeonSceneRes>) -> bool {
+    !(dungeon.active && dungeon.delve)
+}
+
+pub(crate) fn outdoors_missing(dungeon: Res<DungeonSceneRes>, pool: Query<(), With<Outdoors>>) -> bool {
+    above_ground(dungeon) && pool.is_empty()
+}
+
+pub(crate) fn clear_outdoors(mut commands: Commands, pool: Query<Entity, With<Outdoors>>) {
+    for e in &pool {
+        commands.entity(e).despawn();
+    }
+}
+
+pub(crate) fn raise_outdoors(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    assets: Res<AssetServer>,
+) {
+    // A new pool stands nowhere, and `tile_ground_detail` deals cells out only when the
+    // ground or the window has changed.
+    bump_terrain_epoch();
+
     // Drifting clouds: soft white billboard puffs high overhead, anchored around the
     // camera + drifting on the wind (see `drift_clouds`). Deterministic scatter.
     let puff = meshes.add(Rectangle::new(1.0, 1.0));
@@ -1837,24 +1885,6 @@ pub(crate) fn setup(
         ));
     }
 
-    // THE SKY DOME: a big inside-out sphere centred on the camera, carrying the gradient +
-    // sun. Radius sits inside the far plane but outside everything else the world draws, and
-    // `cull_mode: Front` so we see its inside. `NotShadowCaster` because a sky that shadows
-    // the world is the same class of bug as the ground shadowing itself.
-    let sky_dome_mat = sky_mats.add(SkyDome {
-        horizon: Vec4::new(0.62, 0.76, 0.92, 1.0),
-        zenith: Vec4::new(0.24, 0.46, 0.82, 1.0),
-        sun_dir: Vec4::new(0.0, 1.0, 0.0, 1.0),
-        sun_col: Vec4::new(1.0, 0.96, 0.86, 0.6),
-    });
-    commands.spawn((
-        SkyDomeMesh,
-        NotShadowCaster,
-        Mesh3d(meshes.add(Sphere::new(900.0).mesh().ico(4).unwrap())),
-        MeshMaterial3d(sky_dome_mat),
-        Transform::default(),
-    ));
-
     // Stars — tiny emissive points on a camera-anchored dome, shown only at night.
     let star_mesh = meshes.add(Sphere::new(0.12));
     let star_mat = mats.add(StandardMaterial {
@@ -1949,7 +1979,7 @@ pub(crate) fn setup(
             Visibility::Hidden,
         ));
     }
-    commands.insert_resource(DetailKit { scenes: detail_scenes });
+    commands.insert_resource(DetailKit { scenes: detail_scenes, _skyline: backdrop });
 
 
 
@@ -2000,6 +2030,7 @@ pub(crate) const VOLCANO_COUNT: usize = 7;
 /// A distant volcano on the Ashfall skyline: `angle` around the player and `dist`
 /// out. Anchored to the player (a skyline, not walkable), shown only in Ashfall.
 #[derive(Component)]
+#[require(Outdoors)]
 pub(crate) struct VolcanoProp {
     angle: f32,
     dist: f32,
@@ -2047,6 +2078,8 @@ pub(crate) fn ground_focus(cam: &Transform) -> Vec3 {
 #[derive(Resource)]
 pub(crate) struct DetailKit {
     scenes: Vec<(Handle<WorldAsset>, f32)>,
+    /// Held so a delve, which clears every rock wearing them, does not unload the models.
+    _skyline: Vec<Handle<WorldAsset>>,
 }
 
 /// **THE TERRAIN EPOCH** — bumped whenever anything [`terrain_height`] reads changes.
@@ -2083,6 +2116,7 @@ pub(crate) fn terrain_epoch() -> u64 {
 /// from the player's current cell; `last` is the world cell it currently shows, so a
 /// prop only re-derives (and swaps scene) when it actually moves to a new cell.
 #[derive(Component)]
+#[require(Outdoors)]
 pub(crate) struct GroundDetail {
     /// Which model this instance IS, for life — an index into `DetailKit::scenes`.
     variant: usize,
@@ -2216,6 +2250,7 @@ pub(crate) struct CloudShadow;
 /// clouds) so the diorama always has depth behind it. `off` is its xz offset from the
 /// camera; see [`anchor_backdrop`]. Fogged into the sky at that distance.
 #[derive(Component)]
+#[require(Outdoors)]
 pub(crate) struct Backdrop {
     off: Vec2,
 }
@@ -2339,6 +2374,7 @@ pub(crate) fn anchor_backdrop(
 /// does not move when you spin. Every future "keep it around the player" system wants that
 /// same anchor for the same reason.
 #[derive(Component)]
+#[require(Outdoors)]
 pub(crate) struct Cloud {
     world: Vec2,
     y: f32,
@@ -2450,23 +2486,10 @@ pub(crate) fn tile_ground_detail(
     kit: Option<Res<DetailKit>>,
     state: Res<State<Screen>>,
     frame: Res<crate::WorldFrame>,
-    dungeon: Res<DungeonSceneRes>,
     mut q: Query<(&mut GroundDetail, &mut Transform, &mut Visibility), Without<Camera3d>>,
     mut last: Local<Option<(IVec2, u64)>>,
 ) {
     let _t = Spike::new("tile_ground_detail");
-
-    // Nothing grows through a delve's floor.
-    if dungeon.active && dungeon.delve {
-        for (mut d, _, mut vis) in &mut q {
-            d.cell = None;
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
-            }
-        }
-        *last = None;
-        return;
-    }
 
     let (Ok(cam), Some(kit)) = (cam_q.single(), kit) else { return };
     let focus = ground_focus(cam);
@@ -3278,6 +3301,27 @@ pub(crate) fn update_ground_biome_rings(
     mut last_window: Local<Option<(u64, u64, i32, i32, u8, bool, bool)>>,
 ) {
     let Ok(handle) = ground_q.single() else { return };
+    // The player's own position — the centre of every landform window below. Read BEFORE
+    // the ranges rather than after, because they need it too.
+    let (px, pz) = world
+        .entities
+        .get(&session.player_id)
+        .map(|e| (e.x, e.y))
+        .unwrap_or((0.0, 0.0));
+    let key = (
+        terrain_epoch(),
+        region_epoch(),
+        (px / 8.0).floor() as i32,
+        (pz / 8.0).floor() as i32,
+        state.get().clone() as u8,
+        frame.have,
+        dungeon.active,
+    );
+    // A delve's floor reads none of what animates here (the swell, the Shift's tell), and
+    // writing the material re-binds it, so underground it is written only when the window is.
+    if dungeon.active && dungeon.delve && *last_window == Some(key) {
+        return;
+    }
     let Some(mut mat) = mats.get_mut(&handle.0) else { return };
     // THE COASTLINE, from the server's own arc. Zeroed off the Overworld: Last City is a
     // separate scene laid out in its own coordinates, so painting the world's sea into it
@@ -3337,28 +3381,12 @@ pub(crate) fn update_ground_biome_rings(
     );
     let (ox, oz) = terrain_offset();
     mat.extension.params.terrain_off = Vec2::new(ox, oz);
-    // The player's own position — the centre of every landform window below. Read BEFORE
-    // the ranges rather than after, because they need it too.
-    let (px, pz) = world
-        .entities
-        .get(&session.player_id)
-        .map(|e| (e.x, e.y))
-        .unwrap_or((0.0, 0.0));
     // **THE WINDOWS BELOW ARE RE-CUT ONLY WHEN THEIR INPUTS MOVE.** Everything above this
     // line animates (the swell's clock, the Shift's tell) and is cheap; everything below sorts
     // and re-packs every landform table nearest-first — ~10 allocations and four sorts a
     // frame, in every state, for windows that change when the height field does or when the
     // player has walked far enough for "nearest" to mean something else. A cell of 8 units is
     // well inside every slot count's slack.
-    let key = (
-        terrain_epoch(),
-        region_epoch(),
-        (px / 8.0).floor() as i32,
-        (pz / 8.0).floor() as i32,
-        state.get().clone() as u8,
-        frame.have,
-        dungeon.active,
-    );
     if *last_window == Some(key) {
         return;
     }
@@ -4067,6 +4095,7 @@ pub(crate) struct SkyMats {
 
 /// A background star, camera-anchored (`off`) and shown only at night.
 #[derive(Component)]
+#[require(Outdoors)]
 pub(crate) struct Star {
     off: Vec3,
 }
@@ -4082,6 +4111,7 @@ pub(crate) struct RainDrop {
 /// The single storm cloud that carries the rain. `off` is its xz offset from the
 /// camera; it drifts on the wind and the rain falls in the disk beneath it.
 #[derive(Component)]
+#[require(Outdoors)]
 pub(crate) struct RainCloud {
     off: Vec2,
 }
@@ -4215,14 +4245,11 @@ impl DungeonSceneRes {
 #[derive(Component)]
 pub(crate) struct DungeonDecor;
 
-/// A delve shows nothing of the world above it (DG-11): its walls, clouds and skyline.
-/// Runs after everything else, since several of these are shown again every frame.
+/// A delve shows nothing of the world above it (DG-11). Its scenery is gone
+/// ([`clear_outdoors`]); its walls are the snapshot's, so they are hidden.
 pub(crate) fn delve_hides_the_outdoors(
     dungeon: Res<DungeonSceneRes>,
-    mut outdoors: Query<
-        &mut Visibility,
-        Or<(With<WorldWall>, With<Cloud>, With<Backdrop>, With<VolcanoProp>)>,
-    >,
+    mut outdoors: Query<&mut Visibility, With<WorldWall>>,
     mut was: Local<bool>,
 ) {
     let delving = dungeon.active && dungeon.delve;
@@ -4235,6 +4262,52 @@ pub(crate) fn delve_hides_the_outdoors(
         }
     }
     *was = delving;
+}
+
+/// How far underground the sun's shadows are worked out: past what the camera sees of a
+/// delve floor, far short of the overworld's reach (DG-40).
+const DELVE_SHADOW_REACH: f32 = 45.0;
+/// Half the side of a delve's floor quad: past the delve's fog on every side.
+const DELVE_FLOOR_HALF: f32 = 120.0;
+
+/// DG-40: a delve floor is level, so it needs neither the ground's displaced lattice nor
+/// more than one shadow cascade. Swaps both on the way down and puts them back on the way
+/// out. The lattice is drawn three times a frame (prepass, shadow, colour).
+pub(crate) fn delve_floor_and_shadows(
+    dungeon: Res<DungeonSceneRes>,
+    look: Res<hd2d::Look>,
+    mut ground: Query<&mut Mesh3d, With<WorldGround>>,
+    mut suns: Query<&mut bevy::light::CascadeShadowConfig, With<DirectionalLight>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut outdoors: Local<Option<Handle<Mesh>>>,
+) {
+    let delving = dungeon.active && dungeon.delve;
+    if delving == outdoors.is_some() {
+        return;
+    }
+    let Ok(mut mesh) = ground.single_mut() else { return };
+    if delving {
+        *outdoors = Some(mesh.0.clone());
+        mesh.0 = meshes.add(
+            Plane3d::default().mesh().size(DELVE_FLOOR_HALF * 2.0, DELVE_FLOOR_HALF * 2.0),
+        );
+    } else if let Some(kept) = outdoors.take() {
+        mesh.0 = kept;
+    }
+    for mut cascades in &mut suns {
+        *cascades = if delving {
+            bevy::light::CascadeShadowConfigBuilder {
+                num_cascades: 1,
+                minimum_distance: 0.1,
+                maximum_distance: DELVE_SHADOW_REACH,
+                first_cascade_far_bound: DELVE_SHADOW_REACH,
+                ..default()
+            }
+            .build()
+        } else {
+            hd2d::sun_cascades(&look)
+        };
+    }
 }
 
 /// DG-6b: build or tear down the dungeon enclosure when the scene changes. On
@@ -4515,7 +4588,8 @@ pub(crate) fn apply_sky(
     // THE SKY DOME, from the same numbers the clear colour comes from — one source for
     // "what colour is the sky", so the dome, the fog and the water's reflection cannot
     // drift apart the way three hand-tuned palettes would.
-    for (_, m) in sky_doms.iter_mut() {
+    // Not underground, where none of it is in view: an `iter_mut` re-binds the material.
+    for (_, m) in sky_doms.iter_mut().filter(|_| !dungeon.active) {
         // Horizon keeps the sky colour we already compute; the zenith goes deeper. Real
         // skies are darkest overhead, and it is the CONTRAST between the two that makes a
         // gradient read as air rather than as a wash.
@@ -4624,7 +4698,6 @@ pub(crate) fn drive_rain(
     cam_q: Query<&Transform, With<Camera3d>>,
     time: Res<Time>,
     sky: Res<Sky>,
-    dungeon: Res<DungeonSceneRes>,
     mut cloud_q: Query<
         (&mut RainCloud, &mut Transform, &mut Visibility),
         (Without<Camera3d>, Without<RainDrop>),
@@ -4635,7 +4708,7 @@ pub(crate) fn drive_rain(
     >,
 ) {
     let cam = cam_q.single().map(|t| t.translation).unwrap_or(Vec3::ZERO);
-    let raining = sky.weather > 0.05 && !(dungeon.active && dungeon.delve);
+    let raining = sky.weather > 0.05;
     let vis = if raining { Visibility::Inherited } else { Visibility::Hidden };
     let dt = time.delta_secs();
     // Drift the rain cloud on the wind, wrapping in a tight band so it keeps passing
@@ -6212,5 +6285,89 @@ mod world_sky_tests {
         assert!(dry.wind > 0.5, "…but it is still a storm ({})", dry.wind);
         assert_eq!(wet.t, dry.t, "and the hour is the world's, not the biome's");
         assert_eq!(wet.phase, dry.phase, "so is the phase");
+    }
+}
+
+#[cfg(test)]
+mod delve_floor_tests {
+    use super::*;
+
+    /// DG-40: underground the ground is one quad under one shadow cascade, and the
+    /// overworld's lattice and cascades come back on the way out.
+    #[test]
+    fn a_delve_floor_is_a_quad_and_the_overworld_gets_its_ground_back() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<DungeonSceneRes>()
+            .insert_resource(hd2d::Look::default())
+            .add_systems(Update, delve_floor_and_shadows);
+        let lattice = app.world_mut().resource_mut::<Assets<Mesh>>().add(ground_lod_mesh());
+        let look = hd2d::Look::default();
+        let ground = app.world_mut().spawn((WorldGround, Mesh3d(lattice.clone()))).id();
+        let sun =
+            app.world_mut().spawn((DirectionalLight::default(), hd2d::sun_cascades(&look))).id();
+        let seen = |app: &App| {
+            let mesh = &app.world().get::<Mesh3d>(ground).unwrap().0;
+            let vertices = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap().count_vertices();
+            let cascades = app.world().get::<bevy::light::CascadeShadowConfig>(sun).unwrap();
+            (vertices, cascades.bounds.len())
+        };
+        app.update();
+        let outdoors = seen(&app);
+
+        {
+            let mut scene = app.world_mut().resource_mut::<DungeonSceneRes>();
+            scene.active = true;
+            scene.delve = true;
+        }
+        app.update();
+        assert_eq!(seen(&app), (4, 1));
+
+        app.world_mut().resource_mut::<DungeonSceneRes>().leave_delve();
+        app.update();
+        assert_eq!(seen(&app), outdoors);
+        assert_eq!(app.world().get::<Mesh3d>(ground).unwrap().0, lattice);
+    }
+
+    /// DG-40: nothing of the open air exists in a delve, not even hidden, and all of it is
+    /// back for the town and the world. The systems are the ones `main` registers.
+    #[test]
+    fn a_delve_has_no_open_air_and_leaving_it_brings_the_whole_of_it_back() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<WorldAsset>()
+            .init_resource::<DungeonSceneRes>()
+            .add_systems(Startup, (raise_outdoors, crate::ambient::setup_ambient))
+            .add_systems(
+                Update,
+                (
+                    clear_outdoors.run_if(not(above_ground)),
+                    (raise_outdoors, crate::ambient::setup_ambient)
+                        .run_if(outdoors_missing),
+                ),
+            );
+        let count = |app: &mut App| {
+            app.world_mut().query_filtered::<(), With<Outdoors>>().iter(app.world()).count()
+        };
+        app.update();
+        let at_launch = count(&mut app);
+        assert!(at_launch > 500, "only {at_launch} pieces of scenery at launch");
+        app.update();
+        assert_eq!(count(&mut app), at_launch, "raised twice");
+
+        {
+            let mut scene = app.world_mut().resource_mut::<DungeonSceneRes>();
+            scene.active = true;
+            scene.delve = true;
+        }
+        app.update();
+        assert_eq!(count(&mut app), 0);
+
+        app.world_mut().resource_mut::<DungeonSceneRes>().leave_delve();
+        app.update();
+        assert_eq!(count(&mut app), at_launch);
     }
 }

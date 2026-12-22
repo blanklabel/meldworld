@@ -32,6 +32,27 @@ loop never blocks on the board (CANON §S; the no-locks tick model).
 
 ---
 
+## Delve boards (AD-6, shipped)
+
+`GET /v1/leaderboards/delves` — this season's boards for every delve. Public; with a valid
+`Authorization: Bearer` session token each board also carries the caller's own standing.
+Rules: [endgame-seasons.md](../../behaviors/endgame-seasons.md#delve-boards-ad-6).
+
+```json
+{"season": 1, "world_mode_open": false, "delves": [
+  {"delve": "underfold", "name": "The Underfold",
+   "deepest": {"entries": [
+       {"rank": 1, "player_id": "…", "username": "mara", "depth": 7, "ticks": 5120,
+        "time_ms": 512000, "group_size": 2, "classes": ["explorer", "resonant"],
+        "achieved_at": 1798000000000}],
+     "you": null},
+   "fastest": {"entries": [], "you": null}}]}
+```
+
+`entries` is the top 100. `you` is the caller's entry with its true rank, on the page or not,
+and `null` without a session or a record. `world_mode_open` tells the client which boards the
+Vanguard Wall shows.
+
 ## Shared object: Vanguard entry
 
 **Source:** GDD.md §8 (The Vanguard Board); CANON.md §D3, §G (`VanguardBoard`, `MazeInstance`)

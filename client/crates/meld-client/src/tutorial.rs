@@ -77,7 +77,11 @@ pub(crate) fn render_town_tour(
     // embedded build (an in-memory account is always a fresh one, so the tour always fires).
     // The tour is for a person; autoplay is an instrument — and so is `MELD_YARD`, which
     // asks for the party screen and got this card centred on top of it.
-    if crate::flags::autoplay_flag() || crate::flags::yard_preview_flag() {
+    if crate::flags::autoplay_flag()
+        || crate::flags::yard_preview_flag()
+        || crate::flags::wall_preview_flag()
+        || crate::flags::hunts_preview_flag()
+    {
         tutorial.town_step = None;
         tutorial.town_seen = true;
     } else if tutorial.loaded && !tutorial.town_seen && tutorial.town_step.is_none() {

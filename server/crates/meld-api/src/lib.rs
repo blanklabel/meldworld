@@ -91,6 +91,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/leaderboards/vanguard", get(vanguard_board))
         .route("/v1/leaderboards/vanguard/me", get(vanguard_me))
         .route("/v1/leaderboards/vanguard/:season", get(vanguard_season))
+        .route("/v1/leaderboards/delves", get(delve_boards))
         .with_state(state)
 }
 
@@ -356,6 +357,66 @@ async fn vanguard_me(State(st): State<ApiState>, headers: HeaderMap) -> Result<R
         .into_response())
 }
 
+fn delve_entry(r: meld_db::DelveRow, rank: i64, tick_ms: u64) -> DelveEntry {
+    DelveEntry {
+        rank: rank as i32,
+        player_id: r.player_id.to_string(),
+        username: r.username,
+        depth: r.posting.depth,
+        ticks: r.posting.ticks,
+        time_ms: r.posting.ticks.saturating_mul(tick_ms as i64),
+        group_size: r.posting.group_size,
+        classes: r.posting.classes,
+        achieved_at: r.achieved_at.timestamp_millis(),
+    }
+}
+
+/// `GET /v1/leaderboards/delves` — this season's two boards for every delve (AD-6).
+/// Public like the Vanguard Board; a caller with a session also gets their own standing.
+async fn delve_boards(State(st): State<ApiState>, headers: HeaderMap) -> Result<Response, ApiReject> {
+    let me = authenticate(&st, &headers).ok();
+    let season = meld_db::current_season();
+    let tick_ms = st.balance.battle.tick_ms;
+    let mut delves = Vec::new();
+    for delve in meld_proto::delves::DELVES {
+        let mut boards = Vec::new();
+        for kind in [meld_db::DelveBoard::Deepest, meld_db::DelveBoard::Fastest] {
+            let entries = st
+                .db
+                .delve_board(season, delve.key, kind, VANGUARD_BOARD_LIMIT)
+                .await
+                .map_err(ApiReject::internal)?
+                .into_iter()
+                .zip(1i64..)
+                .map(|(r, rank)| delve_entry(r, rank, tick_ms))
+                .collect();
+            let you = match me {
+                Some(pid) => st
+                    .db
+                    .delve_placement(season, delve.key, kind, pid)
+                    .await
+                    .map_err(ApiReject::internal)?
+                    .map(|(r, rank)| delve_entry(r, rank, tick_ms)),
+                None => None,
+            };
+            boards.push(DelveStandings { entries, you });
+        }
+        let (Some(fastest), Some(deepest)) = (boards.pop(), boards.pop()) else { continue };
+        delves.push(DelveBoards {
+            delve: delve.key.to_string(),
+            name: delve.name.to_string(),
+            deepest,
+            fastest,
+        });
+    }
+    let body = DelveBoardsResponse {
+        season,
+        world_mode_open: st.balance.release.world_mode_open,
+        delves,
+    };
+    Ok((StatusCode::OK, Json(body)).into_response())
+}
+
 async fn vanguard_entries(st: &ApiState, season: i32) -> Result<Vec<VanguardEntry>, ApiReject> {
     let rows = st
         .db
@@ -389,8 +450,16 @@ async fn vanguard_entries(st: &ApiState, season: i32) -> Result<Vec<VanguardEntr
 async fn hunt_board(State(st): State<ApiState>, headers: HeaderMap) -> Result<Response, ApiReject> {
     let player_id = authenticate(&st, &headers)?;
     let rows = st.db.get_hunts(player_id).await.map_err(ApiReject::internal)?;
+    let open = st.balance.release.world_mode_open;
     let data = meld_proto::hunts::HUNTS
         .iter()
+        // A hunt that is not posted stays for whoever holds it and has not been paid.
+        .filter(|def| {
+            def.posted(open)
+                || rows.iter().any(|r| {
+                    r.hunt_key == def.key && !r.claimed && (r.accepted || r.progress > 0)
+                })
+        })
         .map(|def| {
             let row = rows.iter().find(|r| r.hunt_key == def.key);
             let progress = row.map_or(0, |r| r.progress);
@@ -488,6 +557,9 @@ fn spec_state(row: &meld_db::BountyRow) -> Option<meld_proto::bounties::BountySt
     meld_proto::bounties::BountyState::from_wire(&row.state)
 }
 
+const BOUNTIES_WAIT: &str = "The Den's marks are sighted in world mode, which is not open \
+                            yet. No new contracts until it is.";
+
 /// `GET /v1/bounties` — the Den's board: standing contracts, your history, your rank.
 ///
 /// Withdraws whatever expired and tops the list back up to `[bounty] active_slots` on the
@@ -513,11 +585,11 @@ async fn bounty_board(
 
     let mut rows = st.db.list_bounties(player_id).await.map_err(ApiReject::internal)?;
     let standing = |r: &meld_db::BountyRow| spec_state(r).is_some_and(|s| s.is_standing());
-    let missing = st
-        .balance
-        .bounty
-        .active_slots
-        .saturating_sub(rows.iter().filter(|r| standing(r)).count());
+    // Every mark is sighted in world mode, and a descent contract waits for an ordinary
+    // dungeon, which is only found there: none can be finished while it is locked.
+    let open = st.balance.release.world_mode_open;
+    let slots = if open { st.balance.bounty.active_slots } else { 0 };
+    let missing = slots.saturating_sub(rows.iter().filter(|r| standing(r)).count());
     if missing > 0 {
         let window = chrono::Duration::hours(st.balance.bounty.window_hours.max(1));
         for i in 0..missing {
@@ -555,6 +627,7 @@ async fn bounty_board(
             rank_title: meld_proto::bounties::rank_title(rank).to_string(),
             rank_xp,
             rank_xp_to_next: (per - rank_xp % per).max(0),
+            notice: if open { String::new() } else { BOUNTIES_WAIT.to_string() },
             active,
             history,
         }),
@@ -653,6 +726,16 @@ async fn accept_hunt(
     let Some(def) = meld_proto::hunts::hunt(&key) else {
         return Err(ApiReject::new(StatusCode::NOT_FOUND, "not_found", "No such hunt."));
     };
+    if !def.posted(st.balance.release.world_mode_open) {
+        let rows = st.db.get_hunts(player_id).await.map_err(ApiReject::internal)?;
+        if !rows.iter().any(|r| r.hunt_key == def.key) {
+            return Err(ApiReject::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                format!("{} is not posted until world mode opens.", def.name),
+            ));
+        }
+    }
     st.db.accept_hunt(player_id, def.key).await.map_err(ApiReject::internal)?;
     Ok((
         StatusCode::OK,
@@ -722,19 +805,31 @@ async fn claim_hunt(
     }
 }
 
-/// Where to go to work a hunt, in one line — derived from the tables the world actually
-/// generates from, never written down twice.
-///
-/// A board that says "Fell 6 Dune Wyrms" and nothing else is a board that sends a level-1
-/// player looking for a desert the `[biome_gate]` holds until `d400`. This is the answer
-/// to "where do I even do this".
+/// Where to go to work a hunt, in one line — derived from the content the world or the
+/// delves are built from, never written down twice.
 fn where_to_look(balance: &meld_balance::Balance, def: &meld_proto::hunts::HuntDef) -> String {
+    if balance.release.world_mode_open {
+        if let Some(line) = world_directions(balance, def) {
+            return line;
+        }
+    }
+    if !def.goal.delve_can_finish() {
+        return "Waits for world mode, which is not open yet.".to_string();
+    }
+    delve_directions(def)
+}
+
+/// The overworld's answer, or `None` for a goal only a delve raises.
+fn world_directions(
+    balance: &meld_balance::Balance,
+    def: &meld_proto::hunts::HuntDef,
+) -> Option<String> {
     use meld_proto::hunts::HuntGoal;
-    match def.goal {
+    Some(match def.goal {
         HuntGoal::Fell { creature, .. } => {
             let biomes = meld_world::biomes_of_creature(creature);
             if biomes.is_empty() {
-                return String::new();
+                return None;
             }
             // The shallowest gate among the biomes that hold it: the first depth at
             // which the world will even offer you the ground it lives on.
@@ -754,20 +849,123 @@ fn where_to_look(balance: &meld_balance::Balance, def: &meld_proto::hunts::HuntD
             // A gatekeeper is not a lucky roll: one stands in the door at every biome
             // seam, on the clear path, and there is no way past it but through.
             "gatekeeper" => format!(
-                "One stands in the pass at every biome border, on the path itself, from                  d{}. There is no way through but through it.",
+                "One stands in the pass at every biome border, on the path itself, from \
+                 d{}. There is no way through but through it.",
                 balance.encounters.gatekeeper_min_distance
             ),
             "elite" => format!(
-                "Promoted from ordinary creatures no shallower than d{}, so they thicken                  the further out you work.",
+                "Promoted from ordinary creatures no shallower than d{}, so they thicken \
+                 the further out you work.",
                 balance.encounters.elite_min_distance
             ),
-            _ => String::new(),
+            _ => return None,
         },
         HuntGoal::ClearDungeon { .. } => {
-            "Take any descent you find in the field and put down what is keeping the              door."
-                .to_string()
+            "Take any descent you find and put down what is keeping the door.".to_string()
         }
         HuntGoal::Depth { .. } | HuntGoal::ExtractFrom { .. } => String::new(),
+        HuntGoal::ClearFloor { .. }
+        | HuntGoal::EscapeFloor { .. }
+        | HuntGoal::ExtractCleared { .. } => return None,
+    })
+}
+
+fn delve_directions(def: &meld_proto::hunts::HuntDef) -> String {
+    use meld_proto::hunts::HuntGoal;
+    let delves: Vec<_> = meld_dungeon_content::delves()
+        .filter_map(|d| meld_proto::delves::by_key(&d.name).map(|named| (named, d)))
+        .collect();
+    let lines: Vec<String> = match def.goal {
+        HuntGoal::Fell { creature, .. } => {
+            let homes = meld_world::biomes_of_creature(creature);
+            delves
+                .iter()
+                .filter_map(|(named, d)| {
+                    let at = depths_where(d, |f| homes.contains(&d.floor_biome(f)));
+                    (!at.is_empty()).then(|| format!("{}, {}", named.name, depth_words(&at)))
+                })
+                .collect()
+        }
+        HuntGoal::ClearDungeon { .. } | HuntGoal::FellClass { .. } => delves
+            .iter()
+            .map(|(named, d)| {
+                let at = depths_where(d, |f| d.bosses_on(f).next().is_some());
+                format!("{} has a boss at {}", named.name, depth_words(&at))
+            })
+            .collect(),
+        HuntGoal::ClearFloor { delve, depth } => delves
+            .iter()
+            .filter(|(named, _)| named.key == delve)
+            .map(|(named, d)| {
+                let boss = depths_where(d, |f| d.bosses_on(f).next().is_some());
+                let held = if boss.contains(&(depth as usize)) { ", past its boss" } else { "" };
+                format!("Down {}, then on from depth {depth}{held}", named.name)
+            })
+            .collect(),
+        HuntGoal::EscapeFloor { .. } => delves
+            .iter()
+            .filter(|(_, d)| d.drawn || d.grids.iter().any(|g| g.goals.time_limit.is_some()))
+            .map(|(named, _)| {
+                format!(
+                    "Some floors of {} are escapes, and which ones changes every run: reach \
+                     the way down before the clock ends",
+                    named.name
+                )
+            })
+            .collect(),
+        HuntGoal::ExtractCleared { delve, depth } => delves
+            .iter()
+            .filter(|(named, _)| named.key == delve)
+            .map(|(named, d)| {
+                let ways = depths_where(d, |f| d.exits.iter().any(|e| e.floor == f));
+                let from: Vec<usize> =
+                    ways.into_iter().filter(|w| *w >= depth as usize).collect();
+                format!("A way home from {} stands at {}", named.name, depth_words(&from))
+            })
+            .collect(),
+        HuntGoal::Depth { .. } | HuntGoal::ExtractFrom { .. } => Vec::new(),
+    };
+    let mut line = lines.join("; ");
+    if line.is_empty() {
+        return line;
+    }
+    line.push('.');
+    let deep_only = matches!(
+        def.goal,
+        HuntGoal::ClearFloor { delve: meld_proto::delves::DEEP, .. }
+            | HuntGoal::ExtractCleared { delve: meld_proto::delves::DEEP, .. }
+            | HuntGoal::EscapeFloor { .. }
+    );
+    if deep_only {
+        if let Some(first) = meld_proto::delves::by_key(meld_proto::delves::FIRST) {
+            line.push_str(&format!(" It opens once you have finished {}.", first.name));
+        }
+    }
+    line
+}
+
+/// Every depth a run may put a floor matching `holds`.
+fn depths_where(
+    d: &meld_dungeon_content::DungeonDef,
+    holds: impl Fn(usize) -> bool,
+) -> Vec<usize> {
+    let set: std::collections::BTreeSet<usize> = (0..d.grids.len())
+        .filter(|&f| holds(f))
+        .flat_map(|f| meld_dungeon::possible_depths(d, f))
+        .collect();
+    set.into_iter().collect()
+}
+
+/// "depth 3", "depths 1-4", "depths 2, 4 or 6".
+fn depth_words(at: &[usize]) -> String {
+    match at {
+        [] => "no depth".to_string(),
+        [one] => format!("depth {one}"),
+        [first, .., last] if last - first + 1 == at.len() => format!("depths {first}-{last}"),
+        [rest @ .., last] => {
+            let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
+            format!("depths {} or {last}", rest.join(", "))
+        }
     }
 }
 
@@ -2389,3 +2587,27 @@ impl IntoResponse for ApiReject {
 
 // The stores are Arc-wrapped internally; alias for the server's convenience.
 pub type SharedTickets = Arc<Tickets>;
+
+#[cfg(test)]
+mod hunt_direction_tests {
+    use super::*;
+
+    #[test]
+    fn every_posted_hunt_says_which_delve_and_depth() {
+        let b = meld_balance::Balance::load_default().unwrap();
+        let open = b.release.world_mode_open;
+        for def in meld_proto::hunts::HUNTS.iter().filter(|h| h.posted(open)) {
+            let line = where_to_look(&b, def);
+            println!("{}: {line}", def.key);
+            assert!(line.contains("Underfold") || line.contains("Sunken Garden"), "{}: {line}", def.key);
+            assert!(!line.contains("no depth"), "{}: {line}", def.key);
+        }
+    }
+
+    #[test]
+    fn depths_read_as_words() {
+        assert_eq!(depth_words(&[3]), "depth 3");
+        assert_eq!(depth_words(&[2, 3, 4]), "depths 2-4");
+        assert_eq!(depth_words(&[2, 4, 6]), "depths 2, 4 or 6");
+    }
+}

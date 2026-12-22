@@ -1,0 +1,697 @@
+//! Plays every delve boss with the real engine, ungeared, at its own level. Tables:
+//! `cargo test -p meld-run --test boss_trials -- --ignored --nocapture`.
+
+use meld_balance::Balance;
+use meld_battle::{Battle, Event};
+use meld_proto::common::Combatant;
+use meld_proto::enums::{BattleActionKind, BattleOutcome, CharacterClass, EffectKind};
+use meld_proto::equipment;
+use meld_proto::skills::{self, Target};
+use meld_proto::trials::{self, Answer, Watch};
+use meld_run::{build_battle, GearBonus, InstanceRun, PartyMember};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use CharacterClass::*;
+
+/// Ticks between orders.
+const AT_ONCE: u64 = 0;
+const BY_HAND: u64 = 20;
+const FIGHTS: u64 = 60;
+/// Seeds the always-run tests can afford.
+const FEW: u64 = 16;
+/// Heroes per player.
+const PARTY: usize = 4;
+/// Ten minutes, in ticks.
+const TIME_LIMIT: u64 = 6000;
+
+/// Levels under the boss a party arrives at (DG-28).
+const ARRIVES_UNDER: i32 = 9;
+
+const MIXED: &[CharacterClass] = &[Explorer, Hunter, Psyker, Resonant];
+const DAMAGE: &[CharacterClass] = &[Hunter, Shifter, RiftKnight, Hunter];
+const NO_HEALER: &[CharacterClass] = &[PhoenixGuard, Hunter, Shifter, Smithwright];
+const TWO_PSYKERS: &[CharacterClass] = &[Psyker, Psyker, PhoenixGuard, Resonant];
+const PARTIES: [(&str, &[CharacterClass]); 4] =
+    [("mixed", MIXED), ("damage", DAMAGE), ("no healer", NO_HEALER), ("two Psykers", TWO_PSYKERS)];
+
+/// Levels its tier may stand at.
+const BOSSES: &[(&str, i32)] = &[
+    ("gloamhound", 20),
+    ("gloamhound", 40),
+    ("rustfang", 20),
+    ("rustfang", 40),
+    ("choirmother", 40),
+    ("choirmother", 60),
+    ("pyrewarden", 40),
+    ("pyrewarden", 60),
+    ("sepulcher", 60),
+    ("sepulcher", 80),
+    ("hollowbishop", 60),
+    ("hollowbishop", 80),
+    ("ironmaw", 80),
+    ("weepingcolossus", 80),
+    ("miredrowned", 80),
+    ("ashenleviathan", 100),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Play {
+    Unarmed,
+    Answers,
+    /// Plays its kit, ignoring the tell.
+    Ignores,
+    /// `Ignores`, but guards through strike trials, so every one is missed.
+    Misses,
+    /// Ignores the first two, then answers.
+    Learns,
+    /// Answers, but a marked hero hits until the last moment.
+    Delays,
+}
+
+/// Seconds.
+const LAST_MOMENT: i32 = 4;
+
+/// Percentage.
+fn authored_size(boss: &str) -> i64 {
+    let (src, block) = match boss {
+        "briarlord" => (
+            include_str!("../../meld-dungeon-content/content/delve/sunken_garden.dungeon.toml"),
+            "[boss.B1]",
+        ),
+        _ => (
+            include_str!("../../meld-dungeon-content/content/delve/underfold.dungeon.toml"),
+            if boss == "ashenleviathan" { "[boss.B5]" } else { "[boss.B1]" },
+        ),
+    };
+    let block = src.split(block).nth(1).expect("authored").split("\n[").next().unwrap_or("");
+    block
+        .lines()
+        .find_map(|l| l.strip_prefix("hp_percent = "))
+        .map_or(100, |v| v.trim().parse().expect("a number"))
+}
+
+/// The draw may move it.
+fn biome_at(level: i32) -> &'static str {
+    match level {
+        ..=10 => "forest",
+        11..=20 => "mire",
+        21..=40 => "amber_wood",
+        41..=60 => "ashfall",
+        61..=80 => "nestiphian_cradle",
+        _ => "seraphic_oubliette",
+    }
+}
+
+fn set_up(
+    b: &Balance,
+    (boss, boss_level): (&str, i32),
+    classes: &[CharacterClass],
+    level: i32,
+    gear: Option<i32>,
+    armed: bool,
+    seed: u64,
+) -> Battle {
+    let at = (f64::from(boss_level) * b.world_scaling.mlevel_divisor).round() as i64;
+    let mut m =
+        meld_world::MonsterSpawn::dungeon_boss(b, "b".into(), biome_at(boss_level), boss, at, seed);
+    m.max_hp = (i64::from(m.max_hp) * authored_size(boss) / 100).max(1) as i32;
+    // As `start_dungeon_battle` does.
+    let extra = classes.len().div_ceil(PARTY) - 1;
+    let grown = 1.0 + extra as f64 * b.worldgen.delve_coop_boss_hp_per_player;
+    m.max_hp = (f64::from(m.max_hp) * grown) as i32;
+    m.hp = m.max_hp;
+    m.trial = armed;
+    battle_with(b, &m, classes, level, gear, seed)
+}
+
+/// As `MELD_GEAR_TIER` dresses a hero.
+fn dressed(b: &Balance, class: CharacterClass, tier: i32, seed: u64) -> GearBonus {
+    let mut on = GearBonus::default();
+    for (i, slot) in equipment::SLOTS.into_iter().enumerate() {
+        if slot == "off_hand" && !equipment::has_off_hand(class) {
+            continue;
+        }
+        let key = meld_run::class_key(class);
+        let g = meld_world::rolled_gear(b, tier, "epic", 0.0, slot, key, "ashfall", seed + i as u64);
+        match slot {
+            "main_hand" => {
+                on.atk += g.atk_bonus;
+                on.main_hand = (!g.family.is_empty()).then_some(g.family);
+            }
+            "accessory" => on.spd += g.spd_bonus,
+            _ => on.def += g.def_bonus,
+        }
+        if !g.armor_weight.is_empty() {
+            on.armor_weights.push(g.armor_weight);
+        }
+        equipment::fold_affixes(&mut on, &g.affixes, Some(class));
+    }
+    on
+}
+
+fn battle_with(
+    b: &Balance,
+    m: &meld_world::MonsterSpawn,
+    classes: &[CharacterClass],
+    level: i32,
+    gear: Option<i32>,
+    seed: u64,
+) -> Battle {
+    let n = classes.len();
+    let mut runs = InstanceRun::new("i".into(), 0, b, 0);
+    for (i, party) in classes.chunks(PARTY).enumerate() {
+        let id = format!("p{i}");
+        runs.add_party(vec![(id.clone(), format!("u{i}"), party[0], format!("r{i}"))]);
+        let r = runs.run_mut(&id).expect("run");
+        r.hero_levels = vec![level; n];
+        r.hero_xp = vec![0; n];
+        r.run_level = level;
+    }
+    let party: Vec<PartyMember> = classes
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let worn = gear.map(|tier| dressed(b, *c, tier, seed + 100 * i as u64));
+            (format!("p{}", i / PARTY), format!("h{i}"), *c, worn.unwrap_or_default())
+        })
+        .collect();
+    build_battle(
+        "b".into(),
+        &party,
+        &[(m, "foe".into())],
+        &runs,
+        b,
+        seed,
+        &vec![None; n],
+        &vec![None; n],
+        meld_battle::Opening::Rolled,
+    )
+}
+
+type Orders = (BattleActionKind, Option<String>, Option<&'static str>, Option<String>);
+
+struct Hero<'a> {
+    me: &'a Combatant,
+    class: &'a str,
+    level: i32,
+}
+
+impl Hero<'_> {
+    fn number(&self, token: &str) -> i32 {
+        self.me.statuses.iter().find_map(|s| s.strip_prefix(token)?.parse().ok()).unwrap_or(0)
+    }
+
+    fn has(&self, token: &str) -> bool {
+        self.me.statuses.iter().any(|s| s == token)
+    }
+
+    fn mend(&self, on: &Combatant, down: bool) -> Option<Orders> {
+        let rows: &[&str] = match self.class {
+            "resonant" if down => &["revitalize"],
+            "resonant" => &["mend_all", "transfuse"],
+            "keeper" => &["poultice"],
+            "explorer" => &["field_dressing"],
+            _ => &[],
+        };
+        let key = rows.iter().find(|k| skills::is_unlocked(k, self.level))?;
+        Some((BattleActionKind::Skill, Some(key.to_string()), None, Some(on.combatant_id.clone())))
+    }
+
+    fn attack(&self, at: &str) -> Orders {
+        (BattleActionKind::Attack, None, None, Some(at.to_string()))
+    }
+
+    fn kit(&self, at: &str) -> Orders {
+        self.kit_of(at, &[Target::Enemy, Target::AllEnemies])
+    }
+
+    fn kit_of(&self, at: &str, kinds: &[Target]) -> Orders {
+        let banked = self.number("adrenaline:") >= self.number("adrenaline_max:");
+        if self.class == "hunter" && !banked {
+            return self.attack(at);
+        }
+        let mut rows: Vec<_> = skills::skills_for_class_at(self.class, self.level)
+            .into_iter()
+            .filter(|s| kinds.contains(&s.target))
+            .filter(|s| !self.has(&format!("spent:{}", s.key)))
+            .collect();
+        rows.sort_by_key(|s| -s.unlock);
+        let aim = Some(at.to_string());
+        if self.class == "psyker" {
+            let held = |k: &str| self.number(&format!("focus:{k}:"));
+            let used = self.me.statuses.iter().filter(|s| s.starts_with("focus:")).count() as i32;
+            let op = rows
+                .iter()
+                .find(|s| held(s.key) == 0 && used < self.number("focus_slots:"))
+                .map(|s| format!("cast:{}", s.key))
+                .or_else(|| rows.iter().find(|s| held(s.key) == 1).map(|s| format!("reinforce:{}", s.key)));
+            return (BattleActionKind::Skill, op, None, aim);
+        }
+        match rows.first() {
+            Some(s) => (BattleActionKind::Skill, Some(s.key.to_string()), None, aim),
+            None => self.attack(at),
+        }
+    }
+}
+
+fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, play: Play) -> Orders {
+    let share = |c: &Combatant| f64::from(c.hp) / f64::from(c.max_hp.max(1));
+    let guard: Orders = (BattleActionKind::Defend, None, None, None);
+    let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
+    let worst = up.iter().min_by(|a, b| share(a).total_cmp(&share(b))).expect("somebody is up");
+    let dreaded = up.iter().find(|c| c.statuses.iter().any(|s| s == "dread"));
+    if dreaded.is_some() && h.class == "resonant" && skills::is_unlocked("sanctuary", h.level) {
+        return (BattleActionKind::Skill, Some("sanctuary".into()), None, None);
+    }
+    if let (Some(d), true) = (dreaded, *draughts > 0) {
+        *draughts -= 1;
+        return (BattleActionKind::Item, None, Some("clarity_draught"), Some(d.combatant_id.clone()));
+    }
+    let boss = "foe";
+    let weakest = foes.iter().filter(|c| c.hp > 0).min_by_key(|c| c.hp).map_or(boss, |c| &c.combatant_id);
+    let asked = trials::answer(&foes[0].statuses, h.has(trials::MARK_TOKEN));
+    let secs = foes[0].statuses.iter().find_map(|s| s.strip_prefix("trial_secs:")?.parse().ok());
+    let early = play == Play::Delays && secs.unwrap_or(0) > LAST_MOMENT;
+    let play = if play == Play::Delays { Play::Answers } else { play };
+    let answer = asked.filter(|a| !(early && *a == Answer::Defend)).unwrap_or(Answer::Free);
+    let hurt_below = |line: f64| (share(worst) < line).then(|| h.mend(worst, false)).flatten();
+    let down = mine.iter().find(|c| c.hp <= 0).and_then(|c| h.mend(c, true));
+    let order = match (play, answer) {
+        (Play::Answers, Answer::Defend) => guard.clone(),
+        (Play::Answers, Answer::HoldFire) => hurt_below(0.9).unwrap_or(guard.clone()),
+        (Play::Answers, Answer::NoSkills) if h.class == "psyker" => guard.clone(),
+        (Play::Answers, Answer::NoSkills) => h.attack(boss),
+        (Play::Answers, Answer::Strike) => hurt_below(0.35).unwrap_or_else(|| h.kit(boss)),
+        (Play::Answers, Answer::StrikeTheBody) => {
+            hurt_below(0.35).unwrap_or_else(|| h.kit_of(weakest, &[Target::Enemy]))
+        }
+        (Play::Misses, Answer::Strike | Answer::StrikeTheBody) => guard.clone(),
+        _ => down.or_else(|| hurt_below(0.6)).unwrap_or_else(|| {
+            h.kit(if play == Play::Answers { weakest } else { boss })
+        }),
+    };
+    // Dread refuses aiming at an enemy, a Psyker's hold included.
+    let at_a_foe = match &order {
+        (BattleActionKind::Attack, ..) | (BattleActionKind::Skill, None, ..) => true,
+        (_, Some(k), ..) => {
+            let bare = k.rsplit(':').next().unwrap_or(k);
+            matches!(skills::target_of(bare), Target::Enemy | Target::AllEnemies)
+        }
+        _ => false,
+    };
+    if h.has("dread") && at_a_foe {
+        return guard;
+    }
+    order
+}
+
+#[derive(Default)]
+struct Fought {
+    won: Option<bool>,
+    ticks: u64,
+    /// Fraction.
+    hp_left: f64,
+    opened: u32,
+    answered: u32,
+    missed: u32,
+    /// Summed.
+    window_used: f64,
+    refused: u32,
+}
+
+fn fight(
+    battle: &mut Battle,
+    classes: &[CharacterClass],
+    level: i32,
+    play: Play,
+    pace: u64,
+) -> Fought {
+    let mut draughts = vec![2; classes.len()];
+    let mut out = Fought::default();
+    let mut turns = 0u32;
+    let mut opened_at = 0;
+    let mut next_order = vec![0; classes.len().div_ceil(PARTY)];
+    let mut last_order = vec![0; classes.len()];
+    let mut was_open = false;
+    while out.won.is_none() && battle.tick_count() < TIME_LIMIT {
+        let mut events = battle.tick();
+        let open = battle.open_trial().is_some();
+        if open && !was_open {
+            out.opened += 1;
+            opened_at = battle.tick_count();
+        }
+        let play = match play {
+            Play::Learns if out.opened <= 2 => Play::Ignores,
+            Play::Learns => Play::Answers,
+            other => other,
+        };
+        let (mine, _) = battle.wire_combatants();
+        // The named hero first, then whoever has waited longest.
+        let mut order: Vec<usize> = (0..mine.len()).collect();
+        order.sort_by_key(|i| {
+            (!mine[*i].statuses.iter().any(|s| s == trials::MARK_TOKEN), last_order[*i])
+        });
+        for i in order {
+            let me = &mine[i];
+            if battle.tick_count() < next_order[i / PARTY] {
+                continue;
+            }
+            let (mine, foes) = battle.wire_combatants();
+            if battle.is_over() || mine[i].hp <= 0 || !battle.awaiting_turn(&me.combatant_id) {
+                continue;
+            }
+            let hero = Hero { me: &mine[i], class: meld_run::class_key(classes[i]), level };
+            let (action, skill, item, target) = choose(&hero, &mine, &foes, &mut draughts[i], play);
+            turns += 1;
+            next_order[i / PARTY] = battle.tick_count() + pace;
+            last_order[i] = battle.tick_count();
+            let sent = battle.submit(
+                &me.combatant_id,
+                format!("a{turns}"),
+                action,
+                target.map(|t| vec![t]),
+                skill,
+                item.map(str::to_string),
+            );
+            match sent {
+                Ok(more) => events.extend(more),
+                Err(why) => {
+                    assert!(!format!("{why:?}").contains("Unknown"), "{why:?}");
+                    out.refused += 1;
+                    turns += 1;
+                    let guard = battle.submit(
+                        &me.combatant_id,
+                        format!("a{turns}"),
+                        BattleActionKind::Defend,
+                        None,
+                        None,
+                        None,
+                    );
+                    events.extend(guard.unwrap_or_default());
+                }
+            }
+        }
+        was_open = battle.open_trial().is_some();
+        for e in events {
+            match e {
+                Event::Resolved(r) => {
+                    for fx in r.effects.iter().filter(|fx| fx.kind == EffectKind::StatusApplied) {
+                        match fx.status.as_deref() {
+                            Some("trial_answered") => {
+                                out.answered += 1;
+                                out.window_used += (battle.tick_count() - opened_at) as f64;
+                            }
+                            Some("trial_missed") => out.missed += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                Event::Ended { outcome } => out.won = Some(outcome == BattleOutcome::Victory),
+                _ => {}
+            }
+        }
+    }
+    out.ticks = battle.tick_count();
+    let (mine, _) = battle.wire_combatants();
+    let of = |hp: fn(&Combatant) -> i32| f64::from(mine.iter().map(hp).sum::<i32>());
+    out.hp_left = of(|c| c.hp.max(0)) / of(|c| c.max_hp);
+    out
+}
+
+#[derive(Default)]
+struct Cell {
+    wins: u64,
+    unfinished: u64,
+    hp_left: f64,
+    refused: u32,
+    ticks: f64,
+    longest: u64,
+    opened: f64,
+    answered: f64,
+    missed: f64,
+    window_used: f64,
+}
+
+fn played(
+    b: &Balance,
+    cell: (&str, i32),
+    classes: &[CharacterClass],
+    level: i32,
+    play: Play,
+    pace: u64,
+    fights: u64,
+) -> Cell {
+    played_in(b, cell, classes, level, None, play, pace, fights)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn played_in(
+    b: &Balance,
+    cell: (&str, i32),
+    classes: &[CharacterClass],
+    level: i32,
+    gear: Option<i32>,
+    play: Play,
+    pace: u64,
+    fights: u64,
+) -> Cell {
+    let mut c = Cell::default();
+    for s in 0..fights {
+        let mut battle =
+            set_up(b, cell, classes, level, gear, play != Play::Unarmed, s * 7919 + 1);
+        let f = fight(&mut battle, classes, level, play, pace);
+        c.wins += u64::from(f.won == Some(true));
+        c.unfinished += u64::from(f.won.is_none());
+        c.ticks += f.ticks as f64 / fights as f64;
+        c.longest = c.longest.max(f.ticks);
+        c.hp_left += f.hp_left / fights as f64;
+        c.refused += f.refused;
+        c.opened += f64::from(f.opened) / fights as f64;
+        c.answered += f64::from(f.answered);
+        c.missed += f64::from(f.missed);
+        c.window_used += f.window_used;
+    }
+    c.window_used /= c.answered.max(1.0);
+    c
+}
+
+fn deepest() -> impl Iterator<Item = (&'static str, i32)> {
+    BOSSES.iter().enumerate().filter_map(|(i, c)| {
+        BOSSES.get(i + 1).is_none_or(|next| next.0 != c.0).then_some(*c)
+    })
+}
+
+/// Returns (share won, HP left).
+fn all_four(b: &Balance, cell: (&str, i32), play: Play) -> f64 {
+    PARTIES.iter().fold(0.0, |worth, (name, classes)| {
+        let c = played(b, cell, classes, cell.1, play, BY_HAND, FEW);
+        assert_eq!(c.refused, 0, "{cell:?} {name}: the policy gave an illegal order");
+        worth + c.wins as f64 / FEW as f64 + c.hp_left
+    })
+}
+
+#[test]
+fn answering_a_trial_beats_not_answering_it() {
+    let b = Balance::load_default().unwrap();
+    for cell in deepest() {
+        let watch = trials::trials_of(cell.0).next().expect("a trial").watch;
+        // A party that keeps hitting answers these unasked, so the miss is the test.
+        let other = match watch {
+            Watch::Damage | Watch::Blows => Play::Misses,
+            _ => Play::Ignores,
+        };
+        let answered = all_four(&b, cell, Play::Answers);
+        let not = all_four(&b, cell, other);
+        assert!(answered > not, "{cell:?}: answering {answered:.2}, not {not:.2}");
+    }
+}
+
+#[test]
+fn a_party_may_learn_late_but_not_never() {
+    let b = Balance::load_default().unwrap();
+    let mut wins = [0; 3];
+    for cell in deepest() {
+        let watch = trials::trials_of(cell.0).next().expect("a trial").watch;
+        let never = match watch {
+            Watch::Damage | Watch::Blows => Play::Misses,
+            _ => Play::Ignores,
+        };
+        for (sum, play) in wins.iter_mut().zip([Play::Answers, Play::Learns, never]) {
+            *sum += PARTIES.map(|(_, p)| played(&b, cell, p, cell.1, play, BY_HAND, FEW).wins).iter().sum::<u64>();
+        }
+    }
+    let [answers, learns, never] = wins;
+    assert!(learns * 10 >= answers * 8, "learns {learns}, answers {answers}");
+    assert!(never * 2 <= answers, "never {never}, answers {answers}");
+}
+
+#[test]
+fn a_party_that_answers_fares_about_as_well_as_with_no_trial() {
+    let b = Balance::load_default().unwrap();
+    for cell in deepest() {
+        let with = all_four(&b, cell, Play::Answers);
+        let without = all_four(&b, cell, Play::Unarmed);
+        assert!(with >= 0.9 * without, "{cell:?}: {with:.2} with its trial, {without:.2} without");
+    }
+}
+
+#[test]
+fn a_lone_explorer_beats_the_garden_by_answering() {
+    let b = Balance::load_default().unwrap();
+    let garden = ("briarlord", 5);
+    let wins = |level, play| played(&b, garden, &[Explorer], level, play, BY_HAND, FEW).wins;
+    for level in 3..=5 {
+        assert!(wins(level, Play::Answers) * 5 >= FEW * 4, "level {level}");
+    }
+    assert!(wins(3, Play::Answers) >= 2 * wins(3, Play::Ignores));
+    assert!(wins(2, Play::Answers) >= wins(2, Play::Ignores));
+    // A lesson or two is affordable at the garden's level.
+    assert!(wins(5, Play::Learns) * 5 >= FEW * 4);
+    assert!(wins(5, Play::Delays) <= wins(5, Play::Answers), "stalling on the mark pays");
+}
+
+#[test]
+fn a_party_that_ignores_every_trial_still_reaches_an_end() {
+    let b = Balance::load_default().unwrap();
+    // The longest fight that ends today.
+    let slowest = (("choirmother", 40), TWO_PSYKERS);
+    let cells = deepest().flat_map(|c| PARTIES.map(|(_, p)| (c, p))).chain([slowest]);
+    for (cell, classes) in cells {
+        for play in [Play::Ignores, Play::Misses] {
+            let c = played(&b, cell, classes, cell.1, play, AT_ONCE, FEW / 2);
+            assert_eq!(c.unfinished, 0, "{cell:?} {play:?} ran past {TIME_LIMIT} ticks");
+        }
+    }
+    for cell in deepest().chain([("choirmother", 40)]) {
+        for (name, classes) in PARTIES {
+            for play in [Play::Answers, Play::Ignores, Play::Misses] {
+                let c = played(&b, cell, classes, cell.1, play, BY_HAND, FEW / 2);
+                assert_eq!(c.unfinished, 0, "{cell:?} {name} {play:?} by hand");
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_spawn_that_asks_for_it_is_armed_and_never_a_wasting_one() {
+    let b = Balance::load_default().unwrap();
+    let at = (20.0 * b.world_scaling.mlevel_divisor) as i64;
+    let m = meld_world::MonsterSpawn::dungeon_boss(&b, "b".into(), "mire", "rustfang", at, 1);
+    assert!(!m.trial, "a boss is armed by default");
+    for (armed, wasting) in [(false, false), (true, false), (true, true)] {
+        let mut m = m.clone();
+        (m.trial, m.wasting) = (armed, wasting);
+        let mut battle = battle_with(&b, &m, MIXED, 20, None, 1);
+        let opened = (0..600).any(|_| {
+            battle.tick();
+            battle.open_trial().is_some()
+        });
+        assert_eq!(opened, armed && !wasting, "armed {armed}, wasting {wasting}");
+    }
+}
+
+
+/// `PACE` = ticks between orders, `ONLY` = one boss.
+#[ignore = "prints the tuning table"]
+#[test]
+fn table() {
+    const PLAYS: [Play; 5] = [Play::Unarmed, Play::Answers, Play::Learns, Play::Ignores, Play::Misses];
+    let b = Balance::load_default().unwrap();
+    let pace = std::env::var("PACE").map_or(BY_HAND, |p| p.parse().expect("ticks"));
+    let only = std::env::var("ONLY").unwrap_or_default();
+    println!("Of {FIGHTS}: {PLAYS:?}");
+    println!("wins[unfinished] party HP left, mean ticks, answered/missed, ticks to answer, refusals");
+    let line = |cell: (&str, i32), name: &str, classes: &[CharacterClass], level: i32, plays: &[Play]| {
+        let cells: Vec<Cell> =
+            plays.iter().map(|p| played(&b, cell, classes, level, *p, pace, FIGHTS)).collect();
+        let shown: Vec<String> = cells
+            .iter()
+            .map(|c| {
+                format!(
+                    "{:>2}{:<4} {:>3.0}% {:>4.0}t {:>3}/{:<3} {:>3.0} {}",
+                    c.wins,
+                    if c.unfinished > 0 { format!("[{}]", c.unfinished) } else { String::new() },
+                    c.hp_left * 100.0,
+                    c.ticks,
+                    c.answered,
+                    c.missed,
+                    c.window_used,
+                    c.refused,
+                )
+            })
+            .collect();
+        let head = format!("{:<15} L{:<3} v L{level:<3} {name:<11}", cell.0, cell.1);
+        (format!("{head} {}", shown.join(" | ")), cells)
+    };
+    if "briarlord".contains(&only) {
+        for level in [2, 3, 4, 5] {
+            let plays = [Play::Unarmed, Play::Answers, Play::Learns, Play::Ignores, Play::Delays];
+            println!("{}", line(("briarlord", 5), "Explorer", &[Explorer], level, &plays).0);
+        }
+    }
+    let cells: Vec<_> = BOSSES.iter().filter(|c| c.0.contains(&only)).collect();
+    let next = AtomicUsize::new(0);
+    // Wins and unfinished by play, nine levels under and at level.
+    let totals = std::sync::Mutex::new(vec![[[(0, 0); PLAYS.len()]; 2]; cells.len()]);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| loop {
+                let n = next.fetch_add(1, Ordering::Relaxed);
+                let Some(cell) = cells.get(n) else { break };
+                let mut out = String::new();
+                for (at, level) in [cell.1 - ARRIVES_UNDER, cell.1].into_iter().enumerate() {
+                    if at == 0 && std::env::var("AT").is_ok() {
+                        continue;
+                    }
+                    for (name, classes) in PARTIES {
+                        let (text, got) = line(**cell, name, classes, level, &PLAYS);
+                        out += &(text + "\n");
+                        let mut totals = totals.lock().expect("no panic");
+                        for (sum, c) in totals[n][at].iter_mut().zip(got) {
+                            *sum = (sum.0 + c.wins, sum.1 + c.unfinished);
+                        }
+                    }
+                }
+                print!("{out}");
+            });
+        }
+    });
+    let totals = totals.into_inner().expect("no panic");
+    let of = |n: u64, cells: usize| 100 * n / (FIGHTS * PARTIES.len() as u64 * cells.max(1) as u64);
+    for (at, when) in ["under", "at level"].into_iter().enumerate() {
+        println!("{when}: % won, all four parties, as {PLAYS:?}; then fights unfinished");
+        for (cell, t) in cells.iter().zip(&totals) {
+            let won: Vec<_> = t[at].iter().map(|c| format!("{:>3}", of(c.0, 1))).collect();
+            let open: Vec<_> = t[at].iter().map(|c| format!("{:>3}", c.1)).collect();
+            println!("  {:<15} L{:<3} {}   {}", cell.0, cell.1, won.join(" "), open.join(" "));
+        }
+        let sum = |i: usize, f: fn(&(u64, u64)) -> u64| totals.iter().map(|t| f(&t[at][i])).sum::<u64>();
+        let won: Vec<_> = (0..PLAYS.len()).map(|i| format!("{:>3}", of(sum(i, |c| c.0), cells.len()))).collect();
+        let open: Vec<_> = (0..PLAYS.len()).map(|i| format!("{:>3}", sum(i, |c| c.1))).collect();
+        println!("  {:<20} {}   {}", "all", won.join(" "), open.join(" "));
+    }
+}
+
+#[ignore = "prints the tuning table"]
+#[test]
+fn table_in_company_and_in_gear() {
+    let b = Balance::load_default().unwrap();
+    let show = |cell: (&str, i32), name: &str, classes: &[CharacterClass], gear| {
+        for play in [Play::Unarmed, Play::Answers, Play::Learns, Play::Ignores, Play::Misses] {
+            let c = played_in(&b, cell, classes, cell.1, gear, play, BY_HAND, FIGHTS);
+            println!(
+                "{:<15} L{:<3} {name:<16} {play:<8?} {:>2}[{}] {:>3.0}% {:>4.0}t {}/{}",
+                cell.0, cell.1, c.wins, c.unfinished, c.hp_left * 100.0, c.ticks, c.answered, c.missed,
+            );
+        }
+    };
+    for cell in [("rustfang", 40), ("weepingcolossus", 80), ("miredrowned", 80)] {
+        for players in [1, 2, 4] {
+            show(cell, &format!("{players} players"), &MIXED.repeat(players), None);
+        }
+        // A tier is 100 depth.
+        let tier = (f64::from(cell.1) * b.world_scaling.mlevel_divisor / 100.0) as i32;
+        for (name, classes) in PARTIES {
+            show(cell, &format!("{name}, geared"), classes, Some(tier));
+        }
+    }
+}

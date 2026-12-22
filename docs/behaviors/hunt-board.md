@@ -20,6 +20,21 @@ Related specs: [economy.md](economy.md) (the payout as a faucet),
 
 ---
 
+## Dungeon mode
+
+While world mode is locked (`[release] world_mode_open = false`) the board posts eight hunts, each
+of which a delve can finish. The rest stay in the registry, marked `waits_for_world_mode`, and
+are posted once world mode opens. A delve could also finish some of those (Unseat the Keeper,
+Drain the Mire); they wait to keep the board at eight rows.
+
+| Rule | Behavior |
+|------|----------|
+| What is posted | Cull the Bloom, Past the Briar, The Wyrm Contract, The Vaults Below, What the Garden Keeps, Against the Clock, The Long Way Down, Proof from the Deep. The last two pay gear. |
+| Nothing earned is lost | A `waits_for_world_mode` hunt that the account accepted or has progress on stays on its board until paid, and can be claimed. An account that never took it does not see it and cannot accept it (409). |
+| Number keys | `[1]`-`[8]` cover the first eight rows; a held unposted hunt past that is picked with the arrows. |
+
+---
+
 ## What is posted
 
 The board is a **fixed roster of hunts** defined in one registry
@@ -37,6 +52,14 @@ material its reward is paid in. It is **not** seasonal and does not expire.
 | `depth` | the player has stood at `distance` or deeper |
 | `extract_from` | a run ended in a successful extraction having reached `distance` or deeper |
 | `clear_dungeon` | `count` dungeon bosses have been felled |
+| `clear_floor` | floor `depth` of a named delve, or a deeper one, has been finished |
+| `escape_floor` | `count` escape floors (timed) have been finished before the clock ran out |
+| `extract_cleared` | the player came home from a named delve having finished floor `depth` or deeper |
+
+A **depth** counts a delve's floors from 1; a shop and the lower levels of a floor are no
+depth of their own. A floor is **finished** by going down the stair from its last level,
+or, the only way for the bottom floor, by leaving from one of its authored exits with its
+way on open. The door a player came in by finishes nothing.
 
 Progress is a single integer per (account, hunt), capped at the goal's target.
 
@@ -52,7 +75,10 @@ Progress is a single integer per (account, hunt), capped at the goal's target.
 | Kill credit | On a won battle, **every participating player** is credited for **every creature in the encounter** — a co-op joiner earns the hunt too, on the same terms as the XP split. |
 | Depth credit | Posted off the same new-deepest-tile high-water mark as the Vanguard Board, so it is asked once per new record rather than on every step. |
 | Extraction credit | Credited when the run banks, against the run's deepest distance. A death credits nothing: the hall pays on evidence. |
-| Dungeon credit | Credited to every member of a won dungeon **boss** battle. |
+| Dungeon credit | Credited to every member of a won dungeon **boss** battle, a delve's included. |
+| Floor credit | Each player is credited as they themselves finish a floor, once per floor per run; a teammate who has not gone down yet is not. |
+| Homecoming credit | Credited when the haul banks, for the deepest floor that player finished. A death on the way credits nothing. |
+| When the board is read | The loop reads the account's taken hunts on connect and again at each dive, so a hunt accepted in town counts on the next descent. |
 | Announcement | The player is told as it happens (`run.hunt_progress`), and once more when the credit **completes** the hunt. Completion fires exactly once, however many kills land in the same tick. |
 | A claimed hunt is inert | Progress on a hunt that has already paid out is not recorded. |
 
@@ -68,7 +94,7 @@ the world **points at it**.
 
 | Rule | Behavior |
 |------|----------|
-| The board says where | Each row carries a `where_to_look` line derived server-side from the tables the world generates from: which biomes hold a creature (`meld_world::biomes_of_creature`) and the depth `[biome_gate]` opens them at; the depth a Gatekeeper first mounts a seam; the depth Elites start being promoted at. It is never written down a second time, so it cannot disagree with where the creature actually spawns. |
+| The board says where | Each row carries a `where_to_look` line derived server-side and never written down a second time. In dungeon mode it comes from the delve content: which depths a run may put a creature's biome or a boss at (`meld_dungeon::possible_depths`, since the Underfold redraws its floor order), and which depths hold a way home. With world mode open it comes from the tables the world generates from (`meld_world::biomes_of_creature`, `[biome_gate]`, the Gatekeeper and Elite depths). |
 | A Gatekeeper is guaranteed | One stands in the **pass at every biome border**, centred on the guaranteed clear path, on every run including the tutorial (`world-generation.md`; FS-4). A `fell_class: gatekeeper` hunt is therefore never a matter of luck — it is a matter of walking to the next border. |
 | The quarry is marked | While a hunt is unfinished and unclaimed, matching creatures are **force-included in that player's own snapshot** and tagged `mob:<kind>:<faction>:quarry`. Force-included the way the portal and a crafter's node-sense are — never by widening the shared interest cull, which would show everyone everything. |
 | A Hunter tracks further | Anyone holding a hunt senses its quarry at `[hunt] quarry_sense_radius`; a party with a **Hunter** senses it at `quarry_sense_hunter_radius` — the guild's trade is finding the thing before it finds you. |
@@ -124,6 +150,13 @@ for.
 | Yours alone | The mark carries an `owner`. It is left out of every other player's snapshot and **cannot be touched by them** — in a co-op instance the party can fight it beside you, but only you can trigger it. |
 | Stood up lazily | The world stands a mark up once its frontier reaches the sighted distance, once per contract. A felled mark never comes back. |
 | Tracked | A mark is always marked as its owner's quarry, so it wears the same `:quarry` tag and QUARRY plate a hunt's quarry does. |
+
+### While world mode is locked
+
+Every mark is sighted in world mode: an open-air mark waits for the world's frontier, and a
+descent contract waits for an ordinary dungeon, which is only found there (a delve's bosses
+are its own). So the Den rolls **no new contracts** and the board and Quests column say why.
+Contracts already held are still listed until they expire, and a felled one still pays.
 
 ### The window
 

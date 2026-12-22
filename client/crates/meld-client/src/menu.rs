@@ -344,7 +344,9 @@ fn quest_column(col: &mut ChildSpawnerCommands, bounties: &BountyData) {
     col.spawn(glass::divider());
 
     col.spawn(glass::text("Standing", 17.0, glass::TITLE));
-    if bounties.active.is_empty() {
+    if !bounties.notice.is_empty() {
+        col.spawn(glass::text(bounties.notice.clone(), 15.0, glass::DIM));
+    } else if bounties.active.is_empty() {
         col.spawn(glass::text("Nothing posted for you.", 15.0, glass::DIM));
     }
     for b in &bounties.active {
@@ -497,7 +499,10 @@ pub(crate) fn render_main_menu(
         Res<Time>,
     ),
     wa: Option<Res<WorldAssets>>,
-    ground: Option<Res<crate::minimap::MinimapTiles>>,
+    (ground, dungeon): (
+        Option<Res<crate::minimap::MinimapTiles>>,
+        Res<crate::world_render::DungeonSceneRes>,
+    ),
     existing: Query<Entity, With<MainMenuRoot>>,
 ) {
     if !(overlay.is_changed()
@@ -709,7 +714,9 @@ pub(crate) fn render_main_menu(
                                 ));
                             }
                             col.spawn(glass::divider());
-                            explored_map(col, perks, explored, ground.as_deref());
+                            let ground =
+                                ground.as_deref().filter(|_| !(dungeon.active && dungeon.delve));
+                            explored_map(col, perks, explored, ground);
                         }
                         MenuSection::Quests => {
                             quest_column(col, bounties);

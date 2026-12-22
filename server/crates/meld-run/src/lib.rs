@@ -1224,7 +1224,38 @@ pub fn build_battle(
     let mut battle =
         Battle::new(battle_id, encounter_class, allies, enemy_fighters, balance, seed);
     battle.open(opening);
+    // A `wasting` boss already demands a healer, which is trial enough.
+    if let Some((m, cid)) = enemies.iter().find(|(m, _)| m.trial && !m.wasting) {
+        battle.arm_trial(cid, trial_body(m, balance), balance);
+    }
     battle
+}
+
+/// In no list the server pays from, so worth nothing.
+fn trial_body(m: &meld_world::MonsterSpawn, balance: &Balance) -> Option<Fighter> {
+    let kind = meld_proto::trials::trials_of(&m.boss_kind).find_map(|t| t.bodies)?;
+    let tune = &balance.boss_trials;
+    let share = |of: i32, by: f64| ((f64::from(of) * by).round() as i32).max(1);
+    let (atk, speed) =
+        if kind.acts { (share(m.atk, tune.body_atk_share), m.speed_stat) } else { (0, 0) };
+    let mut f = Fighter::new(
+        String::new(),
+        CombatantKind::Monster,
+        None,
+        Some(kind.name.to_string()),
+        m.level,
+        share(m.max_hp, tune.body_hp_share / kind.count.max(1) as f64),
+        atk,
+        m.def,
+        speed,
+    );
+    f.faction = m.faction.clone();
+    f.statuses.push(meld_proto::trials::SUMMONED_TOKEN.to_string());
+    if kind.acts {
+        f.pack_role = meld_proto::enums::PackRole::Minion;
+        f.basic_attack_type = meld_world::abilities::creature_basic_attack_type(&m.boss_kind);
+    }
+    Some(f)
 }
 
 #[cfg(test)]

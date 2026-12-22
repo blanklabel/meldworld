@@ -38,6 +38,8 @@ use net::{ClientCmd, CombatantView, EntityKind, GearLine, Net, SkillLine};
 mod ambient; // client-side decorative life: world-snapped grass scatter + biome motes
 mod builder;
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
+mod boss_glyphs; // generated: the boss words' letter widths
+mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked
 mod battle_rings; // each combatant's health, painted on the ground at its feet
@@ -45,6 +47,7 @@ mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
 mod goal_hud; // the dive screen's next goal, and the party's levels
+mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod delve_shop; // DG-33: a delve shop floor's vendor
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
@@ -55,12 +58,17 @@ mod mocks; // offline screenshot/demo seeds
 mod music; // one looping background track per screen (assets/music/*.mp3)
 mod netglue; // server messages → state, demo driver, despawn + font install
 mod overlays; // inventory/equip/status, gear tooltip, loot report, level-up
+mod perf; // frame-time percentiles by scene, under MELD_FPS
 mod overworld; // movement/camera, sprite reconciler, terrain, followers, minimap
 mod ring_digits; // the HP number, printed onto the feet ring itself as forward decals
+mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
+mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod screens; // Join, co-op Lobby, Ended summary
+mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
+mod warm; // a delve's pipelines, built at launch instead of on first sight
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
 mod weather_fx; // rain, snow, ashfall and fireflies as GPU particles sized to the view
 mod world_fx; // the world's own big moments as particles: the Shift's debris
@@ -262,7 +270,8 @@ fn main() {
             // Entity count too: unlike a timing, it does not care what else is running on the
             // box — and "how many things are we drawing" is the first question about a frame.
             .add_plugins(bevy::diagnostic::EntityCountDiagnosticsPlugin::default())
-            .add_plugins(bevy::diagnostic::LogDiagnosticsPlugin::default());
+            .add_plugins(bevy::diagnostic::LogDiagnosticsPlugin::default())
+            .add_plugins(perf::PipelineLog);
     }
 
     // Serve every game asset from inside the binary (no `assets/` folder beside it,
@@ -280,6 +289,12 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "MELDWORLD".to_string(),
+                        focused: !flags::offscreen_flag(),
+                        window_level: if flags::offscreen_flag() {
+                            bevy::window::WindowLevel::AlwaysOnBottom
+                        } else {
+                            bevy::window::WindowLevel::Normal
+                        },
                         // Open BIG: borderless-fullscreen so the world + sprites are
                         // readable; the resolution is the windowed fallback.
                         // ⚠️ `MELD_WIN=640x400` shrinks the window — a fill-rate A/B. If a
@@ -321,6 +336,7 @@ fn main() {
         )
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
+        .add_plugins(offscreen::Offscreen)
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
         // every click meant for a button on another layer. With markers on, only what is
@@ -358,6 +374,7 @@ fn main() {
         .add_plugins(bevy_hanabi::HanabiPlugin)
         .add_plugins(MaterialPlugin::<battle_fx::AbilityFx>::default())
         .add_plugins(MaterialPlugin::<battle_fx::ScreenWash>::default())
+        .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -369,6 +386,8 @@ fn main() {
         // quarter of the shadow-pass fill.
         .insert_resource(bevy::light::PointLightShadowMap { size: 512 })
         .init_resource::<battle_fx::BattleFx>()
+        .init_resource::<boss_words::BossWords>()
+        .init_resource::<sfx::Sfx>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
         .init_resource::<battle_fx::StateFx>()
@@ -381,7 +400,7 @@ fn main() {
         // Demo and autoplay are mutually exclusive; demo skips networking.
         // `?city` connects via the autoplay path but parks in the hub (see CityIdle).
         .insert_resource(Autoplay((autoplay_flag() || city_idle_flag()) && !demo_flag()))
-        .init_resource::<AutoBattle>()
+        .insert_resource(AutoBattle(flags::auto_battle_flag()))
         .init_resource::<turn_order::TurnBarView>()
         .insert_resource(CityIdle(city_idle_flag()))
         .insert_resource(Demo {
@@ -469,7 +488,15 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            (setup, load_ui_font, apply_class_flag, mock_battle_setup, mock_overlay_setup, ambient::setup_ambient, music::setup_music, minimap::setup, battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas),
+            (setup, load_ui_font, apply_class_flag, mock_battle_setup, mock_overlay_setup, world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas),
+        )
+        .init_resource::<warm::Waiting>()
+        .add_systems(PostStartup, warm::fill)
+        .add_systems(
+            PostUpdate,
+            warm::run
+                .run_if(warm::unfinished)
+                .before(bevy::transform::TransformSystems::Propagate),
         )
         // run in every state: net pump, demo autopilot, the HD-2D file channel
         // (hot-reload look params + honour screenshot requests), cloud drift, and
@@ -481,23 +508,26 @@ fn main() {
                 demo_driver,
                 hd2d_remote,
                 hd2d::billboard_shadow_policy,
-                (world_render::anchor_sky_dome,),
-                drift_clouds,
-                tile_ground_detail,
+                world_render::anchor_sky_dome,
+                (
+                    drift_clouds,
+                    tile_ground_detail,
+                    drive_ashfall,
+                    anchor_backdrop,
+                    anchor_sky_fx,
+                    drive_rain,
+                )
+                    .run_if(world_render::above_ground),
                 follow_world_ground,
                 update_ground_biome_rings,
-                drive_ashfall,
-                anchor_backdrop,
                 advance_sky,
                 apply_sky,
-                anchor_sky_fx,
-                drive_rain,
-                animate_water,
+                animate_water.run_if(any_with_component::<MeshMaterial3d<world_render::WaterMat>>),
                 // Background music: swap the looping track when the screen changes.
                 music::update_music,
                 // Player characters carry their own light at night (overworld +
                 // battle) so the game stays readable in the dark.
-                illuminate_players,
+                illuminate_players.after(sync_battle_actors),
                 minimap::gate_minimap_camera,
             ),
         )
@@ -749,6 +779,16 @@ fn main() {
             world_render::delve_hides_the_outdoors
                 .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         )
+        .add_systems(Update, world_render::delve_floor_and_shadows)
+        .add_systems(
+            Update,
+            (
+                world_render::clear_outdoors.run_if(not(world_render::above_ground)),
+                (world_render::raise_outdoors, ambient::setup_ambient, minimap::lay_tiles)
+                    .run_if(world_render::outdoors_missing)
+                    .before(tile_ground_detail),
+            ),
+        )
         .add_systems(
             PostUpdate,
             size_delve_figures.before(bevy::transform::TransformSystems::Propagate),
@@ -814,7 +854,7 @@ fn main() {
                 update_mob_nameplates,
                 (
                     minimap::track_map_view,
-                    minimap::repaint,
+                    minimap::repaint.run_if(world_render::above_ground),
                     update_minimap,
                     update_minimap_distance,
                     floor_map::update,
@@ -940,7 +980,7 @@ fn main() {
                 rebuild_command_menu,
                 style_command_menu,
                 render_ring_labels,
-                render_ally_parties,
+                (render_ally_parties, battle::measure_ally_panel),
                 ally_collapse_click,
                 advance_hit_fx,
                 advance_atb_flash,
@@ -962,13 +1002,14 @@ fn main() {
                     highlight_target,
                     highlight_active_turn,
                     drive_battle_action_clips,
-                    drive_battle_facing,
-                    animate_battle_actors,
+                    // After the roster, or bodies stand unlit and misfacing for a frame on roster changes.
+                    drive_battle_facing.after(sync_battle_actors),
+                    animate_battle_actors.after(sync_battle_actors),
                     battle_zoom_input,
                     battle_camera,
-                    hd2d::animate_chars,
-                    hd2d::place_billboards,
-                    hd2d::billboard.in_set(hd2d::BillboardSet),
+                    hd2d::animate_chars.after(sync_battle_actors),
+                    hd2d::place_billboards.after(sync_battle_actors),
+                    hd2d::billboard.in_set(hd2d::BillboardSet).after(sync_battle_actors),
                     render_status_icons,
                     update_condition_rims,
                     // The fight's own results screen — drawn here, over the battle
@@ -1005,6 +1046,27 @@ fn main() {
                 mocks::mock_resource,
             )
                 .run_if(in_state(Screen::Battle)),
+        )
+        // After the camera: the words are placed against on-screen bodies.
+        .add_systems(OnEnter(Screen::Battle), sfx::load_sfx)
+        .add_systems(
+            Update,
+            (
+                mocks::mock_boss_words,
+                trial_feed::feed_boss_words,
+                boss_words::tend_headstones,
+                boss_words::drive_boss_words,
+                sfx::play_sfx,
+            )
+                .chain()
+                .after(battle_camera)
+                .after(animate_battle_actors)
+                .after(hd2d::BillboardSet)
+                .run_if(in_state(Screen::Battle)),
+        )
+        .add_systems(
+            OnExit(Screen::Battle),
+            (despawn::<boss_words::WordsPage>, boss_words::reset_boss_words, sfx::stop_sfx),
         )
         // The orders arced around the acting hero (`battle_radial`). Its own call for the same
         // reason `battle_fx` and `turn_order` have one: the Battle tuple above is already
@@ -1082,6 +1144,7 @@ fn main() {
         // panel edge with no way to reach the rest. See `glass::scroll_hovered`.
         .add_systems(Update, glass::scroll_hovered)
         .add_plugins(announce_plugin)
+        .add_systems(Last, perf::log_frames.run_if(fps_on))
         .run();
 }
 
@@ -1672,7 +1735,7 @@ struct UnlocksRes {
 /// Ask for the season's board as the login screen opens — it is public, so this
 /// works before anyone has authenticated.
 fn fetch_join_board(net: NonSend<NetRes>) {
-    net.0.fetch_vanguard();
+    net.0.fetch_delve_boards();
 }
 
 /// Marker for the immediate-mode unlock-banner root.
@@ -1826,6 +1889,7 @@ struct BattleData {
     /// carries the coarse Attack/Skill kind, so this lets the sprite layer pick the
     /// exact special-ability clip (backstab vs frenzy, …) to play.
     last_skill: HashMap<String, String>,
+    trial_news: Vec<trial_feed::Said>,
     /// This fight is being WATCHED, not fought (`SOC-3`). No command menu, no target
     /// picker, no loot report: every one of those is an answer to "what do I do", and a
     /// watcher's answer is "nothing, that is the point".
@@ -2083,14 +2147,14 @@ fn shifter_autoplay_op(view: &CombatantView) -> QueuedKind {
     QueuedKind::Skill("backstab")
 }
 
-/// Autoplay heuristic for an Phoenix Guard hero: smash with the heaviest kinetic strike
-/// it has unlocked — Kinetic Shock once available (L3), otherwise Swell Strike (L1).
+/// The heaviest single strike it has learned that is not a once-a-fight call.
 fn phoenix_guard_autoplay_op(view: &CombatantView) -> QueuedKind {
-    if view.level >= meld_proto::skills::unlock_level("kinetic_shock") {
-        QueuedKind::Skill("kinetic_shock")
-    } else {
-        QueuedKind::Skill("swell_strike")
-    }
+    meld_proto::skills::skills_for_class_at("phoenix_guard", view.level)
+        .into_iter()
+        .filter(|s| s.target == meld_proto::skills::Target::Enemy)
+        .filter(|s| !meld_proto::skills::is_once_per_battle(s.key))
+        .max_by_key(|s| s.unlock)
+        .map_or(QueuedKind::Attack, |s| QueuedKind::Skill(s.key))
 }
 
 /// Autoplay heuristic for a Psyker hero: fill free slots with unlocked
@@ -2568,6 +2632,7 @@ pub(crate) struct BountyData {
     pub rank: i32,
     pub rank_title: String,
     pub rank_xp_to_next: i64,
+    pub notice: String,
     pub active: Vec<meld_client::net::BountyLine>,
     pub history: Vec<meld_client::net::BountyLine>,
     pub loaded: bool,
@@ -2599,6 +2664,10 @@ pub(crate) struct VanguardBoardData {
     /// The caller's own rank this season, when they are on the page.
     pub you: Option<i32>,
     pub loaded: bool,
+    /// The delve boards, once read. They also say which boards the Wall shows.
+    pub delves: Option<meld_proto::http::DelveBoardsResponse>,
+    /// Which delve board is up: `delve * 2`, plus one for fastest clear.
+    pub tab: usize,
 }
 
 #[derive(Resource, Default)]
@@ -3218,6 +3287,7 @@ fn hd2d_remote(
     mut look: ResMut<hd2d::Look>,
     mut watch: ResMut<hd2d::LookWatch>,
     time: Res<Time>,
+    canvas: Option<Res<offscreen::Canvas>>,
     mut next_poll: Local<f32>,
 ) {
     // The file channel is a dev loop, not a frame's work: two `fs::metadata` syscalls a
@@ -3227,9 +3297,9 @@ fn hd2d_remote(
     if now < *next_poll {
         return;
     }
-    *next_poll = now + 0.25;
+    *next_poll = now + if canvas.is_some() { 0.02 } else { 0.25 };
     hd2d::reload_look(&mut look, &mut watch);
-    hd2d::maybe_screenshot(&mut commands);
+    hd2d::maybe_screenshot(&mut commands, offscreen::shot(canvas.as_deref()));
 }
 
 
@@ -3287,6 +3357,27 @@ mod tests {
             panic!("a Hunter with a full bank only attacked");
         };
         assert_eq!(meld_proto::skills::skill_owner(key), Some("hunter"));
+    }
+
+    #[test]
+    fn auto_battle_only_orders_what_the_server_would_accept() {
+        use meld_proto::skills;
+        for class in skills::all_classes() {
+            let status = format!("class:{class}");
+            for level in 1..=255 {
+                for (hp, extra) in [(40, "adrenaline:0"), (40, "adrenaline:100"), (5, "adrenaline:100")] {
+                    let mut b = battle();
+                    b.combatants[0] = cv("h1", true, hp, 40, &[&status, extra, "focus_slots:12"]);
+                    b.combatants[0].level = level;
+                    let (QueuedKind::Skill(key) | QueuedKind::Focus(_, key)) = crate::battle::autoplay_kind(&b, "h1")
+                    else {
+                        continue;
+                    };
+                    assert_eq!(skills::skill_owner(key), Some(class.as_str()), "{class} at {level}: {key}");
+                    assert!(skills::is_unlocked(key, level), "{class} at {level}: {key}");
+                }
+            }
+        }
     }
 
     /// DG-26: on auto-battle an Explorer blazes the creature the party is hitting, then swings.

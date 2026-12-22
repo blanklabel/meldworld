@@ -121,6 +121,7 @@ A second (or later) party merged into an already-active battle by touching the s
 | battle_id | string (uuid) | Yes | No | — | The battle joined. |
 | joining_instance_id | string (uuid) | Yes | No | — | MazeInstance of the joining party. |
 | joining_allies | array of Combatant (1–4 items) | Yes | No | — | The new player-side combatants, gauges at 0.0. |
+| grown_enemies | array of Combatant | No | No | absent | Enemies whose health grew because this party joined, as they now stand: a delve boss (`[worldgen] delve_coop_boss_hp_per_player`, once per player). |
 
 **Example**
 

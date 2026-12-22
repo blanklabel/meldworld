@@ -19,6 +19,8 @@ use meld_proto::enums::{
 };
 use meld_proto::Id;
 
+mod trial;
+
 /// One active Psyker Manifestation occupying a Focus slot. `stacks` (1–2) is the
 /// reinforcement level; each of the Psyker's turns the Focus fires `stacks` strong.
 /// `target_id` is the enemy an offensive Manifestation is aimed at (chosen when it is
@@ -194,6 +196,8 @@ pub struct Fighter {
     /// cannot be reached. Enforced in `choose_target` — server-side, like the blindness
     /// cull, because the client is not the thing deciding who a creature swings at.
     pub phased_until: u64,
+    /// Player gone: stays in on the timeout, but nothing may be asked of it.
+    pub away: bool,
     /// `CR-11`: this leader has already CALLED, so it cannot call again.
     ///
     /// Once a fight, and it costs the leader its whole turn — a reinforcement that were
@@ -336,6 +340,8 @@ pub struct Fighter {
     /// names. This is the same lesson as `falls` directly above — count it where it
     /// happens, never infer it from where the fight stopped.
     damage_taken: i32,
+    /// For lines that say it. Never on the wire.
+    spoken_name: String,
     /// Cached `build_wire_statuses()` output + a signature of the fields it reads,
     /// so the periodic gauge_update (every 100 ms) reuses the list and rebuilds it
     /// only when a status actually changes — instead of reallocating ~10 strings
@@ -350,6 +356,9 @@ impl Fighter {
     /// `name:<name>` (heroes are named per account); anything else falls back to its class
     /// or combatant id, so a shout is never blank.
     pub fn display_name(&self) -> String {
+        if !self.spoken_name.is_empty() {
+            return self.spoken_name.clone();
+        }
         self.statuses
             .iter()
             .find_map(|s| s.strip_prefix("name:"))
@@ -425,6 +434,7 @@ impl Fighter {
             pack_role: PackRole::None,
             encounter_class: EncounterClass::Standard,
             phased_until: 0,
+            away: false,
             called: false,
             group_id: None,
             reach: false,
@@ -457,6 +467,7 @@ impl Fighter {
             alive: hp > 0,
             falls: 0,
             damage_taken: 0,
+            spoken_name: String::new(),
             statuses_cache: Vec::new(),
             statuses_sig: 0,
             statuses_cached: false,
@@ -939,6 +950,7 @@ pub struct Battle {
     pub battle_id: Id,
     pub encounter_class: EncounterClass,
     fighters: Vec<Fighter>,
+    trial: Option<Box<trial::TrialState>>,
     tick_count: u64,
     ended: bool,
     // Tunables snapshot (structural formulas in code; coefficients from balance).
@@ -1323,6 +1335,7 @@ impl Battle {
             encounter_class,
             pending_events: Vec::new(),
             fighters,
+            trial: None,
             tick_count: 0,
             ended: false,
             gauge_divisor: balance.battle.gauge_fill_divisor,
@@ -1553,6 +1566,27 @@ impl Battle {
         let views = new.iter().map(Fighter::to_wire).collect();
         self.fighters.extend(new);
         views
+    }
+
+    pub fn name_hero(&mut self, combatant_id: &str, name: &str) {
+        if let Some(i) = self.idx(combatant_id) {
+            self.fighters[i].spoken_name = name.to_string();
+        }
+    }
+
+    pub fn set_away(&mut self, combatant_id: &str) {
+        if let Some(i) = self.idx(combatant_id) {
+            self.fighters[i].away = true;
+        }
+    }
+
+    /// Full, i.e. added to current HP too.
+    pub fn grow(&mut self, combatant_id: &str, hp: i32) -> Option<WireCombatant> {
+        let i = self.idx(combatant_id).filter(|i| self.fighters[*i].alive && hp > 0)?;
+        let f = &mut self.fighters[i];
+        f.max_hp += hp;
+        f.hp += hp;
+        Some(f.to_wire())
     }
 
     /// The first group id no fighter in this battle is using (`CR-11`).
@@ -1791,9 +1825,10 @@ impl Battle {
         let snare_mult = self.status_slow_mult;
         let surge_mult = self.surge_haste_mult;
         let now = self.tick_count;
+        let channelling = self.trial_channels();
         for i in 0..n {
             let f = &mut self.fighters[i];
-            if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() {
+            if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || channelling == Some(i) {
                 continue;
             }
             // HELD STILL by a blow that found its weakness: the gauge does not move at all
@@ -1956,6 +1991,7 @@ impl Battle {
                 };
                 prepend_effects(&mut res, upkeep);
                 self.fighters[i].awaiting = false;
+                self.trial_note_turn(i, None, &res);
                 events.push(Event::Resolved(self.stamped(res)));
                 self.check_terminal(&mut events);
                 continue;
@@ -1986,6 +2022,7 @@ impl Battle {
                         self.resolve_defend(i, None, true)
                     };
                     prepend_effects(&mut res, upkeep);
+                    self.trial_note_turn(i, None, &res);
                     events.push(Event::Resolved(self.stamped(res)));
                     self.check_terminal(&mut events);
                 }
@@ -2027,6 +2064,8 @@ impl Battle {
                 self.check_terminal(&mut events);
             }
         }
+        self.settle_trial(&mut events);
+        self.show_trial();
         self.refresh_all_wire_statuses();
         events
     }
@@ -2080,8 +2119,15 @@ impl Battle {
         // are not removed from the fight. Defend, drink, mend yourself or an ally, even swing
         // at one: all still yours. Only what is aimed at an ENEMY is refused.
         if self.has(i, "dread") {
+            // A swing at a fallen ally moves to an enemy, so only a standing one counts.
+            let at_ally = target_ids
+                .as_ref()
+                .and_then(|t| self.idx(t.first()?))
+                .is_some_and(|t| {
+                    self.fighters[t].kind == CombatantKind::Player && self.fighters[t].alive
+                });
             let at_enemy = match action {
-                BattleActionKind::Attack => true,
+                BattleActionKind::Attack => !at_ally,
                 BattleActionKind::Skill => skill_kind
                     .as_deref()
                     .map(|k| {
@@ -2183,6 +2229,13 @@ impl Battle {
         self.active_actor = None;
         // Prepend the upkeep effects so the client sees Regen/Barrier before the action.
         prepend_effects(&mut res, upkeep);
+        let order = trial::Order {
+            action,
+            skill: skill_kind.as_deref(),
+            item: item_id.as_deref(),
+            target,
+        };
+        self.trial_note_turn(i, (!scrambled).then_some(order), &res);
         let fled = res.flee_success == Some(true);
         events.push(Event::Resolved(self.stamped(res)));
         // A resolver may have reported something only the server can settle (a
@@ -2195,6 +2248,8 @@ impl Battle {
             });
         } else {
             self.check_terminal(&mut events);
+            self.settle_trial(&mut events);
+            self.show_trial();
         }
         Ok(events)
     }
@@ -5258,6 +5313,11 @@ impl Battle {
 
     fn take_monster_turn(&mut self, actor_i: usize, events: &mut Vec<Event>) -> Option<Resolution> {
         let now = self.tick_count;
+        self.trial_grip(actor_i, events);
+        // Before the rebuke, or a party knocking its gauge every round is never asked anything.
+        if let Ok(turn) = self.begin_trial(actor_i, events) {
+            return turn;
+        }
         // THE REBUKE. Its turn was taken, so this one is its signature — not a rolled action,
         // and not gated on the cooldown: the cooldown is what paces a boss's own rhythm, and
         // this is the fight answering an interruption. Consumed whether or not it fires, so a
@@ -5376,6 +5436,7 @@ impl Battle {
                 }
                 AbilityEffectKind::Heal => {
                     let raw = self.scaled_amount(actor_i, eff.scaling_base, eff.coefficient);
+                    let raw = self.trial_tires(actor_i, raw);
                     for t in targets {
                         if self.fighters[t].alive {
                             effects.extend(self.apply_heal(t, raw));
@@ -5406,7 +5467,7 @@ impl Battle {
                 AbilityEffectKind::Status => {
                     let name = eff.status_name.clone().unwrap_or_default();
                     let dur = eff.duration_ticks.unwrap_or(0).max(0) as u64;
-                    if name.is_empty() || dur == 0 {
+                    if name.is_empty() || dur == 0 || (name == "dread" && self.trial_wants_strikes()) {
                         continue;
                     }
                     let until = self.tick_count + dur;
@@ -6200,6 +6261,7 @@ impl Battle {
     /// but it leaves a `GAUGE_GUARD_STATUS` behind, and a guarded fighter cannot be knocked
     /// again until it lapses. One landing, then a window where the fight answers back.
     fn deny_gauge(&mut self, target_i: usize, amount: Option<f64>) -> bool {
+        self.trial_note_knock(target_i);
         if self.fighters[target_i].gauge_guard_turns > 0 {
             return false;
         }
@@ -6522,6 +6584,8 @@ impl Battle {
         } else {
             dmg
         };
+        let trial = self.trial_damage_mult(target_i);
+        let dmg = if trial != 1.0 { ((dmg as f64) * trial).round() as i32 } else { dmg };
         // A BLOW BRINGS YOU ROUND. Being struck knocks dread and confusion out of whoever
         // takes it — theirs or yours — which gives a party with no mender an answer that is
         // not a bottle, and makes hitting a terrified creature a way to wake it up too.
@@ -6580,7 +6644,9 @@ impl Battle {
             hp_after: t.hp,
         }];
         effects.extend(woken);
+        self.trial_note_hurt(target_i, hp_loss);
         if dead {
+            effects.extend(self.trial_boss_fell(target_i));
             effects.push(ResolvedEffect { modifier_flag: None,
                 target_id: self.fighters[target_i].combatant_id.clone(),
                 kind: EffectKind::Ko,
@@ -10985,7 +11051,7 @@ mod tests {
     /// counts as a boss's signature — and change it in the worst direction, since the rows a
     /// raid tier makes common are exactly the wide capstones. Measured on the authored roster
     /// at the time: five of ten bosses had their rebuke downgraded from their apocalypse
-    /// (SERMON OF SILENCE, THE DEPTHS RECLAIM, IRONMAW RAMPAGE, COLLAPSING SORROW, ASHFALL
+    /// (THE HYMN OF NOTHING, THE DEPTHS RECLAIM, IRONMAW RAMPAGE, COLLAPSING SORROW, ASHFALL
     /// APOCALYPSE) to a small single-target poke, so a Worldbreaker answered an interruption
     /// more weakly than the ordinary version of itself.
     ///
@@ -12379,6 +12445,40 @@ mod tests {
             None,
         );
         assert!(guard.is_ok(), "dread should not stop you defending: {guard:?}");
+    }
+
+    /// Striking a friend is still allowed, and a blow brings that friend round.
+    #[test]
+    fn a_dreaded_hero_may_strike_an_ally_but_not_through_a_fallen_one() {
+        let b = balance();
+        for (standing, allowed) in [(true, true), (false, false)] {
+            let heroes = vec![player("a", 20), player("c", 20)];
+            let mut battle = Battle::new(
+                "b".into(),
+                EncounterClass::Standard,
+                heroes,
+                vec![monster("m", 500, 1)],
+                &b,
+                42,
+            );
+            let (i, ally) = (battle.idx("a").unwrap(), battle.idx("c").unwrap());
+            for h in [i, ally] {
+                battle.fighters[h].timed_statuses.push(("dread".into(), u64::MAX));
+            }
+            battle.fighters[i].gauge = 1.0;
+            battle.fighters[i].awaiting = true;
+            (battle.fighters[ally].max_hp, battle.fighters[ally].hp) = (10_000, 10_000);
+            battle.fighters[ally].dodge = 0.0;
+            if !standing {
+                (battle.fighters[ally].alive, battle.fighters[ally].hp) = (false, 0);
+            }
+            let foe_hp = battle.fighters[battle.idx("m").unwrap()].hp;
+            let friend = Some(vec!["c".to_string()]);
+            let hit = battle.submit("a", "x".into(), BattleActionKind::Attack, friend, None, None);
+            assert_eq!(hit.is_ok(), allowed, "standing {standing}: {hit:?}");
+            assert_eq!(battle.fighters[battle.idx("m").unwrap()].hp, foe_hp);
+            assert_eq!(battle.has(ally, "dread"), !allowed);
+        }
     }
 
     /// A BLOW BRINGS YOU ROUND — and a heal takes the wheel back from a frenzy. Both are how a
