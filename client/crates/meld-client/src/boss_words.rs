@@ -2424,9 +2424,9 @@ mod tests {
         let words = world.resource::<BossWords>();
         assert!(words.input.is_none() && words.show.is_none() && words.drawn.is_none() && words.risen.is_empty());
         assert!(world.resource::<Sfx>().asked().is_empty());
-        let main = include_str!("main.rs");
+        let hooks = concat!(include_str!("main.rs"), include_str!("sound.rs"));
         for hook in ["despawn::<boss_words::WordsPage>", "boss_words::reset_boss_words", "sfx::stop_sfx"] {
-            assert!(main.contains(hook), "main.rs never runs {hook}");
+            assert!(hooks.contains(hook), "nothing runs {hook}");
         }
     }
 

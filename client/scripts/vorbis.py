@@ -150,7 +150,7 @@ def encode(x, rate, block=1024, quality=0.5):
     cut = np.stack([x[i * m : i * m + n] for i in range(frames)])
     spec = (cut * window) @ basis * (2.0 / m)
 
-    # Floor posts, denser where hearing resolves more.
+    # Floor posts, closer together where hearing resolves more.
     posts = []
     for v in np.unique(np.round(np.geomspace(2, m - 6, 40)).astype(int)):
         if not posts or v - posts[-1] >= 2:

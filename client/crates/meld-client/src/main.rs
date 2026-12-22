@@ -56,6 +56,8 @@ mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
 mod minimap; // the corner map's GROUND: a bevy_ecs_tilemap grid rendered to a texture
 mod mocks; // offline screenshot/demo seeds
 mod music; // one looping background track per screen (assets/music/*.mp3)
+mod sound; // what makes a sound and which one: the server's news, the menus, the walk
+mod volume; // music / effects / interface volumes, the menu's Sound column
 mod netglue; // server messages → state, demo driver, despawn + font install
 mod overlays; // inventory/equip/status, gear tooltip, loot report, level-up
 mod perf; // frame-time percentiles by scene, under MELD_FPS
@@ -387,7 +389,6 @@ fn main() {
         .insert_resource(bevy::light::PointLightShadowMap { size: 512 })
         .init_resource::<battle_fx::BattleFx>()
         .init_resource::<boss_words::BossWords>()
-        .init_resource::<sfx::Sfx>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
         .init_resource::<battle_fx::StateFx>()
@@ -1048,7 +1049,6 @@ fn main() {
                 .run_if(in_state(Screen::Battle)),
         )
         // After the camera: the words are placed against on-screen bodies.
-        .add_systems(OnEnter(Screen::Battle), sfx::load_sfx)
         .add_systems(
             Update,
             (
@@ -1056,7 +1056,6 @@ fn main() {
                 trial_feed::feed_boss_words,
                 boss_words::tend_headstones,
                 boss_words::drive_boss_words,
-                sfx::play_sfx,
             )
                 .chain()
                 .after(battle_camera)
@@ -1066,7 +1065,7 @@ fn main() {
         )
         .add_systems(
             OnExit(Screen::Battle),
-            (despawn::<boss_words::WordsPage>, boss_words::reset_boss_words, sfx::stop_sfx),
+            (despawn::<boss_words::WordsPage>, boss_words::reset_boss_words),
         )
         // The orders arced around the acting hero (`battle_radial`). Its own call for the same
         // reason `battle_fx` and `turn_order` have one: the Battle tuple above is already
@@ -1143,6 +1142,7 @@ fn main() {
         // wires it per screen — which is how every list in town came to be clipped at the
         // panel edge with no way to reach the rest. See `glass::scroll_hovered`.
         .add_systems(Update, glass::scroll_hovered)
+        .add_plugins(sound::SoundPlugin)
         .add_plugins(announce_plugin)
         .add_systems(Last, perf::log_frames.run_if(fps_on))
         .run();

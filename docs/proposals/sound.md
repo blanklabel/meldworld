@@ -1,0 +1,97 @@
+# Sound: what makes one, and what stays quiet
+
+> **Status: first set built and wired, nobody has listened to it yet.** The numbers come from
+> measurements (`client/scripts/check_sfx.py`), not from an ear. Every level and pitch below is
+> meant to be argued with: hear them all with `client/scripts/listen_sfx.py <out.html>`.
+
+## The rules
+
+1. **A sound is news.** If nothing changed, nothing sounds. Walking is the one exception, and it is the quietest thing in the game.
+2. **It says that something happened, never what to do about it.** A creature gathering itself climbs in pitch. It does not say which answer stops it.
+3. **One place per family.** `sound.rs` reads each server message once and turns damage types, condition families and rarities into cues through their registries. No list of abilities anywhere, so a new ability already has a voice.
+4. **Up is good, down is bad, dull is no.** A hero falling is the only falling tune in a fight, and being raised is the same notes climbing.
+5. **Rare is loud, common is quiet.** Rank decides who keeps their voice when 14 are already sounding: step, detail, blow, call, moment. Moments also pull the music down to 45%.
+
+Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks under it.
+
+## The map
+
+| When | Sound | Loud | Repeats |
+|---|---|---|---|
+| **Menus and counters** | | | |
+| Cursor or mouse lands on a row | `ui_move`, a wooden tick | - | fast movement drops extras; a still mouse is silent |
+| Press, page turn, volume change | `ui_press` | o | every press |
+| Refused | `ui_refuse`, two dull knocks | o | at most one every 0.4 s |
+| Menu or counter opens / closes | `ui_open` / `ui_close` | - | once |
+| Chits out / in | `buy` / `coins` | o | per purchase |
+| Gear put on | `equip` | o | once per change |
+| Forge blow in / off the band | `anvil` rings / `anvil_miss` is dead | + / o | every blow |
+| Potion made | `brew` | o | once |
+| Typing, scrolling, tooltips, hovering a panel | **silent**: constant and never news | | |
+| **On foot** | | | |
+| Footsteps | `step_*`, six grounds | - | one per 2.1 units walked, about three a second, own feet only |
+| Creatures' and other players' feet | **silent**: a pack would be a drum roll | | |
+| Door / trap / disarm | `door_open` `trap` `disarm` | + | once each |
+| Levers, plates, keys | **silent for now**: the server does not say when one is used; the door it opens speaks | | |
+| Stairs, new floor or level | `stairs` | o | once |
+| Chest | `chest_open`, then its best piece | o | once |
+| Gathering / ground pickup | `gather` / `pickup` | - | per unit |
+| A pack turns on you | `notice`, a snort and a growl | + | once per chase |
+| Loot | `loot_common` … `loot_legendary` | o to ++ | only the best piece of a haul |
+| Healing on foot, slow regen | **silent**; a real rest plays `heal` | | |
+| **A floor's goal** | | | |
+| Way on opens | `floor_clear`, after the victory tune | ++ | once |
+| Time limit | `clock_low` at 60, 30, 20, then every second from 10 | o | as said |
+| A floor to survive | **silent clock**: time running down is good news there | | |
+| **A fight opens and ends** | | | |
+| Ordinary / ambushed / surprised them | `fight_start` / `ambush` / `surprise` | + / ++ / + | once |
+| Victory, level up, defeat, fled, out alive | `victory` `level_up` `defeat` `fled` `home` | ++ (fled +) | once; level up per hero |
+| New class or slot | `unlock` | ++ | once per card |
+| **Blows** | | | |
+| Any damage | `hit_*`, 13 sounds for 16 damage types | o to + | every blow; softer for a scratch |
+| A third of a life or more | `hit_heavy` underneath | + | with the blow |
+| Critical | `crit` over the top | + | with the blow |
+| Weakness / resisted / dodged | `weak` / `resist` / `miss` | o | once per action, not per body |
+| Poison or burn ticking | the element's own blow, softly | - | per turn |
+| Knocked back or pinned / staggered | `knock` / `stagger` | + | once per action |
+| Creature falls / hero falls / raised | `foe_down` / `hero_down` / `raised` | + / ++ / + | each |
+| Own hero under a third | `low_health`, two heartbeats | + | on crossing it, never as a loop |
+| **Turns and help** | | | |
+| Your hero is waiting | `turn_ready`, two round notes | o | once per turn, even if an order is refused; silent on auto-battle |
+| Catch-up turn | `surge` | + | rare |
+| Defend / counter | `guard` / `counter` | o / + | each |
+| Heal, barrier, other boon, cure | `heal` `barrier` `boon` `cure` | o | once per action |
+| Conditions | `ail_venom` `ail_bind` `ail_senses` `ail_mind`, one per family | o | once per action |
+| Item used / thrown | `drink` / `throw` then its blow | o | each |
+| Creature winding up | `wind_up` | + | a boss uses its own voice instead |
+| Bosses' moves | 42 cues, `boss_words.rs` | + | end with the fight |
+| Adrenaline banked, gauges filling, a streak building | **silent**: every turn has one | | |
+| **Other players** | | | |
+| Joins your lobby or fight | `joined` | o | each |
+| Leaves, chats, fights nearby | **silent**: already on screen, never urgent | | |
+
+## Who gets a signature
+
+- **Shared, by effect.** Ordinary skills sound like what they do and what they are made of. Ten classes with eight skills or more each would be ninety-odd sounds nobody could tell apart.
+- **`big_call`**: the once-a-fight abilities and two-hero combos, whoever owns them.
+- **`focus`**: the Psyker, whose turn is setting something up rather than hitting.
+- **Next, if wanted**: one short signature per class laid over `big_call`. The Phoenix Guard, the Rift Knight's return and the Iron Hull's toll have the clearest voices in the lore.
+
+## Changing it
+
+| To change | Go to |
+|---|---|
+| How loud a cue is, how much it varies | one line per cue in `Cue::spec`, `client/crates/meld-client/src/sfx.rs` |
+| What it sounds like | its function in `client/scripts/make_sfx.py`, then run that script with its name |
+| When it plays | `client/crates/meld-client/src/sound.rs` |
+| Voices at once, music ducking | `MAX_VOICES` and `DUCK` in `sfx.rs` |
+| Whether it still measures well | `python3 client/scripts/check_sfx.py -v` |
+
+The player's side is the menu's **Sound** column: music, effects, interface and mute, kept in
+`sound.json` in the computer's own settings folder.
+
+## Not built
+
+- Levers, plates and keys (needs a server message). `door_open`, `trap` and `disarm` are wired, but neither delve has any of the three today.
+- Class signatures, sounds placed left or right, room echo, ambience under the music.
+- World mode's sounds: weather, Shifts, building, sieges, clashes seen from afar.
