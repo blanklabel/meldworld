@@ -1672,7 +1672,7 @@ struct UnlocksRes {
 /// Ask for the season's board as the login screen opens — it is public, so this
 /// works before anyone has authenticated.
 fn fetch_join_board(net: NonSend<NetRes>) {
-    net.0.fetch_vanguard();
+    net.0.fetch_delve_boards();
 }
 
 /// Marker for the immediate-mode unlock-banner root.
@@ -2568,6 +2568,7 @@ pub(crate) struct BountyData {
     pub rank: i32,
     pub rank_title: String,
     pub rank_xp_to_next: i64,
+    pub notice: String,
     pub active: Vec<meld_client::net::BountyLine>,
     pub history: Vec<meld_client::net::BountyLine>,
     pub loaded: bool,
@@ -2599,6 +2600,10 @@ pub(crate) struct VanguardBoardData {
     /// The caller's own rank this season, when they are on the page.
     pub you: Option<i32>,
     pub loaded: bool,
+    /// The delve boards, once read. They also say which boards the Wall shows.
+    pub delves: Option<meld_proto::http::DelveBoardsResponse>,
+    /// Which delve board is up: `delve * 2`, plus one for fastest clear.
+    pub tab: usize,
 }
 
 #[derive(Resource, Default)]

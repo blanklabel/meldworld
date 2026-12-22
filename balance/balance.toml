@@ -1764,7 +1764,7 @@ delve_survive_pack_share = 0.15
 # `delve_shop_markup_per_depth` dearer than town per floor above it: a shop after the
 # second floor charges 1.5x, after the eighth 3x. [TUNABLE]
 delve_shop_floors = 3
-delve_shop_stock = ["bloom_salve", "bulwark_tonic", "mending_draught", "clarity_draught", "waking_salt", "town_portal"]
+delve_shop_stock = ["bloom_salve", "bulwark_tonic", "mending_draught", "clarity_draught", "waking_salt"]
 delve_shop_markup_per_depth = 0.25
 # DG-36 — the shop floor no longer rests the party for nothing. Its vendor keeps an inn:
 # every hero to full and the fallen raised, for chits carried this dive. Priced off the
@@ -3217,6 +3217,13 @@ reward_material_qty_per_tier = 1 # …plus this per band, so a deep hunt seeds a
 # snapshot (never a wider shared cull). [TUNABLE]
 quarry_sense_radius = 36.0
 quarry_sense_hunter_radius = 90.0
+
+# What the first release has open. Dungeon mode ships first.
+[release]
+# Off while world mode is locked in town: the board posts only what it says a delve can
+# finish, the Den rolls no new contracts since every mark is sighted in world mode, and
+# the Vanguard Wall shows the delve boards. [TUNABLE]
+world_mode_open = false
 
 # BOUNTIES (AD-4): the Den's generated contracts. Each one is a named boss standing in the
 # world for ONE player, rolled against that player's HUNTER RANK — a persistent track (the

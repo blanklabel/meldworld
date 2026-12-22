@@ -205,6 +205,10 @@ pub struct Quarry {
 /// non-blocking floor. Movement collision / interaction *timing* are the driver's
 /// (DG-3b); this exposes the queries + transitions it needs.
 pub struct DungeonInstance {
+    /// The world tick the run down it began, for how long a floor or the run took.
+    pub opened_at: u64,
+    /// How many players went down together.
+    pub group: usize,
     pub key: DungeonKey,
     def: Arc<DungeonDef>,
     /// The stamped effective distance for floor 0 (the entrance's overworld
@@ -294,6 +298,8 @@ impl DungeonInstance {
             def: Arc::clone(&def),
             level,
             depth_step,
+            opened_at: 0,
+            group: 0,
             active: HashSet::new(),
             activation_order: Vec::new(),
             open: HashSet::new(),
@@ -628,6 +634,30 @@ impl DungeonInstance {
             && self.def.last_level(from) == from
             && self.def.grids.get(from).is_some_and(|g| !g.shop)
             && self.cleared.insert((player.to_string(), from))
+    }
+
+    /// `player` leaving by an authored exit of a floor whose way on is open finishes that
+    /// floor, which is the only way the bottom one is ever finished. The door they came in
+    /// by finishes nothing. Returns the floor, the first time.
+    pub fn clears_by_exit(&mut self, player: &str) -> Option<usize> {
+        let o = self.occupants.get(player)?;
+        let (floor, (x, y)) = (o.floor, cell_of(o.pos)?);
+        let authored = self.def.exits.iter().any(|e| (e.floor, e.x, e.y) == (floor, x, y));
+        let done = authored
+            && self.def.last_level(floor) == floor
+            && self.way_on_open(player, floor)
+            && self.cleared.insert((player.to_string(), floor));
+        done.then_some(floor)
+    }
+
+    /// The deepest floor `player` has finished, from 1; 0 for none.
+    pub fn deepest_cleared(&self, player: &str) -> usize {
+        self.cleared
+            .iter()
+            .filter(|(p, _)| p == player)
+            .map(|(_, floor)| self.def.depth_of(*floor))
+            .max()
+            .unwrap_or(0)
     }
 
     /// How many floors stand above shop `floor`, not counting other shops or a floor's

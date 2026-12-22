@@ -54,11 +54,10 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
     let shop = (0..def.grids.len()).find(|f| def.grids[*f].shop);
     let n = floors.len();
     let mut rng = seed ^ 0xD27D_27D2_7D27_D27D;
-    let is_boss = |f: usize| def.floor_span(f).any(|g| def.bosses_on(g).next().is_some());
     let mut order = floors.clone();
     if n > 2 {
         for boss in [true, false] {
-            let slots: Vec<usize> = (1..n - 1).filter(|&d| is_boss(floors[d]) == boss).collect();
+            let slots = slots(def, &floors, boss);
             let mut drawn: Vec<usize> = slots.iter().map(|&d| floors[d]).collect();
             shuffle(&mut drawn, &mut rng);
             for (slot, from) in slots.into_iter().zip(drawn) {
@@ -247,4 +246,29 @@ fn hold_secs(packs: usize, rules: &DrawRules) -> u32 {
     let sent = (packs as f64 * rules.survive_pack_share).ceil().max(1.0);
     let waves = (sent / f64::from(rules.survive_wave_packs.max(1))).ceil() as u32;
     waves.max(1) * rules.survive_wave_secs.max(1)
+}
+
+fn is_boss(def: &DungeonDef, floor: usize) -> bool {
+    def.floor_span(floor).any(|g| def.bosses_on(g).next().is_some())
+}
+
+/// The depths (from 0) a draw may trade floors between: the boss floors among
+/// themselves, or the rest, never the first or the last.
+fn slots(def: &DungeonDef, floors: &[usize], boss: bool) -> Vec<usize> {
+    (1..floors.len().saturating_sub(1)).filter(|&d| is_boss(def, floors[d]) == boss).collect()
+}
+
+/// Every depth, counting from 1, that the authored floor holding grid `grid` can stand
+/// at in a run. A shop is no depth.
+pub fn possible_depths(def: &DungeonDef, grid: usize) -> Vec<usize> {
+    if def.grids.get(grid).is_none_or(|g| g.shop) {
+        return Vec::new();
+    }
+    let floors: Vec<usize> = (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues).collect();
+    let first = *def.floor_span(grid).start();
+    let Some(at) = floors.iter().position(|&f| f == first) else { return Vec::new() };
+    if !def.drawn || floors.len() <= 2 || at == 0 || at == floors.len() - 1 {
+        return vec![at + 1];
+    }
+    slots(def, &floors, is_boss(def, first)).into_iter().map(|d| d + 1).collect()
 }

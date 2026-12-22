@@ -206,6 +206,49 @@ pub struct VanguardBoardResponse {
     pub data: Vec<VanguardEntry>,
 }
 
+/// One row of a delve board (`GET /v1/leaderboards/delves`) — AD-6.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DelveEntry {
+    pub rank: i32,
+    pub player_id: String,
+    pub username: String,
+    /// Floors finished, from 1.
+    pub depth: i32,
+    /// World ticks from the start of the run to that floor being finished.
+    pub ticks: i64,
+    /// `ticks` at the server's tick length, for showing.
+    pub time_ms: i64,
+    /// How many players went down together.
+    pub group_size: i32,
+    /// The class keys of this player's own party.
+    pub classes: Vec<String>,
+    /// Server time (unix millis) the record was set — the last tie-break.
+    pub achieved_at: i64,
+}
+
+/// One board: its top rows, and the caller's own standing when they have one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DelveStandings {
+    pub entries: Vec<DelveEntry>,
+    pub you: Option<DelveEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DelveBoards {
+    pub delve: String,
+    pub name: String,
+    pub deepest: DelveStandings,
+    pub fastest: DelveStandings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DelveBoardsResponse {
+    pub season: i32,
+    /// Whether the overworld's Vanguard Board is the one the town should show.
+    pub world_mode_open: bool,
+    pub delves: Vec<DelveBoards>,
+}
+
 /// One row on the Hunt Board (`GET /v1/hunts`) — roadmap AD-4.
 ///
 /// Progress and the reward are both the server's answer: the client draws the row it
@@ -294,6 +337,9 @@ pub struct BountyBoardResponse {
     pub rank_xp: i64,
     /// XP still owed for the next rank.
     pub rank_xp_to_next: i64,
+    /// Why the Den is offering nothing, when it is not; empty otherwise.
+    #[serde(default)]
+    pub notice: String,
     /// Standing and finished-but-unpaid contracts, newest first.
     pub active: Vec<BountyView>,
     /// Everything that is over: paid, or withdrawn unfought.

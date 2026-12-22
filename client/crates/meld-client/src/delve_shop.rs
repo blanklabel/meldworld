@@ -161,7 +161,6 @@ pub(crate) fn render_delve_shop(
                     for row in &stock.rows {
                         let about = match meld_proto::consumables::consumable(&row.item_kind) {
                             Some(c) => c.description,
-                            None if row.item_kind == "town_portal" => "Opens the way home.",
                             None if row.item_kind == INN_REST => "Every hero back to full, the fallen raised.",
                             None => continue,
                         };
@@ -186,8 +185,8 @@ mod tests {
         let (label, can) = row_label(2, &row, 31);
         assert!(label.starts_with("[3]") && !label.contains("short") && can);
         assert!(!label.contains("bloom_salve"), "the name, not the key: {label}");
-        let portal = ShopRow { item_kind: "town_portal".into(), price: 105 };
-        assert!(row_label(4, &portal, 0).0.contains("Town Portal"));
+        let salt = ShopRow { item_kind: "waking_salt".into(), price: 105 };
+        assert!(row_label(4, &salt, 0).0.contains("Waking Salt"));
         let inn = ShopRow { item_kind: INN_REST.into(), price: 300 };
         assert!(row_label(0, &inn, 300).0.starts_with("[1]  Rest at the inn  300 chits"));
     }

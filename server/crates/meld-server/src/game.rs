@@ -99,6 +99,14 @@ enum WorldEffect {
         player_id: String,
         fact: HuntFact,
     },
+    /// AD-6: a delve floor was finished, for the delve boards.
+    DelveFloor {
+        player_id: String,
+        delve: String,
+        posting: meld_db::DelvePosting,
+        /// The delve's bottom floor, so the whole of it is finished.
+        last_floor: bool,
+    },
     /// AD-4: a bounty's mark is down. The world knows which creature it was; the Router
     /// owns the contract and the telling.
     BountyFelled {
@@ -158,12 +166,30 @@ fn quarry_targets(board: &HashMap<String, (i32, bool)>) -> Vec<QuarryTarget> {
 
 /// An owned [`meld_proto::hunts::HuntEvent`], for the trip from the world to the
 /// Router.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum HuntFact {
     Felled { creature: String, class: String },
     Depth(i32),
     Extracted(i32),
     DungeonCleared,
+    /// A delve floor finished; `escape` is one that ran a clock.
+    FloorCleared { mark: DelveMark, escape: bool },
+    /// Home from a delve, `mark.depth` the deepest floor finished.
+    DelveExtracted(DelveMark),
+}
+
+/// How far down which delve, and how long into the run, in world ticks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DelveMark {
+    delve: String,
+    depth: u32,
+    ticks: u64,
+}
+
+impl DelveMark {
+    fn of(d: &DungeonInstance, depth: usize, now: u64) -> Self {
+        DelveMark { delve: d.name().to_string(), depth: depth as u32, ticks: now.saturating_sub(d.opened_at) }
+    }
 }
 
 impl HuntFact {
@@ -174,6 +200,12 @@ impl HuntFact {
             HuntFact::Depth(d) => HuntEvent::Depth { distance: *d },
             HuntFact::Extracted(d) => HuntEvent::Extracted { deepest: *d },
             HuntFact::DungeonCleared => HuntEvent::DungeonCleared,
+            HuntFact::FloorCleared { mark, escape } => {
+                HuntEvent::FloorCleared { delve: &mark.delve, depth: mark.depth as i32, escape: *escape }
+            }
+            HuntFact::DelveExtracted(mark) => {
+                HuntEvent::DelveExtracted { delve: &mark.delve, depth: mark.depth as i32 }
+            }
         }
     }
 }
@@ -196,6 +228,8 @@ impl GameHandle {
 /// main source of tick stalls / jitter under load (harvest XP fired on every
 /// harvest, deaths, renames). Loads that *do* feed state back stay on the loop.
 enum DbWrite {
+    /// A delve floor finished: (player, delve, posting, whether it was the bottom one).
+    DelveFloor(String, String, meld_db::DelvePosting, bool),
     /// A player's run ended in a wipe: destroy the STANDARD gear they had equipped and
     /// burn their ephemeral. Deliberately NOT the durability sink any more — that is
     /// charged per hero death (`HeroFalls`, GR-2), and a wipe is already every hero
@@ -364,6 +398,14 @@ async fn run_db_writer(db: Db, balance: Arc<Balance>, mut rx: mpsc::UnboundedRec
                 if let Ok(uid) = Uuid::parse_str(&pid) {
                     if let Err(e) = db.set_tutorial_run_seen(uid).await {
                         tracing::error!("tutorial-run-seen persist failed for {pid}: {e}");
+                    }
+                }
+            }
+            DbWrite::DelveFloor(pid, delve, posting, last_floor) => {
+                if let Ok(uid) = Uuid::parse_str(&pid) {
+                    let season = meld_db::current_season();
+                    if let Err(e) = db.record_delve_floor(uid, season, &delve, &posting, last_floor).await {
+                        tracing::error!("delve-board post failed for {pid} in {delve}: {e}");
                     }
                 }
             }
@@ -1799,6 +1841,8 @@ struct WorldActor {
     /// (a descent, for one). Drained on the next `tick`, so a milestone is never
     /// lost just because its call path returns only messages.
     pending_effects: Vec<WorldEffect>,
+    /// Hunt facts for players walking out of a delve, until their haul is banked.
+    delve_homecomings: HashMap<String, Vec<HuntFact>>,
     /// player_id -> per-hero temporary edges a smith put on their kit this run (MS-1
     /// `enhance`). Kept apart from `gear_bonuses` on purpose: that mirror is rebuilt
     /// from Postgres whenever gear changes, and an edge must survive re-equipping.
@@ -3840,6 +3884,7 @@ impl WorldActor {
         if def.delve {
             dungeon = dungeon.roll(seed, self.balance.world_scaling.mlevel_divisor);
         }
+        dungeon.opened_at = self.tick_count;
         self.dungeons.insert(key, dungeon);
         // The initiator descends, plus any teammate gathered at the entrance — a co-op
         // group of up to 4 enters *together* into one fresh subinstance (design §3;
@@ -3866,6 +3911,9 @@ impl WorldActor {
             .collect();
         for m in mates {
             self.place_in_dungeon(&m, key);
+        }
+        if let Some(d) = self.dungeons.get_mut(&key) {
+            d.group = d.occupants().count();
         }
         // CL-1: the Shifter is the class whose senses are ABOUT dungeons, so the
         // first descent is what earns it — for everyone who walked in, not just
@@ -3961,6 +4009,10 @@ impl WorldActor {
             return self.exit_dungeon(pid, key);
         }
         if self.dungeons.get_mut(&key).is_some_and(|d| d.def().delve && d.clears_floor(pid, floor, final_floor)) {
+            if let Some(fact) = self.floor_cleared_fact(key, floor) {
+                self.pending_effects.push(WorldEffect::Hunt { player_id: pid.to_string(), fact });
+            }
+            self.post_delve_floor(pid, key, floor);
             return self.pay_floor_clear(pid, key, floor);
         }
         // DG-3b(3/n): entering the boss's cell starts the boss fight (once, until
@@ -4335,10 +4387,67 @@ impl WorldActor {
         self.run.runs.iter().any(|r| r.player_id == pid && r.result.is_some())
     }
 
+    /// The fact of floor `floor` of delve `key` just having been finished.
+    fn floor_cleared_fact(&self, key: u64, floor: usize) -> Option<HuntFact> {
+        let d = self.dungeons.get(&key)?;
+        let mark = DelveMark::of(d, d.def().depth_of(floor), self.tick_count);
+        let escape = d.def().floor_goals(floor).time_limit.is_some();
+        tracing::info!(delve = %mark.delve, depth = mark.depth, ticks = mark.ticks, "delve floor cleared");
+        Some(HuntFact::FloorCleared { mark, escape })
+    }
+
+    /// AD-6: put floor `floor` of delve `key`, just finished by `pid`, up for the boards.
+    /// It stands from here on, whatever becomes of the run.
+    fn post_delve_floor(&mut self, pid: &str, key: u64, floor: usize) {
+        let Some(d) = self.dungeons.get(&key) else { return };
+        if !meld_proto::delves::DELVES.iter().any(|delve| delve.key == d.name()) {
+            return;
+        }
+        let def = d.def();
+        let depth = def.depth_of(floor);
+        let posting = meld_db::DelvePosting {
+            depth: depth as i32,
+            ticks: self.tick_count.saturating_sub(d.opened_at) as i64,
+            group_size: d.group.max(1) as i32,
+            classes: self
+                .party_classes
+                .get(pid)
+                .map(|c| c.iter().map(|&c| meld_run::class_key(c).to_string()).collect())
+                .unwrap_or_default(),
+        };
+        self.pending_effects.push(WorldEffect::DelveFloor {
+            player_id: pid.to_string(),
+            delve: d.name().to_string(),
+            posting,
+            last_floor: depth == def.depth_of(def.grids.len().saturating_sub(1)),
+        });
+    }
+
+    /// What `pid` walking out of delve `key` amounts to, held until the haul is banked:
+    /// a death on the way is no homecoming.
+    fn delve_homecoming(&mut self, pid: &str, key: u64) -> Vec<HuntFact> {
+        let by_exit = self.dungeons.get_mut(&key).and_then(|d| d.clears_by_exit(pid));
+        if let Some(floor) = by_exit {
+            self.post_delve_floor(pid, key, floor);
+        }
+        let mut facts: Vec<HuntFact> =
+            by_exit.and_then(|floor| self.floor_cleared_fact(key, floor)).into_iter().collect();
+        if let Some(d) = self.dungeons.get(&key) {
+            let mark = DelveMark::of(d, d.deepest_cleared(pid), self.tick_count);
+            tracing::info!(delve = %mark.delve, depth = mark.depth, ticks = mark.ticks, "delve left");
+            facts.push(HuntFact::DelveExtracted(mark));
+        }
+        facts
+    }
+
     /// Leave a dungeon: drop the occupant (despawning the instance if now empty —
     /// per-entry fresh), clear the location, and un-freeze the overworld avatar,
     /// which is still parked at the entry position.
     fn exit_dungeon(&mut self, pid: &str, key: u64) -> Vec<Outgoing> {
+        if self.dungeons.get(&key).is_some_and(|d| d.def().delve) {
+            let facts = self.delve_homecoming(pid, key);
+            self.delve_homecomings.insert(pid.to_string(), facts);
+        }
         if let Some(d) = self.dungeons.get_mut(&key) {
             // DG-12: a delve is a whole run, so its way out is the way home, haul banked.
             if d.def().delve {
@@ -5827,6 +5936,8 @@ struct Banked {
     chits: i64,
     gear: Vec<LootGear>,
     deepest: i32,
+    /// What leaving a delve was worth to the board, if this run came out of one.
+    delve_facts: Vec<HuntFact>,
     /// **The roster of the extractor's OWN world**, captured at harvest rather than read
     /// globally. Who is told that somebody came home is a property of the world they came
     /// home from; a Router-wide member list would announce one seed's extraction to every
@@ -6580,7 +6691,11 @@ impl GameState {
         let ev = fact.as_event();
         let mut moved: Vec<(String, i32, i32, i32, bool)> = Vec::new();
         for def in meld_proto::hunts::HUNTS {
-            let (progress, claimed) = board.get(def.key).copied().unwrap_or((0, false));
+            // Only a taken hunt is on the board: counting one nobody took would fill it
+            // here while the DB stayed at 0, and it would never be credited again.
+            let Some(&(progress, claimed)) = board.get(def.key) else {
+                continue;
+            };
             let target = def.goal.target();
             if claimed || progress >= target {
                 continue;
@@ -6683,6 +6798,9 @@ impl GameState {
                 }
                 WorldEffect::SmithJob(job) => self.open_heat(*job),
                 WorldEffect::Hunt { player_id, fact } => self.credit_hunts(&player_id, &fact),
+                WorldEffect::DelveFloor { player_id, delve, posting, last_floor } => {
+                    let _ = self.db_writes.send(DbWrite::DelveFloor(player_id, delve, posting, last_floor));
+                }
                 WorldEffect::BountyFelled {
                     player_id,
                     bounty_id,
@@ -7567,6 +7685,7 @@ impl GameState {
                 dungeon_scene_sent: HashMap::new(),
                 floor_goal_sent: HashMap::new(),
                 pending_effects: Vec::new(),
+                delve_homecomings: HashMap::new(),
                 skill_levels: HashMap::new(),
                 quarry: HashMap::new(),
                 bounties: HashMap::new(),
@@ -8574,6 +8693,7 @@ impl WorldActor {
                 chits: std::mem::replace(&mut r.chits, 0),
                 gear: std::mem::take(&mut r.looted_gear),
                 deepest: r.max_distance_reached,
+                delve_facts: self.delve_homecomings.remove(pid).unwrap_or_default(),
                 members: members.clone(),
                 world_key: self.key.clone(),
             });
@@ -8595,6 +8715,7 @@ impl WorldActor {
         }
         self.hero_hp.remove(player_id);
         self.hero_afflictions.remove(player_id);
+        self.delve_homecomings.remove(player_id);
         self.party_classes.remove(player_id);
         self.hero_names.remove(player_id);
         self.hero_rows.remove(player_id);
@@ -10373,11 +10494,32 @@ impl GameState {
         }
     }
 
+    /// AD-4: the hunts this account has taken, so a kill can be credited on the tick it
+    /// happens rather than at a DB round-trip. Read on connect and again at each dive,
+    /// because a hunt is taken over HTTP, which the loop never hears.
+    async fn load_hunt_board(&mut self, pid: &str) {
+        let Ok(uid) = Uuid::parse_str(pid) else { return };
+        let Ok(rows) = self.db.get_hunts(uid).await else { return };
+        let board: HashMap<String, (i32, bool)> = rows
+            .into_iter()
+            .filter(|r| r.accepted || r.claimed)
+            .map(|r| (r.hunt_key, (r.progress, r.claimed)))
+            .collect();
+        let targets = quarry_targets(&board);
+        if let Some(s) = self.sessions.get_mut(pid) {
+            s.hunts = Some(board);
+        }
+        if let Some(w) = self.world_of_mut(pid) {
+            w.quarry.insert(pid.to_string(), targets);
+        }
+    }
+
     /// Read each pending player's standing bounty contracts and hand them to the world
     /// (AD-4). Only `active` rows travel: a felled or withdrawn contract has no mark.
     async fn flush_bounty_loads(&mut self) {
         let loads: Vec<String> = std::mem::take(&mut self.pending_bounty_load);
         for pid in loads {
+            self.load_hunt_board(&pid).await;
             let Ok(uid) = Uuid::parse_str(&pid) else { continue };
             let Ok(rows) = self.db.list_bounties(uid).await else { continue };
             let specs: Vec<(String, meld_proto::bounties::BountySpec)> = rows
@@ -10806,21 +10948,7 @@ impl GameState {
                     }
                     self.dispatch(vec![out_msg(&pid, &inventory)]);
                 }
-                // AD-4: the board's state for this account, so a kill can be credited
-                // against it on the tick it happens rather than at a DB round-trip.
-                if let Ok(rows) = self.db.get_hunts(uid).await {
-                    let board: HashMap<String, (i32, bool)> = rows
-                        .into_iter()
-                        .map(|r| (r.hunt_key, (r.progress, r.claimed)))
-                        .collect();
-                    let targets = quarry_targets(&board);
-                    if let Some(s) = self.sessions.get_mut(&pid) {
-                        s.hunts = Some(board);
-                    }
-                    if let Some(w) = self.world_of_mut(&pid) {
-                        w.quarry.insert(pid.clone(), targets);
-                    }
-                }
+                self.load_hunt_board(&pid).await;
             }
         }
     }
@@ -12557,6 +12685,9 @@ impl GameState {
             self.grant_milestone(&b.player_id, meld_proto::unlocks::Milestone::Extracted);
             // AD-4: and it is what a "come home from depth" hunt is waiting for.
             self.credit_hunts(&b.player_id, &HuntFact::Extracted(b.deepest));
+            for fact in &b.delve_facts {
+                self.credit_hunts(&b.player_id, fact);
+            }
             // Reaching the city burns ephemeral gear even when you WALKED in. It is
             // the strongest gear in the game precisely because it can never be banked
             // — surviving extraction would make it merely the best loot.
@@ -15849,6 +15980,7 @@ mod shifting_lands_tests {
             dungeon_scene_sent: HashMap::new(),
                 floor_goal_sent: HashMap::new(),
             pending_effects: Vec::new(),
+            delve_homecomings: HashMap::new(),
             edges: HashMap::new(),
             skill_levels: HashMap::new(),
             battle_immune_until: HashMap::new(),
@@ -18256,6 +18388,10 @@ mod delve_tests {
 
     /// A party of one standing inside The Underfold.
     fn descend() -> (WorldActor, u64) {
+        descend_into("underfold")
+    }
+
+    fn descend_into(delve: &str) -> (WorldActor, u64) {
         let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
         std::mem::forget(rx);
         w.run.add_party(vec![("p1".into(), "p1".into(), CharacterClass::Explorer, "r1".into())]);
@@ -18263,7 +18399,7 @@ mod delve_tests {
         w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer; 4]);
         w.hero_hp.insert("p1".into(), vec![9999; 4]);
         // By the same door `MELD_DELVE` uses.
-        w.start_in_delve(&["p1".to_string()], "underfold");
+        w.start_in_delve(&["p1".to_string()], delve);
         assert!(w.entrances.iter().all(|e| e.dungeon != "underfold"), "a door left behind");
         let (key, _) = w.dungeon_of("p1").expect("inside");
         (w, key)
@@ -18890,7 +19026,11 @@ mod delve_tests {
 
     /// Win the fight guarding object `id` of The Underfold; the hunt facts it reported.
     fn hunts_for_beating(id: &str) -> Vec<HuntFact> {
-        let (mut w, key) = descend();
+        let (w, key) = descend();
+        hunts_for_beating_in(w, key, id)
+    }
+
+    fn hunts_for_beating_in(mut w: WorldActor, key: u64, id: &str) -> Vec<HuntFact> {
         let (floor, x, y) = {
             let p = w.dungeons[&key].def().placements.iter().find(|p| p.id == id).expect("placed");
             (p.floor, p.x, p.y)
@@ -19013,6 +19153,18 @@ mod delve_tests {
         assert!(crate::APOTHECARY_SHELF.iter().any(|k| lifts(k) && b.consumable.price(k).is_some()));
     }
 
+    /// A drink is the only use a delve gives a bought thing; a Town Portal's is extraction.
+    #[test]
+    fn nothing_a_delve_shop_sells_is_refused_in_a_delve() {
+        let b = Balance::load_default().unwrap();
+        let delve = meld_dungeon_content::by_name("underfold").unwrap();
+        let portals = meld_dungeon_run::DungeonInstance::new(1, delve, 0, 0).town_portal_allowed();
+        for k in &b.worldgen.delve_shop_stock {
+            let usable = meld_proto::consumables::consumable(k).is_some() || (k == TOWN_PORTAL && portals);
+            assert!(usable, "{k} cannot be used inside a delve");
+        }
+    }
+
     /// `MELD_DELVE_FLOOR=d<N>` is the Nth floor of the run's own draw, which a grid index
     /// cannot promise once shops and lower levels are drawn in between.
     #[test]
@@ -19062,6 +19214,320 @@ mod delve_tests {
             };
             assert!(earned, "{} cannot be earned in dungeon mode", u.key);
         }
+    }
+
+    /// Beat whatever bosses hold depth `depth` of this run; the floor's last level.
+    fn beat_depth(w: &mut WorldActor, key: u64, depth: usize) -> usize {
+        let def = w.dungeons[&key].def();
+        let floor = def.last_level(depth_floor(w, key, depth - 1));
+        let bosses: Vec<(usize, usize)> = def
+            .placements
+            .iter()
+            .filter(|p| p.floor == floor && matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. })))
+            .map(|p| (p.x, p.y))
+            .collect();
+        for (x, y) in bosses {
+            // A pack standing by the boss may be met first.
+            for _ in 0..8 {
+                if w.dungeons[&key].bosses_beaten(floor) {
+                    break;
+                }
+                w.battle_immune_until.clear();
+                for step in [1, 0] {
+                    if w.battles.is_empty() {
+                        walk_up_to(w, key, floor, x - step, y);
+                    }
+                }
+                let bid = w.battles.first().expect("a fight by the boss").battle_id.clone();
+                // Through the events, which is where a dungeon fight opens what it guarded.
+                let won = BattleEvent::Ended { outcome: BattleOutcome::Victory };
+                let _ = w.emit_battle_events(&bid, vec![won]);
+            }
+        }
+        assert!(w.dungeons[&key].bosses_beaten(floor), "depth {depth}'s boss still stands");
+        w.pending_effects.clear();
+        floor
+    }
+
+    /// Put `pid` on `cell` of `floor` at a level no gate refuses, and let them take it.
+    fn step_onto(w: &mut WorldActor, pid: &str, key: u64, floor: usize, cell: (usize, usize)) {
+        let d = w.dungeons.get_mut(&key).unwrap();
+        d.set_party_level(pid, 100);
+        d.set_pos(pid, floor, meld_dungeon_run::cell_center(cell.0, cell.1));
+        w.location.insert(pid.into(), Location::InDungeon { key, floor });
+        let intent: wm::MoveIntent = serde_json::from_value(serde_json::json!({
+            "move_dir": { "x": 0.01, "y": 0.0 },
+            "input_seq": 1,
+            "client_pos": { "x": 0.0, "y": 0.0 }
+        }))
+        .expect("move intent");
+        let _ = w.dungeon_move(pid, &intent);
+    }
+
+    fn stair_down(w: &WorldActor, key: u64, floor: usize) -> (usize, usize) {
+        let def = w.dungeons[&key].def();
+        def.way_on(floor)
+            .find(|&(x, y)| !def.exits.iter().any(|e| (e.floor, e.x, e.y) == (floor, x, y)))
+            .expect("a stair down")
+    }
+
+    fn exit_of(w: &WorldActor, key: u64, floor: usize) -> (usize, usize) {
+        let e = w.dungeons[&key].def().exits.iter().find(|e| e.floor == floor).expect("an exit");
+        (e.x, e.y)
+    }
+
+    fn facts_of(effects: Vec<WorldEffect>) -> Vec<HuntFact> {
+        effects
+            .into_iter()
+            .filter_map(|e| match e {
+                WorldEffect::Hunt { fact, .. } => Some(fact),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn credited(goal: &meld_proto::hunts::HuntGoal, facts: &[HuntFact]) -> i32 {
+        facts.iter().map(|f| goal.credits(&f.as_event())).sum()
+    }
+
+    /// Every posted hunt is finished here by what a delve really reports. A new kind of
+    /// goal does not compile until it says how.
+    #[test]
+    fn every_posted_hunt_can_be_finished_in_a_delve() {
+        use meld_proto::hunts::{HuntGoal, HUNTS};
+        let open = Balance::load_default().unwrap().release.world_mode_open;
+        assert!(!open, "this test is about dungeon mode");
+        for def in HUNTS.iter().filter(|h| h.posted(open)) {
+            let facts = match def.goal {
+                HuntGoal::Fell { creature, .. } => fight_until_felled(creature),
+                HuntGoal::FellClass { class, .. } => {
+                    assert_eq!(class, "gatekeeper", "a delve promotes no other champion");
+                    hunts_for_beating("B1")
+                }
+                HuntGoal::ClearDungeon { .. } => hunts_for_beating("B1"),
+                HuntGoal::ClearFloor { delve, depth } => {
+                    let (mut w, key) = descend_into(delve);
+                    let floor = beat_depth(&mut w, key, depth as usize);
+                    let stair = stair_down(&w, key, floor);
+                    step_onto(&mut w, "p1", key, floor, stair);
+                    facts_of(std::mem::take(&mut w.pending_effects))
+                }
+                HuntGoal::EscapeFloor { .. } => {
+                    assert!(some_run_draws_an_escape(), "no draw ever holds an escape floor");
+                    escape_facts()
+                }
+                HuntGoal::ExtractCleared { delve, depth } => {
+                    let (mut w, key) = descend_into(delve);
+                    let floor = beat_depth(&mut w, key, depth as usize);
+                    let exit = exit_of(&w, key, floor);
+                    step_onto(&mut w, "p1", key, floor, exit);
+                    let mut banked = w.harvest_extractions(now_ms());
+                    banked.pop().expect("banked").delve_facts
+                }
+                HuntGoal::Depth { .. } | HuntGoal::ExtractFrom { .. } => {
+                    panic!("{}: a delve has no distance", def.key)
+                }
+            };
+            assert!(credited(&def.goal, &facts) > 0, "{} got nothing from {facts:?}", def.key);
+        }
+    }
+
+    /// Fight packs in the creature's own biomes until one of them is it: the roster a
+    /// pack draws from is seeded per run.
+    fn fight_until_felled(creature: &str) -> Vec<HuntFact> {
+        let homes = meld_world::biomes_of_creature(creature);
+        for _ in 0..64 {
+            let (w, key) = descend();
+            let def = w.dungeons[&key].def();
+            let id = def
+                .placements
+                .iter()
+                .filter(|p| homes.contains(&def.floor_biome(p.floor)))
+                .find(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+                .map(|p| p.id.clone())
+                .expect("a floor of its biome holds packs");
+            let facts = hunts_for_beating_in(w, key, &id);
+            if facts.iter().any(|f| matches!(f, HuntFact::Felled { creature: c, .. } if c == creature)) {
+                return facts;
+            }
+        }
+        panic!("no delve pack held a {creature}");
+    }
+
+    fn some_run_draws_an_escape() -> bool {
+        let def = meld_dungeon_content::by_name("underfold").unwrap();
+        let rules = meld_dungeon_content::DrawRules {
+            tiles_per_sec: 4.0,
+            escape_walk_mult: 3.0,
+            escape_secs_per_pack: 20.0,
+            reach_level_share: 0.5,
+            survive_wave_secs: 30,
+            survive_wave_packs: 1,
+            survive_pack_share: 0.5,
+            shop_floors: 2,
+        };
+        (0..64).any(|seed| {
+            meld_dungeon_content::draw(def, seed, &rules).grids.iter().any(|g| g.goals.time_limit.is_some())
+        })
+    }
+
+    /// Run a clock floor down to its stair; what it reported.
+    fn escape_facts() -> Vec<HuntFact> {
+        let (mut w, key) = inside_two("time_limit = 100");
+        let stair = stair_down(&w, key, 0);
+        step_onto(&mut w, "p1", key, 0, stair);
+        facts_of(std::mem::take(&mut w.pending_effects))
+    }
+
+    /// Put `p1` on the first of two floors of an authored delve with `goals`.
+    fn inside_two(goals: &str) -> (WorldActor, u64) {
+        let (mut w, key) = descend();
+        let src = format!(
+            r#"
+name = "underfold"
+biome = "forest"
+delve = true
+[legend]
+A = "stair S1 down"
+J = "stair S1 up"
+[[floor]]
+levels = [1, 10]
+{goals}
+grid = """
+#######
+#>..A.#
+#######
+"""
+[[floor]]
+levels = [11, 20]
+grid = """
+#######
+#J...<#
+#######
+"""
+"#
+        );
+        let def: &'static meld_dungeon_content::DungeonDef =
+            Box::leak(Box::new(meld_dungeon_content::parse_and_validate(&src).expect("valid")));
+        let mut d = DungeonInstance::new(key, def, 0, 0);
+        d.enter("p1");
+        w.dungeons.insert(key, d);
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: 0 });
+        (w, key)
+    }
+
+    #[test]
+    fn a_floor_is_reported_with_its_depth_once_and_the_door_in_finishes_nothing() {
+        let (mut w, key) = inside_two("");
+        w.tick_count = 70;
+        let stair = stair_down(&w, key, 0);
+        step_onto(&mut w, "p1", key, 0, stair);
+        let mark = |depth, ticks| DelveMark { delve: "underfold".into(), depth, ticks };
+        let facts = facts_of(std::mem::take(&mut w.pending_effects));
+        assert_eq!(facts, vec![HuntFact::FloorCleared { mark: mark(1, 70), escape: false }]);
+        step_onto(&mut w, "p1", key, 0, stair);
+        assert!(w.pending_effects.is_empty(), "a floor is finished once");
+
+        let _ = w.exit_dungeon("p1", key);
+        let banked = w.harvest_extractions(now_ms()).pop().expect("banked");
+        assert_eq!(banked.delve_facts, vec![HuntFact::DelveExtracted(mark(1, 70))]);
+
+        let (mut w, key) = inside_two("");
+        let _ = w.exit_dungeon("p1", key);
+        let banked = w.harvest_extractions(now_ms()).pop().expect("banked");
+        assert_eq!(banked.delve_facts, vec![HuntFact::DelveExtracted(mark(0, 0))]);
+    }
+
+    /// Each co-op player is credited for the floors they walked past and the home they
+    /// reached, and not for another's.
+    #[test]
+    fn delve_goals_are_credited_to_each_player_who_did_them() {
+        let (mut w, key) = descend_together(2);
+        let floor = beat_depth(&mut w, key, 2);
+        let stair = stair_down(&w, key, floor);
+        for pid in ["p1", "p2"] {
+            step_onto(&mut w, pid, key, floor, stair);
+        }
+        let who: Vec<String> = std::mem::take(&mut w.pending_effects)
+            .into_iter()
+            .filter_map(|e| match e {
+                WorldEffect::Hunt { player_id, fact: HuntFact::FloorCleared { mark, .. } } => {
+                    assert_eq!(mark.depth, 2);
+                    Some(player_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(who, ["p1", "p2"]);
+
+        let _ = w.exit_dungeon("p2", key);
+        let banked = w.harvest_extractions(now_ms());
+        assert_eq!(banked.len(), 1);
+        assert!(matches!(&banked[0].delve_facts[..], [HuntFact::DelveExtracted(m)] if m.depth == 2));
+        assert_eq!(w.dungeons[&key].deepest_cleared("p1"), 2, "p1 is still down there");
+    }
+
+    /// (player, posting, bottom floor) for each floor put up for the boards.
+    fn board_posts(w: &mut WorldActor) -> Vec<(String, meld_db::DelvePosting, bool)> {
+        std::mem::take(&mut w.pending_effects)
+            .into_iter()
+            .filter_map(|e| match e {
+                WorldEffect::DelveFloor { player_id, delve, posting, last_floor } => {
+                    assert_eq!(delve, "underfold");
+                    Some((player_id, posting, last_floor))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Each of a pair goes up under their own name, at the depth they reached and the
+    /// world ticks since the run began, and a wipe afterwards posts nothing further.
+    #[test]
+    fn a_delve_board_takes_depth_and_time_from_each_players_own_run() {
+        let (mut w, key) = descend_together(2);
+        let opened = w.dungeons[&key].opened_at;
+        let first = beat_depth(&mut w, key, 1);
+        w.tick_count = opened + 300;
+        let stair = stair_down(&w, key, first);
+        step_onto(&mut w, "p1", key, first, stair);
+        w.tick_count = opened + 340;
+        step_onto(&mut w, "p2", key, first, stair);
+        let posts = board_posts(&mut w);
+        let seen: Vec<_> = posts
+            .iter()
+            .map(|(p, m, last)| (p.as_str(), m.depth, m.ticks, m.group_size, *last))
+            .collect();
+        assert_eq!(seen, [("p1", 1, 300, 2, false), ("p2", 1, 340, 2, false)]);
+        assert_eq!(posts[0].1.classes, vec!["explorer"; 4]);
+
+        let second = beat_depth(&mut w, key, 2);
+        w.tick_count = opened + 900;
+        let stair = stair_down(&w, key, second);
+        step_onto(&mut w, "p1", key, second, stair);
+        let posts = board_posts(&mut w);
+        assert_eq!(posts.len(), 1, "only p1 went deeper: {posts:?}");
+        assert_eq!((posts[0].0.as_str(), posts[0].1.depth, posts[0].1.ticks), ("p1", 2, 900));
+
+        // A wipe takes nothing back and adds nothing: what was posted was posted at the time.
+        let wiped = w.world_death("p1");
+        drop(wiped);
+        assert!(board_posts(&mut w).is_empty());
+    }
+
+    #[test]
+    fn walking_out_of_the_bottom_floor_is_a_clear_of_the_delve() {
+        let (mut w, key) = inside_two("");
+        w.tick_count = 70;
+        let stair = stair_down(&w, key, 0);
+        step_onto(&mut w, "p1", key, 0, stair);
+        assert!(!board_posts(&mut w)[0].2, "a floor short of the bottom");
+        w.tick_count = 500;
+        let exit = exit_of(&w, key, 1);
+        step_onto(&mut w, "p1", key, 1, exit);
+        let posts = board_posts(&mut w);
+        assert_eq!(posts.len(), 1, "{posts:?}");
+        assert_eq!((posts[0].1.depth, posts[0].1.ticks, posts[0].2), (2, 500, true));
     }
 
     #[test]
@@ -19381,7 +19847,7 @@ grid = """
         assert_eq!(w.run.run_mut("p1").unwrap().chits, left);
         assert!(w.run.run_mut("p1").unwrap().backpack.iter().any(|i| i.item_kind == "bloom_salve" && i.quantity == 2));
 
-        let broke = w.dungeon_shop("p1", ask(Some("town_portal"), 9), 3);
+        let broke = w.dungeon_shop("p1", ask(Some("bloom_salve"), 99), 3);
         assert!(broke.iter().all(|o| o.msg_type != wr::ShopStock::TYPE), "refused");
         assert_eq!(w.run.run_mut("p1").unwrap().chits, left, "nothing spent on a refusal");
 

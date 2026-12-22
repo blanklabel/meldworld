@@ -344,7 +344,9 @@ fn quest_column(col: &mut ChildSpawnerCommands, bounties: &BountyData) {
     col.spawn(glass::divider());
 
     col.spawn(glass::text("Standing", 17.0, glass::TITLE));
-    if bounties.active.is_empty() {
+    if !bounties.notice.is_empty() {
+        col.spawn(glass::text(bounties.notice.clone(), 15.0, glass::DIM));
+    } else if bounties.active.is_empty() {
         col.spawn(glass::text("Nothing posted for you.", 15.0, glass::DIM));
     }
     for b in &bounties.active {
