@@ -117,6 +117,8 @@ fn limit_ticks(secs: u32, tick_ms: u64) -> u64 {
 /// answer for one stream and an unrelated one for another. Not a secret and not cryptography —
 /// only a repeatable shuffle for the game.
 const DRAW_OF_OBJECT: u64 = 0;
+/// The stream a chest's loot is drawn on. Body levels take the streams counting up from 1.
+const DRAW_OF_LOOT: u64 = u64::MAX;
 
 /// A stable draw from a copy's seed, an object id and the stream of draws wanted.
 fn mix(seed: u64, id: &str, stream: u64) -> u64 {
@@ -210,6 +212,9 @@ pub struct DungeonInstance {
     /// How many players went down together.
     pub group: usize,
     pub key: DungeonKey,
+    /// What chests roll from. Never `key`: that restarts with the world, and the loot would
+    /// repeat with it.
+    pub descent_seed: u64,
     def: Arc<DungeonDef>,
     /// The stamped effective distance for floor 0 (the entrance's overworld
     /// distance-from-origin), the difficulty/loot axis. See [`Self::effective_distance`].
@@ -294,6 +299,7 @@ impl DungeonInstance {
         let def = Arc::new(def);
         DungeonInstance {
             key,
+            descent_seed: 0,
             stair_links: build_stair_links(&def),
             def: Arc::clone(&def),
             level,
@@ -452,6 +458,11 @@ impl DungeonInstance {
     /// A roll for node `id`, for choosing what grows there.
     pub fn node_roll(&self, id: &str) -> u64 {
         mix(self.seed, id, DRAW_OF_OBJECT)
+    }
+
+    /// The seed for what chest `id` holds for `player` on this descent.
+    pub fn chest_seed(&self, id: &str, player: &str) -> u64 {
+        mix(mix(self.descent_seed, id, DRAW_OF_LOOT), player, DRAW_OF_LOOT)
     }
 
     /// Units left in node `id`, given a fresh node's `stock`.
