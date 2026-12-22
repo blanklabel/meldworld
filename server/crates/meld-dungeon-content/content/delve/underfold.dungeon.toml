@@ -14,8 +14,13 @@
 # ones drawn here turn up on a given run.
 #
 # `xp_percent` is what the floor's fights pay against the usual, set so that beating
-# everything on it once takes a party of four about ten levels further. Beaten packs get
+# most of its packs takes a party of four about ten levels further. Beaten packs get
 # up again after a while ([worldgen] delve_respawn_secs); bosses stay down.
+#
+# `attack_percent` is how hard the floor's packs hit against the usual; bosses are left
+# out of it. The jump at the seventh floor answers level 50, where a healer learns to raise
+# the fallen: without it an ungeared party found floors 7-10 easier than 3-6. The last
+# floor's packs hit less than the ninth's because their kind already strikes everybody.
 
 name  = "underfold"
 biome = "forest"
@@ -78,7 +83,7 @@ biome = "forest"
 levels = [1, 10]
 chests = 2
 nodes = 3
-xp_percent = 91
+xp_percent = 120
 grid = """
                                                                                                                          
                                                                                                                          
@@ -188,7 +193,7 @@ biome = "mire"
 levels = [11, 20]
 chests = 2
 nodes = 3
-xp_percent = 216
+xp_percent = 300
 beat_boss = true
 grid = """
                                                                                                                          
@@ -284,7 +289,7 @@ biome = "desert"
 levels = [21, 30]
 chests = 2
 nodes = 3
-xp_percent = 303
+xp_percent = 425
 grid = """
                                                                                                                          
                                                                                                                          
@@ -381,7 +386,7 @@ biome = "desert"
 levels = [21, 30]
 chests = 2
 nodes = 2
-xp_percent = 303
+xp_percent = 425
 grid = """
                              #############                             
                              #.c.......n.#                             
@@ -430,7 +435,7 @@ biome = "desert"
 levels = [21, 30]
 chests = 2
 nodes = 2
-xp_percent = 303
+xp_percent = 425
 grid = """
                                                                            
  ###############                                                           
@@ -480,7 +485,8 @@ biome = "amber_wood"
 levels = [31, 40]
 chests = 2
 nodes = 3
-xp_percent = 801
+xp_percent = 1120
+attack_percent = 95
 beat_boss = true
 grid = """
                                                                                                                          
@@ -575,7 +581,8 @@ biome = "tundra"
 levels = [41, 50]
 chests = 2
 nodes = 3
-xp_percent = 1028
+xp_percent = 1440
+attack_percent = 125
 grid = """
                                                                                                                          
                                                                                                                          
@@ -669,7 +676,8 @@ biome = "ashfall"
 levels = [51, 60]
 chests = 2
 nodes = 3
-xp_percent = 1020
+xp_percent = 1430
+attack_percent = 130
 beat_boss = true
 grid = """
                                                                                                                          
@@ -764,7 +772,8 @@ biome = "seized_engine"
 levels = [61, 70]
 chests = 2
 nodes = 3
-xp_percent = 1231
+xp_percent = 1725
+attack_percent = 175
 grid = """
                                                                                                                          
                                                                                                                          
@@ -858,7 +867,8 @@ biome = "nestiphian_cradle"
 levels = [71, 80]
 chests = 2
 nodes = 3
-xp_percent = 1476
+xp_percent = 2065
+attack_percent = 195
 beat_boss = true
 grid = """
                                                                                                                          
@@ -953,7 +963,8 @@ biome = "hearth_plains"
 levels = [81, 90]
 chests = 2
 nodes = 3
-xp_percent = 1542
+xp_percent = 2160
+attack_percent = 215
 grid = """
                                                                                                                          
                                                                                                                          
@@ -984,9 +995,9 @@ grid = """
         #..........##.......#                           #.......#                           #.......##..........#        
         #..........##...w...#                           #...w...#                           #...w...##..........#        
         #..........##.......#                           #.......#                           #.......##.........w#        
-        #..........##.......#                           #.......#                           #.......##..........#        
-        #..........##.......#                           #.......#                           #.......##..........#        
-        #..........##.......#                           #.......#                           #.......##..........#        
+        #...................#                           #.......#                           #...................#        
+        #...................#                           #.......#                           #...................#        
+        #...................#                           #.......#                           #...................#        
         #.....w....##.......#                           #.......#                           #.......##..........#        
         #..........##.......#                           #.......#                           #.......##.......w..#        
         #..........##.......#                           #.w.....#                           #.......##..........#        
@@ -1008,9 +1019,9 @@ grid = """
         #..........##.......#                           #.......#                           #.......##..........#        
         #....p.....##.......#                           #....w..#                           #.......##..........#        
         #..........##.......#                           #.......#                           #.......##..........#        
-        #.........w##.......#                           #.......#                           #.......##..........#        
-        #..........##...p...#                           #.......#                           #...w...##..........#        
-        #..........##.......#                           #.......#                           #.......##..........#        
+        #.........w.........#                           #.......#                           #...................#        
+        #...............p...#                           #.......#                           #...w...............#        
+        #...................#                           #.......#                           #...................#        
         #....w.....##.......#                           #.......#                           #.......##..........#        
         #..........##.......#                           #...w...#                           #.......##..........#        
         #..........##.......#                           #.......#                           #.......##..........#        
@@ -1047,7 +1058,8 @@ biome = "seraphic_oubliette"
 levels = [91, 100]
 chests = 2
 nodes = 3
-xp_percent = 1633
+xp_percent = 2285
+attack_percent = 170
 beat_boss = true
 grid = """
                                                                                                                          

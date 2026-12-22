@@ -1551,7 +1551,7 @@ async fn repair(
 }
 
 /// A forged drop as the gear table wants it.
-fn crafted_row(d: &meld_world::GearDrop) -> meld_db::LootedGear {
+pub fn crafted_row(d: &meld_world::GearDrop) -> meld_db::LootedGear {
     meld_db::LootedGear {
         insurance: d.insurance,
         gear_id: Uuid::now_v7(),
@@ -2113,7 +2113,28 @@ async fn equip_best(
     if !(0..st.party_size_per_player).contains(&slot) {
         return Err(ApiReject::validation("No such hero slot."));
     }
-    let classes = st.db.get_hero_classes(player_id).await.map_err(ApiReject::internal)?;
+    let (class_key, changed) = dress_best(&st.db, &st.balance, player_id, slot).await?;
+    if !changed.is_empty() {
+        st.gear_dirty.mark(&player_id);
+    }
+    Ok((
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "data": { "hero_slot": slot, "class_key": class_key, "changed": changed }
+        })),
+    )
+        .into_response())
+}
+
+/// Put the best spare gear in `player_id`'s Vault on hero `slot`: what class the hero is,
+/// and each piece that changed.
+pub async fn dress_best(
+    db: &meld_db::Db,
+    balance: &meld_balance::Balance,
+    player_id: Uuid,
+    slot: i32,
+) -> Result<(String, Vec<serde_json::Value>), ApiReject> {
+    let classes = db.get_hero_classes(player_id).await.map_err(ApiReject::internal)?;
     let class_key = classes
         .get(slot as usize)
         .filter(|k| !k.is_empty())
@@ -2121,14 +2142,13 @@ async fn equip_best(
         .unwrap_or_else(|| DEFAULT_CLASS_KEY.to_string());
     let class = meld_proto::equipment::class_from_key(&class_key)
         .ok_or_else(|| ApiReject::validation("That hero has no class."))?;
-    let weights = st
-        .balance
+    let weights = balance
         .equip_best
         .get(&class_key)
         .copied()
         .unwrap_or([1.0, 1.0, 1.0]);
 
-    let gear = st.db.get_gear(player_id).await.map_err(ApiReject::internal)?;
+    let gear = db.get_gear(player_id).await.map_err(ApiReject::internal)?;
     // Candidates: unworn, or already on THIS hero. Never a teammate's.
     let spare: Vec<&meld_db::GearRow> = gear
         .iter()
@@ -2168,7 +2188,7 @@ async fn equip_best(
         if g.equipped_hero_slot == Some(slot) {
             continue; // already wearing the best thing available
         }
-        match st.db.set_equipped(player_id, g.gear_id, Some(slot)).await {
+        match db.set_equipped(player_id, g.gear_id, Some(slot)).await {
             // Only `Ok` means it went on. `SlotOccupied`/`ClassLocked`/`Broken` all come
             // back as `Ok(variant)`, so matching the Result alone reported gear it had not
             // put on — a haul of changes the Vault would then contradict.
@@ -2187,19 +2207,10 @@ async fn equip_best(
     // If a two-hander went on, the off-hand it displaces has to come off.
     if two_handed {
         for g in gear.iter().filter(|g| g.slot == "off_hand" && g.equipped_hero_slot == Some(slot)) {
-            let _ = st.db.set_equipped(player_id, g.gear_id, None).await;
+            let _ = db.set_equipped(player_id, g.gear_id, None).await;
         }
     }
-    if !changed.is_empty() {
-        st.gear_dirty.mark(&player_id);
-    }
-    Ok((
-        StatusCode::OK,
-        Json(serde_json::json!({
-            "data": { "hero_slot": slot, "class_key": class_key, "changed": changed }
-        })),
-    )
-        .into_response())
+    Ok((class_key, changed))
 }
 
 async fn equip(

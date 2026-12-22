@@ -83,6 +83,10 @@ pub struct Grid {
     /// further behind with each.
     #[serde(default)]
     pub xp_percent: Option<u32>,
+    /// How hard this floor's packs hit, as a percentage of the usual (DG-11). It belongs to
+    /// the depth, as `levels` does, and leaves bosses alone: they carry their own numbers.
+    #[serde(default)]
+    pub attack_percent: Option<u32>,
     /// A shop floor (DG-33, CANON D27): a safe stop between floors with a vendor, no
     /// monsters and no goal. A drawn delve stands it between floors its seed chooses.
     #[serde(default)]

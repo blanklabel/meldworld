@@ -232,6 +232,8 @@ struct RawFloor {
     #[serde(default)]
     xp_percent: Option<u32>,
     #[serde(default)]
+    attack_percent: Option<u32>,
+    #[serde(default)]
     shop: bool,
     #[serde(default)]
     continues: bool,
@@ -510,6 +512,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             chests: f.chests,
             nodes: f.nodes,
             xp_percent: f.xp_percent,
+            attack_percent: f.attack_percent,
             shop: f.shop,
             continues: f.continues,
             goals: crate::model::FloorGoals {

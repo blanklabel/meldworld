@@ -466,7 +466,29 @@ pub fn spawn(
     GameHandle { tx }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What `now_ms` answers on this thread, when a test keeps its own time.
+    static TEST_CLOCK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// Combatants numbered on this thread since a test last reset it. A creature's habits
+    /// are drawn from its id, so a fight replays only when the ids do.
+    static TEST_SERIAL: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+fn new_combatant_id() -> String {
+    #[cfg(test)]
+    if let Some(n) = TEST_SERIAL.get() {
+        TEST_SERIAL.set(Some(n.wrapping_add(0x9E37_79B9_7F4A_7C15)));
+        return format!("{n:016x}");
+    }
+    Uuid::now_v7().to_string()
+}
+
 fn now_ms() -> u64 {
+    #[cfg(test)]
+    if let Some(t) = TEST_CLOCK.get() {
+        return t;
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -495,7 +517,7 @@ fn descent_seed(replay: Option<u64>, pinned: bool, world_seed: u64, key: u64, cl
 /// seeded.
 fn instantiate_dungeon(
     balance: &Balance,
-    def: &'static meld_dungeon_content::DungeonDef,
+    def: &meld_dungeon_content::DungeonDef,
     key: u64,
     seed: u64,
     level: i64,
@@ -5576,7 +5598,7 @@ impl WorldActor {
         let broke: Vec<Outgoing> = builders.iter().flat_map(|p| self.end_building(p, "battle_started")).collect();
         let inst = &mut *self;
         let battle_id = Uuid::now_v7().to_string();
-        let boss_cid = Uuid::now_v7().to_string();
+        let boss_cid = new_combatant_id();
 
         let party_players: Vec<String> = inst
             .run
@@ -5601,7 +5623,7 @@ impl WorldActor {
                 .unwrap_or_else(|| party_composition(r.character_class, hp_vec.len().max(1)));
             let mut cids = Vec::new();
             for (slot, cls) in comp.iter().enumerate() {
-                let cid = Uuid::now_v7().to_string();
+                let cid = new_combatant_id();
                 combatant_player.insert(cid.clone(), r.player_id.clone());
                 let vault_bonus = hero_bonuses.and_then(|v| v.get(slot)).cloned().unwrap_or_default();
                 let bonus = effective_gear_bonus(
@@ -5712,6 +5734,16 @@ impl WorldActor {
         for m in &mut enemies {
             m.wasting = boss_wasting;
         }
+        let attack_percent = inst
+            .dungeons
+            .get(&key)
+            .and_then(|d| d.def().grids.get(floor)?.attack_percent)
+            .filter(|_| boss_kind.is_none());
+        if let Some(pct) = attack_percent {
+            for m in &mut enemies {
+                m.atk = (i64::from(m.atk) * i64::from(pct) / 100).max(1) as i32;
+            }
+        }
         if let (Some(_), Some(pct)) = (boss_kind, boss_hp_percent) {
             for m in &mut enemies {
                 m.max_hp = (i64::from(m.max_hp) * i64::from(pct) / 100).max(1) as i32;
@@ -5750,7 +5782,7 @@ impl WorldActor {
         }
         let boss_is_undead = enemies.iter().any(|m| m.faction == "undead");
         let cids: Vec<String> = (0..enemies.len())
-            .map(|i| if i == 0 { boss_cid.clone() } else { Uuid::now_v7().to_string() })
+            .map(|i| if i == 0 { boss_cid.clone() } else { new_combatant_id() })
             .collect();
         let enemies_ref: Vec<(&meld_world::MonsterSpawn, String)> =
             enemies.iter().zip(cids.iter().cloned()).collect();
@@ -12674,6 +12706,67 @@ impl WorldActor {
 
 }
 
+/// Put what `b` came home with into its owner's Vault: materials, chits and gear.
+async fn bank_haul(db: &Db, b: &Banked, alchemy_per: i64) {
+    let items_kv: Vec<(String, i32)> = b
+        .items
+        .iter()
+        .map(|i| (i.item_kind.clone(), i.quantity))
+        .collect();
+    if let Ok(uid) = Uuid::parse_str(&b.player_id) {
+        // Bank materials + chits atomically (economy.md S1 mint-on-extract).
+        if let Err(e) = db.bank_extraction(uid, &items_kv, b.chits).await {
+            tracing::error!("bank_extraction failed for {}: {e}", b.player_id);
+        }
+        // Convert looted gear to owned Vault gear, keeping whichever
+        // insurance it was rolled with.
+        let looted: Vec<meld_db::LootedGear> = b
+            .gear
+            .iter()
+            .filter_map(|g| {
+                Some(meld_db::LootedGear {
+                    insurance: g.insurance,
+                    gear_id: Uuid::parse_str(&g.gear_id).ok()?,
+                    name: g.name.clone(),
+                    slot: g.slot.clone(),
+                    class_key: g.class_key.clone(),
+                    tier: g.tier,
+                    atk_bonus: g.atk_bonus,
+                    def_bonus: g.def_bonus,
+                    spd_bonus: g.spd_bonus,
+                    base_max_durability: g.base_max_durability,
+                    max_durability: g.max_durability,
+                    damage_modifiers: modifiers_json(&g.damage_modifiers),
+                    family: g.family.clone(),
+                    armor_weight: g.armor_weight.clone(),
+                    affixes: meld_proto::affixes::to_json(&g.affixes),
+                    unique_key: g.unique_key.clone(),
+                    set_key: g.set_key.clone(),
+                })
+            })
+            .collect();
+        if let Err(e) = db.insert_looted_gear(uid, &looted).await {
+            tracing::error!("insert_looted_gear failed for {}: {e}", b.player_id);
+        }
+        // Extraction success credits Alchemy XP (GDD §4.1) — for the plants and
+        // monster parts you brought back, NOT for the kit you dived in with.
+        // Counting every stack pays out for walking in and straight back out
+        // with the starting salves and elixirs still in the bag.
+        let axp = items_kv
+            .iter()
+            .filter(|(kind, _)| {
+                !meld_proto::consumables::is_consumable(kind) && kind != "town_portal"
+            })
+            .count() as i64
+            * alchemy_per;
+        if axp > 0 {
+            if let Err(e) = db.add_skill_xp(uid, "alchemy", axp).await {
+                tracing::error!("alchemy xp failed for {}: {e}", b.player_id);
+            }
+        }
+    }
+}
+
 impl GameState {
     /// Complete any extraction channels whose timer elapsed: bank the backpack
     /// into the Vault (Postgres) and finalize the run as `extracted`.
@@ -12712,63 +12805,7 @@ impl GameState {
             // the strongest gear in the game precisely because it can never be banked
             // — surviving extraction would make it merely the best loot.
             let _ = self.db_writes.send(DbWrite::BurnEphemeral(b.player_id.clone()));
-            let items_kv: Vec<(String, i32)> = b
-                .items
-                .iter()
-                .map(|i| (i.item_kind.clone(), i.quantity))
-                .collect();
-            if let Ok(uid) = Uuid::parse_str(&b.player_id) {
-                // Bank materials + chits atomically (economy.md S1 mint-on-extract).
-                if let Err(e) = db.bank_extraction(uid, &items_kv, b.chits).await {
-                    tracing::error!("bank_extraction failed for {}: {e}", b.player_id);
-                }
-                // Convert looted gear to owned Vault gear, keeping whichever
-                // insurance it was rolled with.
-                let looted: Vec<meld_db::LootedGear> = b
-                    .gear
-                    .iter()
-                    .filter_map(|g| {
-                        Some(meld_db::LootedGear {
-                            insurance: g.insurance,
-                            gear_id: Uuid::parse_str(&g.gear_id).ok()?,
-                            name: g.name.clone(),
-                            slot: g.slot.clone(),
-                            class_key: g.class_key.clone(),
-                            tier: g.tier,
-                            atk_bonus: g.atk_bonus,
-                            def_bonus: g.def_bonus,
-                            spd_bonus: g.spd_bonus,
-                            base_max_durability: g.base_max_durability,
-                            max_durability: g.max_durability,
-                            damage_modifiers: modifiers_json(&g.damage_modifiers),
-                            family: g.family.clone(),
-                            armor_weight: g.armor_weight.clone(),
-                            affixes: meld_proto::affixes::to_json(&g.affixes),
-                            unique_key: g.unique_key.clone(),
-                            set_key: g.set_key.clone(),
-                        })
-                    })
-                    .collect();
-                if let Err(e) = db.insert_looted_gear(uid, &looted).await {
-                    tracing::error!("insert_looted_gear failed for {}: {e}", b.player_id);
-                }
-                // Extraction success credits Alchemy XP (GDD §4.1) — for the plants and
-                // monster parts you brought back, NOT for the kit you dived in with.
-                // Counting every stack pays out for walking in and straight back out
-                // with the starting salves and elixirs still in the bag.
-                let axp = items_kv
-                    .iter()
-                    .filter(|(kind, _)| {
-                        !meld_proto::consumables::is_consumable(kind) && kind != "town_portal"
-                    })
-                    .count() as i64
-                    * alchemy_per;
-                if axp > 0 {
-                    if let Err(e) = db.add_skill_xp(uid, "alchemy", axp).await {
-                        tracing::error!("alchemy xp failed for {}: {e}", b.player_id);
-                    }
-                }
-            }
+            bank_haul(&db, &b, alchemy_per).await;
             for pid in &b.members {
                 let own = pid == &b.player_id;
                 out.push(out_msg(
@@ -15964,8 +16001,17 @@ mod shifting_lands_tests {
         for _ in 0..30 {
             arena.ensure_frontier(&balance, 900.0);
         }
-        let w = WorldActor {
-            key: world_key_of(909),
+        (world_on(balance, arena, tx), rx)
+    }
+
+    /// The world a server would keep over `arena`, with nobody in it yet.
+    pub(super) fn world_on(
+        balance: Arc<Balance>,
+        arena: Arena,
+        tx: mpsc::UnboundedSender<DbWrite>,
+    ) -> WorldActor {
+        WorldActor {
+            key: world_key_of(arena.seed),
             balance: balance.clone(),
             db_writes: tx,
             arena,
@@ -16012,8 +16058,7 @@ mod shifting_lands_tests {
             shift_log: Vec::new(),
             last_save_tick: 0,
             empty_since: None,
-        };
-        (w, rx)
+        }
     }
 
     /// The whole loop through the server driver: the tell goes up once, the land swaps
@@ -18400,6 +18445,9 @@ mod equip_loot_best_tests {
     }
 }
 
+#[cfg(test)]
+mod delve_sim;
+
 /// DG-11: the delve, played through the real game loop.
 #[cfg(test)]
 mod delve_tests {
@@ -18696,10 +18744,12 @@ mod delve_tests {
         assert!(w.arena.stations.is_empty(), "the bench outlived its delve");
     }
 
-    /// Beating everything on a floor once takes a party of four about ten levels further:
-    /// level 10 by the stair on floor one, level 100 at the bottom (DG-11).
+    /// Beating most of a floor's packs takes a party of four about ten levels further:
+    /// level 10 by the stair on floor one, level 100 at the bottom (DG-11). Most and not
+    /// all, because a party leaves by the first stair it finds: paid for the whole floor, it
+    /// came to the fifth five levels short of it.
     #[test]
-    fn clearing_each_floor_once_keeps_the_party_level_with_it() {
+    fn beating_most_of_each_floor_keeps_the_party_level_with_it() {
         let (mut w, key) = descend();
         let balance = w.balance.clone();
         for seed in [7, 4242] {
@@ -18714,7 +18764,15 @@ mod delve_tests {
                     let grid = &def.grids[floor];
                     let biome = def.floor_biome(floor);
                     let pct = i64::from(grid.xp_percent.unwrap_or(100));
-                    for p in def.placements.iter().filter(|p| p.floor == floor) {
+                    let fought = def
+                        .placements
+                        .iter()
+                        .filter(|p| p.floor == floor)
+                        .enumerate()
+                        .filter(|(i, p)| {
+                            i % 10 < 7 || matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. }))
+                        });
+                    for (_, p) in fought {
                         let foes: Vec<meld_world::MonsterSpawn> = match def.objects.get(&p.id) {
                             Some(ObjectKind::Spawn { count }) => (0..*count as usize)
                                 .map(|i| {

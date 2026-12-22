@@ -124,6 +124,11 @@ fn tool_schemas() -> Value {
             }
         },
         {
+            "name": "dump",
+            "description": "What `look` shows, as JSON and uncut: every entity sent (walls, stairs, ways out), the party, chits, the floor goal and the events since the last read.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
             "name": "look",
             "description": "Where you are, what stands near you (with the entity ids the other tools take), your party, and your backpack.",
             "inputSchema": { "type": "object", "properties": {} }
@@ -316,6 +321,25 @@ async fn call(game: &mut Option<Session>, name: &str, args: &Value) -> Result<St
             let mut st = s.state.lock().await;
             let log = st.drain_log();
             Ok(format!("{}{}", view::look(&st), tail(&log)))
+        }
+        "dump" => {
+            let mut st = s.state.lock().await;
+            let log = st.drain_log();
+            let entities: Vec<Value> = st
+                .entities
+                .iter()
+                .map(|e| json!([e.id, e.state, e.x, e.y, e.level]))
+                .collect();
+            let explored = std::mem::take(&mut st.newly_explored);
+            Ok(json!({
+                "explored": explored,
+                "me": st.player_id, "pos": [st.pos.0, st.pos.1],
+                "run_active": st.run_active, "run_result": st.run_result,
+                "in_battle": st.in_battle(), "entities": entities,
+                "heroes": st.heroes, "chits": st.chits, "backpack": st.backpack,
+                "goal": st.floor_goal, "scene": st.scene, "log": log,
+            })
+            .to_string())
         }
         "abilities" => {
             let st = s.state.lock().await;

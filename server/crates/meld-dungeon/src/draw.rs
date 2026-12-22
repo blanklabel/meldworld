@@ -43,7 +43,7 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// `def` with its floors and goals drawn from `seed`. The first floor (the entrance) and
 /// the last stay where they are; between them, boss floors trade places with boss floors
 /// and the rest with the rest, so a boss still stands every other depth. Monster levels
-/// belong to the depth, and so does the XP the depth pays: a floor with fewer monsters
+/// belong to the depth, and so do how hard its packs hit and the XP it pays: a floor with fewer monsters
 /// pays more for each. Everything else comes with the floor. A boss floor keeps
 /// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, a clear, or
 /// no goal at all (DG-36). A shop
@@ -86,6 +86,7 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
             if let Some(depth) = depth {
                 let at = floors[depth];
                 g.levels = def.grids[at].levels;
+                g.attack_percent = def.grids[at].attack_percent;
                 g.xp_percent = def.grids[at].xp_percent.map(|pct| {
                     let (want, have) = (floor_bodies(def, at), floor_bodies(def, from));
                     if have == 0 {
