@@ -571,6 +571,7 @@ fn main() {
                 despawn::<CityRoot>,
                 despawn::<CityScene>,
                 despawn::<tutorial_predive::TutorialPreDiveRoot>,
+                tutorial::put_the_town_tour_away,
             ),
         )
         .add_systems(
@@ -621,7 +622,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                tutorial::render_town_tour,
+                tutorial::render_town_tour.after(city::send_a_new_account_down_the_first_delve),
                 tutorial::tour_buttons,
                 tutorial::tour_keyboard,
                 tutorial::tour_checkbox_click,

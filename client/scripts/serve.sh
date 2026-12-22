@@ -20,6 +20,7 @@ mkdir -p "$SOCKDIR"
 if pg_isready -q -h 127.0.0.1 -p "$PGPORT" 2>/dev/null; then
   echo "› reusing Postgres already listening on 127.0.0.1:$PGPORT"
 else
+  mkdir -p "$(dirname "$PGDATA")"
   [ -d "$PGDATA/base" ] || initdb -D "$PGDATA" -U "$PGUSER" --auth=trust >/dev/null
   pg_ctl -D "$PGDATA" -o "-p $PGPORT -k $SOCKDIR" -l "$PGDATA/server.log" -w start >/dev/null
 fi
