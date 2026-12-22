@@ -14734,7 +14734,12 @@ impl WorldActor {
                     // A felled creature may drop a Town Portal, topping up the
                     // player's ability to extract (start with one, find more).
                     let roll = roll_unit(inst.arena.seed ^ hash_str(pid) ^ now_ms());
-                    if roll < balance.runs.town_portal_drop_chance {
+                    // A delve refuses a Town Portal, so nothing in one drops it.
+                    let in_delve = inst
+                        .dungeon_of(pid)
+                        .and_then(|(key, _)| inst.dungeons.get(&key))
+                        .is_some_and(|d| d.def().delve);
+                    if !in_delve && roll < balance.runs.town_portal_drop_chance {
                         let tp = ItemStack {
                             item_id: Uuid::now_v7().to_string(),
                             item_kind: TOWN_PORTAL.to_string(),
@@ -18973,6 +18978,10 @@ mod delve_tests {
 
     /// A party of `n` players, each with four heroes, inside The Underfold.
     fn descend_together(n: usize) -> (WorldActor, u64) {
+        descend_together_into(n, "underfold")
+    }
+
+    fn descend_together_into(n: usize, delve: &str) -> (WorldActor, u64) {
         let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
         std::mem::forget(rx);
         let ids: Vec<String> = (1..=n).map(|i| format!("p{i}")).collect();
@@ -18987,7 +18996,7 @@ mod delve_tests {
             w.party_classes.insert(id.clone(), vec![CharacterClass::Explorer; 4]);
             w.hero_hp.insert(id.clone(), vec![9999; 4]);
         }
-        w.start_in_delve(&ids, "underfold");
+        w.start_in_delve(&ids, delve);
         let (key, _) = w.dungeon_of("p1").expect("inside");
         (w, key)
     }
@@ -19202,6 +19211,9 @@ mod delve_tests {
     #[test]
     fn winning_a_delve_fight_pays_experience_and_loot() {
         let (mut w, key) = descend();
+        let mut always = (*w.balance).clone();
+        always.runs.town_portal_drop_chance = 1.0;
+        w.balance = Arc::new(always);
         let (x, y) = pack_on(&w, key, 0);
         walk_up_to(&mut w, key, 0, x, y);
         let bid = w.battles.first().expect("a fight").battle_id.clone();
@@ -19209,6 +19221,7 @@ mod delve_tests {
         let run = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
         assert!(run.hero_xp.iter().any(|x| *x > 0) || run.run_level > 1, "no experience");
         assert!(!run.backpack.is_empty(), "no loot");
+        assert!(!run.backpack.iter().any(|i| i.item_kind == TOWN_PORTAL), "a portal a delve refuses");
     }
 
     /// Win the fight guarding object `id` of The Underfold; what it was a milestone for.
@@ -19696,13 +19709,13 @@ grid = """
         assert_eq!(w.dungeons[&key].deepest_cleared("p1"), 2, "p1 is still down there");
     }
 
-    /// (player, posting, bottom floor) for each floor put up for the boards.
-    fn board_posts(w: &mut WorldActor) -> Vec<(String, meld_db::DelvePosting, bool)> {
+    /// (player, posting, bottom floor) for each floor put up for `name`'s boards.
+    fn board_posts(w: &mut WorldActor, name: &str) -> Vec<(String, meld_db::DelvePosting, bool)> {
         std::mem::take(&mut w.pending_effects)
             .into_iter()
             .filter_map(|e| match e {
                 WorldEffect::DelveFloor { player_id, delve, posting, last_floor } => {
-                    assert_eq!(delve, "underfold");
+                    assert_eq!(delve, name);
                     Some((player_id, posting, last_floor))
                 }
                 _ => None,
@@ -19714,7 +19727,8 @@ grid = """
     /// world ticks since the run began, and a wipe afterwards posts nothing further.
     #[test]
     fn a_delve_board_takes_depth_and_time_from_each_players_own_run() {
-        let (mut w, key) = descend_together(2);
+        // Not a drawn delve: a draw can shut floor 1's stair behind a survive or clear goal.
+        let (mut w, key) = descend_together_into(2, "sunken_garden");
         let opened = w.dungeons[&key].opened_at;
         let first = beat_depth(&mut w, key, 1);
         w.tick_count = opened + 300;
@@ -19722,7 +19736,7 @@ grid = """
         step_onto(&mut w, "p1", key, first, stair);
         w.tick_count = opened + 340;
         step_onto(&mut w, "p2", key, first, stair);
-        let posts = board_posts(&mut w);
+        let posts = board_posts(&mut w, "sunken_garden");
         let seen: Vec<_> = posts
             .iter()
             .map(|(p, m, last)| (p.as_str(), m.depth, m.ticks, m.group_size, *last))
@@ -19734,14 +19748,14 @@ grid = """
         w.tick_count = opened + 900;
         let stair = stair_down(&w, key, second);
         step_onto(&mut w, "p1", key, second, stair);
-        let posts = board_posts(&mut w);
+        let posts = board_posts(&mut w, "sunken_garden");
         assert_eq!(posts.len(), 1, "only p1 went deeper: {posts:?}");
         assert_eq!((posts[0].0.as_str(), posts[0].1.depth, posts[0].1.ticks), ("p1", 2, 900));
 
         // A wipe takes nothing back and adds nothing: what was posted was posted at the time.
         let wiped = w.world_death("p1");
         drop(wiped);
-        assert!(board_posts(&mut w).is_empty());
+        assert!(board_posts(&mut w, "sunken_garden").is_empty());
     }
 
     #[test]
@@ -19750,11 +19764,11 @@ grid = """
         w.tick_count = 70;
         let stair = stair_down(&w, key, 0);
         step_onto(&mut w, "p1", key, 0, stair);
-        assert!(!board_posts(&mut w)[0].2, "a floor short of the bottom");
+        assert!(!board_posts(&mut w, "underfold")[0].2, "a floor short of the bottom");
         w.tick_count = 500;
         let exit = exit_of(&w, key, 1);
         step_onto(&mut w, "p1", key, 1, exit);
-        let posts = board_posts(&mut w);
+        let posts = board_posts(&mut w, "underfold");
         assert_eq!(posts.len(), 1, "{posts:?}");
         assert_eq!((posts[0].1.depth, posts[0].1.ticks, posts[0].2), (2, 500, true));
     }

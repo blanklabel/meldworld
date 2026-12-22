@@ -32,7 +32,7 @@ A **dungeon** is a hand-authored, multi-floor sub-space — the opposite pole fr
 
 **Source:** CANON.md §D25 (committed space), §D6.
 
-- **No Town Portal inside a dungeon.** `run.begin_extraction` is rejected while you are in a dungeon.
+- **No Town Portal inside a dungeon.** `run.begin_extraction` is rejected while you are in a dungeon. A delve's monsters never drop one.
 - You leave only by:
   - the authored **end-exit** — stepping onto it returns you (and only you) to the overworld at your entry position; or
   - **the door you came in by** — the floor-0 entrance is also a way out (`at_exit`). Turning back is not a reward: you leave with exactly what you are carrying, and you have not extracted. It exists so that *losing the thread* stops being fatal in a space that refuses a Town Portal; or
