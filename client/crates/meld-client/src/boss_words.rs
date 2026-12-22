@@ -1666,6 +1666,12 @@ pub(crate) struct WordsMaterial {
     body: Option<Handle<Image>>,
 }
 
+impl WordsMaterial {
+    pub(crate) fn with(glyphs: Handle<Image>) -> Self {
+        Self { a: Vec4::ZERO, b: Vec4::ONE, glyphs, body: None }
+    }
+}
+
 impl Material for WordsMaterial {
     fn vertex_shader() -> ShaderRef {
         "shaders/boss_words.wesl".into()
@@ -1759,7 +1765,7 @@ impl BossWords {
     }
 }
 
-fn blank_mesh() -> Mesh {
+pub(crate) fn blank_mesh() -> Mesh {
     let n = QUADS * 4;
     let index: Vec<u16> = (0..QUADS as u16).flat_map(|q| [0, 1, 2, 0, 2, 3].map(|k| q * 4 + k)).collect();
     Mesh::new(PrimitiveTopology::TriangleList, default())
@@ -1856,7 +1862,7 @@ pub(crate) fn drive_boss_words(
             })
             .load("fx/words/glyphs.png");
         let mesh = meshes.add(blank_mesh());
-        let mat = mats.add(WordsMaterial { a: Vec4::ZERO, b: Vec4::ONE, glyphs: atlas, body: None });
+        let mat = mats.add(WordsMaterial::with(atlas));
         commands.entity(cam_entity).with_children(|p| {
             // On the camera so it sorts in front of other transparents.
             p.spawn((

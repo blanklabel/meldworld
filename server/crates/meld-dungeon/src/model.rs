@@ -571,6 +571,12 @@ impl DungeonDef {
         *self.floor_span(grid).end()
     }
 
+    /// The depth of the floor holding grid `grid`, from 1: shops and a floor's lower
+    /// levels are no depths of their own.
+    pub fn depth_of(&self, grid: usize) -> usize {
+        self.grids.iter().take(grid + 1).filter(|g| !g.shop && !g.continues).count()
+    }
+
     /// `(floor, level, levels)`, all from 1: which floor `grid` is counting a shop as one,
     /// and which of that floor's levels.
     pub fn place_of(&self, grid: usize) -> (usize, usize, usize) {

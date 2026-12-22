@@ -9,10 +9,13 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-async fn start_server() -> String {
+/// A server with world mode `open`: the Den rolls contracts only when it is.
+async fn start_server(open: bool) -> String {
     let db_url = std::env::var("MELD_DATABASE_URL")
         .expect("set MELD_DATABASE_URL (see qa/scripts/local_pg.sh)");
-    let balance = Arc::new(meld_balance::Balance::load_default().unwrap());
+    let mut balance = meld_balance::Balance::load_default().unwrap();
+    balance.release.world_mode_open = open;
+    let balance = Arc::new(balance);
     let config = meld_server::Config {
         bind_addr: "127.0.0.1:0".to_string(),
         database_url: db_url,
@@ -52,7 +55,7 @@ async fn fresh_player(base: &str, http: &reqwest::Client) -> (String, String, St
 
 #[tokio::test]
 async fn the_den_opens_to_a_hunter_rolls_its_own_contracts_and_pays_for_nothing_standing() {
-    let addr = start_server().await;
+    let addr = start_server(true).await;
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let (token, _ticket, player_id) = fresh_player(&base, &http).await;
@@ -168,4 +171,20 @@ async fn the_den_opens_to_a_hunter_rolls_its_own_contracts_and_pays_for_nothing_
         .await
         .unwrap();
     assert_eq!(res.status(), 404, "another account reached into this one's contracts");
+
+    // While world mode is locked no mark can be reached, so the Den rolls none and says why.
+    let locked = format!("http://{}", start_server(false).await);
+    let (token, _, player_id) = fresh_player(&locked, &http).await;
+    db.grant_unlocks(uuid::Uuid::parse_str(&player_id).unwrap(), &keys).await.unwrap();
+    let board: Value = http
+        .get(format!("{locked}/v1/bounties"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(board["active"], json!([]));
+    assert!(board["notice"].as_str().unwrap().contains("world mode"), "{board}");
 }

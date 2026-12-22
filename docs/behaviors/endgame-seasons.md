@@ -28,6 +28,33 @@ A global, per-season, real-time leaderboard ranking the **maximum distance achie
 
 ---
 
+## Delve boards (AD-6)
+
+Dungeon mode is the first release, and a delve produces no overworld distance. While
+`[release] world_mode_open` is false the Vanguard Wall shows the delve boards instead of the
+Vanguard Board above, which is still recorded and served for world mode. The login screen does
+the same with The Underfold's deepest-floor board.
+
+Each delve has two boards a season, one entry per player on each:
+
+| Board | Entry | Order |
+|-------|-------|-------|
+| Deepest floor | the most floors down the player has cleared | depth, then less time, then who got there first |
+| Fastest clear | the whole delve: its bottom floor finished | less time, then who got there first |
+
+| Rule | Behavior |
+|------|----------|
+| When a floor counts | The moment the player clears it (its goals met, then its stair or exit taken). It stands whether the run then ends in `extracted`, `died` or `abandoned`, as hunt credit does. |
+| Fastest clear | The bottom floor is finished only by walking out of it, so a party that wipes there has no clear. |
+| Time | World ticks from the run's start to that floor being finished, shown at `tick_ms`. Never wall-clock. |
+| Personal best | Only a better run replaces an entry. An equal one does not. |
+| Co-op | Each player gets their own entry, for the floors they themselves cleared, with the number who went down together and their own party's classes. |
+| Anti-forgery | Everything comes from server-owned run state. There is no client-submitted score. |
+
+A season's rows are kept under its number. Nothing serves a past season's delve boards yet.
+
+---
+
 ## The Infinite Zone (d > 5000)
 
 Past the final curated Outer Hub at `d = 5000` there are no more hubs, no Gatekeepers, and no curated biome tables — the server keeps procedurally generating world forever, with exponentially scaling monsters and Prestige cosmetic drops.

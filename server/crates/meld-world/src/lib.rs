@@ -3820,17 +3820,15 @@ impl Arena {
         reached
     }
 
-    fn build_with(
+    fn bare(
         balance: &Balance,
         seed: u64,
         tutorial: bool,
         force_biome: Option<&'static str>,
         terrain_off: (f32, f32),
-        attempt: u32,
-        on: &mut dyn FnMut(GenStage),
     ) -> Self {
         let wg = &balance.worldgen;
-        let mut arena = Arena {
+        Arena {
             fallen: Vec::new(),
             structures: Vec::new(),
             next_structure: 0,
@@ -3919,7 +3917,28 @@ impl Arena {
             step_counter: 0,
             blockers: std::cell::RefCell::new(None),
             creature_spots: SpotGrid::new(balance.ai.group_radius + balance.encounters.pack_spread),
-        };
+        }
+    }
+
+    /// The world above a delve (DG-40): a name, a seed and a place to stand, with no
+    /// overworld in it. Nothing is generated, so a party that will never leave the delve
+    /// except for town does not wait for a world it cannot see. The server must not
+    /// stream, step or Shift one.
+    pub fn delve_stub(balance: &Balance, seed: u64) -> Self {
+        Self::bare(balance, seed, false, None, hub_terrain_offset(seed))
+    }
+
+    fn build_with(
+        balance: &Balance,
+        seed: u64,
+        tutorial: bool,
+        force_biome: Option<&'static str>,
+        terrain_off: (f32, f32),
+        attempt: u32,
+        on: &mut dyn FnMut(GenStage),
+    ) -> Self {
+        let wg = &balance.worldgen;
+        let mut arena = Self::bare(balance, seed, tutorial, force_biome, terrain_off);
 
         // ⚠️ **THE MAZE IS DECIDED BEFORE ANY GROUND IS PLACED.** Stages 5-7 placed terrain
         // first and rolled each boundary independently, which is why connectivity had to be

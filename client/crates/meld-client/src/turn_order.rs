@@ -221,7 +221,7 @@ pub(crate) fn lane_of(c: &CombatantView, mine: bool) -> Lane {
 /// and it cannot ADD light where it overlaps, which are the two things fire is made of. A
 /// `UiMaterial` does both, and it replaced ~47 CPU-moved nodes per fast fighter with one
 /// quad whose motion is a noise field scrolling inside it.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct FireTrail {
     /// `(seconds, fill 0..1, seed, aspect)` — see `turn_fire.wesl`.
     #[uniform(0)]
@@ -271,7 +271,7 @@ pub(crate) struct TurnWard {
 /// ⚠️ **It replaced a coloured RING, which is the best a `Node` can do and looked it.** A UI
 /// node cannot ramp a colour or carry a pattern; the flame learned that over four attempts,
 /// and this is the same lesson applied without spending them again.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct StateFx {
     /// `(seconds | age, kind, seed | ball x, flash)` — see `turn_state.wesl`.
     #[uniform(0)]

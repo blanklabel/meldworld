@@ -1165,6 +1165,12 @@ const AUTOPLAY_INTERACT_THROTTLE: f32 = 1.0;
 /// should have to pixel-hunt a doorway.
 const INTERACT_REACH: f32 = 2.0;
 
+/// A dungeon's own way in or out. Walking onto it leaves; the server refuses an [E] there,
+/// so none is offered.
+pub(crate) fn is_walked_out_of(portal_id: &str) -> bool {
+    portal_id.starts_with("dexit-")
+}
+
 /// Resolve the best [`Interact`] for the avatar's position.
 pub(crate) fn interact_target(world: &Overworld, session: &Session) -> Option<Interact> {
     let me = world.entities.get(&session.player_id)?;
@@ -1194,7 +1200,7 @@ pub(crate) fn interact_target(world: &Overworld, session: &Session) -> Option<In
                 kind: e.name.clone().unwrap_or_default(),
                 jobs: e.bodies_required,
             }),
-            EntityKind::Portal => Some(Interact::Extract),
+            EntityKind::Portal if !is_walked_out_of(id) => Some(Interact::Extract),
             EntityKind::Vendor => Some(Interact::Shop { entity_id: id.clone() }),
             // A trap is reached from BESIDE it, never from on top: stepping onto the cell
             // is what springs it (`spring_trap` fires on the move), so the reach check is
@@ -1542,6 +1548,8 @@ pub(crate) fn gather_steer(
     mut tap: ResMut<TapTarget>,
     mut stick: ResMut<Joystick>,
     trail: Res<WorldPath>,
+    dungeon: Res<world_render::DungeonSceneRes>,
+    mut stairs: Local<crate::delve_route::Route>,
 ) {
     steer.0 = Vec2::ZERO;
     if overlay.kind.is_some() || session.channeling {
@@ -1584,11 +1592,15 @@ pub(crate) fn gather_steer(
     }
     if autoplay.0 && !world_idle_flag() {
         // The demo keeps to the trail: a straight line east snags on the first trees.
-        mv += world
-            .entities
-            .get(&session.player_id)
-            .and_then(|me| trail_heading(&trail.points, Vec2::new(me.x, me.y)))
-            .unwrap_or(Vec2::X);
+        mv += if dungeon.active && dungeon.delve && take_stairs_flag() {
+            stairs.heading(&world, &session, dungeon.floor).unwrap_or(Vec2::ZERO)
+        } else {
+            world
+                .entities
+                .get(&session.player_id)
+                .and_then(|me| trail_heading(&trail.points, Vec2::new(me.x, me.y)))
+                .unwrap_or(Vec2::X)
+        };
     }
     if mv != Vec2::ZERO {
         steer.0 = mv;
@@ -4793,7 +4805,7 @@ mod step_tests {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// A NIBBLE MUST NOT LOOK LIKE A CATASTROPHE. One wash served both a sprung trap and a
     /// venom bite — and venom bites once every few STEPS, so walking poisoned filled the
     /// screen red over and over at full strength. A warning that fires constantly at maximum
@@ -4914,7 +4926,7 @@ mod tests {
         assert!(plate_is_close_enough_to_see(RENDER_UNLOAD_FAR - 1.0, false, 320.0));
     }
 
-    fn ent(kind: EntityKind, x: f32, y: f32) -> OwEntity {
+    pub(crate) fn ent(kind: EntityKind, x: f32, y: f32) -> OwEntity {
         OwEntity {
             x,
             y,
@@ -5091,6 +5103,16 @@ mod tests {
         // A closer portal wins over the node.
         world.entities.insert("portal".into(), ent(EntityKind::Portal, 0.2, 0.0));
         assert!(matches!(interact_target(&world, &session), Some(Interact::Extract)));
+
+        world.entities.remove("portal");
+        for way_out in ["dexit-0-0", "dexit-4-1"] {
+            world.entities.insert(way_out.into(), ent(EntityKind::Portal, 0.2, 0.0));
+            assert!(
+                matches!(interact_target(&world, &session), Some(Interact::Harvest { .. })),
+                "{way_out} offered an [E] the server refuses"
+            );
+            world.entities.remove(way_out);
+        }
 
         // …but a fight in progress outranks both, because it closes.
         let mut fighter = ent(EntityKind::Player, 1.0, 1.0);

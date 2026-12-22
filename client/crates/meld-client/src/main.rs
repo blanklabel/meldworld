@@ -47,6 +47,7 @@ mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
 mod goal_hud; // the dive screen's next goal, and the party's levels
+mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod delve_shop; // DG-33: a delve shop floor's vendor
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
@@ -57,6 +58,7 @@ mod mocks; // offline screenshot/demo seeds
 mod music; // one looping background track per screen (assets/music/*.mp3)
 mod netglue; // server messages → state, demo driver, despawn + font install
 mod overlays; // inventory/equip/status, gear tooltip, loot report, level-up
+mod perf; // frame-time percentiles by scene, under MELD_FPS
 mod overworld; // movement/camera, sprite reconciler, terrain, followers, minimap
 mod ring_digits; // the HP number, printed onto the feet ring itself as forward decals
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
@@ -66,6 +68,7 @@ mod trial_feed; // the server's news of a boss's trial, turned into what boss_wo
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
+mod warm; // a delve's pipelines, built at launch instead of on first sight
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
 mod weather_fx; // rain, snow, ashfall and fireflies as GPU particles sized to the view
 mod world_fx; // the world's own big moments as particles: the Shift's debris
@@ -267,7 +270,8 @@ fn main() {
             // Entity count too: unlike a timing, it does not care what else is running on the
             // box — and "how many things are we drawing" is the first question about a frame.
             .add_plugins(bevy::diagnostic::EntityCountDiagnosticsPlugin::default())
-            .add_plugins(bevy::diagnostic::LogDiagnosticsPlugin::default());
+            .add_plugins(bevy::diagnostic::LogDiagnosticsPlugin::default())
+            .add_plugins(perf::PipelineLog);
     }
 
     // Serve every game asset from inside the binary (no `assets/` folder beside it,
@@ -484,7 +488,15 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            (setup, load_ui_font, apply_class_flag, mock_battle_setup, mock_overlay_setup, ambient::setup_ambient, music::setup_music, minimap::setup, battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas),
+            (setup, load_ui_font, apply_class_flag, mock_battle_setup, mock_overlay_setup, world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas),
+        )
+        .init_resource::<warm::Waiting>()
+        .add_systems(PostStartup, warm::fill)
+        .add_systems(
+            PostUpdate,
+            warm::run
+                .run_if(warm::unfinished)
+                .before(bevy::transform::TransformSystems::Propagate),
         )
         // run in every state: net pump, demo autopilot, the HD-2D file channel
         // (hot-reload look params + honour screenshot requests), cloud drift, and
@@ -496,18 +508,21 @@ fn main() {
                 demo_driver,
                 hd2d_remote,
                 hd2d::billboard_shadow_policy,
-                (world_render::anchor_sky_dome,),
-                drift_clouds,
-                tile_ground_detail,
+                world_render::anchor_sky_dome,
+                (
+                    drift_clouds,
+                    tile_ground_detail,
+                    drive_ashfall,
+                    anchor_backdrop,
+                    anchor_sky_fx,
+                    drive_rain,
+                )
+                    .run_if(world_render::above_ground),
                 follow_world_ground,
                 update_ground_biome_rings,
-                drive_ashfall,
-                anchor_backdrop,
                 advance_sky,
                 apply_sky,
-                anchor_sky_fx,
-                drive_rain,
-                animate_water,
+                animate_water.run_if(any_with_component::<MeshMaterial3d<world_render::WaterMat>>),
                 // Background music: swap the looping track when the screen changes.
                 music::update_music,
                 // Player characters carry their own light at night (overworld +
@@ -764,6 +779,16 @@ fn main() {
             world_render::delve_hides_the_outdoors
                 .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         )
+        .add_systems(Update, world_render::delve_floor_and_shadows)
+        .add_systems(
+            Update,
+            (
+                world_render::clear_outdoors.run_if(not(world_render::above_ground)),
+                (world_render::raise_outdoors, ambient::setup_ambient, minimap::lay_tiles)
+                    .run_if(world_render::outdoors_missing)
+                    .before(tile_ground_detail),
+            ),
+        )
         .add_systems(
             PostUpdate,
             size_delve_figures.before(bevy::transform::TransformSystems::Propagate),
@@ -829,7 +854,7 @@ fn main() {
                 update_mob_nameplates,
                 (
                     minimap::track_map_view,
-                    minimap::repaint,
+                    minimap::repaint.run_if(world_render::above_ground),
                     update_minimap,
                     update_minimap_distance,
                     floor_map::update,
@@ -1119,6 +1144,7 @@ fn main() {
         // panel edge with no way to reach the rest. See `glass::scroll_hovered`.
         .add_systems(Update, glass::scroll_hovered)
         .add_plugins(announce_plugin)
+        .add_systems(Last, perf::log_frames.run_if(fps_on))
         .run();
 }
 
@@ -1709,7 +1735,7 @@ struct UnlocksRes {
 /// Ask for the season's board as the login screen opens — it is public, so this
 /// works before anyone has authenticated.
 fn fetch_join_board(net: NonSend<NetRes>) {
-    net.0.fetch_vanguard();
+    net.0.fetch_delve_boards();
 }
 
 /// Marker for the immediate-mode unlock-banner root.
@@ -2606,6 +2632,7 @@ pub(crate) struct BountyData {
     pub rank: i32,
     pub rank_title: String,
     pub rank_xp_to_next: i64,
+    pub notice: String,
     pub active: Vec<meld_client::net::BountyLine>,
     pub history: Vec<meld_client::net::BountyLine>,
     pub loaded: bool,
@@ -2637,6 +2664,10 @@ pub(crate) struct VanguardBoardData {
     /// The caller's own rank this season, when they are on the page.
     pub you: Option<i32>,
     pub loaded: bool,
+    /// The delve boards, once read. They also say which boards the Wall shows.
+    pub delves: Option<meld_proto::http::DelveBoardsResponse>,
+    /// Which delve board is up: `delve * 2`, plus one for fastest clear.
+    pub tab: usize,
 }
 
 #[derive(Resource, Default)]

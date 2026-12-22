@@ -18,6 +18,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::delves;
+
 /// What a hunt asks for. Every variant reduces to "N of these events", so progress is
 /// one integer and a hunt is complete at [`HuntGoal::target`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +35,12 @@ pub enum HuntGoal {
     ExtractFrom { distance: i32 },
     /// Fell `count` dungeon bosses.
     ClearDungeon { count: i32 },
+    /// Clear floor `depth` of one delve, or any floor below it.
+    ClearFloor { delve: &'static str, depth: i32 },
+    /// Beat `count` escape floors: the way on reached before the clock ran out.
+    EscapeFloor { count: i32 },
+    /// Come home from a delve having cleared floor `depth` or deeper.
+    ExtractCleared { delve: &'static str, depth: i32 },
 }
 
 impl HuntGoal {
@@ -41,8 +49,26 @@ impl HuntGoal {
         match self {
             HuntGoal::Fell { count, .. }
             | HuntGoal::FellClass { count, .. }
-            | HuntGoal::ClearDungeon { count } => *count,
-            HuntGoal::Depth { .. } | HuntGoal::ExtractFrom { .. } => 1,
+            | HuntGoal::ClearDungeon { count }
+            | HuntGoal::EscapeFloor { count } => *count,
+            HuntGoal::Depth { .. }
+            | HuntGoal::ExtractFrom { .. }
+            | HuntGoal::ClearFloor { .. }
+            | HuntGoal::ExtractCleared { .. } => 1,
+        }
+    }
+
+    /// Whether a run down a delve can ever raise this goal. A delve has no overworld
+    /// distance to stand at and promotes no Elites; its bosses are Gatekeepers.
+    pub fn delve_can_finish(&self) -> bool {
+        match self {
+            HuntGoal::Depth { .. } | HuntGoal::ExtractFrom { .. } => false,
+            HuntGoal::FellClass { class, .. } => *class != "elite",
+            HuntGoal::Fell { .. }
+            | HuntGoal::ClearDungeon { .. }
+            | HuntGoal::ClearFloor { .. }
+            | HuntGoal::EscapeFloor { .. }
+            | HuntGoal::ExtractCleared { .. } => true,
         }
     }
 
@@ -65,6 +91,17 @@ impl HuntGoal {
                 i32::from(deepest >= distance)
             }
             (HuntGoal::ClearDungeon { .. }, HuntEvent::DungeonCleared) => 1,
+            (
+                HuntGoal::ClearFloor { delve, depth },
+                HuntEvent::FloorCleared { delve: d, depth: n, .. },
+            ) => i32::from(delve == d && n >= depth),
+            (HuntGoal::EscapeFloor { .. }, HuntEvent::FloorCleared { escape, .. }) => {
+                i32::from(*escape)
+            }
+            (
+                HuntGoal::ExtractCleared { delve, depth },
+                HuntEvent::DelveExtracted { delve: d, depth: n },
+            ) => i32::from(delve == d && n >= depth),
             _ => 0,
         }
     }
@@ -85,6 +122,11 @@ pub enum HuntEvent<'a> {
     Extracted { deepest: i32 },
     /// A dungeon boss was felled.
     DungeonCleared,
+    /// The player finished a delve floor. `depth` counts floors from 1, shops and the
+    /// lower levels of a floor not counted; `escape` is a floor that ran a clock.
+    FloorCleared { delve: &'a str, depth: i32, escape: bool },
+    /// The player came home from a delve; `depth` is the deepest floor they finished.
+    DelveExtracted { delve: &'a str, depth: i32 },
 }
 
 /// One posted hunt.
@@ -112,13 +154,23 @@ pub struct HuntDef {
     /// a champion you fought for stays the better source of a great item. The board's
     /// version is *reliable*, not superior.
     pub reward_gear: bool,
+    /// Posted only once world mode opens. Some of these a delve could finish; they wait
+    /// too, to keep the dungeon-mode board at eight rows. An account already holding one
+    /// still sees it, works it and claims it.
+    pub waits_for_world_mode: bool,
 }
 
-/// Every hunt on the board, shallow → deep.
-///
-/// One cull in the shallow, middle and deep bands; both champion classes; the two halves
-/// of the core loop (get deep, come home); and the dungeons. Rotation, expiry, accepting
-/// a contract and co-op hunts are the full `AD-4` system and are not here.
+impl HuntDef {
+    /// Whether the board offers this hunt. The one place that asks.
+    pub fn posted(&self, world_mode_open: bool) -> bool {
+        world_mode_open || !self.waits_for_world_mode
+    }
+}
+
+/// Every hunt, shallow → deep. The posted ones are a ladder down the two delves: the
+/// Sunken Garden first, then the Underfold. The `waits_for_world_mode` ones are posted
+/// only once world mode opens.
+/// Rotation, expiry and co-op hunts are the full `AD-4` system and are not here.
 pub const HUNTS: &[HuntDef] = &[
     HuntDef {
         key: "cull_the_bloom",
@@ -131,6 +183,18 @@ pub const HUNTS: &[HuntDef] = &[
         tier: 0,
         reward_material: Some("forest_bloom_petal"),
         reward_gear: false,
+    waits_for_world_mode: false,
+    },
+    HuntDef {
+        key: "past_the_briar",
+        name: "Past the Briar",
+        quarry: "",
+        blurb: "Something in the first garden shuts the way down. The Guides want to hear it has been moved before they send anyone else.",
+        goal: HuntGoal::ClearFloor { delve: delves::FIRST, depth: 2 },
+        tier: 0,
+        reward_material: Some("forest_bloom_petal"),
+        reward_gear: false,
+        waits_for_world_mode: false,
     },
     HuntDef {
         key: "the_wyrm_contract",
@@ -143,17 +207,30 @@ pub const HUNTS: &[HuntDef] = &[
         tier: 1,
         reward_material: Some("sun_scarab_husk"),
         reward_gear: false,
+    waits_for_world_mode: false,
     },
     HuntDef {
         key: "the_vaults_below",
         name: "The Vaults Below",
-        quarry: "dungeon vaults",
+        quarry: "vault keeper",
         blurb: "Something built these, and something else is keeping the door. The board \
                 does not much care which — it pays on the door being open.",
         goal: HuntGoal::ClearDungeon { count: 1 },
         tier: 1,
         reward_material: Some("dune_ingot"),
         reward_gear: false,
+    waits_for_world_mode: false,
+    },
+    HuntDef {
+        key: "what_the_garden_keeps",
+        name: "What the Garden Keeps",
+        quarry: "",
+        blurb: "Going down is a story. Walking back into town with what you found is a report, and the hall only files reports.",
+        goal: HuntGoal::ExtractCleared { delve: delves::FIRST, depth: 3 },
+        tier: 1,
+        reward_material: Some("dune_ingot"),
+        reward_gear: false,
+        waits_for_world_mode: false,
     },
     HuntDef {
         key: "the_far_frontier",
@@ -165,6 +242,7 @@ pub const HUNTS: &[HuntDef] = &[
         tier: 2,
         reward_material: None,
         reward_gear: false,
+    waits_for_world_mode: true,
     },
     HuntDef {
         key: "break_the_champions",
@@ -176,6 +254,18 @@ pub const HUNTS: &[HuntDef] = &[
         tier: 2,
         reward_material: Some("ember_cinder"),
         reward_gear: false,
+    waits_for_world_mode: true,
+    },
+    HuntDef {
+        key: "against_the_clock",
+        name: "Against the Clock",
+        quarry: "escape floor",
+        blurb: "Parts of the Underfold close behind whoever walks them. The Stabilizers pay for anyone who can show that one is outrun.",
+        goal: HuntGoal::EscapeFloor { count: 1 },
+        tier: 2,
+        reward_material: Some("ember_cinder"),
+        reward_gear: false,
+        waits_for_world_mode: false,
     },
     HuntDef {
         key: "the_long_walk_back",
@@ -187,6 +277,7 @@ pub const HUNTS: &[HuntDef] = &[
         tier: 3,
         reward_material: Some("rime_ingot"),
         reward_gear: true,
+    waits_for_world_mode: true,
     },
     HuntDef {
         key: "unseat_the_keeper",
@@ -198,6 +289,18 @@ pub const HUNTS: &[HuntDef] = &[
         tier: 3,
         reward_material: Some("frost_shard"),
         reward_gear: true,
+    waits_for_world_mode: true,
+    },
+    HuntDef {
+        key: "the_long_way_down",
+        name: "The Long Way Down",
+        quarry: "",
+        blurb: "Below the middle of the Underfold the maps stop agreeing with each other. Someone has to have been there.",
+        goal: HuntGoal::ClearFloor { delve: delves::DEEP, depth: 6 },
+        tier: 3,
+        reward_material: Some("frost_shard"),
+        reward_gear: true,
+        waits_for_world_mode: false,
     },
     HuntDef {
         key: "drain_the_mire",
@@ -209,11 +312,27 @@ pub const HUNTS: &[HuntDef] = &[
         tier: 4,
         reward_material: Some("bog_ichor"),
         reward_gear: true,
+    waits_for_world_mode: true,
+    },
+    HuntDef {
+        key: "proof_from_the_deep",
+        name: "Proof from the Deep",
+        quarry: "",
+        blurb: "Nobody believes what is said about the bottom of the Underfold. A backpack that came up from there is harder to argue with.",
+        goal: HuntGoal::ExtractCleared { delve: delves::DEEP, depth: 8 },
+        tier: 4,
+        reward_material: Some("rime_ingot"),
+        reward_gear: true,
+        waits_for_world_mode: false,
     },
 ];
 
 pub fn hunt(key: &str) -> Option<&'static HuntDef> {
     HUNTS.iter().find(|h| h.key == key)
+}
+
+fn delve_name(key: &'static str) -> &'static str {
+    delves::by_key(key).map_or(key, |d| d.name)
 }
 
 /// The one-line statement of what a hunt wants, with its number in it.
@@ -222,7 +341,15 @@ pub fn objective(def: &HuntDef) -> String {
         HuntGoal::Fell { count, .. } | HuntGoal::FellClass { count, .. } => {
             format!("Fell {count} {}", def.quarry)
         }
-        HuntGoal::ClearDungeon { count } => format!("Clear {count} {}", def.quarry),
+        HuntGoal::ClearDungeon { count } | HuntGoal::EscapeFloor { count } => {
+            format!("Beat {count} {}", def.quarry)
+        }
+        HuntGoal::ClearFloor { delve, depth } => {
+            format!("Clear depth {depth} of {}", delve_name(delve))
+        }
+        HuntGoal::ExtractCleared { delve, depth } => {
+            format!("Come home from {} having cleared depth {depth}", delve_name(delve))
+        }
         HuntGoal::Depth { distance } => format!("Reach depth {distance}"),
         HuntGoal::ExtractFrom { distance } => format!("Extract from depth {distance} or deeper"),
     }
@@ -261,7 +388,10 @@ mod tests {
             );
             let counted = matches!(
                 h.goal,
-                HuntGoal::Fell { .. } | HuntGoal::FellClass { .. } | HuntGoal::ClearDungeon { .. }
+                HuntGoal::Fell { .. }
+                    | HuntGoal::FellClass { .. }
+                    | HuntGoal::ClearDungeon { .. }
+                    | HuntGoal::EscapeFloor { .. }
             );
             assert_eq!(
                 counted,
@@ -295,6 +425,42 @@ mod tests {
         let home = HuntGoal::ExtractFrom { distance: 500 };
         assert_eq!(home.credits(&HuntEvent::Depth { distance: 900 }), 0);
         assert_eq!(home.credits(&HuntEvent::Extracted { deepest: 500 }), 1);
+    }
+
+    #[test]
+    fn a_delve_goal_credits_only_its_own_delve_and_depth() {
+        let clear = HuntGoal::ClearFloor { delve: delves::DEEP, depth: 6 };
+        let at = |delve, depth| HuntEvent::FloorCleared { delve, depth, escape: false };
+        assert_eq!(clear.credits(&at(delves::DEEP, 5)), 0);
+        assert_eq!(clear.credits(&at(delves::DEEP, 6)), 1);
+        assert_eq!(clear.credits(&at(delves::DEEP, 9)), 1);
+        assert_eq!(clear.credits(&at(delves::FIRST, 9)), 0);
+        assert_eq!(clear.credits(&HuntEvent::DelveExtracted { delve: delves::DEEP, depth: 9 }), 0);
+
+        let escape = HuntGoal::EscapeFloor { count: 2 };
+        assert_eq!(escape.credits(&at(delves::DEEP, 3)), 0);
+        let fled = HuntEvent::FloorCleared { delve: delves::DEEP, depth: 3, escape: true };
+        assert_eq!(escape.credits(&fled), 1);
+
+        let home = HuntGoal::ExtractCleared { delve: delves::FIRST, depth: 3 };
+        let out = |delve, depth| HuntEvent::DelveExtracted { delve, depth };
+        assert_eq!(home.credits(&out(delves::FIRST, 2)), 0);
+        assert_eq!(home.credits(&out(delves::FIRST, 3)), 1);
+        assert_eq!(home.credits(&out(delves::DEEP, 3)), 0);
+        assert_eq!(home.credits(&at(delves::FIRST, 3)), 0);
+    }
+
+    #[test]
+    fn what_is_posted_in_dungeon_mode_is_a_ladder_a_delve_can_finish() {
+        let posted: Vec<&HuntDef> = HUNTS.iter().filter(|h| h.posted(false)).collect();
+        assert_eq!(posted.len(), 8, "the board's keys run [1]-[8]");
+        assert!(posted.iter().all(|h| h.goal.delve_can_finish()));
+        assert!(posted.iter().any(|h| h.tier == 0));
+        assert!(posted.iter().any(|h| h.reward_gear));
+        for h in HUNTS {
+            assert!(h.goal.delve_can_finish() || h.waits_for_world_mode, "{} is posted and stuck", h.key);
+            assert!(h.posted(true), "{}", h.key);
+        }
     }
 
     #[test]

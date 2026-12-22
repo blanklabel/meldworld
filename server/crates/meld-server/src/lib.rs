@@ -24,7 +24,8 @@ pub struct Built {
 }
 
 /// The Apothecary's shelf, in display order: a heal, a Barrier, a Regen, a cure for dread,
-/// and a way home — what a player who died with nothing needs.
+/// and a way home — what a player who died with nothing needs. The way home is stocked
+/// only once world mode opens: no delve takes a Town Portal.
 pub(crate) const APOTHECARY_SHELF: &[&str] =
     &["bloom_salve", "bulwark_tonic", "mending_draught", "clarity_draught", "town_portal"];
 
@@ -60,6 +61,7 @@ pub async fn build(config: &Config) -> Result<Built, String> {
         balance: balance.clone(),
         shop_prices: APOTHECARY_SHELF
             .iter()
+            .filter(|k| balance.release.world_mode_open || **k != "town_portal")
             .filter_map(|k| balance.consumable.price(k).map(|p| ((*k).to_string(), p)))
             .collect(),
         worlds: worlds.clone(),

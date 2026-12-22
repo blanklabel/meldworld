@@ -30,13 +30,14 @@ account has never touched still appears, at zero. Reward magnitudes are `[hunt]`
 | reward_material | string | No | v0.1 | No | Item kind paid alongside the chits; `""` for chits alone. |
 | reward_material_qty | integer (int32, ≥ 0) | No | v0.1 | No | Size of that stack; `0` when there is no material. |
 | reward_gear | boolean | No | v0.1 | No | Finishing it also hands over a rolled piece of gear (tier ≥ 3 hunts). |
-| where_to_look | string | No | v0.1 | No | Where to go to work it, derived server-side from the world's placement tables. Empty when the objective already says it (a depth). |
+| where_to_look | string | No | v0.1 | No | Where to go to work it, derived server-side from the delve content (or, with world mode open, the world's placement tables). |
 
 ---
 
 ## GET /v1/hunts
 
-Every posted hunt with the caller's progress against it. Requires a session.
+Every posted hunt with the caller's progress against it, plus any unposted (`waits_for_world_mode`)
+hunt the caller accepted or has progress on and has not been paid for. Requires a session.
 
 **Response `200`**
 
@@ -69,7 +70,7 @@ readable but does not track — see `POST /v1/hunts/:key/accept` below.
 
 | Status | When |
 |--------|------|
-| 200 | Always, for an authenticated caller — an account that has done nothing gets the full roster at zero. |
+| 200 | Always, for an authenticated caller — an account that has done nothing gets the posted roster at zero. |
 | 401 | Missing or invalid session token. |
 
 Reading it in-game: the **Bounty Board** district in Last City ([E] at the board).
@@ -98,6 +99,7 @@ starts it at **0**; it is never retroactive.
 | 200 | Taken, or already held. |
 | 401 | Missing or invalid session token. |
 | 404 | No hunt by that key in the registry. |
+| 409 | The hunt is not posted (world mode is locked) and the caller does not already hold it. |
 
 ---
 
@@ -142,7 +144,8 @@ The Den's board: your standing contracts, your history, and your hunter rank (AD
 behaviour: [behaviors/hunt-board.md](../../behaviors/hunt-board.md) "Bounties").
 
 Reading it **withdraws** expired contracts and **rolls replacements** up to
-`[bounty] active_slots`, so the offers are always live without a scheduler. Requires a
+`[bounty] active_slots`, so the offers are always live without a scheduler. While
+`[release] world_mode_open` is false nothing is rolled and `notice` says why. Requires a
 session, and requires the account to own the **Hunter** — the board is the Den's.
 
 **Response `200`**
@@ -153,6 +156,7 @@ session, and requires the account to own the **Hunter** — the board is the Den
   "rank_title": "Tracker",
   "rank_xp": 320,
   "rank_xp_to_next": 80,
+  "notice": "",
   "active": [
     {
       "bounty_id": "0198d0c2-2e4d-7bd1-9a3e-1f0b7c9a2b44",

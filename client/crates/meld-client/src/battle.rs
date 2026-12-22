@@ -3678,6 +3678,8 @@ pub(crate) fn render_ally_parties(
     hitfx: Res<HitFx>,
     feel: Res<BattleFeel>,
     panel: Res<AllyPanel>,
+    report: Res<LootReport>,
+    levelup: Res<LevelUpQueue>,
     existing: Query<Entity, With<AllyPartyStrips>>,
 ) {
     // Rebuild on change, not on frame — see `render_enemy_panel`.
@@ -3685,12 +3687,17 @@ pub(crate) fn render_ally_parties(
         || battle.is_changed()
         || hitfx.is_changed()
         || feel.is_changed()
-        || panel.is_changed())
+        || panel.is_changed()
+        || report.is_changed()
+        || levelup.is_changed())
     {
         return;
     }
     for e in &existing {
         commands.entity(e).despawn();
+    }
+    if results_showing(&report, &levelup) {
+        return;
     }
     // Group joined heroes by owner, preserving first-seen order for a stable layout.
     let mut order: Vec<String> = Vec::new();

@@ -1,0 +1,173 @@
+//! `MELD_TAKE_STAIRS` (DEV/QA): autoplay walks a delve to the way down instead of due east.
+//!
+//! It knows only what the party has seen (DG-20), so it walks to the nearest edge of the
+//! dark until the stair turns up, keeping off the packs where there is a way round them.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use bevy::prelude::*;
+use meld_client::net::EntityKind;
+
+use crate::{Overworld, Session};
+
+type Cell = (i32, i32);
+
+/// Cells kept clear of a pack, so walking past one is not walking into it.
+const PACK_BERTH: i32 = 4;
+
+#[derive(Default)]
+pub(crate) struct Route {
+    floor: Option<u32>,
+    walls: HashSet<Cell>,
+    seen: HashSet<Cell>,
+    read: u64,
+    heading: Option<Vec2>,
+}
+
+fn near(a: Cell, b: Cell, by: i32) -> bool {
+    (a.0 - b.0).abs() <= by && (a.1 - b.1).abs() <= by
+}
+
+fn beside((x, y): Cell) -> [Cell; 4] {
+    [(x + 1, y), (x, y + 1), (x - 1, y), (x, y - 1)]
+}
+
+fn path(from: Cell, open: impl Fn(Cell) -> bool, wanted: impl Fn(Cell) -> bool) -> Option<Vec<Cell>> {
+    let mut came: HashMap<Cell, Cell> = HashMap::from([(from, from)]);
+    let mut queue = VecDeque::from([from]);
+    while let Some(at) = queue.pop_front() {
+        if at != from && wanted(at) {
+            let mut steps = vec![at];
+            while let Some(&back) = came.get(&steps[steps.len() - 1]).filter(|&&c| c != from) {
+                steps.push(back);
+            }
+            steps.reverse();
+            return Some(steps);
+        }
+        for next in beside(at) {
+            if !came.contains_key(&next) && open(next) {
+                came.insert(next, at);
+                queue.push_back(next);
+            }
+        }
+    }
+    None
+}
+
+impl Route {
+    pub(crate) fn heading(&mut self, world: &Overworld, session: &Session, floor: u32) -> Option<Vec2> {
+        if self.read != world.seq {
+            self.read = world.seq;
+            self.heading = self.plan(world, session, floor);
+        }
+        self.heading
+    }
+
+    fn plan(&mut self, world: &Overworld, session: &Session, floor: u32) -> Option<Vec2> {
+        let me = world.entities.get(&session.player_id)?;
+        let fog = world.fog.as_ref().filter(|f| f.floor == floor)?;
+        let at = (me.x.floor() as i32, me.y.floor() as i32);
+        if self.floor != Some(floor) {
+            *self = Route { floor: Some(floor), read: self.read, ..default() };
+        }
+        self.seen.extend(
+            (fog.y0..fog.y0 + fog.h)
+                .flat_map(|y| (fog.x0..fog.x0 + fog.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| fog.at(x, y) >= 1)
+                .map(|(x, y)| (x as i32, y as i32)),
+        );
+        // A drawn stair is named for the floor it leads down from.
+        let way_down = format!("dstair-{floor}-stair-{floor}");
+        let (mut stairs, mut packs) = (HashSet::new(), Vec::new());
+        for (id, e) in &world.entities {
+            let cell = (e.x.floor() as i32, e.y.floor() as i32);
+            match e.kind {
+                // A way out ends the run, so it is walked round like a wall.
+                EntityKind::Obstacle | EntityKind::Portal => {
+                    self.walls.insert(cell);
+                }
+                EntityKind::Stair if *id == way_down => {
+                    stairs.insert(cell);
+                }
+                EntityKind::Stair => {
+                    self.walls.insert(cell);
+                }
+                EntityKind::Monster => packs.push(cell),
+                _ => {}
+            }
+        }
+        let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c);
+        let clear = |c: Cell| floor_at(c) && !packs.iter().any(|&p| near(c, p, PACK_BERTH));
+        let dark = |c: Cell| beside(c).iter().any(|n| !self.seen.contains(n));
+        let stair = |c: Cell| stairs.contains(&c);
+        let steps = path(at, clear, stair)
+            .or_else(|| path(at, floor_at, stair))
+            .or_else(|| path(at, clear, dark))
+            .or_else(|| path(at, floor_at, dark))?;
+        let next = Vec2::new(steps[0].0 as f32 + 0.5, steps[0].1 as f32 + 0.5);
+        (next - Vec2::new(me.x, me.y)).try_normalize()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thing(kind: EntityKind, x: i32, y: i32) -> crate::OwEntity {
+        crate::overworld::tests::ent(kind, x as f32 + 0.5, y as f32 + 0.5)
+    }
+
+    /// A walled 9x5 room: in by a stair on the left, down by one on the right, with a wall
+    /// across the middle that is open only along the bottom.
+    fn room(at: Cell, sees_all: bool) -> (Overworld, Session) {
+        let mut world = Overworld { seq: 1, ..Default::default() };
+        for x in 0..9 {
+            for y in 0..5 {
+                let edge = x == 0 || y == 0 || x == 8 || y == 4;
+                if edge || (x == 4 && y != 3) {
+                    world.entities.insert(format!("dwall-1-{x}-{y}"), thing(EntityKind::Obstacle, x, y));
+                }
+            }
+        }
+        world.entities.insert("dstair-1-stair-0".into(), thing(EntityKind::Stair, 1, 1));
+        if sees_all {
+            world.entities.insert("dstair-1-stair-1".into(), thing(EntityKind::Stair, 7, 1));
+        }
+        world.entities.insert("me".into(), thing(EntityKind::Player, at.0, at.1));
+        world.fog = Some(meld_proto::realtime::movement::DelveFog {
+            floor: 1,
+            x0: 0,
+            y0: 0,
+            w: 9,
+            h: 5,
+            cells: (0..45).map(|i| if sees_all || i % 9 < 6 { '2' } else { '0' }).collect(),
+        });
+        (world, Session { player_id: "me".into(), ..Default::default() })
+    }
+
+    fn walk(sees_all: bool) -> Cell {
+        let mut route = Route::default();
+        let mut at = (1, 1);
+        for step in 0..30 {
+            let (mut world, session) = room(at, sees_all);
+            world.seq = step + 1;
+            let Some(way) = route.heading(&world, &session, 1) else { break };
+            at = (at.0 + way.x.round() as i32, at.1 + way.y.round() as i32);
+            if at == (7, 1) {
+                break;
+            }
+        }
+        at
+    }
+
+    #[test]
+    fn it_walks_round_the_wall_to_the_stair_down() {
+        assert_eq!(walk(true), (7, 1));
+    }
+
+    #[test]
+    fn it_walks_to_the_dark_until_the_stair_is_seen() {
+        let end = walk(false);
+        assert!(end.0 >= 5, "stopped at {end:?}, short of what it has not seen");
+    }
+}
