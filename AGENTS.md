@@ -149,7 +149,7 @@ players in it, that is the first assumption to break.
 A `Makefile` wraps the Postgres + server + client wiring:
 
 ```sh
-make play         # boot throwaway Postgres + server + the native window (assets PACKED, release)
+make play         # boot Postgres (your saves) + server + the native window (assets PACKED, release)
 make play-dev     # same, but a debug build that hot-reloads loose assets from disk (dev loop)
 make play-solo    # self-contained native window: server baked in, no Postgres, no setup
 make dist         # build the shippable single-file QA binary (server + assets embedded)
@@ -1953,9 +1953,13 @@ only if you respect two shared, machine-global resources: the **server port** an
   never disturbs anyone else. **Never** `pkill cargo` / `pkill meld-server` — that kills
   every agent's server on the box. Stop yours by port.
 
-- **Postgres is shared on purpose — don't fight it.** `make play`/`make test` reuse a
-  single local Postgres (port `MELD_PGPORT`, default `5433`; data under `target/pg`; DB
-  `meldworld`; trust auth). Whoever boots first starts it; everyone else *reuses the one
+- **`make play` keeps its saves in its own Postgres** (port `5435`, data in
+  `~/.meldworld/pg`), so an account outlives any worktree. It holds real progress: never
+  stop, wipe or test against it.
+
+- **Postgres is shared on purpose — don't fight it.** `make server`/`make smoke`/`make test`
+  reuse a single local Postgres (port `MELD_PGPORT`, default `5433`; data under `target/pg`;
+  DB `meldworld`; trust auth). Whoever boots first starts it; everyone else *reuses the one
   already listening* on that port. This is by design and is safe because:
   - the schema is idempotent + additive (concurrent boots don't clash), and
   - the QA suite isolates every run behind **unique UUID-suffixed accounts**, so many

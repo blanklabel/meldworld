@@ -73,7 +73,7 @@ The fastest way in — one command:
 make play          # boot everything + open the native game window
 ```
 
-`make play` boots a throwaway local Postgres, starts the server, and opens the
+`make play` boots a local Postgres that keeps your saves in `~/.meldworld/pg`, starts the server, and opens the
 native desktop window with all art packed into the binary (a release build, so
 it's representative and robust). The first build is slow — it compiles the client
 and embeds ~84 MB of assets — but subsequent runs are fast.
