@@ -124,7 +124,7 @@ pub(crate) fn mark_dying(
         let fallen = battle
             .combatants
             .iter()
-            .any(|c| c.id == actor.id && c.hp <= 0);
+            .any(|c| c.id == actor.id && !c.is_player && c.hp <= 0);
         if fallen {
             actor.dying = true;
             commands.entity(e).insert(Dissolving(0.0));
@@ -135,8 +135,8 @@ pub(crate) fn mark_dying(
 /// **A BODY IS SUCKED AWAY RATHER THAN SWITCHED OFF.** It collapses inward and lifts as it
 /// goes, fading out, and its actor is despawned when there is nothing left.
 ///
-/// Heroes as well as creatures: a hero falling is the same event from the other side, and a
-/// party member who simply stopped being drawn was the same silent pop.
+/// Creatures only: a fallen hero can be raised, so it lies where it fell
+/// ([`lay_down_the_fallen`]).
 ///
 /// ⚠️ **The material has to stop being MASKED for this to be visible at all.** A sprite
 /// billboard is `AlphaMode::Mask(0.5)`, which is a cutout: lowering `base_color`'s alpha
@@ -174,6 +174,23 @@ pub(crate) fn advance_dissolve(
         }
     }
 }
+
+/// A hero at 0 HP lies on the ground where it stood until somebody gets it up. Runs after
+/// everything that poses a hero's billboard, all of which stand it upright.
+pub(crate) fn lay_down_the_fallen(
+    battle: Res<BattleData>,
+    mut quads: Query<(&SpriteQuad, &mut Transform), With<hd2d::HeroBillboard>>,
+) {
+    for (sq, mut tf) in &mut quads {
+        if battle.view(&sq.id).is_some_and(|c| c.hp <= 0) {
+            tf.rotation *= Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+            tf.translation.y = hd2d::SPRITE_QUAD_HEIGHT * tf.scale.y * FALLEN_HALF_WIDTH;
+        }
+    }
+}
+
+/// Half a hero's width, as a share of its square canvas: how high its middle sits lying down.
+const FALLEN_HALF_WIDTH: f32 = 0.13;
 
 /// The floating diamond marker over an enemy, carrying the enemy id it belongs to
 /// and the resting height above that enemy's head. Hidden until that enemy is the
@@ -761,7 +778,7 @@ pub(crate) fn sync_battle_actors(
     // the dead outright is the other failure: the body would pop out of existence on the
     // frame it fell, which is the thing the burst exists to stop.
     //
-    // So the roster is the LIVING plus whatever is still dissolving, and `mark_dying` (which
+    // So the roster is every hero, the living creatures and whatever is still dissolving, and `mark_dying` (which
     // runs before this) is what puts a fallen body in the second group. The two halves agree
     // by construction: while a body dissolves both sets hold it, and the frame its actor is
     // despawned both sets lose it.
@@ -770,7 +787,7 @@ pub(crate) fn sync_battle_actors(
     let live: HashSet<(&str, &str)> = battle
         .combatants
         .iter()
-        .filter(|c| c.hp > 0 || dissolving.contains(c.id.as_str()))
+        .filter(|c| c.is_player || c.hp > 0 || dissolving.contains(c.id.as_str()))
         .map(|c| (c.id.as_str(), class_of(c)))
         .collect();
     let have: HashSet<(&str, &str)> =
@@ -3446,7 +3463,7 @@ fn status_icon_left(glyph: &str) -> f32 {
     STATUS_BADGE / 2.0 - STATUS_BADGE_BORDER - status_icon_ink(glyph) / 2.0
 }
 
-fn status_effects(statuses: &[String]) -> Vec<(&'static str, Color, &'static str)> {
+pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, Color, &'static str)> {
     let has = |name: &str| statuses.iter().any(|s| s == name);
     let num = |p: &str| {
         statuses
@@ -3473,6 +3490,9 @@ fn status_effects(statuses: &[String]) -> Vec<(&'static str, Color, &'static str
     // next turn, and a tempo effect nothing draws is a tempo effect nobody believes in.
     if has("braced") {
         v.push(("\u{f18be}", Color::srgb(0.75, 0.86, 1.0), "Braced")); // md-shield_sword
+    }
+    if has("steadied") {
+        v.push(("\u{f060c}", Color::srgb(0.75, 0.95, 0.8), "Steadied"));
     }
     // A creature that webbed or chilled you SLOWED you, and nothing said so — the gauge
     // just crawled. A snail is the one icon everybody already reads as "slowed".
@@ -4537,30 +4557,12 @@ impl BattleOpening {
         self.age = 0.0;
     }
 
-    /// The headline, the line under it, and the colour all three are spoken in.
-    ///
-    /// The subtitle is not decoration: it is the only place the game says what the
-    /// opening COST or BOUGHT. "AMBUSHED!" alone is mood.
-    pub(crate) fn card(&self) -> Option<(&'static str, &'static str, Color)> {
+    /// One word and its colour. The turn-order bar above it already shows who goes first.
+    pub(crate) fn card(&self) -> Option<(&'static str, Color)> {
         match self.kind? {
-            "ambush" => Some((
-                "AMBUSHED!",
-                "It hunted you down \u{2014} the creatures move first.",
-                Color::srgb(1.0, 0.36, 0.3),
-            )),
-            "surprise" => Some((
-                "SURPRISE!",
-                "You chose the moment \u{2014} your heroes move first.",
-                Color::srgb(0.62, 0.98, 0.55),
-            )),
-            // The ordinary bell: neither side got the drop, so the subtitle says what the
-            // held beat is FOR rather than what it cost — read the line in front of you,
-            // because everyone is charging from where the roll put them.
-            "rolled" => Some((
-                "FIGHT!",
-                "Nobody got the drop \u{2014} everyone charges from where they rolled.",
-                glass::TITLE,
-            )),
+            "ambush" => Some(("AMBUSHED!", Color::srgb(1.0, 0.36, 0.3))),
+            "surprise" => Some(("SURPRISE!", Color::srgb(0.62, 0.98, 0.55))),
+            "rolled" => Some(("FIGHT!", glass::TITLE)),
             _ => None,
         }
     }
@@ -4594,7 +4596,7 @@ pub(crate) fn render_opening_card(
     for e in &existing {
         commands.entity(e).despawn();
     }
-    let Some((head, sub, col)) = open.card() else { return };
+    let Some((head, col)) = open.card() else { return };
     let ttl = feel.opening_ttl.max(0.01);
     open.age += time.delta_secs();
     if open.age >= ttl {
@@ -4653,11 +4655,6 @@ pub(crate) fn render_opening_card(
                     TextFont { font_size: FontSize::Px(38.0 * punch), ..default() },
                     TextColor(fade(col)),
                 ));
-                p.spawn((
-                    Text::new(sub),
-                    TextFont { font_size: FontSize::Px(15.0), ..default() },
-                    TextColor(fade(Color::srgb(0.88, 0.92, 1.0))),
-                ));
             });
         });
 }
@@ -4679,23 +4676,10 @@ mod opening_card_tests {
         q.iter(app.world()).map(|t| t.0.clone()).collect()
     }
 
-    /// Both arms say what happened AND what it cost or bought. A headline on its own is
-    /// mood: the mechanic — you lost a round, you gained one — is the whole news.
     #[test]
-    fn an_ambush_and_a_surprise_each_say_what_it_means() {
-        for (kind, head, mover) in [
-            ("ambush", "AMBUSHED!", "creatures"),
-            ("surprise", "SURPRISE!", "heroes"),
-        ] {
-            let lines = card_lines(kind, crate::feel::BattleFeel::default());
-            assert!(
-                lines.iter().any(|l| l.contains(head)),
-                "{kind} drew no headline: {lines:?}"
-            );
-            assert!(
-                lines.iter().any(|l| l.contains(mover) && l.contains("first")),
-                "{kind} never said who moves first: {lines:?}"
-            );
+    fn the_opening_card_is_one_word() {
+        for (kind, head) in [("ambush", "AMBUSHED!"), ("surprise", "SURPRISE!"), ("rolled", "FIGHT!")] {
+            assert_eq!(card_lines(kind, crate::feel::BattleFeel::default()), vec![head.to_string()]);
         }
     }
 
@@ -4711,8 +4695,7 @@ mod opening_card_tests {
     ///
     /// The wallpaper risk is answered by loudness rather than by silence: AMBUSHED! and
     /// SURPRISE! are alarm-coloured (red and green) because they cost or bought you a
-    /// round, while FIGHT! wears the ordinary title gold and tells you what the pause is
-    /// for. An unknown word lands on the ordinary card too — a fight that opened some way
+    /// round, while FIGHT! wears the ordinary title gold. An unknown word lands on the ordinary card too — a fight that opened some way
     /// this client has never heard of still started.
     #[test]
     fn every_opening_fills_the_beat_it_is_held_for() {

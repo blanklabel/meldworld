@@ -212,6 +212,40 @@ pub(crate) fn xp_bar(p: &mut ChildSpawnerCommands, h: &HeroLine, gained: i64) {
     });
 }
 
+fn hp_bar(p: &mut ChildSpawnerCommands, h: &HeroLine) {
+    let left = (h.hp as f32 / h.max_hp.max(1) as f32).clamp(0.0, 1.0);
+    let color = match left {
+        l if l > 0.6 => glass::GOOD,
+        l if l > 0.3 => glass::WARN,
+        _ => Color::srgb(0.95, 0.36, 0.32),
+    };
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(8.0),
+        ..default()
+    })
+    .with_children(|row| {
+        row.spawn((
+            Node {
+                flex_grow: 1.0,
+                height: Val::Px(8.0),
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(XP_TRACK),
+        ))
+        .with_children(|bar| {
+            bar.spawn((
+                Node { width: Val::Percent(left * 100.0), height: Val::Percent(100.0), ..default() },
+                BackgroundColor(color),
+            ));
+        });
+        row.spawn(glass::text(format!("{}/{}", h.hp.max(0), h.max_hp), 13.0, color));
+    });
+}
+
 /// What a hero just earned, while it is still news.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Gain {
@@ -379,12 +413,14 @@ pub(crate) fn render_party_strip(
         .enumerate()
         .map(|(i, h)| {
             format!(
-                "{}|{}|{}|{}|{}|{:?};",
+                "{}|{}|{}|{}|{}/{}|{:?}|{:?};",
                 h.name,
                 h.level,
                 h.xp,
                 h.xp_to_next,
-                h.hp <= 0,
+                h.hp,
+                h.max_hp,
+                h.afflictions,
                 gains.of(i).map(|g| (g.xp, g.levelled))
             )
         })
@@ -457,6 +493,22 @@ pub(crate) fn render_party_strip(
                                 right.spawn(glass::text(format!("Lv {}", h.level), 15.0, color));
                             });
                         });
+                        hp_bar(hero, h);
+                        let ails = crate::battle::status_effects(&h.afflictions);
+                        if !down && !h.afflictions.is_empty() {
+                            hero.spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(6.0),
+                                ..default()
+                            })
+                            .with_children(|row| {
+                                for (glyph, color, _) in &ails {
+                                    row.spawn(glass::text(*glyph, 14.0, *color));
+                                }
+                                row.spawn(glass::text(h.condition_label(), 13.0, glass::WARN));
+                            });
+                        }
                         xp_bar(hero, h, gain.map_or(0, |g| g.xp));
                     });
             }
@@ -582,6 +634,29 @@ mod tests {
         let done = [hunt("Boar Cull", 5, true, true)];
         let f = GoalFacts { hunts: &done, ..facts(&party) };
         assert_eq!(goal_line(&f).unwrap(), "Hunt done: claim Boar Cull at the Bounty Board");
+    }
+
+    #[test]
+    fn the_party_card_shows_health_and_what_has_hold_of_a_hero() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Overlay>();
+        app.init_resource::<XpGains>();
+        let mut mara = hero("Mara", "hunter", 3, 0, 31);
+        app.insert_resource(PartyRoster { heroes: vec![mara.clone()], ..default() });
+        app.add_systems(Update, render_party_strip);
+        let words = |app: &mut App| {
+            app.update();
+            let mut q = app.world_mut().query::<&Text>();
+            q.iter(app.world()).map(|t| t.0.clone()).collect::<Vec<_>>()
+        };
+        let fine = words(&mut app);
+        assert!(fine.contains(&"31/40".to_string()) && !fine.contains(&"Poison".to_string()), "{fine:?}");
+        mara.hp = 12;
+        mara.afflictions = vec!["poison".into()];
+        app.world_mut().resource_mut::<PartyRoster>().heroes = vec![mara];
+        let hurt = words(&mut app);
+        assert!(hurt.contains(&"12/40".to_string()) && hurt.contains(&"Poison".to_string()), "{hurt:?}");
     }
 
     #[test]

@@ -794,6 +794,12 @@ fn main() {
             PostUpdate,
             size_delve_figures.before(bevy::transform::TransformSystems::Propagate),
         )
+        .add_systems(
+            PostUpdate,
+            battle::lay_down_the_fallen
+                .before(bevy::transform::TransformSystems::Propagate)
+                .run_if(in_state(Screen::Battle)),
+        )
         // The Shift's debris. Ungated by screen on purpose: a landing can arrive while the
         // party is in a fight or a dungeon, and an emitter that was never spawned because
         // the queue was drained on the wrong screen is a Shift that happened to nobody.
@@ -2457,6 +2463,16 @@ struct Hit {
     /// would draw at the identical anchor and overstrike into noise.
     stack: u8,
 }
+impl HitFx {
+    /// Say why an order was turned down, over the hero it was given to. The map's notice
+    /// line is not drawn in a fight, so a refusal there looked like a dead key.
+    fn refused(&mut self, battle: &BattleData, why: String) {
+        let Some(hero) = battle.acting.iter().min().or(battle.your_ids.first()) else { return };
+        self.callouts.retain(|c| c.combatant_id != *hero);
+        self.callouts.push(Callout { combatant_id: hero.clone(), text: why, age: 0.0, ttl: 2.2, flashing: false });
+    }
+}
+
 /// A monster's ability shout bubble (see `HitFx::callouts`).
 struct Callout {
     /// Who shouted. One bubble per speaker, and the row it draws on comes from its
@@ -3600,6 +3616,17 @@ mod potion_menu_tests {
     /// server checks the same pouch, so sourcing this from the Party Inventory would
     /// build a menu out of rows that are guaranteed to be refused — and it would say the
     /// opposite of the rule the two containers exist to express.
+    #[test]
+    fn a_refused_order_says_why_over_the_hero_it_was_given_to() {
+        let mut b = BattleData { your_ids: vec!["h0".into(), "h1".into()], ..default() };
+        b.acting.insert("h1".into());
+        let mut fx = HitFx::default();
+        fx.refused(&b, "no".into());
+        fx.refused(&b, "still no".into());
+        let said: Vec<_> = fx.callouts.iter().map(|c| (c.combatant_id.as_str(), c.text.as_str())).collect();
+        assert_eq!(said, [("h1", "still no")]);
+    }
+
     #[test]
     fn the_battle_items_page_reads_the_acting_heros_pouch_not_the_party_inventory() {
         let bp = RunBackpack {

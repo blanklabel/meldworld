@@ -89,6 +89,7 @@ fn word_cue(word: &str, friendly: bool) -> Option<Cue> {
         "combo" => Cue::BigCall,
         // Told by the fight ending, by the revive beside it, by every single attack.
         "fled" | "revived" | "adrenaline" => return None,
+        "steadied" => Cue::Boon,
         _ if friendly => Cue::Boon,
         _ => Cue::AilBind,
     })

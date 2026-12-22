@@ -34,7 +34,7 @@ boss_tiers = [
 ]
 
 [legend]
-# one monster on the map to a spot; the number is how many fight
+# a pack to a spot; the number is how many stand and fight
 w = "spawn * 2"
 p = "spawn * 3"
 c = "chest *"

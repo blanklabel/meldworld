@@ -1043,7 +1043,7 @@ mod descent_seed_tests {
         d.def()
             .placements
             .iter()
-            .filter_map(|p| dungeon_chest_reward(d, &balance, &p.id, pid))
+            .filter_map(|p| dungeon_chest_reward(d, &balance, &p.id, pid, &[]))
             .map(|r| format!("{:?}", r.rolled))
             .collect()
     }
@@ -2071,6 +2071,11 @@ struct WorldActor {
     /// pure (no wall-clock), so this lives here and is passed into `check_touch` as an
     /// exclusion set rather than being computed inside the arena.
     battle_immune_until: HashMap<String, u64>,
+    /// Who won a fight and has not walked since. The results and level-up cards outlast any
+    /// short grace, and a fight that starts under them is one the player never sees.
+    reading_results: HashSet<String>,
+    /// Whose heroes have mended on the walk since their screen was last told.
+    mended: HashSet<String>,
     /// player_id -> the quarry of every hunt they are still working (AD-4), mirrored in
     /// from the Router's session board so the snapshot can force-include and mark it.
     quarry: HashMap<String, Vec<QuarryTarget>>,
@@ -2806,8 +2811,27 @@ fn dungeon_chest_reward(
     balance: &Balance,
     chest_id: &str,
     pid: &str,
+    party: &[&str],
 ) -> Option<meld_dungeon_run::ChestReward> {
-    d.resolve_chest(chest_id, balance, DUNGEON_CHEST_RICHNESS, 1.0, d.chest_seed(chest_id, pid))
+    d.resolve_chest_for(chest_id, balance, DUNGEON_CHEST_RICHNESS, 1.0, d.chest_seed(chest_id, pid), party)
+}
+
+/// Where the `nth` of a pack's `n` bodies stands: the first where the pack is, the others
+/// a step off it, drawn in where a wall is in the way.
+fn beside_the_lead(d: &meld_dungeon_run::DungeonInstance, floor: usize, at: Position, nth: usize, n: usize) -> Position {
+    if nth == 0 {
+        return at;
+    }
+    let a = std::f64::consts::TAU * (nth - 1) as f64 / (n - 1) as f64 + 0.35;
+    [1.0, 0.7, 0.4]
+        .map(|r| Position::new(at.x + r * a.cos(), at.y + r * a.sin()))
+        .into_iter()
+        .find(|p| d.walkable(floor, *p))
+        .unwrap_or(at)
+}
+
+fn party_keys(party_classes: &HashMap<String, Vec<CharacterClass>>, pid: &str) -> Vec<&'static str> {
+    party_classes.get(pid).map(|c| c.iter().map(|c| meld_run::class_key(*c)).collect()).unwrap_or_default()
 }
 
 /// The `:weak:<types>` marker a Hunter reads over a delve boss (`CL-4`): every damage type its
@@ -4938,7 +4962,7 @@ impl WorldActor {
                                 // CL-4: a Shifter checks the weight. The roll is the one
                                 // opening it will make for THIS player, so it is exact.
                                 if def.delve && perks.shifter_item_sense && !opened {
-                                    let gear = dungeon_chest_reward(d, &self.balance, id, pid)
+                                    let gear = dungeon_chest_reward(d, &self.balance, id, pid, &party_keys(&self.party_classes, pid))
                                         .and_then(|r| r.rolled)
                                         .and_then(|l| l.gear)
                                         .map_or_else(|| "none".to_string(), |g| g.rarity);
@@ -5011,18 +5035,8 @@ impl WorldActor {
                                     kinds.dedup();
                                     format!(":group:{n}:kinds:{}", kinds.join(","))
                                 });
-                                // A delve shows one monster for the whole group: its
-                                // strongest, so the level on its plate promises no less
-                                // than the fight holds.
-                                let drawn = if def.delve {
-                                    let lead = (0..n)
-                                        .max_by_key(|&i| d.creature_level(floor, id, i))
-                                        .unwrap_or(0);
-                                    lead..lead + 1
-                                } else {
-                                    0..n
-                                };
-                                for i in drawn {
+                                let lead = (0..n).max_by_key(|&i| d.creature_level(floor, id, i)).unwrap_or(0);
+                                for i in 0..n {
                                     let kind = meld_world::dungeon_creature_kind(
                                         def.floor_biome(floor),
                                         d.roster_index(id, i),
@@ -5032,17 +5046,18 @@ impl WorldActor {
                                     // ONE creature, which is the whole fact the party
                                     // needs before deciding to walk in. The fight still
                                     // triggers off the cell, so this is presentation.
-                                    let a = std::f64::consts::TAU * i as f64 / n as f64;
-                                    let r = if n > 1 && !def.delve { 0.30 } else { 0.0 };
-                                    let at = Position::new(
-                                        pos.x + r * a.cos(),
-                                        pos.y + r * a.sin(),
-                                    );
+                                    let at = if def.delve {
+                                        beside_the_lead(d, floor, pos, (i + n - lead) % n, n)
+                                    } else {
+                                        let a = std::f64::consts::TAU * i as f64 / n as f64;
+                                        let r = if n > 1 { 0.30 } else { 0.0 };
+                                        Position::new(pos.x + r * a.cos(), pos.y + r * a.sin())
+                                    };
                                     let mut tag = format!("mob:{kind}:hostile");
                                     if pinned {
                                         tag.push_str(":held");
                                     }
-                                    if let Some(g) = &group {
+                                    if let Some(g) = group.as_ref().filter(|_| i == lead) {
                                         tag.push_str(g);
                                     }
                                     let mut body = dungeon_prop(format!("dspawn-{id}-{i}"), at, &tag);
@@ -5397,9 +5412,29 @@ impl WorldActor {
             let Some(hps) = self.hero_hp.get_mut(&plan.player_id) else {
                 continue;
             };
+            let before = hps.clone();
             pour_regen(hps, &plan.caps, Some(&plan.healers), own_budget);
             pour_regen(hps, &plan.caps, None, field_budget);
+            if *hps != before {
+                self.mended.insert(plan.player_id);
+            }
         }
+    }
+
+    /// Tell everyone who mended on the walk, once every `mend_report_ms`: a deep healer
+    /// gains HP on every tick and a roster is too big to send that often.
+    fn report_mending(&mut self) -> Vec<Outgoing> {
+        let every = self.balance.world.mend_report_ms.div_ceil(self.balance.battle.tick_ms.max(1)).max(1);
+        if self.mended.is_empty() || !self.tick_count.is_multiple_of(every) {
+            return Vec::new();
+        }
+        std::mem::take(&mut self.mended)
+            .iter()
+            .map(|pid| {
+                let (synergies, combos) = self.party_depth(pid);
+                out_msg(pid, &wr::Party { heroes: self.party_views(pid), synergies, combos, abilities: Vec::new() })
+            })
+            .collect()
     }
 
     /// The regen a live alembic is pouring over this player right now. A field is a
@@ -5918,6 +5953,7 @@ impl WorldActor {
                 })
                 .collect(),
         };
+        meld_world::stand_together(&mut enemies);
         for m in &mut enemies {
             m.wasting = boss_wasting;
             m.trial = boss_kind.is_some() && in_delve.is_some() && mark.is_none() && !boss_wasting;
@@ -7989,6 +8025,8 @@ impl GameState {
                     .unwrap_or_default(),
                 edges: HashMap::new(),
                 battle_immune_until: HashMap::new(),
+                reading_results: HashSet::new(),
+                mended: HashSet::new(),
                 last_save_tick: restored.as_ref().map(|s| s.tick_count as u64).unwrap_or(0),
                 // Built because somebody is diving into it right now.
                 empty_since: None,
@@ -9110,6 +9148,10 @@ impl WorldActor {
                 )
             }
         };
+        if self.reading_results.remove(player_id) {
+            self.battle_immune_until
+                .insert(player_id.to_string(), now_ms() + self.balance.world.battle_reentry_grace_ms);
+        }
         // DG-3b: a player inside a dungeon moves within that space (its own
         // walkability, stairs, exit) — never the overworld arena. The no-world
         // guard is hoisted to the router, so `self` is the live world here.
@@ -12877,7 +12919,7 @@ impl WorldActor {
             if !d.chest_openable(&chest_id) {
                 return (vec![error(pid, ErrorCode::InvalidState, "The vault is sealed — defeat the boss first.", Some(seq))], Vec::new());
             }
-            dungeon_chest_reward(d, &balance, &chest_id, pid)
+            dungeon_chest_reward(d, &balance, &chest_id, pid, &party_keys(&self.party_classes, pid))
         };
         let Some(reward) = reward else {
             return (vec![error(pid, ErrorCode::NotFound, "No such dungeon chest.", Some(seq))], Vec::new());
@@ -13419,8 +13461,9 @@ impl WorldActor {
         }
         self.prof.lap(&mut mark, "marks+terrain+entrances");
         // Resonant "Overworld Regen": top up carried hero HP while walking (feeds
-        // the next fight's starting HP). Server-authoritative; emits no messages.
+        // the next fight's starting HP).
         self.apply_overworld_regen(dt);
+        out.extend(self.report_mending());
 
         // Ground loot dropped by creature-vs-creature kills, auto-collected by any
         // roaming player who walks over it.
@@ -14769,9 +14812,10 @@ impl WorldActor {
                 }
                 // A nearby second monster shouldn't be able to pull the party straight
                 // into another fight while the victory/loot summary is still on screen.
-                let reentry_until = now_ms() + balance.world.battle_reentry_grace_ms;
+                let reentry_until = now_ms() + balance.world.battle_results_hold_ms;
                 for pid in &members {
                     inst.battle_immune_until.insert(pid.clone(), reentry_until);
+                    inst.reading_results.insert(pid.clone());
                 }
                 // Build per-member ended (own loot) + backpack update.
                 let runs_snapshot: Vec<(String, i32, i64)> = inst
@@ -14806,12 +14850,13 @@ impl WorldActor {
                     })
                     .fold(delve_pay.map_or(1.0, |p| p.loot_mult), f64::max);
                 for (pid, run_level, _xp) in &runs_snapshot {
-                    let loot = meld_world::roll_creature_loot(
+                    let loot = meld_world::roll_party_loot(
                         &balance,
                         loot_distance,
                         monster_count,
                         loot_mult,
                         inst.arena.seed ^ hash_str(pid) ^ now_ms(),
+                        &party_keys(&inst.party_classes, pid),
                     );
                     let loot_item = ItemStack {
                         item_id: Uuid::now_v7().to_string(),
@@ -15931,6 +15976,24 @@ mod crafter_perk_tests {
     /// A Resonant's walking regen tends only Resonants. Poured over the party it mended
     /// every wound between fights, so the best healer in the game never had to heal.
     #[test]
+    fn a_healer_mending_on_the_walk_is_seen_to_mend() {
+        let (mut w, _rx) = super::shifting_lands_tests::world(1_000_000, 1);
+        w.run.add_party(vec![("p1".into(), "p1".into(), CharacterClass::Resonant, "r1".into())]);
+        w.arena.add_avatar("p1".into(), 5.0);
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Resonant]);
+        w.hero_hp.insert("p1".into(), vec![5]);
+        w.tick_count = 0;
+        assert!(w.report_mending().is_empty(), "news of nothing");
+        w.apply_overworld_regen(10.0);
+        let out = w.report_mending();
+        assert_eq!((out.len(), out[0].msg_type), (1, wr::Party::TYPE));
+        let said: serde_json::Value = serde_json::from_str(out[0].payload.get()).unwrap();
+        let hp = said["heroes"][0]["hp"].as_i64().expect("hp");
+        assert!(hp > 5, "still {hp}");
+        assert!(w.report_mending().is_empty(), "said twice");
+    }
+
+    #[test]
     fn walking_regen_tends_only_the_healer() {
         let caps = [40, 40, 40];
         let healers = [2usize];
@@ -16332,6 +16395,8 @@ mod shifting_lands_tests {
             edges: HashMap::new(),
             skill_levels: HashMap::new(),
             battle_immune_until: HashMap::new(),
+            reading_results: HashSet::new(),
+                mended: HashSet::new(),
             quarry: HashMap::new(),
             bounties: HashMap::new(),
             marks_placed: std::collections::HashSet::new(),
@@ -19170,6 +19235,30 @@ mod delve_tests {
         assert!(said.contains("trial_over") && !said.contains("trial_missed"), "{said}");
     }
 
+    #[test]
+    fn nothing_starts_a_fight_with_a_winner_still_reading_the_results() {
+        let (mut w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let step = |x: f64| {
+            serde_json::from_value(serde_json::json!({
+                "type": "movement.move_intent", "seq": 1, "ts": 0,
+                "payload": { "move_dir": { "x": x, "y": 0.0 }, "input_seq": 1, "client_pos": { "x": 0.0, "y": 0.0 } }
+            }))
+            .expect("a step")
+        };
+        walk_up_to(&mut w, key, 0, x, y);
+        let won = w.battles[0].battle_id.clone();
+        let _ = w.handle_battle_end(&won, BattleOutcome::Victory);
+        assert!(w.battles.is_empty());
+        let left = |w: &WorldActor| w.battle_immune_until["p1"].saturating_sub(now_ms());
+        assert!(left(&w) > w.balance.world.battle_reentry_grace_ms, "the cards can outlast this");
+        let _ = w.handle_move("p1", step(-1.0));
+        assert!(left(&w) <= w.balance.world.battle_reentry_grace_ms, "walking off did not start the grace");
+        let until = w.battle_immune_until["p1"];
+        let _ = w.handle_move("p1", step(-1.0));
+        assert_eq!(w.battle_immune_until["p1"], until, "every step bought more grace");
+    }
+
     /// The grace can run out on a hero standing still.
     #[test]
     fn a_boss_is_met_standing_still_once_the_grace_runs_out() {
@@ -19470,7 +19559,7 @@ mod delve_tests {
             let mut seeds = std::collections::BTreeMap::new();
             for seed in 0..4000 {
                 w.dungeons.get_mut(&key).unwrap().descent_seed = seed;
-                let reward = dungeon_chest_reward(&w.dungeons[&key], &w.balance, id, "p1").expect("a chest");
+                let reward = dungeon_chest_reward(&w.dungeons[&key], &w.balance, id, "p1", &party_keys(&w.party_classes, "p1")).expect("a chest");
                 let rarity = reward.rolled.and_then(|l| l.gear).map_or_else(|| "none".to_string(), |g| g.rarity);
                 seeds.entry(rarity).or_insert(seed);
             }
@@ -19923,7 +20012,13 @@ mod delve_tests {
         w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
         let seen = w.dungeon_snapshot("p1", key, 0, 0);
         let seen = seen.payload.get();
-        assert_eq!(seen.matches(&format!("dspawn-{id}-")).count(), 1, "one on the map");
+        assert_eq!(seen.matches(&format!("dspawn-{id}-")).count(), count, "all of them on the map");
+        let bodies: Vec<_> = (0..count).map(|nth| beside_the_lead(&w.dungeons[&key], 0, body, nth, count)).collect();
+        for (i, a) in bodies.iter().enumerate() {
+            assert!(w.dungeons[&key].walkable(0, *a), "standing in a wall");
+            assert!(a.distance_to(&body) <= 1.01, "strayed from the group");
+            assert!(bodies[..i].iter().all(|b| a.distance_to(b) > 0.3), "drawn as one body");
+        }
         walk_up_to(&mut w, key, 0, x, y);
         let pay = w.battles.first().and_then(|b| b.dungeon.as_ref()).and_then(|d| d.pay);
         assert_eq!(pay.expect("a delve fight").count as usize, count, "all of them fight");

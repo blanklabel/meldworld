@@ -503,7 +503,8 @@ pub(crate) fn pump_net(
                     opening_card.raise(&opening);
                 }
                 reset_menu(&mut menu);
-                if *state.get() != Screen::Battle {
+                let over_results = crate::overlays::a_new_fight_begins(report, &mut announce.levelup);
+                if *state.get() != Screen::Battle || over_results {
                     next.set(Screen::Battle);
                 }
             }
@@ -1131,6 +1132,9 @@ pub(crate) fn pump_net(
                     // In a run, a refusal has to be VISIBLE: the player pressed a key
                     // and is owed a reason. The server's own wording is the message.
                     notice.say(message.clone(), clock.elapsed_secs_f64());
+                    if *state.get() == Screen::Battle {
+                        hitfx.refused(&battle, message);
+                    }
                 }
             }
             ServerMsg::Disconnected => {

@@ -1072,7 +1072,7 @@ pub fn roll_chest_loot(
     seed: u64,
     promised: Insurance,
 ) -> CreatureLoot {
-    roll_loot(balance, distance, monster_count, 1.0, seed, Some(promised))
+    roll_loot(balance, distance, monster_count, 1.0, seed, Some(promised), &[])
 }
 
 /// The weapon in the guided dive's starter chest: a common main-hand piece one of `classes`
@@ -1092,7 +1092,7 @@ pub fn starter_gear(
     // `Insured` is only how the roll is made to yield a piece; the tier is set below.
     let mut gear = (0..2000u64)
         .filter_map(|i| {
-            roll_loot(balance, distance, 1, 1.0, seed.wrapping_add(i), Some(Insurance::Insured))
+            roll_loot(balance, distance, 1, 1.0, seed.wrapping_add(i), Some(Insurance::Insured), &[])
                 .gear
         })
         .find(|g| {
@@ -1112,7 +1112,20 @@ pub fn roll_creature_loot(
     loot_mult: f64,
     seed: u64,
 ) -> CreatureLoot {
-    roll_loot(balance, distance, monster_count, loot_mult, seed, None)
+    roll_loot(balance, distance, monster_count, loot_mult, seed, None, &[])
+}
+
+/// Most of the gear is for one of `party` (class keys); the rest stays open, so a haul can
+/// still hold a reason to field somebody new.
+pub fn roll_party_loot(
+    balance: &Balance,
+    distance: i64,
+    monster_count: i32,
+    loot_mult: f64,
+    seed: u64,
+    party: &[&str],
+) -> CreatureLoot {
+    roll_loot(balance, distance, monster_count, loot_mult, seed, None, party)
 }
 
 fn roll_loot(
@@ -1122,6 +1135,7 @@ fn roll_loot(
     loot_mult: f64,
     seed: u64,
     promised: Option<Insurance>,
+    party: &[&str],
 ) -> CreatureLoot {
     let mut rng = Rng(seed);
     let sc = Scaling::new(balance);
@@ -1163,12 +1177,17 @@ fn roll_loot(
         let mut slot =
             ["main_hand", "off_hand", "head", "chest", "legs", "accessory"][rng.below(6)];
         // Every drop belongs to one of the FIELDABLE classes (no class-agnostic gear) —
-        // picked independent of the party's actual composition, like any other loot roll;
         // a hero can only wear/benefit from gear that matches their own class (enforced
         // server-side at equip/battle time). Which is exactly why the pool may only ever
         // hold classes somebody can play: a drop for a class with no kit is loot nobody in
         // the game can use.
-        let class_key = CLASS_KEYS[rng.below(CLASS_KEYS.len())];
+        let mut class_key = CLASS_KEYS[rng.below(CLASS_KEYS.len())];
+        // Its own stream, so a roll with no party to suit is the roll it always was.
+        let mut suits = Rng(seed ^ 0x5_0175_9A27);
+        if !party.is_empty() && suits.unit() < l.party_gear_share {
+            let wanted = party[suits.below(party.len())];
+            class_key = CLASS_KEYS.into_iter().find(|k| *k == wanted).unwrap_or(class_key);
+        }
         // GR-5: the drop's family/weight come from the class it belongs to, so a
         // Resonant drop is a stave and an Phoenix Guard drop is plate. A two-handed
         // class has no off-hand to fill, so an off_hand roll becomes its main
@@ -1984,6 +2003,20 @@ pub struct MonsterSpawn {
     wander_wait: f64,
     /// Per-creature PRNG state for deterministic wander.
     rng: u64,
+}
+
+/// Make a dungeon room's creatures one side. Every biome's roster pairs two lineages that
+/// hate each other so the overworld has skirmishes; behind a door that had each group
+/// killing itself in front of the party. Only a body at war with the group changes lineage,
+/// since what it IS decides what a Phoenix Guard does to it.
+pub fn stand_together(group: &mut [MonsterSpawn]) {
+    for i in 1..group.len() {
+        let (before, rest) = group.split_at_mut(i);
+        let m = &mut rest[0];
+        if before.iter().any(|o| creatures_at_odds(&m.faction, &m.monster_kind, &o.faction, &o.monster_kind)) {
+            m.faction = before[0].faction.clone();
+        }
+    }
 }
 
 /// Which creature the `index`-th body of a `DG-10` dungeon room spawn IS.
@@ -11670,6 +11703,51 @@ mod tests {
                     built.monster_kind
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_dungeon_group_never_fights_itself() {
+        let b = Balance::load_default().unwrap();
+        let at_odds = |g: &[MonsterSpawn]| {
+            g.iter().any(|m| {
+                g.iter().any(|o| creatures_at_odds(&m.faction, &m.monster_kind, &o.faction, &o.monster_kind))
+            })
+        };
+        let mut feuds = 0;
+        for biome in [
+            "forest", "desert", "tundra", "ashfall", "mire", "amber_wood", "seized_engine",
+            "nestiphian_cradle", "hearth_plains", "seraphic_oubliette",
+        ] {
+            for first in 0..8usize {
+                let mut group: Vec<_> = (first..first + 6)
+                    .map(|i| MonsterSpawn::dungeon_creature(&b, format!("e{i}"), biome, 300, i, 42))
+                    .collect();
+                let born: Vec<String> = group.iter().map(|m| m.faction.clone()).collect();
+                feuds += usize::from(at_odds(&group));
+                stand_together(&mut group);
+                assert!(!at_odds(&group), "{biome} from {first}: {born:?}");
+                assert_eq!(group[0].faction, born[0], "the first body sets the side");
+            }
+        }
+        assert!(feuds > 0, "the rosters no longer mix enemies, so this holds nothing");
+    }
+
+    #[test]
+    fn most_gear_a_party_finds_is_for_the_party() {
+        let b = Balance::load_default().unwrap();
+        let share = |party: &[&str]| {
+            let gear: Vec<_> =
+                (0..4000u64).filter_map(|s| roll_party_loot(&b, 400, 1, 3.0, s, party).gear).collect();
+            assert!(gear.len() > 500);
+            gear.iter().filter(|g| party.contains(&g.class_key.as_str())).count() as f64 / gear.len() as f64
+        };
+        for party in [&["explorer"][..], &["explorer", "resonant"], &["hunter", "psyker", "resonant", "shifter"]] {
+            let got = share(party);
+            assert!(got > b.loot.party_gear_share && got < 1.0, "{party:?}: {got}");
+        }
+        for s in 0..200u64 {
+            assert_eq!(roll_party_loot(&b, 400, 1, 3.0, s, &[]), roll_creature_loot(&b, 400, 1, 3.0, s));
         }
     }
 

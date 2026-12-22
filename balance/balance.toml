@@ -26,6 +26,9 @@ battle_reentry_grace_ms = 5000   # after winning/losing/fleeing a fight, how lon
                                   # player is immune to being touched into a new one —
                                   # covers the victory/loot summary and gives a fled
                                   # player a real window to walk away [TUNABLE]
+battle_results_hold_ms = 60000   # after a WIN, nothing touches a player until they walk (then
+                                  # the grace above starts), or until this runs out [TUNABLE]
+mend_report_ms = 500             # how often a party mending on the walk is told [TUNABLE]
 # SC-3 — how many divers one WORLD holds at once. Worlds are capped and scale is MANY
 # worlds (CANON §W1): a world holds unique player structures, so a full one can never be
 # auto-forked the way a stateless instance could. ⚠️ CANON says a full world QUEUES; there
@@ -343,6 +346,10 @@ stagger_turn_fraction = 1.0
 pinned_ticks_min = 3             # ~0.3s: a blow that found the weakness but barely landed
 pinned_ticks_max = 10            # ~1.0s, still inside the guard below
 pinned_hp_fraction_full = 0.25   # a blow taking this much of max HP holds for the full max
+# The other half of that rule: a blow that finds what its target RESISTS speeds it up for a
+# moment, hero or creature. Being hit again extends it and never stacks it. [TUNABLE]
+resist_haste_mult = 1.25
+resist_haste_ticks = 20          # 2s
 # ⚠️ **ONE GUARD COVERS BOTH, and it has to stay WIDER than `pinned_ticks_max`.** Gauge denial
 # in this engine composed into a 464-hero-turn lock once; these are small and frequent, which
 # is the same bug from the other direction. The guard is what bounds four heroes branded into
@@ -822,6 +829,10 @@ chits_jitter = 0.35
 material_per_creature = 1.0
 material_qty_per_tier = 0.2
 gear_drop_chance = 0.35
+# The share of gear drops made for a class in the finder's own party; the rest are any class.
+# Every drop belongs to one class of ten, so at 0 a lone hero can wear one piece in ten.
+# [TUNABLE]
+party_gear_share = 0.7
 # GR-8: the gear chance RAMPS from `gear_ramp_start_mult` of `gear_drop_chance` at
 # `gear_ramp_start_distance` to all of it at `world_scaling.red_chest_floor_distance`.
 # A flat cutoff at the floor cannot work here, because the two tunables that meet at
