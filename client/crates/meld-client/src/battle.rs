@@ -259,7 +259,7 @@ pub(crate) struct ActiveTurnArrow {
 #[derive(Component)]
 pub(crate) struct SpriteQuad {
     pub(crate) id: String,
-    mat: Handle<StandardMaterial>,
+    pub(crate) mat: Handle<StandardMaterial>,
     /// The body's own colour. Read by the death burst so a felled creature comes apart in
     /// the colour it was, rather than in one generic ash for the whole bestiary.
     pub(crate) base: Color,
@@ -531,12 +531,14 @@ pub(crate) fn spawn_enemy_actor(
     let boss_key = c.statuses.iter().find_map(|s| s.strip_prefix("boss:"));
     let boss_frames = boss_key.and_then(|k| wa.boss_frames(k));
     let h = if boss_frames.is_some() { h * 1.5 } else { h };
+    let summoned = crate::boss_words::summoned_look(wa, &c.name);
+    let h = h * summoned.as_ref().map_or(1.0, |s| s.2);
     // An ordinary creature with an installed sprite set is animated here too, and a
     // pack's LEADER draws from its own art rather than being a scaled-up copy of the
     // rank and file standing beside it. Only
     // reached when this is not a named boss: a boss overlays a host creature, and its own
     // set has to win over the host species'.
-    let creature_frames = if boss_frames.is_some() {
+    let creature_frames = if boss_frames.is_some() || summoned.is_some() {
         None
     } else {
         let kind = crate::overworld::creature_kind(&c.name);
@@ -557,6 +559,7 @@ pub(crate) fn spawn_enemy_actor(
             .and_then(|n| n.parse::<u8>().ok())
             .unwrap_or(0),
     );
+    let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
     // The gem hovers just above the sprite's HEAD — `hd2d::sprite_head_y`, not `h`, because a
     // billboard's quad runs a quarter of its own height past the art at each end. At `h` the
     // marker over a boss floated a whole creature above the creature.
@@ -570,7 +573,7 @@ pub(crate) fn spawn_enemy_actor(
         Transform::from_translation(root),
         Visibility::default(),
     ));
-    if let Some(frames) = boss_frames.or(creature_frames).as_ref() {
+    if let Some(frames) = boss_frames.or(summoned.map(|s| s.0)).or(creature_frames).as_ref() {
         // Animated boss/creature actor: same CharSprite pattern spawn_hero_actor uses,
         // driven by the same generic `hd2d::animate_chars` system.
         let mat = mats.add(hd2d::sprite_material(base_tint, frames.idle[0].clone()));
@@ -1168,7 +1171,10 @@ pub(crate) fn animate_battle_actors(
     battle: Res<BattleData>,
     hitfx: Res<HitFx>,
     feel: Res<BattleFeel>,
-    sky: Res<Sky>,
+    (sky, dungeon): (Res<Sky>, Res<crate::world_render::DungeonSceneRes>),
+    words: Res<crate::boss_words::BossWords>,
+    time: Res<Time>,
+    mut lit: Local<f32>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     // Where every combatant is standing, so a lunge can aim at the body it is hitting
     // rather than at the direction its own row happens to face. Disjoint from the sprite
@@ -1194,9 +1200,26 @@ pub(crate) fn animate_battle_actors(
     // solid white silhouettes and the Explorer's lantern read as a bug that erased the art.
     // Gated on [`PlayerGlowSprite`], which is exactly "is this a player character".
     let night = (1.0 - sky.day).clamp(0.0, 1.0);
+    let dark = if dungeon.active { night.max(feel.dungeon_dark) } else { night };
+    let want = if words.speaker().is_some() { 1.0 } else { 0.0 };
+    *lit += (want - *lit) * (1.0 - (-time.delta_secs() * 5.0).exp());
     for (mut tf, s, player) in &mut q {
-        let ef = if player { night * 1.15 } else { 0.0 };
-        let glow = LinearRgba::rgb(ef, ef * 0.9, ef * 0.7);
+        let wears = |t: &str| battle.view(&s.id).is_some_and(|c| c.statuses.iter().any(|s| s.starts_with(t)));
+        let glow = if player {
+            LinearRgba::rgb(night * 1.15, night * 1.035, night * 0.805)
+        } else if wears(meld_proto::trials::SUMMONED_TOKEN) {
+            // A trial's summoned body stands beyond the lamps.
+            let g = dark * feel.boss_glow_trial;
+            let c = s.base.to_srgba();
+            let g = g / c.red.max(c.green).max(c.blue).max(0.01);
+            LinearRgba::rgb(g * c.red * 0.80, g * c.green * 0.95, g * c.blue)
+        } else if wears("boss:") {
+            let up = if words.speaker() == Some(s.id.as_str()) { (*lit * 32.0).round() / 32.0 } else { 0.0 };
+            let g = dark * (feel.boss_glow + (feel.boss_glow_trial - feel.boss_glow) * up);
+            LinearRgba::rgb(g, g, g)
+        } else {
+            LinearRgba::BLACK
+        };
         // KO: gray the sprite, drop any hit motion — reads as "downed".
         if battle.view(&s.id).map(|c| c.hp <= 0).unwrap_or(false) {
             let c = s.base.to_srgba();
@@ -2087,17 +2110,24 @@ pub(crate) fn menu_keyboard(
     // When toggled on it drives the same per-class defaults as `MELD_AUTOPLAY`, submitting
     // intents with no human reaction delay. Not past the guided dive's explainer, which holds
     // every other order until it has been read.
-    if autoplay.0 || (auto.0 && tutorial_run.battle_intro.is_none()) {
+    let autoplay = autoplay.0 && !crate::flags::auto_battle_flag();
+    if autoplay || (auto.0 && tutorial_run.battle_intro.is_none()) {
+        let rehearsing = crate::flags::trials_flag().filter(|_| autoplay);
         let idle: Vec<String> = battle
             .your_ids
             .iter()
             .filter(|h| battle.alive(h) && !battle.queued.contains_key(*h))
+            // An order given early would be for the moment before the trial opened.
+            .filter(|h| rehearsing.is_none() || battle.ready.contains(*h))
             .cloned()
             .collect();
         for h in idle {
-            let kind = autoplay_kind(&battle, &h);
-            let target = default_target(&battle, kind);
-            battle.queued.insert(h, Order { kind, target });
+            let order = rehearsing.and_then(|right| crate::trial_feed::rehearsed(&battle, &h, right));
+            let order = order.unwrap_or_else(|| {
+                let kind = autoplay_kind(&battle, &h);
+                Order { kind, target: default_target(&battle, kind) }
+            });
+            battle.queued.insert(h, order);
         }
         return;
     }
@@ -3484,10 +3514,13 @@ pub(crate) fn render_status_icons(
     existing: Query<Entity, With<StatusIconLayer>>,
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
     actors_moved: Query<(), (With<BattleActor>, Changed<GlobalTransform>)>,
-    mut last_phase: Local<usize>,
+    words: Res<crate::boss_words::BossWords>,
+    panel: Res<AllyPanel>,
+    mut last_phase: Local<(usize, bool)>,
 ) {
     // Which effect shows this instant when a combatant carries several (1.5 s each).
-    let phase = (time.elapsed_secs() / 1.5) as usize;
+    let speaking = words.speaking();
+    let phase = ((time.elapsed_secs() / 1.5) as usize, speaking);
     // Rebuild on change, not on frame — see `render_enemy_panel`.
     if !(existing.is_empty()
         || battle.is_changed()
@@ -3502,6 +3535,8 @@ pub(crate) fn render_status_icons(
         commands.entity(e).despawn();
     }
     let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
+    let bar = crate::turn_order::bar_bottom(&battle);
+    let roof = bar.max(panel.bottom);
     commands
         .spawn((
             StatusIconLayer,
@@ -3517,9 +3552,15 @@ pub(crate) fn render_status_icons(
                 if effects.is_empty() {
                     continue;
                 }
-                let Some((_, gt)) = actors.iter().find(|(a, _)| a.id == c.id) else { continue };
-                // Hover just over the sprite's head (~2.55 world units above its root).
-                let Ok(head) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * 2.55)
+                let Some((actor, gt)) = actors.iter().find(|(a, _)| a.id == c.id) else { continue };
+                // A boss's line is drawn across badge height (~2.55 world units up), so wear them beside the head.
+                let aside = speaking && !actor.class.is_empty();
+                let up = if aside {
+                    hd2d::sprite_head_y(hd2d::SPRITE_QUAD_HEIGHT * hd2d::HERO_SPRITE_SCALE)
+                } else {
+                    2.55
+                };
+                let Ok(head) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * up)
                 else {
                     continue;
                 };
@@ -3530,10 +3571,22 @@ pub(crate) fn render_status_icons(
                 // centred on the sprite's head so it still reads as belonging to that body.
                 let shown = &effects[..effects.len().min(STATUS_BADGES_MAX)];
                 let row_w = badge_row_width(shown.len());
+                let at = if aside {
+                    head - Vec2::new(row_w + STATUS_BADGE, 0.0)
+                } else {
+                    head - Vec2::new(row_w * 0.5, STATUS_BADGE + 6.0)
+                };
+                let over = if actor.class.is_empty() { roof } else { bar };
+                let at = if at.y < over {
+                    let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * 1.2) else { continue };
+                    beside - Vec2::new(row_w + STATUS_BADGE * 1.4, STATUS_BADGE * 0.5)
+                } else {
+                    at
+                };
                 p.spawn(Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(head.x - row_w * 0.5),
-                    top: Val::Px(head.y - STATUS_BADGE - 6.0),
+                    left: Val::Px(at.x),
+                    top: Val::Px(at.y),
                     width: Val::Px(row_w),
                     flex_direction: FlexDirection::Row,
                     justify_content: JustifyContent::Center,
@@ -3581,6 +3634,8 @@ pub(crate) fn render_status_icons(
 #[derive(Resource, Default)]
 pub(crate) struct AllyPanel {
     collapsed: bool,
+    /// Logical pixels, 0 with nobody else in the fight.
+    pub(crate) bottom: f32,
 }
 
 /// Marker on the ally box's collapse/expand header button.
@@ -3594,6 +3649,22 @@ pub(crate) fn ally_collapse_click(
 ) {
     if !btn.is_empty() {
         panel.collapsed = !panel.collapsed;
+    }
+}
+
+pub(crate) fn measure_ally_panel(
+    battle: Res<BattleData>,
+    mut panel: ResMut<AllyPanel>,
+    strips: Query<&ComputedNode, With<AllyPartyStrips>>,
+) {
+    let bottom = match strips.iter().next() {
+        // Rebuilt this frame and not laid out yet.
+        Some(n) if n.size().y <= 0.0 => return,
+        Some(n) => crate::turn_order::bar_bottom(&battle) + n.size().y * n.inverse_scale_factor(),
+        None => 0.0,
+    };
+    if (panel.bottom - bottom).abs() > 0.5 {
+        panel.bottom = bottom;
     }
 }
 
@@ -3893,6 +3964,8 @@ pub(crate) fn render_hit_fx(
     actors: Query<(&BattleActor, &GlobalTransform)>,
     existing: Query<Entity, With<HitFxRoot>>,
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
+    words: Res<crate::boss_words::BossWords>,
+    panel: Res<AllyPanel>,
 ) {
     // Rebuild on change, not on frame — see `render_enemy_panel`. `HitFx` changes every
     // frame WHILE a number is in the air (it ages), which is exactly when this must redraw.
@@ -3924,18 +3997,21 @@ pub(crate) fn render_hit_fx(
         ))
         .with_children(|p| {
             let cam = cam_q.iter().next();
+            let bar = crate::turn_order::bar_bottom(&battle);
             for hit in &hitfx.items {
                 let over_actor = cam.and_then(|(cam, cam_tf)| {
                     let (_, gt) = actors.iter().find(|(a, _)| a.id == hit.target)?;
                     let head = gt.translation() + Vec3::Y * feel.number_height;
-                    cam.world_to_viewport(cam_tf, head).ok()
+                    let at = cam.world_to_viewport(cam_tf, head).ok()?;
+                    Some((at.x, at.y, cam.world_to_viewport(cam_tf, gt.translation()).ok()?.y))
                 });
                 // No actor yet (or it is behind the camera) — fall back to the hero's own
                 // cell, and only for a hero we actually field. Printing someone else's
                 // number on slot 0 is what this system is being fixed for.
-                let Some((x, y0)) = over_actor.map(|p| (p.x - 16.0, p.y)).or_else(|| {
+                let hero = battle.view(&hit.target).is_some_and(|c| c.is_player);
+                let Some((x, y0, foot)) = over_actor.or_else(|| {
                     let idx = battle.your_ids.iter().position(|id| id == &hit.target)?;
-                    Some(((idx as f32 + 0.5) / 4.0 * w, h - 150.0))
+                    Some(((idx as f32 + 0.5) / 4.0 * w, h - 150.0, h))
                 }) else {
                     continue;
                 };
@@ -3951,21 +4027,41 @@ pub(crate) fn render_hit_fx(
                 // Simultaneous hits on one target share an anchor exactly, so stack them
                 // and alternate the side — an all-enemy sweep otherwise overstrikes into
                 // an unreadable smear at a single point.
-                let stack = hit.stack as f32 * feel.stack_step;
                 let sway = if hit.stack % 2 == 1 { feel.stack_step } else { 0.0 };
+                let size = feel.number_size * hit.scale;
+                let wide = hit.text.len() as f32 * size * 0.6;
+                let mut left = x - wide * 0.5 + shake + sway;
+                let line = words.area();
+                // A teammate across the ring is above the line, not below it.
+                let below = line.filter(|a| hero && foot > a.center().y);
+                let across = line.filter(|a| left <= a.max.x && left + wide >= a.min.x);
+                let (roof, floor) = match (below, across) {
+                    (Some(a), _) => {
+                        left = left.max(x - STATUS_BADGE * 0.6);
+                        (a.max.y, h)
+                    }
+                    (None, Some(a)) => (bar, a.min.y),
+                    (None, None) => (bar, h),
+                };
+                // A creature's never sink to where they would read as a hero's.
+                let floor = if hero { floor } else { floor.min(foot + size * 2.0) };
+                let roof = if hero { roof } else { roof.max(panel.bottom) };
+                let (y, over) = number_start(y0, hit.stack, (roof, floor), feel.number_rise * feel.hit_ttl, feel.stack_step, size * 1.2);
+                left = (left + over * size * 6.6).min(w - wide - 8.0).max(8.0);
                 p.spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        left: Val::Px(x + shake + sway),
-                        top: Val::Px(y0 - rise - stack),
+                        left: Val::Px(left),
+                        top: Val::Px(y - rise),
                         ..default()
                     },
                     Text::new(hit.text.clone()),
                     TextFont {
-                        font_size: FontSize::Px(feel.number_size * hit.scale),
+                        font_size: FontSize::Px(size),
                         ..default()
                     },
                     TextColor(hit.color.with_alpha(alpha)),
+                    TextShadow { offset: Vec2::splat(2.0), color: Color::BLACK.with_alpha(alpha * 0.8) },
                 ));
             }
 
@@ -4012,6 +4108,20 @@ pub(crate) fn render_hit_fx(
             // whole fight, so this second copy was the same state stated twice in two corners,
             // which is how they end up disagreeing.
         });
+}
+
+/// Start height keeping the whole climb between `roof` and `floor`, and columns to shift over.
+fn number_start(head: f32, stack: u8, (roof, floor): (f32, f32), climb: f32, step: f32, tall: f32) -> (f32, f32) {
+    let top = roof + climb;
+    let first = head.min(floor - tall).max(top);
+    let up = ((first - top) / step).floor();
+    let down = ((floor - tall - first) / step).floor().max(0.0);
+    let lines = up + down + 1.0;
+    let k = f32::from(stack);
+    let (row, col) = (k % lines, (k / lines).floor() % 5.0);
+    let y = if row <= up { first - row * step } else { first + (row - up) * step };
+    let side = if col % 2.0 == 1.0 { 1.0 } else { -1.0 };
+    (y, (col / 2.0).ceil() * side)
 }
 
 /// Turn a resolved effect into a floating number (skips zero/no-op effects).
@@ -4081,6 +4191,46 @@ pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool)
         scale,
         stack,
     });
+}
+
+#[cfg(test)]
+mod number_tests {
+    use super::*;
+
+    const CLIMB: f32 = 46.0;
+    const STEP: f32 = 30.0;
+    const TALL: f32 = 45.0;
+
+    fn start(head: f32, stack: u8, within: (f32, f32)) -> (f32, f32) {
+        number_start(head, stack, within, CLIMB, STEP, TALL)
+    }
+
+    #[test]
+    fn a_number_never_climbs_past_what_is_over_it() {
+        for head in (0..800).step_by(5).map(|y| y as f32) {
+            for stack in 0..12 {
+                assert!(start(head, stack, (100.0, 700.0)).0 - CLIMB >= 100.0, "{head} {stack}");
+            }
+        }
+        assert_eq!(start(400.0, 1, (100.0, 700.0)), (370.0, 0.0), "one with room was moved");
+    }
+
+    #[test]
+    fn a_boss_s_number_stops_short_of_its_words() {
+        for stack in 0..6 {
+            assert!(start(90.0, stack, (100.0, 300.0)).0 + TALL <= 300.0);
+        }
+    }
+
+    #[test]
+    fn numbers_landing_together_stay_apart() {
+        for (head, floor) in [90.0, 160.0, 230.0, 400.0].into_iter().flat_map(|h| [(h, 900.0), (h, 250.0), (h, 150.0)]) {
+            let at: Vec<_> = (0..5).map(|k| start(head, k, (100.0, floor))).collect();
+            for (i, a) in at.iter().enumerate() {
+                assert!(at[..i].iter().all(|b| a.1 != b.1 || (a.0 - b.0).abs() >= STEP), "from {head} over {floor}: {at:?}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,318 @@
+//! Turns the wire's trial messages and statuses into [`crate::boss_words`] input.
+
+use bevy::prelude::*;
+use meld_client::net::{CombatantView, HitEffect};
+use meld_proto::trials::{clock_on, is_line_of, row_on, MARK_TOKEN, SUMMONED_TOKEN};
+
+use crate::boss_words::{BossWords, Phase, WordsInput};
+use crate::{status_num, AutoBattle, BattleData, BattleMenu, Order, QueuedKind};
+
+/// Offences at which a restraint move performs at full.
+const OFFENCES_FULL: f32 = 4.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Said {
+    Opened,
+    Answered,
+    Missed,
+    /// Ended with nobody owing anything.
+    Over,
+}
+
+pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
+    effects.iter().find_map(|e| match e.status.as_deref()? {
+        "trial_opened" => Some(Said::Opened),
+        "trial_answered" => Some(Said::Answered),
+        "trial_missed" => Some(Said::Missed),
+        "trial_over" => Some(Said::Over),
+        _ => None,
+    })
+}
+
+/// Such lines get no speech bubble too.
+pub(crate) fn performed(battle: &BattleData, who: &str, text: &str) -> bool {
+    battle.view(who).and_then(boss_key).is_some_and(|boss| is_line_of(boss, text))
+}
+
+fn boss_key(c: &CombatantView) -> Option<&str> {
+    c.statuses.iter().find_map(|s| s.strip_prefix("boss:"))
+}
+
+#[derive(Default)]
+pub(crate) struct TrialFeed {
+    battle_id: String,
+    now: Option<WordsInput>,
+    /// The boss may still wear the trial after its verdict.
+    settled: bool,
+}
+
+impl TrialFeed {
+    /// True when a new trial opened.
+    fn read(&mut self, battle: &BattleData, news: &[Said]) -> bool {
+        if self.battle_id != battle.battle_id {
+            *self = TrialFeed { battle_id: battle.battle_id.clone(), ..default() };
+        }
+        for said in news {
+            match said {
+                Said::Opened => {
+                    self.settled = false;
+                    if self.now.as_ref().is_some_and(|n| n.phase != Phase::Open) {
+                        self.now = None;
+                    }
+                }
+                Said::Answered | Said::Missed => {
+                    self.settled = true;
+                    if let Some(now) = &mut self.now {
+                        now.phase = if *said == Said::Answered { Phase::Answered } else { Phase::Missed };
+                    }
+                }
+                Said::Over => {
+                    self.settled = true;
+                    self.now = None;
+                }
+            }
+        }
+        let open = battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0).find_map(|c| {
+            let boss = boss_key(c)?;
+            Some((c, boss, row_on(boss, &c.statuses)?))
+        });
+        let Some((c, boss, row)) = open else {
+            self.settled = false;
+            self.now.take_if(|n| n.phase == Phase::Open);
+            return false;
+        };
+        if self.settled {
+            return false;
+        }
+        let same = |n: &WordsInput| n.phase == Phase::Open && n.boss_id == c.id && n.row == row;
+        let before = self.now.take().filter(same);
+        let fresh = before.is_none();
+        let mut now = before.unwrap_or_else(|| WordsInput {
+            boss: boss.to_string(),
+            row,
+            boss_id: c.id.clone(),
+            left: 1.0,
+            ..default()
+        });
+        now.marked = battle
+            .combatants
+            .iter()
+            .find(|c| c.is_player && c.statuses.iter().any(|s| s == MARK_TOKEN))
+            .map(|c| c.id.clone());
+        for body in battle.combatants.iter().filter(|c| c.hp > 0 && c.statuses.iter().any(|s| s == SUMMONED_TOKEN)) {
+            if !now.bodies.contains(&body.id) {
+                now.bodies.push(body.id.clone());
+            }
+        }
+        let has = |token: &str| c.statuses.iter().any(|s| s.starts_with(token));
+        let to_go = if has("trial_left:") { status_num(&c.statuses, "trial_left:") as f32 / 100.0 } else { 1.0 };
+        let offences = status_num(&c.statuses, "trial_offences:") as f32;
+        let asked = status_num(&c.statuses, "trial_count:") as f32 / to_go.max(0.1);
+        now.goal = now.goal.max(asked.round() as u32);
+        now.progress = if has("trial_left:") { 1.0 - to_go } else { (offences / OFFENCES_FULL).min(1.0) };
+        now.left = clock_on(&c.statuses).unwrap_or(1.0);
+        self.now = Some(now);
+        fresh
+    }
+}
+
+/// Turns auto-battle off as a trial opens: it would answer every one by swinging.
+pub(crate) fn feed_boss_words(
+    mut battle: ResMut<BattleData>,
+    mut words: ResMut<BossWords>,
+    mut auto: ResMut<AutoBattle>,
+    mut menu: ResMut<BattleMenu>,
+    mut feed: Local<TrialFeed>,
+) {
+    if crate::flags::battle_mockup_flag() {
+        return;
+    }
+    let news = if battle.trial_news.is_empty() { Vec::new() } else { std::mem::take(&mut battle.trial_news) };
+    let opened = feed.read(&battle, &news);
+    if words.input != feed.now {
+        words.input = feed.now.clone();
+    }
+    if opened && auto.0 && !battle.spectating && (!crate::flags::autoplay_flag() || crate::flags::auto_battle_flag()) {
+        auto.0 = false;
+        battle.queued.clear();
+        menu.dirty = true;
+    }
+}
+
+/// For `MELD_TRIALS`.
+pub(crate) fn rehearsed(battle: &BattleData, hero: &str, right: bool) -> Option<Order> {
+    use meld_proto::trials::{answer, Answer};
+    let marked = battle.view(hero)?.statuses.iter().any(|s| s == MARK_TOKEN);
+    let mut foes = battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0);
+    let (boss, asks) = foes.clone().find_map(|c| Some((c, answer(&c.statuses, marked)?)))?;
+    let at = |c: &CombatantView| Some(Order { kind: QueuedKind::Attack, target: Some(c.id.clone()) });
+    let guard = Some(Order { kind: QueuedKind::Defend, target: None });
+    match (asks, right) {
+        (Answer::StrikeTheBody, true) => foes.find(|c| c.statuses.iter().any(|s| s == SUMMONED_TOKEN)).and_then(at),
+        (Answer::Strike | Answer::NoSkills | Answer::Free, true) => at(boss),
+        (Answer::Defend | Answer::HoldFire, true) | (Answer::Strike | Answer::StrikeTheBody, false) => guard,
+        (Answer::Defend | Answer::HoldFire | Answer::Free, false) => at(boss),
+        (Answer::NoSkills, false) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(id: &str, name: &str, is_player: bool, statuses: &[&str]) -> CombatantView {
+        CombatantView {
+            id: id.into(),
+            name: name.into(),
+            hp: 50,
+            max_hp: 50,
+            gauge: 0.0,
+            is_player,
+            player_id: is_player.then(|| "me".into()),
+            level: 1,
+            statuses: statuses.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn fight(boss: &str, wears: &[&str]) -> BattleData {
+        let mut on = vec![format!("boss:{boss}")];
+        on.extend(wears.iter().map(|s| s.to_string()));
+        let mut b = body("b", "bog stinger", false, &[]);
+        b.statuses = on;
+        BattleData { battle_id: "1".into(), combatants: vec![body("h", "Ada", true, &[]), b], ..default() }
+    }
+
+    fn wear(battle: &mut BattleData, wears: &[&str]) {
+        let c = &mut battle.combatants[1];
+        c.statuses.retain(|s| s.starts_with("boss:"));
+        c.statuses.extend(wears.iter().map(|s| s.to_string()));
+    }
+
+    fn phase(feed: &TrialFeed) -> Option<Phase> {
+        feed.now.as_ref().map(|n| n.phase)
+    }
+
+    #[test]
+    fn a_verdict_outlives_its_statuses_and_a_second_trial_opens_after_it() {
+        let mut feed = TrialFeed::default();
+        let on = ["trial:guards", "trial_count:4", "trial_left:100", "trial_clock:18/18"];
+        let mut battle = fight("miredrowned", &on);
+        assert!(feed.read(&battle, &[Said::Opened]));
+        assert!(!feed.read(&battle, &[]), "one trial opened twice");
+        wear(&mut battle, &["trial:guards", "trial_count:2", "trial_left:50", "trial_clock:9/18"]);
+        feed.read(&battle, &[]);
+        let now = feed.now.clone().unwrap();
+        assert_eq!((now.goal, now.progress, now.left), (4, 0.5, 0.5));
+
+        assert!(!feed.read(&battle, &[Said::Answered]), "the last of its statuses opened it again");
+        assert_eq!(phase(&feed), Some(Phase::Answered));
+        wear(&mut battle, &[]);
+        feed.read(&battle, &[]);
+        assert_eq!(phase(&feed), Some(Phase::Answered));
+
+        wear(&mut battle, &on);
+        assert!(feed.read(&battle, &[Said::Opened]));
+        assert_eq!(phase(&feed), Some(Phase::Open));
+        assert_eq!(feed.now.as_ref().unwrap().progress, 0.0);
+        feed.read(&battle, &[Said::Missed]);
+        assert_eq!(phase(&feed), Some(Phase::Missed));
+    }
+
+    #[test]
+    fn auto_battle_lets_go_once_as_each_trial_opens() {
+        let on = ["trial:no_strikes", "trial_clock:12/12"];
+        let mut app = App::new();
+        app.insert_resource(fight("pyrewarden", &[]))
+            .insert_resource(AutoBattle(true))
+            .init_resource::<BossWords>()
+            .init_resource::<BattleMenu>()
+            .add_systems(Update, feed_boss_words);
+        let mut step = |wears: &[&str], turn_on: bool| {
+            let world = app.world_mut();
+            let mut battle = world.resource_mut::<BattleData>();
+            wear(&mut battle, wears);
+            battle.queued.insert("h".into(), Order { kind: QueuedKind::Attack, target: None });
+            if turn_on {
+                world.resource_mut::<AutoBattle>().0 = true;
+            }
+            app.update();
+            (app.world().resource::<AutoBattle>().0, app.world().resource::<BattleData>().queued.len())
+        };
+        assert_eq!(step(&[], false), (true, 1));
+        assert_eq!(step(&on, false), (false, 0), "it kept swinging");
+        assert_eq!(step(&on, true), (true, 1), "it took back what the player had chosen");
+        assert_eq!(step(&[], false), (true, 1));
+        assert_eq!(step(&on, false), (false, 0), "the second trial was not noticed");
+    }
+
+    /// A mid-fight joiner has only the statuses.
+    #[test]
+    fn a_latecomer_is_shown_which_trial_and_how_far_along() {
+        for (wears, row) in [("trial:blows", 0), ("trial:damage", 1)] {
+            let mut feed = TrialFeed::default();
+            let on = [wears, "trial_count:2", "trial_left:40", "trial_clock:4/18"];
+            assert!(feed.read(&fight("ashenleviathan", &on), &[]));
+            let now = feed.now.unwrap();
+            assert_eq!((now.row, now.goal), (row, 5));
+            assert!((now.progress - 0.6).abs() < 1e-6 && (now.left - 4.0 / 18.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_line_stops_when_its_boss_falls_or_it_is_called_off_or_the_fight_changes() {
+        let on = ["trial:damage", "trial_left:100"];
+        let open = || {
+            let (mut feed, battle) = (TrialFeed::default(), fight("choirmother", &on));
+            feed.read(&battle, &[]);
+            assert_eq!(phase(&feed), Some(Phase::Open));
+            (feed, battle)
+        };
+        let (mut feed, mut battle) = open();
+        battle.combatants[1].hp = 0;
+        feed.read(&battle, &[]);
+        assert_eq!(phase(&feed), None, "the dead sing");
+
+        let (mut feed, battle) = open();
+        feed.read(&battle, &[Said::Over]);
+        assert_eq!(phase(&feed), None);
+
+        let (mut feed, mut battle) = open();
+        feed.read(&battle, &[Said::Missed]);
+        battle.battle_id = "2".into();
+        wear(&mut battle, &[]);
+        feed.read(&battle, &[]);
+        assert_eq!(phase(&feed), None, "the last fight's words in this one");
+    }
+
+    #[test]
+    fn the_named_hero_and_the_bodies_are_found_by_what_they_wear() {
+        let mut battle = fight("sepulcher", &["trial:body", "trial_left:100"]);
+        battle.combatants.push(body("h2", "Zed", true, &[MARK_TOKEN]));
+        battle.combatants.push(body("s", "Headstone", false, &[SUMMONED_TOKEN]));
+        let mut feed = TrialFeed::default();
+        feed.read(&battle, &[]);
+        battle.combatants[3].hp = 0;
+        feed.read(&battle, &[]);
+        let now = feed.now.unwrap();
+        assert_eq!((now.marked.as_deref(), now.bodies), (Some("h2"), vec!["s".to_string()]));
+    }
+
+    #[test]
+    fn feeding_what_must_be_left_alone_shows() {
+        let mut battle = fight("pyrewarden", &["trial:no_strikes", "trial_clock:12/12"]);
+        let mut feed = TrialFeed::default();
+        feed.read(&battle, &[]);
+        assert_eq!(feed.now.as_ref().unwrap().progress, 0.0);
+        wear(&mut battle, &["trial:no_strikes", "trial_offences:2", "trial_clock:8/12"]);
+        feed.read(&battle, &[]);
+        assert_eq!(feed.now.as_ref().unwrap().progress, 0.5);
+    }
+
+    #[test]
+    fn a_boss_s_own_line_is_performed_and_its_casts_still_shout() {
+        let battle = fight("hollowbishop", &[]);
+        assert!(performed(&battle, "b", "Sermon of silence!"));
+        assert!(!performed(&battle, "b", "THE HYMN OF NOTHING!"));
+        assert!(!performed(&battle, "h", "Sermon of silence!"));
+    }
+}

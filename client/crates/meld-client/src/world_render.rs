@@ -1005,7 +1005,7 @@ pub(crate) struct WorldAssets {
     /// stall, and the frames after it thrashing what would not fit. A dive visits one
     /// biome and meets a handful of species; the other hundred are paid for and never
     /// drawn.
-    server: AssetServer,
+    pub(crate) server: AssetServer,
     pub(crate) monster_pool: Vec<Handle<Image>>,
     /// Real 3D prop models (Kenney Nature Kit, CC0) keyed by terrain-obstacle kind →
     /// several `(scene, baked_scale)` variants (picked per-entity by id hash), so the

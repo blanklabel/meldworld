@@ -944,6 +944,7 @@ pub(crate) fn overworld_input(
     inv: Res<InventoryData>,
     mut station: ResMut<StationUi>,
     mut auto_cooldown: Local<f32>,
+    mut beside_fight: Local<f32>,
 ) {
     // While a field bench is open its own keys own the keyboard (the bench's [E] is
     // "leave", handled by `station_input`), so [E] must not also re-open it.
@@ -999,6 +1000,12 @@ pub(crate) fn overworld_input(
         // co-op door above.
         if matches!(target, Interact::DisarmTrap { .. } | Interact::Shop { .. }) {
             return;
+        }
+        if matches!(target, Interact::JoinFight) {
+            *beside_fight += time.delta_secs();
+            if *beside_fight < crate::flags::join_after_flag() {
+                return;
+            }
         }
         // Autoplay acts on its own, but throttled: firing every frame would flood the
         // server while the channel it just opened is still starting. A throttle rather

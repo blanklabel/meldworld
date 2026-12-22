@@ -51,10 +51,10 @@ use crate::BattleData;
 /// silently, and only on numbers that happen to contain it.
 pub(crate) const CHARS: &str = "0123456789/";
 
-/// How many glyph quads each body carries. `1042/1042` is a level-100 Phoenix Guard, which is
-/// the widest label the game can produce; extras are hidden rather than despawned, because
+/// How many glyph quads each body carries. A hero needs nine (`1042/1042`) and a deep delve boss
+/// more (`14488/14488`), and a label cut short is a wrong number. Extras are hidden rather than despawned, because
 /// spawning into the world on the frame a number grows a digit is a hitch on a hit.
-pub(crate) const MAX_GLYPHS: usize = 9;
+pub(crate) const MAX_GLYPHS: usize = 13;
 
 /// The world size of one glyph quad. The atlas leaves a wide transparent margin inside each
 /// cell, so the ink is about four fifths of this — a glyph roughly 0.21 across a tube 0.27
@@ -109,7 +109,7 @@ const _: () = assert!(CLEARANCE < battle_rings::RING_MINOR * 0.35);
 // far below, and the decal's UV shift is that distance — so an overhanging edge prints a
 // fragment of some other part of the glyph back over the number. Measured: at a quad 26% wider
 // than the tube, every digit came out with its edges eaten.
-// The widest label has to FIT on the arc facing the camera, or a nine-digit number wraps
+// The widest label has to FIT on the arc facing the camera, or a long number wraps
 // around the back of the body standing in front of it.
 const _: () =
     assert!((MAX_GLYPHS as f32 - 1.0) * ADVANCE < std::f32::consts::PI * battle_rings::TEXT_RADIUS * 0.75);
@@ -275,7 +275,7 @@ pub(crate) fn place_ring_digits(
             mat.0 = atlas.chars[cell].clone();
         }
         // ⚠️ Written only when it moved: a `DerefMut` on a `Transform` re-propagates and
-        // re-extracts whether or not the value changed, and there are up to nine of these per
+        // re-extracts whether or not the value changed, and there are up to thirteen of these per
         // body standing perfectly still between turns.
         if tf.translation != at || tf.rotation != rot {
             tf.translation = at;
@@ -407,8 +407,8 @@ mod tests {
     /// a digit — `place_one` returns `None` for an unknown one, which hides that glyph.
     #[test]
     fn every_character_a_label_can_hold_is_in_the_atlas() {
-        for hp in [0, 1, 7, 42, 999, 1042] {
-            for max in [1, 40, 60, 1042] {
+        for hp in [0, 1, 7, 42, 999, 1042, 325_679] {
+            for max in [1, 40, 60, 1042, 325_680] {
                 let label = format!("{hp}/{max}");
                 for ch in label.chars() {
                     assert!(CHARS.contains(ch), "{label} needs {ch:?}, which the atlas has not");

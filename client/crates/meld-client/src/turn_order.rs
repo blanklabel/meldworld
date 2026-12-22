@@ -530,7 +530,8 @@ pub(crate) fn bar_cast(battle: &BattleData) -> Vec<&CombatantView> {
 }
 
 /// A signature of everything the NODE TREE depends on — who is in the fight and what each
-/// of them looks like. Deliberately NOT the gauges, and deliberately not the LANE either:
+/// of them looks like, and whether there is a fast rail, which is part of the panel's height.
+/// Deliberately NOT the gauges, and deliberately not which LANE anybody is in either:
 /// both move constantly and both are written by the per-frame animator, so folding either
 /// in here would rebuild the whole bar ten times a second, which is the exact cost the
 /// change-driven rule exists to avoid.
@@ -555,7 +556,7 @@ pub(crate) fn cast_key(battle: &BattleData) -> u64 {
             )
         })
         .collect();
-    glass::redraw_key(&rows)
+    glass::redraw_key(&(rows, lane_set(battle).fast))
 }
 
 /// Where an icon's left edge sits for a gauge of `g`: 0 at the start of the track, flush
@@ -644,6 +645,9 @@ pub(crate) fn spark_alpha(t: f32, phase: f32) -> f32 {
 fn icon_image(wa: &WorldAssets, c: &CombatantView) -> (Handle<Image>, bool) {
     if c.is_player {
         return (wa.class_portrait(&hero_class(c)), true);
+    }
+    if let Some((frames, ..)) = crate::boss_words::summoned_look(wa, &c.name) {
+        return (frames.idle[0].clone(), true);
     }
     if let Some(frames) = c
         .statuses

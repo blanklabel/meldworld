@@ -6,7 +6,7 @@
 //! is pure data + the `Condition` semantics; parsing lives in [`crate::parse`] and
 //! checking in [`crate::validate`]. See `docs/proposals/dungeons.md` (DG-1).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -521,6 +521,9 @@ pub struct DungeonDef {
     /// Easiest tier first (CANON D27, DG-34). Empty, each boss floor keeps its authored boss.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub boss_tiers: Vec<Vec<String>>,
+    /// Raised by [`crate::draw`], which leaves none here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub arenas: BTreeMap<String, crate::arena::Arena>,
 }
 
 impl DungeonDef {

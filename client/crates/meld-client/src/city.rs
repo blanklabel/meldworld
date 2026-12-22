@@ -1210,6 +1210,11 @@ pub(crate) fn city_input(
         session.entered = true;
         session.coop = false;
         next.set(Screen::Descending);
+        if let Some(code) = crate::flags::lobby_flag().filter(|_| world) {
+            net.0.send(ClientCmd::LobbyJoin { code, party: session.party.clone() });
+            net.0.send(ClientCmd::LobbyReady { ready: true });
+            return;
+        }
         net.0.send(ClientCmd::EnterMaze {
             party: session.party.clone(),
             tutorial: false,

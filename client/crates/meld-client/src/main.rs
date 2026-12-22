@@ -38,6 +38,8 @@ use net::{ClientCmd, CombatantView, EntityKind, GearLine, Net, SkillLine};
 mod ambient; // client-side decorative life: world-snapped grass scatter + biome motes
 mod builder;
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
+mod boss_glyphs; // generated: the boss words' letter widths
+mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked
 mod battle_rings; // each combatant's health, painted on the ground at its feet
@@ -57,7 +59,10 @@ mod netglue; // server messages → state, demo driver, despawn + font install
 mod overlays; // inventory/equip/status, gear tooltip, loot report, level-up
 mod overworld; // movement/camera, sprite reconciler, terrain, followers, minimap
 mod ring_digits; // the HP number, printed onto the feet ring itself as forward decals
+mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
+mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod screens; // Join, co-op Lobby, Ended summary
+mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
@@ -280,6 +285,12 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "MELDWORLD".to_string(),
+                        focused: !flags::offscreen_flag(),
+                        window_level: if flags::offscreen_flag() {
+                            bevy::window::WindowLevel::AlwaysOnBottom
+                        } else {
+                            bevy::window::WindowLevel::Normal
+                        },
                         // Open BIG: borderless-fullscreen so the world + sprites are
                         // readable; the resolution is the windowed fallback.
                         // ⚠️ `MELD_WIN=640x400` shrinks the window — a fill-rate A/B. If a
@@ -321,6 +332,7 @@ fn main() {
         )
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
+        .add_plugins(offscreen::Offscreen)
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
         // every click meant for a button on another layer. With markers on, only what is
@@ -358,6 +370,7 @@ fn main() {
         .add_plugins(bevy_hanabi::HanabiPlugin)
         .add_plugins(MaterialPlugin::<battle_fx::AbilityFx>::default())
         .add_plugins(MaterialPlugin::<battle_fx::ScreenWash>::default())
+        .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -369,6 +382,8 @@ fn main() {
         // quarter of the shadow-pass fill.
         .insert_resource(bevy::light::PointLightShadowMap { size: 512 })
         .init_resource::<battle_fx::BattleFx>()
+        .init_resource::<boss_words::BossWords>()
+        .init_resource::<sfx::Sfx>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
         .init_resource::<battle_fx::StateFx>()
@@ -381,7 +396,7 @@ fn main() {
         // Demo and autoplay are mutually exclusive; demo skips networking.
         // `?city` connects via the autoplay path but parks in the hub (see CityIdle).
         .insert_resource(Autoplay((autoplay_flag() || city_idle_flag()) && !demo_flag()))
-        .init_resource::<AutoBattle>()
+        .insert_resource(AutoBattle(flags::auto_battle_flag()))
         .init_resource::<turn_order::TurnBarView>()
         .insert_resource(CityIdle(city_idle_flag()))
         .insert_resource(Demo {
@@ -497,7 +512,7 @@ fn main() {
                 music::update_music,
                 // Player characters carry their own light at night (overworld +
                 // battle) so the game stays readable in the dark.
-                illuminate_players,
+                illuminate_players.after(sync_battle_actors),
                 minimap::gate_minimap_camera,
             ),
         )
@@ -940,7 +955,7 @@ fn main() {
                 rebuild_command_menu,
                 style_command_menu,
                 render_ring_labels,
-                render_ally_parties,
+                (render_ally_parties, battle::measure_ally_panel),
                 ally_collapse_click,
                 advance_hit_fx,
                 advance_atb_flash,
@@ -962,13 +977,14 @@ fn main() {
                     highlight_target,
                     highlight_active_turn,
                     drive_battle_action_clips,
-                    drive_battle_facing,
-                    animate_battle_actors,
+                    // After the roster, or bodies stand unlit and misfacing for a frame on roster changes.
+                    drive_battle_facing.after(sync_battle_actors),
+                    animate_battle_actors.after(sync_battle_actors),
                     battle_zoom_input,
                     battle_camera,
-                    hd2d::animate_chars,
-                    hd2d::place_billboards,
-                    hd2d::billboard.in_set(hd2d::BillboardSet),
+                    hd2d::animate_chars.after(sync_battle_actors),
+                    hd2d::place_billboards.after(sync_battle_actors),
+                    hd2d::billboard.in_set(hd2d::BillboardSet).after(sync_battle_actors),
                     render_status_icons,
                     update_condition_rims,
                     // The fight's own results screen — drawn here, over the battle
@@ -1005,6 +1021,27 @@ fn main() {
                 mocks::mock_resource,
             )
                 .run_if(in_state(Screen::Battle)),
+        )
+        // After the camera: the words are placed against on-screen bodies.
+        .add_systems(OnEnter(Screen::Battle), sfx::load_sfx)
+        .add_systems(
+            Update,
+            (
+                mocks::mock_boss_words,
+                trial_feed::feed_boss_words,
+                boss_words::tend_headstones,
+                boss_words::drive_boss_words,
+                sfx::play_sfx,
+            )
+                .chain()
+                .after(battle_camera)
+                .after(animate_battle_actors)
+                .after(hd2d::BillboardSet)
+                .run_if(in_state(Screen::Battle)),
+        )
+        .add_systems(
+            OnExit(Screen::Battle),
+            (despawn::<boss_words::WordsPage>, boss_words::reset_boss_words, sfx::stop_sfx),
         )
         // The orders arced around the acting hero (`battle_radial`). Its own call for the same
         // reason `battle_fx` and `turn_order` have one: the Battle tuple above is already
@@ -1826,6 +1863,7 @@ struct BattleData {
     /// carries the coarse Attack/Skill kind, so this lets the sprite layer pick the
     /// exact special-ability clip (backstab vs frenzy, …) to play.
     last_skill: HashMap<String, String>,
+    trial_news: Vec<trial_feed::Said>,
     /// This fight is being WATCHED, not fought (`SOC-3`). No command menu, no target
     /// picker, no loot report: every one of those is an answer to "what do I do", and a
     /// watcher's answer is "nothing, that is the point".
@@ -3218,6 +3256,7 @@ fn hd2d_remote(
     mut look: ResMut<hd2d::Look>,
     mut watch: ResMut<hd2d::LookWatch>,
     time: Res<Time>,
+    canvas: Option<Res<offscreen::Canvas>>,
     mut next_poll: Local<f32>,
 ) {
     // The file channel is a dev loop, not a frame's work: two `fs::metadata` syscalls a
@@ -3227,9 +3266,9 @@ fn hd2d_remote(
     if now < *next_poll {
         return;
     }
-    *next_poll = now + 0.25;
+    *next_poll = now + if canvas.is_some() { 0.02 } else { 0.25 };
     hd2d::reload_look(&mut look, &mut watch);
-    hd2d::maybe_screenshot(&mut commands);
+    hd2d::maybe_screenshot(&mut commands, offscreen::shot(canvas.as_deref()));
 }
 
 

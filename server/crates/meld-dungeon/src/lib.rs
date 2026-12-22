@@ -15,6 +15,7 @@
 //! assert_eq!(d.biome, "forest");
 //! ```
 
+pub mod arena;
 mod draw;
 mod error;
 mod model;
@@ -776,6 +777,31 @@ grid = """
         assert!(parse_and_validate(&nothing_to_clear).is_err(), "a clear needs packs to beat");
         assert!(with_goals("clear = true\nsurvive = 60").is_err(), "a hold stands packs back up");
         assert!(with_goals("clear = true").is_ok());
+    }
+
+    /// An arena must fit wherever its boss may be drawn.
+    #[test]
+    fn an_arena_that_does_not_fit_is_refused() {
+        let with = |arena: &str| {
+            GOAL_FLOOR.replace("biome = \"forest\"", "biome = \"forest\"\ndrawn = true").replace("GOALS", "")
+                + &format!("\n[arena.ironmaw]\ngrid = \"\"\"\n{arena}\n\"\"\"\n")
+        };
+        assert_eq!(parse_and_validate(&with(".@.")).unwrap().arenas.len(), 1);
+        for bad in [
+            with("..."),
+            with("@.@"),
+            with("@x"),
+            with("#@"),
+            with("#...@"),
+            with("@").replace("drawn = true", ""),
+            with("@").replace("arena.ironmaw", "arena.rustfang"),
+        ] {
+            let errs = parse_and_validate(&bad).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(e, DungeonError::BadTable { id, .. } if id.starts_with("arena"))),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 
     /// DG-34: a boss ladder only on a drawn delve, every tier holding a boss, and no boss

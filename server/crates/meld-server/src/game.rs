@@ -778,6 +778,8 @@ const SANDBOX_STOCK: i32 = 999;
 /// The guided [T]-dive's own, more patient turn timeout (vs. `balance.toml`'s
 /// normal 15s auto-Defend) — see the comment at its one use site in `form_run`.
 const TUTORIAL_TURN_TIMEOUT_MS: u64 = 60_000;
+/// Dev-flag drops only.
+const BESIDE_BOSS_GRACE_MS: u64 = 2_500;
 
 /// A server-generated world seed. Folds a fresh v7 UUID's 16 bytes into a u64 so
 /// each MazeInstance gets a distinct, unpredictable layout (CANON: seeds are
@@ -957,6 +959,11 @@ fn delve_floor_named(grids: &[meld_dungeon_content::Grid], want: &str) -> Option
     }
 }
 
+fn floor_of_boss(def: &meld_dungeon_content::DungeonDef, key: &str) -> Option<usize> {
+    let is_it = |id: &str| matches!(def.objects.get(id), Some(ObjectKind::Boss { sprite, .. }) if sprite == key);
+    def.placements.iter().find(|p| is_it(&p.id)).map(|p| p.floor)
+}
+
 /// `first_unfinished` overrides the ask: a veteran who brings a new player along goes down
 /// the first delve with them.
 fn delve_to_enter(asked: Option<&str>, first_unfinished: bool) -> Option<String> {
@@ -1107,10 +1114,11 @@ fn testing_delve() -> bool {
 }
 
 /// The party a delve under test fields: what was asked for, or four mixed heroes when
-/// only one was (all a fresh account can ask for).
+/// only one was (all a fresh account can ask for). `MELD_PARTY` naming one hero means it.
 fn delve_test_party(asked: Option<Vec<CharacterClass>>) -> Vec<CharacterClass> {
     use CharacterClass::{Dragoon, Explorer, Hunter, Resonant};
-    asked.filter(|p| p.len() > 1).unwrap_or_else(|| vec![Explorer, Hunter, Dragoon, Resonant])
+    let named = std::env::var_os("MELD_PARTY").is_some();
+    asked.filter(|p| p.len() > 1 || named).unwrap_or_else(|| vec![Explorer, Hunter, Dragoon, Resonant])
 }
 
 /// Clamp a requested party to what an account owns: at most `party_slots` heroes,
@@ -1577,6 +1585,43 @@ fn inject_hero_names(
     }
 }
 
+fn name_heroes(
+    battle: &mut meld_battle::Battle,
+    player_combatants: &HashMap<String, Vec<String>>,
+    hero_names: &HashMap<String, Vec<String>>,
+) {
+    for (pid, cids) in player_combatants {
+        for (cid, name) in cids.iter().zip(hero_names.get(pid).into_iter().flatten()) {
+            battle.name_hero(cid, name);
+        }
+    }
+}
+
+fn resolved_msg(battle_id: &str, res: &meld_battle::Resolution) -> wb::ActionResolved {
+    wb::ActionResolved {
+        battle_id: battle_id.to_string(),
+        action_id: res.action_id.clone(),
+        actor_id: res.actor_id.clone(),
+        action: res.action,
+        auto: res.auto,
+        flee_success: res.flee_success,
+        callout_text: res.callout_text.clone(),
+        damage_type: res.damage_type,
+        effects: res
+            .effects
+            .iter()
+            .map(|e| wb::Effect {
+                target_id: e.target_id.clone(),
+                kind: e.kind,
+                amount: e.amount,
+                status: e.status.clone(),
+                hp_after: e.hp_after,
+                modifier_flag: e.modifier_flag,
+            })
+            .collect(),
+    }
+}
+
 /// An in-progress **harvest** channel (MS-2). Unlike extraction this is *repeating*:
 /// it hands over one unit every `tick_ms` until the node is empty or something stops
 /// it. Interruption is strict — the tick in flight is lost — but every unit already
@@ -1764,6 +1809,15 @@ struct DungeonBattle {
     /// What a hunt counts when this fight is won, `(monster_kind, encounter_class)` per
     /// body, for the same reason.
     felled: Vec<(String, String)>,
+    grows: Option<BossGrowth>,
+}
+
+/// Extra HP per player after the first, once each.
+#[derive(Clone)]
+struct BossGrowth {
+    boss: String,
+    share: i32,
+    counted: HashSet<String>,
 }
 
 /// What beating a dungeon's boss counts as towards an unlock (DG-23).
@@ -3620,7 +3674,12 @@ impl WorldActor {
         self.entrances.remove(at);
         // `MELD_DELVE_FLOOR` (DEV/QA): start where that floor's stair up arrives, or by the
         // vendor of a shop; `:boss` starts beside its boss, to measure the fight alone.
-        if let Ok(want) = std::env::var("MELD_DELVE_FLOOR") {
+        let named = std::env::var("MELD_DELVE_FLOOR").ok().or_else(|| {
+            let boss = std::env::var("MELD_DELVE_BOSS").ok()?;
+            let (key, _) = self.dungeon_of(first)?;
+            Some(format!("{}:boss", floor_of_boss(self.dungeons[&key].def(), &boss)?))
+        });
+        if let Some(want) = named {
             self.drop_to_floor(party, &want);
         }
     }
@@ -3650,6 +3709,10 @@ impl WorldActor {
         for pid in party {
             d.take_stair(pid, floor, pos);
             self.location.insert(pid.clone(), Location::InDungeon { key, floor });
+            // The client learns of the floor only out of a fight; a first-tick fight drew on the overworld.
+            if at_boss {
+                self.battle_immune_until.insert(pid.clone(), now_ms() + BESIDE_BOSS_GRACE_MS);
+            }
         }
     }
 
@@ -3801,6 +3864,7 @@ impl WorldActor {
         let wall = now_ms();
         let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.def().delve).map(|(k, _)| *k).collect();
         let mut fights: Vec<(String, u64, String, meld_battle::Opening, usize)> = Vec::new();
+        let mut waiting: Vec<(String, u64, usize, Position)> = Vec::new();
         for key in keys {
             let frozen: HashSet<String> = self
                 .battles
@@ -3829,6 +3893,7 @@ impl WorldActor {
                     meld_dungeon_run::Quarry { floor: *floor, pos: *pos, sight_mult }
                 })
                 .collect();
+            waiting.extend(free.iter().map(|(pid, floor, pos)| (pid.clone(), key, *floor, *pos)));
             let Some(d) = self.dungeons.get_mut(&key) else { continue };
             d.step_packs(now, dt, &cfg, &quarry, &frozen);
             let mut taken: HashSet<String> = frozen;
@@ -3868,7 +3933,60 @@ impl WorldActor {
                 DungeonFight { cleared_id: &id, boss_kind: None, count, biome: &biome, eff_dist: eff, floor, opening },
             ));
         }
+        // Also here, or a hero standing still beside a boss when the grace ran out never meets it.
+        for (pid, key, floor, pos) in waiting {
+            if self.battle_of_player(&pid).is_none() {
+                out.extend(self.meet_boss(&pid, key, floor, pos).unwrap_or_default());
+            }
+        }
         out
+    }
+
+    /// A second player joins this fight rather than starting another.
+    fn being_fought(&self, key: u64, id: &str) -> bool {
+        self.battles.iter().filter_map(|b| b.dungeon.as_ref()).any(|b| b.key == key && b.cleared_id == id)
+    }
+
+    fn meet_boss(&mut self, pid: &str, key: u64, floor: usize, pos: Position) -> Option<Vec<Outgoing>> {
+        let d = self.dungeons.get(&key)?;
+        let boss = |id: &str| match d.def().objects.get(id) {
+            Some(ObjectKind::Boss { sprite, .. }) if !d.is_active(id) && !self.being_fought(key, id) => {
+                Some((id.to_string(), sprite.clone()))
+            }
+            _ => None,
+        };
+        let (id, sprite) = if d.def().delve {
+            // A few cells off, so it cannot be sidled past, but not through walls or shut doors.
+            let reach = self.balance.worldgen.delve_fight_reach;
+            let (px, py) = (pos.x.floor() as i64, pos.y.floor() as i64);
+            d.def()
+                .placements
+                .iter()
+                .filter(|p| {
+                    p.floor == floor && (p.x as i64 - px).abs() <= reach && (p.y as i64 - py).abs() <= reach
+                })
+                .filter(|p| {
+                    let between = meld_dungeon_run::cell_center((px as usize + p.x) / 2, (py as usize + p.y) / 2);
+                    d.walkable(floor, between)
+                })
+                .find_map(|p| boss(&p.id))?
+        } else {
+            boss(d.object_at(floor, pos)?)?
+        };
+        let (biome, eff) = (d.def().floor_biome(floor).to_string(), d.effective_distance(floor));
+        Some(self.start_dungeon_battle(
+            pid,
+            key,
+            DungeonFight {
+                cleared_id: &id,
+                boss_kind: Some(sprite.as_str()),
+                count: 1,
+                biome: &biome,
+                eff_dist: eff,
+                floor,
+                opening: meld_battle::Opening::Rolled,
+            },
+        ))
     }
 
     /// Beaten delve packs get up again once their time is out (DG-11).
@@ -3995,8 +4113,15 @@ impl WorldActor {
             key,
             now_ms(),
         );
+        // `MELD_DELVE_BOSS=<key>` (DEV/QA): the first draw of this delve with that boss.
+        let sought = std::env::var("MELD_DELVE_BOSS").ok().filter(|_| def.delve).and_then(|boss| {
+            (0..200)
+                .map(|seed| (seed, instantiate_dungeon(&self.balance, def, key, seed, level)))
+                .find(|(_, d)| floor_of_boss(d.def(), &boss).is_some())
+        });
+        let (seed, dungeon) =
+            sought.unwrap_or_else(|| (seed, instantiate_dungeon(&self.balance, def, key, seed, level)));
         tracing::info!(delve = %def.name, seed, key, "delve.descend: replay with MELD_DELVE_SEED");
-        let dungeon = instantiate_dungeon(&self.balance, def, key, seed, level);
         self.dungeons.insert(key, dungeon);
         // The initiator descends, plus any teammate gathered at the entrance — a co-op
         // group of up to 4 enters *together* into one fresh subinstance (design §3;
@@ -4123,70 +4248,13 @@ impl WorldActor {
         // DG-3b(3/n): entering the boss's cell starts the boss fight (once, until
         // it's dead — its gated chest unlocks on victory). Guarded to cell-entry.
         if cell_changed {
-            // A delve fight starts from a few cells off, so a monster in a wide passage
-            // cannot be sidled past; it holds off while the party is still getting clear
-            // of the last one.
-            let reach = self.balance.worldgen.delve_fight_reach;
+            // Delve fights hold off while the party gets clear of the last one.
             let delve = self.dungeons.get(&key).is_some_and(|d| d.def().delve);
             let held = delve
                 && (self.battle_of_player(pid).is_some()
                     || self.battle_immune_until.get(pid).is_some_and(|until| *until > now_ms()));
-            let foe_here = |d: &DungeonInstance, boss: bool| -> Option<String> {
-                let wanted = |id: &str| {
-                    !d.is_active(id)
-                        && matches!(
-                            (d.def().objects.get(id), boss),
-                            (Some(ObjectKind::Boss { .. }), true) | (Some(ObjectKind::Spawn { .. }), false)
-                        )
-                };
-                if !d.def().delve {
-                    return d.object_at(final_floor, final_pos).filter(|id| wanted(id)).cloned();
-                }
-                let (px, py) = (final_pos.x.floor() as i64, final_pos.y.floor() as i64);
-                d.def()
-                    .placements
-                    .iter()
-                    .find(|p| {
-                        p.floor == final_floor
-                            && (p.x as i64 - px).abs() <= reach
-                            && (p.y as i64 - py).abs() <= reach
-                            && wanted(&p.id)
-                            // Not through a wall or a shut door.
-                            && d.walkable(
-                                final_floor,
-                                meld_dungeon_run::cell_center(
-                                    (px as usize + p.x) / 2,
-                                    (py as usize + p.y) / 2,
-                                ),
-                            )
-                    })
-                    .map(|p| p.id.clone())
-            };
-            let boss = self.dungeons.get(&key).filter(|_| !held).and_then(|d| {
-                let id = foe_here(d, true)?;
-                match d.def().objects.get(&id) {
-                    Some(ObjectKind::Boss { sprite, .. }) => Some((id, sprite.clone())),
-                    _ => None,
-                }
-            });
-            if let Some((boss_id, sprite)) = boss {
-                let (biome, eff) = {
-                    let d = &self.dungeons[&key];
-                    (d.def().floor_biome(final_floor).to_string(), d.effective_distance(final_floor))
-                };
-                return self.start_dungeon_battle(
-                    pid,
-                    key,
-                    DungeonFight {
-                        cleared_id: &boss_id,
-                        boss_kind: Some(sprite.as_str()),
-                        count: 1,
-                        biome: &biome,
-                        eff_dist: eff,
-                        floor: final_floor,
-                        opening: meld_battle::Opening::Rolled,
-                    },
-                );
+            if let Some(started) = (!held).then(|| self.meet_boss(pid, key, final_floor, final_pos)).flatten() {
+                return started;
             }
             // DG-10: and walking into a ROOM SPAWN starts an ordinary fight, once, until
             // it is cleared — the same shape as the boss above, which is the point: a
@@ -4195,7 +4263,10 @@ impl WorldActor {
             // A delve's packs move, so their touch is checked every tick in
             // `step_delve_packs`, not only when the party enters a cell.
             let spawn = self.dungeons.get(&key).filter(|_| !held && !delve).and_then(|d| {
-                let id = foe_here(d, false)?;
+                let id = d
+                    .object_at(final_floor, final_pos)
+                    .filter(|id| !d.is_active(id) && !self.being_fought(key, id))?
+                    .clone();
                 match d.def().objects.get(&id) {
                     Some(ObjectKind::Spawn { count }) => Some((id, *count)),
                     _ => None,
@@ -4676,7 +4747,7 @@ impl WorldActor {
                     entity_id: opid.clone(),
                     position: occ.pos,
                     velocity: wm::Velocity { x: 0.0, y: 0.0 },
-                    avatar_state: Some("active".to_string()),
+                    avatar_state: Some(if self.battle_of_player(opid).is_some() { "in_battle" } else { "active" }.to_string()),
                     level: Some(0),
                     ..Default::default()
                 });
@@ -5711,6 +5782,7 @@ impl WorldActor {
         };
         for m in &mut enemies {
             m.wasting = boss_wasting;
+            m.trial = boss_kind.is_some() && in_delve.is_some() && mark.is_none() && !boss_wasting;
         }
         if let (Some(_), Some(pct)) = (boss_kind, boss_hp_percent) {
             for m in &mut enemies {
@@ -5718,13 +5790,13 @@ impl WorldActor {
                 m.hp = m.max_hp;
             }
         }
-        if boss_kind.is_some() && extra_players > 0 {
-            let grown = 1.0 + extra_players as f64 * balance.worldgen.delve_coop_boss_hp_per_player;
-            for m in &mut enemies {
-                m.max_hp = (f64::from(m.max_hp) * grown).round() as i32;
-                m.hp = m.max_hp;
-            }
-        }
+        let grows = enemies.first_mut().filter(|_| boss_kind.is_some() && in_delve.is_some()).map(|m| {
+            let share = f64::from(m.max_hp) * balance.worldgen.delve_coop_boss_hp_per_player;
+            let share = share.round() as i32;
+            m.max_hp += share * extra_players as i32;
+            m.hp = m.max_hp;
+            BossGrowth { boss: boss_cid.clone(), share, counted: party_players.iter().cloned().collect() }
+        });
         let xp_percent = inst
             .dungeons
             .get(&key)
@@ -5770,7 +5842,8 @@ impl WorldActor {
             // pack that ran the party down ambushes (DG-19).
             opening,
         );
-        let battle_ref = battle;
+        let mut battle_ref = battle;
+        name_heroes(&mut battle_ref, &player_combatants, &inst.hero_names);
         let slot = BattleSlot {
             opened: opening_state(&battle_ref, &player_combatants),
             battle: battle_ref,
@@ -5794,6 +5867,7 @@ impl WorldActor {
                     if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
                 }),
                 felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
+                grows,
             }),
         };
         let (mut allies, enemies) = slot.battle.wire_combatants();
@@ -8741,6 +8815,7 @@ impl WorldActor {
         for slot in self.battles.iter_mut() {
             if let Some(cids) = slot.player_combatants.remove(player_id) {
                 for cid in cids {
+                    slot.battle.set_away(&cid);
                     slot.combatant_player.remove(&cid);
                 }
             }
@@ -9157,15 +9232,12 @@ impl WorldActor {
             if self.battle_of_party(pid).is_some() {
                 return (vec![error(player_id, ErrorCode::InvalidState, "You're already in a fight.", Some(raw.seq))], Vec::new());
             }
-            let Some(pos) = self.arena.avatar(player_id).map(|a| a.position) else {
-                return (vec![error(player_id, ErrorCode::NotFound, "No run for you.", Some(raw.seq))], Vec::new());
-            };
             // Join the NEAREST battle within join_radius (concurrent battles: there
             // may be several going on around the map).
             let target = self
                 .battles
                 .iter()
-                .map(|b| (b.battle_id.clone(), pos.distance_to(&b.pos)))
+                .filter_map(|b| Some((b.battle_id.clone(), self.distance_to_battle(player_id, b)?)))
                 .filter(|(_, d)| *d <= join_radius)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(id, _)| id);
@@ -9182,6 +9254,26 @@ impl WorldActor {
         out.extend(self.stop_watching(player_id, "own_battle"));
         out.extend(self.join_battle(player_id, party_id, &battle_id));
         (out, Vec::new())
+    }
+
+    /// `None` if elsewhere. In a dungeon, measured on its floor: the avatar at the door says nothing.
+    fn distance_to_battle(&self, player_id: &str, battle: &BattleSlot) -> Option<f64> {
+        let inside = self.dungeon_of(player_id);
+        let Some(fight) = &battle.dungeon else {
+            return match inside {
+                None => Some(self.arena.avatar(player_id)?.position.distance_to(&battle.pos)),
+                Some(_) => None,
+            };
+        };
+        let d = self.dungeons.get(&fight.key).filter(|_| inside.is_some_and(|(key, _)| key == fight.key))?;
+        let me = d.occupant(player_id)?;
+        battle
+            .player_combatants
+            .keys()
+            .filter_map(|p| d.occupant(p))
+            .filter(|o| o.floor == me.floor)
+            .map(|o| o.pos.distance_to(&me.pos))
+            .min_by(f64::total_cmp)
     }
 
     /// WATCH the nearest fight in reach (`run.watch_battle`, `SOC-3`). Two things can be
@@ -9309,7 +9401,8 @@ impl WorldActor {
             }
         }
         self.watching.insert(player_id.to_string(), feed);
-        vec![out_msg(
+        let told = self.trial_so_far(&battle_id, player_id);
+        let mut out = vec![out_msg(
             player_id,
             &wb::Started {
                 battle_id,
@@ -9322,7 +9415,9 @@ impl WorldActor {
                 spectating: true,
                 opening: meld_battle::Opening::Rolled.wire().to_string(),
             },
-        )]
+        )];
+        out.extend(told);
+        out
     }
 
     /// Close `player_id`'s feed, if they have one, and say why. Also un-enrolls them from
@@ -9900,19 +9995,31 @@ impl WorldActor {
             }
         }
 
+        let names = self.hero_names.clone();
         // Apply to the target battle slot, then extract what messaging needs.
-        let (encounter_class, mut allies, enemies, joined_pc) = {
+        let (encounter_class, mut allies, enemies, joined_pc, grown_enemies) = {
             let slot = self.battle_by_id_mut(battle_id).unwrap();
             slot.battle.join(fighters);
+            let grown_enemies: Vec<_> = slot
+                .dungeon
+                .as_mut()
+                .and_then(|d| d.grows.as_mut())
+                .and_then(|g| {
+                    let new = joiners.iter().filter(|p| g.counted.insert((*p).clone())).count();
+                    slot.battle.grow(&g.boss, g.share * new as i32)
+                })
+                .into_iter()
+                .collect();
             slot.parties.insert(party_id);
             for (k, v) in add_combatant_player {
                 slot.combatant_player.insert(k, v);
             }
+            name_heroes(&mut slot.battle, &add_player_combatants, &names);
             for (k, v) in add_player_combatants {
                 slot.player_combatants.insert(k, v);
             }
             let (allies, enemies) = slot.battle.wire_combatants();
-            (slot.battle.encounter_class, allies, enemies, slot.player_combatants.clone())
+            (slot.battle.encounter_class, allies, enemies, slot.player_combatants.clone(), grown_enemies)
         };
         inject_hero_names(&joined_pc, &self.hero_names, &mut allies);
         for pid in &joiners {
@@ -9953,6 +10060,9 @@ impl WorldActor {
                 },
             ));
         }
+        for pid in &joiners {
+            out.extend(self.trial_so_far(&battle_id, pid));
+        }
         // battle.party_joined (delta) to everyone already in the battle.
         let members = self
             .battle_by_id(&battle_id)
@@ -9969,6 +10079,7 @@ impl WorldActor {
                     battle_id: battle_id.clone(),
                     joining_instance_id: self.run.instance_id.clone(),
                     joining_allies: joining_allies.clone(),
+                    grown_enemies: grown_enemies.clone(),
                 },
             ));
         }
@@ -13147,6 +13258,7 @@ impl WorldActor {
             let (evout, eveffects) = self.emit_battle_events(&id, events);
             out.extend(evout);
             effects.extend(eveffects);
+            out.extend(self.trial_arrivals(&id));
             // Gauge keepalive (event-driven + periodic per battle.md) — only if the
             // battle is still running (didn't end on this tick).
             if let Some(slot) = self.battle_by_id(&id) {
@@ -13518,6 +13630,10 @@ impl WorldActor {
         let inst = &mut *self;
         let players: Vec<String> = inst.run.runs.iter().map(|r| r.player_id.clone()).collect();
         for pid in players {
+            // The avatar at the dungeon door is not where the player is.
+            if inst.dungeon_of(&pid).is_some() {
+                continue;
+            }
             // Recall Blade, pointed at the ground: a Rift Knight's loot comes to hand
             // through a micro-portal instead of being walked over.
             let reach = inst.perks_for(&pid).rift_knight_recall_radius as f64;
@@ -13680,29 +13796,7 @@ impl WorldActor {
                         }
                     }
                     let members = self.audience_of_battle(battle_id);
-                    let msg = wb::ActionResolved {
-                        battle_id: battle_id.to_string(),
-                        action_id: res.action_id.clone(),
-                        actor_id: res.actor_id.clone(),
-                        action: res.action,
-                        auto: res.auto,
-                        flee_success: res.flee_success,
-                        callout_text: res.callout_text.clone(),
-                        // What it was made of, for the client's battle VFX.
-                        damage_type: res.damage_type,
-                        effects: res
-                            .effects
-                            .iter()
-                            .map(|e| wb::Effect {
-                                target_id: e.target_id.clone(),
-                                kind: e.kind,
-                                amount: e.amount,
-                                status: e.status.clone(),
-                                hp_after: e.hp_after,
-                                modifier_flag: e.modifier_flag,
-                            })
-                            .collect(),
-                    };
+                    let msg = resolved_msg(battle_id, &res);
                     out.extend(broadcast(members.iter().map(String::as_str), &msg));
                 }
                 BattleEvent::Ended { outcome } => {
@@ -13910,6 +14004,37 @@ impl WorldActor {
                 called_by: caller_combatant.to_string(),
                 joining_enemies: joined,
             },
+        )
+    }
+
+    /// For a player who was not there to hear it.
+    fn trial_so_far(&self, battle_id: &str, player_id: &str) -> Option<Outgoing> {
+        match self.battle_by_id(battle_id)?.battle.trial_opening()? {
+            BattleEvent::TelegraphStarted { combatant_id, callout_text, executes_at_tick } => Some(out_msg(
+                player_id,
+                &wb::TelegraphStarted {
+                    battle_id: battle_id.to_string(),
+                    combatant_id,
+                    callout_text,
+                    executes_at_tick: executes_at_tick as i64,
+                },
+            )),
+            BattleEvent::Resolved(res) => Some(out_msg(player_id, &resolved_msg(battle_id, &res))),
+            _ => None,
+        }
+    }
+
+    fn trial_arrivals(&mut self, battle_id: &str) -> Vec<Outgoing> {
+        let Some((called_by, joining_enemies)) =
+            self.battle_by_id_mut(battle_id).and_then(|s| s.battle.take_trial_arrivals())
+        else {
+            return Vec::new();
+        };
+        let members = self.audience_of_battle(battle_id);
+        let battle_id = battle_id.to_string();
+        broadcast(
+            members.iter().map(String::as_str),
+            &wb::Reinforcements { battle_id, called_by, joining_enemies },
         )
     }
 
@@ -18467,6 +18592,357 @@ mod delve_tests {
             assert_eq!(seen.contains(":group:"), reads, "{classes:?}");
             assert_eq!(seen.contains(":kinds:"), reads, "{classes:?}");
         }
+    }
+
+    fn first_trial(w: &mut WorldActor) -> (Option<&'static str>, String) {
+        let id = w.battles[0].battle_id.clone();
+        let mut sent = String::new();
+        for _ in 0..600 {
+            let Some(slot) = w.battle_by_id_mut(&id) else { break };
+            let events = slot.battle.tick();
+            for o in w.emit_battle_events(&id, events).0.into_iter().chain(w.trial_arrivals(&id)) {
+                sent += &format!("{} {}\n", o.msg_type, o.payload.get());
+            }
+            if let Some(t) = w.battle_by_id(&id).and_then(|s| s.battle.open_trial()) {
+                return (Some(t.boss), sent);
+            }
+        }
+        (None, sent)
+    }
+
+    /// Party deep enough to live to the trial.
+    fn boss_fight(w: &mut WorldActor, key: u64, id: &str, kind: &str, floor: usize) {
+        let run = w.run.run_mut("p1").expect("run");
+        run.run_level = 100;
+        run.hero_levels = vec![100; 4];
+        run.hero_xp = vec![0; 4];
+        w.hero_names.insert("p1".into(), ["Ada", "Bo", "Cy", "Di"].map(String::from).to_vec());
+        w.start_dungeon_battle(
+            "p1",
+            key,
+            DungeonFight {
+                cleared_id: id,
+                boss_kind: Some(kind),
+                count: 1,
+                biome: "mire",
+                eff_dist: 250,
+                floor,
+                opening: meld_battle::Opening::Rolled,
+            },
+        );
+    }
+
+    #[test]
+    fn a_delve_boss_opens_its_trial_and_names_the_hero() {
+        for (kind, says) in [("briarlord", "The briarlord points at "), ("sepulcher", "A grave opens")] {
+            let (mut w, key) = descend();
+            boss_fight(&mut w, key, "B1", kind, 3);
+            let (opened, sent) = first_trial(&mut w);
+            assert_eq!(opened, Some(kind));
+            assert!(sent.contains(says), "{sent}");
+            let named = ["Ada", "Bo", "Cy", "Di"].iter().any(|n| sent.contains(&format!("{says}{n}")));
+            assert_eq!(named, kind == "briarlord", "{sent}");
+            assert_eq!(sent.contains("battle.reinforcements"), kind == "sepulcher", "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_latecomer_and_a_watcher_are_told_the_open_trial() {
+        for (kind, says, how) in [
+            ("briarlord", "The briarlord points at ", wb::TelegraphStarted::TYPE),
+            ("sepulcher", "A grave opens", wb::ActionResolved::TYPE),
+        ] {
+            let (mut w, key) = descend();
+            let party = w.run.add_party(vec![("p2".into(), "p2".into(), CharacterClass::Explorer, "r2".into())]);
+            w.party_classes.insert("p2".into(), vec![CharacterClass::Explorer]);
+            w.hero_hp.insert("p2".into(), vec![9999]);
+            w.hero_names.insert("p2".into(), vec!["Zed".into()]);
+            boss_fight(&mut w, key, "B1", kind, 3);
+            assert_eq!(first_trial(&mut w).0, Some(kind));
+            let id = w.battles[0].battle_id.clone();
+            let mut seen = vec![w.open_watch("p3", WatchFeed::Battle(id.clone()))];
+            seen.push(w.join_battle("p2", party, &id));
+            for (who, out) in ["p3", "p2"].iter().zip(seen) {
+                let mine: Vec<(&str, String)> = out
+                    .iter()
+                    .filter(|o| o.player_id == *who)
+                    .map(|o| (o.msg_type, o.payload.get().to_string()))
+                    .collect();
+                assert_eq!(mine[0].0, wb::Started::TYPE, "{who}");
+                assert!(mine[0].1.contains("\"trial:"), "{who} {}", mine[0].1);
+                assert!(mine[0].1.contains("trial_secs:"), "{who} {}", mine[0].1);
+                assert!(mine[0].1.contains("\"trial_mark\""), "{who} {}", mine[0].1);
+                assert_eq!(mine[0].1.contains("-body-0"), kind == "sepulcher", "{who}");
+                let told = mine.iter().filter(|(t, p)| *t == how && p.contains(says)).count();
+                assert_eq!(told, 1, "{who} {mine:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_delve_fight_is_joined_from_beside_it() {
+        let (mut w, key) = descend();
+        for p in ["p2", "p3"] {
+            w.run.add_party(vec![(p.into(), p.into(), CharacterClass::Explorer, p.into())]);
+            w.arena.add_avatar(p.into(), 5.0);
+            w.party_classes.insert(p.into(), vec![CharacterClass::Explorer]);
+            w.hero_hp.insert(p.into(), vec![9999]);
+        }
+        let at = w.dungeons[&key].occupant("p1").expect("inside").pos;
+        w.dungeons.get_mut(&key).unwrap().enter("p2");
+        w.location.insert("p2".into(), Location::InDungeon { key, floor: 0 });
+        boss_fight(&mut w, key, "B1", "briarlord", 0);
+        let fighting = |w: &WorldActor, p: &str| w.battle_of_player(p).is_some();
+        let ask = |w: &mut WorldActor, p: &str| {
+            let raw = RawEnvelope { msg_type: wr::JoinBattle::TYPE.into(), seq: 1, ts: 0, payload: serde_json::json!({}) };
+            w.handle_join_battle(p, raw);
+        };
+        ask(&mut w, "p3");
+        assert!(!fighting(&w, "p3"), "joined a delve fight from the hub");
+        w.dungeons.get_mut(&key).unwrap().set_pos("p2", 1, at);
+        ask(&mut w, "p2");
+        assert!(!fighting(&w, "p2"), "joined from another floor");
+        w.dungeons.get_mut(&key).unwrap().set_pos("p2", 0, at);
+        w.arena.avatar_mut("p2").unwrap().position = Position::new(500.0, 0.0);
+        let seen = w.dungeon_snapshot("p2", key, 0, 0).payload.get().to_string();
+        assert!(seen.contains("\"in_battle\""), "nothing says p1 is fighting");
+        ask(&mut w, "p2");
+        assert!(fighting(&w, "p2"), "refused from beside it");
+    }
+
+    /// p1 fights alone; p2 and p3 are in the delve as their own parties.
+    fn a_boss_and_two_onlookers(kind: &str) -> (WorldActor, String, [u32; 2]) {
+        let (mut w, key) = descend();
+        let parties = ["p2", "p3"].map(|p| {
+            w.party_classes.insert(p.into(), vec![CharacterClass::Explorer]);
+            w.hero_hp.insert(p.into(), vec![9999]);
+            w.run.add_party(vec![(p.into(), p.into(), CharacterClass::Explorer, p.into())])
+        });
+        boss_fight(&mut w, key, "B1", kind, 3);
+        let id = w.battles[0].battle_id.clone();
+        (w, id, parties)
+    }
+
+    fn the_boss(w: &WorldActor) -> meld_proto::common::Combatant {
+        w.battles[0].battle.wire_combatants().1[0].clone()
+    }
+
+    #[test]
+    fn a_delve_boss_grows_once_for_each_player_who_joins_and_pays_no_more() {
+        let (mut w, id, [p2, p3]) = a_boss_and_two_onlookers("briarlord");
+        let alone = the_boss(&w);
+        let share = (f64::from(alone.max_hp) * w.balance.worldgen.delve_coop_boss_hp_per_player).round() as i32;
+        assert!(share > 0);
+        let pays = |w: &WorldActor| {
+            let pay = w.battles[0].dungeon.as_ref().unwrap().pay.unwrap();
+            (pay.xp, pay.count, pay.loot_mult)
+        };
+        let before = pays(&w);
+
+        let told = w.join_battle("p2", p2, &id);
+        let now = the_boss(&w);
+        assert_eq!((now.max_hp, now.hp), (alone.max_hp + share, alone.hp + share));
+        let to = |who: &str, kind: &str| {
+            let m = told.iter().find(|o| o.player_id == who && o.msg_type == kind).expect("told");
+            serde_json::from_str::<serde_json::Value>(m.payload.get()).unwrap()
+        };
+        assert_eq!(to("p1", wb::PartyJoined::TYPE)["grown_enemies"][0]["max_hp"], now.max_hp);
+        assert_eq!(to("p2", wb::Started::TYPE)["enemies"][0]["max_hp"], now.max_hp);
+
+        w.join_battle("p2", p2, &id);
+        assert_eq!(the_boss(&w).max_hp, now.max_hp, "the same player counted twice");
+        w.join_battle("p3", p3, &id);
+        assert_eq!(the_boss(&w).max_hp, alone.max_hp + 2 * share, "a share of the grown pool");
+        assert_eq!(pays(&w), before);
+    }
+
+    #[test]
+    fn a_pack_joined_late_grows_nothing() {
+        let (mut w, key) = descend();
+        w.party_classes.insert("p2".into(), vec![CharacterClass::Explorer]);
+        w.hero_hp.insert("p2".into(), vec![9999]);
+        let party = w.run.add_party(vec![("p2".into(), "p2".into(), CharacterClass::Explorer, "r2".into())]);
+        let (x, y) = pack_on(&w, key, 0);
+        walk_up_to(&mut w, key, 0, x, y);
+        let id = w.battles[0].battle_id.clone();
+        let foes = |w: &WorldActor| -> Vec<i32> {
+            w.battles[0].battle.wire_combatants().1.iter().map(|c| c.max_hp).collect()
+        };
+        let before = foes(&w);
+        w.join_battle("p2", party, &id);
+        assert_eq!(foes(&w), before);
+    }
+
+    #[test]
+    fn a_mark_whose_player_drops_is_let_go_unpaid() {
+        let (mut w, _, _) = a_boss_and_two_onlookers("briarlord");
+        assert_eq!(first_trial(&mut w).0, Some("briarlord"));
+        w.forget_player("p1");
+        let slot = &mut w.battles[0];
+        let mut said = String::new();
+        for _ in 0..3 {
+            said += &format!("{:?}", slot.battle.tick());
+        }
+        assert!(slot.battle.open_trial().is_none());
+        assert!(said.contains("trial_over") && !said.contains("trial_missed"), "{said}");
+    }
+
+    /// The grace can run out on a hero standing still.
+    #[test]
+    fn a_boss_is_met_standing_still_once_the_grace_runs_out() {
+        let (mut w, key) = descend();
+        let def = w.dungeons[&key].def();
+        let boss = def
+            .placements
+            .iter()
+            .find(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. })))
+            .expect("a boss")
+            .clone();
+        let beside = meld_dungeon_run::cell_center(boss.x - 2, boss.y);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", boss.floor, beside);
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: boss.floor });
+        w.battle_immune_until.insert("p1".into(), now_ms() + 60_000);
+        w.step_delve_packs(1, 0.1);
+        assert!(w.battles.is_empty(), "met inside the grace");
+        w.battle_immune_until.insert("p1".into(), now_ms() - 1);
+        let out = w.step_delve_packs(2, 0.1);
+        assert!(out.iter().any(|o| o.msg_type == wb::Started::TYPE));
+        assert_eq!(w.battles[0].dungeon.as_ref().unwrap().cleared_id, boss.id);
+        w.step_delve_packs(3, 0.1);
+        assert_eq!(w.battles.len(), 1);
+    }
+
+    #[test]
+    fn a_boss_already_being_fought_starts_no_second_fight() {
+        let (mut w, key) = descend();
+        w.run.add_party(vec![("p2".into(), "p2".into(), CharacterClass::Explorer, "r2".into())]);
+        w.arena.add_avatar("p2".into(), 5.0);
+        w.party_classes.insert("p2".into(), vec![CharacterClass::Explorer]);
+        w.hero_hp.insert("p2".into(), vec![9999]);
+        w.dungeons.get_mut(&key).unwrap().enter("p2");
+        let def = w.dungeons[&key].def();
+        let boss = def
+            .placements
+            .iter()
+            .find(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. })))
+            .expect("a boss")
+            .clone();
+        let beside = meld_dungeon_run::cell_center(boss.x - 3, boss.y);
+        for (n, p) in ["p1", "p2"].into_iter().enumerate() {
+            w.dungeons.get_mut(&key).unwrap().set_pos(p, boss.floor, beside);
+            w.location.insert(p.into(), Location::InDungeon { key, floor: boss.floor });
+            for input_seq in 1..=10 {
+                w.dungeon_move(p, &wm::MoveIntent {
+                    input_seq,
+                    move_dir: wm::MoveDir { x: 1.0, y: 0.0 },
+                    client_pos: Position::new(0.0, 0.0),
+                });
+            }
+            assert_eq!(w.battles.len(), 1, "after player {}", n + 1);
+        }
+    }
+
+    #[test]
+    fn a_latecomer_is_called_by_name() {
+        let (mut w, key) = descend();
+        let party = w.run.add_party(vec![("p2".into(), "p2".into(), CharacterClass::Explorer, "r2".into())]);
+        w.party_classes.insert("p2".into(), vec![CharacterClass::Explorer]);
+        w.hero_hp.insert("p2".into(), vec![9999]);
+        w.hero_names.insert("p2".into(), vec!["Zed".into()]);
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer]);
+        w.hero_hp.insert("p1".into(), vec![0]);
+        boss_fight(&mut w, key, "B1", "briarlord", 3);
+        let id = w.battles[0].battle_id.clone();
+        w.join_battle("p2", party, &id);
+        let (opened, sent) = first_trial(&mut w);
+        assert_eq!(opened, Some("briarlord"), "{sent}");
+        assert!(sent.contains("The briarlord points at Zed"), "{sent}");
+    }
+
+    #[test]
+    fn loot_at_a_dungeons_door_waits_for_whoever_went_in() {
+        let (mut w, _) = descend();
+        let at = w.arena.avatar("p1").expect("parked at the door").position;
+        w.arena.ground_loot.push(meld_world::GroundLoot { entity_id: "l1".into(), kind: "ember_ore".into(), position: at });
+        assert!(w.collect_ground_loot().is_empty(), "picked up from inside");
+        assert_eq!(w.arena.ground_loot.len(), 1);
+        w.location.clear();
+        assert_eq!(w.collect_ground_loot().len(), 1);
+        assert!(w.arena.ground_loot.is_empty());
+    }
+
+    #[test]
+    fn a_party_dropped_beside_a_boss_is_shown_the_floor_before_the_fight() {
+        let (mut w, key) = descend();
+        let floor = floor_of_boss(w.dungeons[&key].def(), "sepulcher")
+            .or_else(|| {
+                let def = w.dungeons[&key].def();
+                def.placements.iter().find(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. }))).map(|p| p.floor)
+            })
+            .expect("a boss");
+        w.drop_to_floor(&["p1".to_string()], &format!("{floor}:boss"));
+        w.step_delve_packs(1, 0.1);
+        assert!(w.battles.is_empty(), "met on the first tick");
+        assert!(w.dungeon_scene_delta("p1").is_some());
+        w.battle_immune_until.clear();
+        w.step_delve_packs(1, 0.1);
+        assert_eq!(w.battles.len(), 1);
+    }
+
+    #[test]
+    fn a_wasting_delve_boss_opens_no_trial() {
+        let (mut w, _) = descend();
+        w.dungeons.clear();
+        w.location.clear();
+        w.start_in_delve(&["p1".to_string()], "sunken_garden");
+        let (key, _) = w.dungeon_of("p1").expect("inside");
+        let (id, floor) = {
+            let def = w.dungeons[&key].def();
+            let wasting = |id: &str| matches!(def.objects.get(id), Some(ObjectKind::Boss { wasting: true, .. }));
+            let p = def.placements.iter().find(|p| wasting(&p.id)).expect("a wasting boss");
+            (p.id.clone(), p.floor)
+        };
+        // Any kind with a trial, so only `wasting` can stop it.
+        boss_fight(&mut w, key, &id, "briarlord", floor);
+        assert_eq!(first_trial(&mut w).0, None);
+    }
+
+    #[test]
+    fn a_gatekeeper_in_the_wild_opens_no_trial() {
+        let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
+        std::mem::forget(rx);
+        let party = w.run.add_party(vec![("p1".into(), "p1".into(), CharacterClass::Explorer, "r1".into())]);
+        w.arena.add_avatar("p1".into(), 5.0);
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer; 4]);
+        w.hero_hp.insert("p1".into(), vec![9999; 4]);
+        let b = Balance::load_default().unwrap();
+        let gate = meld_world::MonsterSpawn::dungeon_boss(&b, "gate".into(), "mire", "rustfang", 250, 1);
+        assert_eq!(gate.encounter_class, "gatekeeper");
+        let at = gate.position;
+        w.arena.monsters.insert(0, gate);
+        w.arena.avatar_mut("p1").expect("in the world").position = at;
+        w.start_battle("p1", party, 0);
+        assert_eq!(w.battles.len(), 1);
+        assert_eq!(first_trial(&mut w).0, None);
+    }
+
+    #[test]
+    fn a_body_a_trial_called_pays_nothing() {
+        let (mut w, key) = descend();
+        boss_fight(&mut w, key, "B1", "sepulcher", 3);
+        let owed = |w: &WorldActor| {
+            let d = w.battles[0].dungeon.as_ref().expect("a dungeon fight");
+            let pay = d.pay.as_ref().expect("delve pay");
+            (pay.xp, pay.count, d.felled.clone(), w.battles[0].monster_ids.clone())
+        };
+        let before = owed(&w);
+        assert!(first_trial(&mut w).1.contains("battle.reinforcements"));
+        assert_eq!(w.battles[0].battle.wire_combatants().1.len(), 2, "no body came");
+        assert_eq!(owed(&w), before);
+        let id = w.battles[0].battle_id.clone();
+        let (_, effects) = w.handle_battle_end(&id, BattleOutcome::Victory);
+        let felled = |e: &&WorldEffect| matches!(e, WorldEffect::Hunt { fact: HuntFact::Felled { .. }, .. });
+        assert_eq!(effects.iter().filter(felled).count(), 1, "the body counted as a kill");
     }
 
     /// CL-4: what a boss is weak to comes off the same profile its fighter is built with.

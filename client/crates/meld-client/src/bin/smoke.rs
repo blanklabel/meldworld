@@ -173,6 +173,7 @@ fn main() {
                 | ServerMsg::ProgressData { .. }
                 | ServerMsg::LobbyState { .. }
                 | ServerMsg::LobbyClosed
+                | ServerMsg::Grew { .. }
                 | ServerMsg::RunEnded { .. } => {}
             }
         }
