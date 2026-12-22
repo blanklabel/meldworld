@@ -81,6 +81,13 @@ pub(crate) struct BattleFeel {
     /// It cannot be read from balance (this workspace has no loader), which is exactly
     /// why the relationship is written down here.
     pub opening_ttl: f32,
+
+    /// Emissive multiplier on its own art at full dark (multiplies, so never flattens it).
+    pub boss_glow: f32,
+    /// Same, while its trial is open, and for the bodies it calls.
+    pub boss_glow_trial: f32,
+    /// A dungeon's darkness, whatever the hour above.
+    pub dungeon_dark: f32,
 }
 
 impl Default for BattleFeel {
@@ -117,6 +124,9 @@ impl Default for BattleFeel {
             charge_hz_base: 4.0,
             charge_hz_ramp: 3.0,
             opening_ttl: 2.0,
+            boss_glow: 1.3,
+            boss_glow_trial: 3.8,
+            dungeon_dark: 0.7,
         }
     }
 }
@@ -168,6 +178,9 @@ impl BattleFeel {
                 "charge_hz_base" => self.charge_hz_base = v,
                 "charge_hz_ramp" => self.charge_hz_ramp = v,
                 "opening_ttl" => self.opening_ttl = v,
+                "boss_glow" => self.boss_glow = v,
+                "boss_glow_trial" => self.boss_glow_trial = v,
+                "dungeon_dark" => self.dungeon_dark = v,
                 _ => warn!("MELD_FEEL: no such knob `{key}`"),
             }
         }

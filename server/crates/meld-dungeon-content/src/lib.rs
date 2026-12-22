@@ -549,7 +549,7 @@ mod first_delve_tests {
 mod drawn_delve_tests {
     use super::*;
 
-    const RULES: DrawRules = DrawRules {
+    pub(super) const RULES: DrawRules = DrawRules {
         tiles_per_sec: 6.0,
         escape_walk_mult: 3.0,
         escape_secs_per_pack: 15.0,
@@ -780,5 +780,112 @@ mod drawn_delve_tests {
         let ladder: std::collections::BTreeSet<String> = base.boss_tiers.iter().flatten().cloned().collect();
         assert_eq!(met, ladder, "every boss in the ladder is drawn");
         assert!(at_rank.iter().all(|s| s.len() >= 2), "every boss floor varies: {at_rank:?}");
+    }
+}
+
+#[cfg(test)]
+mod arena_tests {
+    use super::*;
+    use meld_dungeon::arena::{raise, stands};
+    use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+
+    /// A fight starts within this of its boss (`[worldgen] delve_fight_reach`): nothing may be nearer.
+    const REACH: i32 = 2;
+
+    /// The garden's rooms are drawn on its floors, so have no `before`.
+    struct Room {
+        at: String,
+        boss: String,
+        before: Option<Grid>,
+        after: Grid,
+        spot: (usize, usize),
+    }
+
+    fn rooms() -> Vec<Room> {
+        let mut out = Vec::new();
+        for d in all().iter().filter(|d| d.delve) {
+            for (floor, x, y, boss) in stands(d) {
+                let before = d.grids[floor].clone();
+                let mut after = before.clone();
+                let arena = d.arenas.get(&boss);
+                if let Some(a) = arena {
+                    raise(&mut after, (x, y), a);
+                }
+                let at = format!("{} floor {floor}", d.name);
+                out.push(Room { at, boss, before: arena.map(|_| before), after, spot: (x, y) });
+            }
+        }
+        out
+    }
+
+    /// Walkable three abreast.
+    fn abreast(g: &Grid, from: (usize, usize)) -> HashSet<(usize, usize)> {
+        let fits = |x: usize, y: usize| {
+            (1..g.width - 1).contains(&x)
+                && (1..g.height - 1).contains(&y)
+                && (y - 1..=y + 1).all(|y| (x - 1..=x + 1).all(|x| g.at(x, y).tile == Tile::Floor))
+        };
+        let mut seen = HashSet::from([from]);
+        let mut queue = VecDeque::from([from]);
+        while let Some((x, y)) = queue.pop_front() {
+            for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                if fits(nx, ny) && seen.insert((nx, ny)) {
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn every_delve_boss_has_a_room_of_its_own() {
+        let mut shapes: BTreeMap<Vec<[i32; 2]>, String> = BTreeMap::new();
+        for d in all().iter().filter(|d| d.delve && d.drawn) {
+            let met: BTreeSet<String> = stands(d).into_iter().map(|s| s.3).collect();
+            for boss in met {
+                let arena = d.arenas.get(&boss).unwrap_or_else(|| panic!("{boss} is met in an ordinary room"));
+                if let Some(other) = shapes.insert(arena.clone(), boss.clone()) {
+                    panic!("{boss} and {other} are met in the same room");
+                }
+            }
+        }
+        assert_eq!(shapes.len(), 10);
+    }
+
+    #[test]
+    fn a_party_can_walk_up_to_every_delve_boss_and_past_it() {
+        let rooms = rooms();
+        assert!(rooms.len() > 30, "{} rooms", rooms.len());
+        for Room { at, boss, before, after, spot: (x, y) } in rooms {
+            let near = |dx: i32, dy: i32| after.at((x as i32 + dx) as usize, (y as i32 + dy) as usize);
+            for dy in -REACH..=REACH {
+                for dx in -REACH..=REACH {
+                    assert_eq!(near(dx, dy).tile, Tile::Floor, "{at}: a wall {dx},{dy} from {boss}");
+                }
+            }
+            let now = abreast(&after, (x, y));
+            let far = |c: &&(usize, usize)| c.0.abs_diff(x).max(c.1.abs_diff(y)) > 12;
+            if let Some(before) = before {
+                let lost = abreast(&before, (x, y)).into_iter().filter(|c| far(&c) && !now.contains(c)).count();
+                assert_eq!(lost, 0, "{at}: {boss}'s arena narrows the way");
+            }
+            assert!(now.iter().filter(far).count() > 50, "{at}: no wide way to {boss}");
+        }
+    }
+
+    #[test]
+    fn a_draw_stands_the_arena_round_its_boss() {
+        let base = by_name("underfold").expect("the delve is embedded");
+        for seed in 0..20 {
+            let d = draw(base, seed, &super::drawn_delve_tests::RULES);
+            assert!(d.arenas.is_empty(), "raised, so nothing is left to raise");
+            for p in &d.placements {
+                let Some(ObjectKind::Boss { sprite, .. }) = d.objects.get(&p.id) else { continue };
+                for [dx, dy] in &base.arenas[sprite] {
+                    let (x, y) = ((p.x as i32 + dx) as usize, (p.y as i32 + dy) as usize);
+                    assert_eq!(d.grids[p.floor].at(x, y).tile, Tile::Wall, "seed {seed}: {sprite} {dx},{dy}");
+                }
+            }
+        }
     }
 }

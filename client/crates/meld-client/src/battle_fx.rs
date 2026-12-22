@@ -388,6 +388,7 @@ pub(crate) fn spawn_ability_fx(
                 },
                 Mesh3d(quad.clone()),
                 MeshMaterial3d(mat),
+                (bevy::light::NotShadowCaster, crate::hd2d::NoShadowEver),
                 Transform::from_translation(tf.translation + Vec3::Y * feel.fx_height)
                     .with_scale(Vec3::splat(scale)),
                 // The same billboarding every sprite in the arena uses, so an impact
@@ -423,6 +424,7 @@ pub(crate) fn spawn_ability_fx(
                 FxWash { age: 0.0, ttl: feel.wash_ttl },
                 Mesh3d(meshes.add(Rectangle::new(40.0, 40.0))),
                 MeshMaterial3d(mat),
+                bevy::light::NotShadowCaster,
                 Transform::from_xyz(0.0, 0.0, -8.0),
             ));
         });

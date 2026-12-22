@@ -190,6 +190,8 @@ struct RawDungeon {
     #[serde(default)]
     boss_tiers: Vec<Vec<String>>,
     #[serde(default)]
+    arena: BTreeMap<String, RawArena>,
+    #[serde(default)]
     legend: BTreeMap<String, String>,
     #[serde(default, rename = "floor")]
     floors: Vec<RawFloor>,
@@ -213,6 +215,11 @@ struct RawDungeon {
     pedestal: BTreeMap<String, RawPedestal>,
     #[serde(default)]
     chest: BTreeMap<String, RawChest>,
+}
+
+#[derive(Deserialize)]
+struct RawArena {
+    grid: String,
 }
 
 #[derive(Deserialize)]
@@ -522,6 +529,12 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         });
     }
 
+    let arenas = raw
+        .arena
+        .iter()
+        .map(|(boss, a)| Ok((boss.clone(), crate::arena::parse(boss, &a.grid)?)))
+        .collect::<Result<_, DungeonError>>()?;
+
     Ok(DungeonDef {
         name: raw.name,
         biome: raw.biome,
@@ -533,6 +546,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         delve: raw.delve,
         drawn: raw.drawn,
         boss_tiers: raw.boss_tiers,
+        arenas,
     })
 }
 

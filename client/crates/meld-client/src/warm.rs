@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 
 use crate::world_render::{ground_focus, WorldAssets};
-use crate::{battle_fx, battle_radial, battle_rings, hd2d, ring_digits, turn_order};
+use crate::{battle_fx, battle_radial, battle_rings, boss_words, hd2d, ring_digits, turn_order};
 
 /// Frames each piece is kept: its shader has to load, and a particle effect builds its
 /// passes one after another.
@@ -63,6 +63,8 @@ pub(crate) struct Wardrobe<'w> {
     digits: ResMut<'w, Assets<ring_digits::RingDigitDecal>>,
     flames: ResMut<'w, Assets<turn_order::FireTrail>>,
     states: ResMut<'w, Assets<turn_order::StateFx>>,
+    words: ResMut<'w, Assets<boss_words::WordsMaterial>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
 }
 
 pub(crate) fn fill(
@@ -103,6 +105,7 @@ pub(crate) fn fill(
         worn(quad, &mut on.washes, default()),
         shown(&mut on.flames, default()),
         shown(&mut on.states, default()),
+        worn(&on.meshes.add(boss_words::blank_mesh()), &mut on.words, boss_words::WordsMaterial::with(tex.clone())),
     ]);
     let all: Vec<_> = effects.ids().collect();
     for effect in all.into_iter().filter_map(|id| effects.get_strong_handle(id)) {

@@ -95,6 +95,9 @@ is the human table of contents.
   **Ometus** (the forgotten evil behind the Shifts) — plus hidden bosses **All-Father**
   and **Terim** that reward the non-combat personas. Maps the roster onto the bestiary
   biomes; apex of `FS-4`.
+- [`proposals/boss-trials.md`](proposals/boss-trials.md) — **Boss trials and arenas**
+  (`FS-4`, `EW-0`): the timed test each delve boss puts to the party, what it costs to
+  miss, and how the win rates measured.
 - [`proposals/adventure-depth.md`](proposals/adventure-depth.md) — **Adventure depth**
   (epic **AD**): the Adventurer's retention layers — a deep **gear/affix** loot chase,
   **party-synergy** builds (composition + gear, *not* stat trees, since you run four

@@ -869,6 +869,8 @@ pub enum ServerMsg {
     },
     /// A second party merged into the battle (raid merge) — add their combatants.
     CombatantsJoined { combatants: Vec<CombatantView> },
+    /// Another party joined and grew these enemies' health pools.
+    Grew { combatants: Vec<CombatantView> },
     /// `CR-11`: creatures answered a pack leader's call. The bodies arrive as
     /// `CombatantsJoined`; this is the announcement, so the player is told rather than
     /// left to notice three new health bars.
@@ -3477,6 +3479,8 @@ impl Inner {
                 if let Ok(p) = serde_json::from_value::<wb::PartyJoined>(raw.payload) {
                     let combatants = p.joining_allies.iter().map(CombatantView::from_wire).collect();
                     self.out.push_back(ServerMsg::CombatantsJoined { combatants });
+                    let combatants = p.grown_enemies.iter().map(CombatantView::from_wire).collect();
+                    self.out.push_back(ServerMsg::Grew { combatants });
                 }
             }
             // CR-11: a pack leader called and the overworld answered. The same door the
@@ -3487,7 +3491,8 @@ impl Inner {
                 if let Ok(p) = serde_json::from_value::<wb::Reinforcements>(raw.payload) {
                     let combatants: Vec<CombatantView> =
                         p.joining_enemies.iter().map(CombatantView::from_wire).collect();
-                    let n = combatants.len();
+                    // Summoned bodies are announced by the boss words and are no pack.
+                    let n = combatants.iter().filter(|c| !c.statuses.iter().any(|s| s == meld_proto::trials::SUMMONED_TOKEN)).count();
                     self.out.push_back(ServerMsg::CombatantsJoined { combatants });
                     self.out.push_back(ServerMsg::Reinforcements {
                         called_by: p.called_by,

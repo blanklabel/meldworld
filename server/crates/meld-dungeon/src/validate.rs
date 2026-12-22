@@ -24,6 +24,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     teleporters(d, &mut errs);
     goals(d, &mut errs);
     boss_tiers(d, &mut errs);
+    crate::arena::check(d, &mut errs);
     shops(d, &mut errs);
     floor_levels(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a

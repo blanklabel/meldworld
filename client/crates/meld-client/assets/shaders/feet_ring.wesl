@@ -30,7 +30,7 @@ struct RingParams {
     // x = filled fraction 0..1, y = the fraction the red bed reaches, z = seconds,
     // w = 1 while this body owns the turn.
     params: vec4<f32>,
-    // The SIDE this body is on, worn as a tint on the liquid's rim, opacity in `a`.
+    // SIDE tint on the liquid's rim. a = how hot it burns for a boss's grudge, 0..1.
     tint: vec4<f32>,
     // x = a heal just landed (1 → 0), y = a hit just landed (1 → 0), z = the Barrier held as a
     // fraction of max HP, w = the level's FLOW (positive draining, negative filling).
@@ -99,6 +99,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // what says "cylinder" rather than "painted stripe" whether or not anything is inside it.
     let sheen = pow(clamp(1.0 - abs(sin(in.uv.y * TAU)), 0.0, 1.0), 3.0);
 
+    // Mixed, never added: orange over green is yellow, and yellow already says Injured.
+    let turn = in.uv.x * TAU;
+    let wall = 1.0 - abs(sin(in.uv.y * TAU));
+    let lick = sin(turn * 7.0 + t * 5.0) * sin(turn * 11.0 - t * 3.1) + 0.5 * sin(turn * 23.0 + t * 8.0);
+    let heat = ring.tint.a;
+    let flame = smoothstep(0.0, 0.22, wall + 0.2 * lick - (1.0 - 0.85 * heat)) * step(0.01, heat);
+    let ember = mix(vec3<f32>(1.0, 0.10, 0.02), vec3<f32>(2.9, 0.85, 0.10), wall);
+
     // ⚠️ **PAST THE BED IS EMPTY GLASS, NOT A HOLE.** `discard` here is what forced a second
     // mesh to exist: something has to draw the part of the tube that has no liquid in it, or
     // the vessel simply stops where the health does and the bar has no length to read against.
@@ -109,7 +117,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The rim is the brightest thing on empty glass: with nothing inside to carry light,
         // the silhouette IS the read.
         let lit = mix(glass, vec3<f32>(0.62, 0.71, 0.86), sheen * 0.55 + climb * 0.18);
-        return vec4<f32>(lit, ring.tint.a);
+        return vec4<f32>(mix(lit, ember, flame), 1.0);
     }
 
     let green = 1.0 - smoothstep(fill - BLEND, fill + BLEND, d);
@@ -157,5 +165,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = mix(col, mix(col, vec3<f32>(1.0, 0.97, 0.86), 0.85), spark * 0.7);
     }
 
-    return vec4<f32>(col, ring.tint.a);
+    return vec4<f32>(mix(col, ember, flame), 1.0);
 }

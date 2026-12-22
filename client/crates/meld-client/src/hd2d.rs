@@ -579,13 +579,13 @@ pub fn reload_look(look: &mut Look, watch: &mut LookWatch) -> bool {
     false
 }
 
-/// Capture the window to [`AUTO_SHOT`] if a screenshot was requested via [`SHOT_REQ`].
-pub fn maybe_screenshot(commands: &mut Commands) {
+/// Take `shot` to [`AUTO_SHOT`] if a screenshot was requested via [`SHOT_REQ`].
+pub fn maybe_screenshot(commands: &mut Commands, shot: Screenshot) {
     let req = shot_req();
     if std::fs::metadata(&req).is_ok() {
         let _ = std::fs::remove_file(&req);
         commands
-            .spawn(Screenshot::primary_window())
+            .spawn(shot)
             .observe(save_to_disk(auto_shot()));
     }
 }

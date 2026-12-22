@@ -46,7 +46,7 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// belong to the depth, and so does the XP the depth pays: a floor with fewer monsters
 /// pays more for each. Everything else comes with the floor. A boss floor keeps
 /// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, a clear, or
-/// no goal at all (DG-36). A shop
+/// no goal at all (DG-36), and stands its boss's arena round it (FS-4). A shop
 /// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors. A
 /// floor of several levels (DG-35) moves as one and is judged at its last level.
 pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
@@ -165,6 +165,7 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
         };
     }
     draw_bosses(&mut out, seed);
+    crate::arena::raise_all(&mut out);
     out
 }
 

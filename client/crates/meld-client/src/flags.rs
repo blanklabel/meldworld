@@ -21,7 +21,7 @@ pub(crate) fn autoplay_flag() -> bool {
 /// With autoplay, enter the maze but **idle** at the hub instead of walking east —
 /// a stable overworld frame for screenshotting the world art. `MELD_IDLE`.
 pub(crate) fn world_idle_flag() -> bool {
-    std::env::var("MELD_IDLE").is_ok()
+    std::env::var("MELD_IDLE").is_ok() || std::env::var("MELD_DELVE_BOSS").is_ok()
 }
 
 /// With autoplay in a delve, look for the way down and take it instead of walking east —
@@ -185,7 +185,8 @@ pub(crate) fn party_flag() -> Option<String> {
 /// combatants and the command window open, so the subscreen can be inspected
 /// without a server or walking there. `MELD_BATTLE`.
 ///
-/// `MELD_BATTLE=coop` adds joined ally parties (the surround layout); `=skills` opens
+/// `MELD_BATTLE=coop` adds joined ally parties (the surround layout), `=coop2` and
+/// `=coop3` fewer of them; `=skills` opens
 /// the Skill page, which is the only one that draws a tooltip — an ability's prose and
 /// its magnitudes are otherwise unreachable in a screenshot without driving a fight.
 /// **A CAPTURE RUN HAS NOBODY LISTENING.** `MELD_MUTE=1` silences the music, and a run driving
@@ -199,6 +200,10 @@ pub(crate) fn party_flag() -> Option<String> {
 pub(crate) fn muted_flag() -> bool {
     std::env::var("MELD_SHOT_CHANNEL").is_ok()
         || matches!(std::env::var("MELD_MUTE").as_deref(), Ok("1") | Ok("true"))
+}
+
+pub(crate) fn offscreen_flag() -> bool {
+    std::env::var("MELD_OFFSCREEN").is_ok_and(|v| v != "0")
 }
 
 pub(crate) fn battle_mockup_flag() -> bool {
@@ -243,6 +248,44 @@ pub(crate) fn battle_fx_flag() -> Option<String> {
 /// it on a cadence just under its own life rather than once at startup.
 pub(crate) fn battle_opening_flag() -> Option<String> {
     std::env::var("MELD_OPENING").ok().filter(|s| !s.is_empty())
+}
+
+/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][@<seconds>]`: loop a boss's words
+/// in the battle mockup. `2` is its second move; `@` holds one moment. A `meld-words` file in
+/// `MELD_SHOT_CHANNEL` overrides it live.
+pub(crate) fn words_flag() -> Option<String> {
+    let asked = std::env::var("MELD_SHOT_CHANNEL")
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(format!("{dir}/meld-words")).ok());
+    asked
+        .or_else(|| std::env::var("MELD_WORDS").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// `MELD_LOBBY=<code>`: `MELD_AUTOPLAY` joins that co-op group, ready, instead of diving alone.
+pub(crate) fn lobby_flag() -> Option<String> {
+    std::env::var("MELD_LOBBY").ok().filter(|s| !s.is_empty())
+}
+
+/// `MELD_JOIN_AFTER=<seconds>`: how long `MELD_AUTOPLAY` stands by a teammate's fight first.
+pub(crate) fn join_after_flag() -> f32 {
+    std::env::var("MELD_JOIN_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0)
+}
+
+/// `MELD_AUTO_BATTLE=1`: start with the player's own auto-battle on. With `MELD_AUTOPLAY`, that
+/// walks to the fight and then leaves the fighting to auto-battle, which a trial takes away.
+pub(crate) fn auto_battle_flag() -> bool {
+    std::env::var("MELD_AUTO_BATTLE").is_ok_and(|v| v != "0")
+}
+
+/// `MELD_TRIALS=answer|miss`: how `MELD_AUTOPLAY` meets a trial. Unset, it ignores it.
+pub(crate) fn trials_flag() -> Option<bool> {
+    match std::env::var("MELD_TRIALS").ok()?.as_str() {
+        "answer" => Some(true),
+        "miss" => Some(false),
+        _ => None,
+    }
 }
 
 /// Hold the extraction plume up, for a capture. `MELD_EXTRACT=1`.

@@ -212,6 +212,8 @@ pub struct Battle {
     /// Party HP at the opening bell, so damage taken is a subtraction rather than a guess.
     pub opening_hp: i32,
     pub loot: Vec<String>,
+    /// For the seconds-since-the-bell stamp on log lines.
+    began: Option<std::time::Instant>,
 }
 
 impl Battle {
@@ -289,7 +291,11 @@ pub struct State {
 
 impl State {
     fn note(&mut self, line: impl Into<String>) {
-        self.log.push(line.into());
+        let line = line.into();
+        self.log.push(match self.battle.as_ref().and_then(|b| b.began) {
+            Some(at) => format!("[{:.1}s] {line}", at.elapsed().as_secs_f64()),
+            None => line,
+        });
         if self.log.len() > 600 {
             self.log.drain(..200);
         }
@@ -509,10 +515,10 @@ impl Session {
         // A dive that never starts is the difference between "the game is hard" and "the
         // harness is broken", so surface it here rather than in whatever tool asks next.
         session
-            .wait_until(Duration::from_secs(15), |s| s.run_active || s.run_result.is_some())
+            .wait_until(Duration::from_secs(90), |s| s.run_active || s.run_result.is_some())
             .await;
         if !session.state.lock().await.run_active {
-            return Err("the run never started (no run.started within 15s)".into());
+            return Err("the run never started (no run.started within 90s)".into());
         }
         // `run.started` precedes the first snapshot by a tick, so returning on it alone
         // hands back an opening view of an empty world — which reads exactly like a world
@@ -895,6 +901,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                     .map(|c| c.hp)
                     .sum(),
                 combatants,
+                began: Some(std::time::Instant::now()),
                 ..Default::default()
             };
             // SOC-3: a WATCHED feed is somebody else's fight (or two mobs clawing at each
@@ -921,6 +928,13 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                 "stopped watching ({})",
                 p["reason"].as_str().unwrap_or("finished")
             ));
+        }
+        "battle.reinforcements" => {
+            let joined = p["joining_enemies"].as_array().unwrap_or(&empty);
+            if let Some(b) = s.battle.as_mut() {
+                b.combatants.extend(joined.iter().map(|e| Comb::from_json(e, Side::Enemy, false)));
+            }
+            s.note(format!("{} more join the fight", joined.len()));
         }
         "battle.turn_ready" => {
             let id = p["combatant_id"].as_str().unwrap_or_default().to_string();

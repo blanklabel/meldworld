@@ -367,7 +367,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Magic, 0.9, Mind, SingleEnemy)]),
             ability("last_rites", "Last Rites!", 2, 170, 0, 6, None,
                 vec![status("curse", 90, SingleEnemy), atb(-0.25, SingleEnemy)]),
-            ability("sermon_of_silence", "SERMON OF SILENCE!", 1, 280, 26, 14, None,
+            ability("sermon_of_silence", "THE HYMN OF NOTHING!", 1, 280, 26, 14, None,
                 vec![dmg(Magic, 1.0, Mind, AllEnemies), status("numb", 60, AllEnemies)]),
             ability("excommunication", "EXCOMMUNICATION!", 2, 320, 32, 45, None,
                 vec![dmg(Magic, 1.5, Ethereal, AllEnemies), status("curse", 120, AllEnemies)]),
@@ -1095,18 +1095,17 @@ mod tests {
         }
     }
 
-    /// Every named boss must be able to go WIDE at the shallowest level a gatekeeper is ever
-    /// met at — not merely somewhere in its pool.
-    ///
-    /// A raid tier is expressed entirely through the wide half, so a boss that cannot reach
-    /// any of it is labelled a Worldbreaker and fights exactly like an ordinary gatekeeper:
-    /// one hero at a time, which at sixteen heroes is a sixteenth of a fight. That is the
-    /// FS-4 bug over again, one layer down, and existence alone does not catch it — three
-    /// bosses in ten (sepulcher, rustfang, gloamhound) HAD a party-wide ability and had it
-    /// gated at level 45, while `gatekeeper_min_distance` puts the first gate boss at 24.
-    ///
-    /// The threshold is derived from balance rather than written down, so retuning where
-    /// gatekeepers start retunes what a boss must be able to do when it gets there.
+    #[test]
+    fn no_trial_speaks_the_words_of_an_ability() {
+        for t in meld_proto::trials::TRIALS {
+            for a in creature_abilities(t.boss) {
+                for line in [t.tell, t.answered_text, t.missed_text] {
+                    assert!(!line.eq_ignore_ascii_case(&a.callout_text), "{}: {line}", t.boss);
+                }
+            }
+        }
+    }
+
     /// The rebuke ignores conditions, so an Extremis rebuke would fire the last stand at full
     /// health; an Extremis heal would let a boss climb back out of it.
     #[test]
@@ -1128,6 +1127,8 @@ mod tests {
         }
     }
 
+    /// A raid tier is only the wide half, so a boss needs a party-wide ability at the level the first
+    /// gatekeeper stands, not merely somewhere in its pool.
     #[test]
     fn every_boss_can_go_wide_at_the_level_a_gatekeeper_is_first_met() {
         let b = meld_balance::Balance::load_default().unwrap();

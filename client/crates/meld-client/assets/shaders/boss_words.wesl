@@ -1,0 +1,488 @@
+// Paints every quad `boss_words.rs` places. KIND (one uniform per mesh) says what a letter is
+// made of; PART (per quad) says what the quad is. Both lists are held against Rust by test.
+//
+// ⚠️ PREMULTIPLIED: `rgb` is added and `a` is how much of the arena behind is taken away.
+
+struct Words {
+    // x = kind, y = seconds, z = the waterline in px, w = cap height in px.
+    a: vec4<f32>,
+    // xy = the view in px, z = how hard it burns, w = time left 1..0.
+    b: vec4<f32>,
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> words: Words;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var glyphs: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var glyphs_sampler: sampler;
+// The boss's sprite (for its cloak of fire) or the held hero's, on whatever frame it is on.
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var body: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var body_sampler: sampler;
+
+const KIND_THORN:  f32 = 0.0;
+const KIND_SONG:   f32 = 1.0;
+const KIND_FIRE:   f32 = 2.0;
+const KIND_HUSH:   f32 = 3.0;
+const KIND_GRAVE:  f32 = 4.0;
+const KIND_WATER:  f32 = 5.0;
+const KIND_SHADE:  f32 = 6.0;
+const KIND_PLATE:  f32 = 7.0;
+const KIND_JAW:    f32 = 8.0;
+const KIND_FOLD:   f32 = 9.0;
+const KIND_SCALE:  f32 = 10.0;
+const KIND_BREATH: f32 = 11.0;
+
+const PART_NONE:   f32 = 0.0;
+const PART_HALO:   f32 = 1.0;
+const PART_FACE:   f32 = 2.0;
+const PART_PLAIN:  f32 = 3.0;
+const PART_GHOST:  f32 = 4.0;
+const PART_FLAME:  f32 = 5.0;
+const PART_BODY:   f32 = 6.0;
+const PART_STRIP:  f32 = 7.0;
+const PART_COVER:  f32 = 8.0;
+const PART_DARK:   f32 = 9.0;
+const PART_POOL:   f32 = 10.0;
+const PART_BUBBLE: f32 = 11.0;
+const PART_PLATE:  f32 = 12.0;
+const PART_TOOTH:  f32 = 13.0;
+const PART_SCALE:  f32 = 14.0;
+const PART_SPARK:  f32 = 15.0;
+const PART_TEAR:   f32 = 16.0;
+const PART_THORN:  f32 = 17.0;
+const PART_NOTE:   f32 = 18.0;
+const PART_GLOW:   f32 = 19.0;
+const PART_RING:   f32 = 20.0;
+const PART_HELD:   f32 = 21.0;
+
+// Over 1.0, or the tonemapper files the letters down to grey.
+const SHOUT: f32 = 1.9;
+
+const COLS: f32 = 12.0;
+const ROWS: f32 = 8.0;
+// Atlas distance spread either side of an outline, over cap height, both in texels.
+const SPREAD: f32 = 28.0 / 60.0;
+
+struct In {
+    @location(0) position: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) at: vec2<f32>,
+    @location(4) tag: vec4<f32>,
+    @location(5) color: vec4<f32>,
+};
+
+struct Out {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) at: vec2<f32>,
+    @location(2) tag: vec4<f32>,
+    @location(3) color: vec4<f32>,
+    @location(4) px: vec2<f32>,
+};
+
+@vertex
+fn vertex(v: In) -> Out {
+    var o: Out;
+    let p = v.position.xy / words.b.xy;
+    // Quads are placed in pixels, over the arena and under the UI.
+    o.clip = vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.5, 1.0);
+    o.uv = v.uv;
+    o.at = v.at;
+    o.tag = v.tag;
+    o.color = v.color;
+    o.px = v.position.xy;
+    return o;
+}
+
+fn hash(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(0.1031, 0.1130)) + vec2<f32>(0.0, 0.37);
+    let r = q + dot(q, q.yx + 33.33);
+    return fract((r.x + r.y) * r.x * 7.13 + r.y * 3.7);
+}
+
+fn noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash(i), hash(i + vec2<f32>(1.0, 0.0)), u.x),
+        mix(hash(i + vec2<f32>(0.0, 1.0)), hash(i + vec2<f32>(1.0, 1.0)), u.x),
+        u.y,
+    );
+}
+
+fn fbm(p: vec2<f32>) -> f32 {
+    return noise(p) * 0.55 + noise(p * 2.03 + 1.7) * 0.3 + noise(p * 4.1 + 9.2) * 0.15;
+}
+
+// Signed distance in cap heights, positive inside. Thickened: the bundled face is a Regular.
+fn edge(uv: vec2<f32>) -> f32 {
+    return (textureSampleLevel(glyphs, glyphs_sampler, uv, 0.0).r - 0.5) * 2.0 * (SPREAD * 0.5) + 0.03;
+}
+
+fn cell_uv(cell: f32, at: vec2<f32>) -> vec2<f32> {
+    let c = vec2<f32>(cell % COLS, floor(cell / COLS));
+    return (c + clamp(at, vec2<f32>(0.03), vec2<f32>(0.97))) / vec2<f32>(COLS, ROWS);
+}
+
+fn over(top: vec4<f32>, under: vec4<f32>) -> vec4<f32> {
+    return top + under * (1.0 - top.a);
+}
+
+fn solid(rgb: vec3<f32>, a: f32) -> vec4<f32> {
+    return vec4<f32>(rgb * a, a);
+}
+
+fn flame(heat: f32) -> vec4<f32> {
+    let h = clamp(heat, 0.0, 1.0);
+    var rgb = mix(vec3<f32>(0.55, 0.06, 0.02), vec3<f32>(2.2, 0.46, 0.05), smoothstep(0.05, 0.5, h));
+    rgb = mix(rgb, vec3<f32>(2.9, 1.35, 0.28), smoothstep(0.55, 1.0, h));
+    return vec4<f32>(rgb * h, h * 0.55);
+}
+
+fn bevel(d: f32, dx: f32, dy: f32, width: f32) -> f32 {
+    let n = vec2<f32>(dx, dy) / max(length(vec2<f32>(dx, dy)), 1e-5);
+    return dot(n, vec2<f32>(0.5, 0.86)) * (1.0 - smoothstep(0.0, width, d));
+}
+
+struct Skin {
+    rgb: vec3<f32>,
+    rim: vec3<f32>,
+};
+
+// `v` and `w` are the letter's own two numbers.
+fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
+    var s: Skin;
+    s.rim = vec3<f32>(0.02, 0.02, 0.03);
+    let v = in.tag.y;
+    let w = in.tag.z;
+    let t = words.a.y;
+    let p = in.px / words.a.w;
+    let grain = fbm(p * 5.0 + in.tag.w * 7.0);
+    if (kind == KIND_THORN) {
+        let live = mix(vec3<f32>(0.98, 1.0, 0.80), vec3<f32>(0.58, 0.80, 0.32), smoothstep(0.40, 0.80, in.at.y + grain * 0.3));
+        s.rgb = mix(live, vec3<f32>(0.42, 0.29, 0.17) * (0.7 + grain * 0.6), v) * (1.0 + slope * 0.5);
+        s.rgb = mix(s.rgb, vec3<f32>(1.0, 0.24, 0.14), w);
+        s.rim = vec3<f32>(0.05, 0.07, 0.02);
+    } else if (kind == KIND_SONG) {
+        let ink = vec3<f32>(0.90, 0.88, 0.96) * (1.0 + slope * 0.25);
+        s.rgb = mix(ink, vec3<f32>(2.0, 1.45, 0.55), v);
+        s.rgb = mix(s.rgb, vec3<f32>(0.34, 0.34, 0.42), w);
+        s.rim = vec3<f32>(0.10, 0.06, 0.16);
+    } else if (kind == KIND_FIRE) {
+        let hot = mix(vec3<f32>(1.9, 0.50, 0.08), vec3<f32>(2.6, 1.7, 0.6), smoothstep(0.25, 0.8, in.at.y + grain * 0.35 - 0.1));
+        let coal = vec3<f32>(0.10, 0.07, 0.06) + vec3<f32>(1.6, 0.30, 0.04) * smoothstep(0.62, 0.85, grain + 0.12 * sin(t * 3.0 + in.tag.w));
+        s.rgb = mix(hot, coal, v);
+        s.rim = mix(vec3<f32>(0.35, 0.05, 0.01), vec3<f32>(0.03, 0.02, 0.02), v);
+    } else if (kind == KIND_HUSH) {
+        s.rgb = mix(vec3<f32>(0.86, 0.84, 0.92), vec3<f32>(2.4, 2.2, 2.9), v) * (1.0 + slope * 0.3);
+        s.rim = vec3<f32>(0.06, 0.04, 0.12);
+    } else if (kind == KIND_GRAVE) {
+        s.rgb = vec3<f32>(0.66, 0.68, 0.74) * (0.62 + grain * 0.62) * (1.0 + slope * 0.7);
+        let c = abs(noise(p * 3.1 + in.tag.w * 3.0) - 0.5) + abs(noise(p * 6.3 + 4.0) - 0.5) * 0.25;
+        let split = 1.0 - smoothstep(0.02, 0.05, c - v * 0.05);
+        s.rgb = mix(s.rgb, vec3<f32>(0.03, 0.05, 0.05), split * step(0.02, v));
+        s.rim = vec3<f32>(0.03, 0.04, 0.06);
+    } else if (kind == KIND_WATER) {
+        s.rgb = vec3<f32>(0.90, 0.95, 0.94) * (1.0 + slope * 0.35);
+        s.rim = vec3<f32>(0.02, 0.07, 0.09);
+    } else if (kind == KIND_SHADE) {
+        let full = vec3<f32>(0.92, 0.88, 1.0) * (1.0 + slope * 0.4);
+        let inside = smoothstep(0.03, 0.055, d);
+        s.rgb = mix(full, mix(full, vec3<f32>(0.10, 0.06, 0.20), inside), v);
+        s.rgb = mix(s.rgb, vec3<f32>(0.05, 0.02, 0.10), w);
+        s.rim = vec3<f32>(0.10, 0.03, 0.22);
+    } else if (kind == KIND_PLATE) {
+        let steel = vec3<f32>(0.90, 0.90, 0.94) * (0.86 + grain * 0.24) * (1.0 + slope * 0.7);
+        let bare = vec3<f32>(2.2, 0.85, 0.22) * (0.8 + 0.3 * grain);
+        s.rgb = mix(bare, steel, v);
+        s.rim = mix(vec3<f32>(0.30, 0.05, 0.01), vec3<f32>(0.05, 0.04, 0.04), v);
+        s.rgb = mix(s.rgb, vec3<f32>(0.012, 0.004, 0.004), w);
+        s.rim = mix(s.rim, vec3<f32>(2.4, 0.42, 0.06), w);
+    } else if (kind == KIND_JAW) {
+        s.rgb = vec3<f32>(0.96, 0.92, 0.80) * (0.84 + grain * 0.28) * (1.0 + slope * 0.45);
+        s.rgb = mix(s.rgb, vec3<f32>(1.3, 0.16, 0.10), v * smoothstep(0.35, 0.8, grain + v * 0.3));
+        s.rim = vec3<f32>(0.12, 0.02, 0.03);
+    } else if (kind == KIND_FOLD) {
+        s.rgb = vec3<f32>(0.62, 0.70, 0.80) * (0.72 + grain * 0.45) * w * (1.0 + slope * 0.5);
+        s.rgb = mix(s.rgb, vec3<f32>(1.0, 1.35, 1.6), v * v * 0.6);
+        let c = abs(noise(p * 3.6 + in.tag.w * 5.0) - 0.5) + abs(noise(p * 7.0) - 0.5) * 0.3;
+        let split = 1.0 - smoothstep(0.0, 0.045, c - v * 0.06);
+        s.rgb = mix(s.rgb, vec3<f32>(1.6, 2.6, 3.0), split * smoothstep(0.03, 0.2, v));
+        s.rim = vec3<f32>(0.03, 0.05, 0.09);
+    } else if (kind == KIND_SCALE) {
+        let bright = vec3<f32>(1.0, 0.82, 0.62) * (1.0 + slope * 0.5);
+        s.rgb = mix(bright, vec3<f32>(2.5, 0.75, 0.24) * (0.8 + 0.3 * grain), v);
+        s.rgb = mix(s.rgb, vec3<f32>(0.012, 0.004, 0.004), w);
+        s.rim = mix(vec3<f32>(0.10, 0.02, 0.02), vec3<f32>(0.35, 0.05, 0.01), w);
+    } else {
+        s.rgb = mix(vec3<f32>(0.94, 0.86, 0.78) * (1.0 + slope * 0.3), vec3<f32>(3.0, 1.1, 0.28), v);
+        s.rgb = mix(s.rgb, vec3<f32>(0.30, 0.28, 0.30), w);
+        s.rim = vec3<f32>(0.14, 0.04, 0.02);
+    }
+    return s;
+}
+
+// Bent far enough that the lattice under the noise is lost.
+fn caustic(p: vec2<f32>, t: f32) -> f32 {
+    let bend = vec2<f32>(noise(p * 1.3 + t * 0.4), noise(p * 1.3 + 17.0 - t * 0.35)) * 1.9;
+    let n = noise(p * 1.1 + bend + vec2<f32>(t * 0.2, 0.0));
+    return pow(1.0 - abs(n * 2.0 - 1.0), 9.0);
+}
+
+fn waterline(x: f32) -> f32 {
+    let u = x / words.a.w;
+    let t = words.a.y;
+    return words.a.z + words.a.w * (0.07 * sin(u * 1.7 + t * 2.3) + 0.045 * sin(u * 4.3 - t * 3.1));
+}
+
+@fragment
+fn fragment(in: Out) -> @location(0) vec4<f32> {
+    let kind = words.a.x;
+    let part = in.tag.x;
+    let t = words.a.y;
+    let cap = words.a.w;
+    let alpha = in.color.a;
+    let p = in.px / cap;
+    let c = in.at - 0.5;
+
+    // Decided before the sample so every branch shares it.
+    var uv = in.uv;
+    var deep = 0.0;
+    if (kind == KIND_WATER) {
+        deep = smoothstep(-1.5, 1.5, in.px.y - waterline(in.px.x));
+        uv.x += deep * 0.0042 * sin(p.y * 9.0 + t * 3.4 + p.x * 1.3);
+        uv.y += deep * 0.0020 * sin(p.x * 7.0 - t * 2.7);
+    }
+    let d = edge(uv);
+    // Taken here, outside every branch: a derivative inside one is undefined.
+    let dx = dpdx(d);
+    let dy = dpdy(d);
+    let aa = max(length(vec2<f32>(dx, dy)), 1e-4) * 0.75;
+    let line = fwidth(in.at);
+
+    if (part == PART_HALO) {
+        let a = smoothstep(-0.20, -0.01, d);
+        return solid(in.color.rgb, a * a * alpha);
+    }
+    if (part == PART_FACE || part == PART_PLAIN || part == PART_GHOST) {
+        let fill = smoothstep(-aa, aa, d);
+        let ring = smoothstep(-0.062 - aa, -0.062 + aa, d);
+        let slope = bevel(d, dx, dy, 0.09);
+        if (part == PART_GHOST) {
+            // y = how far the foot is torn, z = seed.
+            let rip = 0.70 + 0.16 * abs(fract(in.at.x * 5.0 + in.tag.z * 7.0) - 0.5) * 2.0;
+            let whole = 1.0 - smoothstep(-line.y, line.y, in.at.y - mix(1.1, rip, in.tag.y));
+            let rgb = vec3<f32>(0.50, 0.24, 1.10) * (1.15 - 0.5 * in.at.y) * (1.0 + slope * 0.5);
+            return over(solid(rgb * SHOUT, fill), solid(vec3<f32>(0.03, 0.0, 0.07), ring)) * whole * alpha;
+        }
+        if (part == PART_PLAIN) {
+            return over(solid(in.color.rgb * SHOUT * (1.0 + slope * 0.25), fill), solid(vec3<f32>(0.02, 0.02, 0.03), ring)) * alpha;
+        }
+        let s = skin(kind, in, d, slope);
+        var out = over(solid(s.rgb * SHOUT, fill), solid(s.rim, ring));
+        if (kind == KIND_WATER) {
+            let light = caustic(p * 1.7, t);
+            let wet = out.rgb * vec3<f32>(0.30, 0.72, 0.80) + vec3<f32>(0.15, 0.55, 0.55) * light * out.a;
+            out = vec4<f32>(mix(out.rgb, wet, deep), out.a);
+        }
+        return out * alpha;
+    }
+    if (part == PART_FLAME) {
+        let burn = in.tag.z;
+        var heat = 0.0;
+        for (var i = 0; i < 7; i = i + 1) {
+            let s = f32(i) / 7.0;
+            let sway = (noise(vec2<f32>(p.x * 2.2 + in.tag.w, p.y * 2.0 + t * 3.2)) - 0.5) * 0.36 * s;
+            let e = edge(cell_uv(in.tag.y, in.at + vec2<f32>(sway, s * (0.16 + 0.44 * burn))));
+            heat = max(heat, smoothstep(-0.07, 0.03, e) * (1.0 - s * 0.92));
+        }
+        let n = fbm(vec2<f32>(p.x * 3.4 + in.tag.w, p.y * 2.1 + t * 3.8));
+        heat = clamp((heat * (0.75 + 0.5 * burn) - (1.0 - n) * 0.52) * 1.9, 0.0, 1.0);
+        return flame(heat) * alpha;
+    }
+    if (part == PART_BODY) {
+        let burn = words.b.z;
+        let art = textureSampleLevel(body, body_sampler, in.at, 0.0);
+        let skin_a = step(0.5, art.a);
+        // Jittered, or the steps up show as terraces.
+        let jitter = fract(sin(dot(floor(in.at * 420.0), vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        let sway = noise(vec2<f32>(in.at.x * 13.0, in.at.y * 9.0 + t * 2.8)) - 0.5;
+        var heat = 0.0;
+        for (var i = 0; i < 12; i = i + 1) {
+            let s = (f32(i) + jitter) / 12.0;
+            let q = in.at + vec2<f32>(sway * 0.14 * s, s * (0.10 + 0.20 * burn));
+            heat = max(heat, textureSampleLevel(body, body_sampler, clamp(q, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).a * (1.0 - s));
+        }
+        var open = 0.0;
+        for (var i = 0; i < 8; i = i + 1) {
+            let r = f32(i) * 0.7854;
+            open += 1.0 - textureSampleLevel(body, body_sampler, in.at + vec2<f32>(cos(r), sin(r)) * 0.028, 0.0).a;
+        }
+        let rim = smoothstep(0.04, 0.45, open / 8.0);
+        let high = 1.0 - smoothstep(0.24, 0.62, in.at.y);
+        let n = fbm(vec2<f32>(in.at.x * 24.0 + sway * 2.0, in.at.y * 9.0 + t * 3.4));
+        let f = flame((heat * (0.66 + 0.34 * burn) - (1.0 - n) * 0.86) * 1.9);
+        // Light multiplies the art; added flat it reads as a tan cut-out, so keep it thin and at the edges.
+        let flicker = 0.80 + 0.40 * noise(vec2<f32>(in.at.x * 6.0, in.at.y * 4.0 + t * 4.0));
+        let glow = art.rgb * vec3<f32>(3.0, 1.45, 0.62) * (0.30 + 0.45 * burn) * (0.45 + 0.75 * rim + 0.35 * high) * flicker;
+        let lick = fbm(vec2<f32>(in.at.x * 24.0, in.at.y * 11.0 + t * 3.0));
+        let tongue = smoothstep(0.66 - 0.20 * rim - 0.06 * burn, 0.86, lick) * (0.25 + 0.75 * rim) * min(burn * 1.4, 1.0);
+        let cross = flame(tongue);
+        let on = over(vec4<f32>(cross.rgb, cross.a * 0.7), vec4<f32>(glow, 0.0));
+        return mix(vec4<f32>(f.rgb, f.a * 0.5), on, skin_a) * alpha;
+    }
+    if (part == PART_STRIP) {
+        // tag: y = 1 for light, z = 1 for a round stem.
+        let across = 1.0 - smoothstep(0.5 - line.y * 1.5 - 0.02, 0.5, abs(c.y));
+        var rgb = in.color.rgb;
+        if (in.tag.z > 0.5) {
+            rgb = rgb * (0.45 + 1.1 * (1.0 - in.at.y)) * (0.75 + 0.5 * noise(p * vec2<f32>(9.0, 9.0)));
+            // Dark outline, or bark is lost on grass.
+            rgb = mix(rgb * 1.5, vec3<f32>(0.02, 0.02, 0.01), smoothstep(0.22, 0.34, abs(c.y)));
+        }
+        let fade = select(1.0, smoothstep(0.0, 0.35, in.at.x) * (1.0 - in.at.x * 0.4), in.tag.y > 0.5);
+        let a = across * alpha * fade;
+        return vec4<f32>(rgb * a, a * (1.0 - in.tag.y));
+    }
+    if (part == PART_COVER) {
+        let folds = sin(p.x * 3.3 + sin(p.x * 1.1) * 1.6 + in.at.y * 0.6);
+        let hem = 0.955 + 0.022 * sin(p.x * 3.3 + sin(p.x * 1.1) * 1.6);
+        let a = (1.0 - smoothstep(hem - line.y, hem + line.y, in.at.y)) * smoothstep(0.0, 0.42, in.at.y);
+        let ends = smoothstep(0.0, 0.03, in.at.x) * smoothstep(1.0, 0.97, in.at.x);
+        var rgb = vec3<f32>(0.075, 0.05, 0.13) * (1.0 + folds * 0.45) + vec3<f32>(0.10, 0.06, 0.17) * pow(max(folds, 0.0), 6.0);
+        let thread = smoothstep(hem - 0.075, hem - 0.062, in.at.y) * (1.0 - smoothstep(hem - 0.045, hem - 0.032, in.at.y));
+        rgb = mix(rgb, vec3<f32>(0.80, 0.62, 0.28) * (0.75 + 0.4 * folds), thread);
+        return solid(rgb, a * ends * 0.985 * alpha);
+    }
+    if (part == PART_DARK) {
+        let ragged = 0.05 + 0.10 * noise(vec2<f32>(p.x * 4.0, 1.0));
+        let low = 0.05 + 0.10 * noise(vec2<f32>(p.x * 4.0, 7.0));
+        let a = smoothstep(0.0, ragged, in.at.y) * smoothstep(0.0, low, 1.0 - in.at.y);
+        let ends = smoothstep(0.0, 0.06, in.at.x) * smoothstep(0.0, 0.06, 1.0 - in.at.x);
+        let mist = fbm(vec2<f32>(p.x * 0.9 - t * 0.25, p.y * 2.4 + t * 0.4));
+        let glow = smoothstep(0.42, 0.9, mist) * (1.0 - abs(c.y) * 1.6) * in.tag.y;
+        return solid(vec3<f32>(0.008, 0.012, 0.018) + vec3<f32>(0.10, 0.75, 0.52) * max(glow, 0.0), a * ends * alpha);
+    }
+    if (part == PART_POOL) {
+        let depth = (in.px.y - waterline(in.px.x)) / cap;
+        let ends = smoothstep(0.0, 0.13, in.at.x) * smoothstep(0.0, 0.13, 1.0 - in.at.x);
+        let floor_ = 1.0 - smoothstep(0.72, 1.0, in.at.y);
+        let body_ = smoothstep(0.0, 0.03, depth);
+        let light = caustic(p * 1.3, t);
+        let lip = (1.0 - smoothstep(0.0, 0.055, abs(depth - 0.02)));
+        let murk = mix(0.50, 0.76, smoothstep(0.0, 1.6, depth));
+        var out = solid(vec3<f32>(0.03, 0.24, 0.27) + vec3<f32>(0.10, 0.42, 0.40) * light, murk * body_);
+        out = over(solid(vec3<f32>(0.75, 1.15, 1.10), lip * 0.9), out);
+        let froth = smoothstep(0.55, 0.75, fbm(p * 3.0 + vec2<f32>(-t * 2.0, t))) * (1.0 - smoothstep(0.0, 0.8, depth)) * body_ * in.tag.y;
+        out = over(solid(vec3<f32>(0.95, 1.1, 1.1), froth), out);
+        return out * ends * floor_ * alpha;
+    }
+    if (part == PART_BUBBLE) {
+        let r = length(c) * 2.0;
+        let w = line.x * 3.0;
+        let shell = smoothstep(0.62, 0.86, r) * (1.0 - smoothstep(0.94 - w, 0.94 + w * 0.2, r));
+        let spot = 1.0 - smoothstep(0.10, 0.20, length(c - vec2<f32>(-0.17, -0.19)));
+        let a = max(shell * 0.85, spot);
+        return vec4<f32>(vec3<f32>(0.62, 1.05, 1.05) * a + vec3<f32>(0.02, 0.10, 0.11) * (1.0 - step(0.9, r)), a * 0.7) * alpha;
+    }
+    if (part == PART_PLATE) {
+        // tag: yz = size in cap heights, w = seed.
+        let size = in.tag.yz;
+        let q = c * size;
+        let e = 0.5 * size - abs(q);
+        let cut = min(min(e.x, e.y), (e.x + e.y) * 0.7071 - 0.10);
+        let w = line.y * size.y;
+        let grain = fbm(vec2<f32>(q.x * 2.0 + in.tag.w * 9.0, q.y * 14.0));
+        var rgb = vec3<f32>(0.27, 0.27, 0.30) * (0.66 + grain * 0.62) * (1.25 - in.at.y * 0.62);
+        let rust = smoothstep(0.52, 0.78, fbm(q * 2.3 + in.tag.w * 5.0));
+        rgb = mix(rgb, vec3<f32>(0.42, 0.17, 0.07) * (0.6 + grain * 0.6), rust * 0.8);
+        let lip = 1.0 - smoothstep(0.0, 0.085, cut);
+        let lit = q.y < -0.5 * size.y + 0.10 || q.x < -0.5 * size.x + 0.08;
+        rgb += lip * select(vec3<f32>(-0.13), vec3<f32>(0.24, 0.24, 0.26), lit);
+        let corner = abs(abs(q) - (0.5 * size - 0.20));
+        let rv = length(corner);
+        let nail = 1.0 - smoothstep(0.065, 0.085, rv);
+        let sgn = sign(q);
+        let shine = dot((abs(q) - (0.5 * size - 0.20)) * sgn, vec2<f32>(-0.6, -0.8)) * 9.0;
+        rgb = mix(rgb, vec3<f32>(0.44, 0.42, 0.42) * (1.0 + shine), nail);
+        rgb = mix(rgb, vec3<f32>(0.03), (1.0 - smoothstep(0.0, 0.03, abs(rv - 0.09))) * 0.7);
+        rgb += vec3<f32>(1.9, 0.55, 0.10) * (1.0 - smoothstep(0.0, 0.05, cut)) * words.b.w * 0.8 + in.color.rgb * (0.55 + 0.9 * grain);
+        return solid(rgb, smoothstep(0.0, w * 1.5, cut) * alpha);
+    }
+    if (part == PART_TOOTH) {
+        // Root at y = 0, point at y = 1.
+        let lean = (in.at.y * in.at.y) * 0.16 * in.tag.y;
+        let half = 0.46 * pow(1.0 - in.at.y, 0.72);
+        let e = half - abs(c.x + lean);
+        let w = line.x * 1.2;
+        let shade = 0.62 + 0.55 * smoothstep(-half, half * 0.6, -(c.x + lean));
+        var rgb = mix(vec3<f32>(0.70, 0.56, 0.36), vec3<f32>(1.05, 1.0, 0.86), smoothstep(0.05, 0.55, in.at.y)) * shade * 1.5;
+        rgb = mix(rgb, vec3<f32>(1.1, 0.10, 0.06), smoothstep(0.55, 1.0, in.at.y) * in.tag.z);
+        rgb = mix(vec3<f32>(0.10, 0.03, 0.03), rgb, smoothstep(0.03, 0.075, e));
+        return solid(rgb, smoothstep(0.0, w * 1.5, e) * alpha);
+    }
+    if (part == PART_SCALE) {
+        let q = vec2<f32>(c.x * 2.0, in.at.y);
+        let r = length(vec2<f32>(q.x, max(q.y - 0.45, 0.0) / 0.53));
+        let e = min(1.0 - r, min(q.y, 1.0 - abs(q.x)) + 0.02);
+        let w = line.x * 2.0;
+        let keel = 1.0 - smoothstep(0.0, 0.5, abs(q.x));
+        let grain = fbm(p * 5.0 + in.tag.w * 9.0);
+        var rgb = mix(vec3<f32>(0.06, 0.05, 0.07), vec3<f32>(0.25, 0.20, 0.22), keel * (1.0 - in.at.y * 0.7)) * (0.7 + grain * 0.6);
+        rgb += vec3<f32>(0.34, 0.24, 0.22) * pow(keel, 8.0) * (1.0 - in.at.y);
+        let ember = 1.0 - smoothstep(0.02, 0.17, 1.0 - r);
+        rgb += vec3<f32>(1.7, 0.42, 0.07) * ember * (0.25 + 0.75 * words.b.w) * (0.7 + 0.3 * sin(t * 2.0 + in.tag.w * 6.0));
+        let lit = in.color.rgb * mix(vec3<f32>(0.42, 0.07, 0.03), vec3<f32>(1.0), smoothstep(0.08, 0.62, e));
+        return solid(rgb + lit, smoothstep(0.0, w * 1.5, e) * alpha);
+    }
+    if (part == PART_SPARK) {
+        // tag.y = 1 for light, 0 for dust.
+        let r = length(c) * 2.0;
+        let a = pow(max(1.0 - r, 0.0), 1.6) * alpha;
+        return vec4<f32>(in.color.rgb * a, a * (1.0 - in.tag.y));
+    }
+    if (part == PART_TEAR) {
+        let half = 0.40 * smoothstep(0.0, 0.62, in.at.y) * sqrt(max(1.0 - pow(max(in.at.y - 0.62, 0.0) / 0.38, 2.0), 0.0));
+        let e = half - abs(c.x);
+        let a = smoothstep(0.0, 0.10, e);
+        let glint = 1.0 - smoothstep(0.06, 0.13, length(c - vec2<f32>(-0.12, 0.16)));
+        return solid(mix(vec3<f32>(0.30, 0.62, 0.85), vec3<f32>(1.4, 1.7, 1.9), glint) * (0.8 + 0.5 * in.at.y), a * 0.9 * alpha);
+    }
+    if (part == PART_THORN) {
+        // Root at x = 0, point at x = 1, hooked by tag.y.
+        let mid = c.y + in.tag.y * (in.at.x * in.at.x) * 0.38;
+        let half = 0.44 * pow(1.0 - in.at.x, 1.25);
+        let e = half - abs(mid);
+        let w = line.y * 1.2;
+        let lit = 0.55 + 0.9 * smoothstep(half, -half, mid);
+        var rgb = mix(vec3<f32>(0.20, 0.30, 0.10), vec3<f32>(1.15, 0.98, 0.62), smoothstep(0.10, 0.65, in.at.x)) * lit * 1.35;
+        rgb = mix(rgb, vec3<f32>(1.5, 0.16, 0.08), smoothstep(0.62, 1.0, in.at.x) * in.tag.z);
+        rgb = mix(rgb, vec3<f32>(0.30, 0.21, 0.13) * lit, in.tag.w);
+        rgb = mix(vec3<f32>(0.03, 0.04, 0.01), rgb, smoothstep(0.02, 0.075, e));
+        return solid(rgb, smoothstep(0.0, w * 1.5, e) * alpha);
+    }
+    if (part == PART_NOTE) {
+        let h = c - vec2<f32>(-0.10, 0.30);
+        let head = 1.0 - smoothstep(0.92, 1.08, length(vec2<f32>(h.x * 0.92 + h.y * 0.38, h.y * 0.92 - h.x * 0.38) / vec2<f32>(0.21, 0.14)));
+        let stem = step(abs(c.x - 0.085), 0.026) * step(-0.42, c.y) * step(c.y, 0.28);
+        let fx = c.x - 0.085;
+        let flag = step(0.0, fx) * step(fx, 0.24) * (1.0 - smoothstep(0.045, 0.07, abs(c.y + 0.36 - fx * 1.15)));
+        let a = max(head, max(stem, flag)) * alpha;
+        return vec4<f32>(in.color.rgb * a, a * 0.8);
+    }
+    if (part == PART_GLOW) {
+        let r = length(c) * 2.0;
+        let a = pow(max(1.0 - r, 0.0), 2.2) * alpha;
+        return vec4<f32>(in.color.rgb * a, a * in.tag.y);
+    }
+    if (part == PART_RING) {
+        let r = length(c) * 2.0;
+        let a = smoothstep(1.0 - in.tag.y, 0.97, r) * (1.0 - smoothstep(0.97, 1.0, r)) * alpha;
+        return vec4<f32>(in.color.rgb * a, a * 0.25);
+    }
+    if (part == PART_HELD) {
+        let art = textureSampleLevel(body, body_sampler, in.at, 0.0);
+        let red = vec3<f32>(1.3, 0.10, 0.06) * (0.25 + dot(art.rgb, vec3<f32>(0.4, 0.5, 0.1)));
+        return solid(mix(art.rgb * 2.1, red, in.tag.y), step(0.5, art.a) * alpha);
+    }
+    return vec4<f32>(0.0);
+}

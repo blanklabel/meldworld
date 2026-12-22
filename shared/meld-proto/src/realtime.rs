@@ -617,6 +617,9 @@ pub mod battle {
         pub battle_id: Id,
         pub joining_instance_id: Id,
         pub joining_allies: Vec<Combatant>,
+        /// A delve boss's health grows when a party joins.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub grown_enemies: Vec<Combatant>,
     }
     impl Message for PartyJoined {
         const TYPE: &'static str = "battle.party_joined";

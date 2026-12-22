@@ -1,0 +1,445 @@
+//! Boss trials (FS-4, docs/proposals/boss-trials.md), shared by engine, client and autoplayers.
+//! Numbers are `[boss_trials]` in `balance.toml`.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Opens {
+    Every,
+    AtInjured,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// Gauge frozen, as in a cast.
+    Channel,
+    Acts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Watch {
+    Damage,
+    Blows,
+    Marked,
+    Body,
+    Guards,
+    RefrainStrikes,
+    RefrainSkills,
+    /// Struck once it starts to crack; an earlier blow asks for more.
+    Timing,
+}
+
+impl Watch {
+    pub const ALL: [Watch; 8] = [
+        Watch::Damage,
+        Watch::Blows,
+        Watch::Marked,
+        Watch::Body,
+        Watch::Guards,
+        Watch::RefrainStrikes,
+        Watch::RefrainSkills,
+        Watch::Timing,
+    ];
+
+    /// Value of the boss's `trial:<watch>` status.
+    pub fn token(self) -> &'static str {
+        match self {
+            Watch::Damage => "damage",
+            Watch::Blows => "blows",
+            Watch::Marked => "marked",
+            Watch::Body => "body",
+            Watch::Guards => "guards",
+            Watch::RefrainStrikes => "no_strikes",
+            Watch::RefrainSkills => "no_skills",
+            Watch::Timing => "wait",
+        }
+    }
+
+    pub fn from_token(token: &str) -> Option<Watch> {
+        Watch::ALL.into_iter().find(|w| w.token() == token)
+    }
+
+    /// So a dreaded party must be freed.
+    pub fn wants_strikes(self) -> bool {
+        matches!(self, Watch::Damage | Watch::Blows | Watch::Body | Watch::Timing)
+    }
+
+    /// Settled when the window ends.
+    pub fn runs_to_the_end(self) -> bool {
+        matches!(self, Watch::RefrainStrikes | Watch::RefrainSkills)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Missed {
+    /// The named hero takes `marked_hit`, or `marked_hit_guarded` standing in a guard.
+    HitsTheMarked,
+    /// Every hero takes `wide_hit`.
+    HitsAll,
+    /// The boss heals `missed_heal`.
+    HealsTheBoss,
+    /// The named hero takes `grip_bite` each boss turn, then `wide_hit`.
+    GripsTheMarked,
+    /// Every hero takes `offence_hit` for each offence, up to `offence_cap`.
+    AllPayPerOffence,
+    /// Each offender takes `offence_hit` for each of its own, up to `offence_cap`.
+    OffendersPay,
+}
+
+/// What a `Body` trial summons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bodies {
+    pub name: &'static str,
+    pub count: usize,
+    /// A body that never acts has no speed; one that does is a pack minion shielding the boss.
+    pub acts: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trial {
+    pub boss: &'static str,
+    pub opens: Opens,
+    pub mode: Mode,
+    pub watch: Watch,
+    /// The boss takes `shell_damage_mult` of every blow while open.
+    pub shell: bool,
+    pub missed: Missed,
+    pub bodies: Option<Bodies>,
+    /// `{hero}` is the named hero. No line says what to do: finding out is the game. The client
+    /// performs these (`boss_words.rs`).
+    pub tell: &'static str,
+    pub answered_text: &'static str,
+    pub missed_text: &'static str,
+}
+
+impl Trial {
+    /// That hero wears `trial_mark`.
+    pub fn names_a_hero(&self) -> bool {
+        self.watch == Watch::Marked
+            || matches!(self.missed, Missed::HitsTheMarked | Missed::GripsTheMarked)
+    }
+}
+
+pub fn fill(text: &str, hero: &str) -> String {
+    text.replace("{hero}", hero)
+}
+
+pub const TRIALS: &[Trial] = &[
+    Trial {
+        boss: "briarlord",
+        opens: Opens::Every,
+        mode: Mode::Channel,
+        watch: Watch::Marked,
+        shell: true,
+        missed: Missed::HitsTheMarked,
+        bodies: None,
+        tell: "The briarlord points at {hero}",
+        answered_text: "The thorns break on a raised guard",
+        missed_text: "The thorns go deep",
+    },
+    Trial {
+        boss: "gloamhound",
+        opens: Opens::AtInjured,
+        mode: Mode::Acts,
+        watch: Watch::Body,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: Some(Bodies { name: "Shade", count: 2, acts: true }),
+        tell: "Something answers its howl",
+        answered_text: "It howls, and nothing answers",
+        missed_text: "The dark closes round it",
+    },
+    Trial {
+        boss: "rustfang",
+        opens: Opens::Every,
+        mode: Mode::Acts,
+        watch: Watch::Blows,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: None,
+        tell: "Its plates slam shut",
+        answered_text: "Its plates hang open",
+        missed_text: "The plates burst outward",
+    },
+    Trial {
+        boss: "choirmother",
+        opens: Opens::Every,
+        mode: Mode::Channel,
+        watch: Watch::Damage,
+        shell: false,
+        missed: Missed::HealsTheBoss,
+        bodies: None,
+        tell: "She begins to sing",
+        answered_text: "Her voice breaks",
+        missed_text: "Her own song mends her",
+    },
+    Trial {
+        boss: "pyrewarden",
+        opens: Opens::Every,
+        mode: Mode::Channel,
+        watch: Watch::RefrainStrikes,
+        shell: true,
+        missed: Missed::AllPayPerOffence,
+        bodies: None,
+        tell: "He cloaks himself in fire!",
+        answered_text: "Unfed, the fire burns out",
+        missed_text: "The fire you fed bursts out",
+    },
+    Trial {
+        boss: "sepulcher",
+        opens: Opens::Every,
+        mode: Mode::Acts,
+        watch: Watch::Body,
+        shell: true,
+        missed: Missed::GripsTheMarked,
+        bodies: Some(Bodies { name: "Headstone", count: 1, acts: false }),
+        tell: "A grave opens",
+        answered_text: "The stone falls, and the grave with it",
+        missed_text: "What the stone held down climbs out",
+    },
+    Trial {
+        boss: "hollowbishop",
+        opens: Opens::Every,
+        mode: Mode::Channel,
+        watch: Watch::RefrainSkills,
+        shell: false,
+        missed: Missed::OffendersPay,
+        bodies: None,
+        tell: "Sermon of silence!",
+        answered_text: "The silence passes, unbroken",
+        missed_text: "The silence broke, and he heard",
+    },
+    Trial {
+        boss: "ironmaw",
+        opens: Opens::Every,
+        mode: Mode::Acts,
+        watch: Watch::Damage,
+        shell: false,
+        missed: Missed::GripsTheMarked,
+        bodies: None,
+        tell: "The jaws close",
+        answered_text: "The jaws are forced wide",
+        missed_text: "The jaws meet",
+    },
+    Trial {
+        boss: "weepingcolossus",
+        opens: Opens::Every,
+        mode: Mode::Channel,
+        watch: Watch::Timing,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: None,
+        tell: "It folds in on itself",
+        answered_text: "It cracks open, hollow and bright",
+        missed_text: "It shuts tighter still",
+    },
+    Trial {
+        boss: "miredrowned",
+        opens: Opens::Every,
+        mode: Mode::Acts,
+        watch: Watch::Guards,
+        shell: false,
+        missed: Missed::HitsAll,
+        bodies: None,
+        tell: "The water is rising",
+        answered_text: "The water falls back",
+        missed_text: "The water comes down on you all",
+    },
+    Trial {
+        boss: "ashenleviathan",
+        opens: Opens::Every,
+        mode: Mode::Channel,
+        watch: Watch::Blows,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: None,
+        tell: "Its scales close",
+        answered_text: "Bare hide shows between its scales",
+        missed_text: "Its scales flare white hot",
+    },
+    Trial {
+        boss: "ashenleviathan",
+        opens: Opens::AtInjured,
+        mode: Mode::Channel,
+        watch: Watch::Damage,
+        shell: false,
+        missed: Missed::HitsAll,
+        bodies: None,
+        tell: "It draws a breath",
+        answered_text: "It chokes on its own ash",
+        missed_text: "The breath comes back as fire",
+    },
+];
+
+/// In the order the boss reaches them.
+pub fn trials_of(boss: &str) -> impl Iterator<Item = &'static Trial> + '_ {
+    TRIALS.iter().filter(move |t| t.boss == boss)
+}
+
+pub fn open_on<S: AsRef<str>>(statuses: &[S]) -> Option<Watch> {
+    statuses.iter().find_map(|s| Watch::from_token(s.as_ref().strip_prefix("trial:")?))
+}
+
+/// Row index from 0.
+pub fn row_on<S: AsRef<str>>(boss: &str, statuses: &[S]) -> Option<usize> {
+    let watch = open_on(statuses)?;
+    trials_of(boss).position(|t| t.watch == watch)
+}
+
+/// Whoever it names.
+pub fn is_line_of(boss: &str, text: &str) -> bool {
+    trials_of(boss).flat_map(|t| [t.tell, t.answered_text, t.missed_text]).any(|line| {
+        match line.split_once("{hero}") {
+            Some((before, after)) => {
+                text.len() >= before.len() + after.len() && text.starts_with(before) && text.ends_with(after)
+            }
+            None => text == line,
+        }
+    })
+}
+
+/// `trial_clock:<left>/<of>`, whole seconds. A `Timing` clock runs out at the crack, not the close.
+pub const CLOCK_TOKEN: &str = "trial_clock:";
+
+/// 1 to 0.
+pub fn clock_on<S: AsRef<str>>(statuses: &[S]) -> Option<f32> {
+    let (left, of) = statuses.iter().find_map(|s| s.as_ref().strip_prefix(CLOCK_TOKEN)?.split_once('/'))?;
+    let (left, of) = (left.parse::<f32>().ok()?, of.parse::<f32>().ok()?);
+    Some((left / of.max(1.0)).clamp(0.0, 1.0))
+}
+
+pub const MARK_TOKEN: &str = "trial_mark";
+
+pub const SUMMONED_TOKEN: &str = "summoned";
+
+/// `trial_grudge:<n>`: unanswered misses.
+pub const GRUDGE_TOKEN: &str = "trial_grudge:";
+
+/// Every class can do all of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Strike,
+    StrikeTheBody,
+    Defend,
+    /// Heal or Defend; no attack or offensive skill.
+    HoldFire,
+    /// A Psyker holds by ordering Attack or Defend.
+    NoSkills,
+    Free,
+}
+
+/// `None` with no trial open. `marked` = this hero wears [`MARK_TOKEN`].
+pub fn answer<S: AsRef<str>>(statuses: &[S], marked: bool) -> Option<Answer> {
+    let counts = statuses.iter().any(|s| s.as_ref().starts_with("trial_count:"));
+    Some(match open_on(statuses)? {
+        Watch::Damage | Watch::Blows => Answer::Strike,
+        Watch::Body => Answer::StrikeTheBody,
+        Watch::Marked if marked => Answer::Defend,
+        Watch::Marked => Answer::Free,
+        Watch::Guards => Answer::Defend,
+        Watch::RefrainStrikes => Answer::HoldFire,
+        Watch::RefrainSkills => Answer::NoSkills,
+        // It says how many blows it wants only once they count.
+        Watch::Timing if counts => Answer::Strike,
+        Watch::Timing => Answer::HoldFire,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn every_named_boss_has_a_trial_from_the_start_or_at_injured() {
+        for boss in crate::bosses::keys() {
+            assert!(trials_of(boss).next().is_some(), "{boss} asks nothing of the party");
+        }
+        for t in TRIALS {
+            assert!(crate::bosses::keys().any(|k| k == t.boss), "{} is no boss", t.boss);
+        }
+    }
+
+    #[test]
+    fn no_two_bosses_ask_the_same_thing_the_same_way() {
+        let mut seen: HashMap<(Watch, Mode, Opens), &str> = HashMap::new();
+        for t in TRIALS {
+            if let Some(other) = seen.insert((t.watch, t.mode, t.opens), t.boss) {
+                panic!("{} and {other} share a trial", t.boss);
+            }
+        }
+    }
+
+    /// A mid-fight client has only statuses to tell rows apart.
+    #[test]
+    fn a_boss_s_rows_are_told_apart_by_what_it_wears() {
+        for boss in crate::bosses::keys() {
+            for (i, t) in trials_of(boss).enumerate() {
+                assert_eq!(row_on(boss, &[format!("trial:{}", t.watch.token())]), Some(i), "{boss}");
+            }
+        }
+        assert_eq!(row_on("briarlord", &["trial_grudge:2"]), None);
+    }
+
+    #[test]
+    fn a_trial_s_lines_are_known_whoever_they_name() {
+        assert!(is_line_of("briarlord", "The briarlord points at Ada"));
+        assert!(is_line_of("hollowbishop", "Sermon of silence!"));
+        assert!(!is_line_of("hollowbishop", "THE HYMN OF NOTHING!"));
+        assert!(!is_line_of("sepulcher", "The briarlord points at Ada"));
+        assert_eq!(clock_on(&["trial_clock:3/12"]), Some(0.25));
+        assert_eq!(clock_on(&["trial_secs:3"]), None);
+    }
+
+    #[test]
+    fn every_line_is_said_and_short() {
+        for t in TRIALS {
+            for text in [t.tell, t.answered_text, t.missed_text] {
+                assert!(!text.is_empty(), "{} has a line missing", t.boss);
+                assert!(text.len() <= 50, "{}: too long to read in a fight: {text}", t.boss);
+                assert!(!text.contains("{hero}") || t.names_a_hero(), "{}: {text}", t.boss);
+            }
+        }
+    }
+
+    #[test]
+    fn no_line_tells_the_party_what_to_do_or_how_many_times() {
+        const ORDERS: &[&str] = &[
+            "attack", "strike", "hit", "hurt", "kill", "defend", "guard", "heal", "wait", "stop",
+            "use", "keep", "do", "don't", "must", "break", "free", "save", "ready", "now", "first",
+            "times", "once", "twice", "one", "two", "three", "four",
+        ];
+        for t in TRIALS {
+            for text in [t.tell, t.answered_text, t.missed_text] {
+                assert!(!text.contains("{n}") && !text.contains(|c: char| c.is_ascii_digit()), "{text}");
+            }
+            // Only the opening line is held to words.
+            let said = t.tell.to_lowercase();
+            for word in said.split(|c: char| !c.is_alphanumeric() && c != '\'') {
+                assert!(!ORDERS.contains(&word), "{}: `{word}` gives it away: {}", t.boss, t.tell);
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_trial_is_the_only_one_that_summons() {
+        for t in TRIALS {
+            assert_eq!(t.bodies.is_some(), t.watch == Watch::Body, "{}", t.boss);
+            assert!(t.bodies.is_none_or(|b| b.count > 0), "{}", t.boss);
+            // Or striking the boss past the body would be the better play.
+            assert!(t.bodies.is_none() || t.shell, "{}", t.boss);
+        }
+    }
+
+    #[test]
+    fn the_token_round_trips_and_every_watch_has_an_answer() {
+        for w in Watch::ALL {
+            assert_eq!(open_on(&[format!("trial:{}", w.token())]), Some(w));
+            let on = [format!("trial:{}", w.token()), "trial_count:2".to_string()];
+            let a = answer(&on, true);
+            assert_eq!(w.wants_strikes(), matches!(a, Some(Answer::Strike | Answer::StrikeTheBody)));
+        }
+        assert_eq!(answer(&["trial_secs:4", "trial_left:50"], true), None);
+        assert_eq!(answer(&["trial:marked"], false), Some(Answer::Free));
+        assert_eq!(answer(&["trial:marked"], true), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:wait"], false), Some(Answer::HoldFire));
+    }
+}
