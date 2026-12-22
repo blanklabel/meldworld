@@ -30,10 +30,11 @@ pub(crate) enum MenuSection {
     Map,
     Quests,
     Guide,
+    Sound,
 }
 
 impl MenuSection {
-    pub(crate) const ALL: [MenuSection; 7] = [
+    pub(crate) const ALL: [MenuSection; 8] = [
         MenuSection::Items,
         MenuSection::Equipment,
         MenuSection::Materials,
@@ -41,6 +42,7 @@ impl MenuSection {
         MenuSection::Map,
         MenuSection::Quests,
         MenuSection::Guide,
+        MenuSection::Sound,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -52,6 +54,7 @@ impl MenuSection {
             MenuSection::Map => "Map",
             MenuSection::Quests => "Quests",
             MenuSection::Guide => "Guide",
+            MenuSection::Sound => "Sound",
         }
     }
 
@@ -463,6 +466,7 @@ pub(crate) fn column_len(
         (Some(MenuSection::Map), None) => 3 + meld_proto::structures::STRUCTURES.len(),
         // Reading only — the cursor has nothing to land on.
         (Some(MenuSection::Guide), None) => 0,
+        (Some(MenuSection::Sound), None) => crate::volume::ROWS,
         // Reading only, both columns: the board is a log, and the reward is taken at the
         // Bounty Board in town rather than from a menu mid-run.
         (Some(MenuSection::Quests), None) => 0,
@@ -497,6 +501,7 @@ pub(crate) fn render_main_menu(
         // the clock changes every frame, and keying a redraw off it is exactly the
         // rebuild-on-frame cost the guard exists to avoid.
         Res<Time>,
+        Res<crate::volume::Volumes>,
     ),
     wa: Option<Res<WorldAssets>>,
     (ground, dungeon): (
@@ -517,7 +522,8 @@ pub(crate) fn render_main_menu(
         || backpack.is_changed()
         || reads.3.is_changed()
         || reads.4.is_changed()
-        || reads.2.is_changed())
+        || reads.2.is_changed()
+        || reads.6.is_changed())
     {
         return;
     }
@@ -720,6 +726,10 @@ pub(crate) fn render_main_menu(
                         }
                         MenuSection::Quests => {
                             quest_column(col, bounties);
+                        }
+                        MenuSection::Sound => {
+                            let cursor = (depth == 1).then_some(menu.cursor);
+                            crate::volume::sound_column(col, &reads.6, cursor);
                         }
                         MenuSection::Guide => {
                             for (heading, rows) in GUIDE {
@@ -1614,8 +1624,12 @@ pub(crate) fn main_menu_input(
     net: NonSend<NetRes>,
     mut notice: ResMut<Notice>,
     clock: Res<Time>,
+    mut volumes: ResMut<crate::volume::Volumes>,
 ) {
     if overlay.kind != Some(OverlayKind::Inventory) || rename.slot.is_some() {
+        return;
+    }
+    if crate::volume::sound_keys(&keys, &menu, &mut volumes) {
         return;
     }
     let len =
@@ -1626,7 +1640,8 @@ pub(crate) fn main_menu_input(
     if keys.just_pressed(KeyCode::ArrowUp) {
         menu.cursor = (menu.cursor + len - 1) % len;
     }
-    if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ArrowLeft) {
+    let left_sound = menu.section == Some(MenuSection::Sound) && keys.just_pressed(KeyCode::Backspace);
+    if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ArrowLeft) || left_sound {
         // A category picker is a step of its own: close it before the column.
         if picker.category.is_some() {
             picker.category = None;
