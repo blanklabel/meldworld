@@ -1857,7 +1857,9 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
 
 - **`MELD_BIOME=<forest|desert|ashfall|tundra|mire>`** pins *every* section to that
   biome (and forces the tutorial off), so you can inspect one biome's maze directly.
-- **`MELD_SEED=<u64>`** fixes the world layout for reproducible screenshots/repros.
+- **`MELD_SEED=<u64>`** fixes the world layout for reproducible screenshots/repros, and every
+  dungeon in it: the Nth descent of a fresh process is always the same one. Unpinned, the
+  clock goes into each descent's seed.
 - **`MELD_BUILD=1`** is the **building sandbox**, and it is the only way to examine the
   build loop by hand. One flag implies effectively unlimited structural stock (999 of every
   wood and stone), no wildlife, no tutorial, and — the part nobody guesses — it **stands you
@@ -1876,6 +1878,11 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   frontier costs a fraction of a populated one. Per-tick rather than at generation because
   the world STREAMS; a one-time clear looks barren near the hub and quietly repopulates
   further out, which is the worst of both.
+- **`MELD_DELVE_SEED=<u64>`** replays one dungeon. Every descent logs
+  `delve.descend delve=<name> seed=<n>` at info; run with `MELD_DELVE=<name>
+  MELD_DELVE_SEED=<n>` to get its floors, goals, bosses, shops, levels, chests and nodes
+  again. It covers every descent in the process. Chest contents roll from that seed, the
+  chest and the account, so the same account gets the same loot back.
 - **`MELD_DUNGEON=<name>`** forces which authored dungeon a descent loads (any
   `[[floor]]` def in the content pool, e.g. `guardia_forest`), so you can screenshot
   a *specific* dungeon instead of whichever the entrance rolled.

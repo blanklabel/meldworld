@@ -473,6 +473,57 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+fn env_seed(name: &str) -> Option<u64> {
+    std::env::var(name).ok().and_then(|v| v.trim().parse().ok())
+}
+
+/// The clock goes into an unpinned seed because a restarted server or a woken world hands
+/// out the same world seed and key again (CANON D27).
+fn descent_seed(replay: Option<u64>, pinned: bool, world_seed: u64, key: u64, clock: u64) -> u64 {
+    if let Some(seed) = replay {
+        return seed;
+    }
+    let seed = world_seed ^ hash_str(&format!("delve-{key}"));
+    if pinned {
+        seed
+    } else {
+        seed ^ clock
+    }
+}
+
+/// The copy of `def` that `seed` makes: its floors drawn, its run rolled and its chests
+/// seeded.
+fn instantiate_dungeon(
+    balance: &Balance,
+    def: &'static meld_dungeon_content::DungeonDef,
+    key: u64,
+    seed: u64,
+    level: i64,
+) -> DungeonInstance {
+    let w = &balance.worldgen;
+    let depth_step = w.dungeon_depth_level_step;
+    let mut dungeon = if def.drawn {
+        let rules = meld_dungeon_content::DrawRules {
+            tiles_per_sec: balance.world.avatar_speed_tiles_per_sec,
+            escape_walk_mult: w.delve_escape_walk_mult,
+            escape_secs_per_pack: w.delve_escape_secs_per_pack,
+            reach_level_share: w.delve_reach_level_share,
+            survive_wave_secs: w.delve_survive_wave_secs,
+            survive_wave_packs: w.delve_survive_wave_packs,
+            survive_pack_share: w.delve_survive_pack_share,
+            shop_floors: w.delve_shop_floors,
+        };
+        DungeonInstance::from_owned(key, meld_dungeon_content::draw(def, seed, &rules), level, depth_step)
+    } else {
+        DungeonInstance::new(key, def, level, depth_step)
+    };
+    if def.delve {
+        dungeon = dungeon.roll(seed, balance.world_scaling.mlevel_divisor);
+    }
+    dungeon.descent_seed = seed;
+    dungeon
+}
+
 /// Item kind of the Town Portal consumable — the primary extraction method.
 const TOWN_PORTAL: &str = "town_portal";
 
@@ -915,6 +966,113 @@ fn delve_to_enter(asked: Option<&str>, first_unfinished: bool) -> Option<String>
         .filter(|d| d.delve)
         .or_else(meld_dungeon_content::gentlest_delve)
         .map(|d| d.name.clone())
+}
+
+#[cfg(test)]
+mod descent_seed_tests {
+    use super::{descent_seed, dungeon_chest_reward, instantiate_dungeon};
+    use meld_balance::Balance;
+    use meld_dungeon_content::{DungeonDef, ObjectKind};
+    use meld_dungeon_run::DungeonInstance;
+
+    fn pinned(world_seed: u64, key: u64, clock: u64) -> u64 {
+        descent_seed(None, true, world_seed, key, clock)
+    }
+
+    fn underfold(seed: u64) -> DungeonInstance {
+        copy_of(meld_proto::delves::DEEP, 0, seed)
+    }
+
+    fn copy_of(name: &str, key: u64, seed: u64) -> DungeonInstance {
+        let def = meld_dungeon_content::by_name(name).unwrap();
+        instantiate_dungeon(&Balance::load_default().unwrap(), def, key, seed, 0)
+    }
+
+    /// What every chest of `d` holds for `pid`.
+    fn chests(d: &DungeonInstance, pid: &str) -> Vec<String> {
+        let balance = Balance::load_default().unwrap();
+        d.def()
+            .placements
+            .iter()
+            .filter_map(|p| dungeon_chest_reward(d, &balance, &p.id, pid))
+            .map(|r| format!("{:?}", r.rolled))
+            .collect()
+    }
+
+    /// How many of `a`'s chests hold the same as `b`'s.
+    fn alike(a: &[String], b: &[String]) -> usize {
+        assert_eq!(a.len(), b.len());
+        a.iter().zip(b).filter(|(x, y)| x == y).count()
+    }
+
+    #[test]
+    fn chests_follow_the_descent_seed_and_not_the_key() {
+        // The Underfold redraws itself per seed, so only the loot seed is moved here.
+        let first = underfold(pinned(4242, 0, 1));
+        let mut other = underfold(pinned(4242, 0, 1));
+        other.descent_seed = pinned(4242, 1, 1);
+        let held = chests(&first, "p1");
+        assert!(held.len() >= 8, "too few chests to tell: {}", held.len());
+        assert!(alike(&held, &chests(&other, "p1")) <= 1, "another descent, the same loot");
+        let barrows: std::collections::HashSet<_> =
+            (0..32).map(|i| chests(&copy_of("verdant_barrow", 0, pinned(4242, i, 1)), "p1")).collect();
+        assert!(barrows.len() > 16, "only {} different vaults in 32 descents", barrows.len());
+    }
+
+    #[test]
+    fn a_seed_gives_an_account_the_same_chests_and_another_account_its_own() {
+        for name in [meld_proto::delves::DEEP, "verdant_barrow"] {
+            let (a, b) = (copy_of(name, 0, 9001), copy_of(name, 5, 9001));
+            assert_eq!(chests(&a, "p1"), chests(&b, "p1"), "{name}");
+            assert_ne!(chests(&a, "p1"), chests(&a, "p2"), "{name}");
+        }
+    }
+
+    /// What the run rolled on top of its drawn floors.
+    fn rolled(d: &DungeonInstance) -> Vec<(String, bool, Option<u32>, usize, u64)> {
+        let def: &DungeonDef = d.def();
+        def.placements
+            .iter()
+            .map(|p| {
+                let level = matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. }))
+                    .then(|| d.creature_level(p.floor, &p.id, 0))
+                    .flatten();
+                let packs = d.roster_index(&p.id, 0);
+                (p.id.clone(), d.is_present(&p.id), level, packs, d.node_roll(&p.id))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_pinned_seed_draws_the_same_dungeon_whenever_it_is_asked() {
+        let (a, b) = (underfold(pinned(4242, 0, 1_000)), underfold(pinned(4242, 0, 9_999_999)));
+        assert_eq!(a.def(), b.def());
+        assert_eq!(rolled(&a), rolled(&b));
+    }
+
+    #[test]
+    fn another_descent_or_another_seed_is_another_dungeon() {
+        let first = underfold(pinned(4242, 0, 1));
+        for other in [underfold(pinned(4242, 1, 1)), underfold(pinned(4243, 0, 1))] {
+            assert_ne!(first.def(), other.def());
+            assert_ne!(rolled(&first), rolled(&other));
+        }
+    }
+
+    #[test]
+    fn unpinned_runs_differ_though_the_world_seed_and_key_repeat() {
+        let at = |clock| underfold(descent_seed(None, false, 4242, 0, clock));
+        assert_ne!(at(1_700_000_000_000).def(), at(1_700_000_000_001).def());
+    }
+
+    #[test]
+    fn a_logged_seed_replays_its_dungeon() {
+        let logged = descent_seed(None, false, 4242, 3, 1_700_000_000_000);
+        let again = descent_seed(Some(logged), false, 7, 0, 5);
+        assert_eq!(logged, again);
+        assert_eq!(underfold(logged).def(), underfold(again).def());
+        assert_eq!(rolled(&underfold(logged)), rolled(&underfold(again)));
+    }
 }
 
 #[cfg(test)]
@@ -2525,6 +2683,17 @@ fn caught_from_behind(perks: &wr::Perks) -> meld_battle::Opening {
 /// sense would describe a different roll from the one the party gets.
 const DUNGEON_CHEST_RICHNESS: i32 = 6;
 
+/// What dungeon chest `chest_id` holds for `pid`: the one roll, both for the chest that is
+/// opened and for the one a Shifter weighs.
+fn dungeon_chest_reward(
+    d: &DungeonInstance,
+    balance: &Balance,
+    chest_id: &str,
+    pid: &str,
+) -> Option<meld_dungeon_run::ChestReward> {
+    d.resolve_chest(chest_id, balance, DUNGEON_CHEST_RICHNESS, 1.0, d.chest_seed(chest_id, pid))
+}
+
 /// The `:weak:<types>` marker a Hunter reads over a delve boss (`CL-4`): every damage type its
 /// profile takes more than full damage from, worst first. Read off
 /// `creature_damage_modifiers`, the same profile `meld-run` builds the boss's fighter with, so
@@ -3817,29 +3986,17 @@ impl WorldActor {
             return Vec::new();
         };
         let level = self.arena.avatar(pid).map(|a| a.position.distance_floor()).unwrap_or(0);
-        let depth_step = self.balance.worldgen.dungeon_depth_level_step;
         let key = self.next_dungeon_key;
         self.next_dungeon_key += 1;
-        let seed = self.arena.seed ^ hash_str(&format!("delve-{key}")) ^ now_ms();
-        let mut dungeon = if def.drawn {
-            let w = &self.balance.worldgen;
-            let rules = meld_dungeon_content::DrawRules {
-                tiles_per_sec: self.balance.world.avatar_speed_tiles_per_sec,
-                escape_walk_mult: w.delve_escape_walk_mult,
-                escape_secs_per_pack: w.delve_escape_secs_per_pack,
-                reach_level_share: w.delve_reach_level_share,
-                survive_wave_secs: w.delve_survive_wave_secs,
-                survive_wave_packs: w.delve_survive_wave_packs,
-                survive_pack_share: w.delve_survive_pack_share,
-                shop_floors: w.delve_shop_floors,
-            };
-            DungeonInstance::from_owned(key, meld_dungeon_content::draw(def, seed, &rules), level, depth_step)
-        } else {
-            DungeonInstance::new(key, def, level, depth_step)
-        };
-        if def.delve {
-            dungeon = dungeon.roll(seed, self.balance.world_scaling.mlevel_divisor);
-        }
+        let seed = descent_seed(
+            env_seed("MELD_DELVE_SEED"),
+            env_seed("MELD_SEED").is_some(),
+            self.arena.seed,
+            key,
+            now_ms(),
+        );
+        tracing::info!(delve = %def.name, seed, key, "delve.descend: replay with MELD_DELVE_SEED");
+        let dungeon = instantiate_dungeon(&self.balance, def, key, seed, level);
         self.dungeons.insert(key, dungeon);
         // The initiator descends, plus any teammate gathered at the entrance — a co-op
         // group of up to 4 enters *together* into one fresh subinstance (design §3;
@@ -4572,9 +4729,7 @@ impl WorldActor {
                                 // CL-4: a Shifter checks the weight. The roll is the one
                                 // opening it will make for THIS player, so it is exact.
                                 if def.delve && perks.shifter_item_sense && !opened {
-                                    let seed = d.key ^ hash_str(id) ^ hash_str(pid);
-                                    let gear = d
-                                        .resolve_chest(id, &self.balance, DUNGEON_CHEST_RICHNESS, 1.0, seed)
+                                    let gear = dungeon_chest_reward(d, &self.balance, id, pid)
                                         .and_then(|r| r.rolled)
                                         .and_then(|l| l.gear)
                                         .map_or_else(|| "none".to_string(), |g| g.rarity);
@@ -7402,10 +7557,7 @@ impl GameState {
             && !build_sandbox()
             && (wants_tutorial || std::env::var("MELD_TUTORIAL").is_ok_and(|v| v != "0"));
         let instance_id = Uuid::now_v7().to_string();
-        let named = std::env::var("MELD_SEED")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .or(wants_seed);
+        let named = env_seed("MELD_SEED").or(wants_seed);
         // **AN UNNAMED DIVE IS A MATCHMAKING REQUEST, NOT A REQUEST FOR SOLITUDE.**
         // "Put me somewhere" has to keep meaning what it meant when there was one world,
         // or every diver who did not type a number would get a private world and the game
@@ -12435,8 +12587,7 @@ impl WorldActor {
             if !d.chest_openable(&chest_id) {
                 return (vec![error(pid, ErrorCode::InvalidState, "The vault is sealed — defeat the boss first.", Some(seq))], Vec::new());
             }
-            let seed = d.key ^ hash_str(&chest_id) ^ hash_str(pid);
-            d.resolve_chest(&chest_id, &balance, DUNGEON_CHEST_RICHNESS, 1.0, seed)
+            dungeon_chest_reward(d, &balance, &chest_id, pid)
         };
         let Some(reward) = reward else {
             return (vec![error(pid, ErrorCode::NotFound, "No such dungeon chest.", Some(seq))], Vec::new());
@@ -18409,6 +18560,68 @@ mod delve_tests {
         }
     }
 
+    /// The `chest:…` tag the snapshot draws chest `id` with.
+    fn chest_tag(v: &serde_json::Value, id: &str) -> Option<String> {
+        match v {
+            serde_json::Value::Object(o) if o.values().any(|x| x.as_str() == Some(id)) => {
+                o.values().find_map(|x| x.as_str().filter(|s| s.starts_with("chest:")).map(String::from))
+            }
+            serde_json::Value::Object(o) => o.values().find_map(|x| chest_tag(x, id)),
+            serde_json::Value::Array(a) => a.iter().find_map(|x| chest_tag(x, id)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_shifters_read_is_the_opening_at_every_rarity() {
+        // Which chests turn up differs from descent to descent, so each copy picks its own
+        // and then the loot seed is moved until it holds the rarity wanted.
+        let with_a_chest = || {
+            let (w, key) = descend_as(&[CharacterClass::Shifter], 5);
+            let d = &w.dungeons[&key];
+            let chest = d
+                .def()
+                .placements
+                .iter()
+                .find(|p| p.floor == 0 && matches!(d.def().objects.get(&p.id), Some(ObjectKind::Chest { .. })) && d.chest_openable(&p.id))
+                .map(|p| (p.id.clone(), (p.x, p.y)))
+                .expect("an unlocked chest on floor one");
+            (w, key, chest)
+        };
+        let seed_for = |w: &mut WorldActor, key: u64, id: &str| {
+            let mut seeds = std::collections::BTreeMap::new();
+            for seed in 0..4000 {
+                w.dungeons.get_mut(&key).unwrap().descent_seed = seed;
+                let reward = dungeon_chest_reward(&w.dungeons[&key], &w.balance, id, "p1").expect("a chest");
+                let rarity = reward.rolled.and_then(|l| l.gear).map_or_else(|| "none".to_string(), |g| g.rarity);
+                seeds.entry(rarity).or_insert(seed);
+            }
+            seeds
+        };
+        let (mut w, key, (id, _)) = with_a_chest();
+        let rarities: Vec<String> = seed_for(&mut w, key, &id).into_keys().collect();
+        assert!(rarities.iter().any(|r| r == "none") && rarities.len() > 2, "rarities seen: {rarities:?}");
+        for rarity in rarities {
+            let (mut w, key, (id, cell)) = with_a_chest();
+            let seed = seed_for(&mut w, key, &id)[&rarity];
+            w.dungeons.get_mut(&key).unwrap().descent_seed = seed;
+            let stand = somewhere(&w, key, 0, |d, p| {
+                p.distance_to(&meld_dungeon_run::cell_center(cell.0, cell.1)) <= w.balance.world.interaction_radius_tiles
+                    && d.sight(0, p, 6.0).contains(&cell)
+            })
+            .expect("in reach of the chest");
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+            let seen: serde_json::Value = serde_json::from_str(&snapshot_of(&w, key)).unwrap();
+            let entity = format!("dchest-{id}");
+            assert_eq!(chest_tag(&seen, &entity), Some(format!("chest:1:0:gear:{rarity}")));
+            let (out, _) = w.open_dungeon_chest("p1", &entity, 1);
+            let opened: serde_json::Value = serde_json::from_str(out[0].payload.get()).unwrap();
+            let got = opened.pointer("/gear_added/0/rarity").or_else(|| opened.pointer("/payload/gear_added/0/rarity"));
+            assert!(opened.to_string().contains("\"chest\""), "not opened: {opened}");
+            assert_eq!(got.and_then(|g| g.as_str()).unwrap_or("none"), rarity, "{opened}");
+        }
+    }
+
     #[test]
     fn a_psyker_pins_a_pack_and_the_fight_is_a_surprise() {
         let (mut w, key) = descend_as(&[CharacterClass::Psyker], 1);
@@ -18744,31 +18957,47 @@ mod delve_tests {
     /// last fight is left alone.
     #[test]
     fn a_pack_that_runs_you_down_ambushes_you() {
+        let (mut w, key, _, stand) = one_pack_beside_the_hero();
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+        w.battle_immune_until.insert("p1".into(), now_ms() + 60_000);
+        for now in 1..40 {
+            assert!(w.step_delve_packs(now, 0.1).is_empty(), "a fight with a player who just left one");
+        }
         assert!(opening_when_run_down(true).contains(r#""opening":"ambush""#), "not an ambush");
         assert!(opening_when_run_down(false).contains(r#""opening":"rolled""#), "ambushed face to face");
     }
 
-    fn opening_when_run_down(back_turned: bool) -> String {
+    /// A delve where only one pack is still standing, on its spawn cell, and the open floor
+    /// three cells from it for the hero. Another pack could reach the hero first from another
+    /// side, and one that has wandered starts its chase from a different place every run.
+    fn one_pack_beside_the_hero() -> (WorldActor, u64, String, Position) {
         let (mut w, key) = descend();
+        let def = w.dungeons[&key].def();
+        let mut packs: Vec<String> = def
+            .placements
+            .iter()
+            .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+            .map(|p| p.id.clone())
+            .collect();
         let (x, y) = pack_on(&w, key, 0);
-        let id = {
-            let def = w.dungeons[&key].def();
-            def.placements.iter().find(|p| p.floor == 0 && (p.x, p.y) == (x, y)).unwrap().id.clone()
-        };
+        let id = def.placements.iter().find(|p| p.floor == 0 && (p.x, p.y) == (x, y)).unwrap().id.clone();
+        packs.retain(|other| *other != id);
+        for other in &packs {
+            w.dungeons.get_mut(&key).unwrap().activate(other);
+        }
         let home = w.dungeons[&key].pack(&id).unwrap().home;
         let stand = [(-3.0, 0.0), (3.0, 0.0), (0.0, -3.0), (0.0, 3.0)]
             .into_iter()
             .map(|(dx, dy)| Position::new(home.x + dx, home.y + dy))
             .find(|p| w.dungeons[&key].walkable(0, *p))
             .expect("open floor near the pack");
+        (w, key, id, stand)
+    }
+
+    fn opening_when_run_down(back_turned: bool) -> String {
+        let (mut w, key, id, stand) = one_pack_beside_the_hero();
         w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
-        w.battle_immune_until.insert("p1".into(), now_ms() + 60_000);
-        for now in 1..40 {
-            assert!(w.step_delve_packs(now, 0.1).is_empty(), "a fight with a player who just left one");
-        }
-        w.battle_immune_until.clear();
-        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
-        let started = (40..100).find_map(|now| {
+        let started = (1..100).find_map(|now| {
             let at = w.dungeons[&key].pack(&id).unwrap().pos;
             let me = w.dungeons[&key].occupant("p1").unwrap().pos;
             let away = (me.x - at.x, me.y - at.y);
