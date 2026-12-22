@@ -181,6 +181,7 @@ pub(crate) fn update(
     mut map: ResMut<FloorMap>,
     mut images: ResMut<Assets<Image>>,
     root: Query<Entity, With<FloorMapRoot>>,
+    mut drawn_from: Local<u64>,
 ) {
     let delving = scene.active && scene.delve;
     if !delving || perks.0.explorer_map == 0 {
@@ -193,6 +194,12 @@ pub(crate) fn update(
         }
         return;
     }
+    // Everything on the plan comes from the snapshot, so it is worked out once per
+    // snapshot and not once per frame (DG-40).
+    if !root.is_empty() && *drawn_from == world.seq && !scene.is_changed() && !perks.is_changed() {
+        return;
+    }
+    *drawn_from = world.seq;
     let size = (scene.width, scene.height);
     let Some(me) = world.entities.get(&session.player_id) else { return };
     let party = (me.x.floor() as i32, me.y.floor() as i32);
@@ -209,7 +216,7 @@ pub(crate) fn update(
             EntityKind::Obstacle if id.starts_with(&walls) => Mark::Wall,
             EntityKind::Obstacle if id.starts_with("ddoor-") => Mark::Door,
             EntityKind::Stair => Mark::Stairs,
-            EntityKind::Portal if id.starts_with("dexit-") => Mark::Exit,
+            EntityKind::Portal if crate::overworld::is_walked_out_of(id) => Mark::Exit,
             EntityKind::Chest if tier >= 2 => Mark::Chest,
             EntityKind::Resource if tier >= 3 => Mark::Node,
             EntityKind::Monster if id.starts_with("dboss-") => Mark::Boss,

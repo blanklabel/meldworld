@@ -77,7 +77,7 @@ pub(crate) struct FxWash {
 }
 
 /// The impact material. `kind` picks the element inside one shader.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct AbilityFx {
     /// `(kind, age 0..1, seed, strength)`.
     #[uniform(100)]
@@ -119,7 +119,7 @@ impl Material for AbilityFx {
 /// The full-frame wash. Same uniform shape as [`AbilityFx`] on purpose: one `kind`
 /// vocabulary across both shaders, so a new element cannot mean one thing to the impact
 /// and another to the screen.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct ScreenWash {
     #[uniform(100)]
     pub(crate) params: Vec4,

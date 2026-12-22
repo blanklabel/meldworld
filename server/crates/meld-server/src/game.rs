@@ -2190,6 +2190,24 @@ fn is_tutorial_key(key: &str) -> bool {
     key.starts_with("tutorial:")
 }
 
+/// The world above a delve (DG-40). A delve is the party's own, so the world holding it
+/// has no overworld in it, is never matched into, listed, saved or restored, and goes
+/// with its last diver.
+///
+/// Keyed by the RUN and not by the seed: two parties who name one seed get two worlds, so
+/// neither can fill, queue behind or walk in on the other.
+fn delve_world_key(instance_id: &str) -> String {
+    format!("delve:{instance_id}")
+}
+
+fn is_delve_key(key: &str) -> bool {
+    key.starts_with("delve:")
+}
+
+fn is_ephemeral_key(key: &str) -> bool {
+    is_tutorial_key(key) || is_delve_key(key)
+}
+
 impl WorldActor {
     /// Fold the live world down to what §W5 actually stores.
     fn world_save(&self) -> meld_db::WorldSave {
@@ -3475,7 +3493,13 @@ impl WorldActor {
             // DG-3b: a player inside a dungeon gets THAT space's snapshot (its floor
             // geometry + occupants), not the overworld cull.
             if let Some((key, floor)) = self.dungeon_of(&r.player_id) {
-                out.push(self.dungeon_snapshot(&r.player_id, key, floor, server_tick));
+                let mut view = self.dungeon_view(&r.player_id, key, floor, server_tick);
+                if self.delta_players.contains(&r.player_id) {
+                    let base = baselines.entry(r.player_id.clone()).or_default();
+                    (view.entities, view.removed, view.delta) =
+                        base.diff(self.tick_count, std::mem::take(&mut view.entities));
+                }
+                out.push(out_msg(&r.player_id, &view));
                 continue;
             }
             // Avatars are pushed first, in arena order, so an avatar's index in
@@ -4729,7 +4753,12 @@ impl WorldActor {
         }
     }
 
+    #[cfg(test)]
     fn dungeon_snapshot(&self, pid: &str, key: u64, floor: usize, server_tick: i64) -> Outgoing {
+        out_msg(pid, &self.dungeon_view(pid, key, floor, server_tick))
+    }
+
+    fn dungeon_view(&self, pid: &str, key: u64, floor: usize, server_tick: i64) -> wm::Snapshot {
         let mut entities: Vec<wm::SnapshotEntity> = Vec::new();
         // Shifter trap sense: armed traps within the Runner's radius are revealed.
         // Server-side, because whether a trap is armed is authoritative state and a
@@ -5088,7 +5117,7 @@ impl WorldActor {
             _ => None,
         };
         let last_input_seq = self.arena.avatar(pid).map(|a| a.last_input_seq).unwrap_or(0);
-        out_msg(pid, &wm::Snapshot { server_tick, entities, last_input_seq, delta: false, removed: Vec::new(), fog })
+        wm::Snapshot { server_tick, entities, last_input_seq, delta: false, removed: Vec::new(), fog }
     }
 
     /// The caller's hero roster (name/class/level/attributes) for the party panel.
@@ -6247,7 +6276,7 @@ impl GameState {
         let rows: Vec<meld_proto::http::WorldRow> = self
             .worlds
             .values()
-            .filter(|w| !w.tutorial && !is_tutorial_key(&w.key))
+            .filter(|w| !w.tutorial && !is_ephemeral_key(&w.key))
             .map(|w| meld_proto::http::WorldRow {
                 seed: w.arena.seed,
                 players: self.seated_count(&w.key) as i64,
@@ -6300,7 +6329,7 @@ impl GameState {
         let cap = self.balance.world.max_divers_per_world;
         self.worlds
             .values()
-            .filter(|w| w.tutorial == tutorial)
+            .filter(|w| w.tutorial == tutorial && !is_delve_key(&w.key))
             .filter(|w| w.run.runs.len() + arriving <= cap)
             .max_by(|a, b| {
                 a.run
@@ -6582,7 +6611,7 @@ impl GameState {
         // next dive into them, through the same `restore` path a server restart uses.
         let mut asleep: Vec<String> = Vec::new();
         for w in self.worlds.values_mut() {
-            if w.tutorial || is_tutorial_key(&w.key) {
+            if w.tutorial || is_ephemeral_key(&w.key) {
                 continue;
             }
             let dormant = w
@@ -6786,7 +6815,7 @@ impl GameState {
         // any world at all when persistence is off (there is then nowhere for it to have
         // outlived anybody).
         if inst.run.runs.is_empty() {
-            if inst.tutorial || is_tutorial_key(&key) || !self.balance.world_persist.enabled {
+            if inst.tutorial || is_ephemeral_key(&key) || !self.balance.world_persist.enabled {
                 self.worlds.remove(&key);
                 self.seated.remove(&key);
             } else {
@@ -7676,6 +7705,31 @@ impl GameState {
             && (wants_tutorial || std::env::var("MELD_TUTORIAL").is_ok_and(|v| v != "0"));
         let instance_id = Uuid::now_v7().to_string();
         let named = env_seed("MELD_SEED").or(wants_seed);
+        // `MELD_DELVE=<name>` — DEV/QA, off unless set: the dive starts already inside
+        // that delve, which is otherwise reached only through a dungeon entrance (DG-11).
+        let delve = std::env::var("MELD_DELVE").ok().or_else(|| {
+            // An account whose unlocks have not loaded yet is not held to it: nothing is
+            // known about it, and holding it would send a veteran down the first delve.
+            let first_unfinished = party_ids.iter().any(|p| {
+                self.sessions
+                    .get(p)
+                    .and_then(|s| s.unlocks.as_deref())
+                    .is_some_and(|owned| !meld_proto::delves::first_delve_done(owned))
+            });
+            dungeon_mode.then(|| delve_to_enter(asked_delve.as_deref(), first_unfinished)).flatten()
+        });
+        // DG-40: a dive that goes straight down a delve never sees the overworld, so none is
+        // made for it. A DEV/QA flag that stands the party somewhere out there, or forces
+        // the descent into a dungeon that exits to it, keeps the real world.
+        let delve_only = !tutorial
+            && dev_distance.is_none()
+            && coast_distance.is_none()
+            && water_distance.is_none()
+            && !build_sandbox()
+            && std::env::var_os("MELD_DUNGEON").is_none()
+            && delve
+                .as_deref()
+                .is_some_and(|n| meld_dungeon_content::by_name(n).is_some_and(|d| d.delve));
         // **AN UNNAMED DIVE IS A MATCHMAKING REQUEST, NOT A REQUEST FOR SOLITUDE.**
         // "Put me somewhere" has to keep meaning what it meant when there was one world,
         // or every diver who did not type a number would get a private world and the game
@@ -7684,6 +7738,10 @@ impl GameState {
         // seed shards. (This is the matchmaking half of the Router's job, per
         // `proposals/server-scaling.md` Lever C.)
         let (world_key, seed) = match named {
+            _ if delve_only => {
+                let seed = named.unwrap_or_else(world_seed);
+                (delve_world_key(&instance_id), seed)
+            }
             Some(seed) => (self.namespaced_key(tutorial, seed), seed),
             None => match self.choose_world(tutorial, party_ids.len()) {
                 Some(key) => {
@@ -7708,7 +7766,8 @@ impl GameState {
         // `choose_world` has already overflowed it into a world with room; putting
         // somebody who asked for "anywhere" in a line for one particular place would be
         // answering a question they did not ask.
-        if !admitting && !self.fits(&world_key, party_ids.len()) {
+        // A delve is a new world every time, so there is never a line for one.
+        if !delve_only && !admitting && !self.fits(&world_key, party_ids.len()) {
             return self.enqueue(world_key, party_ids, initiator, wants_tutorial);
         }
 
@@ -7765,7 +7824,7 @@ impl GameState {
             // construction site: restoring IS the normal build, reading its seed and its
             // delta off disk instead of off a fresh roll. A tutorial dive never claims
             // one — the guided corridor is onboarding, not a place.
-            let restored = (!tutorial).then(|| self.restore.remove(&world_key)).flatten();
+            let restored = (!tutorial && !delve_only).then(|| self.restore.remove(&world_key)).flatten();
             if let Some(save) = &restored {
                 tracing::info!(
                     key = %world_key,
@@ -7789,6 +7848,7 @@ impl GameState {
                 }
             };
             let arena = match &restored {
+                None if delve_only => Arena::delve_stub(&balance, seed),
                 // A restore narrates too, and has MORE to say than a fresh draw: it runs the
                 // same generator and then streams the frontier back out and replays the
                 // Shift log on top.
@@ -8506,19 +8566,6 @@ impl GameState {
                 w.quarry.insert(pid, targets);
             }
         }
-        // `MELD_DELVE=<name>` — DEV/QA, off unless set: the dive starts already inside
-        // that delve, which is otherwise reached only through a dungeon entrance (DG-11).
-        let delve = std::env::var("MELD_DELVE").ok().or_else(|| {
-            // An account whose unlocks have not loaded yet is not held to it: nothing is
-            // known about it, and holding it would send a veteran down the first delve.
-            let first_unfinished = party_ids.iter().any(|p| {
-                self.sessions
-                    .get(p)
-                    .and_then(|s| s.unlocks.as_deref())
-                    .is_some_and(|owned| !meld_proto::delves::first_delve_done(owned))
-            });
-            dungeon_mode.then(|| delve_to_enter(asked_delve.as_deref(), first_unfinished)).flatten()
-        });
         if let (Some(name), Some(w)) = (delve, self.worlds.get_mut(&world_key)) {
             w.start_in_delve(&party_ids, &name);
         }
@@ -9089,6 +9136,10 @@ impl WorldActor {
     /// number never comes from the client: it is read off the server-owned avatar
     /// after movement was validated (CANON §S anti-forgery).
     fn post_vanguard(&mut self, player_id: &str) -> Vec<WorldEffect> {
+        // A board per delve run is a row nobody can ever look up.
+        if self.delve_only() {
+            return Vec::new();
+        }
         let Some(d) = self
             .arena
             .avatar(player_id)
@@ -12954,6 +13005,10 @@ impl WorldActor {
     // Router's sessions or tear the world down, so it emits [`WorldEffect`]s that
     // `GameState::apply_world_effects` applies after the borrow ends.
 
+    fn delve_only(&self) -> bool {
+        is_delve_key(&self.key)
+    }
+
     fn tick(&mut self) -> (Vec<Outgoing>, Vec<WorldEffect>) {
         self.prof.tick_start();
         let mut mark = std::time::Instant::now();
@@ -13017,7 +13072,9 @@ impl WorldActor {
                 .collect()
         };
         let mut created_sections: Vec<usize> = Vec::new();
-        {
+        // DG-40: the world above a delve holds nothing and nobody is in it.
+        let outdoors = !self.delve_only();
+        if outdoors {
             let balance = self.balance.clone();
             // `MELD_BARREN=1` — DEV/QA: a world with nothing living in it.
             //
@@ -13124,7 +13181,7 @@ impl WorldActor {
         self.prof.lap(&mut mark, "frontier");
         // AD-4: stand up any bounty mark the world has now grown out far enough to hold.
         // Cheap: only contracts not yet placed are considered, and each is tried once.
-        if !self.bounties.is_empty() {
+        if outdoors && !self.bounties.is_empty() {
             let balance = self.balance.clone();
             let pending: Vec<(String, String, meld_proto::bounties::BountySpec)> = self
                 .bounties
@@ -13256,13 +13313,17 @@ impl WorldActor {
 
         // Ground loot dropped by creature-vs-creature kills, auto-collected by any
         // roaming player who walks over it.
-        out.extend(self.collect_ground_loot());
+        if outdoors {
+            out.extend(self.collect_ground_loot());
+        }
         self.prof.lap(&mut mark, "regen+loot");
 
         // 1b) Creatures moved this tick (step_creatures), so a creature may have
         // closed onto a stationary player. Start any contact battles now — otherwise
         // an aggressive creature could reach you and just sit there until you moved.
-        out.extend(self.resolve_touches());
+        if outdoors {
+            out.extend(self.resolve_touches());
+        }
         self.prof.lap(&mut mark, "touches");
 
         // 2) Advance every active battle independently, for the parties fighting it.
@@ -13301,13 +13362,15 @@ impl WorldActor {
         // 4) The Shifting Lands, and the slow recovery between their Shifts. Both run
         // last so they see this tick's deaths and harvests, and both are driven off
         // `tick_count` rather than a clock (CANON §W2).
-        self.arena.advance_builds(self.tick_count);
+        if outdoors {
+            self.arena.advance_builds(self.tick_count);
+        }
         // The general safety net (BD-2): anyone standing inside something impassable is
         // walked to open ground. The Shift has its own rescue because it knows which
         // region moved; this is the same mechanism with no event behind it, for every
         // other way a player can end up inside geometry. On a cadence — being stuck for a
         // tenth of a second is nothing, being stuck forever means closing the game.
-        if self.tick_count.is_multiple_of(self.balance.building.stuck_check_ticks.max(1)) {
+        if outdoors && self.tick_count.is_multiple_of(self.balance.building.stuck_check_ticks.max(1)) {
             for (pid, to) in self.arena.rescue_trapped() {
                 let seq = self.arena.avatar(&pid).map(|a| a.last_input_seq).unwrap_or(0);
                 out.push(out_msg(
@@ -13317,9 +13380,11 @@ impl WorldActor {
             }
         }
         self.prof.lap(&mut mark, "builds+rescue");
-        out.extend(self.advance_shift());
+        if outdoors {
+            out.extend(self.advance_shift());
+        }
         self.prof.lap(&mut mark, "shift");
-        {
+        if outdoors {
             let balance = self.balance.clone();
             self.arena.regrow(&balance, self.tick_count);
         }
@@ -13329,7 +13394,9 @@ impl WorldActor {
         // dive instead of accumulating a corpse per kill forever. Safe here: this is
         // after all battle-end processing (which refers to creatures by stable id,
         // not index) and after the snapshot (which already omits defeated creatures).
-        self.arena.prune_defeated();
+        if outdoors {
+            self.arena.prune_defeated();
+        }
         self.prof.lap(&mut mark, "prune");
         (out, effects)
     }
@@ -17774,11 +17841,12 @@ mod sharding_tests {
         }
         let _ = g.handle_lobby_start(&ids[0], 3);
         let key = g.sessions[&ids[0]].world.clone().expect("in a world");
-        assert_eq!(g.sessions[&ids[2]].world.as_deref(), Some(key.as_str()), "a stranger shares the world");
+        let theirs = g.sessions[&ids[2]].world.clone().expect("the stranger is in a world");
+        assert_ne!(theirs, key, "a delve is its party's own world (DG-40)");
         let w = &g.worlds[&key];
         let a = w.dungeon_of(&ids[0]).expect("the host is inside");
         assert_eq!(w.dungeon_of(&ids[1]).map(|d| d.0), Some(a.0), "the joiner is in the same copy");
-        assert!(w.dungeon_of(&ids[2]).is_none(), "the stranger at the hub stayed on the overworld");
+        assert!(g.worlds[&theirs].dungeon_of(&ids[2]).is_none(), "the stranger at the hub stayed on the overworld");
     }
 
     /// DG-12: a dungeon-mode dive starts the party inside a delve, with no env var.
@@ -17791,6 +17859,180 @@ mod sharding_tests {
         let (dkey, floor) = w.dungeon_of(&ids[0]).expect("inside a dungeon");
         assert_eq!(floor, 0);
         assert!(w.dungeons[&dkey].def().delve, "the dungeon is a delve");
+    }
+
+    /// DG-40: there is no overworld above a dungeon-mode delve. Nothing is generated,
+    /// stepped, Shifted, listed or saved for it, nobody is matched into it, and it goes
+    /// with its last diver. Held as structure, so it cannot come to depend on how large
+    /// an overworld is.
+    #[tokio::test]
+    async fn a_delve_has_no_overworld_above_it() {
+        let (mut g, _rx, ids) = router(2).await;
+        g.form_run(Dive { dungeon_mode: true, ..Dive::arriving(vec![ids[0].clone()], &ids[0]) });
+        let key = g.sessions[&ids[0]].world.clone().expect("in a world");
+        {
+            let w = g.worlds.get_mut(&key).unwrap();
+            assert!(w.delve_only() && w.dungeon_of(&ids[0]).is_some());
+            w.tick_count = 1_000_000;
+            for _ in 0..50 {
+                let _ = w.tick();
+            }
+            assert!(w.arena.areas.is_empty(), "a section was generated");
+            assert!(w.arena.monsters.is_empty() && w.arena.obstacles.is_empty());
+            assert!(w.pending_frontier.is_none(), "a frontier job was started");
+            assert_eq!(w.shift_generation, 0, "a Shift ran over nothing");
+            assert_eq!(w.arena.avatar(&ids[0]).map(|a| a.state.as_str()), Some("in_dungeon"));
+        }
+        g.publish_worlds();
+        assert!(g.board.live().is_empty(), "a delve was listed as a world to join");
+
+        g.dive_as(vec![ids[1].clone()], &ids[1], false, None);
+        let open = g.sessions[&ids[1]].world.clone().expect("in a world");
+        assert_ne!(open, key, "an overworld diver was matched into a delve");
+        assert!(!g.worlds[&open].arena.areas.is_empty(), "world mode still has its world");
+
+        g.release_from_run(&ids[0]);
+        assert!(!g.worlds.contains_key(&key), "an empty delve world outlived its party");
+    }
+
+    /// DG-40: a delve is private even when two parties name one seed. With a cap of one diver
+    /// the second would have been put in line for the first one's world, and let out of the
+    /// line into an overworld.
+    #[tokio::test]
+    async fn two_parties_on_one_named_seed_get_two_delves() {
+        let (mut g, _rx, ids) = router(2).await;
+        let mut b = Balance::load_default().unwrap();
+        b.world.max_divers_per_world = 1;
+        g.balance = Arc::new(b);
+        for who in &ids {
+            g.form_run(Dive {
+                dungeon_mode: true,
+                seed: Some(777),
+                ..Dive::arriving(vec![who.clone()], who)
+            });
+        }
+        assert!(g.queues.is_empty(), "somebody was put in line for a delve");
+        let keys: Vec<String> =
+            ids.iter().map(|p| g.sessions[p].world.clone().expect("in a world")).collect();
+        assert_ne!(keys[0], keys[1]);
+        for (who, key) in ids.iter().zip(&keys) {
+            let w = &g.worlds[key];
+            assert_eq!(w.arena.seed, 777, "the named seed is still the one drawn from");
+            assert_eq!(w.run.runs.len(), 1);
+            assert!(w.dungeon_of(who).is_some(), "inside a delve");
+        }
+
+        g.release_from_run(&ids[0]);
+        assert!(!g.worlds.contains_key(&keys[0]));
+        assert_eq!(g.sessions[&ids[1]].world.as_ref(), Some(&keys[1]), "the other party plays on");
+        assert!(g.worlds[&keys[1]].dungeon_of(&ids[1]).is_some());
+    }
+
+    /// DG-40: a delve floor is sent as what changed. A party standing still costs a few
+    /// bytes a tick, not the floor again.
+    #[tokio::test]
+    async fn a_still_party_is_not_sent_the_floor_again() {
+        let (mut g, _rx, ids) = router(1).await;
+        g.form_run(Dive { dungeon_mode: true, ..Dive::arriving(vec![ids[0].clone()], &ids[0]) });
+        let key = g.sessions[&ids[0]].world.clone().expect("in a world");
+        let w = g.worlds.get_mut(&key).unwrap();
+        w.set_delta_snapshots(&ids[0], true);
+        w.battle_immune_until.insert(ids[0].clone(), u64::MAX);
+        let mut snapshot = || -> wm::Snapshot {
+            let (out, _) = w.tick();
+            let o = out.iter().find(|o| o.msg_type == "world.snapshot").expect("a snapshot");
+            serde_json::from_str(o.payload.get()).expect("json")
+        };
+        let first = snapshot();
+        assert!(!first.delta && first.entities.len() > 10, "the first is the whole view");
+        let next = snapshot();
+        assert!(next.delta);
+        assert!(
+            next.entities.len() * 4 < first.entities.len(),
+            "{} of {} rows resent",
+            next.entities.len(),
+            first.entities.len()
+        );
+    }
+
+    /// `cargo test --release -p meld-server -- --ignored --nocapture tick_budget_in_a_delve`
+    ///
+    /// Not an assertion: `tick_budget_at_depth`'s delve half. A dungeon-mode dive by the
+    /// real door, timed, then 200 ticks of a party walking its first floor.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn tick_budget_in_a_delve() {
+        let (mut g, _rx, ids) = router(1).await;
+        let t0 = std::time::Instant::now();
+        g.form_run(Dive {
+            dungeon_mode: true,
+            delve: Some("underfold".to_string()),
+            ..Dive::arriving(vec![ids[0].clone()], &ids[0])
+        });
+        let entry = t0.elapsed().as_secs_f64() * 1000.0;
+        let key = g.sessions[&ids[0]].world.clone().expect("in a world");
+        let w = g.worlds.get_mut(&key).unwrap();
+        assert!(w.dungeon_of(&ids[0]).is_some(), "inside");
+        w.prof = crate::prof::Prof::new(true);
+        w.set_delta_snapshots(&ids[0], true);
+        w.battle_immune_until.insert(ids[0].clone(), u64::MAX);
+        // Stand clear of the door and the stairs, or a walking party leaves the delve and
+        // the rest of the run measures something else.
+        let (dkey, floor) = w.dungeon_of(&ids[0]).unwrap();
+        let d = w.dungeons.get_mut(&dkey).unwrap();
+        let grid = &d.def().grids[floor];
+        let ways: Vec<Position> = d
+            .def()
+            .placements
+            .iter()
+            .filter(|p| p.floor == floor)
+            .map(|p| meld_dungeon_run::cell_center(p.x, p.y))
+            .collect();
+        let at = (0..grid.width)
+            .flat_map(|x| (0..grid.height).map(move |y| meld_dungeon_run::cell_center(x, y)))
+            .find(|p| {
+                (-2..=2).all(|dx| d.walkable(floor, Position::new(p.x + dx as f64, p.y)))
+                    && ways.iter().all(|w| w.distance_to(p) > 4.0)
+            })
+            .expect("open floor");
+        d.take_stair(&ids[0], floor, at);
+        eprintln!(
+            "dive-to-delve {entry:.0} ms | arena: {} sections, {} creatures, {} obstacles",
+            w.arena.areas.len(),
+            w.arena.monsters.len(),
+            w.arena.obstacles.len()
+        );
+        let ticks = 600;
+        let (mut bytes, mut msgs, mut worst) = (0usize, 0usize, 0.0f64);
+        let mut samples = Vec::with_capacity(ticks);
+        for i in 0..ticks {
+            let (x, y) = (if (i / 3) % 2 == 0 { 1.0 } else { -1.0 }, 0.0);
+            let _ = w.dungeon_move(
+                &ids[0],
+                &wm::MoveIntent { move_dir: wm::MoveDir { x, y }, input_seq: i as u32, client_pos: Position::new(0.0, 0.0) },
+            );
+            let t = std::time::Instant::now();
+            let (out, _) = w.tick();
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            worst = worst.max(ms);
+            samples.push(ms);
+            for o in &out {
+                if o.msg_type == "world.snapshot" {
+                    bytes += o.payload.get().len();
+                    msgs += 1;
+                }
+            }
+        }
+        assert!(w.dungeon_of(&ids[0]).is_some(), "the party left the delve");
+        samples.sort_by(f64::total_cmp);
+        eprintln!("{}", w.prof.take_report());
+        eprintln!(
+            "tick mean {:.3} p50 {:.3} p95 {:.3} max {worst:.3} ms | snapshot {msgs} msgs, {:.2} KB each",
+            samples.iter().sum::<f64>() / ticks as f64,
+            samples[ticks / 2],
+            samples[ticks * 95 / 100],
+            bytes as f64 / msgs.max(1) as f64 / 1024.0
+        );
     }
 
     /// **A dormant world wakes at NOW, in closed form** (`SC-3`). The whole claim: it

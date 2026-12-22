@@ -1195,6 +1195,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let uv = in.world_position.xz * params.uv_scale;
+    // A DELVE'S FLOOR is one flagstone. Return before the world above gets to paint its
+    // water, shores, cliffs, bridges or shade over ground that is nowhere near any of them.
+    if (params.dungeon == 2u) {
+        pbr_input.material.base_color =
+            pbr_input.material.base_color * ground_sample(t_dungeon_floor, uv);
+        var floor_out: FragmentOutput;
+        floor_out.color = apply_pbr_lighting(pbr_input);
+        floor_out.color = main_pass_post_lighting_processing(pbr_input, floor_out.color);
+        return floor_out;
+    }
+
     let r = length(in.world_position.xz);
 
     var blended: vec4<f32>;
@@ -1226,17 +1237,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let w = 0.5 * (1.0 - smoothstep(0.0, max(params.region_blend, 0.001), e.x));
             blended = mix(blended, biome_color(rg_tex_of(i32(e.y)), uv), w);
         }
-    }
-
-    // A DELVE'S FLOOR is one flagstone. Return before the world above gets to paint its
-    // water, shores, cliffs, bridges or shade over ground that is nowhere near any of them.
-    if (params.dungeon == 2u) {
-        pbr_input.material.base_color =
-            pbr_input.material.base_color * ground_sample(t_dungeon_floor, uv);
-        var floor_out: FragmentOutput;
-        floor_out.color = apply_pbr_lighting(pbr_input);
-        floor_out.color = main_pass_post_lighting_processing(pbr_input, floor_out.color);
-        return floor_out;
     }
 
     // THE SEA. Painted over whatever biome the ring says, because the coast is a fact

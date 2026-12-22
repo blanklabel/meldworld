@@ -717,7 +717,7 @@ pub(crate) fn rebuild_radial_menu(
 }
 
 /// The wheel's own material.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct CommandWheel {
     /// `(wedge count, cursor wedge, seconds, bearing)` — see `command_wheel.wesl`.
     #[uniform(100)]

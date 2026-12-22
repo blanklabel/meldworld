@@ -196,7 +196,7 @@ pub(crate) fn roll_toward(shown: f32, target: f32, dt: f32) -> f32 {
 pub(crate) const TEXT_RADIUS: f32 = RING_MAJOR;
 
 /// The ring material. One per combatant, driven every frame it changes.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct FeetRing {
     /// `(fill, ghost, seconds, active)` — see `feet_ring.wesl`.
     #[uniform(100)]
@@ -690,7 +690,7 @@ pub(crate) fn resource_shown(c: Option<&CombatantView>) -> Option<Resource> {
 }
 
 /// The resource hoop's material. One per body that banks something.
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct ResourceRing {
     /// `(fill, units, seconds, front bearing in turns)` — see `resource_ring.wesl`.
     #[uniform(100)]
