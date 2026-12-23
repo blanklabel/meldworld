@@ -3609,7 +3609,7 @@ missed_heal = 0.08            # of the boss's max HP
 self_heal_fade = 0.75         # what each self-heal of the boss is worth of the one before
 # A grudge is the misses not yet answered for: a miss adds one, an answer takes one off.
 grudge_max = 4
-miss_growth = 0.25            # added to what a miss costs, per grudge held before it...
+miss_growth = 0.2            # added to what a miss costs, per grudge held before it...
 miss_max = 0.9                # ...up to this, so a hero at full health lives through any one miss
 grudge_hide = 0.5             # what the boss takes of a blow, for each grudge past the first
 grudge_wrath = 0.6            # added to what it deals, for each grudge past the first
