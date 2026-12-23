@@ -238,6 +238,32 @@ pub(crate) fn fading_flag() -> Option<String> {
 pub(crate) fn ghost_flag() -> usize {
     std::env::var("MELD_GHOST").ok().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
+
+/// `MELD_GOAL=<clock|gate|claws|blades|light>[:<seconds>]`: every delve floor asks this, with
+/// that much of its clock left.
+pub(crate) fn goal_flag() -> Option<meld_proto::realtime::world::FloorGoal> {
+    let flag = std::env::var("MELD_GOAL").ok()?;
+    let (kind, secs) = flag.split_once(':').unwrap_or((&flag, "150"));
+    let mut g = meld_proto::realtime::world::FloorGoal { number: 1, level: 1, levels: 1, ..Default::default() };
+    let left = secs.parse::<u64>().ok()? * 1000;
+    match kind {
+        "clock" => {
+            (g.time_limit_ms, g.remaining_ms) = (Some(240_000), Some(left));
+            (g.shaking_ms, g.falling_ms) = (Some(90_000), Some(30_000));
+        }
+        "gate" => (g.survive_ms, g.remaining_ms) = (Some(240_000), Some(left)),
+        "claws" => g.boss_beaten = Some(false),
+        "blades" => g.packs_left = Some(9),
+        _ => (g.reach_level, g.short) = (Some(6), vec![("Ada".to_string(), 2)]),
+    }
+    Some(g)
+}
+
+/// `MELD_GOAL_AGE=<seconds>`: a goal is held that far into coming down.
+pub(crate) fn goal_age_flag() -> Option<f32> {
+    std::env::var("MELD_GOAL_AGE").ok()?.parse().ok()
+}
+
 /// `MELD_FADING=<who>:<seconds>`: held that far into the fall.
 pub(crate) fn fading_held() -> Option<f32> {
     std::env::var("MELD_FADING").ok()?.split_once(':')?.1.parse().ok()

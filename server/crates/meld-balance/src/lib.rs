@@ -1455,6 +1455,14 @@ pub struct WorldGen {
     pub delve_pack_sight_tiles: f64,
     /// Ticks a delve pack stands between one wander and the next.
     pub delve_pack_rest_ticks: u64,
+    /// DG-64: how much of an escape clock is left when its floor starts to shake, and when it
+    /// starts to fall, never more than a half and a sixth of the clock.
+    pub delve_shaking_secs: u32,
+    pub delve_falling_secs: u32,
+    /// On a shaking floor the packs below this share of the way up its levels run from a
+    /// player they see, this fast in cells a second.
+    pub delve_flee_below: f64,
+    pub delve_flee_speed: f64,
     /// A delve pack this close to a player, with floor between, starts the fight.
     pub delve_pack_touch_tiles: f64,
     /// How many more packs may join a delve fight already going (DG-57), from how close

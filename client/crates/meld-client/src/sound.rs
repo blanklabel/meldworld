@@ -585,10 +585,17 @@ pub(crate) struct Floor {
     packs: HashMap<String, Prowl>,
 }
 
-/// The seconds at which a floor's clock speaks: once at a minute and at half, then all the
-/// way down from ten.
-fn clock_speaks(before: u64, left: u64) -> bool {
-    left < before && left > 0 && ([60, 30, 20].iter().any(|s| before > *s && left <= *s) || left <= 10)
+/// Whether an escape floor's clock tolls as it passes from `before` seconds to `left`: when its
+/// floor starts to shake and every fifteen seconds of that, every three once it falls, and
+/// every other second of the last ten.
+fn tolls(before: u64, left: u64, shaking: u64, falling: u64) -> bool {
+    let every = |n: u64| left.is_multiple_of(n);
+    left < before
+        && left > 0
+        && left <= shaking
+        && (before > shaking
+            || before > falling && left <= falling
+            || if left <= 10 { every(2) } else if left <= falling { every(3) } else { every(15) })
 }
 
 /// Only a floor to get OFF. A floor held against its waves runs its clock down as good news.
@@ -597,20 +604,31 @@ pub(crate) fn hear_the_clock(
     time: Res<Time>,
     state: Res<State<Screen>>,
     dungeon: Res<world_render::DungeonSceneRes>,
-    mut goal: Local<(Option<u64>, f64, u64)>,
+    clock: Res<goal_hud::GoalClock>,
+    unrest: Res<floor_fall::Unrest>,
+    mut was: Local<Option<u64>>,
+    mut quiet: Local<f32>,
 ) {
-    let now = time.elapsed_secs_f64();
-    let left = dungeon.goal.as_ref().filter(|g| dungeon.active && g.survive_ms.is_none()).and_then(|g| g.remaining_ms);
-    if left != goal.0 {
-        *goal = (left, now, left.map_or(0, |l| l.div_ceil(1000)));
-    }
-    let Some(left) = left else { return };
-    let secs = left.saturating_sub(((now - goal.1) * 1000.0) as u64).div_ceil(1000);
-    if clock_speaks(goal.2, secs) && matches!(state.get(), Screen::Overworld | Screen::Battle) {
+    let parts = dungeon.goal.as_ref().filter(|_| dungeon.active).and_then(|g| g.shaking_ms.zip(g.falling_ms));
+    let left = clock.left_ms(time.elapsed_secs_f64()).map(|ms| ms.div_ceil(1000));
+    let (Some((shaking, falling)), Some(left), Screen::Overworld | Screen::Battle) = (parts, left, state.get()) else {
+        *was = None;
+        return;
+    };
+    let before = was.replace(left).unwrap_or(left);
+    if tolls(before, left, shaking / 1000, falling / 1000) {
+        sfx.play(Cue::ClockToll);
+    } else if left < before && (1..=10).contains(&left) {
         sfx.play(Cue::ClockLow);
     }
-    if goal.2 != secs {
-        goal.2 = secs;
+    if unrest.shake > 0.0 {
+        *quiet -= time.delta_secs();
+        if *quiet <= 0.0 {
+            *quiet = 7.0 - 2.0 * unrest.shake - 2.0 * unrest.fall;
+            sfx.play_at(Cue::Rumble, 0.35 + 0.25 * unrest.shake + 0.4 * unrest.fall);
+        }
+    } else {
+        *quiet = 0.0;
     }
 }
 
@@ -874,9 +892,11 @@ mod tests {
     }
 
     #[test]
-    fn a_floors_clock_speaks_rarely_and_then_every_second() {
-        let said: Vec<u64> = (0..90).rev().filter(|s| clock_speaks(s + 1, *s)).collect();
-        assert_eq!(said, [60, 30, 20, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    fn a_floors_clock_tolls_as_it_shakes_and_does_not_stop_as_it_falls() {
+        let said: Vec<u64> = (0..200).rev().filter(|s| tolls(s + 1, *s, 90, 30)).collect();
+        assert_eq!(said, [90, 75, 60, 45, 30, 27, 24, 21, 18, 15, 12, 10, 8, 6, 4, 2]);
+        assert!(tolls(95, 88, 90, 30) && tolls(31, 29, 90, 30), "a slow frame does not swallow the news");
+        assert!(!tolls(5, 5, 90, 30));
     }
 
     #[test]

@@ -151,6 +151,10 @@ fn rubble() -> Mesh {
 type Look = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform, NotShadowCaster);
 
 impl GrimeKit {
+    pub(crate) fn stones(&self) -> (Handle<Mesh>, Handle<StandardMaterial>) {
+        (self.rubble.clone(), self.stone.clone())
+    }
+
     fn picture(&self, stuff: Stuff, seed: u32) -> MeshMaterial3d<StandardMaterial> {
         MeshMaterial3d(self.mats[stuff as usize][variant(seed)].clone())
     }

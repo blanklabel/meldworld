@@ -189,6 +189,22 @@ pub struct PackStep {
     pub hold: f64,
     /// Whether a survive floor's waves close on a party already fighting.
     pub waves_pile_in: bool,
+    pub flight: Flight,
+}
+
+/// The most of an escape clock its floor may spend shaking, and falling: one part in this many.
+pub const SHAKING_SHARE: u32 = 2;
+pub const FALLING_SHARE: u32 = 6;
+
+/// A floor that is about to come down frightens what lives on it (DG-64).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Flight {
+    /// How long before an escape clock runs out it starts ([`last_of`]). Zero: never.
+    pub shaking_secs: u32,
+    pub tick_ms: u64,
+    pub speed: f64,
+    /// Packs below this share of the way up their floor's levels run; the rest stand.
+    pub below: f64,
 }
 
 /// How a survive floor sends its waves (DG-32, `[worldgen] delve_survive_*`).
@@ -219,6 +235,12 @@ pub struct Quarry {
     pub sight_mult: f64,
     /// Only a pack already running this player down still sees them (DG-57).
     pub fighting: bool,
+}
+
+/// The last `secs` of an escape clock, but never more than one part in `share` of it, in
+/// milliseconds.
+pub fn last_of(limit_secs: u32, secs: u32, share: u32) -> u64 {
+    u64::from(secs.min(limit_secs / share.max(1))) * 1000
 }
 
 /// A live dungeon subinstance.
@@ -1365,6 +1387,11 @@ impl DungeonInstance {
         let mut fields = HashMap::new();
         for id in ids {
             let body = self.packs[&id];
+            if let Some(from) = self.flees_from(&id, &body, now, cfg, quarry) {
+                let next = self.run_from(&body, from, cfg.flight.speed * dt);
+                self.packs.insert(id, next);
+                continue;
+            }
             let seen = if body.summoned {
                 self.summoned_goal(&body, quarry, cfg.waves_pile_in, &mut fields)
             } else {
@@ -1428,6 +1455,44 @@ impl DungeonInstance {
             }
             self.packs.insert(id, next);
         }
+    }
+
+    /// The player pack `id` runs from, if its floor is coming down and it is a weaker one.
+    fn flees_from(&self, id: &str, body: &PackBody, now: u64, cfg: &PackStep, quarry: &[Quarry]) -> Option<Position> {
+        let flight = &cfg.flight;
+        let last = self.def.last_level(body.floor);
+        let limit = self.def.floor_goals(last).time_limit.filter(|_| !body.summoned)?;
+        let left = self.clock_left(last, now, flight.tick_ms)? * flight.tick_ms;
+        if left >= last_of(limit, flight.shaking_secs, SHAKING_SHARE) || !self.is_weak(id, body.floor, flight.below) {
+            return None;
+        }
+        quarry
+            .iter()
+            .filter(|q| q.floor == body.floor && !q.fighting && self.in_sight(body.floor, body.pos, q.pos))
+            .map(|q| (q.pos, q.pos.distance_to(&body.pos)))
+            .filter(|(_, d)| *d <= cfg.sight)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(at, _)| at)
+    }
+
+    fn is_weak(&self, id: &str, floor: usize, below: f64) -> bool {
+        let Some([lo, hi]) = self.def.grids[floor].levels else { return false };
+        self.creature_level(floor, id, 0).is_some_and(|l| f64::from(l) < f64::from(lo) + below * f64::from(hi.saturating_sub(lo)))
+    }
+
+    fn run_from(&self, body: &PackBody, from: Position, step: f64) -> PackBody {
+        let (dx, dy) = (body.pos.x - from.x, body.pos.y - from.y);
+        let dist = dx.hypot(dy).max(1e-6);
+        let away = (dx / dist, dy / dist);
+        let open = |x: i64, y: i64| x >= 0 && y >= 0 && self.walkable(body.floor, cell_center(x as usize, y as usize));
+        let run = [0.0f64, 0.8, -0.8, 1.5, -1.5].map(|turn| {
+            let way = (away.0 * turn.cos() - away.1 * turn.sin(), away.0 * turn.sin() + away.1 * turn.cos());
+            let (x, y) = meld_proto::delve::slide((body.pos.x, body.pos.y), (way.0 * step, way.1 * step), open);
+            (way, Position { x, y })
+        });
+        let gone = |p: &Position| p.distance_to(&body.pos) >= step * 0.6;
+        let (facing, pos) = run.into_iter().find(|(_, p)| gone(p)).unwrap_or((away, body.pos));
+        PackBody { pos, facing, hunting: false, goal: Some(body.home), ..*body }
     }
 
     /// The nearest standing delve pack that is `wanted`, within `reach` cells of `pos` on
@@ -2819,7 +2884,7 @@ mod delve_tests {
     }
 
     fn walk() -> PackStep {
-        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, waves_pile_in: false }
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, waves_pile_in: false, flight: Flight::default() }
     }
 
     fn packs(d: &DungeonInstance) -> Vec<(Id, PackBody)> {
@@ -2973,6 +3038,54 @@ mod delve_tests {
         let mut d = stair(9);
         d.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: false }], &none);
         assert!(!d.packs[&id].hunting, "{id} saw through a wall");
+    }
+
+    /// DG-64: on a floor about to come down the weaker packs run from the party, the stronger
+    /// come on, and before that they all do.
+    #[test]
+    fn a_shaking_floor_sends_the_weaker_packs_running() {
+        let limit = 100u32;
+        let escape = |seed| {
+            let mut def = meld_dungeon_content::by_name("underfold").unwrap().clone();
+            def.grids[0].goals = meld_dungeon_content::FloorGoals { time_limit: Some(limit), ..Default::default() };
+            let mut d = DungeonInstance::from_owned(1, def, 0, 25).roll(seed, 12.5);
+            d.enter("p");
+            let _ = d.tick_floor_clocks(0, 100);
+            d
+        };
+        let mut cfg = walk();
+        cfg.flight = Flight { shaking_secs: 30, tick_ms: 100, speed: 3.0, below: 0.6 };
+        let (d0, none) = (escape(9), HashSet::new());
+        let (mut ran, mut stood) = (0, 0);
+        for (id, b) in packs(&d0).into_iter().filter(|(_, b)| b.floor == 0) {
+            let near = |x: f64, y: f64| Position { x: b.pos.x + x, y: b.pos.y + y };
+            let Some(at) = [near(3.0, 0.0), near(-3.0, 0.0), near(0.0, 3.0), near(0.0, -3.0)]
+                .into_iter()
+                .find(|p| d0.walkable(0, *p) && d0.in_sight(0, b.pos, *p))
+            else {
+                continue;
+            };
+            let q = [Quarry { floor: 0, pos: at, sight_mult: 1.0, fighting: false }];
+            let gap_after = |from: u64| {
+                let mut d = escape(9);
+                for now in from..from + 8 {
+                    d.step_packs(now, 0.1, &cfg, &q, &none);
+                    assert!(d.walkable(0, d.packs[&id].pos), "{id} ran into a wall");
+                }
+                (d.packs[&id].pos.distance_to(&at), d.packs[&id].hunting)
+            };
+            let (calm, _) = gap_after(300);
+            assert!(calm < 3.0, "{id} would not come before the floor shook");
+            let (gap, hunting) = gap_after(750);
+            if d0.is_weak(&id, 0, 0.6) {
+                assert!(!hunting && gap > calm, "{id} came on");
+                ran += usize::from(gap > 3.5);
+            } else {
+                assert!(hunting && gap < 3.0, "{id} is strong and ran");
+                stood += 1;
+            }
+        }
+        assert!(ran > 3 && stood > 0, "{ran} ran and {stood} stood");
     }
 
     #[test]

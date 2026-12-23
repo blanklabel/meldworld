@@ -4021,6 +4021,8 @@ impl WorldActor {
             packs_left: goals.clear.then(|| d.packs_left(floor) as u32),
             short,
             time_limit_ms: goals.time_limit.map(|s| u64::from(s) * 1000),
+            shaking_ms: goals.time_limit.map(|s| meld_dungeon_run::last_of(s, self.balance.worldgen.delve_shaking_secs, meld_dungeon_run::SHAKING_SHARE)),
+            falling_ms: goals.time_limit.map(|s| meld_dungeon_run::last_of(s, self.balance.worldgen.delve_falling_secs, meld_dungeon_run::FALLING_SHARE)),
             remaining_ms: d.clock_left(floor, now, tick_ms).map(|t| t * tick_ms),
             way_on_open: d.way_on_open(pid, floor),
             shop,
@@ -4044,6 +4046,12 @@ impl WorldActor {
             heels: w.delve_pile_in_tiles,
             hold: w.delve_pack_touch_tiles * 0.9,
             waves_pile_in: w.delve_waves_pile_in,
+            flight: meld_dungeon_run::Flight {
+                shaking_secs: w.delve_shaking_secs,
+                tick_ms: self.balance.battle.tick_ms.max(1),
+                speed: w.delve_flee_speed,
+                below: w.delve_flee_below,
+            },
         };
         let touch = w.delve_pack_touch_tiles;
         if barren_world() {
@@ -21806,6 +21814,7 @@ grid = """
         let goal = w.floor_goal_of("p1", 10, 100).expect("the floor's goal, a level above it");
         assert_eq!((goal.floor, goal.number, goal.level, goal.levels), (0, 1, 1, 2));
         assert_eq!(goal.time_limit_ms, Some(60_000));
+        assert_eq!((goal.shaking_ms, goal.falling_ms), (Some(30_000), Some(10_000)), "a short clock keeps a calm half");
         assert_eq!(goal.remaining_ms, Some(60_000), "the floor's clock has started");
         let _ = step_east(&mut w, key, 0, 4, 1);
         assert_eq!(w.dungeon_of("p1"), Some((key, 1)));

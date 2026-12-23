@@ -1631,6 +1631,7 @@ pub(crate) fn battle_camera(
     time: Res<Time>,
     feel: Res<BattleFeel>,
     fx: Res<crate::battle_fx::BattleFx>,
+    unrest: Res<floor_fall::Unrest>,
     mut cam_q: Query<
         (
             &mut Transform,
@@ -1673,6 +1674,7 @@ pub(crate) fn battle_camera(
             t.translation.x += (e).sin() * s;
             t.translation.y += (e * 1.7).cos() * s * 0.6;
         }
+        t.translation += unrest.jolt(time.elapsed_secs()) * 0.7;
         // Battle gets its own mood: a punchier bloom so hits/markers glow, and a
         // tighter fog that closes the arena in (the walkable field beyond hazes off)
         // — without disturbing the shared overworld look. The fog distances scale

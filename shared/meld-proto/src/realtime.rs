@@ -445,6 +445,12 @@ pub mod world {
         /// Milliseconds left on the shared clock as of this message. `None` before it starts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub remaining_ms: Option<u64>,
+        /// With this much of an escape clock left the floor starts to shake, and with that
+        /// much it starts to fall (DG-64). Both `None` without an escape clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub shaking_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub falling_ms: Option<u64>,
         /// Whether this player may take the floor's way on now.
         #[serde(default)]
         pub way_on_open: bool,
@@ -2530,6 +2536,8 @@ mod tests {
             packs_left: Some(4),
             time_limit_ms: Some(240_000),
             remaining_ms: Some(61_500),
+            shaking_ms: Some(90_000),
+            falling_ms: Some(30_000),
             way_on_open: false,
             shop: false,
             number: 3,

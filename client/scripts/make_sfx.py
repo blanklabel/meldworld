@@ -1380,6 +1380,28 @@ def clock_low():
     return tune(0.62, [(0, 620, 1.0), (0.31, 490, 0.9)], 24, 0.3)
 
 
+@cue(-15, room=0.75)
+def clock_toll():
+    """A grandfather clock at the end of a stone hall: the hammer drawn back, then the bell."""
+    r = Rng(105)
+    out = np.zeros(int(4.4 * RATE))
+    put(out, strike(0.12, [(410, 1), (980, 0.5)], 45), 0, 0.35)
+    for f, g in ((98, 1.0), (98.9, 0.7)):
+        bell = strike(4.2, [(f, 1.0), (f * 2.01, 0.9), (f * 2.41, 0.75), (f * 3.02, 0.5), (f * 4.1, 0.35), (f * 5.43, 0.2)], 0.75, 0.9)
+        put(out, bell, 0.13, g)
+    put(out, band(r.noise(0.3), 300, 2600) * hit(0.3, 0.001, 38), 0.13, 1.1)
+    return out
+
+
+@cue(-20, room=0.3)
+def rumble():
+    """The floor giving: a low roll that swells and lets go, with grit shaken loose."""
+    r = Rng(106)
+    env = curve(3.6, (0, 0), (0.7, 0.8), (1.5, 1), (2.3, 0.7), (3.6, 0))
+    low = band(r.noise(3.6), 42, 150) * (1 + 3 * band(r.noise(3.6), 3, 9))
+    return (2.2 * low + 0.5 * band(r.noise(3.6), 150, 420) + 0.25 * grit(r, 3.6, 45, 700, 4500)) * env
+
+
 @cue(-21, room=0.3)
 def joined():
     """Somebody knocks and comes in."""

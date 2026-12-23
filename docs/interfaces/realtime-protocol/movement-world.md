@@ -515,6 +515,8 @@ The goals of the delve floor the player stands on and how far along they are (DG
 | survive_ms | integer (u64) | No | How long a survive floor must be held, when it is one (DG-32). Its clock is `remaining_ms`. |
 | time_limit_ms | integer (u64) | No | The floor's time limit, when it has one. |
 | remaining_ms | integer (u64) | No | Time left on the shared clock as of this message, a race's or a hold's; absent before it starts. |
+| shaking_ms | integer (u64) | No | With an escape clock: the floor starts to shake, and its weaker packs to run, with this much of it left (DG-64). |
+| falling_ms | integer (u64) | No | With an escape clock: the floor starts to fall with this much of it left. Drawing only. |
 | way_on_open | boolean | No (default false) | Whether this player may take the floor's way on now. |
 | shop | boolean | No (default false) | A shop floor (DG-33): no goal, a vendor, and a rest on arrival. Sent on such a floor though it has no goal. |
 

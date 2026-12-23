@@ -1839,6 +1839,16 @@ delve_pack_chase_leash_tiles = 12.0
 delve_pack_sight_tiles = 6.0
 delve_pack_rest_ticks = 25
 delve_pack_touch_tiles = 1.3
+# DG-64 — an escape floor comes down before its clock runs out. With `delve_shaking_secs` left
+# it shakes, and with `delve_falling_secs` left it falls (looks only: the clock is what kills),
+# but never before half of a short clock is gone, or five sixths. From the first shake the
+# weaker packs, those whose mean level is less than `delve_flee_below` of the way up the
+# floor's levels, run from a player they see instead of at them; a hero can still catch one,
+# and its back is turned. The rest come on as before. [TUNABLE]
+delve_shaking_secs = 90
+delve_falling_secs = 30
+delve_flee_below = 0.6
+delve_flee_speed = 3.0
 # DG-57: a pack that was running a party down, and within `delve_pile_in_tiles` of it, when
 # another caught it joins that fight from a side of its own: `delve_pile_in_packs` a fight,
 # each only once no more than `delve_pile_in_max_foes` creatures would be standing (one more
