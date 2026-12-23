@@ -347,12 +347,14 @@ pub(crate) fn keep_town_party(
     mut names: ResMut<AccountHeroNames>,
     mut roster: ResMut<PartyRoster>,
 ) {
-    if !names.loaded || !unlocks.loaded || !session.party_chosen || session.party_from_flags {
+    if !names.loaded || !unlocks.loaded {
         return;
     }
+    // Nobody has to have picked a party to look at the one they would take.
+    let picked = session.party_chosen && !session.party_from_flags;
     let party = &session.party[..session.party.len().min(unlocks.party_slots.max(1) as usize)];
     for (slot, class) in party.iter().enumerate() {
-        if names.classes.get(slot) != Some(class) {
+        if picked && names.classes.get(slot) != Some(class) {
             net.0.choose_class(slot, class);
             if names.classes.len() <= slot {
                 names.classes.resize(slot + 1, String::new());

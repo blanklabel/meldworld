@@ -180,7 +180,9 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
 /// GLBs are Kenney CC0 kits; scales are eyeballed to a ~1-unit grid.
 pub(crate) const CITY_PROPS: &[(&str, f32, f32, f32, f32)] = &[
     // The Threshold — a great archway on the bridge to the world, barred from side to side.
-    ("fantasy-town/wall-arch-top", 0.0, WORLD_GATE_Z, 90.0, 5.0),
+    // Each half of it stands off to one side of where it is put, hence the two depths.
+    ("fantasy-town/wall-arch-top", 2.5, WORLD_GATE_Z + 2.25, 90.0, 5.0),
+    ("fantasy-town/wall-arch-top", -2.5, WORLD_GATE_Z - 2.25, 270.0, 5.0),
     ("graveyard/iron-fence", -9.1, WORLD_GATE_Z, 0.0, 2.6),
     ("graveyard/iron-fence", -6.5, WORLD_GATE_Z, 0.0, 2.6),
     ("graveyard/iron-fence", -3.9, WORLD_GATE_Z, 0.0, 2.6),
@@ -2243,13 +2245,13 @@ mod tests {
         app.world_mut().spawn((YardGearButton(2), Pressed));
         app.update();
         let menu = app.world().resource::<MainMenu>();
-        assert_eq!((menu.section, menu.member, menu.pane), (Some(MenuSection::Party), 2, Some(MenuPane::Equipment)));
+        assert!((menu.section, menu.member, menu.pane) == (Some(MenuSection::Party), 2, Some(MenuPane::Equipment)));
         assert!(!app.world().resource::<CityUi>().party_open);
         app.world_mut().resource_mut::<Overlay>().kind = None;
         tap(&mut app, KeyCode::KeyG);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyG);
         tap(&mut app, KeyCode::KeyG);
-        assert_eq!(app.world().resource::<Overlay>().kind, Some(OverlayKind::Inventory));
+        assert!(app.world().resource::<Overlay>().kind == Some(OverlayKind::Inventory));
         assert_eq!(app.world().resource::<MainMenu>().member, 0);
     }
 
