@@ -1033,6 +1033,8 @@ pub(crate) struct WorldAssets {
     /// Tiling cobblestone/masonry texture for dungeon walls (repeat-sampled), tinted
     /// per biome — so walls read as fitted stone, not flat blocks.
     pub(crate) wall_tex: Handle<Image>,
+    /// The flame of a delve's wall torch, in greys for its theme to tint.
+    pub(crate) torch_flame: [Handle<Image>; crate::delve_walls::FLAME_FRAMES],
     pub(crate) water_mesh: Handle<Mesh>,
     /// A lily pad / floating leaf: the SAME organic lobed outline the pools use, just
     /// small. Bog water has almost no value contrast against the mire's ground, so a
@@ -1630,6 +1632,7 @@ pub(crate) fn setup(
         // A dungeon wall is a vertical face, so it wants a SIDE-VIEW texture. It wore
         // `tile_street.png` — a top-down cobblestone — as the stopgap
         // docs/asset-pipeline.md has admitted to since it was written.
+        torch_flame: std::array::from_fn(|i| load_tiled(&assets, &format!("fx/torch/{i}.png"))),
         wall_tex: load_tiled(&assets, "ground/wall_dungeon.png"),
         // A BASIN, not a disc: the rim stays proud of the terrain (no z-fighting) while the
         // surface sits below it, so water reads as sunk into the ground rather than floating
@@ -4498,6 +4501,7 @@ pub(crate) fn apply_sky(
     mut stars: Query<&mut Visibility, With<Star>>,
     mut sky_doms: ResMut<Assets<SkyDome>>,
     feel: Res<crate::feel::WorldFeel>,
+    screen: Res<State<crate::Screen>>,
     mut exposure_q: Query<&mut bevy::camera::Exposure, With<Camera3d>>,
 ) {
     use std::f32::consts::TAU;
@@ -4657,24 +4661,23 @@ pub(crate) fn apply_sky(
     // overworld. Layered LAST so it wins over the day/weather/ashfall sky, and it
     // uses FIXED values (no day/night cycle underground — the space is enclosed).
     if dungeon.active {
-        // (fog/clear, ambient colour, ambient brightness, sun colour, sun lux)
-        let (fogc, ambc, ambb, sunc, sunlux) = match dungeon.theme.as_str() {
-            "field" | "forest" => (Color::srgb(0.05, 0.11, 0.07), Color::srgb(0.34, 0.50, 0.36), 165.0, Color::srgb(0.72, 0.86, 0.66), 3400.0),
-            "desert" => (Color::srgb(0.12, 0.09, 0.06), Color::srgb(0.56, 0.44, 0.30), 180.0, Color::srgb(0.95, 0.82, 0.58), 3600.0),
-            "ashfall" => (Color::srgb(0.10, 0.06, 0.06), Color::srgb(0.50, 0.30, 0.26), 150.0, Color::srgb(0.90, 0.50, 0.40), 3000.0),
-            "tundra" => (Color::srgb(0.07, 0.09, 0.12), Color::srgb(0.42, 0.50, 0.62), 175.0, Color::srgb(0.72, 0.82, 0.98), 3400.0),
-            "mire" => (Color::srgb(0.05, 0.09, 0.07), Color::srgb(0.32, 0.44, 0.36), 150.0, Color::srgb(0.66, 0.82, 0.62), 3000.0),
-            _ => (Color::srgb(0.06, 0.06, 0.08), Color::srgb(0.42, 0.44, 0.52), 160.0, Color::srgb(0.80, 0.82, 0.90), 3300.0),
+        let look = crate::delve_walls::look_of(&dungeon.theme);
+        // Not in a fight: a creature stands beyond the party's lamps and carries none.
+        let (amb_share, sun_share) = if dungeon.delve && *screen.get() == crate::Screen::Overworld {
+            (crate::delve_walls::DELVE_AMBIENT, crate::delve_walls::DELVE_SUN)
+        } else {
+            (1.0, 1.0)
         };
-        clear.0 = fogc;
+        clear.0 = look.fog;
         if let Ok(mut fog) = fog_q.single_mut() {
-            fog.color = fogc;
+            fog.color = look.fog;
         }
-        ambient.color = ambc;
-        ambient.brightness = ambb;
-        if let Ok((_, mut light)) = sun_q.single_mut() {
-            light.color = sunc;
-            light.illuminance = sunlux;
+        ambient.color = look.ambient;
+        ambient.brightness = look.ambient_lux * amb_share;
+        if let Ok((mut t, mut light)) = sun_q.single_mut() {
+            *t = crate::delve_walls::sun_angle();
+            light.color = look.sun;
+            light.illuminance = look.sun_lux * sun_share;
         }
         for mut v in &mut stars {
             *v = Visibility::Hidden;
