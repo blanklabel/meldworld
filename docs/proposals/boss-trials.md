@@ -13,6 +13,10 @@ the harness all read. Numbers are in `[boss_trials]`.
 instruction or a count, and a test holds them to that. What teaches is the cost: the first miss
 hurts, each one after it hurts more, and a party that never works it out usually loses.
 
+**Auto-battle must not answer one** (`DG-56`). If a party that only swings, uses its kit and heals
+usually gets through a move, the move is too simple. A test plays the client's own auto-battle
+against every row of the registry with every kind of party ([Auto-battle](#auto-battle)).
+
 Before this, ten of the eleven bosses asked nothing of the player beyond curing dread.
 
 ## Rules
@@ -28,10 +32,11 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 - **Missed:** paid once, when the window ends. Every cost to a hero is a share of its max HP. A
   Barrier soaks it; armour and rank do not.
 - **Void, and nothing is paid:** the boss dies or reaches Extremis, the named hero falls or their
-  player leaves, or a marked hero becomes unable to act. None opens after Extremis.
+  player leaves, or a hero who must guard becomes unable to act (the song lets go only of one who is fading). None opens after Extremis.
 - **Someone must be able to answer.** A hero who is down, paralysed, frenzied or confused, or whose
-  player has gone, is never marked. `Guards` and `Blows` ask only for what the heroes able to act could give, and
-  less if one falls or leaves. If nobody is able, the trial does not open.
+  player has gone, is never marked. Whatever is counted by the hero (plates, blows, guards) asks only for
+  what the heroes able to act could give, and less if one falls or leaves. If nobody is able, the
+  trial does not open.
 - **A grudge.** Each miss adds one, up to `grudge_max`, and each answer takes one off. A miss
   costs `miss_growth` more for each grudge held before it, never past `miss_max`, so a hero at
   full health lives through any one of them. From the second grudge on, the boss also takes
@@ -47,11 +52,13 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
   while it is open, because a dreaded hero is refused every attack on an enemy.
 - **A turn nobody ordered** (the 15-second timeout, a frenzy, a confused swing) can land a blow
   but neither answers nor offends.
-- **A Psyker's Defend counts.** Ticks from a Focus it holds never offend; casting or reinforcing
-  one does.
-- **A gauge knock** during a `Damage` trial takes a fixed slice off the bar, once per turn.
-- **An all-enemy blow does a quarter to a body** (`body_splash_mult`), so a body falls to whoever
-  aims at it and not to a party that never noticed it.
+- **A Psyker's Defend counts**, and its menu has one. Ticks from a Focus it holds neither answer nor
+  offend: they lift no plate, crack no stone and break no silence. Casting or reinforcing one is a
+  blow, at whatever it is sent at.
+- **A gauge knock** during a `Brace` counts for `knock_break_share` of it, once per turn, while the held
+  hero guards.
+- **An all-enemy blow does a quarter to a body** (`body_splash_mult`) and a Focus does nothing to one it
+  was not sent at, so a body falls to whoever aims at it and not to a party that never noticed it.
 - **Summoned bodies** are worth nothing and fall when the trial closes or the boss dies.
 
 ## The trials
@@ -60,15 +67,16 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 |---|---|---|---|---|
 | **briarlord** | `Marked`: the named hero Defends | Channel | yes | 30% to that hero, 10% if guarding |
 | **gloamhound** | `Body`: kill two shades, from Injured | Acts | yes | 18% to all |
-| **rustfang** | `Blows`: two damaging turns a hero | Acts | yes | 18% to all |
-| **choirmother** | `Damage`: 15% of her max HP | Channel | | She heals 8% |
+| **rustfang** | `Plates`: every hero's plate up at once | Acts | yes | 18% to all |
+| **choirmother** | `Wake`: a friend's blow on the hero she took | Channel | yes | She heals 8% |
 | **pyrewarden** | `RefrainStrikes`: do not strike it | Channel | yes | 12% to all per strike, to 35% |
 | **sepulcher** | `Body`: break the headstone | Acts | yes | 8% to the held hero each boss turn, then 18% |
-| **hollowbishop** | `RefrainSkills`: use no skills | Channel | | 12% per skill to whoever used it, to 35% |
-| **ironmaw** | `Damage`: 15% of its max HP | Acts | | 8% to the held hero each boss turn, then 18% |
+| **hollowbishop** | `Silence`: no blow, no skill, nothing thrown | Channel | | 12% per sound to whoever made it, to 35% |
+| **ironmaw** | `Brace`: strike while the held hero guards | Acts | yes | 8% to the held hero each boss turn, then 40% |
 | **weepingcolossus** | `Timing`: strike when the light shows | Channel | while shut | 18% to all |
 | **miredrowned** | `Guards`: one Defend a hero | Acts | | 18% to all |
-| **ashenleviathan** | `Blows`, then `Damage` once Injured | Channel | first only | 18% to all |
+| **ashenleviathan** | `Bare`: strike the one bare scale of three | Channel | yes | 18% to all |
+| **ashenleviathan**, Injured | `Breath`: strike, then all guard | Channel | | 18% to each, 6% if guarding |
 
 Costs are the first miss of a fight.
 
@@ -77,18 +85,42 @@ shut is halved and makes it ask for two more; blows while it is open crack it, a
 as many as there are heroes. Cracked, it lies helpless for what is left of the window, so the
 party that waited and then all struck at once gets the longest opening.
 
+**Rustfang's plates** open only to a blow from a hero who guarded on the turn before; any other blow
+bounces and costs the striker 4%. A lifted plate drops again after 14 seconds, and it is answered
+when as many are up as there are heroes able to act, one from each. A lone hero must have two up.
+Plates that any blow could lift, only all at once, were tried first: gauges fall into step, and
+auto-battle passed that with most parties even when a plate stayed up for half a second.
+
+**The Choirmother's song** takes one hero, whose turns are lost to it and whose orders she refuses
+(but for Flee). Another hero's blow on them wakes them for 4% of their HP, whatever the striker's
+strength, and can neither fell nor fade them. Healing them does nothing. A lone hero, or one with
+nobody left able to strike, breaks the song by guarding.
+
+**Ironmaw's jaws** give only while the hero in them stands in a guard. What the others do then counts,
+to 3% of its HP or two blows from each of them, whichever comes first, so a party of healers can still force them. The guard
+lasts until that hero acts again, and may be renewed. Held with nobody to help, a hero forces them
+alone by guarding three times.
+
+**The leviathan's scales** rise as three bodies, of which one shows bare hide. A blow on that one counts
+and the bare spot moves to another; a blow on a shut one burns the striker for 8%. It wants one
+blow a hero and never fewer than two. All-enemy blows do neither. No scale can be killed, and the
+leviathan itself is shelled.
+
+**Its breath** draws in for nine seconds, wanting one blow a hero, and is then held for nine. When it
+comes out, every hero able to act must be standing in a guard. Missed, a hero in one still pays only 6%.
+
 **The briarlord is shelled while he points**, because otherwise the named hero could stall on
 their Defend while everyone else hit an idle boss.
 
 A **shell** halves what the boss takes. The words each boss says are in the registry, the same
 ones the client performs. No two bosses share a watch, a mode and an opening.
 
-Any party can answer all of them: `Damage`, `Blows`, `Body` and `Timing` need only attacks, `Marked` and
-`Guards` need Defend, `RefrainStrikes` leaves Defend, healing and items, `RefrainSkills` also
-leaves Attack.
+Any party can answer all of them with Attack and Defend alone (for a Psyker, a Focus and Defend), but
+for one: four Resonants cannot break the headstone. `RefrainStrikes` also leaves healing and items,
+and `Silence` leaves items that are not thrown.
 
-**Windows** (100 ms ticks): 180 to break, kill, guard together or answer a mark, 120 to
-refrain, 70 shut and 70 open for the colossus. A turn may take a person 15 seconds and one person commands up to four
+**Windows** (100 ms ticks): 240 for the plates, 180 to brace, find the bare scale, kill, guard together or
+answer a mark, 120 to wake a friend or to refrain, 90 and 90 for the breath, 70 shut and 70 open for the colossus. A turn may take a person 15 seconds and one person commands up to four
 heroes. A marked window holds two turns for the slowest class at its base speed, one if webbed.
 
 ## On the wire
@@ -97,15 +129,18 @@ No new messages. Tokens ride `statuses`:
 
 | Token | On | Meaning |
 |---|---|---|
-| `trial:<watch>` | boss | One is open: `damage`, `blows`, `marked`, `body`, `guards`, `no_strikes`, `no_skills`, `wait` |
-| `trial_left:<0-100>` | boss | How much is left to do, in tens. Absent for `no_strikes` and `no_skills`, and for `wait` until it cracks |
-| `trial_count:<n>` | boss | Blows or guards still wanted. For `wait`, only once it cracks |
-| `trial_offences:<n>` | boss | Strikes or skills it forbade, or blows struck too soon |
+| `trial:<watch>` | boss | One is open: `plates`, `wake`, `brace`, `bare`, `breath`, `marked`, `body`, `guards`, `no_strikes`, `silence`, `wait` |
+| `trial_left:<0-100>` | boss | How much is left to do, exact where it is counted and in tens where not. `plates` can go back up. Absent for `no_strikes` and `silence`, and for `wait` until it cracks |
+| `trial_count:<n>` | boss | Plates, blows or guards still wanted. For `wait`, only once it cracks, and for `breath` only until it is held |
+| `trial_offences:<n>` | boss | Strikes or sounds it forbade, or blows struck too soon |
 | `trial_secs:<n>` | boss | Seconds left |
-| `trial_clock:<left>/<of>` | boss | Seconds the words have left to run, of how many. The window, or for `wait` the time until it cracks |
+| `trial_clock:<left>/<of>` | boss | Seconds the words have left to run, of how many. The window, for `wait` the time until it cracks, and for `breath` the half it is in |
 | `trial_grudge:<n>` | boss | Misses not yet answered for |
 | `trial_rage:<n>` | boss | Steps past `rage_after_ticks` |
-| `trial_mark` | hero | The hero it names |
+| `trial_mark` | hero | The hero it names, took or holds |
+| `trial_guard` | hero | Stands in a guard that `plates`, `brace` or `breath` reads |
+| `trial_bare` | body | The scale with its hide showing |
+| `trial_hold` | boss | The breath is in, and held |
 | `summoned` | body | Called by a trial, worth nothing |
 
 - **Opening:** a `Channel` sends `battle.telegraph_started` with the tell and the true end tick; an `Acts`
@@ -146,7 +181,7 @@ No new messages. Tokens ride `statuses`:
   | Weeping Colossus | The edges of the picture fold in | |
   | Miredrowned | Water climbs the screen | It goes under |
   | Ashenleviathan | Scales cover the picture, and fall with each blow | |
-  | Ashenleviathan's breath | The picture is dragged to its mouth, far out of focus | A blast of heat |
+  | Ashenleviathan's breath | The picture is dragged to its mouth, far out of focus; held, it stands sharp and hot | A blast of heat |
 
   - It changes the scene and never the state of the fight. It is drawn after the solid things and
     before the see-through ones, so the words, target gems, orders and HP digits stay sharp. Rings are
@@ -155,11 +190,18 @@ No new messages. Tokens ride `statuses`:
     of the picture to a least light and a most blur.
   - The camera wears it only while a move runs, so a fight without one pays nothing.
   - `MELD_FEEL="boss_scene=0.5"` draws half of it, and 0 none.
-- **Bodies** are a headstone that rises and breaks, and shades in the hound's own outline.
+- **What has been done, and can be undone, shows too.** A plate lifts off the line and hangs there until it
+  drops back. Whoever stands in a guard the move reads has steel light at their feet. The jaws are
+  pushed apart only while the held hero is braced. The hero the song took sways, ringed by notes.
+  When the breath is held the pull stops dead, the sound with it, and the line stands swollen and
+  hot.
+- **A blow can be aimed at the taken hero** by any order aimed at an enemy: with the keys, by its gem or by
+  clicking them. They come after the enemies, so the cursor starts where it always did.
+- **Bodies** are a headstone that rises and breaks, shades in the hound's own outline, and three scale
+  plates, the bare one open on glowing hide.
 - **A grudge** burns in the ring at the boss's feet, hotter with each miss and cooler with each answer.
 - **Auto-battle carries on through a trial** (`DG-49`). It knows nothing of what is asked and keeps
-  swinging, so it passes the moves that want blows and pays for the ones that want a guard or
-  restraint. Switching it off for the player left every hero idle while the boss wound up, and read
+  swinging, so it pays for nearly every one of them. Switching it off for the player left every hero idle while the boss wound up, and read
   as the fight having stopped.
 - **A boss is lit by its own move.** A dungeon's arena is dark whatever the hour (`dungeon_dark`), so a
   boss glows with its own colours (`boss_glow`) and brightens while its move is open
@@ -215,6 +257,42 @@ An arena is a look and an approach. Nothing in a fight has a position, so it cha
 *The tables here were played before a hero struck down faded instead of falling (DG-46), which
 makes every fight somewhat more forgiving.*
 
+***Rustfang, Choirmother, ironmaw, the leviathan and the Hollow Bishop predate DG-56**, which gave the
+first four new moves and made the sermon forbid every sound. Read nothing about those five from
+these tables, nor from [Played](#played). The same change fixed a hero whose gauge was drained
+while it waited for its order and who then never acted again; Choirmother and any boss that drains
+gauges were easier or harder for it. The *misses* player is gone: `ignores` answers nothing now.*
+
+### Auto-battle
+
+`cargo test -p meld-run --test boss_trials -- --ignored --nocapture --exact table_of_verdicts` plays the
+client's own auto-battle, order for order, at each boss's levels, with 24 parties: the four above, four
+of each class and each class alone, 20 fights apiece. How many of the moves it was shown it
+answered, and how many a party that does what is asked did (the two see different numbers of moves
+because their fights run differently):
+
+| Boss | Auto-battle | Answers |
+|---|---|---|
+| briarlord | 0 of 1,379 | 1,734 of 1,734 |
+| gloamhound | 0 of 372 | 1,337 of 1,410 |
+| rustfang | 0 of 1,891 | 5,015 of 5,020 |
+| choirmother | 0 of 15,295 | 10,316 of 10,316 |
+| pyrewarden | 459 of 3,452 | 5,433 of 5,433 |
+| sepulcher | 0 of 1,593 | 3,515 of 4,182 |
+| hollowbishop | 0 of 3,416 | 6,004 of 6,004 |
+| ironmaw | 0 of 654 | 2,332 of 2,463 |
+| weepingcolossus | 217 of 2,083 | 3,025 of 3,068 |
+| miredrowned | 0 of 471 | 3,006 of 3,006 |
+| ashenleviathan | 0 of 2,477 | 3,599 of 3,675 |
+| ashenleviathan's breath | 0 of 600 | 166 of 168 |
+
+Every one the pyrewarden and the colossus let through was a party of nothing but Resonants, or a lone
+Resonant or Psyker, about one time in three: they were healing or holding, and leaving the boss alone is what those
+two want. The test allows those parties half and everybody else one in twenty. The misses among
+*Answers* are nearly all four Resonants, who cannot break a headstone or force the jaws in time.
+
+### Before DG-56
+
 `cargo test -p meld-run --test boss_trials -- --ignored --nocapture` prints the table. Real
 engine, ungeared, two Clarity Draughts a hero and no healing potions, boss sizes read from the
 delve files. One person gives every order, one each two seconds (`PACE=0` for instant orders).
@@ -224,8 +302,8 @@ No healer is Phoenix Guard, Hunter, Shifter, Smithwright. Two Psykers adds a Pho
 Resonant.
 
 **Plays.** *Answers* does what is asked. *Learns* ignores the first two trials and answers the
-rest. *Ignores* plays its kit at the boss as if nothing had been said. *Misses* also guards
-through trials that want striking, since a party that just attacks answers those by accident.
+rest. *Ignores* plays its kit at the boss as if nothing had been said. *Misses* also guarded
+through trials that wanted striking, since a party that just attacked answered those by accident.
 
 Percent of 240 fights won by the four parties at the boss's own level. "Never" is *ignores*, or
 *misses* where plain attacking is the answer:
@@ -378,9 +456,8 @@ then percent of the party's HP the fight cost:
 | miredrowned, depth 8 | 97 / 40 | 93 / 51 | 60 / 63 | - |
 | ashenleviathan, depth 10 | 95 / 27 | 97 / 27 | 100 / 15 | 2 / 99 |
 
-Rustfang, Choirmother, ironmaw and the leviathan ask to be struck, so *ignores*, which goes on
-attacking, answers them. Only a party that stops attacking misses those, and it loses most of its
-fights. Begun at 90% HP, no win rate moved by more than nine points.
+Rustfang, Choirmother, ironmaw and the leviathan then asked to be struck, so *ignores*, which goes on
+attacking, answered them. Begun at 90% HP, no win rate moved by more than nine points.
 
 ## Played
 
@@ -404,16 +481,16 @@ Mixed party unless said. "Ignored" plays the harness's usual kit.
 | miredrowned 80 | 675 of 1741, won | 790, won |
 | ashenleviathan 100 | 130 of 2141, won | 455, won |
 
-- **"Ignored" is often an answer.** Rustfang, Choirmother and the leviathan want blows or damage, and
-  a party that simply fights gives them. So do the gloamhound's shades and the headstone when somebody
-  aims at the weakest enemy. Only a party that guards through the trial misses those.
+- **"Ignored" was often an answer**, which is what DG-56 set out to end. Rustfang, Choirmother and the
+  leviathan wanted blows or damage, and a party that simply fights gives them.
 - **Gloamhound, sepulcher at 60 and miredrowned were easy to ignore** at that size. Miredrowned at 80
   died before the first flood came down, and before the second when the party used no skills.
 - **Two players** (rustfang 20, the second joining mid-trial): the joiner heard the line and saw the
   tokens with 15 seconds left. With both guarding throughout, the misses cost 18%, 27% and 36%.
 
-**How long a person has.** From the line to the end of the window: 18 seconds to break, kill, guard or
-answer a mark, 12 to refrain, 7 shut and 7 open for the colossus. A hero who has just acted waits
+**How long a person has.** From the line to the end of the window: 24 seconds for the plates, 18 to brace, find
+the bare scale, kill, guard or answer a mark, 12 to wake a friend or refrain, 9 and 9 for the breath, 7 shut
+and 7 open for the colossus. A hero who has just acted waits
 for a gauge first: 4.5 seconds for a level 5 Explorer, and at level 80 from 1.5 for a Hunter to 5.5 for a
 Resonant. Marks, guards, bodies and blows leave time to read the line and think. The two tight ones
 are a `Refrain`, where any order given before the line sinks in is already an offence, and the

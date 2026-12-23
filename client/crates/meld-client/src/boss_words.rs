@@ -758,9 +758,9 @@ impl Scene<'_> {
             return;
         }
         for spot in &self.stage.guarded {
-            let foot = spot.at + Vec2::Y * spot.tall * 0.80;
+            let foot = spot.at + Vec2::Y * spot.tall * 1.05;
             let beat = 0.80 + 0.20 * (self.t * 3.0).sin();
-            page.prop(Part::Glow, foot, Vec2::new(4.6, 2.5) * spot.tall, 0.0, [0.0; 3], Vec3::new(0.30, 0.80, 1.7), self.alpha * self.act * 0.55 * beat);
+            page.prop(Part::Glow, foot, Vec2::new(4.4, 1.7) * spot.tall, 0.0, [0.0; 3], Vec3::new(0.30, 0.80, 1.7), self.alpha * self.act * 0.55 * beat);
         }
     }
 
@@ -1031,7 +1031,7 @@ fn taken(c: &Scene, page: &mut Page, seen: f32) {
     let loose = smooth(c.show.end(Phase::Answered, 0.0, 0.35));
     let beat = 0.5 + 0.5 * (c.t * 2.6).sin();
     let gold = Vec3::new(1.9, 1.4, 0.55);
-    page.prop(Part::Glow, at, Vec2::new(3.4, 4.4) * tall, 0.0, [0.0; 3], Vec3::new(1.15, 0.55, 1.5), seen * (0.45 + 0.25 * beat) * (1.0 - loose));
+    page.prop(Part::Glow, at, Vec2::new(3.4, 4.4) * tall, 0.0, [0.0; 3], Vec3::new(1.05, 0.45, 1.5), seen * (0.26 + 0.16 * beat) * (1.0 - loose));
     let round = |a: f32| {
         let wide = tall * (1.45 + 1.6 * loose);
         at + Vec2::new(a.cos() * wide, a.sin() * wide * 0.36 + tall * 0.12 * (a * 2.0 + c.t).sin())
@@ -1040,7 +1040,7 @@ fn taken(c: &Scene, page: &mut Page, seen: f32) {
         let (a, b) = (k as f32 / 20.0 * 2.0 * PI, (k + 1) as f32 / 20.0 * 2.0 * PI);
         for drop in [-0.16, 0.16] {
             let off = Vec2::Y * drop * tall;
-            page.stroke(round(a) + off, round(b) + off, 1.8 * c.s, true, false, gold * 0.6, seen * 0.55 * (1.0 - loose));
+            page.stroke(round(a) + off, round(b) + off, 2.6 * c.s, true, false, gold, seen * (0.62 + 0.30 * a.sin()) * (1.0 - loose));
         }
     }
     for k in 0..5 {
@@ -1410,11 +1410,13 @@ fn plates(c: &Scene, page: &mut Page) {
         let struck = Vec3::splat(flash.max(show.kick * 0.35).max((slam * PI).sin()) * 0.55);
         let glow = Vec3::new(0.80, 0.035, 0.005) * hot * (0.85 + 0.15 * (c.t * 26.0 + j as f32).sin());
         page.prop(Part::Plate, middle + shift, size, turn, [size.x / cap, size.y / cap, rand(j, 95)], struck + glow, seen);
-        if shut(j) >= 1.0 {
+        // A lifted plate leaves its letters on the hide under it.
+        let worn = 1.0 - c.off(j).filter(|_| slam == 0.0).map_or(0.0, |t| smooth(t / 0.15));
+        if shut(j) >= 1.0 && worn > 0.0 {
             for i in on {
                 let from = base(i);
                 let arm = (from.at - middle).rotate(Vec2::from_angle(turn));
-                page.face(c.cell(i), &Pose { at: middle + shift + arm, turn, alpha: seen * from.alpha, ..from }, [1.0, hot, rand(i, 94)]);
+                page.face(c.cell(i), &Pose { at: middle + shift + arm, turn, alpha: seen * worn * from.alpha, ..from }, [1.0, hot, rand(i, 94)]);
             }
         }
     }

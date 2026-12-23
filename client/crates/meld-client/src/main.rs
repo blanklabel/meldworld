@@ -3603,6 +3603,19 @@ mod tests {
         assert_eq!(allies, vec!["h1", "h2", "ally"], "all living player combatants");
     }
 
+    #[test]
+    fn a_broken_body_gives_up_its_place_once_it_is_gone() {
+        let mut b = battle();
+        b.combatants[0].hp = 0;
+        b.combatants[4].hp = 0;
+        let placed = |dissolving: &[&str]| {
+            let going = dissolving.iter().copied().collect();
+            b.combatants.iter().filter(|c| crate::battle::in_the_arena(c, &going)).map(|c| c.id.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(placed(&["m2"]), ["h1", "h2", "ally", "m1", "m2"]);
+        assert_eq!(placed(&[]), ["h1", "h2", "ally", "m1"]);
+    }
+
     fn sung_to(b: &mut BattleData, who: usize) {
         b.combatants[3].statuses.extend(["boss:choirmother".into(), "trial:wake".into()]);
         b.combatants[who].statuses.push(meld_proto::trials::MARK_TOKEN.into());

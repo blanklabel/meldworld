@@ -782,6 +782,12 @@ pub(crate) fn spawn_enemy_actor(
     });
 }
 
+/// A fallen creature keeps no place in the line: a boss that calls bodies again and again would
+/// be pushed off the screen by the ones already broken.
+pub(crate) fn in_the_arena(c: &CombatantView, dissolving: &HashSet<&str>) -> bool {
+    c.is_player || c.hp > 0 || dissolving.contains(c.id.as_str())
+}
+
 /// Reconcile the 3D battle arena with `BattleData`. Your party lines up on the near
 /// (south) edge facing in, Octopath-style backs; each **other player's** joined
 /// party takes its own edge (north/west/east) so co-op lineups ring the field
@@ -840,7 +846,7 @@ pub(crate) fn sync_battle_actors(
     let live: HashSet<(&str, &str)> = battle
         .combatants
         .iter()
-        .filter(|c| c.is_player || c.hp > 0 || dissolving.contains(c.id.as_str()))
+        .filter(|c| in_the_arena(c, &dissolving))
         .map(|c| (c.id.as_str(), class_of(c)))
         .collect();
     let have: HashSet<(&str, &str)> =
@@ -857,7 +863,7 @@ pub(crate) fn sync_battle_actors(
     let mut ally_order: Vec<String> = Vec::new();
     let mut allies: HashMap<String, Vec<&CombatantView>> = HashMap::new();
     let mut enemies: Vec<&CombatantView> = Vec::new();
-    for c in battle.combatants.iter() {
+    for c in battle.combatants.iter().filter(|c| in_the_arena(c, &dissolving)) {
         if !c.is_player {
             enemies.push(c);
         } else if battle.your_ids.contains(&c.id) {

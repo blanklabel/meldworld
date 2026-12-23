@@ -1977,7 +1977,7 @@ mod tests {
             for n in 0..3 {
                 for heroes in [1, 4] {
                     let mut battle = facing("ashenleviathan", party(heroes), &b);
-                    (0..seed).for_each(|_| drop(battle.next_rand_unit()));
+                    (0..seed).for_each(|_| { battle.next_rand_unit(); });
                     battle.tick();
                     for turn in 0..12 {
                         battle.fighters[0].hp = 1000;
