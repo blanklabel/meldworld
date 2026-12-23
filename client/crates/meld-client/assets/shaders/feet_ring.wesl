@@ -58,6 +58,7 @@ const LIFE: vec3<f32> = vec3<f32>(0.16, 0.86, 0.36);
 const LOSS: vec3<f32> = vec3<f32>(0.93, 0.20, 0.22);
 // How wide the gradient between the two is, in fractions of the half-ring.
 const BLEND: f32 = 0.024;
+const DEATH: vec3<f32> = vec3<f32>(1.7, 0.03, 0.02);
 
 fn wave_at(i: i32) -> f32 {
     let q = ring.wave[i / 4];
@@ -145,8 +146,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var col = mix(LOSS, life, green);
     // BELOW ZERO IT FILLS WITH DEATH: black, burning red at its leading end, until the whole of
     // it is red and the body is gone.
-    let burn = pow(mix(clamp(d / max(fill, 0.02), 0.0, 1.0), 1.0, fill * fill * fill), 2.4);
-    col = mix(col, mix(vec3<f32>(0.012, 0.0, 0.008), life, burn), dying);
+    let burn = pow(mix(clamp(d / max(fill, 0.02), 0.0, 1.0), 1.0, fill * fill * fill * fill), 3.0);
+    col = mix(col, mix(vec3<f32>(0.004, 0.0, 0.002), DEATH, burn), dying);
     col = col * (1.05 + 0.45 * lambert + 0.20 * crest);
     // A bright meniscus where the liquid meets the glass, lifted by the wave passing under it.
     let shine = mix(1.0, 0.15, dying * (1.0 - burn));
@@ -164,8 +165,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // WHOSE BODY THIS IS, on the liquid's own rim — one hairline, because the body standing
     // inside the ring has already answered that. Same `sheen` the empty glass wears, so the
     // tube's silhouette runs unbroken through the waterline instead of starting at it.
-    col = mix(col, ring.tint.rgb, sheen * 0.30);
-    col = mix(col, mix(col, vec3<f32>(1.0), 0.6), sheen * 0.22);
+    col = mix(col, ring.tint.rgb, sheen * 0.30 * shine);
+    col = mix(col, mix(col, vec3<f32>(1.0), 0.6), sheen * 0.22 * shine);
 
     // WHOSE TURN IT IS: a light running round the tube. The turn-order bar says who is NEXT;
     // this says who is being asked right now, on the body about to be given an order.
