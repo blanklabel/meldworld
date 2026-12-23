@@ -19250,17 +19250,15 @@ mod delve_tests {
 
     /// Every trap that can rig its room has, or none.
     fn rigged(all: bool) -> (WorldActor, u64) {
-        let (mut w, key) = descend();
-        Arc::make_mut(&mut w.balance).rooms.rigged_chance = 1.0;
-        let divisor = w.balance.world_scaling.mlevel_divisor;
         // Which traps a floor has is drawn, and it may draw none that rig a room.
-        for seed in 1.. {
-            let d = w.dungeons.remove(&key).unwrap().roll(seed, divisor);
-            w.dungeons.insert(key, d);
-            if rigged_ground(&w.dungeons[&key], 0, &w.balance).len() > 1 {
-                break;
-            }
-        }
+        let (mut w, key) = std::iter::repeat_with(|| {
+            let (mut w, key) = descend();
+            Arc::make_mut(&mut w.balance).rooms.rigged_chance = 1.0;
+            (w, key)
+        })
+        .take(200)
+        .find(|(w, key)| rigged_ground(&w.dungeons[key], 0, &w.balance).len() > 1)
+        .expect("no first floor drew two traps that rig a room");
         Arc::make_mut(&mut w.balance).rooms.rigged_chance = if all { 1.0 } else { 0.0 };
         (w, key)
     }
