@@ -49,6 +49,10 @@ domain**: the tiles derive from the public-domain **RLTiles** set
 DCSS/RLTiles grass floor tile (same license as above), repeated across the ground
 plane and tinted per biome.
 
+## `fx/torch/`, `fx/grime/` — delve torches, webs, cracks, bones and growth  (our own)
+
+Drawn by `client/scripts/make_torch_flame.py` and `client/scripts/make_delve_grime.py`.
+
 ## `fx/portal_arch.png` — extraction portal  (public domain)
 
 DCSS/RLTiles gateway tile (same license as above), billboarded as the exit portal.

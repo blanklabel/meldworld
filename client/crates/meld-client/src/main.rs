@@ -49,6 +49,9 @@ mod flags; // launch-time `MELD_*` / `?query` toggles
 mod goal_hud; // the dive screen's next goal, and the party's levels
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod delve_shop; // DG-33: a delve shop floor's vendor
+mod delve_air; // DG-53: dust, embers and each theme's motes
+mod delve_grime; // DG-53: webs, growth, cracks and bones
+mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
@@ -377,6 +380,7 @@ fn main() {
         .add_plugins(bevy_hanabi::HanabiPlugin)
         .add_plugins(MaterialPlugin::<battle_fx::AbilityFx>::default())
         .add_plugins(MaterialPlugin::<battle_fx::ScreenWash>::default())
+        .add_plugins(MaterialPlugin::<portal_fx::RiftMat>::default())
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
@@ -491,7 +495,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            (setup, load_ui_font, apply_class_flag, mock_battle_setup, mock_overlay_setup, world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas),
+            (setup, load_ui_font, apply_class_flag, mock_battle_setup, mock_overlay_setup, world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -697,6 +701,8 @@ fn main() {
                     despawn::<delve_fog::FogPlane>,
                     despawn::<delve_walls::Torch>,
                     despawn::<delve_walls::TorchLight>,
+                    despawn::<delve_air::Mote>,
+                    despawn::<delve_grime::FloorGrime>,
                 ),
                 despawn::<ChestEntity>,
                 despawn::<LootReportRoot>,
@@ -873,7 +879,15 @@ fn main() {
                     update_minimap,
                     update_minimap_distance,
                     floor_map::update,
-                    (delve_fog::draw, delve_walls::raise_walls, delve_walls::burn_torches).chain(),
+                    (
+                        delve_fog::draw,
+                        delve_walls::raise_walls,
+                        delve_walls::burn_torches,
+                        delve_air::drift_motes,
+                        delve_grime::litter,
+                    )
+                        .chain(),
+                    portal_fx::drive,
                 ),
                 (remember_explored, station_input, heat_input, update_heat_bar),
                 overworld::update_blind_mask,

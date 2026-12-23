@@ -1769,7 +1769,7 @@ pub(crate) fn size_delve_figures(
     mut figures: Query<(&mut Transform, Option<&WorldEntity>), Or<(With<PartyFollower>, With<WorldEntity>)>>,
 ) {
     const HERO: f32 = 0.7;
-    const STAIRWAY: f32 = 0.55;
+    const STAIRWAY: f32 = 0.7;
     let delving = dungeon.active && dungeon.delve;
     for (mut tf, entity) in &mut figures {
         // A follower has no world entity of its own.
@@ -1777,7 +1777,7 @@ pub(crate) fn size_delve_figures(
             None => HERO,
             Some(we) => match world.entities.get(&we.0).map(|e| &e.kind) {
                 Some(EntityKind::Player) => HERO,
-                Some(EntityKind::Portal) => STAIRWAY,
+                Some(EntityKind::Portal | EntityKind::Stair) => STAIRWAY,
                 _ => continue,
             },
         };
@@ -1840,6 +1840,7 @@ pub(crate) fn sync_overworld_sprites(
     mut mats: ResMut<Assets<StandardMaterial>>,
     // One material per sprite rather than one per prop — see `SpriteMats`.
     mut sprite_mats: ResMut<SpriteMats>,
+    rifts: Option<Res<crate::portal_fx::RiftKit>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut interp: ResMut<OwInterp>,
     steer: Res<Steer>,
@@ -2281,23 +2282,10 @@ pub(crate) fn sync_overworld_sprites(
                 let size = size * shrink;
                 spawn_billboard_entity(&mut commands, &mut mats, &wa, id, e, tex, size, tint, 0.55, None, None);
             }
-            EntityKind::Portal => {
-                // The stone-gateway billboard, plus a faint emissive ground ring so
-                // it still reads as a glowing exit at a distance.
-                let root = spawn_billboard_entity(
-                    &mut commands,
-                    &mut mats,
-                    &wa,
-                    id,
-                    e,
-                    wa.portal_sprite.clone(),
-                    3.0,
-                    Color::srgb(1.2, 1.2, 1.3),
-                    0.0,
-                    None,
-                    None,
-                );
-                add_ground_ring(&mut commands, &wa, root);
+            EntityKind::Portal | EntityKind::Stair | EntityKind::Entrance => {
+                if let (Some(kit), Some(way)) = (&rifts, crate::portal_fx::Way::of(e.kind, id)) {
+                    crate::portal_fx::spawn(&mut commands, kit, id, world_pos(e.x, e.y, 0.0), way);
+                }
             }
             EntityKind::Resource => {
                 // A real 3D harvest-node model that draws the eye by slowly pulsing
@@ -2480,28 +2468,6 @@ pub(crate) fn sync_overworld_sprites(
                     None,
                 );
             }
-            EntityKind::Stair => {
-                // The way down, and it has to out-read the walls around it: dungeon
-                // wall blocks stand 3.2 units, so a 1.6 marker was hidden behind the
-                // nearest corridor from every angle a player actually looks from. Same
-                // arch as the exit but cool-lit, with the exit's ground ring so it
-                // glows through a dim floor — a floor whose way down you cannot see is
-                // a floor you wander until something kills you.
-                let root = spawn_billboard_entity(
-                    &mut commands,
-                    &mut mats,
-                    &wa,
-                    id,
-                    e,
-                    wa.portal_sprite.clone(),
-                    2.8,
-                    Color::srgb(0.75, 1.15, 1.5),
-                    0.3,
-                    None,
-                    None,
-                );
-                add_ground_ring(&mut commands, &wa, root);
-            }
             EntityKind::Trap => {
                 // A trap the party's Shifter has read. Drawn low so it reads as "do not
                 // stand here" without hiding the floor — the server only ever sends the
@@ -2544,24 +2510,6 @@ pub(crate) fn sync_overworld_sprites(
                     None,
                 );
                 commands.entity(look).insert(TrapLook { faint });
-            }
-            EntityKind::Entrance => {
-                // A hand-designed dungeon entrance (WG-1/DG-6b): the stone gateway,
-                // but tinted a glowing violet (vs the exit portal's cool blue) so it
-                // reads as an ominous "descend here" doorway, distinct from a player.
-                spawn_billboard_entity(
-                    &mut commands,
-                    &mut mats,
-                    &wa,
-                    id,
-                    e,
-                    wa.portal_sprite.clone(),
-                    3.2,
-                    Color::srgb(0.85, 0.45, 1.25),
-                    0.45,
-                    None,
-                    None,
-                );
             }
         }
     }
