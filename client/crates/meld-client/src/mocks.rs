@@ -466,8 +466,10 @@ pub(crate) fn mock_fading(
     mut hitfx: ResMut<HitFx>,
     mut was: Local<f32>,
 ) {
-    const FADE: f32 = 10.0;
+    const FADE: f32 = 6.7;
     const SAVED_AT: f32 = 3.0;
+    const OVERKILL: f32 = 0.1;
+    const HP_LEFT: f32 = 0.4;
     let Some(which) = crate::flags::fading_flag().filter(|_| battle_mockup_flag()) else { return };
     let (id, saved) = match which.as_str() {
         "creature" => ("grendel", false),
@@ -482,9 +484,10 @@ pub(crate) fn mock_fading(
     c.statuses.retain(|s| !["staggered", "pinned", "braced"].contains(&s.as_str()));
     let up = saved && now >= SAVED_AT;
     let left = if up { FADE - SAVED_AT } else { (FADE - now).max(0.0) };
-    c.hp = if up { c.max_hp / 4 } else { i32::from(left > 0.0) };
+    let life = (c.max_hp as f32 * HP_LEFT * left / FADE).ceil() as i32;
+    c.hp = life + if up { c.max_hp / 4 } else { 0 };
     if !up && left > 0.0 {
-        let below = c.max_hp as f32 * (1.0 - left / FADE);
+        let below = c.max_hp as f32 * (1.0 - (1.0 - OVERKILL) * left / FADE);
         c.statuses.push(format!("fading:{}:{}", (left * 1000.0) as i32, below as i32));
     }
     hitfx.items.iter_mut().filter(|h| h.target == id).for_each(|h| h.age += time.delta_secs());
@@ -502,7 +505,7 @@ pub(crate) fn mock_fading(
         crate::battle::push_hit_fx(&mut hitfx, &e, false);
     };
     if now < *was {
-        say("damage", 32, None);
+        say("damage", (c.max_hp as f32 * (HP_LEFT + OVERKILL)) as i32, None);
         say("status_applied", 0, Some(meld_proto::statuses::FADING));
     } else if saved && crossed(SAVED_AT) {
         say("heal", c.max_hp / 4, None);

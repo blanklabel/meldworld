@@ -373,8 +373,9 @@ surge_streak = 5
 # turn bar's fast lane already draws a fighter moving quicker than it should be. [TUNABLE]
 surge_haste_mult = 6.0           # the catch-up charges this much faster until it acts
 # A fatal blow starts a countdown (DG-46). [TUNABLE]
-fade_ms = 12000                  # a hero's fall from zero to minus its max HP, where it dies
-creature_fade_ms = 6500          # a creature's
+fade_ms_max = 8000               # from a blow that only just killed
+fade_ms_min = 1500               # from one that overkilled by `fade_overkill_full` or more
+fade_overkill_full = 0.5         # share of max HP
 fade_gauge_mult = 0.4            # a fading fighter still acts, this much slower
 # **A GUARD CAN ANSWER.** While BRACED, the first blow that lands on you may be answered
 # with a free swing at whoever threw it.
@@ -3608,7 +3609,7 @@ missed_heal = 0.08            # of the boss's max HP
 self_heal_fade = 0.75         # what each self-heal of the boss is worth of the one before
 # A grudge is the misses not yet answered for: a miss adds one, an answer takes one off.
 grudge_max = 4
-miss_growth = 0.25            # added to what a miss costs, per grudge held before it...
+miss_growth = 0.2            # added to what a miss costs, per grudge held before it...
 miss_max = 0.9                # ...up to this, so a hero at full health lives through any one miss
 grudge_hide = 0.5             # what the boss takes of a blow, for each grudge past the first
 grudge_wrath = 0.6            # added to what it deals, for each grudge past the first
