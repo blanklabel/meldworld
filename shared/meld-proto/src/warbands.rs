@@ -1,7 +1,7 @@
 //! How many PARTIES an encounter is sized for, and what it is called (`FS-4`).
 //!
 //! A gatekeeper's HP multiplier has always been commented "sized to the party over a merge"
-//! — `merge_cap_gatekeeper_instances` is 4, so four parties on a door boss has been the
+//! — `merge_cap_parties` is 4, so four parties on a door boss has been the
 //! intent since it was written. What it never did was **say so**: a solo party walked into a
 //! wall sized for four, ground it for 464 measured turns, and had nothing on screen to
 //! suggest the fight was not meant for them.
@@ -25,7 +25,7 @@ pub struct Warband {
     pub warning: &'static str,
 }
 
-/// Capped at four because `[ai] merge_cap_gatekeeper_instances` is four — a boss sized for
+/// Capped at four because `[battle] merge_cap_parties` is four — a boss sized for
 /// more parties than may legally merge onto it is one nobody can bring enough people to.
 pub const WARBANDS: &[Warband] = &[
     Warband { parties: 1, title: "", warning: "" },

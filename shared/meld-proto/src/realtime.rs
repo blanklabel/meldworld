@@ -643,6 +643,10 @@ pub mod battle {
         /// The leader that called, so the client can point the shout at the right body.
         pub called_by: Id,
         pub joining_enemies: Vec<Combatant>,
+        /// DG-57: nobody called. Another pack ran the party down, and `called_by` is the
+        /// first of it.
+        #[serde(default)]
+        pub another_pack: bool,
     }
     impl Message for Reinforcements {
         const TYPE: &'static str = "battle.reinforcements";

@@ -749,7 +749,7 @@ commented "sized to the party over a merge", so every gatekeeper was secretly a 
 boss and none of them said so — measured, a level-40 party ground a 66,792 HP gatekeeper for
 **464 turns**. The scale is declared now ([`meld_proto::warbands`](shared/meld-proto/src/warbands.rs)):
 1 party unlabelled, **Colossus** (2), **Leviathan** (3), **Worldbreaker** (4), capped there
-because `merge_cap_gatekeeper_instances` is 4. ONE number is the source of both the size and
+because `merge_cap_parties` is 4. ONE number is the source of both the size and
 the name, so they cannot disagree about how big the fight is. HP and XP ride the count and
 **attack does not** — a raid boss is a longer fight for more people, not one that one-shots
 whoever arrives first. `gatekeeper_hp_mult` is **per party** (22.0), because a boss must stay a

@@ -322,6 +322,29 @@ pub(crate) fn mock_battle_setup(
             ally("c2", "ally_c", "Fisk", "explorer", 40, 0.15),
         ].into_iter().take(joined));
     }
+    let packs = match std::env::var("MELD_BATTLE").as_deref() {
+        Ok("surrounded") => 1,
+        Ok("surrounded3") => 2,
+        _ => 0,
+    };
+    for front in 1..=packs {
+        for (i, (kind, rank)) in [("Dune Wyrm", "pack:leader"), ("Bog Stinger", "pack:minion"), ("Bog Stinger", "row:back")]
+            .into_iter()
+            .enumerate()
+        {
+            battle.combatants.push(CombatantView {
+                id: format!("late{front}{i}"),
+                name: kind.into(),
+                hp: 40 - 9 * i as i32,
+                max_hp: 40,
+                gauge: 0.1 + 0.2 * i as f64,
+                is_player: false,
+                player_id: None,
+                level: 1,
+                statuses: vec![format!("front:{front}"), rank.into()],
+            });
+        }
+    }
     // Pre-pick a target so the shimmering reticle is visible in a static screenshot
     // (in play it's set by tapping an enemy — see `battle_click_target`).
     target.selected = Some("grendel".to_string());

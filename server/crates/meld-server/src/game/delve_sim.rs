@@ -188,6 +188,8 @@ struct Report {
     traps_sprung: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
     fights: Vec<(f64, f64, u32)>,
+    /// Packs that joined a fight already going.
+    piled: usize,
     bosses: Vec<BossFight>,
 }
 
@@ -285,6 +287,7 @@ struct Sim<'a> {
     action: u64,
     /// Packs beaten once already, so a respawn is not hunted again.
     beaten: HashSet<String>,
+    beating: HashSet<String>,
     shopped: HashSet<usize>,
     /// Traps it knows of and walks round: (floor, cell).
     signs: HashSet<(usize, CellAt)>,
@@ -407,6 +410,7 @@ impl<'a> Sim<'a> {
             turns_taken: vec![0; heroes],
             action: 0,
             beaten: HashSet::new(),
+            beating: HashSet::new(),
             shopped: HashSet::new(),
             signs: HashSet::new(),
             looted: 0,
@@ -466,9 +470,9 @@ impl<'a> Sim<'a> {
         }
         let mut effects = Vec::new();
         self.w.tick_floor_goals(t, &mut effects);
+        self.w.step_delve_packs(t, self.tick_ms as f64 / 1000.0);
         if self.w.battles.is_empty() {
             self.w.reveal_delves();
-            self.w.step_delve_packs(t, self.tick_ms as f64 / 1000.0);
             self.w.apply_overworld_regen(self.tick_ms as f64 / 1000.0);
             if t.is_multiple_of(10) {
                 self.w.respawn_delve_packs(self.now);
@@ -541,7 +545,7 @@ impl<'a> Sim<'a> {
 
     fn note_boss(&mut self) {
         let slot = &self.w.battles[0];
-        let cleared = slot.dungeon.as_ref().map(|d| d.cleared_id.clone()).unwrap_or_default();
+        let cleared = slot.dungeon.as_ref().map(|d| d.cleared[0].clone()).unwrap_or_default();
         let (_, foes) = slot.battle.wire_combatants();
         let boss = match self.dungeon().and_then(|(d, _)| d.def().objects.get(&cleared)) {
             Some(ObjectKind::Boss { sprite, .. }) => sprite.clone(),
@@ -1196,10 +1200,11 @@ impl<'a> Sim<'a> {
                 self.reconsider();
                 self.walk_step(&mut seq);
             } else {
-                let id = self.w.battles[0].dungeon.as_ref().map(|d| d.cleared_id.clone()).unwrap_or_default();
+                self.beating.extend(self.w.battles[0].dungeon.iter().flat_map(|d| d.cleared.iter().cloned()));
                 self.fight_step();
                 if self.w.battles.is_empty() {
-                    self.beaten.insert(id);
+                    self.report.piled += self.beating.len().saturating_sub(1);
+                    self.beaten.extend(self.beating.drain());
                     if self.cell.fights.is_some_and(|n| self.report.fights.len() as u32 >= n) {
                         self.close_floor(self.w.location.contains_key(PID));
                         break if self.w.location.contains_key(PID) { "stopped" } else { "died" };
