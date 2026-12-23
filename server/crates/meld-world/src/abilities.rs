@@ -648,12 +648,12 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         // The ooze pays for shrugging off steel by having no answer at all to heat or
         // cold — which is the whole point of the archetype: it is the creature that
         // punishes a party carrying only swords, and folds to the one that packed a
-        // brand. Its own acid is nothing to it.
-        "verdant_ooze" => vec![(Fire, 2.0), (Ice, 1.75), (Poison, 0.0), (Earth, 0.5)],
+        // brand. Acid is what it is made of, so it drinks acid in (DG-55).
+        "verdant_ooze" => vec![(Fire, 2.0), (Ice, 1.75), (Poison, -1.0), (Earth, 0.5)],
         // Wet skin conducts: lightning is what a frog tribe fears, and the swamp's own
         // water and venom are what it grew up in.
         "frog_tribesman" => vec![(Lightning, 2.0), (Water, 0.25), (Poison, 0.5), (Fire, 1.25)],
-        "bog_ooze" => vec![(Fire, 2.0), (Ice, 1.75), (Poison, 0.0), (Water, 0.25)],
+        "bog_ooze" => vec![(Fire, 2.0), (Ice, 1.75), (Poison, -1.0), (Water, 0.25)],
         // -------------------------------------------------- bosses (FS-4) --
         "gloamhound" => vec![(Celestial, 1.5), (Shadow, -0.25), (Fire, 0.75)],
         "rustfang" => vec![(Water, 1.5), (Lightning, -0.25), (Earth, 0.75)],

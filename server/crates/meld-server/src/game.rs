@@ -1665,6 +1665,42 @@ fn name_heroes(
     }
 }
 
+/// Every patch of mist on a delve floor (DG-55): where it lies and which pack it lies round.
+fn mists_on(d: &meld_dungeon_run::DungeonInstance, floor: usize, balance: &Balance) -> Vec<(String, Position)> {
+    let element = meld_proto::rooms::room(meld_proto::rooms::ACID_MIST).map(|r| r.element);
+    let drinks = |kind: &str| {
+        meld_world::abilities::creature_damage_modifiers(kind).iter().any(|(ty, m)| Some(*ty) == element && *m < 0.0)
+    };
+    let def = d.def();
+    d.mists(floor, |id| {
+        let n = match def.objects.get(id) {
+            Some(ObjectKind::Spawn { count }) => (*count).max(1) as usize,
+            _ => 0,
+        };
+        let thirsty = (0..n).any(|i| {
+            drinks(meld_world::dungeon_creature_kind(def.floor_biome(floor), d.roster_index(id, i)))
+        });
+        if thirsty { balance.rooms.mist_chance_drinker } else { balance.rooms.mist_chance }
+    })
+    .into_iter()
+    .map(|(id, at)| (id.clone(), at))
+    .collect()
+}
+
+fn effects_on_wire(effects: &[meld_battle::ResolvedEffect]) -> Vec<wb::Effect> {
+    effects
+        .iter()
+        .map(|e| wb::Effect {
+            target_id: e.target_id.clone(),
+            kind: e.kind,
+            amount: e.amount,
+            status: e.status.clone(),
+            hp_after: e.hp_after,
+            modifier_flag: e.modifier_flag,
+        })
+        .collect()
+}
+
 fn resolved_msg(battle_id: &str, res: &meld_battle::Resolution) -> wb::ActionResolved {
     wb::ActionResolved {
         battle_id: battle_id.to_string(),
@@ -1675,18 +1711,7 @@ fn resolved_msg(battle_id: &str, res: &meld_battle::Resolution) -> wb::ActionRes
         flee_success: res.flee_success,
         callout_text: res.callout_text.clone(),
         damage_type: res.damage_type,
-        effects: res
-            .effects
-            .iter()
-            .map(|e| wb::Effect {
-                target_id: e.target_id.clone(),
-                kind: e.kind,
-                amount: e.amount,
-                status: e.status.clone(),
-                hp_after: e.hp_after,
-                modifier_flag: e.modifier_flag,
-            })
-            .collect(),
+        effects: effects_on_wire(&res.effects),
     }
 }
 
@@ -4957,6 +4982,24 @@ impl WorldActor {
         let cell_under = |p: Position| (p.x.max(0.0) as usize, p.y.max(0.0) as usize);
         if let Some(d) = self.dungeons.get(&key) {
             let def = d.def();
+            if def.delve {
+                let reach = self.balance.rooms.mist_radius;
+                for (id, at) in mists_on(d, floor, &self.balance) {
+                    let r = reach.ceil() as i64;
+                    let shown = (-r..=r).flat_map(|y| (-r..=r).map(move |x| (x, y))).any(|(x, y)| {
+                        let c = Position::new(at.x + x as f64, at.y + y as f64);
+                        let (cx, cy) = cell_under(c);
+                        c.x >= 0.0 && c.y >= 0.0 && c.distance_to(&at) <= reach && known(cx, cy)
+                    });
+                    if shown {
+                        entities.push(dungeon_prop(
+                            format!("mist-{id}"),
+                            at,
+                            &format!("mist:{}:{reach}", meld_proto::rooms::ACID_MIST),
+                        ));
+                    }
+                }
+            }
             for (opid, occ) in d.occupants() {
                 if occ.floor != floor {
                     continue;
@@ -5843,6 +5886,7 @@ impl WorldActor {
                     triggered_by: Some(toucher.to_string()),
                     spectating: false,
                     opening: opening.wire().to_string(),
+                    room: None,
                 },
             ));
         }
@@ -6104,6 +6148,16 @@ impl WorldActor {
         );
         let mut battle_ref = battle;
         name_heroes(&mut battle_ref, &player_combatants, &inst.hero_names);
+        let misted = boss_kind.is_none()
+            && inst.dungeons.get(&key).filter(|d| d.def().delve).is_some_and(|d| {
+                d.occupant(pid).is_some_and(|o| {
+                    mists_on(d, floor, &balance).iter().any(|(_, m)| m.distance_to(&o.pos) <= balance.rooms.mist_radius)
+                })
+            });
+        if let Some(room) = meld_proto::rooms::room(meld_proto::rooms::ACID_MIST).filter(|_| misted) {
+            battle_ref.hold_in(room, &balance.rooms);
+        }
+        let room = battle_ref.room().map(|r| r.key.to_string());
         let slot = BattleSlot {
             opened: opening_state(&battle_ref, &player_combatants),
             battle: battle_ref,
@@ -6153,6 +6207,7 @@ impl WorldActor {
                     triggered_by: Some(pid.to_string()),
                     spectating: false,
                     opening: opening.wire().to_string(),
+                    room: room.clone(),
                 },
             ));
         }
@@ -9706,6 +9761,7 @@ impl WorldActor {
         }
         self.watching.insert(player_id.to_string(), feed);
         let told = self.trial_so_far(&battle_id, player_id);
+        let room = self.battle_by_id(&battle_id).and_then(|s| s.battle.room()).map(|r| r.key.to_string());
         let mut out = vec![out_msg(
             player_id,
             &wb::Started {
@@ -9718,6 +9774,7 @@ impl WorldActor {
                 triggered_by: None,
                 spectating: true,
                 opening: meld_battle::Opening::Rolled.wire().to_string(),
+                room,
             },
         )];
         out.extend(told);
@@ -9853,6 +9910,7 @@ impl WorldActor {
                                 // A CLASH is two creatures already at it — a watcher
                                 // arrives mid-fight, so nobody's opening is theirs to see.
                                 opening: meld_battle::Opening::Rolled.wire().to_string(),
+                                room: None,
                             },
                         ));
                         continue;
@@ -10346,6 +10404,7 @@ impl WorldActor {
             .collect();
 
         let mut out = Vec::new();
+        let room = self.battle_by_id(&battle_id).and_then(|s| s.battle.room()).map(|r| r.key.to_string());
         // battle.started (full state) to the joiners.
         for pid in &joiners {
             let yours = joined_pc.get(pid).cloned().unwrap_or_default();
@@ -10361,6 +10420,7 @@ impl WorldActor {
                     triggered_by: Some(toucher.to_string()),
                     spectating: false,
                     opening: meld_battle::Opening::Rolled.wire().to_string(),
+                    room: room.clone(),
                 },
             ));
         }
@@ -14134,6 +14194,17 @@ impl WorldActor {
                     let members = self.audience_of_battle(battle_id);
                     let msg = resolved_msg(battle_id, &res);
                     out.extend(broadcast(members.iter().map(String::as_str), &msg));
+                }
+                BattleEvent::RoomPulse { room, effects } => {
+                    let members = self.audience_of_battle(battle_id);
+                    out.extend(broadcast(
+                        members.iter().map(String::as_str),
+                        &wb::RoomPulse {
+                            battle_id: battle_id.to_string(),
+                            room: room.to_string(),
+                            effects: effects_on_wire(&effects),
+                        },
+                    ));
                 }
                 BattleEvent::Ended { outcome } => {
                     // DG-3b(3/n): capture dungeon context + members BEFORE the slot is
@@ -19156,6 +19227,86 @@ mod delve_tests {
             assert_eq!(seen.contains(":group:"), reads, "{classes:?}");
             assert_eq!(seen.contains(":kinds:"), reads, "{classes:?}");
         }
+    }
+
+    /// Every pack's ground in the mist, or none of it.
+    fn misted(all: bool) -> (WorldActor, u64) {
+        let (mut w, key) = descend();
+        let p = if all { 1.0 } else { 0.0 };
+        let rooms = &mut Arc::make_mut(&mut w.balance).rooms;
+        (rooms.mist_chance, rooms.mist_chance_drinker) = (p, p);
+        (w, key)
+    }
+
+    fn fight_a_pack(w: &mut WorldActor, key: u64, id: &str) -> Vec<Outgoing> {
+        w.start_dungeon_battle(
+            "p1",
+            key,
+            DungeonFight {
+                cleared_id: id,
+                boss_kind: None,
+                count: 1,
+                biome: "mire",
+                eff_dist: 0,
+                floor: 0,
+                opening: meld_battle::Opening::Rolled,
+            },
+        )
+    }
+
+    #[test]
+    fn a_fight_is_in_the_mist_where_the_party_stands_in_it() {
+        for (all, off_it) in [(true, false), (true, true), (false, false)] {
+            let (mut w, key) = misted(all);
+            let (id, body, stand) = a_pack_in_sight(&w, key);
+            let reach = w.balance.rooms.mist_radius;
+            let homes: Vec<Position> = mists_on(&w.dungeons[&key], 0, &w.balance).into_iter().map(|m| m.1).collect();
+            let at = if off_it {
+                somewhere(&w, key, 0, |_, p| homes.iter().all(|h| h.distance_to(&p) > reach)).expect("clear ground")
+            } else {
+                assert!(body.distance_to(&stand) < reach);
+                stand
+            };
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, at);
+            let out = fight_a_pack(&mut w, key, &id);
+            let started = out.iter().find(|o| o.msg_type == wb::Started::TYPE).expect("a fight").payload.get();
+            let want = all && !off_it;
+            assert_eq!(started.contains("\"room\":\"acid_mist\""), want, "all {all}, off it {off_it}");
+            let battle = w.battles[0].battle_id.clone();
+            let mut struck = 0;
+            for _ in 0..80 {
+                let events = w.battle_by_id_mut(&battle).map(|s| s.battle.tick()).unwrap_or_default();
+                let sent = w.emit_battle_events(&battle, events).0;
+                struck += sent.iter().filter(|o| o.msg_type == wb::RoomPulse::TYPE).count();
+            }
+            assert_eq!(struck > 0, want, "all {all}, off it {off_it}");
+        }
+    }
+
+    #[test]
+    fn mist_is_on_the_map_only_once_some_of_it_has_been_seen() {
+        let (mut w, key) = misted(true);
+        let (id, _, stand) = a_pack_in_sight(&w, key);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
+        let seen = snapshot_of(&w, key);
+        assert!(seen.contains(&format!("mist-{id}")), "the mist in front of the party is not drawn");
+        let all = mists_on(&w.dungeons[&key], 0, &w.balance).len();
+        assert!(seen.matches("mist-").count() < all, "the whole floor's mist was given away");
+        let (w, key) = misted(false);
+        assert!(!snapshot_of(&w, key).contains("mist-"));
+    }
+
+    #[test]
+    fn a_pack_that_heals_by_the_mist_is_found_in_it_more_often() {
+        let (w, key) = descend();
+        let d = &w.dungeons[&key];
+        let homes = |p: f64| d.mists(0, |_| p).len();
+        let packs = homes(1.0);
+        assert!(packs > 4, "{packs} packs is too few to tell");
+        assert_eq!(homes(0.0), 0);
+        assert!((1..packs).contains(&homes(0.5)));
+        assert!(w.balance.rooms.mist_chance_drinker > w.balance.rooms.mist_chance);
+        assert_eq!(mists_on(d, 0, &w.balance), mists_on(d, 0, &w.balance), "it moved between two looks");
     }
 
     fn first_trial(w: &mut WorldActor) -> (Option<&'static str>, String) {

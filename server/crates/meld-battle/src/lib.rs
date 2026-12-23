@@ -21,6 +21,7 @@ use meld_proto::statuses::FADING;
 use meld_proto::Id;
 
 mod fade;
+mod room;
 mod trial;
 
 use fade::Fade;
@@ -940,6 +941,8 @@ pub enum Event {
     },
     /// An action resolved (player, monster AI, or auto-defend).
     Resolved(Resolution),
+    /// The room struck everyone (DG-55). `room` is a key of `meld_proto::rooms`.
+    RoomPulse { room: &'static str, effects: Vec<ResolvedEffect> },
     /// The battle reached a terminal state (spike: single party vs enemies).
     Ended { outcome: BattleOutcome },
 }
@@ -971,6 +974,7 @@ pub struct Battle {
     pub encounter_class: EncounterClass,
     fighters: Vec<Fighter>,
     trial: Option<Box<trial::TrialState>>,
+    room: Option<room::Room>,
     tick_count: u64,
     ended: bool,
     // Tunables snapshot (structural formulas in code; coefficients from balance).
@@ -1363,6 +1367,7 @@ impl Battle {
             pending_events: Vec::new(),
             fighters,
             trial: None,
+            room: None,
             tick_count: 0,
             ended: false,
             gauge_divisor: balance.battle.gauge_fill_divisor,
@@ -1855,6 +1860,14 @@ impl Battle {
             if let Some(res) = self.fade_tick(i) {
                 events.push(Event::Resolved(res));
                 self.check_terminal(&mut events);
+            }
+        }
+
+        if let Some(pulse) = self.room_pulse() {
+            events.push(pulse);
+            self.check_terminal(&mut events);
+            if self.ended {
+                return events;
             }
         }
 
@@ -8298,11 +8311,11 @@ mod tests {
 
     use super::*;
 
-    fn balance() -> Balance {
+    pub(crate) fn balance() -> Balance {
         Balance::load_default().unwrap()
     }
 
-    fn player(id: &str, speed: i32) -> Fighter {
+    pub(crate) fn player(id: &str, speed: i32) -> Fighter {
         Fighter::new(
             id.to_string(),
             CombatantKind::Player,
@@ -8316,7 +8329,7 @@ mod tests {
         )
     }
 
-    fn monster(id: &str, hp: i32, speed: i32) -> Fighter {
+    pub(crate) fn monster(id: &str, hp: i32, speed: i32) -> Fighter {
         let mut f = Fighter::new(
             id.to_string(),
             CombatantKind::Monster,

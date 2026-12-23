@@ -606,6 +606,9 @@ pub mod battle {
         /// client reads a fight that opened before it knew the field existed.
         #[serde(default)]
         pub opening: String,
+        /// The key of the room this is fought in, if it is one of [`crate::rooms`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub room: Option<String>,
     }
     impl Message for Started {
         const TYPE: &'static str = "battle.started";
@@ -745,6 +748,18 @@ pub mod battle {
     }
     impl Message for ActionResolved {
         const TYPE: &'static str = "battle.action_resolved";
+    }
+
+    /// S2C — the room itself struck everyone in the fight (DG-55). Nobody's turn was spent.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct RoomPulse {
+        pub battle_id: Id,
+        /// A key of [`crate::rooms`].
+        pub room: String,
+        pub effects: Vec<Effect>,
+    }
+    impl Message for RoomPulse {
+        const TYPE: &'static str = "battle.room_pulse";
     }
 
     /// S2C — one party's combatants left an ongoing battle.
