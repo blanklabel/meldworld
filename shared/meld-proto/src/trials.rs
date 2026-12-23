@@ -30,7 +30,8 @@ pub enum Watch {
     Body,
     Guards,
     RefrainStrikes,
-    RefrainSkills,
+    /// Any order but a guard, a draught or a Flee breaks it.
+    Silence,
     /// Struck once it starts to crack; an earlier blow asks for more.
     Timing,
 }
@@ -46,7 +47,7 @@ impl Watch {
         Watch::Body,
         Watch::Guards,
         Watch::RefrainStrikes,
-        Watch::RefrainSkills,
+        Watch::Silence,
         Watch::Timing,
     ];
 
@@ -62,7 +63,7 @@ impl Watch {
             Watch::Body => "body",
             Watch::Guards => "guards",
             Watch::RefrainStrikes => "no_strikes",
-            Watch::RefrainSkills => "no_skills",
+            Watch::Silence => "silence",
             Watch::Timing => "wait",
         }
     }
@@ -75,7 +76,7 @@ impl Watch {
     pub fn wants_strikes(self) -> bool {
         !matches!(
             self,
-            Watch::Marked | Watch::Guards | Watch::RefrainStrikes | Watch::RefrainSkills
+            Watch::Marked | Watch::Guards | Watch::RefrainStrikes | Watch::Silence
         )
     }
 
@@ -86,7 +87,7 @@ impl Watch {
 
     /// Settled when the window ends.
     pub fn runs_to_the_end(self) -> bool {
-        matches!(self, Watch::RefrainStrikes | Watch::RefrainSkills)
+        matches!(self, Watch::RefrainStrikes | Watch::Silence)
     }
 }
 
@@ -223,7 +224,7 @@ pub const TRIALS: &[Trial] = &[
         boss: "hollowbishop",
         opens: Opens::Every,
         mode: Mode::Channel,
-        watch: Watch::RefrainSkills,
+        watch: Watch::Silence,
         shell: false,
         missed: Missed::OffendersPay,
         bodies: None,
@@ -358,8 +359,8 @@ pub enum Answer {
     Defend,
     /// Heal or Defend; no attack or offensive skill.
     HoldFire,
-    /// A Psyker holds by ordering Attack or Defend.
-    NoSkills,
+    /// Defend, or an item that is not thrown. Even a Psyker's Hold is heard.
+    Hush,
     Free,
 }
 
@@ -384,7 +385,7 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Marked => Answer::Free,
         Watch::Guards => Answer::Defend,
         Watch::RefrainStrikes => Answer::HoldFire,
-        Watch::RefrainSkills => Answer::NoSkills,
+        Watch::Silence => Answer::Hush,
         // It says how many blows it wants only once they count.
         Watch::Timing if counts => Answer::Strike,
         Watch::Timing => Answer::HoldFire,

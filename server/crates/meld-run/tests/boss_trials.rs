@@ -258,13 +258,24 @@ impl Hero<'_> {
         }
     }
 
-    /// A Psyker has no plain blow; a well is its nearest.
+    /// The Focus a Psyker sends for a plain blow.
+    fn sent(&self) -> String {
+        let foci = self.me.statuses.iter().filter_map(|s| s.strip_prefix("focus:")?.split_once(':'));
+        let held: Vec<&str> = foci.map(|f| f.0).collect();
+        let full = held.len() as i32 >= self.number("focus_slots:");
+        let grinds = |k: &&&str| **k != "temporal_anchor" && skills::target_of(k) == Target::Enemy;
+        match held.iter().find(grinds) {
+            Some(k) if full || held.contains(&"gravity_well") => format!("reinforce:{k}"),
+            _ => "cast:gravity_well".to_string(),
+        }
+    }
+
+    /// A Psyker has no plain blow.
     fn blow(&self, at: &str) -> Orders {
         if self.class != "psyker" {
             return self.attack(at);
         }
-        let op = if self.number("focus:gravity_well:") > 0 { "reinforce" } else { "cast" };
-        (BattleActionKind::Skill, Some(format!("{op}:gravity_well")), None, Some(at.to_string()))
+        (BattleActionKind::Skill, Some(self.sent()), None, Some(at.to_string()))
     }
 
     /// Its kit, where that draws blood.
@@ -308,15 +319,16 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
     let hurt_below = |line: f64| (share(worst) < line).then(|| h.mend(worst, false)).flatten();
     let down = mine.iter().find(|c| c.hp <= 0).and_then(|c| h.mend(c, true));
     let order = match (play, answer) {
-        (Play::Answers, Answer::Defend) => guard.clone(),
+        (Play::Answers, Answer::Defend | Answer::Hush) => guard.clone(),
         (Play::Answers, Answer::HoldFire) => hurt_below(0.9).unwrap_or(guard.clone()),
-        (Play::Answers, Answer::NoSkills) if h.class == "psyker" => guard.clone(),
-        (Play::Answers, Answer::NoSkills) => h.attack(boss),
         // A heal would spend the guard it struck out of.
         (Play::Answers, Answer::Strike) if h.has(trials::GUARD_TOKEN) => h.strike(boss),
         (Play::Answers, Answer::Strike) => hurt_below(0.35).unwrap_or_else(|| h.strike(boss)),
         (Play::Answers, Answer::StrikeTheBody) => {
-            hurt_below(0.35).unwrap_or_else(|| h.kit_of(weakest, &[Target::Enemy]))
+            hurt_below(0.35).unwrap_or_else(|| match h.class {
+                "psyker" => h.blow(weakest),
+                _ => h.kit_of(weakest, &[Target::Enemy]),
+            })
         }
         (Play::Answers, Answer::StrikeTheBare) => {
             let bare = wearing(foes, trials::BARE_TOKEN).expect("one is bare");
@@ -823,6 +835,36 @@ fn verdicts(
         }
     }
     rows
+}
+
+/// What it does unasked is the answer here: a party of healers heals through the fire, and a
+/// Psyker who has built everything holds.
+fn by_nature(watch: Watch, party: &str) -> bool {
+    let heals = party.contains("Resonant");
+    let holds = party == "1 Psyker";
+    match watch {
+        Watch::RefrainStrikes => heals || holds,
+        Watch::Timing => heals,
+        _ => false,
+    }
+}
+
+#[test]
+fn auto_battle_does_not_answer_a_boss_s_move() {
+    let b = Balance::load_default().unwrap();
+    let mut asked: std::collections::HashMap<Watch, u32> = std::collections::HashMap::new();
+    for cell in BOSSES.iter().copied().chain([("briarlord", 5)]) {
+        for (name, classes) in every_party() {
+            for (watch, right, of) in verdicts(&b, cell, &classes, Play::Auto, FEW) {
+                *asked.entry(watch).or_default() += of;
+                let at_most = if by_nature(watch, &name) { of.div_ceil(2) } else { of / 20 };
+                assert!(right <= at_most, "{cell:?} {watch:?}: {name} answered {right} of {of}");
+            }
+        }
+    }
+    for t in trials::TRIALS {
+        assert!(asked.get(&t.watch).is_some_and(|n| *n >= 50), "{}: hardly asked", t.boss);
+    }
 }
 
 #[ignore = "prints how often each move is answered"]

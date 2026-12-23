@@ -1343,14 +1343,23 @@ impl Hero<'_> {
         }
     }
 
-    /// A Psyker has no plain blow; a well is its nearest.
+    /// The Focus a Psyker sends for a plain blow.
+    fn sent(&self) -> String {
+        let foci = self.me.statuses.iter().filter_map(|s| s.strip_prefix("focus:")?.split_once(':'));
+        let held: Vec<&str> = foci.map(|f| f.0).collect();
+        let full = held.len() as i32 >= self.number("focus_slots:");
+        let grinds = |k: &&&str| **k != "temporal_anchor" && skills::target_of(k) == Target::Enemy;
+        match held.iter().find(grinds) {
+            Some(k) if full || held.contains(&"gravity_well") => format!("reinforce:{k}"),
+            _ => "cast:gravity_well".to_string(),
+        }
+    }
+
+    /// A Psyker has no plain blow.
     fn blow(&self, at: Option<String>) -> Orders {
         match (at, self.class) {
             (None, _) => (BattleActionKind::Defend, None, None, None),
-            (at, "psyker") => {
-                let op = if self.number("focus:gravity_well:") > 0 { "reinforce" } else { "cast" };
-                (BattleActionKind::Skill, Some(format!("{op}:gravity_well")), None, at)
-            }
+            (at, "psyker") => (BattleActionKind::Skill, Some(self.sent()), None, at),
             (Some(at), _) => self.attack(&at),
         }
     }
@@ -1420,9 +1429,7 @@ fn harness_answers(h: &Hero, heard: Heard, order: Orders, mine: &[Combatant], fo
         Heard::Asked(Answer::StrikeTheTaken) => h.blow(wearing(mine, trials::MARK_TOKEN)),
         Heard::Asked(Answer::StrikeTheBare) if strikes => h.blow(wearing(foes, trials::BARE_TOKEN)),
         Heard::Asked(Answer::HoldFire) if strikes => guard,
-        Heard::Asked(Answer::NoSkills) if order.0 == BattleActionKind::Skill => {
-            if h.class == "psyker" || h.has("dread") { guard } else { (BattleActionKind::Attack, None, None, order.3) }
-        }
+        Heard::Asked(Answer::Hush) if order.0 != BattleActionKind::Item => guard,
         _ => order,
     }
 }
@@ -1477,7 +1484,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
     let mend = |line: f64| (share(worst) < line).then(|| h.mend(worst, false)).flatten();
     let rescue = fading(worst)
         .then(|| {
-            let hush = heard == Heard::Asked(Answer::NoSkills);
+            let hush = heard == Heard::Asked(Answer::Hush);
             (!hush).then(|| h.mend(worst, false)).flatten().or_else(|| salve(1.0))
         })
         .flatten();
@@ -1487,10 +1494,9 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         Heard::Asked(Answer::HoldFire) => {
             Some(raise().or_else(|| mend(0.9)).or_else(|| salve(0.5)).unwrap_or(guard.clone()))
         }
-        Heard::Asked(Answer::NoSkills) => {
+        Heard::Asked(Answer::Hush) => {
             let salts = down.and_then(|c| h.drink(&["waking_salt", "quintessence"], c));
-            let blow = if h.class == "psyker" { guard.clone() } else { h.attack(&the_boss.combatant_id) };
-            Some(salts.or_else(|| salve(0.35)).unwrap_or(blow))
+            Some(salts.or_else(|| salve(0.35)).unwrap_or(guard.clone()))
         }
         Heard::Asked(Answer::StrikeTheTaken) => Some(h.blow(wearing(mine, trials::MARK_TOKEN))),
         // A heal would spend the guard it struck out of.
@@ -1498,6 +1504,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         Heard::Asked(a) => Some(raise().or_else(|| mend(0.35)).or_else(|| salve(0.25)).unwrap_or_else(|| match a {
             Answer::StrikeTheBare => h.blow(wearing(foes, trials::BARE_TOKEN)),
             Answer::StrikeTheBody => match foes.iter().find(body) {
+                Some(b) if h.class == "psyker" => h.blow(Some(b.combatant_id.clone())),
                 Some(b) => h.kit_of(&b.combatant_id, &[Target::Enemy]),
                 None => h.kit(&the_boss.combatant_id),
             },

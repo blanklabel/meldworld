@@ -89,6 +89,15 @@ impl Order<'_> {
         }
     }
 
+    /// A draught and a guard do not.
+    fn sounds(&self, psyker: bool) -> bool {
+        match self.action {
+            BattleActionKind::Attack | BattleActionKind::Skill => true,
+            BattleActionKind::Item => self.strikes(psyker, ""),
+            _ => false,
+        }
+    }
+
     /// The one enemy it is aimed at.
     fn aim(&self, psyker: bool) -> Option<&str> {
         use meld_proto::skills::{target_of, Target};
@@ -189,15 +198,27 @@ impl Battle {
         } else if self.fighters[i].kind == CombatantKind::Player {
             1.0 + t.tune.grudge_wrath * held
         } else if let Some(o) = open.filter(|o| o.bodies.contains(&i)) {
-            match (o.row.watch.bodies_are_proof(), self.sweeping()) {
-                (true, _) => 0.0,
-                (false, true) => t.tune.body_splash_mult,
-                (false, false) => 1.0,
+            if o.row.watch.bodies_are_proof() || self.focused_elsewhere(i) {
+                0.0
+            } else if self.sweeping() {
+                t.tune.body_splash_mult
+            } else {
+                1.0
             }
         } else {
             1.0
         };
         mult * rage
+    }
+
+    /// A Focus held on something else grinds a body down unasked.
+    fn focused_elsewhere(&self, body: usize) -> bool {
+        let Some(f) = self.active_actor.map(|a| &self.fighters[a]).filter(|f| f.focus_max > 0) else {
+            return false;
+        };
+        let on = Some(&self.fighters[body].combatant_id);
+        let kind = self.active_skill.as_deref().map(|k| k.rsplit(':').next().unwrap_or(k));
+        !f.foci.iter().any(|x| Some(x.kind.as_str()) == kind && x.target_id.as_ref() == on)
     }
 
     fn sweeping(&self) -> bool {
@@ -321,12 +342,12 @@ impl Battle {
             Watch::Breath => f64::from(landed && strikes && early),
             Watch::Marked => f64::from(guards && mark == Some(i)),
             Watch::Guards => f64::from(guards),
-            Watch::Timing => f64::from(landed && !early),
-            Watch::Brace | Watch::Body | Watch::RefrainStrikes | Watch::RefrainSkills => 0.0,
+            Watch::Timing => f64::from(landed && strikes && !early),
+            Watch::Brace | Watch::Body | Watch::RefrainStrikes | Watch::Silence => 0.0,
         };
         let offends = match watch {
             Watch::RefrainStrikes => strikes,
-            Watch::RefrainSkills => order.ability(psyker).is_some(),
+            Watch::Silence => order.sounds(psyker),
             Watch::Timing => early && strikes,
             _ => false,
         };
@@ -472,7 +493,7 @@ impl Battle {
             Watch::Marked => tune.marked_window_ticks,
             Watch::Plates => tune.plates_window_ticks,
             Watch::Wake => tune.wake_window_ticks,
-            Watch::RefrainStrikes | Watch::RefrainSkills => tune.refrain_window_ticks,
+            Watch::RefrainStrikes | Watch::Silence => tune.refrain_window_ticks,
             Watch::Timing => tune.fold_ticks + tune.crack_ticks,
             Watch::Breath => tune.breath_draw_ticks + tune.breath_hold_ticks,
             _ => tune.window_ticks,
@@ -611,7 +632,7 @@ impl Battle {
                 let f = &self.fighters[*b];
                 !f.alive || f.fade.is_some()
             }),
-            Watch::RefrainStrikes | Watch::RefrainSkills => over && o.offences.is_empty(),
+            Watch::RefrainStrikes | Watch::Silence => over && o.offences.is_empty(),
             Watch::Timing => {
                 let need = o.need.min((standing * t.tune.crack_blows_per_hero).ceil());
                 o.done >= need + o.tighter(&t.tune)
@@ -829,7 +850,7 @@ impl Battle {
                 w if w.runs_to_the_end() => None,
                 Watch::Marked | Watch::Wake | Watch::Brace => Some((to_go(o.done, need).0, None)),
                 Watch::Bare | Watch::Breath | Watch::Guards | Watch::Timing => Some(to_go(o.done, need)),
-                Watch::RefrainStrikes | Watch::RefrainSkills => None,
+                Watch::RefrainStrikes | Watch::Silence => None,
             };
             if let Some((share, count)) = left {
                 let share = share.clamp(0.0, 1.0);
@@ -1447,17 +1468,45 @@ mod tests {
     }
 
     #[test]
-    fn a_sermon_charges_only_who_spoke_and_allows_a_plain_attack() {
+    fn a_sermon_charges_whoever_makes_a_sound_and_nobody_else() {
         let b = balance();
-        let mut battle = facing("hollowbishop", party(2), &b);
+        for (action, skill) in [
+            (BattleActionKind::Attack, None),
+            (BattleActionKind::Skill, Some("trailblaze")),
+        ] {
+            let mut battle = facing("hollowbishop", party(2), &b);
+            battle.tick();
+            battle.fighters[1].class_key = "explorer".into();
+            defend(&mut battle, "h0");
+            order(&mut battle, "h1", action, skill, Some("boss"));
+            assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1, "{action:?}");
+            assert_eq!(battle.fighters[0].hp, 1000);
+            assert!(battle.fighters[1].hp < 1000);
+        }
+        let mut battle = facing("hollowbishop", vec![psyker("h0")], &b);
         battle.tick();
-        strike(&mut battle, "h0");
-        assert!(battle.opened().unwrap().offences.is_empty());
-        battle.fighters[1].class_key = "explorer".into();
-        order(&mut battle, "h1", BattleActionKind::Skill, Some("trailblaze"), Some("boss"));
-        run_out(&mut battle);
-        assert_eq!(battle.fighters[0].hp, 1000);
-        assert!(battle.fighters[1].hp < 1000);
+        order(&mut battle, "h0", BattleActionKind::Skill, Some("hold"), None);
+        assert_eq!(battle.opened().unwrap().offences.len(), 1, "a Hold is heard");
+    }
+
+    #[test]
+    fn a_focus_fells_a_body_only_when_it_is_sent_at_it() {
+        let b = balance();
+        let mut battle = facing("sepulcher", vec![psyker("h0")], &b);
+        let well = Some("cast:gravity_well");
+        order(&mut battle, "h0", BattleActionKind::Skill, well, Some("boss"));
+        let i = at(&battle, "boss");
+        battle.fighters[i].gauge = 1.0;
+        battle.tick();
+        let stone = at(&battle, "boss-body-0");
+        battle.psyker_expansion_at = 1;
+        battle.psyker_expansion_per_level = 1;
+        let whole = battle.fighters[stone].hp;
+        defend(&mut battle, "h0");
+        assert_eq!(battle.fighters[stone].hp, whole, "its Focus spilled over");
+        let more = Some("reinforce:gravity_well");
+        order(&mut battle, "h0", BattleActionKind::Skill, more, Some("boss-body-0"));
+        assert!(battle.fighters[stone].hp < whole);
     }
 
     /// Returns the marked hero.

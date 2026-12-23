@@ -921,7 +921,6 @@ fn blow_at(of: &[&session::Comb], token: &str) -> Order {
 fn answer_trial(me: &session::Comb, party: &[&session::Comb], foes: &[&session::Comb], order: Order) -> Order {
     use meld_proto::skills::{target_of, Target};
     use meld_proto::trials::{answer, Answer, BARE_TOKEN, MARK_TOKEN};
-    let has = |t: &str| me.statuses.iter().any(|s| s == t);
     let strikes = match &order {
         Order::Attack => true,
         Order::Skill(k) => matches!(target_of(k), Target::Enemy | Target::AllEnemies),
@@ -932,11 +931,7 @@ fn answer_trial(me: &session::Comb, party: &[&session::Comb], foes: &[&session::
         Some(Answer::StrikeTheTaken) => blow_at(party, MARK_TOKEN),
         Some(Answer::StrikeTheBare) if strikes => blow_at(foes, BARE_TOKEN),
         Some(Answer::HoldFire) if strikes => Order::Defend,
-        Some(Answer::NoSkills) => match order {
-            Order::Skill(_) | Order::Raise { .. } if me.class == "psyker" || has("dread") => Order::Defend,
-            Order::Skill(_) | Order::Raise { .. } => Order::Attack,
-            other => other,
-        },
+        Some(Answer::Hush) if !matches!(order, Order::Drink { .. }) => Order::Defend,
         _ => order,
     }
 }
@@ -1186,8 +1181,9 @@ mod tests {
             assert!(matches!(facing(Watch::Wake, me(), true, Order::Attack), Order::Defend));
             let woken = facing(Watch::Wake, me(), false, Order::Attack);
             assert!(matches!(woken, Order::Blow(at) if at == "b"), "{class}");
-            let quiet = facing(Watch::RefrainSkills, me(), false, skill("transfuse"));
-            assert!(!matches!(quiet, Order::Skill(_) | Order::Raise { .. }), "{class}");
+            for loud in [skill("transfuse"), Order::Attack] {
+                assert!(matches!(facing(Watch::Silence, me(), false, loud), Order::Defend), "{class}");
+            }
         }
         let mend = facing(Watch::RefrainStrikes, hero("a", "resonant", 9), false, skill("transfuse"));
         assert!(matches!(mend, Order::Skill(_)), "a heal is no strike");
