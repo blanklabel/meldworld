@@ -474,9 +474,13 @@ pub(crate) fn pump_net(
                 spectating,
                 opening,
                 room,
+                room_ms,
             } => {
                 battle.room = room.as_deref().and_then(meld_proto::rooms::room);
                 battle.room_beats = 0;
+                battle.room_left = room_ms as f32 / 1000.0;
+                battle.room_every = battle.room_left;
+                battle.room_struck.clear();
                 battle.battle_id = battle_id;
                 battle.your_ids = your_combatant_ids;
                 battle.monster_combatant = monster_combatant;
@@ -564,8 +568,11 @@ pub(crate) fn pump_net(
                 }
                 hitfx.act_clip.insert(combatant_id, "attack".to_string());
             }
-            ServerMsg::RoomPulse { effects, .. } => {
+            ServerMsg::RoomPulse { effects, next_ms, .. } => {
                 battle.room_beats += 1;
+                battle.room_left = next_ms as f32 / 1000.0;
+                battle.room_every = battle.room_left;
+                battle.room_struck = effects.iter().map(|e| e.target.clone()).collect();
                 for e in effects {
                     if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == e.target) {
                         c.hp = e.hp_after;

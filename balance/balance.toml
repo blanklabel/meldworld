@@ -1498,14 +1498,18 @@ paralysis_break_base = 0.08      # chance per turn before Will
 paralysis_break_per_wll = 0.004  # …plus this per point of Will
 paralysis_break_cap = 0.45       # …never better than this
 
-# ROOMS THAT CHANGE THE FIGHT (DG-55). An acid mist strikes every body on a steady beat, as
-# poison: gear that resists poison answers it, and a slime heals by it.
+# TRAPPED ROOMS (DG-55, DG-59). Some of a delve's floor traps rig the whole room: a fight on
+# that ground is fought inside the trap. Disarming the trap ends it. All [TUNABLE].
 [rooms]
-pulse_every_ms = 3000                # [TUNABLE] one beat of the room
-pulse_share = 0.02                   # [TUNABLE] of an average hero's max HP, a beat: 40% a minute
-mist_chance = 0.12                   # [TUNABLE] a delve pack's ground lies in the mist
-mist_chance_drinker = 0.60           # [TUNABLE] the same, for a pack holding something that heals by it
-mist_radius = 7.0                    # [TUNABLE] cells from the pack's spawn
+rigged_chance = 0.35                 # of a trap whose kind can rig a room, that it has
+reach = 7.0                          # cells from the trap that are its ground
+acid_every_ms = 2000                 # Acid Mist: everyone loses `acid_hp`, as poison
+acid_hp = 1                          # flat on purpose (owner's call)
+dart_every_ms = 5000                 # Poison Darts: one body at random, `dart_hp` and poison
+dart_hp = 1
+blast_every_ms = 60000               # Furnace: a share of everyone's max HP, as fire
+blast_share = 0.35
+crush_after_ms = 120000              # Crushing Walls: every hero dies
 
 [armor_resist]
 step = 0.03

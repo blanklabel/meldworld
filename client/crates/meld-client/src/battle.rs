@@ -2998,13 +2998,6 @@ pub(crate) fn style_command_menu(
     }
 }
 
-/// A labelled meter (HP or gauge): a bordered track with a proportional fill.
-/// Lighten a colour toward white by `f` (>1 brightens), clamped for the sRGB UI.
-pub(crate) fn lighten(c: Color, f: f32) -> Color {
-    let s = c.to_srgba();
-    Color::srgb((s.red * f).min(1.0), (s.green * f).min(1.0), (s.blue * f).min(1.0))
-}
-
 /// Linear blend from `a` to `b` by `t` (0→a, 1→b), in sRGB — for quick UI fades.
 pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     let (a, b, t) = (a.to_srgba(), b.to_srgba(), t.clamp(0.0, 1.0));
@@ -3013,95 +3006,6 @@ pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
         a.green + (b.green - a.green) * t,
         a.blue + (b.blue - a.blue) * t,
     )
-}
-
-/// A stat bar with a bit of depth: a rounded, inset dark track holding a rounded
-/// fill that carries a lighter top sheen (reads glossy/3D rather than a flat block).
-pub(crate) fn meter(parent: &mut ChildSpawnerCommands, frac: f32, height: f32, fill: Color) {
-    parent
-        .spawn((
-            Node {
-                border_radius: BorderRadius::all(Val::Px(3.0)),
-                width: Val::Percent(100.0),
-                height: Val::Px(height),
-                border: UiRect::all(Val::Px(1.0)),
-                overflow: Overflow::clip(), // keep the rounded fill inside the track
-                ..default()
-            },
-            BorderColor::all(Color::srgb(0.35, 0.4, 0.55)),
-            BackgroundColor(Color::srgb(0.07, 0.08, 0.12)),
-        ))
-        .with_children(|t| {
-            t.spawn((
-                Node {
-                    border_radius: BorderRadius::all(Val::Px(2.0)),
-                    width: Val::Percent((frac * 100.0).clamp(0.0, 100.0)),
-                    height: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-                BackgroundColor(fill),
-            ))
-            .with_children(|f| {
-                // Top sheen: a lighter band across the upper half → a rounded highlight.
-                f.spawn((
-                    Node {
-                        border_radius: BorderRadius::all(Val::Px(2.0)),
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(45.0),
-                        ..default()
-                    },
-                    BackgroundColor(lighten(fill, 1.45)),
-                ));
-            });
-        });
-}
-
-/// A [`meter`] with a `label` (e.g. "32/40") centred *inside* the bar — saves a
-/// line vs a separate HP text row. The fill is absolutely positioned so it doesn't
-/// shove the label off-centre, and the label draws on top.
-pub(crate) fn meter_labeled(parent: &mut ChildSpawnerCommands, frac: f32, height: f32, fill: Color, label: String) {
-    parent
-        .spawn((
-            Node {
-                border_radius: BorderRadius::all(Val::Px(3.0)),
-                width: Val::Percent(100.0),
-                height: Val::Px(height),
-                border: UiRect::all(Val::Px(1.0)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            BorderColor::all(Color::srgb(0.35, 0.4, 0.55)),
-            BackgroundColor(Color::srgb(0.07, 0.08, 0.12)),
-        ))
-        .with_children(|t| {
-            // Fill: absolute so the centred label stays centred over the whole track.
-            t.spawn((
-                Node {
-                    border_radius: BorderRadius::all(Val::Px(2.0)),
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    bottom: Val::Px(0.0),
-                    width: Val::Percent((frac * 100.0).clamp(0.0, 100.0)),
-                    ..default()
-                },
-                BackgroundColor(fill),
-            ));
-            // Label on top (later sibling renders above the fill).
-            t.spawn((
-                Text::new(label),
-                TextFont { font_size: FontSize::Px((height - 3.0).max(10.0)), ..default() },
-                TextColor(Color::srgb(0.97, 0.99, 1.0)),
-            ));
-        });
-}
-
-/// True if a combatant was hit within the last [`BattleFeel::flash_ttl`] seconds.
-pub(crate) fn flashing(hitfx: &HitFx, feel: &BattleFeel, id: &str) -> bool {
-    hitfx.items.iter().any(|h| h.target == id && h.age < feel.flash_ttl)
 }
 
 /// Immediate-mode enemy HUD: a compact name + HP bar floated in screen space
@@ -3681,7 +3585,6 @@ pub(crate) fn render_status_icons(
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
     actors_moved: Query<(), (With<BattleActor>, Changed<GlobalTransform>)>,
     words: Res<crate::boss_words::BossWords>,
-    panel: Res<AllyPanel>,
     mut last_phase: Local<(usize, bool)>,
 ) {
     // Which effect shows this instant when a combatant carries several (1.5 s each).
@@ -3702,7 +3605,6 @@ pub(crate) fn render_status_icons(
     }
     let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
     let bar = crate::turn_order::bar_bottom(&battle);
-    let roof = bar.max(panel.bottom);
     commands
         .spawn((
             StatusIconLayer,
@@ -3742,8 +3644,7 @@ pub(crate) fn render_status_icons(
                 } else {
                     head - Vec2::new(row_w * 0.5, STATUS_BADGE + 6.0)
                 };
-                let over = if actor.class.is_empty() { roof } else { bar };
-                let at = if at.y < over {
+                let at = if at.y < bar {
                     let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * 1.2) else { continue };
                     beside - Vec2::new(row_w + STATUS_BADGE * 1.4, STATUS_BADGE * 0.5)
                 } else {
@@ -3793,251 +3694,6 @@ pub(crate) fn render_status_icons(
                     }
                 });
             }
-        });
-}
-
-/// Collapse state for the single ally box (toggled by its header button).
-#[derive(Resource, Default)]
-pub(crate) struct AllyPanel {
-    collapsed: bool,
-    /// Logical pixels, 0 with nobody else in the fight.
-    pub(crate) bottom: f32,
-}
-
-/// Marker on the ally box's collapse/expand header button.
-#[derive(Component)]
-pub(crate) struct AllyCollapseBtn;
-
-/// Flip [`AllyPanel::collapsed`] when the ally box header is clicked.
-pub(crate) fn ally_collapse_click(
-    mut panel: ResMut<AllyPanel>,
-    btn: Query<(), (With<AllyCollapseBtn>, Added<Pressed>)>,
-) {
-    if !btn.is_empty() {
-        panel.collapsed = !panel.collapsed;
-    }
-}
-
-pub(crate) fn measure_ally_panel(
-    battle: Res<BattleData>,
-    mut panel: ResMut<AllyPanel>,
-    strips: Query<&ComputedNode, With<AllyPartyStrips>>,
-) {
-    let bottom = match strips.iter().next() {
-        // Rebuilt this frame and not laid out yet.
-        Some(n) if n.size().y <= 0.0 => return,
-        Some(n) => crate::turn_order::bar_bottom(&battle) + n.size().y * n.inverse_scale_factor(),
-        None => 0.0,
-    };
-    if (panel.bottom - bottom).abs() > 0.5 {
-        panel.bottom = bottom;
-    }
-}
-
-/// Immediate-mode ally box: EVERY other player's party lives in ONE glass panel
-/// flush to the top of the screen (co-op status without eating the edges). Grouped
-/// by owner; each party is a labelled column of slim cells. Collapsible via its
-/// header so it can be tucked away to a thin bar.
-pub(crate) fn render_ally_parties(
-    mut commands: Commands,
-    battle: Res<BattleData>,
-    hitfx: Res<HitFx>,
-    feel: Res<BattleFeel>,
-    panel: Res<AllyPanel>,
-    report: Res<LootReport>,
-    levelup: Res<LevelUpQueue>,
-    existing: Query<Entity, With<AllyPartyStrips>>,
-) {
-    // Rebuild on change, not on frame — see `render_enemy_panel`.
-    if !(existing.is_empty()
-        || battle.is_changed()
-        || hitfx.is_changed()
-        || feel.is_changed()
-        || panel.is_changed()
-        || report.is_changed()
-        || levelup.is_changed())
-    {
-        return;
-    }
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-    if results_showing(&report, &levelup) {
-        return;
-    }
-    // Group joined heroes by owner, preserving first-seen order for a stable layout.
-    let mut order: Vec<String> = Vec::new();
-    let mut parties: HashMap<String, Vec<&CombatantView>> = HashMap::new();
-    for c in battle.combatants.iter() {
-        if !c.is_player || battle.your_ids.contains(&c.id) {
-            continue;
-        }
-        let owner = c.player_id.clone().unwrap_or_else(|| c.id.clone());
-        if !parties.contains_key(&owner) {
-            order.push(owner.clone());
-        }
-        parties.entry(owner).or_default().push(c);
-    }
-    if order.is_empty() {
-        return;
-    }
-    let collapsed = panel.collapsed;
-    commands
-        .spawn((
-            AllyPartyStrips,
-            Node {
-                border_radius: BorderRadius {
-                                top_left: Val::Px(0.0).into(),
-                                top_right: Val::Px(0.0).into(),
-                                bottom_left: Val::Px(12.0).into(),
-                                bottom_right: Val::Px(12.0).into(),
-                            },
-                position_type: PositionType::Absolute,
-                // UNDER the charging line, which owns the top of the battle screen. Asked
-                // rather than hard-coded: the bar grows a rail the moment somebody else's
-                // heroes join, which is exactly when this panel exists at all — so a
-                // constant here would be correct in a solo fight and wrong in every co-op
-                // one, where the two drew straight through each other.
-                top: Val::Px(crate::turn_order::bar_bottom(&battle)),
-                left: Val::Px(0.0),
-                right: Val::Px(0.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(4.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            BorderColor::all(glass::EDGE_SOFT),
-            BackgroundColor(glass::GLASS_THIN),
-            // Flat top edge (against the screen), rounded bottom.
-        ))
-        .with_children(|box_| {
-            // Header: "Allies (N)" + a clickable collapse/expand toggle.
-            box_.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(10.0),
-                ..default()
-            })
-            .with_children(|hdr| {
-                hdr.spawn((
-                    Text::new(format!("Allies ({})", order.len())),
-                    TextFont { font_size: FontSize::Px(13.0), ..default() },
-                    TextColor(Color::srgb(0.72, 0.85, 1.0)),
-                ));
-                hdr.spawn((
-                    Button,
-                    AllyCollapseBtn,
-                    Node {
-                        border_radius: BorderRadius::all(Val::Px(5.0)),
-                        padding: UiRect::axes(Val::Px(7.0), Val::Px(1.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(glass::EDGE_SOFT),
-                    BackgroundColor(glass::GLASS_THIN),
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(if collapsed { "[+]" } else { "[-]" }),
-                        TextFont { font_size: FontSize::Px(13.0), ..default() },
-                        TextColor(Color::srgb(0.85, 0.9, 1.0)),
-                    ));
-                });
-            });
-            if collapsed {
-                return;
-            }
-            // Body: each party a column (name + its heroes in a row), side by side.
-            box_.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(14.0),
-                ..default()
-            })
-            .with_children(|row| {
-                for owner in &order {
-                    let heroes = &parties[owner];
-                    let label = heroes
-                        .iter()
-                        .find_map(|c| (!c.name.is_empty() && c.name != "Hero").then(|| c.name.clone()))
-                        .map(|n| format!("{n}'s party"))
-                        .unwrap_or_else(|| "Allied party".to_string());
-                    row.spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: Val::Px(3.0),
-                        ..default()
-                    })
-                    .with_children(|col| {
-                        col.spawn((
-                            Text::new(label),
-                            TextFont { font_size: FontSize::Px(12.0), ..default() },
-                            TextColor(Color::srgb(0.7, 0.82, 1.0)),
-                        ));
-                        col.spawn(Node {
-                            flex_direction: FlexDirection::Row,
-                            column_gap: Val::Px(6.0),
-                            ..default()
-                        })
-                        .with_children(|cells| {
-                            for c in heroes.iter() {
-                                ally_cell(cells, &hitfx, &feel, c);
-                            }
-                        });
-                    });
-                }
-            });
-        });
-}
-
-/// A compact read-only status cell for one joined ally hero: name (+ HP number
-/// inside its bar) and a slim ATB gauge. Kept narrow so a full co-op board fits in
-/// the single top ally box.
-pub(crate) fn ally_cell(
-    parent: &mut ChildSpawnerCommands,
-    hitfx: &HitFx,
-    feel: &BattleFeel,
-    c: &CombatantView,
-) {
-    let hp_frac = c.hp as f32 / c.max_hp.max(1) as f32;
-    let gauge = c.gauge.clamp(0.0, 1.0) as f32;
-    let hurt = flashing(hitfx, feel, &c.id);
-    let name = if !c.name.is_empty() && c.name != "Hero" {
-        c.name.clone()
-    } else {
-        "Hero".to_string()
-    };
-    parent
-        .spawn((
-            Node {
-                border_radius: BorderRadius::all(Val::Px(7.0)),
-                width: Val::Px(112.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(2.0),
-                padding: UiRect::all(Val::Px(4.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            BorderColor::all(glass::EDGE_SOFT),
-            BackgroundColor(if hurt {
-                Color::srgba(0.4, 0.12, 0.14, 0.5)
-            } else {
-                Color::srgba(0.09, 0.12, 0.22, 0.4)
-            }),
-        ))
-        .with_children(|cell| {
-            cell.spawn((
-                Text::new(name),
-                TextFont { font_size: FontSize::Px(13.0), ..default() },
-                TextColor(if c.hp == 0 {
-                    Color::srgb(0.55, 0.55, 0.6)
-                } else {
-                    Color::srgb(0.8, 0.88, 1.0)
-                }),
-            ));
-            meter_labeled(cell, hp_frac, 13.0, Color::srgb(0.35, 0.6, 0.95), format!("{}/{}", c.hp, c.max_hp));
-            meter(cell, gauge, 5.0, Color::srgb(0.4, 0.85, 0.5));
         });
 }
 
@@ -4138,7 +3794,6 @@ pub(crate) fn render_hit_fx(
     existing: Query<Entity, With<HitFxRoot>>,
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
     words: Res<crate::boss_words::BossWords>,
-    panel: Res<AllyPanel>,
 ) {
     // Rebuild on change, not on frame — see `render_enemy_panel`. `HitFx` changes every
     // frame WHILE a number is in the air (it ages), which is exactly when this must redraw.
@@ -4218,7 +3873,6 @@ pub(crate) fn render_hit_fx(
                 };
                 // A creature's never sink to where they would read as a hero's.
                 let floor = if hero { floor } else { floor.min(foot + size * 2.0) };
-                let roof = if hero { roof } else { roof.max(panel.bottom) };
                 let (y, over) = number_start(y0, hit.stack, (roof, floor), feel.number_rise * feel.hit_ttl, feel.stack_step, size * 1.2);
                 left = (left + over * size * 6.6).min(w - wide - 8.0).max(8.0);
                 p.spawn((
@@ -4256,7 +3910,7 @@ pub(crate) fn render_hit_fx(
                         border_radius: BorderRadius::all(Val::Px(6.0)),
                         position_type: PositionType::Absolute,
                         left: Val::Px(w * 0.5 - 90.0),
-                        top: Val::Px(h * 0.12 + i as f32 * 34.0),
+                        top: Val::Px((h * 0.12).max(bar + 6.0) + i as f32 * 34.0),
                         padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                         border: UiRect::all(Val::Px(2.0)),
                         ..default()

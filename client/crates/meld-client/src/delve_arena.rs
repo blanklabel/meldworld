@@ -12,7 +12,7 @@ use crate::delve_walls::{flicker, Flame, WallKit, FLAME_FPS, FLAME_FRAMES, TORCH
 use crate::world_render::{DungeonSceneRes, WorldAssets};
 use crate::BattleData;
 
-const TALL: f32 = 2.6;
+pub(crate) const TALL: f32 = 2.6;
 /// The wall behind the camera, low enough to see over when it pulls back.
 const LOW: f32 = 0.55;
 pub(crate) const BACK: i32 = -9;
