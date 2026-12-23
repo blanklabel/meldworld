@@ -648,6 +648,7 @@ impl Fighter {
         self.adrenaline.hash(&mut h);
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
+        self.surrounded.hash(&mut h);
         self.condition().hash(&mut h);
         self.fading().hash(&mut h);
         self.snared_turns.hash(&mut h);
@@ -13937,10 +13938,11 @@ mod grouping_and_cover {
         before - hp_of(b, target)
     }
 
-    fn says_surrounded(b: &Battle, id: &str) -> bool {
-        let (heroes, foes) = b.wire_combatants();
-        let c = heroes.into_iter().chain(foes).find(|c| c.combatant_id == id).unwrap();
-        c.statuses.iter().any(|s| s == meld_proto::statuses::SURROUNDED)
+    /// Read from what every tick sends, which is only rebuilt when something in it changed.
+    fn says_surrounded(b: &mut Battle, id: &str) -> bool {
+        b.tick();
+        let mut views = b.gauge_views();
+        views.find(|v| v.0 == id).unwrap().3.iter().any(|s| s == meld_proto::statuses::SURROUNDED)
     }
 
     /// However hard one party hits, it stands on one side.
@@ -13948,17 +13950,17 @@ mod grouping_and_cover {
     fn two_parties_strip_a_packs_back_row_until_one_of_them_is_down() {
         let mut b = arena(vec![hero("a", "p1"), hero("b", "p1")], vec![foe("rear", 0, true)]);
         let covered = lost_to(&mut b, "a", "rear");
-        assert!(covered < 100 && lost_to(&mut b, "b", "rear") == covered && !says_surrounded(&b, "rear"));
+        assert!(covered < 100 && lost_to(&mut b, "b", "rear") == covered && !says_surrounded(&mut b, "rear"));
 
         b.join(vec![hero("c", "p2")]);
         assert_eq!(lost_to(&mut b, "a", "rear"), 100);
-        assert!(says_surrounded(&b, "rear") && !says_surrounded(&b, "a"));
+        assert!(says_surrounded(&mut b, "rear") && !says_surrounded(&mut b, "a"));
 
         let c = b.idx("c").unwrap();
         b.fall(c);
         b.tick();
         assert_eq!(lost_to(&mut b, "a", "rear"), covered);
-        assert!(!says_surrounded(&b, "rear"));
+        assert!(!says_surrounded(&mut b, "rear"));
     }
 
     #[test]
@@ -13968,13 +13970,13 @@ mod grouping_and_cover {
         (caster.hp, caster.max_hp) = (10_000, 10_000);
         let mut b = arena(vec![hero("tank", "p1"), caster], vec![foe("m", 0, false)]);
         let covered = lost_to(&mut b, "m", "caster");
-        assert!(covered < 100 && !says_surrounded(&b, "caster"));
+        assert!(covered < 100 && !says_surrounded(&mut b, "caster"));
 
         let mut late = foe("late", 1, false);
         late.front = 1;
         b.join(vec![late]);
         assert_eq!(lost_to(&mut b, "m", "caster"), 100);
-        assert!(says_surrounded(&b, "caster") && !says_surrounded(&b, "m"));
+        assert!(says_surrounded(&mut b, "caster") && !says_surrounded(&mut b, "m"));
 
         let late = b.idx("late").unwrap();
         b.fall(late);
