@@ -145,7 +145,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var col = mix(LOSS, life, green);
     // BELOW ZERO IT FILLS WITH DEATH: black, burning red at its leading end, until the whole of
     // it is red and the body is gone.
-    let burn = mix(pow(clamp(d / max(fill, 0.02), 0.0, 1.0), 1.6), 1.0, fill * fill);
+    let burn = pow(mix(clamp(d / max(fill, 0.02), 0.0, 1.0), 1.0, fill * fill * fill), 2.4);
     col = mix(col, mix(vec3<f32>(0.012, 0.0, 0.008), life, burn), dying);
     col = col * (1.05 + 0.45 * lambert + 0.20 * crest);
     // A bright meniscus where the liquid meets the glass, lifted by the wave passing under it.

@@ -446,7 +446,8 @@ pub(crate) fn mock_fading(
         "saved" => ("h4", true),
         _ => ("h4", false),
     };
-    let now = time.elapsed_secs() % (FADE + 2.0);
+    let clock = time.elapsed_secs() % (FADE + 2.0);
+    let now = crate::flags::fading_held().unwrap_or(clock);
     let crossed = |at: f32| *was < at && now >= at;
     let Some(c) = battle.combatants.iter_mut().find(|c| c.id == id) else { return };
     c.statuses.retain(|s| !s.starts_with("fading:"));
