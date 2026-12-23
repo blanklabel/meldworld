@@ -69,20 +69,24 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **gloamhound** | `Body`: kill two shades, from Injured | Acts | yes | 18% to all |
 | **rustfang** | `Plates`: every hero's plate up at once | Acts | yes | 18% to all |
 | **choirmother** | `Wake`: a friend's blow on the hero she took | Channel | yes | She heals 8% |
-| **pyrewarden** | `RefrainStrikes`: do not strike it | Channel | yes | 12% to all per strike, to 35% |
+| **pyrewarden** | `RefrainStrikes`: do not strike it, and guard once | Channel | yes | 12% to all per strike, and per hero who never guarded, to 35% |
 | **sepulcher** | `Body`: break the headstone | Acts | yes | 8% to the held hero each boss turn, then 18% |
 | **hollowbishop** | `Silence`: no blow, no skill, nothing thrown | Channel | | 12% per sound to whoever made it, to 35% |
 | **ironmaw** | `Brace`: strike while the held hero guards | Acts | yes | 8% to the held hero each boss turn, then 40% |
-| **weepingcolossus** | `Timing`: strike when the light shows | Channel | while shut | 18% to all |
+| **weepingcolossus** | `Timing`: guard while it is shut, strike when the light shows | Channel | while shut | 18% to all |
 | **miredrowned** | `Guards`: one Defend a hero | Acts | | 18% to all |
 | **ashenleviathan** | `Bare`: strike the one bare scale of three | Channel | yes | 18% to all |
 | **ashenleviathan**, Injured | `Breath`: strike, then all guard | Channel | | 18% to each, 6% if guarding |
 
 Costs are the first miss of a fight.
 
+**The fire** wants no strikes, and one guard from every hero who takes a turn while it burns, whatever
+else they do with their other turns. A hero who had no turn owes none. Holding back used to be
+enough, and a party of healers did that without reading anything.
+
 **The colossus** folds shut for seven seconds and then cracks open for seven. A blow while it is
-shut is halved and makes it ask for two more; blows while it is open crack it, and it takes half
-as many as there are heroes. Cracked, it lies helpless for what is left of the window, so the
+shut is halved and makes it ask for two more; blows while it is open crack it, if the
+hero strikes straight out of a guard, and it takes half as many as there are heroes. Cracked, it lies helpless for what is left of the window, so the
 party that waited and then all struck at once gets the longest opening.
 
 **Rustfang's plates** open only to a blow from a hero who guarded on the turn before; any other blow
@@ -257,11 +261,11 @@ An arena is a look and an approach. Nothing in a fight has a position, so it cha
 *The tables here were played before a hero struck down faded instead of falling (DG-46), which
 makes every fight somewhat more forgiving.*
 
-***Rustfang, Choirmother, ironmaw, the leviathan and the Hollow Bishop predate DG-56**, which gave the
-first four new moves and made the sermon forbid every sound. Read nothing about those five from
-these tables, nor from [Played](#played). The same change fixed a hero whose gauge was drained
-while it waited for its order and who then never acted again; Choirmother and any boss that drains
-gauges were easier or harder for it. The *misses* player is gone: `ignores` answers nothing now.*
+***Seven bosses' moves changed in DG-56**: Rustfang, Choirmother, pyrewarden, the Hollow Bishop, ironmaw,
+the colossus and the leviathan. Read nothing about them from [Before DG-56](#before-dg-56) or
+[Played](#played). The same change fixed a hero whose gauge was drained while it waited for its order
+and who then never acted again, so any boss that drains gauges was easier or harder for it. The *misses*
+player is gone: `ignores` answers nothing now.*
 
 ### Auto-battle
 
@@ -277,18 +281,16 @@ because their fights run differently):
 | gloamhound | 0 of 372 | 1,337 of 1,410 |
 | rustfang | 0 of 1,891 | 5,015 of 5,020 |
 | choirmother | 0 of 15,295 | 10,316 of 10,316 |
-| pyrewarden | 459 of 3,452 | 5,433 of 5,433 |
+| pyrewarden | 0 of 3,354 | 5,427 of 5,427 |
 | sepulcher | 0 of 1,593 | 3,515 of 4,182 |
 | hollowbishop | 0 of 3,416 | 6,004 of 6,004 |
 | ironmaw | 0 of 654 | 2,332 of 2,463 |
-| weepingcolossus | 217 of 2,083 | 3,025 of 3,068 |
+| weepingcolossus | 0 of 2,137 | 3,162 of 3,162 |
 | miredrowned | 0 of 471 | 3,006 of 3,006 |
 | ashenleviathan | 0 of 2,477 | 3,599 of 3,675 |
 | ashenleviathan's breath | 0 of 600 | 166 of 168 |
 
-Every one the pyrewarden and the colossus let through was a party of nothing but Resonants, or a lone
-Resonant or Psyker, about one time in three: they were healing or holding, and leaving the boss alone is what those
-two want. The test allows those parties half and everybody else one in twenty. The misses among
+`auto_battle_does_not_answer_a_boss_s_move` allows none, for any party. The misses among
 *Answers* are nearly all four Resonants, who cannot break a headstone or force the jaws in time.
 
 ### Before DG-56
@@ -437,27 +439,26 @@ order a second, the healing potions a run carries. 120 fights a cell, over three
 Psyker), begun at full HP. *Learns* here ignores the first time it meets each move. Percent won,
 then percent of the party's HP the fight cost:
 
-| Boss | Answers | Learns | Ignores | Misses |
-|---|---|---|---|---|
-| gloamhound, depth 2 | 100 / 16 | 100 / 21 | 82 / 36 | - |
-| rustfang, depth 2 | 100 / 8 | 100 / 8 | 100 / 9 | 12 / 96 |
-| gloamhound, depth 4 | 92 / 25 | 84 / 34 | 52 / 63 | - |
-| rustfang, depth 4 | 100 / 14 | 100 / 13 | 100 / 8 | 2 / 99 |
-| choirmother, depth 4 | 99 / 8 | 100 / 8 | 100 / 5 | 33 / 70 |
-| pyrewarden, depth 4 | 100 / 4 | 100 / 8 | 2 / 99 | - |
-| choirmother, depth 6 | 97 / 14 | 98 / 8 | 98 / 8 | 32 / 68 |
-| pyrewarden, depth 6 | 100 / 9 | 100 / 5 | 0 / 100 | - |
-| sepulcher, depth 6 | 100 / 9 | 100 / 14 | 44 / 67 | - |
-| hollowbishop, depth 6 | 100 / 23 | 100 / 22 | 38 / 73 | - |
-| sepulcher, depth 8 | 100 / 10 | 98 / 16 | 42 / 66 | - |
-| hollowbishop, depth 8 | 100 / 21 | 100 / 23 | 31 / 81 | - |
-| ironmaw, depth 8 | 100 / 27 | 99 / 30 | 100 / 29 | 32 / 79 |
-| weepingcolossus, depth 8 | 100 / 14 | 100 / 10 | 44 / 61 | - |
-| miredrowned, depth 8 | 97 / 40 | 93 / 51 | 60 / 63 | - |
-| ashenleviathan, depth 10 | 95 / 27 | 97 / 27 | 100 / 15 | 2 / 99 |
+| Boss | Answers | Learns | Ignores |
+|---|---|---|---|
+| gloamhound, depth 2 | 100 / 16 | 100 / 21 | 82 / 36 |
+| rustfang, depth 2 | 100 / 6 | 100 / 24 | 45 / 70 |
+| gloamhound, depth 4 | 92 / 25 | 84 / 34 | 52 / 63 |
+| rustfang, depth 4 | 100 / 11 | 100 / 14 | 50 / 61 |
+| choirmother, depth 4 | 100 / 6 | 100 / 7 | 4 / 91 |
+| pyrewarden, depth 4 | 100 / 5 | 100 / 6 | 4 / 94 |
+| choirmother, depth 6 | 99 / 8 | 100 / 5 | 30 / 72 |
+| pyrewarden, depth 6 | 100 / 2 | 100 / 3 | 1 / 92 |
+| sepulcher, depth 6 | 100 / 9 | 100 / 14 | 44 / 67 |
+| hollowbishop, depth 6 | 100 / 25 | 100 / 23 | 36 / 74 |
+| sepulcher, depth 8 | 100 / 10 | 98 / 16 | 42 / 66 |
+| hollowbishop, depth 8 | 100 / 21 | 100 / 24 | 30 / 78 |
+| ironmaw, depth 8 | 100 / 32 | 100 / 46 | 85 / 57 |
+| weepingcolossus, depth 8 | 100 / 15 | 100 / 14 | 55 / 60 |
+| miredrowned, depth 8 | 97 / 40 | 93 / 51 | 60 / 63 |
+| ashenleviathan, depth 10 | 100 / 3 | 100 / 2 | 0 / 78 |
 
-Rustfang, Choirmother, ironmaw and the leviathan then asked to be struck, so *ignores*, which goes on
-attacking, answered them. Begun at 90% HP, no win rate moved by more than nine points.
+Gloamhound, sepulcher and miredrowned are from AD-8, the rest from DG-56, at the same sizes. Begun at 90% HP, in AD-8, no win rate moved by more than nine points.
 
 ## Played
 
