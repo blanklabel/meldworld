@@ -5500,6 +5500,8 @@ impl Battle {
                         }
                         let f = &mut self.fighters[t];
                         f.gauge = (f.gauge + delta).clamp(0.0, 1.0);
+                        // Left waiting on a part-full gauge it could neither act nor fill it.
+                        f.awaiting &= f.gauge >= 1.0;
                         effects.push(ResolvedEffect {
                             target_id: f.combatant_id.clone(),
                             kind: EffectKind::StatusApplied,
@@ -11306,6 +11308,33 @@ mod tests {
             .effects
             .iter()
             .any(|e| matches!(e.kind, EffectKind::Damage) && e.amount.unwrap_or(0) > 0));
+    }
+
+    #[test]
+    fn a_hero_drained_while_it_waits_for_its_order_gets_its_turn_back() {
+        let b = balance();
+        let mut m = monster("m1", 5000, 300);
+        let drain = meld_proto::abilities::AbilityEffect {
+            effect_kind: AbilityEffectKind::AtbManipulation,
+            ..dmg_effect(-0.3, DamageType::Mind)
+        };
+        m.abilities = vec![spec_ability(0, vec![drain])];
+        m.abilities[0].cooldown_ticks = 10_000;
+        let mut battle =
+            Battle::new("b".into(), EncounterClass::Standard, vec![player("a", 100)], vec![m], &b, 42);
+        battle.skip_opening();
+        battle.fighters[0].gauge = 1.0;
+        battle.tick();
+        assert!(battle.awaiting_turn("a"));
+        battle.fighters[1].gauge = 1.0;
+        battle.tick();
+        assert!(!battle.awaiting_turn("a"), "nothing was drained");
+        let back = (0..200).any(|_| {
+            battle.fighters[1].gauge = 0.0;
+            battle.tick();
+            battle.awaiting_turn("a")
+        });
+        assert!(back, "it never charges again");
     }
 
     #[test]
