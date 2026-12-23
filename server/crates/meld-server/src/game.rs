@@ -19251,6 +19251,16 @@ mod delve_tests {
     /// Every trap that can rig its room has, or none.
     fn rigged(all: bool) -> (WorldActor, u64) {
         let (mut w, key) = descend();
+        Arc::make_mut(&mut w.balance).rooms.rigged_chance = 1.0;
+        let divisor = w.balance.world_scaling.mlevel_divisor;
+        // Which traps a floor has is drawn, and it may draw none that rig a room.
+        for seed in 1.. {
+            let d = w.dungeons.remove(&key).unwrap().roll(seed, divisor);
+            w.dungeons.insert(key, d);
+            if rigged_ground(&w.dungeons[&key], 0, &w.balance).len() > 1 {
+                break;
+            }
+        }
         Arc::make_mut(&mut w.balance).rooms.rigged_chance = if all { 1.0 } else { 0.0 };
         (w, key)
     }
@@ -19314,9 +19324,11 @@ mod delve_tests {
         let (mut w, key) = rigged(true);
         let (id, ..) = a_pack_in_sight(&w, key);
         let ground = rigged_ground(&w.dungeons[&key], 0, &w.balance);
-        let acid = ground.iter().find(|g| g.2.key == meld_proto::rooms::ACID_MIST).expect("an acid trap");
-        assert!(held_in(&mut w, key, &id, acid.1).is_some());
+        assert!(held_in(&mut w, key, &id, ground[0].1).is_some());
         let battle = w.battles[0].battle_id.clone();
+        let acid = meld_proto::rooms::room(meld_proto::rooms::ACID_MIST).unwrap();
+        let tune = w.balance.rooms.clone();
+        w.battles[0].battle.hold_in(acid, &tune);
         let mut struck = 0;
         for _ in 0..80 {
             let events = w.battle_by_id_mut(&battle).map(|s| s.battle.tick()).unwrap_or_default();

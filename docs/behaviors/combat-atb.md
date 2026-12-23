@@ -113,15 +113,23 @@ It rides `statuses` as `fading:<ms left>`. It is neither an affliction nor a boo
 
 ---
 
-## Rooms that strike everyone (DG-55)
+## Trapped rooms (DG-55, DG-59)
 
-A fight can be held in a room that takes part in it. Each kind is a row of `meld_proto::rooms`; the first is the **acid mist**, which strikes with poison. Its numbers are `[rooms]` in balance. **[TUNABLE]**
+A fight can be held inside a trap, and the trap takes part in it. Each room is a row of `meld_proto::rooms`, and its numbers are `[rooms]` in balance. **[TUNABLE]**
 
-1. Every `pulse_every_ms`, counted from the end of the opening beat, the room strikes **every body in the fight** at once, heroes and creatures. The first strike comes one whole beat in.
-2. The raw damage is `pulse_share` of an **average hero's** max HP, or of the body's own if that is smaller. A boss's own health is never the measure, so waiting cannot win a fight against something huge.
-3. It is damage of the room's element. A resistance, weakness or immunity counts, and a **Barrier** soaks it. A body that **absorbs** the element is healed instead: both oozes absorb poison in every fight, and a bog serpent does at half strength.
-4. It is nobody's blow: it cannot crit, is not softened by `ward`, and sets off no recoil, streak or counter.
-5. It can start a fade and end a fight, on either side. A body already fading is left to its countdown, and a Rift Knight out of the field is not touched.
+| Room | What it does |
+|---|---|
+| **Acid Mist** | Every `acid_every_ms`, `acid_hp` to **every body in the fight**, as poison: 1 HP every 2 seconds |
+| **Poison Darts** | Every `dart_every_ms`, one body at random, hero or creature, loses `dart_hp` and is **poisoned** until cured |
+| **Furnace** | Every `blast_every_ms` (60 s), every body loses `blast_share` of its max HP, as fire |
+| **Crushing Walls** | `crush_after_ms` (2 min) into the fight, **every hero dies**. Creatures do not. |
+
+1. The clock starts when the opening beat ends, and runs through everyone's turns. Heroes who join late join the clock as it stands.
+2. The Furnace and the Crushing Walls **show their clock**. Beating the pack or fleeing before it runs out is the answer to the walls.
+3. The Furnace measures its share against an **average hero** when that is smaller than the body's own health, so waiting cannot win a fight against something huge.
+4. All but the walls are damage of the room's element. A resistance, weakness or immunity counts, and a **Barrier** soaks it. A body that **absorbs** the element is healed instead: both oozes absorb poison in every fight, and a bog serpent does at half strength. A body that poison cannot hurt is not poisoned by a dart.
+5. It is nobody's blow: it cannot crit, is not softened by `ward`, and sets off no recoil, streak or counter.
+6. It can start a fade and end a fight, on either side. A body already fading is left to its countdown, and a Rift Knight out of the field is not touched. The walls are the exception: they kill a hero in either state, outright.
 
 Gauges, turns and orders carry on through a strike.
 

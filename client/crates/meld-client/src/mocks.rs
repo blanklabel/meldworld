@@ -82,7 +82,11 @@ pub(crate) fn mock_battle_setup(
         *scene = crate::world_render::DungeonSceneRes { active: true, delve: true, theme, ..default() };
         crate::world_render::set_ground_flat(true);
     }
-    battle.room = crate::flags::room_flag();
+    if let Some((room, _)) = crate::flags::room_flag() {
+        battle.room = Some(room);
+        battle.room_every = 60.0;
+        battle.room_struck = vec!["h2".into()];
+    }
     // Ability magnitudes normally arrive on `run.party`, resolved from balance, and
     // there is no server here. Canned so the tooltip's second line is screenshottable;
     // `MELD_BATTLE=skills` opens the page it lives on.
@@ -367,6 +371,19 @@ pub(crate) fn mock_battle_opening(
     // ordinary bell, which has its own FIGHT! card since the grace beat otherwise reads as
     // the screen having frozen.
     open.raise(&spec);
+}
+
+/// Runs the clock of the mockup's trapped room, or holds it (`MELD_ROOM`).
+pub(crate) fn mock_room(time: Res<Time>, mut battle: ResMut<BattleData>, mut struck: Local<f32>) {
+    let Some((room, held)) = crate::flags::room_flag().filter(|_| battle_mockup_flag()) else { return };
+    let now = time.elapsed_secs();
+    let left = held.unwrap_or_else(|| (*struck + 3.0 - now).max(0.0));
+    battle.bypass_change_detection().room_left = left;
+    let once = room.act == meld_proto::rooms::Act::Crush && battle.room_beats > 0;
+    if left <= 0.0 && now >= *struck + 3.0 && !once {
+        *struck = now;
+        battle.room_beats += 1;
+    }
 }
 
 /// **DRAIN AND REFILL A RING, SO A CAPTURE CAN CATCH THE LIQUID MOVING.** The static fixture
