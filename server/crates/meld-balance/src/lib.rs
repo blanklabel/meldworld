@@ -1369,6 +1369,12 @@ pub struct WorldGen {
     pub delve_respawn_secs: u64,
     /// A pack does not get up while a player is within this many cells of it.
     pub delve_respawn_clear_tiles: f64,
+    /// Each time a beaten pack has got up again it pays this share of the time before (DG-48).
+    pub delve_return_pay_share: f64,
+    /// Monster levels it gains each time.
+    pub delve_return_levels: u32,
+    /// From this return on it hunts the party from anywhere on its floor. Zero: never.
+    pub delve_return_hunts_from: u32,
     /// How often a running floor clock is restated to the client, in world ticks (DG-13).
     pub floor_goal_sync_ticks: u64,
     /// CANON D27: a drawn escape clock allows this many times the fastest walk to the way

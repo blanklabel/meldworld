@@ -292,9 +292,7 @@ const TRAP_CLEAR_OF_DOOR: usize = 5;
 /// The same round a boss, wide enough for the largest arena.
 const TRAP_CLEAR_OF_BOSS: usize = 13;
 
-/// A delve's traps are all avoidable (DG-47): none where the party arrives, leaves or meets
-/// a boss, and none on, or a step from, the only way to anything. Ordinary dungeons may
-/// still build a corridor out of one.
+/// Delves only: an ordinary dungeon may still build a corridor out of a trap.
 fn traps(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
     if !d.delve {
         return;

@@ -787,6 +787,28 @@ pub struct CreatureLoot {
     pub potion: &'static str,
 }
 
+impl CreatureLoot {
+    /// This haul from a pack that pays `share` of what it first did (DG-48): chits and
+    /// materials cut to it, each other drop kept that often. A share of 1 changes nothing.
+    pub fn at_share(self, share: f64, seed: u64) -> Self {
+        if share >= 1.0 {
+            return self;
+        }
+        let share = share.max(0.0);
+        let mut rng = Rng(seed ^ 0x5EC0_4D71_3E5A_11AD);
+        let mut kept = || rng.unit() < share;
+        let (gear, potion) = (self.gear.filter(|_| kept()), if kept() { self.potion } else { "" });
+        let units = f64::from(self.material_qty) * share;
+        CreatureLoot {
+            chits: (self.chits as f64 * share).round() as i64,
+            material_qty: units.floor() as i32 + i32::from(rng.unit() < units.fract()),
+            gear,
+            potion,
+            ..self
+        }
+    }
+}
+
 /// The playable classes' content keys, matching `meld_run::class_key`'s exact
 /// spelling. Kept as a plain literal list here (rather than depending on meld-run's
 /// `CharacterClass` enum) since this crate only ever needs the strings, to pick which
@@ -14262,6 +14284,24 @@ mod tests {
                 "{key} has a dedicated faucet and must stay out of the shared pool"
             );
         }
+    }
+
+    #[test]
+    fn a_pack_that_got_up_again_drops_its_share_of_everything() {
+        let b = Balance::load_default().unwrap();
+        let full = |s| roll_creature_loot(&b, 600, 3, 1.0, s);
+        let mut sums = [[0.0f64; 4]; 2];
+        for s in 0..4_000u64 {
+            assert_eq!(full(s).at_share(1.0, s), full(s));
+            for (sum, l) in sums.iter_mut().zip([full(s), full(s).at_share(0.5, s)]) {
+                let drops = [l.chits as f64, l.material_qty.into(), l.gear.is_some().into(), (!l.potion.is_empty()).into()];
+                sum.iter_mut().zip(drops).for_each(|(a, d)| *a += d);
+            }
+        }
+        for (all, cut) in sums[0].iter().zip(sums[1]) {
+            assert!(*all > 0.0 && (cut / all - 0.5).abs() < 0.06, "{cut} of {all}");
+        }
+        assert_eq!(full(1).at_share(0.0, 1).material_qty, 0);
     }
 
     /// The potion roll is deliberately on its own RNG sub-stream, because a draw taken

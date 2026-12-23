@@ -1751,6 +1751,13 @@ dungeon_dark_sight = 4.5
 # on top of the party. Bosses stay down. [TUNABLE]
 delve_respawn_secs = 300
 delve_respawn_clear_tiles = 8.0
+# DG-48: a pack pays in full once a descent. Each time it has got up again it pays
+# `delve_return_pay_share` of the time before in XP, chits and every drop, comes back
+# `delve_return_levels` stronger, and from return `delve_return_hunts_from` on it walks to
+# the party from anywhere on its floor. [TUNABLE]
+delve_return_pay_share = 0.5
+delve_return_levels = 2
+delve_return_hunts_from = 2
 # DG-13 — how often a running floor clock is restated to the client, in world ticks. The
 # client counts down between restatements; this only stops it drifting. [TUNABLE]
 floor_goal_sync_ticks = 50
