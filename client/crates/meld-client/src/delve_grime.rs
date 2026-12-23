@@ -57,11 +57,11 @@ fn authored(theme: &str) -> Option<Dirt> {
     Some(Dirt { growth, color, glow, stain })
 }
 
-fn key(cell: IVec2, floor: u32, salt: u32) -> u32 {
+fn key(cell: IVec2, floor: u32, pick: u32) -> u32 {
     (cell.x as u32).wrapping_mul(73_856_093)
         ^ (cell.y as u32).wrapping_mul(19_349_663)
         ^ floor.wrapping_mul(83_492_791)
-        ^ salt.wrapping_mul(2_654_435_761)
+        ^ pick.wrapping_mul(2_654_435_761)
 }
 
 fn variant(seed: u32) -> usize {
@@ -83,15 +83,15 @@ fn on_floor(cell: IVec2, floor: u32) -> Option<Stuff> {
 fn webbed(cell: IVec2, wall: IVec2, floor: u32, solid: impl Fn(IVec2) -> bool) -> Option<IVec2> {
     [wall.perp(), -wall.perp()].into_iter().find(|&along| {
         let corner = wall + along;
-        let salt = 10 + (corner.x + 1) as u32 * 3 + (corner.y + 1) as u32;
-        solid(cell + along) && solid(cell + wall - along) && roll(key(cell, floor, salt), 0) < 0.6
+        let pick = 10 + (corner.x + 1) as u32 * 3 + (corner.y + 1) as u32;
+        solid(cell + along) && solid(cell + wall - along) && roll(key(cell, floor, pick), 0) < 0.6
     })
 }
 
 /// What is on the wall that stands `wall` of a floor cell.
 fn on_wall(cell: IVec2, wall: IVec2, floor: u32) -> Option<Stuff> {
-    let salt = 30 + (wall.x + 1) as u32 * 3 + (wall.y + 1) as u32;
-    match roll(key(cell, floor, salt), 0) {
+    let pick = 30 + (wall.x + 1) as u32 * 3 + (wall.y + 1) as u32;
+    match roll(key(cell, floor, pick), 0) {
         r if r < 0.30 => Some(Stuff::Creep),
         r if r < 0.36 => Some(Stuff::Chain),
         _ => None,
