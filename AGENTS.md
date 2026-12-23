@@ -1893,6 +1893,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   chest and the account, so the same account gets the same loot back.
 - **`MELD_DELVE_FLOOR=<grid|d<N>|shop>`** starts a delve on that floor; `:boss` after it starts
   beside its boss, `:trap` beside one of its traps.
+- **`MELD_MIST=1`** lays acid mist round every delve pack (DG-55). `MELD_ROOM=acid_mist` with
+  `MELD_ARENA=<theme>` holds the battle mockup in it, striking every three seconds.
 - **`MELD_DUNGEON=<name>`** forces which authored dungeon a descent loads (any
   `[[floor]]` def in the content pool, e.g. `guardia_forest`), so you can screenshot
   a *specific* dungeon instead of whichever the entrance rolled.

@@ -36,6 +36,7 @@ A battle subscreen opened. There is **no C2S battle-start message**: battles are
 | your_combatant_id | string (uuid) | Yes | No | — | The recipient's own combatant, for input routing. Empty for a spectator. |
 | triggered_by | string (uuid) | Yes | Yes | — | Player whose touch started the battle; `null` when a monster touched a sleeping avatar. |
 | spectating | boolean | No | No | `false` | This feed is being WATCHED, not fought (`SOC-3`). The recipient controls nothing: `your_combatant_ids` is empty and every `battle.submit_action` they could send is refused. A flag rather than an inference from the empty roster, because empty is also what a malformed roster looks like. |
+| room | string | No | No | absent | The kind of room this is fought in, by its key in the shared registry (`acid_mist`, DG-55), if it strikes everyone. Sent to joiners and spectators too. |
 
 **Example**
 
@@ -256,6 +257,28 @@ The authoritative outcome of one resolved action — player-submitted, monster A
 
 ```json
 {"type": "battle.action_resolved", "seq": 4230, "ts": 1783728115120, "payload": {"battle_id": "0197a600-0001-7abc-9def-0123456789ab", "action_id": "0197a601-1234-7abc-9def-0123456789ab", "actor_id": "0197a600-00aa-7abc-9def-0123456789ab", "action": "attack", "auto": false, "flee_success": null, "effects": [{"target_id": "0197a600-00bb-7abc-9def-0123456789ab", "kind": "damage", "amount": 96, "status": null, "hp_after": 235}]}}
+```
+
+---
+
+### `battle.room_pulse` (S2C)
+
+The room itself struck everyone in the fight (DG-55). No fighter acted and no gauge is reset. The rule is in `behaviors/combat-atb.md`, *Rooms that strike everyone*.
+
+**Direction:** S2C — broadcast to all battle participants and spectators, on the room's own beat.
+
+**Payload**
+
+| Field | Type | Required | Nullable | Default | Description |
+|-------|------|----------|----------|---------|-------------|
+| battle_id | string (uuid) | Yes | No | — | The battle. |
+| room | string | Yes | No | — | The room's key in the shared registry, as in `battle.started`. |
+| effects | array of object | Yes | No | — | Same shape as `battle.action_resolved.effects`. A body that absorbs the room's element gets a `heal`. |
+
+**Example**
+
+```json
+{"type": "battle.room_pulse", "seq": 4301, "ts": 1783728133000, "payload": {"battle_id": "0197a600-0001-7abc-9def-0123456789ab", "room": "acid_mist", "effects": [{"target_id": "0197a600-00aa-7abc-9def-0123456789ab", "kind": "damage", "amount": 7, "status": null, "hp_after": 333}]}}
 ```
 
 ---
