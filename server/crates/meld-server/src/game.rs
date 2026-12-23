@@ -19250,15 +19250,16 @@ mod delve_tests {
 
     /// Every trap that can rig its room has, or none.
     fn rigged(all: bool) -> (WorldActor, u64) {
+        let (mut w, key) = descend();
+        Arc::make_mut(&mut w.balance).rooms.rigged_chance = 1.0;
+        let def = meld_dungeon_content::by_name("underfold").expect("shipped");
         // Which traps a floor has is drawn, and it may draw none that rig a room.
-        let (mut w, key) = std::iter::repeat_with(|| {
-            let (mut w, key) = descend();
-            Arc::make_mut(&mut w.balance).rooms.rigged_chance = 1.0;
-            (w, key)
-        })
-        .take(200)
-        .find(|(w, key)| rigged_ground(&w.dungeons[key], 0, &w.balance).len() > 1)
-        .expect("no first floor drew two traps that rig a room");
+        let mut d = (1..200)
+            .map(|seed| instantiate_dungeon(&w.balance, def, key, seed, 0))
+            .find(|d| rigged_ground(d, 0, &w.balance).len() > 1)
+            .expect("no first floor drew two traps that rig a room");
+        d.enter("p1");
+        w.dungeons.insert(key, d);
         Arc::make_mut(&mut w.balance).rooms.rigged_chance = if all { 1.0 } else { 0.0 };
         (w, key)
     }
@@ -19338,15 +19339,12 @@ mod delve_tests {
 
     #[test]
     fn rigged_ground_is_on_the_map_only_once_some_of_it_has_been_seen() {
-        let kept_back = (0..20).any(|_| {
-            let (mut w, key) = rigged(true);
-            let ground = rigged_ground(&w.dungeons[&key], 0, &w.balance);
-            w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, ground[0].1);
-            let seen = snapshot_of(&w, key);
-            assert!(seen.contains(&format!("rigged-{}", ground[0].0)), "the ground under the party is not drawn");
-            seen.matches("rigged-").count() < ground.len()
-        });
-        assert!(kept_back, "the whole floor was given away");
+        let (mut w, key) = rigged(true);
+        let ground = rigged_ground(&w.dungeons[&key], 0, &w.balance);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, ground[0].1);
+        let seen = snapshot_of(&w, key);
+        assert!(seen.contains(&format!("rigged-{}", ground[0].0)), "the ground under the party is not drawn");
+        assert!(seen.matches("rigged-").count() < ground.len(), "the whole floor was given away");
         let (w, key) = rigged(false);
         assert!(!snapshot_of(&w, key).contains("rigged-"));
     }
