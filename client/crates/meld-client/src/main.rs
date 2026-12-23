@@ -440,7 +440,6 @@ fn main() {
         .insert_resource(crate::feel::WorldFeel::from_flags())
         .init_resource::<HitFx>()
         .init_resource::<AtbFlash>()
-        .init_resource::<AllyPanel>()
         .init_resource::<Overlay>()
         .init_resource::<OwInterp>()
         // One material per sprite rather than one per prop, so a forest BATCHES.
@@ -970,7 +969,6 @@ fn main() {
             OnExit(Screen::Battle),
             (
                 (despawn::<BattleScene>, despawn::<delve_arena::Arena>, despawn::<delve_air::Mote>),
-                despawn::<AllyPartyStrips>,
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
                 despawn::<battle_radial::CommandWheelDisc>,
@@ -1016,8 +1014,6 @@ fn main() {
                 rebuild_command_menu,
                 style_command_menu,
                 render_ring_labels,
-                (render_ally_parties, battle::measure_ally_panel),
-                ally_collapse_click,
                 advance_hit_fx,
                 advance_atb_flash,
                 render_hit_fx,
@@ -3201,9 +3197,6 @@ struct OverworldRoot;
 /// Immediate-mode enemy panel + battle banner (top of the screen).
 #[derive(Component)]
 struct BattleScene;
-/// Immediate-mode edge strips showing joined allies' parties (north/west/east).
-#[derive(Component)]
-struct AllyPartyStrips;
 /// Persistent command window (bottom-right); rebuilt only on page change.
 #[derive(Component)]
 struct CommandWindow;

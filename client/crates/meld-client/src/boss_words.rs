@@ -1884,7 +1884,6 @@ pub(crate) fn drive_boss_words(
     cam: Query<(Entity, &Camera), With<Camera3d>>,
     bodies: Query<(Entity, &crate::battle::SpriteQuad)>,
     places: TransformHelper,
-    panel: Res<crate::battle::AllyPanel>,
 ) {
     let words = &mut *words;
     let Ok((cam_entity, cam)) = cam.single() else { return };
@@ -1965,7 +1964,7 @@ pub(crate) fn drive_boss_words(
     let boss = on_screen(&input.boss_id);
     let stage = Stage {
         size,
-        top: crate::turn_order::bar_bottom(&battle).max(panel.bottom),
+        top: crate::turn_order::bar_bottom(&battle),
         boss: boss.map(|b| b.0),
         boss_quad: boss.map(|b| b.1),
         marked: input.marked.as_deref().and_then(on_screen).map(|m| m.0),

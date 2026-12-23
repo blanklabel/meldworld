@@ -132,7 +132,7 @@ pub struct CombatantView {
     pub gauge: f64,
     pub is_player: bool,
     /// Owning player for a hero combatant (`None` for monsters). Allied heroes are
-    /// grouped by this into per-party strips on the battle screen edges.
+    /// grouped by this so each party stands along one edge of the arena.
     pub player_id: Option<String>,
     pub level: i32,
     /// Wire statuses — for a Psyker these carry Focus state (`focus_slots:N`,
