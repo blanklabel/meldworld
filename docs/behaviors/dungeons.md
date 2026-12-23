@@ -191,6 +191,10 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 
 The party matters: geared, the one with a Psyker finished 12% of its runs and the other two 34-37%.
 
+DG-56's boss moves changed no boss's size. Played again with them and the acid mist, before the other
+trapped rooms (180 ungeared runs, 90 geared), 41% and 85% cleared the third floor, 24% and 74% the fifth,
+and 5% and 35% finished.
+
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors and leave with a party:
 
 - **Floor 1** (levels 1-2) and **floor 2** (2-5) meet a lone hero one or two creatures at a time. Floor 2 holds a small boss (`hp_percent` sizes it against an ordinary boss of its level), with an exit beyond it. A lone Explorer cleared floors 1-3 in all of 120 simulated runs when it guarded against the briarlord's mark from the second one on, and never got past floor 2 in 80 when it did not.

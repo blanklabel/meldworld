@@ -189,7 +189,7 @@ fn of(m: &Moment) -> Look {
             light: 0.86,
             spot: Vec2::new(0.5, 0.5),
             radius: 0.44,
-            level: mix(0.10, 0.23, (near - 0.85 * won).clamp(0.0, 1.0)) - 0.025 * m.kick + 0.18 * lost,
+            level: mix(0.10, 0.23, (near * (1.0 - m.braced * (0.45 + 0.4 * won))).clamp(0.0, 1.0)) - 0.025 * m.kick + 0.18 * lost,
             flare: Vec3::new(0.28, 0.015, 0.008) * lost,
             ..plain
         },
@@ -213,11 +213,12 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.34, 0.14, 0.03) * lost,
             ..plain
         },
+        // Held, everything it was dragging in stands sharp and still in the heat of it.
         Kind::Breath => Look {
-            tint: Vec3::new(1.06, 0.90, 0.78),
-            saturation: mix(0.60, 0.22, near),
-            blur: mix(0.007, MOST_BLUR, near) * (1.0 - 0.45 * won),
-            pull: mix(0.05, 0.16, near) * (1.0 - 0.45 * won),
+            tint: Vec3::new(1.06, 0.90, 0.78).lerp(Vec3::new(1.24, 0.74, 0.50), m.held),
+            saturation: mix(mix(0.60, 0.22, near), 0.95, m.held),
+            blur: mix(0.007, MOST_BLUR, near) * (1.0 - 0.45 * won) * (1.0 - m.held),
+            pull: mix(0.05, 0.16, near) * (1.0 - 0.45 * won) * (1.0 - m.held),
             dark: 0.86,
             light: mix(0.86, 0.72, near),
             spot: boss,
@@ -308,6 +309,8 @@ mod tests {
             left: 0.4,
             progress: 0.3,
             kick: 0.0,
+            braced: 0.0,
+            held: 0.0,
             phase: Phase::Open,
             over: None,
             cut: None,

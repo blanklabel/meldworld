@@ -57,8 +57,6 @@ enum Moves {
     Learns,
     /// Plays its kit at the boss as if nothing had been said.
     Ignores,
-    /// `Ignores`, and guards through a move that wants striking, so none is answered by luck.
-    Misses,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -510,7 +508,7 @@ impl<'a> Sim<'a> {
             let answers = match self.player.moves {
                 Moves::Answers => true,
                 Moves::Learns => known,
-                Moves::Ignores | Moves::Misses => false,
+                Moves::Ignores => false,
             };
             if answers {
                 self.next_order = self.next_order.max(self.w.tick_count + self.player.reads);
@@ -608,15 +606,20 @@ impl<'a> Sim<'a> {
             let (allies, foes) = b.battle.wire_combatants();
             let mine: Vec<Combatant> =
                 mine_ids.iter().filter_map(|id| allies.iter().find(|c| &c.combatant_id == id).cloned()).collect();
-            let named = |i: usize| mine[i].statuses.iter().any(|s| s == trials::MARK_TOKEN);
+            let wears = |i: usize, token: &str| mine[i].statuses.iter().any(|s| s == token);
+            let asks = |i: usize| foes.iter().find_map(|f| trials::answer(&f.statuses, &mine[i].statuses));
             let answers = self.move_now.is_some_and(|m| m.1);
-            waiting.sort_by_key(|i| (answers && !named(*i), self.last_order[*i]));
+            // A hero already in the guard it is asked for can wait.
+            let stands = |i: usize| asks(i) == Some(Answer::Defend) && wears(i, trials::GUARD_TOKEN);
+            waiting.sort_by_key(|i| {
+                let urgent = !stands(*i) && wears(*i, trials::MARK_TOKEN);
+                (answers && stands(*i), answers && !urgent, self.last_order[*i])
+            });
             let Some(&slot) = waiting.first() else { return };
-            let asked = foes.iter().find_map(|f| trials::answer(&f.statuses, named(slot)));
+            let asked = asks(slot);
             let heard = match (asked, self.player.moves) {
                 (None, _) => Heard::Nothing,
                 (Some(a), _) if answers => Heard::Asked(a),
-                (Some(Answer::Strike | Answer::StrikeTheBody), Moves::Misses) => Heard::Asked(Answer::Defend),
                 _ => Heard::Ignored,
             };
             let battle_id = b.battle_id.clone();
@@ -637,11 +640,14 @@ impl<'a> Sim<'a> {
                 buffs: self.player.buffs,
             };
             let order = if self.player.harness {
-                harness_answers(&hero, heard, harness(&hero, &mine, &foes))
+                harness_answers(&hero, heard, harness(&hero, &mine, &foes), &mine, &foes)
             } else {
                 choose(&hero, &mine, &foes, boss, secs, heard)
             };
-            if !self.submit(&battle_id, &mine_ids[slot], order) {
+            // One a song has just taken is refused, and the song spends its turn.
+            let taken = asks(slot).is_some() && foes.iter().any(|f| trials::open_on(&f.statuses) == Some(Watch::Wake))
+                && wears(slot, trials::MARK_TOKEN);
+            if !self.submit(&battle_id, &mine_ids[slot], order) && !taken {
                 self.report.refused += 1;
                 self.submit(&battle_id, &mine_ids[slot], (BattleActionKind::Defend, None, None, None));
             }
@@ -1325,7 +1331,10 @@ impl Hero<'_> {
                 .iter()
                 .find(|s| held(s.key) == 0 && used < self.number("focus_slots:"))
                 .map(|s| format!("cast:{}", s.key))
-                .or_else(|| rows.iter().find(|s| held(s.key) == 1).map(|s| format!("reinforce:{}", s.key)));
+                .or_else(|| {
+                    let kept = rows.iter().filter(|s| held(s.key) > 0);
+                    kept.min_by_key(|s| held(s.key)).map(|s| format!("reinforce:{}", s.key))
+                });
             return (BattleActionKind::Skill, op, None, aim);
         }
         match rows.first() {
@@ -1333,6 +1342,42 @@ impl Hero<'_> {
             None => self.attack(at),
         }
     }
+
+    /// The Focus a Psyker sends for a plain blow.
+    fn sent(&self) -> String {
+        let foci = self.me.statuses.iter().filter_map(|s| s.strip_prefix("focus:")?.split_once(':'));
+        let held: Vec<&str> = foci.map(|f| f.0).collect();
+        let full = held.len() as i32 >= self.number("focus_slots:");
+        let grinds = |k: &&&str| **k != "temporal_anchor" && skills::target_of(k) == Target::Enemy;
+        match held.iter().find(grinds) {
+            Some(k) if full || held.contains(&"gravity_well") => format!("reinforce:{k}"),
+            _ => "cast:gravity_well".to_string(),
+        }
+    }
+
+    /// A Psyker has no plain blow.
+    fn blow(&self, at: Option<String>) -> Orders {
+        match (at, self.class) {
+            (None, _) => (BattleActionKind::Defend, None, None, None),
+            (at, "psyker") => (BattleActionKind::Skill, Some(self.sent()), None, at),
+            (Some(at), _) => self.attack(&at),
+        }
+    }
+
+    /// Its kit, where that draws blood.
+    fn strike(&self, at: &str) -> Orders {
+        match self.class {
+            "psyker" if self.number("focus:gravity_well:") == 0 => self.blow(Some(at.to_string())),
+            _ => match self.kit(at) {
+                (_, Some(k), ..) if ["trailblaze", "misdirection", "steal"].contains(&k.as_str()) => self.attack(at),
+                order => order,
+            },
+        }
+    }
+}
+
+fn wearing(of: &[Combatant], token: &str) -> Option<String> {
+    of.iter().find(|c| c.statuses.iter().any(|s| s == token)).map(|c| c.combatant_id.clone())
 }
 
 /// `choose_order` and `pick_target` of `mcp/src/main.rs`.
@@ -1373,7 +1418,7 @@ fn harness(h: &Hero, mine: &[Combatant], foes: &[Combatant]) -> Orders {
 }
 
 /// `answer_trial` of `mcp/src/main.rs`.
-fn harness_answers(h: &Hero, heard: Heard, order: Orders) -> Orders {
+fn harness_answers(h: &Hero, heard: Heard, order: Orders, mine: &[Combatant], foes: &[Combatant]) -> Orders {
     let guard: Orders = (BattleActionKind::Defend, None, None, None);
     let strikes = order.0 == BattleActionKind::Attack
         || order.1.as_deref().is_some_and(|k| {
@@ -1381,10 +1426,10 @@ fn harness_answers(h: &Hero, heard: Heard, order: Orders) -> Orders {
         });
     match heard {
         Heard::Asked(Answer::Defend) => guard,
+        Heard::Asked(Answer::StrikeTheTaken) => h.blow(wearing(mine, trials::MARK_TOKEN)),
+        Heard::Asked(Answer::StrikeTheBare) if strikes => h.blow(wearing(foes, trials::BARE_TOKEN)),
         Heard::Asked(Answer::HoldFire) if strikes => guard,
-        Heard::Asked(Answer::NoSkills) if order.0 == BattleActionKind::Skill => {
-            if h.class == "psyker" || h.has("dread") { guard } else { (BattleActionKind::Attack, None, None, order.3) }
-        }
+        Heard::Asked(Answer::Hush) if order.0 != BattleActionKind::Item => guard,
         _ => order,
     }
 }
@@ -1439,7 +1484,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
     let mend = |line: f64| (share(worst) < line).then(|| h.mend(worst, false)).flatten();
     let rescue = fading(worst)
         .then(|| {
-            let hush = heard == Heard::Asked(Answer::NoSkills);
+            let hush = heard == Heard::Asked(Answer::Hush);
             (!hush).then(|| h.mend(worst, false)).flatten().or_else(|| salve(1.0))
         })
         .flatten();
@@ -1449,16 +1494,21 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         Heard::Asked(Answer::HoldFire) => {
             Some(raise().or_else(|| mend(0.9)).or_else(|| salve(0.5)).unwrap_or(guard.clone()))
         }
-        Heard::Asked(Answer::NoSkills) => {
+        Heard::Asked(Answer::Hush) => {
             let salts = down.and_then(|c| h.drink(&["waking_salt", "quintessence"], c));
-            let blow = if h.class == "psyker" { guard.clone() } else { h.attack(&the_boss.combatant_id) };
-            Some(salts.or_else(|| salve(0.35)).unwrap_or(blow))
+            Some(salts.or_else(|| salve(0.35)).unwrap_or(guard.clone()))
         }
-        Heard::Asked(a) => Some(raise().or_else(|| mend(0.35)).or_else(|| salve(0.25)).unwrap_or_else(|| {
-            match foes.iter().find(body) {
-                Some(b) if a == Answer::StrikeTheBody => h.kit_of(&b.combatant_id, &[Target::Enemy]),
-                _ => h.kit(&the_boss.combatant_id),
-            }
+        Heard::Asked(Answer::StrikeTheTaken) => Some(h.blow(wearing(mine, trials::MARK_TOKEN))),
+        // A heal would spend the guard it struck out of.
+        Heard::Asked(Answer::Strike) if h.has(trials::GUARD_TOKEN) => Some(h.strike(&the_boss.combatant_id)),
+        Heard::Asked(a) => Some(raise().or_else(|| mend(0.35)).or_else(|| salve(0.25)).unwrap_or_else(|| match a {
+            Answer::StrikeTheBare => h.blow(wearing(foes, trials::BARE_TOKEN)),
+            Answer::StrikeTheBody => match foes.iter().find(body) {
+                Some(b) if h.class == "psyker" => h.blow(Some(b.combatant_id.clone())),
+                Some(b) => h.kit_of(&b.combatant_id, &[Target::Enemy]),
+                None => h.kit(&the_boss.combatant_id),
+            },
+            _ => h.strike(&the_boss.combatant_id),
         })),
     };
     let order = rescue.or(answer).or_else(|| down
@@ -1733,17 +1783,14 @@ fn left_by(boss: &str, depth: usize, moves: Moves) -> f64 {
     fights.iter().map(|f| f.hp_out).sum::<f64>() / fights.len() as f64
 }
 
-/// AD-8: what a boss's move asks has to be worth doing. Where it wants striking, a party that
-/// only attacks has answered it, so the one that pays is the one that guards.
+/// AD-8: what a boss's move asks has to be worth doing.
 #[test]
 fn leaving_a_boss_s_move_unanswered_costs_more_than_answering_it() {
     let def = meld_dungeon_content::by_name("underfold").expect("a delve");
     let tiers = def.boss_tiers.iter().enumerate();
     let drawn = tiers.flat_map(|(t, bosses)| bosses.iter().map(move |b| (b.as_str(), (t + 1) * 2)));
     for (boss, depth) in drawn.chain([("ashenleviathan", 10)]) {
-        let strikes = trials::trials_of(boss).all(|t| matches!(t.watch, Watch::Damage | Watch::Blows));
-        let careless = if strikes { Moves::Misses } else { Moves::Ignores };
-        let (heeded, unheeded) = (left_by(boss, depth, Moves::Answers), left_by(boss, depth, careless));
+        let (heeded, unheeded) = (left_by(boss, depth, Moves::Answers), left_by(boss, depth, Moves::Ignores));
         assert!(heeded > unheeded, "{boss}: {heeded:.2} of the party's HP left, against {unheeded:.2} unanswered");
     }
 }
