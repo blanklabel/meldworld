@@ -39,6 +39,7 @@ mod ambient; // client-side decorative life: world-snapped grass scatter + biome
 mod builder;
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
 mod boss_glyphs; // generated: the boss words' letter widths
+mod ability_scene;
 mod boss_scene;
 mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
@@ -384,6 +385,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<portal_fx::RiftMat>::default())
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
+        .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -396,6 +398,7 @@ fn main() {
         .insert_resource(bevy::light::PointLightShadowMap { size: 512 })
         .init_resource::<battle_fx::BattleFx>()
         .init_resource::<boss_words::BossWords>()
+        .init_resource::<ability_scene::Looks>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
         .init_resource::<battle_fx::StateFx>()
@@ -1088,6 +1091,9 @@ fn main() {
                 boss_words::tend_headstones,
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
+                mocks::mock_ability,
+                ability_scene::drive_ability_scene,
+                ability_scene::drive_ability_name,
             )
                 .chain()
                 .after(battle_camera)
@@ -1099,8 +1105,15 @@ fn main() {
             OnExit(Screen::Battle),
             (despawn::<boss_words::WordsPage>, boss_words::reset_boss_words, boss_scene::clear_boss_scene),
         )
-        .add_systems(Update, boss_scene::warm_boss_scene.run_if(in_state(Screen::Join)))
-        .add_systems(OnExit(Screen::Join), boss_scene::clear_boss_scene)
+        .add_systems(
+            OnExit(Screen::Battle),
+            (despawn::<ability_scene::NamePage>, ability_scene::clear_ability_scene),
+        )
+        .add_systems(
+            Update,
+            (boss_scene::warm_boss_scene, ability_scene::warm_ability_scene).run_if(in_state(Screen::Join)),
+        )
+        .add_systems(OnExit(Screen::Join), (boss_scene::clear_boss_scene, ability_scene::clear_ability_scene))
         // The orders arced around the acting hero (`battle_radial`). Its own call for the same
         // reason `battle_fx` and `turn_order` have one: the Battle tuple above is already
         // nested once to stay under Bevy's arity cap, and overflowing it produces a wall of

@@ -585,7 +585,7 @@ impl Battle {
         effects: Vec<ResolvedEffect>,
     ) -> Resolution {
         let hurt = effects.iter().any(|e| e.kind == EffectKind::Damage);
-        Resolution {
+        Resolution { ability: None,
             action_id: None,
             actor_id: self.fighters[boss].combatant_id.clone(),
             action: BattleActionKind::Skill,

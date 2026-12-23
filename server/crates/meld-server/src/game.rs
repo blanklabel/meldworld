@@ -1675,6 +1675,7 @@ fn resolved_msg(battle_id: &str, res: &meld_battle::Resolution) -> wb::ActionRes
         flee_success: res.flee_success,
         callout_text: res.callout_text.clone(),
         damage_type: res.damage_type,
+        ability: res.ability.clone(),
         effects: res
             .effects
             .iter()
