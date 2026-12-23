@@ -228,8 +228,8 @@ Three columns, using `glass::columns_fixed` so nothing jumps while the cursor mo
 
 TX-1 to TX-10 on the Golem board, workstream *Auto-battle and tactics*. First release: TX-1 to TX-6.
 
-## Questions only the owner can decide
+## Questions for the owner
 
 1. **May tactics ever answer a boss's special move?** I recommend no for the first release. Later, at most, a word for a move the player has already answered by hand (TX-10).
 2. **Should auto pause briefly between orders?** I recommend yes, about 0.7 seconds, tuned by the simulator. It keeps attentive play ahead without making auto do silly things. The cost is that easy fights on auto run a little slower than today.
-3. **Is the rule screen in the first release, or only better habits and the stances?** I recommend habits and stances first, then the screen. They fix most of what is wrong, add almost no words, and will show whether people want more control.
+3. **Is the rule screen in the first release?** Answered by Don, 2026-12-22: no, it comes after. TX-1 to TX-6 are the first release; TX-7 (the screen), TX-8 and TX-10 wait.
