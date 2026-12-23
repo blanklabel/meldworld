@@ -42,7 +42,7 @@ boss_tiers = [
 boss_hp_percent = { gloamhound = 15, rustfang = 24, choirmother = 18, pyrewarden = 22, sepulcher = 21, hollowbishop = 22, ironmaw = 16, weepingcolossus = 24, miredrowned = 14 }
 
 [legend]
-# one monster on the map to a spot; the number is how many fight
+# a pack to a spot; the number is how many stand and fight
 w = "spawn * 2"
 p = "spawn * 3"
 c = "chest *"

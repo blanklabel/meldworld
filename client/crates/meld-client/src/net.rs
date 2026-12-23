@@ -3454,7 +3454,9 @@ impl Inner {
                     self.out.push_back(ServerMsg::ActionResolved {
                         actor: r.actor_id,
                         action,
-                        callout: r.callout_text,
+                        callout: r.callout_text.or_else(|| {
+                            (r.flee_success == Some(false)).then(|| "BLOCKED!".to_string())
+                        }),
                         damage_type: r.damage_type,
                         effects,
                     });
@@ -4519,6 +4521,23 @@ mod run_loot_tests {
 
     fn envelope(msg_type: &str, payload: serde_json::Value) -> String {
         json!({ "type": msg_type, "seq": 1, "ts": 0, "payload": payload }).to_string()
+    }
+
+    #[test]
+    fn an_escape_that_fails_is_shouted_and_one_that_works_is_not() {
+        for (got_away, shout) in [(false, Some("BLOCKED!")), (true, None)] {
+            let net = start("http://127.0.0.1:1".into());
+            let mut inner = net.0.borrow_mut();
+            inner.handle_text(&envelope(
+                "battle.action_resolved",
+                json!({ "battle_id": "b", "action_id": null, "actor_id": "h", "action": "flee", "auto": false, "flee_success": got_away, "effects": [] }),
+            ));
+            let said = inner.out.iter().find_map(|m| match m {
+                ServerMsg::ActionResolved { callout, .. } => Some(callout.as_deref()),
+                _ => None,
+            });
+            assert_eq!(said, Some(shout));
+        }
     }
 
     /// ⚠️ **THIS RUN'S LOOT DIES WITH THE RUN.** `run_loot_gear` was cleared only on the

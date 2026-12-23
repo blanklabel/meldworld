@@ -69,6 +69,7 @@ pub(crate) fn render_town_tour(
     mut tutorial: ResMut<Tutorial>,
     city: Res<CityUi>,
     session: Res<Session>,
+    unlocks: Res<crate::UnlocksRes>,
     card_q: Query<Entity, With<TownTourRoot>>,
 ) {
     // AUTOPLAY NEVER SEES THE TOUR. It is a modal card that swallows the dive key, and
@@ -84,7 +85,12 @@ pub(crate) fn render_town_tour(
     {
         tutorial.town_step = None;
         tutorial.town_seen = true;
-    } else if tutorial.loaded && !tutorial.town_seen && tutorial.town_step.is_none() {
+    } else if tutorial.loaded
+        && !tutorial.town_seen
+        && tutorial.town_step.is_none()
+        && unlocks.loaded
+        && !session.entered
+    {
         tutorial.town_step = Some(0);
     }
     let Some(step_idx) = tutorial.town_step else {
@@ -135,6 +141,19 @@ pub(crate) fn render_town_tour(
                     _ => spawn_step_card(p, step.caption, step_idx),
                 });
         });
+}
+
+/// The card's buttons only work in town, so one left up would cover the run with no way to
+/// close it. An unfinished tour starts over at the next homecoming.
+pub(crate) fn put_the_town_tour_away(
+    mut commands: Commands,
+    mut tutorial: ResMut<Tutorial>,
+    cards: Query<Entity, With<TownTourRoot>>,
+) {
+    tutorial.town_step = None;
+    for e in &cards {
+        commands.entity(e).despawn();
+    }
 }
 
 /// One of the two welcome pages: an optional title, a body line, the skip
@@ -398,6 +417,24 @@ mod first_run_tests {
             !popup_screen(&Screen::Descending) && !run_over(&Screen::Descending),
             "the run starts under the descent screen: the card waits for it rather than going"
         );
+    }
+
+    #[test]
+    fn a_new_account_sent_straight_down_leaves_the_town_card_behind() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_state(Screen::City);
+        app.insert_resource(Tutorial { loaded: true, town_step: Some(1), ..default() });
+        app.add_systems(OnExit(Screen::City), put_the_town_tour_away);
+        app.world_mut().spawn(TownTourRoot);
+        app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Descending);
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.query::<&TownTourRoot>().iter(world).count(), 0);
+        let tutorial = world.resource::<Tutorial>();
+        assert_eq!(tutorial.town_step, None);
+        assert!(!tutorial.town_seen, "nobody read it, so town still owes it");
+        assert!(include_str!("main.rs").contains("tutorial::put_the_town_tour_away,"));
     }
 }
 

@@ -156,6 +156,8 @@ pub struct Fighter {
     /// Regen: HP restored at the start of each of this fighter's turns (Resonant
     /// innate, or granted by Regen Boon).
     pub regen: i32,
+    /// Regen this fighter was born with. [`Self::regen`] fades down to it and no further.
+    pub innate_regen: i32,
     /// Evasion: a temporary dodge bonus added to `dodge` against physical attacks,
     /// decaying a fixed amount at the start of each of this fighter's turns. Granted
     /// by the Shifter's Flicker blink.
@@ -420,6 +422,7 @@ impl Fighter {
             class_key: String::new(),
             barrier: 0,
             regen: 0,
+            innate_regen: 0,
             evasion: 0.0,
             adrenaline: 0,
             adrenaline_max: 0,
@@ -741,6 +744,10 @@ pub const RECOIL_STATUS: &str = "recoil";
 /// holds. Unlike a recoil it takes nothing away; it stops progress rather than undoing it,
 /// which is why the client draws it as something holding the body still rather than as a hit.
 pub const PINNED_STATUS: &str = "pinned";
+
+/// **STEADIED** — a blow found what this fighter resists, and its gauge fills faster for a
+/// moment. The other half of [`PINNED_STATUS`], for either side.
+pub const STEADIED_STATUS: &str = "steadied";
 
 /// **SNARED** — this fighter's gauge fills slowly for a counted number of its OWN turns.
 ///
@@ -1111,6 +1118,8 @@ pub struct Battle {
     pinned_ticks_min: u64,
     pinned_ticks_max: u64,
     pinned_hp_fraction_full: f64,
+    resist_haste_mult: f64,
+    resist_haste_ticks: u64,
     flinch_guard_ticks: u64,
     stagger_turn_fraction: f64,
     surge_streak: u32,
@@ -1492,6 +1501,8 @@ impl Battle {
             pinned_ticks_min: balance.battle.pinned_ticks_min,
             pinned_ticks_max: balance.battle.pinned_ticks_max,
             pinned_hp_fraction_full: balance.battle.pinned_hp_fraction_full,
+            resist_haste_mult: balance.battle.resist_haste_mult,
+            resist_haste_ticks: balance.battle.resist_haste_ticks,
             flinch_guard_ticks: balance.battle.flinch_guard_ticks,
             stagger_turn_fraction: balance.battle.stagger_turn_fraction,
             surge_streak: balance.battle.surge_streak,
@@ -1824,6 +1835,7 @@ impl Battle {
         let brace_mult = self.defend_haste_mult;
         let snare_mult = self.status_slow_mult;
         let surge_mult = self.surge_haste_mult;
+        let steady_mult = self.resist_haste_mult;
         let now = self.tick_count;
         let channelling = self.trial_channels();
         for i in 0..n {
@@ -1858,6 +1870,10 @@ impl Battle {
                 .timed_statuses
                 .iter()
                 .any(|(name, until)| *until > now && name == HASTE_STATUS);
+            let steadied = f
+                .timed_statuses
+                .iter()
+                .any(|(name, until)| *until > now && name == STEADIED_STATUS);
             // A bind and a haste can both be on: they multiply, so hastening someone out
             // of a web is worth doing rather than being cancelled by it.
             // The STRONGEST slow wins rather than stacking — two multipliers on one gauge
@@ -1889,6 +1905,7 @@ impl Battle {
                 * snared
                 * if f.surged { surge_mult } else { 1.0 }
                 * if hastened { haste_mult } else { 1.0 }
+                * if steadied { steady_mult } else { 1.0 }
                 * if f.braced { brace_mult } else { 1.0 };
             f.gauge =
                 (f.gauge + f.speed_stat as f64 * rate_mult / self.gauge_divisor).min(1.0);
@@ -2150,7 +2167,7 @@ impl Battle {
         }
         if action == BattleActionKind::Flee && self.encounter_class == EncounterClass::Gatekeeper {
             return Err(Reject::InvalidState(
-                "Flee is disabled against Gatekeepers.",
+                "There is no escape from this one!",
             ));
         }
         // EVERY refusal we can see coming happens HERE, before a single field moves — see
@@ -4756,8 +4773,9 @@ impl Battle {
             let shed = ((self.fighters[i].regen as f64) * self.regen_decay_fraction)
                 .round()
                 .max(1.0) as i32;
-            self.fighters[i].regen = (self.fighters[i].regen - shed).max(0);
-            if self.fighters[i].regen == 0 {
+            let innate = self.fighters[i].innate_regen;
+            self.fighters[i].regen = (self.fighters[i].regen - shed).max(innate);
+            if self.fighters[i].regen <= innate {
                 self.fighters[i].regen_stacks = 0;
             }
         }
@@ -5798,15 +5816,14 @@ impl Battle {
         let Some(actor_i) = self.idx(&res.actor_id) else { return };
         // What each blow WAS, per body: a crit knocks its target back and a weakness holds it
         // still, and the two are different effects rather than one "flinch" with two causes.
-        let landed: Vec<(usize, bool, bool, i32)> = res
+        let landed: Vec<(usize, bool, Option<ModifierFlag>, i32)> = res
             .effects
             .iter()
             .filter(|e| matches!(e.kind, EffectKind::Damage) && e.amount.unwrap_or(0) > 0)
             .filter_map(|e| {
                 let t = self.idx(&e.target_id)?;
                 let crit = e.status.as_deref() == Some("crit");
-                let weak = e.modifier_flag == Some(ModifierFlag::Weak);
-                Some((t, crit, weak, e.amount.unwrap_or(0)))
+                Some((t, crit, e.modifier_flag, e.amount.unwrap_or(0)))
             })
             .collect();
         if landed.is_empty() {
@@ -5817,16 +5834,20 @@ impl Battle {
         // 1. RECOIL and PIN. A crit takes ground; a weakness freezes it. A blow that is both
         // RECOILS — losing ground is the worse of the two, and stacking them would let one
         // hit spend the whole guard window twice.
-        for (t, crit, weak, dmg) in landed.iter().copied() {
+        // One that finds what its target RESISTS steadies it instead. A window rather than a
+        // grant, so four heroes on one hide extend it and never hand over a turn.
+        for (t, crit, flag, dmg) in landed.iter().copied() {
             if t == actor_i {
                 continue;
             }
             let fx = if crit {
                 self.recoil(t)
-            } else if weak {
+            } else if flag == Some(ModifierFlag::Weak) {
                 // How long it seizes up is the weight of what hit it, so the same weakness
                 // struck for a graze and for the biggest blow of the fight do not read alike.
                 self.pin(t, dmg)
+            } else if flag == Some(ModifierFlag::Resist) && self.fighters[t].alive {
+                vec![self.apply_timed(t, STEADIED_STATUS, self.resist_haste_ticks)]
             } else {
                 Vec::new()
             };
@@ -5834,7 +5855,7 @@ impl Battle {
         }
         // 2. THE CATCH-UP. One blow, however many bodies it found — five weaknesses in one
         // sweep is one good blow, so the streak is five consecutive TURNS.
-        let good_blow = landed.iter().any(|(_, crit, weak, _)| *crit || *weak);
+        let good_blow = landed.iter().any(|(_, crit, flag, _)| *crit || *flag == Some(ModifierFlag::Weak));
         if good_blow {
             self.fighters[actor_i].streak += 1;
             if self.fighters[actor_i].streak >= self.surge_streak {
@@ -7071,6 +7092,51 @@ mod tests {
         sided(&heroes, &foes);
         let (heroes, foes) = open(Opening::Ambush);
         sided(&foes, &heroes);
+    }
+
+    #[test]
+    fn resisting_a_blow_speeds_you_up_for_a_moment_whichever_side_you_are_on() {
+        let b = Balance::load_default().unwrap();
+        let fight = |m_resists: f64, h_resists: f64| {
+            let mut m = monster("m1", 5_000, 1);
+            m.damage_modifiers.insert(DamageType::Slash, m_resists);
+            m.basic_attack_type = DamageType::Slash;
+            let mut h = player("h1", 60);
+            h.basic_attack_type = DamageType::Slash;
+            h.damage_modifiers.insert(DamageType::Slash, h_resists);
+            h.max_hp = 5_000;
+            h.hp = 5_000;
+            let mut bt = Battle::new("b".into(), EncounterClass::Standard, vec![h], vec![m], &b, 7);
+            bt.skip_opening();
+            bt.crit_chance_cap = 0.0;
+            bt
+        };
+        let blow = |bt: &mut Battle, from: &str, to: &str| {
+            let a = bt.idx(from).unwrap();
+            let mut res = bt.resolve_attack(a, to, None).expect("the blow lands");
+            bt.answer_the_blow(&mut res);
+        };
+        let gain = |bt: &mut Battle, who: &str| {
+            let i = bt.idx(who).unwrap();
+            bt.fighters[i].gauge = 0.0;
+            bt.tick();
+            bt.fighters[bt.idx(who).unwrap()].gauge
+        };
+        for (from, to) in [("h1", "m1"), ("m1", "h1")] {
+            let mut plain = fight(1.0, 1.0);
+            let mut tough = fight(0.5, 0.5);
+            blow(&mut plain, from, to);
+            for _ in 0..4 {
+                blow(&mut tough, from, to);
+            }
+            let (slow, fast) = (gain(&mut plain, to), gain(&mut tough, to));
+            assert!((fast / slow - b.battle.resist_haste_mult).abs() < 1e-6, "{to}: {fast} vs {slow}");
+            assert_eq!(gain(&mut tough, from), gain(&mut plain, from), "the one who swung gains nothing");
+            for _ in 0..b.battle.resist_haste_ticks {
+                tough.tick_count += 1;
+            }
+            assert_eq!(gain(&mut tough, to), gain(&mut plain, to), "{to} never slowed down again");
+        }
     }
 
     /// **A WEAKNESS HOLDS YOU STILL; IT DOES NOT TAKE GROUND.** Hitting a creature's element
@@ -9852,6 +9918,25 @@ mod tests {
             !foci_of(&battle, "a").iter().any(|s| s.starts_with("barrier:")),
             "barrier fully spent"
         );
+    }
+
+    #[test]
+    fn innate_regen_never_fades_and_a_boon_on_top_of_it_does() {
+        let b = Balance::load_default().unwrap();
+        let mut p = player("h1", 60);
+        p.hp = 1;
+        p.regen = 9;
+        p.innate_regen = 2;
+        let mut bt = Battle::new("b".into(), EncounterClass::Standard, vec![p], vec![monster("m1", 5_000, 1)], &b, 7);
+        let h = bt.idx("h1").unwrap();
+        for _ in 0..40 {
+            bt.start_of_turn(h);
+        }
+        assert_eq!((bt.fighters[h].regen, bt.fighters[h].regen_stacks), (2, 0));
+        let before = bt.fighters[h].hp;
+        bt.fighters[h].hp = 1;
+        bt.start_of_turn(h);
+        assert_eq!(bt.fighters[h].hp, 3, "was {before}");
     }
 
     #[test]

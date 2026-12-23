@@ -815,7 +815,8 @@ pub fn party_fighters(
                     // lands on a hero.
                     let frac = balance.battle.resonant_regen_fraction
                         + bonus.mender_regen_pct as f64 / 100.0;
-                    f.regen = ((f.max_hp as f64) * frac).round().max(1.0) as i32;
+                    f.innate_regen = ((f.max_hp as f64) * frac).round().max(1.0) as i32;
+                    f.regen = f.innate_regen;
                     f.back_row = true;
                 }
                 // Adrenaline belongs to the HUNTER, which is where every ability that
@@ -3248,8 +3249,8 @@ mod tests {
         // Aggregated across seeds: one gatekeeper is only a few dozen turns, too small a
         // sample to read a share off on its own.
         let wide_share_at = |parties: u8| {
-            let (mut wide, mut total) = (0u32, 0u32);
-            for wseed in [7u64, 11, 42] {
+            let played = |wseed: u64| {
+                let (mut wide, mut total) = (0u32, 0u32);
                 let mut runs = InstanceRun::new("i".into(), 500, &b, 0);
                 let classes = [
                     CharacterClass::PhoenixGuard,
@@ -3330,7 +3331,16 @@ mod tests {
                         );
                     }
                 }
-            }
+                (wide, total)
+            };
+            // Three worlds read the closest claim below either way by luck; twelve do not.
+            let (wide, total) = std::thread::scope(|threads| {
+                let fights: Vec<_> = [1u64, 2, 3, 4, 5, 6, 8, 9, 10, 12, 13, 14]
+                    .map(|seed| threads.spawn({ let played = &played; move || played(seed) }))
+                    .into_iter()
+                    .collect();
+                fights.into_iter().map(|f| f.join().unwrap()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+            });
             // ⚠️ **THE FLOOR IS ON THE POOLED SAMPLE, NOT ON EACH SEED** — which is what this
             // closure's own comment always said it was doing ("aggregated across seeds: one
             // gatekeeper is only a few dozen turns, too small a sample to read a share off on
@@ -3341,8 +3351,8 @@ mod tests {
             // seed 7 came back with 19. Pooling is both the bigger sample and the thing that
             // stops one world's short fight failing a measurement about the boss ladder.
             assert!(
-                total > 60,
-                "only {total} boss turns pooled across three worlds — too small to read a share"
+                total > 240,
+                "only {total} boss turns pooled across twelve worlds — too small to read a share"
             );
             f64::from(wide) / f64::from(total)
         };

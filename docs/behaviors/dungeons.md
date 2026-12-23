@@ -69,6 +69,7 @@ A **dungeon** is a hand-authored, multi-floor sub-space — the opposite pole fr
 **Source:** CANON.md §D25; combat-atb.md.
 
 - Entering the **boss's cell** starts a boss fight (once, until the boss is dead) through the normal ATB battle engine. The boss is an **FS-4 named boss** whose combat stats are scaled to the dungeon's stamped `effective_distance`.
+- Everything in a dungeon group fights on **one side**: a body at odds with the group's first takes that one's faction, so a mixed roster never fights itself.
 - **Victory** marks the boss dead (`boss_dead(id)` becomes true — which can unlock a gated chest) and returns the survivors to the dungeon.
 - **Defeat** (a wipe) ends the run in **death** (below).
 
@@ -77,7 +78,7 @@ A **dungeon** is a hand-authored, multi-floor sub-space — the opposite pole fr
 **Source:** CANON.md §D25; proposals/dungeons.md §6; economy.md (chest loot S2).
 
 - A dungeon chest is looted with `run.open_chest { entity_id }` while standing by it, **once**, and only if its `when` condition holds — most vaults are gated on `boss_dead`, so **you loot the vault by first killing the boss**.
-- Contents are **rolled** (material + chits + gear, scaled to the stamped `effective_distance`, richer than an open-world chest) and/or **authored** (fixed designer contents). A rolled chest is drawn from the descent's seed, the chest and the player, so each player and each descent gets their own, in every dungeon. The reward banks into the run **backpack** (`run.backpack_update`) — extract it to keep it, lose it on death like any other haul.
+- Contents are **rolled** (material + chits + gear, scaled to the stamped `effective_distance`, richer than an open-world chest) and/or **authored** (fixed designer contents). A rolled chest is drawn from the descent's seed, the chest and the player, so each player and each descent gets their own, in every dungeon. `[loot] party_gear_share` of rolled gear is for a class in the player's party, and the rest for any class. The reward banks into the run **backpack** (`run.backpack_update`) — extract it to keep it, lose it on death like any other haul.
 
 ## Death & exit
 
@@ -123,7 +124,7 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 - **A boss puts a trial to the party and has a room of its own** (`FS-4`). Its fight opens a timed test the party answers or pays for, unless it is `wasting`. A delve's file may draw a room for each boss as `[arena.<boss>]` (`@` the boss, `#` a wall), raised round it wherever the draw stands it; one that shuts off any ground or does not fit a floor the boss may be drawn to is refused. See [`boss-trials.md`](../proposals/boss-trials.md).
 - **A player is sent the stretch of floor round the party**, `delve_view_tiles` either way of any member, not the whole floor; the floor plan remembers the walls, stairs and doors it has passed.
 - **Co-op grows the fight, not the pay.** Each player past the first adds `delve_coop_foes_per_player` monsters to every group (up to `delve_coop_max_foes`), and a boss, being one body, gains `delve_coop_boss_hp_per_player` of the health it was drawn with, as each joins its fight and once for each. A group does not grow for someone who joins it late. What each hero is paid, and the loot rolled, are those of the group as drawn. This is the delve's own rule: `encounter_party_scale` stays retired everywhere else.
-- **One monster on the map to a group.** A `spawn * <count>` shows only its strongest, and all of them fight. In The Underfold each is two or three, spread across floors of 121 by 85 with passages seven cells wide, wide enough for a full co-op table to walk abreast.
+- **A group is on the map as the group it is.** Every monster of a `spawn * <count>` is drawn, the strongest where the group stands and the rest a step off it, and all of them fight. In The Underfold each is two or three, spread across floors of 121 by 85 with passages seven cells wide, wide enough for a full co-op table to walk abreast.
 - **`chests = n` / `nodes = n` on a floor** make a different `n` of the drawn spots turn up on each descent.
 - **Gathering nodes** (`node` in the legend) give units into the backpack the same way overworld nodes do.
 - **Map shorthand:** `spawn * <count>`, `chest *` and `node *` make a new object at every cell bearing the symbol.

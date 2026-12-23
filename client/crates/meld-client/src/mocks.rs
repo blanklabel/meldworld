@@ -379,6 +379,11 @@ pub(crate) fn mock_ring_liquid(
     if !battle_mockup_flag() {
         return;
     }
+    if crate::flags::downed_hero_flag() {
+        for c in battle.combatants.iter_mut().filter(|c| c.id == "h2") {
+            c.hp = 0;
+        }
+    }
     let now = time.elapsed_secs();
     if now < *next_at {
         return;
@@ -645,9 +650,11 @@ pub(crate) fn mock_overlay_setup(
     if let Some(spec) = menu_flag() {
         let (section, pane) = match spec.as_str() {
             "items" => (Some(MenuSection::Items), None),
+            "equipment" => (Some(MenuSection::Equipment), None),
             "materials" => (Some(MenuSection::Materials), None),
             "map" => (Some(MenuSection::Map), None),
             "guide" => (Some(MenuSection::Guide), None),
+            "sound" => (Some(MenuSection::Sound), None),
             "quests" => (Some(MenuSection::Quests), None),
             "party.abilities" => (Some(MenuSection::Party), Some(MenuPane::Abilities)),
             "party.equipment" => (Some(MenuSection::Party), Some(MenuPane::Equipment)),

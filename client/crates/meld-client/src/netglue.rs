@@ -136,6 +136,7 @@ pub(crate) fn pump_net(
             ResMut<crate::world_render::Sky>,
             ResMut<WorldListData>,
             ResMut<crate::world_fx::WorldFx>,
+            (ResMut<crate::sound::Ears>, ResMut<crate::sfx::Sfx>),
         ),
     ),
     mut roster: ResMut<PartyRoster>,
@@ -143,9 +144,10 @@ pub(crate) fn pump_net(
     state: Res<State<Screen>>,
     mut next: ResMut<NextState<Screen>>,
 ) {
-    let (world_path, world_frame, terrain, report, perks, hero_names, loadouts, run_gear, world_web, dungeon_scene, vanguard, shop, notice, clock, craft, (explored, station, heat, pops, hunts, bounties, tell, battle_fx, opening_card, descent, sky, world_list, world_fx)) = &mut world_res;
+    let (world_path, world_frame, terrain, report, perks, hero_names, loadouts, run_gear, world_web, dungeon_scene, vanguard, shop, notice, clock, craft, (explored, station, heat, pops, hunts, bounties, tell, battle_fx, opening_card, descent, sky, world_list, world_fx, (ears, sfx))) = &mut world_res;
     net.0.poll();
     while let Some(msg) = net.0.try_recv() {
+        crate::sound::heard(&msg, &battle, craft, clock.elapsed_secs_f64(), ears, sfx);
         match msg {
             ServerMsg::Backpack { items, chits, gear } => {
                 backpack.items = items;
@@ -501,7 +503,8 @@ pub(crate) fn pump_net(
                     opening_card.raise(&opening);
                 }
                 reset_menu(&mut menu);
-                if *state.get() != Screen::Battle {
+                let over_results = crate::overlays::a_new_fight_begins(report, &mut announce.levelup);
+                if *state.get() != Screen::Battle || over_results {
                     next.set(Screen::Battle);
                 }
             }
@@ -1129,6 +1132,9 @@ pub(crate) fn pump_net(
                     // In a run, a refusal has to be VISIBLE: the player pressed a key
                     // and is owed a reason. The server's own wording is the message.
                     notice.say(message.clone(), clock.elapsed_secs_f64());
+                    if *state.get() == Screen::Battle {
+                        hitfx.refused(&battle, message);
+                    }
                 }
             }
             ServerMsg::Disconnected => {

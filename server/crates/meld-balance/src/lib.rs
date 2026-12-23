@@ -130,6 +130,10 @@ pub struct World {
     pub interaction_radius_tiles: f64,
     pub avatar_speed_tiles_per_sec: f64,
     pub battle_reentry_grace_ms: u64,
+    /// The longest a winner standing still is left alone; their first step starts the grace.
+    pub battle_results_hold_ms: u64,
+    /// How often a party mending on the walk is told its new HP.
+    pub mend_report_ms: u64,
     /// SC-3 — divers one world holds at once. Scale is MANY worlds, never a bigger one:
     /// a world carries unique player-built structures, so it cannot be auto-forked.
     pub max_divers_per_world: usize,
@@ -253,6 +257,9 @@ pub struct Battle {
     /// The share of a target's max HP at which a pinning blow holds for the full
     /// `pinned_ticks_max`. Anything heavier holds for the same.
     pub pinned_hp_fraction_full: f64,
+    /// How much faster a body charges after RESISTING a blow, and for how many ticks.
+    pub resist_haste_mult: f64,
+    pub resist_haste_ticks: u64,
     /// …and how long that body cannot be flinched again, in ticks. Without it, four heroes
     /// branded into one creature's weakness chain-flinch it out of the fight.
     pub flinch_guard_ticks: u64,
@@ -469,6 +476,8 @@ pub struct Loot {
     pub material_per_creature: f64,
     pub material_qty_per_tier: f64,
     pub gear_drop_chance: f64,
+    /// Share of a player's gear drops made for a class they are fielding.
+    pub party_gear_share: f64,
     /// Shallowest distance a gear drop is possible at all (GR-8); below it, none.
     pub gear_ramp_start_distance: i64,
     /// Fraction of `gear_drop_chance` in force at `gear_ramp_start_distance`, ramping

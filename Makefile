@@ -5,13 +5,16 @@
 #   make test         → run the end-to-end test suite
 #   make help         → list all targets
 #
-# play / play-dev boot a throwaway local Postgres under target/pg (reused across
-# runs) and the server on $(MELD_ADDR). Requires a local Postgres install
+# play / play-dev boot a local Postgres that keeps your saves in ~/.meldworld/pg, and
+# the server on $(MELD_ADDR). Requires a local Postgres install
 # (initdb/pg_ctl/createdb on PATH). Native is the only client — the browser/wasm
 # build is gone (see `make play-solo` for a zero-setup one-file run).
 
 MELD_ADDR ?= 127.0.0.1:18090
 SERVE     := client/scripts/serve.sh
+# Your saves. Kept apart from the Postgres on 5433 that tests and other worktrees share:
+# that one belongs to whichever checkout booted first, and goes when its target/ does.
+SERVE_PLAY := MELD_PGDATA="$${MELD_PGDATA:-$$HOME/.meldworld/pg}" MELD_PGPORT="$${MELD_PGPORT:-5435}" MELD_PGSOCK="$${MELD_PGSOCK:-/tmp/meldworld-play}" $(SERVE)
 PORT      := $(word 2,$(subst :, ,$(MELD_ADDR)))
 DIST      := $(CURDIR)/client/crates/meld-client/dist
 URL       := http://$(MELD_ADDR)
@@ -68,12 +71,12 @@ help:
 # in release — representative + robust (no loose-file descriptor storms). First build
 # is slow (embeds ~84 MB); leave it running (Ctrl-C to stop).
 play:
-	$(SERVE) cargo run -p meld-client --features embedded-assets --release
+	$(SERVE_PLAY) cargo run -p meld-client --features embedded-assets --release
 
 # The fast iteration loop: a debug build that loads loose assets from disk, so art
 # and UI hot-reload without a rebuild. Same server/Postgres as `make play`.
 play-dev:
-	$(SERVE) cargo run -p meld-client
+	$(SERVE_PLAY) cargo run -p meld-client
 
 # The self-contained build: a single native binary that boots the whole server
 # in-process (in-memory DB + embedded balance — no Postgres, no separate server)

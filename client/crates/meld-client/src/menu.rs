@@ -30,18 +30,32 @@ pub(crate) enum MenuSection {
     Map,
     Quests,
     Guide,
+    Sound,
 }
 
 impl MenuSection {
-    pub(crate) const ALL: [MenuSection; 7] = [
+    /// The rows of the nav.
+    pub(crate) const ALL: [MenuSection; 6] = [
         MenuSection::Items,
-        MenuSection::Equipment,
-        MenuSection::Materials,
         MenuSection::Party,
         MenuSection::Map,
         MenuSection::Quests,
         MenuSection::Guide,
+        MenuSection::Sound,
     ];
+
+    /// The Party Inventory's own tabs: everything the party holds, on one screen.
+    pub(crate) const TABS: [MenuSection; 3] =
+        [MenuSection::Items, MenuSection::Equipment, MenuSection::Materials];
+
+    /// The nav row this belongs under.
+    pub(crate) fn nav(self) -> MenuSection {
+        if Self::TABS.contains(&self) { MenuSection::Items } else { self }
+    }
+
+    fn tab_label(self) -> &'static str {
+        if self == MenuSection::Items { "Items" } else { self.label() }
+    }
 
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -52,6 +66,7 @@ impl MenuSection {
             MenuSection::Map => "Map",
             MenuSection::Quests => "Quests",
             MenuSection::Guide => "Guide",
+            MenuSection::Sound => "Sound",
         }
     }
 
@@ -108,6 +123,7 @@ const GUIDE: [(&str, &[(&str, &str)]); 3] = [
         &[
             ("up / down", "move"),
             ("right / Enter", "open"),
+            ("[Tab]", "next tab of the Party Inventory"),
             ("left / Esc", "back out"),
             ("[A]", "the focused hero's abilities"),
             ("[R]", "rename the focused hero"),
@@ -147,6 +163,13 @@ impl MainMenu {
         }
     }
 
+    pub(crate) fn open_tab(&mut self, tab: MenuSection) {
+        self.section = Some(tab);
+        self.pane = None;
+        self.item_kind = None;
+        self.cursor = 0;
+    }
+
     /// Step back one column. Returns false when there is nothing left to close, so
     /// the caller can shut the whole menu instead.
     pub(crate) fn back(&mut self) -> bool {
@@ -167,6 +190,10 @@ impl MainMenu {
 /// A nav row in column one.
 #[derive(Component)]
 pub(crate) struct NavButton(pub(crate) MenuSection);
+
+/// A tab across the top of the Party Inventory.
+#[derive(Component)]
+pub(crate) struct InventoryTabButton(pub(crate) MenuSection);
 
 /// The Map column's "Return to town" row — spends a Town Portal item.
 #[derive(Component)]
@@ -463,6 +490,7 @@ pub(crate) fn column_len(
         (Some(MenuSection::Map), None) => 3 + meld_proto::structures::STRUCTURES.len(),
         // Reading only — the cursor has nothing to land on.
         (Some(MenuSection::Guide), None) => 0,
+        (Some(MenuSection::Sound), None) => crate::volume::ROWS,
         // Reading only, both columns: the board is a log, and the reward is taken at the
         // Bounty Board in town rather than from a menu mid-run.
         (Some(MenuSection::Quests), None) => 0,
@@ -497,6 +525,7 @@ pub(crate) fn render_main_menu(
         // the clock changes every frame, and keying a redraw off it is exactly the
         // rebuild-on-frame cost the guard exists to avoid.
         Res<Time>,
+        Res<crate::volume::Volumes>,
     ),
     wa: Option<Res<WorldAssets>>,
     (ground, dungeon): (
@@ -517,7 +546,8 @@ pub(crate) fn render_main_menu(
         || backpack.is_changed()
         || reads.3.is_changed()
         || reads.4.is_changed()
-        || reads.2.is_changed())
+        || reads.2.is_changed()
+        || reads.6.is_changed())
     {
         return;
     }
@@ -542,7 +572,7 @@ pub(crate) fn render_main_menu(
                     nav.spawn(glass::text("MENU", 26.0, glass::TITLE));
                     nav.spawn(glass::divider());
                     for (i, s) in visible_sections(&unlocks.owned).iter().enumerate() {
-                        let open = menu.section == Some(*s);
+                        let open = menu.section.map(MenuSection::nav) == Some(*s);
                         let focused = depth == 0 && menu.cursor == i;
                         nav.spawn((Button, NavButton(*s), glass::chip(open || focused)))
                             .with_children(|b| {
@@ -565,7 +595,26 @@ pub(crate) fn render_main_menu(
                     return;
                 };
                 cols.spawn(glass::column(glass::COL_MAIN)).with_children(|col| {
-                    col.spawn(glass::text(section.label().to_uppercase(), 26.0, glass::TITLE));
+                    col.spawn(glass::text(section.nav().label().to_uppercase(), 26.0, glass::TITLE));
+                    if MenuSection::TABS.contains(&section) {
+                        col.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(8.0),
+                            ..default()
+                        })
+                        .with_children(|tabs| {
+                            for tab in MenuSection::TABS {
+                                let on = tab == section;
+                                tabs.spawn((Button, InventoryTabButton(tab), glass::chip(on)))
+                                    .with_children(|b| {
+                                        let color = if on { glass::TITLE } else { glass::TEXT };
+                                        b.spawn(glass::text(tab.tab_label(), 18.0, color));
+                                    });
+                            }
+                            tabs.spawn(glass::text("[Tab]", 14.0, glass::DIM));
+                        });
+                    }
                     col.spawn(glass::divider());
                     match section {
                         MenuSection::Items => {
@@ -720,6 +769,10 @@ pub(crate) fn render_main_menu(
                         }
                         MenuSection::Quests => {
                             quest_column(col, bounties);
+                        }
+                        MenuSection::Sound => {
+                            let cursor = (depth == 1).then_some(menu.cursor);
+                            crate::volume::sound_column(col, &reads.6, cursor);
                         }
                         MenuSection::Guide => {
                             for (heading, rows) in GUIDE {
@@ -1614,19 +1667,30 @@ pub(crate) fn main_menu_input(
     net: NonSend<NetRes>,
     mut notice: ResMut<Notice>,
     clock: Res<Time>,
+    mut volumes: ResMut<crate::volume::Volumes>,
 ) {
     if overlay.kind != Some(OverlayKind::Inventory) || rename.slot.is_some() {
         return;
     }
+    if crate::volume::sound_keys(&keys, &menu, &mut volumes) {
+        return;
+    }
     let len =
         column_len(&menu, &roster, &hero_names, &inv, &backpack, &picker, &unlocks.owned).max(1);
+    if keys.just_pressed(KeyCode::Tab) {
+        if let Some(at) = MenuSection::TABS.iter().position(|t| Some(*t) == menu.section) {
+            menu.open_tab(MenuSection::TABS[(at + 1) % MenuSection::TABS.len()]);
+            return;
+        }
+    }
     if keys.just_pressed(KeyCode::ArrowDown) {
         menu.cursor = (menu.cursor + 1) % len;
     }
     if keys.just_pressed(KeyCode::ArrowUp) {
         menu.cursor = (menu.cursor + len - 1) % len;
     }
-    if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ArrowLeft) {
+    let left_sound = menu.section == Some(MenuSection::Sound) && keys.just_pressed(KeyCode::Backspace);
+    if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ArrowLeft) || left_sound {
         // A category picker is a step of its own: close it before the column.
         if picker.category.is_some() {
             picker.category = None;
@@ -1952,6 +2016,7 @@ pub(crate) fn equip_best_click(
 
 pub(crate) fn main_menu_click(
     nav: Query<&NavButton, Added<Pressed>>,
+    tabs: Query<&InventoryTabButton, Added<Pressed>>,
     panes: Query<&PaneButton, Added<Pressed>>,
     mut menu: ResMut<MainMenu>,
     mut picker: ResMut<EquipPicker>,
@@ -1960,7 +2025,7 @@ pub(crate) fn main_menu_click(
     for NavButton(section) in &nav {
         // Clicking the open section again folds it away, so the nav doubles as
         // the way back out.
-        if menu.section == Some(*section) {
+        if menu.section.map(MenuSection::nav) == Some(*section) {
             menu.section = None;
             menu.pane = None;
         } else {
@@ -1968,6 +2033,10 @@ pub(crate) fn main_menu_click(
             menu.pane = None;
         }
         menu.cursor = 0;
+        picker.category = None;
+    }
+    for InventoryTabButton(tab) in &tabs {
+        menu.open_tab(*tab);
         picker.category = None;
     }
     for btn in &panes {
@@ -2061,13 +2130,30 @@ mod tests {
         // missing from `ALL` is a column no player can ever reach.
         for s in [
             MenuSection::Items,
+            MenuSection::Equipment,
             MenuSection::Materials,
             MenuSection::Party,
             MenuSection::Map,
             MenuSection::Guide,
         ] {
-            assert!(MenuSection::ALL.contains(&s), "{s:?} is off the nav");
+            assert!(MenuSection::ALL.contains(&s.nav()), "{s:?} is off the nav");
             assert!(!s.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_party_inventory_holds_items_equipment_and_materials_as_tabs() {
+        let mut app = App::new();
+        app.insert_resource(MainMenu { section: Some(MenuSection::Items), cursor: 2, ..default() });
+        app.init_resource::<EquipPicker>();
+        app.init_resource::<EquipSelection>();
+        app.add_systems(Update, main_menu_click);
+        for tab in [MenuSection::Equipment, MenuSection::Materials, MenuSection::Items] {
+            assert!(!MenuSection::ALL.contains(&tab) || tab == MenuSection::Items);
+            app.world_mut().spawn((InventoryTabButton(tab), Pressed));
+            app.update();
+            let menu = app.world().resource::<MainMenu>();
+            assert_eq!((menu.section, menu.cursor), (Some(tab), 0));
         }
     }
 

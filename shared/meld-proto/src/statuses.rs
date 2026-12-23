@@ -37,6 +37,7 @@ pub const BOONS: &[&str] = &[
     // It is not on a timer like the rest — it is spent by the turn it bought — but it is
     // still a boon, so a client colouring by condition tints it as one.
     "braced",
+    "steadied",
 ];
 
 /// Whether `name` is an affliction — and therefore whether it needs curing rather than

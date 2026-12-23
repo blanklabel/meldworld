@@ -644,15 +644,33 @@ pub(crate) const LOOT_REPORT_DURATION: f32 = 4.0;
 /// (Dismissing on any click was considered but dropped: a click here would
 /// also fall through to overworld movement/avatar-click handling with no way
 /// to consume it.)
-/// Colour a gear name by its rarity prefix (Rare/Epic/Legendary), else the neutral
-/// common colour. Rarity rides the name ("Legendary Frostforged Greatblade"), so
-/// this works for both fresh drops and banked Vault gear (FS gear-rarity).
+/// How rare a piece is. The server says it as the name's first word ("Legendary Frostforged
+/// Greatblade"), so this works for both fresh drops and banked Vault gear (FS gear-rarity).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Rarity {
+    Common,
+    Rare,
+    Epic,
+    Legendary,
+}
+
+impl Rarity {
+    pub(crate) fn of(name: &str) -> Rarity {
+        match name.split_whitespace().next() {
+            Some("Legendary") => Rarity::Legendary,
+            Some("Epic") => Rarity::Epic,
+            Some("Rare") => Rarity::Rare,
+            _ => Rarity::Common,
+        }
+    }
+}
+
 pub(crate) fn rarity_color(name: &str) -> Color {
-    match name.split_whitespace().next() {
-        Some("Legendary") => Color::srgb(1.0, 0.8, 0.3),
-        Some("Epic") => Color::srgb(0.78, 0.5, 1.0),
-        Some("Rare") => Color::srgb(0.45, 0.72, 1.0),
-        _ => Color::srgb(0.6, 0.95, 0.7),
+    match Rarity::of(name) {
+        Rarity::Legendary => Color::srgb(1.0, 0.8, 0.3),
+        Rarity::Epic => Color::srgb(0.78, 0.5, 1.0),
+        Rarity::Rare => Color::srgb(0.45, 0.72, 1.0),
+        Rarity::Common => Color::srgb(0.6, 0.95, 0.7),
     }
 }
 
@@ -684,6 +702,19 @@ pub(crate) fn spawn_item_icon(
 /// one at a glance in the haul. Thin wrapper over [`crate::icons`].
 pub(crate) fn spawn_gear_chip(row: &mut ChildSpawnerCommands, rarity: Color, px: f32) {
     crate::icons::spawn_gear_icon(row, rarity, px);
+}
+
+/// Put the last fight's cards away, and with them the walk out they were holding: closing
+/// one under a new fight left the player on the map while the server had them in battle.
+/// True when there was something up, so the arena has to be built again.
+pub(crate) fn a_new_fight_begins(report: &mut LootReport, lu: &mut LevelUpQueue) -> bool {
+    let was_up = report.gate_return || lu.gate_return;
+    report.active = false;
+    report.gate_return = false;
+    lu.gate_return = false;
+    lu.pending.clear();
+    lu.current = None;
+    was_up
 }
 
 pub(crate) fn render_loot_report(
@@ -1603,6 +1634,23 @@ mod the_fight_finishes_on_its_own_screen {
             !app.world().resource::<LevelUpQueue>().gate_return,
             "the gate was left armed, so the next drained queue would eject the player again"
         );
+    }
+
+    #[test]
+    fn closing_an_old_card_never_walks_you_out_of_a_new_fight() {
+        let queue = || LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() };
+        for (tally, handed_on) in [(true, false), (false, true)] {
+            let mut app = arena(victory(tally), LevelUpQueue { gate_return: handed_on, ..queue() });
+            app.add_systems(Update, (render_loot_report, level_up_screen).chain());
+            app.world_mut().resource_scope(|w, mut report: Mut<LootReport>| {
+                assert!(a_new_fight_begins(&mut report, &mut w.resource_mut::<LevelUpQueue>()));
+            });
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+            for _ in 0..4 {
+                app.update();
+            }
+            assert_eq!(app.world().resource::<State<Screen>>().get(), &Screen::Battle);
+        }
     }
 
     /// A level-up reached outside a fight — an XP mote on the road — must not teleport

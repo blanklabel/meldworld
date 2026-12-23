@@ -56,6 +56,8 @@ mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
 mod minimap; // the corner map's GROUND: a bevy_ecs_tilemap grid rendered to a texture
 mod mocks; // offline screenshot/demo seeds
 mod music; // one looping background track per screen (assets/music/*.mp3)
+mod sound; // what makes a sound and which one: the server's news, the menus, the walk
+mod volume; // music / effects / interface volumes, the menu's Sound column
 mod netglue; // server messages → state, demo driver, despawn + font install
 mod overlays; // inventory/equip/status, gear tooltip, loot report, level-up
 mod perf; // frame-time percentiles by scene, under MELD_FPS
@@ -387,7 +389,6 @@ fn main() {
         .insert_resource(bevy::light::PointLightShadowMap { size: 512 })
         .init_resource::<battle_fx::BattleFx>()
         .init_resource::<boss_words::BossWords>()
-        .init_resource::<sfx::Sfx>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
         .init_resource::<battle_fx::StateFx>()
@@ -570,6 +571,7 @@ fn main() {
                 despawn::<CityRoot>,
                 despawn::<CityScene>,
                 despawn::<tutorial_predive::TutorialPreDiveRoot>,
+                tutorial::put_the_town_tour_away,
             ),
         )
         .add_systems(
@@ -620,7 +622,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                tutorial::render_town_tour,
+                tutorial::render_town_tour.after(city::send_a_new_account_down_the_first_delve),
                 tutorial::tour_buttons,
                 tutorial::tour_keyboard,
                 tutorial::tour_checkbox_click,
@@ -792,6 +794,12 @@ fn main() {
         .add_systems(
             PostUpdate,
             size_delve_figures.before(bevy::transform::TransformSystems::Propagate),
+        )
+        .add_systems(
+            PostUpdate,
+            battle::lay_down_the_fallen
+                .before(bevy::transform::TransformSystems::Propagate)
+                .run_if(in_state(Screen::Battle)),
         )
         // The Shift's debris. Ungated by screen on purpose: a landing can arrive while the
         // party is in a fight or a dungeon, and an emitter that was never spawned because
@@ -1048,7 +1056,6 @@ fn main() {
                 .run_if(in_state(Screen::Battle)),
         )
         // After the camera: the words are placed against on-screen bodies.
-        .add_systems(OnEnter(Screen::Battle), sfx::load_sfx)
         .add_systems(
             Update,
             (
@@ -1056,7 +1063,6 @@ fn main() {
                 trial_feed::feed_boss_words,
                 boss_words::tend_headstones,
                 boss_words::drive_boss_words,
-                sfx::play_sfx,
             )
                 .chain()
                 .after(battle_camera)
@@ -1066,7 +1072,7 @@ fn main() {
         )
         .add_systems(
             OnExit(Screen::Battle),
-            (despawn::<boss_words::WordsPage>, boss_words::reset_boss_words, sfx::stop_sfx),
+            (despawn::<boss_words::WordsPage>, boss_words::reset_boss_words),
         )
         // The orders arced around the acting hero (`battle_radial`). Its own call for the same
         // reason `battle_fx` and `turn_order` have one: the Battle tuple above is already
@@ -1143,6 +1149,7 @@ fn main() {
         // wires it per screen — which is how every list in town came to be clipped at the
         // panel edge with no way to reach the rest. See `glass::scroll_hovered`.
         .add_systems(Update, glass::scroll_hovered)
+        .add_plugins(sound::SoundPlugin)
         .add_plugins(announce_plugin)
         .add_systems(Last, perf::log_frames.run_if(fps_on))
         .run();
@@ -2457,6 +2464,16 @@ struct Hit {
     /// would draw at the identical anchor and overstrike into noise.
     stack: u8,
 }
+impl HitFx {
+    /// Say why an order was turned down, over the hero it was given to. The map's notice
+    /// line is not drawn in a fight, so a refusal there looked like a dead key.
+    fn refused(&mut self, battle: &BattleData, why: String) {
+        let Some(hero) = battle.acting.iter().min().or(battle.your_ids.first()) else { return };
+        self.callouts.retain(|c| c.combatant_id != *hero);
+        self.callouts.push(Callout { combatant_id: hero.clone(), text: why, age: 0.0, ttl: 2.2, flashing: false });
+    }
+}
+
 /// A monster's ability shout bubble (see `HitFx::callouts`).
 struct Callout {
     /// Who shouted. One bubble per speaker, and the row it draws on comes from its
@@ -3600,6 +3617,17 @@ mod potion_menu_tests {
     /// server checks the same pouch, so sourcing this from the Party Inventory would
     /// build a menu out of rows that are guaranteed to be refused — and it would say the
     /// opposite of the rule the two containers exist to express.
+    #[test]
+    fn a_refused_order_says_why_over_the_hero_it_was_given_to() {
+        let mut b = BattleData { your_ids: vec!["h0".into(), "h1".into()], ..default() };
+        b.acting.insert("h1".into());
+        let mut fx = HitFx::default();
+        fx.refused(&b, "no".into());
+        fx.refused(&b, "still no".into());
+        let said: Vec<_> = fx.callouts.iter().map(|c| (c.combatant_id.as_str(), c.text.as_str())).collect();
+        assert_eq!(said, [("h1", "still no")]);
+    }
+
     #[test]
     fn the_battle_items_page_reads_the_acting_heros_pouch_not_the_party_inventory() {
         let bp = RunBackpack {
