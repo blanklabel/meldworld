@@ -2360,10 +2360,19 @@ pub(crate) fn sync_overworld_sprites(
                     });
             }
             EntityKind::Obstacle => {
+                let built = match e.name.as_deref() {
+                    Some("dungeon_wall") => Some(false),
+                    Some("dungeon_door") => Some(true),
+                    _ => None,
+                };
+                if let (Some(door), true) = (built, dungeon.active && dungeon.delve) {
+                    commands.spawn((WorldEntity(id.clone()), crate::delve_walls::wall(e.x, e.y, door)));
+                    continue;
+                }
                 let theme = if dungeon.active { dungeon.theme.as_str() } else { "" };
                 spawn_obstacle(
                     &mut commands, &mut mats, &mut sprite_mats, &mut meshes, &wa, id, e, theme,
-                    &water_bodies, dungeon.active && dungeon.delve,
+                    &water_bodies,
                 );
             }
             // Chests are static and change look when opened — a dedicated
@@ -3459,10 +3468,14 @@ pub(crate) const LAMP_REACH_MULT: f32 = 4.0 / 3.0;
 pub(crate) fn update_explorer_lamp(
     perks: Res<PerksRes>,
     sky: Res<Sky>,
+    dungeon: Res<world_render::DungeonSceneRes>,
+    feel: Res<BattleFeel>,
     mut q: Query<&mut PointLight, With<ExplorerLamp>>,
 ) {
-    let glow = perks.0.explorer_glow;
-    let night = (1.0 - sky.day).clamp(0.0, 1.0);
+    const DELVE_LANTERN: f32 = 90_000.0;
+    let least = if dungeon.active && dungeon.delve { DELVE_LANTERN } else { 0.0 };
+    let glow = perks.0.explorer_glow.max(least);
+    let night = crate::delve_walls::darkness(sky.day, &dungeon, feel.dungeon_dark);
     for mut light in &mut q {
         light.intensity = glow * night;
         // A dark lamp still paid for six shadow faces a frame — see `LAMP_SHADOW_NIGHT`.
@@ -3483,6 +3496,8 @@ pub(crate) fn update_explorer_lamp(
 /// throws warm light off the party onto the enemy creature in the arena.
 pub(crate) fn illuminate_players(
     sky: Res<Sky>,
+    dungeon: Res<world_render::DungeonSceneRes>,
+    feel: Res<BattleFeel>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     // NOT a battle sprite: `animate_battle_actors` owns the emissive on those, folding
     // this same night glow in beside its flash and rage. Two unordered writers to one
@@ -3494,7 +3509,7 @@ pub(crate) fn illuminate_players(
     >,
     mut lamps: Query<(Entity, &mut PointLight, &NightLamp)>,
 ) {
-    let night = (1.0 - sky.day).clamp(0.0, 1.0);
+    let night = crate::delve_walls::darkness(sky.day, &dungeon, feel.dungeon_dark);
     // Self-illumination: warm glow keyed off each sprite's own texture colours.
     let ef = night * 1.15;
     let want = LinearRgba::rgb(ef, ef * 0.9, ef * 0.7);
@@ -4388,7 +4403,6 @@ pub(crate) fn spawn_obstacle(
     // covered by one of these drops that rim to the waterline, so touching pools fuse into
     // a single body with one outer bank (see `hd2d::blob_basin_mesh_merged`).
     water_bodies: &[(f32, f32, f32)],
-    low_walls: bool,
 ) {
     let name = e.name.as_deref().unwrap_or("");
     let r = e.radius.max(0.4);
@@ -4408,21 +4422,9 @@ pub(crate) fn spawn_obstacle(
         let tint = if is_door {
             Color::srgb(0.60, 0.42, 0.26) // timber-brown door
         } else {
-            match dungeon_theme {
-                "field" | "forest" => Color::srgb(0.56, 0.68, 0.50), // mossy stone
-                "desert" => Color::srgb(0.86, 0.75, 0.54), // sandstone
-                "ashfall" => Color::srgb(0.52, 0.44, 0.46), // basalt
-                "tundra" => Color::srgb(0.82, 0.88, 0.96), // ice-rimed stone
-                "mire" => Color::srgb(0.56, 0.66, 0.56),   // wet mossy stone
-                _ => Color::srgb(0.74, 0.74, 0.80),        // grey dungeon stone
-            }
+            crate::delve_walls::look_of(dungeon_theme).wall
         };
-        let height: f32 = match (is_door, low_walls) {
-            (false, false) => 3.2,
-            (true, false) => 2.2,
-            (false, true) => 0.55,
-            (true, true) => 0.45,
-        };
+        let height: f32 = if is_door { 2.2 } else { 3.2 };
         let mat = mats.add(StandardMaterial {
             base_color: tint,
             base_color_texture: Some(wa.wall_tex.clone()),

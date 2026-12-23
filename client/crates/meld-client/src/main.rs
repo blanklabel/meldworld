@@ -49,6 +49,7 @@ mod flags; // launch-time `MELD_*` / `?query` toggles
 mod goal_hud; // the dive screen's next goal, and the party's levels
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod delve_shop; // DG-33: a delve shop floor's vendor
+mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
 mod delve_fog; // fog of war over a delve floor: black, remembered, in sight
@@ -416,6 +417,7 @@ fn main() {
         .init_resource::<DungeonSceneRes>()
         .init_resource::<floor_map::FloorMap>()
         .init_resource::<delve_fog::FogOfWar>()
+        .init_resource::<delve_walls::WallKit>()
         .init_resource::<MoveClock>()
         .init_resource::<Predict>()
         .init_resource::<LoginFocus>()
@@ -691,7 +693,11 @@ fn main() {
                 despawn::<PathTrail>,
                 despawn::<WorldWall>,
                 despawn::<world_render::DungeonDecor>,
-                despawn::<delve_fog::FogPlane>,
+                (
+                    despawn::<delve_fog::FogPlane>,
+                    despawn::<delve_walls::Torch>,
+                    despawn::<delve_walls::TorchLight>,
+                ),
                 despawn::<ChestEntity>,
                 despawn::<LootReportRoot>,
                 // The guided-dive walkthrough's own UI is only ever managed by
@@ -866,7 +872,7 @@ fn main() {
                     update_minimap,
                     update_minimap_distance,
                     floor_map::update,
-                    delve_fog::draw,
+                    (delve_fog::draw, delve_walls::raise_walls, delve_walls::burn_torches).chain(),
                 ),
                 (remember_explored, station_input, heat_input, update_heat_bar),
                 overworld::update_blind_mask,
