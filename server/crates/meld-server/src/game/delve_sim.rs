@@ -184,6 +184,7 @@ struct Report {
     worn: (i32, i32),
     turns: u32,
     refused: u32,
+    inn_rests: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
     fights: Vec<(f64, f64, u32)>,
     bosses: Vec<BossFight>,
@@ -740,8 +741,8 @@ impl<'a> Sim<'a> {
             s.run_ref().chits < had
         };
         let hurt = self.health().iter().any(|(hp, whole)| f64::from(*hp) < 0.8 * f64::from(*whole));
-        if hurt {
-            buy(self, wr::INN_REST);
+        if hurt && buy(self, wr::INN_REST) {
+            self.report.inn_rests += 1;
         }
         for (item, want) in [("waking_salt", 2), ("bloom_salve", 2 * self.classes.len() as i32), ("clarity_draught", 2)] {
             while self.holds(item) < want && buy(self, item) {}
