@@ -1,6 +1,6 @@
 //! DG-46, DG-60: a blow that would kill starts a fall below zero instead. The life the fighter
 //! had left runs out on the battle tick and the fall ends at minus its max HP, both at once, and
-//! that is the death. A heal that lands first stops it. See docs/behaviors/combat-atb.md.
+//! that is the death. Only healing that digs it back above zero stops it. See docs/behaviors/combat-atb.md.
 
 use meld_proto::enums::EffectKind;
 use meld_proto::statuses::{FADING, SAVED};
@@ -38,6 +38,15 @@ impl Fighter {
         fade.below += hp;
         let left = fade.life * (max - fade.below) / fade.room;
         self.hp = self.hp.min((left - 1e-6).ceil() as i32).max(1);
+    }
+
+    /// Come `hp` back up without reaching zero, which gives back the same share of the life.
+    fn rise(&mut self, hp: f64) {
+        let max = f64::from(self.max_hp);
+        let Some(fade) = self.fade.as_mut() else { return };
+        fade.below = (fade.below - hp).max(0.0);
+        let left = fade.life * ((max - fade.below) / fade.room).min(1.0);
+        self.hp = ((left - 1e-6).ceil() as i32).max(1);
     }
 
     /// Lose `hp` that is known not to begin a fade. Someone fading loses it from the life left
@@ -90,17 +99,34 @@ impl Battle {
         Some(Resolution { damage_type: None, ..self.upkeep_only(i, effects) })
     }
 
-    /// Give HP back on top of what is left, which saves whoever was fading.
+    /// Give HP back. Someone fading has to be dug out of the fall first: what is left over is
+    /// the HP they come back with, and a heal too small for that only buys them time.
     pub(super) fn mend(&mut self, i: usize, raw: i32) -> Vec<ResolvedEffect> {
+        let raw = raw.max(1);
         let f = &mut self.fighters[i];
-        let before = f.hp;
-        f.hp = (before + raw.max(1)).min(f.max_hp);
-        let saved = f.fade.take().is_some();
+        let up = f.fading().map(|(_, below)| raw - below);
+        let gain = match up {
+            Some(up) if up > 0 => {
+                f.hp = up.min(f.max_hp);
+                f.fade = None;
+                raw
+            }
+            Some(_) => {
+                f.rise(f64::from(raw));
+                raw
+            }
+            None => {
+                let before = f.hp;
+                f.hp = (before + raw).min(f.max_hp);
+                f.hp - before
+            }
+        };
+        let saved = up.is_some_and(|up| up > 0);
         let mut out = vec![ResolvedEffect {
             modifier_flag: None,
             target_id: f.combatant_id.clone(),
             kind: EffectKind::Heal,
-            amount: Some(f.hp - before),
+            amount: Some(gain),
             status: None,
             hp_after: f.hp,
         }];
@@ -328,24 +354,39 @@ mod tests {
     }
 
     #[test]
-    fn any_heal_saves_it_with_what_is_left_however_far_down() {
-        for over in [0, 40] {
+    fn a_heal_has_to_dig_it_out_before_it_saves() {
+        for (heal, back) in [(40, None), (41, Some(1)), (70, Some(30)), (500, Some(100))] {
             let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-            kill(&mut battle, "h", 50, over);
-            for _ in 0..10 {
-                battle.tick();
+            kill(&mut battle, "h", 50, 40);
+            let effects = battle.apply_heal(0, heal);
+            let saved = effects.iter().any(|e| e.status.as_deref() == Some("saved"));
+            assert_eq!((saved, !fading(&battle, "h")), (back.is_some(), back.is_some()), "{heal}");
+            if let Some(hp) = back {
+                assert_eq!(battle.combatant_hp("h"), Some(hp));
+                for _ in 0..200 {
+                    battle.tick();
+                }
+                assert_eq!((battle.combatant_falls("h"), battle.combatant_hp("h")), (0, Some(hp)));
             }
-            let left = battle.combatant_hp("h").unwrap();
-            assert!(left > 0 && left < 50);
-            let effects = battle.apply_heal(0, 1);
-            assert!(effects.iter().any(|e| e.status.as_deref() == Some("saved")));
-            assert_eq!(battle.combatant_hp("h"), Some(left + 1));
-            for _ in 0..200 {
-                battle.tick();
-                assert!(!fading(&battle, "h"));
-            }
-            assert_eq!(battle.combatant_falls("h"), 0);
         }
+    }
+
+    #[test]
+    fn a_heal_too_small_to_save_buys_time() {
+        let time = |heal: i32| {
+            let mut battle = fight(vec![hero("h")], vec![foe("m")]);
+            kill(&mut battle, "h", 50, 20);
+            for _ in 0..5 {
+                battle.tick();
+            }
+            let hp = battle.combatant_hp("h").unwrap();
+            if heal > 0 {
+                battle.apply_heal(0, heal);
+            }
+            assert!(fading(&battle, "h") && (hp..=50).contains(&battle.combatant_hp("h").unwrap()));
+            ticks_to_die(&mut battle, "h")
+        };
+        assert!(time(0) < time(5) && time(5) < time(15));
     }
 
     #[test]

@@ -419,7 +419,8 @@ same tax through the same write.
 **A FATAL BLOW STARTS A FALL BELOW ZERO, NOT A DEATH** (`DG-46`, `DG-60`, `meld_battle::fade`).
 The HP the fighter had runs out while it falls to minus its max HP: one clock seen two ways, and
 the end of it is the death. It starts as far down as the blow's overkill, so a harder blow is
-quicker. It still acts, slowly, and any heal that lands first saves it. Change HP through
+quicker. It still acts, slowly, and only healing that digs it back above zero saves it, which is
+meant to be hard (owner's rule). Change HP through
 `spend`, `mend` and `pay`, never by writing `hp`, or the two readings come apart.
 `Battle::fall` is the one way anybody dies, so "is it dead" is `alive` and never "did that
 blow do enough". Anything that picks a target prefers one

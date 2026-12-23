@@ -97,7 +97,7 @@ The same rule for heroes and creatures, resolved on the server's battle tick.
 3. The overkill, as a share of max HP, sets how long that takes: from `fade_ms_max` at none down to `fade_ms_min` at `fade_overkill_full` or more. **[TUNABLE]**
 4. More damage comes off the HP that is left and goes onto the fall at once, and whichever it brings nearer its end moves the clock. So a second blow always makes death come sooner. **A blow for all the HP left kills at once**, and so does one that reaches minus max HP: a blow for twice a full fighter's health kills with no fading at all.
 5. A fading fighter still acts. Its gauge fills at `fade_gauge_mult` **[TUNABLE]**, a rate and never a cap.
-6. A heal that lands first **saves** the fighter, however far below zero it is: fading stops, and HP is what was left plus the heal.
+6. **A heal has to dig the fighter out.** It climbs back up from where the fall has got to, and **saves** only if it ends **above zero**, with what is above zero as its HP. Less than that raises the fall and the HP left with it, which buys time. So a big heal, or a quick one, is what saves somebody hit hard.
 7. **Regen** saves only a fighter who is below zero by less than one drip. Further down it does nothing: it neither slows the fall nor holds anybody in it.
 8. That death is the only one there is: it is what counts a fall, charges durability, breaks a pack and decides who has won.
 
