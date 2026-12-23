@@ -12,9 +12,9 @@ Every battle has an encounter class that drives flee rules, disconnect handling,
 
 | encounter_class | Flee | Disconnect behavior | Merge cap |
 |-----------------|------|--------------------|-----------|
-| `standard` | Base 60% success, −10% per tier the encounter is above the party's level tier, always ≥ 5% [TUNABLE] | Forced flee, always succeeds (structural) | Up to 2 instances (8 players) [TUNABLE] |
-| `elite` | Same formula as `standard` [TUNABLE] | Auto-defend until the battle ends or the player reconnects | Up to 2 instances (8 players) [TUNABLE] — CANON D5 specifies caps only for "normal" and Gatekeeper encounters; elite is assumed to use the normal cap |
-| `gatekeeper` | Disabled | Auto-defend until the battle ends or the player reconnects | Up to 4 instances (16 players) [TUNABLE] |
+| `standard` | Base 60% success, −10% per tier the encounter is above the party's level tier, always ≥ 5% [TUNABLE] | Forced flee, always succeeds (structural) | Up to 4 players' parties [TUNABLE] |
+| `elite` | Same formula as `standard` [TUNABLE] | Auto-defend until the battle ends or the player reconnects | Up to 4 players' parties [TUNABLE] |
+| `gatekeeper` | Disabled | Auto-defend until the battle ends or the player reconnects | Up to 4 players' parties [TUNABLE] |
 
 ## Models
 
@@ -42,7 +42,7 @@ One active ATB subscreen encounter — a server-side entity anchored to an overw
 
 **Notes**
 
-- Invariant: `instance_ids` never exceeds the merge cap for `encounter_class` and never shrinks while the battle is active.
+- Invariant: `instance_ids` never exceeds the merge cap and never shrinks while the battle is active.
 - The server advances the battle on a 100 ms tick [TUNABLE]; enemies keep acting even if a player walks away from the screen (GDD §5).
 - Battle merge: a joining party's combatants are inserted at ATB gauge 0; enemy stats do not rescale mid-fight (CANON §B).
 - An item dropped by a non-combat player onto the battle's overworld sprite is applied server-side to the targeted combatant inside the subscreen instantly (GDD §6).

@@ -12,7 +12,7 @@ Key constants (CANON.md §B, ATB combat — all **[TUNABLE]** unless marked stru
 | Gauge fill per tick | `speed_stat × rate_mult / gauge_fill_divisor` (5200 **[TUNABLE]**), gauge full at 1.0 |
 | Turn timeout | 15 s after gauge full without an action → auto-defend |
 | Flee success | base 60%, −10% per tier the encounter is above the party's level tier, floor 5%; **disabled** vs Gatekeepers |
-| Merge cap | 2 instances (8 combatants) for standard/elite; 4 instances (16) for Gatekeepers (CANON.md D5) |
+| Merge cap | 4 players' parties (16 heroes) in any battle (CANON.md D5). A fifth gets `session.error` |
 | Disconnect grace | 10 s before disconnect rules fire |
 | Forced flee (standard, on disconnect) | always succeeds (structural) |
 
@@ -73,7 +73,7 @@ A client must act on this **only while it is actually spectating**: a fight of t
 
 ### `battle.reinforcements` (S2C)
 
-A pack **leader** spent its turn calling, and creatures answered from the overworld and joined the fight against the party (`CR-11`). The enemy-side mirror of `battle.party_joined`.
+A pack **leader** spent its turn calling, and creatures answered from the overworld and joined the fight against the party (`CR-11`). The enemy-side mirror of `battle.party_joined`. In a delve it also announces **another pack** that ran the party down and joined the fight (`DG-57`, `another_pack: true`): nobody called, no turn was spent, and the bullets below about the call do not apply.
 
 **Source:** CR-11 (encounter composition); CANON.md §B (joining combatants inserted at gauge 0; enemy stats do not rescale mid-fight).
 **Direction:** S2C — broadcast to the battle's whole audience (every combatant **and** every spectator), through the same `audience_of` funnel every other battle event uses.
@@ -93,7 +93,8 @@ A pack **leader** spent its turn calling, and creatures answered from the overwo
 |-------|------|----------|----------|---------|-------------|
 | battle_id | string (uuid) | Yes | No | — | The battle joined. |
 | called_by | string (uuid) | Yes | No | — | Combatant id of the leader that called, so the client can point the shout at the right body. |
-| joining_enemies | array of Combatant (1–`pack_call_max` items) | Yes | No | — | The new enemy-side combatants, gauges at 0.0. |
+| joining_enemies | array of Combatant (1 or more) | Yes | No | — | The new enemy-side combatants, gauges at 0.0. At most `pack_call_max` answer a call. |
+| another_pack | boolean | No | No | false | Another pack joined (`DG-57`) rather than answering a call. `called_by` is then the first of the arrivals. |
 
 **Example**
 

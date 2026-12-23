@@ -240,8 +240,8 @@ pub struct Battle {
     /// Per-item probability that a non-permanent item (backpack material or
     /// red-chest looted gear) is dropped when you flee.
     pub flee_item_drop_chance: f64,
-    pub merge_cap_normal_instances: i32,
-    pub merge_cap_gatekeeper_instances: i32,
+    /// How many players' parties one fight holds.
+    pub merge_cap_parties: i32,
     pub defend_damage_reduction: f64,
     /// Gauge fill-rate multiplier while BRACED — from the moment a fighter defends until
     /// its own next turn. A rate, never a cap, for the same reason every other gauge
@@ -1456,6 +1456,14 @@ pub struct WorldGen {
     pub delve_pack_rest_ticks: u64,
     /// A delve pack this close to a player, with floor between, starts the fight.
     pub delve_pack_touch_tiles: f64,
+    /// How many more packs may join a delve fight already going (DG-57), from how close
+    /// behind the party, and how many creatures may stand once one has.
+    pub delve_pile_in_packs: usize,
+    pub delve_pile_in_tiles: f64,
+    pub delve_pile_in_max_foes: usize,
+    pub delve_pile_in_attack_percent: i32,
+    /// Whether a survive floor's waves join too.
+    pub delve_waves_pile_in: bool,
     /// How far from any party member a delve floor is sent, in cells either way.
     pub delve_view_tiles: f64,
     pub delve_sight_tiles: f64,

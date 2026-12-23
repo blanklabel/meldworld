@@ -23,8 +23,8 @@ async fn start_server() -> String {
     let db_url = std::env::var("MELD_DATABASE_URL")
         .expect("set MELD_DATABASE_URL (see qa/scripts/local_pg.sh)");
     // One hero per player: four separate players each start solo and OPT INTO the
-    // same fight (no auto-pull), so 4 × 1 = 4 combatants — within the merge cap
-    // (PARTY_MAX × merge_cap = 8). Each bot commands its own hero.
+    // same fight (no auto-pull), so four parties, exactly the merge cap
+    // (`merge_cap_parties`). Each bot commands its own hero.
     let mut balance = meld_balance::Balance::load_default().unwrap();
     balance.battle.party_size_per_player = 1;
     let balance = Arc::new(balance);

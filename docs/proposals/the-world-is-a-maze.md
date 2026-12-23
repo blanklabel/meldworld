@@ -251,7 +251,7 @@ Two more that follow:
 
 - **The tier is DECLARED, never rolled.** `roll_warband` picks a warband size for
   gatekeepers; a named world boss must not sometimes be a one-party fight. Ometus is the cap
-  (Worldbreaker, 4 — `merge_cap_gatekeeper_instances`); whether the three sit at 3 or also at
+  (Worldbreaker, 4 — `merge_cap_parties`); whether the three sit at 3 or also at
   4 is a tuning call, but it is authored either way.
 - **`[biome_gate]` changes shape.** `seized_engine = 1200`, `nestiphian_cradle = 1800`,
   `hearth_plains = 2400` become a single floor of **1500** for all three, and the comment

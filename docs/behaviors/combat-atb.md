@@ -169,18 +169,12 @@ flee_chance = clamp(0.60 − 0.10 × max(0, encounter_tier − party_tier), 0.05
 **Source:** GDD.md §5; CANON.md §B (ATB combat: battle merge), §D5, §D13
 
 1. If a player touches an enemy that is already in a `Battle` (including a `GatekeeperBoss`), their party **joins that battle** — the battle merges parties; the `MazeInstance`s themselves are never merged (CANON.md §D13).
-2. Merge caps **[TUNABLE]** (CANON.md §D5):
-
-   | Encounter type | Max instances in one battle | Max player combatants |
-   |----------------|-----------------------------|-----------------------|
-   | Normal | 2 | 8 |
-   | `GatekeeperBoss` | 4 | 16 |
-
-   A touch that would exceed the cap does not merge (the toucher bounces off; no new battle is created against an already-engaged enemy).
+2. **Any battle holds up to `merge_cap_parties` (4) players' parties**, 16 heroes, whatever it is against **[TUNABLE]** (CANON.md §D5). They may come in at any time while the fight lasts, from within `[ai] join_radius` of it. One that would exceed the cap does not join, and its player is told the fight is full.
 3. Every joining combatant **enters at gauge 0**.
 4. **No mid-fight rescale:** enemy stats, HP, and composition do not change when parties join or leave.
-5. Gatekeeper HP pools are **sized for 8 combatants at spawn**, regardless of how many actually fight.
-6. The battle UI expands to show all active parties; battle state is synced to every participating client.
+5. **Another pack may join the other side** (DG-57): in a delve, a pack already running the party down when a fight starts joins that fight ([dungeons.md](./dungeons.md)). Its bodies enter at gauge 0 as groups of their own, wearing `front:<n>`, the order their pack came in. At most one creature in a battle hunts the party's roles, late arrivals included.
+6. Gatekeeper HP pools are **sized for 8 combatants at spawn**, regardless of how many actually fight.
+7. The battle UI expands to show all active parties; battle state is synced to every participating client.
 
 ---
 

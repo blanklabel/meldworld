@@ -183,6 +183,12 @@ pub struct PackStep {
     pub sight: f64,
     /// Ticks it stands still after reaching a wander goal.
     pub rest_ticks: u64,
+    /// How close behind a party that another pack catches it must be to join in.
+    pub heels: f64,
+    /// How close it comes to a fight that has no room for it yet.
+    pub hold: f64,
+    /// Whether a survive floor's waves close on a party already fighting.
+    pub waves_pile_in: bool,
 }
 
 /// How a survive floor sends its waves (DG-32, `[worldgen] delve_survive_*`).
@@ -211,6 +217,8 @@ pub struct Quarry {
     pub floor: usize,
     pub pos: Position,
     pub sight_mult: f64,
+    /// Only a pack already running this player down still sees them (DG-57).
+    pub fighting: bool,
 }
 
 /// A live dungeon subinstance.
@@ -816,9 +824,11 @@ impl DungeonInstance {
         &self,
         body: &PackBody,
         quarry: &[Quarry],
+        pile_in: bool,
         fields: &mut HashMap<usize, HashMap<(usize, usize), u32>>,
     ) -> Option<Position> {
-        let near: Vec<Position> = quarry.iter().filter(|q| q.floor == body.floor).map(|q| q.pos).collect();
+        let near: Vec<Position> =
+            quarry.iter().filter(|q| q.floor == body.floor && (pile_in || !q.fighting)).map(|q| q.pos).collect();
         let direct = near
             .iter()
             .filter(|p| self.in_sight(body.floor, body.pos, **p))
@@ -1306,6 +1316,16 @@ impl DungeonInstance {
         self.packs.get(id)
     }
 
+    /// Stand pack `id` at `pos`, beaten before or not, on somebody's trail or not. For tests
+    /// and `MELD_DELVE_FLOOR`.
+    pub fn stand_pack(&mut self, id: &str, pos: Position, hunting: bool) {
+        self.active.remove(id);
+        self.fallen.remove(id);
+        if let Some(b) = self.packs.get_mut(id) {
+            (b.pos, b.home, b.hunting, b.goal) = (pos, pos, hunting, None);
+        }
+    }
+
     /// Pin standing pack `id` where it is until tick `until` (`CL-4`, a Psyker's
     /// telekinesis). A pack already in a fight, or summoned by a survive floor's wave, is not
     /// pinned: a wave that could be held off by one cast is not a wave.
@@ -1346,20 +1366,28 @@ impl DungeonInstance {
         for id in ids {
             let body = self.packs[&id];
             let seen = if body.summoned {
-                self.summoned_goal(&body, quarry, &mut fields)
+                self.summoned_goal(&body, quarry, cfg.waves_pile_in, &mut fields)
             } else {
                 quarry
                 .iter()
-                .filter(|q| q.floor == body.floor)
+                .filter(|q| q.floor == body.floor && (!q.fighting || body.hunting))
                 .map(|q| (q, q.pos.distance_to(&body.pos)))
                 .filter(|(q, d)| *d <= cfg.sight * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
+                .filter(|(q, d)| !q.fighting || *d <= cfg.heels)
                 .filter(|(q, _)| q.pos.distance_to(&body.home) <= cfg.chase_leash)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(q, _)| q.pos)
             };
             let mut next = body;
             next.hunting = seen.is_some() || body.summoned;
+            let at_a_fight = quarry
+                .iter()
+                .filter(|q| q.floor == body.floor)
+                .map(|q| (q.fighting, q.pos.distance_to(&body.pos)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .is_some_and(|(fighting, d)| fighting && d <= cfg.hold);
             let (goal, speed) = match seen {
+                Some(_) if at_a_fight => (None, 0.0),
                 Some(target) => (Some(target), cfg.chase_speed),
                 // Its quarry is out of reach for now, in a fight: it waits.
                 None if body.summoned => (None, 0.0),
@@ -1402,12 +1430,18 @@ impl DungeonInstance {
         }
     }
 
-    /// The standing delve pack within `reach` cells of `pos` on `floor`, nearest first,
-    /// with open floor between the two.
-    pub fn pack_touching(&self, floor: usize, pos: Position, reach: f64) -> Option<(&Id, &PackBody)> {
+    /// The nearest standing delve pack that is `wanted`, within `reach` cells of `pos` on
+    /// `floor` with open floor between the two.
+    pub fn pack_touching(
+        &self,
+        floor: usize,
+        pos: Position,
+        reach: f64,
+        wanted: impl Fn(&Id, &PackBody) -> bool,
+    ) -> Option<(&Id, &PackBody)> {
         self.packs
             .iter()
-            .filter(|(id, b)| b.floor == floor && !self.active.contains(*id))
+            .filter(|(id, b)| b.floor == floor && !self.active.contains(*id) && wanted(id, b))
             .map(|(id, b)| (id, b, b.pos.distance_to(&pos)))
             .filter(|(_, b, d)| *d <= reach && self.in_sight(floor, b.pos, pos))
             .min_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(b.0)))
@@ -2785,7 +2819,7 @@ mod delve_tests {
     }
 
     fn walk() -> PackStep {
-        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10 }
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, waves_pile_in: false }
     }
 
     fn packs(d: &DungeonInstance) -> Vec<(Id, PackBody)> {
@@ -2829,13 +2863,13 @@ mod delve_tests {
                     continue;
                 }
                 let mut d = stair(9);
-                let q = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0 }];
+                let q = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: false }];
                 for now in 0..40 {
                     d.step_packs(now, 0.1, &walk(), &q, &none);
                     let p = d.packs[&id];
                     assert!(d.walkable(p.floor, p.pos), "{id} chased into a wall");
                 }
-                let reached = d.pack_touching(b.floor, at, 1.2).is_some_and(|(t, _)| *t == id);
+                let reached = d.pack_touching(b.floor, at, 1.2, |_, _| true).is_some_and(|(t, _)| *t == id);
                 if d0.in_sight(b.floor, b.home, at) {
                     assert!(d.packs[&id].hunting || reached, "{id} saw ({x},{y}) and did not come");
                     chased += usize::from(reached);
@@ -2937,7 +2971,7 @@ mod delve_tests {
             .find(|at| at.distance_to(&b.home) < 4.0 && d0.walkable(b.floor, *at) && !d0.in_sight(b.floor, b.home, *at));
         let Some(at) = behind else { return };
         let mut d = stair(9);
-        d.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0 }], &none);
+        d.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: false }], &none);
         assert!(!d.packs[&id].hunting, "{id} saw through a wall");
     }
 
@@ -2954,10 +2988,32 @@ mod delve_tests {
             return;
         };
         let mut seen = stair(9);
-        seen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0 }], &none);
+        seen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: false }], &none);
         let mut unseen = stair(9);
-        unseen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 0.5 }], &none);
+        unseen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 0.5, fighting: false }], &none);
         assert!(seen.packs[&id].hunting && !unseen.packs[&id].hunting);
+    }
+
+    #[test]
+    fn a_fight_draws_only_the_packs_already_on_its_trail() {
+        let mut d = stair(9);
+        let (id, b) = packs(&d).into_iter().next().unwrap();
+        let from = b.pos;
+        let at = [(3.0, 0.0), (-3.0, 0.0), (0.0, 3.0), (0.0, -3.0)]
+            .map(|(x, y)| Position { x: from.x + x, y: from.y + y })
+            .into_iter()
+            .find(|p| d.in_sight(b.floor, from, *p))
+            .expect("open floor");
+        let fight = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: true }];
+        d.step_packs(0, 0.1, &walk(), &fight, &HashSet::new());
+        assert!(!d.pack(&id).unwrap().hunting, "it joined a fight it had no part in");
+        d.stand_pack(&id, from, true);
+        for now in 1..100 {
+            d.step_packs(now, 0.1, &walk(), &fight, &HashSet::new());
+        }
+        let now = d.pack(&id).unwrap();
+        let gap = now.pos.distance_to(&at);
+        assert!(now.hunting && gap <= walk().hold && gap > walk().hold - 0.4, "it stands {gap} off");
     }
 
     #[test]
@@ -2989,7 +3045,7 @@ mod delve_tests {
         assert_eq!(d.packs[&id].pos, before.pos);
         d.activate(&id);
         d.fell(&id, 1_000);
-        assert!(d.pack_touching(before.floor, before.pos, 0.5).is_none_or(|(t, _)| *t != id), "a beaten pack still touches");
+        assert!(d.pack_touching(before.floor, before.pos, 0.5, |_, _| true).is_none_or(|(t, _)| *t != id), "a beaten pack still touches");
         d.respawn(1_000_000, 1, 0.0);
         assert_eq!(d.packs[&id].pos, d.packs[&id].home);
     }
@@ -3007,7 +3063,7 @@ mod delve_tests {
         let mut d = DungeonInstance::new(1, &survive_floor(), 0, 0);
         d.returning = RETURNING;
         let me = d.enter("p1");
-        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0 }];
+        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, fighting: false }];
         let drawn = d.drawn_level(0, "W1", 0).unwrap();
         assert_eq!(d.creature_level(0, "W1", 0), Some(drawn));
 
@@ -3022,7 +3078,7 @@ mod delve_tests {
         assert!(!d.pin_pack("W1", 100), "a hunt is not held off by one cast");
         let arrived = (0..600).any(|now| {
             d.step_packs(now, 0.1, &walk(), &quarry, &HashSet::new());
-            d.pack_touching(0, me, 1.5).is_some_and(|(id, _)| id == "W1")
+            d.pack_touching(0, me, 1.5, |_, _| true).is_some_and(|(id, _)| id == "W1")
         });
         assert!(arrived, "it never came: {:?}", d.packs["W1"]);
     }
@@ -3054,7 +3110,7 @@ mod delve_tests {
         let mut d = stair(4);
         let (id, body) = packs(&d).into_iter().next().unwrap();
         let none = HashSet::new();
-        let right_by = [Quarry { floor: body.floor, pos: body.pos, sight_mult: 1.0 }];
+        let right_by = [Quarry { floor: body.floor, pos: body.pos, sight_mult: 1.0, fighting: false }];
         assert!(d.pin_pack(&id, 100));
         assert!(d.pinned(&id, 99) && !d.pinned(&id, 100));
         for now in 0..100 {
@@ -3452,11 +3508,11 @@ grid = """
         let def = survive_floor();
         let mut d = DungeonInstance::new(1, &def, 0, 0);
         let me = d.enter("p1");
-        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0 }];
+        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, fighting: false }];
         for now in 0..400u64 {
             let _ = hold(&mut d, now);
             d.step_packs(now, 0.1, &walk(), &quarry, &HashSet::new());
-            if d.pack_touching(0, me, 1.5).is_some() {
+            if d.pack_touching(0, me, 1.5, |_, _| true).is_some() {
                 return;
             }
         }
