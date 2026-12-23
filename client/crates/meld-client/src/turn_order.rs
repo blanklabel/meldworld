@@ -199,7 +199,7 @@ pub(crate) fn lane_of(c: &CombatantView, mine: bool) -> Lane {
     let fast = c
         .statuses
         .iter()
-        .any(|s| s == "braced" || s == "hasted" || s == "surged");
+        .any(|s| matches!(s.as_str(), "braced" | "hasted" | "surged" | "steadied"));
     if fast {
         Lane::Fast
     } else if !c.is_player {
@@ -1326,7 +1326,7 @@ mod tests {
         assert_eq!(lane_of(&cv("m1", false, &[]), false), Lane::Foe);
         assert_eq!(lane_of(&cv("h1", true, &[]), true), Lane::Mine);
         assert_eq!(lane_of(&cv("co", true, &[]), false), Lane::Ally);
-        for fast in ["braced", "hasted", "surged"] {
+        for fast in ["braced", "hasted", "surged", "steadied"] {
             for (id, player, mine) in [("h1", true, true), ("co", true, false), ("m1", false, false)]
             {
                 assert_eq!(

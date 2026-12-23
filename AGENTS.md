@@ -2362,13 +2362,29 @@ different. A watcher is told nothing — the opening was not theirs.
 head-height `Callout` on hero slot 0 — the same machinery a poison tick uses, in the corner
 of the arena, at the one instant the eye is everywhere at once because the battle screen has
 just arrived. That is the wrong LOUDNESS for the biggest swing a fight can hand you unasked:
-`BattleOpening` draws a centred card instead (red ambush, green surprise), and each arm says
-**who moves first** rather than only shouting a word, because "AMBUSHED!" alone is mood.
+`BattleOpening` draws a centred card instead (red ambush, green surprise). It is **one word
+and nothing else**: a second line saying who moves first was read as clutter in play, and the
+turn-order bar above it already shows it.
 Deliberately not a `glass::scrim` and — measured by RENDERING it — deliberately **below the
 pack**: at a third of the way down the card sat squarely over the creatures and their HP
 bars, hiding the formation the grace beat exists for you to read. It lives exactly
 `feel.opening_ttl` (2 s), which is that beat; `MELD_OPENING=ambush|surprise` is the fixture,
 since the static mockup never receives a `battle.started` to raise it.
+
+**A RESISTED BLOW SPEEDS ITS TARGET UP** (`DG-45`): whoever resists it, hero or creature,
+charges at `[battle] resist_haste_mult` for `resist_haste_ticks` (`steadied` on the wire). It
+is the other half of a weakness pinning its target, and being hit again extends it without
+stacking it.
+
+**NOTHING STARTS A FIGHT WITH A WINNER WHO IS STILL READING THE RESULTS** (`DG-45`). The
+re-entry grace starts at the winner's first step (`reading_results`), because the tally and
+level-up cards outlast any fixed grace. ⚠️ A `battle.started` that lands under those cards must
+put them away (`overlays::a_new_fight_begins`): closing one walks the player out of the arena
+while the server still has them in battle, and a client whose moves are ignored walks in a
+circle.
+
+**A FALLEN HERO LIES WHERE IT FELL; ONLY A CREATURE DISSOLVES.** A hero can be raised, so a
+body that disappears reads as a character deleted.
 
 **A GOOD BLOW STAGGERS, AND FIVE IN A ROW BLAZE AHEAD** (`UX-15`). Three reactions hang off
 the finished resolution, in ONE place (`Battle::answer_the_blow`, called from `stamped` —

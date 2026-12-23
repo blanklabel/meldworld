@@ -210,6 +210,11 @@ pub(crate) fn battle_mockup_flag() -> bool {
     std::env::var("MELD_BATTLE").is_ok()
 }
 
+/// `MELD_DOWN=1`: a hero of the battle mockup lies knocked out.
+pub(crate) fn downed_hero_flag() -> bool {
+    std::env::var("MELD_DOWN").is_ok()
+}
+
 /// Open the battle mockup with an order already being AIMED, so the targeting orbs can be
 /// looked at: `MELD_AIM=attack|skill|heal`.
 ///
@@ -333,7 +338,7 @@ pub(crate) fn inventory_tab_flag() -> Option<String> {
 /// `MELD_UNLOCK=<key>` / `?unlock=<key>` — queue that unlock's banner (and the
 /// locked-roster rows) with no server, so the CL-1 presentation can be
 /// screenshot-verified. Any key from `meld_proto::unlocks::UNLOCKS`.
-/// `MELD_MENU=party|party.abilities|party.equipment|items|materials|map` /
+/// `MELD_MENU=party|party.abilities|party.equipment|items|equipment|materials|map` /
 /// `?menu=` — open the three-column cascade at that column with no server, so each
 /// depth can be screenshot-verified.
 pub(crate) fn menu_flag() -> Option<String> {

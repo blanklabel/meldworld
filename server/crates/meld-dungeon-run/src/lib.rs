@@ -31,7 +31,7 @@ use std::sync::Arc;
 use meld_balance::Balance;
 use meld_dungeon_content::{ChestItem, ChestLoot, DungeonDef, Id, ObjectKind, StairDir, Tile};
 use meld_proto::common::Position;
-use meld_world::{roll_creature_loot, CreatureLoot};
+use meld_world::{roll_party_loot, CreatureLoot};
 
 /// A unique id for a live dungeon subinstance. Minted by the driver (DG-3b) — the
 /// engine never generates one, so many fresh copies of the same dungeon coexist
@@ -1647,12 +1647,25 @@ impl DungeonInstance {
         loot_mult: f64,
         seed: u64,
     ) -> Option<ChestReward> {
+        self.resolve_chest_for(chest_id, balance, richness, loot_mult, seed, &[])
+    }
+
+    /// [`Self::resolve_chest`] for the player whose heroes are `party` (class keys).
+    pub fn resolve_chest_for(
+        &self,
+        chest_id: &str,
+        balance: &Balance,
+        richness: i32,
+        loot_mult: f64,
+        seed: u64,
+        party: &[&str],
+    ) -> Option<ChestReward> {
         let ObjectKind::Chest { loot, .. } = self.def.objects.get(chest_id)? else {
             return None;
         };
         let floor = self.def.placements.iter().find(|p| p.id == chest_id)?.floor;
         let effective_distance = self.effective_distance(floor);
-        let roll = || roll_creature_loot(balance, effective_distance, richness, loot_mult, seed);
+        let roll = || roll_party_loot(balance, effective_distance, richness, loot_mult, seed, party);
         let (rolled, authored) = match loot {
             ChestLoot::Rolled => (Some(roll()), Vec::new()),
             ChestLoot::Authored(items) => (None, items.clone()),

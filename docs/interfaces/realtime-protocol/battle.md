@@ -157,7 +157,7 @@ Submits the acting player's chosen action once their gauge is full.
 3. Duplicate `action_id` → `duplicate_action`.
 4. Sender's combatant gauge not full, or an action already accepted this turn → `invalid_state` ("Actor gauge is not full." / "Action already submitted for this turn.").
 5. `action`/field mismatch (e.g. `item` without `item_id`) → `validation_error`.
-6. `action: "flee"` in a Gatekeeper battle → `invalid_state` ("Flee is disabled against Gatekeepers.").
+6. `action: "flee"` in a Gatekeeper battle → `invalid_state` ("There is no escape from this one!").
 7. `item_id` not in the sender's backpack, or not usable in battle → `not_found` / `validation_error`.
 8. Any `target_ids` entry not a living combatant in this battle → `not_found`. (A target that dies between submission and resolution is retargeted by server rule to the next living enemy, not rejected.)
 
