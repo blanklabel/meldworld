@@ -215,6 +215,11 @@ pub(crate) fn arena_flag() -> Option<String> {
     std::env::var("MELD_ARENA").ok().filter(|t| !t.is_empty())
 }
 
+/// `MELD_ROOM=<key of meld_proto::rooms>`: the battle mockup is fought in that room.
+pub(crate) fn room_flag() -> Option<&'static meld_proto::rooms::RoomDef> {
+    meld_proto::rooms::room(&std::env::var("MELD_ROOM").ok()?)
+}
+
 /// `MELD_DOWN=1`: a hero of the battle mockup lies knocked out.
 pub(crate) fn downed_hero_flag() -> bool {
     std::env::var("MELD_DOWN").is_ok()

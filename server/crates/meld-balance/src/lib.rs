@@ -53,6 +53,7 @@ pub struct Balance {
     pub region: Region,
     pub region_barrier: RegionBarrier,
     pub armor_resist: ArmorResist,
+    pub rooms: Rooms,
     pub affliction: Affliction,
     pub shift: Shift,
     pub world_persist: WorldPersist,
@@ -983,6 +984,21 @@ pub struct WorldPersist {
     /// advances over every one that landed (the schedule is a pure function of the seed);
     /// only the last N are applied.
     pub max_catchup_shifts: usize,
+}
+
+/// Rooms that strike everyone in the fight (DG-55).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Rooms {
+    pub pulse_every_ms: u32,
+    /// Share of an average hero's max HP a pulse deals, before weakness and resistance. A
+    /// body smaller than a hero is dealt that share of its own.
+    pub pulse_share: f64,
+    /// The chance a delve pack's ground lies in the mist, and the same for a pack holding
+    /// something that heals by it.
+    pub mist_chance: f64,
+    pub mist_chance_drinker: f64,
+    /// How far the mist reaches from the pack's spawn, in cells.
+    pub mist_radius: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

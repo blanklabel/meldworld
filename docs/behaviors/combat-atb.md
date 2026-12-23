@@ -113,6 +113,22 @@ It rides `statuses` as `fading:<ms left>`. It is neither an affliction nor a boo
 
 ---
 
+## Rooms that strike everyone (DG-55)
+
+A fight can be held in a room that takes part in it. Each kind is a row of `meld_proto::rooms`; the first is the **acid mist**, which strikes with poison. Its numbers are `[rooms]` in balance. **[TUNABLE]**
+
+1. Every `pulse_every_ms`, counted from the end of the opening beat, the room strikes **every body in the fight** at once, heroes and creatures. The first strike comes one whole beat in.
+2. The raw damage is `pulse_share` of an **average hero's** max HP, or of the body's own if that is smaller. A boss's own health is never the measure, so waiting cannot win a fight against something huge.
+3. It is damage of the room's element. A resistance, weakness or immunity counts, and a **Barrier** soaks it. A body that **absorbs** the element is healed instead: both oozes absorb poison in every fight, and a bog serpent does at half strength.
+4. It is nobody's blow: it cannot crit, is not softened by `ward`, and sets off no recoil, streak or counter.
+5. It can start a fade and end a fight, on either side. A body already fading is left to its countdown, and a Rift Knight out of the field is not touched.
+
+Gauges, turns and orders carry on through a strike.
+
+Where rooms are found: [dungeons.md](./dungeons.md). Server-side: `meld_battle::room`.
+
+---
+
 ## Flee
 
 **Source:** CANON.md §B (ATB combat: flee); GDD.md §5

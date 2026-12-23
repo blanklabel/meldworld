@@ -119,6 +119,8 @@ fn limit_ticks(secs: u32, tick_ms: u64) -> u64 {
 const DRAW_OF_OBJECT: u64 = 0;
 /// The stream a chest's loot is drawn on. Body levels take the streams counting up from 1.
 const DRAW_OF_LOOT: u64 = u64::MAX;
+/// The stream that says whether a pack's ground lies in the mist (DG-55).
+const DRAW_OF_MIST: u64 = u64::MAX - 1;
 
 /// A stable draw from a copy's seed, an object id and the stream of draws wanted.
 fn mix(seed: u64, id: &str, stream: u64) -> u64 {
@@ -1283,6 +1285,22 @@ impl DungeonInstance {
     }
 
     /// The body of delve pack `id`, if it is one.
+    /// Where the mist lies on a floor: round the spawns of some of its packs, the same ones
+    /// all descent, whether or not the pack still stands. `chance` is each pack's own.
+    pub fn mists(&self, floor: usize, chance: impl Fn(&str) -> f64) -> Vec<(&Id, Position)> {
+        let mut out: Vec<_> = self
+            .packs
+            .iter()
+            .filter(|(id, p)| {
+                p.floor == floor
+                    && ((mix(self.seed, id, DRAW_OF_MIST) >> 11) as f64 / (1u64 << 53) as f64) < chance(id)
+            })
+            .map(|(id, p)| (id, p.home))
+            .collect();
+        out.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        out
+    }
+
     pub fn pack(&self, id: &str) -> Option<&PackBody> {
         self.packs.get(id)
     }
