@@ -571,13 +571,13 @@ it together. A second copy of that rule at any other call site is the exact drif
 bitten this repo twice — the wall-collision line that went into one mover and not the other,
 and the two copies of "what blocks".
 
-**FLANKING is the co-op answer to "a rank is relative".** One group's back row is another
-party's front, and once **two distinct parties** have laid into the same group its rear stops
-being covered — for everyone, for the rest of the fight (`group_strikers`). It is derived
-from ENGAGEMENT rather than from coordinates, so the fight stays an ATB fight instead of
-becoming a tactics grid, and it is EARNED: two heroes of one party never flank however hard
-they swing, or a solo player would flank everything by attacking twice. It rides the wire as
-`flanked`, because a rank that stopped protecting has to say so.
+**WHOEVER IS SURROUNDED HAS NO COVER** (`DG-62`, owner's rule). Heroes are surrounded while two
+packs that came in separately both stand (`Fighter::front`), creatures while two parties do. A
+surrounded back row takes a physical blow in full and nobody steps in front of it; it keeps the
+damage it gives up by standing back. One function decides it for both sides
+(`Battle::look_round`), it ends when one side of them is clear, and it rides `statuses` as
+`surrounded`. It counts who is standing and not who has struck: the old flank needed both
+parties to hit the same group, lasted the whole fight, never applied to heroes and was never drawn.
 
 **CREATURES STAND IN RANKS TOO.** A pack of three or more forms two: the leader and the
 front half hold the line, the rest stand behind (`MonsterSpawn::back_row`, carried into the
