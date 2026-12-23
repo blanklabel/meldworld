@@ -64,7 +64,7 @@ pub(crate) fn enter_battle(
     // in a keystroke, and none of them survives being unreachable.
     overlay.kind = None;
     reset_menu(&mut menu);
-    bcam.zoom = 1.0; // each fight starts at the automatic fit
+    *bcam = BattleCam::default();
     if !battle_mockup_flag() {
         target.selected = None;
     }
@@ -1515,18 +1515,18 @@ pub(crate) fn battle_click_target(
 #[derive(Resource)]
 pub(crate) struct BattleCam {
     zoom: f32,
+    /// Distance and aim now, on their way to the [`Stage`]'s. `None` until the fight is framed.
+    at: Option<Vec2>,
 }
 impl Default for BattleCam {
     fn default() -> Self {
-        BattleCam { zoom: 1.0 }
+        BattleCam { zoom: 1.0, at: None }
     }
 }
 
-/// How far back the battle camera sits to frame everyone: 1.0 for a solo fight, more
-/// as extra co-op parties join (each lines up on its own edge, so the arena only fits
-/// from farther out). Multiplied by the player's manual `BattleCam::zoom`.
-pub(crate) fn battle_fit(battle: &BattleData) -> f32 {
-    stage_for(parties_in(battle)).camera
+/// Eases the framing to `want`, so a party joining moves the view back rather than cutting it.
+fn ease_framing(at: Option<Vec2>, want: Vec2, dt: f32) -> Vec2 {
+    at.map_or(want, |at| at.lerp(want, 1.0 - (-3.0 * dt).exp()))
 }
 
 /// Mouse-wheel / pinch zoom for the battle camera. It nudges `BattleCam::zoom` on top
@@ -1556,7 +1556,7 @@ pub(crate) fn battle_zoom_input(
 pub(crate) fn battle_camera(
     look: Res<hd2d::Look>,
     battle: Res<BattleData>,
-    bcam: Res<BattleCam>,
+    mut bcam: ResMut<BattleCam>,
     time: Res<Time>,
     feel: Res<BattleFeel>,
     fx: Res<crate::battle_fx::BattleFx>,
@@ -1571,8 +1571,10 @@ pub(crate) fn battle_camera(
         With<Camera3d>,
     >,
 ) {
-    // Auto-fit for co-op, times the player's manual nudge.
-    let dist = battle_fit(&battle) * bcam.zoom;
+    let stage = stage_for(parties_in(&battle));
+    let at = ease_framing(bcam.at, Vec2::new(stage.camera, stage.aim), time.delta_secs());
+    bcam.at = Some(at);
+    let dist = at.x * bcam.zoom;
     if let Ok((mut t, mut proj, bloom, dof, fog)) = cam_q.single_mut() {
         // Scale the base offset outward to pull back (and up) proportionally, so more
         // of the surround layout fits without changing the viewing angle. The solo
@@ -1589,7 +1591,7 @@ pub(crate) fn battle_camera(
         // FRONT and the front had nowhere to go. Aiming nearer the party lifts the whole
         // formation; the extra height and distance keep the creature line in frame.
         *t = Transform::from_translation(Vec3::new(0.0, 9.4, 12.1) * dist)
-            .looking_at(Vec3::new(0.0, 0.9, stage_for(parties_in(&battle)).aim), Vec3::Y);
+            .looking_at(Vec3::new(0.0, 0.9, at.y), Vec3::Y);
         // A HEAVY BLOW MOVES THE WHOLE FRAME. Applied AFTER `looking_at` and to the
         // translation only, so the camera is displaced rather than re-aimed — rotating it
         // swings the whole arena and reads as the world moving, not as an impact.
@@ -4929,6 +4931,16 @@ mod stage_tests {
         let reach = [s.south - s.middle, s.middle - s.north, s.side];
         assert!(reach.iter().all(|r| (r - reach[0]).abs() < 1.0), "{reach:?}");
         assert!(s.south > stage_for(3).south && s.camera > stage_for(3).camera);
+    }
+
+    #[test]
+    fn the_view_glides_back_when_a_party_joins() {
+        let (near, far) = (Vec2::new(1.0, 0.4), Vec2::new(2.2, -1.6));
+        assert_eq!(ease_framing(None, near, 0.016), near, "a fight must not open mid-glide");
+        let first = ease_framing(Some(near), far, 0.016);
+        assert!(first.x > near.x && first.x < 1.2, "{first}");
+        let settled = (0..200).fold(near, |at, _| ease_framing(Some(at), far, 0.016));
+        assert!(settled.distance(far) < 0.01, "{settled}");
     }
 
     #[test]
