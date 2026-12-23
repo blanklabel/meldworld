@@ -78,6 +78,9 @@ pub struct Grid {
     /// The same for gathering nodes.
     #[serde(default)]
     pub nodes: Option<usize>,
+    /// The same for traps (DG-47).
+    #[serde(default)]
+    pub traps: Option<usize>,
     /// What this floor's fights pay in experience, as a percentage of the usual (DG-11).
     /// A delve's floors are ten monster levels apart, and at normal pay a party falls
     /// further behind with each.
@@ -583,6 +586,13 @@ impl DungeonDef {
         let span = self.floor_span(grid);
         let floor = (0..=*span.start()).filter(|&g| !self.grids[g].continues).count();
         (floor, grid - span.start() + 1, span.end() - span.start() + 1)
+    }
+
+    /// The traps placed on `floor`.
+    pub fn traps_on(&self, floor: usize) -> impl Iterator<Item = &Placement> + '_ {
+        self.placements
+            .iter()
+            .filter(move |p| p.floor == floor && matches!(self.objects.get(&p.id), Some(ObjectKind::Trap { .. })))
     }
 
     /// The bosses placed on `floor`.

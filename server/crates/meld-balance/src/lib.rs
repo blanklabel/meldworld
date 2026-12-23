@@ -1365,11 +1365,23 @@ pub struct WorldGen {
     pub dungeon_depth_level_step: i64,
     /// DG-3b/DG-4: base HP a sprung dungeon trap deals (scaled up by dungeon depth).
     pub dungeon_trap_damage: i32,
+    /// How near an armed trap shows its faint sign to a party with no Shifter (DG-47).
+    pub dungeon_trap_notice_tiles: f64,
+    /// In a delve a trap costs each standing hero this share of its own max HP on floor 1...
+    pub delve_trap_hp_share: f64,
+    /// ...and this much more on each floor below.
+    pub delve_trap_hp_share_per_floor: f64,
     pub dungeon_dark_sight: f64,
     /// How long a beaten pack in a delve stays down (DG-11).
     pub delve_respawn_secs: u64,
     /// A pack does not get up while a player is within this many cells of it.
     pub delve_respawn_clear_tiles: f64,
+    /// Each time a beaten pack has got up again it pays this share of the time before (DG-48).
+    pub delve_return_pay_share: f64,
+    /// Monster levels it gains each time.
+    pub delve_return_levels: u32,
+    /// From this return on it hunts the party from anywhere on its floor. Zero: never.
+    pub delve_return_hunts_from: u32,
     /// How often a running floor clock is restated to the client, in world ticks (DG-13).
     pub floor_goal_sync_ticks: u64,
     /// CANON D27: a drawn escape clock allows this many times the fastest walk to the way

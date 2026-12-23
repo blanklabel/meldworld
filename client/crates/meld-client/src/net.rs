@@ -272,6 +272,8 @@ pub struct Sensed {
     /// A Shifter's read of an unopened delve chest: the rarity of the gear inside, or
     /// `none` when it holds no gear.
     pub chest_gear: Option<String>,
+    /// A trap this party has only noticed, not found or read (DG-47).
+    pub faint_trap: bool,
 }
 
 /// One saved party composition (PT-2).
@@ -951,6 +953,8 @@ pub enum ServerMsg {
     VaultNotice { text: String },
     /// A harvest channel paid out one tick's worth.
     Harvested { kind: String, qty: i32 },
+    /// A trap went off under the party, taking up to `hp_lost` from one hero.
+    TrapSprung { kind: String, hp_lost: i32 },
     /// A field station answered: what the smith did (or would not), and the jobs left.
     SmithResult { message: String, ok: bool, uses_left: i32 },
     /// The heat is open: strike on the yellow. `bands` are fractions of the bar.
@@ -2568,11 +2572,12 @@ impl Inner {
                     Some("portal") => (EntityKind::Portal, None, None),
                     Some("stair") => (EntityKind::Stair, None, None),
                     Some("vendor") => (EntityKind::Vendor, None, None),
-                    Some(s) if s.starts_with("trap:") => (
-                        EntityKind::Trap,
-                        Some(s["trap:".len()..].to_string()),
-                        None,
-                    ),
+                    Some(s) if s.starts_with("trap:") => {
+                        let mut parts = s["trap:".len()..].split(':');
+                        let kind = parts.next().unwrap_or_default().to_string();
+                        sensed.faint_trap = parts.any(|p| p == "faint");
+                        (EntityKind::Trap, Some(kind), None)
+                    }
                     Some(s) if s.starts_with("chest:") => {
                         let t = parse_chest_state(s);
                         opened = t.opened;
@@ -3076,6 +3081,10 @@ impl Inner {
                     self.out.push_back(ServerMsg::LootPickedUp { items: picked_up });
                 }
             }
+            "run.trap_sprung" => self.out.push_back(ServerMsg::TrapSprung {
+                kind: raw.payload["kind"].as_str().unwrap_or("").to_string(),
+                hp_lost: raw.payload["hp_lost"].as_i64().unwrap_or(0) as i32,
+            }),
             "run.gear" => {
                 let gear: Vec<GearLine> = raw.payload["gear"]
                     .as_array()

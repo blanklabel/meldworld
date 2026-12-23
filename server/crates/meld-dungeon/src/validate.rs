@@ -27,6 +27,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     crate::arena::check(d, &mut errs);
     shops(d, &mut errs);
     floor_levels(d, &mut errs);
+    traps(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -284,6 +285,70 @@ fn walk_distances(g: &Grid, from: (usize, usize)) -> std::collections::HashMap<(
         }
     }
     dist
+}
+
+/// Cells round a way in or out that a delve keeps free of traps.
+const TRAP_CLEAR_OF_DOOR: usize = 5;
+/// The same round a boss, wide enough for the largest arena.
+const TRAP_CLEAR_OF_BOSS: usize = 13;
+
+/// Delves only: an ordinary dungeon may still build a corridor out of a trap.
+fn traps(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    if !d.delve {
+        return;
+    }
+    let apart = |a: &Placement, b: &Placement| a.x.abs_diff(b.x).max(a.y.abs_diff(b.y));
+    for (floor, g) in d.grids.iter().enumerate() {
+        let mut bad = |reason: String| errs.push(DungeonError::BadTrap { floor, reason });
+        let traps: Vec<&Placement> = d.traps_on(floor).collect();
+        if let Some(n) = g.traps.filter(|n| *n > traps.len()) {
+            bad(format!("asks for {n} and has {} places for one", traps.len()));
+        }
+        let kind_of = |p: &Placement| d.objects.get(&p.id);
+        let doors: Vec<&Placement> = d.entrances.iter().chain(&d.exits).filter(|p| p.floor == floor).collect();
+        let objects: Vec<&Placement> = d.placements.iter().filter(|p| p.floor == floor).collect();
+        for t in &traps {
+            let crowds = |p: &&Placement| match kind_of(p) {
+                Some(ObjectKind::Boss { .. }) => apart(t, p) <= TRAP_CLEAR_OF_BOSS,
+                Some(ObjectKind::Stair) => apart(t, p) <= TRAP_CLEAR_OF_DOOR,
+                _ => false,
+            };
+            if let Some(p) = objects.iter().find(|p| crowds(p)) {
+                bad(format!("the one at ({}, {}) is too near {:?}", t.x, t.y, p.id));
+            }
+            if doors.iter().any(|p| apart(t, p) <= TRAP_CLEAR_OF_DOOR) {
+                bad(format!("the one at ({}, {}) is at a way in or out", t.x, t.y));
+            }
+        }
+        let ends: Vec<(usize, usize)> = doors
+            .iter()
+            .chain(objects.iter().filter(|p| !matches!(kind_of(p), Some(ObjectKind::Trap { .. }))))
+            .map(|p| (p.x, p.y))
+            .collect();
+        let Some(&from) = ends.first().filter(|_| !traps.is_empty()) else { continue };
+        let rigged: HashSet<(usize, usize)> = traps
+            .iter()
+            .flat_map(|t| (t.y.saturating_sub(1)..=t.y + 1).flat_map(move |y| (t.x.saturating_sub(1)..=t.x + 1).map(move |x| (x, y))))
+            .collect();
+        let (open, clear) = (reach(g, from, &HashSet::new()), reach(g, from, &rigged));
+        if let Some((x, y)) = ends.into_iter().find(|c| open.contains(c) && !clear.contains(c)) {
+            bad(format!("they stand on the only way to ({x}, {y})"));
+        }
+    }
+}
+
+/// Every floor cell walked to from `from` without entering `blocked`, never cutting a corner.
+fn reach(g: &Grid, from: (usize, usize), blocked: &HashSet<(usize, usize)>) -> HashSet<(usize, usize)> {
+    let mut seen = HashSet::from([from]);
+    let mut q = VecDeque::from([from]);
+    while let Some((x, y)) = q.pop_front() {
+        for n in [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))] {
+            if n.0 < g.width && n.1 < g.height && g.at(n.0, n.1).tile == Tile::Floor && !blocked.contains(&n) && seen.insert(n) {
+                q.push_back(n);
+            }
+        }
+    }
+    seen
 }
 
 /// Each object placed exactly once (a stair: exactly one Down + one Up), and

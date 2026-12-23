@@ -561,6 +561,10 @@ fn instantiate_dungeon(
     };
     if def.delve {
         dungeon = dungeon.roll(seed, balance.world_scaling.mlevel_divisor);
+        dungeon.returning = meld_dungeon_run::Returning {
+            levels: w.delve_return_levels,
+            hunts_from: w.delve_return_hunts_from,
+        };
     }
     dungeon.descent_seed = seed;
     dungeon
@@ -1803,6 +1807,8 @@ struct DelvePay {
     distance: i64,
     count: i32,
     loot_mult: f64,
+    /// What the pack still pays of all of the above, having got up again (DG-48).
+    share: f64,
 }
 
 /// One player's level-up to announce: the run's headline number moved, and it was ONE
@@ -3765,7 +3771,8 @@ impl WorldActor {
         let _ = self.descend(first, at, Some(party));
         self.entrances.remove(at);
         // `MELD_DELVE_FLOOR` (DEV/QA): start where that floor's stair up arrives, or by the
-        // vendor of a shop; `:boss` starts beside its boss, to measure the fight alone.
+        // vendor of a shop; `:boss` starts beside its boss, to measure the fight alone, and
+        // `:trap` two cells west of one of its traps.
         let named = std::env::var("MELD_DELVE_FLOOR").ok().or_else(|| {
             let boss = std::env::var("MELD_DELVE_BOSS").ok()?;
             let (key, _) = self.dungeon_of(first)?;
@@ -3780,10 +3787,8 @@ impl WorldActor {
         let Some((key, _)) = party.first().and_then(|p| self.dungeon_of(p)) else { return };
         let Some(d) = self.dungeons.get_mut(&key) else { return };
         let grids = &d.def().grids;
-        let (want, at_boss) = match want.strip_suffix(":boss") {
-            Some(w) => (w, true),
-            None => (want, false),
-        };
+        let (want, beside) = want.split_once(':').unwrap_or((want, ""));
+        let at_boss = beside == "boss";
         let Some(floor) = delve_floor_named(grids, want) else {
             tracing::warn!(want, "MELD_DELVE_FLOOR names no floor");
             return;
@@ -3792,7 +3797,9 @@ impl WorldActor {
         let vendor = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Vendor)));
         let stair = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Up));
         let boss = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Boss { .. })));
+        let trap = d.def().traps_on(floor).find(|p| d.is_present(&p.id) && p.x > 2);
         let pos = match (vendor, stair) {
+            _ if beside == "trap" && trap.is_some() => trap.map(|t| meld_dungeon_run::cell_center(t.x - 2, t.y)).unwrap(),
             _ if at_boss && boss.is_some() => boss.map(|b| meld_dungeon_run::cell_center(b.x - 2, b.y)).unwrap(),
             (Some(v), _) => meld_dungeon_run::cell_center(v.x, v.y + 1),
             (None, Some(s)) => meld_dungeon_run::cell_center(s.x, s.y),
@@ -3953,6 +3960,9 @@ impl WorldActor {
             rest_ticks: w.delve_pack_rest_ticks,
         };
         let touch = w.delve_pack_touch_tiles;
+        if barren_world() {
+            return Vec::new();
+        }
         let wall = now_ms();
         let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.def().delve).map(|(k, _)| *k).collect();
         let mut fights: Vec<(String, u64, String, meld_battle::Opening, usize)> = Vec::new();
@@ -4566,11 +4576,22 @@ impl WorldActor {
 
     /// Convert a sprung [`TrapHit`] to HP damage on the stepping player's party and
     /// apply it; a full wipe kills the run (design §5). `severity` (the floor's
-    /// effective distance) scales the base `[worldgen] dungeon_trap_damage`.
+    /// effective distance) scales the base `[worldgen] dungeon_trap_damage`; in a delve it
+    /// is a share of each hero's own max HP, growing with the floor (DG-47).
     fn apply_trap_hit(&mut self, pid: &str, hit: &TrapHit) -> Vec<Outgoing> {
-        let base = self.balance.worldgen.dungeon_trap_damage as f64;
+        let w = &self.balance.worldgen;
         let div = self.balance.world_scaling.stat_mult_base_divisor.max(1.0);
-        let dmg = (base * (1.0 + hit.severity as f64 / div)).round() as i32;
+        let flat = (w.dungeon_trap_damage as f64 * (1.0 + hit.severity as f64 / div)).round() as i32;
+        let share = self
+            .dungeon_of(pid)
+            .and_then(|(key, floor)| self.dungeons.get(&key).filter(|d| d.def().delve).map(|d| d.def().place_of(floor).0))
+            .map(|number| w.delve_trap_hp_share + w.delve_trap_hp_share_per_floor * number.saturating_sub(1) as f64);
+        let max_hp: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
+        let cost = |slot: usize| match (share, max_hp.get(slot)) {
+            (Some(share), Some(max)) => ((f64::from(*max) * share).round() as i32).max(1),
+            _ => flat,
+        };
+        let mut worst = 0;
         // Who the trap put DOWN, not merely who it hurt — each of those owes the
         // durability tax on its own kit (GR-2), whether or not the party survived.
         let mut fell: Vec<(String, i32)> = Vec::new();
@@ -4578,7 +4599,9 @@ impl WorldActor {
             Some(hp) => {
                 for (slot, h) in hp.iter_mut().enumerate() {
                     if *h > 0 {
-                        *h = (*h - dmg).max(0);
+                        let before = *h;
+                        *h = (*h - cost(slot)).max(0);
+                        worst = worst.max(before - *h);
                         if *h == 0 {
                             fell.push((pid.to_string(), slot as i32));
                         }
@@ -4589,11 +4612,22 @@ impl WorldActor {
             None => return Vec::new(),
         };
         self.charge_non_battle_falls(&fell);
+        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: hit.kind.clone(), hp_lost: worst })];
         if wiped {
-            self.world_death(pid)
+            out.extend(self.world_death(pid));
         } else {
-            Vec::new()
+            let (synergies, combos) = self.party_depth(pid);
+            out.push(out_msg(
+                pid,
+                &wr::Party {
+                    heroes: self.party_views(pid),
+                    synergies,
+                    combos,
+                    abilities: self.party_ability_views(pid),
+                },
+            ));
         }
+        out
     }
 
     /// End `pid`'s run in death with no battle to end — a sprung dungeon trap, or the
@@ -5090,29 +5124,21 @@ impl WorldActor {
                                     "stair",
                                 ));
                             }
-                            // An ARMED trap the Runner can read from here. A disarmed
-                            // one is furniture and stays unmarked.
-                            // Armed, and either the Runner reads it from here or the
-                            // party already FOUND it (stepped on it, or tried to defuse
-                            // it). Without the second clause a party with no Runner never
-                            // saw a trap at all — not even one that had just hit them —
-                            // so a corridor was a memory test and DG-9's disarm was
-                            // Shifter-only in practice. A disarmed trap is furniture and
-                            // stays unmarked either way.
+                            // Plain once the party has found it or a Runner reads it from
+                            // here; otherwise only a faint sign, close by (DG-47), so a
+                            // party with no Runner can still walk round one.
                             Some(ObjectKind::Trap { kind, .. })
-                                if seen(x, y)
-                                    && d.trap_state(id) == Some(meld_dungeon_run::TrapState::Armed)
-                                    && (d.trap_found(id)
-                                        || (trap_radius > 0.0
-                                            && sensed_from.is_some_and(|from| {
-                                                from.distance_to(&pos) <= trap_radius
-                                            }))) =>
+                                if seen(x, y) && d.trap_state(id) == Some(meld_dungeon_run::TrapState::Armed) =>
                             {
-                                entities.push(dungeon_prop(
-                                    format!("dtrap-{id}"),
-                                    pos,
-                                    &format!("trap:{kind}"),
-                                ));
+                                let within = |r: f64| sensed_from.is_some_and(|from| from.distance_to(&pos) <= r);
+                                let tag = if d.trap_found(id) || (trap_radius > 0.0 && within(trap_radius)) {
+                                    format!("trap:{kind}")
+                                } else if within(self.balance.worldgen.dungeon_trap_notice_tiles) {
+                                    format!("trap:{kind}:faint")
+                                } else {
+                                    continue;
+                                };
+                                entities.push(dungeon_prop(format!("dtrap-{id}"), pos, &tag));
                             }
                             _ => {}
                         }
@@ -5898,6 +5924,13 @@ impl WorldActor {
                 })
                 .collect()
         });
+        let delve_returns: Option<(u32, Vec<(i64, usize)>)> = delve.filter(|_| boss_kind.is_none()).map(|d| {
+            let drawn = (0..bodies).map(|i| {
+                let level = d.drawn_level(floor, cleared_id, i);
+                (level.map_or(eff_dist, |l| d.distance_for_level(l)), d.roster_index(cleared_id, i))
+            });
+            (d.returns(cleared_id), drawn.collect())
+        });
         // AD-4: a bounty whose venue is a DESCENT waits at the bottom of one. If this
         // player holds such a contract and the door is deep enough for it, the thing
         // keeping the door IS their mark — built from the contract, so the fight it names
@@ -5976,16 +6009,37 @@ impl WorldActor {
             .get(&key)
             .and_then(|d| d.def().grids.get(floor)?.xp_percent)
             .unwrap_or(100);
-        let pay = in_delve.as_ref().map(|b| DelvePay {
+        let below_gate = inst.dungeons.get(&key).is_some_and(|d| {
+            let gate = d.def().floor_goals(d.def().last_level(floor)).reach_level;
+            gate.is_some_and(|level| inst.party_floor_level(pid) < level)
+        });
+        // A pack that has got up again is paid for as it was first drawn, then cut to its share.
+        let returned = delve_returns.filter(|(n, _)| *n > 0).map(|(n, drawn)| {
+            let first: Vec<meld_world::MonsterSpawn> = drawn
+                .iter()
+                .map(|(at, index)| {
+                    meld_world::MonsterSpawn::dungeon_creature(&balance, String::new(), biome, *at, *index, seed)
+                })
+                .collect();
+            // Pay that ran out would leave a party below a level gate shut in for good.
+            let times = if below_gate { 1 } else { n as i32 };
+            (balance.worldgen.delve_return_pay_share.clamp(0.0, 1.0).powi(times), drawn, first)
+        });
+        let (share, paid_at, paid_for) = match &returned {
+            Some((share, drawn, first)) => (*share, Some(drawn), first),
+            None => (1.0, in_delve.as_ref(), &enemies),
+        };
+        let pay = paid_at.map(|b| DelvePay {
             // What a hero is paid does not grow with the table: the extra monsters are
             // the extra difficulty, and a group pays as the group it was drawn as.
-            xp: enemies.iter().map(|m| m.xp_reward).sum::<i64>() * i64::from(xp_percent) / 100
+            xp: paid_for.iter().map(|m| m.xp_reward).sum::<i64>() * i64::from(xp_percent) / 100
                 * base_bodies as i64
-                / enemies.len().max(1) as i64,
-            level: enemies.iter().map(|m| m.level).max().unwrap_or(1),
+                / paid_for.len().max(1) as i64,
+            level: paid_for.iter().map(|m| m.level).max().unwrap_or(1),
             distance: b.iter().map(|(at, _)| *at).max().unwrap_or(eff_dist),
             count: base_bodies as i32,
             loot_mult: if boss_kind.is_some() { balance.encounters.gatekeeper_loot_mult } else { 1.0 },
+            share,
         });
         // A bounty mark is a BOSS's business: it waits at the bottom of a descent, not in
         // a guard room. Only consume the contract when one was actually built.
@@ -14418,12 +14472,14 @@ impl WorldActor {
         // the party facing it, because neither is the creature — a fixed pool divided among
         // the heroes still standing is what makes XP per hero per unit of real time the same
         // at every party size, with only the fight LENGTH moving.
-        let xp_reward: i64 = monster_ids
+        let full_xp: i64 = monster_ids
             .iter()
             .filter_map(|id| inst.arena.monster_by_id(id))
             .map(|m| m.xp_reward)
             .sum::<i64>()
             + delve_pay.map_or(0, |p| p.xp);
+        let pay_share = delve_pay.map_or(1.0, |p| p.share);
+        let xp_reward = if pay_share < 1.0 { (full_xp as f64 * pay_share).round() as i64 } else { full_xp };
         // The toughest thing in the encounter is what a hero learns from, and what
         // `xp_after_level_gap` weighs its own level against.
         let encounter_level: i32 = monster_ids
@@ -14621,7 +14677,7 @@ impl WorldActor {
                 // The message used to report the encounter's RAW pool — before the split
                 // across standing heroes and before the level gap — so the number on the
                 // screen was one nobody received.
-                let mut banked: HashMap<String, (i64, i64, i64, Vec<wb::XpBonus>)> =
+                let mut banked: HashMap<String, (i64, i64, i64, i64, Vec<wb::XpBonus>)> =
                     HashMap::new();
                 for r in inst.run.runs.iter_mut().filter(|r| bp.contains(&r.party_id)) {
                     let hps = hero_hp_snapshot.get(&r.player_id).cloned().unwrap_or_default();
@@ -14656,8 +14712,9 @@ impl WorldActor {
                             let share = (standing as i64).max(1);
                             let e = banked
                                 .entry(r.player_id.clone())
-                                .or_insert_with(|| (0, 0, 0, lines.clone()));
-                            e.0 += xp_reward / share;
+                                .or_insert_with(|| (0, 0, 0, 0, lines.clone()));
+                            e.0 += full_xp / share;
+                            e.3 += xp_reward / share;
                             e.1 += gapped / share;
                             e.2 += paid / share;
                         }
@@ -14857,13 +14914,14 @@ impl WorldActor {
                         loot_mult,
                         inst.arena.seed ^ hash_str(pid) ^ now_ms(),
                         &party_keys(&inst.party_classes, pid),
-                    );
-                    let loot_item = ItemStack {
+                    )
+                    .at_share(pay_share, inst.arena.seed ^ hash_str(pid) ^ now_ms());
+                    let loot_item = (loot.material_qty > 0).then(|| ItemStack {
                         item_id: Uuid::now_v7().to_string(),
                         item_kind: loot.material.to_string(),
                         quantity: loot.material_qty,
                         insurance: None,
-                    };
+                    });
                     let potion_item = (!loot.potion.is_empty()).then(|| ItemStack {
                         item_id: Uuid::now_v7().to_string(),
                         item_kind: loot.potion.to_string(),
@@ -14901,10 +14959,7 @@ impl WorldActor {
                     // Record loot in the run so extraction can bank it.
                     let mut run_gear_snapshot = None;
                     if let Some(r) = inst.run.runs.iter_mut().find(|r| &r.player_id == pid) {
-                        r.backpack.push(loot_item.clone());
-                        if let Some(p) = &potion_item {
-                            r.backpack.push(p.clone());
-                        }
+                        r.backpack.extend(loot_item.iter().chain(&potion_item).cloned());
                         r.chits += loot.chits;
                         r.looted_gear.extend(gear_drops.iter().cloned());
                         if !gear_drops.is_empty() {
@@ -14915,11 +14970,19 @@ impl WorldActor {
                     // pool is not the award: it is split across the heroes still standing
                     // and then weighed against each one's own level, so reporting
                     // `xp_reward` here put a number on the screen nobody received.
-                    let (base, gapped, final_xp, flat) =
-                        banked.get(pid).cloned().unwrap_or((xp_reward, xp_reward, xp_reward, Vec::new()));
+                    let (base, gapped, final_xp, shared, flat) = banked
+                        .get(pid)
+                        .cloned()
+                        .unwrap_or((full_xp, xp_reward, xp_reward, xp_reward, Vec::new()));
                     let mut bonuses = Vec::new();
-                    if base > 0 {
-                        let pct = (((gapped as f64 / base as f64) - 1.0) * 100.0).round() as i32;
+                    if pay_share < 1.0 {
+                        bonuses.push(wb::XpBonus {
+                            label: "BEATEN BEFORE".into(),
+                            pct: ((pay_share - 1.0) * 100.0).round() as i32,
+                        });
+                    }
+                    if shared > 0 {
+                        let pct = (((gapped as f64 / shared as f64) - 1.0) * 100.0).round() as i32;
                         if pct != 0 {
                             bonuses.push(wb::XpBonus {
                                 label: if pct > 0 { "OUTMATCHED".into() } else { "OUTGROWN".into() },
@@ -14938,7 +15001,7 @@ impl WorldActor {
                             base_xp: base,
                             bonuses,
                         }],
-                        loot: [Some(loot_item.clone()), potion_item.clone()]
+                        loot: [loot_item.clone(), potion_item.clone()]
                             .into_iter()
                             .flatten()
                             .collect(),
@@ -14952,7 +15015,7 @@ impl WorldActor {
                     out.push(out_msg(
                         pid,
                         &wr::BackpackUpdate {
-                            changes: [Some((loot_item, "battle_loot")), potion_item.map(|p| (p, "potion_drop"))]
+                            changes: [loot_item.map(|i| (i, "battle_loot")), potion_item.map(|p| (p, "potion_drop"))]
                                 .into_iter()
                                 .flatten()
                                 .map(|(item, cause)| wr::BackpackChange {
@@ -15009,7 +15072,7 @@ impl WorldActor {
                         ("waking_salt", balance.consumable.world_revive_item_chance, 0xB22u64),
                     ] {
                         let roll = roll_unit(inst.arena.seed ^ hash_str(pid) ^ now_ms() ^ salt);
-                        if roll >= chance {
+                        if roll >= chance * pay_share {
                             continue;
                         }
                         let item = ItemStack {
@@ -17810,7 +17873,8 @@ mod hero_fall_tax_tests {
             "only the hero the trap put down owes anything"
         );
         assert!(!a_death_was_recorded(&writes), "the party survived; the run has not ended");
-        assert!(out.is_empty(), "a survivable trap should not end the run");
+        assert!(out.iter().any(|o| o.msg_type == wr::TrapSprung::TYPE), "the player is told what hit them");
+        assert!(!out.iter().any(|o| o.msg_type == wr::MemberResult::TYPE), "a survivable trap should not end the run");
     }
 
     /// A wipe is not its own rule any more — it is four falls, so it arrives as four
@@ -19204,6 +19268,87 @@ mod delve_tests {
         assert_eq!(pays(&w), before);
     }
 
+    /// A pack's XP, level, distance and head count to be paid for, its share and its health.
+    type Met = ((i64, i32, i64, i32), f64, i32);
+
+    /// The first pack on `floor` of the Garden, each of `times` it is met.
+    fn meet_again(floor: usize, level: i32, times: usize) -> Vec<Met> {
+        let (mut w, key) = descend_into("sunken_garden");
+        w.run.run_mut("p1").expect("run").hero_levels = vec![level; 4];
+        let (x, y) = pack_on(&w, key, floor);
+        let id = w.dungeons[&key].object_at(floor, meld_dungeon_run::cell_center(x, y)).expect("the pack").clone();
+        (0..times)
+            .map(|_| {
+                walk_up_to(&mut w, key, floor, x, y);
+                let slot = w.battles.pop().expect("a fight");
+                let pay = slot.dungeon.as_ref().unwrap().pay.unwrap();
+                let hp = slot.battle.wire_combatants().1.iter().map(|c| c.max_hp).sum();
+                let d = w.dungeons.get_mut(&key).unwrap();
+                d.activate(&id);
+                d.fell(&id, 0);
+                d.set_pos("p1", 1 - floor.min(1), Position::new(0.5, 0.5));
+                w.respawn_delve_packs(u64::MAX);
+                ((pay.xp, pay.level, pay.distance, pay.count), pay.share, hp)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_pack_pays_in_full_once_and_half_as_much_each_time_it_gets_up() {
+        let met = meet_again(0, 1, 4);
+        assert!(met.windows(2).all(|m| m[0].0 == m[1].0), "paid from the pack as it was drawn: {met:?}");
+        assert_eq!(met.iter().map(|m| m.1).collect::<Vec<_>>(), [1.0, 0.5, 0.25, 0.125]);
+        assert!(met.windows(2).all(|m| m[0].2 < m[1].2), "stronger each time: {met:?}");
+    }
+
+    #[test]
+    fn a_party_below_a_level_gate_is_never_paid_less_than_half() {
+        let shares = |level| meet_again(2, level, 4).iter().map(|m| m.1).collect::<Vec<_>>();
+        assert_eq!(shares(9), [1.0, 0.5, 0.5, 0.5]);
+        assert_eq!(shares(10), [1.0, 0.5, 0.25, 0.125]);
+    }
+
+    /// A level gate keeps a floor shut until a hero is at its level, so what the floors down
+    /// to it still pay, repeats and all, has to be enough for any party.
+    #[test]
+    fn repeats_still_pay_enough_to_open_every_level_gate() {
+        let balance = Balance::load_default().expect("balance");
+        let mut shut = Vec::new();
+        for (delve, seeds) in [("sunken_garden", 1..2), ("underfold", 1..5)] {
+            let def = meld_dungeon_content::by_name(delve).expect("a delve");
+            for seed in seeds {
+                let d = instantiate_dungeon(&balance, def, 1, seed, 0);
+                let (w, _) = descend_into("sunken_garden");
+                for heroes in 1..=4 {
+                    let mut run = w.run.runs[0].clone();
+                    (run.hero_levels, run.hero_xp) = (vec![1; heroes], vec![0; heroes]);
+                    let w = &balance.worldgen;
+                    for floor in 0..d.def().grids.len() {
+                        clear_floor(&d, &balance, floor, seed, heroes, 1.0, &mut run);
+                        let goals = d.def().floor_goals(floor);
+                        if let Some(gate) = goals.reach_level {
+                            for _ in 0..3 {
+                                clear_floor(&d, &balance, floor, seed, heroes, w.delve_return_pay_share, &mut run);
+                            }
+                            if run.hero_level(0) < gate as i32 {
+                                shut.push(format!("{delve} {seed} floor {floor}: {heroes} stop at {} of {gate}", run.hero_level(0)));
+                            }
+                        }
+                        if d.def().last_level(floor) == floor && !d.def().grids[floor].shop {
+                            let slowest = if goals.time_limit.is_some() { w.delve_floor_clear_escape_floor } else { 1.0 };
+                            for slot in 0..heroes {
+                                let next = meld_run::xp_to_next(run.hero_level(slot), &balance) as f64;
+                                let paid = (next * w.delve_floor_clear_levels * slowest).round() as i64;
+                                run.award_hero_xp(slot, 1, heroes, paid, &balance);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(shut.is_empty(), "{shut:#?}");
+    }
+
     #[test]
     fn a_pack_joined_late_grows_nothing() {
         let (mut w, key) = descend();
@@ -19678,45 +19823,7 @@ mod delve_tests {
             let firsts = (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues);
             for (depth, first) in firsts.enumerate() {
                 for floor in def.floor_span(first) {
-                    let grid = &def.grids[floor];
-                    let biome = def.floor_biome(floor);
-                    let pct = i64::from(grid.xp_percent.unwrap_or(100));
-                    for p in def.placements.iter().filter(|p| p.floor == floor) {
-                        let foes: Vec<meld_world::MonsterSpawn> = match def.objects.get(&p.id) {
-                            Some(ObjectKind::Spawn { count }) => (0..*count as usize)
-                                .map(|i| {
-                                    let level = d.creature_level(floor, &p.id, i).expect("level");
-                                    meld_world::MonsterSpawn::dungeon_creature(
-                                        &balance,
-                                        "m".into(),
-                                        biome,
-                                        d.distance_for_level(level),
-                                        d.roster_index(&p.id, i),
-                                        seed,
-                                    )
-                                })
-                                .collect(),
-                            Some(ObjectKind::Boss { sprite, .. }) => {
-                                let top = grid.levels.expect("levels")[1];
-                                let at = d.distance_for_level(top);
-                                vec![meld_world::MonsterSpawn::dungeon_boss(
-                                    &balance, "b".into(), biome, sprite, at, seed,
-                                )]
-                            }
-                            _ => continue,
-                        };
-                        let pool = foes.iter().map(|m| m.xp_reward).sum::<i64>() * pct / 100;
-                        let level = foes.iter().map(|m| m.level).max().expect("a foe");
-                        for slot in 0..4 {
-                            let paid = meld_run::xp_after_level_gap(
-                                pool,
-                                level,
-                                run.hero_level(slot),
-                                &balance,
-                            );
-                            run.award_hero_xp(slot, 4, 4, paid, &balance);
-                        }
-                    }
+                    clear_floor(d, &balance, floor, seed, 4, 1.0, &mut run);
                 }
                 let target = (depth as i32 + 1) * 10;
                 let reached = run.hero_level(0);
@@ -19726,6 +19833,237 @@ mod delve_tests {
                     depth + 1
                 );
             }
+        }
+    }
+
+    /// Where a party left on auto-battle is standing, and what it has done so far.
+    #[derive(Clone, Copy, Debug)]
+    enum Idles {
+        AtTheDoor,
+        /// The open cell with the most packs near enough to come for it.
+        AmongThePacks,
+        /// The same cell, with the floor beaten once and the levels that pays.
+        AfterClearing,
+    }
+
+    struct Idled {
+        start: i32,
+        level: i32,
+        fights: usize,
+        died_at: Option<u64>,
+        chits: i64,
+    }
+
+    /// `mins` simulated minutes of a party standing still on a floor with auto-battle on.
+    fn idle(delve: &str, floor: usize, seed: u64, classes: &[CharacterClass], stands: Idles, rule: bool, mins: u64) -> Idled {
+        let (mut w, key) = descend_into(delve);
+        w.key = "delve:idle".into();
+        if !rule {
+            let b = &mut Arc::make_mut(&mut w.balance).worldgen;
+            (b.delve_return_pay_share, b.delve_return_levels, b.delve_return_hunts_from) = (1.0, 0, 0);
+        }
+        let balance = w.balance.clone();
+        let def = meld_dungeon_content::by_name(delve).expect("a delve");
+        let mut d = instantiate_dungeon(&balance, def, key, seed, 0);
+        d.enter("p1");
+        w.dungeons.insert(key, d);
+        w.party_classes.insert("p1".into(), classes.to_vec());
+        let n = classes.len();
+        let run = w.run.run_mut("p1").expect("run");
+        (run.hero_levels, run.hero_xp) = (vec![1; n], vec![0; n]);
+        let d = &w.dungeons[&key];
+        let packs: Vec<String> = d
+            .def()
+            .placements
+            .iter()
+            .filter(|p| p.floor == floor && matches!(d.def().objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+            .map(|p| p.id.clone())
+            .collect();
+        let homes: Vec<Position> = packs.iter().map(|id| d.pack(id).expect("a body").home).collect();
+        let near = |p: Position| homes.iter().filter(|h| (8.0..12.0).contains(&p.distance_to(h))).count();
+        let grid = &d.def().grids[floor];
+        let busiest = (0..grid.width)
+            .flat_map(|x| (0..grid.height).map(move |y| meld_dungeon_run::cell_center(x, y)))
+            .filter(|p| d.walkable(floor, *p))
+            .max_by_key(|p| near(*p))
+            .expect("open floor");
+        let door = d
+            .def()
+            .entrances
+            .iter()
+            .chain(d.def().placements.iter().filter(|p| p.dir == Some(StairDir::Up)))
+            .find(|p| p.floor == floor)
+            .map(|p| meld_dungeon_run::cell_center(p.x, p.y))
+            .expect("a way in");
+        let stand = if matches!(stands, Idles::AtTheDoor) { door } else { busiest };
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, stand);
+        w.location.insert("p1".into(), Location::InDungeon { key, floor });
+        let mut down: HashSet<String> = HashSet::new();
+        if matches!(stands, Idles::AfterClearing) {
+            let mut run = w.run.run_mut("p1").expect("run").clone();
+            clear_floor(&w.dungeons[&key], &balance, floor, seed, n, 1.0, &mut run);
+            *w.run.run_mut("p1").expect("run") = run;
+            for id in &packs {
+                let d = w.dungeons.get_mut(&key).unwrap();
+                d.activate(id);
+                d.fell(id, 0);
+                down.insert(id.clone());
+            }
+        }
+        let start = w.run.run_mut("p1").expect("run").hero_levels[0];
+        let full: Vec<i32> = w.party_views("p1").iter().map(|h| h.max_hp).collect();
+        w.hero_hp.insert("p1".into(), full);
+        let tick_ms = balance.battle.tick_ms;
+        let (mut fights, mut orders, mut held_until) = (0, 0u64, 0u64);
+        let mut fighting = false;
+        let mut last = Idled { start, level: start, fights: 0, died_at: None, chits: 0 };
+        for t in 1..=mins * 60_000 / tick_ms {
+            let now = t * tick_ms;
+            let _ = w.tick();
+            if let Some(bid) = w.battle_of_player("p1").map(|b| b.battle_id.clone()) {
+                fights += usize::from(!fighting);
+                fighting = true;
+                let slot = w.battle_by_id_mut(&bid).expect("the fight");
+                let (mine, foes) = slot.battle.wire_combatants();
+                let mut events = Vec::new();
+                for (i, me) in mine.iter().enumerate().filter(|(_, c)| c.hp > 0 && c.gauge >= 1.0) {
+                    let Some(foe) = foes.iter().find(|f| f.hp > 0) else { break };
+                    let hurt = mine
+                        .iter()
+                        .filter(|c| c.hp > 0 && f64::from(c.hp) < 0.7 * f64::from(c.max_hp))
+                        .min_by_key(|c| c.hp);
+                    let banked = me.statuses.iter().find_map(|s| s.strip_prefix("adrenaline:")?.parse::<i32>().ok());
+                    let (kind, skill, at) = match (classes[i], hurt) {
+                        (CharacterClass::Resonant, Some(h)) => (BattleActionKind::Skill, Some("transfuse"), h),
+                        (CharacterClass::Hunter, _) if banked >= Some(balance.battle.hunter_power_strike_cost) => {
+                            (BattleActionKind::Skill, Some("power_strike"), foe)
+                        }
+                        _ => (BattleActionKind::Attack, None, foe),
+                    };
+                    orders += 1;
+                    let at = Some(vec![at.combatant_id.clone()]);
+                    if let Ok(more) =
+                        slot.battle.submit(&me.combatant_id, format!("i{orders}"), kind, at, skill.map(str::to_string), None)
+                    {
+                        events.extend(more);
+                    }
+                }
+                let _ = w.emit_battle_events(&bid, events);
+            }
+            if fighting && w.battle_of_player("p1").is_none() {
+                fighting = false;
+                held_until = now + 5_000;
+            }
+            // Somebody presses the tally away. The tick reads the wall clock for these two, and this runs faster than it.
+            if now < held_until {
+                w.battle_immune_until.insert("p1".into(), u64::MAX);
+            } else {
+                w.battle_immune_until.remove("p1");
+            }
+            let run = w.run.runs.iter().find(|r| r.player_id == "p1");
+            let gone = run.is_none_or(|r| r.result.is_some()) || !w.dungeons.contains_key(&key);
+            if let Some(r) = run.filter(|_| !gone) {
+                (last.level, last.fights, last.chits) = (r.hero_levels.iter().copied().max().unwrap_or(1), fights, r.chits);
+            }
+            if gone {
+                last.died_at = Some(now / 60_000);
+                break;
+            }
+            let d = w.dungeons.get_mut(&key).unwrap();
+            for id in &packs {
+                if !d.is_active(id) {
+                    down.remove(id);
+                } else if down.insert(id.clone()) {
+                    d.fell(id, now);
+                }
+            }
+            w.respawn_delve_packs(now);
+        }
+        last
+    }
+
+    /// Pay `run` `share` of what beating everything on `floor` once is worth.
+    fn clear_floor(
+        d: &DungeonInstance,
+        balance: &Balance,
+        floor: usize,
+        seed: u64,
+        heroes: usize,
+        share: f64,
+        run: &mut meld_run::PlayerRun,
+    ) {
+        let def = d.def();
+        let grid = &def.grids[floor];
+        let biome = def.floor_biome(floor);
+        let pct = i64::from(grid.xp_percent.unwrap_or(100));
+        for p in def.placements.iter().filter(|p| p.floor == floor) {
+            let foes: Vec<meld_world::MonsterSpawn> = match def.objects.get(&p.id) {
+                Some(ObjectKind::Spawn { count }) => (0..*count as usize)
+                    .map(|i| {
+                        let level = d.drawn_level(floor, &p.id, i).expect("level");
+                        let at = d.distance_for_level(level);
+                        meld_world::MonsterSpawn::dungeon_creature(balance, "m".into(), biome, at, d.roster_index(&p.id, i), seed)
+                    })
+                    .collect(),
+                Some(ObjectKind::Boss { sprite, .. }) => {
+                    let at = d.distance_for_level(grid.levels.expect("levels")[1]);
+                    vec![meld_world::MonsterSpawn::dungeon_boss(balance, "b".into(), biome, sprite, at, seed)]
+                }
+                _ => continue,
+            };
+            let pool = foes.iter().map(|m| m.xp_reward).sum::<i64>() * pct / 100;
+            let pool = (pool as f64 * share).round() as i64;
+            let level = foes.iter().map(|m| m.level).max().expect("a foe");
+            for slot in 0..heroes {
+                let paid = meld_run::xp_after_level_gap(pool, level, run.hero_level(slot), balance);
+                run.award_hero_xp(slot, heroes, heroes, paid, balance);
+            }
+        }
+    }
+
+    /// An Underfold descent whose first floor asks for this.
+    fn a_first_floor(asks: impl Fn(meld_dungeon_content::FloorGoals) -> bool) -> u64 {
+        let balance = Balance::load_default().expect("balance");
+        let def = meld_dungeon_content::by_name("underfold").expect("the Underfold");
+        (1..500).find(|s| asks(instantiate_dungeon(&balance, def, 1, *s, 0).def().floor_goals(0))).expect("a seed")
+    }
+
+    #[ignore = "prints what standing still pays, before and after DG-48"]
+    #[test]
+    fn idling_table() {
+        use CharacterClass::*;
+        // No Phoenix Guard: it shortens how far a pack sees.
+        let four = [Explorer, Hunter, Resonant, Explorer];
+        let open = a_first_floor(|g| !g.any());
+        let waves = a_first_floor(|g| g.survive.is_some());
+        let gate = a_first_floor(|g| g.reach_level.is_some());
+        let floors = [
+            ("underfold", "open", open),
+            ("underfold", "waves", waves),
+            ("underfold", "gate", gate),
+            ("sunken_garden", "open", 7),
+        ];
+        let rows = floors.into_iter().flat_map(|(delve, asks, seed)| {
+            [Idles::AtTheDoor, Idles::AmongThePacks, Idles::AfterClearing].map(|stands| {
+                std::thread::spawn(move || {
+                    for rule in [false, true] {
+                        let i = idle(delve, 0, seed, &four, stands, rule, 60);
+                        eprintln!(
+                            "{delve} {asks} {stands:?} {} level {} -> {}, {} fights, {} chits, {}",
+                            if rule { "after " } else { "before" },
+                            i.start,
+                            i.level,
+                            i.fights,
+                            i.chits,
+                            i.died_at.map_or("alive at 60 min".to_string(), |m| format!("dead at {m} min")),
+                        );
+                    }
+                })
+            })
+        });
+        let rows: Vec<_> = rows.collect();
+        for row in rows {
+            row.join().expect("a row");
         }
     }
 
@@ -19825,6 +20163,57 @@ mod delve_tests {
         w.start_in_delve(&ids, delve);
         let (key, _) = w.dungeon_of("p1").expect("inside");
         (w, key)
+    }
+
+    /// A trap in this descent of the Garden's second floor, open floor to its west.
+    fn a_trap(w: &WorldActor, key: u64) -> (String, usize, usize) {
+        let d = &w.dungeons[&key];
+        let open = |x: usize, y: usize| (1..=9).all(|dx| d.walkable(1, meld_dungeon_run::cell_center(x - dx, y)));
+        let p = d.def().traps_on(1).find(|p| d.is_present(&p.id) && p.x > 9 && open(p.x, p.y)).expect("a trap");
+        (p.id.clone(), p.x, p.y)
+    }
+
+    #[test]
+    fn anyone_can_notice_a_trap_and_a_shifter_reads_it_from_further_off() {
+        let (mut w, key) = descend_into("sunken_garden");
+        let (id, x, y) = a_trap(&w, key);
+        let mut tag_from = |classes: &[CharacterClass], cells: usize| {
+            w.party_classes.insert("p1".into(), classes.to_vec());
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, meld_dungeon_run::cell_center(x - cells, y));
+            w.location.insert("p1".into(), Location::InDungeon { key, floor: 1 });
+            let snap: wm::Snapshot =
+                serde_json::from_str(w.dungeon_snapshot("p1", key, 1, 0).payload.get()).expect("snapshot");
+            snap.entities.into_iter().find(|e| e.entity_id == format!("dtrap-{id}")).and_then(|e| e.avatar_state)
+        };
+        let faint = tag_from(&[CharacterClass::Explorer], 3).expect("noticed");
+        assert!(faint.starts_with("trap:") && faint.ends_with(":faint"), "{faint}");
+        assert_eq!(tag_from(&[CharacterClass::Explorer], 4), None, "not sent, not merely undrawn");
+        let read = tag_from(&[CharacterClass::Shifter], 4).expect("read");
+        assert!(!read.ends_with(":faint"), "{read}");
+    }
+
+    #[test]
+    fn a_delve_trap_hurts_says_so_and_does_not_end_a_healthy_first_run() {
+        let (mut w, key) = descend_into("sunken_garden");
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer]);
+        w.hero_hp.insert("p1".into(), vec![9999]);
+        let full = w.party_views("p1")[0].max_hp;
+        w.hero_hp.insert("p1".into(), vec![full]);
+        let (id, x, y) = a_trap(&w, key);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, Position::new(x as f64 - 0.05, y as f64 + 0.5));
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: 1 });
+        let east: wm::MoveIntent = serde_json::from_value(serde_json::json!({
+            "move_dir": { "x": 1.0, "y": 0.0 }, "input_seq": 1, "client_pos": { "x": 0.0, "y": 0.0 }
+        }))
+        .expect("move intent");
+        let out = w.dungeon_move("p1", &east);
+        let lost = full - w.hero_hp["p1"][0];
+        assert!(lost > 0 && lost * 4 <= full, "{lost} of {full}");
+        let told = out.iter().find(|o| o.msg_type == wr::TrapSprung::TYPE).expect("told");
+        let told: wr::TrapSprung = serde_json::from_str(told.payload.get()).expect("sprung");
+        assert_eq!(told.hp_lost, lost);
+        assert!(out.iter().any(|o| o.msg_type == wr::Party::TYPE), "the health on screen follows");
+        assert!(w.dungeons[&key].trap_found(&id), "found, so it is plain from now on");
     }
 
     /// The floor is only sent from the party outwards, and only what is near.

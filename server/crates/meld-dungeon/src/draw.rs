@@ -44,7 +44,8 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// the last stay where they are; between them, boss floors trade places with boss floors
 /// and the rest with the rest, so a boss still stands every other depth. Monster levels
 /// belong to the depth, and so does the XP the depth pays: a floor with fewer monsters
-/// pays more for each. Everything else comes with the floor. A boss floor keeps
+/// pays more for each. How many traps stand belongs to the depth too (DG-47), shared over
+/// the floor's levels by where there is room. Everything else comes with the floor. A boss floor keeps
 /// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, a clear, or
 /// no goal at all (DG-36), and stands its boss's arena round it (FS-4). A shop
 /// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors. A
@@ -85,6 +86,7 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
             if let Some(depth) = depth {
                 let at = floors[depth];
                 g.levels = def.grids[at].levels;
+                g.traps = share_of_traps(def, at, from);
                 g.xp_percent = def.grids[at].xp_percent.map(|pct| {
                     let (want, have) = (floor_bodies(def, at), floor_bodies(def, from));
                     if have == 0 {
@@ -203,6 +205,20 @@ fn draw_bosses(d: &mut DungeonDef, seed: u64) {
         }
         used.push(pick);
     }
+}
+
+/// Level `level`'s share of the traps the floor at `at` carries.
+fn share_of_traps(def: &DungeonDef, at: usize, level: usize) -> Option<usize> {
+    let quotas: Vec<usize> = def.floor_span(at).filter_map(|f| def.grids[f].traps).collect();
+    if quotas.is_empty() {
+        return None;
+    }
+    let total: usize = quotas.iter().sum();
+    let spots = |f: usize| def.traps_on(f).count();
+    let room: usize = def.floor_span(level).map(spots).sum();
+    let before: usize = (*def.floor_span(level).start()..level).map(spots).sum();
+    let upto = |n: usize| (total * n).checked_div(room).unwrap_or(0);
+    Some(upto(before + spots(level)) - upto(before))
 }
 
 /// How many monsters fight across every level of the floor `grid` belongs to.
