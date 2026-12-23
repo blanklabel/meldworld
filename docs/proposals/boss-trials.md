@@ -179,7 +179,8 @@ No new messages. Tokens ride `statuses`:
   - `MELD_LOBBY=<code>` joins that co-op group instead of diving alone, against a server named by
     `MELD_SERVER` (a build without `embedded-server`), and `MELD_JOIN_AFTER=<seconds>` stands beside a
     teammate's fight that long before joining it.
-- `MELD_WORDS` performs a line in the battle mockup, and `MELD_BATTLE=coop2` adds a joined party.
+- `MELD_WORDS` performs a line in the battle mockup, and `MELD_BATTLE=coop2` adds a joined party. `MELD_ARENA=<theme>` holds that
+  mockup in a delve of that theme.
   `MELD_OFFSCREEN=1` with `MELD_VSYNC=0` captures while somebody is using the machine: a covered
   window captures black.
 

@@ -148,6 +148,27 @@ fn block(height: f32, foot: f32, cap: f32) -> Mesh {
 }
 
 impl WallKit {
+    /// Whether it had to change into `theme`.
+    pub(crate) fn wear(&mut self, theme: &str, wa: &WorldAssets, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) -> bool {
+        let change = self.theme.as_deref() != Some(theme);
+        if change {
+            self.dress(theme, wa, meshes, mats);
+        }
+        change
+    }
+
+    pub(crate) fn face(&self) -> Handle<StandardMaterial> {
+        self.stone[0][1].clone()
+    }
+
+    pub(crate) fn flame(&self, frame: usize) -> Handle<StandardMaterial> {
+        self.flame[frame].clone()
+    }
+
+    pub(crate) fn flame_color(&self) -> Color {
+        self.flame_color
+    }
+
     fn dress(&mut self, theme: &str, wa: &WorldAssets, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
         let look = look_of(theme);
         if self.theme.is_none() {
@@ -242,10 +263,8 @@ pub(crate) fn raise_walls(
         return;
     }
     let (Some(wa), Ok(cam)) = (wa, cam.single()) else { return };
-    let retheme = kit.theme.as_deref() != Some(scene.theme.as_str());
-    if retheme {
-        kit.dress(&scene.theme, &wa, &mut meshes, &mut mats);
-    }
+    let retheme = kit.theme.as_deref() != Some(scene.theme.as_str())
+        && kit.wear(&scene.theme, &wa, &mut meshes, &mut mats);
     let now = time.elapsed_secs();
     if now >= *next_look || walls.iter().any(|(_, w, _)| w.worn.is_none()) {
         *next_look = now + 0.1;
@@ -295,12 +314,12 @@ pub(crate) fn raise_walls(
 }
 
 pub(crate) const FLAME_FRAMES: usize = 4;
-const FLAME_FPS: f32 = 9.0;
+pub(crate) const FLAME_FPS: f32 = 9.0;
 /// How many torches throw light at once: the nearest to the party that it can see. None
 /// casts a shadow, which is what makes a point light dear.
-const TORCH_LIGHTS: usize = 6;
-const TORCH_POWER: f32 = 420_000.0;
-const TORCH_RANGE: f32 = 11.0;
+pub(crate) const TORCH_LIGHTS: usize = 6;
+pub(crate) const TORCH_POWER: f32 = 420_000.0;
+pub(crate) const TORCH_RANGE: f32 = 11.0;
 /// How far up a tall wall a torch hangs.
 const HANGS_AT: f32 = 1.15;
 
@@ -337,23 +356,25 @@ fn spawn_torch(commands: &mut Commands, kit: &WallKit, wa: &WorldAssets, wall: E
             Transform::from_xyz(at.x, LOW, at.y),
             Visibility::default(),
         ))
-        .with_children(|p| {
-            p.spawn((Mesh3d(kit.bracket.clone()), MeshMaterial3d(kit.iron.clone())));
-            p.spawn((
-                Flame,
-                Mesh3d(wa.sprite_quad.clone()),
-                MeshMaterial3d(kit.flame[0].clone()),
-                Transform::from_xyz(0.0, 0.45, 0.0).with_scale(Vec3::splat(0.75 / 2.2)),
-                hd2d::Billboard,
-                hd2d::NoShadowEver,
-                bevy::light::NotShadowCaster,
-            ));
-        })
+        .with_children(|p| bracket_and_flame(p, kit, wa))
         .id()
 }
 
+pub(crate) fn bracket_and_flame(p: &mut ChildSpawnerCommands, kit: &WallKit, wa: &WorldAssets) {
+    p.spawn((Mesh3d(kit.bracket.clone()), MeshMaterial3d(kit.iron.clone())));
+    p.spawn((
+        Flame,
+        Mesh3d(wa.sprite_quad.clone()),
+        MeshMaterial3d(kit.flame[0].clone()),
+        Transform::from_xyz(0.0, 0.45, 0.0).with_scale(Vec3::splat(0.75 / 2.2)),
+        hd2d::Billboard,
+        hd2d::NoShadowEver,
+        bevy::light::NotShadowCaster,
+    ));
+}
+
 /// A flame's brightness, wandering a little either side of 1 and never far from it.
-fn flicker(t: f32, phase: f32) -> f32 {
+pub(crate) fn flicker(t: f32, phase: f32) -> f32 {
     let p = phase * TAU;
     1.0 + 0.09 * (t * 7.3 + p).sin() + 0.06 * (t * 12.7 + p * 2.0).sin() + 0.03 * (t * 23.1 + p * 3.0).sin()
 }

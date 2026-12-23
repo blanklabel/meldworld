@@ -210,6 +210,11 @@ pub(crate) fn battle_mockup_flag() -> bool {
     std::env::var("MELD_BATTLE").is_ok()
 }
 
+/// `MELD_ARENA=<theme>`: the battle mockup is fought in a delve of that theme.
+pub(crate) fn arena_flag() -> Option<String> {
+    std::env::var("MELD_ARENA").ok().filter(|t| !t.is_empty())
+}
+
 /// `MELD_DOWN=1`: a hero of the battle mockup lies knocked out.
 pub(crate) fn downed_hero_flag() -> bool {
     std::env::var("MELD_DOWN").is_ok()
