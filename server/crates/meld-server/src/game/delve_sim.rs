@@ -1505,7 +1505,7 @@ struct Account {
 impl Account {
     async fn new(cell: &Cell) -> Self {
         let db = Db::connect("memory://", 4).await.expect("db");
-        let uid = db.register("sim", "simulated-player").await.expect("register").player_id;
+        let uid = db.register("sim", &Uuid::now_v7().to_string()).await.expect("register").player_id;
         for (slot, key) in cell.party.iter().enumerate() {
             db.set_hero_class(uid, slot as i16, key).await.expect("class");
         }
