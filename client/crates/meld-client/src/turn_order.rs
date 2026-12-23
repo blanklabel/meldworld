@@ -161,12 +161,8 @@ impl LaneSet {
 }
 
 /// How far down the screen the charging line reaches, so anything else that wants the top
-/// of the battle screen can start below it.
-///
-/// ⚠️ **The co-op ally strip is flush to the top and the bar claimed that space**, so in a
-/// merge the two drew straight through each other — four rails of turn order behind six
-/// hero cells. One exported number rather than a constant copied into the other module,
-/// because the bar's height is not fixed: it grows a rail when allies turn up.
+/// of the battle screen can start below it. Asked rather than copied: the bar grows a rail
+/// when allies turn up.
 pub(crate) fn bar_bottom(battle: &BattleData) -> f32 {
     BAR_TOP + lane_set(battle).height() + PANEL_PAD * 2.0
 }

@@ -2517,10 +2517,11 @@ told only when the truth would be invisible.
 the charge lines to run along, which put four unfilled lines across the panel on top of the
 filled ones and read from play as "the additional lines". A lane is legible from what is ON
 it; the only full-height line left is the GO end, which is the finish rather than a lane.
-⚠️ **And the co-op ally strip has to start BELOW it** (`turn_order::bar_bottom`), asked
-rather than hard-coded: the bar grows a rail exactly when that panel exists, so a constant
-would be right solo and wrong in every merge — where the two drew straight through each
-other.
+⚠️ **And anything else that wants the top of the screen starts BELOW it**
+(`turn_order::bar_bottom`), asked rather than hard-coded: the bar grows a rail when allies
+join, so a constant would be right solo and wrong in every merge.
+**There is no strip of ally health up there** (DG-58): every ally stands in the arena with a
+health ring at its feet and an icon on this bar, and a second copy of both was clutter.
 
 **A FAST FIGHTER BURNS**, and it is a SHADER — `turn_fire.wgsl`, a `UiMaterial`
 (`turn_order::FireTrail`). A tongue of flame with a white-hot core on the sprite, licking
@@ -3594,7 +3595,7 @@ touching a creature pulls only YOUR heroes. A teammate near an ongoing fight opt
 with `run.join_battle` (server checks they're within `[ai] join_radius` of
 `ActiveInstance::battle_pos`) — touching a creature while a fight is in progress does
 nothing. Fighting players show a ⚔ marker + a "Press [J]" prompt on the overworld;
-joiners render as an "allies" strip on the battle screen.
+joiners stand in the arena beside or across from your party.
 
 **A FIGHT IN REACH CAN BE WATCHED, NOT ONLY JOINED** (`SOC-3`). Joining is a commitment —
 it puts your heroes in the queue, splits the XP and can kill them — so the only way to
