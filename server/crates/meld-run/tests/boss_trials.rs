@@ -59,8 +59,8 @@ enum Play {
     Answers,
     /// Plays its kit, ignoring the tell.
     Ignores,
-    /// `Ignores`, but guards through strike trials, so every one is missed.
-    Misses,
+    /// The client's auto-battle, order for order.
+    Auto,
     /// Ignores the first two, then answers.
     Learns,
     /// Answers, but a marked hero hits until the last moment.
@@ -246,7 +246,10 @@ impl Hero<'_> {
                 .iter()
                 .find(|s| held(s.key) == 0 && used < self.number("focus_slots:"))
                 .map(|s| format!("cast:{}", s.key))
-                .or_else(|| rows.iter().find(|s| held(s.key) == 1).map(|s| format!("reinforce:{}", s.key)));
+                .or_else(|| {
+                    let kept = rows.iter().filter(|s| held(s.key) > 0);
+                    kept.min_by_key(|s| held(s.key)).map(|s| format!("reinforce:{}", s.key))
+                });
             return (BattleActionKind::Skill, op, None, aim);
         }
         match rows.first() {
@@ -254,9 +257,32 @@ impl Hero<'_> {
             None => self.attack(at),
         }
     }
+
+    /// A Psyker has no plain blow; a well is its nearest.
+    fn blow(&self, at: &str) -> Orders {
+        if self.class != "psyker" {
+            return self.attack(at);
+        }
+        let op = if self.number("focus:gravity_well:") > 0 { "reinforce" } else { "cast" };
+        (BattleActionKind::Skill, Some(format!("{op}:gravity_well")), None, Some(at.to_string()))
+    }
+
+    /// Its kit, where that draws blood.
+    fn strike(&self, at: &str) -> Orders {
+        match self.class {
+            "psyker" if self.number("focus:gravity_well:") == 0 => self.blow(at),
+            _ => match self.kit(at) {
+                (_, Some(k), ..) if ["trailblaze", "misdirection", "steal"].contains(&k.as_str()) => self.attack(at),
+                order => order,
+            },
+        }
+    }
 }
 
 fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, play: Play) -> Orders {
+    if play == Play::Auto {
+        return auto(h, mine, foes);
+    }
     let share = |c: &Combatant| f64::from(c.hp) / f64::from(c.max_hp.max(1));
     let guard: Orders = (BattleActionKind::Defend, None, None, None);
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
@@ -270,8 +296,11 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
         return (BattleActionKind::Item, None, Some("clarity_draught"), Some(d.combatant_id.clone()));
     }
     let boss = "foe";
+    let wearing = |of: &[Combatant], token: &str| {
+        of.iter().find(|c| c.statuses.iter().any(|s| s == token)).map(|c| c.combatant_id.clone())
+    };
     let weakest = foes.iter().filter(|c| c.hp > 0).min_by_key(|c| c.hp).map_or(boss, |c| &c.combatant_id);
-    let asked = trials::answer(&foes[0].statuses, h.has(trials::MARK_TOKEN));
+    let asked = trials::answer(&foes[0].statuses, &h.me.statuses);
     let secs = foes[0].statuses.iter().find_map(|s| s.strip_prefix("trial_secs:")?.parse().ok());
     let early = play == Play::Delays && secs.unwrap_or(0) > LAST_MOMENT;
     let play = if play == Play::Delays { Play::Answers } else { play };
@@ -283,11 +312,20 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
         (Play::Answers, Answer::HoldFire) => hurt_below(0.9).unwrap_or(guard.clone()),
         (Play::Answers, Answer::NoSkills) if h.class == "psyker" => guard.clone(),
         (Play::Answers, Answer::NoSkills) => h.attack(boss),
-        (Play::Answers, Answer::Strike) => hurt_below(0.35).unwrap_or_else(|| h.kit(boss)),
+        // A heal would spend the guard it struck out of.
+        (Play::Answers, Answer::Strike) if h.has(trials::GUARD_TOKEN) => h.strike(boss),
+        (Play::Answers, Answer::Strike) => hurt_below(0.35).unwrap_or_else(|| h.strike(boss)),
         (Play::Answers, Answer::StrikeTheBody) => {
             hurt_below(0.35).unwrap_or_else(|| h.kit_of(weakest, &[Target::Enemy]))
         }
-        (Play::Misses, Answer::Strike | Answer::StrikeTheBody) => guard.clone(),
+        (Play::Answers, Answer::StrikeTheBare) => {
+            let bare = wearing(foes, trials::BARE_TOKEN).expect("one is bare");
+            hurt_below(0.35).unwrap_or_else(|| h.blow(&bare))
+        }
+        (Play::Answers, Answer::StrikeTheTaken) => {
+            let taken = wearing(mine, trials::MARK_TOKEN).expect("one is taken");
+            h.blow(&taken)
+        }
         _ => down.or_else(|| hurt_below(0.6)).unwrap_or_else(|| {
             h.kit(if play == Play::Answers { weakest } else { boss })
         }),
@@ -319,6 +357,7 @@ struct Fought {
     /// Summed.
     window_used: f64,
     refused: u32,
+    verdicts: Vec<(Watch, bool)>,
 }
 
 fn fight(
@@ -334,11 +373,12 @@ fn fight(
     let mut opened_at = 0;
     let mut next_order = vec![0; classes.len().div_ceil(PARTY)];
     let mut last_order = vec![0; classes.len()];
-    let mut was_open = false;
+    let mut was_open = None;
     while out.won.is_none() && battle.tick_count() < TIME_LIMIT {
         let mut events = battle.tick();
-        let open = battle.open_trial().is_some();
-        if open && !was_open {
+        let open = battle.open_trial();
+        let asking = open.or(was_open);
+        if open.is_some() && was_open.is_none() {
             out.opened += 1;
             opened_at = battle.tick_count();
         }
@@ -347,11 +387,15 @@ fn fight(
             Play::Learns => Play::Answers,
             other => other,
         };
-        let (mine, _) = battle.wire_combatants();
-        // The named hero first, then whoever has waited longest.
+        let (mine, foes) = battle.wire_combatants();
+        // The named hero first, then whoever has waited longest. One already in the guard it is
+        // asked for can wait.
         let mut order: Vec<usize> = (0..mine.len()).collect();
         order.sort_by_key(|i| {
-            (!mine[*i].statuses.iter().any(|s| s == trials::MARK_TOKEN), last_order[*i])
+            let wears = |token: &str| mine[*i].statuses.iter().any(|s| s == token);
+            let asked = trials::answer(&foes[0].statuses, &mine[*i].statuses);
+            let stands = asked == Some(Answer::Defend) && wears(trials::GUARD_TOKEN);
+            (stands, !wears(trials::MARK_TOKEN), last_order[*i])
         });
         for i in order {
             let me = &mine[i];
@@ -377,6 +421,8 @@ fn fight(
             );
             match sent {
                 Ok(more) => events.extend(more),
+                // Taken between the turn and the order: the song spends the turn itself.
+                Err(why) if format!("{why:?}").contains("Lost in the song") => {}
                 Err(why) => {
                     assert!(!format!("{why:?}").contains("Unknown"), "{why:?}");
                     out.refused += 1;
@@ -393,17 +439,22 @@ fn fight(
                 }
             }
         }
-        was_open = battle.open_trial().is_some();
+        was_open = battle.open_trial();
+        let mut verdict = |right| out.verdicts.extend(asking.map(|t| (t.watch, right)));
         for e in events {
             match e {
                 Event::Resolved(r) => {
                     for fx in r.effects.iter().filter(|fx| fx.kind == EffectKind::StatusApplied) {
                         match fx.status.as_deref() {
                             Some("trial_answered") => {
+                                verdict(true);
                                 out.answered += 1;
                                 out.window_used += (battle.tick_count() - opened_at) as f64;
                             }
-                            Some("trial_missed") => out.missed += 1,
+                            Some("trial_missed") => {
+                                verdict(false);
+                                out.missed += 1;
+                            }
                             _ => {}
                         }
                     }
@@ -496,14 +547,8 @@ fn all_four(b: &Balance, cell: (&str, i32), play: Play) -> f64 {
 fn answering_a_trial_beats_not_answering_it() {
     let b = Balance::load_default().unwrap();
     for cell in deepest() {
-        let watch = trials::trials_of(cell.0).next().expect("a trial").watch;
-        // A party that keeps hitting answers these unasked, so the miss is the test.
-        let other = match watch {
-            Watch::Damage | Watch::Blows => Play::Misses,
-            _ => Play::Ignores,
-        };
         let answered = all_four(&b, cell, Play::Answers);
-        let not = all_four(&b, cell, other);
+        let not = all_four(&b, cell, Play::Ignores);
         assert!(answered > not, "{cell:?}: answering {answered:.2}, not {not:.2}");
     }
 }
@@ -513,12 +558,7 @@ fn a_party_may_learn_late_but_not_never() {
     let b = Balance::load_default().unwrap();
     let mut wins = [0; 3];
     for cell in deepest() {
-        let watch = trials::trials_of(cell.0).next().expect("a trial").watch;
-        let never = match watch {
-            Watch::Damage | Watch::Blows => Play::Misses,
-            _ => Play::Ignores,
-        };
-        for (sum, play) in wins.iter_mut().zip([Play::Answers, Play::Learns, never]) {
+        for (sum, play) in wins.iter_mut().zip([Play::Answers, Play::Learns, Play::Ignores]) {
             *sum += PARTIES.map(|(_, p)| played(&b, cell, p, cell.1, play, BY_HAND, FEW).wins).iter().sum::<u64>();
         }
     }
@@ -559,14 +599,14 @@ fn a_party_that_ignores_every_trial_still_reaches_an_end() {
     let slowest = (("choirmother", 40), TWO_PSYKERS);
     let cells = deepest().flat_map(|c| PARTIES.map(|(_, p)| (c, p))).chain([slowest]);
     for (cell, classes) in cells {
-        for play in [Play::Ignores, Play::Misses] {
+        for play in [Play::Ignores, Play::Auto] {
             let c = played(&b, cell, classes, cell.1, play, AT_ONCE, FEW / 2);
             assert_eq!(c.unfinished, 0, "{cell:?} {play:?} ran past {TIME_LIMIT} ticks");
         }
     }
     for cell in deepest().chain([("choirmother", 40)]) {
         for (name, classes) in PARTIES {
-            for play in [Play::Answers, Play::Ignores, Play::Misses] {
+            for play in [Play::Answers, Play::Ignores] {
                 let c = played(&b, cell, classes, cell.1, play, BY_HAND, FEW / 2);
                 assert_eq!(c.unfinished, 0, "{cell:?} {name} {play:?} by hand");
             }
@@ -597,7 +637,7 @@ fn only_a_spawn_that_asks_for_it_is_armed_and_never_a_wasting_one() {
 #[ignore = "prints the tuning table"]
 #[test]
 fn table() {
-    const PLAYS: [Play; 5] = [Play::Unarmed, Play::Answers, Play::Learns, Play::Ignores, Play::Misses];
+    const PLAYS: [Play; 5] = [Play::Unarmed, Play::Answers, Play::Learns, Play::Ignores, Play::Auto];
     let b = Balance::load_default().unwrap();
     let pace = std::env::var("PACE").map_or(BY_HAND, |p| p.parse().expect("ticks"));
     let only = std::env::var("ONLY").unwrap_or_default();
@@ -679,7 +719,7 @@ fn table() {
 fn table_in_company_and_in_gear() {
     let b = Balance::load_default().unwrap();
     let show = |cell: (&str, i32), name: &str, classes: &[CharacterClass], gear| {
-        for play in [Play::Unarmed, Play::Answers, Play::Learns, Play::Ignores, Play::Misses] {
+        for play in [Play::Unarmed, Play::Answers, Play::Learns, Play::Ignores] {
             let c = played_in(&b, cell, classes, cell.1, gear, play, BY_HAND, FIGHTS);
             println!(
                 "{:<15} L{:<3} {name:<16} {play:<8?} {:>2}[{}] {:>3.0}% {:>4.0}t {}/{}",
@@ -695,6 +735,112 @@ fn table_in_company_and_in_gear() {
         let tier = (f64::from(cell.1) * b.world_scaling.mlevel_divisor / 100.0) as i32;
         for (name, classes) in PARTIES {
             show(cell, &format!("{name}, geared"), classes, Some(tier));
+        }
+    }
+}
+
+/// What the client's auto-battle orders (`autoplay_kind`, `default_target` and `answer_fades` in
+/// its `battle.rs`): its class's own kit at the first living enemy, and never a guard.
+fn auto(h: &Hero, mine: &[Combatant], foes: &[Combatant]) -> Orders {
+    let fading = |c: &Combatant| c.statuses.iter().any(|s| s.starts_with("fading:"));
+    let share = |c: &Combatant| f64::from(c.hp) / f64::from(c.max_hp.max(1));
+    let up = || mine.iter().filter(|c| c.hp > 0);
+    let foe = foes.iter().filter(|c| c.hp > 0).min_by_key(|c| fading(c)).expect("a foe");
+    let at = Some(foe.combatant_id.clone());
+    let skill = |k: &str, on: Option<String>| (BattleActionKind::Skill, Some(k.to_string()), None, on);
+    let worst = up()
+        .min_by(|a, b| fading(b).cmp(&fading(a)).then(share(a).total_cmp(&share(b))))
+        .expect("a hero");
+    let on_worst = Some(worst.combatant_id.clone());
+    let knows = |k: &str| skills::is_unlocked(k, h.level);
+    let banked = h.number("adrenaline:");
+    if fading(worst) {
+        let mend = match h.class {
+            "resonant" => Some("transfuse"),
+            "explorer" => Some("field_dressing"),
+            "keeper" => Some("poultice"),
+            _ => None,
+        };
+        if let Some(k) = mend.filter(|k| knows(k)) {
+            return skill(k, on_worst);
+        }
+    }
+    match h.class {
+        "psyker" => {
+            let held = |k: &str| h.number(&format!("focus:{k}:"));
+            let used = h.me.statuses.iter().filter(|s| s.starts_with("focus:")).count() as i32;
+            let rows = skills::skills_for_class_at("psyker", h.level);
+            let fresh = rows.iter().find(|s| held(s.key) == 0 && used < h.number("focus_slots:"));
+            let op = fresh.map(|s| format!("cast:{}", s.key)).or_else(|| {
+                rows.iter().find(|s| held(s.key) == 1).map(|s| format!("reinforce:{}", s.key))
+            });
+            skill(op.as_deref().unwrap_or("hold"), at)
+        }
+        "resonant" if up().any(|c| share(c) < 0.7) => skill("transfuse", on_worst),
+        "shifter" if h.number("evasion:") == 0 && knows("flicker") => skill("flicker", None),
+        "shifter" => skill("backstab", at),
+        "explorer" if !foe.statuses.iter().any(|s| s == "marked") => skill("trailblaze", at),
+        "hunter" if share(h.me) < 0.4 && banked >= 35 && knows("second_wind") => skill("second_wind", None),
+        "hunter" if knows("frenzy") && banked >= 80 => skill("frenzy", at),
+        "hunter" if !knows("frenzy") && banked >= 40 => skill("power_strike", at),
+        "phoenix_guard" => skills::skills_for_class_at(h.class, h.level)
+            .into_iter()
+            .filter(|s| s.target == Target::Enemy && !skills::is_once_per_battle(s.key))
+            .max_by_key(|s| s.unlock)
+            .map_or_else(|| h.attack(&foe.combatant_id), |s| skill(s.key, at)),
+        _ => h.attack(&foe.combatant_id),
+    }
+}
+
+const CLASSES: [CharacterClass; 10] = [
+    Explorer, Hunter, Psyker, Resonant, Shifter, PhoenixGuard, Smithwright, Keeper, IronHull, RiftKnight,
+];
+
+/// The four parties, four of each class, and each class alone.
+fn every_party() -> Vec<(String, Vec<CharacterClass>)> {
+    let four = PARTIES.into_iter().map(|(name, p)| (name.to_string(), p.to_vec()));
+    let same = CLASSES.into_iter().map(|c| (format!("4 {c:?}"), vec![c; PARTY]));
+    let alone = CLASSES.into_iter().map(|c| (format!("1 {c:?}"), vec![c]));
+    four.chain(same).chain(alone).collect()
+}
+
+/// `(answered, asked)` for each row of the boss.
+fn verdicts(
+    b: &Balance,
+    cell: (&str, i32),
+    classes: &[CharacterClass],
+    play: Play,
+    fights: u64,
+) -> Vec<(Watch, u32, u32)> {
+    let pace = if play == Play::Auto { AT_ONCE } else { BY_HAND };
+    let mut rows: Vec<_> = trials::trials_of(cell.0).map(|t| (t.watch, 0, 0)).collect();
+    for s in 0..fights {
+        let mut battle = set_up(b, cell, classes, cell.1, None, true, s * 7919 + 1);
+        for (watch, right) in fight(&mut battle, classes, cell.1, play, pace).verdicts {
+            let row = rows.iter_mut().find(|r| r.0 == watch).expect("its own trial");
+            row.1 += u32::from(right);
+            row.2 += 1;
+        }
+    }
+    rows
+}
+
+#[ignore = "prints how often each move is answered"]
+#[test]
+fn table_of_verdicts() {
+    let b = Balance::load_default().unwrap();
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let cells = BOSSES.iter().copied().chain([("briarlord", 5)]).filter(|c| format!("{}{}", c.0, c.1).contains(&only));
+    let who = std::env::var("WHO").unwrap_or_default();
+    for cell in cells {
+        for (name, classes) in every_party().into_iter().filter(|p| p.0.contains(&who)) {
+            for play in [Play::Auto, Play::Answers] {
+                let shown: Vec<String> = verdicts(&b, cell, &classes, play, FIGHTS / 3)
+                    .iter()
+                    .map(|(w, right, asked)| format!("{:<10} {right:>4}/{asked:<4}", w.token()))
+                    .collect();
+                println!("{:<15} L{:<3} {name:<15} {play:<8?} {}", cell.0, cell.1, shown.join(" "));
+            }
         }
     }
 }

@@ -2058,9 +2058,22 @@ impl Battle {
                 };
                 prepend_effects(&mut res, upkeep);
                 self.fighters[i].awaiting = false;
-                self.trial_note_turn(i, None, &res);
+                self.trial_note_turn(i, None, &mut res);
                 events.push(Event::Resolved(self.stamped(res)));
                 self.check_terminal(&mut events);
+                continue;
+            }
+            if self.trial_taken(i) {
+                let upkeep = self.start_of_turn(i);
+                if !self.fighters[i].alive {
+                    events.push(Event::Resolved(self.upkeep_only(i, upkeep)));
+                    self.check_terminal(&mut events);
+                    continue;
+                }
+                let mut res = self.skipped_turn(i, "taken");
+                prepend_effects(&mut res, upkeep);
+                self.fighters[i].awaiting = false;
+                events.push(Event::Resolved(self.stamped(res)));
                 continue;
             }
             if is_player {
@@ -2089,7 +2102,7 @@ impl Battle {
                         self.resolve_defend(i, None, true)
                     };
                     prepend_effects(&mut res, upkeep);
-                    self.trial_note_turn(i, None, &res);
+                    self.trial_note_turn(i, None, &mut res);
                     events.push(Event::Resolved(self.stamped(res)));
                     self.check_terminal(&mut events);
                 }
@@ -2254,8 +2267,35 @@ impl Battle {
             _ => None,
         };
         self.active_actor = Some(i);
-        let mut res = if is_psyker && action != BattleActionKind::Flee {
-            self.resolve_psyker(i, skill_kind.as_deref(), target, Some(action_id), false)
+        let order = trial::Order {
+            action,
+            skill: skill_kind.as_deref(),
+            item: item_id.as_deref(),
+            target,
+        };
+        let wakes = self.trial_wakes(i, &order).filter(|_| !scrambled);
+        if wakes.is_some() {
+            self.active_skill = None;
+        }
+        let mut res = if let Some(friend) = wakes {
+            let mut res = if is_psyker {
+                self.resolve_psyker(i, None, None, Some(action_id), false)
+            } else {
+                self.fighters[i].defending = false;
+                self.reset_gauge(i);
+                let banked = self.gain_adrenaline(i);
+                self.resolution(i, BattleActionKind::Attack, Some(action_id), banked)
+            };
+            res.effects.extend(self.trial_wake(friend));
+            self.last_damage_type = Some(self.fighters[i].basic_attack_type);
+            res
+        } else if is_psyker && action != BattleActionKind::Flee {
+            let res = self.resolve_psyker(i, skill_kind.as_deref(), target, Some(action_id), false);
+            if action == BattleActionKind::Defend {
+                self.fighters[i].defending = true;
+                self.fighters[i].braced = true;
+            }
+            res
         } else {
             match action {
                 BattleActionKind::Attack => match target {
@@ -2296,13 +2336,7 @@ impl Battle {
         self.active_actor = None;
         // Prepend the upkeep effects so the client sees Regen/Barrier before the action.
         prepend_effects(&mut res, upkeep);
-        let order = trial::Order {
-            action,
-            skill: skill_kind.as_deref(),
-            item: item_id.as_deref(),
-            target,
-        };
-        self.trial_note_turn(i, (!scrambled).then_some(order), &res);
+        self.trial_note_turn(i, (!scrambled).then_some(order), &mut res);
         let fled = res.flee_success == Some(true);
         events.push(Event::Resolved(self.stamped(res)));
         // A resolver may have reported something only the server can settle (a
@@ -2540,6 +2574,9 @@ impl Battle {
         skill_kind: Option<&str>,
         target: Option<&str>,
     ) -> Result<(), Reject> {
+        if self.trial_taken(i) && action != BattleActionKind::Flee {
+            return Err(Reject::InvalidState("Lost in the song."));
+        }
         if action == BattleActionKind::Attack && target.is_none() {
             return Err(Reject::ValidationError("attack requires target_ids"));
         }

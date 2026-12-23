@@ -16,8 +16,16 @@ pub enum Mode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Watch {
-    Damage,
-    Blows,
+    /// A plate lifts for a hero who strikes out of a guard, and drops again. Enough must be up at once.
+    Plates,
+    /// The named hero is taken, and wakes to a blow from another. Alone, a guard breaks it.
+    Wake,
+    /// Damage counts while the named hero stands in a guard. Alone, each guard does.
+    Brace,
+    /// One body is bare. A blow aimed at it counts and moves it; one at a closed body burns.
+    Bare,
+    /// Blows while it draws breath, then everybody in a guard as it lets go.
+    Breath,
     Marked,
     Body,
     Guards,
@@ -28,9 +36,12 @@ pub enum Watch {
 }
 
 impl Watch {
-    pub const ALL: [Watch; 8] = [
-        Watch::Damage,
-        Watch::Blows,
+    pub const ALL: [Watch; 11] = [
+        Watch::Plates,
+        Watch::Wake,
+        Watch::Brace,
+        Watch::Bare,
+        Watch::Breath,
         Watch::Marked,
         Watch::Body,
         Watch::Guards,
@@ -42,8 +53,11 @@ impl Watch {
     /// Value of the boss's `trial:<watch>` status.
     pub fn token(self) -> &'static str {
         match self {
-            Watch::Damage => "damage",
-            Watch::Blows => "blows",
+            Watch::Plates => "plates",
+            Watch::Wake => "wake",
+            Watch::Brace => "brace",
+            Watch::Bare => "bare",
+            Watch::Breath => "breath",
             Watch::Marked => "marked",
             Watch::Body => "body",
             Watch::Guards => "guards",
@@ -59,7 +73,15 @@ impl Watch {
 
     /// So a dreaded party must be freed.
     pub fn wants_strikes(self) -> bool {
-        matches!(self, Watch::Damage | Watch::Blows | Watch::Body | Watch::Timing)
+        !matches!(
+            self,
+            Watch::Marked | Watch::Guards | Watch::RefrainStrikes | Watch::RefrainSkills
+        )
+    }
+
+    /// Its bodies stand unhurt until it closes.
+    pub fn bodies_are_proof(self) -> bool {
+        self == Watch::Bare
     }
 
     /// Settled when the window ends.
@@ -72,19 +94,21 @@ impl Watch {
 pub enum Missed {
     /// The named hero takes `marked_hit`, or `marked_hit_guarded` standing in a guard.
     HitsTheMarked,
-    /// Every hero takes `wide_hit`.
+    /// Every hero takes `wide_hit`, or in a `Breath` `wide_hit_guarded` standing in a guard.
     HitsAll,
     /// The boss heals `missed_heal`.
     HealsTheBoss,
     /// The named hero takes `grip_bite` each boss turn, then `wide_hit`.
     GripsTheMarked,
+    /// As `GripsTheMarked`, but `crush_hit` at the end.
+    CrushesTheMarked,
     /// Every hero takes `offence_hit` for each offence, up to `offence_cap`.
     AllPayPerOffence,
     /// Each offender takes `offence_hit` for each of its own, up to `offence_cap`.
     OffendersPay,
 }
 
-/// What a `Body` trial summons.
+/// What a `Body` or `Bare` trial summons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bodies {
     pub name: &'static str,
@@ -113,8 +137,8 @@ pub struct Trial {
 impl Trial {
     /// That hero wears `trial_mark`.
     pub fn names_a_hero(&self) -> bool {
-        self.watch == Watch::Marked
-            || matches!(self.missed, Missed::HitsTheMarked | Missed::GripsTheMarked)
+        matches!(self.watch, Watch::Marked | Watch::Wake)
+            || matches!(self.missed, Missed::HitsTheMarked | Missed::GripsTheMarked | Missed::CrushesTheMarked)
     }
 }
 
@@ -151,7 +175,7 @@ pub const TRIALS: &[Trial] = &[
         boss: "rustfang",
         opens: Opens::Every,
         mode: Mode::Acts,
-        watch: Watch::Blows,
+        watch: Watch::Plates,
         shell: true,
         missed: Missed::HitsAll,
         bodies: None,
@@ -163,8 +187,8 @@ pub const TRIALS: &[Trial] = &[
         boss: "choirmother",
         opens: Opens::Every,
         mode: Mode::Channel,
-        watch: Watch::Damage,
-        shell: false,
+        watch: Watch::Wake,
+        shell: true,
         missed: Missed::HealsTheBoss,
         bodies: None,
         tell: "She begins to sing",
@@ -211,9 +235,9 @@ pub const TRIALS: &[Trial] = &[
         boss: "ironmaw",
         opens: Opens::Every,
         mode: Mode::Acts,
-        watch: Watch::Damage,
-        shell: false,
-        missed: Missed::GripsTheMarked,
+        watch: Watch::Brace,
+        shell: true,
+        missed: Missed::CrushesTheMarked,
         bodies: None,
         tell: "The jaws close",
         answered_text: "The jaws are forced wide",
@@ -247,10 +271,10 @@ pub const TRIALS: &[Trial] = &[
         boss: "ashenleviathan",
         opens: Opens::Every,
         mode: Mode::Channel,
-        watch: Watch::Blows,
+        watch: Watch::Bare,
         shell: true,
         missed: Missed::HitsAll,
-        bodies: None,
+        bodies: Some(Bodies { name: "Scale", count: 3, acts: false }),
         tell: "Its scales close",
         answered_text: "Bare hide shows between its scales",
         missed_text: "Its scales flare white hot",
@@ -259,7 +283,7 @@ pub const TRIALS: &[Trial] = &[
         boss: "ashenleviathan",
         opens: Opens::AtInjured,
         mode: Mode::Channel,
-        watch: Watch::Damage,
+        watch: Watch::Breath,
         shell: false,
         missed: Missed::HitsAll,
         bodies: None,
@@ -308,6 +332,15 @@ pub fn clock_on<S: AsRef<str>>(statuses: &[S]) -> Option<f32> {
 
 pub const MARK_TOKEN: &str = "trial_mark";
 
+/// On a hero standing in a guard it ordered.
+pub const GUARD_TOKEN: &str = "trial_guard";
+
+/// On the bare body of a `Bare` trial.
+pub const BARE_TOKEN: &str = "trial_bare";
+
+/// On a boss that has drawn its breath and holds it.
+pub const HOLD_TOKEN: &str = "trial_hold";
+
 pub const SUMMONED_TOKEN: &str = "summoned";
 
 /// `trial_grudge:<n>`: unanswered misses.
@@ -318,6 +351,10 @@ pub const GRUDGE_TOKEN: &str = "trial_grudge:";
 pub enum Answer {
     Strike,
     StrikeTheBody,
+    /// The body wearing [`BARE_TOKEN`].
+    StrikeTheBare,
+    /// The hero wearing [`MARK_TOKEN`].
+    StrikeTheTaken,
     Defend,
     /// Heal or Defend; no attack or offensive skill.
     HoldFire,
@@ -326,11 +363,22 @@ pub enum Answer {
     Free,
 }
 
-/// `None` with no trial open. `marked` = this hero wears [`MARK_TOKEN`].
-pub fn answer<S: AsRef<str>>(statuses: &[S], marked: bool) -> Option<Answer> {
-    let counts = statuses.iter().any(|s| s.as_ref().starts_with("trial_count:"));
-    Some(match open_on(statuses)? {
-        Watch::Damage | Watch::Blows => Answer::Strike,
+/// `boss` and `hero` are what each wears. `None` with no trial open.
+pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<Answer> {
+    let counts = boss.iter().any(|s| s.as_ref().starts_with("trial_count:"));
+    let holds = boss.iter().any(|s| s.as_ref() == HOLD_TOKEN);
+    let wears = |token: &str| hero.iter().any(|s| s.as_ref() == token);
+    let (marked, guarded) = (wears(MARK_TOKEN), wears(GUARD_TOKEN));
+    Some(match open_on(boss)? {
+        Watch::Plates if guarded => Answer::Strike,
+        Watch::Plates => Answer::Defend,
+        Watch::Wake if marked => Answer::Defend,
+        Watch::Wake => Answer::StrikeTheTaken,
+        Watch::Brace if marked => Answer::Defend,
+        Watch::Brace => Answer::Strike,
+        Watch::Bare => Answer::StrikeTheBare,
+        Watch::Breath if counts && !holds => Answer::Strike,
+        Watch::Breath => Answer::Defend,
         Watch::Body => Answer::StrikeTheBody,
         Watch::Marked if marked => Answer::Defend,
         Watch::Marked => Answer::Free,
@@ -420,9 +468,10 @@ mod tests {
     }
 
     #[test]
-    fn a_body_trial_is_the_only_one_that_summons() {
+    fn only_a_trial_about_bodies_summons_them() {
         for t in TRIALS {
-            assert_eq!(t.bodies.is_some(), t.watch == Watch::Body, "{}", t.boss);
+            let about = matches!(t.watch, Watch::Body | Watch::Bare);
+            assert_eq!(t.bodies.is_some(), about, "{}", t.boss);
             assert!(t.bodies.is_none_or(|b| b.count > 0), "{}", t.boss);
             // Or striking the boss past the body would be the better play.
             assert!(t.bodies.is_none() || t.shell, "{}", t.boss);
@@ -430,16 +479,29 @@ mod tests {
     }
 
     #[test]
-    fn the_token_round_trips_and_every_watch_has_an_answer() {
+    fn the_token_round_trips_and_a_watch_that_wants_strikes_is_answered_by_one() {
         for w in Watch::ALL {
             assert_eq!(open_on(&[format!("trial:{}", w.token())]), Some(w));
             let on = [format!("trial:{}", w.token()), "trial_count:2".to_string()];
-            let a = answer(&on, true);
-            assert_eq!(w.wants_strikes(), matches!(a, Some(Answer::Strike | Answer::StrikeTheBody)));
+            let struck = [&[][..], &[GUARD_TOKEN], &[MARK_TOKEN]].iter().any(|hero| {
+                use Answer::*;
+                matches!(
+                    answer(&on, hero),
+                    Some(Strike | StrikeTheBody | StrikeTheBare | StrikeTheTaken)
+                )
+            });
+            assert_eq!(w.wants_strikes(), struck, "{w:?}");
         }
-        assert_eq!(answer(&["trial_secs:4", "trial_left:50"], true), None);
-        assert_eq!(answer(&["trial:marked"], false), Some(Answer::Free));
-        assert_eq!(answer(&["trial:marked"], true), Some(Answer::Defend));
-        assert_eq!(answer(&["trial:wait"], false), Some(Answer::HoldFire));
+        let (nobody, marked, guarded) = (&[][..] as &[&str], &[MARK_TOKEN][..], &[GUARD_TOKEN][..]);
+        assert_eq!(answer(&["trial_secs:4", "trial_left:50"], marked), None);
+        assert_eq!(answer(&["trial:marked"], nobody), Some(Answer::Free));
+        assert_eq!(answer(&["trial:marked"], marked), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:wait"], nobody), Some(Answer::HoldFire));
+        assert_eq!(answer(&["trial:plates"], nobody), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:plates"], guarded), Some(Answer::Strike));
+        assert_eq!(answer(&["trial:breath", "trial_count:2"], nobody), Some(Answer::Strike));
+        assert_eq!(answer(&["trial:breath", HOLD_TOKEN], nobody), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:brace"], marked), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:wake"], nobody), Some(Answer::StrikeTheTaken));
     }
 }
