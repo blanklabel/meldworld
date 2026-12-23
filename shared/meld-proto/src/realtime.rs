@@ -2416,6 +2416,7 @@ mod tests {
             battle_id: "b1".to_string(),
             called_by: "c-lead".to_string(),
             joining_enemies: Vec::new(),
+            another_pack: false,
         };
         let json = serde_json::to_string(&msg).unwrap();
         let back: battle::Reinforcements = serde_json::from_str(&json).unwrap();
