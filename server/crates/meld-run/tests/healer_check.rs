@@ -171,8 +171,12 @@ fn the_last_garden_boss_is_beaten_with_a_healer_and_not_alone() {
                 "level {level}, {play:?}: a healer's party won {tended} of {FIGHTS}"
             );
         }
-        let (untended, ..) = played(&b, &[Explorer, Hunter], level, 0, Play::Attentive, boss);
-        assert!(untended * 5 < FIGHTS, "two heroes and no healer won {untended} of {FIGHTS}");
+        // About one in six, too near the line for `FIGHTS` to settle.
+        let many = FIGHTS * 10;
+        let untended = (0..many)
+            .filter(|s| fight(&b, &[Explorer, Hunter], level, 0, Play::Attentive, boss, s * 7919 + 1).won)
+            .count() as u64;
+        assert!(untended * 5 < many, "two heroes and no healer won {untended} of {many}");
     }
     let (unbitten, ..) =
         played(&b, &[Explorer], 12, 3, Play::Attentive, Boss { wasting: false, ..boss });

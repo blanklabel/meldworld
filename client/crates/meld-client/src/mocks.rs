@@ -408,6 +408,59 @@ pub(crate) fn mock_ring_liquid(
     hitfx.act_target.insert("h1".to_string(), "grendel".to_string());
 }
 
+/// `MELD_FADING`: the fatal blow, the fall and what ends it, at the pace the server sets.
+pub(crate) fn mock_fading(
+    time: Res<Time>,
+    mut battle: ResMut<BattleData>,
+    mut hitfx: ResMut<HitFx>,
+    mut was: Local<f32>,
+) {
+    const FADE: f32 = 6.0;
+    const SAVED_AT: f32 = 3.0;
+    let Some(which) = crate::flags::fading_flag().filter(|_| battle_mockup_flag()) else { return };
+    let (id, saved) = match which.as_str() {
+        "creature" => ("grendel", false),
+        "saved" => ("h4", true),
+        _ => ("h4", false),
+    };
+    let now = time.elapsed_secs() % (FADE + 2.0);
+    let crossed = |at: f32| *was < at && now >= at;
+    let Some(c) = battle.combatants.iter_mut().find(|c| c.id == id) else { return };
+    let start = c.max_hp as f32 * 0.8;
+    c.statuses.retain(|s| !s.starts_with("fading:"));
+    c.statuses.retain(|s| !["staggered", "pinned", "braced"].contains(&s.as_str()));
+    let up = saved && now >= SAVED_AT;
+    let left = if up { FADE - SAVED_AT } else { (FADE - now).max(0.0) };
+    c.hp = (start * left / FADE).ceil() as i32 + if up { c.max_hp / 4 } else { 0 };
+    if !up && left > 0.0 {
+        c.statuses.push(format!("fading:{}", (left * 1000.0) as i32));
+    }
+    hitfx.items.iter_mut().filter(|h| h.target == id).for_each(|h| h.age += time.delta_secs());
+    hitfx.items.retain(|h| h.target != id || h.age < 1.2);
+    let mut say = |kind: &str, amount: i32, status: Option<&str>| {
+        let e = crate::net::HitEffect {
+            target: id.into(),
+            kind: kind.into(),
+            amount: Some(amount),
+            hp_after: 0,
+            crit: false,
+            modifier: None,
+            status: status.map(str::to_string),
+        };
+        crate::battle::push_hit_fx(&mut hitfx, &e, false);
+    };
+    if now < *was {
+        say("damage", start as i32 + 4, None);
+        say("status_applied", 0, Some(meld_proto::statuses::FADING));
+    } else if saved && crossed(SAVED_AT) {
+        say("heal", c.max_hp / 4, None);
+        say("status_applied", 0, Some(meld_proto::statuses::SAVED));
+    } else if !saved && crossed(FADE) {
+        say("ko", 0, None);
+    }
+    *was = now;
+}
+
 /// **BANK IT AND SPEND IT, ON A LOOP.** The resource hoop exists to be WATCHED FILLING, and
 /// the static mockup sets its statuses once — so the three states worth a screenshot (climbing,
 /// at capacity with its light running round, and the flash of a skill spending it) were all

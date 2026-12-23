@@ -272,6 +272,13 @@ pub struct Battle {
     /// How much faster the catch-up charges its striker's gauge, until that striker's own
     /// next turn. A rate rather than a gauge grant, so the run-up is something to watch.
     pub surge_haste_mult: f64,
+    /// DG-46: how long HP takes to run out after a fatal blow, from one that only just killed
+    /// to one that overkilled by `fade_overkill_full` of max HP or more.
+    pub fade_ms_max: f64,
+    pub fade_ms_min: f64,
+    pub fade_overkill_full: f64,
+    /// How fast a fading fighter's gauge still fills.
+    pub fade_gauge_mult: f64,
     /// A braced fighter's chance to answer the first blow that lands on it, and what that
     /// chance is worth per point of Wll (see `balance.toml` for why Wll and not Dex).
     pub counter_chance_base: f64,

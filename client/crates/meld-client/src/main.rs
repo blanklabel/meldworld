@@ -1052,6 +1052,7 @@ fn main() {
                 mocks::mock_turn_recoil,
                 mocks::mock_ring_liquid,
                 mocks::mock_resource,
+                mocks::mock_fading.before(battle_rings::drive_rings),
             )
                 .run_if(in_state(Screen::Battle)),
         )
@@ -1101,6 +1102,7 @@ fn main() {
             (
                 turn_order::rebuild_turn_bar,
                 turn_order::animate_turn_bar,
+                turn_order::tint_fading_faces,
                 battle_rings::drive_rings,
                 battle_rings::drive_resource_rings,
                 // The HP number, printed onto the tube as forward decals — see
@@ -2061,11 +2063,18 @@ pub(crate) fn status_num(statuses: &[String], prefix: &str) -> i32 {
         .unwrap_or(0)
 }
 
+/// How long this body has left, once a blow has killed it and its HP is running out.
+pub(crate) fn fading_ms(statuses: &[String]) -> Option<i32> {
+    let ms = statuses.iter().find_map(|s| s.strip_prefix("fading:")?.parse().ok())?;
+    Some(ms).filter(|ms| *ms > 0)
+}
+
 /// Autoplay heuristic for a Resonant hero: mend the party (Transfuse) whenever any
 /// ally is meaningfully hurt, otherwise chip at the enemy.
 fn resonant_autoplay_op(battle: &BattleData) -> QueuedKind {
     let wounded = battle.combatants.iter().any(|c| {
-        c.is_player && c.hp > 0 && (c.hp as f32 / c.max_hp.max(1) as f32) < 0.7
+        let low = (c.hp as f32 / c.max_hp.max(1) as f32) < 0.7;
+        c.is_player && c.hp > 0 && (low || fading_ms(&c.statuses).is_some())
     });
     if wounded {
         QueuedKind::Skill("transfuse")
@@ -3532,6 +3541,60 @@ mod tests {
         let allies: Vec<String> = valid_targets(&b, Side::Ally).into_iter().map(|(_, id)| id).collect();
         // The joined co-op hero "ally" (absent from your_ids) is still targetable.
         assert_eq!(allies, vec!["h1", "h2", "ally"], "all living player combatants");
+    }
+
+    #[test]
+    fn a_fading_ally_comes_first_and_a_fading_creature_last() {
+        let mut b = battle();
+        b.combatants[2].statuses.push("fading:4000".into());
+        b.combatants[3].statuses.push("fading:4000".into());
+        assert_eq!(default_target(&b, QueuedKind::Attack).as_deref(), Some("m2"));
+        assert_eq!(default_target(&b, QueuedKind::Skill("transfuse")).as_deref(), Some("ally"));
+        b.combatants[4].statuses.push("fading:4000".into());
+        assert_eq!(default_target(&b, QueuedKind::Attack).as_deref(), Some("m1"));
+    }
+
+    fn told(b: &BattleData, h: &str) -> (QueuedKind, Option<String>) {
+        let o = b.queued.get(h).expect("no order");
+        (o.kind, o.target.clone())
+    }
+
+    #[test]
+    fn auto_battle_drops_what_it_was_doing_to_save_a_fading_ally() {
+        let attack = || Order { kind: QueuedKind::Attack, target: Some("m1".into()) };
+        let mut b = battle();
+        b.queued.insert("h1".into(), attack());
+        b.queued.insert("h2".into(), attack());
+        crate::battle::answer_fades(&mut b, |_| Vec::new());
+        assert_eq!(told(&b, "h2").0, QueuedKind::Attack, "nobody is fading");
+        b.combatants[0].statuses.push("fading:4000".into());
+        for _ in 0..3 {
+            crate::battle::answer_fades(&mut b, |_| Vec::new());
+            assert_eq!(told(&b, "h2"), (QueuedKind::Skill("transfuse"), Some("h1".into())));
+            assert_eq!(told(&b, "h1").0, QueuedKind::Attack, "one healer is enough");
+        }
+    }
+
+    #[test]
+    fn auto_battle_pours_a_potion_when_nobody_can_mend() {
+        let mut b = battle();
+        b.combatants[0] = cv("h1", true, 40, 40, &["class:phoenix_guard"]);
+        b.combatants[1] = cv("h2", true, 12, 40, &["class:shifter", "fading:4000"]);
+        crate::battle::answer_fades(&mut b, |_| Vec::new());
+        assert!(b.queued.is_empty());
+        crate::battle::answer_fades(&mut b, |slot| {
+            if slot == 0 { vec![("bloom_salve".into(), 1)] } else { Vec::new() }
+        });
+        assert_eq!(told(&b, "h1"), (QueuedKind::Item("bloom_salve"), Some("h2".into())));
+    }
+
+    #[test]
+    fn auto_battle_stops_hitting_a_creature_that_is_fading_while_another_stands() {
+        let mut b = battle();
+        b.queued.insert("h1".into(), Order { kind: QueuedKind::Attack, target: Some("m1".into()) });
+        b.combatants[3].statuses.push("fading:4000".into());
+        crate::battle::answer_fades(&mut b, |_| Vec::new());
+        assert_eq!(told(&b, "h1").1.as_deref(), Some("m2"));
     }
 
     #[test]
