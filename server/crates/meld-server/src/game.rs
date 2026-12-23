@@ -3765,7 +3765,8 @@ impl WorldActor {
         let _ = self.descend(first, at, Some(party));
         self.entrances.remove(at);
         // `MELD_DELVE_FLOOR` (DEV/QA): start where that floor's stair up arrives, or by the
-        // vendor of a shop; `:boss` starts beside its boss, to measure the fight alone.
+        // vendor of a shop; `:boss` starts beside its boss, to measure the fight alone, and
+        // `:trap` two cells west of one of its traps.
         let named = std::env::var("MELD_DELVE_FLOOR").ok().or_else(|| {
             let boss = std::env::var("MELD_DELVE_BOSS").ok()?;
             let (key, _) = self.dungeon_of(first)?;
@@ -3780,10 +3781,8 @@ impl WorldActor {
         let Some((key, _)) = party.first().and_then(|p| self.dungeon_of(p)) else { return };
         let Some(d) = self.dungeons.get_mut(&key) else { return };
         let grids = &d.def().grids;
-        let (want, at_boss) = match want.strip_suffix(":boss") {
-            Some(w) => (w, true),
-            None => (want, false),
-        };
+        let (want, beside) = want.split_once(':').unwrap_or((want, ""));
+        let at_boss = beside == "boss";
         let Some(floor) = delve_floor_named(grids, want) else {
             tracing::warn!(want, "MELD_DELVE_FLOOR names no floor");
             return;
@@ -3792,7 +3791,9 @@ impl WorldActor {
         let vendor = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Vendor)));
         let stair = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Up));
         let boss = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Boss { .. })));
+        let trap = d.def().traps_on(floor).find(|p| d.is_present(&p.id) && p.x > 2);
         let pos = match (vendor, stair) {
+            _ if beside == "trap" && trap.is_some() => trap.map(|t| meld_dungeon_run::cell_center(t.x - 2, t.y)).unwrap(),
             _ if at_boss && boss.is_some() => boss.map(|b| meld_dungeon_run::cell_center(b.x - 2, b.y)).unwrap(),
             (Some(v), _) => meld_dungeon_run::cell_center(v.x, v.y + 1),
             (None, Some(s)) => meld_dungeon_run::cell_center(s.x, s.y),
@@ -3953,6 +3954,9 @@ impl WorldActor {
             rest_ticks: w.delve_pack_rest_ticks,
         };
         let touch = w.delve_pack_touch_tiles;
+        if barren_world() {
+            return Vec::new();
+        }
         let wall = now_ms();
         let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.def().delve).map(|(k, _)| *k).collect();
         let mut fights: Vec<(String, u64, String, meld_battle::Opening, usize)> = Vec::new();
@@ -4566,11 +4570,22 @@ impl WorldActor {
 
     /// Convert a sprung [`TrapHit`] to HP damage on the stepping player's party and
     /// apply it; a full wipe kills the run (design §5). `severity` (the floor's
-    /// effective distance) scales the base `[worldgen] dungeon_trap_damage`.
+    /// effective distance) scales the base `[worldgen] dungeon_trap_damage`; in a delve it
+    /// is a share of each hero's own max HP, growing with the floor (DG-47).
     fn apply_trap_hit(&mut self, pid: &str, hit: &TrapHit) -> Vec<Outgoing> {
-        let base = self.balance.worldgen.dungeon_trap_damage as f64;
+        let w = &self.balance.worldgen;
         let div = self.balance.world_scaling.stat_mult_base_divisor.max(1.0);
-        let dmg = (base * (1.0 + hit.severity as f64 / div)).round() as i32;
+        let flat = (w.dungeon_trap_damage as f64 * (1.0 + hit.severity as f64 / div)).round() as i32;
+        let share = self
+            .dungeon_of(pid)
+            .and_then(|(key, floor)| self.dungeons.get(&key).filter(|d| d.def().delve).map(|d| d.def().place_of(floor).0))
+            .map(|number| w.delve_trap_hp_share + w.delve_trap_hp_share_per_floor * number.saturating_sub(1) as f64);
+        let max_hp: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
+        let cost = |slot: usize| match (share, max_hp.get(slot)) {
+            (Some(share), Some(max)) => ((f64::from(*max) * share).round() as i32).max(1),
+            _ => flat,
+        };
+        let mut worst = 0;
         // Who the trap put DOWN, not merely who it hurt — each of those owes the
         // durability tax on its own kit (GR-2), whether or not the party survived.
         let mut fell: Vec<(String, i32)> = Vec::new();
@@ -4578,7 +4593,9 @@ impl WorldActor {
             Some(hp) => {
                 for (slot, h) in hp.iter_mut().enumerate() {
                     if *h > 0 {
-                        *h = (*h - dmg).max(0);
+                        let before = *h;
+                        *h = (*h - cost(slot)).max(0);
+                        worst = worst.max(before - *h);
                         if *h == 0 {
                             fell.push((pid.to_string(), slot as i32));
                         }
@@ -4589,11 +4606,22 @@ impl WorldActor {
             None => return Vec::new(),
         };
         self.charge_non_battle_falls(&fell);
+        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: hit.kind.clone(), hp_lost: worst })];
         if wiped {
-            self.world_death(pid)
+            out.extend(self.world_death(pid));
         } else {
-            Vec::new()
+            let (synergies, combos) = self.party_depth(pid);
+            out.push(out_msg(
+                pid,
+                &wr::Party {
+                    heroes: self.party_views(pid),
+                    synergies,
+                    combos,
+                    abilities: self.party_ability_views(pid),
+                },
+            ));
         }
+        out
     }
 
     /// End `pid`'s run in death with no battle to end — a sprung dungeon trap, or the
@@ -5090,29 +5118,21 @@ impl WorldActor {
                                     "stair",
                                 ));
                             }
-                            // An ARMED trap the Runner can read from here. A disarmed
-                            // one is furniture and stays unmarked.
-                            // Armed, and either the Runner reads it from here or the
-                            // party already FOUND it (stepped on it, or tried to defuse
-                            // it). Without the second clause a party with no Runner never
-                            // saw a trap at all — not even one that had just hit them —
-                            // so a corridor was a memory test and DG-9's disarm was
-                            // Shifter-only in practice. A disarmed trap is furniture and
-                            // stays unmarked either way.
+                            // Plain once the party has found it or a Runner reads it from
+                            // here; otherwise only a faint sign, close by (DG-47), so a
+                            // party with no Runner can still walk round one.
                             Some(ObjectKind::Trap { kind, .. })
-                                if seen(x, y)
-                                    && d.trap_state(id) == Some(meld_dungeon_run::TrapState::Armed)
-                                    && (d.trap_found(id)
-                                        || (trap_radius > 0.0
-                                            && sensed_from.is_some_and(|from| {
-                                                from.distance_to(&pos) <= trap_radius
-                                            }))) =>
+                                if seen(x, y) && d.trap_state(id) == Some(meld_dungeon_run::TrapState::Armed) =>
                             {
-                                entities.push(dungeon_prop(
-                                    format!("dtrap-{id}"),
-                                    pos,
-                                    &format!("trap:{kind}"),
-                                ));
+                                let within = |r: f64| sensed_from.is_some_and(|from| from.distance_to(&pos) <= r);
+                                let tag = if d.trap_found(id) || (trap_radius > 0.0 && within(trap_radius)) {
+                                    format!("trap:{kind}")
+                                } else if within(self.balance.worldgen.dungeon_trap_notice_tiles) {
+                                    format!("trap:{kind}:faint")
+                                } else {
+                                    continue;
+                                };
+                                entities.push(dungeon_prop(format!("dtrap-{id}"), pos, &tag));
                             }
                             _ => {}
                         }
@@ -17810,7 +17830,8 @@ mod hero_fall_tax_tests {
             "only the hero the trap put down owes anything"
         );
         assert!(!a_death_was_recorded(&writes), "the party survived; the run has not ended");
-        assert!(out.is_empty(), "a survivable trap should not end the run");
+        assert!(out.iter().any(|o| o.msg_type == wr::TrapSprung::TYPE), "the player is told what hit them");
+        assert!(!out.iter().any(|o| o.msg_type == wr::MemberResult::TYPE), "a survivable trap should not end the run");
     }
 
     /// A wipe is not its own rule any more — it is four falls, so it arrives as four
@@ -19825,6 +19846,57 @@ mod delve_tests {
         w.start_in_delve(&ids, delve);
         let (key, _) = w.dungeon_of("p1").expect("inside");
         (w, key)
+    }
+
+    /// A trap in this descent of the Garden's second floor, open floor to its west.
+    fn a_trap(w: &WorldActor, key: u64) -> (String, usize, usize) {
+        let d = &w.dungeons[&key];
+        let open = |x: usize, y: usize| (1..=9).all(|dx| d.walkable(1, meld_dungeon_run::cell_center(x - dx, y)));
+        let p = d.def().traps_on(1).find(|p| d.is_present(&p.id) && p.x > 9 && open(p.x, p.y)).expect("a trap");
+        (p.id.clone(), p.x, p.y)
+    }
+
+    #[test]
+    fn anyone_can_notice_a_trap_and_a_shifter_reads_it_from_further_off() {
+        let (mut w, key) = descend_into("sunken_garden");
+        let (id, x, y) = a_trap(&w, key);
+        let mut tag_from = |classes: &[CharacterClass], cells: usize| {
+            w.party_classes.insert("p1".into(), classes.to_vec());
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, meld_dungeon_run::cell_center(x - cells, y));
+            w.location.insert("p1".into(), Location::InDungeon { key, floor: 1 });
+            let snap: wm::Snapshot =
+                serde_json::from_str(w.dungeon_snapshot("p1", key, 1, 0).payload.get()).expect("snapshot");
+            snap.entities.into_iter().find(|e| e.entity_id == format!("dtrap-{id}")).and_then(|e| e.avatar_state)
+        };
+        let faint = tag_from(&[CharacterClass::Explorer], 3).expect("noticed");
+        assert!(faint.starts_with("trap:") && faint.ends_with(":faint"), "{faint}");
+        assert_eq!(tag_from(&[CharacterClass::Explorer], 4), None, "not sent, not merely undrawn");
+        let read = tag_from(&[CharacterClass::Shifter], 4).expect("read");
+        assert!(!read.ends_with(":faint"), "{read}");
+    }
+
+    #[test]
+    fn a_delve_trap_hurts_says_so_and_does_not_end_a_healthy_first_run() {
+        let (mut w, key) = descend_into("sunken_garden");
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer]);
+        w.hero_hp.insert("p1".into(), vec![9999]);
+        let full = w.party_views("p1")[0].max_hp;
+        w.hero_hp.insert("p1".into(), vec![full]);
+        let (id, x, y) = a_trap(&w, key);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, Position::new(x as f64 - 0.05, y as f64 + 0.5));
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: 1 });
+        let east: wm::MoveIntent = serde_json::from_value(serde_json::json!({
+            "move_dir": { "x": 1.0, "y": 0.0 }, "input_seq": 1, "client_pos": { "x": 0.0, "y": 0.0 }
+        }))
+        .expect("move intent");
+        let out = w.dungeon_move("p1", &east);
+        let lost = full - w.hero_hp["p1"][0];
+        assert!(lost > 0 && lost * 4 <= full, "{lost} of {full}");
+        let told = out.iter().find(|o| o.msg_type == wr::TrapSprung::TYPE).expect("told");
+        let told: wr::TrapSprung = serde_json::from_str(told.payload.get()).expect("sprung");
+        assert_eq!(told.hp_lost, lost);
+        assert!(out.iter().any(|o| o.msg_type == wr::Party::TYPE), "the health on screen follows");
+        assert!(w.dungeons[&key].trap_found(&id), "found, so it is plain from now on");
     }
 
     /// The floor is only sent from the party outwards, and only what is near.

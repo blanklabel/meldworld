@@ -1870,7 +1870,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   MELD_PARTY=smithwright,keeper,explorer,resonant` is the whole crafting bench in one line
   (a Smithwright and a Keeper are what the FIELD BENCH rows need; raising a wall or an
   anchor is not class-gated at all).
-- **`MELD_BARREN=1`** strips every creature from the world, every tick. Art and shader
+- **`MELD_BARREN=1`** strips every creature from the world, every tick (a delve's packs are
+  still drawn but stand still and start no fight). Art and shader
   work does not want wildlife: a boar standing in front of the water is the frame you were
   trying to take, and a capture retried until the fauna wanders off is a capture taken
   against whatever happened to be on screen. It is also the cheap way to hold a deep world
@@ -1883,6 +1884,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   MELD_DELVE_SEED=<n>` to get its floors, goals, bosses, shops, levels, chests and nodes
   again. It covers every descent in the process. Chest contents roll from that seed, the
   chest and the account, so the same account gets the same loot back.
+- **`MELD_DELVE_FLOOR=<grid|d<N>|shop>`** starts a delve on that floor; `:boss` after it starts
+  beside its boss, `:trap` beside one of its traps.
 - **`MELD_DUNGEON=<name>`** forces which authored dungeon a descent loads (any
   `[[floor]]` def in the content pool, e.g. `guardia_forest`), so you can screenshot
   a *specific* dungeon instead of whichever the entrance rolled.

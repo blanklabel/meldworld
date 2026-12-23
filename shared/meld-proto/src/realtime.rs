@@ -1715,6 +1715,17 @@ pub mod run {
         const TYPE: &'static str = "run.disarm_trap";
     }
 
+    /// S2C: a trap went off under the caller's party (DG-47). `hp_lost` is the most any one
+    /// hero lost; the roster that follows carries the rest.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct TrapSprung {
+        pub kind: String,
+        pub hp_lost: i32,
+    }
+    impl Message for TrapSprung {
+        const TYPE: &'static str = "run.trap_sprung";
+    }
+
     /// C2S — raise a field workstation where the avatar stands (MS-1). Costs ore from
     /// the run backpack and a Meld skill level in the trade, both checked server-side.
     /// Deliberate and explicit (a menu choice, not a hotkey) because it spends what you

@@ -1358,6 +1358,12 @@ pub struct WorldGen {
     pub dungeon_depth_level_step: i64,
     /// DG-3b/DG-4: base HP a sprung dungeon trap deals (scaled up by dungeon depth).
     pub dungeon_trap_damage: i32,
+    /// How near an armed trap shows its faint sign to a party with no Shifter (DG-47).
+    pub dungeon_trap_notice_tiles: f64,
+    /// In a delve a trap costs each standing hero this share of its own max HP on floor 1...
+    pub delve_trap_hp_share: f64,
+    /// ...and this much more on each floor below.
+    pub delve_trap_hp_share_per_floor: f64,
     pub dungeon_dark_sight: f64,
     /// How long a beaten pack in a delve stays down (DG-11).
     pub delve_respawn_secs: u64,

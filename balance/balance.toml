@@ -1720,7 +1720,13 @@ dungeon_spawn_chance = 0.12      # per streamed non-tutorial section (DG-3b)
 # as the whole game being dungeons. [TUNABLE]
 dungeon_min_distance = 250.0
 dungeon_depth_level_step = 25    # effective-distance added per floor descended (DG-3/DG-5)
-dungeon_trap_damage = 30         # base HP a sprung dungeon trap deals; scaled up by depth (DG-3b/DG-4)
+dungeon_trap_damage = 30         # base HP a sprung dungeon trap deals; scaled up by depth (DG-3b/DG-4). Not in a delve
+# DG-47: about half a second's walk of warning. [TUNABLE]
+dungeon_trap_notice_tiles = 3.0
+# A delve's trap takes a share of each standing hero's own max HP: 15% on floor 1, 28.5% on
+# floor 10. Flat damage was most of a level-1 hero and nothing to a level-90 one. [TUNABLE]
+delve_trap_hp_share = 0.15
+delve_trap_hp_share_per_floor = 0.015
 # DISARMING a trap (DG-4a's `attempt_disarm`, finally reachable). `p = dex / divisor
 # (+ bonus for a Shifter)`, clamped to [0.05, 0.95], and FAILURE SPRINGS IT — so trying is
 # a real gamble against simply routing around the cell.

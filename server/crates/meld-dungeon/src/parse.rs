@@ -237,6 +237,8 @@ struct RawFloor {
     #[serde(default)]
     nodes: Option<usize>,
     #[serde(default)]
+    traps: Option<usize>,
+    #[serde(default)]
     xp_percent: Option<u32>,
     #[serde(default)]
     shop: bool,
@@ -516,6 +518,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             levels: f.levels,
             chests: f.chests,
             nodes: f.nodes,
+            traps: f.traps,
             xp_percent: f.xp_percent,
             shop: f.shop,
             continues: f.continues,
@@ -586,7 +589,7 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
     let bad = |reason: &str| DungeonError::BadLegend { glyph: ch, reason: reason.to_string() };
     let ty = toks.first().ok_or_else(|| bad("empty legend entry"))?;
     let need_id = || toks.get(1).map(|s| s.to_string()).ok_or_else(|| bad("missing object id"));
-    // `spawn * 2`, `chest *`, `node *`: one object per cell, all alike. Only the kinds
+    // `spawn * 2`, `chest *`, `node *`, `trap * pit`: one object per cell, all alike. Only the kinds
     // nothing else needs to refer to by name.
     if toks.get(1) == Some(&"*") {
         let (kind_tag, kind) = match *ty {
@@ -599,7 +602,11 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
             }
             "chest" => (KindTag::Chest, ObjectKind::Chest { when: None, loot: ChestLoot::Rolled }),
             "node" => (KindTag::Node, ObjectKind::Node),
-            _ => return Err(bad("only spawn, chest and node can be `*`")),
+            "trap" => {
+                let kind = toks.get(2).ok_or_else(|| bad("a `*` trap needs its kind"))?.to_string();
+                (KindTag::Trap, ObjectKind::Trap { kind, disarmable: true })
+            }
+            _ => return Err(bad("only spawn, chest, node and trap can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,

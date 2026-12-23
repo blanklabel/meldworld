@@ -2511,7 +2511,8 @@ pub(crate) fn sync_overworld_sprites(
                     wa.prop_sprites.get(&format!("trap_{k}_{n}")).cloned()
                 });
                 let known = art.is_some();
-                spawn_billboard_entity(
+                let faint = e.sensed.faint_trap;
+                let look = spawn_billboard_entity(
                     &mut commands,
                     &mut mats,
                     &wa,
@@ -2519,18 +2520,21 @@ pub(crate) fn sync_overworld_sprites(
                     e,
                     art.or_else(|| wa.prop_sprites.get("marker_target_marker").cloned())
                         .unwrap_or_default(),
-                    0.9,
+                    if faint { FAINT_TRAP_HEIGHT } else { 0.9 },
                     // Bespoke art carries its own colour; the fallback marker still needs
                     // the red to mean anything at all.
-                    if known {
+                    if faint {
+                        FAINT_TRAP_TINT
+                    } else if known {
                         Color::srgb(1.25, 1.0, 1.0)
                     } else {
                         Color::srgb(1.4, 0.35, 0.3)
                     },
-                    0.2,
+                    if faint { 0.0 } else { 0.2 },
                     None,
                     None,
                 );
+                commands.entity(look).insert(TrapLook { faint });
             }
             EntityKind::Entrance => {
                 // A hand-designed dungeon entrance (WG-1/DG-6b): the stone gateway,
@@ -4004,6 +4008,25 @@ pub(crate) fn update_minimap_distance(
     }
     if **text != line {
         **text = line;
+    }
+}
+
+/// How a trap was drawn, so finding one redraws it.
+#[derive(Component)]
+pub(crate) struct TrapLook {
+    faint: bool,
+}
+
+/// Smaller and dark: scuffed ground, not a warning sign.
+const FAINT_TRAP_HEIGHT: f32 = 0.55;
+const FAINT_TRAP_TINT: Color = Color::srgb(0.5, 0.48, 0.46);
+
+/// Drop a trap whose look has changed; `sync_entities` draws it again.
+pub(crate) fn refresh_traps(mut commands: Commands, world: Res<Overworld>, drawn: Query<(Entity, &WorldEntity, &TrapLook)>) {
+    for (entity, we, look) in &drawn {
+        if world.entities.get(&we.0).is_some_and(|e| e.sensed.faint_trap != look.faint) {
+            commands.entity(entity).despawn();
+        }
     }
 }
 
@@ -6392,11 +6415,16 @@ pub(crate) fn update_action_hud(
                     ..default()
                 })
                 .with_children(|row| {
-                    crate::icons::spawn_icon(row, wa.as_deref(), &pop.kind, 20.0);
+                    let ink = if pop.is_harm() {
+                        Color::srgba(1.0, 0.45, 0.38, a)
+                    } else {
+                        crate::icons::spawn_icon(row, wa.as_deref(), &pop.kind, 20.0);
+                        Color::srgba(0.62, 0.98, 0.7, a)
+                    };
                     row.spawn((
                         Text::new(pop.label()),
                         TextFont { font_size: FontSize::Px(17.0), ..default() },
-                        TextColor(Color::srgba(0.62, 0.98, 0.7, a)),
+                        TextColor(ink),
                     ));
                 });
             }
@@ -6510,7 +6538,7 @@ pub(crate) fn update_reach_halo(
     mut mats: ResMut<Assets<StandardMaterial>>,
     wa: Option<Res<WorldAssets>>,
     targets: Query<(Entity, &WorldEntity, Option<&Children>)>,
-    sprite_of: Query<&MeshMaterial3d<StandardMaterial>, Without<ReachHalo>>,
+    sprite_of: Query<(&MeshMaterial3d<StandardMaterial>, &Transform, Option<&GroundOnArt>), Without<ReachHalo>>,
     mut halos: Query<
         (
             Entity,
@@ -6587,13 +6615,18 @@ pub(crate) fn update_reach_halo(
         })
     };
     let pool = glow(&mut mats, None);
-    let rim_tex = kids
+    const NODE_HEIGHT: f32 = 1.7;
+    let lit = kids
         .into_iter()
         .flatten()
         .filter_map(|k| sprite_of.get(*k).ok())
-        .filter_map(|mm| mats.get(&mm.0).and_then(|m| m.base_color_texture.clone()))
-        .next();
-    let rim = rim_tex.map(|tex| glow(&mut mats, Some(tex)));
+        .find_map(|(mm, at, ground)| {
+            let tex = mats.get(&mm.0).and_then(|m| m.base_color_texture.clone())?;
+            Some((tex, ground.map(|g| (g.height, at.translation.y))))
+        });
+    let (height, centre) = lit.as_ref().and_then(|(_, at)| *at).unwrap_or((NODE_HEIGHT, 0.85));
+    let spread = 1.5 * (height / NODE_HEIGHT).min(1.0);
+    let rim = lit.map(|(tex, _)| glow(&mut mats, Some(tex)));
     commands.entity(root).with_children(|p| {
         // The ground pool, and the light it stands for. Laid flat and just clear of the
         // ground so it is a glow ON the terrain rather than a disc floating over it.
@@ -6603,7 +6636,7 @@ pub(crate) fn update_reach_halo(
             MeshMaterial3d(pool),
             Transform::from_xyz(0.0, 0.06, 0.0)
                 .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
-                .with_scale(Vec3::new(1.5, 1.5, 1.5)),
+                .with_scale(Vec3::splat(spread)),
             PointLight {
                 color: Color::srgb(1.0, 0.86, 0.45),
                 intensity: 0.0,
@@ -6619,7 +6652,8 @@ pub(crate) fn update_reach_halo(
                 Mesh3d(wa.sprite_quad.clone()),
                 MeshMaterial3d(rim),
                 // A touch larger and a hair behind, so what shows is a rim around the sprite.
-                Transform::from_xyz(0.0, 0.85, -0.02).with_scale(Vec3::splat(1.7 / 2.2 * 1.20)),
+                Transform::from_xyz(0.0, centre, -0.02)
+                    .with_scale(Vec3::splat(height / hd2d::SPRITE_QUAD_HEIGHT * 1.20)),
                 hd2d::Billboard,
             ));
         }

@@ -260,7 +260,7 @@ pub struct DungeonInstance {
     /// This copy's own dice (DG-11): which chests and nodes appeared, what each monster's
     /// level is. Zero until [`Self::roll`], which no ordinary dungeon needs.
     seed: u64,
-    /// Chests and nodes that sat this run out (DG-11). Hidden, and not openable.
+    /// Chests, nodes and traps that sat this run out (DG-11). Hidden, and inert.
     absent: HashSet<Id>,
     /// Units already taken from each gathering node.
     gathered: HashMap<Id, i32>,
@@ -359,21 +359,19 @@ impl DungeonInstance {
         }
     }
 
-    /// Roll this copy's run (DG-11): on every floor that caps its chests or nodes, pick
-    /// that many of the placed ones and leave the rest out. `mlevel_divisor` is the
+    /// Roll this copy's run (DG-11): on every floor that caps its chests, nodes or traps,
+    /// pick that many of the placed ones and leave the rest out. `mlevel_divisor` is the
     /// distance one monster level is worth.
     pub fn roll(mut self, seed: u64, mlevel_divisor: f64) -> Self {
         self.seed = seed;
         self.level_distance = mlevel_divisor;
         self.absent.clear();
         for (floor, grid) in self.def.grids.iter().enumerate() {
-            for (quota, chests) in [(grid.chests, true), (grid.nodes, false)] {
+            let chest: fn(&ObjectKind) -> bool = |k| matches!(k, ObjectKind::Chest { .. });
+            let node: fn(&ObjectKind) -> bool = |k| matches!(k, ObjectKind::Node);
+            let trap: fn(&ObjectKind) -> bool = |k| matches!(k, ObjectKind::Trap { .. });
+            for (quota, wanted) in [(grid.chests, chest), (grid.nodes, node), (grid.traps, trap)] {
                 let Some(quota) = quota else { continue };
-                let wanted = |k: &ObjectKind| match k {
-                    ObjectKind::Chest { .. } => chests,
-                    ObjectKind::Node => !chests,
-                    _ => false,
-                };
                 let mut ids: Vec<&Id> = self
                     .def
                     .placements
@@ -386,10 +384,11 @@ impl DungeonInstance {
                 self.absent.extend(ids.into_iter().skip(quota).cloned());
             }
         }
+        self.traps.retain(|id, _| !self.absent.contains(id));
         self
     }
 
-    /// Whether object `id` is part of this run — false only for a chest or node that
+    /// Whether object `id` is part of this run — false only for a chest, node or trap that
     /// sat it out.
     pub fn is_present(&self, id: &str) -> bool {
         !self.absent.contains(id)
@@ -3070,6 +3069,27 @@ mod delve_tests {
         }
         assert!(!d.take_from_node(&id, 3));
         assert_eq!(d.node_remaining(&id, 3), 0);
+    }
+
+    #[test]
+    fn a_descent_draws_its_traps_and_the_rest_are_only_floor() {
+        let def = meld_dungeon_content::by_name("sunken_garden").unwrap();
+        let mut picked = HashSet::new();
+        for seed in 0..40 {
+            let mut d = DungeonInstance::new(1, def, 0, 0).roll(seed, 12.5);
+            assert_eq!(def.traps_on(0).count(), 0, "nothing on the first floor");
+            for (floor, grid) in def.grids.iter().enumerate().skip(1) {
+                let (here, gone): (Vec<_>, Vec<_>) = def.traps_on(floor).partition(|p| d.is_present(&p.id));
+                assert_eq!(Some(here.len()), grid.traps, "seed {seed} floor {floor}");
+                picked.insert(here.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
+                assert!(here.iter().all(|p| d.spring_trap(floor, cell_center(p.x, p.y)).is_some()));
+                for p in gone {
+                    assert!(d.spring_trap(floor, cell_center(p.x, p.y)).is_none());
+                    assert_eq!(d.trap_state(&p.id), None);
+                }
+            }
+        }
+        assert!(picked.len() > 15, "only {} layouts in 40 descents", picked.len());
     }
 
     fn goal_floor(goals: &str) -> DungeonDef {

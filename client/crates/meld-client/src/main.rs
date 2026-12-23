@@ -694,6 +694,7 @@ fn main() {
                 despawn::<delve_fog::FogPlane>,
                 despawn::<ChestEntity>,
                 despawn::<LootReportRoot>,
+                despawn::<overworld::HurtFlash>,
                 // The guided-dive walkthrough's own UI is only ever managed by
                 // systems gated to Overworld — despawn explicitly on the way out
                 // (to Battle, or back to the City/Ended screens) rather than
@@ -854,7 +855,7 @@ fn main() {
                     menu::equip_best_click,
                 ),
                 build_world_walls,
-                sync_chests,
+                (sync_chests, refresh_traps),
                 // Grouped: Bevy's system tuples cap at 20 elements.
                 (pulse_collectibles, glow_practice_nodes, update_reach_halo),
                 // Overworld class perks ("party sense").
@@ -3713,6 +3714,7 @@ pub(crate) struct HarvestPop {
     /// sprite: "+1 Bog Myrrh" beside a picture of the bush you just pulled it off is the
     /// same read as the node in the world, and the label alone cannot recover the kind.
     pub kind: String,
+    /// Units banked; below zero, the HP a trap of this kind took.
     pub qty: i32,
     pub age: f32,
 }
@@ -3720,7 +3722,18 @@ pub(crate) struct HarvestPop {
 impl HarvestPop {
     /// What the floater says. The icon goes in front of this, never instead of it.
     pub fn label(&self) -> String {
+        if self.is_harm() {
+            let mut kind = self.kind.clone();
+            if let Some(first) = kind.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            return format!("{kind} trap  {} HP", self.qty);
+        }
         format!("+{} {}", self.qty, crate::icons::display_name(&self.kind))
+    }
+
+    pub fn is_harm(&self) -> bool {
+        self.qty < 0
     }
 }
 
@@ -3749,6 +3762,11 @@ impl HarvestPops {
         }
         self.items.push(HarvestPop { kind: kind.to_string(), qty: qty.max(1), age: 0.0 });
     }
+
+    /// A trap went off.
+    pub fn stung(&mut self, kind: &str, hp: i32) {
+        self.items.push(HarvestPop { kind: kind.to_string(), qty: -hp.max(1), age: 0.0 });
+    }
 }
 
 #[cfg(test)]
@@ -3774,6 +3792,9 @@ mod harvest_pop_tests {
         pops.banked("peat_iron", 1);
         assert_eq!(pops.items.len(), 2);
         assert_eq!(pops.items[1].label(), "+1 Peat Iron");
+
+        pops.stung("pit", 7);
+        assert_eq!(pops.items[2].label(), "Pit trap  -7 HP");
     }
 
     /// Once a floater has aged out it is dropped, so the stack over the head cannot grow

@@ -584,6 +584,42 @@ mod drawn_delve_tests {
     }
 
     #[test]
+    fn a_deeper_floor_has_more_traps_whichever_floor_is_drawn() {
+        let on = |d: &DungeonDef, f: usize| -> usize { d.floor_span(f).filter_map(|l| d.grids[l].traps).sum() };
+        for seed in 0..200 {
+            let d = draw(underfold(), seed, &RULES);
+            let traps: Vec<usize> = depths(&d).into_iter().map(|f| on(&d, f)).collect();
+            assert_eq!(traps, (4..=13).collect::<Vec<_>>(), "seed {seed}");
+        }
+        let garden = by_name("sunken_garden").unwrap();
+        assert_eq!(depths(garden).into_iter().map(|f| on(garden, f)).collect::<Vec<_>>(), [0, 2, 3, 2]);
+    }
+
+    /// The hearth plains floor once walled off four rooms: a `clear` drawn there could not
+    /// be met.
+    #[test]
+    fn everything_on_a_delve_floor_can_be_walked_to() {
+        for d in delves() {
+            for (floor, g) in d.grids.iter().enumerate() {
+                let here: Vec<&Placement> =
+                    d.placements.iter().chain(&d.entrances).chain(&d.exits).filter(|p| p.floor == floor).collect();
+                let mut seen = std::collections::HashSet::from([(here[0].x, here[0].y)]);
+                let mut queue = vec![(here[0].x, here[0].y)];
+                while let Some((x, y)) = queue.pop() {
+                    for n in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                        if n.0 < g.width && n.1 < g.height && g.at(n.0, n.1).tile == Tile::Floor && seen.insert(n) {
+                            queue.push(n);
+                        }
+                    }
+                }
+                for p in here {
+                    assert!(seen.contains(&(p.x, p.y)), "{} floor {floor}: {} is walled off", d.name, p.id);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_draw_moves_the_floors_but_not_the_depths() {
         let base = underfold();
         let at = depths(base);
