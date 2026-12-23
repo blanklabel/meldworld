@@ -152,6 +152,8 @@ cues! {
     Home = "home",
     FloorClear = "floor_clear",
     ClockLow = "clock_low",
+    ClockToll = "clock_toll",
+    Rumble = "rumble",
     Joined = "joined",
     Fled = "fled",
 }
@@ -290,6 +292,8 @@ impl Cue {
             Home => fx(0.80, Moment, 0.0),
             FloorClear => fx(0.82, Moment, 0.0),
             ClockLow => fx(0.82, Call, 0.0),
+            ClockToll => fx(1.0, Call, 0.0).every(1.0),
+            Rumble => fx(0.9, Detail, 0.05).every(2.5),
             Joined => ui(0.74, Call, 0.0),
             Fled => fx(0.99, Call, 0.03),
             // A boss's own moves (`boss_words`): nothing outranks or alters them but a moment.

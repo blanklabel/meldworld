@@ -63,6 +63,7 @@ pub(crate) struct Wardrobe<'w> {
     digits: ResMut<'w, Assets<ring_digits::RingDigitDecal>>,
     flames: ResMut<'w, Assets<turn_order::FireTrail>>,
     states: ResMut<'w, Assets<turn_order::StateFx>>,
+    emblems: ResMut<'w, Assets<crate::goal_entrance::GoalEmblem>>,
     words: ResMut<'w, Assets<boss_words::WordsMaterial>>,
     rifts: ResMut<'w, Assets<portal_fx::RiftMat>>,
     meshes: ResMut<'w, Assets<Mesh>>,
@@ -118,6 +119,7 @@ pub(crate) fn fill(
         worn(quad, &mut on.washes, default()),
         shown(&mut on.flames, default()),
         shown(&mut on.states, default()),
+        shown(&mut on.emblems, default()),
         worn(&on.meshes.add(boss_words::blank_mesh()), &mut on.words, boss_words::WordsMaterial::with(tex.clone())),
     ]);
     let all: Vec<_> = effects.ids().collect();

@@ -647,6 +647,7 @@ pub(crate) fn hd2d_follow(
     look: Res<hd2d::Look>,
     dungeon: Res<world_render::DungeonSceneRes>,
     time: Res<Time>,
+    unrest: Res<floor_fall::Unrest>,
     mut cam_lift: ResMut<CamLift>,
     // Follow the player's *smoothed* transform (not the raw 20 Hz snapshot), so the
     // camera and the sprite move together — no relative jitter. Exclude the camera
@@ -715,6 +716,7 @@ pub(crate) fn hd2d_follow(
         cam_lift.0 += (want_lift - cam_lift.0) * (rate * time.delta_secs()).min(1.0);
         cam.translation.y = base_y + cam_lift.0;
         cam.look_at(target, Vec3::Y);
+        cam.translation += cam.rotation * unrest.jolt(time.elapsed_secs());
         *t = cam;
         hd2d::apply_post(
             look,

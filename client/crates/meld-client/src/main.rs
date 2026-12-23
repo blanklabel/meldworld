@@ -50,6 +50,8 @@ mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
 mod graves; // DG-63: a dead hero's headstone and the soul that leaves it
+mod floor_fall; // an escape floor shaking, then falling, as its clock runs out
+mod goal_entrance; // each floor goal comes down in its own way, then goes under the map
 mod goal_hud; // the dive screen's next goal, and the party's levels
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod delve_shop; // DG-33: a delve shop floor's vendor
@@ -380,6 +382,7 @@ fn main() {
         // a plain `Node` cannot ramp a gradient or add light (see `turn_order::FireTrail`).
         .add_plugins(bevy::ui_render::UiMaterialPlugin::<turn_order::FireTrail>::default())
         .add_plugins(bevy::ui_render::UiMaterialPlugin::<turn_order::StateFx>::default())
+        .add_plugins(bevy::ui_render::UiMaterialPlugin::<goal_entrance::GoalEmblem>::default())
         .add_plugins(MaterialPlugin::<battle_rings::FeetRing>::default())
         .add_plugins(MaterialPlugin::<battle_rings::ResourceRing>::default())
         .add_plugins(MaterialPlugin::<ring_digits::RingDigitDecal>::default())
@@ -463,6 +466,9 @@ fn main() {
         .init_resource::<InventoryData>()
         .init_resource::<RunGearData>()
         .init_resource::<goal_hud::XpGains>()
+        .init_resource::<goal_hud::GoalClock>()
+        .init_resource::<goal_entrance::Entrance>()
+        .init_resource::<floor_fall::Unrest>()
         .init_resource::<ProgressData>()
         .init_resource::<AccountHeroNames>()
         .init_resource::<VanguardBoardData>()
@@ -719,6 +725,7 @@ fn main() {
                     despawn::<delve_air::Mote>,
                     despawn::<delve_grime::FloorGrime>,
                     despawn::<trapped_room::Rigged>,
+                    despawn::<floor_fall::Masonry>,
                 ),
                 despawn::<ChestEntity>,
                 despawn::<LootReportRoot>,
@@ -768,13 +775,21 @@ fn main() {
             )
                 .run_if(in_state(Screen::Overworld)),
         )
+        // In a fight too: the clock runs on, and the floor goes on falling.
+        .add_systems(
+            Update,
+            (goal_hud::wind_goal_clock, floor_fall::feel, goal_entrance::announce, goal_entrance::act_out)
+                .chain()
+                .before(hd2d_follow)
+                .before(battle::battle_camera),
+        )
         // What to aim for next, and each hero's level. Its own call: the set above is
         // at Bevy's tuple limit.
         .add_systems(
             Update,
             (
                 goal_hud::render_goal_line,
-                goal_hud::render_floor_goal,
+                goal_hud::render_floor_goal.after(goal_entrance::act_out),
                 goal_hud::render_party_strip,
                 delve_shop::open_for_capture,
                 delve_shop::delve_shop_input,
@@ -905,6 +920,7 @@ fn main() {
                         delve_walls::burn_torches,
                         delve_air::drift_motes,
                         delve_grime::litter,
+                        floor_fall::bring_down,
                         trapped_room::lie,
                     )
                         .chain(),

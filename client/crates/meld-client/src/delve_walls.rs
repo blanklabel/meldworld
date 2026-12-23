@@ -7,6 +7,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::delve_fog::FogOfWar;
+use crate::floor_fall::{crumbled, lean};
 use crate::hd2d;
 use crate::world_render::{DungeonSceneRes, WorldAssets};
 
@@ -84,6 +85,8 @@ pub(crate) struct DelveWall {
     want: f32,
     worn: Option<(bool, bool)>,
     torch: Option<Entity>,
+    /// How far it has come down with its floor, 0 to 1.
+    given: f32,
 }
 
 /// A wall or a shut door of a delve floor. It is given its shape by [`raise_walls`].
@@ -96,6 +99,7 @@ pub(crate) fn wall(x: f32, y: f32, door: bool) -> impl Bundle {
             want: LOW,
             worn: None,
             torch: None,
+            given: 0.0,
         },
         Transform::from_xyz(x, 0.0, y),
         Visibility::default(),
@@ -252,6 +256,7 @@ pub(crate) fn raise_walls(
     fog: Res<FogOfWar>,
     wa: Option<Res<WorldAssets>>,
     time: Res<Time>,
+    mut unrest: ResMut<crate::floor_fall::Unrest>,
     mut kit: ResMut<WallKit>,
     mut next_look: Local<f32>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -299,7 +304,16 @@ pub(crate) fn raise_walls(
             wall.height = if left.abs() < 0.02 { wall.want } else { wall.height + left * ease };
         }
         let low = wall.height == LOW;
-        let scale = if low { 1.0 } else { wall.height / TALL };
+        // A wall that holds a torch or a door stands to the end.
+        let given = if wall.door || wall.torch.is_some() { 0.0 } else { crumbled(wall.cell, unrest.fall) };
+        if wall.given != given {
+            if wall.given == 0.0 && seen {
+                unrest.landed.push(tf.translation.with_y(0.2));
+            }
+            wall.given = given;
+            tf.rotation = lean(wall.cell, given);
+        }
+        let scale = if low { 1.0 } else { wall.height / TALL } * (1.0 - 0.62 * given);
         if tf.scale.y != scale {
             tf.scale.y = scale;
         }
