@@ -739,12 +739,14 @@ pub(crate) fn pump_net(
             // resolution; this is the answer to it, over the same body — creatures
             // appearing mid-fight with nothing to explain them reads as the game cheating,
             // which is the same argument the gang-up mark is shouted for.
-            ServerMsg::Reinforcements { called_by, arrived } => {
+            ServerMsg::Reinforcements { called_by, arrived, another_pack } => {
                 if arrived > 0 {
                     hitfx.callouts.retain(|c| c.combatant_id != called_by);
                     hitfx.callouts.push(Callout {
                         combatant_id: called_by,
-                        text: if arrived == 1 {
+                        text: if another_pack {
+                            "ANOTHER PACK! YOU ARE SURROUNDED".to_string()
+                        } else if arrived == 1 {
                             "THE PACK ANSWERS!".to_string()
                         } else {
                             format!("THE PACK ANSWERS \u{2014} {arrived} MORE!")

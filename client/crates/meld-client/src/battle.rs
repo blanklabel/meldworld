@@ -363,6 +363,52 @@ fn stage_for(parties: usize) -> Stage {
     }
 }
 
+/// Where a lone party that more than one pack has caught stands: in the middle, a pack on
+/// either hand, and any others up the room (DG-57).
+const SURROUNDED: Stage = Stage {
+    south: 1.0,
+    behind: 1.0,
+    north: -4.6,
+    side: 7.0,
+    middle: 1.4,
+    centred: true,
+    foe: 2.1,
+    gap: 2.3,
+    camera: 1.4,
+    aim: -2.4,
+};
+
+fn stage_of(battle: &BattleData) -> Stage {
+    if surrounded(battle) { SURROUNDED } else { stage_for(parties_in(battle)) }
+}
+
+/// Which pack a creature came in with. The one that opened the fight is 0.
+fn front_of(c: &CombatantView) -> usize {
+    c.statuses.iter().find_map(|s| s.strip_prefix("front:")?.parse().ok()).unwrap_or(0)
+}
+
+fn surrounded(battle: &BattleData) -> bool {
+    parties_in(battle) <= 1 && battle.combatants.iter().any(|c| !c.is_player && front_of(c) > 0)
+}
+
+/// Left, right, up the room, and round again: never between the player and the party.
+fn side_of(front: usize) -> usize {
+    front % 3
+}
+
+/// Where the `i`-th of `n` bodies in one rank on `side` stands round a party in the middle,
+/// and which way it looks.
+fn seat_round(side: usize, back: bool, i: usize, n: usize) -> (Vec3, Vec2) {
+    let s = &SURROUNDED;
+    let deep = if back { s.gap * 0.9 } else { 0.0 };
+    let along = (i as f32 - (n.max(1) as f32 - 1.0) * 0.5) * s.gap;
+    match side {
+        0 => (Vec3::new(-s.side - deep, 0.0, s.middle + along), Vec2::new(1.0, 0.0)),
+        1 => (Vec3::new(s.side + deep, 0.0, s.middle + along), Vec2::new(-1.0, 0.0)),
+        _ => (Vec3::new(along, 0.0, s.north - deep), Vec2::new(0.0, 1.0)),
+    }
+}
+
 fn parties_in(battle: &BattleData) -> usize {
     let owners: HashSet<&str> =
         battle.combatants.iter().filter(|c| c.is_player).filter_map(|c| c.player_id.as_deref()).collect();
@@ -589,9 +635,10 @@ pub(crate) fn spawn_enemy_actor(
     banked: &mut Assets<crate::battle_rings::ResourceRing>,
     digits: Option<&crate::ring_digits::DigitAtlas>,
     c: &CombatantView,
-    root: Vec3,
+    (root, facing): (Vec3, Vec2),
     h: f32,
 ) {
+    let forward = Vec3::new(facing.x, 0.0, facing.y);
     // Flat battle stage, matching the heroes (see spawn_hero_actor) — no terrain lift.
     // FS-4 unique boss mechanics: an Elite/Gatekeeper carrying a named boss
     // identity (`boss:<key>` wire status, mirroring hero `class:`) renders as
@@ -647,14 +694,16 @@ pub(crate) fn spawn_enemy_actor(
         // Animated boss/creature actor: same CharSprite pattern spawn_hero_actor uses,
         // driven by the same generic `hd2d::animate_chars` system.
         let mat = mats.add(hd2d::sprite_material(base_tint, frames.idle[0].clone()));
-        root_cmds.insert(CharSprite::new(frames.clone(), mat.clone(), root));
+        let mut sprite = CharSprite::new(frames.clone(), mat.clone(), root);
+        sprite.facing = facing;
+        root_cmds.insert(sprite);
         root_cmds.with_children(|p| {
             p.spawn((
                 SpriteQuad {
                     id: c.id.clone(),
                     mat: mat.clone(),
                     base: base_tint,
-                    forward: Vec3::new(0.0, 0.0, 1.0),
+                    forward,
                 },
                 Mesh3d(wa.sprite_quad.clone()),
                 MeshMaterial3d(mat),
@@ -754,12 +803,11 @@ pub(crate) fn spawn_enemy_actor(
     let mat = mats.add(hd2d::sprite_material(base_tint, tex));
     root_cmds.with_children(|p| {
         p.spawn((
-            // Enemies strike toward the players (south, +z).
             SpriteQuad {
                 id: c.id.clone(),
                 mat: mat.clone(),
                 base: base_tint,
-                forward: Vec3::new(0.0, 0.0, 1.0),
+                forward,
             },
             Mesh3d(wa.sprite_quad.clone()),
             MeshMaterial3d(mat),
@@ -879,7 +927,8 @@ pub(crate) fn sync_battle_actors(
             allies.entry(owner).or_default().push(c);
         }
     }
-    let stage = stage_for(parties_in(&battle));
+    let stage = stage_of(&battle);
+    let caught = surrounded(&battle);
 
     // My party fans across the foreground so ALL FOUR read clearly (not two hidden
     // behind two): laid out in party order along a shallow arc facing north, with
@@ -898,10 +947,15 @@ pub(crate) fn sync_battle_actors(
         // The up-screen row is the one cropped to a bust so it tucks behind cleanly.
         let x = (i as f32 - (n - 1.0) * 0.5) * 2.7;
         let z = stage.south + if back { stage.behind } else { 0.0 };
+        let facing = match x {
+            x if caught && x < 0.0 => Vec2::new(-1.0, 0.0),
+            _ if caught => Vec2::new(1.0, 0.0),
+            _ => Vec2::new(0.0, -1.0),
+        };
         // Full sprites for everyone: the head→torso "bust" crop dropped the legs +
         // shadow, so cropped heroes read as floating torsos ("hovering"). Render
         // the whole body grounded instead.
-        spawn_hero_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), &battle, c, Vec3::new(x, 0.0, z), Vec2::new(0.0, -1.0), false);
+        spawn_hero_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), &battle, c, Vec3::new(x, 0.0, z), facing, false);
     }
     // Allies fill the remaining edges; a rare 4th+ party reuses the north edge.
     let edges = [PartyEdge::North, PartyEdge::West, PartyEdge::East];
@@ -925,6 +979,16 @@ pub(crate) fn sync_battle_actors(
     let (front_n, back_n) =
         (rear.iter().filter(|b| !**b).count(), rear.iter().filter(|b| **b).count());
     let (h, gap) = (stage.foe, stage.gap);
+    if caught {
+        for (i, c) in enemies.iter().enumerate() {
+            let side = side_of(front_of(c));
+            let rank = |j: &usize| rear[*j] == rear[i] && side_of(front_of(enemies[*j])) == side;
+            let (n, at) = ((0..enemies.len()).filter(rank).count(), (0..i).filter(rank).count());
+            let seat = seat_round(side, rear[i], at, n);
+            spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, seat, h);
+        }
+        return;
+    }
     let deep = gap * 0.9;
     let cz = stage.middle + if stage.centred && back_n > 0 { deep * 0.5 } else { 0.0 };
     let (mut fi, mut bi) = (0usize, 0usize);
@@ -939,7 +1003,7 @@ pub(crate) fn sync_battle_actors(
             (front_n, fi - 1, 0.0, 0.0)
         };
         let x = (idx as f32 - (n.max(1) as f32 - 1.0) * 0.5 + inset) * gap;
-        spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, Vec3::new(x, 0.0, cz + z_off), h);
+        spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, (Vec3::new(x, 0.0, cz + z_off), Vec2::new(0.0, 1.0)), h);
     }
 }
 
@@ -1596,7 +1660,7 @@ pub(crate) fn battle_camera(
         With<Camera3d>,
     >,
 ) {
-    let stage = stage_for(parties_in(&battle));
+    let stage = stage_of(&battle);
     let at = ease_framing(bcam.at, Vec2::new(stage.camera, stage.aim), time.delta_secs());
     bcam.at = Some(at);
     let dist = at.x * bcam.zoom;
@@ -4643,6 +4707,22 @@ mod stage_tests {
         assert!(first.x > near.x && first.x < 1.2, "{first}");
         let settled = (0..200).fold(near, |at, _| ease_framing(Some(at), far, 0.016));
         assert!(settled.distance(far) < 0.01, "{settled}");
+    }
+
+    #[test]
+    fn two_packs_close_on_a_party_from_both_sides() {
+        let (left, right) = (seat_round(0, false, 0, 1), seat_round(1, false, 0, 1));
+        assert!(left.0.x < -4.05 && right.0.x > 4.05, "a pack stands among the heroes");
+        assert_eq!((left.1.x, right.1.x), (1.0, -1.0), "they do not look at the party");
+        let third = seat_round(2, false, 0, 1);
+        assert!(third.0.z < SURROUNDED.south - 3.0 && third.1.y > 0.0);
+        let mut seats: Vec<Vec3> = Vec::new();
+        for (front, back, i) in (0..3).flat_map(|f| [false, true].into_iter().flat_map(move |b| (0..3).map(move |i| (f, b, i)))) {
+            let at = seat_round(front, back, i, 3).0;
+            assert!(seats.iter().all(|s| s.distance(at) > 1.8), "two bodies on one spot");
+            assert!(at.x.abs() <= HALF as f32 && at.z >= BACK as f32 && at.z <= FRONT as f32, "{at}");
+            seats.push(at);
+        }
     }
 
     #[test]

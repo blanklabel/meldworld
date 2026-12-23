@@ -898,7 +898,7 @@ pub enum ServerMsg {
     /// `CR-11`: creatures answered a pack leader's call. The bodies arrive as
     /// `CombatantsJoined`; this is the announcement, so the player is told rather than
     /// left to notice three new health bars.
-    Reinforcements { called_by: String, arrived: usize },
+    Reinforcements { called_by: String, arrived: usize, another_pack: bool },
     Gauge { updates: Vec<(String, f64, i32, Vec<String>)> },
     /// Terminal battle resolution — on victory this feeds the after-action
     /// report banner (XP/chits/items/gear gained this encounter).
@@ -3522,6 +3522,7 @@ impl Inner {
                     self.out.push_back(ServerMsg::Reinforcements {
                         called_by: p.called_by,
                         arrived: n,
+                        another_pack: p.another_pack,
                     });
                 }
             }

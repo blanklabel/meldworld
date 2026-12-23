@@ -53,6 +53,9 @@ pub struct Fighter {
     /// the world, because a group is a property of the ENCOUNTER — the same creature is in
     /// a different group depending on who it ended up standing with. `None` for heroes.
     pub group_id: Option<u32>,
+    /// Which pack this creature came in with (DG-57): 0 opened the fight, 1 is the next to
+    /// pile in. Each stands on a side of its own.
+    pub front: u8,
     /// This combatant's weapon takes a whole RANK of one group in a blow (a whip and its
     /// kin). Deliberately not paired with reach: a lash is long, not airborne, so sweeping a
     /// back rank runs into that rank's own protection.
@@ -449,6 +452,7 @@ impl Fighter {
             away: false,
             called: false,
             group_id: None,
+            front: 0,
             reach: false,
             sweeps: false,
             flanked: false,
@@ -592,6 +596,9 @@ impl Fighter {
         }
         if let Some(g) = self.group_id {
             v.push(format!("group:{g}"));
+        }
+        if self.front > 0 {
+            v.push(format!("front:{}", self.front));
         }
         // A rank that stopped protecting has to SAY so, or the player watches their damage
         // change and cannot tell why — the same "the rule exists but the screen never says
@@ -1600,7 +1607,11 @@ impl Battle {
     /// Merge a joining party's fighters into the battle at gauge 0 (raid merge;
     /// enemy stats never rescale — combat-atb.md). Returns their wire views.
     pub fn join(&mut self, mut new: Vec<Fighter>) -> Vec<WireCombatant> {
+        let hunted = self.fighters.iter().any(|f| f.alive && f.target_profile == TargetProfile::Role);
         for f in &mut new {
+            if hunted && f.target_profile == TargetProfile::Role {
+                f.target_profile = TargetProfile::Weakest;
+            }
             f.gauge = 0.0;
             f.awaiting = false;
             f.alive = f.hp > 0;
@@ -1786,6 +1797,10 @@ impl Battle {
             .iter()
             .find(|f| f.combatant_id == combatant_id)
             .map(|f| f.hp)
+    }
+
+    pub fn creatures_standing(&self) -> usize {
+        self.fighters.iter().filter(|f| f.alive && f.kind != CombatantKind::Player).count()
     }
 
     pub fn living_player_ids(&self) -> Vec<Id> {

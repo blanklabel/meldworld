@@ -643,6 +643,10 @@ pub mod battle {
         /// The leader that called, so the client can point the shout at the right body.
         pub called_by: Id,
         pub joining_enemies: Vec<Combatant>,
+        /// DG-57: nobody called. Another pack ran the party down, and `called_by` is the
+        /// first of it.
+        #[serde(default)]
+        pub another_pack: bool,
     }
     impl Message for Reinforcements {
         const TYPE: &'static str = "battle.reinforcements";
@@ -2412,6 +2416,7 @@ mod tests {
             battle_id: "b1".to_string(),
             called_by: "c-lead".to_string(),
             joining_enemies: Vec::new(),
+            another_pack: false,
         };
         let json = serde_json::to_string(&msg).unwrap();
         let back: battle::Reinforcements = serde_json::from_str(&json).unwrap();
