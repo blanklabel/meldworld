@@ -112,6 +112,8 @@ is the human table of contents.
   overworld cannot hurt you. Sorts 27 biomes into five engine primitives, names the
   invariant most at risk (the guaranteed clear path), and proposes the cheapest order —
   starting with making Ashfall's existing lava actually hurt.
+- [`proposals/tactics.md`](proposals/tactics.md) — **Tactics** (TX-1 to TX-10): what
+  auto-battle does badly, party stances, and rules a player can set up. A design, not built.
 - [`proposals/sound.md`](proposals/sound.md) — **Sound effects**: what makes a sound in
   town, on a floor and in a fight, what deliberately stays quiet, and where to change it.
 

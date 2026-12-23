@@ -5,7 +5,7 @@ use meld_client::net::{CombatantView, HitEffect};
 use meld_proto::trials::{clock_on, is_line_of, row_on, MARK_TOKEN, SUMMONED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
-use crate::{status_num, AutoBattle, BattleData, BattleMenu, Order, QueuedKind};
+use crate::{status_num, BattleData, Order, QueuedKind};
 
 /// Offences at which a restraint move performs at full.
 const OFFENCES_FULL: f32 = 4.0;
@@ -116,26 +116,18 @@ impl TrialFeed {
     }
 }
 
-/// Turns auto-battle off as a trial opens: it would answer every one by swinging.
 pub(crate) fn feed_boss_words(
     mut battle: ResMut<BattleData>,
     mut words: ResMut<BossWords>,
-    mut auto: ResMut<AutoBattle>,
-    mut menu: ResMut<BattleMenu>,
     mut feed: Local<TrialFeed>,
 ) {
     if crate::flags::battle_mockup_flag() {
         return;
     }
     let news = if battle.trial_news.is_empty() { Vec::new() } else { std::mem::take(&mut battle.trial_news) };
-    let opened = feed.read(&battle, &news);
+    feed.read(&battle, &news);
     if words.input != feed.now {
         words.input = feed.now.clone();
-    }
-    if opened && auto.0 && !battle.spectating && (!crate::flags::autoplay_flag() || crate::flags::auto_battle_flag()) {
-        auto.0 = false;
-        battle.queued.clear();
-        menu.dirty = true;
     }
 }
 
@@ -219,30 +211,20 @@ mod tests {
     }
 
     #[test]
-    fn auto_battle_lets_go_once_as_each_trial_opens() {
-        let on = ["trial:no_strikes", "trial_clock:12/12"];
+    fn a_boss_opening_a_trial_takes_nothing_from_the_player() {
         let mut app = App::new();
-        app.insert_resource(fight("pyrewarden", &[]))
-            .insert_resource(AutoBattle(true))
+        app.insert_resource(fight("pyrewarden", &["trial:no_strikes", "trial_clock:12/12"]))
+            .insert_resource(crate::AutoBattle(true))
             .init_resource::<BossWords>()
-            .init_resource::<BattleMenu>()
             .add_systems(Update, feed_boss_words);
-        let mut step = |wears: &[&str], turn_on: bool| {
-            let world = app.world_mut();
-            let mut battle = world.resource_mut::<BattleData>();
-            wear(&mut battle, wears);
-            battle.queued.insert("h".into(), Order { kind: QueuedKind::Attack, target: None });
-            if turn_on {
-                world.resource_mut::<AutoBattle>().0 = true;
-            }
-            app.update();
-            (app.world().resource::<AutoBattle>().0, app.world().resource::<BattleData>().queued.len())
-        };
-        assert_eq!(step(&[], false), (true, 1));
-        assert_eq!(step(&on, false), (false, 0), "it kept swinging");
-        assert_eq!(step(&on, true), (true, 1), "it took back what the player had chosen");
-        assert_eq!(step(&[], false), (true, 1));
-        assert_eq!(step(&on, false), (false, 0), "the second trial was not noticed");
+        app.world_mut()
+            .resource_mut::<BattleData>()
+            .queued
+            .insert("h".into(), Order { kind: QueuedKind::Attack, target: None });
+        app.update();
+        assert!(app.world().resource::<BossWords>().input.is_some(), "no trial opened");
+        assert!(app.world().resource::<crate::AutoBattle>().0, "auto-battle was switched off");
+        assert_eq!(app.world().resource::<BattleData>().queued.len(), 1, "an order was thrown away");
     }
 
     /// A mid-fight joiner has only the statuses.
