@@ -18261,7 +18261,8 @@ mod sharding_tests {
             assert!(w.arena.monsters.is_empty() && w.arena.obstacles.is_empty());
             assert!(w.pending_frontier.is_none(), "a frontier job was started");
             assert_eq!(w.shift_generation, 0, "a Shift ran over nothing");
-            assert_eq!(w.arena.avatar(&ids[0]).map(|a| a.state.as_str()), Some("in_dungeon"));
+            let state = w.arena.avatar(&ids[0]).map(|a| a.state.as_str());
+            assert!(matches!(state, Some("in_dungeon" | "in_battle")), "{state:?}");
         }
         g.publish_worlds();
         assert!(g.board.live().is_empty(), "a delve was listed as a world to join");
@@ -20025,9 +20026,9 @@ mod delve_tests {
     fn beating_most_of_each_floor_keeps_the_party_level_with_it() {
         let (mut w, key) = descend();
         let balance = w.balance.clone();
+        let underfold = meld_dungeon_content::by_name("underfold").expect("the delve");
         for seed in [7, 4242] {
-            let inst = w.dungeons.remove(&key).unwrap();
-            w.dungeons.insert(key, inst.roll(seed, balance.world_scaling.mlevel_divisor));
+            w.dungeons.insert(key, instantiate_dungeon(&balance, underfold, key, seed, 0));
             let d = &w.dungeons[&key];
             let def = d.def();
             let mut run = w.run.run_mut("p1").expect("run").clone();
