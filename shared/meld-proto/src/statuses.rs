@@ -47,6 +47,9 @@ pub const FADING: &str = "fading";
 /// What the engine reports when a heal stops a fade.
 pub const SAVED: &str = "saved";
 
+/// Enemies stand on two or more sides of this fighter's side, so its back row has no cover.
+pub const SURROUNDED: &str = "surrounded";
+
 /// Whether `name` is an affliction — and therefore whether it needs curing rather than
 /// waiting out. Unknown conditions are treated as BOONS, because the failure mode matters:
 /// a new boon mistaken for an affliction becomes permanent and breaks every fight, while a

@@ -345,6 +345,11 @@ pub(crate) fn mock_battle_setup(
             });
         }
     }
+    for c in &mut battle.combatants {
+        if (c.is_player && packs > 0) || (!c.is_player && joined > 0) {
+            c.statuses.push(meld_proto::statuses::SURROUNDED.into());
+        }
+    }
     // Pre-pick a target so the shimmering reticle is visible in a static screenshot
     // (in play it's set by tapping an enemy — see `battle_click_target`).
     target.selected = Some("grendel".to_string());

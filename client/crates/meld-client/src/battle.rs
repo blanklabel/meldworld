@@ -3580,6 +3580,7 @@ fn status_icon_ink(glyph: &str) -> f32 {
         "\u{f068c}" => 13.50, // skull
         "\u{f02d4}" => 14.98, // heart-broken
         "\u{f0498}" => 13.50, // shield
+        "\u{f099e}" => 15.01, // shield-off
         "\u{f060c}" => 11.25, // lightning-bolt
         "\u{f0238}" => 10.85, // fire
         "\u{f05f5}" => 10.67, // heart-pulse
@@ -3632,6 +3633,9 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, Color, &
     // — the whole value of the Explorer's opener is the party knowing where to swing.
     if has("marked") {
         v.push(("\u{f01a4}", Color::srgb(1.0, 0.82, 0.35), "Blazed")); // crosshairs
+    }
+    if has("row:back") && has(meld_proto::statuses::SURROUNDED) {
+        v.push(("\u{f099e}", Color::srgb(1.0, 0.5, 0.4), "No cover")); // shield-off
     }
     // A distracted creature is missing on purpose. If that is invisible the player reads a
     // string of misses as luck rather than as the Explorer's doing.
@@ -4259,6 +4263,16 @@ mod pack_tests {
         );
     }
 
+    #[test]
+    fn only_a_back_row_that_lost_its_cover_says_so() {
+        let shown = |toks: &[&str]| {
+            let toks: Vec<String> = toks.iter().map(|t| t.to_string()).collect();
+            status_effects(&toks).iter().any(|(_, _, label)| *label == "No cover")
+        };
+        assert!(shown(&["row:back", "surrounded"]));
+        assert!(!shown(&["surrounded"]) && !shown(&["row:back"]));
+    }
+
     /// Every status icon we can show must carry a measured horizontal offset. These are
     /// Nerd Font icons in a monospace face: the ink is wider than the cell it advances, so
     /// flex centring alone leaves the glyph pushed right — the skull sat 1.35px off and the
@@ -4277,9 +4291,11 @@ mod pack_tests {
             "barrier:5".to_string(),
             "regen:3".to_string(),
             "evasion:20".to_string(),
+            "row:back".to_string(),
+            "surrounded".to_string(),
         ];
         let icons = status_effects(&all);
-        assert_eq!(icons.len(), 10, "every badge should be offered: {icons:?}");
+        assert_eq!(icons.len(), 11, "every badge should be offered: {icons:?}");
         for (glyph, _, label) in icons {
             let ink = status_icon_ink(glyph);
             assert!(
