@@ -766,6 +766,8 @@ pub struct CharacterFrames {
     /// `[dir]` → frames. Played once in battle via [`CharSprite::action`]; the
     /// overworld only uses `idle`/`walk`, so this may be empty.
     pub clips: std::collections::HashMap<String, [Vec<Handle<Image>>; 8]>,
+    /// Which of its pixels burn, for a creature that lights itself.
+    pub glow: Option<&'static crate::glow::Glow>,
 }
 
 /// Load a character's sprites from its asset folder. `base` is the character dir
@@ -792,6 +794,7 @@ pub fn load_character(
         idle,
         walk,
         clips: std::collections::HashMap::new(),
+        glow: None,
     }
 }
 
@@ -828,6 +831,7 @@ pub fn load_character_clips(
         idle,
         walk,
         clips: map,
+        glow: None,
     }
 }
 
@@ -872,6 +876,7 @@ pub fn load_creature_clips(
         idle,
         walk,
         clips: map,
+        glow: None,
     }
 }
 
@@ -963,6 +968,8 @@ pub fn animate_chars(
     look: Res<Look>,
     cam_q: Query<&GlobalTransform, With<Camera3d>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut masks: ResMut<crate::glow::GlowMasks>,
     mut q: Query<(&Transform, &mut CharSprite)>,
 ) {
     let dt = time.delta_secs();
@@ -1059,8 +1066,12 @@ pub fn animate_chars(
         // or not the frame moved. Measured while walking: 6 ms a frame of
         // `prepare_erased_assets<StandardMaterial>` on the render thread, which is the
         // frame's critical path.
+        let lit = match cs.frames.glow {
+            Some(glow) => masks.of(&tex, glow, &mut images),
+            None => tex.clone(),
+        };
         let moved = mats.get(&cs.mat).is_some_and(|m| {
-            m.base_color_texture.as_ref() != Some(&tex) || m.emissive_texture.as_ref() != Some(&tex)
+            m.base_color_texture.as_ref() != Some(&tex) || m.emissive_texture.as_ref() != Some(&lit)
         });
         // A condition rim is a copy of this sprite, so it wears this frame too — and it is
         // checked on its OWN material, because a rim spawned mid-walk starts on a stale
@@ -1087,8 +1098,8 @@ pub fn animate_chars(
             // paints the previous pose over the current one on every other frame and the
             // character judders. Set together, a frame can never be half-applied. Harmless
             // for sprites that never light up, whose `emissive` colour stays black.
-            m.base_color_texture = Some(tex.clone());
-            m.emissive_texture = Some(tex);
+            m.base_color_texture = Some(tex);
+            m.emissive_texture = Some(lit);
         }
     }
 }

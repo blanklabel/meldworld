@@ -2019,6 +2019,7 @@ fn stone_frames(assets: &AssetServer, stage: usize) -> crate::hd2d::CharacterFra
         idle: std::array::from_fn(|_| image.clone()),
         walk: std::array::from_fn(|_| Vec::new()),
         clips: HashMap::new(),
+        glow: None,
     }
 }
 

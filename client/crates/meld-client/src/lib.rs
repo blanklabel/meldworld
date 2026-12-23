@@ -10,6 +10,7 @@
 #![allow(clippy::type_complexity)]
 
 pub mod glass;
+pub mod glow;
 pub mod hd2d;
 pub mod net;
 
