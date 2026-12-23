@@ -1483,10 +1483,18 @@ pub(crate) fn battle_fit(battle: &BattleData) -> f32 {
         .collect();
     owners.sort_unstable();
     owners.dedup();
-    let parties = owners.len().max(1) as f32;
-    // +32% reach per extra party, capped so a full raid still frames tightly enough
-    // to read. A lone party keeps the original framing (1.0).
-    (1.0 + 0.32 * (parties - 1.0)).min(2.3)
+    fit_for(owners.len())
+}
+
+/// The fourth party stands behind the creatures, under the ally strip unless the view is
+/// pulled back further than one more party's worth.
+fn fit_for(parties: usize) -> f32 {
+    match parties {
+        0 | 1 => 1.0,
+        2 => 1.32,
+        3 => 1.64,
+        _ => 2.4,
+    }
 }
 
 /// Mouse-wheel / pinch zoom for the battle camera. It nudges `BattleCam::zoom` on top
