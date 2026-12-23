@@ -19268,9 +19268,11 @@ mod delve_tests {
         assert_eq!(pays(&w), before);
     }
 
-    /// What the first pack on `floor` of the Garden pays, its level and distance, and its
-    /// health, each of `times` it is met.
-    fn meet_again(floor: usize, level: i32, times: usize) -> Vec<((i64, i32, i64, i32), f64, i32)> {
+    /// A pack's XP, level, distance and head count to be paid for, its share and its health.
+    type Met = ((i64, i32, i64, i32), f64, i32);
+
+    /// The first pack on `floor` of the Garden, each of `times` it is met.
+    fn meet_again(floor: usize, level: i32, times: usize) -> Vec<Met> {
         let (mut w, key) = descend_into("sunken_garden");
         w.run.run_mut("p1").expect("run").hero_levels = vec![level; 4];
         let (x, y) = pack_on(&w, key, floor);
