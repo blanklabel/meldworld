@@ -303,17 +303,70 @@ pub(crate) enum PartyEdge {
 
 impl PartyEdge {
     /// World position + world-space facing (toward the centre) for hero `i` of `n`.
-    fn slot(self, i: usize, n: usize) -> (Vec3, Vec2) {
+    fn slot(self, i: usize, n: usize, stage: &Stage) -> (Vec3, Vec2) {
         // Fan `n` heroes evenly around the edge's midpoint.
         let s = (i as f32 - (n.max(1) as f32 - 1.0) * 0.5) * 2.4;
-        // Enemies knot around CZ; the allied parties ring them from each side.
-        const CZ: f32 = -1.4;
         match self {
-            PartyEdge::North => (Vec3::new(s, 0.0, -5.8), Vec2::new(0.0, 1.0)),
-            PartyEdge::West => (Vec3::new(-4.8, 0.0, CZ + s), Vec2::new(1.0, 0.0)),
-            PartyEdge::East => (Vec3::new(4.8, 0.0, CZ + s), Vec2::new(-1.0, 0.0)),
+            PartyEdge::North => (Vec3::new(s, 0.0, stage.north), Vec2::new(0.0, 1.0)),
+            PartyEdge::West => (Vec3::new(-stage.side, 0.0, stage.middle + s), Vec2::new(1.0, 0.0)),
+            PartyEdge::East => (Vec3::new(stage.side, 0.0, stage.middle + s), Vec2::new(-1.0, 0.0)),
         }
     }
+}
+
+/// Where everyone stands, and how far back the camera is to see them, by how many parties are
+/// in the fight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Stage {
+    /// The front rank of the player's own party; the back rank is `behind` further.
+    south: f32,
+    behind: f32,
+    north: f32,
+    side: f32,
+    /// The creatures' front rank, or the middle of both ranks when every edge is taken.
+    middle: f32,
+    centred: bool,
+    foe: f32,
+    gap: f32,
+    camera: f32,
+    aim: f32,
+}
+
+fn stage_for(parties: usize) -> Stage {
+    let duel = Stage {
+        south: 2.7,
+        behind: 1.0,
+        north: -5.8,
+        side: 4.8,
+        middle: -4.5,
+        centred: false,
+        foe: 2.5,
+        gap: 3.0,
+        camera: 1.0,
+        aim: 0.4,
+    };
+    match parties {
+        0 | 1 => duel,
+        2 | 3 => Stage { middle: -1.4, foe: 1.9, gap: 2.0, camera: if parties == 2 { 1.32 } else { 1.64 }, ..duel },
+        _ => Stage {
+            south: 5.0,
+            behind: 0.7,
+            north: -7.6,
+            side: 7.0,
+            middle: -1.3,
+            centred: true,
+            foe: 2.2,
+            gap: 2.3,
+            camera: 2.2,
+            aim: -1.6,
+        },
+    }
+}
+
+fn parties_in(battle: &BattleData) -> usize {
+    let owners: HashSet<&str> =
+        battle.combatants.iter().filter(|c| c.is_player).filter_map(|c| c.player_id.as_deref()).collect();
+    owners.len()
 }
 
 /// Spawn one hero billboard at `root` facing `facing` (idle sprite chosen from that
@@ -817,7 +870,7 @@ pub(crate) fn sync_battle_actors(
             allies.entry(owner).or_default().push(c);
         }
     }
-    let surrounded = !ally_order.is_empty();
+    let stage = stage_for(parties_in(&battle));
 
     // My party fans across the foreground so ALL FOUR read clearly (not two hidden
     // behind two): laid out in party order along a shallow arc facing north, with
@@ -835,7 +888,7 @@ pub(crate) fn sync_battle_actors(
         // — matching the combat semantics (back row is targeted less / takes less).
         // The up-screen row is the one cropped to a bust so it tucks behind cleanly.
         let x = (i as f32 - (n - 1.0) * 0.5) * 2.7;
-        let z = if back { 3.7 } else { 2.7 };
+        let z = stage.south + if back { stage.behind } else { 0.0 };
         // Full sprites for everyone: the head→torso "bust" crop dropped the legs +
         // shadow, so cropped heroes read as floating torsos ("hovering"). Render
         // the whole body grounded instead.
@@ -847,18 +900,13 @@ pub(crate) fn sync_battle_actors(
         let edge = edges[gi.min(edges.len() - 1)];
         let heroes = &allies[owner];
         for (i, c) in heroes.iter().enumerate() {
-            let (root, facing) = edge.slot(i, heroes.len());
+            let (root, facing) = edge.slot(i, heroes.len(), &stage);
             spawn_hero_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), &battle, c, root, facing, false);
         }
     }
     // Enemies cluster in the centre; a solo fight keeps the classic far-line framing,
     // a surrounded one pulls them in tight and shrinks them. Kept modest so they read
     // as foes without dwarfing the party (they used to tower over the heroes).
-    let (h, gap, cz) = if surrounded {
-        (1.9, 2.0, -1.4)
-    } else {
-        (2.5, 3.0, -4.5)
-    };
     // TWO RANKS, from the server's own `row:back` — the same flag the party strip reads
     // for heroes. Laid out as ranks rather than one line for the reason every game that
     // fields packs this size does it: five abreast already spans the screen, and ten in a
@@ -867,13 +915,16 @@ pub(crate) fn sync_battle_actors(
         enemies.iter().map(|c| c.statuses.iter().any(|s| s == "row:back")).collect();
     let (front_n, back_n) =
         (rear.iter().filter(|b| !**b).count(), rear.iter().filter(|b| **b).count());
+    let (h, gap) = (stage.foe, stage.gap);
+    let deep = gap * 0.9;
+    let cz = stage.middle + if stage.centred && back_n > 0 { deep * 0.5 } else { 0.0 };
     let (mut fi, mut bi) = (0usize, 0usize);
     for (i, c) in enemies.iter().enumerate() {
         // The back rank sits deeper and is inset half a gap, so it reads as *behind* the
         // front rather than as a second unrelated line.
         let (n, idx, z_off, inset) = if rear[i] {
             bi += 1;
-            (back_n, bi - 1, -gap * 0.9, 0.5)
+            (back_n, bi - 1, -deep, 0.5)
         } else {
             fi += 1;
             (front_n, fi - 1, 0.0, 0.0)
@@ -1475,26 +1526,7 @@ impl Default for BattleCam {
 /// as extra co-op parties join (each lines up on its own edge, so the arena only fits
 /// from farther out). Multiplied by the player's manual `BattleCam::zoom`.
 pub(crate) fn battle_fit(battle: &BattleData) -> f32 {
-    let mut owners: Vec<&str> = battle
-        .combatants
-        .iter()
-        .filter(|c| c.is_player)
-        .filter_map(|c| c.player_id.as_deref())
-        .collect();
-    owners.sort_unstable();
-    owners.dedup();
-    fit_for(owners.len())
-}
-
-/// The fourth party stands behind the creatures, under the ally strip unless the view is
-/// pulled back further than one more party's worth.
-fn fit_for(parties: usize) -> f32 {
-    match parties {
-        0 | 1 => 1.0,
-        2 => 1.32,
-        3 => 1.64,
-        _ => 2.4,
-    }
+    stage_for(parties_in(battle)).camera
 }
 
 /// Mouse-wheel / pinch zoom for the battle camera. It nudges `BattleCam::zoom` on top
@@ -1557,7 +1589,7 @@ pub(crate) fn battle_camera(
         // FRONT and the front had nowhere to go. Aiming nearer the party lifts the whole
         // formation; the extra height and distance keep the creature line in frame.
         *t = Transform::from_translation(Vec3::new(0.0, 9.4, 12.1) * dist)
-            .looking_at(Vec3::new(0.0, 0.9, 0.4), Vec3::Y);
+            .looking_at(Vec3::new(0.0, 0.9, stage_for(parties_in(&battle)).aim), Vec3::Y);
         // A HEAVY BLOW MOVES THE WHOLE FRAME. Applied AFTER `looking_at` and to the
         // translation only, so the camera is displaced rather than re-aimed — rotating it
         // swings the whole arena and reads as the world moving, not as an impact.
@@ -4882,6 +4914,32 @@ mod opening_card_tests {
             z < 100,
             "the card would cover the loot report, which is drawn at 100 (`overlays.rs`)"
         );
+    }
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+    use crate::delve_arena::{BACK, FRONT, HALF};
+
+    #[test]
+    fn four_parties_stand_all_round_the_creatures() {
+        let s = stage_for(4);
+        assert!(((s.south + s.north) * 0.5 - s.middle).abs() < 0.05, "the creatures are not midway");
+        let reach = [s.south - s.middle, s.middle - s.north, s.side];
+        assert!(reach.iter().all(|r| (r - reach[0]).abs() < 1.0), "{reach:?}");
+        assert!(s.south > stage_for(3).south && s.camera > stage_for(3).camera);
+    }
+
+    #[test]
+    fn everyone_stands_inside_the_room() {
+        // The outer edge of the command wheel round whoever is choosing.
+        const WHEEL: f32 = 2.05;
+        for parties in 1..=4 {
+            let s = stage_for(parties);
+            assert!(s.south + s.behind + WHEEL <= FRONT as f32, "{parties}");
+            assert!(s.north - 1.0 >= BACK as f32 && s.side + 1.0 <= HALF as f32, "{parties}");
+        }
     }
 }
 
