@@ -794,6 +794,15 @@ mod tests {
     /// armour weights obey (`every_armor_weight_is_a_trade`) — this is the creature half of
     /// the symmetry.
     #[test]
+    fn slimes_drink_in_the_acid_mist() {
+        let mist = meld_proto::rooms::room(meld_proto::rooms::ACID_MIST).unwrap().element;
+        for kind in ["verdant_ooze", "bog_ooze"] {
+            let by = creature_damage_modifiers(kind).into_iter().find(|(ty, _)| *ty == mist);
+            assert!(by.is_some_and(|(_, m)| m < 0.0), "{kind} is hurt by its own element: {by:?}");
+        }
+    }
+
+    #[test]
     fn a_body_is_a_trade() {
         for b in [Body::Rigid, Body::Plated, Body::Hide, Body::Soft, Body::Amorphous] {
             let p = body_profile(b);

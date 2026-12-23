@@ -1666,13 +1666,18 @@ fn name_heroes(
 }
 
 /// Every patch of mist on a delve floor (DG-55): where it lies and which pack it lies round.
+/// `MELD_MIST=1` (DEV/QA) lays it round every pack.
 fn mists_on(d: &meld_dungeon_run::DungeonInstance, floor: usize, balance: &Balance) -> Vec<(String, Position)> {
     let element = meld_proto::rooms::room(meld_proto::rooms::ACID_MIST).map(|r| r.element);
     let drinks = |kind: &str| {
         meld_world::abilities::creature_damage_modifiers(kind).iter().any(|(ty, m)| Some(*ty) == element && *m < 0.0)
     };
     let def = d.def();
+    let everywhere = std::env::var("MELD_MIST").is_ok();
     d.mists(floor, |id| {
+        if everywhere {
+            return 1.0;
+        }
         let n = match def.objects.get(id) {
             Some(ObjectKind::Spawn { count }) => (*count).max(1) as usize,
             _ => 0,
@@ -1711,6 +1716,7 @@ fn resolved_msg(battle_id: &str, res: &meld_battle::Resolution) -> wb::ActionRes
         flee_success: res.flee_success,
         callout_text: res.callout_text.clone(),
         damage_type: res.damage_type,
+        ability: res.ability.clone(),
         effects: effects_on_wire(&res.effects),
     }
 }

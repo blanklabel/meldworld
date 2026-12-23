@@ -160,6 +160,9 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
         ServerMsg::ActionResolved { actor, action, damage_type, effects, .. } => {
             resolved(battle, actor, action, *damage_type, effects, sfx)
         }
+        ServerMsg::RoomPulse { room, effects } => {
+            resolved(battle, "", "", meld_proto::rooms::room(room).map(|r| r.element), effects, sfx)
+        }
         ServerMsg::BattleEnded { outcome, chits, gear_drops, .. } => match outcome.as_str() {
             "victory" => {
                 sfx.play(Cue::Victory);
@@ -695,7 +698,7 @@ mod tests {
     }
 
     fn act(battle: &BattleData, actor: &str, action: &str, ty: Option<DamageType>, effects: Vec<HitEffect>) -> Sfx {
-        let msg = ServerMsg::ActionResolved { actor: actor.into(), action: action.into(), callout: None, damage_type: ty, effects };
+        let msg = ServerMsg::ActionResolved { actor: actor.into(), action: action.into(), callout: None, damage_type: ty, ability: None, effects };
         let mut sfx = Sfx::default();
         heard(&msg, battle, &CraftData::default(), 0.0, &mut Ears::default(), &mut sfx);
         sfx

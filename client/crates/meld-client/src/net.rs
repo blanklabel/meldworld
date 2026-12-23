@@ -200,6 +200,22 @@ pub enum EntityKind {
     Trap,
     /// A delve shop's vendor (DG-33). Press [E] to trade.
     Vendor,
+    /// Ground that strikes everyone who fights on it (DG-55). `monster_kind` is a key of
+    /// `meld_proto::rooms`, `radius` how far it reaches.
+    Mist,
+}
+
+fn hit_effect(e: wb::Effect) -> HitEffect {
+    let word = |v: serde_json::Result<serde_json::Value>| v.ok().and_then(|v| v.as_str().map(String::from));
+    HitEffect {
+        target: e.target_id,
+        kind: word(serde_json::to_value(e.kind)).unwrap_or_default(),
+        crit: e.status.as_deref() == Some("crit"),
+        amount: e.amount,
+        hp_after: e.hp_after,
+        modifier: e.modifier_flag.and_then(|m| word(serde_json::to_value(m))),
+        status: e.status,
+    }
 }
 
 /// A dynamic overworld entity.
@@ -849,7 +865,11 @@ pub enum ServerMsg {
         /// SAY so — an ambush costs the party a round and is the one opening they most
         /// need told.
         opening: String,
+        /// The key of the room it is fought in, if that room takes a side (DG-55).
+        room: Option<String>,
     },
+    /// The room struck everyone (DG-55).
+    RoomPulse { room: String, effects: Vec<HitEffect> },
     TurnReady { combatant_id: String },
     /// An action resolved — drives hit feedback (floating numbers + flash).
     ActionResolved {
@@ -861,6 +881,7 @@ pub enum ServerMsg {
         /// What the blow was made of, so the arena can draw the right thing at the
         /// right target (`battle_fx`). `None` when the action dealt no damage.
         damage_type: Option<meld_proto::enums::DamageType>,
+        ability: Option<String>,
         effects: Vec<HitEffect>,
     },
     /// A monster shouted a telegraphed ability and is channeling it — show a
@@ -2572,6 +2593,12 @@ impl Inner {
                     Some("portal") => (EntityKind::Portal, None, None),
                     Some("stair") => (EntityKind::Stair, None, None),
                     Some("vendor") => (EntityKind::Vendor, None, None),
+                    Some(s) if s.starts_with("mist:") => {
+                        let rest = &s["mist:".len()..];
+                        let (room, r) = rest.rsplit_once(':').unwrap_or((rest, "0"));
+                        radius = r.parse().unwrap_or(0.0);
+                        (EntityKind::Mist, Some(room.to_string()), None)
+                    }
                     Some(s) if s.starts_with("trap:") => {
                         let mut parts = s["trap:".len()..].split(':');
                         let kind = parts.next().unwrap_or_default().to_string();
@@ -3421,6 +3448,7 @@ impl Inner {
                         monster_combatant,
                         spectating: b.spectating,
                         opening: b.opening.clone(),
+                        room: b.room,
                     });
                 }
             }
@@ -3436,30 +3464,7 @@ impl Inner {
                         .ok()
                         .and_then(|v| v.as_str().map(String::from))
                         .unwrap_or_default();
-                    let effects = r
-                        .effects
-                        .into_iter()
-                        .map(|e| {
-                            let kind = serde_json::to_value(e.kind)
-                                .ok()
-                                .and_then(|v| v.as_str().map(String::from))
-                                .unwrap_or_default();
-                            let modifier = e.modifier_flag.and_then(|m| {
-                                serde_json::to_value(m)
-                                    .ok()
-                                    .and_then(|v| v.as_str().map(String::from))
-                            });
-                            HitEffect {
-                                target: e.target_id,
-                                kind,
-                                crit: e.status.as_deref() == Some("crit"),
-                                amount: e.amount,
-                                hp_after: e.hp_after,
-                                modifier,
-                                status: e.status,
-                            }
-                        })
-                        .collect();
+                    let effects = r.effects.into_iter().map(hit_effect).collect();
                     self.out.push_back(ServerMsg::ActionResolved {
                         actor: r.actor_id,
                         action,
@@ -3467,8 +3472,15 @@ impl Inner {
                             (r.flee_success == Some(false)).then(|| "BLOCKED!".to_string())
                         }),
                         damage_type: r.damage_type,
+                        ability: r.ability,
                         effects,
                     });
+                }
+            }
+            "battle.room_pulse" => {
+                if let Ok(p) = serde_json::from_value::<wb::RoomPulse>(raw.payload) {
+                    let effects = p.effects.into_iter().map(hit_effect).collect();
+                    self.out.push_back(ServerMsg::RoomPulse { room: p.room, effects });
                 }
             }
             "battle.telegraph_started" => {

@@ -267,6 +267,8 @@ pub(crate) struct BattleFx {
     /// runs off an incoming message and has no access to the arena's transforms, and a
     /// death has to be drawn where the BODY is.
     pub(crate) deaths: Vec<String>,
+    /// Hero abilities that resolved this frame, drained by [`crate::ability_scene`].
+    pub(crate) called: Vec<crate::ability_scene::Called>,
     /// Bodies struck this frame as `(id, was it a crit)`, drained by [`spawn_hit_sparks`].
     pub(crate) sparks: Vec<(String, bool)>,
     /// ONE unit quad, shared by every burst ever spawned, sized through the transform.
@@ -620,6 +622,7 @@ pub(crate) fn reset_battle_fx(mut fx: ResMut<BattleFx>) {
     // NEXT fight drew, over a body that is not there — the same trap as `queue` above.
     fx.deaths.clear();
     fx.sparks.clear();
+    fx.called.clear();
     fx.seed = 0;
     // A shake left running would follow the camera onto the overworld, where nothing is
     // hitting anybody.

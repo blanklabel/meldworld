@@ -898,6 +898,8 @@ pub struct Resolution {
     /// the client wants one effect to play; a mixed-element ability would need this to
     /// become a list before it could be drawn honestly.
     pub damage_type: Option<DamageType>,
+    /// The hero ability this was, by its registry key. For a Psyker, only the turn it is cast.
+    pub ability: Option<String>,
     pub effects: Vec<ResolvedEffect>,
 }
 
@@ -2465,7 +2467,7 @@ impl Battle {
         effects.extend(self.gain_adrenaline(actor_i));
         self.fighters[actor_i].defending = false;
         self.reset_gauge(actor_i);
-        Ok(Resolution { damage_type: None, callout_text: None,
+        Ok(Resolution { ability: None, damage_type: None, callout_text: None,
             action_id,
             actor_id: self.fighters[actor_i].combatant_id.clone(),
             action: BattleActionKind::Attack,
@@ -3603,12 +3605,13 @@ impl Battle {
         skill_kind: Option<&str>,
         action_id: Option<Id>,
     ) -> Result<Resolution, Reject> {
-        let out = self.resolve_skill_inner(actor_i, target_id, skill_kind, action_id);
+        let mut out = self.resolve_skill_inner(actor_i, target_id, skill_kind, action_id);
         // SPEND the once-a-fight call here, centrally, and only if it actually resolved.
         // Each arm used to push its own key, which is a list a new once-per-battle
         // ability falls off — and the failure is that the ability is simply infinite.
-        if out.is_ok() {
+        if let Ok(res) = &mut out {
             if let Some(k) = skill_kind {
+                res.ability = Some(k.to_string());
                 if meld_proto::skills::is_once_per_battle(k)
                     && !self.fighters[actor_i].once_spent.iter().any(|s| s == k)
                 {
@@ -3945,7 +3948,7 @@ impl Battle {
         } else {
             self.reset_gauge(actor_i);
         }
-        Resolution { damage_type: None, callout_text: None,
+        Resolution { ability: cast_landed.then(|| arg.to_string()), damage_type: None, callout_text: None,
             action_id,
             actor_id: self.fighters[actor_i].combatant_id.clone(),
             action: BattleActionKind::Skill,
@@ -5116,7 +5119,7 @@ impl Battle {
         action_id: Option<Id>,
         effects: Vec<ResolvedEffect>,
     ) -> Resolution {
-        Resolution { damage_type: None, callout_text: None,
+        Resolution { ability: None, damage_type: None, callout_text: None,
             action_id,
             actor_id: self.fighters[actor_i].combatant_id.clone(),
             action,
@@ -5133,7 +5136,7 @@ impl Battle {
         // turn's guard cleared by the very call that spends the turn it was bought with.
         self.fighters[actor_i].braced = true;
         self.fighters[actor_i].counter_ready = true;
-        Resolution { damage_type: None, callout_text: None,
+        Resolution { ability: None, damage_type: None, callout_text: None,
             action_id,
             actor_id: self.fighters[actor_i].combatant_id.clone(),
             action: BattleActionKind::Defend,
@@ -5168,7 +5171,7 @@ impl Battle {
                 }
             }
         }
-        Resolution { damage_type: None, callout_text: None,
+        Resolution { ability: None, damage_type: None, callout_text: None,
             action_id,
             actor_id: self.fighters[actor_i].combatant_id.clone(),
             action: BattleActionKind::Flee,
@@ -5217,7 +5220,7 @@ impl Battle {
             if low && f.max_hp > 0 {
                 self.fighters[actor_i].alive = false; // leaves the field
                 self.reset_gauge(actor_i);
-                return Some(Resolution { damage_type: None, callout_text: None,
+                return Some(Resolution { ability: None, damage_type: None, callout_text: None,
                     action_id: None,
                     actor_id: self.fighters[actor_i].combatant_id.clone(),
                     action: BattleActionKind::Flee,
@@ -5250,7 +5253,7 @@ impl Battle {
             // Reported, not resolved: the engine has no overworld. Whoever is close
             // enough arrives through `join`, the raid-merge door.
             self.pending_events.push(Event::Howled { combatant_id: id.clone() });
-            return Some(Resolution { damage_type: None,
+            return Some(Resolution { ability: None, damage_type: None,
                 // Shouted for the same reason a gang-up mark is: creatures appearing
                 // mid-fight with no explanation reads as the game cheating.
                 callout_text: Some("A CALL GOES UP FOR THE PACK!".to_string()),
@@ -5290,7 +5293,7 @@ impl Battle {
             }
         };
         self.reset_gauge(actor_i);
-        Some(Resolution { damage_type: None,
+        Some(Resolution { ability: None, damage_type: None,
             // A pack converging on your healer with no explanation reads as the game
             // cheating, so the mark is shouted on the turn it is set or moved — the same
             // bubble a telegraphed ability uses.
@@ -5573,7 +5576,7 @@ impl Battle {
             }
         }
         self.reset_gauge(actor_i);
-        Resolution { damage_type: None,
+        Resolution { ability: None, damage_type: None,
             action_id: None,
             actor_id: self.fighters[actor_i].combatant_id.clone(),
             action: BattleActionKind::Skill,
@@ -6142,7 +6145,7 @@ impl Battle {
     /// Consuming it is also the right *look*: a poison tick drawing a small poison puff
     /// over the victim is exactly the feedback a condition ticking should give.
     fn upkeep_only(&mut self, actor_i: usize, effects: Vec<ResolvedEffect>) -> Resolution {
-        Resolution { damage_type: self.last_damage_type.take(),
+        Resolution { ability: None, damage_type: self.last_damage_type.take(),
             action_id: None,
             actor_id: self.fighters[actor_i].combatant_id.clone(),
             action: BattleActionKind::Defend,
@@ -6232,7 +6235,7 @@ impl Battle {
             hp_after: self.fighters[i].hp,
         };
         self.reset_gauge(i);
-        Resolution { damage_type: None,
+        Resolution { ability: None, damage_type: None,
             action_id: None,
             actor_id: self.fighters[i].combatant_id.clone(),
             action: BattleActionKind::Defend,
@@ -8036,6 +8039,36 @@ mod tests {
 
     /// `Now` is once per fight, refused on the second ask by the server rather than only
     /// greyed out by the client.
+    #[test]
+    fn a_resolution_names_the_ability_only_when_one_landed() {
+        let b = balance();
+        let named = |battle: &mut Battle, who: &str, n: u32, kind: BattleActionKind, skill: Option<&str>| {
+            let i = battle.idx(who).unwrap();
+            (battle.fighters[i].gauge, battle.fighters[i].awaiting) = (1.0, true);
+            let events = battle
+                .submit(who, format!("op{n}"), kind, Some(vec!["m1".into()]), skill.map(str::to_string), None)
+                .expect("it resolves");
+            events.into_iter().find_map(|e| match e {
+                Event::Resolved(r) if r.actor_id == who => Some(r.ability),
+                _ => None,
+            })
+        };
+        let mut battle = Battle::new(
+            "b".into(),
+            EncounterClass::Standard,
+            vec![classed(player("scout", 10), "explorer"), psyker("p", 400, 50, 5)],
+            vec![monster("m1", 100_000, 1)],
+            &b,
+            7,
+        );
+        battle.skip_opening();
+        let skill = BattleActionKind::Skill;
+        assert_eq!(named(&mut battle, "scout", 1, BattleActionKind::Attack, None), Some(None));
+        assert_eq!(named(&mut battle, "scout", 2, skill, Some("trailblaze")), Some(Some("trailblaze".into())));
+        assert_eq!(named(&mut battle, "p", 3, skill, Some("cast:gravity_well")), Some(Some("gravity_well".into())));
+        assert_eq!(named(&mut battle, "p", 4, skill, Some("hold")), Some(None), "a held Focus is not cast again");
+    }
+
     #[test]
     fn now_can_be_called_once_a_battle_and_then_refused() {
         let b = Balance::load_default().unwrap();

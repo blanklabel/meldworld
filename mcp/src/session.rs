@@ -991,6 +991,19 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             "\"{}\" — something is charging",
             p["callout_text"].as_str().unwrap_or("")
         )),
+        "battle.room_pulse" => {
+            if let Some(b) = s.battle.as_mut() {
+                for e in p["effects"].as_array().unwrap_or(&empty) {
+                    let tid = e["target_id"].as_str().unwrap_or_default();
+                    if let Some(c) = b.combatants.iter_mut().find(|c| c.id == tid) {
+                        c.hp = e["hp_after"].as_i64().unwrap_or(c.hp as i64) as i32;
+                    }
+                }
+                b.prune_ready();
+            }
+            let line = describe_action(s, p, "", false);
+            s.note(format!("the room ({}) strikes: {line}", p["room"].as_str().unwrap_or("?")));
+        }
         "battle.action_resolved" => {
             let actor = p["actor_id"].as_str().unwrap_or_default().to_string();
             let auto = p["auto"].as_bool().unwrap_or(false);

@@ -215,6 +215,11 @@ pub(crate) fn arena_flag() -> Option<String> {
     std::env::var("MELD_ARENA").ok().filter(|t| !t.is_empty())
 }
 
+/// `MELD_ROOM=<key of meld_proto::rooms>`: the battle mockup is fought in that room.
+pub(crate) fn room_flag() -> Option<&'static meld_proto::rooms::RoomDef> {
+    meld_proto::rooms::room(&std::env::var("MELD_ROOM").ok()?)
+}
+
 /// `MELD_DOWN=1`: a hero of the battle mockup lies knocked out.
 pub(crate) fn downed_hero_flag() -> bool {
     std::env::var("MELD_DOWN").is_ok()
@@ -274,6 +279,18 @@ pub(crate) fn words_flag() -> Option<String> {
         .and_then(|dir| std::fs::read_to_string(format!("{dir}/meld-words")).ok());
     asked
         .or_else(|| std::env::var("MELD_WORDS").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// DEV/QA `MELD_ABILITY=<key>[@<seconds>]`, or `all`: play hero abilities in the battle mockup. `@`
+/// holds one moment. A `meld-ability` file in `MELD_SHOT_CHANNEL` overrides it live.
+pub(crate) fn ability_flag() -> Option<String> {
+    let asked = std::env::var("MELD_SHOT_CHANNEL")
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(format!("{dir}/meld-ability")).ok());
+    asked
+        .or_else(|| std::env::var("MELD_ABILITY").ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
 }

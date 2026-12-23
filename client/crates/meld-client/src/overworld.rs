@@ -2366,6 +2366,7 @@ pub(crate) fn sync_overworld_sprites(
             // Chests are static and change look when opened — a dedicated
             // reconciler (`sync_chests`) owns them, not the generic sprite path.
             EntityKind::Chest => {}
+            EntityKind::Mist => {}
             EntityKind::Station => {
                 // A field forge someone raised. Warm-lit with the portal's ground ring,
                 // because it has to read as "a thing that is HERE now" against terrain

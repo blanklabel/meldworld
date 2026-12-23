@@ -15,8 +15,8 @@ use crate::BattleData;
 const TALL: f32 = 2.6;
 /// The wall behind the camera, low enough to see over when it pulls back.
 const LOW: f32 = 0.55;
-const BACK: i32 = -9;
-const FRONT: i32 = 8;
+pub(crate) const BACK: i32 = -9;
+pub(crate) const FRONT: i32 = 8;
 const HALF: i32 = 10;
 /// Past anything the camera sees with every party joined and the zoom right out.
 const ROCK: f32 = 260.0;
@@ -27,8 +27,8 @@ const GRIME_LIFT: f32 = 0.012;
 #[derive(Component)]
 pub(crate) struct Arena {
     theme: String,
-    fight: u32,
-    half: i32,
+    pub(crate) fight: u32,
+    pub(crate) half: i32,
 }
 
 #[derive(Component)]

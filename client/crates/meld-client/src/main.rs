@@ -39,6 +39,7 @@ mod ambient; // client-side decorative life: world-snapped grass scatter + biome
 mod builder;
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
 mod boss_glyphs; // generated: the boss words' letter widths
+mod ability_scene;
 mod boss_scene;
 mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
@@ -53,6 +54,7 @@ mod delve_shop; // DG-33: a delve shop floor's vendor
 mod delve_air; // DG-53: dust, embers and each theme's motes
 mod delve_grime; // DG-53: webs, growth, cracks and bones
 mod delve_arena; // DG-54: the room a fight in a delve happens in
+mod mist; // DG-55: ground that strikes everyone who fights on it
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
@@ -385,6 +387,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<portal_fx::RiftMat>::default())
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
+        .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -397,6 +400,7 @@ fn main() {
         .insert_resource(bevy::light::PointLightShadowMap { size: 512 })
         .init_resource::<battle_fx::BattleFx>()
         .init_resource::<boss_words::BossWords>()
+        .init_resource::<ability_scene::Looks>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
         .init_resource::<battle_fx::StateFx>()
@@ -426,6 +430,7 @@ fn main() {
         .init_resource::<delve_fog::FogOfWar>()
         .init_resource::<delve_walls::WallKit>()
         .init_resource::<delve_grime::GrimeKit>()
+        .init_resource::<mist::MistKit>()
         .init_resource::<MoveClock>()
         .init_resource::<Predict>()
         .init_resource::<LoginFocus>()
@@ -707,6 +712,7 @@ fn main() {
                     despawn::<delve_walls::TorchLight>,
                     despawn::<delve_air::Mote>,
                     despawn::<delve_grime::FloorGrime>,
+                    despawn::<mist::Mist>,
                 ),
                 despawn::<ChestEntity>,
                 despawn::<LootReportRoot>,
@@ -889,6 +895,7 @@ fn main() {
                         delve_walls::burn_torches,
                         delve_air::drift_motes,
                         delve_grime::litter,
+                        mist::lie,
                     )
                         .chain(),
                     portal_fx::drive,
@@ -966,7 +973,13 @@ fn main() {
         .add_systems(
             OnExit(Screen::Battle),
             (
-                (despawn::<BattleScene>, despawn::<delve_arena::Arena>, despawn::<delve_air::Mote>),
+                (
+                    despawn::<BattleScene>,
+                    despawn::<delve_arena::Arena>,
+                    despawn::<delve_air::Mote>,
+                    despawn::<mist::Mist>,
+                    despawn::<mist::Warning>,
+                ),
                 despawn::<AllyPartyStrips>,
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
@@ -1059,7 +1072,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            (delve_arena::raise, delve_arena::live)
+            (delve_arena::raise, delve_arena::live, mist::fill_arena, mist::warn)
                 .chain()
                 .before(hd2d::BillboardSet)
                 .after(battle_camera)
@@ -1098,6 +1111,9 @@ fn main() {
                 boss_words::tend_headstones,
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
+                mocks::mock_ability,
+                ability_scene::drive_ability_scene,
+                ability_scene::drive_ability_name,
             )
                 .chain()
                 .after(battle_camera)
@@ -1109,8 +1125,15 @@ fn main() {
             OnExit(Screen::Battle),
             (despawn::<boss_words::WordsPage>, boss_words::reset_boss_words, boss_scene::clear_boss_scene),
         )
-        .add_systems(Update, boss_scene::warm_boss_scene.run_if(in_state(Screen::Join)))
-        .add_systems(OnExit(Screen::Join), boss_scene::clear_boss_scene)
+        .add_systems(
+            OnExit(Screen::Battle),
+            (despawn::<ability_scene::NamePage>, ability_scene::clear_ability_scene),
+        )
+        .add_systems(
+            Update,
+            (boss_scene::warm_boss_scene, ability_scene::warm_ability_scene).run_if(in_state(Screen::Join)),
+        )
+        .add_systems(OnExit(Screen::Join), (boss_scene::clear_boss_scene, ability_scene::clear_ability_scene))
         // The orders arced around the acting hero (`battle_radial`). Its own call for the same
         // reason `battle_fx` and `turn_order` have one: the Battle tuple above is already
         // nested once to stay under Bevy's arity cap, and overflowing it produces a wall of
@@ -1935,6 +1958,9 @@ struct BattleData {
     /// exact special-ability clip (backstab vs frenzy, …) to play.
     last_skill: HashMap<String, String>,
     trial_news: Vec<trial_feed::Said>,
+    /// The room it is fought in, if that room strikes everyone (DG-55), and how often it has.
+    room: Option<&'static meld_proto::rooms::RoomDef>,
+    room_beats: u32,
     /// This fight is being WATCHED, not fought (`SOC-3`). No command menu, no target
     /// picker, no loot report: every one of those is an answer to "what do I do", and a
     /// watcher's answer is "nothing, that is the point".

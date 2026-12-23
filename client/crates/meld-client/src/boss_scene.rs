@@ -27,12 +27,16 @@ pub(crate) struct BossScene {
     more: Vec4,
 }
 
+/// So that a hero's ability is always drawn over the move and never under it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct BossPass;
+
 impl FullscreenMaterial for BossScene {
     fn fragment_shader() -> ShaderRef {
         "shaders/boss_scene.wesl".into()
     }
     fn schedule_configs(system: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
-        system.in_set(Core3dSystems::MainPass).after(main_opaque_pass_3d).before(main_transparent_pass_3d)
+        system.in_set(Core3dSystems::MainPass).in_set(BossPass).after(main_opaque_pass_3d).before(main_transparent_pass_3d)
     }
 }
 

@@ -103,6 +103,7 @@ fn main() {
                     combatants,
                     spectating: _,
                     opening: _,
+                    room: _,
                 } => {
                     in_battle = true;
                     battle_id = b;
@@ -167,6 +168,7 @@ fn main() {
                 | ServerMsg::Snapshot { .. }
                 | ServerMsg::CombatantsJoined { .. }
                 | ServerMsg::ActionResolved { .. }
+                | ServerMsg::RoomPulse { .. }
                 | ServerMsg::Telegraph { .. }
                 | ServerMsg::ChannelStarted { .. }
                 | ServerMsg::ChannelInterrupted

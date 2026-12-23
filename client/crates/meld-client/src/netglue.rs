@@ -473,7 +473,10 @@ pub(crate) fn pump_net(
                 monster_combatant,
                 spectating,
                 opening,
+                room,
             } => {
+                battle.room = room.as_deref().and_then(meld_proto::rooms::room);
+                battle.room_beats = 0;
                 battle.battle_id = battle_id;
                 battle.your_ids = your_combatant_ids;
                 battle.monster_combatant = monster_combatant;
@@ -561,11 +564,26 @@ pub(crate) fn pump_net(
                 }
                 hitfx.act_clip.insert(combatant_id, "attack".to_string());
             }
+            ServerMsg::RoomPulse { effects, .. } => {
+                battle.room_beats += 1;
+                for e in effects {
+                    if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == e.target) {
+                        c.hp = e.hp_after;
+                    }
+                    if crate::battle_fx::is_enemy_death(&e.kind, &e.target, &battle.combatants)
+                        && !battle_fx.deaths.contains(&e.target)
+                    {
+                        battle_fx.deaths.push(e.target.clone());
+                    }
+                    push_hit_fx(&mut hitfx, &e, true);
+                }
+            }
             ServerMsg::ActionResolved {
                 actor,
                 action,
                 callout,
                 damage_type,
+                ability,
                 effects,
             } => {
                 // ⚠️ THE WIND-UP ENDS WHEN THE CAST LANDS. A TELEGRAPHED ability resolves
@@ -593,6 +611,10 @@ pub(crate) fn pump_net(
                 // threat-sight (spec §6): unlocked when the party's Psyker perk
                 // is live, plain numbers otherwise.
                 let show_elements = perks.0.hunter_threat > 0;
+                if let Some(ability) = ability {
+                    let touched = effects.iter().map(|e| e.target.clone()).collect();
+                    battle_fx.called.push(crate::ability_scene::Called { ability, actor: actor.clone(), touched });
+                }
                 let mut did_damage = false;
                 // Who the blow actually landed on, and how hard relative to their own
                 // pool — `battle_fx` sizes its burst off that, so a scratch and an
