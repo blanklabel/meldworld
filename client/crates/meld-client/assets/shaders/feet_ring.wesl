@@ -67,6 +67,9 @@ fn wave_at(i: i32) -> f32 {
     return q.w;
 }
 
+// Alpha `boss_scene.wesl` reads as "leave this pixel alone": health keeps its colour under any look.
+const KEEP: f32 = 2.0;
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fill = clamp(ring.params.x, 0.0, 1.0);
@@ -117,7 +120,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The rim is the brightest thing on empty glass: with nothing inside to carry light,
         // the silhouette IS the read.
         let lit = mix(glass, vec3<f32>(0.62, 0.71, 0.86), sheen * 0.55 + climb * 0.18);
-        return vec4<f32>(mix(lit, ember, flame), 1.0);
+        return vec4<f32>(mix(lit, ember, flame), KEEP);
     }
 
     let green = 1.0 - smoothstep(fill - BLEND, fill + BLEND, d);
@@ -165,5 +168,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = mix(col, mix(col, vec3<f32>(1.0, 0.97, 0.86), 0.85), spark * 0.7);
     }
 
-    return vec4<f32>(mix(col, ember, flame), 1.0);
+    return vec4<f32>(mix(col, ember, flame), KEEP);
 }

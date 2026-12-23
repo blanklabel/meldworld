@@ -129,6 +129,32 @@ No new messages. Tokens ride `statuses`:
   come from the registry, and no bubble repeats them. There is no bar, no count and no hint.
 - **`trial_feed.rs` drives it from the server alone.** The opening and the verdict are messages, the
   rest is the tokens. A boss that dies, a trial called off or a new fight drops the line.
+- **The whole picture changes with it** (`DG-50`, `boss_scene.rs` and `boss_scene.wesl`). Each move
+  has a look of its own, which builds with the clock, answers the party's blows and ends one way or
+  the other with the move:
+
+  | Boss | While the move runs | Missed |
+  |---|---|---|
+  | Briarlord | All but the named hero falls out of focus as thorns close in | |
+  | Gloamhound | The lights go out; each shade put down gives some back | |
+  | Rustfang | Browned, and cut into plates knocked out of true | The plates jump |
+  | Choirmother | A warm dream, seen double | |
+  | Pyrewarden | Heat haze and embers, more for every blow he is fed | |
+  | Sepulcher | Moonlight and rising mist | |
+  | Hollow Bishop | Everything goes grey; answered, the colour comes back out from him | |
+  | Ironmaw | Teeth close in from above and below | They snap shut |
+  | Weeping Colossus | The edges of the picture fold in | |
+  | Miredrowned | Water climbs the screen | It goes under |
+  | Ashenleviathan | Scales cover the picture, and fall with each blow | |
+  | Ashenleviathan's breath | The picture is dragged to its mouth, far out of focus | A blast of heat |
+
+  - It changes the scene and never the state of the fight. It is drawn after the solid things and
+    before the see-through ones, so the words, target gems, orders and HP digits stay sharp. Rings are
+    solid, so their shaders write an alpha of 2, which the pass leaves alone.
+  - Tests hold every move to a look, no look to more than three flashes a second, and the middle
+    of the picture to a least light and a most blur.
+  - The camera wears it only while a move runs, so a fight without one pays nothing.
+  - `MELD_FEEL="boss_scene=0.5"` draws half of it, and 0 none.
 - **Bodies** are a headstone that rises and breaks, and shades in the hound's own outline.
 - **A grudge** burns in the ring at the boss's feet, hotter with each miss and cooler with each answer.
 - **Auto-battle carries on through a trial** (`DG-49`). It knows nothing of what is asked and keeps

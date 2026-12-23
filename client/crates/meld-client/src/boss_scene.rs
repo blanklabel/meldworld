@@ -1,0 +1,437 @@
+//! It runs between the solid pass and the see-through one, so words, gems, orders and HP digits
+//! stay sharp. Rings are solid, so they opt out by alpha.
+
+use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
+use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
+use bevy::core_pipeline::Core3dSystems;
+use bevy::ecs::schedule::ScheduleConfigs;
+use bevy::ecs::system::BoxedSystem;
+use bevy::prelude::*;
+use bevy::render::extract_component::ExtractComponent;
+use bevy::render::render_resource::ShaderType;
+use bevy::render::RenderApp;
+use bevy::shader::ShaderRef;
+
+use crate::boss_words::{BossWords, Kind, Moment, Phase};
+
+/// Layout is `boss_scene.wesl`'s `Scene`, which names each number.
+#[derive(Component, ExtractComponent, ShaderType, Clone, Copy, Default, PartialEq, Debug)]
+#[extract_app(RenderApp)]
+pub(crate) struct BossScene {
+    what: Vec4,
+    grade: Vec4,
+    lens: Vec4,
+    spot: Vec4,
+    play: Vec4,
+    flare: Vec4,
+    more: Vec4,
+}
+
+impl FullscreenMaterial for BossScene {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/boss_scene.wesl".into()
+    }
+    fn schedule_configs(system: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
+        system.in_set(Core3dSystems::MainPass).after(main_opaque_pass_3d).before(main_transparent_pass_3d)
+    }
+}
+
+/// Seconds for an answer to give the picture back, and for a miss to swell and let go.
+const ANSWERED: f32 = 0.95;
+const MISSED: f32 = 2.2;
+/// No body may be lost: the least light the middle of the picture ever keeps.
+const LEAST_LIGHT: f32 = 0.40;
+/// Share of the picture's height. Past this a body cannot be told from its neighbour.
+const MOST_BLUR: f32 = 0.026;
+
+struct Look {
+    tint: Vec3,
+    saturation: f32,
+    blur: f32,
+    pull: f32,
+    dark: f32,
+    light: f32,
+    spot: Vec2,
+    radius: f32,
+    spared: f32,
+    /// Waterline or how far the teeth reach.
+    level: f32,
+    flare: Vec3,
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Up in a tenth of a second and slowly down.
+fn swell(m: &Moment) -> f32 {
+    match m.over {
+        Some(o) if m.phase == Phase::Missed => smooth(o / 0.12) * (1.0 - smooth((o - 0.35) / 1.4)),
+        _ => 0.0,
+    }
+}
+
+fn of(m: &Moment) -> Look {
+    let uv = |at: Vec2| (at / m.size).clamp(Vec2::ZERO, Vec2::ONE);
+    let boss = uv(m.boss.unwrap_or(m.size * Vec2::new(0.45, 0.28)));
+    let hero = uv(m.marked.unwrap_or(m.size * Vec2::new(0.6, 0.68)));
+    let middle = Vec2::new(0.5, 0.52);
+    // Nothing on the wire says when the shades will win.
+    let near = if m.kind == Kind::Shade { smooth(m.age / 14.0) } else { 1.0 - m.left };
+    let (won, lost) = (m.progress, swell(m));
+    let plain = Look {
+        tint: Vec3::ONE,
+        saturation: 1.0,
+        blur: 0.0,
+        pull: 0.0,
+        dark: 0.0,
+        light: 1.0,
+        spot: middle,
+        radius: 0.45,
+        spared: 0.0,
+        level: 0.0,
+        flare: Vec3::ZERO,
+    };
+    match m.kind {
+        Kind::Thorn => Look {
+            tint: Vec3::new(0.84, 0.98, 0.72),
+            saturation: 0.42,
+            blur: mix(0.009, 0.020, near) + 0.004 * lost,
+            dark: 0.94,
+            light: mix(0.78, 0.58, near),
+            spot: hero,
+            radius: mix(0.40, 0.24, near),
+            spared: 1.0,
+            flare: Vec3::new(0.42, 0.03, 0.01) * lost,
+            ..plain
+        },
+        Kind::Song => Look {
+            tint: Vec3::new(1.10, 0.94, 1.06),
+            saturation: 0.85,
+            blur: mix(0.003, 0.007, near) * (1.0 - 0.7 * won),
+            dark: 0.75 * (1.0 - 0.6 * won),
+            radius: 0.42,
+            flare: Vec3::new(0.40, 0.28, 0.10) * lost,
+            ..plain
+        },
+        Kind::Fire => Look {
+            tint: Vec3::new(1.22, 0.78, 0.50),
+            saturation: 0.95,
+            dark: mix(0.70, 0.95, won),
+            radius: 0.46,
+            flare: Vec3::new(0.46, 0.14, 0.02) * lost,
+            ..plain
+        },
+        Kind::Hush => Look {
+            saturation: 0.0,
+            blur: 0.0015 + 0.004 * lost,
+            dark: mix(0.55, 0.85, near),
+            light: mix(0.92, 0.78, near),
+            radius: 0.42,
+            flare: Vec3::splat(0.22) * lost,
+            ..plain
+        },
+        Kind::Grave => Look {
+            tint: Vec3::new(0.62, 0.78, 1.04),
+            saturation: 0.35,
+            dark: 0.80,
+            light: mix(0.80, 0.62, near),
+            radius: 0.46,
+            flare: Vec3::new(0.03, 0.26, 0.18) * lost,
+            ..plain
+        },
+        Kind::Water => {
+            let risen = near * (1.0 - 0.72 * won) - 0.04 * m.kick;
+            Look {
+                tint: Vec3::new(0.90, 0.98, 1.04),
+                saturation: 0.80,
+                blur: 0.0035,
+                dark: 0.55,
+                radius: 0.50,
+                level: mix(mix(0.99, 0.40, risen), -0.15, lost),
+                flare: Vec3::new(0.02, 0.10, 0.12) * lost,
+                ..plain
+            }
+        }
+        Kind::Shade => Look {
+            tint: Vec3::new(0.78, 0.74, 1.10),
+            saturation: 0.45,
+            dark: 0.94,
+            light: mix(mix(0.72, 0.50, near), 0.85, won),
+            spot: Vec2::new(0.5, 0.60),
+            radius: mix(mix(0.40, 0.30, near), 0.48, won) - 0.10 * lost,
+            spared: 0.35,
+            flare: Vec3::new(0.10, 0.03, 0.20) * lost,
+            ..plain
+        },
+        Kind::Plate => Look {
+            tint: Vec3::new(1.04, 0.88, 0.72),
+            saturation: mix(0.25, 0.65, won),
+            dark: 0.72,
+            light: 0.86,
+            radius: 0.44,
+            flare: Vec3::new(0.42, 0.10, 0.03) * lost,
+            ..plain
+        },
+        Kind::Jaw => Look {
+            tint: Vec3::new(1.10, 0.76, 0.72),
+            saturation: 0.62,
+            dark: 0.80,
+            light: 0.86,
+            spot: Vec2::new(0.5, 0.5),
+            radius: 0.44,
+            level: mix(0.10, 0.23, (near - 0.85 * won).clamp(0.0, 1.0)) - 0.025 * m.kick + 0.18 * lost,
+            flare: Vec3::new(0.28, 0.015, 0.008) * lost,
+            ..plain
+        },
+        Kind::Fold => Look {
+            tint: Vec3::new(0.80, 0.92, 1.08),
+            saturation: 0.42,
+            blur: 0.002 + 0.006 * lost,
+            dark: 0.90,
+            light: mix(0.74, 0.66, near),
+            spot: boss.lerp(middle, 0.45),
+            radius: 0.44,
+            flare: Vec3::new(0.05, 0.10, 0.16) * lost,
+            ..plain
+        },
+        Kind::Scale => Look {
+            tint: Vec3::new(1.08, 0.88, 0.70),
+            saturation: 0.55,
+            dark: 0.78,
+            light: 0.86,
+            radius: 0.46,
+            flare: Vec3::new(0.34, 0.14, 0.03) * lost,
+            ..plain
+        },
+        Kind::Breath => Look {
+            tint: Vec3::new(1.06, 0.90, 0.78),
+            saturation: mix(0.60, 0.22, near),
+            blur: mix(0.007, MOST_BLUR, near) * (1.0 - 0.45 * won),
+            pull: mix(0.05, 0.16, near) * (1.0 - 0.45 * won),
+            dark: 0.86,
+            light: mix(0.86, 0.72, near),
+            spot: boss,
+            radius: mix(0.62, 0.46, near),
+            spared: 0.25,
+            flare: Vec3::new(0.40, 0.14, 0.03) * lost,
+            ..plain
+        },
+    }
+}
+
+/// `None` once the battle is its own again. `strength` is `BattleFeel::boss_scene`.
+pub(crate) fn look(m: &Moment, strength: f32) -> Option<BossScene> {
+    let cut = m.cut.map_or(1.0, |c| 1.0 - smooth(c / 0.35));
+    let (leaving, back) = match (m.over, m.phase) {
+        (Some(o), Phase::Answered) if o < ANSWERED => (1.0, 2.4 * smooth(o / ANSWERED).max(0.001)),
+        (Some(_), Phase::Answered) => return None,
+        (Some(o), Phase::Missed) => (1.0 - smooth((o - 0.8) / (MISSED - 0.8)), 0.0),
+        _ => (1.0, 0.0),
+    };
+    let amount = m.act * cut * leaving * strength.clamp(0.0, 1.0);
+    if amount <= 0.002 || m.size.min_element() < 1.0 {
+        return None;
+    }
+    let l = of(m);
+    let boss = m.boss.unwrap_or(m.size * Vec2::new(0.45, 0.28)) / m.size;
+    Some(BossScene {
+        what: Vec4::new(m.kind as u8 as f32, m.age, amount, m.size.x / m.size.y),
+        grade: l.tint.extend(l.saturation),
+        lens: Vec4::new(l.blur.min(MOST_BLUR), l.pull, l.dark, l.light.max(LEAST_LIGHT)),
+        spot: Vec4::new(l.spot.x, l.spot.y, l.radius, l.spared),
+        play: Vec4::new(1.0 - m.left, m.progress, m.kick, swell(m)),
+        flare: l.flare.extend(back),
+        more: Vec4::new(boss.x, boss.y, l.level, 0.0),
+    })
+}
+
+/// The camera wears it only while a move runs, so any other frame costs nothing.
+pub(crate) fn drive_boss_scene(
+    mut commands: Commands,
+    words: Res<BossWords>,
+    feel: Res<crate::feel::BattleFeel>,
+    mut cam: Query<(Entity, Option<&mut BossScene>), With<Camera3d>>,
+) {
+    let Ok((cam, worn)) = cam.single_mut() else { return };
+    let now = words.moment().and_then(|m| look(&m, feel.boss_scene));
+    match (now, worn) {
+        (Some(now), Some(mut worn)) => {
+            worn.set_if_neq(now);
+        }
+        (Some(now), None) => {
+            commands.entity(cam).insert(now);
+        }
+        (None, Some(_)) => {
+            commands.entity(cam).remove::<BossScene>();
+        }
+        (None, None) => {}
+    }
+}
+
+/// Behind the title screen, so its pipeline is built before the first boss (see [`crate::warm`]).
+/// Worn at nothing it hands the picture straight back.
+pub(crate) fn warm_boss_scene(mut commands: Commands, cam: Query<Entity, (With<Camera3d>, Without<BossScene>)>) {
+    if let Ok(cam) = cam.single() {
+        commands.entity(cam).insert(BossScene::default());
+    }
+}
+
+pub(crate) fn clear_boss_scene(mut commands: Commands, cam: Query<Entity, With<BossScene>>) {
+    for cam in &cam {
+        commands.entity(cam).remove::<BossScene>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_words::ROWS;
+
+    const FRAME: f32 = 1.0 / 60.0;
+    const WINDOW: f32 = 12.0;
+
+    fn moment(kind: Kind) -> Moment {
+        Moment {
+            kind,
+            age: 8.0,
+            act: 1.0,
+            left: 0.4,
+            progress: 0.3,
+            kick: 0.0,
+            phase: Phase::Open,
+            over: None,
+            cut: None,
+            size: Vec2::new(1600.0, 900.0),
+            boss: Some(Vec2::new(700.0, 240.0)),
+            marked: Some(Vec2::new(1000.0, 640.0)),
+        }
+    }
+
+    /// A move run to its end with a blow landing twice a second.
+    fn played(kind: Kind, end: Phase) -> Vec<Option<BossScene>> {
+        let frames = ((WINDOW + 4.0) / FRAME) as usize;
+        (0..frames)
+            .map(|f| {
+                let t = f as f32 * FRAME;
+                let over = (t > WINDOW).then_some(t - WINDOW);
+                look(
+                    &Moment {
+                        age: t,
+                        act: smooth((t - 1.0) / 0.7),
+                        left: (1.0 - t / WINDOW).max(0.0),
+                        progress: (t / WINDOW).min(0.9),
+                        kick: 1.0 - (t * 2.0).fract(),
+                        phase: if over.is_some() { end } else { Phase::Open },
+                        over,
+                        ..moment(kind)
+                    },
+                    1.0,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_move_changes_the_battle_in_its_own_way() {
+        let looks: Vec<(Kind, BossScene)> = ROWS.iter().map(|r| (r.kind, look(&moment(r.kind), 1.0).expect("a look"))).collect();
+        for (i, (kind, a)) in looks.iter().enumerate() {
+            let changed = a.grade.w < 0.96 || a.lens.x > 0.002 || a.lens.w < 0.9 || a.lens.z > 0.5;
+            assert!(changed, "{kind:?} leaves the battle as it was: {a:?}");
+            for (other, b) in &looks[i + 1..] {
+                assert!(a.grade != b.grade || a.lens != b.lens, "{kind:?} and {other:?} look the same");
+            }
+        }
+    }
+
+    #[test]
+    fn the_sermon_drains_every_colour_and_the_breath_loses_all_focus() {
+        assert_eq!(look(&moment(Kind::Hush), 1.0).unwrap().grade.w, 0.0);
+        let sharpest_first = |kind| look(&Moment { left: 0.0, progress: 0.0, ..moment(kind) }, 1.0).unwrap().lens.x;
+        assert_eq!(sharpest_first(Kind::Breath), MOST_BLUR);
+        assert!(ROWS.iter().all(|r| sharpest_first(r.kind) <= MOST_BLUR));
+    }
+
+    #[test]
+    fn the_battle_is_its_own_again_soon_after_either_ending() {
+        for row in ROWS {
+            for (end, within) in [(Phase::Answered, ANSWERED), (Phase::Missed, MISSED)] {
+                let run = played(row.kind, end);
+                assert!(run[0].is_none(), "{:?} starts before its line performs", row.kind);
+                assert!(run.iter().any(Option::is_some));
+                let last = run.iter().rposition(Option::is_some).unwrap() as f32 * FRAME;
+                assert!(last <= WINDOW + within + 0.05, "{:?} {end:?} is still on at {last}", row.kind);
+            }
+            let gone = Moment { cut: Some(0.4), ..moment(row.kind) };
+            assert!(look(&gone, 1.0).is_none(), "{:?} outlives a boss that fell", row.kind);
+        }
+    }
+
+    /// Three flashes in a second is the line photosensitivity guidance draws.
+    #[test]
+    fn no_look_flashes() {
+        for row in ROWS {
+            for end in [Phase::Answered, Phase::Missed] {
+                let light: Vec<f32> = played(row.kind, end)
+                    .iter()
+                    .map(|s| s.map_or(1.0, |s| {
+                        let there = mix(1.0, s.lens.w, s.what.z);
+                        there + s.flare.truncate().max_element() * s.what.z
+                    }))
+                    .collect();
+                let (mut turns, mut held, mut rising) = (vec![], light[0], None);
+                for (f, &l) in light.iter().enumerate() {
+                    if (l - held).abs() >= 0.1 {
+                        let up = l > held;
+                        if rising != Some(up) {
+                            turns.push(f as f32 * FRAME);
+                            rising = Some(up);
+                        }
+                        held = l;
+                    } else if rising.is_some_and(|up| up == (l > held)) {
+                        held = l;
+                    }
+                }
+                for w in turns.windows(6) {
+                    assert!(w[5] - w[0] > 1.0, "{:?} {end:?} flashes at {w:?}", row.kind);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_body_is_lost_in_the_dark_or_the_blur() {
+        for row in ROWS {
+            for scene in played(row.kind, Phase::Missed).into_iter().flatten() {
+                assert!(scene.lens.w >= LEAST_LIGHT && scene.lens.x <= MOST_BLUR, "{:?}: {scene:?}", row.kind);
+                assert!(scene.spot.z > 0.08, "{:?} closes on nothing: {scene:?}", row.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn the_dial_turns_it_off() {
+        assert!(look(&moment(Kind::Hush), 0.0).is_none());
+        assert_eq!(look(&moment(Kind::Hush), 0.5).unwrap().what.z, 0.5);
+    }
+
+    #[test]
+    fn the_shader_agrees_on_every_kind_and_on_what_it_must_leave_alone() {
+        let src = include_str!("../assets/shaders/boss_scene.wesl");
+        for row in ROWS {
+            let line = format!("const KIND_{}: i32 = {};", format!("{:?}", row.kind).to_uppercase(), row.kind as u8);
+            assert!(src.contains(&line), "the shader has no `{line}`");
+        }
+        for ring in [include_str!("../assets/shaders/feet_ring.wesl"), include_str!("../assets/shaders/resource_ring.wesl")] {
+            assert!(ring.contains("const KEEP: f32 = 2.0;"));
+            let body = ring.split("@fragment").nth(1).unwrap();
+            let returns: Vec<&str> = body.lines().filter(|l| l.trim_start().starts_with("return vec4")).collect();
+            assert!(!returns.is_empty() && returns.iter().all(|l| l.contains("KEEP")), "a ring pixel loses its colour: {returns:?}");
+        }
+    }
+}

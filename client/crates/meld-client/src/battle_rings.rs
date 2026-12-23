@@ -250,10 +250,8 @@ impl Material for FeetRing {
     fn fragment_shader() -> ShaderRef {
         "shaders/feet_ring.wesl".into()
     }
-    /// ⚠️ **OPAQUE, because it is now a solid thing inside a transparent one.** Blending the
-    /// liquid made sense while it was paint on the ground; inside a glass shell it has to be
-    /// what the shell REFRACTS, and a transmissive material cannot pick up something that is
-    /// itself drawn in the transparent pass.
+    /// Opaque, because the HP digits are decals and need the ring's depth. The shader's alpha is
+    /// therefore free, and tells `boss_scene.wesl` to leave the ring alone.
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Opaque
     }

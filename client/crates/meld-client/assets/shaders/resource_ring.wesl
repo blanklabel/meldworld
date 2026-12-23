@@ -65,6 +65,9 @@ const SWEEP: f32 = 0.5;
 // pixels, narrow enough that four of them do not eat the charge they are dividing.
 const NOTCH: f32 = 0.018;
 
+// Alpha `boss_scene.wesl` reads as "leave this pixel alone": health keeps its colour under any look.
+const KEEP: f32 = 2.0;
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fill = clamp(res.params.x, 0.0, 1.0);
@@ -161,5 +164,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // zero, where there is otherwise nothing lit on it at all.
     col = mix(col, mix(col, vec3<f32>(0.70, 0.76, 0.88), 0.7), sheen * 0.35);
 
-    return vec4<f32>(col, res.tint.a);
+    return vec4<f32>(col, KEEP);
 }
