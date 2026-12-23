@@ -29,10 +29,11 @@ pub enum Watch {
     Marked,
     Body,
     Guards,
+    /// Nobody strikes, and whoever takes a turn guards in one of them.
     RefrainStrikes,
     /// Any order but a guard, a draught or a Flee breaks it.
     Silence,
-    /// Struck once it starts to crack; an earlier blow asks for more.
+    /// Struck out of a guard once it starts to crack; an earlier blow asks for more.
     Timing,
 }
 
@@ -333,7 +334,7 @@ pub fn clock_on<S: AsRef<str>>(statuses: &[S]) -> Option<f32> {
 
 pub const MARK_TOKEN: &str = "trial_mark";
 
-/// On a hero standing in a guard it ordered.
+/// On a hero standing in a guard it ordered. In a `RefrainStrikes`, on one that has guarded.
 pub const GUARD_TOKEN: &str = "trial_guard";
 
 /// On the bare body of a `Bare` trial.
@@ -384,11 +385,12 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Marked if marked => Answer::Defend,
         Watch::Marked => Answer::Free,
         Watch::Guards => Answer::Defend,
-        Watch::RefrainStrikes => Answer::HoldFire,
+        Watch::RefrainStrikes if guarded => Answer::HoldFire,
+        Watch::RefrainStrikes => Answer::Defend,
         Watch::Silence => Answer::Hush,
         // It says how many blows it wants only once they count.
-        Watch::Timing if counts => Answer::Strike,
-        Watch::Timing => Answer::HoldFire,
+        Watch::Timing if counts && guarded => Answer::Strike,
+        Watch::Timing => Answer::Defend,
     })
 }
 
@@ -497,7 +499,11 @@ mod tests {
         assert_eq!(answer(&["trial_secs:4", "trial_left:50"], marked), None);
         assert_eq!(answer(&["trial:marked"], nobody), Some(Answer::Free));
         assert_eq!(answer(&["trial:marked"], marked), Some(Answer::Defend));
-        assert_eq!(answer(&["trial:wait"], nobody), Some(Answer::HoldFire));
+        assert_eq!(answer(&["trial:wait"], guarded), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:wait", "trial_count:2"], nobody), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:wait", "trial_count:2"], guarded), Some(Answer::Strike));
+        assert_eq!(answer(&["trial:no_strikes"], nobody), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:no_strikes"], guarded), Some(Answer::HoldFire));
         assert_eq!(answer(&["trial:plates"], nobody), Some(Answer::Defend));
         assert_eq!(answer(&["trial:plates"], guarded), Some(Answer::Strike));
         assert_eq!(answer(&["trial:breath", "trial_count:2"], nobody), Some(Answer::Strike));

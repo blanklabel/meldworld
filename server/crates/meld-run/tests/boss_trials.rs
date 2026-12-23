@@ -837,18 +837,6 @@ fn verdicts(
     rows
 }
 
-/// What it does unasked is the answer here: a party of healers heals through the fire, and a
-/// Psyker who has built everything holds.
-fn by_nature(watch: Watch, party: &str) -> bool {
-    let heals = party.contains("Resonant");
-    let holds = party == "1 Psyker";
-    match watch {
-        Watch::RefrainStrikes => heals || holds,
-        Watch::Timing => heals,
-        _ => false,
-    }
-}
-
 #[test]
 fn auto_battle_does_not_answer_a_boss_s_move() {
     let b = Balance::load_default().unwrap();
@@ -857,8 +845,7 @@ fn auto_battle_does_not_answer_a_boss_s_move() {
         for (name, classes) in every_party() {
             for (watch, right, of) in verdicts(&b, cell, &classes, Play::Auto, FEW) {
                 *asked.entry(watch).or_default() += of;
-                let at_most = if by_nature(watch, &name) { of.div_ceil(2) } else { of / 20 };
-                assert!(right <= at_most, "{cell:?} {watch:?}: {name} answered {right} of {of}");
+                assert_eq!(right, 0, "{cell:?} {watch:?}: {name} answered some of {of}");
             }
         }
     }

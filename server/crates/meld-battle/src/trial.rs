@@ -45,6 +45,8 @@ struct Open {
     need: f64,
     done: f64,
     offences: HashMap<usize, u32>,
+    /// In a `RefrainStrikes`, each hero that has spent a turn, and whether it guarded in one.
+    braced: BTreeMap<usize, bool>,
     last_knock: Option<(u64, Option<usize>)>,
 }
 
@@ -342,7 +344,7 @@ impl Battle {
             Watch::Breath => f64::from(landed && strikes && early),
             Watch::Marked => f64::from(guards && mark == Some(i)),
             Watch::Guards => f64::from(guards),
-            Watch::Timing => f64::from(landed && strikes && !early),
+            Watch::Timing => f64::from(landed && strikes && !early && guarded),
             Watch::Brace | Watch::Body | Watch::RefrainStrikes | Watch::Silence => 0.0,
         };
         let offends = match watch {
@@ -357,6 +359,9 @@ impl Battle {
             o.bare = next.or(o.bare);
             if offends {
                 *o.offences.entry(i).or_default() += 1;
+            }
+            if watch == Watch::RefrainStrikes && (guards || order.sounds(psyker)) {
+                *o.braced.entry(i).or_default() |= guards;
             }
         }
         if hurts > 0.0 {
@@ -517,6 +522,7 @@ impl Battle {
             },
             done: 0.0,
             offences: HashMap::new(),
+            braced: BTreeMap::new(),
             last_knock: None,
         };
         open.need = self.blows_wanted(&open, &tune, able.len());
@@ -613,6 +619,8 @@ impl Battle {
         let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
         let up = up.max(self.fighters.iter().filter(here).count().min(1));
         let standing = up as f64;
+        let exposed: Vec<usize> =
+            o.braced.iter().filter(|(i, held)| !**held && self.can_answer(**i)).map(|(i, _)| *i).collect();
         let answered = match row.watch {
             Watch::Plates => {
                 let (have, want) = self.plates_up(o, &t.tune);
@@ -632,7 +640,7 @@ impl Battle {
                 let f = &self.fighters[*b];
                 !f.alive || f.fade.is_some()
             }),
-            Watch::RefrainStrikes | Watch::Silence => over && o.offences.is_empty(),
+            Watch::RefrainStrikes | Watch::Silence => over && o.offences.is_empty() && exposed.is_empty(),
             Watch::Timing => {
                 let need = o.need.min((standing * t.tune.crack_blows_per_hero).ceil());
                 o.done >= need + o.tighter(&t.tune)
@@ -655,7 +663,10 @@ impl Battle {
             return;
         }
         let Some(t) = self.trial.as_mut() else { return };
-        let Some(o) = t.open.take() else { return };
+        let Some(mut o) = t.open.take() else { return };
+        for i in exposed {
+            *o.offences.entry(i).or_default() += 1;
+        }
         t.next_at = self.tick_count + t.tune.every_ticks;
         let fallen = self.bodies_fall(&o.bodies);
         let res = if answered && self.fighters[boss].alive {
@@ -884,10 +895,13 @@ impl Battle {
             if let Some(b) = o.bare {
                 wanted.entry(b).or_default().push(trials::BARE_TOKEN.to_string());
             }
-            if matches!(o.row.watch, Watch::Plates | Watch::Brace | Watch::Breath) {
-                for i in &t.stance {
-                    wanted.entry(*i).or_default().push(trials::GUARD_TOKEN.to_string());
-                }
+            let held: Vec<usize> = match o.row.watch {
+                Watch::Plates | Watch::Brace | Watch::Breath | Watch::Timing => t.stance.iter().copied().collect(),
+                Watch::RefrainStrikes => o.braced.iter().filter(|(_, held)| **held).map(|(i, _)| *i).collect(),
+                _ => Vec::new(),
+            };
+            for i in held {
+                wanted.entry(i).or_default().push(trials::GUARD_TOKEN.to_string());
             }
         }
         for (i, f) in self.fighters.iter_mut().enumerate() {
@@ -1013,6 +1027,10 @@ mod tests {
 
     fn strike(battle: &mut Battle, id: &str) -> Vec<Event> {
         order(battle, id, BattleActionKind::Attack, None, Some("boss"))
+    }
+
+    fn strike_all(battle: &mut Battle, ids: &[&str]) -> Vec<Event> {
+        ids.iter().flat_map(|id| strike(battle, id)).collect()
     }
 
     fn said(events: &[Event], status: &str) -> usize {
@@ -1468,6 +1486,28 @@ mod tests {
     }
 
     #[test]
+    fn the_fire_asks_a_guard_of_whoever_takes_a_turn() {
+        let b = balance();
+        let tend = |battle: &mut Battle| order(battle, "h0", BattleActionKind::Skill, Some("transfuse"), Some("h1"));
+        let healing = || {
+            let mut heroes = party(2);
+            (heroes[0].class_key, heroes[0].level) = ("resonant".into(), 50);
+            let mut battle = facing("pyrewarden", heroes, &b);
+            battle.tick();
+            tend(&mut battle);
+            assert!(battle.opened().unwrap().offences.is_empty(), "a heal fed it");
+            battle
+        };
+        assert_eq!(said(&run_out(&mut healing()), "trial_missed"), 1, "healing alone waited it out");
+
+        let mut battle = healing();
+        defend(&mut battle, "h0");
+        tend(&mut battle);
+        assert!(token(&battle, "h0", trials::GUARD_TOKEN).is_some(), "its guard does not show");
+        assert_eq!(said(&run_out(&mut battle), "trial_answered"), 1, "h1 had no turn and owes none");
+    }
+
+    #[test]
     fn a_sermon_charges_whoever_makes_a_sound_and_nobody_else() {
         let b = balance();
         for (action, skill) in [
@@ -1616,8 +1656,12 @@ mod tests {
         battle.tick();
         assert_eq!(battle.trial_damage_mult(boss), 1.0);
         assert_eq!(token(&battle, "boss", "trial_count:").as_deref(), Some("2"));
-        strike(&mut battle, "h0");
         let closes = battle.opened().unwrap().ends_at;
+        assert_eq!(said(&strike_all(&mut battle, &["h0", "h1"]), "trial_answered"), 0, "nobody had guarded");
+        defend(&mut battle, "h0");
+        strike(&mut battle, "h0");
+        assert_eq!(said(&strike(&mut battle, "h0"), "trial_answered"), 0, "the guard was spent");
+        defend(&mut battle, "h1");
         assert_eq!(said(&strike(&mut battle, "h1"), "trial_answered"), 1);
 
         // It lies open for what is left of the window, so sooner is better.
@@ -1666,6 +1710,9 @@ mod tests {
         until_it_cracks(&mut battle);
         battle.tick();
         assert_eq!(token(&battle, "boss", "trial_count:").as_deref(), Some("4"));
+        for h in ["h0", "h1", "h2", "h3"] {
+            defend(&mut battle, h);
+        }
         for h in ["h0", "h1", "h2"] {
             assert_eq!(said(&strike(&mut battle, h), "trial_answered"), 0);
         }
