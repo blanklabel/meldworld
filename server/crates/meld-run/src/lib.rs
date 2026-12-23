@@ -3333,11 +3333,10 @@ mod tests {
                 }
                 (wide, total)
             };
-            // Three worlds read the closest claim below either way by luck; twelve do not.
+            // Twelve worlds read the closest claim below either way by luck; these do not.
             let (wide, total) = std::thread::scope(|threads| {
-                let fights: Vec<_> = [1u64, 2, 3, 4, 5, 6, 8, 9, 10, 12, 13, 14]
+                let fights: Vec<_> = (1u64..=28)
                     .map(|seed| threads.spawn({ let played = &played; move || played(seed) }))
-                    .into_iter()
                     .collect();
                 fights.into_iter().map(|f| f.join().unwrap()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
             });
@@ -3351,8 +3350,8 @@ mod tests {
             // seed 7 came back with 19. Pooling is both the bigger sample and the thing that
             // stops one world's short fight failing a measurement about the boss ladder.
             assert!(
-                total > 240,
-                "only {total} boss turns pooled across twelve worlds — too small to read a share"
+                total > 560,
+                "only {total} boss turns pooled across every world — too small to read a share"
             );
             f64::from(wide) / f64::from(total)
         };

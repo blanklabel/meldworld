@@ -65,8 +65,8 @@ pub(crate) fn look_of(theme: &str) -> ThemeLook {
 }
 
 /// How much of its theme's light a delve keeps: its torches and lamps make up the rest.
-pub(crate) const DELVE_AMBIENT: f32 = 0.75;
-pub(crate) const DELVE_SUN: f32 = 0.45;
+pub(crate) const DELVE_AMBIENT: f32 = 0.30;
+pub(crate) const DELVE_SUN: f32 = 0.15;
 
 const DOOR: Color = Color::srgb(0.60, 0.42, 0.26);
 pub(crate) const TALL: f32 = 2.0;

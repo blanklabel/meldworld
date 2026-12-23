@@ -18,8 +18,7 @@
 # up again after a while ([worldgen] delve_respawn_secs); bosses stay down.
 #
 # `attack_percent` is how hard the floor's packs hit against the usual; bosses are left
-# out of it. It is over 100 everywhere because a hero struck down fades instead of falling
-# (DG-46), and it climbs from the fifth floor because a healer learns to raise the fallen.
+# out of it. It climbs from the fifth floor because a healer learns to raise the fallen.
 # The last floor's packs hit less than the ninth's: their kind already strikes everybody.
 
 name  = "underfold"
@@ -94,7 +93,7 @@ chests = 2
 nodes = 3
 traps = 4
 xp_percent = 120
-attack_percent = 115
+attack_percent = 100
 grid = """
                                                                                                                          
                                                                                                                          
@@ -206,7 +205,7 @@ chests = 2
 nodes = 3
 traps = 5
 xp_percent = 300
-attack_percent = 148
+attack_percent = 115
 beat_boss = true
 grid = """
                                                                                                                          
@@ -304,7 +303,7 @@ chests = 2
 nodes = 3
 traps = 4
 xp_percent = 425
-attack_percent = 160
+attack_percent = 115
 grid = """
                                                                                                                          
                                                                                                                          
@@ -403,7 +402,7 @@ chests = 2
 nodes = 2
 traps = 1
 xp_percent = 425
-attack_percent = 160
+attack_percent = 115
 grid = """
                              #############                             
                              #.c.......n.#                             
@@ -454,7 +453,7 @@ chests = 2
 nodes = 2
 traps = 1
 xp_percent = 425
-attack_percent = 160
+attack_percent = 115
 grid = """
                                                                            
  ###############                                                           
@@ -506,7 +505,7 @@ chests = 2
 nodes = 3
 traps = 7
 xp_percent = 1120
-attack_percent = 165
+attack_percent = 108
 beat_boss = true
 grid = """
                                                                                                                          
@@ -603,7 +602,7 @@ chests = 2
 nodes = 3
 traps = 8
 xp_percent = 1440
-attack_percent = 195
+attack_percent = 122
 grid = """
                                                                                                                          
                                                                                                                          
@@ -699,7 +698,7 @@ chests = 2
 nodes = 3
 traps = 9
 xp_percent = 1430
-attack_percent = 215
+attack_percent = 138
 beat_boss = true
 grid = """
                                                                                                                          
@@ -796,7 +795,7 @@ chests = 2
 nodes = 3
 traps = 10
 xp_percent = 1725
-attack_percent = 245
+attack_percent = 168
 grid = """
                                                                                                                          
                                                                                                                          
@@ -892,7 +891,7 @@ chests = 2
 nodes = 3
 traps = 11
 xp_percent = 2065
-attack_percent = 265
+attack_percent = 182
 beat_boss = true
 grid = """
                                                                                                                          
@@ -989,7 +988,7 @@ chests = 2
 nodes = 3
 traps = 12
 xp_percent = 2160
-attack_percent = 268
+attack_percent = 182
 grid = """
                                                                                                                          
                                                                                                                          
@@ -1085,7 +1084,7 @@ chests = 2
 nodes = 3
 traps = 13
 xp_percent = 2285
-attack_percent = 220
+attack_percent = 150
 beat_boss = true
 grid = """
                                                                                                                          

@@ -32,7 +32,7 @@ OUT = os.path.join(ROOT, "crates/meld-client/assets/fx/digits")
 
 # ⚠️ THE ORDER IS THE ABI. `ring_digits::CHARS` indexes these files by POSITION (`<i>.png`);
 # a character inserted here and not there picks the neighbouring glyph, silently.
-CHARS = "0123456789/"
+CHARS = "0123456789/-"
 CELL = 128          # square cells, so a glyph's aspect is the cell's
 GLYPH = 86          # cap height in pixels. ⚠️ **THE MARGIN IS A BUDGET, NOT A LUXURY.** The
                     # quad this lands on may not be wider than the tube it prints on (see

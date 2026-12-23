@@ -75,8 +75,22 @@ pub struct BossTrials {
     pub crack_ticks: u64,
     pub crack_blows_per_hero: f64,
     pub early_blow_asks: f64,
-    pub break_hp_share: f64,
-    pub blows_per_hero: u32,
+    pub plates_window_ticks: u64,
+    pub plate_ticks: u64,
+    pub plate_bounce: f64,
+    pub lone_plates: usize,
+    pub wake_window_ticks: u64,
+    pub wake_hit: f64,
+    pub crush_hit: f64,
+    pub brace_hp_share: f64,
+    pub brace_blows_per_hero: u32,
+    pub lone_braces: u32,
+    pub scale_blows_per_hero: usize,
+    pub scale_blows_min: usize,
+    pub scale_burn: f64,
+    pub breath_draw_ticks: u64,
+    pub breath_hold_ticks: u64,
+    pub breath_blows_per_hero: usize,
     pub shell_damage_mult: f64,
     pub body_hp_share: f64,
     pub body_atk_share: f64,
@@ -85,6 +99,7 @@ pub struct BossTrials {
     pub marked_hit: f64,
     pub marked_hit_guarded: f64,
     pub wide_hit: f64,
+    pub wide_hit_guarded: f64,
     pub offence_hit: f64,
     pub offence_cap: f64,
     pub grip_bite: f64,
@@ -273,11 +288,10 @@ pub struct Battle {
     /// How much faster the catch-up charges its striker's gauge, until that striker's own
     /// next turn. A rate rather than a gauge grant, so the run-up is something to watch.
     pub surge_haste_mult: f64,
-    /// DG-46: how long HP takes to run out after a fatal blow, from one that only just killed
-    /// to one that overkilled by `fade_overkill_full` of max HP or more.
-    pub fade_ms_max: f64,
-    pub fade_ms_min: f64,
-    pub fade_overkill_full: f64,
+    /// DG-60: how long a fading fighter takes to fall from zero to minus its own max HP, where
+    /// it dies. A blow that goes further below zero leaves less of that.
+    pub fade_ms: f64,
+    pub creature_fade_ms: f64,
     /// How fast a fading fighter's gauge still fills.
     pub fade_gauge_mult: f64,
     /// A braced fighter's chance to answer the first blow that lands on it, and what that
@@ -334,6 +348,10 @@ pub struct Battle {
     pub resonant_second_life_heal_fraction: f64,
     pub resonant_second_life_self_cost: f64,
     pub barrier_decay_fraction: f64,
+    /// How often Regen gives its HP back, whoever's turn it is.
+    pub regen_every_ms: u64,
+    /// How often it sheds `regen_decay_fraction` of itself.
+    pub regen_fades_every_ms: u64,
     pub regen_decay_fraction: f64,
     pub max_effect_stacks: u8,
     pub resonant_regen_fraction: f64,

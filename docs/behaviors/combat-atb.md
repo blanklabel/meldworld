@@ -55,7 +55,7 @@ Resolution ordering rules:
 1. Actions resolve **serially**, one at a time, in the order the server accepts them (server receipt order for player intents; tick order for AI actors whose gauges fill on the same tick). There are no simultaneous resolutions. *(Ordering is a spec-level resolution of a canon gap — flagged in Edge Cases.)*
 2. An action legal when submitted but illegal when it comes up for resolution (target already dead, actor stunned/dead) is dropped; a dropped player action leaves the gauge full and the player may re-submit.
 3. `item` consumption from the `Backpack` happens at resolution time, atomically with the effect.
-4. **A REFUSED ACTION COSTS THE ACTOR NOTHING AND RETURNS ITS TURN.** A rejected intent must not change a single field: no start-of-turn upkeep (no DoT tick, no Regen heal, no Barrier decay), no `action_id` recorded as seen (so re-sending the identical order is not a duplicate), no gauge reset. Every refusal the server can see coming is therefore checked **before** any mutation, and the rejection is accompanied by a fresh `battle.turn_ready` for that actor.
+4. **A REFUSED ACTION COSTS THE ACTOR NOTHING AND RETURNS ITS TURN.** A rejected intent must not change a single field: no start-of-turn upkeep (no DoT tick, no Barrier decay), no `action_id` recorded as seen (so re-sending the identical order is not a duplicate), no gauge reset. Every refusal the server can see coming is therefore checked **before** any mutation, and the rejection is accompanied by a fresh `battle.turn_ready` for that actor.
 
    The `turn_ready` re-emission is required, not cosmetic: a client marks a hero as no-longer-ready the moment it sends the order, and `turn_ready` is otherwise only emitted on the not-ready→ready *transition*, which has already happened. Without it a refused action leaves the actor with a full gauge that the client believes is spent — the hero cannot be commanded and loses its turn to the 15 s auto-defend, so any refusal reads to the player as the ability they pressed locking that hero out of the fight.
 
@@ -88,28 +88,38 @@ An actor whose gauge is full and who submits no action within **15 s [TUNABLE]**
 
 ---
 
-## Fading: a fatal blow starts a countdown (DG-46)
+## Fading: a fatal blow takes a fighter below zero (DG-46, DG-60)
 
 The same rule for heroes and creatures, resolved on the server's battle tick.
 
-1. A blow for all the HP a fighter has left, or more, does not kill it. It keeps the HP it had and starts **fading**: HP runs down to 0. Barrier absorbs first, as always.
-2. The blow's **overkill** (damage beyond the HP that was left, as a share of max HP) sets how long that takes, from `fade_ms_max` at no overkill down to `fade_ms_min` at `fade_overkill_full` or more. **[TUNABLE]**
-3. A fading fighter still acts. Its gauge fills at `fade_gauge_mult` **[TUNABLE]**, a rate and never a cap.
-4. More damage comes off the HP that is left, so it only shortens the countdown. A blow for all of it kills at once.
-5. A heal that lands first **saves** the fighter: fading stops, and HP is what was left plus the heal. A Regen drip saves only if it puts back all that has drained since the last drip (or since the fade began); a weaker one slows the fall and nothing more. A drip never undoes the poison tick that started the fade on the same turn.
-6. HP reaching 0 is the death, and there is only that one: it is what counts a fall, charges durability, breaks a pack and decides who has won.
+1. A blow for all the HP a fighter has left, or more, does not kill it. It is **below zero** by the blow's overkill, and starts **fading**. Barrier absorbs first, as always.
+2. It keeps falling: from zero to **minus its own max HP** in `fade_ms` for a hero and `creature_fade_ms` for a creature. **[TUNABLE]** So a harder blow leaves less time.
+3. **At minus its max HP it dies.** A blow that takes it there, or past it, kills at once, and so a blow for twice a full fighter's health kills with no fading at all.
+4. A fading fighter still acts. Its gauge fills at `fade_gauge_mult` **[TUNABLE]**, a rate and never a cap.
+5. Healing climbs back up from where it is. It **saves** the fighter only once it is **above zero**, with what is above zero as its HP. Less than that buys time.
+6. **Regen** does nothing for a fading fighter unless one drip alone would lift it above zero. It neither slows the fall nor holds anybody in it.
+7. That death is the only one there is: it is what counts a fall, charges durability, breaks a pack and decides who has won.
 
 What follows from it:
 
 - **Ending the fight.** A side has lost when its last fighter dies, not when its last fighter starts fading. A fight against nothing but fading creatures ends by itself, and they can still win it first. A party that is wholly paralysed loses, fading or not.
 - **Poison and burns** can start a fade. They never restart one.
-- **Fleeing.** A fading hero can flee and gets away with what HP is left. A skittish creature that is fading does not run. A creature still fading when the party leaves survives with what it had.
+- **Fleeing.** A fading hero can flee, or see the fight won, and leaves it with 1 HP. A skittish creature that is fading does not run. A creature still fading when the party leaves survives with 1 HP.
 - **Targets.** A creature picks by its own profile among the heroes that are not fading, and among all of them only if every one is. A party-wide blow lands on everybody. A blow whose target has gone looks for a creature that is not fading; care with no target goes to an ally that is.
 - **Bosses.** A fading boss is in Extremis whatever its HP. Its open trial is dropped with nobody paying for it, and it opens no other. A cast already in the air lands if the boss lives that long. A body it summoned counts as felled once it is fading, and a fading hero is not asked to answer a trial while another stands.
-- **Missing-HP effects** (Eradication) read the HP there is, so they grow as it drains.
+- **Missing-HP effects** (Eradication) count a fading body as having 1 HP.
+- **A mender's own price** can be paid below zero, and takes the mender further down.
 - **Pack leaders** lead, and can still call, until they die.
 
-It rides `statuses` as `fading:<ms left>`. It is neither an affliction nor a boon, so no cure lifts it. `status_applied` says `fading` when it starts and `saved` when a heal stops it.
+It rides `statuses` as `fading:<ms left>:<HP below zero>`, and `hp` reads 1 until the death. It is neither an affliction nor a boon, so no cure lifts it. `status_applied` says `fading` when it starts and `saved` when a heal stops it.
+
+On screen the health ring turns over: it empties, and fills again from the front, black burning red at its leading end, with the number below zero (`-12/40`). When it is full and red the body is dead.
+
+---
+
+## Regen
+
+Regen gives HP back on a clock of its own, every `regen_every_ms` (2 s), whoever's turn it is. **[TUNABLE]** Each grant is a small share of the holder's max HP and at least 1, so for a hero of the first floors it is 1 HP every 2 seconds. It stacks up to `max_effect_stacks`, sheds `regen_decay_fraction` of itself (at least 1) every `regen_fades_every_ms`, and never falls below what the holder was born with (a Resonant's own). It gives nothing at full health.
 
 ---
 

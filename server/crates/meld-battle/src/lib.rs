@@ -161,11 +161,13 @@ pub struct Fighter {
     /// Barrier (temp HP): absorbs damage before HP, and decays each of this
     /// fighter's turns. Granted by wards (Psyker Kinetic Aegis, Resonant Ward).
     pub barrier: i32,
-    /// Regen: HP restored at the start of each of this fighter's turns (Resonant
+    /// Regen: HP restored every `[battle] regen_every_ms`, whoever's turn it is (Resonant
     /// innate, or granted by Regen Boon).
     pub regen: i32,
     /// Regen this fighter was born with. [`Self::regen`] fades down to it and no further.
     pub innate_regen: i32,
+    /// The tick [`Self::regen`] next sheds on; 0 when there is nothing to shed.
+    regen_fades_at: u64,
     /// Evasion: a temporary dodge bonus added to `dodge` against physical attacks,
     /// decaying a fixed amount at the start of each of this fighter's turns. Granted
     /// by the Shifter's Flicker blink.
@@ -432,6 +434,7 @@ impl Fighter {
             barrier: 0,
             regen: 0,
             innate_regen: 0,
+            regen_fades_at: 0,
             evasion: 0.0,
             adrenaline: 0,
             adrenaline_max: 0,
@@ -514,8 +517,8 @@ impl Fighter {
 
     fn build_wire_statuses(&self) -> Vec<String> {
         let mut v = Vec::new();
-        if let Some(ms) = self.fading_ms() {
-            v.push(format!("{FADING}:{ms}"));
+        if let Some((ms, below)) = self.fading() {
+            v.push(format!("{FADING}:{ms}:{below}"));
         }
         if !self.class_key.is_empty() {
             v.push(format!("class:{}", self.class_key));
@@ -652,7 +655,7 @@ impl Fighter {
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
         self.condition().hash(&mut h);
-        self.fading_ms().hash(&mut h);
+        self.fading().hash(&mut h);
         self.snared_turns.hash(&mut h);
         self.streak.hash(&mut h);
         self.surged.hash(&mut h);
@@ -1151,9 +1154,10 @@ pub struct Battle {
     surge_streak: u32,
     surge_haste_mult: f64,
     tick_ms: f64,
-    fade_ms_max: f64,
-    fade_ms_min: f64,
-    fade_overkill_full: f64,
+    fade_ms: f64,
+    creature_fade_ms: f64,
+    regen_every: u64,
+    regen_fades_every: u64,
     fade_gauge_mult: f64,
     counter_chance_base: f64,
     counter_chance_per_wll: f64,
@@ -1540,9 +1544,10 @@ impl Battle {
             surge_streak: balance.battle.surge_streak,
             surge_haste_mult: balance.battle.surge_haste_mult,
             tick_ms: tick_ms as f64,
-            fade_ms_max: balance.battle.fade_ms_max,
-            fade_ms_min: balance.battle.fade_ms_min,
-            fade_overkill_full: balance.battle.fade_overkill_full,
+            fade_ms: balance.battle.fade_ms,
+            creature_fade_ms: balance.battle.creature_fade_ms,
+            regen_every: (balance.battle.regen_every_ms / tick_ms).max(1),
+            regen_fades_every: (balance.battle.regen_fades_every_ms / tick_ms).max(1),
             fade_gauge_mult: balance.battle.fade_gauge_mult,
             counter_chance_base: balance.battle.counter_chance_base,
             counter_chance_per_wll: balance.battle.counter_chance_per_wll,
@@ -1880,6 +1885,12 @@ impl Battle {
             }
         }
 
+        for i in 0..self.fighters.len() {
+            if let Some(res) = self.regen_tick(i) {
+                events.push(Event::Resolved(res));
+            }
+        }
+
         if let Some(pulse) = self.room_pulse() {
             events.push(pulse);
             self.check_terminal(&mut events);
@@ -2073,9 +2084,22 @@ impl Battle {
                 };
                 prepend_effects(&mut res, upkeep);
                 self.fighters[i].awaiting = false;
-                self.trial_note_turn(i, None, &res);
+                self.trial_note_turn(i, None, &mut res);
                 events.push(Event::Resolved(self.stamped(res)));
                 self.check_terminal(&mut events);
+                continue;
+            }
+            if self.trial_taken(i) {
+                let upkeep = self.start_of_turn(i);
+                if !self.fighters[i].alive {
+                    events.push(Event::Resolved(self.upkeep_only(i, upkeep)));
+                    self.check_terminal(&mut events);
+                    continue;
+                }
+                let mut res = self.skipped_turn(i, "taken");
+                prepend_effects(&mut res, upkeep);
+                self.fighters[i].awaiting = false;
+                events.push(Event::Resolved(self.stamped(res)));
                 continue;
             }
             if is_player {
@@ -2104,7 +2128,7 @@ impl Battle {
                         self.resolve_defend(i, None, true)
                     };
                     prepend_effects(&mut res, upkeep);
-                    self.trial_note_turn(i, None, &res);
+                    self.trial_note_turn(i, None, &mut res);
                     events.push(Event::Resolved(self.stamped(res)));
                     self.check_terminal(&mut events);
                 }
@@ -2269,8 +2293,35 @@ impl Battle {
             _ => None,
         };
         self.active_actor = Some(i);
-        let mut res = if is_psyker && action != BattleActionKind::Flee {
-            self.resolve_psyker(i, skill_kind.as_deref(), target, Some(action_id), false)
+        let order = trial::Order {
+            action,
+            skill: skill_kind.as_deref(),
+            item: item_id.as_deref(),
+            target,
+        };
+        let wakes = self.trial_wakes(i, &order).filter(|_| !scrambled);
+        if wakes.is_some() {
+            self.active_skill = None;
+        }
+        let mut res = if let Some(friend) = wakes {
+            let mut res = if is_psyker {
+                self.resolve_psyker(i, None, None, Some(action_id), false)
+            } else {
+                self.fighters[i].defending = false;
+                self.reset_gauge(i);
+                let banked = self.gain_adrenaline(i);
+                self.resolution(i, BattleActionKind::Attack, Some(action_id), banked)
+            };
+            res.effects.extend(self.trial_wake(friend));
+            self.last_damage_type = Some(self.fighters[i].basic_attack_type);
+            res
+        } else if is_psyker && action != BattleActionKind::Flee {
+            let res = self.resolve_psyker(i, skill_kind.as_deref(), target, Some(action_id), false);
+            if action == BattleActionKind::Defend {
+                self.fighters[i].defending = true;
+                self.fighters[i].braced = true;
+            }
+            res
         } else {
             match action {
                 BattleActionKind::Attack => match target {
@@ -2311,13 +2362,7 @@ impl Battle {
         self.active_actor = None;
         // Prepend the upkeep effects so the client sees Regen/Barrier before the action.
         prepend_effects(&mut res, upkeep);
-        let order = trial::Order {
-            action,
-            skill: skill_kind.as_deref(),
-            item: item_id.as_deref(),
-            target,
-        };
-        self.trial_note_turn(i, (!scrambled).then_some(order), &res);
+        self.trial_note_turn(i, (!scrambled).then_some(order), &mut res);
         let fled = res.flee_success == Some(true);
         events.push(Event::Resolved(self.stamped(res)));
         // A resolver may have reported something only the server can settle (a
@@ -2555,6 +2600,9 @@ impl Battle {
         skill_kind: Option<&str>,
         target: Option<&str>,
     ) -> Result<(), Reject> {
+        if self.trial_taken(i) && action != BattleActionKind::Flee {
+            return Err(Reject::InvalidState("Lost in the song."));
+        }
         if action == BattleActionKind::Attack && target.is_none() {
             return Err(Reject::ValidationError("attack requires target_ids"));
         }
@@ -4457,14 +4505,12 @@ impl Battle {
         }
         let cost = ((healed_total as f64) * boon.self_cost).round() as i32;
         if cost > 0 {
-            let before = self.fighters[caster_i].hp;
-            let after = (before - cost).max(1);
-            self.fighters[caster_i].hp = after;
+            let (paid, after) = self.fighters[caster_i].pay(cost);
             effects.push(ResolvedEffect {
                 modifier_flag: None,
                 target_id: self.fighters[caster_i].combatant_id.clone(),
                 kind: EffectKind::Damage,
-                amount: Some(before - after),
+                amount: Some(paid),
                 status: Some("transfuse".to_string()),
                 hp_after: after,
             });
@@ -4497,7 +4543,7 @@ impl Battle {
         ((self.fighters[i].max_hp as f64) * fraction).round().max(1.0) as i32
     }
 
-    /// Grant Regen — HP back at the start of each of the holder's turns — as a fraction of
+    /// Grant Regen — HP back every `[battle] regen_every_ms` — as a fraction of
     /// their max HP. Stored absolute, so the wire token `regen:<n>` is unchanged.
     fn grant_regen(&mut self, i: usize, fraction: f64) -> Vec<ResolvedEffect> {
         if !self.take_stack(i, Stack::Regen) {
@@ -4679,14 +4725,12 @@ impl Battle {
                     }
                 }
                 let cost = self.scaled_to(caster_i, self.resonant_second_life_self_cost);
-                let before = self.fighters[caster_i].hp;
-                let after = (before - cost).max(1);
-                self.fighters[caster_i].hp = after;
+                let (paid, after) = self.fighters[caster_i].pay(cost);
                 effects.push(ResolvedEffect {
                     modifier_flag: None,
                     target_id: self.fighters[caster_i].combatant_id.clone(),
                     kind: EffectKind::Damage,
-                    amount: Some(before - after),
+                    amount: Some(paid),
                     status: Some("transfuse".to_string()),
                     hp_after: after,
                 });
@@ -4699,13 +4743,11 @@ impl Battle {
                 let cost = ((heal as f64) * self.resonant_transfuse_cost_fraction).round() as i32;
                 let mut effects = self.apply_heal(target_i, heal);
                 // The Resonant pays its own HP (never below 1 — it doesn't suicide).
-                let before = self.fighters[caster_i].hp;
-                let after = (before - cost).max(1);
-                self.fighters[caster_i].hp = after;
+                let (paid, after) = self.fighters[caster_i].pay(cost);
                 effects.push(ResolvedEffect { modifier_flag: None,
                     target_id: self.fighters[caster_i].combatant_id.clone(),
                     kind: EffectKind::Damage,
-                    amount: Some(before - after),
+                    amount: Some(paid),
                     status: Some("transfuse".to_string()),
                     hp_after: after,
                 });
@@ -4765,7 +4807,6 @@ impl Battle {
         // here because a turn can arrive from a landing CHANNEL as well as from the gauge,
         // and this is the one point both paths pass through before any effect is rolled.
         self.expire_statuses(i);
-        let was_fading = self.fighters[i].fade.is_some();
         let dots: Vec<String> = self.fighters[i]
             .timed_statuses
             .iter()
@@ -4790,25 +4831,6 @@ impl Battle {
                     }
                 }
                 effects.extend(fx);
-            }
-        }
-        if self.fighters[i].alive && self.fighters[i].regen > 0 {
-            let raw = self.fighters[i].regen;
-            // A drip that undid the poison tick just before it would make the poison harmless.
-            if was_fading || self.fighters[i].fade.is_none() {
-                effects.extend(self.apply_upkeep_heal(i, raw));
-            }
-            // Regen DECAYS, like the Barrier beside it. It was the one lasting effect in
-            // the game with neither decay nor expiry, so turns spent on it bought
-            // permanent sustain — and once it is spent the stacks come back, which is
-            // what lets a long fight be re-tended rather than capped forever.
-            let shed = ((self.fighters[i].regen as f64) * self.regen_decay_fraction)
-                .round()
-                .max(1.0) as i32;
-            let innate = self.fighters[i].innate_regen;
-            self.fighters[i].regen = (self.fighters[i].regen - shed).max(innate);
-            if self.fighters[i].regen <= innate {
-                self.fighters[i].regen_stacks = 0;
             }
         }
         // Barrier sheds a SHARE of the pool each turn, floored at 1 so it always drains.
@@ -5064,57 +5086,13 @@ impl Battle {
         }]
     }
 
-    /// Heal the actor by `raw` (min 1), capped at max HP; report the actual gain.
-    /// Heal from UPKEEP (the Regen drip), which restores HP and nothing else.
-    ///
-    /// Split from [`Self::apply_heal`] because that one ends a frenzy: this fires at the top
-    /// of every single turn, so letting it calm one would make any party carrying Regen immune
-    /// to the condition outright.
-    ///
-    /// It saves a fading fighter only by putting back all the fade took since the last drip.
-    /// Less than that slows the fall and lowers `Fade::mark`, so it cannot go on forever.
-    fn apply_upkeep_heal(&mut self, actor_i: usize, raw: i32) -> Vec<ResolvedEffect> {
-        let before = self.fighters[actor_i].hp;
-        let max_hp = self.fighters[actor_i].max_hp;
-        let after = (before + raw.max(1)).min(max_hp);
-        self.fighters[actor_i].hp = after;
-        let mut out = vec![ResolvedEffect { modifier_flag: None,
-            target_id: self.fighters[actor_i].combatant_id.clone(),
-            kind: EffectKind::Heal,
-            amount: Some(after - before),
-            status: None,
-            hp_after: after,
-        }];
-        match self.fighters[actor_i].fade.as_mut() {
-            Some(fade) if after < fade.mark => {
-                fade.left = f64::from(after);
-                fade.mark = after;
-            }
-            _ => out.extend(self.save(actor_i)),
-        }
-        out
-    }
-
+    /// Heal the actor by `raw` (min 1), capped at max HP; report the actual gain. Someone
+    /// fading climbs back toward zero, and is saved only once above it (DG-60).
     fn apply_heal(&mut self, actor_i: usize, raw: i32) -> Vec<ResolvedEffect> {
-        let before = self.fighters[actor_i].hp;
-        let max_hp = self.fighters[actor_i].max_hp;
-        let after = (before + raw.max(1)).min(max_hp);
-        self.fighters[actor_i].hp = after;
         // CARE TAKES THE WHEEL BACK: a frenzy ends when someone tends to you — so a mender
-        // answers a berserk ally rather than the party racing to out-damage them.
-        //
-        // The passive Regen DRIP is deliberately excluded (see `apply_upkeep_heal`). It fires
-        // at the top of every turn, so letting it count would mean any party holding Regen —
-        // which the Resonant hands out party-wide — is simply immune to frenzy, and a
-        // condition a passive cancels is not a condition.
-        let mut out = vec![ResolvedEffect { modifier_flag: None,
-            target_id: self.fighters[actor_i].combatant_id.clone(),
-            kind: EffectKind::Heal,
-            amount: Some(after - before),
-            status: None,
-            hp_after: after,
-        }];
-        out.extend(self.save(actor_i));
+        // answers a berserk ally rather than the party racing to out-damage them. The Regen
+        // drip does not (`Battle::mend`), or a party holding Regen is simply immune to it.
+        let mut out = self.mend(actor_i, raw);
         let calmed = self.shake_off(actor_i, meld_proto::statuses::CLEARED_BY_HEALING);
         out.extend(calmed);
         // The same side, because an absorbed hit heals too, and its "healer" is the enemy.
@@ -5515,6 +5493,8 @@ impl Battle {
                         }
                         let f = &mut self.fighters[t];
                         f.gauge = (f.gauge + delta).clamp(0.0, 1.0);
+                        // Left waiting on a part-full gauge it could neither act nor fill it.
+                        f.awaiting &= f.gauge >= 1.0;
                         effects.push(ResolvedEffect {
                             target_id: f.combatant_id.clone(),
                             kind: EffectKind::StatusApplied,
@@ -6692,11 +6672,10 @@ impl Battle {
         t.damage_taken += hp_loss;
         let overkill = hp_loss - t.hp;
         let begins = t.alive && t.fade.is_none() && overkill >= 0;
-        if !begins {
-            t.hp = (t.hp - hp_loss).max(0);
-            if let Some(fade) = t.fade.as_mut() {
-                fade.left -= f64::from(hp_loss);
-            }
+        if begins {
+            t.hp = 1;
+        } else if t.alive {
+            t.spend(hp_loss);
         }
         // Report the HP actually lost (barrier absorption shows via the barrier bar).
         let mut effects = vec![ResolvedEffect { modifier_flag: None,
@@ -6709,8 +6688,8 @@ impl Battle {
         effects.extend(woken);
         self.trial_note_hurt(target_i, hp_loss);
         if begins {
-            effects.push(self.start_fading(target_i, overkill));
-        } else if self.fighters[target_i].hp == 0 {
+            effects.extend(self.start_fading(target_i, overkill));
+        } else if self.fighters[target_i].spent() {
             effects.extend(self.fall(target_i));
         }
         // A cashed-in combo is announced so the client can call it out; a player who
@@ -8489,7 +8468,7 @@ mod tests {
             7,
         );
         assert_eq!(battle.combatant_falls("a"), 0, "nobody has fallen yet");
-        let _ = battle.apply_damage(0, 9999);
+        let _ = battle.apply_damage(0, battle.fighters[0].hp);
         assert_eq!(battle.combatant_falls("a"), 0, "fading is not falling");
         let _ = battle.apply_damage(0, 9999);
         assert_eq!(battle.combatant_falls("a"), 1);
@@ -10013,44 +9992,39 @@ mod tests {
         p.innate_regen = 2;
         let mut bt = Battle::new("b".into(), EncounterClass::Standard, vec![p], vec![monster("m1", 5_000, 1)], &b, 7);
         let h = bt.idx("h1").unwrap();
-        for _ in 0..40 {
-            bt.start_of_turn(h);
+        bt.skip_opening();
+        for f in &mut bt.fighters {
+            f.speed_stat = 0;
+        }
+        for _ in 0..40 * bt.regen_fades_every {
+            bt.tick();
         }
         assert_eq!((bt.fighters[h].regen, bt.fighters[h].regen_stacks), (2, 0));
-        let before = bt.fighters[h].hp;
         bt.fighters[h].hp = 1;
-        bt.start_of_turn(h);
-        assert_eq!(bt.fighters[h].hp, 3, "was {before}");
+        for _ in 0..bt.regen_every {
+            bt.tick();
+        }
+        assert_eq!(bt.fighters[h].hp, 3);
     }
 
     #[test]
-    fn regen_heals_at_start_of_turn() {
+    fn regen_drips_on_its_own_clock_and_not_on_a_turn() {
         let b = balance();
-        // A wounded fighter with Regen 5 heals 5 the moment it acts.
-        let mut p = player("a", 400);
-        p.hp = 30;
-        p.regen = 5;
-        let mut battle = Battle::new(
-            "b1".into(),
-            EncounterClass::Standard,
-            vec![p],
-            vec![monster("m", 1000, 1)], // idle
-            &b,
-            7,
-        );
-        tick_to_ready(&mut battle, "a");
-        let evs = battle
-            .submit("a", "d".into(), BattleActionKind::Defend, None, None, None)
-            .expect("defend resolves");
-        let heal = evs.iter().find_map(|e| match e {
-            Event::Resolved(r) => r
-                .effects
-                .iter()
-                .find(|x| x.kind == EffectKind::Heal)
-                .map(|x| (x.amount, x.hp_after)),
-            _ => None,
-        });
-        assert_eq!(heal, Some((Some(5), 35)), "regen heals 5 at start of turn");
+        let mut p = player("a", 0);
+        (p.hp, p.regen, p.innate_regen) = (30, 5, 5);
+        let mut m = monster("m", 1000, 0);
+        m.speed_stat = 0;
+        let mut battle = Battle::new("b1".into(), EncounterClass::Standard, vec![p], vec![m], &b, 7);
+        battle.skip_opening();
+        battle.fighters[0].speed_stat = 0;
+        battle.fighters[0].gauge = 0.0;
+        battle.start_of_turn(0);
+        assert_eq!(battle.fighters[0].hp, 30, "a turn is not a drip");
+        let mut drips = 0;
+        for _ in 0..3 * battle.regen_every {
+            drips += battle.tick().iter().filter(|e| matches!(e, Event::Resolved(_))).count();
+        }
+        assert_eq!((drips, battle.fighters[0].hp), (2, 40), "it stops at full health");
     }
 
     #[test]
@@ -11324,6 +11298,33 @@ mod tests {
     }
 
     #[test]
+    fn a_hero_drained_while_it_waits_for_its_order_gets_its_turn_back() {
+        let b = balance();
+        let mut m = monster("m1", 5000, 300);
+        let drain = meld_proto::abilities::AbilityEffect {
+            effect_kind: AbilityEffectKind::AtbManipulation,
+            ..dmg_effect(-0.3, DamageType::Mind)
+        };
+        m.abilities = vec![spec_ability(0, vec![drain])];
+        m.abilities[0].cooldown_ticks = 10_000;
+        let mut battle =
+            Battle::new("b".into(), EncounterClass::Standard, vec![player("a", 100)], vec![m], &b, 42);
+        battle.skip_opening();
+        battle.fighters[0].gauge = 1.0;
+        battle.tick();
+        assert!(battle.awaiting_turn("a"));
+        battle.fighters[1].gauge = 1.0;
+        battle.tick();
+        assert!(!battle.awaiting_turn("a"), "nothing was drained");
+        let back = (0..200).any(|_| {
+            battle.fighters[1].gauge = 0.0;
+            battle.tick();
+            battle.awaiting_turn("a")
+        });
+        assert!(back, "it never charges again");
+    }
+
+    #[test]
     fn telegraphed_ability_shouts_first_and_lands_at_executes_at_tick() {
         let b = balance();
         let mut m = monster("m1", 500, 300);
@@ -12048,7 +12049,7 @@ mod tests {
         );
         assert!(!battle.fighters[mi].flees, "a minion does not start skittish");
 
-        battle.apply_damage(li, 9999);
+        battle.apply_damage(li, battle.fighters[li].hp);
         assert!(!battle.fighters[mi].flees);
         assert!((battle.pack_attack_mult(mi) - b.encounters.pack_aura_atk_mult).abs() < 1e-9);
 
@@ -13810,12 +13811,18 @@ mod deep_ladder_tests {
         assert!(seen[0] < seen[cap as usize - 1], "stacking did nothing");
 
         // …and it drains, handing the stacks back when it is spent.
-        let mut turns = 0;
-        while b.fighters[0].regen > 0 && turns < 200 {
-            b.start_of_turn(0);
-            turns += 1;
+        b.skip_opening();
+        for f in &mut b.fighters {
+            f.speed_stat = 0;
         }
-        assert!(turns < 200, "Regen never decayed away");
+        let mut sheds = 0;
+        while b.fighters[0].regen > 0 && sheds < 200 {
+            for _ in 0..b.regen_fades_every {
+                b.tick();
+            }
+            sheds += 1;
+        }
+        assert!(sheds < 200, "Regen never decayed away");
         assert_eq!(b.fighters[0].regen_stacks, 0, "spent Regen kept its stacks");
 
         // Barrier and Evasion answer to the same number.

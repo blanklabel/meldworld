@@ -416,9 +416,10 @@ counts a party that **fled** as dead, since fleeing clears `alive` with everyone
 two deaths with no battle to end — a dungeon trap and a Shift's Force blast — credit the
 same tax through the same write.
 
-**A FATAL BLOW STARTS A COUNTDOWN, NOT A DEATH** (`DG-46`, `meld_battle::fade`). The fighter
-keeps the HP it had and it drains to 0, faster the bigger the overkill; it still acts, slowly,
-and any heal that lands first saves it. `Battle::fall` is the one way anybody dies, so "is it
+**A FATAL BLOW TAKES A FIGHTER BELOW ZERO; IT DIES AT MINUS ITS MAX HP** (`DG-46`, `DG-60`,
+`meld_battle::fade`). It keeps falling and still acts, slowly, and only healing that lifts it
+back above zero saves it. While it falls `Fighter::hp` reads 1 and `Fighter::fading()` says how
+far down it is, so change HP through `spend`, `mend` and `pay` and never by writing `hp`. `Battle::fall` is the one way anybody dies, so "is it
 dead" is `alive` and never "did that blow do enough". Anything that picks a target prefers one
 that is not fading, and anything that heals prefers one that is. `MELD_BATTLE=1
 MELD_FADING=creature|hero|saved` shows it.
@@ -1308,6 +1309,10 @@ layer (a no-op while `emissive` stays BLACK, which is the default), so a glow MO
 art by construction rather than by a caller remembering; and the battle glow is gated on
 `PlayerGlowSprite`, because what lights a creature is the party's lamps — chiefly the
 Explorer's, the one with the reach to cross the arena — and not itself.
+A creature that burns from inside is the one exception (`glow::GLOWS`, DG-61): its emissive
+layer is a MASK of its own art, black wherever the art does not burn, built the first time a
+frame is shown. Add a kind there; `something_burns_in_every_kind_that_should_and_never_all_of_it`
+refuses a row that lights most of the body.
 
 **SPRITE BILLBOARDS CAST REAL SUN SHADOWS, AND THE REASON THEY DIDN'T WAS STALE.** #88
 tagged every billboard `NotShadowCaster` because a camera-facing quad's shadow was seen to
@@ -2073,7 +2078,7 @@ Use these terms consistently in code, comments, and UI.
 | **Party** | A player's battle team of up to `party_size_per_player` **heroes of mixed classes** (default: Explorer + Psyker + Resonant + Explorer). Each hero is commanded by its own class's menu. |
 | **ATB** | The 100 ms-tick combat: each fighter's gauge fills by `speed_stat/gauge_fill_divisor`; a turn fires at gauge 1.0. Players get a 15 s window then auto-act. |
 | **Barrier** | Temp HP: a pool that absorbs damage **before** HP and decays a fixed amount at the start of the holder's turn. |
-| **Regen** | HP restored at the start of the holder's turn. |
+| **Regen** | HP restored every `[battle] regen_every_ms` (2 s), whoever's turn it is: 1 HP a drip for a hero of the first floors. |
 | **Evasion** | A temporary dodge bonus (added to a fighter's Dex dodge) that decays a fixed amount at the start of the holder's turn. Granted by the Shifter's Flicker. |
 | **Adrenaline** | **Hunter** mechanic: a banked resource (0…`hunter_adrenaline_max`) that basic **attacks** build and **skills** spend. A Hunter skill is rejected unless its cost is banked. Rides the wire as `adrenaline:<cur>` + `adrenaline_max:<max>`. Every ability that spends it is a Hunter ability, so the class that earns it must be the class that owns them — see `a_class_that_pays_in_adrenaline_is_the_class_that_earns_it`. |
 | **Focus / Manifestation** | Psyker mechanic: a Psyker has N Focus slots (grows with level); each holds a persistent Manifestation that fires every Psyker turn. Each turn it also casts / reinforces / revokes one. |
@@ -2716,7 +2721,7 @@ gauge outright and is gated to once a fight for the same reason.
 
 **A REFUSAL IS FREE, AND IT HANDS THE TURN BACK.** A rejected action must not move a single
 field, and `submit` used to do its damage before it knew whether the action was legal: it
-recorded the `action_id` as seen and ran `start_of_turn` (the DoT tick, the Regen heal, the
+recorded the `action_id` as seen and ran `start_of_turn` (the DoT tick, the
 Barrier decay) and only THEN resolved — so a refusal ticked the venom and decayed the Barrier
 and **threw those events away** with the early return (the client's HP silently wrong), burned
 the `action_id` so the identical retry came back `DuplicateAction`, and left the hero
@@ -2750,7 +2755,8 @@ through `grant_regen` / `grant_barrier` / `grant_evasion` / `grant_atk`; **never
 write is a stack nobody counted. Consumables answer to it too — a stack is a stack whether
 it came from a spell or a bottle.
 
-**Regen DECAYS, like the Barrier beside it** (`regen_decay_fraction`, floor 1). It was the
+**Regen DECAYS, like the Barrier beside it** (`regen_decay_fraction`, floor 1, every
+`regen_fades_every_ms`), and it drips on its own clock, not on turns (`DG-60`). It was the
 one lasting effect in the game with neither decay nor expiry: `regen +=` accumulated without
 limit and never faded, so a healer spending turns on it bought permanent, ever-growing party
 sustain — measured at 5 stacks healing 150 HP a turn, forever. When an effect drains to

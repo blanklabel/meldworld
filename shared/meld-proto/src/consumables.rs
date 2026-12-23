@@ -31,7 +31,7 @@ pub enum ConsumableEffect {
     FullHeal,
     /// Grant Barrier — temporary HP that decays.
     Barrier,
-    /// Grant Regen — HP back at the start of each turn.
+    /// Grant Regen — a little HP back every couple of seconds.
     Regen,
     /// Grant Evasion — a temporary dodge bonus.
     Evasion,
