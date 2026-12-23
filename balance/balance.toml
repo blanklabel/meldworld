@@ -1725,7 +1725,13 @@ dungeon_spawn_chance = 0.12      # per streamed non-tutorial section (DG-3b)
 # as the whole game being dungeons. [TUNABLE]
 dungeon_min_distance = 250.0
 dungeon_depth_level_step = 25    # effective-distance added per floor descended (DG-3/DG-5)
-dungeon_trap_damage = 30         # base HP a sprung dungeon trap deals; scaled up by depth (DG-3b/DG-4)
+dungeon_trap_damage = 30         # base HP a sprung dungeon trap deals; scaled up by depth (DG-3b/DG-4). Not in a delve
+# DG-47: about half a second's walk of warning. [TUNABLE]
+dungeon_trap_notice_tiles = 3.0
+# A delve's trap takes a share of each standing hero's own max HP: 15% on floor 1, 28.5% on
+# floor 10. Flat damage was most of a level-1 hero and nothing to a level-90 one. [TUNABLE]
+delve_trap_hp_share = 0.15
+delve_trap_hp_share_per_floor = 0.015
 # DISARMING a trap (DG-4a's `attempt_disarm`, finally reachable). `p = dex / divisor
 # (+ bonus for a Shifter)`, clamped to [0.05, 0.95], and FAILURE SPRINGS IT — so trying is
 # a real gamble against simply routing around the cell.
@@ -1750,6 +1756,13 @@ dungeon_dark_sight = 4.5
 # on top of the party. Bosses stay down. [TUNABLE]
 delve_respawn_secs = 300
 delve_respawn_clear_tiles = 8.0
+# DG-48: a pack pays in full once a descent. Each time it has got up again it pays
+# `delve_return_pay_share` of the time before in XP, chits and every drop, comes back
+# `delve_return_levels` stronger, and from return `delve_return_hunts_from` on it walks to
+# the party from anywhere on its floor. [TUNABLE]
+delve_return_pay_share = 0.5
+delve_return_levels = 2
+delve_return_hunts_from = 2
 # DG-13 — how often a running floor clock is restated to the client, in world ticks. The
 # client counts down between restatements; this only stops it drifting. [TUNABLE]
 floor_goal_sync_ticks = 50

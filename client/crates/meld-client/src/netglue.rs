@@ -931,6 +931,7 @@ pub(crate) fn pump_net(
                     }
                 }
             }
+            ServerMsg::TrapSprung { kind, hp_lost } => pops.stung(&kind, hp_lost),
             ServerMsg::Harvested { kind, qty } => {
                 pops.banked(&kind, qty);
                 if let Some((from, toward)) = payout_path(&world, &session) {

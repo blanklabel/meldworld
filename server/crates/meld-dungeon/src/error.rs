@@ -62,6 +62,9 @@ pub enum DungeonError {
     #[error("floor {floor}: bad level ({reason})")]
     BadLevel { floor: usize, reason: String },
 
+    #[error("floor {floor}: bad traps ({reason})")]
+    BadTrap { floor: usize, reason: String },
+
     #[error("unsolvable: no route from the entrance reaches an exit ({reason})")]
     Unsolvable { reason: String },
 }

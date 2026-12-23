@@ -187,6 +187,7 @@ Shared object shapes referenced by the detail files.
 | S2C | `run.world_end_felled` | The end fight is down; the dive ends here (EW) | — *undocumented* |
 | C2S | `run.psyker_hold` | A Psyker pins a creature where it stands (CL-2) | — *undocumented* |
 | C2S | `run.open_chest` | Open a treasure chest in reach | — *undocumented* |
+| S2C | `run.trap_sprung` | A dungeon trap went off under the party: its `kind`, and the most any one hero lost (`DG-47`). A snapshot tags an armed trap `trap:<kind>`, or `trap:<kind>:faint` for a party that has only noticed it | — *undocumented* |
 | C2S | `run.build_station` | Raise a field forge / alembic (MS-1) | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.teardown_station` | Pack up a bench you raised | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.smith_request` | Ask a station's owner for a piece of work | [run-social.md](realtime-protocol/run-social.md) |

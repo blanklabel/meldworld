@@ -185,6 +185,7 @@ struct Report {
     turns: u32,
     refused: u32,
     inn_rests: u32,
+    traps_sprung: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
     fights: Vec<(f64, f64, u32)>,
     bosses: Vec<BossFight>,
@@ -285,6 +286,8 @@ struct Sim<'a> {
     /// Packs beaten once already, so a respawn is not hunted again.
     beaten: HashSet<String>,
     shopped: HashSet<usize>,
+    /// Traps it knows of and walks round: (floor, cell).
+    signs: HashSet<(usize, CellAt)>,
     looted: usize,
     floor_since: u64,
     path: Vec<CellAt>,
@@ -405,6 +408,7 @@ impl<'a> Sim<'a> {
             action: 0,
             beaten: HashSet::new(),
             shopped: HashSet::new(),
+            signs: HashSet::new(),
             looted: 0,
             floor_since: 0,
             path: Vec::new(),
@@ -917,6 +921,7 @@ impl<'a> Sim<'a> {
                 }
             }
         }
+        shy.extend(self.signs.iter().filter(|(f, _)| *f == floor).map(|(_, c)| *c));
         shy.remove(&start);
         let (width, height) = (grid.width, grid.height);
         let mut from: Vec<u32> = vec![u32::MAX; width * height];
@@ -999,6 +1004,27 @@ impl<'a> Sim<'a> {
         }
     }
 
+    /// Look for traps close by. One sign in three is missed until it goes off. Says whether a
+    /// new one lies on the way.
+    fn sees_a_trap(&mut self, floor: usize, me: Position) -> bool {
+        let near = self.w.balance.worldgen.dungeon_trap_notice_tiles;
+        let Some((d, _)) = self.dungeon() else { return false };
+        let new: Vec<CellAt> = d
+            .def()
+            .traps_on(floor)
+            .filter(|p| d.trap_state(&p.id) == Some(meld_dungeon_run::TrapState::Armed))
+            .filter(|p| {
+                let noticed = cell_center(p.x, p.y).distance_to(&me) <= near && !hash_str(&p.id).is_multiple_of(3);
+                noticed || d.trap_found(&p.id)
+            })
+            .map(|p| (p.x, p.y))
+            .filter(|c| !self.signs.contains(&(floor, *c)))
+            .collect();
+        let in_the_way = new.iter().any(|c| self.path.contains(c));
+        self.signs.extend(new.into_iter().map(|c| (floor, c)));
+        in_the_way
+    }
+
     /// One tick on foot.
     fn walk_step(&mut self, seq: &mut u32) {
         self.act_nearby();
@@ -1031,8 +1057,12 @@ impl<'a> Sim<'a> {
             let (dx, dy) = (to.x - me.x, to.y - me.y);
             let len = dx.hypot(dy).max(1e-9);
             *seq += 1;
+            if self.sees_a_trap(floor, me) {
+                self.path.clear();
+                break;
+            }
             self.w.walks_off(PID);
-            self.w.dungeon_move(
+            let out = self.w.dungeon_move(
                 PID,
                 &wm::MoveIntent {
                     input_seq: *seq,
@@ -1040,6 +1070,7 @@ impl<'a> Sim<'a> {
                     client_pos: me,
                 },
             );
+            self.report.traps_sprung += out.iter().filter(|o| o.msg_type == wr::TrapSprung::TYPE).count() as u32;
         }
         self.tick();
         if (me.x - self.last_pos.0).hypot(me.y - self.last_pos.1) < 0.05 {

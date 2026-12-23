@@ -152,12 +152,15 @@ pub struct PackBody {
     pub home: Position,
     /// Chasing a player right now. Whether it ambushes them is read off the facings.
     pub hunting: bool,
-    /// Sent at the party by a survive floor's wave (DG-32): it walks the maze to them
-    /// from anywhere on the floor, and keeps coming until the floor is held.
+    /// Sent at the party by a survive floor's wave (DG-32) or back up once too often
+    /// (DG-48): it walks the maze to them from anywhere on the floor. A wave's packs stop
+    /// when the floor is held.
     pub summoned: bool,
     /// Pinned where it stands by a Psyker (`CL-4`) until this tick: it neither moves nor
     /// chases, and a fight begun against it is the party's moment.
     pub pinned_until: u64,
+    /// How many times it has got up again after being beaten, this descent (DG-48).
+    pub returns: u32,
     /// The way it last moved. Zero until it does.
     pub facing: (f64, f64),
     goal: Option<Position>,
@@ -188,6 +191,15 @@ pub struct Waves {
     /// A beaten pack gets back up to join a wave, but never within this many cells of a
     /// player.
     pub clear_of: f64,
+}
+
+/// What a beaten pack is like each time it gets up again (`[worldgen] delve_return_*`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Returning {
+    /// Monster levels it gains each time.
+    pub levels: u32,
+    /// From this return on it hunts the party from anywhere on its floor. Zero: never.
+    pub hunts_from: u32,
 }
 
 /// A player a pack may notice: where they stand, and how far it can see them from
@@ -260,13 +272,14 @@ pub struct DungeonInstance {
     /// This copy's own dice (DG-11): which chests and nodes appeared, what each monster's
     /// level is. Zero until [`Self::roll`], which no ordinary dungeon needs.
     seed: u64,
-    /// Chests and nodes that sat this run out (DG-11). Hidden, and not openable.
+    /// Chests, nodes and traps that sat this run out (DG-11). Hidden, and inert.
     absent: HashSet<Id>,
     /// Units already taken from each gathering node.
     gathered: HashMap<Id, i32>,
     /// Distance per monster level, for turning a floor's `levels` into the effective
     /// distance everything else is scaled by (`[world_scaling] mlevel_divisor`).
     level_distance: f64,
+    pub returning: Returning,
     /// The world tick each timed floor's clock started (DG-13): the first tick anyone of
     /// the group stood on it. One clock per floor, shared by the group.
     floor_clock: HashMap<usize, u64>,
@@ -323,6 +336,7 @@ impl DungeonInstance {
             absent: HashSet::new(),
             gathered: HashMap::new(),
             level_distance: 0.0,
+            returning: Returning::default(),
             timer_started: HashMap::new(),
             floor_clock: HashMap::new(),
             beat_clock: HashSet::new(),
@@ -342,6 +356,7 @@ impl DungeonInstance {
                         hunting: false,
                         summoned: false,
                         pinned_until: 0,
+                        returns: 0,
                         facing: (0.0, 0.0),
                         goal: None,
                         rest_until: 0,
@@ -359,21 +374,19 @@ impl DungeonInstance {
         }
     }
 
-    /// Roll this copy's run (DG-11): on every floor that caps its chests or nodes, pick
-    /// that many of the placed ones and leave the rest out. `mlevel_divisor` is the
+    /// Roll this copy's run (DG-11): on every floor that caps its chests, nodes or traps,
+    /// pick that many of the placed ones and leave the rest out. `mlevel_divisor` is the
     /// distance one monster level is worth.
     pub fn roll(mut self, seed: u64, mlevel_divisor: f64) -> Self {
         self.seed = seed;
         self.level_distance = mlevel_divisor;
         self.absent.clear();
         for (floor, grid) in self.def.grids.iter().enumerate() {
-            for (quota, chests) in [(grid.chests, true), (grid.nodes, false)] {
+            let chest: fn(&ObjectKind) -> bool = |k| matches!(k, ObjectKind::Chest { .. });
+            let node: fn(&ObjectKind) -> bool = |k| matches!(k, ObjectKind::Node);
+            let trap: fn(&ObjectKind) -> bool = |k| matches!(k, ObjectKind::Trap { .. });
+            for (quota, wanted) in [(grid.chests, chest), (grid.nodes, node), (grid.traps, trap)] {
                 let Some(quota) = quota else { continue };
-                let wanted = |k: &ObjectKind| match k {
-                    ObjectKind::Chest { .. } => chests,
-                    ObjectKind::Node => !chests,
-                    _ => false,
-                };
                 let mut ids: Vec<&Id> = self
                     .def
                     .placements
@@ -386,10 +399,11 @@ impl DungeonInstance {
                 self.absent.extend(ids.into_iter().skip(quota).cloned());
             }
         }
+        self.traps.retain(|id, _| !self.absent.contains(id));
         self
     }
 
-    /// Whether object `id` is part of this run — false only for a chest or node that
+    /// Whether object `id` is part of this run — false only for a chest, node or trap that
     /// sat it out.
     pub fn is_present(&self, id: &str) -> bool {
         !self.absent.contains(id)
@@ -402,13 +416,41 @@ impl DungeonInstance {
     /// It climbs with how far the fight stands from where the party arrives on the floor:
     /// drawn evenly from the range, a level-1 party walked into a level-8 pack at the door
     /// of the Underfold's first floor and died before it could act.
-    pub fn creature_level(&self, floor: usize, id: &str, index: usize) -> Option<u32> {
+    pub fn drawn_level(&self, floor: usize, id: &str, index: usize) -> Option<u32> {
         let [lo, hi] = self.def.grids.get(floor)?.levels?;
         let Some(into) = self.depth_into(floor, id) else {
             let span = u64::from(hi.saturating_sub(lo)) + 1;
             return Some(lo + (mix(self.seed, id, index as u64 + 1) % span) as u32);
         };
         Some(lo + (into * f64::from(hi.saturating_sub(lo))).round() as u32)
+    }
+
+    /// The level it is fought at now: [`Self::drawn_level`], and more for each time its pack
+    /// has got up again.
+    pub fn creature_level(&self, floor: usize, id: &str, index: usize) -> Option<u32> {
+        let gained = self.returns(id).saturating_mul(self.returning.levels);
+        self.drawn_level(floor, id, index).map(|l| l.saturating_add(gained))
+    }
+
+    /// How many times pack `id` has got up again this descent.
+    pub fn returns(&self, id: &str) -> u32 {
+        self.packs.get(id).map_or(0, |b| b.returns)
+    }
+
+    fn hunts_for_good(&self, body: &PackBody) -> bool {
+        self.returning.hunts_from > 0 && body.returns >= self.returning.hunts_from
+    }
+
+    /// Stand beaten pack `id` up at its home.
+    fn stand_up(&mut self, id: &str) {
+        self.fallen.remove(id);
+        self.active.remove(id);
+        // Or beating it again straight away would read as a repeated press.
+        self.activation_order.retain(|other| other != id);
+        let Some(&b) = self.packs.get(id) else { return };
+        let up = PackBody { pos: b.home, pinned_until: 0, returns: b.returns + 1, goal: None, rest_until: 0, ..b };
+        let hunts = self.hunts_for_good(&up);
+        self.packs.insert(id.to_string(), PackBody { hunting: hunts, summoned: hunts, ..up });
     }
 
     /// How far into `floor` fight `id` stands, 0 at the nearest arrival (the entrance, or
@@ -601,7 +643,7 @@ impl DungeonInstance {
     /// reached its way on. Each of those is a TPK.
     ///
     /// A survive floor's clock starts the same way, and when it runs out the floor is held:
-    /// its way on opens and the packs it sent go home.
+    /// its way on opens and the packs it sent go home, but for those that hunt for good.
     ///
     /// A floor of several levels (DG-35) has one clock, kept by its last level. An escape
     /// clock starts on whichever level the group reaches first and holds every level; a
@@ -628,8 +670,9 @@ impl DungeonInstance {
         }
         for floor in held {
             if self.held.insert(floor) {
+                let from = self.returning.hunts_from;
                 for b in self.packs.values_mut().filter(|b| b.floor == floor) {
-                    b.summoned = false;
+                    b.summoned = from > 0 && b.returns >= from;
                 }
             }
         }
@@ -728,13 +771,10 @@ impl DungeonInstance {
             picks.sort();
             for (beaten, _, id) in picks.into_iter().take(w.packs) {
                 if beaten {
-                    self.fallen.remove(&id);
-                    self.active.remove(&id);
-                    self.activation_order.retain(|other| *other != id);
+                    self.stand_up(&id);
                 }
                 if let Some(b) = self.packs.get_mut(&id) {
-                    let pos = if beaten { b.home } else { b.pos };
-                    *b = PackBody { pos, hunting: true, summoned: true, goal: None, rest_until: 0, ..*b };
+                    *b = PackBody { hunting: true, summoned: true, goal: None, rest_until: 0, ..*b };
                 }
                 sent += 1;
             }
@@ -1233,13 +1273,7 @@ impl DungeonInstance {
             })
             .collect();
         for id in &due {
-            self.fallen.remove(id);
-            self.active.remove(id);
-            if let Some(b) = self.packs.get_mut(id) {
-                *b = PackBody { pos: b.home, hunting: false, summoned: false, pinned_until: 0, goal: None, rest_until: 0, ..*b };
-            }
-            // Or beating it again straight away would read as a repeated press.
-            self.activation_order.retain(|other| other != id);
+            self.stand_up(id);
         }
         due.len()
     }
@@ -2941,6 +2975,56 @@ mod delve_tests {
         assert_eq!(d.packs[&id].pos, d.packs[&id].home);
     }
 
+    const RETURNING: Returning = Returning { levels: 2, hunts_from: 2 };
+
+    fn beat_and_raise(d: &mut DungeonInstance, id: &str) {
+        d.activate(id);
+        d.fell(id, 1_000);
+        assert!(d.respawn(1_000_000, 1, 0.0) > 0);
+    }
+
+    #[test]
+    fn a_pack_comes_back_stronger_and_from_the_second_time_hunts_from_anywhere() {
+        let mut d = DungeonInstance::new(1, &survive_floor(), 0, 0);
+        d.returning = RETURNING;
+        let me = d.enter("p1");
+        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0 }];
+        let drawn = d.drawn_level(0, "W1", 0).unwrap();
+        assert_eq!(d.creature_level(0, "W1", 0), Some(drawn));
+
+        beat_and_raise(&mut d, "W1");
+        assert_eq!((d.returns("W1"), d.creature_level(0, "W1", 0)), (1, Some(drawn + 2)));
+        assert_eq!(d.drawn_level(0, "W1", 0), Some(drawn), "what it pays from does not move");
+        assert_eq!((d.returns("W2"), d.creature_level(0, "W2", 0)), (0, d.drawn_level(0, "W2", 0)));
+        assert!(!d.packs["W1"].summoned, "the first time it only gets up");
+
+        beat_and_raise(&mut d, "W1");
+        assert_eq!(d.creature_level(0, "W1", 0), Some(drawn + 4));
+        assert!(!d.pin_pack("W1", 100), "a hunt is not held off by one cast");
+        let arrived = (0..600).any(|now| {
+            d.step_packs(now, 0.1, &walk(), &quarry, &HashSet::new());
+            d.pack_touching(0, me, 1.5).is_some_and(|(id, _)| id == "W1")
+        });
+        assert!(arrived, "it never came: {:?}", d.packs["W1"]);
+    }
+
+    #[test]
+    fn a_wave_that_raises_a_pack_counts_and_a_held_floor_does_not_call_off_a_hunt() {
+        let mut d = DungeonInstance::new(1, &survive_floor(), 0, 0);
+        d.returning = RETURNING;
+        d.enter("p1");
+        for id in ["W1", "W2"] {
+            d.activate(id);
+            d.fell(id, 0);
+        }
+        assert_eq!(hold(&mut d, 10), 1);
+        assert_eq!((d.returns("W1"), d.returns("W2")), (1, 0));
+        beat_and_raise(&mut d, "W1");
+        let _ = hold(&mut d, 1_210);
+        assert!(d.floor_held(0));
+        assert!(d.packs["W1"].summoned && d.returns("W1") == 2);
+    }
+
     /// The floors that are depths: every one but the shop, each by its first level.
     fn depths(d: &DungeonInstance) -> Vec<usize> {
         (0..d.def().grids.len()).filter(|f| !d.def().grids[*f].shop && !d.def().grids[*f].continues).collect()
@@ -3070,6 +3154,27 @@ mod delve_tests {
         }
         assert!(!d.take_from_node(&id, 3));
         assert_eq!(d.node_remaining(&id, 3), 0);
+    }
+
+    #[test]
+    fn a_descent_draws_its_traps_and_the_rest_are_only_floor() {
+        let def = meld_dungeon_content::by_name("sunken_garden").unwrap();
+        let mut picked = HashSet::new();
+        for seed in 0..40 {
+            let mut d = DungeonInstance::new(1, def, 0, 0).roll(seed, 12.5);
+            assert_eq!(def.traps_on(0).count(), 0, "nothing on the first floor");
+            for (floor, grid) in def.grids.iter().enumerate().skip(1) {
+                let (here, gone): (Vec<_>, Vec<_>) = def.traps_on(floor).partition(|p| d.is_present(&p.id));
+                assert_eq!(Some(here.len()), grid.traps, "seed {seed} floor {floor}");
+                picked.insert(here.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
+                assert!(here.iter().all(|p| d.spring_trap(floor, cell_center(p.x, p.y)).is_some()));
+                for p in gone {
+                    assert!(d.spring_trap(floor, cell_center(p.x, p.y)).is_none());
+                    assert_eq!(d.trap_state(&p.id), None);
+                }
+            }
+        }
+        assert!(picked.len() > 15, "only {} layouts in 40 descents", picked.len());
     }
 
     fn goal_floor(goals: &str) -> DungeonDef {

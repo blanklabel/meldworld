@@ -779,6 +779,42 @@ grid = """
         assert!(with_goals("clear = true").is_ok());
     }
 
+    fn trapped_delve(quota: usize, trap: (usize, usize)) -> Result<DungeonDef, Vec<DungeonError>> {
+        let mut rows: Vec<Vec<char>> = vec![vec!['.'; 60]; 9];
+        rows[4][1] = '>';
+        rows[4][58] = '<';
+        rows[4][40] = 'b';
+        rows[7][12] = 'c';
+        for y in [0, 4, 5, 6, 7, 8] {
+            rows[y][18..24].fill('#');
+        }
+        rows[trap.1][trap.0] = 't';
+        let grid: Vec<String> = rows.into_iter().map(|r| r.into_iter().collect()).collect();
+        parse_and_validate(&format!(
+            "name = \"rigged\"\nbiome = \"forest\"\ndelve = true\n[legend]\nt = \"trap * pit\"\nc = \"chest *\"\n\
+             b = \"boss B1\"\n[boss.B1]\nsprite = \"ironmaw\"\n[[floor]]\nlevels = [1, 2]\ntraps = {quota}\ngrid = \"\"\"\n{}\n\"\"\"\n",
+            grid.join("\n")
+        ))
+    }
+
+    #[test]
+    fn a_delve_trap_can_always_be_walked_round() {
+        let d = trapped_delve(1, (12, 2)).expect("a trap in the open");
+        let rigged = d.traps_on(0).next().expect("placed");
+        assert_eq!(d.objects[&rigged.id], ObjectKind::Trap { kind: "pit".into(), disarmable: true });
+        for (what, quota, at) in [
+            ("beside the way in", 1, (5, 4)),
+            ("beside the way out", 1, (55, 2)),
+            ("in the boss's room", 1, (34, 4)),
+            ("in the only passage", 1, (20, 2)),
+            ("beside a chest, so opening it springs it", 1, (12, 6)),
+            ("fewer than the floor asks for", 2, (12, 2)),
+        ] {
+            let errs = trapped_delve(quota, at).expect_err(what);
+            assert!(errs.iter().any(|e| matches!(e, DungeonError::BadTrap { floor: 0, .. })), "{what}: {errs:?}");
+        }
+    }
+
     /// An arena must fit wherever its boss may be drawn.
     #[test]
     fn an_arena_that_does_not_fit_is_refused() {
