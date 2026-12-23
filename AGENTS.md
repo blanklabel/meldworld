@@ -1903,7 +1903,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   beside its boss, `:trap` beside one of its traps, `:packs` between two packs on its trail.
 - **`MELD_GOAL=<clock|gate|claws|blades|light>[:<seconds>]`** has every delve floor show that
   goal with that much of its clock left (drawing only), and **`MELD_GOAL_AGE=<seconds>`** holds
-  it that far into coming down (DG-64). `MELD_GOAL=clock:20` is a floor falling in.
+  it that far into coming down (DG-64). `MELD_GOAL=clock:20` is a floor falling in. With `MELD_ARENA` the mockup
+  fight happens on that floor.
 - **`MELD_RIGGED=1`** makes every delve trap that can rig its room do it (DG-59);
   `MELD_RIGGED=<room>` makes each of them that room. `MELD_ROOM=<room>` with
   `MELD_ARENA=<theme>` holds the battle mockup in it, striking every three seconds;

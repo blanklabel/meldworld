@@ -920,7 +920,6 @@ fn main() {
                         delve_walls::burn_torches,
                         delve_air::drift_motes,
                         delve_grime::litter,
-                        floor_fall::bring_down,
                         trapped_room::lie,
                     )
                         .chain(),
@@ -1003,6 +1002,7 @@ fn main() {
                     despawn::<BattleScene>,
                     despawn::<delve_arena::Arena>,
                     despawn::<delve_air::Mote>,
+                    despawn::<floor_fall::Masonry>,
                     despawn::<trapped_room::Rigged>,
                     despawn::<trapped_room::Warning>,
                     despawn::<graves::Grave>,
@@ -1101,6 +1101,15 @@ fn main() {
                 .before(hd2d::BillboardSet)
                 .after(battle_camera)
                 .run_if(in_state(Screen::Battle)),
+        )
+        .add_systems(
+            Update,
+            floor_fall::bring_down
+                .after(hd2d_follow)
+                .after(battle_camera)
+                .after(delve_arena::raise)
+                .after(delve_grime::litter)
+                .run_if(|s: Res<State<Screen>>| matches!(s.get(), Screen::Overworld | Screen::Battle)),
         )
         // The battle's elemental VFX (`battle_fx`). Its own call rather than folded into
         // the tuple above, which is already nested once to stay under Bevy's arity cap —
