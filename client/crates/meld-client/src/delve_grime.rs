@@ -43,15 +43,15 @@ fn authored(theme: &str) -> Option<Dirt> {
     use Stuff::{Creep, Vein};
     let (growth, color, glow, stain) = match theme {
         "field" | "forest" => (Creep, [0.34, 0.60, 0.20], 0.0, [0.16, 0.22, 0.10]),
-        "desert" => (Creep, [0.90, 0.72, 0.42], 0.0, [0.50, 0.38, 0.22]),
+        "desert" => (Creep, [0.90, 0.72, 0.42], 0.0, [0.30, 0.21, 0.11]),
         "ashfall" => (Vein, [1.0, 0.30, 0.06], 4.0, [0.10, 0.08, 0.08]),
-        "tundra" => (Creep, [0.88, 0.96, 1.0], 0.0, [0.60, 0.74, 0.86]),
+        "tundra" => (Creep, [0.88, 0.96, 1.0], 0.0, [0.30, 0.42, 0.54]),
         "mire" => (Creep, [0.38, 0.52, 0.16], 0.0, [0.12, 0.18, 0.08]),
         "amber_wood" => (Vein, [1.0, 0.60, 0.12], 1.6, [0.40, 0.22, 0.06]),
         "seized_engine" => (Vein, [0.24, 0.80, 1.0], 3.0, [0.08, 0.08, 0.09]),
         "nestiphian_cradle" => (Vein, [0.95, 0.24, 0.72], 1.8, [0.36, 0.10, 0.30]),
         "hearth_plains" => (Creep, [0.12, 0.09, 0.09], 0.0, [0.26, 0.10, 0.07]),
-        "seraphic_oubliette" => (Vein, [1.0, 0.86, 0.42], 2.2, [0.42, 0.37, 0.24]),
+        "seraphic_oubliette" => (Vein, [1.0, 0.86, 0.42], 2.2, [0.24, 0.20, 0.12]),
         _ => return None,
     };
     Some(Dirt { growth, color, glow, stain })
@@ -71,9 +71,9 @@ fn variant(seed: u32) -> usize {
 /// What lies on a floor cell.
 fn on_floor(cell: IVec2, floor: u32) -> Option<Stuff> {
     match roll(key(cell, floor, 1), 0) {
-        r if r < 0.025 => Some(Stuff::Bones),
+        r if r < 0.02 => Some(Stuff::Bones),
         r if r < 0.105 => Some(Stuff::Crack),
-        r if r < 0.185 => Some(Stuff::Stain),
+        r if r < 0.155 => Some(Stuff::Stain),
         _ => None,
     }
 }
@@ -150,7 +150,12 @@ impl Swept {
         }
         let wall = look_of(theme).wall;
         let stone = wall.to_linear().to_vec3();
-        self.stone = mats.add(StandardMaterial { base_color: wall, perceptual_roughness: 1.0, ..default() });
+        self.stone = mats.add(StandardMaterial {
+            base_color: Color::linear_rgb(stone.x * 0.55, stone.y * 0.55, stone.z * 0.55),
+            base_color_texture: Some(wa.wall_tex.clone()),
+            perceptual_roughness: 1.0,
+            ..default()
+        });
         let dirt = authored(theme);
         self.mats = (0..PICTURES.len())
             .map(|i| {
@@ -374,7 +379,7 @@ mod tests {
                 .flat_map(|x| (0..60).map(move |y| IVec2::new(x, y)))
                 .filter(|c| on_floor(*c, floor).is_some())
                 .count();
-            assert!((400..950).contains(&n), "{n} of 3600 cells on floor {floor}");
+            assert!((350..800).contains(&n), "{n} of 3600 cells on floor {floor}");
         }
     }
 }

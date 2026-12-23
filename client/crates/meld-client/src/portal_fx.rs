@@ -75,7 +75,7 @@ const BEHIND: f32 = 0.42;
 const OPENS_IN: f32 = 0.6;
 const SPARKS: usize = 14;
 const SPARK_LIFE: f32 = 2.2;
-const LIGHT: f32 = 320_000.0;
+const LIGHT: f32 = 170_000.0;
 /// Further from the camera than this it holds still.
 const ALIVE: f32 = 70.0;
 
@@ -129,6 +129,7 @@ pub(crate) enum Part {
     Door,
     Pool,
     Spark(usize),
+    Light,
 }
 
 pub(crate) fn spawn(commands: &mut Commands, kit: &RiftKit, id: &str, at: Vec3, way: Way) {
@@ -165,6 +166,7 @@ pub(crate) fn spawn(commands: &mut Commands, kit: &RiftKit, id: &str, at: Vec3, 
                 ));
             }
             p.spawn((
+                Part::Light,
                 PointLight {
                     color: Color::linear_rgb(rim[0], rim[1], rim[2]),
                     intensity: LIGHT,
@@ -172,7 +174,7 @@ pub(crate) fn spawn(commands: &mut Commands, kit: &RiftKit, id: &str, at: Vec3, 
                     shadow_maps_enabled: false,
                     ..default()
                 },
-                Transform::from_xyz(0.0, 1.5, 0.0),
+                Transform::from_xyz(0.0, 1.2, 0.0),
             ));
         });
 }
@@ -239,6 +241,8 @@ pub(crate) fn drive(
                     p.translation = back * BEHIND + Vec3::Y * DOOR.y * 0.5;
                     p.scale = Vec3::new(open * open, open, 1.0);
                 }
+                // Behind the door, or it bleaches the face of whoever stands on the cell.
+                Part::Light => p.translation = back * BEHIND * 2.5 + Vec3::Y * 1.2,
                 Part::Spark(i) => {
                     let (at, size) = spark(rift.way, *i, t);
                     p.translation = right * at.x + Vec3::Y * at.y - back * at.z;
