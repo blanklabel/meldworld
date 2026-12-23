@@ -677,6 +677,9 @@ pub(crate) fn spawn_enemy_actor(
                     .with_scale(Vec3::splat(h / hd2d::SPRITE_QUAD_HEIGHT)),
                 hd2d::Billboard,
             ));
+            if let Some(light) = crate::living_light::body_light(frames.glow, crate::living_light::phase_of(&c.id), h * 0.5) {
+                p.spawn(light);
+            }
             p.spawn((
                 Mesh3d(wa.shadow_mesh.clone()),
                 MeshMaterial3d(wa.shadow_mat.clone()),
@@ -1253,12 +1256,14 @@ pub(crate) fn animate_battle_actors(
     // Where every combatant is standing, so a lunge can aim at the body it is hitting
     // rather than at the direction its own row happens to face. Disjoint from the sprite
     // query below: an actor ROOT carries `BattleActor`, its billboard child `SpriteQuad`.
-    actors: Query<(&BattleActor, &Transform), Without<SpriteQuad>>,
+    actors: Query<(&BattleActor, &Transform, Option<&CharSprite>), Without<SpriteQuad>>,
     mut q: Query<(&mut Transform, &SpriteQuad, Has<PlayerGlowSprite>)>,
 ) {
     // Actor id → where it stands, resolved once rather than per sprite.
     let at: std::collections::HashMap<&str, Vec3> =
-        actors.iter().map(|(a, tf)| (a.id.as_str(), tf.translation)).collect();
+        actors.iter().map(|(a, tf, _)| (a.id.as_str(), tf.translation)).collect();
+    let burns: std::collections::HashMap<&str, &crate::glow::Glow> =
+        actors.iter().filter_map(|(a, _, c)| Some((a.id.as_str(), c?.frames.glow?))).collect();
     // The night glow is folded in HERE rather than left to `illuminate_players`, which
     // owns it everywhere else. Both systems wrote `emissive` on the same battle-hero
     // material with no ordering between them, so whichever the scheduler ran second that
@@ -1291,6 +1296,8 @@ pub(crate) fn animate_battle_actors(
             let up = if words.speaker() == Some(s.id.as_str()) { (*lit * 32.0).round() / 32.0 } else { 0.0 };
             let g = dark * (feel.boss_glow + (feel.boss_glow_trial - feel.boss_glow) * up);
             LinearRgba::rgb(g, g, g)
+        } else if let Some(glow) = burns.get(s.id.as_str()) {
+            glow.ember(dark, time.elapsed_secs(), crate::living_light::phase_of(&s.id))
         } else {
             LinearRgba::BLACK
         };

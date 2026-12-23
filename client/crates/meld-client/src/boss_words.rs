@@ -2154,6 +2154,7 @@ fn still_frames(assets: &AssetServer, path: &'static str) -> crate::hd2d::Charac
         idle: std::array::from_fn(|_| image.clone()),
         walk: std::array::from_fn(|_| Vec::new()),
         clips: HashMap::new(),
+        glow: None,
     }
 }
 
