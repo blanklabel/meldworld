@@ -1035,6 +1035,8 @@ pub(crate) struct WorldAssets {
     pub(crate) wall_tex: Handle<Image>,
     /// The flame of a delve's wall torch, in greys for its theme to tint.
     pub(crate) torch_flame: [Handle<Image>; crate::delve_walls::FLAME_FRAMES],
+    /// By [`crate::delve_grime::PICTURES`], then variant.
+    pub(crate) grime: [[Handle<Image>; crate::delve_grime::VARIANTS]; crate::delve_grime::PICTURES.len()],
     pub(crate) water_mesh: Handle<Mesh>,
     /// A lily pad / floating leaf: the SAME organic lobed outline the pools use, just
     /// small. Bog water has almost no value contrast against the mire's ground, so a
@@ -1633,6 +1635,8 @@ pub(crate) fn setup(
         // `tile_street.png` — a top-down cobblestone — as the stopgap
         // docs/asset-pipeline.md has admitted to since it was written.
         torch_flame: std::array::from_fn(|i| load_tiled(&assets, &format!("fx/torch/{i}.png"))),
+        grime: crate::delve_grime::PICTURES
+            .map(|name| std::array::from_fn(|v| load_tiled(&assets, &format!("fx/grime/{name}_{v}.png")))),
         wall_tex: load_tiled(&assets, "ground/wall_dungeon.png"),
         // A BASIN, not a disc: the rim stays proud of the terrain (no z-fighting) while the
         // surface sits below it, so water reads as sunk into the ground rather than floating

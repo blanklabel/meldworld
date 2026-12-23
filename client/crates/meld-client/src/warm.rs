@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 
 use crate::world_render::{ground_focus, WorldAssets};
-use crate::{battle_fx, battle_radial, battle_rings, boss_words, hd2d, ring_digits, turn_order};
+use crate::{battle_fx, battle_radial, battle_rings, boss_words, hd2d, portal_fx, ring_digits, turn_order};
 
 /// Frames each piece is kept: its shader has to load, and a particle effect builds its
 /// passes one after another.
@@ -64,6 +64,7 @@ pub(crate) struct Wardrobe<'w> {
     flames: ResMut<'w, Assets<turn_order::FireTrail>>,
     states: ResMut<'w, Assets<turn_order::StateFx>>,
     words: ResMut<'w, Assets<boss_words::WordsMaterial>>,
+    rifts: ResMut<'w, Assets<portal_fx::RiftMat>>,
     meshes: ResMut<'w, Assets<Mesh>>,
 }
 
@@ -88,6 +89,15 @@ pub(crate) fn fill(
     let falling = StandardMaterial { alpha_mode: AlphaMode::Blend, ..sprite.clone() };
     let stone = StandardMaterial { base_color_texture: Some(tex.clone()), ..default() };
     let quad = &wa.sprite_quad;
+    let card = &on.meshes.add(Rectangle::new(1.0, 1.0));
+    let mote = StandardMaterial { unlit: true, ..default() };
+    let grime = StandardMaterial {
+        base_color_texture: Some(tex.clone()),
+        emissive_texture: Some(tex.clone()),
+        alpha_mode: AlphaMode::Mask(0.5),
+        cull_mode: None,
+        ..default()
+    };
     let digit = ring_digits::RingDigitDecal { glyph: tex.clone() };
     waiting.0.extend([
         worn(&wa.wall_mesh, &mut on.standard, stone),
@@ -101,6 +111,9 @@ pub(crate) fn fill(
         worn(&wa.ring_resource_mesh, &mut on.hoops, default()),
         worn(&atlas.quad, &mut on.digits, digit),
         worn(&wa.shadow_mesh, &mut on.wheels, default()),
+        worn(card, &mut on.rifts, default()),
+        worn(card, &mut on.standard, mote),
+        worn(card, &mut on.standard, grime),
         worn(quad, &mut on.bursts, default()),
         worn(quad, &mut on.washes, default()),
         shown(&mut on.flames, default()),

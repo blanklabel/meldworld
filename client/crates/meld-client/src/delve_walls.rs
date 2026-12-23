@@ -69,7 +69,7 @@ pub(crate) const DELVE_AMBIENT: f32 = 0.75;
 pub(crate) const DELVE_SUN: f32 = 0.45;
 
 const DOOR: Color = Color::srgb(0.60, 0.42, 0.26);
-const TALL: f32 = 2.0;
+pub(crate) const TALL: f32 = 2.0;
 const LOW: f32 = 0.55;
 const RISE_RATE: f32 = 7.0;
 /// The share of its colour a wall keeps when it is remembered but not in sight, to match
@@ -78,9 +78,9 @@ const REMEMBERED: f32 = 0.41;
 
 #[derive(Component)]
 pub(crate) struct DelveWall {
-    cell: IVec2,
-    door: bool,
-    height: f32,
+    pub(crate) cell: IVec2,
+    pub(crate) door: bool,
+    pub(crate) height: f32,
     want: f32,
     worn: Option<(bool, bool)>,
     torch: Option<Entity>,
@@ -216,7 +216,7 @@ fn hides_floor(eye: Vec3, cell: IVec2, height: f32, open: impl Fn(IVec2) -> bool
 
 /// Which way a torch on this wall faces, if it carries one: evenly spaced along each side
 /// of a room, and the same every visit.
-fn torch_side(cell: IVec2, open: impl Fn(IVec2) -> bool) -> Option<IVec2> {
+pub(crate) fn torch_side(cell: IVec2, open: impl Fn(IVec2) -> bool) -> Option<IVec2> {
     const EVERY: i32 = 5;
     [(IVec2::Y, cell.x), (IVec2::X, cell.y + 2), (IVec2::NEG_X, cell.y + 2), (IVec2::NEG_Y, cell.x + 2)]
         .into_iter()
@@ -319,6 +319,13 @@ pub(crate) struct Flame;
 pub(crate) struct TorchLight {
     torch: Option<Entity>,
     level: f32,
+}
+
+impl TorchLight {
+    /// The torch it is lighting, once it is well lit.
+    pub(crate) fn burning(&self) -> Option<Entity> {
+        self.torch.filter(|_| self.level > 0.5)
+    }
 }
 
 fn spawn_torch(commands: &mut Commands, kit: &WallKit, wa: &WorldAssets, wall: Entity, cell: IVec2, side: IVec2) -> Entity {

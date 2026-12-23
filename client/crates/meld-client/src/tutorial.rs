@@ -800,7 +800,6 @@ pub(crate) fn render_tutorial_caption(
     tutorial_run: Res<TutorialRun>,
     run_gear: Res<RunGearData>,
     perks: Res<PerksRes>,
-    wa: Option<Res<WorldAssets>>,
     card_q: Query<Entity, With<TutorialCaptionRoot>>,
     mut shown: Local<Option<(String, bool)>>,
 ) {
@@ -843,7 +842,7 @@ pub(crate) fn render_tutorial_caption(
                     p.spawn(glass::text("Guided Dive", 12.0, glass::DIM));
                     p.spawn(glass::text(caption, 15.0, glass::TEXT));
                     if seeking {
-                        door_picture(p, wa.as_deref(), mapped);
+                        door_picture(p, mapped);
                     }
                     if skippable {
                         p.spawn((Button, TutorialSkipEquipBtn, glass::chip(false)))
@@ -856,7 +855,7 @@ pub(crate) fn render_tutorial_caption(
 }
 
 /// What to look for: the door as it stands in the world, and its mark on the map.
-fn door_picture(p: &mut ChildSpawnerCommands, wa: Option<&WorldAssets>, mapped: bool) {
+fn door_picture(p: &mut ChildSpawnerCommands, mapped: bool) {
     p.spawn(Node {
         flex_direction: FlexDirection::Row,
         align_items: AlignItems::Center,
@@ -865,13 +864,7 @@ fn door_picture(p: &mut ChildSpawnerCommands, wa: Option<&WorldAssets>, mapped: 
         ..default()
     })
     .with_children(|row| {
-        if let Some(wa) = wa {
-            row.spawn((
-                // The same art and tint as the door in the world.
-                ImageNode::new(wa.portal_sprite.clone()).with_color(Color::srgb(0.85, 0.45, 1.0)),
-                Node { width: Val::Px(64.0), height: Val::Px(64.0), ..default() },
-            ));
-        }
+        crate::portal_fx::badge(row, crate::portal_fx::Way::Delve, 64.0);
         if mapped {
             row.spawn(Node { width: Val::Px(16.0), height: Val::Px(19.0), ..default() })
                 .with_children(|slot| {
