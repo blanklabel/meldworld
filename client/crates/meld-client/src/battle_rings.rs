@@ -192,6 +192,34 @@ pub(crate) fn roll_toward(shown: f32, target: f32, dt: f32) -> f32 {
     }
 }
 
+/// The same roll for a body that is fading: it reaches nothing exactly when the server's
+/// countdown does, however far behind a blow had left it. It climbs only from well below, as
+/// after being raised and struck down again; a hair below is just the server's last message.
+pub(crate) fn drain_toward(shown: f32, target: f32, left_ms: i32, dt: f32) -> f32 {
+    if shown < target - stale(target, left_ms) {
+        return roll_toward(shown, target, dt);
+    }
+    let drained = shown * (1.0 - dt * 1000.0 / left_ms.max(1) as f32).max(0.0);
+    drained.min(roll_toward(shown, target, dt))
+}
+
+/// What a fade takes off between two messages, with room for a late one.
+fn stale(level: f32, left_ms: i32) -> f32 {
+    0.02 + level * 250.0 / left_ms.max(1) as f32
+}
+
+/// Whether HP fell by more than a fade takes off by itself between two messages.
+pub(crate) fn struck_while_fading(last: f32, now: f32, left_ms: i32) -> bool {
+    last - now > stale(now, left_ms)
+}
+
+/// Beats faster as the end comes.
+pub(crate) fn fading_rgb(t: f32, left_ms: i32) -> Vec3 {
+    let hz = if left_ms < 2000 { 3.0 } else { 1.5 };
+    let beat = 0.5 - 0.5 * (t * hz * std::f32::consts::TAU).cos();
+    Vec3::new(0.55, 0.02, 0.04).lerp(Vec3::new(1.5, 0.12, 0.14), beat)
+}
+
 /// World-space radius of the middle of the stroke: the line the digits sit on.
 pub(crate) const TEXT_RADIUS: f32 = RING_MAJOR;
 
@@ -255,6 +283,7 @@ pub(crate) struct CombatantRing {
     /// moves the target, so the meter carries straight on from wherever it had got to rather
     /// than restarting — which is the whole reason the roll is a state and not an animation.
     pub(crate) shown: f32,
+    pub(crate) fading: bool,
 }
 
 /// The ring's RIM colour for a combatant: the same side reading the turn-order bar uses, so a
@@ -394,6 +423,7 @@ pub(crate) fn spawn_ring(
             hold: 0.0,
             flow: 0.0,
             shown: fill,
+            fading: false,
             wave: RingWave::default(),
         },
         Mesh3d(mesh),
@@ -512,11 +542,16 @@ pub(crate) fn drive_rings(
             *vis = want;
         }
         let target = hp_fill(c);
+        let left_ms = crate::fading_ms(&c.statuses);
+        let begins = left_ms.is_some() && !ring.fading;
+        ring.fading = left_ms.is_some();
         // A HEAL AND A HIT ARE THE SAME WIRE FIELD MOVING IN OPPOSITE DIRECTIONS. Nothing on
         // `CombatantView` says which one happened, so the level's own direction is the event.
         if target > ring.last + 0.001 {
             ring.heal = 1.0;
-        } else if target < ring.last - 0.001 {
+        } else if begins
+            || left_ms.map_or(target < ring.last - 0.001, |ms| struck_while_fading(ring.last, target, ms))
+        {
             ring.hit = 1.0;
             ring.hold = GHOST_HOLD;
         }
@@ -524,7 +559,10 @@ pub(crate) fn drive_rings(
         // …and the SHOWN level rolls toward it. Everything below reads `fill`, so the bar, the
         // bed, the waves and the number are all one moving quantity rather than four things
         // that have to be kept in step.
-        ring.shown = roll_toward(ring.shown, target, dt);
+        ring.shown = match left_ms {
+            Some(ms) => drain_toward(ring.shown, target, ms, dt),
+            None => roll_toward(ring.shown, target, dt),
+        };
         let fill = ring.shown;
         ring.heal = fade(ring.heal, dt);
         ring.hit = fade(ring.hit, dt);
@@ -533,7 +571,7 @@ pub(crate) fn drive_rings(
         // one moment the bar stopped behaving like liquid.
         // The surface runs while the SHOWN level is still moving — which is the whole roll,
         // not just the frame the wire changed on.
-        if fill > target + 0.0005 || shoved.as_deref() == Some(ring.id.as_str()) {
+        if fill > target + 0.0005 || ring.fading || shoved.as_deref() == Some(ring.id.as_str()) {
             ring.flow = 1.0;
         } else if fill < target - 0.0005 {
             ring.flow = -1.0;
@@ -570,7 +608,7 @@ pub(crate) fn drive_rings(
         // ⚠️ **THE TORUS'S `u = 0` IS WHEREVER ITS GENERATOR STARTED WINDING**, which has
         // nothing to do with the camera. Bevy winds it from +x, so the bearing of the viewer in
         // the ring's own frame is `atan2(dz, dx)` turned into turns.
-        let pool = pool_rgb(&c.statuses);
+        let pool = left_ms.map_or_else(|| pool_rgb(&c.statuses), |ms| fading_rgb(t, ms));
         (mat.view.y, mat.view.z, mat.view.w) = (pool.x, pool.y, pool.z);
         if let Some(eye) = eye {
             let to_eye = eye - gt.translation();
@@ -845,6 +883,34 @@ mod tests {
     use super::*;
 
     /// DG-37's conditions are the pool's colour, never a word: green, yellow, orange.
+    #[test]
+    fn a_fading_ring_empties_when_the_countdown_does() {
+        for behind in [0.0, 0.3] {
+            let (mut hp, mut shown, mut left) = (0.8_f32, 0.8 + behind, 4000.0_f32);
+            let dt = 1.0 / 60.0;
+            while left > 0.0 {
+                let was = shown;
+                shown = drain_toward(shown, hp, left as i32, dt);
+                assert!(shown <= was, "it never climbs");
+                hp = 0.8 * left / 4000.0;
+                left -= dt * 1000.0;
+            }
+            assert!(shown < 0.02, "{shown} was left when it died");
+        }
+        assert!((drain_toward(0.8, 0.8, 4000, 1.0) - 0.6).abs() < 1e-4);
+        assert!(drain_toward(0.0, 0.8, 4000, 0.1) > 0.0, "raised and struck down again");
+    }
+
+    #[test]
+    fn only_a_blow_splashes_a_fading_ring() {
+        for left in [1500, 8000] {
+            let tick = 100.0 / left as f32;
+            assert!(!struck_while_fading(1.0, 1.0 - tick, left));
+            assert!(!struck_while_fading(1.0, 1.0 - 2.0 * tick, left), "two ticks in one frame");
+        }
+        assert!(struck_while_fading(1.0, 0.7, 5600));
+    }
+
     #[test]
     fn a_grudge_burns_hotter_with_each_miss_and_goes_out() {
         let heat = |n: u8| grudge_heat(&[format!("{}{n}", meld_proto::trials::GRUDGE_TOKEN)]);

@@ -131,8 +131,10 @@ No new messages. Tokens ride `statuses`:
   rest is the tokens. A boss that dies, a trial called off or a new fight drops the line.
 - **Bodies** are a headstone that rises and breaks, and shades in the hound's own outline.
 - **A grudge** burns in the ring at the boss's feet, hotter with each miss and cooler with each answer.
-- **Auto-battle hands control back** when a trial opens, once each, and drops the orders it had
-  queued. The player may turn it on again.
+- **Auto-battle carries on through a trial** (`DG-49`). It knows nothing of what is asked and keeps
+  swinging, so it passes the moves that want blows and pays for the ones that want a guard or
+  restraint. Switching it off for the player left every hero idle while the boss wound up, and read
+  as the fight having stopped.
 - **A boss is lit by its own move.** A dungeon's arena is dark whatever the hour (`dungeon_dark`), so a
   boss glows with its own colours (`boss_glow`) and brightens while its move is open
   (`boss_glow_trial`), as do the bodies it brings. All three are in `feel.rs`, and
@@ -147,7 +149,7 @@ No new messages. Tokens ride `statuses`:
   (`BESIDE_BOSS_GRACE_MS`), so that the client has the floor and draws the fight on it. A wire test
   has to wait it out too. With `MELD_AUTOPLAY` set:
   - `MELD_TRIALS=answer` or `miss` picks the ending. Unset, the party plays on as if nothing was asked.
-  - `MELD_AUTO_BATTLE=1` starts with the player's auto-battle on, to see a move switch it off.
+  - `MELD_AUTO_BATTLE=1` starts with the player's auto-battle on, to see it play through a move.
   - `MELD_LOBBY=<code>` joins that co-op group instead of diving alone, against a server named by
     `MELD_SERVER` (a build without `embedded-server`), and `MELD_JOIN_AFTER=<seconds>` stands beside a
     teammate's fight that long before joining it.
@@ -353,7 +355,7 @@ Resonant. Marks, guards, bodies and blows leave time to read the line and think.
 are a `Refrain`, where any order given before the line sinks in is already an offence, and the
 colossus, whose 7 open seconds hold several turns of a quick hero but one of a slow one. It wants half
 as many blows as there are heroes, so one person ordering four still cracks it. The client's
-auto-battle knows nothing of trials, so it switches itself off as one opens.
+auto-battle knows nothing of trials and plays on through them.
 
 ## What is left
 

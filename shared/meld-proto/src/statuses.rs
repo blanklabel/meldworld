@@ -40,6 +40,13 @@ pub const BOONS: &[&str] = &[
     "steadied",
 ];
 
+/// `fading:<ms left>`: a blow has killed this fighter and its HP is running out (DG-46).
+/// Neither an affliction nor a boon: no cure lifts it, and only healing stops it.
+pub const FADING: &str = "fading";
+
+/// What the engine reports when a heal stops a fade.
+pub const SAVED: &str = "saved";
+
 /// Whether `name` is an affliction — and therefore whether it needs curing rather than
 /// waiting out. Unknown conditions are treated as BOONS, because the failure mode matters:
 /// a new boon mistaken for an affliction becomes permanent and breaks every fight, while a
@@ -145,6 +152,13 @@ mod tests {
             assert!(!cures(other, a), "{a} is lifted by {other:?}, which cures everything");
         }
         assert!(family_of("hasted").is_none(), "a boon should have no cure family");
+    }
+
+    #[test]
+    fn nothing_but_healing_stops_a_fade() {
+        for word in [FADING, SAVED] {
+            assert!(!is_affliction(word) && !is_boon(word) && !cures(Family::All, word), "{word}");
+        }
     }
 
     /// The safe default is "boon", so an unrecognised condition keeps expiring rather than

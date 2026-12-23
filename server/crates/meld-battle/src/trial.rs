@@ -259,6 +259,7 @@ impl Battle {
         let f = &self.fighters[i];
         f.kind == CombatantKind::Player
             && f.alive
+            && f.fade.is_none()
             && !f.away
             && !["paralyzed", "frenzied", "confused"].iter().any(|s| self.has(i, s))
     }
@@ -423,17 +424,19 @@ impl Battle {
         }
         let row = o.row;
         let over = self.tick_count >= o.ends_at;
-        let standing = self
-            .fighters
-            .iter()
-            .filter(|f| f.kind == CombatantKind::Player && f.alive && !f.away)
-            .count() as f64;
+        // A fading hero may never get another turn. With nobody else up, one of them must answer.
+        let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
+        let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
+        let standing = up.max(self.fighters.iter().filter(here).count().min(1)) as f64;
         let answered = match row.watch {
             Watch::Damage | Watch::Marked => o.done >= o.need,
             // Capped at what the standing heroes could give.
             Watch::Blows => o.done >= o.need.min(standing * f64::from(t.tune.blows_per_hero)),
             Watch::Guards => o.done >= o.need.min(standing),
-            Watch::Body => o.bodies.iter().all(|b| !self.fighters[*b].alive),
+            Watch::Body => o.bodies.iter().all(|b| {
+                let f = &self.fighters[*b];
+                !f.alive || f.fade.is_some()
+            }),
             Watch::RefrainStrikes | Watch::RefrainSkills => over && o.offences.is_empty(),
             Watch::Timing => {
                 let need = o.need.min((standing * t.tune.crack_blows_per_hero).ceil());
@@ -555,21 +558,7 @@ impl Battle {
     fn bodies_fall(&mut self, bodies: &[usize]) -> Vec<ResolvedEffect> {
         let mut effects = Vec::new();
         for &i in bodies {
-            let f = &mut self.fighters[i];
-            if !f.alive {
-                continue;
-            }
-            f.alive = false;
-            f.hp = 0;
-            f.channel = None;
-            effects.push(ResolvedEffect {
-                target_id: f.combatant_id.clone(),
-                kind: EffectKind::Ko,
-                amount: None,
-                status: None,
-                hp_after: 0,
-                modifier_flag: None,
-            });
+            effects.extend(self.fall(i));
         }
         effects
     }
@@ -929,7 +918,12 @@ mod tests {
 
         battle.fighters[i].hp = 1;
         battle.fighters[i].def = 0;
-        let events = strike(&mut battle, "h0");
+        let mut events = strike(&mut battle, "h0");
+        assert!(battle.fighters[i].alive, "it is fading");
+        for _ in 0..200 {
+            events.extend(battle.tick());
+        }
+        assert_eq!(said(&events, "trial_missed"), 0, "nobody pays for a dying boss's trial");
         assert!(events.iter().any(|e| matches!(e, Event::Ended { outcome: BattleOutcome::Victory })));
         assert!(battle.fighters.iter().all(|f| f.kind == CombatantKind::Player || !f.alive));
     }

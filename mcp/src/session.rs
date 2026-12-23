@@ -196,6 +196,10 @@ impl Comb {
     pub fn alive(&self) -> bool {
         self.hp > 0
     }
+
+    pub fn fading(&self) -> bool {
+        self.statuses.iter().any(|s| s.starts_with("fading:"))
+    }
 }
 
 /// A fight in progress, or the one that just finished.

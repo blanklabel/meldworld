@@ -215,6 +215,11 @@ pub(crate) fn downed_hero_flag() -> bool {
     std::env::var("MELD_DOWN").is_ok()
 }
 
+/// `MELD_FADING=creature|hero|saved`: one body of the battle mockup fades, over and over.
+pub(crate) fn fading_flag() -> Option<String> {
+    std::env::var("MELD_FADING").ok()
+}
+
 /// Open the battle mockup with an order already being AIMED, so the targeting orbs can be
 /// looked at: `MELD_AIM=attack|skill|heal`.
 ///
@@ -279,7 +284,7 @@ pub(crate) fn join_after_flag() -> f32 {
 }
 
 /// `MELD_AUTO_BATTLE=1`: start with the player's own auto-battle on. With `MELD_AUTOPLAY`, that
-/// walks to the fight and then leaves the fighting to auto-battle, which a trial takes away.
+/// walks to the fight and then leaves the fighting to auto-battle.
 pub(crate) fn auto_battle_flag() -> bool {
     std::env::var("MELD_AUTO_BATTLE").is_ok_and(|v| v != "0")
 }
