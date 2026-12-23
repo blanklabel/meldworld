@@ -2,8 +2,9 @@
 //! where it has looked and cannot see now, clear where it can.
 //!
 //! The server decides all of it and never sends what stands out of sight, so this is only
-//! the drawing. It is one image, a pixel to a cell, on a plane laid over the floor just above
-//! its low walls, so a remembered wall dims with the ground it stands on.
+//! the drawing. It is one image, a pixel to a cell with a black pixel all round, on a plane
+//! laid just over the floor that runs far past the map on every side, so nothing shows beyond
+//! a floor's outer walls. Walls stand through it and dim themselves ([`crate::delve_walls`]).
 
 use std::collections::HashMap;
 
@@ -15,20 +16,43 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 /// How dark a remembered cell is drawn, out of 255.
 const REMEMBERED: u8 = 150;
-/// Over a delve's low walls, so they dim with the floor.
-const HEIGHT: f32 = 0.62;
+/// Over the floor and the shadows lying on it.
+const HEIGHT: f32 = 0.05;
+/// How far past the map the plane runs: as far as the floor under it does.
+const BEYOND: f32 = 260.0;
 
 #[derive(Resource, Default)]
 pub(crate) struct FogOfWar {
     /// Cells the group has explored, by floor, a byte to a cell.
     explored: HashMap<u32, Vec<u8>>,
+    /// What the last snapshot said of each cell of the drawn floor.
+    now: Vec<u8>,
     /// Which floor the image is drawn for, and its size.
     drawn: Option<(u32, u32, u32)>,
     image: Handle<Image>,
 }
 
+impl FogOfWar {
+    /// What the group knows of a cell of the drawn floor: 0 never seen, 1 explored, 2 in
+    /// sight.
+    pub(crate) fn sight(&self, x: u32, y: u32) -> u8 {
+        let Some((floor, w, h)) = self.drawn else { return 0 };
+        if x >= w || y >= h {
+            return 0;
+        }
+        let i = (y * w + x) as usize;
+        let explored = self.explored.get(&floor).and_then(|e| e.get(i)).copied().unwrap_or(0);
+        self.now.get(i).copied().unwrap_or(0).max(explored)
+    }
+}
+
 #[derive(Component)]
 pub(crate) struct FogPlane;
+
+/// Where a cell's alpha is kept in the image, inside its black border.
+fn alpha_at(x: u32, y: u32, w: u32) -> usize {
+    (((y + 1) * (w + 2) + x + 1) * 4 + 3) as usize
+}
 
 /// The alpha of one cell: clear in sight, dimmed if explored, black otherwise.
 fn alpha(now: u8, explored: bool) -> u8 {
@@ -57,13 +81,14 @@ pub(crate) fn draw(
             commands.entity(e).despawn();
         }
         fog.drawn = want;
+        fog.now.clear();
         if !delving {
             fog.explored.clear();
             return;
         }
         let (_, w, h) = want.unwrap();
         let mut image = Image::new_fill(
-            Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            Extent3d { width: w + 2, height: h + 2, depth_or_array_layers: 1 },
             TextureDimension::D2,
             &[0, 0, 0, 255],
             TextureFormat::Rgba8UnormSrgb,
@@ -106,12 +131,13 @@ pub(crate) fn draw(
         }
     }
     let explored = explored.clone();
+    fog.now = (0..w * h).map(|i| new.at(i % w, i / w)).collect();
     let Some(mut image) = images.get_mut(&fog.image) else { return };
     let Some(data) = image.data.as_mut() else { return };
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) as usize;
-            data[i * 4 + 3] = alpha(new.at(x, y), explored[i] == 1);
+            data[alpha_at(x, y, w)] = alpha(new.at(x, y), explored[i] == 1);
         }
     }
 }
@@ -123,19 +149,23 @@ fn repaint_all(fog: &mut FogOfWar, images: &mut Assets<Image>) {
     let Some(mut image) = images.get_mut(&fog.image) else { return };
     let Some(data) = image.data.as_mut() else { return };
     for (i, e) in explored.iter().enumerate() {
-        data[i * 4 + 3] = alpha(0, *e == 1);
+        let i = i as u32;
+        data[alpha_at(i % w, i / w, w)] = alpha(0, *e == 1);
     }
 }
 
-/// A flat quad over `[0, w] × [0, h]`, image row 0 along world `y = 0`.
+/// A flat quad over `[0, w] × [0, h]` and [`BEYOND`] it, image row 1 along world `y = 0`.
+/// Past the map the image's black border is stretched out to the edge.
 fn floor_quad(w: f32, h: f32) -> Mesh {
+    let (x0, z0, x1, z1) = (-BEYOND, -BEYOND, w + BEYOND, h + BEYOND);
+    let uv = |x: f32, z: f32| [(x + 1.0) / (w + 2.0), (z + 1.0) / (h + 2.0)];
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(
             Mesh::ATTRIBUTE_POSITION,
-            vec![[0.0, 0.0, 0.0], [w, 0.0, 0.0], [w, 0.0, h], [0.0, 0.0, h]],
+            vec![[x0, 0.0, z0], [x1, 0.0, z0], [x1, 0.0, z1], [x0, 0.0, z1]],
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![uv(x0, z0), uv(x1, z0), uv(x1, z1), uv(x0, z1)])
         .with_inserted_indices(Indices::U32(vec![0, 2, 1, 0, 3, 2]))
 }
 

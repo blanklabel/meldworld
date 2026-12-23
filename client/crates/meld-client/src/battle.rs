@@ -1216,14 +1216,13 @@ pub(crate) fn animate_battle_actors(
     // is added flat across a TEXTURED billboard, so at full dark the enemy row rendered as
     // solid white silhouettes and the Explorer's lantern read as a bug that erased the art.
     // Gated on [`PlayerGlowSprite`], which is exactly "is this a player character".
-    let night = (1.0 - sky.day).clamp(0.0, 1.0);
-    let dark = if dungeon.active { night.max(feel.dungeon_dark) } else { night };
+    let dark = crate::delve_walls::darkness(sky.day, &dungeon, feel.dungeon_dark);
     let want = if words.speaker().is_some() { 1.0 } else { 0.0 };
     *lit += (want - *lit) * (1.0 - (-time.delta_secs() * 5.0).exp());
     for (mut tf, s, player) in &mut q {
         let wears = |t: &str| battle.view(&s.id).is_some_and(|c| c.statuses.iter().any(|s| s.starts_with(t)));
         let glow = if player {
-            LinearRgba::rgb(night * 1.15, night * 1.035, night * 0.805)
+            LinearRgba::rgb(dark * 1.15, dark * 1.035, dark * 0.805)
         } else if wears(meld_proto::trials::SUMMONED_TOKEN) {
             // A trial's summoned body stands beyond the lamps.
             let g = dark * feel.boss_glow_trial;
