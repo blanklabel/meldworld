@@ -178,6 +178,21 @@ flee_chance = clamp(0.60 − 0.10 × max(0, encounter_tier − party_tier), 0.05
 
 ---
 
+## Rows, Cover and Being Surrounded
+
+The same rule for heroes and creatures.
+
+1. A fighter stands in the front row or the back. **The back row has cover**: a physical blow does it `back_row_damage_mult` of its damage, and a creature aiming at it strikes somebody in front instead, except `back_row_target_weight` of the time. **[TUNABLE]** Spells, elemental blows and weapons that reach past the front ignore cover.
+2. It pays for that: the back row's own physical blows do `back_row_attack_mult` of their damage, unless the weapon reaches. **[TUNABLE]**
+3. **Whoever is surrounded has no cover** (DG-62). The back row takes physical blows in full and nobody steps in front of it. It still pays for standing back.
+   - **Heroes** are surrounded while creatures of two packs that came in separately are both standing.
+   - **Creatures** are surrounded while heroes of two parties are both standing.
+4. It ends as soon as one side is clear, and cover comes back.
+
+A surrounded fighter wears `surrounded` in `statuses`. On screen, a back-row fighter without its cover wears a broken shield.
+
+---
+
 ## "Walking Away Doesn't Pause"
 
 **Source:** GDD.md §5; CANON.md §B (ATB combat)
