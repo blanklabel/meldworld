@@ -1268,6 +1268,7 @@ pub(crate) fn animate_battle_actors(
     // solid white silhouettes and the Explorer's lantern read as a bug that erased the art.
     // Gated on [`PlayerGlowSprite`], which is exactly "is this a player character".
     let dark = crate::delve_walls::darkness(sky.day, &dungeon, feel.dungeon_dark);
+    let song = words.moment().is_some_and(|m| m.kind == crate::boss_words::Kind::Song && m.over.is_none());
     let want = if words.speaker().is_some() { 1.0 } else { 0.0 };
     *lit += (want - *lit) * (1.0 - (-time.delta_secs() * 5.0).exp());
     for (mut tf, s, player) in &mut q {
@@ -1349,7 +1350,9 @@ pub(crate) fn animate_battle_actors(
         // The RECOIL still rides `forward`: being knocked back is about which way you are
         // facing, not about who hit you — and the attacker's aim is not a fact the victim's
         // sprite has any access to.
-        let off = toward * lunge - s.forward * recoil + perp * shake;
+        // Lost in a boss's song, a hero sways to it.
+        let sway = if song && wears(meld_proto::trials::MARK_TOKEN) { (time.elapsed_secs() * 2.6).sin() * 0.16 } else { 0.0 };
+        let off = toward * lunge - s.forward * recoil + perp * shake + Vec3::X * sway;
         if tf.translation.x != off.x || tf.translation.z != off.z {
             tf.translation.x = off.x;
             tf.translation.z = off.z;
@@ -1470,9 +1473,8 @@ pub(crate) fn battle_click_target(
     // Nearest living enemy sprite under the click.
     let mut best: Option<(f32, String)> = None;
     for (a, gt) in &actors {
-        match battle.view(&a.id) {
-            Some(c) if !c.is_player && c.hp > 0 => {}
-            _ => continue,
+        if !clickable(&battle, &menu, &a.id) {
+            continue;
         }
         let feet = gt.translation();
         let head = feet + Vec3::Y * 3.4; // enemy sprite height
@@ -1499,12 +1501,22 @@ pub(crate) fn battle_click_target(
         return;
     }
     // Otherwise mark it (start it shimmering) and, for a martial hero, attack it.
-    target.selected = Some(eid.clone());
+    if battle.view(&eid).is_some_and(|c| !c.is_player) {
+        target.selected = Some(eid.clone());
+    }
     if battle.active_class() != "psyker" {
         if let Some(active) = battle.active.clone() {
             queue_order(&mut battle, &active, QueuedKind::Attack, Some(eid), &mut menu, &mut tutorial_run);
         }
     }
+}
+
+fn clickable(battle: &BattleData, menu: &BattleMenu, id: &str) -> bool {
+    if menu.level == MenuLevel::Target {
+        return menu.rows.iter().any(|(_, v)| v == id);
+    }
+    let waking = battle.active.as_deref().is_some_and(|h| taken_ally(battle, h) == Some(id));
+    battle.view(id).is_some_and(|c| c.hp > 0 && !c.is_player) || waking
 }
 
 /// Frame the HD-2D battle arena: a fixed 3/4 view of the two rows, with the live
@@ -1667,7 +1679,7 @@ pub(crate) fn begin_order(
     match order_side(kind) {
         None => queue_order(battle, hero, kind, None, menu, tutorial_run),
         Some(side) => {
-            let targets = valid_targets(battle, side);
+            let targets = targets_for(battle, hero, side);
             match targets.len() {
                 0 => reset_menu(menu), // nothing valid to hit — abandon the choice
                 1 => queue_order(battle, hero, kind, Some(targets[0].1.clone()), menu, tutorial_run),
@@ -1683,6 +1695,24 @@ pub(crate) fn begin_order(
             }
         }
     }
+}
+
+/// An enemy's order may also be aimed at an ally a boss's song has taken, since a friend's blow
+/// is what wakes them. Last, so the cursor still starts on the enemy.
+pub(crate) fn targets_for(battle: &BattleData, hero: &str, side: Side) -> Vec<(String, String)> {
+    let mut rows = valid_targets(battle, side);
+    if side == Side::Enemy {
+        let taken = taken_ally(battle, hero);
+        rows.extend(valid_targets(battle, Side::Ally).into_iter().filter(|(_, id)| taken == Some(id)));
+    }
+    rows
+}
+
+pub(crate) fn taken_ally<'a>(battle: &'a BattleData, hero: &str) -> Option<&'a str> {
+    use meld_proto::trials::{open_on, Watch, MARK_TOKEN};
+    battle.combatants.iter().find(|c| !c.is_player && c.hp > 0 && open_on(&c.statuses) == Some(Watch::Wake))?;
+    let wears = |c: &&CombatantView| c.is_player && c.hp > 0 && c.id != hero && c.statuses.iter().any(|s| s == MARK_TOKEN);
+    battle.combatants.iter().find(wears).map(|c| c.id.as_str())
 }
 
 /// Living combatants on `side`, as `(label, id)` rows for the Target picker. Allies are
@@ -2000,6 +2030,11 @@ pub(crate) fn auto_fire_queued(net: NonSend<NetRes>, mut battle: ResMut<BattleDa
         let target = order
             .target
             .filter(|t| battle.alive(t))
+            // The song may have ended since the blow was ordered.
+            .filter(|t| {
+                let friend = battle.view(t).is_some_and(|c| c.is_player);
+                !(friend && order_side(order.kind) == Some(Side::Enemy)) || taken_ally(&battle, &hero) == Some(t)
+            })
             .or_else(|| default_target(&battle, order.kind));
         // ⚠️ **AN ORDER THAT CANNOT BE AIMED IS HELD, NOT SPENT.** `fire_order` builds no
         // command at all for an aimed kind with no target, so clearing `ready`/`queued`

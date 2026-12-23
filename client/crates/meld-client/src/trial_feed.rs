@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, MARK_TOKEN, SUMMONED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, GUARD_TOKEN, HOLD_TOKEN, MARK_TOKEN, SUMMONED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -94,12 +94,14 @@ impl TrialFeed {
             left: 1.0,
             ..default()
         });
-        now.marked = battle
-            .combatants
-            .iter()
-            .find(|c| c.is_player && c.statuses.iter().any(|s| s == MARK_TOKEN))
-            .map(|c| c.id.clone());
-        for body in battle.combatants.iter().filter(|c| c.hp > 0 && c.statuses.iter().any(|s| s == SUMMONED_TOKEN)) {
+        let wearing = |token: &'static str| {
+            battle.combatants.iter().filter(move |c| c.hp > 0 && c.statuses.iter().any(|s| s == token))
+        };
+        now.marked = wearing(MARK_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
+        now.bare = wearing(BARE_TOKEN).next().map(|c| c.id.clone());
+        now.guarded = wearing(GUARD_TOKEN).map(|c| c.id.clone()).collect();
+        now.holding = c.statuses.iter().any(|s| s == HOLD_TOKEN);
+        for body in wearing(SUMMONED_TOKEN) {
             if !now.bodies.contains(&body.id) {
                 now.bodies.push(body.id.clone());
             }
@@ -134,17 +136,38 @@ pub(crate) fn feed_boss_words(
 /// For `MELD_TRIALS`.
 pub(crate) fn rehearsed(battle: &BattleData, hero: &str, right: bool) -> Option<Order> {
     use meld_proto::trials::{answer, Answer};
-    let marked = battle.view(hero)?.statuses.iter().any(|s| s == MARK_TOKEN);
-    let mut foes = battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0);
-    let (boss, asks) = foes.clone().find_map(|c| Some((c, answer(&c.statuses, marked)?)))?;
-    let at = |c: &CombatantView| Some(Order { kind: QueuedKind::Attack, target: Some(c.id.clone()) });
+    let mine = &battle.view(hero)?.statuses;
+    let foes = || battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0);
+    let (boss, asks) = foes().find_map(|c| Some((c, answer(&c.statuses, mine)?)))?;
+    let wearing = |token: &str| foes().find(|c| c.statuses.iter().any(|s| s == token)).map(|c| c.id.clone());
+    let at = |id: String| {
+        let psyker = mine.iter().any(|s| s == "class:psyker");
+        let kind = if psyker { psyker_blow(battle, hero) } else { QueuedKind::Attack };
+        Some(Order { kind, target: Some(id) })
+    };
     let guard = Some(Order { kind: QueuedKind::Defend, target: None });
+    let strike = || at(boss.id.clone());
     match (asks, right) {
-        (Answer::StrikeTheBody, true) => foes.find(|c| c.statuses.iter().any(|s| s == SUMMONED_TOKEN)).and_then(at),
-        (Answer::Strike | Answer::NoSkills | Answer::Free, true) => at(boss),
-        (Answer::Defend | Answer::HoldFire, true) | (Answer::Strike | Answer::StrikeTheBody, false) => guard,
-        (Answer::Defend | Answer::HoldFire | Answer::Free, false) => at(boss),
-        (Answer::NoSkills, false) => None,
+        (Answer::StrikeTheBody, true) => wearing(SUMMONED_TOKEN).and_then(at),
+        (Answer::StrikeTheBare, true) => wearing(BARE_TOKEN).and_then(at),
+        (Answer::StrikeTheTaken, true) => at(crate::battle::taken_ally(battle, hero)?.to_string()),
+        (Answer::Strike | Answer::Free, true) => strike(),
+        (Answer::Defend | Answer::HoldFire | Answer::Hush, true) => guard,
+        (_, false) if matches!(asks, Answer::Strike | Answer::StrikeTheBody) => guard,
+        (_, false) => strike(),
+    }
+}
+
+/// A Psyker strikes with a Focus: one it holds already, or its first.
+fn psyker_blow(battle: &BattleData, hero: &str) -> QueuedKind {
+    use meld_proto::skills::{skills_for_class_at, target_of, Target};
+    let level = battle.view(hero).map_or(1, |c| c.level);
+    let held = crate::battle::held_foci(battle, hero);
+    let strikes = |k: &&str| target_of(k) == Target::Enemy;
+    let known = || skills_for_class_at("psyker", level).into_iter().map(|d| d.key).filter(|k| strikes(k));
+    match known().find(|k: &&'static str| held.iter().any(|h| h == k)) {
+        Some(k) => QueuedKind::Focus("reinforce", k),
+        None => QueuedKind::Focus("cast", known().next().unwrap_or("gravity_well")),
     }
 }
 
@@ -230,7 +253,7 @@ mod tests {
     /// A mid-fight joiner has only the statuses.
     #[test]
     fn a_latecomer_is_shown_which_trial_and_how_far_along() {
-        for (wears, row) in [("trial:blows", 0), ("trial:damage", 1)] {
+        for (wears, row) in [("trial:bare", 0), ("trial:breath", 1)] {
             let mut feed = TrialFeed::default();
             let on = [wears, "trial_count:2", "trial_left:40", "trial_clock:4/18"];
             assert!(feed.read(&fight("ashenleviathan", &on), &[]));
@@ -242,7 +265,7 @@ mod tests {
 
     #[test]
     fn a_line_stops_when_its_boss_falls_or_it_is_called_off_or_the_fight_changes() {
-        let on = ["trial:damage", "trial_left:100"];
+        let on = ["trial:wake", "trial_left:100"];
         let open = || {
             let (mut feed, battle) = (TrialFeed::default(), fight("choirmother", &on));
             feed.read(&battle, &[]);
@@ -288,6 +311,59 @@ mod tests {
         wear(&mut battle, &["trial:no_strikes", "trial_offences:2", "trial_clock:8/12"]);
         feed.read(&battle, &[]);
         assert_eq!(feed.now.as_ref().unwrap().progress, 0.5);
+    }
+
+    #[test]
+    fn what_can_be_undone_is_shown_undone() {
+        let mut battle = fight("rustfang", &["trial:plates", "trial_count:2", "trial_left:50"]);
+        battle.combatants[0].statuses.push(GUARD_TOKEN.into());
+        let mut feed = TrialFeed::default();
+        feed.read(&battle, &[]);
+        let now = feed.now.clone().unwrap();
+        assert_eq!((now.goal, now.progress, now.guarded), (4, 0.5, vec!["h".to_string()]));
+        wear(&mut battle, &["trial:plates", "trial_count:3", "trial_left:75"]);
+        battle.combatants[0].statuses.clear();
+        feed.read(&battle, &[]);
+        let now = feed.now.clone().unwrap();
+        assert_eq!((now.goal, now.progress, now.guarded.len()), (4, 0.25, 0), "a plate fell and still hangs");
+    }
+
+    #[test]
+    fn the_breath_turns_without_a_new_line() {
+        let mut battle = fight("ashenleviathan", &["trial:breath", "trial_count:2", "trial_left:50", "trial_clock:1/9"]);
+        let mut feed = TrialFeed::default();
+        assert!(feed.read(&battle, &[Said::Opened]));
+        assert!(!feed.now.as_ref().unwrap().holding);
+        wear(&mut battle, &["trial:breath", "trial_left:100", HOLD_TOKEN, "trial_clock:9/9"]);
+        assert!(!feed.read(&battle, &[]), "the held breath opened as a new move");
+        let now = feed.now.clone().unwrap();
+        assert_eq!((now.holding, now.left, now.progress), (true, 1.0, 0.0));
+    }
+
+    #[test]
+    fn the_rehearsal_sends_each_blow_where_it_counts() {
+        let order = |b: &BattleData, h: &str, right| rehearsed(b, h, right).map(|o| (o.kind, o.target));
+        let strike = |id: &str| Some((QueuedKind::Attack, Some(id.to_string())));
+        let guard = Some((QueuedKind::Defend, None));
+
+        let mut song = fight("choirmother", &["trial:wake"]);
+        song.combatants.push(body("h2", "Zed", true, &[MARK_TOKEN]));
+        assert_eq!((order(&song, "h", true), order(&song, "h2", true)), (strike("h2"), guard.clone()));
+        assert_eq!(order(&song, "h", false), strike("b"));
+        song.combatants[0].statuses.push("class:psyker".into());
+        assert_eq!(order(&song, "h", true), Some((QueuedKind::Focus("cast", "gravity_well"), Some("h2".into()))));
+        song.combatants[0].statuses.push("focus:gravity_well:1".into());
+        assert_eq!(order(&song, "h", true), Some((QueuedKind::Focus("reinforce", "gravity_well"), Some("h2".into()))));
+
+        let mut scales = fight("ashenleviathan", &["trial:bare"]);
+        scales.combatants.push(body("s1", "Scale", false, &[SUMMONED_TOKEN]));
+        scales.combatants.push(body("s2", "Scale", false, &[SUMMONED_TOKEN, BARE_TOKEN]));
+        assert_eq!((order(&scales, "h", true), order(&scales, "h", false)), (strike("s2"), strike("b")));
+
+        let mut plates = fight("rustfang", &["trial:plates"]);
+        assert_eq!(order(&plates, "h", true), guard);
+        plates.combatants[0].statuses.push(GUARD_TOKEN.into());
+        assert_eq!(order(&plates, "h", true), strike("b"));
     }
 
     #[test]

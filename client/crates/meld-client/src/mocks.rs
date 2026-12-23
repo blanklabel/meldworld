@@ -1165,10 +1165,18 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Shade, true) => &[5.0, 9.0],
         (Kind::Shade, false) => &[6.0],
         (Kind::Grave, true) => &[4.0, 6.5, 9.0],
+        // Struck before the breath is held.
+        (Kind::Breath, _) => &[2.5, 4.0],
+        (Kind::Plate, false) => &[3.0, 4.5, 6.0],
         _ if restraint != answered => &[3.5, 5.0, 6.5, 8.0, 9.5],
         _ => &[4.5, 8.0],
     };
-    let done = steps.iter().filter(|s| at >= **s).count() as f32;
+    let mut done = steps.iter().filter(|s| at >= **s).count() as f32;
+    if row.kind == Kind::Plate && !answered {
+        done -= [7.0, 8.5, 10.0].iter().filter(|s| at >= **s).count() as f32;
+    }
+    let turned = WORDS_WINDOW * 0.5;
+    let left = if row.kind == Kind::Breath { ((left * WORDS_WINDOW) % turned) / turned } else { left };
     let progress = match (row.kind, answered, restraint) {
         (Kind::Shade, ..) => done / 2.0,
         (Kind::Grave, true, _) => done / 3.0,
@@ -1176,6 +1184,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         // Damage share rather than a blow count.
         (Kind::Song | Kind::Jaw, true, _) => ((at - 3.0) / 6.5).clamp(0.0, 1.0),
         (Kind::Song | Kind::Jaw, false, _) => ((at - 3.0) / 12.5).clamp(0.0, 0.4),
+        (Kind::Breath, ..) if at >= turned => if answered { ((at - turned - 1.0) / 3.0).clamp(0.0, 0.9) } else { 0.2 },
         _ => done / 5.0,
     };
     let progress = (progress * 10.0 + 1e-3).floor() / 10.0;
@@ -1186,6 +1195,17 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (true, false) => Phase::Missed,
     };
     (progress, left, phase)
+}
+
+/// Who stands in a guard the move reads; 0 is the named hero.
+fn guarding(kind: crate::boss_words::Kind, at: f32, answered: bool) -> &'static [u8] {
+    use crate::boss_words::Kind;
+    match kind {
+        Kind::Plate if at > 2.5 => &[1, 4],
+        Kind::Jaw if (3.0..6.0).contains(&at) || answered && at > 7.0 => &[0],
+        Kind::Breath if at > 8.0 => if answered { &[1, 2, 3, 4] } else { &[1] },
+        _ => &[],
+    }
 }
 
 /// `MELD_ABILITY`: hero abilities one after another, or one held still.
@@ -1284,6 +1304,7 @@ pub(crate) fn mock_boss_words(
     let summoned: &[(&str, &str)] = match row.kind {
         bw::Kind::Shade => &[("shade_l", bw::SHADE), ("shade_r", bw::SHADE)],
         bw::Kind::Grave => &[("stone", bw::HEADSTONE)],
+        bw::Kind::Scale => &[("scale_l", bw::SCALE), ("scale_m", bw::SCALE), ("scale_r", bw::SCALE)],
         _ => &[],
     };
     if fresh {
@@ -1305,9 +1326,9 @@ pub(crate) fn mock_boss_words(
                 level: 1,
                 statuses: vec![],
             };
-            if *id == "shade_l" { battle.combatants.insert(0, body) } else { battle.combatants.push(body) }
+            if *id == "shade_l" || *id == "scale_l" { battle.combatants.insert(0, body) } else { battle.combatants.push(body) }
         }
-        if let Some(c) = battle.combatants.iter_mut().find(|c| !c.is_player && c.id != "stone" && !c.id.starts_with("shade_")) {
+        if let Some(c) = battle.combatants.iter_mut().find(|c| !c.is_player && c.id != "stone" && !c.id.starts_with("shade_") && !c.id.starts_with("scale_")) {
             // A new id, because the arena only redraws new ones.
             c.id = id.clone();
             c.name = meld_proto::bosses::display_name(boss).unwrap_or(boss).to_string();
@@ -1323,6 +1344,9 @@ pub(crate) fn mock_boss_words(
             boss_id: id.clone(),
             marked: Some(hero.clone()),
             bodies: summoned.iter().map(|(id, _)| id.to_string()).collect(),
+            bare: summoned.get((progress * 5.0) as usize * 2 % summoned.len().max(1)).filter(|_| row.kind == bw::Kind::Scale).map(|(id, _)| id.to_string()),
+            guarded: guarding(row.kind, at, answered).iter().map(|k| if *k == 0 { hero.clone() } else { format!("h{k}") }).collect(),
+            holding: row.kind == bw::Kind::Breath && at >= WORDS_WINDOW * 0.5,
             goal: 5,
             progress,
             left,
@@ -1336,6 +1360,7 @@ pub(crate) fn mock_boss_words(
     };
     let now = input(at, answered);
     let progress = now.progress;
+    let bare = now.bare.clone();
     if still.is_some() {
         if fresh {
             words.hold_at(at, &battle, |t| input(t, answered));
@@ -1346,6 +1371,13 @@ pub(crate) fn mock_boss_words(
     }
     for (k, (id, _)) in summoned.iter().enumerate() {
         let Some(c) = battle.combatants.iter().position(|c| c.id == *id) else { continue };
+        if row.kind == bw::Kind::Scale {
+            let want = if bare.as_deref() == Some(*id) { vec![meld_proto::trials::BARE_TOKEN.to_string()] } else { vec![] };
+            if battle.combatants[c].statuses != want {
+                battle.combatants[c].statuses = want;
+            }
+            continue;
+        }
         let share = if row.kind == bw::Kind::Grave { 1.0 - progress } else if progress > k as f32 * 0.5 + 0.3 { 0.0 } else { 1.0 };
         let hp = (60.0 * share) as i32;
         if battle.combatants[c].hp != hp {

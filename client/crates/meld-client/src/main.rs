@@ -1108,7 +1108,7 @@ fn main() {
             (
                 mocks::mock_boss_words,
                 trial_feed::feed_boss_words,
-                boss_words::tend_headstones,
+                boss_words::tend_bodies,
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
                 mocks::mock_ability,
@@ -3072,9 +3072,20 @@ fn menu_entries(
         enabled: true,
         adrenaline_cost: None,
     };
+    // ⚠️ DEFEND BUYS TEMPO TOO, and nothing said so. The row halves the next blow
+    // AND braces the hero — its gauge fills faster until its own next turn — which
+    // is what makes guarding a play rather than the thing you press when you have
+    // given up. No magnitudes: both live in `[battle]` and this workspace has no
+    // balance loader (a registry ability rides its numbers over on `run.party`;
+    // Defend is a menu row, not a registry ability).
+    let guard = MenuEntry {
+        tooltip: "Guard: halve the next blow, and charge faster until your next turn.".to_string(),
+        ..e("Defend", EntryAction::Defend)
+    };
     match level {
         MenuLevel::Root if class == "psyker" => vec![
             e("Focus", EntryAction::OpenManifest),
+            guard,
             e("Revoke", EntryAction::OpenRevoke),
             e("Hold", EntryAction::Hold),
             e("Flee", EntryAction::Flee),
@@ -3085,20 +3096,7 @@ fn menu_entries(
         // 4 Flee, and a test in `battle_radial` holds the arc to covering exactly these.
         MenuLevel::Root => vec![
             e("Attack", EntryAction::Attack),
-            // ⚠️ DEFEND BUYS TEMPO TOO, and nothing said so. The row halves the next blow
-            // AND braces the hero — its gauge fills faster until its own next turn — which
-            // is what makes guarding a play rather than the thing you press when you have
-            // given up. No magnitudes: both live in `[battle]` and this workspace has no
-            // balance loader (a registry ability rides its numbers over on `run.party`;
-            // Defend is a menu row, not a registry ability).
-            MenuEntry {
-                label: "Defend".to_string(),
-                action: EntryAction::Defend,
-                tooltip: "Guard: halve the next blow, and charge faster until your next turn."
-                    .to_string(),
-                enabled: true,
-                adrenaline_cost: None,
-            },
+            guard,
             e("Item", EntryAction::OpenItems),
             e("Skill", EntryAction::OpenSkills),
             e("Flee", EntryAction::Flee),
@@ -3603,6 +3601,46 @@ mod tests {
         let allies: Vec<String> = valid_targets(&b, Side::Ally).into_iter().map(|(_, id)| id).collect();
         // The joined co-op hero "ally" (absent from your_ids) is still targetable.
         assert_eq!(allies, vec!["h1", "h2", "ally"], "all living player combatants");
+    }
+
+    fn sung_to(b: &mut BattleData, who: usize) {
+        b.combatants[3].statuses.extend(["boss:choirmother".into(), "trial:wake".into()]);
+        b.combatants[who].statuses.push(meld_proto::trials::MARK_TOKEN.into());
+    }
+
+    #[test]
+    fn a_blow_can_be_aimed_at_a_taken_ally_and_nothing_else_about_aiming_changes() {
+        let ids = |b: &BattleData, h: &str| -> Vec<String> {
+            crate::battle::targets_for(b, h, Side::Enemy).into_iter().map(|(_, id)| id).collect()
+        };
+        let mut b = battle();
+        let plain = ids(&b, "h1");
+        let aims = |b: &BattleData| [QueuedKind::Attack, QueuedKind::Focus("cast", "gravity_well"), QueuedKind::Skill("transfuse")].map(|k| default_target(b, k));
+        let usual = aims(&b);
+        b.combatants[1].statuses.push(meld_proto::trials::MARK_TOKEN.into());
+        assert_eq!(ids(&b, "h1"), plain, "a mark that is no song opened a friend to blows");
+        b.combatants[1].statuses.pop();
+        sung_to(&mut b, 1);
+        assert_eq!(ids(&b, "h1"), ["m1", "m2", "h2"]);
+        assert_eq!(ids(&b, "h2"), plain, "it may not strike itself");
+        assert_eq!(aims(&b), usual, "auto-battle aims somewhere new");
+
+        // With one enemy the blow used to need no aiming.
+        b.combatants.remove(4);
+        let (mut menu, mut tour) = (BattleMenu::default(), TutorialRun::default());
+        b.active = Some("h1".into());
+        crate::battle::begin_order(&mut b, &mut menu, "h1", QueuedKind::Attack, &mut tour);
+        assert_eq!((menu.level, menu.cursor), (MenuLevel::Target, 0));
+        assert_eq!(menu.rows.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(), ["m1", "h2"]);
+        crate::battle::select_entry(1, &mut menu, &mut b, "explorer", &[], &PartyRoster::default(), &mut tour);
+        assert_eq!(told(&b, "h1"), (QueuedKind::Attack, Some("h2".into())));
+    }
+
+    #[test]
+    fn a_psyker_can_guard() {
+        let rows = menu_entries(MenuLevel::Root, "psyker", 1, &[], &[], &[], &PartyRoster::default(), 0);
+        assert!(rows.iter().any(|r| matches!(r.action, EntryAction::Defend) && r.enabled));
+        assert!(rows.iter().any(|r| matches!(r.action, EntryAction::Hold)));
     }
 
     #[test]
