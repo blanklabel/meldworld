@@ -409,12 +409,19 @@ cost rather than a bill only a lost dive presents. It used to fire on the run's 
 transition and chew *every* hero's kit, so a careful player never met the sink at all. A
 **wipe is not a case**: it is four heroes falling, so the whole-player path is gone rather
 than sitting beside the new one and billing the same deaths twice. A fall is **counted** by
-the engine at the one Ko point (`Fighter::falls`), never inferred from `hp == 0` at battle
+the engine at the one Ko point (`Battle::fall`), never inferred from `hp == 0` at battle
 end — that read cannot tell a hero raised and killed again (pays twice, compounding) from
 one who fell once, calls a hero still down from the *last* fight a fresh casualty, and
 counts a party that **fled** as dead, since fleeing clears `alive` with everyone alive. The
 two deaths with no battle to end — a dungeon trap and a Shift's Force blast — credit the
 same tax through the same write.
+
+**A FATAL BLOW STARTS A COUNTDOWN, NOT A DEATH** (`DG-46`, `meld_battle::fade`). The fighter
+keeps the HP it had and it drains to 0, faster the bigger the overkill; it still acts, slowly,
+and any heal that lands first saves it. `Battle::fall` is the one way anybody dies, so "is it
+dead" is `alive` and never "did that blow do enough". Anything that picks a target prefers one
+that is not fading, and anything that heals prefers one that is. `MELD_BATTLE=1
+MELD_FADING=creature|hero|saved` shows it.
 
 ⚠️ **AN AFFIX ON GEAR YOU FOUND THIS DIVE USED TO DO NOTHING.** The fold from affixes to
 stats lived in `meld-db`, so it only ever ran on VAULT rows; run loot reached the fight

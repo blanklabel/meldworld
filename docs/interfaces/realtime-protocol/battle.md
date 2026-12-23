@@ -240,7 +240,7 @@ The authoritative outcome of one resolved action — player-submitted, monster A
 | flee_success | boolean | Yes | Yes | — | For `flee` actions, whether the roll succeeded; `null` otherwise. Success is followed by `battle.participant_left` for the fleeing party. |
 | effects | array of object | Yes | No | — | Per-target results, empty for `defend` and failed `flee`. |
 | effects[].target_id | string (uuid) | Yes | No | — | Affected combatant. |
-| effects[].kind | string (enum: `damage`, `heal`, `status_applied`, `status_removed`, `ko`, `revive`) | Yes | No | — | Effect type. `ko` accompanies the HP-zeroing effect on the same target. |
+| effects[].kind | string (enum: `damage`, `heal`, `status_applied`, `status_removed`, `ko`, `revive`) | Yes | No | — | Effect type. `ko` accompanies the HP-zeroing effect on the same target, or arrives alone, as the dying fighter's own auto `defend`, when a fade runs out (`combat-atb.md`, Fading). |
 | effects[].amount | integer (int32, ≥ 0) | Yes | Yes | — | HP delta for `damage`/`heal`; `null` for status effects and `ko`. |
 | effects[].status | string | Yes | Yes | — | Status identifier for `status_applied`/`status_removed`; `null` otherwise. |
 | effects[].hp_after | integer (int32, ≥ 0) | Yes | No | — | Target's authoritative HP after the effect — clients render this, never client-side math. |

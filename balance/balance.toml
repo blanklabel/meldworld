@@ -373,6 +373,11 @@ surge_streak = 5
 # slow in this engine rates — a rate can no more skip a gauge than it can lock one — and the
 # turn bar's fast lane already draws a fighter moving quicker than it should be. [TUNABLE]
 surge_haste_mult = 6.0           # the catch-up charges this much faster until it acts
+# A fatal blow starts a countdown (DG-46). [TUNABLE]
+fade_ms_max = 8000               # from a blow that only just killed
+fade_ms_min = 1500               # from one that overkilled by `fade_overkill_full` or more
+fade_overkill_full = 0.5         # share of max HP
+fade_gauge_mult = 0.4            # a fading fighter still acts, this much slower
 # **A GUARD CAN ANSWER.** While BRACED, the first blow that lands on you may be answered
 # with a free swing at whoever threw it.
 #

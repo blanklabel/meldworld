@@ -17,9 +17,13 @@ use meld_proto::enums::{
     BattleActionKind, BattleOutcome, CombatantKind, DamageType, EffectKind, EncounterClass,
     ModifierFlag, PackRole, TargetProfile,
 };
+use meld_proto::statuses::FADING;
 use meld_proto::Id;
 
+mod fade;
 mod trial;
+
+use fade::Fade;
 
 /// One active Psyker Manifestation occupying a Focus slot. `stacks` (1–2) is the
 /// reinforcement level; each of the Psyker's turns the Focus fires `stacks` strong.
@@ -318,8 +322,9 @@ pub struct Fighter {
     /// Engine tick at which the turn became ready (for the 15 s timeout).
     ready_tick: u64,
     alive: bool,
+    fade: Option<Fade>,
     /// How many times this fighter has been put DOWN in this battle. It is counted
-    /// where death actually happens — the one Ko point in [`Battle::apply_damage`] —
+    /// where death actually happens — [`Battle::fall`] —
     /// rather than inferred at battle end from `hp == 0`, because the gear tax
     /// (GR-2, CANON D6) is charged per FALL: end-state cannot tell a hero who was
     /// revived and killed again from one who fell once, nor a hero who fell in an
@@ -328,7 +333,7 @@ pub struct Fighter {
     /// end-state read gets wrong.
     falls: u32,
     /// Points of HP this fighter has actually LOST in this battle, accumulated at the
-    /// same one damage point `falls` is counted at.
+    /// one damage point.
     ///
     /// ⚠️ **FLAWLESS IS "TOOK NO DAMAGE", AND AN END-STATE READ CANNOT SEE THAT.** The
     /// bonus (`xp_bonus_flawless`, "not a single point of party HP lost") was decided by
@@ -468,6 +473,7 @@ impl Fighter {
             awaiting: false,
             ready_tick: 0,
             alive: hp > 0,
+            fade: None,
             falls: 0,
             damage_taken: 0,
             spoken_name: String::new(),
@@ -488,6 +494,9 @@ impl Fighter {
         if !self.alive || self.max_hp <= 0 {
             return None;
         }
+        if self.fade.is_some() {
+            return Some(Condition::Extremis);
+        }
         let share = self.hp as f64 / self.max_hp as f64;
         if share <= extremis {
             Some(Condition::Extremis)
@@ -500,6 +509,9 @@ impl Fighter {
 
     fn build_wire_statuses(&self) -> Vec<String> {
         let mut v = Vec::new();
+        if let Some(ms) = self.fading_ms() {
+            v.push(format!("{FADING}:{ms}"));
+        }
         if !self.class_key.is_empty() {
             v.push(format!("class:{}", self.class_key));
         }
@@ -632,6 +644,7 @@ impl Fighter {
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
         self.condition().hash(&mut h);
+        self.fading_ms().hash(&mut h);
         self.snared_turns.hash(&mut h);
         self.streak.hash(&mut h);
         self.surged.hash(&mut h);
@@ -1124,6 +1137,11 @@ pub struct Battle {
     stagger_turn_fraction: f64,
     surge_streak: u32,
     surge_haste_mult: f64,
+    tick_ms: f64,
+    fade_ms_max: f64,
+    fade_ms_min: f64,
+    fade_overkill_full: f64,
+    fade_gauge_mult: f64,
     counter_chance_base: f64,
     counter_chance_per_wll: f64,
     counter_chance_cap: f64,
@@ -1507,6 +1525,11 @@ impl Battle {
             stagger_turn_fraction: balance.battle.stagger_turn_fraction,
             surge_streak: balance.battle.surge_streak,
             surge_haste_mult: balance.battle.surge_haste_mult,
+            tick_ms: tick_ms as f64,
+            fade_ms_max: balance.battle.fade_ms_max,
+            fade_ms_min: balance.battle.fade_ms_min,
+            fade_overkill_full: balance.battle.fade_overkill_full,
+            fade_gauge_mult: balance.battle.fade_gauge_mult,
             counter_chance_base: balance.battle.counter_chance_base,
             counter_chance_per_wll: balance.battle.counter_chance_per_wll,
             counter_chance_cap: balance.battle.counter_chance_cap,
@@ -1596,7 +1619,9 @@ impl Battle {
         let i = self.idx(combatant_id).filter(|i| self.fighters[*i].alive && hp > 0)?;
         let f = &mut self.fighters[i];
         f.max_hp += hp;
-        f.hp += hp;
+        if f.fade.is_none() {
+            f.hp += hp;
+        }
         Some(f.to_wire())
     }
 
@@ -1692,13 +1717,11 @@ impl Battle {
     /// floor's clock ran out under them (DG-13). Each one still standing counts a fall, so
     /// the durability tax is charged by the battle's own end like any other.
     pub fn fell_where_they_stand(&mut self, combatant_ids: &[String]) {
-        for f in self.fighters.iter_mut().filter(|f| combatant_ids.contains(&f.combatant_id)) {
-            if f.alive {
-                f.falls += 1;
+        for i in 0..self.fighters.len() {
+            if combatant_ids.contains(&self.fighters[i].combatant_id) {
+                self.fighters[i].barrier = 0;
+                self.fall(i);
             }
-            f.alive = false;
-            f.hp = 0;
-            f.barrier = 0;
         }
     }
 
@@ -1825,6 +1848,16 @@ impl Battle {
             self.expire_statuses(i);
         }
 
+        for i in 0..self.fighters.len() {
+            if self.ended {
+                return events;
+            }
+            if let Some(res) = self.fade_tick(i) {
+                events.push(Event::Resolved(res));
+                self.check_terminal(&mut events);
+            }
+        }
+
         // 1. Fill gauges for living fighters not already awaiting input.
         // A channeling monster's gauge is frozen (the cast IS its turn), and a
         // slowing status (web/chill/bind/…) halves the fill rate.
@@ -1836,6 +1869,7 @@ impl Battle {
         let snare_mult = self.status_slow_mult;
         let surge_mult = self.surge_haste_mult;
         let steady_mult = self.resist_haste_mult;
+        let fade_mult = self.fade_gauge_mult;
         let now = self.tick_count;
         let channelling = self.trial_channels();
         for i in 0..n {
@@ -1906,7 +1940,8 @@ impl Battle {
                 * if f.surged { surge_mult } else { 1.0 }
                 * if hastened { haste_mult } else { 1.0 }
                 * if steadied { steady_mult } else { 1.0 }
-                * if f.braced { brace_mult } else { 1.0 };
+                * if f.braced { brace_mult } else { 1.0 }
+                * if f.fade.is_some() { fade_mult } else { 1.0 };
             f.gauge =
                 (f.gauge + f.speed_stat as f64 * rate_mult / self.gauge_divisor).min(1.0);
         }
@@ -2344,13 +2379,8 @@ impl Battle {
     ) -> Result<Resolution, Reject> {
         let target_i = match self.idx(target_id) {
             Some(t) if self.fighters[t].alive => t,
-            // Target died between submit and resolve → retarget to next enemy
-            // for a player, or drop. Spike: retarget to first living enemy.
-            _ => self
-                .fighters
-                .iter()
-                .position(|f| f.alive && f.kind != CombatantKind::Player)
-                .ok_or(Reject::NotFound)?,
+            // The target died between submit and resolve.
+            _ => self.first_foe().ok_or(Reject::NotFound)?,
         };
         let attack_type = self.fighters[actor_i].basic_attack_type;
         // The back rank's trade, and this path can be exact about it: only a PHYSICAL
@@ -2627,11 +2657,7 @@ impl Battle {
         let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
         let target_i = match self.idx(target) {
             Some(t) if self.fighters[t].alive => t,
-            _ => self
-                .fighters
-                .iter()
-                .position(|f| f.alive && f.kind != CombatantKind::Player)
-                .ok_or(Reject::NotFound)?,
+            _ => self.first_foe().ok_or(Reject::NotFound)?,
         };
         // Spend the banked Adrenaline (reflected in wire statuses on the next snapshot).
         self.fighters[actor_i].adrenaline -= cost;
@@ -2771,11 +2797,7 @@ impl Battle {
                 let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
                 let target_i = match self.idx(target) {
                     Some(t) if self.fighters[t].alive => t,
-                    _ => self
-                        .fighters
-                        .iter()
-                        .position(|f| f.alive && f.kind != CombatantKind::Player)
-                        .ok_or(Reject::NotFound)?,
+                    _ => self.first_foe().ok_or(Reject::NotFound)?,
                 };
                 let scaled_atk = self.phys_atk(actor_i, mult);
                 let def = self.fighters[target_i].def;
@@ -2912,11 +2934,7 @@ impl Battle {
                 let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
                 let target_i = match self.idx(target) {
                     Some(t) if self.fighters[t].alive => t,
-                    _ => self
-                        .fighters
-                        .iter()
-                        .position(|f| f.alive && f.kind != CombatantKind::Player)
-                        .ok_or(Reject::NotFound)?,
+                    _ => self.first_foe().ok_or(Reject::NotFound)?,
                 };
                 let scaled =
                     (self.fighters[actor_i].atk as f64 * self.smith.hammer_mult).round() as i32;
@@ -3076,11 +3094,7 @@ impl Battle {
                 let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
                 let target_i = match self.idx(target) {
                     Some(t) if self.fighters[t].alive => t,
-                    _ => self
-                        .fighters
-                        .iter()
-                        .position(|f| f.alive && f.kind != CombatantKind::Player)
-                        .ok_or(Reject::NotFound)?,
+                    _ => self.first_foe().ok_or(Reject::NotFound)?,
                 };
                 // A Keeper's damage rides Mnd, like every other kit that is really
                 // medicine: the staff is a pestle, not a sword.
@@ -3218,11 +3232,7 @@ impl Battle {
         let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
         let target_i = match self.idx(target) {
             Some(t) if self.fighters[t].alive => t,
-            _ => self
-                .fighters
-                .iter()
-                .position(|f| f.alive && f.kind != CombatantKind::Player)
-                .ok_or(Reject::NotFound)?,
+            _ => self.first_foe().ok_or(Reject::NotFound)?,
         };
         let scaled_atk = self.phys_atk(actor_i, mult);
         let def = self.fighters[target_i].def;
@@ -3358,11 +3368,7 @@ impl Battle {
         let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
         let target_i = match self.idx(target) {
             Some(t) if self.fighters[t].alive => t,
-            _ => self
-                .fighters
-                .iter()
-                .position(|f| f.alive && f.kind != CombatantKind::Player)
-                .ok_or(Reject::NotFound)?,
+            _ => self.first_foe().ok_or(Reject::NotFound)?,
         };
         // ETHEREAL, and therefore reaching: the knight arrives BEHIND the line rather than
         // striking across it, so the target's rank is no protection. That is what this order
@@ -3539,11 +3545,7 @@ impl Battle {
         let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
         let target_i = match self.idx(target) {
             Some(t) if self.fighters[t].alive => t,
-            _ => self
-                .fighters
-                .iter()
-                .position(|f| f.alive && f.kind != CombatantKind::Player)
-                .ok_or(Reject::NotFound)?,
+            _ => self.first_foe().ok_or(Reject::NotFound)?,
         };
         // The order's whole purpose: silvered and holy tools bite far deeper into
         // the risen than into anything else alive.
@@ -3700,11 +3702,7 @@ impl Battle {
             } else {
                 let target_i = match target_id.and_then(|t| self.idx(t)) {
                     Some(t) if self.fighters[t].alive => t,
-                    _ => self
-                        .fighters
-                        .iter()
-                        .position(|f| f.alive && f.kind != CombatantKind::Player)
-                        .ok_or(Reject::NotFound)?,
+                    _ => self.first_foe().ok_or(Reject::NotFound)?,
                 };
                 vec![target_i]
             };
@@ -3766,11 +3764,7 @@ impl Battle {
         ) {
             let target_i = match target_id.and_then(|t| self.idx(t)) {
                 Some(t) if self.fighters[t].alive => t,
-                _ => self
-                    .fighters
-                    .iter()
-                    .position(|f| f.alive && f.kind != CombatantKind::Player)
-                    .ok_or(Reject::NotFound)?,
+                _ => self.first_foe().ok_or(Reject::NotFound)?,
             };
             // Grand Larceny works the whole room; everything else picks one mark.
             let targets: Vec<usize> = vec![target_i];
@@ -4354,7 +4348,7 @@ impl Battle {
             .filter(|(i, f)| {
                 *i != psyker_i && f.alive && f.kind == CombatantKind::Player
             })
-            .min_by_key(|(_, f)| f.hp)
+            .min_by_key(|(_, f)| (f.fade.is_none(), f.hp))
             .map(|(i, _)| i)
     }
 
@@ -4370,10 +4364,7 @@ impl Battle {
         if let Some(t) = aimed {
             return Some(t);
         }
-        let fallback = self
-            .fighters
-            .iter()
-            .position(|f| f.alive && f.kind != CombatantKind::Player)?;
+        let fallback = self.first_foe()?;
         let new_id = self.fighters[fallback].combatant_id.clone();
         if let Some(f) = self.fighters[psyker_i].foci.iter_mut().find(|f| f.kind == kind) {
             f.target_id = Some(new_id);
@@ -4537,6 +4528,12 @@ impl Battle {
             .collect()
     }
 
+    /// Who a blow falls on when its own target is gone.
+    fn first_foe(&self) -> Option<usize> {
+        let foes = self.living_enemies();
+        foes.iter().copied().find(|&i| self.fighters[i].fade.is_none()).or(foes.first().copied())
+    }
+
     fn grant_evasion(&mut self, i: usize, amount: f64) -> Vec<ResolvedEffect> {
         if amount <= 0.0 || !self.take_stack(i, Stack::Evasion) {
             return Vec::new();
@@ -4606,7 +4603,7 @@ impl Battle {
             .min_by(|(_, a), (_, b)| {
                 let fa = a.hp as f64 / a.max_hp.max(1) as f64;
                 let fb = b.hp as f64 / b.max_hp.max(1) as f64;
-                fa.total_cmp(&fb)
+                a.fade.is_none().cmp(&b.fade.is_none()).then(fa.total_cmp(&fb))
             })
             .map(|(i, _)| i)
             .unwrap_or(caster_i)
@@ -4737,6 +4734,7 @@ impl Battle {
         // here because a turn can arrive from a landing CHANNEL as well as from the gauge,
         // and this is the one point both paths pass through before any effect is rolled.
         self.expire_statuses(i);
+        let was_fading = self.fighters[i].fade.is_some();
         let dots: Vec<String> = self.fighters[i]
             .timed_statuses
             .iter()
@@ -4765,7 +4763,10 @@ impl Battle {
         }
         if self.fighters[i].alive && self.fighters[i].regen > 0 {
             let raw = self.fighters[i].regen;
-            effects.extend(self.apply_upkeep_heal(i, raw));
+            // A drip that undid the poison tick just before it would make the poison harmless.
+            if was_fading || self.fighters[i].fade.is_none() {
+                effects.extend(self.apply_upkeep_heal(i, raw));
+            }
             // Regen DECAYS, like the Barrier beside it. It was the one lasting effect in
             // the game with neither decay nor expiry, so turns spent on it bought
             // permanent sustain — and once it is spent the stacks come back, which is
@@ -5038,18 +5039,29 @@ impl Battle {
     /// Split from [`Self::apply_heal`] because that one ends a frenzy: this fires at the top
     /// of every single turn, so letting it calm one would make any party carrying Regen immune
     /// to the condition outright.
+    ///
+    /// It saves a fading fighter only by putting back all the fade took since the last drip.
+    /// Less than that slows the fall and lowers `Fade::mark`, so it cannot go on forever.
     fn apply_upkeep_heal(&mut self, actor_i: usize, raw: i32) -> Vec<ResolvedEffect> {
         let before = self.fighters[actor_i].hp;
         let max_hp = self.fighters[actor_i].max_hp;
         let after = (before + raw.max(1)).min(max_hp);
         self.fighters[actor_i].hp = after;
-        vec![ResolvedEffect { modifier_flag: None,
+        let mut out = vec![ResolvedEffect { modifier_flag: None,
             target_id: self.fighters[actor_i].combatant_id.clone(),
             kind: EffectKind::Heal,
             amount: Some(after - before),
             status: None,
             hp_after: after,
-        }]
+        }];
+        match self.fighters[actor_i].fade.as_mut() {
+            Some(fade) if after < fade.mark => {
+                fade.left = f64::from(after);
+                fade.mark = after;
+            }
+            _ => out.extend(self.save(actor_i)),
+        }
+        out
     }
 
     fn apply_heal(&mut self, actor_i: usize, raw: i32) -> Vec<ResolvedEffect> {
@@ -5071,6 +5083,7 @@ impl Battle {
             status: None,
             hp_after: after,
         }];
+        out.extend(self.save(actor_i));
         let calmed = self.shake_off(actor_i, meld_proto::statuses::CLEARED_BY_HEALING);
         out.extend(calmed);
         // The same side, because an absorbed hit heals too, and its "healer" is the enemy.
@@ -5138,6 +5151,7 @@ impl Battle {
             for f in &mut self.fighters {
                 if f.kind == CombatantKind::Player {
                     f.alive = false; // leaves the battle
+                    f.fade = None;
                 }
             }
         }
@@ -5184,7 +5198,7 @@ impl Battle {
 
     fn resolve_monster_turn(&mut self, actor_i: usize) -> Option<Resolution> {
         // Skittish creatures flee a losing battle instead of attacking.
-        if self.fighters[actor_i].flees {
+        if self.fighters[actor_i].flees && self.fighters[actor_i].fade.is_none() {
             let f = &self.fighters[actor_i];
             let low = (f.hp as f64) < (f.max_hp as f64) * self.creature_flee_hp_fraction;
             if low && f.max_hp > 0 {
@@ -5652,6 +5666,9 @@ impl Battle {
         let reachable: Vec<usize> =
             hostile.iter().copied().filter(|&i| self.fighters[i].phased_until <= tick).collect();
         let hostile = if reachable.is_empty() { hostile } else { reachable };
+        let standing: Vec<usize> =
+            hostile.iter().copied().filter(|&i| self.fighters[i].fade.is_none()).collect();
+        let hostile = if standing.is_empty() { hostile } else { standing };
         match self.fighters[actor_i].target_profile {
             TargetProfile::Weakest => (Some(self.weakest_with_cover(&hostile)), None),
             // No pattern: unpredictable rather than stupid. Still respects the rank, so a
@@ -6634,26 +6651,20 @@ impl Battle {
             dmg
         };
         let t = &mut self.fighters[target_i];
-        // Whether there was anybody standing here to put down. A blow that lands on a
-        // fighter already at 0 must not count as a FALL — the tax is charged per fall
-        // (GR-2), and a corpse taking splash would otherwise bill its owner again.
-        let was_standing = t.alive;
         // Barrier (temp HP) soaks damage before HP does.
         let absorbed = t.barrier.min(dmg.max(0));
         t.barrier -= absorbed;
         let hp_loss = (dmg - absorbed).max(0);
-        t.hp = (t.hp - hp_loss).max(0);
         // The points the FLAWLESS bonus asks about, counted where they are lost — see
         // `Fighter::damage_taken`. Every hit in the game passes through here, so this is
-        // the only place that has to count, exactly as with `falls` below.
+        // the only place that has to count.
         t.damage_taken += hp_loss;
-        let dead = t.hp == 0;
-        if dead {
-            t.alive = false;
-            // The fall the gear tax is charged on (GR-2). Every hit in the game passes
-            // through here, so this is the only place that has to count.
-            if was_standing {
-                t.falls += 1;
+        let overkill = hp_loss - t.hp;
+        let begins = t.alive && t.fade.is_none() && overkill >= 0;
+        if !begins {
+            t.hp = (t.hp - hp_loss).max(0);
+            if let Some(fade) = t.fade.as_mut() {
+                fade.left -= f64::from(hp_loss);
             }
         }
         // Report the HP actually lost (barrier absorption shows via the barrier bar).
@@ -6666,43 +6677,10 @@ impl Battle {
         }];
         effects.extend(woken);
         self.trial_note_hurt(target_i, hp_loss);
-        if dead {
-            effects.extend(self.trial_boss_fell(target_i));
-            effects.push(ResolvedEffect { modifier_flag: None,
-                target_id: self.fighters[target_i].combatant_id.clone(),
-                kind: EffectKind::Ko,
-                amount: None,
-                status: None,
-                hp_after: 0,
-            });
-            // CR-6: killing the big one BREAKS the pack — the littles hit softer (via
-            // `pack_attack_mult`) and, if the rules say so, bolt when they drop low.
-            // Announced per minion so the client can show the moment the fight turns.
-            if self.fighters[target_i].pack_role == PackRole::Leader {
-                let faction = self.fighters[target_i].faction.clone();
-                let routed: Vec<usize> = self
-                    .fighters
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, f)| {
-                        f.alive && f.pack_role == PackRole::Minion && f.faction == faction
-                    })
-                    .map(|(i, _)| i)
-                    .collect();
-                for i in routed {
-                    if self.pack_rout_flees {
-                        self.fighters[i].flees = true;
-                    }
-                    effects.push(ResolvedEffect {
-                        modifier_flag: None,
-                        target_id: self.fighters[i].combatant_id.clone(),
-                        kind: EffectKind::StatusApplied,
-                        amount: None,
-                        status: Some("routed".to_string()),
-                        hp_after: self.fighters[i].hp,
-                    });
-                }
-            }
+        if begins {
+            effects.push(self.start_fading(target_i, overkill));
+        } else if self.fighters[target_i].hp == 0 {
+            effects.extend(self.fall(target_i));
         }
         // A cashed-in combo is announced so the client can call it out; a player who
         // cannot see the sequence land will never learn to build for it.
@@ -6718,6 +6696,50 @@ impl Battle {
                     hp_after: self.fighters[target_i].hp,
                 },
             );
+        }
+        effects
+    }
+
+    /// The one way anybody dies.
+    fn fall(&mut self, i: usize) -> Vec<ResolvedEffect> {
+        let f = &mut self.fighters[i];
+        if !f.alive {
+            return Vec::new();
+        }
+        f.alive = false;
+        f.hp = 0;
+        f.fade = None;
+        f.channel = None;
+        // Or a hero raised later never charges again.
+        f.awaiting = false;
+        // What the gear tax is charged on (GR-2).
+        f.falls += 1;
+        let mut effects = self.trial_boss_fell(i);
+        effects.push(ResolvedEffect { modifier_flag: None,
+            target_id: self.fighters[i].combatant_id.clone(),
+            kind: EffectKind::Ko,
+            amount: None,
+            status: None,
+            hp_after: 0,
+        });
+        // CR-6: killing the big one BREAKS the pack — the littles hit softer (via
+        // `pack_attack_mult`) and, if the rules say so, bolt when they drop low.
+        // Announced per minion so the client can show the moment the fight turns.
+        if self.fighters[i].pack_role == PackRole::Leader {
+            let faction = self.fighters[i].faction.clone();
+            let routed: Vec<usize> = self
+                .fighters
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.alive && f.pack_role == PackRole::Minion && f.faction == faction)
+                .map(|(m, _)| m)
+                .collect();
+            for m in routed {
+                if self.pack_rout_flees {
+                    self.fighters[m].flees = true;
+                }
+                effects.push(self.mark(m, "routed"));
+            }
         }
         effects
     }
@@ -8349,10 +8371,14 @@ mod tests {
         );
             battle.skip_opening();
         // Let the fiend take a turn.
+        let beast = battle.idx("beast").unwrap();
         for _ in 0..20 {
             battle.tick();
+            if battle.fighters[beast].fade.is_some() {
+                break;
+            }
         }
-        assert_eq!(player_hp(&battle, "beast"), 0, "the fiend struck the wounded beast");
+        assert!(battle.fighters[beast].fade.is_some(), "the fiend struck the wounded beast");
         assert_eq!(player_hp(&battle, "p"), 40, "the player was left alone");
     }
 
@@ -8403,11 +8429,14 @@ mod tests {
         );
         assert_eq!(battle.combatant_falls("a"), 0, "nobody has fallen yet");
         let _ = battle.apply_damage(0, 9999);
+        assert_eq!(battle.combatant_falls("a"), 0, "fading is not falling");
+        let _ = battle.apply_damage(0, 9999);
         assert_eq!(battle.combatant_falls("a"), 1);
         // A revive stands them back up; the fall already happened and the gear
         // already paid for it.
         let _ = battle.raise_fallen(0, 0.5);
         assert_eq!(battle.combatant_falls("a"), 1, "standing back up does not un-fall");
+        let _ = battle.apply_damage(0, 9999);
         let _ = battle.apply_damage(0, 9999);
         assert_eq!(
             battle.combatant_falls("a"),
@@ -8566,24 +8595,18 @@ mod tests {
         );
         // Drive: tick to ready, then attack until dead.
         let mut outcome = None;
-        for _ in 0..50 {
-            for ev in battle.tick() {
-                if let Event::TurnReady { combatant_id } = ev {
-                    let evs = battle
-                        .submit(
-                            &combatant_id,
-                            format!("act-{}", battle.tick_count()),
-                            BattleActionKind::Attack,
-                            Some(vec!["m".into()]),
-                            None,
-                            None,
-                        )
-                        .unwrap();
-                    for e in evs {
-                        if let Event::Ended { outcome: o } = e {
-                            outcome = Some(o);
-                        }
-                    }
+        for _ in 0..200 {
+            let mut events = battle.tick();
+            let ready = events.iter().any(|e| matches!(e, Event::TurnReady { .. }));
+            if ready {
+                let act = format!("act-{}", battle.tick_count());
+                let target = Some(vec!["m".into()]);
+                let attack = BattleActionKind::Attack;
+                events.extend(battle.submit("a", act, attack, target, None, None).unwrap());
+            }
+            for e in events {
+                if let Event::Ended { outcome: o } = e {
+                    outcome = Some(o);
                 }
             }
             if battle.is_over() {
@@ -11963,6 +11986,10 @@ mod tests {
             "no leader aura"
         );
         assert!(!battle.fighters[mi].flees, "a minion does not start skittish");
+
+        battle.apply_damage(li, 9999);
+        assert!(!battle.fighters[mi].flees);
+        assert!((battle.pack_attack_mult(mi) - b.encounters.pack_aura_atk_mult).abs() < 1e-9);
 
         // Break the leader: the fight turns, and the client is told so.
         let fx = battle.apply_damage(li, 9999);
