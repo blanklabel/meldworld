@@ -525,6 +525,10 @@ pub struct DungeonDef {
     /// Easiest tier first (CANON D27, DG-34). Empty, each boss floor keeps its authored boss.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub boss_tiers: Vec<Vec<String>>,
+    /// Boss → its size against an ordinary boss of its level, whichever floor it is drawn to,
+    /// over the floor's own `hp_percent`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub boss_hp_percent: BTreeMap<String, u32>,
     /// Raised by [`crate::draw`], which leaves none here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub arenas: BTreeMap<String, crate::arena::Arena>,

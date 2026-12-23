@@ -784,6 +784,11 @@ mod drawn_delve_tests {
                 assert!(tier <= deepest, "seed {seed}: tier {tier} {boss} drawn shallow, at boss floor {rank}");
                 assert!(tier + 1 >= deepest, "seed {seed}: tier {tier} {boss} drawn too deep, at boss floor {rank}");
                 assert!(!seen.contains(&boss), "seed {seed}: {boss} met twice");
+                let size = d.placements.iter().filter(|p| p.floor == f).find_map(|p| match d.objects.get(&p.id) {
+                    Some(ObjectKind::Boss { hp_percent, .. }) => *hp_percent,
+                    _ => None,
+                });
+                assert_eq!(size.as_ref(), base.boss_hp_percent.get(boss), "seed {seed}: {boss} left its size behind");
                 seen.push(boss);
                 met.insert(boss.to_string());
                 if let Some(s) = at_rank.get_mut(rank) {

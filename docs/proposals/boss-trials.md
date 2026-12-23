@@ -200,30 +200,30 @@ Percent of 240 fights won by the four parties at the boss's own level. "Never" i
 
 | Boss, level | No trial | Answers | Learns | Never |
 |---|---|---|---|---|
-| gloamhound 20 | 100 | 100 | 93 | 79 |
-| gloamhound 40 | 63 | 60 | 50 | 39 |
-| rustfang 20 | 100 | 100 | 100 | 11 (misses) |
-| rustfang 40 | 99 | 100 | 100 | 4 (misses) |
+| gloamhound 20 | 100 | 100 | 98 | 90 |
+| gloamhound 40 | 68 | 71 | 58 | 43 |
+| rustfang 20 | 100 | 100 | 100 | 10 (misses) |
+| rustfang 40 | 83 | 95 | 95 | 3 (misses) |
 | choirmother 40 | 15 | 91 | 91 | 11 (misses) |
 | choirmother 60 | 27 | 95 | 96 | 16 (misses) |
-| pyrewarden 40 | 69 | 95 | 89 | 0 |
-| pyrewarden 60 | 95 | 99 | 88 | 2 |
-| sepulcher 60 | 85 | 97 | 86 | 76 |
-| sepulcher 80 | 37 | 83 | 64 | 42 |
-| hollowbishop 60 | 95 | 100 | 99 | 50 |
-| hollowbishop 80 | 47 | 93 | 92 | 2 |
-| ironmaw 80 | 17 | 49 | 51 | 5 (misses) |
-| weepingcolossus 80 | 5 | 83 | 79 | 17 |
-| miredrowned 80 | 27 | 45 | 33 | 33 |
+| pyrewarden 40 | 62 | 92 | 82 | 0 |
+| pyrewarden 60 | 77 | 96 | 82 | 0 |
+| sepulcher 60 | 79 | 94 | 83 | 68 |
+| sepulcher 80 | 28 | 70 | 46 | 37 |
+| hollowbishop 60 | 89 | 100 | 99 | 23 |
+| hollowbishop 80 | 42 | 89 | 77 | 0 |
+| ironmaw 80 | 28 | 52 | 52 | 10 (misses) |
+| weepingcolossus 80 | 0 | 74 | 71 | 6 |
+| miredrowned 80 | 40 | 51 | 42 | 42 |
 | ashenleviathan 100 | 50 | 50 | 50 | 2 (misses) |
 
 | All bosses | No trial | Answers | Learns | Ignores | Misses |
 |---|---|---|---|---|---|
-| At level | 58 | 84 | 79 | 51 | 14 |
-| Nine levels under | 38 | 71 | 61 | 34 | 6 |
+| At level | 55 | 82 | 76 | 49 | 13 |
+| Nine levels under | 34 | 69 | 57 | 33 | 6 |
 
-**Fights unfinished after ten minutes**, of 3,840 at level: 202 with no trial, none with one,
-whatever the play. Nine levels under: 224 and none. Two things sustained them: a last hero who
+**Fights unfinished after ten minutes**, of 3,840 at level: 204 with no trial, none with one,
+whatever the play. Nine levels under: 229 and none. Two things sustained them: a last hero who
 heals more than one boss can hurt, dealing nothing, and Choirmother's own heal, worth more than a
 party that leans on a Psyker can deal. Moving the rage from six minutes to seven and a half moved
 no total by more than two points, so only a fight that was going nowhere is settled by it.
@@ -232,64 +232,64 @@ Wins of 60 by party, as **no trial / answers / learns / ignores / misses**:
 
 | Boss, level | Party level | Mixed | Four damage | No healer | Two Psykers |
 |---|---|---|---|---|---|
-| gloamhound 20 | 11 | 59/56/54/3/2 | 53/59/42/37/15 | 55/56/39/11/15 | 60/49/54/54/48 |
-| gloamhound 20 | 20 | 60/60/55/24/0 | 60/60/57/57/47 | 60/60/55/53/2 | 60/60/57/56/54 |
-| rustfang 20 | 11 | 60/60/60/56/0 | 54/60/60/60/0 | 33/54/54/54/0 | 60/60/60/60/1 |
-| rustfang 20 | 20 | 60/60/60/60/0 | 60/60/60/60/0 | 60/60/60/60/0 | 60/60/60/60/28 |
-| choirmother 40 | 31 | 0/41/42/36/0 | 7/56/56/56/0 | 0/55/55/55/0 | 0/14/14/16/2 |
-| choirmother 40 | 40 | 0/48/48/48/0 | 38/55/55/55/0 | 0/60/60/60/0 | 0/56/56/57/28 |
-| gloamhound 40 | 31 | 1/1/0/0/0 | 22/35/5/4/0 | 11/6/1/0/0 | 11/3/5/5/5 |
-| gloamhound 40 | 40 | 48/43/25/0/0 | 60/58/55/55/6 | 0/0/0/0/0 | 44/43/41/39/39 |
-| pyrewarden 40 | 31 | 32/60/60/0/0 | 3/60/28/0/0 | 0/54/15/0/0 | 57/60/60/0/0 |
-| pyrewarden 40 | 40 | 60/60/60/0/0 | 46/60/54/0/0 | 0/49/40/0/0 | 60/60/60/0/0 |
-| rustfang 40 | 31 | 60/59/53/27/0 | 53/60/60/60/0 | 1/5/5/5/0 | 60/60/60/60/6 |
-| rustfang 40 | 40 | 60/60/60/54/0 | 60/60/60/60/0 | 59/60/60/60/0 | 60/60/60/60/10 |
-| choirmother 60 | 51 | 0/49/47/50/0 | 12/46/46/46/0 | 0/55/55/55/0 | 18/58/58/58/44 |
-| choirmother 60 | 60 | 8/56/58/53/0 | 25/56/56/56/0 | 6/58/58/58/0 | 28/60/60/60/40 |
-| hollowbishop 60 | 51 | 3/60/60/0/0 | 55/60/60/53/53 | 26/60/60/11/11 | 60/60/60/9/9 |
-| hollowbishop 60 | 60 | 51/60/60/0/0 | 59/60/59/58/58 | 60/60/60/58/58 | 60/60/60/4/4 |
-| pyrewarden 60 | 51 | 0/60/60/0/0 | 52/55/46/1/1 | 14/53/31/0/0 | 0/60/49/0/0 |
-| pyrewarden 60 | 60 | 60/60/60/0/0 | 60/60/52/5/5 | 49/59/40/0/0 | 60/60/60/0/0 |
-| sepulcher 60 | 51 | 38/47/16/2/0 | 23/37/35/36/0 | 33/47/13/8/0 | 59/60/54/49/6 |
-| sepulcher 60 | 60 | 60/60/57/50/1 | 40/55/49/49/7 | 46/59/42/25/3 | 60/60/60/60/9 |
-| hollowbishop 80 | 71 | 0/20/11/0/0 | 27/58/59/2/2 | 0/59/56/0/0 | 59/60/60/0/0 |
-| hollowbishop 80 | 80 | 3/46/45/0/0 | 51/59/58/7/7 | 5/60/59/0/0 | 54/60/60/0/0 |
-| ironmaw 80 | 71 | 0/0/0/0/0 | 22/41/41/41/0 | 0/0/0/0/0 | 0/33/33/34/6 |
-| ironmaw 80 | 80 | 7/13/18/20/0 | 33/46/46/46/4 | 0/0/0/0/0 | 3/59/59/60/9 |
-| miredrowned 80 | 71 | 0/0/0/0/0 | 23/40/14/14/14 | 0/0/0/0/0 | 0/37/0/0/0 |
-| miredrowned 80 | 80 | 0/2/0/0/0 | 30/47/29/29/29 | 0/0/0/0/0 | 35/60/51/51/51 |
-| sepulcher 80 | 71 | 0/29/24/17/0 | 8/24/16/13/0 | 1/39/9/0/0 | 55/60/60/60/7 |
-| sepulcher 80 | 80 | 5/52/48/15/0 | 15/38/26/23/1 | 15/51/21/5/0 | 56/60/60/60/32 |
-| weepingcolossus 80 | 71 | 0/25/12/5/1 | 0/42/44/0/0 | 0/50/41/0/0 | 0/60/60/14/0 |
-| weepingcolossus 80 | 80 | 0/26/34/5/4 | 10/56/45/2/0 | 0/58/53/0/0 | 2/60/58/36/13 |
 | ashenleviathan 100 | 91 | 60/60/60/36/0 | 0/0/0/0/0 | 0/0/0/0/0 | 60/60/60/60/0 |
 | ashenleviathan 100 | 100 | 60/60/60/54/7 | 0/0/0/0/0 | 0/0/0/0/0 | 60/60/60/60/0 |
+| choirmother 40 | 31 | 0/41/42/36/0 | 7/56/56/56/0 | 0/55/55/55/0 | 0/14/14/16/2 |
+| choirmother 40 | 40 | 0/48/48/48/0 | 38/55/55/55/0 | 0/60/60/60/0 | 0/56/56/57/28 |
+| choirmother 60 | 51 | 0/49/47/50/0 | 12/46/46/46/0 | 0/55/55/55/0 | 18/58/58/58/44 |
+| choirmother 60 | 60 | 8/56/58/53/0 | 25/56/56/56/0 | 6/58/58/58/0 | 28/60/60/60/40 |
+| gloamhound 20 | 11 | 59/57/57/4/1 | 57/59/49/47/19 | 59/58/44/24/17 | 60/57/59/57/46 |
+| gloamhound 20 | 20 | 60/60/59/41/1 | 60/60/60/60/46 | 60/60/58/58/21 | 60/60/60/57/57 |
+| gloamhound 40 | 31 | 8/4/0/0/0 | 47/56/22/22/0 | 26/26/3/0/0 | 18/23/16/16/12 |
+| gloamhound 40 | 40 | 48/45/35/0/0 | 60/59/60/60/7 | 7/19/0/0/0 | 50/49/45/44/43 |
+| hollowbishop 60 | 51 | 1/56/60/0/0 | 52/56/60/24/24 | 7/60/60/1/1 | 60/60/60/2/2 |
+| hollowbishop 60 | 60 | 42/60/60/0/0 | 60/60/59/49/49 | 52/60/60/6/6 | 60/60/60/1/1 |
+| hollowbishop 80 | 71 | 0/17/10/0/0 | 17/49/47/0/0 | 0/56/13/0/0 | 59/60/60/0/0 |
+| hollowbishop 80 | 80 | 3/37/23/0/0 | 47/57/58/0/0 | 0/60/46/0/0 | 52/60/60/0/0 |
+| ironmaw 80 | 71 | 1/1/1/0/0 | 28/45/45/45/0 | 0/0/0/0/0 | 0/39/39/39/8 |
+| ironmaw 80 | 80 | 8/16/16/18/0 | 38/49/49/49/6 | 0/0/0/0/0 | 22/60/60/60/20 |
+| miredrowned 80 | 71 | 0/0/0/0/0 | 37/50/32/32/32 | 0/0/0/0/0 | 10/54/24/24/24 |
+| miredrowned 80 | 80 | 1/4/0/0/0 | 44/55/47/47/47 | 0/4/0/0/0 | 53/60/56/56/56 |
+| pyrewarden 40 | 31 | 9/60/60/0/0 | 1/53/17/0/0 | 0/46/10/0/0 | 39/60/59/0/0 |
+| pyrewarden 40 | 40 | 58/60/60/0/0 | 32/59/51/0/0 | 0/42/26/0/0 | 60/60/60/0/0 |
+| pyrewarden 60 | 51 | 0/59/60/0/0 | 41/48/35/0/0 | 2/43/13/0/0 | 0/58/42/0/0 |
+| pyrewarden 60 | 60 | 60/60/60/0/0 | 55/56/46/1/1 | 10/55/31/0/0 | 60/60/60/0/0 |
+| rustfang 20 | 11 | 60/60/59/53/0 | 34/60/60/60/0 | 6/53/53/53/0 | 60/60/60/60/1 |
+| rustfang 20 | 20 | 60/60/60/60/0 | 60/60/60/60/0 | 60/60/60/60/0 | 60/60/60/60/24 |
+| rustfang 40 | 31 | 60/55/43/9/0 | 14/41/41/41/0 | 0/0/0/0/0 | 60/60/60/60/0 |
+| rustfang 40 | 40 | 60/60/60/50/0 | 60/60/60/60/0 | 20/50/50/50/0 | 60/60/60/60/8 |
+| sepulcher 60 | 51 | 26/36/8/0/0 | 15/33/24/23/0 | 21/37/10/4/0 | 58/59/46/28/1 |
+| sepulcher 60 | 60 | 60/60/53/45/0 | 30/52/46/45/2 | 40/55/41/15/0 | 60/60/60/60/5 |
+| sepulcher 80 | 71 | 0/16/10/7/0 | 3/18/9/6/0 | 0/7/0/0/0 | 55/60/60/60/5 |
+| sepulcher 80 | 80 | 0/38/23/5/0 | 10/29/19/23/0 | 4/43/10/1/0 | 54/60/60/60/17 |
+| weepingcolossus 80 | 71 | 0/22/9/3/0 | 0/41/29/0/0 | 0/29/30/0/0 | 0/60/57/6/0 |
+| weepingcolossus 80 | 80 | 0/20/32/4/4 | 0/51/35/0/0 | 0/47/45/0/0 | 0/60/60/12/4 |
 
 In company and in gear (every hero in six rolled epics of the boss's depth). "Players" each
 command a mixed party at their own pace, and the boss has grown for them:
 
 | Boss, level | Party | No trial | Answers | Learns | Ignores | Misses |
 |---|---|---|---|---|---|---|
-| rustfang 40 | 1 players | 60 | 60 | 60 | 54 | 0 |
-| rustfang 40 | 2 players | 60 | 60 | 60 | 60 | 3 |
+| rustfang 40 | 1 players | 60 | 60 | 50 | 0 |
+| rustfang 40 | 2 players | 60 | 60 | 59 | 57 | 3 |
 | rustfang 40 | 4 players | 60 | 60 | 60 | 60 | 0 |
 | rustfang 40 | mixed, geared | 60 | 60 | 60 | 60 | 1 |
 | rustfang 40 | damage, geared | 60 | 60 | 60 | 60 | 0 |
 | rustfang 40 | no healer, geared | 60 | 60 | 60 | 60 | 0 |
-| rustfang 40 | two Psykers, geared | 60 | 60 | 60 | 60 | 5 |
-| weepingcolossus 80 | 1 players | 0 (30 unfinished) | 26 | 34 | 5 | 4 |
-| weepingcolossus 80 | 2 players | 4 (31 unfinished) | 50 | 57 | 5 | 3 |
-| weepingcolossus 80 | 4 players | 19 (20 unfinished) | 60 | 60 | 0 | 0 |
-| weepingcolossus 80 | mixed, geared | 2 (25 unfinished) | 43 | 56 | 10 | 1 |
-| weepingcolossus 80 | damage, geared | 10 | 53 | 53 | 2 | 0 |
-| weepingcolossus 80 | no healer, geared | 0 | 57 | 55 | 0 | 0 |
-| weepingcolossus 80 | two Psykers, geared | 58 | 60 | 60 | 60 | 40 |
-| miredrowned 80 | 1 players | 0 (38 unfinished) | 2 | 0 | 0 | 0 |
-| miredrowned 80 | 2 players | 4 (31 unfinished) | 17 | 4 | 0 | 0 |
-| miredrowned 80 | 4 players | 25 (22 unfinished) | 24 | 8 | 5 | 5 |
-| miredrowned 80 | mixed, geared | 7 (27 unfinished) | 14 | 1 | 0 | 0 |
-| miredrowned 80 | damage, geared | 46 | 51 | 54 | 54 | 54 |
-| miredrowned 80 | no healer, geared | 3 | 7 | 5 | 5 | 5 |
+| rustfang 40 | two Psykers, geared | 60 | 60 | 60 | 60 | 3 |
+| weepingcolossus 80 | 1 players | 0 (30 unfinished) | 20 | 32 | 4 | 4 |
+| weepingcolossus 80 | 2 players | 3 (34 unfinished) | 42 | 56 | 0 | 4 |
+| weepingcolossus 80 | 4 players | 15 (25 unfinished) | 59 | 59 | 0 | 0 |
+| weepingcolossus 80 | mixed, geared | 0 (24 unfinished) | 32 | 44 | 5 | 0 |
+| weepingcolossus 80 | damage, geared | 4 | 47 | 43 | 0 | 0 |
+| weepingcolossus 80 | no healer, geared | 0 | 58 | 47 | 0 | 0 |
+| weepingcolossus 80 | two Psykers, geared | 56 | 60 | 60 | 30 | 7 |
+| miredrowned 80 | 1 players | 1 (36 unfinished) | 4 | 0 | 0 | 0 |
+| miredrowned 80 | 2 players | 8 (26 unfinished) | 23 | 4 | 1 | 1 |
+| miredrowned 80 | 4 players | 28 (24 unfinished) | 31 | 38 | 37 | 37 |
+| miredrowned 80 | mixed, geared | 19 (24 unfinished) | 30 | 11 | 11 | 11 |
+| miredrowned 80 | damage, geared | 51 | 57 | 53 | 53 | 53 |
+| miredrowned 80 | no healer, geared | 38 | 48 | 46 | 46 | 46 |
 | miredrowned 80 | two Psykers, geared | 60 | 60 | 60 | 60 | 60 |
 
 The lone Explorer against the briarlord (level 5). *Delays* keeps hitting while marked and guards
@@ -304,23 +304,57 @@ at the last moment:
 
 What the numbers say:
 
-- **Ignoring now halves a party's wins or worse** against most bosses. It does not yet for
-  gloamhound, sepulcher at 60 or miredrowned: a strong enough party kills those before the misses
-  add up. Making them bigger (`hp_percent`) is what would close it.
-- **Late learners nearly catch up** (79% against 84%), except against sepulcher 80, miredrowned and
+- **Leaving a move unanswered costs wins at every boss.** It costs least at gloamhound 20 and
+  miredrowned, where a party of pure damage kills the boss before the misses add up.
+- **Late learners nearly catch up** (76% against 82%), except against sepulcher 80, miredrowned and
   gloamhound 40, where two misses are most of what a party can afford.
 - **Answering makes most bosses easier than no trial at all**, because a channelling boss is not
-  attacking. If that is unwanted, `hp_percent` is the place to take it back.
+  attacking.
+- **Each boss has its own size** (`boss_hp_percent` in the delve file, AD-8). All were 18% of a
+  gatekeeper. Gloamhound, ironmaw and miredrowned were the walls and shrank; the rest, but for
+  Choirmother, grew until an unanswered move had time to cost something. At 26% sepulcher at 80
+  beat three parties in five that answered it, so it stands at 21%.
 - **Stalling on the briarlord's mark no longer pays.** Below level 4 a lone Explorer must answer
   him nearly every time, and at level 2 every time.
 - A boss is still close to certain or close to hopeless depending on the party, above all at level
-  80. Trials cannot fix that; `hp_percent` and the kits can.
+  80. Trials cannot fix that; the kits can.
 - Two seconds an order is a guess, and played fights should replace it.
+
+**Inside a run.** The run simulator (`meld-server`'s `game/delve_sim.rs`) meets each boss at the depth
+it can be drawn to, with the ungeared party a run brings there: about four levels under the boss, one
+order a second, the healing potions a run carries. 120 fights a cell, over three balanced parties
+(Explorer, Hunter, Resonant and a Phoenix Guard or a Shifter; Phoenix Guard, Hunter, Resonant,
+Psyker), begun at full HP. *Learns* here ignores the first time it meets each move. Percent won,
+then percent of the party's HP the fight cost:
+
+| Boss | Answers | Learns | Ignores | Misses |
+|---|---|---|---|---|
+| gloamhound, depth 2 | 100 / 16 | 100 / 21 | 82 / 36 | - |
+| rustfang, depth 2 | 100 / 8 | 100 / 8 | 100 / 9 | 12 / 96 |
+| gloamhound, depth 4 | 92 / 25 | 84 / 34 | 52 / 63 | - |
+| rustfang, depth 4 | 100 / 14 | 100 / 13 | 100 / 8 | 2 / 99 |
+| choirmother, depth 4 | 99 / 8 | 100 / 8 | 100 / 5 | 33 / 70 |
+| pyrewarden, depth 4 | 100 / 4 | 100 / 8 | 2 / 99 | - |
+| choirmother, depth 6 | 97 / 14 | 98 / 8 | 98 / 8 | 32 / 68 |
+| pyrewarden, depth 6 | 100 / 9 | 100 / 5 | 0 / 100 | - |
+| sepulcher, depth 6 | 100 / 9 | 100 / 14 | 44 / 67 | - |
+| hollowbishop, depth 6 | 100 / 23 | 100 / 22 | 38 / 73 | - |
+| sepulcher, depth 8 | 100 / 10 | 98 / 16 | 42 / 66 | - |
+| hollowbishop, depth 8 | 100 / 21 | 100 / 23 | 31 / 81 | - |
+| ironmaw, depth 8 | 100 / 27 | 99 / 30 | 100 / 29 | 32 / 79 |
+| weepingcolossus, depth 8 | 100 / 14 | 100 / 10 | 44 / 61 | - |
+| miredrowned, depth 8 | 97 / 40 | 93 / 51 | 60 / 63 | - |
+| ashenleviathan, depth 10 | 95 / 27 | 97 / 27 | 100 / 15 | 2 / 99 |
+
+Rustfang, Choirmother, ironmaw and the leviathan ask to be struck, so *ignores*, which goes on
+attacking, answers them. Only a party that stops attacking misses those, and it loses most of its
+fights. Begun at 90% HP, no win rate moved by more than nine points.
 
 ## Played
 
 Through the real server with the `meld-mcp` harness (`trials: "answer"` or `"ignore"`), world seed 424242,
-ungeared, orders given at once. Mixed party unless said. "Ignored" plays the harness's usual kit.
+ungeared, orders given at once, before AD-8 sized each boss (all stood at 18%, the briarlord at 25%).
+Mixed party unless said. "Ignored" plays the harness's usual kit.
 
 | Boss, level | Answered: HP lost, end | Ignored: HP lost, end |
 |---|---|---|
@@ -341,7 +375,7 @@ ungeared, orders given at once. Mixed party unless said. "Ignored" plays the har
 - **"Ignored" is often an answer.** Rustfang, Choirmother and the leviathan want blows or damage, and
   a party that simply fights gives them. So do the gloamhound's shades and the headstone when somebody
   aims at the weakest enemy. Only a party that guards through the trial misses those.
-- **Gloamhound, sepulcher at 60 and miredrowned are easy to ignore**, as measured. Miredrowned at 80
+- **Gloamhound, sepulcher at 60 and miredrowned were easy to ignore** at that size. Miredrowned at 80
   died before the first flood came down, and before the second when the party used no skills.
 - **Two players** (rustfang 20, the second joining mid-trial): the joiner heard the line and saw the
   tokens with 15 seconds left. With both guarding throughout, the misses cost 18%, 27% and 36%.

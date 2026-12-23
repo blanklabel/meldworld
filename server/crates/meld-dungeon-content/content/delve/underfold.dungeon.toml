@@ -38,6 +38,9 @@ boss_tiers = [
     ["ironmaw", "weepingcolossus", "miredrowned"],
 ]
 
+# Each boss's size against an overworld gatekeeper of its level, wherever it is drawn (AD-8).
+boss_hp_percent = { gloamhound = 15, rustfang = 24, choirmother = 18, pyrewarden = 22, sepulcher = 21, hollowbishop = 22, ironmaw = 16, weepingcolossus = 24, miredrowned = 14 }
+
 [legend]
 # one monster on the map to a spot; the number is how many fight
 w = "spawn * 2"
@@ -677,7 +680,7 @@ levels = [51, 60]
 chests = 2
 nodes = 3
 xp_percent = 1430
-attack_percent = 130
+attack_percent = 138
 beat_boss = true
 grid = """
                                                                                                                          
@@ -964,7 +967,7 @@ levels = [81, 90]
 chests = 2
 nodes = 3
 xp_percent = 2160
-attack_percent = 215
+attack_percent = 205
 grid = """
                                                                                                                          
                                                                                                                          
@@ -1059,7 +1062,7 @@ levels = [91, 100]
 chests = 2
 nodes = 3
 xp_percent = 2285
-attack_percent = 170
+attack_percent = 180
 beat_boss = true
 grid = """
                                                                                                                          
@@ -1149,27 +1152,21 @@ grid = """
                                                                                                                          
 """
 
-# A middle boss is 18% of an overworld gatekeeper, about four creatures of its level. At
-# 25% a boss that mends a share of itself outlasts a party at its floor's level (DG-28).
 [boss.B1]
 sprite = "ironmaw"
 on_enter_spawn = true
-hp_percent = 18
 
 [boss.B2]
 sprite = "choirmother"
 on_enter_spawn = true
-hp_percent = 18
 
 [boss.B3]
 sprite = "weepingcolossus"
 on_enter_spawn = true
-hp_percent = 18
 
 [boss.B4]
 sprite = "hollowbishop"
 on_enter_spawn = true
-hp_percent = 18
 
 [boss.B5]
 sprite = "ashenleviathan"

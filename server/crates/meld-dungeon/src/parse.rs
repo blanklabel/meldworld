@@ -190,6 +190,8 @@ struct RawDungeon {
     #[serde(default)]
     boss_tiers: Vec<Vec<String>>,
     #[serde(default)]
+    boss_hp_percent: BTreeMap<String, u32>,
+    #[serde(default)]
     arena: BTreeMap<String, RawArena>,
     #[serde(default)]
     legend: BTreeMap<String, String>,
@@ -549,6 +551,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         delve: raw.delve,
         drawn: raw.drawn,
         boss_tiers: raw.boss_tiers,
+        boss_hp_percent: raw.boss_hp_percent,
         arenas,
     })
 }

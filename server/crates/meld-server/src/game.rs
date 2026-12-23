@@ -512,16 +512,16 @@ pub fn spawn(
 thread_local! {
     /// What `now_ms` answers on this thread, when a test keeps its own time.
     static TEST_CLOCK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
-    /// Combatants numbered on this thread since a test last reset it. A creature's habits
-    /// are drawn from its id, so a fight replays only when the ids do.
+    /// Ids numbered on this thread since a test last reset it. A creature's habits, and what a
+    /// fallen party drops, are drawn from ids, so a run replays only when they do.
     static TEST_SERIAL: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
-fn new_combatant_id() -> String {
+fn new_id() -> String {
     #[cfg(test)]
     if let Some(n) = TEST_SERIAL.get() {
         TEST_SERIAL.set(Some(n.wrapping_add(0x9E37_79B9_7F4A_7C15)));
-        return format!("{n:016x}");
+        return Uuid::from_u64_pair(n, n.rotate_left(32)).to_string();
     }
     Uuid::now_v7().to_string()
 }
@@ -4541,7 +4541,7 @@ impl WorldActor {
                 return vec![error(pid, ErrorCode::InvalidState, "Not enough chits.", Some(seq))];
             }
             let item = ItemStack {
-                item_id: Uuid::now_v7().to_string(),
+                item_id: new_id(),
                 item_kind: kind,
                 quantity: req.quantity,
                 insurance: None,
@@ -5806,8 +5806,8 @@ impl WorldActor {
             self.run.runs.iter().filter(|r| r.party_id == party_id).map(|r| r.player_id.clone()).collect();
         let broke: Vec<Outgoing> = builders.iter().flat_map(|p| self.end_building(p, "battle_started")).collect();
         let inst = &mut *self;
-        let battle_id = Uuid::now_v7().to_string();
-        let boss_cid = new_combatant_id();
+        let battle_id = new_id();
+        let boss_cid = new_id();
 
         let party_players: Vec<String> = inst
             .run
@@ -5832,7 +5832,7 @@ impl WorldActor {
                 .unwrap_or_else(|| party_composition(r.character_class, hp_vec.len().max(1)));
             let mut cids = Vec::new();
             for (slot, cls) in comp.iter().enumerate() {
-                let cid = new_combatant_id();
+                let cid = new_id();
                 combatant_player.insert(cid.clone(), r.player_id.clone());
                 let vault_bonus = hero_bonuses.and_then(|v| v.get(slot)).cloned().unwrap_or_default();
                 let bonus = effective_gear_bonus(
@@ -5992,7 +5992,7 @@ impl WorldActor {
         }
         let boss_is_undead = enemies.iter().any(|m| m.faction == "undead");
         let cids: Vec<String> = (0..enemies.len())
-            .map(|i| if i == 0 { boss_cid.clone() } else { new_combatant_id() })
+            .map(|i| if i == 0 { boss_cid.clone() } else { new_id() })
             .collect();
         let enemies_ref: Vec<(&meld_world::MonsterSpawn, String)> =
             enemies.iter().zip(cids.iter().cloned()).collect();
@@ -8144,7 +8144,7 @@ impl GameState {
             for pid in &party_ids {
                 if let Some(r) = inst.run.run_mut(pid) {
                     r.backpack.push(ItemStack {
-                        item_id: Uuid::now_v7().to_string(),
+                        item_id: new_id(),
                         item_kind: kind.to_string(),
                         quantity: qty,
                         insurance: None,
@@ -8191,7 +8191,7 @@ impl GameState {
             if let Some(r) = inst.run.run_mut(pid) {
                 for (item_kind, quantity) in materials {
                     r.backpack.push(ItemStack {
-                        item_id: Uuid::now_v7().to_string(),
+                        item_id: new_id(),
                         item_kind,
                         quantity,
                         insurance: None,
@@ -9333,7 +9333,7 @@ impl WorldActor {
                 seed,
             );
             run.looted_gear.push(LootGear {
-                gear_id: Uuid::now_v7().to_string(),
+                gear_id: new_id(),
                 name: g.name.clone(),
                 rarity: g.rarity.clone(),
                 slot: g.slot.clone(),
@@ -10164,7 +10164,7 @@ impl WorldActor {
             let hero_bonuses = bonuses.get(pid);
             let mut cids = Vec::new();
             for (slot, cls) in comp.iter().enumerate() {
-                let cid = Uuid::now_v7().to_string();
+                let cid = new_id();
                 add_combatant_player.insert(cid.clone(), pid.clone());
                 // Each hero wears their own gear (per-character equip slots).
                 let vault_bonus = hero_bonuses.and_then(|v| v.get(slot)).cloned().unwrap_or_default();
@@ -11457,7 +11457,7 @@ impl WorldActor {
         let update = wr::BackpackUpdate {
             changes: vec![wr::BackpackChange {
                 item: ItemStack {
-                    item_id: Uuid::now_v7().to_string(),
+                    item_id: new_id(),
                     item_kind: ore_kind.clone(),
                     quantity: need,
                     insurance: None,
@@ -11522,7 +11522,7 @@ impl WorldActor {
                 &wr::BackpackUpdate {
                     changes: vec![wr::BackpackChange {
                         item: ItemStack {
-                            item_id: Uuid::now_v7().to_string(),
+                            item_id: new_id(),
                             item_kind: charged.kind,
                             quantity: charged.qty,
                             insurance: None,
@@ -11558,7 +11558,7 @@ impl WorldActor {
                 &wr::BackpackUpdate {
                     changes: vec![wr::BackpackChange {
                         item: ItemStack {
-                            item_id: Uuid::now_v7().to_string(),
+                            item_id: new_id(),
                             item_kind: charged.kind,
                             quantity: charged.qty,
                             insurance: None,
@@ -11603,7 +11603,7 @@ impl WorldActor {
                 &wr::BackpackUpdate {
                     changes: vec![wr::BackpackChange {
                         item: ItemStack {
-                            item_id: Uuid::now_v7().to_string(),
+                            item_id: new_id(),
                             item_kind: charged.kind,
                             quantity: charged.qty,
                             insurance: None,
@@ -11837,7 +11837,7 @@ impl WorldActor {
                             match run.backpack.iter_mut().find(|i| i.item_kind == kind) {
                                 Some(slot) => slot.quantity += refund,
                                 None => run.backpack.push(ItemStack {
-                                    item_id: Uuid::now_v7().to_string(),
+                                    item_id: new_id(),
                                     item_kind: kind.to_string(),
                                     quantity: refund,
                                     insurance: None,
@@ -11849,7 +11849,7 @@ impl WorldActor {
                             &wr::BackpackUpdate {
                                 changes: vec![wr::BackpackChange {
                                     item: ItemStack {
-                                        item_id: Uuid::now_v7().to_string(),
+                                        item_id: new_id(),
                                         item_kind: kind.to_string(),
                                         quantity: refund,
                                         insurance: None,
@@ -12618,7 +12618,7 @@ impl WorldActor {
                 continue;
             };
             let item = ItemStack {
-                item_id: Uuid::now_v7().to_string(),
+                item_id: new_id(),
                 item_kind: res.material.clone(),
                 quantity: if extra { 2 } else { 1 },
                 insurance: None,
@@ -12712,7 +12712,7 @@ impl WorldActor {
             loot.gear = meld_world::starter_gear(&balance, distance, &classes, seed).or(loot.gear);
         }
         let loot_item = ItemStack {
-            item_id: Uuid::now_v7().to_string(),
+            item_id: new_id(),
             item_kind: loot.material.to_string(),
             quantity: loot.material_qty,
             insurance: None,
@@ -12721,7 +12721,7 @@ impl WorldActor {
             .gear
             .iter()
             .map(|g| LootGear {
-                gear_id: Uuid::now_v7().to_string(),
+                gear_id: new_id(),
                 name: g.name.clone(),
                 rarity: g.rarity.clone(),
                 slot: g.slot.clone(),
@@ -12746,7 +12746,7 @@ impl WorldActor {
         let mut chest_items = vec![loot_item];
         if !loot.potion.is_empty() {
             chest_items.push(ItemStack {
-                item_id: Uuid::now_v7().to_string(),
+                item_id: new_id(),
                 item_kind: loot.potion.to_string(),
                 quantity: 1,
                 insurance: None,
@@ -12924,7 +12924,7 @@ impl WorldActor {
         if let Some(l) = &reward.rolled {
             chits_delta += l.chits;
             let item = ItemStack {
-                item_id: Uuid::now_v7().to_string(),
+                item_id: new_id(),
                 item_kind: l.material.to_string(),
                 quantity: l.material_qty,
                 insurance: None,
@@ -12932,7 +12932,7 @@ impl WorldActor {
             changes.push(wr::BackpackChange { item, delta: "added".to_string(), cause: "chest".to_string() });
             if !l.potion.is_empty() {
                 let potion = ItemStack {
-                    item_id: Uuid::now_v7().to_string(),
+                    item_id: new_id(),
                     item_kind: l.potion.to_string(),
                     quantity: 1,
                     insurance: None,
@@ -12941,7 +12941,7 @@ impl WorldActor {
             }
             if let Some(g) = &l.gear {
                 gear_added.push(LootGear {
-                    gear_id: Uuid::now_v7().to_string(),
+                    gear_id: new_id(),
                     name: g.name.clone(),
                     rarity: g.rarity.clone(),
                     slot: g.slot.clone(),
@@ -12969,7 +12969,7 @@ impl WorldActor {
         for it in &reward.authored {
             let kind = it.gear.clone().or_else(|| it.item.clone()).unwrap_or_default();
             let item = ItemStack {
-                item_id: Uuid::now_v7().to_string(),
+                item_id: new_id(),
                 item_kind: kind,
                 quantity: it.quantity.max(1) as i32,
                 insurance: None,
@@ -13879,7 +13879,7 @@ impl WorldActor {
             let mut changes = Vec::new();
             for d in drops {
                 let item = ItemStack {
-                    item_id: Uuid::now_v7().to_string(),
+                    item_id: new_id(),
                     item_kind: d.kind.clone(),
                     quantity: 1,
                     insurance: None,
@@ -14199,7 +14199,7 @@ impl WorldActor {
             .filter_map(|eid| {
                 self.arena
                     .monster_by_id(eid)
-                    .map(|m| (m.clone(), Uuid::now_v7().to_string()))
+                    .map(|m| (m.clone(), new_id()))
             })
             .collect();
         if arrivals.is_empty() {
@@ -14297,7 +14297,7 @@ impl WorldActor {
         let mut added = Vec::new();
         if let Some(kind) = material {
             let item = ItemStack {
-                item_id: Uuid::now_v7().to_string(),
+                item_id: new_id(),
                 item_kind: kind,
                 quantity: 1,
                 insurance: None,
@@ -14851,13 +14851,13 @@ impl WorldActor {
                         inst.arena.seed ^ hash_str(pid) ^ now_ms(),
                     );
                     let loot_item = ItemStack {
-                        item_id: Uuid::now_v7().to_string(),
+                        item_id: new_id(),
                         item_kind: loot.material.to_string(),
                         quantity: loot.material_qty,
                         insurance: None,
                     };
                     let potion_item = (!loot.potion.is_empty()).then(|| ItemStack {
-                        item_id: Uuid::now_v7().to_string(),
+                        item_id: new_id(),
                         item_kind: loot.potion.to_string(),
                         quantity: 1,
                         insurance: None,
@@ -14868,7 +14868,7 @@ impl WorldActor {
                         .gear
                         .iter()
                         .map(|g| LootGear {
-                            gear_id: Uuid::now_v7().to_string(),
+                            gear_id: new_id(),
                             name: g.name.clone(),
                             rarity: g.rarity.clone(),
                             slot: g.slot.clone(),
@@ -14970,7 +14970,7 @@ impl WorldActor {
                         .is_some_and(|d| d.def().delve);
                     if !in_delve && roll < balance.runs.town_portal_drop_chance {
                         let tp = ItemStack {
-                            item_id: Uuid::now_v7().to_string(),
+                            item_id: new_id(),
                             item_kind: TOWN_PORTAL.to_string(),
                             quantity: 1,
                             insurance: None,
@@ -15005,7 +15005,7 @@ impl WorldActor {
                             continue;
                         }
                         let item = ItemStack {
-                            item_id: Uuid::now_v7().to_string(),
+                            item_id: new_id(),
                             item_kind: kind.to_string(),
                             quantity: 1,
                             insurance: None,
@@ -16005,7 +16005,7 @@ mod spending_tests {
         let mut r = super::unlock_gate_tests::run_at(&[1]);
         for (kind, qty) in kinds {
             r.backpack.push(ItemStack {
-                item_id: Uuid::now_v7().to_string(),
+                item_id: new_id(),
                 item_kind: (*kind).to_string(),
                 quantity: *qty,
                 insurance: None,
@@ -20159,23 +20159,16 @@ mod delve_tests {
         }
     }
 
-    /// DG-28: at 25% of a gatekeeper, Choirmother's Hymn mended as fast as a party at the
-    /// floor's level could hurt her.
     #[test]
     fn a_delve_boss_is_a_few_creatures_of_its_level() {
         let b = Balance::load_default().unwrap();
         let def = meld_dungeon_content::by_name("underfold").unwrap();
-        let creatures = |id: &str| match def.objects.get(id) {
-            Some(ObjectKind::Boss { hp_percent, .. }) => {
-                b.encounters.gatekeeper_hp_mult * f64::from(hp_percent.unwrap_or(100)) / 100.0
-            }
-            _ => panic!("{id} is not a boss"),
-        };
-        for id in ["B1", "B2", "B3", "B4"] {
-            let n = creatures(id);
-            assert!((2.0..=4.5).contains(&n), "{id} is {n:.1} creatures of its level");
-            assert!(creatures("B5") > n, "{id} outweighs the last boss");
+        let creatures = |pct: u32| b.encounters.gatekeeper_hp_mult * f64::from(pct) / 100.0;
+        for boss in def.boss_tiers.iter().flatten() {
+            let n = creatures(*def.boss_hp_percent.get(boss).unwrap_or_else(|| panic!("{boss} has no size")));
+            assert!((2.0..=7.0).contains(&n), "{boss} is {n:.1} creatures of its level");
         }
+        assert!(def.boss_hp_percent.values().all(|pct| *pct < 100), "one outweighs the last boss");
     }
 
     /// DG-28: Choirmother's Choir dreads the whole party and nothing in her kit shakes it, so

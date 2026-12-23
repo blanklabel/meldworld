@@ -166,6 +166,11 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
         };
     }
     draw_bosses(&mut out, seed);
+    for kind in out.objects.values_mut() {
+        if let ObjectKind::Boss { sprite, hp_percent, .. } = kind {
+            *hp_percent = out.boss_hp_percent.get(sprite).copied().or(*hp_percent);
+        }
+    }
     crate::arena::raise_all(&mut out);
     out
 }

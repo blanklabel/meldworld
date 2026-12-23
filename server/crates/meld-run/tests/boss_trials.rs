@@ -72,21 +72,24 @@ const LAST_MOMENT: i32 = 4;
 
 /// Percentage.
 fn authored_size(boss: &str) -> i64 {
-    let (src, block) = match boss {
+    let (src, entry) = match boss {
         "briarlord" => (
             include_str!("../../meld-dungeon-content/content/delve/sunken_garden.dungeon.toml"),
-            "[boss.B1]",
+            "[boss.B1]\nsprite = \"briarlord\"\non_enter_spawn = true\nhp_percent = ".to_string(),
         ),
         _ => (
             include_str!("../../meld-dungeon-content/content/delve/underfold.dungeon.toml"),
-            if boss == "ashenleviathan" { "[boss.B5]" } else { "[boss.B1]" },
+            format!("{boss} = "),
         ),
     };
-    let block = src.split(block).nth(1).expect("authored").split("\n[").next().unwrap_or("");
-    block
-        .lines()
-        .find_map(|l| l.strip_prefix("hp_percent = "))
-        .map_or(100, |v| v.trim().parse().expect("a number"))
+    let sizes = src.split_once("boss_hp_percent = {").map_or(src, |s| s.1.split('}').next().unwrap_or(""));
+    match sizes.split_once(&entry) {
+        Some((_, v)) => {
+            v.split(|c: char| !c.is_ascii_digit()).next().and_then(|v| v.parse().ok()).expect("a number")
+        }
+        None if boss == "ashenleviathan" => 100,
+        None => panic!("{boss} has no authored size"),
+    }
 }
 
 /// The draw may move it.

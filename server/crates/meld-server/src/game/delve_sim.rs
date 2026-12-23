@@ -14,6 +14,7 @@ use meld_dungeon_content::DungeonDef;
 use meld_dungeon_run::cell_center;
 use meld_proto::equipment;
 use meld_proto::skills::{self, Target};
+use meld_proto::trials::{self, Answer, Watch};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -46,6 +47,20 @@ enum Leave {
     From(usize),
 }
 
+/// What a player does about a boss's move (`meld_proto::trials`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Moves {
+    Answers,
+    /// Plays on through the first of each move it meets in a run, and answers the rest.
+    #[default]
+    Learns,
+    /// Plays its kit at the boss as if nothing had been said.
+    Ignores,
+    /// `Ignores`, and guards through a move that wants striking, so none is answered by luck.
+    Misses,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Gear {
@@ -74,13 +89,16 @@ struct Player {
     patience: u64,
     /// Whether support rows (a party Barrier, a haste) are used in the big fights.
     buffs: bool,
+    moves: Moves,
+    /// Ticks spent reading a boss's line before the next order, when it is going to be answered.
+    reads: u64,
     /// Orders as `mcp`'s `auto_battle` gives them, to check this against fights it played.
     harness: bool,
 }
 
 impl Default for Player {
     fn default() -> Self {
-        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, harness: false }
+        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, reads: 10, harness: false }
     }
 }
 
@@ -99,12 +117,14 @@ struct Cell {
     set: BTreeMap<String, String>,
     /// Levers in the delve's own file: `xp_percent@3`, `attack@9` (`attack_percent`),
     /// `levels_lo@2`, `chests@1`, `spawn@4` (each group's count times this), each by depth,
-    /// or `@*` for all.
+    /// or `@*` for all. `boss_hp@rustfang` is by boss.
     content: BTreeMap<String, f64>,
     /// Every boss already dead, to see what the curve is without them.
     no_bosses: bool,
-    /// The boss trials, once a fight here can be armed with them.
-    trials: bool,
+    /// The one boss met, on every boss floor.
+    boss: Option<String>,
+    /// The share of its HP the party starts with.
+    hp: Option<f64>,
     /// Start here (`d4`, `d4:boss`) at `level`, and stop after `fights`.
     drop: Option<String>,
     level: Option<i32>,
@@ -133,6 +153,22 @@ struct Floor {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+struct BossFight {
+    boss: String,
+    depth: usize,
+    level: i32,
+    lead: i32,
+    hp_in: f64,
+    hp_out: f64,
+    fallen: usize,
+    won: bool,
+    secs: f64,
+    opened: u32,
+    answered: u32,
+    missed: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
 struct Report {
     cell: String,
     n: usize,
@@ -150,6 +186,7 @@ struct Report {
     refused: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
     fights: Vec<(f64, f64, u32)>,
+    bosses: Vec<BossFight>,
 }
 
 const PID: &str = "00000000-0000-7000-8000-000000000001";
@@ -191,6 +228,10 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
     let mut def = def.clone();
     for (lever, by) in levers {
         let (what, at) = lever.split_once('@').expect("lever@depth");
+        if what == "boss_hp" {
+            def.boss_hp_percent.insert(at.to_string(), *by as u32);
+            continue;
+        }
         let grids: Vec<usize> = (0..def.grids.len())
             .filter(|&g| !def.grids[g].shop && (at == "*" || depth_of(&def, g).to_string() == at))
             .collect();
@@ -254,6 +295,9 @@ struct Sim<'a> {
     leaving: bool,
     /// The fight in progress: the tick it began, the party's HP then, and whether a boss.
     fighting: Option<(u64, f64, bool, u32)>,
+    moves_met: HashSet<(&'static str, Watch)>,
+    /// The boss's move now open, and whether this player answers it.
+    move_now: Option<((&'static str, Watch), bool)>,
     goal_now: &'static str,
 }
 
@@ -291,7 +335,9 @@ impl<'a> Sim<'a> {
         w.arena.add_avatar(PID.into(), balance.world.avatar_speed_tiles_per_sec);
         w.party_classes.insert(PID.into(), classes.clone());
         let level = cell.level.unwrap_or(1);
-        w.hero_hp.insert(PID.into(), meld_run::starting_hp(&classes, level, balance));
+        let whole = meld_run::starting_hp(&classes, level, balance);
+        let hp = whole.iter().map(|h| (f64::from(*h) * cell.hp.unwrap_or(1.0)).round() as i32).collect();
+        w.hero_hp.insert(PID.into(), hp);
         w.hero_rows.insert(PID.into(), vec![false; classes.len()]);
         w.gear_bonuses.insert(PID.into(), gear);
         let r = w.run.run_mut(PID).expect("run");
@@ -302,7 +348,7 @@ impl<'a> Sim<'a> {
         r.hero_xp = vec![0; classes.len()];
         for (kind, quantity) in carried {
             r.backpack.push(ItemStack {
-                item_id: Uuid::now_v7().to_string(),
+                item_id: super::new_id(),
                 item_kind: kind,
                 quantity,
                 insurance: None,
@@ -310,15 +356,31 @@ impl<'a> Sim<'a> {
         }
         w.start_in_delve(&[PID.to_string()], &cell.delve);
         let (key, _) = w.dungeon_of(PID).expect("inside");
-        if !cell.content.is_empty() {
+        if !cell.content.is_empty() || cell.boss.is_some() {
             let was = &w.dungeons[&key];
-            let def = with_content(meld_dungeon_content::by_name(&cell.delve).expect("a delve"), &cell.content);
+            let mut def = with_content(meld_dungeon_content::by_name(&cell.delve).expect("a delve"), &cell.content);
+            if let Some(only) = &cell.boss {
+                def.boss_tiers.clear();
+                for o in def.objects.values_mut() {
+                    if let ObjectKind::Boss { sprite, .. } = o {
+                        *sprite = only.clone();
+                    }
+                }
+            }
             let mut fresh = instantiate_dungeon(balance, &def, key, was.descent_seed, was.effective_distance(0));
             fresh.enter(PID);
             w.dungeons.insert(key, fresh);
         }
         if let Some(at) = &cell.drop {
             w.drop_to_floor(&[PID.to_string()], at);
+            if at.ends_with(":boss") {
+                let floor = w.dungeon_of(PID).expect("inside").1;
+                let d = w.dungeons.get_mut(&key).expect("a delve");
+                let packs: Vec<String> = here_packs(d.def(), floor).map(String::from).collect();
+                for p in packs {
+                    d.activate(&p);
+                }
+            }
         }
         if cell.no_bosses {
             let d = w.dungeons.get_mut(&key).expect("a delve");
@@ -351,6 +413,8 @@ impl<'a> Sim<'a> {
             dressed_at: 0,
             leaving: false,
             fighting: None,
+            moves_met: HashSet::new(),
+            move_now: None,
             goal_now: "",
         }
     }
@@ -409,31 +473,84 @@ impl<'a> Sim<'a> {
             self.w.battles.iter_mut().map(|b| (b.battle_id.clone(), b.battle.tick())).collect();
         for (id, events) in due {
             if !events.is_empty() {
+                for e in &events {
+                    if let BattleEvent::Resolved(r) = e {
+                        self.count_moves(r.effects.iter().filter_map(|e| e.status.as_deref()));
+                    }
+                }
                 self.w.emit_battle_events(&id, events);
             }
         }
         self.w.pending_effects.clear();
     }
 
-    /// Where the boss trials are armed, once `Battle::arm_trial` exists.
-    fn arm_boss_trial(&mut self) {
-        assert!(!self.cell.trials, "no boss trials to arm yet");
+    fn count_moves<'s>(&mut self, said: impl Iterator<Item = &'s str>) {
+        let Some(f) = self.report.bosses.last_mut() else { return };
+        for status in said {
+            match status {
+                "trial_answered" => f.answered += 1,
+                "trial_missed" => f.missed += 1,
+                _ => {}
+            }
+        }
+    }
+
+    fn watch_moves(&mut self) {
+        let open = self.w.battles.first().and_then(|b| b.battle.open_trial()).map(|t| (t.boss, t.watch));
+        if open == self.move_now.map(|m| m.0) {
+            return;
+        }
+        self.move_now = open.map(|m| {
+            let known = !self.moves_met.insert(m);
+            let answers = match self.player.moves {
+                Moves::Answers => true,
+                Moves::Learns => known,
+                Moves::Ignores | Moves::Misses => false,
+            };
+            if answers {
+                self.next_order = self.next_order.max(self.w.tick_count + self.player.reads);
+            }
+            if let Some(f) = self.report.bosses.last_mut() {
+                f.opened += 1;
+            }
+            (m, answers)
+        });
     }
 
     fn fight_step(&mut self) {
         if self.fighting.is_none() {
             let boss = self.w.battles[0].dungeon.as_ref().is_some_and(|d| d.boss.is_some());
-            if boss {
-                self.arm_boss_trial();
-            }
             self.fighting = Some((self.w.tick_count, self.hp_share(), boss, self.report.turns));
+            if boss {
+                self.note_boss();
+            }
             self.path.clear();
         }
         self.tick();
+        self.watch_moves();
         self.command();
         if self.w.battles.is_empty() {
             self.after_fight();
         }
+    }
+
+    fn note_boss(&mut self) {
+        let slot = &self.w.battles[0];
+        let cleared = slot.dungeon.as_ref().map(|d| d.cleared_id.clone()).unwrap_or_default();
+        let (_, foes) = slot.battle.wire_combatants();
+        let boss = match self.dungeon().and_then(|(d, _)| d.def().objects.get(&cleared)) {
+            Some(ObjectKind::Boss { sprite, .. }) => sprite.clone(),
+            _ => cleared,
+        };
+        let fight = BossFight {
+            boss,
+            depth: self.report.floors.last().map_or(0, |f| f.depth),
+            level: foes.first().map_or(0, |f| f.level),
+            lead: self.levels().into_iter().max().unwrap_or(0),
+            hp_in: self.hp_share(),
+            ..BossFight::default()
+        };
+        self.report.bosses.push(fight);
     }
 
     fn after_fight(&mut self) {
@@ -442,6 +559,13 @@ impl<'a> Sim<'a> {
         let alive = self.w.location.contains_key(PID);
         let hp = if alive { self.hp_share() } else { 0.0 };
         self.report.fights.push((hp, secs, self.report.turns - turns_then));
+        self.move_now = None;
+        if boss {
+            let fallen = if alive { self.health().iter().filter(|(hp, _)| *hp <= 0).count() } else { self.classes.len() };
+            if let Some(f) = self.report.bosses.last_mut() {
+                (f.won, f.hp_out, f.secs, f.fallen) = (alive, hp, secs, fallen);
+            }
+        }
         if let Some(f) = self.report.floors.last_mut() {
             f.fights += 1;
             f.fight_secs += secs;
@@ -467,6 +591,7 @@ impl<'a> Sim<'a> {
     /// Orders for whichever heroes are waiting, no faster than a person gives them.
     fn command(&mut self) {
         loop {
+            self.watch_moves();
             let t = self.w.tick_count;
             if t < self.next_order {
                 return;
@@ -475,11 +600,20 @@ impl<'a> Sim<'a> {
             let mine_ids = b.player_combatants.get(PID).cloned().unwrap_or_default();
             let mut waiting: Vec<usize> =
                 (0..mine_ids.len()).filter(|i| b.battle.awaiting_turn(&mine_ids[*i])).collect();
-            waiting.sort_by_key(|i| self.last_order[*i]);
-            let Some(&slot) = waiting.first() else { return };
             let (allies, foes) = b.battle.wire_combatants();
             let mine: Vec<Combatant> =
                 mine_ids.iter().filter_map(|id| allies.iter().find(|c| &c.combatant_id == id).cloned()).collect();
+            let named = |i: usize| mine[i].statuses.iter().any(|s| s == trials::MARK_TOKEN);
+            let answers = self.move_now.is_some_and(|m| m.1);
+            waiting.sort_by_key(|i| (answers && !named(*i), self.last_order[*i]));
+            let Some(&slot) = waiting.first() else { return };
+            let asked = foes.iter().find_map(|f| trials::answer(&f.statuses, named(slot)));
+            let heard = match (asked, self.player.moves) {
+                (None, _) => Heard::Nothing,
+                (Some(a), _) if answers => Heard::Asked(a),
+                (Some(Answer::Strike | Answer::StrikeTheBody), Moves::Misses) => Heard::Asked(Answer::Defend),
+                _ => Heard::Ignored,
+            };
             let battle_id = b.battle_id.clone();
             let boss = self.fighting.is_some_and(|f| f.2);
             let secs = self.fighting.map_or(0, |f| (t - f.0) * self.tick_ms / 1000);
@@ -497,7 +631,11 @@ impl<'a> Sim<'a> {
                 turn: self.turns_taken[slot],
                 buffs: self.player.buffs,
             };
-            let order = if self.player.harness { harness(&hero, &mine, &foes) } else { choose(&hero, &mine, &foes, boss, secs) };
+            let order = if self.player.harness {
+                harness_answers(&hero, heard, harness(&hero, &mine, &foes))
+            } else {
+                choose(&hero, &mine, &foes, boss, secs, heard)
+            };
             if !self.submit(&battle_id, &mine_ids[slot], order) {
                 self.report.refused += 1;
                 self.submit(&battle_id, &mine_ids[slot], (BattleActionKind::Defend, None, None, None));
@@ -521,6 +659,11 @@ impl<'a> Sim<'a> {
             "target_ids": target.map(|t| vec![t]),
         });
         let (said, _) = self.w.handle_submit(PID, raw(payload));
+        for m in said.iter().filter(|m| m.payload.get().contains("\"trial_")) {
+            let said: serde_json::Value = serde_json::from_str(m.payload.get()).expect("json");
+            let effects = said["effects"].as_array().cloned().unwrap_or_default();
+            self.count_moves(effects.iter().filter_map(|e| e["status"].as_str()));
+        }
         said.iter().all(|m| m.msg_type != ws::Error::TYPE)
     }
 
@@ -579,6 +722,11 @@ impl<'a> Sim<'a> {
             for slot in 0..heroes {
                 self.w.handle_equip_loot_best(PID, raw(serde_json::json!({"hero_slot": slot})));
             }
+        }
+        // `move_item` draws a split stack's id at random, and what a flight spills goes by id.
+        let r = self.w.run.run_mut(PID).expect("run");
+        for stack in r.backpack.iter_mut().chain(r.pouches.iter_mut().flatten()) {
+            stack.item_id = super::new_id();
         }
     }
 
@@ -1128,10 +1276,14 @@ impl Hero<'_> {
 
     /// The deepest thing it can afford, at `at`.
     fn kit(&self, at: &str) -> Orders {
+        self.kit_of(at, &[Target::Enemy, Target::AllEnemies])
+    }
+
+    fn kit_of(&self, at: &str, kinds: &[Target]) -> Orders {
         if self.class == "hunter" && self.number("adrenaline:") < self.number("adrenaline_max:") {
             return self.attack(at);
         }
-        let rows = self.rows(&[Target::Enemy, Target::AllEnemies]);
+        let rows = self.rows(kinds);
         let aim = Some(at.to_string());
         if self.class == "psyker" {
             let held = |k: &str| self.number(&format!("focus:{k}:"));
@@ -1187,13 +1339,38 @@ fn harness(h: &Hero, mine: &[Combatant], foes: &[Combatant]) -> Orders {
     }
 }
 
+/// `answer_trial` of `mcp/src/main.rs`.
+fn harness_answers(h: &Hero, heard: Heard, order: Orders) -> Orders {
+    let guard: Orders = (BattleActionKind::Defend, None, None, None);
+    let strikes = order.0 == BattleActionKind::Attack
+        || order.1.as_deref().is_some_and(|k| {
+            matches!(skills::target_of(k.rsplit(':').next().unwrap_or(k)), Target::Enemy | Target::AllEnemies)
+        });
+    match heard {
+        Heard::Asked(Answer::Defend) => guard,
+        Heard::Asked(Answer::HoldFire) if strikes => guard,
+        Heard::Asked(Answer::NoSkills) if order.0 == BattleActionKind::Skill => {
+            if h.class == "psyker" || h.has("dread") { guard } else { (BattleActionKind::Attack, None, None, order.3) }
+        }
+        _ => order,
+    }
+}
+
+/// What a hero's player makes of the boss's move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Heard {
+    Nothing,
+    Ignored,
+    Asked(Answer),
+}
+
 /// Seconds a fight goes on before a player stops playing for safety: they run from a pack,
 /// and put everything into a boss, which cannot be run from.
 const LOST_PATIENCE: u64 = 300;
 
 /// What a sensible player orders: cure dread, raise the fallen, mend the worst hurt, and
 /// otherwise put the best blow it has on the weakest foe.
-fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u64) -> Orders {
+fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u64, heard: Heard) -> Orders {
     let share = |c: &Combatant| f64::from(c.hp) / f64::from(c.max_hp.max(1));
     let guard: Orders = (BattleActionKind::Defend, None, None, None);
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
@@ -1217,7 +1394,34 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         }
     }
     let down = mine.iter().find(|c| c.hp <= 0);
-    let order = down
+    let body = |c: &&Combatant| c.hp > 0 && c.statuses.iter().any(|s| s == trials::SUMMONED_TOKEN);
+    let the_boss = foes.iter().find(|c| c.hp > 0 && !body(c)).unwrap_or(weakest);
+    // A body is struck only by somebody who worked out what it is for.
+    let weakest = if heard == Heard::Nothing { weakest } else { the_boss };
+    let raise = || down.and_then(|c| h.mend(c, true).or_else(|| h.drink(&["waking_salt", "quintessence"], c)));
+    let salve = |line: f64| {
+        (share(worst) < line).then(|| h.drink(&["bloom_salve", "mending_draught", "elixir"], worst)).flatten()
+    };
+    let mend = |line: f64| (share(worst) < line).then(|| h.mend(worst, false)).flatten();
+    let answer = match heard {
+        Heard::Nothing | Heard::Ignored | Heard::Asked(Answer::Free) => None,
+        Heard::Asked(Answer::Defend) => Some(guard.clone()),
+        Heard::Asked(Answer::HoldFire) => {
+            Some(raise().or_else(|| mend(0.9)).or_else(|| salve(0.5)).unwrap_or(guard.clone()))
+        }
+        Heard::Asked(Answer::NoSkills) => {
+            let salts = down.and_then(|c| h.drink(&["waking_salt", "quintessence"], c));
+            let blow = if h.class == "psyker" { guard.clone() } else { h.attack(&the_boss.combatant_id) };
+            Some(salts.or_else(|| salve(0.35)).unwrap_or(blow))
+        }
+        Heard::Asked(a) => Some(raise().or_else(|| mend(0.35)).or_else(|| salve(0.25)).unwrap_or_else(|| {
+            match foes.iter().find(body) {
+                Some(b) if a == Answer::StrikeTheBody => h.kit_of(&b.combatant_id, &[Target::Enemy]),
+                _ => h.kit(&the_boss.combatant_id),
+            }
+        })),
+    };
+    let order = answer.or_else(|| down
         .and_then(|c| h.mend(c, true).or_else(|| h.drink(&["waking_salt", "quintessence"], c)))
         .or_else(|| (share(worst) < 0.6 && !all_in).then(|| h.mend(worst, false)).flatten())
         .or_else(|| {
@@ -1230,7 +1434,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
             }
             let row = *h.rows(&[Target::Party]).first()?;
             Some((BattleActionKind::Skill, Some(row.key.to_string()), None, None))
-        })
+        }))
         .unwrap_or_else(|| h.kit(&weakest.combatant_id));
     let at_a_foe = match &order {
         (BattleActionKind::Attack, ..) | (BattleActionKind::Skill, None, ..) => true,
@@ -1448,28 +1652,60 @@ fn plan() {
     });
 }
 
-/// How many of `fights` packs a party beats on `drop`'s floor before it falls, as a share.
-fn packs_beaten(drop: &str, level: i32, gear: Gear) -> f64 {
-    const FIGHTS: u32 = 8;
-    let cell = Cell {
-        name: "shape".into(),
-        delve: "underfold".into(),
-        party: ["explorer", "hunter", "resonant", "phoenix_guard"].map(String::from).to_vec(),
-        gear,
-        runs: 12,
-        drop: Some(drop.into()),
-        level: Some(level),
-        fights: Some(FIGHTS),
-        ..Cell::default()
-    };
+fn played(cell: &Cell) -> Vec<Report> {
     let balance = Arc::new(balance_with(&cell.set));
     let arena = quiet_arena(&balance);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
-    let beaten: usize = (0..cell.runs)
-        .flat_map(|n| rt.block_on(sample(&cell, &balance, &arena, n)))
-        .map(|r| r.fights.len() - usize::from(r.end == "died"))
-        .sum();
+    (0..cell.runs).flat_map(|n| rt.block_on(sample(cell, &balance, &arena, n))).collect()
+}
+
+fn party_at(drop: &str, level: i32) -> Cell {
+    Cell {
+        name: "shape".into(),
+        delve: "underfold".into(),
+        party: ["explorer", "hunter", "resonant", "phoenix_guard"].map(String::from).to_vec(),
+        drop: Some(drop.into()),
+        level: Some(level),
+        ..Cell::default()
+    }
+}
+
+/// The share of 8 packs a party beats on `drop`'s floor before it falls.
+fn packs_beaten(drop: &str, level: i32, gear: Gear) -> f64 {
+    const FIGHTS: u32 = 8;
+    let cell = Cell { gear, runs: 12, fights: Some(FIGHTS), ..party_at(drop, level) };
+    let beaten: usize = played(&cell).iter().map(|r| r.fights.len() - usize::from(r.end == "died")).sum();
     beaten as f64 / (cell.runs as u32 * FIGHTS) as f64
+}
+
+/// The share of its HP a party has left after `boss`, over several fights; none if it fell.
+fn left_by(boss: &str, depth: usize, moves: Moves) -> f64 {
+    let cell = Cell {
+        party: ["explorer", "hunter", "resonant", "shifter"].map(String::from).to_vec(),
+        player: Player { moves, ..Player::default() },
+        runs: 6,
+        boss: Some(boss.into()),
+        fights: Some(1),
+        ..party_at(&format!("d{depth}:boss"), depth as i32 * 10 - 5)
+    };
+    let fights: Vec<BossFight> = played(&cell).into_iter().flat_map(|r| r.bosses).collect();
+    assert_eq!(fights.len(), cell.runs, "{boss} was not met");
+    fights.iter().map(|f| f.hp_out).sum::<f64>() / fights.len() as f64
+}
+
+/// AD-8: what a boss's move asks has to be worth doing. Where it wants striking, a party that
+/// only attacks has answered it, so the one that pays is the one that guards.
+#[test]
+fn leaving_a_boss_s_move_unanswered_costs_more_than_answering_it() {
+    let def = meld_dungeon_content::by_name("underfold").expect("a delve");
+    let tiers = def.boss_tiers.iter().enumerate();
+    let drawn = tiers.flat_map(|(t, bosses)| bosses.iter().map(move |b| (b.as_str(), (t + 1) * 2)));
+    for (boss, depth) in drawn.chain([("ashenleviathan", 10)]) {
+        let strikes = trials::trials_of(boss).all(|t| matches!(t.watch, Watch::Damage | Watch::Blows));
+        let careless = if strikes { Moves::Misses } else { Moves::Ignores };
+        let (heeded, unheeded) = (left_by(boss, depth, Moves::Answers), left_by(boss, depth, careless));
+        assert!(heeded > unheeded, "{boss}: {heeded:.2} of the party's HP left, against {unheeded:.2} unanswered");
+    }
 }
 
 /// AD-8 / DG-11: a player's first, ungeared runs are the hardest. Deeper is harder for a

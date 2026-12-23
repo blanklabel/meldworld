@@ -42,6 +42,14 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
 /// DG-34: a boss ladder only means something on a drawn delve, every tier has to hold a
 /// boss, and a boss stands in one tier only, or the ladder says two things about it.
 fn boss_tiers(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for (boss, pct) in &d.boss_hp_percent {
+        if *pct == 0 || !d.boss_tiers.iter().flatten().any(|b| b == boss) {
+            errs.push(DungeonError::BadTable {
+                id: "boss_hp_percent".into(),
+                reason: format!("{boss} = {pct}: it wants a size above 0 for a boss of `boss_tiers`"),
+            });
+        }
+    }
     if d.boss_tiers.is_empty() {
         return;
     }
