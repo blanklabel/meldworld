@@ -678,12 +678,22 @@ async fn play_out_battle(s: &Session, policy: Policy, deadline: tokio::time::Ins
                         .filter(|_| policy.kit)
                         .map(|c| {
                             let order = choose_order(c, &party, &pouch, &st.mends);
-                            if policy.answers { answer_trial(c, &b.enemies(), order) } else { order }
+                            if policy.answers { answer_trial(c, &party, &b.enemies(), order) } else { order }
                         })
                         .unwrap_or(Order::Attack);
                     let mut poured: Option<String> = None;
                     let (action, skill, item) = match ord {
                         Order::Attack => ("attack", None, None),
+                        Order::Blow(at) => {
+                            poured = Some(at);
+                            match me.as_ref().filter(|c| c.class == "psyker") {
+                                Some(c) if c.statuses.iter().any(|s| s.starts_with("focus:gravity_well:")) => {
+                                    ("skill", Some("reinforce:gravity_well".to_string()), None)
+                                }
+                                Some(_) => ("skill", Some("cast:gravity_well".to_string()), None),
+                                None => ("attack", None, None),
+                            }
+                        }
                         Order::Defend => ("defend", None, None),
                         Order::Raise { skill, target } => {
                             poured = Some(target);
@@ -768,6 +778,8 @@ async fn auto_battle(s: &Session, args: &Value) -> Result<String, String> {
 /// What this hero should do with its turn.
 enum Order {
     Attack,
+    /// At one combatant, friend or foe. A Psyker has no plain blow and sends a well.
+    Blow(String),
     Skill(String),
     /// A bottle, and WHO it is poured into — which need not be the hero holding it. The
     /// engine has always honoured an ally target (`ally_target(target_id)`) and the client's
@@ -901,23 +913,25 @@ fn choose_order(
         .unwrap_or(Order::Attack)
 }
 
-fn answer_trial(me: &session::Comb, foes: &[&session::Comb], order: Order) -> Order {
+fn blow_at(of: &[&session::Comb], token: &str) -> Order {
+    let who = of.iter().find(|c| c.statuses.iter().any(|s| s == token));
+    who.map_or(Order::Defend, |c| Order::Blow(c.id.clone()))
+}
+
+fn answer_trial(me: &session::Comb, party: &[&session::Comb], foes: &[&session::Comb], order: Order) -> Order {
     use meld_proto::skills::{target_of, Target};
-    use meld_proto::trials::{answer, Answer, MARK_TOKEN};
-    let has = |t: &str| me.statuses.iter().any(|s| s == t);
+    use meld_proto::trials::{answer, Answer, BARE_TOKEN, MARK_TOKEN};
     let strikes = match &order {
         Order::Attack => true,
         Order::Skill(k) => matches!(target_of(k), Target::Enemy | Target::AllEnemies),
         _ => false,
     };
-    match foes.iter().find_map(|c| answer(&c.statuses, has(MARK_TOKEN))) {
+    match foes.iter().find_map(|c| answer(&c.statuses, &me.statuses)) {
         Some(Answer::Defend) => Order::Defend,
+        Some(Answer::StrikeTheTaken) => blow_at(party, MARK_TOKEN),
+        Some(Answer::StrikeTheBare) if strikes => blow_at(foes, BARE_TOKEN),
         Some(Answer::HoldFire) if strikes => Order::Defend,
-        Some(Answer::NoSkills) => match order {
-            Order::Skill(_) | Order::Raise { .. } if me.class == "psyker" || has("dread") => Order::Defend,
-            Order::Skill(_) | Order::Raise { .. } => Order::Attack,
-            other => other,
-        },
+        Some(Answer::Hush) if !matches!(order, Order::Drink { .. }) => Order::Defend,
         _ => order,
     }
 }
@@ -1148,14 +1162,13 @@ mod tests {
 
     #[test]
     fn the_policy_does_what_a_trial_asks() {
-        use meld_proto::trials::{Watch, MARK_TOKEN};
+        use meld_proto::trials::{Watch, GUARD_TOKEN, MARK_TOKEN};
         let facing = |watch: Watch, mut me: session::Comb, mark: bool, order: Order| {
             let mut boss = hero("boss", "", 100);
             boss.statuses.push(format!("trial:{}", watch.token()));
-            if mark {
-                me.statuses.push(MARK_TOKEN.into());
-            }
-            answer_trial(&me, &[&boss], order)
+            let mut friend = hero("b", "hunter", 100);
+            if mark { &mut me } else { &mut friend }.statuses.push(MARK_TOKEN.into());
+            answer_trial(&me, &[&friend], &[&boss], order)
         };
         let skill = |k: &str| Order::Skill(k.into());
         for class in meld_proto::skills::all_classes() {
@@ -1164,10 +1177,19 @@ mod tests {
             assert!(matches!(facing(Watch::Marked, me(), true, Order::Attack), Order::Defend));
             assert!(matches!(facing(Watch::Marked, me(), false, Order::Attack), Order::Attack));
             assert!(matches!(facing(Watch::RefrainStrikes, me(), false, Order::Attack), Order::Defend));
-            let quiet = facing(Watch::RefrainSkills, me(), false, skill("transfuse"));
-            assert!(!matches!(quiet, Order::Skill(_) | Order::Raise { .. }), "{class}");
+            assert!(matches!(facing(Watch::Plates, me(), false, Order::Attack), Order::Defend));
+            assert!(matches!(facing(Watch::Wake, me(), true, Order::Attack), Order::Defend));
+            let woken = facing(Watch::Wake, me(), false, Order::Attack);
+            assert!(matches!(woken, Order::Blow(at) if at == "b"), "{class}");
+            for loud in [skill("transfuse"), Order::Attack] {
+                assert!(matches!(facing(Watch::Silence, me(), false, loud), Order::Defend), "{class}");
+            }
         }
-        let mend = facing(Watch::RefrainStrikes, hero("a", "resonant", 9), false, skill("transfuse"));
+        let mut healer = hero("a", "resonant", 9);
+        let mend = facing(Watch::RefrainStrikes, healer.clone(), false, skill("transfuse"));
+        assert!(matches!(mend, Order::Defend), "it has yet to guard");
+        healer.statuses.push(GUARD_TOKEN.into());
+        let mend = facing(Watch::RefrainStrikes, healer, false, skill("transfuse"));
         assert!(matches!(mend, Order::Skill(_)), "a heal is no strike");
         let shut = facing(Watch::Timing, hero("a", "hunter", 9), false, Order::Attack);
         assert!(matches!(shut, Order::Defend), "a shut boss is left alone");

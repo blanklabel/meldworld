@@ -4,6 +4,7 @@
 use super::*;
 use meld_balance::BossTrials;
 use meld_proto::trials::{self, Missed, Mode, Opens, Trial, Watch};
+use std::collections::{BTreeMap, HashSet};
 
 pub(super) struct TrialState {
     boss: usize,
@@ -24,20 +25,28 @@ pub(super) struct TrialState {
     cracked_until: u64,
     open: Option<Open>,
     arrivals: Vec<WireCombatant>,
+    /// Heroes in a guard they ordered. `defending` is not this: a turn nobody ordered sets it too.
+    stance: HashSet<usize>,
 }
 
 struct Open {
     row: &'static Trial,
     began_at: u64,
     ends_at: u64,
-    /// Tick: blows before it fold a `Timing` boss tighter, blows after crack it.
-    shows_at: u64,
+    /// Tick: a `Timing` boss cracks, or a `Breath` is drawn and held.
+    turns_at: u64,
     mark: Option<usize>,
     bodies: Vec<usize>,
-    /// In HP, blows or guards.
+    bare: Option<usize>,
+    /// Who lifted it, and the tick it drops.
+    plates: Vec<(usize, u64)>,
+    heroes: usize,
+    /// In HP, blows, guards or plates.
     need: f64,
     done: f64,
     offences: HashMap<usize, u32>,
+    /// In a `RefrainStrikes`, each hero that has spent a turn, and whether it guarded in one.
+    braced: BTreeMap<usize, bool>,
     last_knock: Option<(u64, Option<usize>)>,
 }
 
@@ -81,6 +90,25 @@ impl Order<'_> {
             _ => false,
         }
     }
+
+    /// A draught and a guard do not.
+    fn sounds(&self, psyker: bool) -> bool {
+        match self.action {
+            BattleActionKind::Attack | BattleActionKind::Skill => true,
+            BattleActionKind::Item => self.strikes(psyker, ""),
+            _ => false,
+        }
+    }
+
+    /// The one enemy it is aimed at.
+    fn aim(&self, psyker: bool) -> Option<&str> {
+        use meld_proto::skills::{target_of, Target};
+        let aims = match self.ability(psyker) {
+            Some(key) => target_of(key) == Target::Enemy,
+            None => !psyker && self.action == BattleActionKind::Attack,
+        };
+        self.target.filter(|_| aims)
+    }
 }
 
 impl Open {
@@ -118,6 +146,7 @@ impl Battle {
             cracked_until: 0,
             open: None,
             arrivals: Vec::new(),
+            stance: HashSet::new(),
         }));
     }
 
@@ -164,18 +193,34 @@ impl Battle {
         let held = f64::from(t.grudge.saturating_sub(1));
         let open = t.open.as_ref();
         let mult = if i == t.boss {
-            let cracked = |o: &Open| o.row.watch == Watch::Timing && self.tick_count >= o.shows_at;
+            let cracked = |o: &Open| o.row.watch == Watch::Timing && self.tick_count >= o.turns_at;
             let shut = open.is_some_and(|o| o.row.shell && !cracked(o));
             let shell = if shut { t.tune.shell_damage_mult } else { 1.0 };
             shell * t.tune.grudge_hide.powf(held)
         } else if self.fighters[i].kind == CombatantKind::Player {
             1.0 + t.tune.grudge_wrath * held
-        } else if open.is_some_and(|o| o.bodies.contains(&i)) && self.sweeping() {
-            t.tune.body_splash_mult
+        } else if let Some(o) = open.filter(|o| o.bodies.contains(&i)) {
+            if o.row.watch.bodies_are_proof() || self.focused_elsewhere(i) {
+                0.0
+            } else if self.sweeping() {
+                t.tune.body_splash_mult
+            } else {
+                1.0
+            }
         } else {
             1.0
         };
         mult * rage
+    }
+
+    /// A Focus held on something else grinds a body down unasked.
+    fn focused_elsewhere(&self, body: usize) -> bool {
+        let Some(f) = self.active_actor.map(|a| &self.fighters[a]).filter(|f| f.focus_max > 0) else {
+            return false;
+        };
+        let on = Some(&self.fighters[body].combatant_id);
+        let kind = self.active_skill.as_deref().map(|k| k.rsplit(':').next().unwrap_or(k));
+        !f.foci.iter().any(|x| Some(x.kind.as_str()) == kind && x.target_id.as_ref() == on)
     }
 
     fn sweeping(&self) -> bool {
@@ -199,20 +244,29 @@ impl Battle {
         (f64::from(raw) * left).round() as i32
     }
 
+    /// Whether what this turn does to the boss forces the jaws.
+    fn trial_braced(&self) -> bool {
+        self.trial.as_ref().is_some_and(|t| {
+            t.open.as_ref().is_some_and(|o| {
+                o.row.watch == Watch::Brace
+                    && o.mark.is_some_and(|m| t.stance.contains(&m) && self.active_actor != Some(m))
+            })
+        })
+    }
+
     pub(super) fn trial_note_hurt(&mut self, i: usize, hp_loss: i32) {
-        if let Some((o, _)) = self.opened_by(i) {
-            if o.row.watch == Watch::Damage {
-                o.done += f64::from(hp_loss);
-            }
+        let braced = self.trial_braced();
+        if let Some((o, _)) = self.opened_by(i).filter(|_| braced) {
+            o.done += f64::from(hp_loss);
         }
     }
 
-    /// A knock takes nothing from a channelling boss, so it breaks the bar. Once per actor per tick:
-    /// one turn of a Psyker's Foci can knock several times.
+    /// Once per actor per tick: one turn of a Psyker's Foci can knock several times.
     pub(super) fn trial_note_knock(&mut self, i: usize) {
         let by = Some((self.tick_count, self.active_actor));
-        if let Some((o, tune)) = self.opened_by(i) {
-            if o.row.watch == Watch::Damage && o.last_knock != by {
+        let braced = self.trial_braced();
+        if let Some((o, tune)) = self.opened_by(i).filter(|_| braced) {
+            if o.last_knock != by {
                 o.last_knock = by;
                 o.done += o.need * tune.knock_break_share;
             }
@@ -220,38 +274,167 @@ impl Battle {
     }
 
     /// `order` is `None` for timeout, frenzy or confusion: neither answers nor offends.
-    pub(super) fn trial_note_turn(&mut self, i: usize, order: Option<Order>, res: &Resolution) {
-        let Some(t) = self.trial.as_ref() else { return };
-        let boss = t.boss;
+    pub(super) fn trial_note_turn(&mut self, i: usize, order: Option<Order>, res: &mut Resolution) {
         if self.fighters[i].kind != CombatantKind::Player {
             return;
         }
+        let guards = order.as_ref().is_some_and(|o| o.action == BattleActionKind::Defend);
+        let Some(t) = self.trial.as_mut() else { return };
+        let boss = t.boss;
+        let guarded = t.stance.contains(&i);
+        if guards {
+            t.stance.insert(i);
+        } else if !res.auto {
+            // A timeout leaves a hero as it stood.
+            t.stance.remove(&i);
+        }
+        let (Some(order), Some(o)) = (order, t.open.as_ref()) else { return };
+        let (watch, turns_at, mark, bare) = (o.row.watch, o.turns_at, o.mark, o.bare);
         let boss_id = self.fighters[boss].combatant_id.clone();
         let psyker = self.fighters[i].focus_max > 0;
         let landed = res.effects.iter().any(|e| {
             e.kind == EffectKind::Damage && e.target_id == boss_id && e.status.as_deref() != Some("dodge")
         });
-        let now = self.tick_count;
-        let guards = order.as_ref().is_some_and(|o| o.action == BattleActionKind::Defend);
-        let Some((o, _)) = self.opened_by(boss) else { return };
-        let done = match o.row.watch {
-            Watch::Blows => landed,
-            Watch::Marked => guards && o.mark == Some(i),
-            Watch::Guards => guards,
-            Watch::Timing => landed && now >= o.shows_at,
+        let strikes = order.strikes(psyker, &boss_id);
+        let early = self.tick_count < turns_at;
+        let alone = !self.others_can_answer(i);
+        let aimed = order.aim(psyker).and_then(|id| self.idx(id));
+        let body = aimed.filter(|b| self.opened().is_some_and(|o| o.bodies.contains(b)));
+
+        let tune = self.trial.as_ref().map(|t| t.tune.clone());
+        let Some(tune) = tune else { return };
+        let mut hurts = 0.0;
+        let braced = self.trial_braced();
+        let done = match watch {
+            Watch::Brace if braced && landed && strikes => {
+                let dealt: i32 = res
+                    .effects
+                    .iter()
+                    .filter(|e| e.kind == EffectKind::Damage && e.target_id == boss_id)
+                    .filter_map(|e| e.amount)
+                    .sum();
+                let others = self.able().into_iter().filter(|h| Some(*h) != mark).count().max(1);
+                let blows = f64::from(tune.brace_blows_per_hero) * others as f64;
+                let least = self.opened().map_or(0.0, |o| o.need) / blows.max(1.0);
+                (least - f64::from(dealt)).max(0.0)
+            }
+            Watch::Plates if landed && strikes && guarded => {
+                let drops = self.tick_count + tune.plate_ticks;
+                if let Some((o, _)) = self.opened_by(boss) {
+                    if !alone {
+                        o.plates.retain(|(who, _)| *who != i);
+                    }
+                    o.plates.push((i, drops));
+                }
+                0.0
+            }
+            Watch::Plates => {
+                hurts = if landed && strikes { tune.plate_bounce } else { 0.0 };
+                0.0
+            }
+            Watch::Wake => f64::from(guards && alone && mark == Some(i)),
+            Watch::Brace if guards && alone && mark == Some(i) => {
+                self.opened().map_or(0.0, |o| o.need) / f64::from(tune.lone_braces.max(1))
+            }
+            Watch::Bare if body.is_some() && body == bare => 1.0,
+            Watch::Bare => {
+                hurts = if body.is_some() { tune.scale_burn } else { 0.0 };
+                0.0
+            }
+            Watch::Breath => f64::from(landed && strikes && early),
+            Watch::Marked => f64::from(guards && mark == Some(i)),
+            Watch::Guards => f64::from(guards),
+            Watch::Timing => f64::from(landed && strikes && !early && guarded),
+            Watch::Brace | Watch::Body | Watch::RefrainStrikes | Watch::Silence => 0.0,
+        };
+        let offends = match watch {
+            Watch::RefrainStrikes => strikes,
+            Watch::Silence => order.sounds(psyker),
+            Watch::Timing => early && strikes,
             _ => false,
         };
-        if done {
-            o.done += 1.0;
+        let next = (watch == Watch::Bare && done > 0.0).then(|| self.another_bare()).flatten();
+        if let Some((o, _)) = self.opened_by(boss) {
+            o.done += done;
+            o.bare = next.or(o.bare);
+            if offends {
+                *o.offences.entry(i).or_default() += 1;
+            }
+            if watch == Watch::RefrainStrikes && (guards || order.sounds(psyker)) {
+                *o.braced.entry(i).or_default() |= guards;
+            }
         }
-        let offends = order.is_some_and(|ord| match o.row.watch {
-            Watch::RefrainStrikes => ord.strikes(psyker, &boss_id),
-            Watch::RefrainSkills => ord.ability(psyker).is_some(),
-            Watch::Timing => now < o.shows_at && ord.strikes(psyker, &boss_id),
-            _ => false,
-        });
-        if offends {
-            *o.offences.entry(i).or_default() += 1;
+        if hurts > 0.0 {
+            res.effects.extend(self.trial_hit(i, hurts));
+        }
+    }
+
+    /// Never the one that is bare now.
+    fn another_bare(&mut self) -> Option<usize> {
+        let o = self.opened()?;
+        let from: Vec<usize> = o.bodies.iter().copied().filter(|b| Some(*b) != o.bare).collect();
+        self.one_of(&from)
+    }
+
+    fn one_of(&mut self, from: &[usize]) -> Option<usize> {
+        let n = (self.next_rand_unit() * from.len() as f64) as usize;
+        from.get(n.min(from.len().saturating_sub(1))).copied()
+    }
+
+    /// Lost in a `Wake` song: its turns are spent swaying while anybody else could wake it.
+    pub(super) fn trial_taken(&self, i: usize) -> bool {
+        self.opened().is_some_and(|o| o.row.watch == Watch::Wake && o.mark == Some(i))
+            && self.others_can_answer(i)
+    }
+
+    /// A Psyker has no plain blow, so an offensive Focus sent at the taken hero is one.
+    pub(super) fn trial_wakes(&self, i: usize, order: &Order) -> Option<usize> {
+        let mark = self.opened().filter(|o| o.row.watch == Watch::Wake)?.mark?;
+        let aim = order.aim(self.fighters[i].focus_max > 0)?;
+        (mark != i && self.idx(aim) == Some(mark)).then_some(mark)
+    }
+
+    /// Fixed and past every multiplier, so it can never fell or fade a friend.
+    pub(super) fn trial_wake(&mut self, mark: usize) -> Vec<ResolvedEffect> {
+        let share = self.trial.as_ref().map_or(0.0, |t| t.tune.wake_hit);
+        let raw = self.scaled_to(mark, share);
+        if let Some(o) = self.trial.as_mut().and_then(|t| t.open.as_mut()) {
+            o.done = o.need;
+        }
+        let f = &mut self.fighters[mark];
+        let hp_loss = raw.min(f.hp - 1).max(0);
+        f.hp -= hp_loss;
+        f.damage_taken += hp_loss;
+        vec![ResolvedEffect {
+            target_id: f.combatant_id.clone(),
+            kind: EffectKind::Damage,
+            amount: Some(hp_loss),
+            status: None,
+            hp_after: f.hp,
+            modifier_flag: None,
+        }]
+    }
+
+    fn able(&self) -> Vec<usize> {
+        (0..self.fighters.len()).filter(|i| self.can_answer(*i)).collect()
+    }
+
+    fn others_can_answer(&self, i: usize) -> bool {
+        self.able().into_iter().any(|o| o != i)
+    }
+
+    /// `(have, want)`. Never more than the heroes able to act now could give.
+    fn plates_up(&self, o: &Open, tune: &BossTrials) -> (usize, usize) {
+        let have = o.plates.iter().filter(|(_, drops)| *drops > self.tick_count).count();
+        let heroes = self.able().len().clamp(1, o.heroes);
+        (have, if heroes == 1 { tune.lone_plates } else { heroes })
+    }
+
+    fn blows_wanted(&self, o: &Open, tune: &BossTrials, heroes: usize) -> f64 {
+        match o.row.watch {
+            Watch::Bare => (heroes * tune.scale_blows_per_hero).max(tune.scale_blows_min) as f64,
+            Watch::Breath => (heroes * tune.breath_blows_per_hero) as f64,
+            _ => o.need,
         }
     }
 
@@ -288,7 +471,7 @@ impl Battle {
         events: &mut Vec<Event>,
     ) -> Result<Option<Resolution>, ()> {
         let row = self.trial_due(boss).ok_or(())?;
-        let able: Vec<usize> = (0..self.fighters.len()).filter(|i| self.can_answer(*i)).collect();
+        let able = self.able();
         if able.is_empty() {
             return Err(());
         }
@@ -302,29 +485,47 @@ impl Battle {
         let mark = row.names_a_hero().then(|| {
             let fresh: Vec<usize> =
                 able.iter().copied().filter(|i| Some(*i) != last_mark).collect();
-            let from = if fresh.is_empty() { &able } else { &fresh };
-            from[((self.next_rand_unit() * from.len() as f64) as usize).min(from.len() - 1)]
+            self.one_of(if fresh.is_empty() { &able } else { &fresh })
         });
+        let mark = mark.flatten();
         let bodies = match (row.bodies, template) {
             (Some(b), Some(f)) => self.summon(boss, b, &f),
             _ => Vec::new(),
         };
+        let bare = if row.watch == Watch::Bare { self.one_of(&bodies) } else { None };
         let heroes = able.len() as f64;
-        let need = match row.watch {
-            Watch::Damage => (f64::from(self.fighters[boss].max_hp) * tune.break_hp_share).max(1.0),
-            Watch::Blows => heroes * f64::from(tune.blows_per_hero),
-            Watch::Guards => heroes,
-            Watch::Timing => (heroes * tune.crack_blows_per_hero).ceil(),
-            _ => 1.0,
-        };
         let window = match row.watch {
             Watch::Marked => tune.marked_window_ticks,
-            Watch::RefrainStrikes | Watch::RefrainSkills => tune.refrain_window_ticks,
+            Watch::Plates => tune.plates_window_ticks,
+            Watch::Wake => tune.wake_window_ticks,
+            Watch::RefrainStrikes | Watch::Silence => tune.refrain_window_ticks,
             Watch::Timing => tune.fold_ticks + tune.crack_ticks,
+            Watch::Breath => tune.breath_draw_ticks + tune.breath_hold_ticks,
             _ => tune.window_ticks,
         };
-        let ends_at = self.tick_count + window;
-        let shows_at = self.tick_count + tune.fold_ticks;
+        let now = self.tick_count;
+        let mut open = Open {
+            row,
+            began_at: now,
+            ends_at: now + window,
+            turns_at: now + if row.watch == Watch::Breath { tune.breath_draw_ticks } else { tune.fold_ticks },
+            mark,
+            bodies,
+            bare,
+            plates: Vec::new(),
+            heroes: able.len(),
+            need: match row.watch {
+                Watch::Brace => (f64::from(self.fighters[boss].max_hp) * tune.brace_hp_share).max(1.0),
+                Watch::Guards => heroes,
+                Watch::Timing => (heroes * tune.crack_blows_per_hero).ceil(),
+                _ => 1.0,
+            },
+            done: 0.0,
+            offences: HashMap::new(),
+            braced: BTreeMap::new(),
+            last_knock: None,
+        };
+        open.need = self.blows_wanted(&open, &tune, able.len());
 
         let mut effects = Vec::new();
         if row.watch.wants_strikes() {
@@ -336,18 +537,7 @@ impl Battle {
         }
         if let Some(t) = self.trial.as_mut() {
             t.last_mark = mark.or(last_mark);
-            t.open = Some(Open {
-                row,
-                began_at: self.tick_count,
-                ends_at,
-                shows_at,
-                mark,
-                bodies,
-                need,
-                done: 0.0,
-                offences: HashMap::new(),
-                last_knock: None,
-            });
+            t.open = Some(open);
         }
         self.reset_gauge(boss);
         self.show_trial();
@@ -405,7 +595,7 @@ impl Battle {
 
     pub(super) fn trial_grip(&mut self, boss: usize, events: &mut Vec<Event>) {
         let held = self.opened_by(boss).and_then(|(o, tune)| {
-            (o.row.missed == Missed::GripsTheMarked).then_some((o.mark?, tune.grip_bite))
+            matches!(o.row.missed, Missed::GripsTheMarked | Missed::CrushesTheMarked).then_some((o.mark?, tune.grip_bite))
         });
         if let Some((hero, share)) = held {
             let effects = self.trial_hit(hero, share);
@@ -427,17 +617,30 @@ impl Battle {
         // A fading hero may never get another turn. With nobody else up, one of them must answer.
         let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
         let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
-        let standing = up.max(self.fighters.iter().filter(here).count().min(1)) as f64;
+        let up = up.max(self.fighters.iter().filter(here).count().min(1));
+        let standing = up as f64;
+        let exposed: Vec<usize> =
+            o.braced.iter().filter(|(i, held)| !**held && self.can_answer(**i)).map(|(i, _)| *i).collect();
         let answered = match row.watch {
-            Watch::Damage | Watch::Marked => o.done >= o.need,
+            Watch::Plates => {
+                let (have, want) = self.plates_up(o, &t.tune);
+                have >= want
+            }
+            Watch::Marked | Watch::Wake | Watch::Brace => o.done >= o.need,
             // Capped at what the standing heroes could give.
-            Watch::Blows => o.done >= o.need.min(standing * f64::from(t.tune.blows_per_hero)),
+            Watch::Bare => o.done >= o.need.min(self.blows_wanted(o, &t.tune, up)),
+            Watch::Breath => {
+                let able = self.able();
+                over && o.done >= o.need.min(self.blows_wanted(o, &t.tune, up))
+                    && !able.is_empty()
+                    && able.iter().all(|i| t.stance.contains(i))
+            }
             Watch::Guards => o.done >= o.need.min(standing),
             Watch::Body => o.bodies.iter().all(|b| {
                 let f = &self.fighters[*b];
                 !f.alive || f.fade.is_some()
             }),
-            Watch::RefrainStrikes | Watch::RefrainSkills => over && o.offences.is_empty(),
+            Watch::RefrainStrikes | Watch::Silence => over && o.offences.is_empty() && exposed.is_empty(),
             Watch::Timing => {
                 let need = o.need.min((standing * t.tune.crack_blows_per_hero).ceil());
                 o.done >= need + o.tighter(&t.tune)
@@ -447,7 +650,12 @@ impl Battle {
             || self.fighters[boss].condition() == Some(Condition::Extremis)
             || o.mark.is_some_and(|m| {
                 let f = &self.fighters[m];
-                !f.alive || f.away || (row.watch == Watch::Marked && !self.can_answer(m))
+                let helpless = match row.watch {
+                    Watch::Marked | Watch::Brace => !self.can_answer(m),
+                    Watch::Wake => f.fade.is_some(),
+                    _ => false,
+                };
+                !f.alive || f.away || helpless
             });
         // A cast in the air lands first, or it would spend the opening an answer buys.
         let casting = self.fighters[boss].channel.is_some();
@@ -455,7 +663,10 @@ impl Battle {
             return;
         }
         let Some(t) = self.trial.as_mut() else { return };
-        let Some(o) = t.open.take() else { return };
+        let Some(mut o) = t.open.take() else { return };
+        for i in exposed {
+            *o.offences.entry(i).or_default() += 1;
+        }
         t.next_at = self.tick_count + t.tune.every_ticks;
         let fallen = self.bodies_fall(&o.bodies);
         let res = if answered && self.fighters[boss].alive {
@@ -499,6 +710,8 @@ impl Battle {
             &mut tune.marked_hit,
             &mut tune.marked_hit_guarded,
             &mut tune.wide_hit,
+            &mut tune.wide_hit_guarded,
+            &mut tune.crush_hit,
             &mut tune.offence_hit,
             &mut tune.offence_cap,
             &mut tune.missed_heal,
@@ -517,8 +730,19 @@ impl Battle {
             Missed::GripsTheMarked => {
                 o.mark.map_or_else(Vec::new, |i| self.trial_hit(i, tune.wide_hit))
             }
+            Missed::CrushesTheMarked => {
+                o.mark.map_or_else(Vec::new, |i| self.trial_hit(i, tune.crush_hit))
+            }
             Missed::HitsAll => {
-                heroes.into_iter().flat_map(|i| self.trial_hit(i, tune.wide_hit)).collect()
+                let stance = self.trial.as_ref().map(|t| t.stance.clone()).unwrap_or_default();
+                let mut effects = Vec::new();
+                for i in heroes {
+                    let guarded = stance.contains(&i) || self.fighters[i].defending;
+                    let braced = o.row.watch == Watch::Breath && guarded;
+                    let share = if braced { tune.wide_hit_guarded } else { tune.wide_hit };
+                    effects.extend(self.trial_hit(i, share));
+                }
+                effects
             }
             Missed::AllPayPerOffence => {
                 let share = per_offence(o.offended());
@@ -599,48 +823,89 @@ impl Battle {
 
     /// Coarse, so the statuses change about once a second.
     pub(super) fn show_trial(&mut self) {
+        let fighters = &self.fighters;
+        let Some(t) = self.trial.as_mut() else { return };
+        t.stance.retain(|i| fighters[*i].alive);
         let Some(t) = self.trial.as_ref() else { return };
-        let mut wanted: Vec<(usize, Vec<String>)> = vec![(t.boss, Vec::new())];
+        let mut wanted: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        let on_boss = wanted.entry(t.boss).or_default();
         for (token, n) in [(trials::GRUDGE_TOKEN, u64::from(t.grudge)), ("trial_rage:", self.rage_steps())] {
             if n > 0 {
-                wanted[0].1.push(format!("{token}{n}"));
+                on_boss.push(format!("{token}{n}"));
             }
         }
         if let Some(o) = &t.open {
-            let on_boss = &mut wanted[0].1;
             on_boss.push(format!("trial:{}", o.row.watch.token()));
+            let early = self.tick_count < o.turns_at;
+            let turned = o.row.watch == Watch::Breath && !early;
             let need = o.need + o.tighter(&t.tune);
+            let to_go = |have: f64, want: f64| (1.0 - have / want.max(1.0), Some((want - have).max(0.0)));
+            // The share left, and how many if it is counted.
             let left = match o.row.watch {
                 Watch::Body => {
                     let (hp, max) = o.bodies.iter().fold((0, 0), |(hp, max), b| {
                         (hp + self.fighters[*b].hp, max + self.fighters[*b].max_hp)
                     });
-                    Some(f64::from(hp) / f64::from(max.max(1)))
+                    Some((f64::from(hp) / f64::from(max.max(1)), None))
                 }
-                Watch::Timing if self.tick_count < o.shows_at => None,
+                Watch::Plates => {
+                    let (have, want) = self.plates_up(o, &t.tune);
+                    Some(to_go(have as f64, want as f64))
+                }
+                Watch::Breath if turned => {
+                    let able = self.able();
+                    let held = able.iter().filter(|i| t.stance.contains(i)).count();
+                    Some((to_go(held as f64, able.len() as f64).0, None))
+                }
+                Watch::Timing if early => None,
                 w if w.runs_to_the_end() => None,
-                _ => Some(1.0 - o.done / need.max(1.0)),
+                Watch::Marked | Watch::Wake | Watch::Brace => Some((to_go(o.done, need).0, None)),
+                Watch::Bare | Watch::Breath | Watch::Guards | Watch::Timing => Some(to_go(o.done, need)),
+                Watch::RefrainStrikes | Watch::Silence => None,
             };
-            if let Some(left) = left {
-                on_boss.push(format!("trial_left:{}", (left.clamp(0.0, 1.0) * 10.0).ceil() as i32 * 10));
+            if let Some((share, count)) = left {
+                let share = share.clamp(0.0, 1.0);
+                // A count is exact, or a goal cannot be read back from the two.
+                let percent =
+                    if count.is_some() { (share * 100.0).ceil() } else { (share * 10.0).ceil() * 10.0 };
+                on_boss.push(format!("trial_left:{}", percent as i32));
+                if let Some(n) = count.filter(|n| *n > 0.0) {
+                    on_boss.push(format!("trial_count:{}", n as i32));
+                }
             }
-            if left.is_some() && matches!(o.row.watch, Watch::Blows | Watch::Guards | Watch::Timing) {
-                on_boss.push(format!("trial_count:{}", (need - o.done).max(0.0) as i32));
+            if turned {
+                on_boss.push(trials::HOLD_TOKEN.to_string());
             }
             if o.offended() > 0 {
                 on_boss.push(format!("trial_offences:{}", o.offended()));
             }
             let secs = |ticks: u64| ticks.div_ceil(t.ticks_per_sec);
             on_boss.push(format!("trial_secs:{}", secs(o.ends_at.saturating_sub(self.tick_count))));
-            let runs_to = if o.row.watch == Watch::Timing { o.shows_at } else { o.ends_at };
-            let (left, of) = (runs_to.saturating_sub(self.tick_count), runs_to - o.began_at);
+            let (from, to) = match o.row.watch {
+                Watch::Timing => (o.began_at, o.turns_at),
+                Watch::Breath if early => (o.began_at, o.turns_at),
+                Watch::Breath => (o.turns_at, o.ends_at),
+                _ => (o.began_at, o.ends_at),
+            };
+            let (left, of) = (to.saturating_sub(self.tick_count), to - from);
             on_boss.push(format!("{}{}/{}", trials::CLOCK_TOKEN, secs(left), secs(of)));
             if let Some(m) = o.mark {
-                wanted.push((m, vec![trials::MARK_TOKEN.to_string()]));
+                wanted.entry(m).or_default().push(trials::MARK_TOKEN.to_string());
+            }
+            if let Some(b) = o.bare {
+                wanted.entry(b).or_default().push(trials::BARE_TOKEN.to_string());
+            }
+            let held: Vec<usize> = match o.row.watch {
+                Watch::Plates | Watch::Brace | Watch::Breath | Watch::Timing => t.stance.iter().copied().collect(),
+                Watch::RefrainStrikes => o.braced.iter().filter(|(_, held)| **held).map(|(i, _)| *i).collect(),
+                _ => Vec::new(),
+            };
+            for i in held {
+                wanted.entry(i).or_default().push(trials::GUARD_TOKEN.to_string());
             }
         }
         for (i, f) in self.fighters.iter_mut().enumerate() {
-            let want = wanted.iter().find(|(w, _)| *w == i).map_or(&[][..], |(_, v)| v);
+            let want = wanted.get(&i).map_or(&[][..], |v| v);
             if f.statuses.iter().filter(|s| s.starts_with("trial")).eq(want.iter()) {
                 continue;
             }
@@ -764,6 +1029,10 @@ mod tests {
         order(battle, id, BattleActionKind::Attack, None, Some("boss"))
     }
 
+    fn strike_all(battle: &mut Battle, ids: &[&str]) -> Vec<Event> {
+        ids.iter().flat_map(|id| strike(battle, id)).collect()
+    }
+
     fn said(events: &[Event], status: &str) -> usize {
         events
             .iter()
@@ -808,10 +1077,10 @@ mod tests {
         assert!(battle.open_trial().is_none(), "opened off its turn");
         battle.fighters[i].gauge = 1.0;
         let events = battle.tick();
-        assert_eq!(battle.open_trial().map(|t| t.watch), Some(Watch::Blows));
+        assert_eq!(battle.open_trial().map(|t| t.watch), Some(Watch::Plates));
         assert_eq!(said(&events, "trial_opened"), 1);
         assert_eq!(battle.fighters[i].gauge, 0.0, "opening one spends the turn");
-        assert_eq!(token(&battle, "boss", "trial:").as_deref(), Some("blows"));
+        assert_eq!(token(&battle, "boss", "trial:").as_deref(), Some("plates"));
     }
 
     #[test]
@@ -1113,7 +1382,7 @@ mod tests {
             battle.tick();
             assert_eq!(marked(&battle).as_deref(), Some("h2"));
         }
-        for (kind, asks) in [("miredrowned", 2), ("rustfang", 2 * b.boss_trials.blows_per_hero)] {
+        for (kind, asks) in [("miredrowned", 2), ("rustfang", 2)] {
             let mut battle = facing(kind, party(4), &b);
             battle.set_away("h0");
             battle.set_away("h1");
@@ -1130,7 +1399,7 @@ mod tests {
     #[test]
     fn a_player_leaving_mid_trial_closes_a_mark_unpaid_and_lowers_a_count() {
         let b = balance();
-        for kind in ["briarlord", "ironmaw"] {
+        for kind in ["briarlord", "ironmaw", "choirmother"] {
             let mut battle = facing(kind, party(2), &b);
             battle.tick();
             let who = marked(&battle).unwrap();
@@ -1217,17 +1486,67 @@ mod tests {
     }
 
     #[test]
-    fn a_sermon_charges_only_who_spoke_and_allows_a_plain_attack() {
+    fn the_fire_asks_a_guard_of_whoever_takes_a_turn() {
         let b = balance();
-        let mut battle = facing("hollowbishop", party(2), &b);
+        let tend = |battle: &mut Battle| order(battle, "h0", BattleActionKind::Skill, Some("transfuse"), Some("h1"));
+        let healing = || {
+            let mut heroes = party(2);
+            (heroes[0].class_key, heroes[0].level) = ("resonant".into(), 50);
+            let mut battle = facing("pyrewarden", heroes, &b);
+            battle.tick();
+            tend(&mut battle);
+            assert!(battle.opened().unwrap().offences.is_empty(), "a heal fed it");
+            battle
+        };
+        assert_eq!(said(&run_out(&mut healing()), "trial_missed"), 1, "healing alone waited it out");
+
+        let mut battle = healing();
+        defend(&mut battle, "h0");
+        tend(&mut battle);
+        assert!(token(&battle, "h0", trials::GUARD_TOKEN).is_some(), "its guard does not show");
+        assert_eq!(said(&run_out(&mut battle), "trial_answered"), 1, "h1 had no turn and owes none");
+    }
+
+    #[test]
+    fn a_sermon_charges_whoever_makes_a_sound_and_nobody_else() {
+        let b = balance();
+        for (action, skill) in [
+            (BattleActionKind::Attack, None),
+            (BattleActionKind::Skill, Some("trailblaze")),
+        ] {
+            let mut battle = facing("hollowbishop", party(2), &b);
+            battle.tick();
+            battle.fighters[1].class_key = "explorer".into();
+            defend(&mut battle, "h0");
+            order(&mut battle, "h1", action, skill, Some("boss"));
+            assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1, "{action:?}");
+            assert_eq!(battle.fighters[0].hp, 1000);
+            assert!(battle.fighters[1].hp < 1000);
+        }
+        let mut battle = facing("hollowbishop", vec![psyker("h0")], &b);
         battle.tick();
-        strike(&mut battle, "h0");
-        assert!(battle.opened().unwrap().offences.is_empty());
-        battle.fighters[1].class_key = "explorer".into();
-        order(&mut battle, "h1", BattleActionKind::Skill, Some("trailblaze"), Some("boss"));
-        run_out(&mut battle);
-        assert_eq!(battle.fighters[0].hp, 1000);
-        assert!(battle.fighters[1].hp < 1000);
+        order(&mut battle, "h0", BattleActionKind::Skill, Some("hold"), None);
+        assert_eq!(battle.opened().unwrap().offences.len(), 1, "a Hold is heard");
+    }
+
+    #[test]
+    fn a_focus_fells_a_body_only_when_it_is_sent_at_it() {
+        let b = balance();
+        let mut battle = facing("sepulcher", vec![psyker("h0")], &b);
+        let well = Some("cast:gravity_well");
+        order(&mut battle, "h0", BattleActionKind::Skill, well, Some("boss"));
+        let i = at(&battle, "boss");
+        battle.fighters[i].gauge = 1.0;
+        battle.tick();
+        let stone = at(&battle, "boss-body-0");
+        battle.psyker_expansion_at = 1;
+        battle.psyker_expansion_per_level = 1;
+        let whole = battle.fighters[stone].hp;
+        defend(&mut battle, "h0");
+        assert_eq!(battle.fighters[stone].hp, whole, "its Focus spilled over");
+        let more = Some("reinforce:gravity_well");
+        order(&mut battle, "h0", BattleActionKind::Skill, more, Some("boss-body-0"));
+        assert!(battle.fighters[stone].hp < whole);
     }
 
     /// Returns the marked hero.
@@ -1319,7 +1638,7 @@ mod tests {
     }
 
     fn until_it_cracks(battle: &mut Battle) {
-        while battle.tick_count < battle.opened().expect("open").shows_at {
+        while battle.tick_count < battle.opened().expect("open").turns_at {
             battle.fighters.iter_mut().for_each(|f| f.gauge = 0.0);
             battle.tick();
         }
@@ -1337,8 +1656,12 @@ mod tests {
         battle.tick();
         assert_eq!(battle.trial_damage_mult(boss), 1.0);
         assert_eq!(token(&battle, "boss", "trial_count:").as_deref(), Some("2"));
-        strike(&mut battle, "h0");
         let closes = battle.opened().unwrap().ends_at;
+        assert_eq!(said(&strike_all(&mut battle, &["h0", "h1"]), "trial_answered"), 0, "nobody had guarded");
+        defend(&mut battle, "h0");
+        strike(&mut battle, "h0");
+        assert_eq!(said(&strike(&mut battle, "h0"), "trial_answered"), 0, "the guard was spent");
+        defend(&mut battle, "h1");
         assert_eq!(said(&strike(&mut battle, "h1"), "trial_answered"), 1);
 
         // It lies open for what is left of the window, so sooner is better.
@@ -1357,7 +1680,7 @@ mod tests {
         let b = balance();
         let clock = |battle: &Battle| trials::clock_on(&battle.fighters[at(battle, "boss")].statuses);
         for (kind, runs) in
-            [("choirmother", b.boss_trials.window_ticks), ("weepingcolossus", b.boss_trials.fold_ticks)]
+            [("choirmother", b.boss_trials.wake_window_ticks), ("weepingcolossus", b.boss_trials.fold_ticks)]
         {
             let mut battle = facing(kind, party(2), &b);
             battle.tick();
@@ -1387,6 +1710,9 @@ mod tests {
         until_it_cracks(&mut battle);
         battle.tick();
         assert_eq!(token(&battle, "boss", "trial_count:").as_deref(), Some("4"));
+        for h in ["h0", "h1", "h2", "h3"] {
+            defend(&mut battle, h);
+        }
         for h in ["h0", "h1", "h2"] {
             assert_eq!(said(&strike(&mut battle, h), "trial_answered"), 0);
         }
@@ -1406,26 +1732,7 @@ mod tests {
     }
 
     #[test]
-    fn damage_breaks_the_song_and_a_gauge_knock_counts_once_a_turn() {
-        let b = balance();
-        let mut battle = facing("choirmother", party(1), &b);
-        battle.tick();
-        let i = at(&battle, "boss");
-        battle.active_actor = Some(0);
-        battle.deny_gauge(i, None);
-        battle.deny_gauge(i, None);
-        let o = battle.opened().unwrap();
-        assert!((o.done / o.need - b.boss_trials.knock_break_share).abs() < 1e-9);
-        assert_eq!(battle.fighters[i].gauge_guard_turns, 0);
-
-        let need = o.need as i32;
-        battle.apply_damage_reaching(i, need, false);
-        assert_eq!(said(&battle.tick(), "trial_answered"), 1);
-        assert!(battle.fighters[i].staggered);
-    }
-
-    #[test]
-    fn a_shell_halves_the_blow_and_the_blows_are_counted() {
+    fn a_shell_softens_the_blow() {
         let b = balance();
         let mut battle = facing("rustfang", party(2), &b);
         let i = at(&battle, "boss");
@@ -1437,11 +1744,403 @@ mod tests {
         let bare = lost(&mut battle);
         battle.tick();
         assert_eq!(lost(&mut battle), (f64::from(bare) * b.boss_trials.shell_damage_mult) as i32);
-        for n in 0..4 {
-            assert!(battle.open_trial().is_some(), "broke after {n}");
-            strike(&mut battle, if n % 2 == 0 { "h0" } else { "h1" });
+    }
+
+    fn wait(battle: &mut Battle, ticks: u64) {
+        for _ in 0..ticks {
+            battle.fighters.iter_mut().for_each(|f| f.gauge = 0.0);
+            battle.tick();
+        }
+    }
+
+    fn open(kind: &str, heroes: Vec<Fighter>, b: &Balance) -> Battle {
+        let mut battle = facing(kind, heroes, b);
+        battle.tick();
+        assert!(battle.open_trial().is_some(), "{kind}");
+        battle
+    }
+
+    fn ids(battle: &Battle) -> Vec<String> {
+        let heroes = battle.fighters.iter().filter(|f| f.kind == CombatantKind::Player);
+        heroes.map(|f| f.combatant_id.clone()).collect()
+    }
+
+    /// The held or taken hero, and the rest.
+    fn held(battle: &Battle) -> (String, Vec<String>) {
+        let who = marked(battle).expect("a hero is named");
+        let rest = ids(battle).into_iter().filter(|h| *h != who).collect();
+        (who, rest)
+    }
+
+    fn hp(battle: &Battle, id: &str) -> i32 {
+        battle.fighters[at(battle, id)].hp
+    }
+
+    #[test]
+    fn plates_are_held_up_by_every_hero_striking_out_of_a_guard() {
+        let b = balance();
+        let mut battle = open("rustfang", party(3), &b);
+        for h in ids(&battle) {
+            defend(&mut battle, &h);
+            assert_eq!(token(&battle, &h, trials::GUARD_TOKEN).as_deref(), Some(""));
+        }
+        strike(&mut battle, "h0");
+        assert_eq!(token(&battle, "h0", trials::GUARD_TOKEN), None);
+        assert_eq!(token(&battle, "boss", "trial_count:").as_deref(), Some("2"));
+        defend(&mut battle, "h0");
+        strike(&mut battle, "h0");
+        assert_eq!(token(&battle, "boss", "trial_count:").as_deref(), Some("2"), "one hero, one plate");
+        strike(&mut battle, "h1");
+        assert_eq!(said(&strike(&mut battle, "h2"), "trial_answered"), 1);
+        assert_eq!(hp(&battle, "h0"), 1000);
+    }
+
+    #[test]
+    fn a_plate_struck_without_a_guard_stays_shut_and_hurts() {
+        let b = balance();
+        let mut battle = open("rustfang", party(2), &b);
+        strike(&mut battle, "h0");
+        assert_eq!(hp(&battle, "h0"), 1000 - (1000.0 * b.boss_trials.plate_bounce) as i32);
+        assert_eq!(token(&battle, "boss", "trial_count:").as_deref(), Some("2"));
+        for _ in 0..10 {
+            strike(&mut battle, "h0");
+            strike(&mut battle, "h1");
+        }
+        assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
+    }
+
+    #[test]
+    fn a_plate_drops_again() {
+        let b = balance();
+        let mut battle = open("rustfang", party(2), &b);
+        for h in ["h0", "h1"] {
+            defend(&mut battle, h);
+        }
+        strike(&mut battle, "h0");
+        wait(&mut battle, b.boss_trials.plate_ticks);
+        assert_eq!(token(&battle, "boss", "trial_count:").as_deref(), Some("2"));
+        assert_eq!(said(&strike(&mut battle, "h1"), "trial_answered"), 0);
+    }
+
+    #[test]
+    fn a_hero_alone_lifts_more_than_one_plate() {
+        let b = balance();
+        let mut battle = open("rustfang", party(1), &b);
+        for n in 1..=b.boss_trials.lone_plates {
+            assert!(battle.open_trial().is_some(), "{n} was enough");
+            defend(&mut battle, "h0");
+            strike(&mut battle, "h0");
+        }
+        assert!(battle.open_trial().is_none() && battle.fighters[at(&battle, "boss")].staggered);
+    }
+
+    #[test]
+    fn a_blow_from_another_wakes_the_taken_hero_and_costs_them_little() {
+        let b = balance();
+        for psychic in [false, true] {
+            let heroes = if psychic { vec![psyker("h0"), psyker("h1")] } else { party(2) };
+            let mut battle = open("choirmother", heroes, &b);
+            let (who, rest) = held(&battle);
+            let i = at(&battle, &who);
+            battle.fighters[i].barrier = 5;
+            let events = if psychic {
+                order(&mut battle, &rest[0], BattleActionKind::Skill, Some("cast:gravity_well"), Some(&who))
+            } else {
+                order(&mut battle, &rest[0], BattleActionKind::Attack, None, Some(&who))
+            };
+            assert_eq!(said(&events, "trial_answered"), 1, "psychic {psychic}");
+            assert_eq!(hp(&battle, &who), 1000 - (1000.0 * b.boss_trials.wake_hit) as i32);
+            assert!(battle.fighters.iter().all(|f| f.foci.is_empty()), "a Focus took hold of a friend");
+        }
+    }
+
+    #[test]
+    fn a_friend_at_death_s_door_is_woken_and_not_felled() {
+        let b = balance();
+        let mut battle = open("choirmother", party(2), &b);
+        let (who, rest) = held(&battle);
+        let i = at(&battle, &who);
+        battle.fighters[i].hp = 1;
+        battle.fighters[i].staggered = true;
+        let events = order(&mut battle, &rest[0], BattleActionKind::Attack, None, Some(&who));
+        assert_eq!(said(&events, "trial_answered"), 1);
+        assert!(battle.fighters[i].hp == 1 && battle.fighters[i].fade.is_none());
+    }
+
+    #[test]
+    fn the_taken_hero_sways_through_its_turns_and_blows_at_the_singer_do_not_break_the_song() {
+        let b = balance();
+        let mut battle = open("choirmother", party(3), &b);
+        let (who, rest) = held(&battle);
+        let i = at(&battle, &who);
+        battle.fighters[i].gauge = 1.0;
+        battle.fighters[i].awaiting = true;
+        assert!(battle.submit(&who, "x".into(), BattleActionKind::Defend, None, None, None).is_err());
+        assert_eq!(said(&battle.tick(), "taken"), 1);
+        assert_eq!(battle.fighters[i].gauge, 0.0);
+        for _ in 0..10 {
+            strike(&mut battle, &rest[0]);
+            defend(&mut battle, &rest[1]);
+        }
+        let was = hp(&battle, "boss");
+        assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
+        assert!(hp(&battle, "boss") > was);
+    }
+
+    #[test]
+    fn a_song_over_a_hero_with_nobody_to_wake_it_is_broken_by_its_guard() {
+        let b = balance();
+        let mut battle = open("choirmother", party(1), &b);
+        strike(&mut battle, "h0");
+        assert!(battle.open_trial().is_some());
+        assert_eq!(said(&defend(&mut battle, "h0"), "trial_answered"), 1);
+
+        let mut battle = open("choirmother", party(2), &b);
+        let (who, rest) = held(&battle);
+        let other = at(&battle, &rest[0]);
+        battle.fall(other);
+        assert_eq!(said(&defend(&mut battle, &who), "trial_answered"), 1, "the other fell mid-song");
+        let mut battle = open("choirmother", party(2), &b);
+        let (who, rest) = held(&battle);
+        battle.set_away(&rest[0]);
+        assert_eq!(said(&defend(&mut battle, &who), "trial_answered"), 1, "the other left mid-song");
+    }
+
+    #[test]
+    fn the_jaws_give_only_while_the_held_hero_braces_them() {
+        let b = balance();
+        let mut battle = open("ironmaw", party(2), &b);
+        let (who, rest) = held(&battle);
+        let boss = at(&battle, "boss");
+        let need = battle.opened().unwrap().need as i32;
+        let hit = |battle: &mut Battle, by: &str| {
+            battle.active_actor = Some(at(battle, by));
+            battle.apply_damage_reaching(boss, need / 2, false);
+            battle.active_actor = None;
+            battle.opened().unwrap().done
+        };
+        for _ in 0..4 {
+            assert_eq!(hit(&mut battle, &rest[0]), 0.0, "nobody braced");
+        }
+        defend(&mut battle, &rest[0]);
+        assert_eq!(hit(&mut battle, &rest[0]), 0.0, "the wrong hero braced");
+        defend(&mut battle, &who);
+        assert_eq!(hit(&mut battle, &who), 0.0, "the held hero cannot do both");
+        assert!(hit(&mut battle, &rest[0]) > 0.0);
+        strike(&mut battle, &who);
+        let done = battle.opened().unwrap().done;
+        assert_eq!(hit(&mut battle, &rest[0]), done, "the guard was dropped");
+        defend(&mut battle, &who);
+        while battle.opened().unwrap().done < f64::from(need) {
+            hit(&mut battle, &rest[0]);
+        }
+        assert_eq!(said(&battle.tick(), "trial_answered"), 1);
+    }
+
+    #[test]
+    fn a_gauge_knock_forces_braced_jaws_once_a_turn() {
+        let b = balance();
+        let mut battle = open("ironmaw", party(2), &b);
+        let (who, rest) = held(&battle);
+        let boss = at(&battle, "boss");
+        defend(&mut battle, &who);
+        battle.active_actor = Some(at(&battle, &rest[0]));
+        for _ in 0..2 {
+            battle.fighters[boss].gauge = 0.5;
+            battle.fighters[boss].gauge_guard_turns = 0;
+            battle.deny_gauge(boss, None);
+        }
+        let o = battle.opened().unwrap();
+        assert!((o.done / o.need - b.boss_trials.knock_break_share).abs() < 1e-9, "{}", o.done / o.need);
+    }
+
+    #[test]
+    fn a_hero_held_alone_forces_the_jaws_by_guarding_more_than_once() {
+        let b = balance();
+        let mut battle = open("ironmaw", party(1), &b);
+        for n in 1..=b.boss_trials.lone_braces {
+            assert!(battle.open_trial().is_some(), "{n} was enough");
+            defend(&mut battle, "h0");
         }
         assert!(battle.open_trial().is_none());
+        assert!(b.boss_trials.lone_braces > 1);
+    }
+
+    fn bare(battle: &Battle) -> String {
+        let wears = |f: &&Fighter| f.statuses.iter().any(|s| s == trials::BARE_TOKEN);
+        let mut on = battle.fighters.iter().filter(wears);
+        let id = on.next().expect("one is bare").combatant_id.clone();
+        assert!(on.next().is_none(), "two are bare");
+        id
+    }
+
+    fn strike_at(battle: &mut Battle, id: &str, body: &str) -> Vec<Event> {
+        order(battle, id, BattleActionKind::Attack, None, Some(body))
+    }
+
+    #[test]
+    fn the_bare_scale_takes_the_blow_and_moves_and_a_closed_one_burns() {
+        let b = balance();
+        let mut battle = open("ashenleviathan", party(4), &b);
+        let burn = (1000.0 * b.boss_trials.scale_burn) as i32;
+        let closed = |battle: &Battle| {
+            let on = bare(battle);
+            (0..3).map(|n| format!("boss-body-{n}")).find(|id| *id != on).unwrap()
+        };
+        let wrong = closed(&battle);
+        strike_at(&mut battle, "h0", &wrong);
+        assert_eq!(hp(&battle, "h0"), 1000 - burn);
+        assert_eq!(hp(&battle, &wrong), 30, "a scale was worn down");
+        strike(&mut battle, "h1");
+        assert_eq!((hp(&battle, "h1"), battle.opened().unwrap().done), (1000, 0.0));
+        for n in 0..4 {
+            assert!(battle.open_trial().is_some(), "{n} was enough");
+            let on = bare(&battle);
+            strike_at(&mut battle, "h2", &on);
+            if battle.open_trial().is_some() {
+                assert_ne!(bare(&battle), on, "it stayed bare");
+            }
+        }
+        assert!(battle.open_trial().is_none() && battle.fighters[at(&battle, "boss")].staggered);
+        assert_eq!(hp(&battle, "h2"), 1000);
+        assert!((0..3).all(|n| !battle.fighters[at(&battle, &format!("boss-body-{n}"))].alive));
+    }
+
+    #[test]
+    fn a_blow_at_everything_finds_no_scale_and_burns_nobody() {
+        let b = balance();
+        let mut battle = open("ashenleviathan", party(2), &b);
+        battle.fighters[0].class_key = "phoenix_guard".into();
+        battle.fighters[0].level = 100;
+        order(&mut battle, "h0", BattleActionKind::Skill, Some("purging_light"), None);
+        assert_eq!((hp(&battle, "h0"), battle.opened().unwrap().done), (1000, 0.0));
+    }
+
+    /// Auto-battle aims at the first living enemy, whichever that is.
+    #[test]
+    fn one_scale_struck_again_and_again_never_answers() {
+        let b = balance();
+        for seed in 0..30 {
+            for n in 0..3 {
+                for heroes in [1, 4] {
+                    let mut battle = facing("ashenleviathan", party(heroes), &b);
+                    (0..seed).for_each(|_| { battle.next_rand_unit(); });
+                    battle.tick();
+                    for turn in 0..12 {
+                        battle.fighters[0].hp = 1000;
+                        strike_at(&mut battle, &format!("h{}", turn % heroes), &format!("boss-body-{n}"));
+                        battle.fighters[turn % heroes].hp = 1000;
+                    }
+                    assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
+                }
+            }
+        }
+    }
+
+    fn breath(heroes: usize, b: &Balance) -> Battle {
+        let mut battle = facing("ashenleviathan", party(heroes), b);
+        let i = at(&battle, "boss");
+        battle.fighters[i].hp = 4000;
+        battle.tick();
+        assert_eq!(battle.open_trial().map(|t| t.watch), Some(Watch::Breath));
+        battle
+    }
+
+    #[test]
+    fn a_breath_is_struck_as_it_is_drawn_and_guarded_as_it_is_let_go() {
+        let b = balance();
+        let t = &b.boss_trials;
+        for heroes in [1, 3] {
+            for (strikes, guards, hit) in [
+                (true, true, 0.0),
+                (true, false, t.wide_hit),
+                (false, true, t.wide_hit_guarded),
+                (false, false, t.wide_hit),
+            ] {
+                let mut battle = breath(heroes, &b);
+                assert_eq!(token(&battle, "boss", trials::HOLD_TOKEN), None);
+                let all = ids(&battle);
+                for h in all.iter().filter(|_| strikes) {
+                    strike(&mut battle, h);
+                }
+                assert!(battle.open_trial().is_some(), "it waits for the breath to go");
+                wait(&mut battle, t.breath_draw_ticks);
+                assert_eq!(token(&battle, "boss", trials::HOLD_TOKEN).as_deref(), Some(""));
+                assert_eq!(trials::clock_on(&battle.fighters[at(&battle, "boss")].statuses), Some(1.0));
+                for h in all.iter().filter(|_| guards) {
+                    defend(&mut battle, h);
+                }
+                let events = run_out(&mut battle);
+                let answered = strikes && guards;
+                assert_eq!(said(&events, "trial_answered"), usize::from(answered));
+                assert_eq!(hp(&battle, "h0"), 1000 - (1000.0 * hit) as i32, "{strikes} {guards}");
+            }
+        }
+        assert!(t.wide_hit_guarded < t.wide_hit);
+    }
+
+    #[test]
+    fn one_hero_out_of_its_guard_spoils_a_breath_and_a_fallen_one_does_not() {
+        let b = balance();
+        let play = |fallen: bool| {
+            let mut battle = breath(3, &b);
+            for h in ["h0", "h1", "h2"] {
+                strike(&mut battle, h);
+            }
+            wait(&mut battle, b.boss_trials.breath_draw_ticks);
+            defend(&mut battle, "h0");
+            defend(&mut battle, "h1");
+            if fallen {
+                battle.fall(2);
+            }
+            said(&run_out(&mut battle), "trial_answered")
+        };
+        assert_eq!((play(false), play(true)), (0, 1));
+    }
+
+    #[test]
+    fn those_who_stand_are_asked_only_for_what_they_can_give() {
+        let b = balance();
+        for leaves in [false, true] {
+            let gone = |battle: &mut Battle, h: usize| {
+                if leaves {
+                    battle.set_away(&format!("h{h}"));
+                } else {
+                    battle.fall(h);
+                }
+            };
+            let mut battle = open("rustfang", party(3), &b);
+            for h in ["h0", "h1"] {
+                defend(&mut battle, h);
+                strike(&mut battle, h);
+            }
+            assert!(battle.open_trial().is_some());
+            gone(&mut battle, 2);
+            assert_eq!(said(&battle.tick(), "trial_answered"), 1, "plates, leaves {leaves}");
+
+            let mut battle = open("ashenleviathan", party(3), &b);
+            for _ in 0..2 {
+                let on = bare(&battle);
+                strike_at(&mut battle, "h0", &on);
+            }
+            assert!(battle.open_trial().is_some());
+            gone(&mut battle, 2);
+            assert_eq!(said(&battle.tick(), "trial_answered"), 1, "scales, leaves {leaves}");
+        }
+    }
+
+    #[test]
+    fn a_timeout_neither_starts_nor_ends_a_guard() {
+        let b = balance();
+        let mut battle = open("ironmaw", party(2), &b);
+        for (ordered, stands) in [(false, false), (true, true)] {
+            if ordered {
+                defend(&mut battle, "h0");
+            }
+            let mut res = battle.resolve_defend(0, None, true);
+            battle.trial_note_turn(0, None, &mut res);
+            assert_eq!(battle.trial.as_ref().unwrap().stance.contains(&0), stands);
+        }
     }
 
     #[test]
@@ -1455,9 +2154,6 @@ mod tests {
         let mut events = Vec::new();
         battle.trial_grip(i, &mut events);
         assert_eq!(battle.fighters[who].hp, 1000 - (1000.0 * b.boss_trials.grip_bite) as i32);
-        battle.apply_damage_reaching(i, 9000 / 2, false);
-        let events = battle.tick();
-        assert_eq!(said(&events, "trial_answered"), 1);
     }
 
     #[test]
@@ -1465,15 +2161,15 @@ mod tests {
         let b = balance();
         let mut battle = facing("miredrowned", party(1), &b);
         battle.tick();
-        let res = battle.trial_words(0, None, Vec::new());
-        battle.trial_note_turn(0, None, &res);
+        let mut res = battle.trial_words(0, None, Vec::new());
+        battle.trial_note_turn(0, None, &mut res);
         assert_eq!(battle.opened().unwrap().done, 0.0);
     }
 
     #[test]
     fn the_leviathan_turns_to_its_breath_once_hurt() {
         let b = balance();
-        for (hp, watch) in [(9000, Watch::Blows), (4000, Watch::Damage)] {
+        for (hp, watch) in [(9000, Watch::Bare), (4000, Watch::Breath)] {
             let mut battle = facing("ashenleviathan", party(2), &b);
             let i = at(&battle, "boss");
             battle.fighters[i].hp = hp;

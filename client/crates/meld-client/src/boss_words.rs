@@ -38,6 +38,12 @@ pub(crate) struct WordsInput {
     pub(crate) marked: Option<String>,
     /// In summon order.
     pub(crate) bodies: Vec<String>,
+    /// The body with its hide showing.
+    pub(crate) bare: Option<String>,
+    /// Heroes standing in the guard the move reads.
+    pub(crate) guarded: Vec<String>,
+    /// The breath is in, and held.
+    pub(crate) holding: bool,
     /// Blows needed (plates to draw). 0 = unknown.
     pub(crate) goal: u32,
     /// 0..1 in tenths, rounded down: toward answered, or for a restraint move, how badly it is failing.
@@ -328,8 +334,19 @@ struct Show {
     blow: f32,
     kick: f32,
     others: usize,
-    loose: Vec<f32>,
+    pieces: Vec<Piece>,
     turned: bool,
+    /// Eased 0 to 1: the named hero is braced; the breath is held.
+    braced: f32,
+    held: f32,
+}
+
+/// A plate or a stretch of scales, in the order they come off.
+#[derive(Clone, Copy, Default)]
+struct Piece {
+    off: bool,
+    /// `Show::age` when it last moved.
+    at: Option<f32>,
 }
 
 impl Show {
@@ -349,8 +366,10 @@ impl Show {
             since: 0.0,
             blow: 0.0,
             kick: 0.0,
-            loose: Vec::new(),
+            pieces: Vec::new(),
             turned: false,
+            braced: 0.0,
+            held: 0.0,
             input: WordsInput { phase: Phase::Open, ..input.clone() },
         }
     }
@@ -358,6 +377,10 @@ impl Show {
     fn chunks(&self) -> usize {
         let n = if self.input.goal == 0 { 5 } else { self.input.goal as usize };
         n.clamp(2, 10).min(self.line.glyphs.len())
+    }
+
+    fn bared(&self) -> usize {
+        self.pieces.iter().filter(|p| p.off).count()
     }
 
     fn lost(&self) -> Option<f32> {
@@ -380,7 +403,9 @@ impl Show {
             match now {
                 None => self.cut = Some(0.0),
                 Some(now) => {
-                    if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
+                    if now.phase == Phase::Open && now.holding && !self.input.holding {
+                        play(Cue::Hush);
+                    } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
                         self.blow = 1.0;
                         self.row.hit.into_iter().for_each(&mut play);
                     }
@@ -412,7 +437,7 @@ impl Show {
                 self.turned = true;
                 self.row.turns.into_iter().for_each(&mut play);
             }
-            if self.age >= self.row.hold {
+            if self.age >= self.row.hold && !self.input.holding {
                 self.row.bed.into_iter().for_each(&mut play);
             }
             let ease = |shown: f32, want: f32, rate: f32| shown + (want - shown) * (1.0 - (-dt * rate).exp());
@@ -420,6 +445,9 @@ impl Show {
             let ahead = self.step_of.unwrap_or(0.0) * (self.since / TICK).min(1.0);
             self.left = ease(self.left, (self.input.left - ahead).max(0.0), 8.0);
             self.progress = ease(self.progress, self.input.progress, 5.0);
+            let braced = self.input.marked.as_ref().is_some_and(|m| self.input.guarded.contains(m));
+            self.braced = ease(self.braced, f32::from(u8::from(braced)), 9.0);
+            self.held = ease(self.held, f32::from(u8::from(self.input.holding)), 7.0);
         }
         self.kick = if self.kick < self.blow { (self.kick + dt * 16.0).min(self.blow) } else { self.blow };
         let n = self.chunks();
@@ -430,8 +458,19 @@ impl Show {
             Phase::Missed => off = 0,
             Phase::Open => {}
         }
-        while self.loose.len() < off.min(n) {
-            self.loose.push(self.age);
+        self.pieces.resize(n.max(self.pieces.len()), Piece::default());
+        while self.bared() < off.min(n) {
+            let Some(next) = self.pieces.iter_mut().find(|p| !p.off) else { break };
+            *next = Piece { off: true, at: Some(self.age) };
+        }
+        // The only move whose pieces go back: the plate up longest drops first.
+        if self.row.kind == Kind::Plate && self.phase() == Phase::Open {
+            while self.bared() > off {
+                let up = self.pieces.iter_mut().filter(|p| p.off);
+                let Some(first) = up.min_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal)) else { break };
+                *first = Piece { off: false, at: Some(self.age) };
+                play(Cue::PlatesClang);
+            }
         }
     }
 
@@ -481,6 +520,8 @@ struct Stage {
     boss_quad: Option<[Vec2; 4]>,
     marked: Option<Spot>,
     bodies: Vec<Option<Spot>>,
+    bare: Option<Spot>,
+    guarded: Vec<Spot>,
 }
 
 
@@ -693,10 +734,34 @@ impl Scene<'_> {
     }
 
     /// Chunks come off out of order.
-    fn off(&self, j: usize) -> Option<f32> {
+    fn piece(&self, j: usize) -> Piece {
         let n = self.show.chunks();
         let order = (0..n).filter(|&k| (rand(k, 77), k) < (rand(j, 77), j)).count();
-        self.show.loose.get(order).map(|at| self.show.age - at)
+        self.show.pieces.get(order).copied().unwrap_or_default()
+    }
+
+    /// Seconds since it came off, if it is off.
+    fn off(&self, j: usize) -> Option<f32> {
+        let p = self.piece(j);
+        p.at.filter(|_| p.off).map(|at| self.show.age - at)
+    }
+
+    /// Seconds since it dropped back, if it has.
+    fn dropped(&self, j: usize) -> Option<f32> {
+        let p = self.piece(j);
+        p.at.filter(|_| !p.off).map(|at| self.show.age - at)
+    }
+
+    /// Steel light at the feet of whoever stands in a guard the move reads.
+    fn guards(&self, page: &mut Page) {
+        if self.show.over.is_some() {
+            return;
+        }
+        for spot in &self.stage.guarded {
+            let foot = spot.at + Vec2::Y * spot.tall * 1.05;
+            let beat = 0.80 + 0.20 * (self.t * 3.0).sin();
+            page.prop(Part::Glow, foot, Vec2::new(4.4, 1.7) * spot.tall, 0.0, [0.0; 3], Vec3::new(0.30, 0.80, 1.7), self.alpha * self.act * 0.55 * beat);
+        }
     }
 
     fn bits(&self, page: &mut Page, count: usize, stream: u32, f: impl Fn(usize, f32) -> (Vec2, f32, Vec3, f32, bool)) {
@@ -731,6 +796,7 @@ fn scene<'a>(show: &'a Show, stage: &'a Stage) -> Scene<'a> {
 fn compose(show: &Show, stage: &Stage, page: &mut Page) {
     page.quads.clear();
     let scene = scene(show, stage);
+    scene.guards(page);
     match show.row.kind {
         Kind::Thorn => thorn(&scene, page),
         Kind::Song => song(&scene, page),
@@ -952,8 +1018,37 @@ fn song(c: &Scene, page: &mut Page) {
         let at = Vec2::new(x + (u * 5.0 + k as f32).sin() * 0.3 * cap, floor - 5.0 * gap - u * 1.9 * cap);
         page.prop(Part::Note, at, Vec2::splat(0.62 * cap), (u * 4.0).sin() * 0.25, [0.0; 3], Vec3::new(1.9, 1.4, 0.55), seen * (u * PI).sin() * (1.0 - hurt * 0.9));
     }
+    taken(c, page, seen);
     ring(page, c.at, 900.0 * c.s, bad, Vec3::new(1.4, 1.05, 0.45));
     ring(page, c.at, 640.0 * c.s, show.end(Phase::Missed, 0.18, 0.8), Vec3::new(1.4, 1.05, 0.45));
+}
+
+/// The hero the song has: notes go round and round them on a thread of the stave.
+fn taken(c: &Scene, page: &mut Page, seen: f32) {
+    let Some(m) = c.stage.marked else { return };
+    let at = m.at.max(Vec2::new(0.0, c.stage.top + 22.0 * c.s));
+    let tall = m.tall;
+    let loose = smooth(c.show.end(Phase::Answered, 0.0, 0.35));
+    let beat = 0.5 + 0.5 * (c.t * 2.6).sin();
+    let gold = Vec3::new(1.9, 1.4, 0.55);
+    page.prop(Part::Glow, at, Vec2::new(3.4, 4.4) * tall, 0.0, [0.0; 3], Vec3::new(1.05, 0.45, 1.5), seen * (0.26 + 0.16 * beat) * (1.0 - loose));
+    let round = |a: f32| {
+        let wide = tall * (1.45 + 1.6 * loose);
+        at + Vec2::new(a.cos() * wide, a.sin() * wide * 0.36 + tall * 0.12 * (a * 2.0 + c.t).sin())
+    };
+    for k in 0..20 {
+        let (a, b) = (k as f32 / 20.0 * 2.0 * PI, (k + 1) as f32 / 20.0 * 2.0 * PI);
+        for drop in [-0.16, 0.16] {
+            let off = Vec2::Y * drop * tall;
+            page.stroke(round(a) + off, round(b) + off, 2.6 * c.s, true, false, gold, seen * (0.62 + 0.30 * a.sin()) * (1.0 - loose));
+        }
+    }
+    for k in 0..5 {
+        let a = c.t * 1.5 + k as f32 / 5.0 * 2.0 * PI;
+        let near = 0.65 + 0.35 * a.sin();
+        page.prop(Part::Note, round(a) - Vec2::Y * 0.2 * tall, Vec2::splat(0.75 * tall * near.max(0.45)), (a * 1.3).sin() * 0.3, [0.0; 3], gold, seen * near * (1.0 - loose));
+    }
+    ring(page, at, 300.0 * c.s, c.show.end(Phase::Answered, 0.0, 0.5), Vec3::new(1.4, 1.05, 1.6));
 }
 
 fn fire(c: &Scene, page: &mut Page) {
@@ -1248,19 +1343,29 @@ fn plates(c: &Scene, page: &mut Page) {
         let start = show.row.hold + 0.42 * j as f32 / (count - 1) as f32;
         smooth(((c.t - start) / 0.13).clamp(0.0, 1.0))
     };
+    let raised = |j: usize| {
+        let (sway, k) = ((c.t * 7.0 + j as f32 * 1.9).sin(), if j.is_multiple_of(2) { 1.0 } else { -1.0 });
+        (Vec2::new(0.0, -1.62 + 0.05 * sway) * cap, k * 0.10 + 0.02 * sway)
+    };
     let flight = |j: usize| -> (Vec2, f32, f32) {
         let up = if j.is_multiple_of(2) { -1.0 } else { 1.0 };
         let away = Vec2::new(0.0, up * 3.2) * cap * (1.0 - shut(j));
+        let (lift, tilt) = raised(j);
         match c.off(j) {
             _ if bad > 0.0 => {
                 let d = (j as f32 / (count - 1) as f32 - 0.5) * 2.0;
                 (Vec2::new(d * 6.5, swing(j, 91) * 2.6) * bad * cap, bad * swing(j, 92) * 1.6, 1.0 - smooth((bad - 0.35) / 0.65))
             }
-            Some(_) if slam > 0.0 => (Vec2::new(0.0, up * 3.2) * cap * (1.0 - slam), 0.0, 1.0),
-            None => (away, 0.0, 1.0),
+            Some(_) if slam > 0.0 => (lift * (1.0 - slam), tilt * (1.0 - slam), 1.0),
+            None => {
+                let high = c.dropped(j).map_or(0.0, |t| 1.0 - smooth(t / 0.10));
+                (away + lift * high, tilt * high, 1.0)
+            }
             Some(t) => {
+                let gone = show.over.unwrap_or(0.0).min(t);
+                let high = back((t - gone) / 0.22);
                 let v = Vec2::new(swing(j, 91) * 2.4, -2.3 - rand(j, 93));
-                (away + thrown(t, v, 7.5) * cap, t * swing(j, 92) * 4.5, 1.0 - smooth((t - 0.55) / 0.4))
+                (away + lift * high + thrown(gone, v, 7.5) * cap, tilt * high + gone * swing(j, 92) * 4.5, 1.0 - smooth((gone - 0.55) / 0.4))
             }
         }
     };
@@ -1301,14 +1406,17 @@ fn plates(c: &Scene, page: &mut Page) {
         let size = Vec2::new(x1 - x0 + 0.03 * cap, 2.05 * cap);
         let seen = c.alpha * solid * smooth((c.t - show.row.hold) / 0.05) * (1.0 - fade);
         let flash = (1.0 - smooth((c.t - show.row.hold - 0.42 * j as f32 / (count - 1) as f32 - 0.12) / 0.2)) * f32::from(u8::from(shut(j) >= 1.0));
+        let flash = flash.max(c.dropped(j).map_or(0.0, |t| smooth(t / 0.10) * (1.0 - smooth((t - 0.10) / 0.3))));
         let struck = Vec3::splat(flash.max(show.kick * 0.35).max((slam * PI).sin()) * 0.55);
         let glow = Vec3::new(0.80, 0.035, 0.005) * hot * (0.85 + 0.15 * (c.t * 26.0 + j as f32).sin());
         page.prop(Part::Plate, middle + shift, size, turn, [size.x / cap, size.y / cap, rand(j, 95)], struck + glow, seen);
-        if shut(j) >= 1.0 {
+        // A lifted plate leaves its letters on the hide under it.
+        let worn = 1.0 - c.off(j).filter(|_| slam == 0.0).map_or(0.0, |t| smooth(t / 0.15));
+        if shut(j) >= 1.0 && worn > 0.0 {
             for i in on {
                 let from = base(i);
                 let arm = (from.at - middle).rotate(Vec2::from_angle(turn));
-                page.face(c.cell(i), &Pose { at: middle + shift + arm, turn, alpha: seen * from.alpha, ..from }, [1.0, hot, rand(i, 94)]);
+                page.face(c.cell(i), &Pose { at: middle + shift + arm, turn, alpha: seen * worn * from.alpha, ..from }, [1.0, hot, rand(i, 94)]);
             }
         }
     }
@@ -1343,8 +1451,8 @@ fn jaws(c: &Scene, page: &mut Page) {
     let away = if hero.x > stage.size.x * 0.5 { -1.0 } else { 1.0 };
     let hinge = hero + Vec2::new(away * 232.0, if among { -8.0 } else { -46.0 }) * s;
     let aim = (hero - hinge).normalize_or(Vec2::X);
-    let bite = ((1.0 - show.left) - 0.85 * show.progress).clamp(0.0, 1.0);
-    let open = mix(0.50, 0.16, bite) + 0.12 * show.kick;
+    let bite = ((1.0 - show.left) * (1.0 - 0.75 * show.braced)).clamp(0.0, 1.0);
+    let open = mix(0.50, 0.16, bite) + show.braced * (0.14 + 0.34 * show.progress) + 0.12 * show.kick;
     let open = mix(mix(open, if among { 0.80 } else { 1.15 }, back(good)), 0.035, smooth(bad));
     let snap = back((c.t - show.row.hold) / 0.35);
     let open = mix(1.2, open, snap);
@@ -1574,6 +1682,10 @@ fn scales(c: &Scene, page: &mut Page) {
             page.face(c.cell(i), &pose(i), [0.0, hot, rand(i, 121)]);
         }
     }
+    if let Some(b) = c.stage.bare.filter(|_| show.over.is_none()) {
+        let beat = 0.5 + 0.5 * (c.t * 3.4).sin();
+        page.prop(Part::Glow, b.at, Vec2::splat(3.6 * b.tall), 0.0, [0.0; 3], Vec3::new(2.2, 0.62, 0.30), c.alpha * c.act * (0.30 + 0.25 * beat));
+    }
     ring(page, c.at, 1050.0 * c.s, bad, Vec3::new(3.0, 1.2, 0.35));
 }
 
@@ -1583,7 +1695,9 @@ fn breath(c: &Scene, page: &mut Page) {
     let mouth = mouth.max(Vec2::new(0.0, stage.top * 0.86));
     let (good, bad) = (show.end(Phase::Answered, 0.0, 1.0), show.end(Phase::Missed, 0.05, 0.85));
     let fade = smooth((good.max(bad) - 0.6) / 0.4);
-    let drawn = c.act * (1.0 - show.left) * (1.0 - 0.45 * show.progress);
+    let held = show.held * f32::from(u8::from(show.over.is_none()));
+    let near = smooth(1.0 - show.left);
+    let drawn = c.act * (1.0 - show.left) * (1.0 - 0.45 * show.progress) * (1.0 - show.held);
     let far = |i: usize| (c.plain(i).at - mouth).length();
     let (least, most) = (0..n).fold((f32::MAX, 0.0f32), |(a, b), i| (a.min(far(i)), b.max(far(i))));
     let gulp = 0.5 + 0.5 * (c.t * 5.0).sin();
@@ -1592,12 +1706,18 @@ fn breath(c: &Scene, page: &mut Page) {
         let u = ((drawn * 1.35 - rank * 0.62) / 0.66).clamp(0.0, 1.0);
         (u * u * (0.92 + 0.08 * gulp) - 0.22 * show.kick * u).clamp(0.0, 1.0)
     };
+    // Held, the line stands swollen and hot, straining on the spot.
+    let strain = held * mix(0.4, 1.0, near) * (1.0 - 0.6 * show.progress);
+    let puff = |i: usize, at: Vec2| {
+        let shake = Vec2::new((c.t * 41.0 + i as f32 * 2.3).sin(), (c.t * 37.0 + i as f32 * 1.7).cos()) * 0.05 * strain;
+        (Vec2::new((at.x - c.at.x) / cap * 0.16 * held, 0.0) + shake) * cap
+    };
     let pose = |i: usize| {
         let flat = c.plain(i);
         let u = swallowed(i);
         let to = mouth - flat.at;
         let dir = to.normalize_or(Vec2::NEG_Y);
-        let tug = c.act * (0.12 + 0.10 * (c.t * 9.0 + i as f32 * 1.7).sin()) * cap;
+        let tug = (1.0 - held) * c.act * (0.12 + 0.10 * (c.t * 9.0 + i as f32 * 1.7).sin()) * cap;
         let curl = to.perp() * 0.16 * (u * PI).sin();
         let at = flat.at + to * u * 0.97 + curl + dir * tug;
         let small = 1.0 - 0.72 * u;
@@ -1609,20 +1729,20 @@ fn breath(c: &Scene, page: &mut Page) {
             (thrown(good, Vec2::new(swing(i, 133) * 7.0, -3.2 - 2.0 * rand(i, 134)), 9.5) * cap, good * swing(i, 132) * 6.0)
         };
         Pose {
-            at: at + out,
-            cap: flat.cap * if bad > 0.0 { mix(0.4, 2.0, bad) } else { mix(small, 1.0, smooth(good * 2.0)) },
+            at: at + out + puff(i, flat.at),
+            cap: flat.cap * (1.0 + held * mix(0.16, 0.34, near)) * if bad > 0.0 { mix(0.4, 2.0, bad) } else { mix(small, 1.0, smooth(good * 2.0)) },
             wide: 1.0 - 0.25 * u * (1.0 - bad),
             turn: u * swing(i, 135) * 0.8 + spin,
-            lean: -dir.x.signum() * (0.10 * c.act + 0.5 * u) * (1.0 - bad.max(good)),
+            lean: -dir.x.signum() * (0.10 * c.act * (1.0 - held) + 0.5 * u) * (1.0 - bad.max(good)),
             alpha: flat.alpha * (1.0 - fade) * if show.over.is_none() { 1.0 - smooth((u - 0.93) / 0.05) * 0.8 } else { 1.0 },
             ..flat
         }
     };
-    let full = drawn * (1.0 - fade) * (1.0 - smooth(good * 3.0));
+    let full = drawn.max(held * mix(0.75, 1.15, near) * (1.0 - 0.35 * show.progress)) * (1.0 - fade) * (1.0 - smooth(good * 3.0));
     let hot = Vec3::new(2.8, 0.85, 0.18);
     page.prop(Part::Glow, mouth, Vec2::splat(mix(60.0, 250.0, full) * c.s * (0.94 + 0.10 * gulp)), 0.0, [0.0; 3], hot, c.alpha * full * 0.95);
     if show.over.is_none() {
-        for k in 0..16 {
+        for k in 0..if held > 0.5 { 0 } else { 16 } {
             let u = ((c.t * 1.1 + rand(k, 136)) / 1.0).fract();
             let a = c.at + Vec2::new(swing(k, 137) * c.half() * 1.15, swing(k, 138) * 1.6 * cap);
             let v = u * u;
@@ -1648,7 +1768,7 @@ fn breath(c: &Scene, page: &mut Page) {
         });
     }
     for i in 0..n {
-        page.face(c.cell(i), &pose(i), [(swallowed(i) * 0.9).max(smooth(bad * 5.0)) * (1.0 - smooth(good * 3.0)), smooth(good * 2.0), 0.0]);
+        page.face(c.cell(i), &pose(i), [(swallowed(i) * 0.9).max(held * mix(0.45, 0.95, near)).max(smooth(bad * 5.0)) * (1.0 - smooth(good * 3.0)), smooth(good * 2.0), 0.0]);
     }
     ring(page, mouth, 1300.0 * c.s, bad, hot);
 }
@@ -1740,6 +1860,8 @@ pub(crate) struct Moment {
     pub(crate) left: f32,
     pub(crate) progress: f32,
     pub(crate) kick: f32,
+    pub(crate) braced: f32,
+    pub(crate) held: f32,
     pub(crate) phase: Phase,
     /// Seconds since the verdict, or since the move vanished without one.
     pub(crate) over: Option<f32>,
@@ -1759,6 +1881,8 @@ impl BossWords {
             left: show.left,
             progress: show.progress,
             kick: show.kick,
+            braced: show.braced,
+            held: show.held,
             phase: show.phase(),
             over: show.over,
             cut: show.cut,
@@ -1969,6 +2093,8 @@ pub(crate) fn drive_boss_words(
         boss_quad: boss.map(|b| b.1),
         marked: input.marked.as_deref().and_then(on_screen).map(|m| m.0),
         bodies: input.bodies.iter().map(|b| on_screen(b).map(|b| b.0)).collect(),
+        bare: input.bare.as_deref().and_then(on_screen).map(|b| b.0),
+        guarded: input.guarded.iter().filter_map(|g| on_screen(g).map(|g| g.0)).collect(),
     };
     words.placed = Some((size, stage.boss.map(|b| b.at), stage.marked.map(|m| m.at)));
     compose(show, &stage, &mut words.page);
@@ -1998,27 +2124,37 @@ pub(crate) fn reset_boss_words(mut words: ResMut<BossWords>) {
 
 pub(crate) const HEADSTONE: &str = "Headstone";
 pub(crate) const SHADE: &str = "Shade";
+pub(crate) const SCALE: &str = "Scale";
 /// Seconds; the length of the grinding cue.
 const RISE: f32 = 1.9;
+const SPRUNG: f32 = 0.7;
 
-/// `None` is an ordinary creature. Headstones come from `client/scripts/make_headstone.py`.
+/// `None` is an ordinary creature. Headstones and scales come from `client/scripts/make_headstone.py`
+/// and `make_scale.py`.
 pub(crate) fn summoned_look(
     wa: &crate::world_render::WorldAssets,
     name: &str,
 ) -> Option<(crate::hd2d::CharacterFrames, Color, f32)> {
     match name {
-        HEADSTONE => Some((stone_frames(&wa.server, 0), Color::WHITE, 0.92)),
+        HEADSTONE => Some((still_frames(&wa.server, STONES[0]), Color::WHITE, 0.92)),
+        SCALE => Some((still_frames(&wa.server, SHUT), Color::WHITE, 0.92)),
         SHADE => Some((wa.boss_frames("gloamhound")?, Color::srgb(0.20, 0.12, 0.36), 0.95)),
         _ => None,
     }
 }
 
-fn stone_frames(assets: &AssetServer, stage: usize) -> crate::hd2d::CharacterFrames {
-    let image: Handle<Image> = assets.load(format!("fx/words/headstone_{stage}.png"));
+const STONES: [&str; 4] =
+    ["fx/words/headstone_0.png", "fx/words/headstone_1.png", "fx/words/headstone_2.png", "fx/words/headstone_3.png"];
+const SHUT: &str = "fx/words/scale_shut.png";
+const BARE: &str = "fx/words/scale_bare.png";
+
+fn still_frames(assets: &AssetServer, path: &'static str) -> crate::hd2d::CharacterFrames {
+    let image: Handle<Image> = assets.load(path);
     crate::hd2d::CharacterFrames {
         idle: std::array::from_fn(|_| image.clone()),
         walk: std::array::from_fn(|_| Vec::new()),
         clips: HashMap::new(),
+        glow: None,
     }
 }
 
@@ -2031,7 +2167,7 @@ fn stone_stage(hp: i32, max: i32) -> usize {
     }
 }
 
-pub(crate) fn tend_headstones(
+pub(crate) fn tend_bodies(
     time: Res<Time>,
     battle: Res<BattleData>,
     assets: Res<AssetServer>,
@@ -2040,28 +2176,33 @@ pub(crate) fn tend_headstones(
         (Entity, &crate::battle::BattleActor, &mut Transform, &mut crate::hd2d::CharSprite),
         Without<crate::battle::Dissolving>,
     >,
-    mut worn: Local<HashMap<Entity, usize>>,
+    mut worn: Local<HashMap<Entity, &'static str>>,
 ) {
-    if !battle.combatants.iter().any(|c| c.name == HEADSTONE) {
+    let ours = |c: &&meld_client::net::CombatantView| c.name == HEADSTONE || c.name == SCALE;
+    if !battle.combatants.iter().any(|c| ours(&c)) {
         worn.clear();
         return;
     }
     let held = words.held;
     for (e, actor, mut tf, mut sprite) in &mut stones {
-        let Some(c) = battle.view(&actor.id).filter(|c| c.name == HEADSTONE) else { continue };
+        let Some(c) = battle.view(&actor.id).filter(ours) else { continue };
         let age = words.risen.entry(actor.id.clone()).or_insert(0.0);
         if !held {
             *age += time.delta_secs();
         }
-        let u = (*age / RISE).clamp(0.0, 1.0);
+        let u = (*age / if c.name == SCALE { SPRUNG } else { RISE }).clamp(0.0, 1.0);
         let up = smooth(u) + (u * PI * 7.0).sin() * 0.018 * (1.0 - u);
         let y = -2.35 * (1.0 - up);
         if tf.translation.y != y {
             tf.translation.y = y;
         }
-        let stage = stone_stage(c.hp, c.max_hp);
-        if worn.insert(e, stage).unwrap_or(0) != stage {
-            sprite.frames = stone_frames(&assets, stage);
+        let (first, now) = if c.name == SCALE {
+            (SHUT, if c.statuses.iter().any(|s| s == meld_proto::trials::BARE_TOKEN) { BARE } else { SHUT })
+        } else {
+            (STONES[0], STONES[stone_stage(c.hp, c.max_hp)])
+        };
+        if worn.insert(e, now).unwrap_or(first) != now {
+            sprite.frames = still_frames(&assets, now);
         }
     }
 }
@@ -2080,6 +2221,8 @@ mod tests {
             boss_quad: Some([Vec2::new(l, t), Vec2::new(r, t), Vec2::new(r, b), Vec2::new(l, b)]),
             marked: Some(at(0.62, 0.7, 0.07)),
             bodies: vec![Some(at(0.2, 0.25, 0.07)), Some(at(0.6, 0.25, 0.07))],
+            bare: Some(at(0.6, 0.25, 0.07)),
+            guarded: vec![at(0.62, 0.7, 0.07), at(0.4, 0.7, 0.07)],
         }
     }
 
@@ -2190,7 +2333,7 @@ mod tests {
 
     #[test]
     fn every_frame_fits_the_page_at_every_size_and_with_nobody_to_look_at() {
-        let empty = |w, h| Stage { boss: None, boss_quad: None, marked: None, bodies: vec![], ..stage(w, h) };
+        let empty = |w, h| Stage { boss: None, boss_quad: None, marked: None, bodies: vec![], bare: None, guarded: vec![], ..stage(w, h) };
         for stage in [stage(1280.0, 800.0), stage(3440.0, 1440.0), stage(900.0, 1200.0), empty(1280.0, 800.0)] {
             for row in ROWS {
                 for end in [Phase::Answered, Phase::Missed] {
@@ -2240,7 +2383,7 @@ mod tests {
         for row in ROWS.iter().filter(|r| !matches!(r.kind, Kind::Thorn | Kind::Jaw | Kind::Breath)) {
             play(row, Phase::Missed, &stage, |show, page| {
                 // A plate knocked off falls where it likes.
-                if show.age > row.hold + 0.8 && show.phase() == Phase::Open && show.loose.is_empty() {
+                if show.age > row.hold + 0.8 && show.phase() == Phase::Open && show.bared() == 0 {
                     for q in letters(page) {
                         for p in q.p {
                             assert!(p.y > stage.top - 12.0 && p.y < 800.0 * 0.62, "{} has a letter at {p} at {}", row.boss, show.age);
@@ -2306,7 +2449,7 @@ mod tests {
             (0..3).for_each(|_| show.step(1.0 / 30.0, Some(&WordsInput { progress, ..input(row) }), |_| {}));
             assert!(show.kick > 0.6);
         }
-        assert_eq!((show.chunks(), show.loose.len()), (5, 3));
+        assert_eq!((show.chunks(), show.bared()), (5, 3));
         let row = row_of("miredrowned", 0).unwrap();
         let level = |progress| {
             let mut show = Show::new(row, &WordsInput { left: 0.4, progress, ..input(row) }, "you", 0);
@@ -2314,6 +2457,72 @@ mod tests {
             water_level(&scene(&show, &stage(1280.0, 800.0)))
         };
         assert!(level(0.8) > level(0.0) + 15.0);
+    }
+
+    fn after(show: &mut Show, secs: f32, now: &WordsInput) -> Vec<Cue> {
+        let mut cues = vec![];
+        (0..(secs * 30.0) as u32).for_each(|_| show.step(1.0 / 30.0, Some(now), |c| cues.push(c)));
+        cues
+    }
+
+    fn drawn(show: &Show, part: Part) -> Vec<Quad> {
+        let mut page = Page::default();
+        compose(show, &stage(1280.0, 800.0), &mut page);
+        page.quads.iter().filter(|q| q.tag[0] == part as u8 as f32 && q.color[3] > 0.02).copied().collect()
+    }
+
+    #[test]
+    fn a_plate_hangs_open_and_the_first_one_up_is_the_first_to_drop() {
+        let row = row_of("rustfang", 0).unwrap();
+        let at = |progress| WordsInput { goal: 4, progress, ..input(row) };
+        let mut show = Show::new(row, &at(0.0), "you", 0);
+        after(&mut show, 3.0, &at(0.0));
+        let tops = |show: &Show| drawn(show, Part::Plate).iter().map(|q| q.p[0].y.min(q.p[1].y)).collect::<Vec<_>>();
+        let line = tops(&show)[0];
+        let high = |show: &Show| tops(show).iter().filter(|y| **y < line - 30.0).count();
+        after(&mut show, 1.0, &at(0.25));
+        after(&mut show, 1.0, &at(0.5));
+        assert_eq!((high(&show), tops(&show).len()), (2, 4), "a lifted plate left the line");
+        let first = show.pieces[0].at;
+        assert!(after(&mut show, 1.0, &at(0.25)).contains(&Cue::PlatesClang), "it dropped in silence");
+        assert_eq!(high(&show), 1);
+        assert!(!show.pieces[0].off && show.pieces[1].off && show.pieces[0].at > first);
+    }
+
+    #[test]
+    fn the_jaws_give_only_while_the_hero_in_them_is_braced() {
+        let row = row_of("ironmaw", 0).unwrap();
+        let gape = |braced: bool, progress| {
+            let guarded = if braced { vec!["h".to_string()] } else { vec![] };
+            let now = WordsInput { left: 0.4, progress, guarded, ..input(row) };
+            let mut show = Show::new(row, &now, "you", 0);
+            after(&mut show, 4.0, &now);
+            let teeth = drawn(&show, Part::Tooth);
+            let y = |q: &Quad| q.p.iter().map(|p| p.y).sum::<f32>() / 4.0;
+            let (least, most) = teeth.iter().map(y).fold((f32::MAX, 0.0f32), |(a, b), v| (a.min(v), b.max(v)));
+            most - least
+        };
+        assert!(gape(true, 0.0) > gape(false, 0.0) + 20.0);
+        assert!(gape(true, 0.6) > gape(true, 0.0) + 20.0);
+        assert!((gape(false, 0.6) - gape(false, 0.0)).abs() < 5.0, "they opened with nobody braced");
+    }
+
+    #[test]
+    fn a_held_breath_is_not_a_drawn_one() {
+        let row = row_of("ashenleviathan", 1).unwrap();
+        let (draw, hold) = (WordsInput { left: 0.2, ..input(row) }, WordsInput { left: 1.0, holding: true, ..input(row) });
+        let mut show = Show::new(row, &draw, "you", 0);
+        assert!(after(&mut show, 4.0, &draw).contains(&Cue::BreathIn));
+        let (streaks, small) = (drawn(&show, Part::Strip).len(), letters_wide(&show));
+        let cues = after(&mut show, 2.0, &hold);
+        assert_eq!(cues.iter().filter(|c| **c == Cue::Hush).count(), 1, "it turns with one sound");
+        assert!(!cues.contains(&Cue::BreathIn), "still drawing");
+        assert!(streaks > 0 && drawn(&show, Part::Strip).is_empty());
+        assert!(letters_wide(&show) > small * 1.5);
+    }
+
+    fn letters_wide(show: &Show) -> f32 {
+        drawn(show, Part::Face).iter().map(|q| q.p[0].distance(q.p[1])).sum()
     }
 
     #[test]
@@ -2347,7 +2556,7 @@ mod tests {
             for blow in 0..goal {
                 let progress = (blow as f32 / goal as f32 * 10.0 + 1e-3).floor() / 10.0;
                 show.step(0.02, Some(&WordsInput { goal, progress, ..input(row) }), |_| {});
-                assert_eq!(show.loose.len(), blow as usize, "{blow} of {goal}");
+                assert_eq!(show.bared(), blow as usize, "{blow} of {goal}");
             }
         }
     }
@@ -2362,7 +2571,7 @@ mod tests {
             for end in [Phase::Missed, Phase::Answered] {
                 let mut seen = 0;
                 play(row, end, &stage(1280.0, 800.0), |show, page| {
-                    if show.phase() == Phase::Open && show.loose.is_empty() {
+                    if show.phase() == Phase::Open && show.bared() == 0 {
                         whole = whole.max(covers(page));
                     }
                     let Some(over) = show.over else { return };

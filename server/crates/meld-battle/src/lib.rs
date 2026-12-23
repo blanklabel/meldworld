@@ -2071,9 +2071,22 @@ impl Battle {
                 };
                 prepend_effects(&mut res, upkeep);
                 self.fighters[i].awaiting = false;
-                self.trial_note_turn(i, None, &res);
+                self.trial_note_turn(i, None, &mut res);
                 events.push(Event::Resolved(self.stamped(res)));
                 self.check_terminal(&mut events);
+                continue;
+            }
+            if self.trial_taken(i) {
+                let upkeep = self.start_of_turn(i);
+                if !self.fighters[i].alive {
+                    events.push(Event::Resolved(self.upkeep_only(i, upkeep)));
+                    self.check_terminal(&mut events);
+                    continue;
+                }
+                let mut res = self.skipped_turn(i, "taken");
+                prepend_effects(&mut res, upkeep);
+                self.fighters[i].awaiting = false;
+                events.push(Event::Resolved(self.stamped(res)));
                 continue;
             }
             if is_player {
@@ -2102,7 +2115,7 @@ impl Battle {
                         self.resolve_defend(i, None, true)
                     };
                     prepend_effects(&mut res, upkeep);
-                    self.trial_note_turn(i, None, &res);
+                    self.trial_note_turn(i, None, &mut res);
                     events.push(Event::Resolved(self.stamped(res)));
                     self.check_terminal(&mut events);
                 }
@@ -2267,8 +2280,35 @@ impl Battle {
             _ => None,
         };
         self.active_actor = Some(i);
-        let mut res = if is_psyker && action != BattleActionKind::Flee {
-            self.resolve_psyker(i, skill_kind.as_deref(), target, Some(action_id), false)
+        let order = trial::Order {
+            action,
+            skill: skill_kind.as_deref(),
+            item: item_id.as_deref(),
+            target,
+        };
+        let wakes = self.trial_wakes(i, &order).filter(|_| !scrambled);
+        if wakes.is_some() {
+            self.active_skill = None;
+        }
+        let mut res = if let Some(friend) = wakes {
+            let mut res = if is_psyker {
+                self.resolve_psyker(i, None, None, Some(action_id), false)
+            } else {
+                self.fighters[i].defending = false;
+                self.reset_gauge(i);
+                let banked = self.gain_adrenaline(i);
+                self.resolution(i, BattleActionKind::Attack, Some(action_id), banked)
+            };
+            res.effects.extend(self.trial_wake(friend));
+            self.last_damage_type = Some(self.fighters[i].basic_attack_type);
+            res
+        } else if is_psyker && action != BattleActionKind::Flee {
+            let res = self.resolve_psyker(i, skill_kind.as_deref(), target, Some(action_id), false);
+            if action == BattleActionKind::Defend {
+                self.fighters[i].defending = true;
+                self.fighters[i].braced = true;
+            }
+            res
         } else {
             match action {
                 BattleActionKind::Attack => match target {
@@ -2309,13 +2349,7 @@ impl Battle {
         self.active_actor = None;
         // Prepend the upkeep effects so the client sees Regen/Barrier before the action.
         prepend_effects(&mut res, upkeep);
-        let order = trial::Order {
-            action,
-            skill: skill_kind.as_deref(),
-            item: item_id.as_deref(),
-            target,
-        };
-        self.trial_note_turn(i, (!scrambled).then_some(order), &res);
+        self.trial_note_turn(i, (!scrambled).then_some(order), &mut res);
         let fled = res.flee_success == Some(true);
         events.push(Event::Resolved(self.stamped(res)));
         // A resolver may have reported something only the server can settle (a
@@ -2553,6 +2587,9 @@ impl Battle {
         skill_kind: Option<&str>,
         target: Option<&str>,
     ) -> Result<(), Reject> {
+        if self.trial_taken(i) && action != BattleActionKind::Flee {
+            return Err(Reject::InvalidState("Lost in the song."));
+        }
         if action == BattleActionKind::Attack && target.is_none() {
             return Err(Reject::ValidationError("attack requires target_ids"));
         }
@@ -5443,6 +5480,8 @@ impl Battle {
                         }
                         let f = &mut self.fighters[t];
                         f.gauge = (f.gauge + delta).clamp(0.0, 1.0);
+                        // Left waiting on a part-full gauge it could neither act nor fill it.
+                        f.awaiting &= f.gauge >= 1.0;
                         effects.push(ResolvedEffect {
                             target_id: f.combatant_id.clone(),
                             kind: EffectKind::StatusApplied,
@@ -11241,6 +11280,33 @@ mod tests {
             .effects
             .iter()
             .any(|e| matches!(e.kind, EffectKind::Damage) && e.amount.unwrap_or(0) > 0));
+    }
+
+    #[test]
+    fn a_hero_drained_while_it_waits_for_its_order_gets_its_turn_back() {
+        let b = balance();
+        let mut m = monster("m1", 5000, 300);
+        let drain = meld_proto::abilities::AbilityEffect {
+            effect_kind: AbilityEffectKind::AtbManipulation,
+            ..dmg_effect(-0.3, DamageType::Mind)
+        };
+        m.abilities = vec![spec_ability(0, vec![drain])];
+        m.abilities[0].cooldown_ticks = 10_000;
+        let mut battle =
+            Battle::new("b".into(), EncounterClass::Standard, vec![player("a", 100)], vec![m], &b, 42);
+        battle.skip_opening();
+        battle.fighters[0].gauge = 1.0;
+        battle.tick();
+        assert!(battle.awaiting_turn("a"));
+        battle.fighters[1].gauge = 1.0;
+        battle.tick();
+        assert!(!battle.awaiting_turn("a"), "nothing was drained");
+        let back = (0..200).any(|_| {
+            battle.fighters[1].gauge = 0.0;
+            battle.tick();
+            battle.awaiting_turn("a")
+        });
+        assert!(back, "it never charges again");
     }
 
     #[test]

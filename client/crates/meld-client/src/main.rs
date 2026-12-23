@@ -25,6 +25,7 @@ use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamp
 // `Affine2` (was: ground uv_transform) is now referenced fully-qualified in apply_sky.
 
 use meld_client::glass;
+use meld_client::glow;
 use bevy::ui_widgets::Button;
 use meld_client::hd2d::{self};
 use meld_client::net;
@@ -54,6 +55,8 @@ mod delve_shop; // DG-33: a delve shop floor's vendor
 mod delve_air; // DG-53: dust, embers and each theme's motes
 mod delve_grime; // DG-53: webs, growth, cracks and bones
 mod delve_arena; // DG-54: the room a fight in a delve happens in
+mod light_beams; // DG-61: rays round torches, and shafts through cracks overhead
+mod living_light; // DG-61: lamps that waver, and creatures that light themselves
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
@@ -71,6 +74,7 @@ mod perf; // frame-time percentiles by scene, under MELD_FPS
 mod overworld; // movement/camera, sprite reconciler, terrain, followers, minimap
 mod ring_digits; // the HP number, printed onto the feet ring itself as forward decals
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
+mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod screens; // Join, co-op Lobby, Ended summary
 mod trapped_room;
@@ -388,6 +392,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
+        .add_plugins((soft_focus::plugin, living_light::plugin, light_beams::plugin))
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -1105,7 +1110,7 @@ fn main() {
             (
                 mocks::mock_boss_words,
                 trial_feed::feed_boss_words,
-                boss_words::tend_headstones,
+                boss_words::tend_bodies,
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
                 mocks::mock_ability,
@@ -3083,9 +3088,20 @@ fn menu_entries(
         enabled: true,
         adrenaline_cost: None,
     };
+    // ⚠️ DEFEND BUYS TEMPO TOO, and nothing said so. The row halves the next blow
+    // AND braces the hero — its gauge fills faster until its own next turn — which
+    // is what makes guarding a play rather than the thing you press when you have
+    // given up. No magnitudes: both live in `[battle]` and this workspace has no
+    // balance loader (a registry ability rides its numbers over on `run.party`;
+    // Defend is a menu row, not a registry ability).
+    let guard = MenuEntry {
+        tooltip: "Guard: halve the next blow, and charge faster until your next turn.".to_string(),
+        ..e("Defend", EntryAction::Defend)
+    };
     match level {
         MenuLevel::Root if class == "psyker" => vec![
             e("Focus", EntryAction::OpenManifest),
+            guard,
             e("Revoke", EntryAction::OpenRevoke),
             e("Hold", EntryAction::Hold),
             e("Flee", EntryAction::Flee),
@@ -3096,20 +3112,7 @@ fn menu_entries(
         // 4 Flee, and a test in `battle_radial` holds the arc to covering exactly these.
         MenuLevel::Root => vec![
             e("Attack", EntryAction::Attack),
-            // ⚠️ DEFEND BUYS TEMPO TOO, and nothing said so. The row halves the next blow
-            // AND braces the hero — its gauge fills faster until its own next turn — which
-            // is what makes guarding a play rather than the thing you press when you have
-            // given up. No magnitudes: both live in `[battle]` and this workspace has no
-            // balance loader (a registry ability rides its numbers over on `run.party`;
-            // Defend is a menu row, not a registry ability).
-            MenuEntry {
-                label: "Defend".to_string(),
-                action: EntryAction::Defend,
-                tooltip: "Guard: halve the next blow, and charge faster until your next turn."
-                    .to_string(),
-                enabled: true,
-                adrenaline_cost: None,
-            },
+            guard,
             e("Item", EntryAction::OpenItems),
             e("Skill", EntryAction::OpenSkills),
             e("Flee", EntryAction::Flee),
@@ -3611,6 +3614,59 @@ mod tests {
         let allies: Vec<String> = valid_targets(&b, Side::Ally).into_iter().map(|(_, id)| id).collect();
         // The joined co-op hero "ally" (absent from your_ids) is still targetable.
         assert_eq!(allies, vec!["h1", "h2", "ally"], "all living player combatants");
+    }
+
+    #[test]
+    fn a_broken_body_gives_up_its_place_once_it_is_gone() {
+        let mut b = battle();
+        b.combatants[0].hp = 0;
+        b.combatants[4].hp = 0;
+        let placed = |dissolving: &[&str]| {
+            let going = dissolving.iter().copied().collect();
+            b.combatants.iter().filter(|c| crate::battle::in_the_arena(c, &going)).map(|c| c.id.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(placed(&["m2"]), ["h1", "h2", "ally", "m1", "m2"]);
+        assert_eq!(placed(&[]), ["h1", "h2", "ally", "m1"]);
+    }
+
+    fn sung_to(b: &mut BattleData, who: usize) {
+        b.combatants[3].statuses.extend(["boss:choirmother".into(), "trial:wake".into()]);
+        b.combatants[who].statuses.push(meld_proto::trials::MARK_TOKEN.into());
+    }
+
+    #[test]
+    fn a_blow_can_be_aimed_at_a_taken_ally_and_nothing_else_about_aiming_changes() {
+        let ids = |b: &BattleData, h: &str| -> Vec<String> {
+            crate::battle::targets_for(b, h, Side::Enemy).into_iter().map(|(_, id)| id).collect()
+        };
+        let mut b = battle();
+        let plain = ids(&b, "h1");
+        let aims = |b: &BattleData| [QueuedKind::Attack, QueuedKind::Focus("cast", "gravity_well"), QueuedKind::Skill("transfuse")].map(|k| default_target(b, k));
+        let usual = aims(&b);
+        b.combatants[1].statuses.push(meld_proto::trials::MARK_TOKEN.into());
+        assert_eq!(ids(&b, "h1"), plain, "a mark that is no song opened a friend to blows");
+        b.combatants[1].statuses.pop();
+        sung_to(&mut b, 1);
+        assert_eq!(ids(&b, "h1"), ["m1", "m2", "h2"]);
+        assert_eq!(ids(&b, "h2"), plain, "it may not strike itself");
+        assert_eq!(aims(&b), usual, "auto-battle aims somewhere new");
+
+        // With one enemy the blow used to need no aiming.
+        b.combatants.remove(4);
+        let (mut menu, mut tour) = (BattleMenu::default(), TutorialRun::default());
+        b.active = Some("h1".into());
+        crate::battle::begin_order(&mut b, &mut menu, "h1", QueuedKind::Attack, &mut tour);
+        assert_eq!((menu.level, menu.cursor), (MenuLevel::Target, 0));
+        assert_eq!(menu.rows.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(), ["m1", "h2"]);
+        crate::battle::select_entry(1, &mut menu, &mut b, "explorer", &[], &PartyRoster::default(), &mut tour);
+        assert_eq!(told(&b, "h1"), (QueuedKind::Attack, Some("h2".into())));
+    }
+
+    #[test]
+    fn a_psyker_can_guard() {
+        let rows = menu_entries(MenuLevel::Root, "psyker", 1, &[], &[], &[], &PartyRoster::default(), 0);
+        assert!(rows.iter().any(|r| matches!(r.action, EntryAction::Defend) && r.enabled));
+        assert!(rows.iter().any(|r| matches!(r.action, EntryAction::Hold)));
     }
 
     #[test]

@@ -146,6 +146,10 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 - **Walls stand tall where they hide nothing** (DG-51). A wall with explored floor behind it, as the camera looks, is drawn knee high, so a room or a wide passage never hides the party behind the wall in front of it. Any other wall stands above head height. It is worked out again as the camera or the party moves, and it is drawing only: what blocks a hero never changes.
 - **Nothing shows beyond a floor's outer walls** but the dark.
 - **A delve is lit from inside.** The hour above does not reach it: the light falls at one angle, dimmer than an overworld dungeon's, and every carried lamp burns as it does at night (`dungeon_dark` in the client's `BattleFeel`, in fights too, where the rest of the light stays up so the creatures can be read). A party with no Explorer still carries a small lantern; an Explorer's reaches further. Torches hang at even spacing along the walls, in the same places every visit, and the nearest few the party can see throw light.
+- **Carried light moves** (DG-61). Underground every hero's lamp wavers like a flame, on the map and in a fight. The lamp of the hero you walk as swings as they walk and is the only one that casts shadows; the rest of the group, and other players, carry a small one each. Little other light reaches a floor, so it is brightest round the party and dims toward the edge of sight. What the server sends never depends on any of this.
+- **Some creatures burn from inside** (DG-61): flames, sparks, slime, blooms, the cracks in a golem. Those pixels of their own art glow in the dark and the brighter ones light the floor round them, so they can be seen before a lamp reaches them. Which kinds, and which of their colours, is one table (`glow::GLOWS`). A kind that is not in it stays dark until light finds it.
+- **Light shows in the air** (DG-61): rays round every torch, breathing with its flame, and shafts falling through cracks overhead, in the same places every visit and only where the party can see now. The room a fight happens in has both.
+- **The top and bottom of the picture go soft** in a delve (DG-61), and everything standing there stays sharp: heroes, creatures, health rings, words. `MELD_FEEL="soft_focus=0,light_beams=0"` turns the blur and the beams off.
 - **Each theme has its own light, stone and flame colour**, from one table (`delve_walls::look_of`) that covers every biome.
 - **A fight in a delve happens in a room of the same place** (DG-54): walls and torches in the theme's stone and fire round both lines, its dust and motes in the air, and webs, growth, cracks, bones and rubble that differ from fight to fight. The room is drawing only. It is as wide as the longest rank of creatures needs, widens if more arrive, and shows black rock past its walls however far the camera pulls back. Bones lie by the walls, clear of where bodies stand.
 - **Some of a delve's floor traps rig the whole room** (DG-55, DG-59). The kind of trap says which room: an **acid** pool is Acid Mist, a **dart** plate is Poison Darts, a burning **rune** is the Furnace and a **snare** is the Crushing Walls. Thorns and pits rig nothing. Each trap that can has rigged its room with chance `[rooms] rigged_chance`; the draw comes from the descent's seed.
@@ -186,6 +190,10 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 | Geared by ten runs, answering them (96 runs) | 100 | 97 | 91 | 86 | 78 | 72 | 58 | 53 | 38 | 28 |
 
 The party matters: geared, the one with a Psyker finished 12% of its runs and the other two 34-37%.
+
+DG-56's boss moves changed no boss's size. Played again with them and the acid mist, before the other
+trapped rooms (180 ungeared runs, 90 geared), 41% and 85% cleared the third floor, 24% and 74% the fifth,
+and 5% and 35% finished.
 
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors and leave with a party:
 
