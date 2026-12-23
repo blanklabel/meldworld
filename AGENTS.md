@@ -1308,6 +1308,10 @@ layer (a no-op while `emissive` stays BLACK, which is the default), so a glow MO
 art by construction rather than by a caller remembering; and the battle glow is gated on
 `PlayerGlowSprite`, because what lights a creature is the party's lamps — chiefly the
 Explorer's, the one with the reach to cross the arena — and not itself.
+A creature that burns from inside is the one exception (`glow::GLOWS`, DG-61): its emissive
+layer is a MASK of its own art, black wherever the art does not burn, built the first time a
+frame is shown. Add a kind there; `something_burns_in_every_kind_that_should_and_never_all_of_it`
+refuses a row that lights most of the body.
 
 **SPRITE BILLBOARDS CAST REAL SUN SHADOWS, AND THE REASON THEY DIDN'T WAS STALE.** #88
 tagged every billboard `NotShadowCaster` because a camera-facing quad's shadow was seen to

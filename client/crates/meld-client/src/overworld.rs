@@ -2958,8 +2958,10 @@ pub(crate) fn spawn_player_avatar(
                     },
                     // Head height, matching the battle lamps: below the face, a point
                     // light leaves every head darker than the chest beneath it.
-                    Transform::from_xyz(0.0, 2.7, 0.0),
+                    Transform::from_translation(LAMP_HANGS),
                 ));
+            } else {
+                p.spawn(crate::living_light::hand_lamp(crate::living_light::phase_of(id)));
             }
         });
 }
@@ -2967,7 +2969,7 @@ pub(crate) fn spawn_player_avatar(
 /// Spawn a boss as an animated, camera-facing [`CharSprite`] (its authored
 /// 8-direction idle/walk frames, driven by [`hd2d::animate_chars`]) instead of a
 /// single static billboard — so a dungeon boss breathes and turns like a hero. A
-/// bigger `scale` makes it loom; no lamp/glow (that's the local player's).
+/// bigger `scale` makes it loom; its only light is what burns in its own body.
 #[allow(clippy::too_many_arguments)]
 /// How big a pack member draws on the OVERWORLD. The battle arena has the same rule in
 /// `battle::pack_scale`, but reads it off the combatant `statuses` (`pack:leader`); out
@@ -3010,6 +3012,10 @@ pub(crate) fn spawn_boss_char(
                     .with_scale(Vec3::splat(scale)),
                 hd2d::Billboard,
             ));
+            let tall = scale * hd2d::SPRITE_QUAD_HEIGHT * 0.5;
+            if let Some(light) = crate::living_light::body_light(frames.glow, crate::living_light::phase_of(id), tall) {
+                p.spawn(light);
+            }
             p.spawn((
                 Mesh3d(wa.shadow_mesh.clone()),
                 MeshMaterial3d(wa.shadow_mat.clone()),
@@ -3022,7 +3028,7 @@ pub(crate) fn spawn_boss_char(
 }
 
 /// Spawn one trailing party-member avatar (cosmetic; see [`sync_party_followers`]).
-/// Lighter than the lead: a movement-animated billboard + shadow, no lamp/glow.
+/// Lighter than the lead: a movement-animated billboard, a shadow and a small lamp.
 pub(crate) fn spawn_follower(
     commands: &mut Commands,
     mats: &mut Assets<StandardMaterial>,
@@ -3051,6 +3057,7 @@ pub(crate) fn spawn_follower(
                 hd2d::HeroBillboard,
                 PlayerGlowSprite, // stay visible at night like the lead
             ));
+            p.spawn(crate::living_light::hand_lamp(slot as f32 * 0.31));
             p.spawn((
                 Mesh3d(wa.shadow_mesh.clone()),
                 MeshMaterial3d(wa.shadow_mat.clone()),
@@ -3187,6 +3194,7 @@ pub(crate) fn sync_party_followers(
 /// Marks the point light carried by the local avatar (Explorer "Predator's Eye").
 #[derive(Component)]
 pub(crate) struct ExplorerLamp;
+const LAMP_HANGS: Vec3 = Vec3::new(0.0, 2.7, 0.0);
 /// Marks a PLAYER-CHARACTER sprite billboard (overworld local hero + every battle
 /// hero) so its material self-illuminates at night — a co-located point light
 /// can't light the billboard it sits inside, so player sprites would otherwise go
@@ -3423,14 +3431,24 @@ pub(crate) fn update_explorer_lamp(
     sky: Res<Sky>,
     dungeon: Res<world_render::DungeonSceneRes>,
     feel: Res<BattleFeel>,
-    mut q: Query<&mut PointLight, With<ExplorerLamp>>,
+    time: Res<Time>,
+    bearers: Query<&CharSprite>,
+    mut stride: Local<f32>,
+    mut q: Query<(&mut PointLight, &mut Transform, &ChildOf), With<ExplorerLamp>>,
 ) {
     const DELVE_LANTERN: f32 = 90_000.0;
     let least = if dungeon.active && dungeon.delve { DELVE_LANTERN } else { 0.0 };
     let glow = perks.0.explorer_glow.max(least);
     let night = crate::delve_walls::darkness(sky.day, &dungeon, feel.dungeon_dark);
-    for mut light in &mut q {
+    let t = time.elapsed_secs();
+    for (mut light, mut tf, bearer) in &mut q {
         light.intensity = glow * night;
+        if dungeon.active {
+            light.intensity *= crate::delve_walls::flicker(t, 0.0);
+        }
+        let walking = dungeon.active && bearers.get(bearer.parent()).is_ok_and(|c| c.still < 0.2);
+        *stride += (f32::from(walking) - *stride) * (1.0 - (-time.delta_secs() * 5.0).exp());
+        tf.translation = LAMP_HANGS + crate::living_light::swing(t, *stride);
         // A dark lamp still paid for six shadow faces a frame — see `LAMP_SHADOW_NIGHT`.
         // Before the perk is earned `glow` is zero, so this lamp never lights at all.
         light.shadow_maps_enabled = glow > 0.0 && night > LAMP_SHADOW_NIGHT;
@@ -3460,6 +3478,7 @@ pub(crate) fn illuminate_players(
         &MeshMaterial3d<StandardMaterial>,
         (With<PlayerGlowSprite>, Without<crate::battle::SpriteQuad>),
     >,
+    time: Res<Time>,
     mut lamps: Query<(Entity, &mut PointLight, &NightLamp)>,
 ) {
     let night = crate::delve_walls::darkness(sky.day, &dungeon, feel.dungeon_dark);
@@ -3500,7 +3519,11 @@ pub(crate) fn illuminate_players(
         None
     };
     for (e, mut light, lamp) in &mut lamps {
-        let want = night * lamp.strength;
+        let mut want = night * lamp.strength;
+        if dungeon.active {
+            let phase = crate::delve_air::roll(e.to_bits() as u32, 5);
+            want *= crate::delve_walls::flicker(time.elapsed_secs(), phase);
+        }
         if light.intensity != want {
             light.intensity = want;
         }

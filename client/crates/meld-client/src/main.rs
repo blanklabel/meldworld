@@ -25,6 +25,7 @@ use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamp
 // `Affine2` (was: ground uv_transform) is now referenced fully-qualified in apply_sky.
 
 use meld_client::glass;
+use meld_client::glow;
 use bevy::ui_widgets::Button;
 use meld_client::hd2d::{self};
 use meld_client::net;
@@ -55,6 +56,8 @@ mod delve_air; // DG-53: dust, embers and each theme's motes
 mod delve_grime; // DG-53: webs, growth, cracks and bones
 mod delve_arena; // DG-54: the room a fight in a delve happens in
 mod mist; // DG-55: ground that strikes everyone who fights on it
+mod light_beams; // DG-61: rays round torches, and shafts through cracks overhead
+mod living_light; // DG-61: lamps that waver, and creatures that light themselves
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
@@ -72,6 +75,7 @@ mod perf; // frame-time percentiles by scene, under MELD_FPS
 mod overworld; // movement/camera, sprite reconciler, terrain, followers, minimap
 mod ring_digits; // the HP number, printed onto the feet ring itself as forward decals
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
+mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod screens; // Join, co-op Lobby, Ended summary
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
@@ -388,6 +392,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
+        .add_plugins((soft_focus::plugin, living_light::plugin, light_beams::plugin))
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)

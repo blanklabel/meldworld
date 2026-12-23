@@ -92,6 +92,11 @@ pub(crate) struct BattleFeel {
     pub boss_scene: f32,
     /// The same for a hero's ability (`ability_scene`).
     pub ability_scene: f32,
+    /// How soft the far and near edges of the picture go underground, 0 for off (`soft_focus`).
+    pub soft_focus: f32,
+    /// How wide the rays round torches and the shafts overhead are drawn, 0 for none
+    /// (`light_beams`).
+    pub light_beams: f32,
 }
 
 impl Default for BattleFeel {
@@ -133,6 +138,8 @@ impl Default for BattleFeel {
             dungeon_dark: 0.7,
             boss_scene: 1.0,
             ability_scene: 1.0,
+            soft_focus: 1.0,
+            light_beams: 1.0,
         }
     }
 }
@@ -189,6 +196,8 @@ impl BattleFeel {
                 "dungeon_dark" => self.dungeon_dark = v,
                 "boss_scene" => self.boss_scene = v,
                 "ability_scene" => self.ability_scene = v,
+                "soft_focus" => self.soft_focus = v,
+                "light_beams" => self.light_beams = v,
                 _ => warn!("MELD_FEEL: no such knob `{key}`"),
             }
         }

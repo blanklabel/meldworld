@@ -1091,8 +1091,9 @@ impl WorldAssets {
         // The walk's length comes from the SET, not a constant — six frames from the
         // stock template, eight from a custom clip.
         let walk_frames = CREATURE_CHARS.iter().find(|(k, _)| *k == key).map(|(_, n)| *n)?;
-        Some(self.lazy(&self.creature_chars, &key, || {
-            hd2d::load_creature_clips(
+        Some(self.lazy(&self.creature_chars, &key, || CharacterFrames {
+            glow: crate::glow::glow_of(&key),
+            ..hd2d::load_creature_clips(
                 &self.server,
                 &format!("creatures/{key}"),
                 &[("walk", walk_frames, true), ("attack", 8, false)],
