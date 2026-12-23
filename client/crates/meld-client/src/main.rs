@@ -1176,6 +1176,8 @@ fn main() {
                 battle_rings::ring_follows_body::<battle_rings::CombatantRing>,
                 battle_rings::ring_follows_body::<battle_rings::ResourceRingOf>,
             )
+                // The rings face the camera, and a fight entered from the map moves it.
+                .after(battle_camera)
                 .run_if(in_state(Screen::Battle)),
         )
         // Onboarding: the guided [T]-dive's first-fight command-menu walkthrough.
@@ -2132,10 +2134,17 @@ pub(crate) fn status_num(statuses: &[String], prefix: &str) -> i32 {
         .unwrap_or(0)
 }
 
-/// How long this body has left, once a blow has killed it and its HP is running out.
+/// How long this body has left, once a blow has taken it below zero.
 pub(crate) fn fading_ms(statuses: &[String]) -> Option<i32> {
-    let ms = statuses.iter().find_map(|s| s.strip_prefix("fading:")?.parse().ok())?;
-    Some(ms).filter(|ms| *ms > 0)
+    below_zero(statuses).map(|(ms, _)| ms)
+}
+
+/// Milliseconds left to live, and how many HP below zero.
+pub(crate) fn below_zero(statuses: &[String]) -> Option<(i32, i32)> {
+    let said = statuses.iter().find_map(|s| s.strip_prefix("fading:"))?;
+    let (ms, below) = said.split_once(':').unwrap_or((said, "0"));
+    let ms: i32 = ms.parse().ok()?;
+    (ms > 0).then(|| (ms, below.parse().unwrap_or(0)))
 }
 
 /// Autoplay heuristic for a Resonant hero: mend the party (Transfuse) whenever any

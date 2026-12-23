@@ -154,7 +154,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         trigger: Trigger::PartyWipe { heroes: 1 },
         trigger_text: "Lose a run to a wipe. You'll learn what you were missing.",
         banner: "That fight wanted a healer. A Resonant keeps a party standing: it heals an \
-                 ally from its own HP, grants Regen so wounds close every turn, and Wards \
+                 ally from its own HP, grants Regen so wounds keep closing, and Wards \
                  damage before it lands. Wounds carry between fights — this is how you stop \
                  starting the next one already hurt.",
         requires: None,

@@ -28,7 +28,8 @@ import bevy_pbr::render::forward_io::VertexOutput;
 
 struct RingParams {
     // x = filled fraction 0..1, y = the fraction the red bed reaches, z = seconds,
-    // w = 1 while this body owns the turn.
+    // w = 1 while this body owns the turn, and 2 more while it is below zero: then the fill is
+    // how far it has fallen toward the end that kills it.
     params: vec4<f32>,
     // SIDE tint on the liquid's rim. a = how hot it burns for a boss's grudge, 0..1.
     tint: vec4<f32>,
@@ -57,6 +58,7 @@ const LIFE: vec3<f32> = vec3<f32>(0.16, 0.86, 0.36);
 const LOSS: vec3<f32> = vec3<f32>(0.93, 0.20, 0.22);
 // How wide the gradient between the two is, in fractions of the half-ring.
 const BLEND: f32 = 0.024;
+const DEATH: vec3<f32> = vec3<f32>(1.7, 0.03, 0.02);
 
 fn wave_at(i: i32) -> f32 {
     let q = ring.wave[i / 4];
@@ -77,7 +79,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = ring.params.z;
     // ⚠️ Not `active`: a reserved word in WGSL, and naming a local after it fails the shader at
     // PIPELINE BUILD — which `make check` never reaches.
-    let is_turn = ring.params.w;
+    let dying = step(1.5, ring.params.w);
+    let is_turn = ring.params.w - 2.0 * dying;
     let heal = clamp(ring.pulse.x, 0.0, 1.0);
     let hit = clamp(ring.pulse.y, 0.0, 1.0);
 
@@ -141,9 +144,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // is also what a health bar should do: be the brightest thing on the body.
     let life = select(LIFE, ring.view.yzw, dot(ring.view.yzw, vec3<f32>(1.0)) > 0.0);
     var col = mix(LOSS, life, green);
+    // BELOW ZERO IT FILLS WITH DEATH: black, burning red at its leading end, until the whole of
+    // it is red and the body is gone.
+    let burn = pow(mix(clamp(d / max(fill, 0.02), 0.0, 1.0), 1.0, fill * fill * fill * fill), 3.0);
+    col = mix(col, mix(vec3<f32>(0.004, 0.0, 0.002), DEATH, burn), dying);
     col = col * (1.05 + 0.45 * lambert + 0.20 * crest);
     // A bright meniscus where the liquid meets the glass, lifted by the wave passing under it.
-    col = mix(col, mix(col, vec3<f32>(1.0), 0.55), climb * (0.30 + 0.25 * crest));
+    let shine = mix(1.0, 0.15, dying * (1.0 - burn));
+    col = mix(col, mix(col, vec3<f32>(1.0), 0.55), climb * (0.30 + 0.25 * crest) * shine);
 
     // THE WATERLINE, and the two things that happen at it. ⚠️ Neither ever MOVES it: the
     // boundary is the health number, and a boundary that wobbles reads as the number changing
@@ -157,8 +165,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // WHOSE BODY THIS IS, on the liquid's own rim — one hairline, because the body standing
     // inside the ring has already answered that. Same `sheen` the empty glass wears, so the
     // tube's silhouette runs unbroken through the waterline instead of starting at it.
-    col = mix(col, ring.tint.rgb, sheen * 0.30);
-    col = mix(col, mix(col, vec3<f32>(1.0), 0.6), sheen * 0.22);
+    col = mix(col, ring.tint.rgb, sheen * 0.30 * shine);
+    col = mix(col, mix(col, vec3<f32>(1.0), 0.6), sheen * 0.22 * shine);
 
     // WHOSE TURN IT IS: a light running round the tube. The turn-order bar says who is NEXT;
     // this says who is being asked right now, on the body about to be given an order.

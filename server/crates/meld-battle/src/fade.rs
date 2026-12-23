@@ -1,51 +1,138 @@
-//! DG-46: a blow that would kill starts a countdown instead. HP runs out on the battle tick,
-//! faster the harder the blow, and only a heal stops it. See docs/behaviors/combat-atb.md.
+//! DG-46, DG-60: a blow that would kill takes a fighter below zero instead. It keeps falling on
+//! the battle tick, dies at minus its own max HP, and is saved by healing that lifts it back
+//! above zero. See docs/behaviors/combat-atb.md.
 
+use meld_proto::enums::{CombatantKind, EffectKind};
 use meld_proto::statuses::{FADING, SAVED};
 
 use crate::{Battle, Fighter, Resolution, ResolvedEffect};
 
+/// While this is set `Fighter::hp` stays at 1, so that nobody mistakes the fighter for dead.
 #[derive(Debug, Clone)]
 pub(super) struct Fade {
-    pub(super) left: f64,
+    below: f64,
     per_ms: f64,
-    /// HP when the last Regen drip landed, or when the fade began.
-    pub(super) mark: i32,
 }
 
 impl Fighter {
-    pub(super) fn fading_ms(&self) -> Option<i64> {
-        self.fade.as_ref().map(|f| (f.left / f.per_ms).ceil() as i64)
+    /// Milliseconds left to live, and how far below zero.
+    pub(super) fn fading(&self) -> Option<(i64, i32)> {
+        let f = self.fade.as_ref()?;
+        let left = (f64::from(self.max_hp) - f.below).max(0.0) / f.per_ms;
+        Some((left.ceil() as i64, f.below.floor() as i32))
+    }
+
+    /// Lose `hp` that is known not to begin a fade.
+    pub(super) fn spend(&mut self, hp: i32) {
+        match self.fade.as_mut() {
+            Some(fade) => fade.below += f64::from(hp),
+            None => self.hp = (self.hp - hp).max(0),
+        }
+    }
+
+    /// Whether there is nothing left to lose.
+    pub(super) fn spent(&self) -> bool {
+        self.fade.as_ref().map_or(self.hp <= 0, |f| f.below >= f64::from(self.max_hp) - 1e-6)
+    }
+
+    /// A mender's own price. It never kills outright: what was paid, and the HP left.
+    pub(super) fn pay(&mut self, cost: i32) -> (i32, i32) {
+        let paid = if self.fade.is_some() { cost } else { cost.min(self.hp - 1) };
+        self.spend(paid);
+        (paid, self.hp)
     }
 }
 
 impl Battle {
-    pub(super) fn start_fading(&mut self, i: usize, overkill: i32) -> ResolvedEffect {
+    /// `overkill` is how far below zero the blow went.
+    pub(super) fn start_fading(&mut self, i: usize, overkill: i32) -> Vec<ResolvedEffect> {
+        let ms = match self.fighters[i].kind {
+            CombatantKind::Player => self.fade_ms,
+            _ => self.creature_fade_ms,
+        };
         let f = &mut self.fighters[i];
-        let over = f64::from(overkill) / f64::from(f.max_hp.max(1));
-        let share = (over / self.fade_overkill_full.max(f64::EPSILON)).clamp(0.0, 1.0);
-        let ms = self.fade_ms_max + (self.fade_ms_min - self.fade_ms_max) * share;
-        let left = f64::from(f.hp);
-        f.fade = Some(Fade { left, per_ms: left / ms.max(self.tick_ms), mark: f.hp });
-        self.mark(i, FADING)
-    }
-
-    pub(super) fn save(&mut self, i: usize) -> Option<ResolvedEffect> {
-        self.fighters[i].fade.take()?;
-        Some(self.mark(i, SAVED))
+        let per_ms = f64::from(f.max_hp.max(1)) / ms.max(self.tick_ms);
+        f.fade = Some(Fade { below: f64::from(overkill), per_ms });
+        if f.spent() {
+            return self.fall(i);
+        }
+        vec![self.mark(i, FADING)]
     }
 
     pub(super) fn fade_tick(&mut self, i: usize) -> Option<Resolution> {
         let step = self.tick_ms;
         let f = &mut self.fighters[i];
         let fade = f.fade.as_mut()?;
-        // A mender pays for its healing straight out of `hp`.
-        fade.left = fade.left.min(f64::from(f.hp)) - fade.per_ms * step;
-        if fade.left > 1e-6 {
-            f.hp = (fade.left - 1e-6).ceil() as i32;
+        fade.below += fade.per_ms * step;
+        if !f.spent() {
             return None;
         }
         let effects = self.fall(i);
+        Some(Resolution { damage_type: None, ..self.upkeep_only(i, effects) })
+    }
+
+    /// Give HP back, and save whoever it lifts above zero.
+    pub(super) fn mend(&mut self, i: usize, raw: i32) -> Vec<ResolvedEffect> {
+        let raw = raw.max(1);
+        let f = &mut self.fighters[i];
+        let (gain, saved) = match f.fade.as_mut() {
+            Some(fade) => {
+                let up = raw - fade.below.floor() as i32;
+                if up > 0 {
+                    f.hp = up.min(f.max_hp);
+                    f.fade = None;
+                } else {
+                    fade.below -= f64::from(raw);
+                }
+                (raw, up > 0)
+            }
+            None => {
+                let before = f.hp;
+                f.hp = (before + raw).min(f.max_hp);
+                (f.hp - before, false)
+            }
+        };
+        let mut out = vec![ResolvedEffect {
+            modifier_flag: None,
+            target_id: f.combatant_id.clone(),
+            kind: EffectKind::Heal,
+            amount: Some(gain),
+            status: None,
+            hp_after: f.hp,
+        }];
+        if saved {
+            out.push(self.mark(i, SAVED));
+        }
+        out
+    }
+
+    /// Regen, on its own clock. Someone fading is out of its reach unless a single drip lifts
+    /// them above zero: it neither slows the fall nor holds anybody in it.
+    pub(super) fn regen_tick(&mut self, i: usize) -> Option<Resolution> {
+        let (now, fades_every) = (self.tick_count, self.regen_fades_every);
+        let due = now % self.regen_every == 0;
+        let f = &mut self.fighters[i];
+        if !f.alive || f.regen <= 0 {
+            return None;
+        }
+        let drip = f.regen;
+        if f.regen <= f.innate_regen {
+            f.regen_fades_at = 0;
+        } else if f.regen_fades_at == 0 {
+            f.regen_fades_at = now + fades_every;
+        } else if now >= f.regen_fades_at {
+            f.regen_fades_at = now + fades_every;
+            let shed = (f64::from(f.regen) * self.regen_decay_fraction).round().max(1.0) as i32;
+            f.regen = (f.regen - shed).max(f.innate_regen);
+            if f.regen <= f.innate_regen {
+                f.regen_stacks = 0;
+            }
+        }
+        let out_of_reach = f.fading().is_some_and(|(_, below)| below >= drip);
+        if !due || out_of_reach || f.phased_until > now || f.fade.is_none() && f.hp >= f.max_hp {
+            return None;
+        }
+        let effects = self.mend(i, drip);
         Some(Resolution { damage_type: None, ..self.upkeep_only(i, effects) })
     }
 }
@@ -99,7 +186,11 @@ mod tests {
         battle.fighters[at(battle, id)].fade.is_some()
     }
 
-    /// Leave `id` with `hp` and kill it by exactly `over` more than that.
+    fn below(battle: &Battle, id: &str) -> i32 {
+        battle.fighters[at(battle, id)].fading().expect("fading").1
+    }
+
+    /// Leave `id` with `hp` and strike it `over` below zero.
     fn kill(battle: &mut Battle, id: &str, hp: i32, over: i32) {
         let i = at(battle, id);
         battle.fighters[i].hp = hp;
@@ -136,46 +227,59 @@ mod tests {
     fn token(battle: &Battle, id: &str) -> Option<i64> {
         let (mine, foes) = battle.wire_combatants();
         let c = mine.into_iter().chain(foes).find(|c| c.combatant_id == id).unwrap();
-        c.statuses.iter().find_map(|s| s.strip_prefix("fading:")?.parse().ok())
+        let said = c.statuses.iter().find_map(|s| s.strip_prefix("fading:"))?;
+        let (ms, below) = said.split_once(':').unwrap();
+        assert!(below.parse::<i32>().is_ok());
+        ms.parse().ok()
     }
 
     #[test]
-    fn a_fatal_blow_leaves_the_fighter_up_with_the_hp_it_had() {
+    fn a_fatal_blow_takes_it_below_zero_and_it_dies_at_minus_its_max_hp() {
         for id in ["h", "m"] {
             let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-            kill(&mut battle, id, 60, 0);
-            assert_eq!((battle.combatant_hp(id), battle.combatant_falls(id)), (Some(60), 0));
+            kill(&mut battle, id, 60, 25);
+            assert_eq!((below(&battle, id), battle.combatant_falls(id)), (25, 0));
             assert!(battle.fighters[at(&battle, id)].alive && !battle.is_over());
-            let mut last = 60;
+            let mut last = 25;
             for _ in 0..1000 {
                 battle.tick();
-                let hp = battle.combatant_hp(id).unwrap();
-                assert!(hp <= last && last - hp <= 2, "it drains rather than drops");
-                last = hp;
-                if hp == 0 {
+                if battle.combatant_hp(id) == Some(0) {
                     break;
                 }
+                let now = below(&battle, id);
+                assert!(now >= last && now - last <= 2, "it falls rather than drops");
+                last = now;
             }
-            assert_eq!((last, battle.combatant_falls(id)), (0, 1));
+            assert!((97..100).contains(&last), "it died at -{last}");
+            assert_eq!(battle.combatant_falls(id), 1);
             assert!(battle.is_over());
+        }
+    }
+
+    #[test]
+    fn a_blow_for_twice_its_health_kills_there_and_then() {
+        for (over, dead) in [(99, false), (100, true), (5000, true)] {
+            let mut battle = fight(vec![hero("h")], vec![foe("m")]);
+            battle.apply_damage(0, 100 + over);
+            assert_eq!((battle.combatant_falls("h") == 1, fading(&battle, "h")), (dead, !dead), "{over}");
         }
     }
 
     #[test]
     fn a_harder_blow_leaves_less_time_whatever_hp_was_left() {
         let b = balance();
-        let time = |hp, over| {
+        let time = |id: &str, hp, over| {
             let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-            kill(&mut battle, "h", hp, over);
-            ticks_to_die(&mut battle, "h") * b.battle.tick_ms
+            kill(&mut battle, id, hp, over);
+            (ticks_to_die(&mut battle, id) * b.battle.tick_ms) as f64
         };
-        let full = (b.battle.fade_overkill_full * 100.0) as i32;
-        let near = |ms: u64, want: f64| (ms as f64 - want).abs() <= b.battle.tick_ms as f64;
-        for hp in [1, 40, 100] {
-            assert!(near(time(hp, 0), b.battle.fade_ms_max), "{hp}: {}", time(hp, 0));
-            assert!(near(time(hp, full), b.battle.fade_ms_min));
-            assert_eq!(time(hp, full), time(hp, full * 20));
-            assert!(time(hp, 0) > time(hp, full / 2) && time(hp, full / 2) > time(hp, full));
+        for (id, whole) in [("h", b.battle.fade_ms), ("m", b.battle.creature_fade_ms)] {
+            for hp in [1, 40, 100] {
+                for (over, share) in [(0, 1.0), (25, 0.75), (90, 0.1)] {
+                    let (took, want) = (time(id, hp, over), whole * share);
+                    assert!((took - want).abs() <= b.battle.tick_ms as f64 + 1.0, "{id} {hp} {over}: {took}");
+                }
+            }
         }
     }
 
@@ -217,18 +321,15 @@ mod tests {
     }
 
     #[test]
-    fn any_heal_saves_it_with_what_is_left() {
+    fn healing_has_to_climb_back_over_zero_to_save() {
         let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-        kill(&mut battle, "h", 50, 0);
-        for _ in 0..40 {
-            battle.tick();
-        }
-        let left = battle.combatant_hp("h").unwrap();
-        assert!(left > 0 && left < 50);
-        let i = at(&battle, "h");
-        let effects = battle.apply_heal(i, 1);
-        assert!(effects.iter().any(|e| e.status.as_deref() == Some("saved")));
-        assert_eq!(battle.combatant_hp("h"), Some(left + 1));
+        kill(&mut battle, "h", 50, 30);
+        let said = |fx: &[crate::ResolvedEffect]| fx.iter().any(|e| e.status.as_deref() == Some("saved"));
+        assert!(!said(&battle.apply_heal(0, 20)));
+        assert_eq!(below(&battle, "h"), 10, "it climbs all the same");
+        assert!(!said(&battle.apply_heal(0, 10)), "zero is not above zero");
+        assert!(said(&battle.apply_heal(0, 7)));
+        assert_eq!((battle.combatant_hp("h"), fading(&battle, "h")), (Some(7), false));
         for _ in 0..200 {
             battle.tick();
             assert!(!fading(&battle, "h"));
@@ -240,11 +341,9 @@ mod tests {
     fn another_blow_only_shortens_it() {
         let time = |again: i32| {
             let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-            kill(&mut battle, "h", 80, 0);
-            let before = battle.fighters[0].fading_ms().unwrap();
+            kill(&mut battle, "h", 80, 20);
             if again > 0 {
                 battle.apply_damage(0, again);
-                assert!(battle.fighters[0].fading_ms().unwrap_or(0) < before);
             }
             ticks_to_die(&mut battle, "h")
         };
@@ -296,7 +395,7 @@ mod tests {
         kill(&mut battle, "h", 50, 0);
         kill(&mut battle, "g", 50, 0);
         assert_eq!(outcome(&battle.tick()), None);
-        battle.apply_heal(0, 5);
+        battle.apply_heal(0, 50);
         for _ in 0..200 {
             assert_eq!(outcome(&battle.tick()), None);
         }
@@ -319,49 +418,27 @@ mod tests {
         battle.fighters[0].timed_statuses.push(("poison".into(), u64::MAX));
         battle.fighters[0].hp = 1;
         battle.start_of_turn(0);
-        assert!(fading(&battle, "h"));
-
-        let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-        battle.fighters[0].timed_statuses.push(("poison".into(), u64::MAX));
-        kill(&mut battle, "h", 90, 0);
-        let before = battle.fighters[0].fading_ms().unwrap();
+        let before = below(&battle, "h");
         battle.start_of_turn(0);
-        assert!(battle.fighters[0].fading_ms().unwrap() < before);
+        assert!(below(&battle, "h") > before);
     }
 
     #[test]
-    fn a_strong_regen_saves_and_a_weak_one_only_slows_the_fall() {
-        let drip = |regen: i32, every: u64| {
+    fn regen_saves_only_somebody_a_single_drip_lifts_over_zero() {
+        let after = |regen: i32, over: i32| {
             let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-            kill(&mut battle, "h", 80, 0);
-            for n in 1..5000_u64 {
-                battle.tick();
-                if n % every == 0 && battle.combatant_hp("h") > Some(0) {
-                    battle.apply_upkeep_heal(0, regen);
-                }
-                if !fading(&battle, "h") {
-                    return (battle.combatant_hp("h").unwrap() > 0, n);
-                }
-            }
-            panic!("regen {regen} held it between life and death for ever");
+            battle.tick_count = 10 * battle.regen_every - 1;
+            (battle.fighters[0].regen, battle.fighters[0].innate_regen) = (regen, regen);
+            kill(&mut battle, "h", 80, over);
+            battle.tick();
+            battle.fighters[0].fading().map(|(ms, _)| ms)
         };
-        let (_, alone) = drip(1, 4000);
-        let (saved, slowed) = drip(5, 10);
-        assert!(!saved && slowed > alone);
-        assert!(drip(20, 10).0);
-        for regen in 1..30 {
-            drip(regen, 10);
+        assert_eq!(after(5, 1), None);
+        let alone = after(0, 40);
+        assert!(alone.is_some());
+        for regen in [1, 5, 40] {
+            assert_eq!(after(regen, 40), alone, "regen {regen} slowed the fall");
         }
-    }
-
-    #[test]
-    fn regen_does_not_undo_the_poison_that_killed_on_the_same_turn() {
-        let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-        battle.fighters[0].timed_statuses.push(("poison".into(), u64::MAX));
-        battle.fighters[0].regen = 50;
-        battle.fighters[0].hp = 1;
-        battle.start_of_turn(0);
-        assert!(fading(&battle, "h"));
     }
 
     #[test]
@@ -416,7 +493,7 @@ mod tests {
     fn a_blow_whose_target_is_gone_finds_one_that_is_not_fading() {
         let mut battle = fight(vec![hero("h")], vec![foe("m"), foe("n"), foe("o")]);
         kill(&mut battle, "m", 90, 0);
-        kill(&mut battle, "o", 1, 100);
+        kill(&mut battle, "o", 1, 99);
         ticks_to_die(&mut battle, "o");
         assert!(fading(&battle, "m"));
         order(&mut battle, "h", BattleActionKind::Attack, "o");
@@ -473,12 +550,13 @@ mod tests {
     }
 
     #[test]
-    fn a_mender_that_pays_in_hp_pays_out_of_what_is_left() {
+    fn a_mender_that_pays_in_hp_pays_even_below_zero() {
         let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-        kill(&mut battle, "h", 80, 0);
-        battle.fighters[0].hp = 10;
-        battle.tick();
-        assert!(battle.combatant_hp("h") <= Some(10));
+        assert_eq!(battle.fighters[0].pay(30), (30, 70));
+        assert_eq!(battle.fighters[0].pay(500), (69, 1), "it never kills outright");
+        kill(&mut battle, "h", 80, 10);
+        battle.fighters[0].pay(15);
+        assert_eq!(below(&battle, "h"), 25);
     }
 
     #[test]
@@ -499,7 +577,6 @@ mod tests {
         let mut battle = fight(vec![hero("h")], vec![foe("m")]);
         kill(&mut battle, "m", 50, 0);
         battle.grow("m", 1000);
-        assert!(battle.combatant_hp("m") <= Some(50));
         ticks_to_die(&mut battle, "m");
     }
 }

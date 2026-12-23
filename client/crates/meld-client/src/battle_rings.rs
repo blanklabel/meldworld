@@ -315,6 +315,11 @@ pub(crate) fn hp_fill(c: &CombatantView) -> f32 {
     (c.hp as f32 / c.max_hp.max(1) as f32).clamp(0.0, 1.0)
 }
 
+/// How much of a fading body's fall is still ahead of it: 1 at zero HP, 0 where it dies.
+fn room_left(below: i32, c: &CombatantView) -> f32 {
+    1.0 - (below as f32 / c.max_hp.max(1) as f32).clamp(0.0, 1.0)
+}
+
 /// The HP a rolling ring is currently SHOWING, as a whole number. It is what the digits in the
 /// stroke read, so the number and the bar can never disagree about how far through a roll they
 /// are — and a body still standing never reads 0 mid-roll, since the last point is exactly the
@@ -514,7 +519,7 @@ pub(crate) fn drive_rings(
     time: Res<Time>,
     battle: Res<BattleData>,
     mut rings: ResMut<Assets<FeetRing>>,
-    cam: Query<&GlobalTransform, With<Camera3d>>,
+    cam: Query<&Transform, With<Camera3d>>,
     mut q: Query<(&mut CombatantRing, &mut GlobalTransform, &mut Visibility), Without<Camera3d>>,
     // Who was being asked last frame. The command wheel pushing this body's circle out is the
     // same event as the turn arriving on it, so the slosh is triggered from the turn rather
@@ -531,7 +536,7 @@ pub(crate) fn drive_rings(
     // is per-ring, not global: two bodies at opposite ends of a wide formation are seen from
     // measurably different bearings, and a single number would swing one of their pools off
     // the front.
-    let eye = cam.iter().next().map(|t| t.translation());
+    let eye = cam.iter().next().map(|t| t.translation);
     for (mut ring, gt, mut vis) in &mut q {
         let Some(c) = battle.view(&ring.id) else { continue };
         // A body that is down has no health to report and no turn to take.
@@ -539,10 +544,16 @@ pub(crate) fn drive_rings(
         if *vis != want {
             *vis = want;
         }
-        let target = hp_fill(c);
-        let left_ms = crate::fading_ms(&c.statuses);
+        // Below zero the ring turns over: what it measures is the fall still ahead, and what it
+        // fills with is the fall so far.
+        let falling = crate::below_zero(&c.statuses);
+        let left_ms = falling.map(|(ms, _)| ms);
+        let target = falling.map_or_else(|| hp_fill(c), |(_, below)| room_left(below, c));
         let begins = left_ms.is_some() && !ring.fading;
-        ring.fading = left_ms.is_some();
+        if ring.fading != left_ms.is_some() {
+            ring.fading = left_ms.is_some();
+            (ring.shown, ring.ghost, ring.last) = if ring.fading { (1.0, 0.0, 1.0) } else { (0.0, 0.0, 0.0) };
+        }
         // A HEAL AND A HIT ARE THE SAME WIRE FIELD MOVING IN OPPOSITE DIRECTIONS. Nothing on
         // `CombatantView` says which one happened, so the level's own direction is the event.
         if target > ring.last + 0.001 {
@@ -586,8 +597,9 @@ pub(crate) fn drive_rings(
         // gives a square-edged bump that reads as a graphics error rather than as a splash.
         if ring.hit >= 0.999 || ring.heal >= 0.999 {
             let amp = if ring.hit >= 0.999 { 3.4 } else { 2.0 };
-            ring.wave.splash(fill * 0.5, amp);
-            ring.wave.splash(1.0 - fill * 0.5, amp);
+            let line = if ring.fading { 1.0 - fill } else { fill };
+            ring.wave.splash(line * 0.5, amp);
+            ring.wave.splash(1.0 - line * 0.5, amp);
         }
         // …and the wheel shoving the ring open rocks the whole thing from the front.
         if shoved.as_deref() == Some(ring.id.as_str()) {
@@ -597,9 +609,11 @@ pub(crate) fn drive_rings(
         let (ghost, hold) = chase_ghost(ring.ghost, fill, ring.hold, dt);
         ring.ghost = ghost;
         ring.hold = hold;
+        let (level, bed) = if ring.fading { (1.0 - fill, 0.0) } else { (fill, ghost) };
         let active = battle.active.as_deref() == Some(ring.id.as_str());
         let Some(mut mat) = rings.get_mut(&ring.mat) else { continue };
-        mat.params = Vec4::new(fill, ring.ghost, t, if active { 1.0 } else { 0.0 });
+        let state = if active { 1.0 } else { 0.0 } + if ring.fading { 2.0 } else { 0.0 };
+        mat.params = Vec4::new(level, bed, t, state);
         mat.pulse = Vec4::new(ring.heal, ring.hit, barrier_fill(c), ring.flow);
         mat.wave = ring.wave.packed();
         mat.tint.w = grudge_heat(&c.statuses);
@@ -813,12 +827,12 @@ pub(crate) fn drive_resource_rings(
     time: Res<Time>,
     battle: Res<BattleData>,
     mut mats: ResMut<Assets<ResourceRing>>,
-    cam: Query<&GlobalTransform, With<Camera3d>>,
+    cam: Query<&Transform, With<Camera3d>>,
     mut q: Query<(&mut ResourceRingOf, &GlobalTransform, &mut Visibility)>,
 ) {
     let t = time.elapsed_secs();
     let dt = time.delta_secs();
-    let eye = cam.iter().next().map(|t| t.translation());
+    let eye = cam.iter().next().map(|t| t.translation);
     for (mut ring, gt, mut vis) in &mut q {
         // ⚠️ **ONE EXPRESSION COVERS BOTH WAYS THIS HOOP SHOULD NOT BE DRAWN** — the body is
         // down, or it no longer banks anything. Written as two separate guards they are two

@@ -40,13 +40,23 @@ fn turn(drain: f64) -> String {
     format!("{} of its turn", pct(drain))
 }
 
-/// Regen reads as "N% a turn, fading" because it now DECAYS — the number a player sees
-/// is the first turn's, not a permanent one.
+/// Regen reads as "every 2s, fading" because it DECAYS — the number a player sees is the
+/// first drip's, not a permanent one.
 fn regen(fraction: f64, balance: &Balance) -> String {
     format!(
-        "Regen {} of max HP a turn, fading {} a turn",
-        pct(fraction),
-        pct(balance.battle.regen_decay_fraction)
+        "{}, fading {} every {}s",
+        drip(fraction, balance),
+        pct(balance.battle.regen_decay_fraction),
+        trim(balance.battle.regen_fades_every_ms as f64 / 1000.0)
+    )
+}
+
+/// The least it gives is 1 HP, which is what a hero of the first floors gets.
+fn drip(fraction: f64, balance: &Balance) -> String {
+    format!(
+        "Regen {}% of max HP (at least 1) every {}s",
+        trim(fraction * 100.0),
+        trim(balance.battle.regen_every_ms as f64 / 1000.0)
     )
 }
 
@@ -244,11 +254,11 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             format!("Barrier for {} of their max HP", pct(b.resonant_ward_barrier_fraction))
         }
         "mend_all" => {
-            boon(b.resonant_mend_all_fraction, 0.0, 0.0, b.resonant_mend_all_self_cost, true)
+            boon(b.resonant_mend_all_fraction, 0.0, 0.0, b.resonant_mend_all_self_cost, true, balance)
         }
-        "sanctuary" => boon(0.0, b.resonant_sanctuary_regen_fraction, 0.0, 0.0, true),
+        "sanctuary" => boon(0.0, b.resonant_sanctuary_regen_fraction, 0.0, 0.0, true, balance),
         "revitalize" => {
-            boon(b.resonant_revitalize_fraction, 0.0, 0.0, b.resonant_revitalize_self_cost, false)
+            boon(b.resonant_revitalize_fraction, 0.0, 0.0, b.resonant_revitalize_self_cost, false, balance)
         }
         "lifewell" => boon(
             b.resonant_lifewell_fraction,
@@ -256,6 +266,7 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             0.0,
             b.resonant_lifewell_self_cost,
             true,
+            balance,
         ),
         "bloodbond" => boon(
             b.resonant_bloodbond_fraction,
@@ -263,8 +274,9 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             b.resonant_bloodbond_barrier_fraction,
             b.resonant_bloodbond_self_cost,
             false,
+            balance,
         ),
-        "martyr" => boon(b.resonant_martyr_fraction, 0.0, 0.0, b.resonant_martyr_self_cost, true),
+        "martyr" => boon(b.resonant_martyr_fraction, 0.0, 0.0, b.resonant_martyr_self_cost, true, balance),
         "second_life" => join(&[
             format!(
                 "a FALLEN ally stands up at {} of their max HP",
@@ -279,6 +291,7 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             b.resonant_bloom_barrier_fraction,
             b.resonant_bloom_self_cost,
             true,
+            balance,
         ),
 
         // ---- Shifter
@@ -396,14 +409,14 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         ]),
         "poultice" => {
             format!(
-                "heals {} of their max HP and grants Regen {} a turn",
+                "heals {} of their max HP and grants {}",
                 pct(kp.poultice_heal_fraction),
-                pct(kp.poultice_regen_fraction)
+                drip(kp.poultice_regen_fraction, balance)
             )
         }
         "bloomfield" => format!(
-            "Regen {} of max HP a turn to every ally",
-            pct(kp.bloomfield_regen_fraction)
+            "{} to every ally",
+            drip(kp.bloomfield_regen_fraction, balance)
         ),
         "root_snare" => join(&[
             format!("{} (from Mnd)", dmg(kp.root_snare_mult)),
@@ -411,9 +424,9 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         ]),
         "vital_draught" => {
             format!(
-                "Barrier {} of their max HP and Regen {} a turn",
+                "Barrier {} of their max HP and {}",
                 pct(kp.draught_barrier_fraction),
-                pct(kp.draught_regen_fraction)
+                drip(kp.draught_regen_fraction, balance)
             )
         }
         "thorn_grove" => join(&[
@@ -421,10 +434,10 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             format!("{} each", turn(kp.thorn_grove_gauge_drain)),
         ]),
         "world_tree" => format!(
-            "heals {}, {} Barrier and {} Regen a turn to every ally",
+            "heals {}, {} Barrier and {} to every ally",
             pct(kp.world_tree_heal_fraction),
             pct(kp.world_tree_barrier_fraction),
-            pct(kp.world_tree_regen_fraction)
+            drip(kp.world_tree_regen_fraction, balance)
         ),
         "terras_gift" => format!(
             "heals {}, {} Barrier, and {} of a turn to every ally",
@@ -524,14 +537,14 @@ fn undead(balance: &Balance) -> String {
 
 /// The Resonant's deep kit is one shape with seven sets of numbers, so it gets one
 /// formatter rather than seven near-identical arms.
-fn boon(heal: f64, regen: f64, barrier: f64, self_cost: f64, party: bool) -> String {
+fn boon(heal: f64, regen: f64, barrier: f64, self_cost: f64, party: bool, balance: &Balance) -> String {
     let who = if party { "every ally" } else { "one ally" };
     let mut parts = Vec::new();
     if heal > 0.0 {
         parts.push(format!("heals {} of {who}'s max HP", pct(heal)));
     }
     if regen > 0.0 {
-        parts.push(format!("Regen {} of max HP a turn to {who}", pct(regen)));
+        parts.push(format!("{} to {who}", drip(regen, balance)));
     }
     if barrier > 0.0 {
         parts.push(format!("Barrier for {} of max HP", pct(barrier)));
@@ -590,7 +603,6 @@ mod tests {
             );
         }
 
-        // Same for Regen a turn, and for Barrier.
         let resonant_regen = [
             r.resonant_boon_regen_fraction,
             r.resonant_sanctuary_regen_fraction,

@@ -230,7 +230,13 @@ pub(crate) fn downed_hero_flag() -> bool {
 
 /// `MELD_FADING=creature|hero|saved`: one body of the battle mockup fades, over and over.
 pub(crate) fn fading_flag() -> Option<String> {
-    std::env::var("MELD_FADING").ok()
+    let flag = std::env::var("MELD_FADING").ok()?;
+    Some(flag.split(':').next()?.to_string())
+}
+
+/// `MELD_FADING=<who>:<seconds>`: held that far into the fall.
+pub(crate) fn fading_held() -> Option<f32> {
+    std::env::var("MELD_FADING").ok()?.split_once(':')?.1.parse().ok()
 }
 
 /// Open the battle mockup with an order already being AIMED, so the targeting orbs can be
