@@ -566,6 +566,7 @@ pub(crate) fn pump_net(
                 action,
                 callout,
                 damage_type,
+                ability,
                 effects,
             } => {
                 // ⚠️ THE WIND-UP ENDS WHEN THE CAST LANDS. A TELEGRAPHED ability resolves
@@ -593,6 +594,10 @@ pub(crate) fn pump_net(
                 // threat-sight (spec §6): unlocked when the party's Psyker perk
                 // is live, plain numbers otherwise.
                 let show_elements = perks.0.hunter_threat > 0;
+                if let Some(ability) = ability {
+                    let touched = effects.iter().map(|e| e.target.clone()).collect();
+                    battle_fx.called.push(crate::ability_scene::Called { ability, actor: actor.clone(), touched });
+                }
                 let mut did_damage = false;
                 // Who the blow actually landed on, and how hard relative to their own
                 // pool — `battle_fx` sizes its burst off that, so a scratch and an

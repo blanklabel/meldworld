@@ -59,6 +59,27 @@ Resolution ordering rules:
 
    The `turn_ready` re-emission is required, not cosmetic: a client marks a hero as no-longer-ready the moment it sends the order, and `turn_ready` is otherwise only emitted on the not-ready→ready *transition*, which has already happened. Without it a refused action leaves the actor with a full gauge that the client believes is spent — the hero cannot be commanded and loses its turn to the 15 s auto-defend, so any refusal reads to the player as the ability they pressed locking that hero out of the fight.
 
+### What an ability looks like (DG-52)
+
+Every hero ability has its own look, drawn by the client from `ability` on
+`battle.action_resolved` (`ability_scene.rs`, `ability_scene.wesl`). The table there has one row for
+each ability in the shared registry, and a test holds the two together. The look is only a look: it
+changes no rule and delays no turn.
+
+- **Size comes from the registry, never from a list.** A once-a-fight call, or one learned at level
+  100 or later, takes the whole picture for 2.3 s with its name in large letters. One learned at 35
+  or later, or that lands on a whole side, takes it for 1.3 s with a smaller name. Every other
+  ability changes only the ground around its target, for 0.8 s.
+- **What stays small.** Another party's ability, the same ability again within 9 s, and anything
+  within 0.6 s of the last look that took the picture. So no run of abilities flashes more than
+  three times in a second.
+- **A boss's open move keeps the screen.** Until it ends, hero looks stay by their targets and no
+  names are drawn, because the move's words are what the player has to read.
+- Health rings, wheel, target gems and numbers are never bent or tinted.
+- A Psyker's Focus has a look on the turn it is cast, and none on later turns.
+- `MELD_BATTLE=1 MELD_ABILITY=<key>`, `<key>@<seconds>` or `all` shows them.
+  `MELD_FEEL="ability_scene=0.5"` draws half of each, and 0 none.
+
 ### Turn timeout
 
 An actor whose gauge is full and who submits no action within **15 s [TUNABLE]** automatically performs `defend` (gauge resets to 0). This repeats indefinitely — an unresponsive player perpetually auto-defends while enemies keep acting.

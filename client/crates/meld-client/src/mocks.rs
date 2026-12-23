@@ -1187,6 +1187,48 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     (progress, left, phase)
 }
 
+/// `MELD_ABILITY`: hero abilities one after another, or one held still.
+pub(crate) fn mock_ability(
+    time: Res<Time>,
+    battle: Res<BattleData>,
+    mut hitfx: ResMut<HitFx>,
+    mut fx: ResMut<crate::battle_fx::BattleFx>,
+    mut looks: ResMut<crate::ability_scene::Looks>,
+    mut asked: Local<String>,
+    mut wait: Local<(f32, usize)>,
+) {
+    use meld_proto::skills::SKILLS;
+    if !battle_mockup_flag() {
+        return;
+    }
+    wait.0 -= time.delta_secs();
+    let spec = crate::flags::ability_flag().unwrap_or_default();
+    if spec != *asked {
+        *looks = default();
+        *asked = spec.clone();
+        *wait = (0.0, 0);
+        hitfx.callouts.clear();
+        hitfx.items.clear();
+        info!("MELD_ABILITY: {spec}");
+    }
+    if spec.is_empty() || spec == "none" || wait.0 > 0.0 {
+        return;
+    }
+    let (key, still) = match spec.split_once('@') {
+        Some((a, b)) => (a, b.parse::<f32>().ok()),
+        None => (spec.as_str(), None),
+    };
+    looks.held = still;
+    let key = if key == "all" { SKILLS[wait.1 % SKILLS.len()].key } else { key };
+    let foe = battle.combatants.iter().find(|c| !c.is_player).map(|c| c.id.clone());
+    fx.called.push(crate::ability_scene::Called {
+        ability: key.into(),
+        actor: "h2".into(),
+        touched: foe.into_iter().chain(["h3".to_string()]).collect(),
+    });
+    *wait = (if still.is_some() { f32::MAX } else { 3.0 }, wait.1 + 1);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mock_boss_words(
     time: Res<Time>,

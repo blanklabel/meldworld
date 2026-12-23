@@ -278,6 +278,18 @@ pub(crate) fn words_flag() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// DEV/QA `MELD_ABILITY=<key>[@<seconds>]`, or `all`: play hero abilities in the battle mockup. `@`
+/// holds one moment. A `meld-ability` file in `MELD_SHOT_CHANNEL` overrides it live.
+pub(crate) fn ability_flag() -> Option<String> {
+    let asked = std::env::var("MELD_SHOT_CHANNEL")
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(format!("{dir}/meld-ability")).ok());
+    asked
+        .or_else(|| std::env::var("MELD_ABILITY").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 /// `MELD_LOBBY=<code>`: `MELD_AUTOPLAY` joins that co-op group, ready, instead of diving alone.
 pub(crate) fn lobby_flag() -> Option<String> {
     std::env::var("MELD_LOBBY").ok().filter(|s| !s.is_empty())
