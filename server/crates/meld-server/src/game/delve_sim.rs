@@ -1030,6 +1030,7 @@ impl<'a> Sim<'a> {
             let (dx, dy) = (to.x - me.x, to.y - me.y);
             let len = dx.hypot(dy).max(1e-9);
             *seq += 1;
+            self.w.walks_off(PID);
             self.w.dungeon_move(
                 PID,
                 &wm::MoveIntent {

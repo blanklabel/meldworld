@@ -9161,6 +9161,13 @@ impl WorldActor {
         bit
     }
 
+    /// The first step after a win: the results are read, and the short grace starts.
+    fn walks_off(&mut self, pid: &str) {
+        if self.reading_results.remove(pid) {
+            self.battle_immune_until.insert(pid.to_string(), now_ms() + self.balance.world.battle_reentry_grace_ms);
+        }
+    }
+
     fn handle_move(
         &mut self,
         player_id: &str,
@@ -9180,10 +9187,7 @@ impl WorldActor {
                 )
             }
         };
-        if self.reading_results.remove(player_id) {
-            self.battle_immune_until
-                .insert(player_id.to_string(), now_ms() + self.balance.world.battle_reentry_grace_ms);
-        }
+        self.walks_off(player_id);
         // DG-3b: a player inside a dungeon moves within that space (its own
         // walkability, stairs, exit) — never the overworld arena. The no-world
         // guard is hoisted to the router, so `self` is the live world here.
