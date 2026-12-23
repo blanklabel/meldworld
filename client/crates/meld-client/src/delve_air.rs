@@ -117,33 +117,8 @@ pub(crate) fn drift_motes(
         laid.theme = None;
         return;
     }
-    let own = authored(&scene.theme);
-    let look = look_of(&scene.theme);
     if motes.is_empty() {
-        let quad = meshes.add(Rectangle::new(1.0, 1.0));
-        let mut paint = |c: Vec3| {
-            mats.add(StandardMaterial { base_color: Color::linear_rgb(c.x, c.y, c.z), unlit: true, ..default() })
-        };
-        let flame = look.flame.to_linear().to_vec3();
-        let mut seed = 0;
-        for (kind, n, c) in [
-            (Kind::Dust, DUST.count, Vec3::from(DUST.color).lerp(flame, 0.4) * DUST.heat),
-            (Kind::Theme, own.map_or(0, |a| a.count), own.map_or(Vec3::ZERO, |a| Vec3::from(a.color) * a.heat)),
-            (Kind::Ember, EMBERS, flame * 5.0),
-        ] {
-            let mat = paint(c);
-            for _ in 0..n {
-                seed += 1;
-                commands.spawn((
-                    Mote { kind, seed, age: 0.0, life: 0.0, from: Vec3::ZERO },
-                    Mesh3d(quad.clone()),
-                    MeshMaterial3d(mat.clone()),
-                    Transform::from_scale(Vec3::ZERO),
-                    bevy::light::NotShadowCaster,
-                    bevy::light::NotShadowReceiver,
-                ));
-            }
-        }
+        fill(&mut commands, &scene.theme, &mut meshes, &mut mats);
         laid.theme = Some(scene.theme.clone());
         return;
     }
@@ -161,12 +136,65 @@ pub(crate) fn drift_motes(
     };
     let lit: Vec<Vec3> =
         lights.iter().filter_map(|l| l.burning()).filter_map(|e| torches.get(e).ok()).map(|t| t.translation).collect();
-    let dt = time.delta_secs();
-    for (_, mut m, mut tf) in &mut motes {
-        let ember = Air { rise: 0.95, sway: 0.16, size: 0.055, life: EMBER_LIFE, ..DUST };
+    let here = Vec2::new(me.x, me.z).floor().as_ivec2();
+    let spot = |u: f32, v: f32| {
+        let cell = here + (Vec2::new(u, v) * (2 * REACH + 1) as f32).as_ivec2() - IVec2::splat(REACH);
+        clear(cell).then_some(cell)
+    };
+    blow(
+        motes.iter_mut().map(|(_, m, tf)| (m, tf)),
+        &scene.theme,
+        time.delta_secs(),
+        cam.rotation,
+        spot,
+        |at| clear(at.floor().as_ivec2()),
+        &lit,
+    );
+}
+
+/// Everything that will ever be in this theme's air, none of it anywhere yet.
+pub(crate) fn fill(commands: &mut Commands, theme: &str, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
+    let own = authored(theme);
+    let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    let flame = look_of(theme).flame.to_linear().to_vec3();
+    let mut seed = 0;
+    for (kind, n, c) in [
+        (Kind::Dust, DUST.count, Vec3::from(DUST.color).lerp(flame, 0.4) * DUST.heat),
+        (Kind::Theme, own.map_or(0, |a| a.count), own.map_or(Vec3::ZERO, |a| Vec3::from(a.color) * a.heat)),
+        (Kind::Ember, EMBERS, flame * 5.0),
+    ] {
+        let mat = mats.add(StandardMaterial { base_color: Color::linear_rgb(c.x, c.y, c.z), unlit: true, ..default() });
+        for _ in 0..n {
+            seed += 1;
+            commands.spawn((
+                Mote { kind, seed, age: 0.0, life: 0.0, from: Vec3::ZERO },
+                Mesh3d(quad.clone()),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_scale(Vec3::ZERO),
+                bevy::light::NotShadowCaster,
+                bevy::light::NotShadowReceiver,
+            ));
+        }
+    }
+}
+
+/// Moves every mote. `spot` turns two rolls into a floor cell one may start over, `clear` says
+/// where one may be, and embers rise from `fires`.
+pub(crate) fn blow<'a>(
+    motes: impl Iterator<Item = (Mut<'a, Mote>, Mut<'a, Transform>)>,
+    theme: &str,
+    dt: f32,
+    facing: Quat,
+    spot: impl Fn(f32, f32) -> Option<IVec2>,
+    clear: impl Fn(Vec2) -> bool,
+    fires: &[Vec3],
+) {
+    let own = authored(theme).unwrap_or(DUST);
+    let ember = Air { rise: 0.95, sway: 0.16, size: 0.055, life: EMBER_LIFE, ..DUST };
+    for (mut m, mut tf) in motes {
         let air = match m.kind {
             Kind::Dust => DUST,
-            Kind::Theme => own.unwrap_or(DUST),
+            Kind::Theme => own,
             Kind::Ember => ember,
         };
         m.age += dt;
@@ -176,12 +204,10 @@ pub(crate) fn drift_motes(
             let seed = m.seed;
             let r = |n| roll(seed, n);
             let from = if m.kind == Kind::Ember {
-                (!lit.is_empty()).then(|| lit[(r(1) * lit.len() as f32) as usize % lit.len()] + Vec3::new(r(2) - 0.5, 2.0, r(3) - 0.5) * 0.24)
+                (!fires.is_empty()).then(|| fires[(r(1) * fires.len() as f32) as usize % fires.len()] + Vec3::new(r(2) - 0.5, 2.0, r(3) - 0.5) * 0.24)
             } else {
-                let cell = Vec2::new(me.x, me.z).floor().as_ivec2()
-                    + IVec2::new((r(1) * (2 * REACH + 1) as f32) as i32 - REACH, (r(2) * (2 * REACH + 1) as f32) as i32 - REACH);
                 let y = if air.rise < -0.2 { 1.6 + r(4) * 1.4 } else { 0.15 + r(4) * 1.9 };
-                clear(cell).then(|| Vec3::new(cell.x as f32 + r(5), y, cell.y as f32 + r(6)))
+                spot(r(1), r(2)).map(|cell| Vec3::new(cell.x as f32 + r(5), y, cell.y as f32 + r(6)))
             };
             m.from = from.unwrap_or(Vec3::NEG_Y * 50.0);
             m.life = if from.is_some() { air.life * (0.6 + 0.7 * r(8)) } else { 0.2 };
@@ -189,12 +215,12 @@ pub(crate) fn drift_motes(
             m.age = if first { m.life * r(9) } else { 0.0 };
         }
         let at = drift(&air, &m);
-        let gone = m.kind != Kind::Ember && !clear(Vec2::new(at.x, at.z).floor().as_ivec2());
+        let gone = m.kind != Kind::Ember && !clear(Vec2::new(at.x, at.z));
         if gone && m.life - m.age > 0.3 {
             m.life = m.age + 0.3;
         }
         let size = if at.y < 0.02 { 0.0 } else { air.size * fade(m.age, m.life) };
-        *tf = Transform { translation: at, rotation: cam.rotation, scale: Vec3::splat(size) };
+        *tf = Transform { translation: at, rotation: facing, scale: Vec3::splat(size) };
     }
 }
 

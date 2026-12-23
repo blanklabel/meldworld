@@ -72,10 +72,15 @@ pub(crate) fn mock_battle_setup(
     mut flash: ResMut<AtbFlash>,
     mut roster: ResMut<PartyRoster>,
     mut perks: ResMut<PerksRes>,
+    mut scene: ResMut<crate::world_render::DungeonSceneRes>,
     mut next: ResMut<NextState<Screen>>,
 ) {
     if !battle_mockup_flag() {
         return;
+    }
+    if let Some(theme) = crate::flags::arena_flag() {
+        *scene = crate::world_render::DungeonSceneRes { active: true, delve: true, theme, ..default() };
+        crate::world_render::set_ground_flat(true);
     }
     // Ability magnitudes normally arrive on `run.party`, resolved from balance, and
     // there is no server here. Canned so the tooltip's second line is screenshottable;

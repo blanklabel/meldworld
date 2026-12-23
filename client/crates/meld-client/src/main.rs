@@ -53,6 +53,7 @@ mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod delve_shop; // DG-33: a delve shop floor's vendor
 mod delve_air; // DG-53: dust, embers and each theme's motes
 mod delve_grime; // DG-53: webs, growth, cracks and bones
+mod delve_arena; // DG-54: the room a fight in a delve happens in
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
@@ -427,6 +428,7 @@ fn main() {
         .init_resource::<floor_map::FloorMap>()
         .init_resource::<delve_fog::FogOfWar>()
         .init_resource::<delve_walls::WallKit>()
+        .init_resource::<delve_grime::GrimeKit>()
         .init_resource::<MoveClock>()
         .init_resource::<Predict>()
         .init_resource::<LoginFocus>()
@@ -967,7 +969,7 @@ fn main() {
         .add_systems(
             OnExit(Screen::Battle),
             (
-                despawn::<BattleScene>,
+                (despawn::<BattleScene>, despawn::<delve_arena::Arena>, despawn::<delve_air::Mote>),
                 despawn::<AllyPartyStrips>,
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
@@ -1056,6 +1058,14 @@ fn main() {
                     mocks::mock_tally_setup,
                 ),
             )
+                .run_if(in_state(Screen::Battle)),
+        )
+        .add_systems(
+            Update,
+            (delve_arena::raise, delve_arena::live)
+                .chain()
+                .before(hd2d::BillboardSet)
+                .after(battle_camera)
                 .run_if(in_state(Screen::Battle)),
         )
         // The battle's elemental VFX (`battle_fx`). Its own call rather than folded into

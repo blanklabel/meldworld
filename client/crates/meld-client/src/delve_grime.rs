@@ -57,7 +57,7 @@ fn authored(theme: &str) -> Option<Dirt> {
     Some(Dirt { growth, color, glow, stain })
 }
 
-fn key(cell: IVec2, floor: u32, pick: u32) -> u32 {
+pub(crate) fn key(cell: IVec2, floor: u32, pick: u32) -> u32 {
     (cell.x as u32).wrapping_mul(73_856_093)
         ^ (cell.y as u32).wrapping_mul(19_349_663)
         ^ floor.wrapping_mul(83_492_791)
@@ -69,7 +69,7 @@ fn variant(seed: u32) -> usize {
 }
 
 /// What lies on a floor cell.
-fn on_floor(cell: IVec2, floor: u32) -> Option<Stuff> {
+pub(crate) fn on_floor(cell: IVec2, floor: u32) -> Option<Stuff> {
     match roll(key(cell, floor, 1), 0) {
         r if r < 0.02 => Some(Stuff::Bones),
         r if r < 0.105 => Some(Stuff::Crack),
@@ -89,7 +89,7 @@ fn webbed(cell: IVec2, wall: IVec2, floor: u32, solid: impl Fn(IVec2) -> bool) -
 }
 
 /// What is on the wall that stands `wall` of a floor cell.
-fn on_wall(cell: IVec2, wall: IVec2, floor: u32) -> Option<Stuff> {
+pub(crate) fn on_wall(cell: IVec2, wall: IVec2, floor: u32) -> Option<Stuff> {
     let pick = 30 + (wall.x + 1) as u32 * 3 + (wall.y + 1) as u32;
     match roll(key(cell, floor, pick), 0) {
         r if r < 0.30 => Some(Stuff::Creep),
@@ -113,6 +113,13 @@ pub(crate) struct Swept {
     at: Option<(String, u32)>,
     done: HashSet<IVec2>,
     next_look: f32,
+}
+
+/// The meshes and materials of the current theme's dirt.
+#[derive(Resource, Default)]
+pub(crate) struct GrimeKit {
+    theme: Option<String>,
+    growth: Option<Stuff>,
     quad: Handle<Mesh>,
     flat: Handle<Mesh>,
     rubble: Handle<Mesh>,
@@ -141,8 +148,56 @@ fn rubble() -> Mesh {
     heap.expect("there is at least one stone")
 }
 
-impl Swept {
-    fn dress(&mut self, theme: &str, wa: &WorldAssets, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
+type Look = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform, NotShadowCaster);
+
+impl GrimeKit {
+    fn picture(&self, stuff: Stuff, seed: u32) -> MeshMaterial3d<StandardMaterial> {
+        MeshMaterial3d(self.mats[stuff as usize][variant(seed)].clone())
+    }
+
+    /// Lying flat at `at`.
+    pub(crate) fn lay(&self, stuff: Stuff, seed: u32, at: Vec3) -> Look {
+        let size = if stuff == Stuff::Bones { 1.0 } else { 1.2 + roll(seed, 3) * 0.6 };
+        let turn = (roll(seed, 4) - 0.5) * if stuff == Stuff::Bones { 0.8 } else { 6.0 };
+        let tf = Transform::from_translation(at)
+            .with_rotation(Quat::from_rotation_y(turn))
+            .with_scale(Vec3::new(size, 1.0, size));
+        (Mesh3d(self.flat.clone()), self.picture(stuff, seed), tf, NotShadowCaster)
+    }
+
+    /// Hanging in the corner that lies `along` a wall `tall` high, from the middle of its cell.
+    pub(crate) fn web(&self, seed: u32, out: IVec2, along: IVec2, tall: f32) -> Look {
+        let t = Vec3::new(along.x as f32, 0.0, along.y as f32);
+        let right = Vec3::Y.cross(Vec3::new(out.x as f32, 0.0, out.y as f32));
+        let place = hang(out, t * (0.5 - WEB * 0.5), tall - WEB * 0.5, WEB, t.dot(right) > 0.0);
+        (Mesh3d(self.quad.clone()), self.picture(Stuff::Web, seed), place, NotShadowCaster)
+    }
+
+    /// On a wall `tall` high, from the middle of its cell.
+    pub(crate) fn cling(&self, stuff: Stuff, seed: u32, out: IVec2, tall: f32) -> Look {
+        let stuff = if stuff == Stuff::Creep { self.growth.unwrap_or(stuff) } else { stuff };
+        let (up, size) = match stuff {
+            Stuff::Vein => (0.75, 1.5),
+            Stuff::Chain => (tall - 0.6, 1.0),
+            _ => (0.5, 1.0),
+        };
+        let place = hang(out, Vec3::ZERO, up, size, roll(seed, 5) > 0.5);
+        (Mesh3d(self.quad.clone()), self.picture(stuff, seed), place, NotShadowCaster)
+    }
+
+    /// Fallen from the wall that stands `wall` of the cell round `mid`.
+    pub(crate) fn heap(&self, wall: IVec2, mid: Vec3) -> (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform) {
+        let n = Vec3::new(wall.x as f32, 0.0, wall.y as f32);
+        let tf = Transform::from_translation(mid + n * 0.28).with_rotation(Quat::from_rotation_y((-n.x).atan2(-n.z)));
+        (Mesh3d(self.rubble.clone()), MeshMaterial3d(self.stone.clone()), tf)
+    }
+
+    pub(crate) fn wear(&mut self, theme: &str, wa: &WorldAssets, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
+        if self.theme.as_deref() == Some(theme) {
+            return;
+        }
+        self.theme = Some(theme.to_string());
+        self.growth = authored(theme).map(|d| d.growth);
         if self.mats.is_empty() {
             self.quad = meshes.add(Rectangle::new(1.0, 1.0));
             self.flat = meshes.add(Plane3d::default().mesh().size(1.0, 1.0));
@@ -208,6 +263,7 @@ pub(crate) fn litter(
     wa: Option<Res<WorldAssets>>,
     time: Res<Time>,
     mut swept: Local<Swept>,
+    mut kit: ResMut<GrimeKit>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     walls: Query<(Entity, &DelveWall)>,
@@ -227,9 +283,7 @@ pub(crate) fn litter(
         for e in &floors {
             commands.entity(e).despawn();
         }
-        if swept.at.as_ref().map(|a| &a.0) != Some(&here.0) {
-            swept.dress(&scene.theme, &wa, &mut meshes, &mut mats);
-        }
+        kit.wear(&scene.theme, &wa, &mut meshes, &mut mats);
         swept.at = Some(here);
         swept.done.clear();
         return;
@@ -255,7 +309,6 @@ pub(crate) fn litter(
     let solid = |c: IVec2| blocks.contains_key(&c);
     let known = |c: IVec2| c.x >= 0 && c.y >= 0 && fog.sight(c.x as u32, c.y as u32) > 0;
     let open = |c: IVec2| known(c) && !solid(c);
-    let growth = authored(&scene.theme).map_or(Stuff::Creep, |d| d.growth);
     for cell in (0..scene.height as i32).flat_map(|y| (0..scene.width as i32).map(move |x| IVec2::new(x, y))) {
         let around = [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y];
         // Until its walls are known too, wait.
@@ -265,18 +318,8 @@ pub(crate) fn litter(
         swept.done.insert(cell);
         let seed = key(cell, scene.floor, 2);
         let mid = Vec3::new(cell.x as f32 + 0.5, 0.0, cell.y as f32 + 0.5);
-        let picture = |s: Stuff, seed: u32| MeshMaterial3d(swept.mats[s as usize][variant(seed)].clone());
         if let Some(stuff) = on_floor(cell, scene.floor) {
-            let size = if stuff == Stuff::Bones { 1.0 } else { 1.2 + roll(seed, 3) * 0.6 };
-            commands.spawn((
-                FloorGrime,
-                Mesh3d(swept.flat.clone()),
-                picture(stuff, seed),
-                Transform::from_translation(mid + Vec3::Y * 0.03)
-                    .with_rotation(Quat::from_rotation_y((roll(seed, 4) - 0.5) * if stuff == Stuff::Bones { 0.8 } else { 6.0 }))
-                    .with_scale(Vec3::new(size, 1.0, size)),
-                NotShadowCaster,
-            ));
+            commands.spawn((FloorGrime, kit.lay(stuff, seed, mid + Vec3::Y * 0.03)));
         }
         for wall in around {
             let Some(&(entity, false)) = blocks.get(&(cell + wall)) else { continue };
@@ -284,40 +327,13 @@ pub(crate) fn litter(
             let out = -wall;
             let hang_on = || Hung { cell, wall: Some(entity) };
             if let Some(along) = webbed(cell, wall, scene.floor, solid) {
-                let t = Vec3::new(along.x as f32, 0.0, along.y as f32);
-                let right = Vec3::Y.cross(Vec3::new(out.x as f32, 0.0, out.y as f32));
-                let place = hang(out, t * (0.5 - WEB * 0.5), TALL - WEB * 0.5, WEB, t.dot(right) > 0.0);
-                commands.entity(entity).with_child((
-                    hang_on(), Mesh3d(swept.quad.clone()), picture(Stuff::Web, seed), place, Visibility::Hidden, NotShadowCaster,
-                ));
+                commands.entity(entity).with_child((hang_on(), kit.web(seed, out, along, TALL), Visibility::Hidden));
             } else if torch_side(cell + wall, open) != Some(out) {
                 if let Some(stuff) = on_wall(cell, wall, scene.floor) {
-                    let stuff = if stuff == Stuff::Creep { growth } else { stuff };
-                    let (up, size) = match stuff {
-                        Stuff::Vein => (0.75, 1.5),
-                        Stuff::Chain => (TALL - 0.6, 1.0),
-                        _ => (0.5, 1.0),
-                    };
-                    commands.entity(entity).with_child((
-                        hang_on(),
-                        Mesh3d(swept.quad.clone()),
-                        picture(stuff, seed),
-                        hang(out, Vec3::ZERO, up, size, roll(seed, 5) > 0.5),
-                        Visibility::Hidden,
-                        NotShadowCaster,
-                    ));
+                    commands.entity(entity).with_child((hang_on(), kit.cling(stuff, seed, out, TALL), Visibility::Hidden));
                 }
                 if roll(seed, 6) < 0.07 {
-                    let n = Vec3::new(wall.x as f32, 0.0, wall.y as f32);
-                    commands.spawn((
-                        FloorGrime,
-                        Hung { cell, wall: None },
-                        Mesh3d(swept.rubble.clone()),
-                        MeshMaterial3d(swept.stone.clone()),
-                        Transform::from_translation(mid + n * 0.28)
-                            .with_rotation(Quat::from_rotation_y((-n.x).atan2(-n.z))),
-                        Visibility::Hidden,
-                    ));
+                    commands.spawn((FloorGrime, Hung { cell, wall: None }, kit.heap(wall, mid), Visibility::Hidden));
                 }
             }
         }
