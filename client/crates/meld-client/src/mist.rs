@@ -20,12 +20,12 @@ use crate::world_render::DungeonSceneRes;
 use crate::{glass, BattleData, Overworld};
 
 /// The side of one square of the sheet, in tiles.
-const PIXEL: f32 = 0.25;
+const PIXEL: f32 = 0.2;
 /// Over the grime, under the health rings and the command wheel.
 const LIFT: f32 = 0.017;
-const SHADES: usize = 4;
-const THICKEST: f32 = 0.46;
-const PUFFS: u32 = 26;
+const SHADES: usize = 6;
+const THICKEST: f32 = 0.24;
+const PUFFS: u32 = 46;
 const PUFF_LIFE: f32 = 5.0;
 /// How long a strike shows.
 const FLARE: f32 = 0.7;
@@ -69,8 +69,8 @@ fn noise(x: f32, y: f32) -> f32 {
 /// How thick the mist is at a point, as one of [`SHADES`] steps, where `depth` is 0 at the edge
 /// of the patch and 1 well inside it.
 fn shade(at: Vec2, depth: f32) -> usize {
-    let n = noise(at.x * 0.45, at.y * 0.45) * 0.65 + noise(at.x * 1.3 + 40.0, at.y * 1.3) * 0.35;
-    ((depth * 1.15 + (n - 0.5) * 1.3).clamp(0.0, 1.0) * SHADES as f32).round() as usize
+    let n = noise(at.x * 0.35, at.y * 0.35) * 0.8 + noise(at.x * 1.1 + 40.0, at.y * 1.1) * 0.2;
+    ((depth * 1.15 + (n - 0.5) * 0.9).clamp(0.0, 1.0) * SHADES as f32).round() as usize
 }
 
 /// One flat mesh, so two patches that overlap are never painted twice.
@@ -87,8 +87,8 @@ fn sheet(cells: impl Iterator<Item = IVec2>, depth: impl Fn(Vec2) -> f32) -> Mes
             let k = pos.len() as u32;
             for (dx, dz) in [(0.0, 0.0), (0.0, PIXEL), (PIXEL, PIXEL), (PIXEL, 0.0)] {
                 pos.push([at.x + dx, LIFT, at.y + dz]);
-                let light = 0.55 + 0.45 * step as f32 / SHADES as f32;
-                col.push([light, light, light, step as f32 / SHADES as f32]);
+                // Darker than the air over it, or the ground reads as grass.
+                col.push([0.42, 0.42, 0.42, step as f32 / SHADES as f32]);
             }
             idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
         }
@@ -132,7 +132,7 @@ impl MistKit {
         self.sheet = mats.add(see_through(THICKEST));
         self.puffs = (1..=SHADES)
             .map(|i| {
-                let faint = see_through(0.34 * i as f32 / SHADES as f32);
+                let faint = see_through(0.30 * i as f32 / SHADES as f32);
                 mats.add(StandardMaterial { base_color_texture: Some(picture.clone()), ..faint })
             })
             .collect();
@@ -177,7 +177,7 @@ impl MistKit {
             let wander = roll(p.seed, 8) * TAU;
             tf.translation = p.from + Vec3::new((p.age * 0.35 + wander).sin() * 0.5, p.age * 0.07, 0.0);
             tf.rotation = facing;
-            tf.scale = Vec3::splat((1.1 + roll(p.seed, 9) * 1.1) * (0.6 + 0.4 * whole) * (1.0 + 0.35 * flare));
+            tf.scale = Vec3::splat((1.3 + roll(p.seed, 9) * 1.4) * (0.6 + 0.4 * whole) * (1.0 + 0.35 * flare));
             let step = ((whole + 0.5 * flare).min(1.0) * SHADES as f32).ceil().max(1.0) as usize - 1;
             if mat.0 != self.puffs[step] {
                 mat.0 = self.puffs[step].clone();
@@ -275,6 +275,7 @@ pub(crate) fn fill_arena(
     mut mats: ResMut<Assets<StandardMaterial>>,
     arena: Query<Ref<Arena>>,
     cam: Query<&Transform, (With<Camera3d>, Without<Puff>)>,
+    bodies: Query<&Transform, (With<crate::battle::BattleActor>, Without<Puff>, Without<Camera3d>)>,
     standing: Query<Entity, With<Mist>>,
     mut puffs: Query<(&mut Puff, &mut Transform, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
@@ -307,13 +308,21 @@ pub(crate) fn fill_arena(
     let flare = (1.0 - beat.since / FLARE).max(0.0);
     if was < FLARE || flare > 0.0 {
         if let Some(mut m) = mats.get_mut(&kit.sheet) {
-            m.base_color.set_alpha(THICKEST * (1.0 + 0.7 * flare));
+            m.base_color.set_alpha(THICKEST * (1.0 + 1.2 * flare));
         }
     }
     let deep = FRONT - BACK;
     kit.stir(puffs.iter_mut(), time.delta_secs(), cam.rotation, flare, |u, v| {
-        Some(IVec2::new((u * (2 * half) as f32) as i32 - half, (v * deep as f32) as i32 + BACK))
+        let cell = IVec2::new((u * (2 * half) as f32) as i32 - half, (v * deep as f32) as i32 + BACK);
+        let mid = cell.as_vec2() + 0.5;
+        (!bodies.iter().any(|b| hides(mid, Vec2::new(b.translation.x, b.translation.z)))).then_some(cell)
     });
+}
+
+/// Whether a puff over `at` would come between the camera and somebody standing at `body`.
+fn hides(at: Vec2, body: Vec2) -> bool {
+    let d = at - body;
+    d.x.abs() < 2.0 && (-0.8..3.2).contains(&d.y)
 }
 
 #[derive(Component)]
@@ -376,8 +385,16 @@ mod tests {
             all.sum::<f32>() / 400.0
         };
         assert!(mean(0.0) < 0.6, "{}", mean(0.0));
-        assert!(mean(1.0) > 3.0, "{}", mean(1.0));
-        assert!((1.0..3.0).contains(&mean(0.42)));
+        assert!(mean(1.0) > SHADES as f32 * 0.75, "{}", mean(1.0));
+        assert!((1.0..SHADES as f32 * 0.75).contains(&mean(0.42)));
+    }
+
+    #[test]
+    fn a_puff_keeps_out_from_in_front_of_a_body() {
+        let body = Vec2::new(1.0, -4.5);
+        assert!(hides(body, body) && hides(body + Vec2::new(0.5, 2.0), body));
+        assert!(!hides(body - Vec2::new(0.0, 1.5), body), "behind a body it hides nobody");
+        assert!(!hides(body + Vec2::new(2.5, 1.0), body));
     }
 
     #[test]
