@@ -944,7 +944,7 @@ pub enum Event {
     /// An action resolved (player, monster AI, or auto-defend).
     Resolved(Resolution),
     /// The room struck everyone (DG-55). `room` is a key of `meld_proto::rooms`.
-    RoomPulse { room: &'static str, effects: Vec<ResolvedEffect> },
+    RoomPulse { room: &'static str, effects: Vec<ResolvedEffect>, next_ms: u32 },
     /// The battle reached a terminal state (spike: single party vs enemies).
     Ended { outcome: BattleOutcome },
 }

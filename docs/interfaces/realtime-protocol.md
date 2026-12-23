@@ -172,7 +172,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `battle.submit_action` | Submit attack / skill / item / defend / flee | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.telegraph_started` | A creature shouted a telegraphed ability and is channeling | — *undocumented* |
 | S2C | `battle.action_resolved` | Authoritative outcome of one resolved action | [battle.md](realtime-protocol/battle.md) |
-| S2C | `battle.room_pulse` | The room struck everyone in the fight (DG-55) | [battle.md](realtime-protocol/battle.md) |
+| S2C | `battle.room_pulse` | A trapped room struck the fight (DG-55, DG-59) | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.participant_left` | One party's combatants left an ongoing battle | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.ended` | Battle resolution: victory / defeat / fled | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.watch_ended` | A WATCHED feed closed (finished / out of range / stopped) | [battle.md](realtime-protocol/battle.md) |

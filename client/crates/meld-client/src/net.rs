@@ -132,7 +132,7 @@ pub struct CombatantView {
     pub gauge: f64,
     pub is_player: bool,
     /// Owning player for a hero combatant (`None` for monsters). Allied heroes are
-    /// grouped by this into per-party strips on the battle screen edges.
+    /// grouped by this so each party stands along one edge of the arena.
     pub player_id: Option<String>,
     pub level: i32,
     /// Wire statuses — for a Psyker these carry Focus state (`focus_slots:N`,
@@ -202,7 +202,7 @@ pub enum EntityKind {
     Vendor,
     /// Ground that strikes everyone who fights on it (DG-55). `monster_kind` is a key of
     /// `meld_proto::rooms`, `radius` how far it reaches.
-    Mist,
+    Rigged,
 }
 
 fn hit_effect(e: wb::Effect) -> HitEffect {
@@ -867,9 +867,10 @@ pub enum ServerMsg {
         opening: String,
         /// The key of the room it is fought in, if that room takes a side (DG-55).
         room: Option<String>,
+        room_ms: u32,
     },
     /// The room struck everyone (DG-55).
-    RoomPulse { room: String, effects: Vec<HitEffect> },
+    RoomPulse { room: String, effects: Vec<HitEffect>, next_ms: u32 },
     TurnReady { combatant_id: String },
     /// An action resolved — drives hit feedback (floating numbers + flash).
     ActionResolved {
@@ -2593,11 +2594,11 @@ impl Inner {
                     Some("portal") => (EntityKind::Portal, None, None),
                     Some("stair") => (EntityKind::Stair, None, None),
                     Some("vendor") => (EntityKind::Vendor, None, None),
-                    Some(s) if s.starts_with("mist:") => {
-                        let rest = &s["mist:".len()..];
+                    Some(s) if s.starts_with("rigged:") => {
+                        let rest = &s["rigged:".len()..];
                         let (room, r) = rest.rsplit_once(':').unwrap_or((rest, "0"));
                         radius = r.parse().unwrap_or(0.0);
-                        (EntityKind::Mist, Some(room.to_string()), None)
+                        (EntityKind::Rigged, Some(room.to_string()), None)
                     }
                     Some(s) if s.starts_with("trap:") => {
                         let mut parts = s["trap:".len()..].split(':');
@@ -3449,6 +3450,7 @@ impl Inner {
                         spectating: b.spectating,
                         opening: b.opening.clone(),
                         room: b.room,
+                        room_ms: b.room_ms.unwrap_or(0),
                     });
                 }
             }
@@ -3480,7 +3482,7 @@ impl Inner {
             "battle.room_pulse" => {
                 if let Ok(p) = serde_json::from_value::<wb::RoomPulse>(raw.payload) {
                     let effects = p.effects.into_iter().map(hit_effect).collect();
-                    self.out.push_back(ServerMsg::RoomPulse { room: p.room, effects });
+                    self.out.push_back(ServerMsg::RoomPulse { room: p.room, effects, next_ms: p.next_ms });
                 }
             }
             "battle.telegraph_started" => {

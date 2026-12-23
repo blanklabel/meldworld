@@ -609,6 +609,9 @@ pub mod battle {
         /// The key of the room this is fought in, if it is one of [`crate::rooms`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub room: Option<String>,
+        /// Milliseconds until that room next strikes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub room_ms: Option<u32>,
     }
     impl Message for Started {
         const TYPE: &'static str = "battle.started";
@@ -754,13 +757,16 @@ pub mod battle {
         const TYPE: &'static str = "battle.action_resolved";
     }
 
-    /// S2C — the room itself struck everyone in the fight (DG-55). Nobody's turn was spent.
+    /// S2C — the room itself struck (DG-55). Nobody's turn was spent.
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct RoomPulse {
         pub battle_id: Id,
         /// A key of [`crate::rooms`].
         pub room: String,
         pub effects: Vec<Effect>,
+        /// Milliseconds until it strikes again.
+        #[serde(default)]
+        pub next_ms: u32,
     }
     impl Message for RoomPulse {
         const TYPE: &'static str = "battle.room_pulse";
