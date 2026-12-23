@@ -630,7 +630,7 @@ pub struct GearBonus {
     pub focus_slots: i32,
     /// Explorer: percentage points of the ATB gauge already filled at battle start.
     pub start_gauge_pct: i32,
-    /// Resonant: percentage points of max HP added to its innate per-turn regen.
+    /// Resonant: percentage points of max HP added to its innate regen, a drip.
     pub mender_regen_pct: i32,
     /// Shifter: percentage points of permanent dodge.
     pub dodge_pct: i32,

@@ -28,7 +28,8 @@ import bevy_pbr::render::forward_io::VertexOutput;
 
 struct RingParams {
     // x = filled fraction 0..1, y = the fraction the red bed reaches, z = seconds,
-    // w = 1 while this body owns the turn.
+    // w = 1 while this body owns the turn, and 2 more while it is below zero: then the fill is
+    // how far it has fallen toward the end that kills it.
     params: vec4<f32>,
     // SIDE tint on the liquid's rim. a = how hot it burns for a boss's grudge, 0..1.
     tint: vec4<f32>,
@@ -77,7 +78,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = ring.params.z;
     // ⚠️ Not `active`: a reserved word in WGSL, and naming a local after it fails the shader at
     // PIPELINE BUILD — which `make check` never reaches.
-    let is_turn = ring.params.w;
+    let dying = step(1.5, ring.params.w);
+    let is_turn = ring.params.w - 2.0 * dying;
     let heal = clamp(ring.pulse.x, 0.0, 1.0);
     let hit = clamp(ring.pulse.y, 0.0, 1.0);
 
@@ -141,9 +143,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // is also what a health bar should do: be the brightest thing on the body.
     let life = select(LIFE, ring.view.yzw, dot(ring.view.yzw, vec3<f32>(1.0)) > 0.0);
     var col = mix(LOSS, life, green);
+    // BELOW ZERO IT FILLS WITH DEATH: black, burning red at its leading end, until the whole of
+    // it is red and the body is gone.
+    let burn = mix(pow(clamp(d / max(fill, 0.02), 0.0, 1.0), 1.6), 1.0, fill * fill);
+    col = mix(col, mix(vec3<f32>(0.012, 0.0, 0.008), life, burn), dying);
     col = col * (1.05 + 0.45 * lambert + 0.20 * crest);
     // A bright meniscus where the liquid meets the glass, lifted by the wave passing under it.
-    col = mix(col, mix(col, vec3<f32>(1.0), 0.55), climb * (0.30 + 0.25 * crest));
+    let shine = mix(1.0, 0.15, dying * (1.0 - burn));
+    col = mix(col, mix(col, vec3<f32>(1.0), 0.55), climb * (0.30 + 0.25 * crest) * shine);
 
     // THE WATERLINE, and the two things that happen at it. ⚠️ Neither ever MOVES it: the
     // boundary is the health number, and a boundary that wobbles reads as the number changing

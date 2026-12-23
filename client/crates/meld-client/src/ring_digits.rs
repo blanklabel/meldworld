@@ -49,12 +49,12 @@ use crate::BattleData;
 /// bakes `assets/fx/digits/<i>.png` from exactly this sequence and a glyph is picked by nothing
 /// but its index, so a character inserted on one side and not the other draws its neighbour —
 /// silently, and only on numbers that happen to contain it.
-pub(crate) const CHARS: &str = "0123456789/";
+pub(crate) const CHARS: &str = "0123456789/-";
 
 /// How many glyph quads each body carries. A hero needs nine (`1042/1042`) and a deep delve boss
 /// more (`14488/14488`), and a label cut short is a wrong number. Extras are hidden rather than despawned, because
 /// spawning into the world on the frame a number grows a digit is a hitch on a hit.
-pub(crate) const MAX_GLYPHS: usize = 13;
+pub(crate) const MAX_GLYPHS: usize = 14;
 
 /// The world size of one glyph quad. The atlas leaves a wide transparent margin inside each
 /// cell, so the ink is about four fifths of this — a glyph roughly 0.21 across a tube 0.27
@@ -240,7 +240,13 @@ pub(crate) fn spawn_ring_digits(
 /// (EarthBound's), so reading `hp` here would land the digits on the new value while the
 /// liquid behind them was still counting toward it — two readouts of one fact disagreeing for
 /// the whole of every hit.
-pub(crate) fn ring_label(shown: f32, c: &meld_client::net::CombatantView) -> String {
+///
+/// A ring that is `fading` shows how much of the fall is left, so what is gone is HP below zero.
+pub(crate) fn ring_label(shown: f32, fading: bool, c: &meld_client::net::CombatantView) -> String {
+    if fading {
+        let below = ((1.0 - shown) * c.max_hp as f32).round() as i32;
+        return format!("{}/{}", -below, c.max_hp);
+    }
     format!("{}/{}", battle_rings::shown_hp(shown, c), c.max_hp)
 }
 
@@ -297,7 +303,7 @@ fn place_one(
         return None;
     }
     let (ring, ring_tf) = rings.iter().find(|(r, _)| r.id == digit.id)?;
-    let label = ring_label(ring.shown, c);
+    let label = ring_label(ring.shown, ring.fading, c);
     let ch = label.chars().nth(digit.slot)?;
     let cell = CHARS.chars().position(|k| k == ch)?;
 
@@ -407,7 +413,7 @@ mod tests {
     /// a digit — `place_one` returns `None` for an unknown one, which hides that glyph.
     #[test]
     fn every_character_a_label_can_hold_is_in_the_atlas() {
-        for hp in [0, 1, 7, 42, 999, 1042, 325_679] {
+        for hp in [0, 1, 7, 42, 999, 1042, 325_679, -325_679] {
             for max in [1, 40, 60, 1042, 325_680] {
                 let label = format!("{hp}/{max}");
                 for ch in label.chars() {

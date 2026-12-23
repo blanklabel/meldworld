@@ -374,9 +374,8 @@ surge_streak = 5
 # turn bar's fast lane already draws a fighter moving quicker than it should be. [TUNABLE]
 surge_haste_mult = 6.0           # the catch-up charges this much faster until it acts
 # A fatal blow starts a countdown (DG-46). [TUNABLE]
-fade_ms_max = 8000               # from a blow that only just killed
-fade_ms_min = 1500               # from one that overkilled by `fade_overkill_full` or more
-fade_overkill_full = 0.5         # share of max HP
+fade_ms = 12000                  # a hero's fall from zero to minus its max HP, where it dies
+creature_fade_ms = 6500          # a creature's
 fade_gauge_mult = 0.4            # a fading fighter still acts, this much slower
 # **A GUARD CAN ANSWER.** While BRACED, the first blow that lands on you may be answered
 # with a free swing at whoever threw it.
@@ -474,10 +473,13 @@ psyker_anchor_gauge_drain = 0.2   # Temporal Anchor: enemy ATB gauge -= drain*st
 # flat 2 was three turns of a level-1 hero's 5-point Barrier and ~60 turns of a level-100
 # hero's 118-point one — so the deep game's Barriers never expired at all.
 barrier_decay_fraction = 0.15
-# REGEN DECAYS TOO, and for the same reason. It was the one lasting effect with neither
-# decay nor expiry, so a healer spending turns on it bought permanent party sustain that
-# only ever grew. It sheds this share of itself each of the holder's turns (floor 1), and
-# when it is spent the stacks it cost come back. [TUNABLE]
+# REGEN is a slow drip on its own clock (DG-60): about 1 HP every 2 seconds for a hero of the
+# first floors, never part of a turn. It DECAYS TOO, and for the same reason. It was the one
+# lasting effect with neither decay nor expiry, so a healer spending turns on it bought
+# permanent party sustain that only ever grew. When it is spent the stacks it cost come back.
+# [TUNABLE]
+regen_every_ms = 2000
+regen_fades_every_ms = 6000      # it sheds the share below this often (floor 1)
 regen_decay_fraction = 0.2
 # THE STACK CEILING, shared by every lasting effect — Regen, Barrier, Evasion and the
 # fight-long attack buff. One number so "how many of these can I hold" is something a
@@ -492,15 +494,15 @@ max_effect_stacks = 5
 #   Regen Boon  — grant an ally the Regen status.
 #   Ward        — grant an ally Barrier.
 # All [TUNABLE].
-# REGEN IS A FRACTION OF THE HOLDER'S MAX HP PER TURN, everywhere. Flat Regen was
+# REGEN IS A FRACTION OF THE HOLDER'S MAX HP PER DRIP (`regen_every_ms`), everywhere. Flat Regen was
 # consistent across classes but became decorative past ~level 40, which is most of the
 # ladder. The granted value is still stored as absolute HP on the fighter (so the wire
 # token `regen:<n>` and the client are unchanged) — the FRACTION is what scales it to
 # whoever receives it.
-resonant_regen_fraction = 0.02
+resonant_regen_fraction = 0.008
 resonant_transfuse_heal_fraction = 0.4
 resonant_transfuse_cost_fraction = 0.5
-resonant_boon_regen_fraction = 0.03
+resonant_boon_regen_fraction = 0.012
 resonant_ward_barrier_fraction = 0.3
 
 # The Shifter (rogue / fortune-explorer, "Runner"). A fast, fragile front-line
@@ -562,7 +564,7 @@ explorer_frenzy_mult = 3.5             # Frenzy: dmg = atk*mult - def
 # what the row they replace cost — the kit gets better, the Adrenaline economy does not
 # move, and the menu stays four wide. [TUNABLE]
 hunter_iron_lung_heal_fraction = 0.45  # Iron Lung (49, upgrades Second Wind): heal = max_hp*this
-hunter_iron_lung_regen_fraction = 0.05 # ...and Regen a turn on top, so the wound keeps closing
+hunter_iron_lung_regen_fraction = 0.02 # ...and Regen on top, so the wound keeps closing
 hunter_apex_mult = 2.6                 # Apex Predator (100, upgrades Frenzy): to EVERY enemy
 
 # The Order of the Phoenix Guard (anti-undead tank). A dense, deliberate front-line
@@ -758,14 +760,14 @@ explorer_world_entire_haste_ticks = 140  # ~14s at the 100ms tick
 # heal, paid out of the Resonant's own HP — it never drops itself below 1. [TUNABLE]
 resonant_mend_all_fraction = 0.1        # Mend All (L16): a little for everyone
 resonant_mend_all_self_cost = 0.25
-resonant_sanctuary_regen_fraction = 0.03 # Sanctuary: party Regen a turn
+resonant_sanctuary_regen_fraction = 0.012 # Sanctuary: party Regen
 resonant_revitalize_fraction = 0.45     # Revitalize (L36): one ally, serious
 resonant_revitalize_self_cost = 0.3
 resonant_lifewell_fraction = 0.18       # Lifewell (L49): party heal + Regen
-resonant_lifewell_regen_fraction = 0.025
+resonant_lifewell_regen_fraction = 0.01
 resonant_lifewell_self_cost = 0.2
 resonant_bloodbond_fraction = 0.55      # Bloodbond (L64): heal + Regen + Barrier, one ally
-resonant_bloodbond_regen_fraction = 0.05
+resonant_bloodbond_regen_fraction = 0.02
 resonant_bloodbond_barrier_fraction = 0.2
 resonant_bloodbond_self_cost = 0.45
 resonant_martyr_fraction = 0.6          # Martyr (L81): party heal, most of your own HP
@@ -1290,7 +1292,7 @@ combo_window_ticks = 60          # ~6s at the 100ms tick: a primer must be cashe
 # for a whole turn at 1.5%, and its cheapest party Barrier is 9%. A free passive should
 # sit well under both.
 synergy_party_barrier_fraction = 0.05  # Fortress Front: Barrier every hero opens with [TUNABLE]
-synergy_party_regen_fraction = 0.008   # Blood and Balm: Regen for every hero [TUNABLE]
+synergy_party_regen_fraction = 0.003   # Blood and Balm: Regen for every hero [TUNABLE]
 synergy_back_row_evasion = 8     # Covering Blink: Evasion % for back-row heroes [TUNABLE]
 
 # THE FORGE (MS-1): crafting gear, rerolling its affixes, and repairing what a
@@ -1432,12 +1434,12 @@ thornlash_gauge_drain = 0.2      # …and the gauge the thorns cost it
 # `the_healer_is_the_best_healer`, which reads both ladders off balance rather than
 # trusting this paragraph.
 poultice_heal_fraction = 0.14    # Poultice: heal now…
-poultice_regen_fraction = 0.02   # …and Regen a turn after
-bloomfield_regen_fraction = 0.015 # Bloomfield: Regen a turn for the whole party
+poultice_regen_fraction = 0.008   # …and Regen after
+bloomfield_regen_fraction = 0.006 # Bloomfield: Regen for the whole party
 root_snare_mult = 0.9            # Root Snare: damage…
 root_snare_gauge_drain = 0.6     # …and a long wait for its turn
 draught_barrier_fraction = 0.16  # Vital Draught: Barrier…
-draught_regen_fraction = 0.025   # …with Regen a turn
+draught_regen_fraction = 0.01   # …with Regen
 gift_heal_fraction = 0.10        # Terra's Gift: party heal…
 gift_barrier_fraction = 0.09     # …Barrier…
 gift_gauge = 0.25                # …and a push on every ally's gauge
@@ -1447,7 +1449,7 @@ thorn_grove_mult = 0.6           # Thorn Grove (49): Mnd damage to EVERY enemy�
 thorn_grove_gauge_drain = 0.35   # …and the gauge it costs each of them
 world_tree_heal_fraction = 0.14  # World Tree (100): party heal…
 world_tree_barrier_fraction = 0.12 # …Barrier…
-world_tree_regen_fraction = 0.02 # …and Regen a turn, all three at once
+world_tree_regen_fraction = 0.008 # …and Regen, all three at once
 
 # "EQUIP BEST" weights: how much each class wants attack / defence / speed out of a piece
 # of gear. Gear only carries those three bonuses, so this is the whole scoring axis — and a
@@ -1533,7 +1535,7 @@ creature_ward_fraction = 0.6
 # is what prices it, not the number per target.
 thrown_atk_mult = 0.35
 barrier_amount = 18             # Bulwark Tonic: Barrier granted [TUNABLE]
-regen_amount = 6                # Mending Draught: Regen per turn [TUNABLE]
+regen_amount = 2                # Mending Draught: Regen per drip [TUNABLE]
 evasion_pct = 20                # Ghostdust: Evasion percentage points [TUNABLE]
 adrenaline_amount = 6           # Fury Philtre: Adrenaline banked [TUNABLE]
 revive_hp_fraction = 0.35       # Waking Salt: a revived hero stands at this much HP [TUNABLE]

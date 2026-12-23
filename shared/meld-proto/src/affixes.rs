@@ -101,7 +101,7 @@ pub const AFFIXES: &[AffixDef] = &[
     // defence and left gear unable to answer a boss that fights with fire at all.
     def("ward", AffixClass::Ward, 1.0, None, "of the Aegis"),
     def("barrier", AffixClass::Ward, 2.0, None, "of the Bulwark"),
-    def("regen", AffixClass::Ward, 0.5, None, "of Mending"),
+    def("regen", AffixClass::Ward, 0.2, None, "of Mending"),
     def("evasion", AffixClass::Ward, 0.5, None, "of the Ghost"),
     // Adrenaline belongs to the HUNTER — it is the class that banks it and the only class
     // whose abilities spend it. This said Explorer, which made "of Fury" the one affix that
@@ -144,7 +144,7 @@ pub const AFFIXES: &[AffixDef] = &[
     def(
         "mender_regen",
         AffixClass::Keyword,
-        0.09,
+        0.04,
         Some(CharacterClass::Resonant),
         "of the Wellspring",
     ),

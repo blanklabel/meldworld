@@ -560,7 +560,7 @@ pub const SKILLS: &[SkillDef] = &[
         class: "resonant",
         unlock: 5,
         target: Target::Ally,
-        description: "Grants an ally Regen: HP back at the start of each of their turns.",
+        description: "Grants an ally Regen: a little HP back every couple of seconds.",
         upgrades: None,
         requires: None,
         rank: "",
