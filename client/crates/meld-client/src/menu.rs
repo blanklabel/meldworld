@@ -344,9 +344,18 @@ pub(crate) fn keep_town_party(
     net: NonSend<NetRes>,
     session: Res<Session>,
     unlocks: Res<UnlocksRes>,
+    time: Res<Time>,
     mut names: ResMut<AccountHeroNames>,
     mut roster: ResMut<PartyRoster>,
+    mut ask_again: Local<f32>,
 ) {
+    if !names.loaded {
+        *ask_again -= time.delta_secs();
+        if *ask_again <= 0.0 {
+            *ask_again = 2.0;
+            net.0.fetch_hero_names();
+        }
+    }
     if !names.loaded || !unlocks.loaded {
         return;
     }
