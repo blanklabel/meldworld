@@ -92,28 +92,29 @@ An actor whose gauge is full and who submits no action within **15 s [TUNABLE]**
 
 The same rule for heroes and creatures, resolved on the server's battle tick.
 
-1. A blow for all the HP a fighter has left, or more, does not kill it. It is **below zero** by the blow's overkill, and starts **fading**. Barrier absorbs first, as always.
-2. It keeps falling: from zero to **minus its own max HP** in `fade_ms` for a hero and `creature_fade_ms` for a creature. **[TUNABLE]** So a harder blow leaves less time.
-3. **At minus its max HP it dies.** A blow that takes it there, or past it, kills at once, and so a blow for twice a full fighter's health kills with no fading at all.
-4. A fading fighter still acts. Its gauge fills at `fade_gauge_mult` **[TUNABLE]**, a rate and never a cap.
-5. Healing climbs back up from where it is. It **saves** the fighter only once it is **above zero**, with what is above zero as its HP. Less than that buys time.
-6. **Regen** does nothing for a fading fighter unless one drip alone would lift it above zero. It neither slows the fall nor holds anybody in it.
-7. That death is the only one there is: it is what counts a fall, charges durability, breaks a pack and decides who has won.
+1. A blow for all the HP a fighter has left, or more, does not kill it. It keeps the HP it had and starts **fading**. The blow's **overkill** (what it did beyond that HP) puts it that far **below zero**. Barrier absorbs first, as always.
+2. From there it goes on falling, and the HP it had runs out. These are **one clock**: HP reaches 0 at the moment the fall reaches **minus its max HP**, and that is the death.
+3. The overkill, as a share of max HP, sets how long that takes: from `fade_ms_max` at none down to `fade_ms_min` at `fade_overkill_full` or more. **[TUNABLE]**
+4. More damage goes onto the fall, and takes the same share of the HP left, so it dies sooner still. **A blow that reaches minus max HP kills at once**, and so a blow for twice a full fighter's health kills with no fading at all.
+5. A fading fighter still acts. Its gauge fills at `fade_gauge_mult` **[TUNABLE]**, a rate and never a cap.
+6. A heal that lands first **saves** the fighter, however far below zero it is: fading stops, and HP is what was left plus the heal.
+7. **Regen** saves only a fighter who is below zero by less than one drip. Further down it does nothing: it neither slows the fall nor holds anybody in it.
+8. That death is the only one there is: it is what counts a fall, charges durability, breaks a pack and decides who has won.
 
 What follows from it:
 
 - **Ending the fight.** A side has lost when its last fighter dies, not when its last fighter starts fading. A fight against nothing but fading creatures ends by itself, and they can still win it first. A party that is wholly paralysed loses, fading or not.
 - **Poison and burns** can start a fade. They never restart one.
-- **Fleeing.** A fading hero can flee, or see the fight won, and leaves it with 1 HP. A skittish creature that is fading does not run. A creature still fading when the party leaves survives with 1 HP.
+- **Fleeing.** A fading hero can flee, or see the fight won, and leaves it with what HP is left. A skittish creature that is fading does not run. A creature still fading when the party leaves survives with what it had.
 - **Targets.** A creature picks by its own profile among the heroes that are not fading, and among all of them only if every one is. A party-wide blow lands on everybody. A blow whose target has gone looks for a creature that is not fading; care with no target goes to an ally that is.
 - **Bosses.** A fading boss is in Extremis whatever its HP. Its open trial is dropped with nobody paying for it, and it opens no other. A cast already in the air lands if the boss lives that long. A body it summoned counts as felled once it is fading, and a fading hero is not asked to answer a trial while another stands.
-- **Missing-HP effects** (Eradication) count a fading body as having 1 HP.
-- **A mender's own price** can be paid below zero, and takes the mender further down.
+- **Missing-HP effects** (Eradication) read the HP there is, so they grow as it drains.
+- **A mender's own price** can be paid below zero, and takes the mender further down. It never kills outright.
 - **Pack leaders** lead, and can still call, until they die.
 
-It rides `statuses` as `fading:<ms left>:<HP below zero>`, and `hp` reads 1 until the death. It is neither an affliction nor a boon, so no cure lifts it. `status_applied` says `fading` when it starts and `saved` when a heal stops it.
+It rides `statuses` as `fading:<ms left>:<HP below zero>`, beside the `hp` that is left. It is neither an affliction nor a boon, so no cure lifts it. `status_applied` says `fading` when it starts and `saved` when a heal stops it.
 
-On screen the health ring turns over: it empties, and fills again from the front, black burning red at its leading end, with the number below zero (`-12/40`). When it is full and red the body is dead.
+On screen only the fall is shown: the health ring empties, and fills again from the front, black burning red at its leading end, with the number below zero (`-12/40`) running down like Regen backwards. When it is full and red the body is dead.
 
 ---
 

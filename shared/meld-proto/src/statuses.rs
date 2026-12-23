@@ -40,7 +40,7 @@ pub const BOONS: &[&str] = &[
     "steadied",
 ];
 
-/// `fading:<ms left>`: a blow has killed this fighter and its HP is running out (DG-46).
+/// `fading:<ms left>:<HP below zero>`: a blow has killed this fighter and its HP is running out.
 /// Neither an affliction nor a boon: no cure lifts it, and only healing stops it.
 pub const FADING: &str = "fading";
 

@@ -416,11 +416,13 @@ counts a party that **fled** as dead, since fleeing clears `alive` with everyone
 two deaths with no battle to end — a dungeon trap and a Shift's Force blast — credit the
 same tax through the same write.
 
-**A FATAL BLOW TAKES A FIGHTER BELOW ZERO; IT DIES AT MINUS ITS MAX HP** (`DG-46`, `DG-60`,
-`meld_battle::fade`). It keeps falling and still acts, slowly, and only healing that lifts it
-back above zero saves it. While it falls `Fighter::hp` reads 1 and `Fighter::fading()` says how
-far down it is, so change HP through `spend`, `mend` and `pay` and never by writing `hp`. `Battle::fall` is the one way anybody dies, so "is it
-dead" is `alive` and never "did that blow do enough". Anything that picks a target prefers one
+**A FATAL BLOW STARTS A FALL BELOW ZERO, NOT A DEATH** (`DG-46`, `DG-60`, `meld_battle::fade`).
+The HP the fighter had runs out while it falls to minus its max HP: one clock seen two ways, and
+the end of it is the death. It starts as far down as the blow's overkill, so a harder blow is
+quicker. It still acts, slowly, and any heal that lands first saves it. Change HP through
+`spend`, `mend` and `pay`, never by writing `hp`, or the two readings come apart.
+`Battle::fall` is the one way anybody dies, so "is it dead" is `alive` and never "did that
+blow do enough". Anything that picks a target prefers one
 that is not fading, and anything that heals prefers one that is. `MELD_BATTLE=1
 MELD_FADING=creature|hero|saved` shows it.
 

@@ -1147,8 +1147,9 @@ pub struct Battle {
     surge_streak: u32,
     surge_haste_mult: f64,
     tick_ms: f64,
-    fade_ms: f64,
-    creature_fade_ms: f64,
+    fade_ms_max: f64,
+    fade_ms_min: f64,
+    fade_overkill_full: f64,
     regen_every: u64,
     regen_fades_every: u64,
     fade_gauge_mult: f64,
@@ -1537,8 +1538,9 @@ impl Battle {
             surge_streak: balance.battle.surge_streak,
             surge_haste_mult: balance.battle.surge_haste_mult,
             tick_ms: tick_ms as f64,
-            fade_ms: balance.battle.fade_ms,
-            creature_fade_ms: balance.battle.creature_fade_ms,
+            fade_ms_max: balance.battle.fade_ms_max,
+            fade_ms_min: balance.battle.fade_ms_min,
+            fade_overkill_full: balance.battle.fade_overkill_full,
             regen_every: (balance.battle.regen_every_ms / tick_ms).max(1),
             regen_fades_every: (balance.battle.regen_fades_every_ms / tick_ms).max(1),
             fade_gauge_mult: balance.battle.fade_gauge_mult,
@@ -5034,8 +5036,8 @@ impl Battle {
         }]
     }
 
-    /// Heal the actor by `raw` (min 1), capped at max HP; report the actual gain. Someone
-    /// fading climbs back toward zero, and is saved only once above it (DG-60).
+    /// Heal the actor by `raw` (min 1), capped at max HP; report the actual gain. It saves
+    /// someone fading.
     fn apply_heal(&mut self, actor_i: usize, raw: i32) -> Vec<ResolvedEffect> {
         // CARE TAKES THE WHEEL BACK: a frenzy ends when someone tends to you — so a mender
         // answers a berserk ally rather than the party racing to out-damage them. The Regen
@@ -6618,9 +6620,7 @@ impl Battle {
         t.damage_taken += hp_loss;
         let overkill = hp_loss - t.hp;
         let begins = t.alive && t.fade.is_none() && overkill >= 0;
-        if begins {
-            t.hp = 1;
-        } else if t.alive {
+        if t.alive && !begins {
             t.spend(hp_loss);
         }
         // Report the HP actually lost (barrier absorption shows via the barrier bar).
