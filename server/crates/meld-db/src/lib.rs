@@ -3333,7 +3333,7 @@ impl Db {
             Backend::Pg(pool) => {
                 let rows = sqlx::query(
                     "SELECT gear_id, name, slot, class_key, insurance, tier, atk_bonus, def_bonus, spd_bonus, base_max_durability, max_durability, equipped_hero_slot, damage_modifiers, family, armor_weight, affixes, unique_key, set_key
-                     FROM gear WHERE owner_player_id = $1 ORDER BY equipped_hero_slot IS NOT NULL DESC, name",
+                     FROM gear WHERE owner_player_id = $1 ORDER BY equipped_hero_slot IS NOT NULL DESC, name, gear_id",
                 )
                 .bind(player_id)
                 .fetch_all(pool)
@@ -3348,9 +3348,10 @@ impl Db {
                     .filter(|g| g.owner_player_id == player_id)
                     .map(|g| g.to_row())
                     .collect();
-                // ORDER BY equipped_hero_slot IS NOT NULL DESC, name.
+                // ORDER BY equipped_hero_slot IS NOT NULL DESC, name, gear_id.
                 rows.sort_by(|a, b| {
-                    b.equipped_hero_slot.is_some().cmp(&a.equipped_hero_slot.is_some()).then(a.name.cmp(&b.name))
+                    let unworn = |g: &GearRow| g.equipped_hero_slot.is_none();
+                    (unworn(a), &a.name, a.gear_id).cmp(&(unworn(b), &b.name, b.gear_id))
                 });
                 Ok(rows)
             }

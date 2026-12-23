@@ -43,9 +43,9 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// `def` with its floors and goals drawn from `seed`. The first floor (the entrance) and
 /// the last stay where they are; between them, boss floors trade places with boss floors
 /// and the rest with the rest, so a boss still stands every other depth. Monster levels
-/// belong to the depth, and so does the XP the depth pays: a floor with fewer monsters
-/// pays more for each. How many traps stand belongs to the depth too (DG-47), shared over
-/// the floor's levels by where there is room. Everything else comes with the floor. A boss floor keeps
+/// belong to the depth, and so do how hard its packs hit and the XP it pays: a floor with
+/// fewer monsters pays more for each. How many traps stand belongs to the depth too (DG-47),
+/// shared over the floor's levels by where there is room. Everything else comes with the floor. A boss floor keeps
 /// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, a clear, or
 /// no goal at all (DG-36), and stands its boss's arena round it (FS-4). A shop
 /// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors. A
@@ -86,6 +86,7 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
             if let Some(depth) = depth {
                 let at = floors[depth];
                 g.levels = def.grids[at].levels;
+                g.attack_percent = def.grids[at].attack_percent;
                 g.traps = share_of_traps(def, at, from);
                 g.xp_percent = def.grids[at].xp_percent.map(|pct| {
                     let (want, have) = (floor_bodies(def, at), floor_bodies(def, from));
@@ -167,6 +168,11 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
         };
     }
     draw_bosses(&mut out, seed);
+    for kind in out.objects.values_mut() {
+        if let ObjectKind::Boss { sprite, hp_percent, .. } = kind {
+            *hp_percent = out.boss_hp_percent.get(sprite).copied().or(*hp_percent);
+        }
+    }
     crate::arena::raise_all(&mut out);
     out
 }

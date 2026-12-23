@@ -262,6 +262,15 @@ pub struct State {
     pub perks: Vec<String>,
     /// The last floor-goal line logged, so a resend that changed nothing says nothing.
     pub last_goal: String,
+    /// The latest `world.floor_goal` and `world.dungeon_scene` payloads, for `dump`.
+    pub floor_goal: Value,
+    pub scene: Value,
+    /// Chits gained less chits spent this run.
+    pub chits: i64,
+    /// Delve cells the party has explored, `(floor, x, y)`, off the snapshot's fog, and
+    /// the ones no `dump` has reported yet.
+    pub explored: std::collections::HashSet<(i64, i64, i64)>,
+    pub newly_explored: Vec<(i64, i64, i64)>,
     pub backpack: HashMap<String, i64>,
     pub base_level: i32,
     pub run_active: bool,
@@ -519,10 +528,10 @@ impl Session {
         // A dive that never starts is the difference between "the game is hard" and "the
         // harness is broken", so surface it here rather than in whatever tool asks next.
         session
-            .wait_until(Duration::from_secs(90), |s| s.run_active || s.run_result.is_some())
+            .wait_until(Duration::from_secs(180), |s| s.run_active || s.run_result.is_some())
             .await;
         if !session.state.lock().await.run_active {
-            return Err("the run never started (no run.started within 90s)".into());
+            return Err("the run never started (no run.started within 180s)".into());
         }
         // `run.started` precedes the first snapshot by a tick, so returning on it alone
         // hands back an opening view of an empty world — which reads exactly like a world
@@ -645,6 +654,16 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                 });
             }
             s.entities = ents;
+            if let Some(cells) = p["fog"]["cells"].as_str() {
+                let n = |k: &str| p["fog"][k].as_i64().unwrap_or(0);
+                let (floor, x0, y0, w) = (n("floor"), n("x0"), n("y0"), n("w").max(1));
+                for (i, c) in cells.chars().enumerate() {
+                    let cell = (floor, x0 + i as i64 % w, y0 + i as i64 / w);
+                    if c != '0' && s.explored.insert(cell) {
+                        s.newly_explored.push(cell);
+                    }
+                }
+            }
         }
         "run.started" => {
             s.run_active = true;
@@ -706,6 +725,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             }
         }
         "world.dungeon_scene" => {
+            s.scene = p.clone();
             if p["active"].as_bool().unwrap_or(false) {
                 let number = p["number"].as_i64().filter(|n| *n > 0).unwrap_or(p["floor"].as_i64().unwrap_or(0) + 1);
                 let level = match (p["level"].as_i64(), p["levels"].as_i64()) {
@@ -716,6 +736,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             }
         }
         "world.floor_goal" => {
+            s.floor_goal = p.clone();
             let mut goal = Vec::new();
             if let Some(b) = p["boss_beaten"].as_bool() {
                 goal.push(format!("boss {}", if b { "beaten" } else { "standing" }));
@@ -804,6 +825,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                 }
             }
             s.backpack.retain(|_, n| *n > 0);
+            s.chits += p["chits_delta"].as_i64().unwrap_or(0);
             match p["chits_delta"].as_i64().unwrap_or(0) {
                 0 => {}
                 c => s.note(format!("{c:+} chits")),

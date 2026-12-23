@@ -376,6 +376,20 @@ mod delve_tests {
         None
     }
 
+    /// A pack walled off can never fall, and a floor that asks for all of them never opens.
+    #[test]
+    fn nothing_on_a_delve_floor_is_walled_off() {
+        for d in delves() {
+            for floor in 0..d.grids.len() {
+                let on: Vec<_> = d.placements.iter().filter(|p| p.floor == floor).collect();
+                for p in &on[1..] {
+                    let way = walk(d, floor, (on[0].x, on[0].y), (p.x, p.y), &HashSet::new());
+                    assert!(way.is_some(), "{} grid {floor}: {} at {},{} is walled off", d.name, p.id, p.x, p.y);
+                }
+            }
+        }
+    }
+
     /// Shut off the middle of the shortest route and there is still a way through: from
     /// where you arrive to whatever takes you on (the boss, or the stair down). The fifteen
     /// cells round each end are left open, since every route has to leave and arrive. What
@@ -806,6 +820,11 @@ mod drawn_delve_tests {
                 assert!(tier <= deepest, "seed {seed}: tier {tier} {boss} drawn shallow, at boss floor {rank}");
                 assert!(tier + 1 >= deepest, "seed {seed}: tier {tier} {boss} drawn too deep, at boss floor {rank}");
                 assert!(!seen.contains(&boss), "seed {seed}: {boss} met twice");
+                let size = d.placements.iter().filter(|p| p.floor == f).find_map(|p| match d.objects.get(&p.id) {
+                    Some(ObjectKind::Boss { hp_percent, .. }) => *hp_percent,
+                    _ => None,
+                });
+                assert_eq!(size.as_ref(), base.boss_hp_percent.get(boss), "seed {seed}: {boss} left its size behind");
                 seen.push(boss);
                 met.insert(boss.to_string());
                 if let Some(s) = at_rank.get_mut(rank) {

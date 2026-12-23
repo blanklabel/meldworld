@@ -190,6 +190,8 @@ struct RawDungeon {
     #[serde(default)]
     boss_tiers: Vec<Vec<String>>,
     #[serde(default)]
+    boss_hp_percent: BTreeMap<String, u32>,
+    #[serde(default)]
     arena: BTreeMap<String, RawArena>,
     #[serde(default)]
     legend: BTreeMap<String, String>,
@@ -240,6 +242,8 @@ struct RawFloor {
     traps: Option<usize>,
     #[serde(default)]
     xp_percent: Option<u32>,
+    #[serde(default)]
+    attack_percent: Option<u32>,
     #[serde(default)]
     shop: bool,
     #[serde(default)]
@@ -520,6 +524,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             nodes: f.nodes,
             traps: f.traps,
             xp_percent: f.xp_percent,
+            attack_percent: f.attack_percent,
             shop: f.shop,
             continues: f.continues,
             goals: crate::model::FloorGoals {
@@ -549,6 +554,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         delve: raw.delve,
         drawn: raw.drawn,
         boss_tiers: raw.boss_tiers,
+        boss_hp_percent: raw.boss_hp_percent,
         arenas,
     })
 }

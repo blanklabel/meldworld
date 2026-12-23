@@ -857,6 +857,15 @@ grid = """
             let errs = parse_and_validate(&ladder(bad)).unwrap_err();
             assert!(errs.iter().any(|e| matches!(e, DungeonError::BadTable { id, .. } if id == "boss_tiers")), "{bad}: {errs:?}");
         }
+        let sized = |sizes: &str| ladder(&format!("drawn = true\nboss_tiers = [[\"gloamhound\"]]\nboss_hp_percent = {sizes}"));
+        assert!(parse_and_validate(&sized("{ gloamhound = 15 }")).is_ok());
+        for bad in ["{ gloamhound = 0 }", "{ rustfang = 15 }"] {
+            let errs = parse_and_validate(&sized(bad)).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(e, DungeonError::BadTable { id, .. } if id == "boss_hp_percent")),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 
     #[test]

@@ -86,6 +86,10 @@ pub struct Grid {
     /// further behind with each.
     #[serde(default)]
     pub xp_percent: Option<u32>,
+    /// How hard this floor's packs hit, as a percentage of the usual (DG-11). It belongs to
+    /// the depth, as `levels` does, and leaves bosses alone: they carry their own numbers.
+    #[serde(default)]
+    pub attack_percent: Option<u32>,
     /// A shop floor (DG-33, CANON D27): a safe stop between floors with a vendor, no
     /// monsters and no goal. A drawn delve stands it between floors its seed chooses.
     #[serde(default)]
@@ -524,6 +528,10 @@ pub struct DungeonDef {
     /// Easiest tier first (CANON D27, DG-34). Empty, each boss floor keeps its authored boss.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub boss_tiers: Vec<Vec<String>>,
+    /// Boss → its size against an ordinary boss of its level, whichever floor it is drawn to,
+    /// over the floor's own `hp_percent`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub boss_hp_percent: BTreeMap<String, u32>,
     /// Raised by [`crate::draw`], which leaves none here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub arenas: BTreeMap<String, crate::arena::Arena>,
