@@ -155,11 +155,11 @@ sprite = "briarlord"
 on_enter_spawn = true
 hp_percent = 25
 
-# The fight that asks for a healer. Its size cannot ask (at 21% a lone level-12 hero beats
+# The fight that asks for a healer. Its size cannot ask (at 15% a lone level-12 hero beats
 # it, and at 30% so big a fight beats a hero and a healer too), so `wasting` does: a wound
 # only another hero's heal closes. `meld-run/tests/healer_check.rs` plays it both ways.
 [boss.B2]
 sprite = "gloamhound"
 on_enter_spawn = true
-hp_percent = 21
+hp_percent = 15
 wasting = true

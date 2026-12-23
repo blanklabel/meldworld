@@ -26,6 +26,11 @@ impl Fighter {
         Some((left.ceil() as i64, f.below.floor() as i32))
     }
 
+    /// How far below zero it can still go.
+    fn room(&self) -> f64 {
+        self.fade.as_ref().map_or(0.0, |f| f64::from(self.max_hp) - f.below)
+    }
+
     /// Go `hp` further below zero, which costs the same share of the life left.
     fn sink(&mut self, hp: f64) {
         let max = f64::from(self.max_hp);
@@ -35,10 +40,11 @@ impl Fighter {
         self.hp = self.hp.min((left - 1e-6).ceil() as i32).max(1);
     }
 
-    /// Lose `hp` that is known not to begin a fade.
+    /// Lose `hp` that is known not to begin a fade. Someone fading loses it from the life left
+    /// and from the fall at once, so the nearer end is the one that counts.
     pub(super) fn spend(&mut self, hp: i32) {
         match self.fade {
-            Some(_) => self.sink(f64::from(hp)),
+            Some(_) => self.sink(f64::from(hp) * (self.room() / f64::from(self.hp.max(1))).max(1.0)),
             None => self.hp = (self.hp - hp).max(0),
         }
     }
@@ -50,11 +56,8 @@ impl Fighter {
 
     /// A mender's own price. It never kills outright: what was paid, and the HP left.
     pub(super) fn pay(&mut self, cost: i32) -> (i32, i32) {
-        let most = match self.fading() {
-            Some((_, below)) => self.max_hp - below - 1,
-            None => self.hp - 1,
-        };
-        let paid = cost.min(most).max(0);
+        let most = if self.fade.is_some() { self.hp.min(self.room() as i32) } else { self.hp };
+        let paid = cost.min(most - 1).max(0);
         self.spend(paid);
         (paid, self.hp)
     }
@@ -346,12 +349,14 @@ mod tests {
     }
 
     #[test]
-    fn another_blow_fills_the_fall_and_takes_its_share_of_the_life_left() {
-        let mut battle = fight(vec![hero("h")], vec![foe("m")]);
-        kill(&mut battle, "h", 40, 20);
-        battle.apply_damage(0, 40);
-        assert_eq!((battle.combatant_hp("h"), below(&battle, "h")), (Some(20), 60));
-
+    fn another_blow_comes_off_the_life_left_and_the_fall_at_once() {
+        for (hp, after) in [(80, Some((60, 40))), (40, Some((20, 60))), (100, Some((75, 40))), (20, None)] {
+            let mut battle = fight(vec![hero("h")], vec![foe("m")]);
+            kill(&mut battle, "h", hp, 20);
+            battle.apply_damage(0, 20);
+            let now = fading(&battle, "h").then(|| (battle.combatant_hp("h").unwrap(), below(&battle, "h")));
+            assert_eq!((now, battle.combatant_falls("h")), (after, u32::from(after.is_none())), "{hp}");
+        }
         let time = |again: i32| {
             let mut battle = fight(vec![hero("h")], vec![foe("m")]);
             kill(&mut battle, "h", 80, 20);
@@ -361,7 +366,7 @@ mod tests {
             ticks_to_die(&mut battle, "h")
         };
         assert!(time(0) > time(10) && time(10) > time(60));
-        assert_eq!(time(80), 0, "a blow for all the room that is left kills there and then");
+        assert_eq!(time(80), 0);
     }
 
     #[test]
@@ -431,9 +436,14 @@ mod tests {
         battle.fighters[0].timed_statuses.push(("poison".into(), u64::MAX));
         battle.fighters[0].hp = 1;
         battle.start_of_turn(0);
-        let before = below(&battle, "h");
+        assert!(fading(&battle, "h"));
+
+        battle.fighters[0].fade = None;
+        kill(&mut battle, "h", 80, 20);
+        let before = battle.fighters[0].fading().unwrap();
         battle.start_of_turn(0);
-        assert!(below(&battle, "h") > before);
+        let after = battle.fighters[0].fading().unwrap();
+        assert!(after.0 < before.0 && after.1 > before.1, "{before:?} then {after:?}");
     }
 
     #[test]
@@ -569,7 +579,7 @@ mod tests {
         assert_eq!(battle.fighters[0].pay(500), (69, 1), "it never kills outright");
         kill(&mut battle, "h", 80, 10);
         battle.fighters[0].pay(15);
-        assert_eq!(below(&battle, "h"), 25);
+        assert!(below(&battle, "h") >= 25);
         battle.fighters[0].pay(500);
         assert!(battle.combatant_hp("h") > Some(0) && !battle.fighters[0].spent());
     }

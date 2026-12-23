@@ -185,21 +185,17 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 
 | Party | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Ungeared, learning the bosses' moves (180 runs) | 100 | 75 | 54 | 45 | 30 | 21 | 12 | 7 | 3 | 2 |
-| Ungeared, ignoring them (90 runs) | 100 | 70 | 45 | 23 | 15 | 5 | 5 | 2 | 1 | 1 |
+| Ungeared, learning the bosses' moves (180 runs) | 100 | 74 | 55 | 43 | 30 | 23 | 17 | 12 | 10 | 7 |
+| Ungeared, ignoring them (90 runs) | 100 | 41 | 23 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Geared by ten runs, answering them (96 runs) | 100 | 97 | 91 | 86 | 78 | 72 | 58 | 53 | 38 | 28 |
 
 The party matters: geared, the one with a Psyker finished 12% of its runs and the other two 34-37%.
 
-DG-56's boss moves changed no boss's size. Played again with them and the acid mist, before the other
-trapped rooms (180 ungeared runs, 90 geared), 41% and 85% cleared the third floor, 24% and 74% the fifth,
-and 5% and 35% finished.
-
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors and leave with a party:
 
-- **Floor 1** (levels 1-2) and **floor 2** (2-5) meet a lone hero one or two creatures at a time. Floor 2 holds a small boss (`hp_percent` sizes it against an ordinary boss of its level), with an exit beyond it. A lone Explorer cleared floors 1-3 in all of 120 simulated runs when it guarded against the briarlord's mark from the second one on, and never got past floor 2 in 80 when it did not.
+- **Floor 1** (levels 1-2) and **floor 2** (2-5) meet a lone hero one or two creatures at a time. Floor 2 holds a small boss (`hp_percent` sizes it against an ordinary boss of its level), with an exit beyond it. A lone Explorer cleared floors 1-3 in 99% of 120 simulated runs when it guarded against the briarlord's mark from the second one on, and got past floor 2 in 10% of 80 when it never did.
 - **Floor 3** (5-9) holds its way on shut until a hero is level 10 (`reach_level`), the bar that earns the second party slot. An exit stands beside its stair, and taking it earns the Hunter.
-- **Floor 4** (10-14) ends on a boss that strikes as hard as an ordinary boss of its level, with its health cut (`hp_percent`), and **asks for a healer** (`DG-22`). It is authored `wasting = true`, which adds a **Wasting Bite** to that one boss: the bitten hero loses `[battle] wasting_dot_fraction` of its max HP each turn until **another hero heals it**. No heal a hero gives itself closes the wound, potions included (a Venom cure such as a Panacea does), and it drains faster than an Explorer can mend. Played 60 times over with no potions, a lone level 10-12 hero never wins, an Explorer and a Hunter win about one in six (nobody can tend the Explorer), and an Explorer and a Resonant win nine in ten or more, on auto-battle included. A lone hero who goes down there therefore wipes, and the wipe earns the Resonant (`PartyWipe`); the exit on floor 3 is the way home for one who would rather not. Any healer answers it, so finishing the delve still never waits on a wipe. A salve one hero pours for another is a heal too: with the potions a run carries, a lone Explorer finished 6% of 120 simulated runs and an Explorer and a Hunter 96% of 80.
+- **Floor 4** (10-14) ends on a boss that strikes as hard as an ordinary boss of its level, with its health cut (`hp_percent`), and **asks for a healer** (`DG-22`). It is authored `wasting = true`, which adds a **Wasting Bite** to that one boss: the bitten hero loses `[battle] wasting_dot_fraction` of its max HP each turn until **another hero heals it**. No heal a hero gives itself closes the wound, potions included (a Venom cure such as a Panacea does), and it drains faster than an Explorer can mend. Played 60 times over with no potions, a lone level 10-12 hero never wins, an Explorer and a Hunter win about one in six (nobody can tend the Explorer), and an Explorer and a Resonant win nine in ten or more, on auto-battle included. A lone hero who goes down there therefore wipes, and the wipe earns the Resonant (`PartyWipe`); the exit on floor 3 is the way home for one who would rather not. Any healer answers it, so finishing the delve still never waits on a wipe. A salve one hero pours for another is a heal too: with the potions a run carries, a lone Explorer finished 7% of 120 simulated runs and an Explorer and a Hunter 96% of 80.
 - Floors 1-2 pay `xp_percent` under 100, so level 10 arrives on floor 3 rather than before the first boss.
 
 ## Dungeon mode — the first release
