@@ -1171,6 +1171,8 @@ fn main() {
                 battle_rings::ring_follows_body::<battle_rings::CombatantRing>,
                 battle_rings::ring_follows_body::<battle_rings::ResourceRingOf>,
             )
+                // The rings face the camera, and a fight entered from the map moves it.
+                .after(battle_camera)
                 .run_if(in_state(Screen::Battle)),
         )
         // Onboarding: the guided [T]-dive's first-fight command-menu walkthrough.

@@ -254,17 +254,15 @@ pub(crate) fn ring_label(shown: f32, fading: bool, c: &meld_client::net::Combata
 pub(crate) fn place_ring_digits(
     battle: Res<BattleData>,
     atlas: Option<Res<DigitAtlas>>,
-    cam: Query<&GlobalTransform, With<Camera3d>>,
+    cam: Query<&Transform, With<Camera3d>>,
     rings: Query<(&CombatantRing, &GlobalTransform)>,
-    mut digits: Query<(
-        &mut RingDigit,
-        &mut Transform,
-        &mut Visibility,
-        &mut MeshMaterial3d<RingDigitDecal>,
-    )>,
+    mut digits: Query<
+        (&mut RingDigit, &mut Transform, &mut Visibility, &mut MeshMaterial3d<RingDigitDecal>),
+        Without<Camera3d>,
+    >,
 ) {
     let Some(atlas) = atlas else { return };
-    let Some(eye) = cam.iter().next().map(|t| t.translation()) else { return };
+    let Some(eye) = cam.iter().next().map(|t| t.translation) else { return };
     for (mut digit, mut tf, mut vis, mut mat) in &mut digits {
         let placed = place_one(&battle, &rings, eye, &digit);
         let Some((at, rot, cell)) = placed else {

@@ -519,7 +519,7 @@ pub(crate) fn drive_rings(
     time: Res<Time>,
     battle: Res<BattleData>,
     mut rings: ResMut<Assets<FeetRing>>,
-    cam: Query<&GlobalTransform, With<Camera3d>>,
+    cam: Query<&Transform, With<Camera3d>>,
     mut q: Query<(&mut CombatantRing, &mut GlobalTransform, &mut Visibility), Without<Camera3d>>,
     // Who was being asked last frame. The command wheel pushing this body's circle out is the
     // same event as the turn arriving on it, so the slosh is triggered from the turn rather
@@ -536,7 +536,7 @@ pub(crate) fn drive_rings(
     // is per-ring, not global: two bodies at opposite ends of a wide formation are seen from
     // measurably different bearings, and a single number would swing one of their pools off
     // the front.
-    let eye = cam.iter().next().map(|t| t.translation());
+    let eye = cam.iter().next().map(|t| t.translation);
     for (mut ring, gt, mut vis) in &mut q {
         let Some(c) = battle.view(&ring.id) else { continue };
         // A body that is down has no health to report and no turn to take.
@@ -827,12 +827,12 @@ pub(crate) fn drive_resource_rings(
     time: Res<Time>,
     battle: Res<BattleData>,
     mut mats: ResMut<Assets<ResourceRing>>,
-    cam: Query<&GlobalTransform, With<Camera3d>>,
+    cam: Query<&Transform, With<Camera3d>>,
     mut q: Query<(&mut ResourceRingOf, &GlobalTransform, &mut Visibility)>,
 ) {
     let t = time.elapsed_secs();
     let dt = time.delta_secs();
-    let eye = cam.iter().next().map(|t| t.translation());
+    let eye = cam.iter().next().map(|t| t.translation);
     for (mut ring, gt, mut vis) in &mut q {
         // ⚠️ **ONE EXPRESSION COVERS BOTH WAYS THIS HOOP SHOULD NOT BE DRAWN** — the body is
         // down, or it no longer banks anything. Written as two separate guards they are two
