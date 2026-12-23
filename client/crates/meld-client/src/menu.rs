@@ -116,6 +116,7 @@ const GUIDE: [(&str, &[(&str, &str)]); 3] = [
             ("[N]", "ask the bench in reach for its boon"),
             ("[C] / [I] / tap yourself", "this menu"),
             ("[P]", "show the party behind you"),
+            ("[G]", "in town, your heroes' gear"),
         ],
     ),
     (
@@ -314,29 +315,81 @@ fn party_lines(roster: &PartyRoster, names: &AccountHeroNames) -> Vec<meld_clien
     if !roster.heroes.is_empty() {
         return roster.heroes.clone();
     }
-    names
-        .names
-        .iter()
-        .enumerate()
-        .map(|(i, n)| meld_client::net::HeroLine {
-            afflictions: Vec::new(),
-            name: n.clone(),
-            class_key: names.classes.get(i).cloned().unwrap_or_default(),
-            // Browsing from town: there is no run, so nothing but the name and class
-            // is known yet. Level 1 is what the roster screen shows for a slot that
-            // has never dived.
-            level: 1,
-            str_: 0,
-            mnd: 0,
-            dex: 0,
-            wll: 0,
-            max_hp: 0,
-            hp: 0,
-            xp: 0,
-            xp_to_next: 0,
-            back_row: false,
-        })
-        .collect()
+    let class = |i: usize| names.classes.get(i).cloned().unwrap_or_default();
+    names.names.iter().enumerate().map(|(i, n)| hero_in_town(n.clone(), class(i), false)).collect()
+}
+
+/// A hero between dives. No run, so no stats and no level but the one every dive starts at.
+pub(crate) fn hero_in_town(name: String, class_key: String, back_row: bool) -> meld_client::net::HeroLine {
+    meld_client::net::HeroLine {
+        afflictions: Vec::new(),
+        name,
+        class_key,
+        level: 1,
+        str_: 0,
+        mnd: 0,
+        dex: 0,
+        wll: 0,
+        max_hp: 0,
+        hp: 0,
+        xp: 0,
+        xp_to_next: 0,
+        back_row,
+    }
+}
+
+/// In town the party is the one picked at the Drill Yard, not the one the last dive took, and
+/// the account hears of each class as it is picked: gear is worn against the saved one.
+pub(crate) fn keep_town_party(
+    net: NonSend<NetRes>,
+    session: Res<Session>,
+    unlocks: Res<UnlocksRes>,
+    mut names: ResMut<AccountHeroNames>,
+    mut roster: ResMut<PartyRoster>,
+) {
+    if !names.loaded || !unlocks.loaded || !session.party_chosen || session.party_from_flags {
+        return;
+    }
+    let party = &session.party[..session.party.len().min(unlocks.party_slots.max(1) as usize)];
+    for (slot, class) in party.iter().enumerate() {
+        if names.classes.get(slot) != Some(class) {
+            net.0.choose_class(slot, class);
+            if names.classes.len() <= slot {
+                names.classes.resize(slot + 1, String::new());
+            }
+            names.classes[slot] = class.clone();
+        }
+    }
+    if let Some(heroes) = town_party(party, &names.names, &roster.heroes) {
+        roster.heroes = heroes;
+    }
+}
+
+/// The party as it stands in town, or `None` where `now` already is it.
+fn town_party(
+    party: &[String],
+    names: &[String],
+    now: &[meld_client::net::HeroLine],
+) -> Option<Vec<meld_client::net::HeroLine>> {
+    let name = |i: usize| {
+        names.get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("Hero {}", i + 1))
+    };
+    let same = now.len() == party.len()
+        && now.iter().enumerate().all(|(i, h)| h.max_hp == 0 && h.class_key == party[i] && h.name == name(i));
+    (!same).then(|| {
+        let row = |i: usize| now.get(i).is_some_and(|h| h.back_row && h.class_key == party[i]);
+        party.iter().enumerate().map(|(i, c)| hero_in_town(name(i), c.clone(), row(i))).collect()
+    })
+}
+
+/// Open the menu on one hero's equipment.
+pub(crate) fn open_gear(member: usize, overlay: &mut Overlay, menu: &mut MainMenu, picker: &mut EquipPicker, sel: &mut EquipSelection) {
+    overlay.kind = Some(OverlayKind::Inventory);
+    menu.open_tab(MenuSection::Party);
+    menu.member = member;
+    menu.pane = Some(MenuPane::Equipment);
+    sel.hero_slot = member;
+    picker.category = None;
 }
 
 /// `Explorer - Pioneer`: the class, plus the rank the hero holds in its order. The
@@ -896,28 +949,32 @@ pub(crate) fn render_main_menu(
                                                 15.0,
                                                 glass::TITLE,
                                             ));
-                                            txt.spawn(glass::text(
-                                                format!("HP  {}/{}", h.hp, h.max_hp),
-                                                17.0,
-                                                glass::TEXT,
-                                            ));
+                                            if h.max_hp > 0 {
+                                                txt.spawn(glass::text(
+                                                    format!("HP  {}/{}", h.hp, h.max_hp),
+                                                    17.0,
+                                                    glass::TEXT,
+                                                ));
+                                            }
                                             if let Some(res) = hero_resource(&h.class_key) {
                                                 txt.spawn(glass::text(res, 15.0, glass::DIM));
                                             }
-                                            crate::goal_hud::xp_bar(txt, h, 0);
-                                            txt.spawn(glass::text(
-                                                crate::goal_hud::level_progress_line(h),
-                                                15.0,
-                                                glass::DIM,
-                                            ));
-                                            txt.spawn(glass::text(
-                                                format!(
-                                                    "STR {}  MND {}  DEX {}  WLL {}",
-                                                    h.str_, h.mnd, h.dex, h.wll
-                                                ),
-                                                15.0,
-                                                glass::DIM,
-                                            ));
+                                            if h.max_hp > 0 {
+                                                crate::goal_hud::xp_bar(txt, h, 0);
+                                                txt.spawn(glass::text(
+                                                    crate::goal_hud::level_progress_line(h),
+                                                    15.0,
+                                                    glass::DIM,
+                                                ));
+                                                txt.spawn(glass::text(
+                                                    format!(
+                                                        "STR {}  MND {}  DEX {}  WLL {}",
+                                                        h.str_, h.mnd, h.dex, h.wll
+                                                    ),
+                                                    15.0,
+                                                    glass::DIM,
+                                                ));
+                                            }
                                             // Row, Equipment and Abilities share one
                                             // line — three buttons, one row of height.
                                             txt.spawn(Node {
@@ -2050,6 +2107,21 @@ pub(crate) fn main_menu_click(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn town_shows_the_party_picked_and_not_the_one_last_taken_down() {
+        let two = |a: &str, b: &str| [a.to_string(), b.to_string()];
+        let mut last = super::hero_in_town("Ada".into(), "explorer".into(), true);
+        (last.level, last.max_hp, last.hp) = (14, 90, 0);
+        let names = two("Ada", "");
+        let now = super::town_party(&two("explorer", "hunter"), &names, &[last]).expect("a new party");
+        let who: Vec<_> = now.iter().map(|h| (h.name.as_str(), h.class_key.as_str(), h.level)).collect();
+        assert_eq!(who, [("Ada", "explorer", 1), ("Hero 2", "hunter", 1)]);
+        assert!(now[0].back_row && !now[0].fallen(), "nobody is dead in town");
+        assert!(super::town_party(&two("explorer", "hunter"), &names, &now).is_none());
+        let swapped = super::town_party(&two("psyker", "hunter"), &names, &now).expect("a class was changed");
+        assert_eq!(swapped[0].class_key, "psyker");
+    }
+
 
     /// GR-5's free-the-off-hand-first rule reaches the rows the player actually clicks.
     /// It was computed by a helper whose only caller was its own unit test, while the

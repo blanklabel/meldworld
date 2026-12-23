@@ -171,6 +171,7 @@ Ephemeral concerns are documented in the realtime protocol spec, not here. Hando
 | GET | `/v1/realtime` | WebSocket upgrade for the realtime protocol | [realtime-protocol.md](realtime-protocol.md) |
 | GET | `/v1/heroes` | List the account's persistent heroes (one row per slot) | — *undocumented* |
 | PUT | `/v1/heroes/{slot}` | Rename a hero (persistent, per-account) | — *undocumented* |
+| PUT | `/v1/party/heroes/{slot}/class` | Save the class picked for a hero (`{class_key}`), which gear is then worn against. 400 for a slot or class the account has not earned | — |
 | GET | `/v1/party/loadouts` | List saved party loadouts | — *undocumented* |
 | POST | `/v1/party/loadouts/{name}/apply` | Apply a saved loadout | — *undocumented* |
 | DELETE | `/v1/party/loadouts/{name}` | Delete a saved loadout | — *undocumented* |

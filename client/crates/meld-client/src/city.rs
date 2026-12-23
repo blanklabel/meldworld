@@ -53,6 +53,8 @@ pub(crate) enum CityAct {
     Coop,
     /// The Drill Yard: open party management.
     Party,
+    /// What each hero wears.
+    Gear,
     /// Close the game window outright — the only place that quit lives besides
     /// the Ended screen's Esc, since the hub has no "walk to the exit" district.
     Quit,
@@ -93,6 +95,10 @@ pub(crate) struct District {
     action: CityAction,
 }
 
+/// Where the bridge out of town is fenced off while world mode is locked: the first ground
+/// that is bridge and nothing else.
+const WORLD_GATE_Z: f32 = -(meld_proto::coast::CITY_TIP_REACH + 1.0);
+
 /// The city's interactable districts (positions are plaza-local world x/z; the
 /// avatar spawns near +z/south and the camera looks north/-z).
 pub(crate) const CITY_DISTRICTS: &[District] = &[
@@ -100,7 +106,7 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
         label: "The Threshold",
         purpose: "world mode: not open yet",
         x: 0.0,
-        z: -19.0,
+        z: WORLD_GATE_Z + 3.0,
         radius: 5.5,
         action: CityAction::World,
     },
@@ -173,12 +179,16 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
 /// Static city props: `(model path under assets/models, x, z, yaw°, scale)`. The
 /// GLBs are Kenney CC0 kits; scales are eyeballed to a ~1-unit grid.
 pub(crate) const CITY_PROPS: &[(&str, f32, f32, f32, f32)] = &[
-    // The Threshold — a great archway onto the plane (far north), barred.
-    ("fantasy-town/wall-arch-top", 0.0, -19.0, 0.0, 5.0),
-    ("graveyard/iron-fence", -3.9, -19.0, 0.0, 2.6),
-    ("graveyard/iron-fence", -1.3, -19.0, 0.0, 2.6),
-    ("graveyard/iron-fence", 1.3, -19.0, 0.0, 2.6),
-    ("graveyard/iron-fence", 3.9, -19.0, 0.0, 2.6),
+    // The Threshold — a great archway on the bridge to the world, barred from side to side.
+    ("fantasy-town/wall-arch-top", 0.0, WORLD_GATE_Z, 90.0, 5.0),
+    ("graveyard/iron-fence", -9.1, WORLD_GATE_Z, 0.0, 2.6),
+    ("graveyard/iron-fence", -6.5, WORLD_GATE_Z, 0.0, 2.6),
+    ("graveyard/iron-fence", -3.9, WORLD_GATE_Z, 0.0, 2.6),
+    ("graveyard/iron-fence", -1.3, WORLD_GATE_Z, 0.0, 2.6),
+    ("graveyard/iron-fence", 1.3, WORLD_GATE_Z, 0.0, 2.6),
+    ("graveyard/iron-fence", 3.9, WORLD_GATE_Z, 0.0, 2.6),
+    ("graveyard/iron-fence", 6.5, WORLD_GATE_Z, 0.0, 2.6),
+    ("graveyard/iron-fence", 9.1, WORLD_GATE_Z, 0.0, 2.6),
     // The Vault-Deep — a large crypt strongroom + a hoard chest (west).
     ("graveyard/crypt-large", -13.0, -5.0, 90.0, 2.6),
     ("graveyard/crypt-large-roof", -13.0, -5.0, 90.0, 2.6),
@@ -516,6 +526,7 @@ pub(crate) fn city_hud(
             .with_children(|bar| {
                 for (act, label) in [
                     (CityAct::Party, "Party"),
+                    (CityAct::Gear, "Gear"),
                     (CityAct::Dive, "Delve"),
                     (CityAct::Vault, "Vault"),
                     (CityAct::Coop, "Co-op"),
@@ -625,6 +636,7 @@ pub(crate) fn city_action_buttons(
                     net.0.fetch_loadouts();
                 }
             }
+            CityAct::Gear => {}
             CityAct::Vault => {
                 if overlay.kind == Some(OverlayKind::Inventory) {
                     overlay.kind = None;
@@ -646,6 +658,36 @@ pub(crate) fn city_action_buttons(
             }
         }
     }
+}
+
+/// The Gear button, [G], and the gear button under a hero at the Drill Yard.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_town_gear(
+    bar: Query<&CityActionButton, Added<Pressed>>,
+    yard: Query<&YardGearButton, Added<Pressed>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    net: NonSend<NetRes>,
+    tutorial: Res<Tutorial>,
+    predive: Res<tutorial_predive::TutorialPreDive>,
+    mut city: ResMut<CityUi>,
+    mut inv: ResMut<InventoryData>,
+    mut overlay: ResMut<Overlay>,
+    mut menu: ResMut<MainMenu>,
+    mut picker: ResMut<EquipPicker>,
+    mut sel: ResMut<EquipSelection>,
+    mut staged: Local<bool>,
+) {
+    // The yard and the welcome cards have the keyboard while they are up.
+    let free = !city.party_open && tutorial.town_step.is_none() && predive.stage.is_none();
+    let pressed = bar.iter().any(|b| b.0 == CityAct::Gear)
+        || (free && overlay.kind.is_none() && keys.just_pressed(KeyCode::KeyG))
+        || (!std::mem::replace(&mut *staged, true) && crate::flags::menu_flag().is_some());
+    let Some(member) = yard.iter().next().map(|b| b.0).or(pressed.then_some(0)) else { return };
+    city.party_open = false;
+    city.yard_picker = None;
+    crate::menu::open_gear(member, &mut overlay, &mut menu, &mut picker, &mut sel);
+    inv.loaded = false;
+    net.0.fetch_inventory();
 }
 
 /// Spawn the walkable 3D city: a plaza floor, the Kenney-kit buildings/props from
@@ -1462,19 +1504,8 @@ pub(crate) fn planar_basis(yaw_deg: f32) -> (Vec2, Vec2) {
     (fwd, Vec2::new(-fwd.y, fwd.x))
 }
 
-/// **How far behind the plaza the avatar may walk** — the far shore of the bay, where the
-/// span lands. Past it is the mainland, and the way to the world is the Threshold: a
-/// dive, not a stroll. Landing the bound exactly on a coast you can SEE is what keeps it
-/// from reading as an invisible wall.
-const CITY_WALK_REACH: f32 = meld_proto::coast::CITY_MAINLAND_BACK;
-
-/// The bound has to clear the shelf by a real stretch of bridge, or the crossing out of
-/// town is scenery you can look at and never set foot on — which is what the 25-unit circle
-/// this replaced made of it. Compile-time: a relationship between constants.
-const _: () = assert!(
-    CITY_WALK_REACH
-        > meld_proto::coast::CITY_TIP_REACH + meld_proto::coast::CITY_SPAN_HALF_WIDTH * 2.0
-);
+/// How far behind the plaza the avatar may walk: up to the Threshold's fence.
+const CITY_WALK_REACH: f32 = -WORLD_GATE_Z - 1.0;
 
 pub(crate) fn city_move(
     time: Res<Time>,
@@ -1700,7 +1731,7 @@ pub(crate) fn render_city(
             let d = &CITY_DISTRICTS[i];
             district_prompt(d)
         } else {
-            "WASD move    [E] enter a district    [ENTER] delve    [C] co-op    [V] storage chest"
+            "WASD move    [E] enter a district    [ENTER] delve    [G] gear    [V] storage chest    [C] co-op"
                 .to_string()
         };
         // The counters live in the centred three-column panel now — a shop is a menu, and
@@ -1808,11 +1839,11 @@ pub(crate) fn district_prompt(d: &District) -> String {
         CityAction::Vanguard | CityAction::Hunts => "[E] read",
         CityAction::Party => "[E] muster",
         // **THE LAST THING YOU DO BEFORE DIVING IS CHECK YOUR KIT, so the gate says where
-        // it is.** The party-and-gear screen is `[V]` from anywhere in town, which is a key
+        // it is.** The gear screen is `[G]` from anywhere in town, which is a key
         // you have to already know — and standing at the gate about to leave is exactly the
         // moment a player wants it and the one place nothing mentioned it. Reported from
         // play as there being no way to change gear or fill a bag before departing.
-        CityAction::Delve(_) => "[V] party & gear    [E]/[ENTER] descend",
+        CityAction::Delve(_) => "[G] gear    [E]/[ENTER] descend",
     };
     format!("{} - {}    {key}", d.label, d.purpose)
 }
@@ -1856,7 +1887,7 @@ pub(crate) fn overworld_board() -> VanguardBoardData {
 #[cfg(test)]
 mod tests {
     use super::{
-        planar_basis, CITY_DISTRICTS, CITY_FOLK, CITY_PROPS, CITY_WALK_REACH, STROLL_RADIUS,
+        planar_basis, CITY_DISTRICTS, CITY_FOLK, CITY_PROPS, CITY_WALK_REACH, STROLL_RADIUS, WORLD_GATE_Z,
     };
     use bevy::math::Vec2;
     use meld_proto::coast::city_sea_depth;
@@ -1900,19 +1931,22 @@ mod tests {
         }
     }
 
-    /// The span is only a crossing if the player can actually set foot on it — the whole
-    /// reason [`CITY_WALK_REACH`] replaced a 25-unit circle around the plaza, which stopped
-    /// short of the shelf's own shoulder and made the bridge out of town scenery.
+    /// World mode is locked (DG-16), so nobody walks round its gate and over the bridge.
     #[test]
-    fn the_avatar_can_walk_out_onto_the_bridge() {
-        // (That the bound clears the shelf at all is a fact about constants, so it is
-        // asserted at compile time beside `CITY_WALK_REACH`.) Every step of the walk is on
-        // land, so the bound is what stops you rather than the water — straight out through
-        // the Threshold at x = 0.
-        let mut z = 0.0_f32;
-        while z >= -CITY_WALK_REACH {
-            assert!(city_sea_depth(0.0, z) < 0.0, "the walk out of town is wet at z = {z}");
-            z -= 0.5;
+    fn the_gate_bars_the_whole_bridge() {
+        let fence: Vec<f32> = CITY_PROPS
+            .iter()
+            .filter(|p| p.0 == "graveyard/iron-fence" && p.2 == WORLD_GATE_Z)
+            .map(|p| p.1)
+            .collect();
+        let bridge = meld_proto::coast::CITY_SPAN_HALF_WIDTH * (1.0 - 0.5 * meld_proto::terrain::BRIDGE_PARAPET_SHARE);
+        for x in (-600..=600).map(|i| i as f32 * 0.1).filter(|x| x.abs() <= bridge) {
+            let gap = fence.iter().map(|f| (f - x).abs()).fold(f32::INFINITY, f32::min);
+            assert!(gap <= 1.5, "a way round the fence at x = {x}");
+        }
+        assert!((WORLD_GATE_Z..WORLD_GATE_Z + 2.0).contains(&-CITY_WALK_REACH), "stopped by nothing you can see");
+        for step in 0..CITY_WALK_REACH as i32 {
+            assert!(city_sea_depth(0.0, -step as f32) < 0.0, "the walk to the gate is wet at {step}");
         }
     }
 
@@ -2189,6 +2223,34 @@ mod tests {
             };
             tap(app, key);
         }
+    }
+
+    /// DG-63: gear is one press away in town, on the hero it was asked for.
+    #[test]
+    fn gear_opens_from_the_key_and_from_under_a_hero() {
+        let mut app = yard_app();
+        app.init_resource::<Overlay>()
+            .init_resource::<MainMenu>()
+            .init_resource::<EquipPicker>()
+            .init_resource::<EquipSelection>()
+            .init_resource::<InventoryData>()
+            .init_resource::<Tutorial>()
+            .init_resource::<tutorial_predive::TutorialPreDive>()
+            .add_systems(Update, open_town_gear);
+        app.world_mut().resource_mut::<CityUi>().party_open = true;
+        press(&mut app, KeyCode::KeyG);
+        assert!(app.world().resource::<Overlay>().kind.is_none(), "the yard is typed into");
+        app.world_mut().spawn((YardGearButton(2), Pressed));
+        app.update();
+        let menu = app.world().resource::<MainMenu>();
+        assert_eq!((menu.section, menu.member, menu.pane), (Some(MenuSection::Party), 2, Some(MenuPane::Equipment)));
+        assert!(!app.world().resource::<CityUi>().party_open);
+        app.world_mut().resource_mut::<Overlay>().kind = None;
+        tap(&mut app, KeyCode::KeyG);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyG);
+        tap(&mut app, KeyCode::KeyG);
+        assert_eq!(app.world().resource::<Overlay>().kind, Some(OverlayKind::Inventory));
+        assert_eq!(app.world().resource::<MainMenu>().member, 0);
     }
 
     /// **RENAMING TWO HEROES IN A ROW IS ONE GESTURE TWICE**, and each Enter commits the
@@ -4737,6 +4799,9 @@ pub(crate) struct YardStatFill {
 #[derive(Component)]
 pub(crate) struct YardRenameButton(pub usize);
 
+#[derive(Component)]
+pub(crate) struct YardGearButton(pub usize);
+
 /// The party column's status line — what to do, or what the rename you are in the middle
 /// of expects next.
 #[derive(Component)]
@@ -5076,6 +5141,14 @@ pub(crate) fn party_panel(
                                     PartySlotHeroName(i),
                                     PartySlotLabel(i),
                                 );
+                                cell.spawn((
+                                    Button,
+                                    YardGearButton(i),
+                                    glass::chip_sized(false, Val::Px(SLOT_CARD_W)),
+                                ))
+                                .with_children(|b| {
+                                    b.spawn(glass::text("gear", 12.0, glass::TEXT));
+                                });
                                 cell.spawn((
                                     Button,
                                     YardRenameButton(i),

@@ -60,6 +60,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/vault/gear/:gear_id/equip", post(equip))
         .route("/v1/vault/gear/:gear_id/unequip", post(unequip))
         .route("/v1/party/heroes/:slot/equip-best", post(equip_best))
+        .route("/v1/party/heroes/:slot/class", axum::routing::put(choose_class))
         .route("/v1/meld-skills", get(meld_skills))
         .route("/v1/heroes", get(heroes))
         .route("/v1/heroes/:slot", axum::routing::put(rename_hero))
@@ -1104,6 +1105,31 @@ async fn rename_hero(
         Ok(()) => Ok((StatusCode::OK, Json(serde_json::json!({ "slot": slot, "name": name }))).into_response()),
         Err(e) => Err(ApiReject::internal(e)),
     }
+}
+
+#[derive(serde::Deserialize)]
+struct ChooseClass {
+    class_key: String,
+}
+
+/// `PUT /v1/party/heroes/:slot/class` — field a class in a slot. Gear is worn against the
+/// saved class, so it is saved as it is picked and not at the next dive (DG-63).
+async fn choose_class(
+    State(st): State<ApiState>,
+    headers: HeaderMap,
+    Path(slot): Path<i16>,
+    Json(req): Json<ChooseClass>,
+) -> Result<Response, ApiReject> {
+    let player_id = authenticate(&st, &headers)?;
+    let owned = st.db.get_unlocks(player_id).await.map_err(ApiReject::internal)?;
+    let slots = meld_proto::unlocks::party_slots(&owned) as i16;
+    let fieldable = meld_proto::equipment::class_from_key(&req.class_key)
+        .is_some_and(|c| meld_proto::unlocks::owned_classes(&owned).contains(&c));
+    if !(0..slots).contains(&slot) || !fieldable {
+        return Err(ApiReject::new(StatusCode::BAD_REQUEST, "bad_request", "You have not earned that hero."));
+    }
+    st.db.set_hero_class(player_id, slot, &req.class_key).await.map_err(ApiReject::internal)?;
+    Ok((StatusCode::OK, Json(serde_json::json!({ "slot": slot, "class_key": req.class_key }))).into_response())
 }
 
 /// The most loadouts one account may keep. A cap so a client cannot turn the table

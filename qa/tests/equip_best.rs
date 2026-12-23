@@ -128,3 +128,31 @@ async fn equip_best_dresses_one_hero_and_leaves_the_others_alone() {
         .unwrap();
     assert_eq!(bad.status(), 400, "an impossible hero slot is a validation error");
 }
+
+/// DG-63: gear is worn against the saved class, so picking one in town has to save it there
+/// and then.
+#[tokio::test]
+async fn a_class_is_saved_when_it_is_picked_and_only_if_it_is_earned() {
+    let addr = start_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{addr}");
+    let username = format!("cc_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap();
+    let login: Value =
+        http.post(format!("{base}/v1/auth/login")).json(&body).send().await.unwrap().json().await.unwrap();
+    let token = login["session_token"].as_str().unwrap();
+    let choose = |slot: i32, class: &str| {
+        http.put(format!("{base}/v1/party/heroes/{slot}/class"))
+            .bearer_auth(token)
+            .json(&json!({ "class_key": class }))
+            .send()
+    };
+    assert_eq!(choose(0, "explorer").await.unwrap().status(), 200);
+    let heroes: Value =
+        http.get(format!("{base}/v1/heroes")).bearer_auth(token).send().await.unwrap().json().await.unwrap();
+    assert_eq!(heroes["classes"][0], json!("explorer"));
+    for (slot, class) in [(0, "psyker"), (1, "explorer"), (0, "baker"), (-1, "explorer")] {
+        assert_eq!(choose(slot, class).await.unwrap().status(), 400, "{slot} {class}");
+    }
+}

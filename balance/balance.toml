@@ -25,7 +25,8 @@ avatar_speed_tiles_per_sec = 6.0 # overworld walk speed (spec-defined)
 battle_reentry_grace_ms = 5000   # after winning/losing/fleeing a fight, how long that
                                   # player is immune to being touched into a new one —
                                   # covers the victory/loot summary and gives a fled
-                                  # player a real window to walk away [TUNABLE]
+                                  # player a real window to walk away. Walking INTO
+                                  # something ends it (DG-63) [TUNABLE]
 battle_results_hold_ms = 60000   # after a WIN, nothing touches a player until they walk (then
                                   # the grace above starts), or until this runs out [TUNABLE]
 mend_report_ms = 500             # how often a party mending on the walk is told [TUNABLE]
