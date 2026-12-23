@@ -439,6 +439,10 @@ impl Show {
         self.over.is_some_and(|o| o > ENDING) || self.cut.is_some_and(|c| c > 0.35)
     }
 
+    fn act(&self) -> f32 {
+        smooth((self.age - self.row.hold) / 0.7)
+    }
+
     fn phase(&self) -> Phase {
         if self.over.is_some() { self.input.phase } else { Phase::Open }
     }
@@ -710,7 +714,7 @@ fn scene<'a>(show: &'a Show, stage: &'a Stage) -> Scene<'a> {
     let s = stage.size.y / 800.0;
     let (w, h) = (stage.size.x, stage.size.y);
     let t = show.age;
-    let act = smooth((t - show.row.hold) / 0.7);
+    let act = show.act();
     let open = (60.0 * s).min(w * 0.80 / show.line.width);
     let perch = (44.0 * s).min(w * 0.54 / show.line.width);
     let low = stage.top + 70.0 * s;
@@ -1723,9 +1727,47 @@ pub(crate) struct BossWords {
     pub(crate) held: bool,
     /// Logical pixels.
     area: Option<Rect>,
+    /// Picture size, the boss, the named hero. Logical pixels.
+    placed: Option<(Vec2, Option<Vec2>, Option<Vec2>)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Moment {
+    pub(crate) kind: Kind,
+    pub(crate) age: f32,
+    /// 0 while the line stands plain, 1 once it performs.
+    pub(crate) act: f32,
+    pub(crate) left: f32,
+    pub(crate) progress: f32,
+    pub(crate) kick: f32,
+    pub(crate) phase: Phase,
+    /// Seconds since the verdict, or since the move vanished without one.
+    pub(crate) over: Option<f32>,
+    pub(crate) cut: Option<f32>,
+    pub(crate) size: Vec2,
+    pub(crate) boss: Option<Vec2>,
+    pub(crate) marked: Option<Vec2>,
 }
 
 impl BossWords {
+    pub(crate) fn moment(&self) -> Option<Moment> {
+        let (show, (size, boss, marked)) = (self.show.as_ref()?, self.placed?);
+        Some(Moment {
+            kind: show.row.kind,
+            age: show.age,
+            act: show.act(),
+            left: show.left,
+            progress: show.progress,
+            kick: show.kick,
+            phase: show.phase(),
+            over: show.over,
+            cut: show.cut,
+            size,
+            boss,
+            marked,
+        })
+    }
+
     pub(crate) fn speaking(&self) -> bool {
         self.show.is_some()
     }
@@ -1901,6 +1943,7 @@ pub(crate) fn drive_boss_words(
     if show.finished() {
         words.show = None;
         words.area = None;
+        words.placed = None;
         words.page.quads.clear();
         if let Some(mut m) = meshes.get_mut(mesh) {
             write_mesh(&mut m, &[]);
@@ -1928,6 +1971,7 @@ pub(crate) fn drive_boss_words(
         marked: input.marked.as_deref().and_then(on_screen).map(|m| m.0),
         bodies: input.bodies.iter().map(|b| on_screen(b).map(|b| b.0)).collect(),
     };
+    words.placed = Some((size, stage.boss.map(|b| b.at), stage.marked.map(|m| m.at)));
     compose(show, &stage, &mut words.page);
     if let Some(mut m) = meshes.get_mut(mesh) {
         write_mesh(&mut m, &words.page.quads);

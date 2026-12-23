@@ -88,6 +88,8 @@ pub(crate) struct BattleFeel {
     pub boss_glow_trial: f32,
     /// A dungeon's darkness, whatever the hour above.
     pub dungeon_dark: f32,
+    /// How much of a boss move's full-screen look is drawn, 0..1 (`boss_scene`).
+    pub boss_scene: f32,
 }
 
 impl Default for BattleFeel {
@@ -127,6 +129,7 @@ impl Default for BattleFeel {
             boss_glow: 1.3,
             boss_glow_trial: 3.8,
             dungeon_dark: 0.7,
+            boss_scene: 1.0,
         }
     }
 }
@@ -181,6 +184,7 @@ impl BattleFeel {
                 "boss_glow" => self.boss_glow = v,
                 "boss_glow_trial" => self.boss_glow_trial = v,
                 "dungeon_dark" => self.dungeon_dark = v,
+                "boss_scene" => self.boss_scene = v,
                 _ => warn!("MELD_FEEL: no such knob `{key}`"),
             }
         }
