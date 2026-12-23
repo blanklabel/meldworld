@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn every_biome_has_a_look_of_its_own() {
         let mut seen: Vec<(&str, ThemeLook)> = Vec::new();
-        for &b in meld_proto::regions::BIOMES {
+        for b in meld_proto::regions::BIOMES {
             let look = authored(b).unwrap_or_else(|| panic!("{b} would be drawn in the default grey"));
             for (other, l) in &seen {
                 let meadow_and_wood = ["field", "forest"].contains(&b) && ["field", "forest"].contains(other);
