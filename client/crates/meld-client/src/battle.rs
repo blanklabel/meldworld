@@ -135,8 +135,7 @@ pub(crate) fn mark_dying(
 /// **A BODY IS SUCKED AWAY RATHER THAN SWITCHED OFF.** It collapses inward and lifts as it
 /// goes, fading out, and its actor is despawned when there is nothing left.
 ///
-/// Creatures only: a fallen hero can be raised, so it lies where it fell
-/// ([`lay_down_the_fallen`]).
+/// Creatures only: a fallen hero can be raised, so it leaves a headstone ([`crate::graves`]).
 ///
 /// ⚠️ **The material has to stop being MASKED for this to be visible at all.** A sprite
 /// billboard is `AlphaMode::Mask(0.5)`, which is a cutout: lowering `base_color`'s alpha
@@ -174,23 +173,6 @@ pub(crate) fn advance_dissolve(
         }
     }
 }
-
-/// A hero at 0 HP lies on the ground where it stood until somebody gets it up. Runs after
-/// everything that poses a hero's billboard, all of which stand it upright.
-pub(crate) fn lay_down_the_fallen(
-    battle: Res<BattleData>,
-    mut quads: Query<(&SpriteQuad, &mut Transform), With<hd2d::HeroBillboard>>,
-) {
-    for (sq, mut tf) in &mut quads {
-        if battle.view(&sq.id).is_some_and(|c| c.hp <= 0) {
-            tf.rotation *= Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-            tf.translation.y = hd2d::SPRITE_QUAD_HEIGHT * tf.scale.y * FALLEN_HALF_WIDTH;
-        }
-    }
-}
-
-/// Half a hero's width, as a share of its square canvas: how high its middle sits lying down.
-const FALLEN_HALF_WIDTH: f32 = 0.13;
 
 /// The floating diamond marker over an enemy, carrying the enemy id it belongs to
 /// and the resting height above that enemy's head. Hidden until that enemy is the
@@ -1763,7 +1745,7 @@ pub(crate) fn begin_order(
                 _ => {
                     menu.pending = Some((hero.to_string(), kind));
                     let first = default_target(battle, kind)
-                        .filter(|_| battle.combatants.iter().any(is_fading))
+                        .filter(|_| side == Side::Ally || battle.combatants.iter().any(is_fading))
                         .and_then(|id| targets.iter().position(|(_, t)| *t == id));
                     menu.rows = targets;
                     open_page(menu, MenuLevel::Target);
@@ -1875,8 +1857,8 @@ fn is_rescue(kind: QueuedKind) -> bool {
 }
 
 /// Auto-battle queues a hero's next order the moment it acts, so a fade that starts later has
-/// to change orders already given: one healer for each fading ally, and nobody swings at a
-/// creature that is fading while another stands.
+/// to change orders already given: one healer for each fading ally, any other heal for whoever
+/// is most hurt by now, and nobody swings at a creature that is fading while another stands.
 pub(crate) fn answer_fades(battle: &mut BattleData, pouch: impl Fn(usize) -> Vec<(String, i32)>) {
     let fading: Vec<String> = battle
         .combatants
@@ -1916,8 +1898,15 @@ pub(crate) fn answer_fades(battle: &mut BattleData, pouch: impl Fn(usize) -> Vec
     let wasted: Vec<(String, QueuedKind)> = battle
         .queued
         .iter()
-        .filter(|(h, o)| battle.your_ids.contains(h) && order_side(o.kind) == Some(Side::Enemy))
-        .filter(|(_, o)| o.target.as_deref().and_then(|t| battle.view(t)).is_some_and(is_fading))
+        .filter(|(h, _)| battle.your_ids.contains(h))
+        .filter(|(_, o)| {
+            let fading = o.target.as_deref().and_then(|t| battle.view(t)).is_some_and(is_fading);
+            match order_side(o.kind) {
+                Some(Side::Enemy) => fading,
+                Some(Side::Ally) => !fading,
+                None => false,
+            }
+        })
         .map(|(h, o)| (h.clone(), o.kind))
         .collect();
     for (h, kind) in wasted {

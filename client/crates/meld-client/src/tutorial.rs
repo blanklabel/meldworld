@@ -82,6 +82,7 @@ pub(crate) fn render_town_tour(
         || crate::flags::yard_preview_flag()
         || crate::flags::wall_preview_flag()
         || crate::flags::hunts_preview_flag()
+        || crate::flags::city_at_flag().is_some()
     {
         tutorial.town_step = None;
         tutorial.town_seen = true;

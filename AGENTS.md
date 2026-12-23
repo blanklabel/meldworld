@@ -2406,8 +2406,9 @@ put them away (`overlays::a_new_fight_begins`): closing one walks the player out
 while the server still has them in battle, and a client whose moves are ignored walks in a
 circle.
 
-**A FALLEN HERO LIES WHERE IT FELL; ONLY A CREATURE DISSOLVES.** A hero can be raised, so a
-body that disappears reads as a character deleted.
+**A DEAD HERO LEAVES A HEADSTONE; ONLY A CREATURE DISSOLVES** (`DG-63`, `graves.rs`). Its soul,
+its own art gone pale, goes up as the stone comes up where it stood. A hero can be raised, so
+something has to hold its place, and raising it takes the stone away.
 
 **A GOOD BLOW STAGGERS, AND FIVE IN A ROW BLAZE AHEAD** (`UX-15`). Three reactions hang off
 the finished resolution, in ONE place (`Battle::answer_the_blow`, called from `stamped` —

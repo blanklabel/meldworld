@@ -234,6 +234,10 @@ pub(crate) fn fading_flag() -> Option<String> {
     Some(flag.split(':').next()?.to_string())
 }
 
+/// `MELD_GHOST=<n>`: the last `n` heroes of the party are drawn dead on the walk.
+pub(crate) fn ghost_flag() -> usize {
+    std::env::var("MELD_GHOST").ok().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
 /// `MELD_FADING=<who>:<seconds>`: held that far into the fall.
 pub(crate) fn fading_held() -> Option<f32> {
     std::env::var("MELD_FADING").ok()?.split_once(':')?.1.parse().ok()
@@ -376,7 +380,7 @@ pub(crate) fn inventory_tab_flag() -> Option<String> {
 /// screenshot-verified. Any key from `meld_proto::unlocks::UNLOCKS`.
 /// `MELD_MENU=party|party.abilities|party.equipment|items|equipment|materials|map` /
 /// `?menu=` — open the three-column cascade at that column with no server, so each
-/// depth can be screenshot-verified.
+/// depth can be screenshot-verified. With `MELD_CITY_AT` it opens the real gear page in town.
 pub(crate) fn menu_flag() -> Option<String> {
     std::env::var("MELD_MENU").ok().filter(|s| !s.is_empty())
 }

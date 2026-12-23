@@ -14,6 +14,11 @@ const GAIN_SECS: f64 = 6.0;
 /// Clear of the notice line, which owns the top left and can run to the middle.
 const GOAL_TOP: f32 = 44.0;
 
+/// Room under the map for the line that names the floor.
+const FLOOR_LINE: f32 = 34.0;
+/// As wide as the widest floor map.
+const FLOOR_GOAL_WIDTH: f32 = 350.0;
+
 const XP_FILL: Color = Color::srgb(0.45, 0.68, 1.0);
 // Dark, so an empty bar reads as empty: a faint white one blends up to a full grey bar.
 const XP_TRACK: Color = Color::srgba(0.0, 0.0, 0.0, 0.65);
@@ -39,8 +44,6 @@ pub(crate) struct GoalFacts<'a> {
     /// The party carries the Explorer's map, so it may be told how far out it is.
     pub has_map: bool,
     pub in_dungeon: bool,
-    /// The delve floor's goals, already worded (DG-13). Outranks everything else.
-    pub floor_goal: Option<String>,
 }
 
 /// "Floor 3", or "Floor 3, level 1 of 3" on a floor of several levels (DG-35). `place`
@@ -55,54 +58,50 @@ pub(crate) fn floor_label(floor: u32, (number, level, levels): (u32, u32, u32)) 
     }
 }
 
-/// A delve floor's goals as one line, `elapsed_ms` after the message that carried them.
-pub(crate) fn floor_goal_line(g: &meld_proto::realtime::world::FloorGoal, elapsed_ms: u64) -> String {
-    let label = floor_label(g.floor, (g.number, g.level, g.levels));
+/// A delve floor's goals, one a line, `elapsed_ms` after the message that carried them.
+pub(crate) fn floor_goal_lines(g: &meld_proto::realtime::world::FloorGoal, elapsed_ms: u64) -> Vec<String> {
     if g.shop {
-        return format!("{label}: a shop - [E] at the vendor to rest at the inn and trade");
+        return vec!["A shop: [E] at the vendor to rest at the inn and trade".to_string()];
     }
-    let mut parts = Vec::new();
+    let mut lines = Vec::new();
     match g.boss_beaten {
-        Some(false) => parts.push("beat the boss".to_string()),
-        Some(true) => parts.push("boss beaten".to_string()),
+        Some(false) => lines.push("Beat the boss".to_string()),
+        Some(true) => lines.push("Boss beaten".to_string()),
         None => {}
     }
     if let Some(level) = g.reach_level {
         if g.short.is_empty() {
-            parts.push(format!("level {level} reached"));
+            lines.push(format!("Level {level} reached"));
         } else {
             let short: Vec<String> = g.short.iter().map(|(n, by)| format!("{n} -{by}")).collect();
-            parts.push(format!("a hero to level {level} ({})", short.join(", ")));
+            lines.push(format!("Get a hero to level {level} ({})", short.join(", ")));
         }
     }
     match g.packs_left {
-        Some(0) => parts.push("floor cleared".to_string()),
-        Some(1) => parts.push("clear the floor (1 pack left)".to_string()),
-        Some(n) => parts.push(format!("clear the floor ({n} packs left)")),
+        Some(0) => lines.push("Floor cleared".to_string()),
+        Some(1) => lines.push("Clear the floor (1 pack left)".to_string()),
+        Some(n) => lines.push(format!("Clear the floor ({n} packs left)")),
         None => {}
     }
     let secs = g.remaining_ms.map(|left| left.saturating_sub(elapsed_ms).div_ceil(1000));
     match (g.survive_ms, secs) {
-        (Some(_), _) if g.way_on_open => parts.push("held".to_string()),
-        (Some(_), Some(secs)) => parts.push(format!("hold out {}:{:02}", secs / 60, secs % 60)),
-        (Some(_), None) => parts.push("hold out".to_string()),
-        (None, Some(secs)) => parts.push(format!("{}:{:02} left", secs / 60, secs % 60)),
+        (Some(_), _) if g.way_on_open => lines.push("Held".to_string()),
+        (Some(_), Some(secs)) => lines.push(format!("Hold out {}:{:02}", secs / 60, secs % 60)),
+        (Some(_), None) => lines.push("Hold out".to_string()),
+        (None, Some(secs)) => lines.push(format!("Reach the way on: {}:{:02} left", secs / 60, secs % 60)),
         (None, None) => {}
     }
-    let open = match (g.way_on_open, g.level < g.levels) {
-        (true, true) => format!(" - the way on is open, on level {}", g.levels),
-        (true, false) => " - the way on is open".to_string(),
-        (false, true) => format!(" - the way on is on level {}", g.levels),
-        (false, false) => String::new(),
-    };
-    format!("{label}: {}{open}", parts.join(" · "))
+    match (g.way_on_open, g.level < g.levels) {
+        (true, true) => lines.push(format!("The way on is open, on level {}", g.levels)),
+        (true, false) => lines.push("The way on is open".to_string()),
+        (false, true) => lines.push(format!("The way on is on level {}", g.levels)),
+        (false, false) => {}
+    }
+    lines
 }
 
 /// The one thing worth doing next. The first that applies wins.
 pub(crate) fn goal_line(f: &GoalFacts) -> Option<String> {
-    if let Some(line) = &f.floor_goal {
-        return Some(line.clone());
-    }
     if f.salts > 0 {
         if let Some(h) = f.heroes.iter().find(|h| h.hp <= 0) {
             return Some(format!("Get {} back up with a Waking Salt", h.name));
@@ -309,16 +308,10 @@ pub(crate) fn render_goal_line(
     tutorial_run: Res<TutorialRun>,
     existing: Query<Entity, With<GoalLineRoot>>,
     mut shown: Local<String>,
-    time: Res<Time>,
-    mut goal_seen: Local<(Option<meld_proto::realtime::world::FloorGoal>, f64)>,
 ) {
-    if goal_seen.0 != dungeon.goal {
-        *goal_seen = (dungeon.goal.clone(), time.elapsed_secs_f64());
-    }
-    let elapsed_ms = ((time.elapsed_secs_f64() - goal_seen.1) * 1000.0) as u64;
-    let floor_goal = dungeon.goal.as_ref().filter(|_| dungeon.active).map(|g| floor_goal_line(g, elapsed_ms));
+    let floor_goal = dungeon.active && dungeon.goal.is_some();
     // A guided dive has its own steps to say, and an open menu has the player's attention.
-    let line = (!tutorial_run.guided && overlay.kind.is_none() && !roster.heroes.is_empty())
+    let line = (!floor_goal && !tutorial_run.guided && overlay.kind.is_none() && !roster.heroes.is_empty())
         .then(|| {
             let carried: i32 = backpack.count("waking_salt")
                 + backpack
@@ -337,7 +330,6 @@ pub(crate) fn render_goal_line(
                 distance: stats.distance,
                 has_map: perks.0.explorer_map > 0,
                 in_dungeon: dungeon.active,
-                floor_goal: floor_goal.clone(),
             })
         })
         .flatten();
@@ -387,6 +379,75 @@ pub(crate) fn render_goal_line(
                 pill.spawn(glass::text("Next", 14.0, glass::TITLE));
                 pill.spawn(glass::text(line, 17.0, glass::TEXT));
             });
+        });
+}
+
+#[derive(Component)]
+pub(crate) struct FloorGoalRoot;
+
+/// The delve floor's goal, under the map in the corner, or in its place for a party with none.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_floor_goal(
+    mut commands: Commands,
+    perks: Res<PerksRes>,
+    dungeon: Res<world_render::DungeonSceneRes>,
+    overlay: Res<Overlay>,
+    time: Res<Time>,
+    existing: Query<Entity, With<FloorGoalRoot>>,
+    mut shown: Local<(f32, Vec<String>)>,
+    mut said: Local<(Option<meld_proto::realtime::world::FloorGoal>, f64)>,
+) {
+    if said.0 != dungeon.goal {
+        *said = (dungeon.goal.clone(), time.elapsed_secs_f64());
+    }
+    let elapsed_ms = ((time.elapsed_secs_f64() - said.1) * 1000.0) as u64;
+    let has_map = perks.0.explorer_map > 0;
+    let goal = dungeon.goal.as_ref().filter(|_| dungeon.active && overlay.kind.is_none());
+    let mut lines = goal.map(|g| floor_goal_lines(g, elapsed_ms)).unwrap_or_default();
+    // With a map the line under it already names the floor.
+    if let Some(g) = goal.filter(|_| !has_map && !lines.is_empty()) {
+        lines.insert(0, floor_label(g.floor, (g.number, g.level, g.levels)));
+    }
+    let top = if has_map {
+        14.0 + crate::floor_map::panel_height(dungeon.width, dungeon.height) + FLOOR_LINE
+    } else {
+        14.0
+    };
+    let want = (top, lines);
+    if *shown == want && existing.is_empty() == want.1.is_empty() {
+        return;
+    }
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    *shown = want;
+    if shown.1.is_empty() {
+        return;
+    }
+    commands
+        .spawn((
+            FloorGoalRoot,
+            GlobalZIndex(-1),
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(top),
+                right: Val::Px(14.0),
+                max_width: Val::Px(FLOOR_GOAL_WIDTH),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(3.0),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(glass::GLASS_THIN),
+            BorderColor::all(glass::EDGE_SOFT),
+        ))
+        .with_children(|panel| {
+            panel.spawn(glass::text("Goal", 14.0, glass::TITLE));
+            for line in &shown.1 {
+                panel.spawn(glass::text(line.clone(), 16.0, glass::TEXT));
+            }
         });
 }
 
@@ -581,7 +642,6 @@ mod tests {
             distance: 140,
             has_map: true,
             in_dungeon: false,
-            floor_goal: None,
         }
     }
 
@@ -701,8 +761,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            floor_goal_line(&g, 1_500),
-            "Floor 4: beat the boss · a hero to level 30 (Ada -2) · 1:00 left"
+            floor_goal_lines(&g, 1_500),
+            ["Beat the boss", "Get a hero to level 30 (Ada -2)", "Reach the way on: 1:00 left"]
         );
         let hold = meld_proto::realtime::world::FloorGoal {
             floor: 2,
@@ -710,18 +770,16 @@ mod tests {
             remaining_ms: Some(91_000),
             ..Default::default()
         };
-        assert_eq!(floor_goal_line(&hold, 1_000), "Floor 3: hold out 1:30");
+        assert_eq!(floor_goal_lines(&hold, 1_000), ["Hold out 1:30"]);
         let held = meld_proto::realtime::world::FloorGoal { way_on_open: true, remaining_ms: Some(0), ..hold };
-        assert_eq!(floor_goal_line(&held, 0), "Floor 3: held - the way on is open");
+        assert_eq!(floor_goal_lines(&held, 0), ["Held", "The way on is open"]);
         let clear = meld_proto::realtime::world::FloorGoal { floor: 1, packs_left: Some(12), ..Default::default() };
-        assert_eq!(floor_goal_line(&clear, 0), "Floor 2: clear the floor (12 packs left)");
+        assert_eq!(floor_goal_lines(&clear, 0), ["Clear the floor (12 packs left)"]);
         let cleared = meld_proto::realtime::world::FloorGoal { packs_left: Some(0), way_on_open: true, ..clear };
-        assert_eq!(floor_goal_line(&cleared, 0), "Floor 2: floor cleared - the way on is open");
+        assert_eq!(floor_goal_lines(&cleared, 0), ["Floor cleared", "The way on is open"]);
         let shop = meld_proto::realtime::world::FloorGoal { floor: 4, shop: true, way_on_open: true, ..Default::default() };
-        assert!(floor_goal_line(&shop, 0).starts_with("Floor 5: a shop"));
-        let party = [hero("A", "explorer", 1, 0, 10)];
-        let f = GoalFacts { floor_goal: Some("Floor 1".into()), ..facts(&party) };
-        assert_eq!(goal_line(&f).as_deref(), Some("Floor 1"), "the floor's goal comes first");
+        assert!(floor_goal_lines(&shop, 0)[0].starts_with("A shop"));
+        assert!(floor_goal_lines(&Default::default(), 0).is_empty(), "a floor with no goal says nothing");
     }
 
     /// DG-35: a floor of several levels is one floor number, its level beside it, and
@@ -737,11 +795,11 @@ mod tests {
             remaining_ms: Some(133_000),
             ..Default::default()
         };
-        assert_eq!(floor_goal_line(&g, 0), "Floor 3, level 1 of 3: 2:13 left - the way on is on level 3");
+        assert_eq!(floor_goal_lines(&g, 0), ["Reach the way on: 2:13 left", "The way on is on level 3"]);
         let raced = meld_proto::realtime::world::FloorGoal { way_on_open: true, ..g.clone() };
-        assert_eq!(floor_goal_line(&raced, 0), "Floor 3, level 1 of 3: 2:13 left - the way on is open, on level 3");
+        assert_eq!(floor_goal_lines(&raced, 0), ["Reach the way on: 2:13 left", "The way on is open, on level 3"]);
         let last = meld_proto::realtime::world::FloorGoal { floor: 6, level: 3, way_on_open: true, ..g.clone() };
-        assert_eq!(floor_goal_line(&last, 0), "Floor 3, level 3 of 3: 2:13 left - the way on is open");
+        assert_eq!(floor_goal_lines(&last, 0), ["Reach the way on: 2:13 left", "The way on is open"]);
         assert_eq!(floor_label(4, (3, 0, 0)), "Floor 3");
         assert_eq!(floor_label(4, (0, 0, 0)), "Floor 5", "an older server sends no number");
     }

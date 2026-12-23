@@ -695,7 +695,7 @@ pub struct HeroLine {
 impl HeroLine {
     /// Down, and needing a raise rather than a bandage.
     pub fn fallen(&self) -> bool {
-        self.hp <= 0
+        self.max_hp > 0 && self.hp <= 0
     }
 
     /// What is WRONG with this hero, in one short player-facing phrase — `"Fallen"`, or
@@ -1297,6 +1297,11 @@ impl Net {
     }
 
     /// Dress one hero from the spare gear (GR-5 "equip best").
+    /// Tell the account which class a slot fields.
+    pub fn choose_class(&self, slot: usize, class_key: &str) {
+        self.0.borrow_mut().choose_class(slot, class_key);
+    }
+
     pub fn equip_best(&self, hero_slot: usize) {
         self.0.borrow_mut().equip_best(hero_slot);
     }
@@ -1831,6 +1836,26 @@ impl Inner {
     /// POST `/v1/party/heroes/:slot/equip-best` — let the SERVER dress this hero from the
     /// spare gear. One call, one atomic answer: doing the picking here would mean firing an
     /// equip per slot and hoping, which is the race that made saving a party look broken.
+    fn choose_class(&mut self, slot: usize, class_key: &str) {
+        if self.session_token.is_empty() {
+            return;
+        }
+        let mut req = ehttp::Request::post(
+            format!("{}/v1/party/heroes/{slot}/class", self.base),
+            serde_json::to_vec(&json!({ "class_key": class_key })).unwrap_or_default(),
+        );
+        req.method = "PUT".into();
+        req.headers.insert("Content-Type", "application/json");
+        req.headers.insert("Authorization", format!("Bearer {}", self.session_token));
+        let (tx, rx) = mpsc::channel();
+        self.craft_rx = Some(rx);
+        ehttp::fetch(req, move |res| {
+            if let Some(msg) = save_refusal(&res) {
+                let _ = tx.send(msg);
+            }
+        });
+    }
+
     fn equip_best(&mut self, hero_slot: usize) {
         // ⚠️ **IN A DIVE, "BEST" MEANS THIS RUN'S LOOT.** The HTTP call below dresses the
         // hero from the VAULT, and a Vault loadout only takes effect from the NEXT dive

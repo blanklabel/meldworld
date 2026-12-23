@@ -459,11 +459,19 @@ pub(crate) fn mock_ring_liquid(
     hitfx.act_target.insert("h1".to_string(), "grendel".to_string());
 }
 
+pub(crate) fn mock_ghosts(mut roster: ResMut<PartyRoster>) {
+    let alive = roster.heroes.len().saturating_sub(crate::flags::ghost_flag());
+    if roster.heroes.iter().skip(alive).any(|h| h.hp > 0) {
+        roster.heroes.iter_mut().skip(alive).for_each(|h| h.hp = 0);
+    }
+}
+
 /// `MELD_FADING`: the fatal blow, the fall and what ends it, at the pace the server sets.
 pub(crate) fn mock_fading(
     time: Res<Time>,
     mut battle: ResMut<BattleData>,
     mut hitfx: ResMut<HitFx>,
+    mut graves: ResMut<crate::graves::Graves>,
     mut was: Local<f32>,
 ) {
     const FADE: f32 = 6.7;
@@ -476,9 +484,12 @@ pub(crate) fn mock_fading(
         "saved" => ("h4", true),
         _ => ("h4", false),
     };
-    let clock = time.elapsed_secs() % (FADE + 2.0);
+    let clock = time.elapsed_secs() % (FADE + 4.0);
     let now = crate::flags::fading_held().unwrap_or(clock);
     let crossed = |at: f32| *was < at && now >= at;
+    if let Some(age) = crate::flags::fading_held().and_then(|_| graves.fell.get_mut(id)) {
+        *age = now - FADE;
+    }
     let Some(c) = battle.combatants.iter_mut().find(|c| c.id == id) else { return };
     c.statuses.retain(|s| !s.starts_with("fading:"));
     c.statuses.retain(|s| !["staggered", "pinned", "braced"].contains(&s.as_str()));

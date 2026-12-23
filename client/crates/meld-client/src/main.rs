@@ -49,6 +49,7 @@ mod battle_rings; // each combatant's health, painted on the ground at its feet
 mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
+mod graves; // DG-63: a dead hero's headstone and the soul that leaves it
 mod goal_hud; // the dive screen's next goal, and the party's levels
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod delve_shop; // DG-33: a delve shop floor's vendor
@@ -432,6 +433,8 @@ fn main() {
         .init_resource::<Ashfall>()
         .init_resource::<DungeonSceneRes>()
         .init_resource::<floor_map::FloorMap>()
+        .init_resource::<graves::Graves>()
+        .init_resource::<graves::Shades>()
         .init_resource::<delve_fog::FogOfWar>()
         .init_resource::<delve_walls::WallKit>()
         .init_resource::<delve_grime::GrimeKit>()
@@ -622,7 +625,7 @@ fn main() {
                 city_input,
                 // The anvil's heat is struck in town as well as in the field.
                 (heat_input, update_heat_bar),
-                city_action_buttons,
+                (city_action_buttons, city::open_town_gear, menu::keep_town_party.after(city::seed_party_from_account)),
                 render_city,
                 pulse_magitech,
                 hd2d::animate_chars,
@@ -701,8 +704,7 @@ fn main() {
             OnExit(Screen::Overworld),
             (
                 despawn::<OverworldRoot>,
-                despawn::<goal_hud::GoalLineRoot>,
-                despawn::<goal_hud::PartyStripRoot>,
+                (despawn::<goal_hud::GoalLineRoot>, despawn::<goal_hud::FloorGoalRoot>, despawn::<goal_hud::PartyStripRoot>),
                 despawn::<delve_shop::DelveShopRoot>,
                 despawn::<OverlayRoot>,
                 despawn::<WorldEntity>,
@@ -772,6 +774,7 @@ fn main() {
             Update,
             (
                 goal_hud::render_goal_line,
+                goal_hud::render_floor_goal,
                 goal_hud::render_party_strip,
                 delve_shop::open_for_capture,
                 delve_shop::delve_shop_input,
@@ -820,12 +823,15 @@ fn main() {
         )
         .add_systems(
             PostUpdate,
-            size_delve_figures.before(bevy::transform::TransformSystems::Propagate),
+            (size_delve_figures, graves::haunt_the_line.run_if(in_state(Screen::Overworld)))
+                .before(bevy::transform::TransformSystems::Propagate)
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         )
         .add_systems(
             PostUpdate,
-            battle::lay_down_the_fallen
+            graves::tend_graves
                 .before(bevy::transform::TransformSystems::Propagate)
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
                 .run_if(in_state(Screen::Battle)),
         )
         // The Shift's debris. Ungated by screen on purpose: a landing can arrive while the
@@ -839,7 +845,7 @@ fn main() {
                 world_fx::drive_extract_plume,
                 world_fx::spawn_levelup_burst,
                 world_fx::advance_shift_dust,
-                mocks::mock_shift,
+                (mocks::mock_shift, mocks::mock_ghosts),
                 weather_fx::drive_weather_fx,
                 weather_fx::drive_firefly_lamps,
                 weather_fx::drive_lightning,
@@ -983,6 +989,7 @@ fn main() {
                     despawn::<delve_air::Mote>,
                     despawn::<trapped_room::Rigged>,
                     despawn::<trapped_room::Warning>,
+                    despawn::<graves::Grave>,
                 ),
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
@@ -3667,6 +3674,29 @@ mod tests {
         let rows = menu_entries(MenuLevel::Root, "psyker", 1, &[], &[], &[], &PartyRoster::default(), 0);
         assert!(rows.iter().any(|r| matches!(r.action, EntryAction::Defend) && r.enabled));
         assert!(rows.iter().any(|r| matches!(r.action, EntryAction::Hold)));
+    }
+
+    #[test]
+    fn a_heal_is_aimed_at_the_most_hurt_ally_until_told_otherwise() {
+        let (mut b, mut menu, mut tour) = (battle(), BattleMenu::default(), TutorialRun::default());
+        for kind in [QueuedKind::Skill("field_dressing"), QueuedKind::Item("bloom_salve")] {
+            crate::battle::begin_order(&mut b, &mut menu, "h1", kind, &mut tour);
+            assert_eq!(menu.rows[menu.cursor].1, "h2", "{kind:?}");
+        }
+        crate::battle::begin_order(&mut b, &mut menu, "h1", QueuedKind::Attack, &mut tour);
+        assert_eq!(menu.cursor, 0);
+    }
+
+    /// Auto-battle orders a heal a turn early, so who is worst off can change under it.
+    #[test]
+    fn auto_battle_heals_whoever_is_most_hurt_when_the_turn_comes() {
+        let mut b = battle();
+        b.queued.insert("h2".into(), Order { kind: QueuedKind::Skill("transfuse"), target: Some("h1".into()) });
+        crate::battle::answer_fades(&mut b, |_| Vec::new());
+        assert_eq!(told(&b, "h2").1.as_deref(), Some("h2"));
+        b.combatants[2].hp = 3;
+        crate::battle::answer_fades(&mut b, |_| Vec::new());
+        assert_eq!(told(&b, "h2").1.as_deref(), Some("ally"));
     }
 
     #[test]

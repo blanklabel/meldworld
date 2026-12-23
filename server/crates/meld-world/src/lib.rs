@@ -2880,6 +2880,11 @@ fn behindness(facing: (f64, f64), at: &Position, other: &Position) -> f64 {
 /// another fight.
 const BACK_ARC_COS: f64 = -0.35;
 
+/// Whether `at` is the way `dir` points from `from`, within 45 degrees.
+pub fn is_ahead(from: &Position, dir: (f64, f64), at: &Position) -> bool {
+    behindness(dir, from, at) > std::f64::consts::FRAC_1_SQRT_2
+}
+
 /// Whose back the other one arrived at. **Neither** when the pair is anywhere near
 /// face-on; the STRONGER angle wins when both read as a back, which is the one case a
 /// single comparison cannot settle (two bodies backing into each other).
@@ -11372,25 +11377,31 @@ impl Arena {
     /// now — e.g. they just won, lost, or fled one and haven't had a moment to react.
     pub fn check_touch(&self, immune: &std::collections::HashSet<Id>) -> Option<(Id, usize)> {
         for a in self.avatars.iter().filter(|a| a.state == "active" && !immune.contains(&a.player_id)) {
-            for (idx, m) in self.monsters.iter().enumerate() {
-                // Skip creatures already locked in someone else's fight (`in_battle`)
-                // so concurrent battles never fight over the same creature, and
-                // creatures on another terrace until you climb to them.
-                // A bounty mark belongs to one player: walking into someone else's
-                // contract must not start their fight for them (AD-4).
-                if !m.owner.is_empty() && m.owner != a.player_id {
-                    continue;
-                }
-                if !m.defeated
-                    && !m.in_battle
-                    && m.elevation == a.elevation
-                    && a.position.distance_to(&m.position) <= self.touch_radius
-                {
-                    return Some((a.player_id.clone(), idx));
-                }
+            if let Some(idx) = self.monsters.iter().position(|m| self.in_contact(a, m)) {
+                return Some((a.player_id.clone(), idx));
             }
         }
         None
+    }
+
+    /// Whether `player_id`, walking along `dir`, is up against a creature that way.
+    pub fn walks_into(&self, player_id: &str, dir: (f64, f64)) -> bool {
+        self.avatar(player_id).is_some_and(|a| {
+            self.monsters.iter().any(|m| self.in_contact(a, m) && is_ahead(&a.position, dir, &m.position))
+        })
+    }
+
+    fn in_contact(&self, a: &Avatar, m: &MonsterSpawn) -> bool {
+        // Skip creatures already locked in someone else's fight (`in_battle`)
+        // so concurrent battles never fight over the same creature, and
+        // creatures on another terrace until you climb to them.
+        // A bounty mark belongs to one player: walking into someone else's
+        // contract must not start their fight for them (AD-4).
+        (m.owner.is_empty() || m.owner == a.player_id)
+            && !m.defeated
+            && !m.in_battle
+            && m.elevation == a.elevation
+            && a.position.distance_to(&m.position) <= self.touch_radius
     }
 }
 

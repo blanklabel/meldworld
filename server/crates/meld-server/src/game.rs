@@ -4169,7 +4169,20 @@ impl WorldActor {
         self.battles.iter().filter_map(|b| b.dungeon.as_ref()).any(|b| b.key == key && b.cleared.iter().any(|c| c == id))
     }
 
-    fn meet_boss(&mut self, pid: &str, key: u64, floor: usize, pos: Position) -> Option<Vec<Outgoing>> {
+    /// Whether somebody at `pos`, walking along `dir`, is up against a delve's pack or boss
+    /// that way.
+    fn delve_walks_into(&self, key: u64, floor: usize, pos: Position, dir: (f64, f64)) -> bool {
+        let Some(d) = self.dungeons.get(&key).filter(|d| d.def().delve) else { return false };
+        let touch = self.balance.worldgen.delve_pack_touch_tiles;
+        let ahead = |at: &Position| meld_world::is_ahead(&pos, dir, at);
+        d.pack_touching(floor, pos, touch, |id, b| ahead(&b.pos) && !self.being_fought(key, id)).is_some()
+            || self.boss_in_reach(key, floor, pos).is_some_and(|(id, _)| {
+                d.def().placements.iter().any(|p| p.id == id && ahead(&meld_dungeon_run::cell_center(p.x, p.y)))
+            })
+    }
+
+    /// The boss, and its sprite, that somebody at `pos` would be fighting.
+    fn boss_in_reach(&self, key: u64, floor: usize, pos: Position) -> Option<(String, String)> {
         let d = self.dungeons.get(&key)?;
         let boss = |id: &str| match d.def().objects.get(id) {
             Some(ObjectKind::Boss { sprite, .. }) if !d.is_active(id) && !self.being_fought(key, id) => {
@@ -4177,7 +4190,7 @@ impl WorldActor {
             }
             _ => None,
         };
-        let (id, sprite) = if d.def().delve {
+        if d.def().delve {
             // A few cells off, so it cannot be sidled past, but not through walls or shut doors.
             let reach = self.balance.worldgen.delve_fight_reach;
             let (px, py) = (pos.x.floor() as i64, pos.y.floor() as i64);
@@ -4191,10 +4204,15 @@ impl WorldActor {
                     let between = meld_dungeon_run::cell_center((px as usize + p.x) / 2, (py as usize + p.y) / 2);
                     d.walkable(floor, between)
                 })
-                .find_map(|p| boss(&p.id))?
+                .find_map(|p| boss(&p.id))
         } else {
-            boss(d.object_at(floor, pos)?)?
-        };
+            boss(d.object_at(floor, pos)?)
+        }
+    }
+
+    fn meet_boss(&mut self, pid: &str, key: u64, floor: usize, pos: Position) -> Option<Vec<Outgoing>> {
+        let (id, sprite) = self.boss_in_reach(key, floor, pos)?;
+        let d = self.dungeons.get(&key)?;
         let (biome, eff) = (d.def().floor_biome(floor).to_string(), d.effective_distance(floor));
         Some(self.start_dungeon_battle(
             pid,
@@ -4474,6 +4492,9 @@ impl WorldActor {
             }
             self.post_delve_floor(pid, key, floor);
             return self.pay_floor_clear(pid, key, floor);
+        }
+        if self.delve_walks_into(key, final_floor, final_pos, (intent.move_dir.x, intent.move_dir.y)) {
+            self.battle_immune_until.remove(pid);
         }
         // DG-3b(3/n): entering the boss's cell starts the boss fight (once, until
         // it's dead — its gated chest unlocks on victory). Guarded to cell-entry.
@@ -9498,6 +9519,9 @@ impl WorldActor {
         // used AS GIVEN by `apply_move` (it only normalises magnitudes above 1), so scaling it
         // is how being webbed or chilled slows a march.
         self.arena.apply_move(player_id, intent.move_dir.x * drag, intent.move_dir.y * drag, intent.input_seq);
+        if self.arena.walks_into(player_id, (intent.move_dir.x, intent.move_dir.y)) {
+            self.battle_immune_until.remove(player_id);
+        }
         // A bite re-sends the roster. That message already carries every hero's CURRENT HP
         // and afflictions, so the party strip, the over-head condition line and the client's
         // own "somebody just took damage" flash all come off one thing the client already
@@ -19873,6 +19897,74 @@ mod delve_tests {
         let until = w.battle_immune_until["p1"];
         let _ = w.handle_move("p1", step(-1.0));
         assert_eq!(w.battle_immune_until["p1"], until, "every step bought more grace");
+    }
+
+    /// The grace after a fight is for getting clear of the next one, not for walking through it.
+    #[test]
+    fn walking_into_something_starts_the_fight_whatever_grace_is_left() {
+        let step = |w: &mut WorldActor, x: f64| {
+            let raw = serde_json::from_value(serde_json::json!({
+                "type": "movement.move_intent", "seq": 1, "ts": 0,
+                "payload": { "move_dir": { "x": x, "y": 0.0 }, "input_seq": 1, "client_pos": { "x": 0.0, "y": 0.0 } }
+            }));
+            let _ = w.handle_move("p1", raw.expect("a step"));
+        };
+        let grace = |w: &mut WorldActor| {
+            w.reading_results.clear();
+            w.battle_immune_until.insert("p1".into(), now_ms() + 60_000);
+        };
+
+        let (mut w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let id = w.dungeons[&key].def().placements.iter().find(|p| (p.floor, p.x, p.y) == (0, x, y)).unwrap().id.clone();
+        let here = meld_dungeon_run::cell_center(x, y);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, here);
+        let beside = |w: &mut WorldActor| {
+            let at = w.dungeons[&key].occupant("p1").unwrap().pos;
+            w.dungeons.get_mut(&key).unwrap().stand_pack(&id, Position::new(at.x + 0.5, at.y), false);
+        };
+        grace(&mut w);
+        beside(&mut w);
+        step(&mut w, -0.05);
+        beside(&mut w);
+        w.step_delve_packs(1, 0.1);
+        assert!(w.battles.is_empty(), "caught while walking away");
+        step(&mut w, 0.05);
+        w.step_delve_packs(2, 0.1);
+        assert_eq!(w.battles.len(), 1, "walked through a pack");
+
+        let (mut w, key) = descend();
+        let def = w.dungeons[&key].def();
+        let boss = def.placements.iter().find(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. })));
+        let boss = boss.expect("a boss").clone();
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", boss.floor, meld_dungeon_run::cell_center(boss.x - 2, boss.y));
+        w.location.insert("p1".into(), Location::InDungeon { key, floor: boss.floor });
+        grace(&mut w);
+        step(&mut w, -0.05);
+        w.step_delve_packs(1, 0.1);
+        assert!(w.battles.is_empty(), "met while walking away");
+        step(&mut w, 0.05);
+        w.step_delve_packs(2, 0.1);
+        assert_eq!(w.battles.len(), 1, "walked up to a boss");
+
+        let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
+        std::mem::forget(rx);
+        w.run.add_party(vec![("p1".into(), "p1".into(), CharacterClass::Explorer, "r1".into())]);
+        w.arena.add_avatar("p1".into(), 5.0);
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer; 4]);
+        w.hero_hp.insert("p1".into(), vec![9999; 4]);
+        w.arena.monsters.truncate(1);
+        let beside = |w: &mut WorldActor| {
+            let at = w.arena.avatar("p1").unwrap().position;
+            w.arena.monsters[0].position = Position::new(at.x + 0.6, at.y);
+        };
+        grace(&mut w);
+        beside(&mut w);
+        step(&mut w, -0.05);
+        assert!(w.battles.is_empty(), "caught in the open while walking away");
+        beside(&mut w);
+        step(&mut w, 0.05);
+        assert_eq!(w.battles.len(), 1, "walked through a creature");
     }
 
     /// The grace can run out on a hero standing still.
