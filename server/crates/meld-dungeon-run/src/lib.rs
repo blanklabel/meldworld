@@ -1316,7 +1316,8 @@ impl DungeonInstance {
         self.packs.get(id)
     }
 
-    /// Stand pack `id` at `pos`, beaten before or not, on somebody's trail or not. For tests.
+    /// Stand pack `id` at `pos`, beaten before or not, on somebody's trail or not. For tests
+    /// and `MELD_DELVE_FLOOR`.
     pub fn stand_pack(&mut self, id: &str, pos: Position, hunting: bool) {
         self.active.remove(id);
         self.fallen.remove(id);

@@ -3869,18 +3869,30 @@ impl WorldActor {
         let stair = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Up));
         let boss = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Boss { .. })));
         let trap = d.def().traps_on(floor).find(|p| d.is_present(&p.id) && p.x > 2);
+        let two: Vec<(String, Position)> = d
+            .def()
+            .placements
+            .iter()
+            .filter(here)
+            .filter_map(|p| Some((p.id.clone(), d.pack(&p.id)?.home)))
+            .take(if beside == "packs" { 2 } else { 0 })
+            .collect();
         let pos = match (vendor, stair) {
+            _ if !two.is_empty() => two[0].1,
             _ if beside == "trap" && trap.is_some() => trap.map(|t| meld_dungeon_run::cell_center(t.x - 2, t.y)).unwrap(),
             _ if at_boss && boss.is_some() => boss.map(|b| meld_dungeon_run::cell_center(b.x - 2, b.y)).unwrap(),
             (Some(v), _) => meld_dungeon_run::cell_center(v.x, v.y + 1),
             (None, Some(s)) => meld_dungeon_run::cell_center(s.x, s.y),
             (None, None) => return,
         };
+        for ((id, _), off) in two.iter().zip([-2.0, 2.0]) {
+            d.stand_pack(id, Position::new(pos.x + off, pos.y), true);
+        }
         for pid in party {
             d.take_stair(pid, floor, pos);
             self.location.insert(pid.clone(), Location::InDungeon { key, floor });
             // The client learns of the floor only out of a fight; a first-tick fight drew on the overworld.
-            if at_boss {
+            if at_boss || !two.is_empty() {
                 self.battle_immune_until.insert(pid.clone(), now_ms() + BESIDE_BOSS_GRACE_MS);
             }
         }

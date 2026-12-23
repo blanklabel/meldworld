@@ -374,8 +374,8 @@ const SURROUNDED: Stage = Stage {
     centred: true,
     foe: 2.1,
     gap: 2.3,
-    camera: 1.45,
-    aim: -0.7,
+    camera: 1.4,
+    aim: -2.4,
 };
 
 fn stage_of(battle: &BattleData) -> Stage {
