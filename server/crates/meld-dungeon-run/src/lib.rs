@@ -119,8 +119,8 @@ fn limit_ticks(secs: u32, tick_ms: u64) -> u64 {
 const DRAW_OF_OBJECT: u64 = 0;
 /// The stream a chest's loot is drawn on. Body levels take the streams counting up from 1.
 const DRAW_OF_LOOT: u64 = u64::MAX;
-/// The stream that says whether a pack's ground lies in the mist (DG-55).
-const DRAW_OF_MIST: u64 = u64::MAX - 1;
+/// The stream that says whether a trap has rigged the room round it (DG-59).
+const DRAW_OF_RIGGING: u64 = u64::MAX - 1;
 
 /// A stable draw from a copy's seed, an object id and the stream of draws wanted.
 fn mix(seed: u64, id: &str, stream: u64) -> u64 {
@@ -1284,23 +1284,24 @@ impl DungeonInstance {
         self.open.contains(id)
     }
 
-    /// The body of delve pack `id`, if it is one.
-    /// Where the mist lies on a floor: round the spawns of some of its packs, the same ones
-    /// all descent, whether or not the pack still stands. `chance` is each pack's own.
-    pub fn mists(&self, floor: usize, chance: impl Fn(&str) -> f64) -> Vec<(&Id, Position)> {
-        let mut out: Vec<_> = self
-            .packs
+    /// The armed traps on a floor that have rigged the room round them, with the kind of each:
+    /// the same ones all descent, until they are disarmed. `chance` is each kind's own.
+    pub fn rigged(&self, floor: usize, chance: impl Fn(&str) -> f64) -> Vec<(&Id, &str, Position)> {
+        self.def
+            .placements
             .iter()
-            .filter(|(id, p)| {
-                p.floor == floor
-                    && ((mix(self.seed, id, DRAW_OF_MIST) >> 11) as f64 / (1u64 << 53) as f64) < chance(id)
+            .filter(|p| p.floor == floor && self.traps.get(&p.id) == Some(&TrapState::Armed))
+            .filter_map(|p| match self.def.objects.get(&p.id) {
+                Some(ObjectKind::Trap { kind, .. }) => Some((&p.id, kind.as_str(), cell_center(p.x, p.y))),
+                _ => None,
             })
-            .map(|(id, p)| (id, p.home))
-            .collect();
-        out.sort_unstable_by(|a, b| a.0.cmp(b.0));
-        out
+            .filter(|(id, kind, _)| {
+                ((mix(self.seed, id, DRAW_OF_RIGGING) >> 11) as f64 / (1u64 << 53) as f64) < chance(kind)
+            })
+            .collect()
     }
 
+    /// The body of delve pack `id`, if it is one.
     pub fn pack(&self, id: &str) -> Option<&PackBody> {
         self.packs.get(id)
     }

@@ -54,7 +54,6 @@ mod delve_shop; // DG-33: a delve shop floor's vendor
 mod delve_air; // DG-53: dust, embers and each theme's motes
 mod delve_grime; // DG-53: webs, growth, cracks and bones
 mod delve_arena; // DG-54: the room a fight in a delve happens in
-mod mist; // DG-55: ground that strikes everyone who fights on it
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
@@ -74,6 +73,7 @@ mod ring_digits; // the HP number, printed onto the feet ring itself as forward 
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod screens; // Join, co-op Lobby, Ended summary
+mod trapped_room;
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
@@ -430,7 +430,7 @@ fn main() {
         .init_resource::<delve_fog::FogOfWar>()
         .init_resource::<delve_walls::WallKit>()
         .init_resource::<delve_grime::GrimeKit>()
-        .init_resource::<mist::MistKit>()
+        .init_resource::<trapped_room::Kit>()
         .init_resource::<MoveClock>()
         .init_resource::<Predict>()
         .init_resource::<LoginFocus>()
@@ -711,7 +711,7 @@ fn main() {
                     despawn::<delve_walls::TorchLight>,
                     despawn::<delve_air::Mote>,
                     despawn::<delve_grime::FloorGrime>,
-                    despawn::<mist::Mist>,
+                    despawn::<trapped_room::Rigged>,
                 ),
                 despawn::<ChestEntity>,
                 despawn::<LootReportRoot>,
@@ -894,7 +894,7 @@ fn main() {
                         delve_walls::burn_torches,
                         delve_air::drift_motes,
                         delve_grime::litter,
-                        mist::lie,
+                        trapped_room::lie,
                     )
                         .chain(),
                     portal_fx::drive,
@@ -976,8 +976,8 @@ fn main() {
                     despawn::<BattleScene>,
                     despawn::<delve_arena::Arena>,
                     despawn::<delve_air::Mote>,
-                    despawn::<mist::Mist>,
-                    despawn::<mist::Warning>,
+                    despawn::<trapped_room::Rigged>,
+                    despawn::<trapped_room::Warning>,
                 ),
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
@@ -1068,7 +1068,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            (delve_arena::raise, delve_arena::live, mist::fill_arena, mist::warn)
+            (delve_arena::raise, delve_arena::live, trapped_room::fill_arena, trapped_room::close_in, trapped_room::warn)
                 .chain()
                 .before(hd2d::BillboardSet)
                 .after(battle_camera)
@@ -1092,6 +1092,7 @@ fn main() {
                 mocks::mock_states,
                 mocks::mock_battle_opening,
                 mocks::mock_turn_recoil,
+                mocks::mock_room,
                 mocks::mock_ring_liquid,
                 mocks::mock_resource,
                 mocks::mock_fading.before(battle_rings::drive_rings),
@@ -1957,6 +1958,11 @@ struct BattleData {
     /// The room it is fought in, if that room strikes everyone (DG-55), and how often it has.
     room: Option<&'static meld_proto::rooms::RoomDef>,
     room_beats: u32,
+    /// Seconds until it strikes, counted down here between the server's own words on it.
+    room_left: f32,
+    room_every: f32,
+    /// Who it struck last.
+    room_struck: Vec<String>,
     /// This fight is being WATCHED, not fought (`SOC-3`). No command menu, no target
     /// picker, no loot report: every one of those is an answer to "what do I do", and a
     /// watcher's answer is "nothing, that is the point".

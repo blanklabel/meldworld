@@ -104,6 +104,7 @@ fn main() {
                     spectating: _,
                     opening: _,
                     room: _,
+                    room_ms: _,
                 } => {
                     in_battle = true;
                     battle_id = b;

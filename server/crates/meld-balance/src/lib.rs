@@ -986,19 +986,19 @@ pub struct WorldPersist {
     pub max_catchup_shifts: usize,
 }
 
-/// Rooms that strike everyone in the fight (DG-55).
+/// Trapped rooms (DG-55, DG-59). See balance.toml.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Rooms {
-    pub pulse_every_ms: u32,
-    /// Share of an average hero's max HP a pulse deals, before weakness and resistance. A
-    /// body smaller than a hero is dealt that share of its own.
-    pub pulse_share: f64,
-    /// The chance a delve pack's ground lies in the mist, and the same for a pack holding
-    /// something that heals by it.
-    pub mist_chance: f64,
-    pub mist_chance_drinker: f64,
-    /// How far the mist reaches from the pack's spawn, in cells.
-    pub mist_radius: f64,
+    pub rigged_chance: f64,
+    pub reach: f64,
+    pub acid_every_ms: u32,
+    pub acid_hp: i32,
+    pub dart_every_ms: u32,
+    pub dart_hp: i32,
+    pub blast_every_ms: u32,
+    /// A body bigger than a hero is dealt an average hero's share.
+    pub blast_share: f64,
+    pub crush_after_ms: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
