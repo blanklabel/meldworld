@@ -1373,12 +1373,13 @@ const LOST_PATIENCE: u64 = 300;
 /// What a sensible player orders: cure dread, raise the fallen, mend the worst hurt, and
 /// otherwise put the best blow it has on the weakest foe.
 fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u64, heard: Heard) -> Orders {
-    let share = |c: &Combatant| f64::from(c.hp) / f64::from(c.max_hp.max(1));
+    let fading = |c: &Combatant| c.statuses.iter().any(|s| s.starts_with("fading:"));
+    let share = |c: &Combatant| if fading(c) { 0.0 } else { f64::from(c.hp) / f64::from(c.max_hp.max(1)) };
     let guard: Orders = (BattleActionKind::Defend, None, None, None);
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
     let (Some(worst), Some(weakest)) = (
         up.iter().min_by(|a, b| share(a).total_cmp(&share(b))),
-        foes.iter().filter(|c| c.hp > 0).min_by_key(|c| c.hp),
+        foes.iter().filter(|c| c.hp > 0).min_by_key(|c| (fading(c), c.hp)),
     ) else {
         return guard;
     };
@@ -1405,6 +1406,12 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         (share(worst) < line).then(|| h.drink(&["bloom_salve", "mending_draught", "elixir"], worst)).flatten()
     };
     let mend = |line: f64| (share(worst) < line).then(|| h.mend(worst, false)).flatten();
+    let rescue = fading(worst)
+        .then(|| {
+            let hush = heard == Heard::Asked(Answer::NoSkills);
+            (!hush).then(|| h.mend(worst, false)).flatten().or_else(|| salve(1.0))
+        })
+        .flatten();
     let answer = match heard {
         Heard::Nothing | Heard::Ignored | Heard::Asked(Answer::Free) => None,
         Heard::Asked(Answer::Defend) => Some(guard.clone()),
@@ -1423,7 +1430,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
             }
         })),
     };
-    let order = answer.or_else(|| down
+    let order = rescue.or(answer).or_else(|| down
         .and_then(|c| h.mend(c, true).or_else(|| h.drink(&["waking_salt", "quintessence"], c)))
         .or_else(|| (share(worst) < 0.6 && !all_in).then(|| h.mend(worst, false)).flatten())
         .or_else(|| {
