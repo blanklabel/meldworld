@@ -90,6 +90,8 @@ fn word_cue(word: &str, friendly: bool) -> Option<Cue> {
         // Told by the fight ending, by the revive beside it, by every single attack.
         "fled" | "revived" | "adrenaline" => return None,
         "steadied" => Cue::Boon,
+        statuses::FADING => Cue::Stagger,
+        statuses::SAVED => Cue::Raised,
         _ if friendly => Cue::Boon,
         _ => Cue::AilBind,
     })
@@ -281,7 +283,9 @@ fn resolved(battle: &BattleData, actor: &str, action: &str, ty: Option<DamageTyp
         } else if is(e, "revive") {
             sfx.play(Cue::Raised);
         } else if is(e, "status_applied") {
-            if let Some(cue) = e.status.as_deref().and_then(|w| word_cue(w, side(&e.target) == side(actor))) {
+            if e.status.as_deref() == Some(statuses::FADING) && battle.your_ids.contains(&e.target) {
+                sfx.play(Cue::LowHealth);
+            } else if let Some(cue) = e.status.as_deref().and_then(|w| word_cue(w, side(&e.target) == side(actor))) {
                 sfx.play(cue);
             }
         }
@@ -295,6 +299,8 @@ fn resolved(battle: &BattleData, actor: &str, action: &str, ty: Option<DamageTyp
         }
     }
     match action {
+        // A fade running out arrives as the dying fighter's own spent turn.
+        "defend" if effects.iter().any(|e| is(e, "ko")) => {}
         "defend" => sfx.play(Cue::Guard),
         "item" if hurt => sfx.play(Cue::Throw),
         "item" => sfx.play(Cue::Drink),
@@ -717,6 +723,18 @@ mod tests {
             let cue = word_cue(boon, true).expect("silent boon");
             assert!(!ails.contains(&cue), "{boon} sounds like an affliction");
         }
+        for word in [statuses::FADING, statuses::SAVED] {
+            assert!(word_cue(word, false).is_some_and(|cue| !ails.contains(&cue)), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_fade_warns_for_your_own_and_ends_in_a_fall_not_a_guard() {
+        let b = fight();
+        let mut starts = effect("h1", "status_applied", 0, 30);
+        starts.status = Some(statuses::FADING.into());
+        assert_eq!(act(&b, "m1", "attack", None, vec![starts]).asked(), [Cue::LowHealth]);
+        assert_eq!(act(&b, "m1", "defend", None, vec![effect("m1", "ko", 0, 0)]).asked(), [Cue::FoeDown]);
     }
 
     #[test]

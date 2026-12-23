@@ -1632,8 +1632,12 @@ pub(crate) fn begin_order(
                 1 => queue_order(battle, hero, kind, Some(targets[0].1.clone()), menu, tutorial_run),
                 _ => {
                     menu.pending = Some((hero.to_string(), kind));
+                    let first = default_target(battle, kind)
+                        .filter(|_| battle.combatants.iter().any(is_fading))
+                        .and_then(|id| targets.iter().position(|(_, t)| *t == id));
                     menu.rows = targets;
                     open_page(menu, MenuLevel::Target);
+                    menu.cursor = first.unwrap_or(0);
                 }
             }
         }
@@ -1667,7 +1671,8 @@ pub(crate) fn default_target(battle: &BattleData, kind: QueuedKind) -> Option<St
         Some(Side::Enemy) => battle
             .combatants
             .iter()
-            .find(|c| !c.is_player && c.hp > 0)
+            .filter(|c| !c.is_player && c.hp > 0)
+            .min_by_key(|c| is_fading(c))
             .map(|c| c.id.clone()),
         Some(Side::Ally) => battle
             .combatants
@@ -1676,10 +1681,100 @@ pub(crate) fn default_target(battle: &BattleData, kind: QueuedKind) -> Option<St
             .min_by(|a, b| {
                 let fa = a.hp as f32 / a.max_hp.max(1) as f32;
                 let fb = b.hp as f32 / b.max_hp.max(1) as f32;
-                fa.total_cmp(&fb)
+                is_fading(b).cmp(&is_fading(a)).then(fa.total_cmp(&fb))
             })
             .map(|c| c.id.clone()),
         None => None,
+    }
+}
+
+fn is_fading(c: &CombatantView) -> bool {
+    crate::fading_ms(&c.statuses).is_some()
+}
+
+/// The heal hero `h` could land on `ally` with its next turn.
+fn rescue(battle: &BattleData, h: &str, ally: &str, pouch: &[(String, i32)]) -> Option<QueuedKind> {
+    use meld_proto::consumables::{consumable, ConsumableEffect};
+    let view = battle.view(h)?;
+    let class = hero_class(view);
+    let skill = match class.as_str() {
+        "resonant" => Some("transfuse"),
+        "explorer" => Some("field_dressing"),
+        "keeper" => Some("poultice"),
+        "hunter" if h == ally => {
+            let banked = crate::status_num(&view.statuses, "adrenaline:");
+            Some("second_wind").filter(|k| banked >= crate::hunter_skill(k).1)
+        }
+        _ => None,
+    };
+    let learned = |k: &&str| view.level >= meld_proto::skills::unlock_level(k);
+    skill.filter(learned).map(QueuedKind::Skill).or_else(|| {
+        pouch
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .filter_map(|(k, _)| consumable(k))
+            .find(|c| matches!(c.effect, ConsumableEffect::Heal | ConsumableEffect::FullHeal))
+            .map(|c| QueuedKind::Item(c.key))
+    })
+}
+
+fn is_rescue(kind: QueuedKind) -> bool {
+    match kind {
+        QueuedKind::Skill(k) => ["transfuse", "field_dressing", "poultice", "second_wind"].contains(&k),
+        QueuedKind::Item(_) => true,
+        _ => false,
+    }
+}
+
+/// Auto-battle queues a hero's next order the moment it acts, so a fade that starts later has
+/// to change orders already given: one healer for each fading ally, and nobody swings at a
+/// creature that is fading while another stands.
+pub(crate) fn answer_fades(battle: &mut BattleData, pouch: impl Fn(usize) -> Vec<(String, i32)>) {
+    let fading: Vec<String> = battle
+        .combatants
+        .iter()
+        .filter(|c| c.is_player && c.hp > 0 && is_fading(c))
+        .map(|c| c.id.clone())
+        .collect();
+    let mut taken: Vec<String> = Vec::new();
+    for ally in fading {
+        let coming = |h: &&String| {
+            battle.queued.get(*h).is_some_and(|o| {
+                is_rescue(o.kind) && (o.target.as_deref() == Some(&ally) || **h == ally && o.target.is_none())
+            })
+        };
+        if let Some(h) = battle.your_ids.iter().filter(|h| battle.alive(h)).find(coming) {
+            taken.push(h.clone());
+            continue;
+        }
+        let nearest = battle
+            .your_ids
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| battle.alive(h) && !taken.contains(h))
+            .filter_map(|(slot, h)| Some((h, rescue(battle, h, &ally, &pouch(slot))?)))
+            .max_by(|(a, _), (b, _)| {
+                let soon = |h: &str| battle.view(h).map_or((false, 0.0), |c| (!is_fading(c), c.gauge));
+                let (a, b) = (soon(a), soon(b));
+                a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+            })
+            .map(|(h, kind)| (h.clone(), kind));
+        if let Some((h, kind)) = nearest {
+            let target = order_side(kind).map(|_| ally.clone());
+            battle.queued.insert(h.clone(), Order { kind, target });
+            taken.push(h);
+        }
+    }
+    let wasted: Vec<(String, QueuedKind)> = battle
+        .queued
+        .iter()
+        .filter(|(h, o)| battle.your_ids.contains(h) && order_side(o.kind) == Some(Side::Enemy))
+        .filter(|(_, o)| o.target.as_deref().and_then(|t| battle.view(t)).is_some_and(is_fading))
+        .map(|(h, o)| (h.clone(), o.kind))
+        .collect();
+    for (h, kind) in wasted {
+        let target = default_target(battle, kind);
+        battle.queued.insert(h, Order { kind, target });
     }
 }
 
@@ -2145,6 +2240,9 @@ pub(crate) fn menu_keyboard(
                 Order { kind, target: default_target(&battle, kind) }
             });
             battle.queued.insert(h, order);
+        }
+        if rehearsing.is_none() {
+            answer_fades(&mut battle, |slot| held_potions(&backpack, slot));
         }
         return;
     }
@@ -4205,6 +4303,8 @@ pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool)
                 ("BLAZE!".to_string(), glass::TITLE)
             }
             Some("counter") => ("COUNTER!".to_string(), Color::srgb(0.65, 0.85, 1.0)),
+            Some(meld_proto::statuses::FADING) => ("FADING".to_string(), Color::srgb(1.0, 0.35, 0.35)),
+            Some(meld_proto::statuses::SAVED) => ("SAVED".to_string(), Color::srgb(0.5, 1.0, 0.6)),
             _ => return,
         },
         _ => return,

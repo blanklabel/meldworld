@@ -196,10 +196,10 @@ pub(crate) fn lane_set(battle: &BattleData) -> LaneSet {
 /// the instant it lands, and a client left to infer it from a gauge that jumped would be
 /// guessing at something the server already knows.
 pub(crate) fn lane_of(c: &CombatantView, mine: bool) -> Lane {
-    let fast = c
-        .statuses
-        .iter()
-        .any(|s| matches!(s.as_str(), "braced" | "hasted" | "surged" | "steadied"));
+    let fast = crate::fading_ms(&c.statuses).is_none()
+        && c.statuses
+            .iter()
+            .any(|s| matches!(s.as_str(), "braced" | "hasted" | "surged" | "steadied"));
     if fast {
         Lane::Fast
     } else if !c.is_player {
@@ -486,6 +486,28 @@ pub(crate) struct TurnOrderBar;
 #[derive(Component)]
 pub(crate) struct TurnIcon {
     pub(crate) id: String,
+}
+
+/// The sprite inside a [`TurnIcon`].
+#[derive(Component)]
+pub(crate) struct TurnFace {
+    id: String,
+}
+
+/// A fading fighter's sprite beats red. In steps, so a still frame writes nothing.
+pub(crate) fn tint_fading_faces(
+    time: Res<Time>,
+    battle: Res<BattleData>,
+    mut faces: Query<(&TurnFace, &mut ImageNode)>,
+) {
+    let beat = ((time.elapsed_secs() * 1.5 * std::f32::consts::TAU).cos() * 2.0).round() * 0.1;
+    for (face, mut img) in &mut faces {
+        let fading = battle.view(&face.id).is_some_and(|c| crate::fading_ms(&c.statuses).is_some());
+        let want = if fading { Color::srgb(1.0, 0.35 + beat, 0.35 + beat) } else { Color::WHITE };
+        if img.color != want {
+            img.color = want;
+        }
+    }
 }
 
 /// The charge line running from the start of the track to an icon.
@@ -873,6 +895,7 @@ pub(crate) fn rebuild_turn_bar(
                             ))
                             .with_children(|slot| {
                                 slot.spawn((
+                                    TurnFace { id: id.clone() },
                                     ImageNode::new(img.clone()),
                                     Node {
                                         position_type: PositionType::Absolute,
@@ -1018,6 +1041,12 @@ pub(crate) fn animate_turn_bar(
         .iter()
         .map(|c| (c.id.clone(), lane_of(c, battle.your_ids.contains(&c.id))))
         .collect();
+    let fading: std::collections::HashSet<&str> = battle
+        .combatants
+        .iter()
+        .filter(|c| crate::fading_ms(&c.statuses).is_some())
+        .map(|c| c.id.as_str())
+        .collect();
     let lane_of_id = |id: &str| lanes.get(id).copied().unwrap_or(Lane::Mine);
     let rail_y = |id: &str| set.rail_y(lane_of_id(id));
     // **WHERE EACH ICON IS ACTUALLY DRAWN**, after a pile is fanned apart. Everything below
@@ -1084,7 +1113,7 @@ pub(crate) fn animate_turn_bar(
         set_px(&mut node.top, rail_y(&spark.id) - 2.0);
         // A spark on a fighter that is already up has nowhere left to run — and one on a
         // fast fighter stands down entirely, because its arc is carrying the motion.
-        let quiet = up(&spark.id) || lane_of_id(&spark.id) == Lane::Fast;
+        let quiet = up(&spark.id) || fading.contains(spark.id.as_str()) || lane_of_id(&spark.id) == Lane::Fast;
         let a = if quiet { 0.0 } else { spark_alpha(t, spark.phase) };
         if bg.0.alpha() != a {
             bg.0 = bg.0.with_alpha(a);
@@ -1255,6 +1284,24 @@ pub(crate) fn reset_turn_bar(mut view: ResMut<TurnBarView>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fading_fighter_is_never_on_the_fast_rail() {
+        let mut c = CombatantView {
+            id: "h".into(),
+            name: "H".into(),
+            hp: 10,
+            max_hp: 40,
+            gauge: 0.2,
+            is_player: true,
+            player_id: None,
+            level: 1,
+            statuses: vec!["braced".into()],
+        };
+        assert_eq!(lane_of(&c, true), Lane::Fast);
+        c.statuses.push("fading:3000".into());
+        assert_eq!(lane_of(&c, true), Lane::Mine);
+    }
 
     /// The track is read left to right: an empty gauge starts at the rail's head, a full one
     /// is flush against the GO end, and nothing can be drawn off either end of its panel.

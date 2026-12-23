@@ -622,10 +622,10 @@ fn pick_target(b: &session::Battle, pick: Option<&Value>, skill: Option<&str>) -
                     .mine()
                     .into_iter()
                     .filter(|c| c.alive())
-                    .min_by_key(|c| c.hp)
+                    .min_by_key(|c| (!c.fading(), c.hp))
                     .map(|c| c.id.clone()),
                 Some(Target::Caster) | Some(Target::AllEnemies) | Some(Target::Party) => None,
-                _ => enemies.iter().min_by_key(|c| c.hp).map(|c| c.id.clone()),
+                _ => enemies.iter().min_by_key(|c| (c.fading(), c.hp)).map(|c| c.id.clone()),
             }
         }
     }
@@ -836,8 +836,8 @@ fn choose_order(
     let best = party
         .iter()
         .filter(|c| c.alive() && c.max_hp > 0)
-        .filter(|c| (c.hp as f64) < DANGER * c.max_hp as f64)
-        .max_by_key(|c| restored(c));
+        .filter(|c| c.fading() || (c.hp as f64) < DANGER * c.max_hp as f64)
+        .max_by_key(|c| (c.fading(), restored(c)));
     if let Some(w) = best {
         for k in ["bloom_salve", "elixir"] {
             if carrying(k) {
@@ -849,7 +849,7 @@ fn choose_order(
     let hurt = party
         .iter()
         .filter(|c| c.alive() && c.max_hp > 0)
-        .any(|c| (c.hp as f64) < 0.6 * c.max_hp as f64);
+        .any(|c| c.fading() || (c.hp as f64) < 0.6 * c.max_hp as f64);
     if hurt {
         if let Some(sk) = owned
             .iter()

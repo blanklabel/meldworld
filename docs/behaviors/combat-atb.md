@@ -67,6 +67,31 @@ An actor whose gauge is full and who submits no action within **15 s [TUNABLE]**
 
 ---
 
+## Fading: a fatal blow starts a countdown (DG-46)
+
+The same rule for heroes and creatures, resolved on the server's battle tick.
+
+1. A blow for all the HP a fighter has left, or more, does not kill it. It keeps the HP it had and starts **fading**: HP runs down to 0. Barrier absorbs first, as always.
+2. The blow's **overkill** (damage beyond the HP that was left, as a share of max HP) sets how long that takes, from `fade_ms_max` at no overkill down to `fade_ms_min` at `fade_overkill_full` or more. **[TUNABLE]**
+3. A fading fighter still acts. Its gauge fills at `fade_gauge_mult` **[TUNABLE]**, a rate and never a cap.
+4. More damage comes off the HP that is left, so it only shortens the countdown. A blow for all of it kills at once.
+5. A heal that lands first **saves** the fighter: fading stops, and HP is what was left plus the heal. A Regen drip saves only if it puts back all that has drained since the last drip (or since the fade began); a weaker one slows the fall and nothing more. A drip never undoes the poison tick that started the fade on the same turn.
+6. HP reaching 0 is the death, and there is only that one: it is what counts a fall, charges durability, breaks a pack and decides who has won.
+
+What follows from it:
+
+- **Ending the fight.** A side has lost when its last fighter dies, not when its last fighter starts fading. A fight against nothing but fading creatures ends by itself, and they can still win it first. A party that is wholly paralysed loses, fading or not.
+- **Poison and burns** can start a fade. They never restart one.
+- **Fleeing.** A fading hero can flee and gets away with what HP is left. A skittish creature that is fading does not run. A creature still fading when the party leaves survives with what it had.
+- **Targets.** A creature picks by its own profile among the heroes that are not fading, and among all of them only if every one is. A party-wide blow lands on everybody. A blow whose target has gone looks for a creature that is not fading; care with no target goes to an ally that is.
+- **Bosses.** A fading boss is in Extremis whatever its HP. Its open trial is dropped with nobody paying for it, and it opens no other. A cast already in the air lands if the boss lives that long. A body it summoned counts as felled once it is fading, and a fading hero is not asked to answer a trial while another stands.
+- **Missing-HP effects** (Eradication) read the HP there is, so they grow as it drains.
+- **Pack leaders** lead, and can still call, until they die.
+
+It rides `statuses` as `fading:<ms left>`. It is neither an affliction nor a boon, so no cure lifts it. `status_applied` says `fading` when it starts and `saved` when a heal stops it.
+
+---
+
 ## Flee
 
 **Source:** CANON.md §B (ATB combat: flee); GDD.md §5
@@ -131,8 +156,8 @@ flee_chance = clamp(0.60 − 0.10 × max(0, encounter_tier − party_tier), 0.05
 
 | Outcome | Trigger | Battle effect | Run-lifecycle consequence ([run-lifecycle.md](./run-lifecycle.md)) |
 |---------|---------|---------------|--------------------------------------------------------------------|
-| Victory | All enemy combatants defeated | Battle ends; server rolls loot (banded by `tier(d)`, red floor `d ≥ 300`) into participants' `Backpack`s; XP awarded; `ClassEmblem` drops on Gatekeeper kills; per-instance Gatekeeper clear flag set | Runs stay `active`; run-level-ups applied |
-| Defeat | All combatants on a player side defeated | That side's players are removed; battle ends when no player side remains (monsters persist) | Each defeated player's run → `died` (backpack + run levels deleted, blue gear at ×0.9 durability) |
+| Victory | All enemy combatants dead (fading is not dead) | Battle ends; server rolls loot (banded by `tier(d)`, red floor `d ≥ 300`) into participants' `Backpack`s; XP awarded; `ClassEmblem` drops on Gatekeeper kills; per-instance Gatekeeper clear flag set | Runs stay `active`; run-level-ups applied |
+| Defeat | All combatants on a player side dead (fading is not dead) | That side's players are removed; battle ends when no player side remains (monsters persist) | Each defeated player's run → `died` (backpack + run levels deleted, blue gear at ×0.9 durability) |
 | Flee (voluntary) | Successful `flee` roll | Fleeing side removed; avatars return to overworld near the encounter; no loot, no XP for the fled encounter | Run stays `active` |
 | Forced flee (disconnect, standard encounter) | Disconnect grace expiry | Always succeeds (structural); avatar left `sleeping` on overworld | Run stays `active`; see [disconnect-handling.md](./disconnect-handling.md) |
 | Partial outcome (merged battles) | One party wiped/fled while another fights on | Battle continues for remaining parties; outcomes applied per side as they occur | Per-player consequences as above |
