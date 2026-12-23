@@ -185,6 +185,9 @@ An arena is a look and an approach. Nothing in a fight has a position, so it cha
 
 ## Measured
 
+*The tables here were played before a hero struck down faded instead of falling (DG-46), which
+makes every fight somewhat more forgiving.*
+
 `cargo test -p meld-run --test boss_trials -- --ignored --nocapture` prints the table. Real
 engine, ungeared, two Clarity Draughts a hero and no healing potions, boss sizes read from the
 delve files. One person gives every order, one each two seconds (`PACE=0` for instant orders).

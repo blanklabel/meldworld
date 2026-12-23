@@ -19376,11 +19376,11 @@ mod delve_tests {
                     (run.hero_levels, run.hero_xp) = (vec![1; heroes], vec![0; heroes]);
                     let w = &balance.worldgen;
                     for floor in 0..d.def().grids.len() {
-                        clear_floor(&d, &balance, floor, seed, heroes, 10, 1.0, &mut run);
+                        clear_floor(&d, &balance, floor, seed, heroes, (10, 1.0), &mut run);
                         let goals = d.def().floor_goals(floor);
                         if let Some(gate) = goals.reach_level {
                             for _ in 0..3 {
-                                clear_floor(&d, &balance, floor, seed, heroes, 10, w.delve_return_pay_share, &mut run);
+                                clear_floor(&d, &balance, floor, seed, heroes, (10, w.delve_return_pay_share), &mut run);
                             }
                             if run.hero_level(0) < gate as i32 {
                                 shut.push(format!("{delve} {seed} floor {floor}: {heroes} stop at {} of {gate}", run.hero_level(0)));
@@ -19877,7 +19877,7 @@ mod delve_tests {
             let firsts = (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues);
             for (depth, first) in firsts.enumerate() {
                 for floor in def.floor_span(first) {
-                    clear_floor(d, &balance, floor, seed, 4, 7, 1.0, &mut run);
+                    clear_floor(d, &balance, floor, seed, 4, (7, 1.0), &mut run);
                 }
                 let target = (depth as i32 + 1) * 10;
                 let reached = run.hero_level(0);
@@ -19955,7 +19955,7 @@ mod delve_tests {
         let mut down: HashSet<String> = HashSet::new();
         if matches!(stands, Idles::AfterClearing) {
             let mut run = w.run.run_mut("p1").expect("run").clone();
-            clear_floor(&w.dungeons[&key], &balance, floor, seed, n, 10, 1.0, &mut run);
+            clear_floor(&w.dungeons[&key], &balance, floor, seed, n, (10, 1.0), &mut run);
             *w.run.run_mut("p1").expect("run") = run;
             for id in &packs {
                 let d = w.dungeons.get_mut(&key).unwrap();
@@ -20043,8 +20043,7 @@ mod delve_tests {
         floor: usize,
         seed: u64,
         heroes: usize,
-        in_ten: usize,
-        share: f64,
+        (in_ten, share): (usize, f64),
         run: &mut meld_run::PlayerRun,
     ) {
         let def = d.def();
