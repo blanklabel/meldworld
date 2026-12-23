@@ -1162,7 +1162,7 @@ mod tests {
 
     #[test]
     fn the_policy_does_what_a_trial_asks() {
-        use meld_proto::trials::{Watch, MARK_TOKEN};
+        use meld_proto::trials::{Watch, GUARD_TOKEN, MARK_TOKEN};
         let facing = |watch: Watch, mut me: session::Comb, mark: bool, order: Order| {
             let mut boss = hero("boss", "", 100);
             boss.statuses.push(format!("trial:{}", watch.token()));
@@ -1185,7 +1185,11 @@ mod tests {
                 assert!(matches!(facing(Watch::Silence, me(), false, loud), Order::Defend), "{class}");
             }
         }
-        let mend = facing(Watch::RefrainStrikes, hero("a", "resonant", 9), false, skill("transfuse"));
+        let mut healer = hero("a", "resonant", 9);
+        let mend = facing(Watch::RefrainStrikes, healer.clone(), false, skill("transfuse"));
+        assert!(matches!(mend, Order::Defend), "it has yet to guard");
+        healer.statuses.push(GUARD_TOKEN.into());
+        let mend = facing(Watch::RefrainStrikes, healer, false, skill("transfuse"));
         assert!(matches!(mend, Order::Skill(_)), "a heal is no strike");
         let shut = facing(Watch::Timing, hero("a", "hunter", 9), false, Order::Attack);
         assert!(matches!(shut, Order::Defend), "a shut boss is left alone");
