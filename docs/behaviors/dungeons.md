@@ -186,10 +186,10 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 | Party | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Ungeared, learning the bosses' moves (180 runs) | 100 | 74 | 55 | 43 | 30 | 23 | 17 | 12 | 10 | 7 |
-| Ungeared, ignoring them (90 runs) | 100 | 41 | 23 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Geared by ten runs, answering them (96 runs) | 100 | 97 | 91 | 86 | 78 | 72 | 58 | 53 | 38 | 28 |
+| Ungeared, ignoring them (90 runs) | 100 | 44 | 26 | 4 | 1 | 0 | 0 | 0 | 0 | 0 |
+| Geared by ten runs, answering them (96 runs) | 100 | 98 | 94 | 92 | 84 | 82 | 70 | 64 | 54 | 42 |
 
-The party matters: geared, the one with a Psyker finished 12% of its runs and the other two 34-37%.
+The party matters: geared, the one with a Psyker finished 18% of its runs and the other two 53-56%.
 
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors and leave with a party:
 
