@@ -82,6 +82,7 @@ pub(crate) fn mock_battle_setup(
         *scene = crate::world_render::DungeonSceneRes { active: true, delve: true, theme, ..default() };
         crate::world_render::set_ground_flat(true);
     }
+    battle.room = crate::flags::room_flag();
     // Ability magnitudes normally arrive on `run.party`, resolved from balance, and
     // there is no server here. Canned so the tooltip's second line is screenshottable;
     // `MELD_BATTLE=skills` opens the page it lives on.

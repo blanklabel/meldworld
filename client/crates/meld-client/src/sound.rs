@@ -160,6 +160,9 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
         ServerMsg::ActionResolved { actor, action, damage_type, effects, .. } => {
             resolved(battle, actor, action, *damage_type, effects, sfx)
         }
+        ServerMsg::RoomPulse { room, effects } => {
+            resolved(battle, "", "", meld_proto::rooms::room(room).map(|r| r.element), effects, sfx)
+        }
         ServerMsg::BattleEnded { outcome, chits, gear_drops, .. } => match outcome.as_str() {
             "victory" => {
                 sfx.play(Cue::Victory);

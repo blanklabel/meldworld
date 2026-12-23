@@ -27,8 +27,8 @@ const GRIME_LIFT: f32 = 0.012;
 #[derive(Component)]
 pub(crate) struct Arena {
     theme: String,
-    fight: u32,
-    half: i32,
+    pub(crate) fight: u32,
+    pub(crate) half: i32,
 }
 
 #[derive(Component)]

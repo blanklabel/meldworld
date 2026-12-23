@@ -44,6 +44,7 @@ pub mod structures;
 pub mod synergies;
 pub mod coast;
 pub mod regions;
+pub mod rooms;
 pub mod terrain;
 pub mod trials;
 pub mod unlocks;

@@ -473,7 +473,10 @@ pub(crate) fn pump_net(
                 monster_combatant,
                 spectating,
                 opening,
+                room,
             } => {
+                battle.room = room.as_deref().and_then(meld_proto::rooms::room);
+                battle.room_beats = 0;
                 battle.battle_id = battle_id;
                 battle.your_ids = your_combatant_ids;
                 battle.monster_combatant = monster_combatant;
@@ -560,6 +563,20 @@ pub(crate) fn pump_net(
                     });
                 }
                 hitfx.act_clip.insert(combatant_id, "attack".to_string());
+            }
+            ServerMsg::RoomPulse { effects, .. } => {
+                battle.room_beats += 1;
+                for e in effects {
+                    if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == e.target) {
+                        c.hp = e.hp_after;
+                    }
+                    if crate::battle_fx::is_enemy_death(&e.kind, &e.target, &battle.combatants)
+                        && !battle_fx.deaths.contains(&e.target)
+                    {
+                        battle_fx.deaths.push(e.target.clone());
+                    }
+                    push_hit_fx(&mut hitfx, &e, true);
+                }
             }
             ServerMsg::ActionResolved {
                 actor,
