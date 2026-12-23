@@ -139,7 +139,7 @@ pub(crate) fn announce(
     if let Some(held) = crate::flags::goal_age_flag() {
         entrance.age = held;
     } else if *state.get() == Screen::Battle || overlay.kind.is_none() || entrance.landed() {
-        entrance.age += time.delta_secs().min(0.05);
+        entrance.age += time.delta_secs().min(0.1);
         // A fight met on the way in does not wait for the show.
         if *state.get() == Screen::Battle {
             entrance.age = entrance.age.max(LANDS);
