@@ -238,6 +238,7 @@ The authoritative outcome of one resolved action — player-submitted, monster A
 | action | string (enum: `attack`, `skill`, `item`, `defend`, `flee`) | Yes | No | — | The resolved action. |
 | auto | boolean | Yes | No | — | `true` when the server acted for the player: 15 s turn timeout, or disconnect auto-defend. Always `action: "defend"` when `true`. |
 | flee_success | boolean | Yes | Yes | — | For `flee` actions, whether the roll succeeded; `null` otherwise. Success is followed by `battle.participant_left` for the fleeing party. |
+| ability | string | No | No | absent | The hero ability this was, by its key in the shared registry (`trailblaze`). A Psyker names one only on the turn it is cast. Absent for anything else, creature abilities included. |
 | effects | array of object | Yes | No | — | Per-target results, empty for `defend` and failed `flee`. |
 | effects[].target_id | string (uuid) | Yes | No | — | Affected combatant. |
 | effects[].kind | string (enum: `damage`, `heal`, `status_applied`, `status_removed`, `ko`, `revive`) | Yes | No | — | Effect type. `ko` accompanies the HP-zeroing effect on the same target, or arrives alone, as the dying fighter's own auto `defend`, when a fade runs out (`combat-atb.md`, Fading). |

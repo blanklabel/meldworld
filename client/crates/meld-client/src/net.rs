@@ -861,6 +861,7 @@ pub enum ServerMsg {
         /// What the blow was made of, so the arena can draw the right thing at the
         /// right target (`battle_fx`). `None` when the action dealt no damage.
         damage_type: Option<meld_proto::enums::DamageType>,
+        ability: Option<String>,
         effects: Vec<HitEffect>,
     },
     /// A monster shouted a telegraphed ability and is channeling it — show a
@@ -3467,6 +3468,7 @@ impl Inner {
                             (r.flee_success == Some(false)).then(|| "BLOCKED!".to_string())
                         }),
                         damage_type: r.damage_type,
+                        ability: r.ability,
                         effects,
                     });
                 }
