@@ -3994,8 +3994,11 @@ pub(crate) fn render_hit_fx(
 
             // Monster ability shout bubbles (spec §3/§6): a channeling
             // telegraph flashes for its whole window; an instant callout fades.
-            let on_the_bar = |c: &&Callout| c.flashing && battle.windups.iter().any(|w| w.who == c.combatant_id);
-            for (i, c) in hitfx.callouts.iter().filter(|c| !on_the_bar(c)).enumerate() {
+            // A wind-up with somebody in mind is drawn on the floor (`threats`).
+            let shown = |c: &&Callout| {
+                c.flashing && battle.windups.iter().any(|w| w.who == c.combatant_id && w.target.is_some())
+            };
+            for (i, c) in hitfx.callouts.iter().filter(|c| !shown(c)).enumerate() {
                 let alpha = if c.flashing {
                     // Flash between bright and dim while channeling.
                     0.55 + 0.45 * (c.age * 9.0).sin().abs()
@@ -4105,11 +4108,6 @@ pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool)
                 scale = 1.45;
                 ("BLAZE!".to_string(), glass::TITLE)
             }
-            Some("interrupted") => {
-                scale = 1.45;
-                ("STOPPED!".to_string(), glass::TITLE)
-            }
-            Some("cut_off") => ("HELD BACK".to_string(), Color::srgb(0.65, 0.85, 1.0)),
             Some("counter") => ("COUNTER!".to_string(), Color::srgb(0.65, 0.85, 1.0)),
             Some(meld_proto::statuses::FADING) => ("FADING".to_string(), Color::srgb(1.0, 0.35, 0.35)),
             Some(meld_proto::statuses::SAVED) => ("SAVED".to_string(), Color::srgb(0.5, 1.0, 0.6)),

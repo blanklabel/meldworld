@@ -80,6 +80,7 @@ mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod screens; // Join, co-op Lobby, Ended summary
+mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
 mod trapped_room;
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
@@ -387,6 +388,7 @@ fn main() {
         .add_plugins(bevy::ui_render::UiMaterialPlugin::<goal_entrance::GoalEmblem>::default())
         .add_plugins(MaterialPlugin::<battle_rings::FeetRing>::default())
         .add_plugins(MaterialPlugin::<battle_rings::ResourceRing>::default())
+        .add_plugins(MaterialPlugin::<threats::ThreatMat>::default())
         .add_plugins(MaterialPlugin::<ring_digits::RingDigitDecal>::default())
         .add_plugins(MaterialPlugin::<battle_radial::CommandWheel>::default())
         // GPU particles, for the one tier of battle VFX a quad cannot do: a felled body
@@ -1217,7 +1219,7 @@ fn main() {
             (
                 turn_preview::tick_windups.before(turn_order::animate_turn_bar),
                 turn_preview::drive_preview.after(turn_order::animate_turn_bar),
-                turn_preview::drive_plates,
+                threats::drive_threats,
             )
                 .run_if(in_state(Screen::Battle)),
         )

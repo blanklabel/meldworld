@@ -164,7 +164,7 @@ impl LaneSet {
 /// of the battle screen can start below it. Asked rather than copied: the bar grows a rail
 /// when allies turn up.
 pub(crate) fn bar_bottom(battle: &BattleData) -> f32 {
-    BAR_TOP + lane_set(battle).height() + PANEL_PAD * 2.0 + crate::turn_preview::plates_height(battle)
+    BAR_TOP + lane_set(battle).height() + PANEL_PAD * 2.0
 }
 
 /// The rails this battle needs: an ally lane only when somebody else's heroes are here.
@@ -773,7 +773,7 @@ pub(crate) fn rebuild_turn_bar(
                         ..default()
                     })
                     .with_children(|lane| {
-                        crate::turn_preview::spawn_zone(lane);
+                        crate::turn_preview::spawn_embers(lane);
                         // ⚠️ **NO EMPTY RAIL UNDER A LANE.** The first cut drew a faint
                         // full-width line per lane for the charge lines to run along, which
                         // put four unfilled lines across the panel on top of the filled ones
@@ -957,7 +957,7 @@ pub(crate) fn rebuild_turn_bar(
                                 },
                             ));
                         }
-                        crate::turn_preview::spawn_preview(lane, set.height());
+                        crate::turn_preview::spawn_ghosts(lane);
                     });
             });
         });

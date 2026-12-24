@@ -566,7 +566,6 @@ pub(crate) fn pump_net(
                     battle.windups.retain(|w| w.who != combatant_id);
                     battle.windups.push(crate::turn_preview::WindupView {
                         who: combatant_id.clone(),
-                        name: text.clone(),
                         target,
                         left: lands_in,
                         total: lands_in,

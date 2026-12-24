@@ -225,7 +225,7 @@ pub(crate) fn mock_battle_setup(
             statuses: vec![],
         },
     ];
-    if crate::flags::windup_flag() {
+    if let Some(left) = crate::flags::windup_flag() {
         roster.cut_off = (0.75, 0.5);
         roster.ability_knocks.insert("power_strike".into(), 0.35);
         for (id, gauge, tokens) in [("grendel", 0.0, "winding:45"), ("wight", 0.86, "level:4")] {
@@ -236,9 +236,8 @@ pub(crate) fn mock_battle_setup(
         }
         battle.windups = vec![crate::turn_preview::WindupView {
             who: "grendel".into(),
-            name: "Thorn Charge!".into(),
             target: Some("h2".into()),
-            left: 1.9,
+            left,
             total: 3.0,
         }];
     }
@@ -1223,7 +1222,7 @@ pub(crate) fn mock_aim(
     // Only a picker that actually OPENED counts as spent: `begin_order` queues outright when
     // exactly one target is legal, and retrying then would re-queue every frame forever.
     if menu.level == MenuLevel::Target {
-        menu.cursor = usize::from(crate::flags::windup_flag() && aim == "attack");
+        menu.cursor = usize::from(crate::flags::windup_flag().is_some() && aim == "attack");
         *done = true;
     }
 }
