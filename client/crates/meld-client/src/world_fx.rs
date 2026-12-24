@@ -545,142 +545,6 @@ pub(crate) fn spawn_payout_motes(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn burst(inner: f32, outer: f32, c: f32, half: f32) -> ShiftBurst {
-        ShiftBurst {
-            inner,
-            outer,
-            arc_center: c,
-            arc_half: half,
-            rgb_from: Vec3::ONE,
-            rgb_to: Vec3::ONE,
-        }
-    }
-
-    fn combatant(id: &str, is_player: bool, name: &str) -> meld_client::net::CombatantView {
-        meld_client::net::CombatantView {
-            id: id.into(),
-            name: name.into(),
-            hp: 10,
-            max_hp: 10,
-            gauge: 0.0,
-            is_player,
-            level: 1,
-            statuses: vec![format!("name:{name}")],
-            player_id: None,
-        }
-    }
-
-    /// A level lands on the hero the card NAMES, matched through the `name:` token both
-    /// sides already carry rather than a second identifier invented for the purpose.
-    ///
-    /// ⚠️ And only on a PLAYER's body: a creature can be called anything, and a level-up
-    /// burst on something across the field is worse than no burst at all.
-    #[test]
-    fn a_level_lands_on_the_hero_that_earned_it() {
-        let roster = vec![
-            combatant("mob-1", false, "Rell"),
-            combatant("hero-2", true, "Rell"),
-            combatant("hero-3", true, "Sable"),
-        ];
-        assert_eq!(levelling_body("Rell", &roster), Some("hero-2"));
-        assert_eq!(levelling_body("Sable", &roster), Some("hero-3"));
-        // Nobody by that name is fielded: the card is honest on its own, and a burst with
-        // no body under it would be a light hanging in mid-air.
-        assert_eq!(levelling_body("Nobody", &roster), None);
-    }
-
-    /// Each kind of payout wears its own colour. Three is a distinction the eye can hold in
-    /// one dive; two that matched would make the chest — the only payout a player goes out
-    /// of their way for — indistinguishable from scenery they walked over.
-    #[test]
-    fn every_payout_has_its_own_colour() {
-        use meld_client::net::Payout::*;
-        let all = [payout_rgb(Chest), payout_rgb(Harvest), payout_rgb(Pickup)];
-        for (i, a) in all.iter().enumerate() {
-            for b in all.iter().skip(i + 1) {
-                assert_ne!(a, b, "two payouts share a colour");
-            }
-        }
-        // Treasure is gold: warmer than it is blue, which is what separates it at a glance
-        // from the pale of something that was merely lying there.
-        let gold = payout_rgb(Chest);
-        assert!(gold[0] > gold[2], "a chest should not pay out in blue: {gold:?}");
-        let pick = payout_rgb(Pickup);
-        assert!(pick[2] >= pick[0], "ground loot should stay cool: {pick:?}");
-    }
-
-    /// Every emitter lands inside the patch that is actually Shifting. Ground outside it
-    /// is not changing, and debris thrown off it says the wrong region is going.
-    #[test]
-    fn every_emitter_stands_inside_the_doomed_patch() {
-        let b = burst(300.0, 560.0, 0.8, 0.25);
-        for p in dust_points(&b, Vec2::new(320.0, 300.0), Vec2::Y, 40) {
-            let r = p.length();
-            assert!(r >= b.inner - 0.01 && r <= b.outer + 0.01, "r {r} outside band");
-            let d = wrapped(p.y.atan2(p.x) - b.arc_center).abs();
-            assert!(d <= b.arc_half + 0.01, "bearing {d} outside wedge");
-        }
-    }
-
-    /// The seeding follows the PLAYER, not the region's midpoint. A region can run
-    /// thousands of units around the fan, so two parties at opposite ends of one landing
-    /// must each get it under their own feet rather than sharing one patch between them.
-    #[test]
-    fn the_debris_is_seeded_where_somebody_is_standing() {
-        let b = burst(200.0, 3000.0, 0.0, 2.0);
-        // Both stand INSIDE the wedge (bearing within `arc_half` of its centre) and far
-        // apart along it — a point just outside is correctly given nothing at all, which is
-        // what the horizon rule above is for.
-        let (west, east) = (Vec2::new(0.0, 1800.0), Vec2::new(2400.0, 300.0));
-        let mine = |at: Vec2, from: Vec2| {
-            let pts = dust_points(&b, at, Vec2::Y, 24);
-            assert!(!pts.is_empty(), "nothing seeded for a party standing in the region");
-            pts.iter().map(|p| p.distance(from)).sum::<f32>() / pts.len() as f32
-        };
-        // Each party's own patch is under its feet and the other party's is not — which is
-        // the whole rule, and is not something a fixed patch on the region could satisfy.
-        assert!(mine(west, west) < SHIFT_FAR);
-        assert!(mine(east, east) < SHIFT_FAR);
-        assert!(mine(west, east) > SHIFT_FAR * 2.0, "both parties got the same patch");
-    }
-
-    /// A landing nobody is near throws nothing. Most Shifts a session hears about are
-    /// somewhere else in the world, and debris past the interest radius is a draw call for
-    /// ground that has not even been furnished.
-    #[test]
-    fn a_shift_over_the_horizon_costs_nothing() {
-        let b = burst(200.0, 3000.0, 0.0, 2.0);
-        // Outside the wedge by more than a screen: the party can see where it landed on
-        // the map and cannot see the land itself.
-        assert!(dust_points(&b, Vec2::new(-1500.0, 900.0), Vec2::Y, 24).is_empty());
-        // And outside the BAND, which is the other way to be nowhere near one: a party in
-        // the hub ring hears that the deep world rearranged itself.
-        let deep = burst(2000.0, 3000.0, 0.0, 2.0);
-        assert!(dust_points(&deep, Vec2::new(12.0, 3.0), Vec2::Y, 24).is_empty());
-        // The near edge of a band you are just outside still throws, though — a Shift you
-        // ran out of a moment ago is one you should be able to watch land.
-        assert!(!dust_points(&b, Vec2::new(150.0, 40.0), Vec2::Y, 24).is_empty());
-    }
-
-    /// A whole-ring landing (`arc_half <= 0`, what an older server sends) still seeds, and
-    /// still seeds near the player rather than collapsing onto one bearing.
-    #[test]
-    fn a_ring_with_no_wedge_still_breaks_ground_underfoot() {
-        let b = burst(100.0, 400.0, 0.0, 0.0);
-        let at = Vec2::new(-250.0, -80.0);
-        let pts = dust_points(&b, at, Vec2::Y, 24);
-        assert_eq!(pts.len(), 24);
-        // The bound is the view's own footprint: forward to the furnished edge, and
-        // opening sideways as it goes.
-        let far = SHIFT_FAR + SHIFT_WIDE_NEAR + SHIFT_FAR * SHIFT_WIDE_SLOPE;
-        assert!(pts.iter().all(|p| p.distance(at) < far));
-    }
-}
-
 /// **GOING HOME IS THE DISSOLVE, RUN BACKWARDS** (`UX-27`).
 ///
 /// Extraction is the act a whole dive is pointed at — the moment the loot in your bag stops
@@ -956,4 +820,140 @@ pub(crate) fn spawn_levelup_burst(
         bevy_hanabi::EffectMaterial { images: vec![fx.dot.clone()] },
         Transform::from_translation(gt.translation()),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn burst(inner: f32, outer: f32, c: f32, half: f32) -> ShiftBurst {
+        ShiftBurst {
+            inner,
+            outer,
+            arc_center: c,
+            arc_half: half,
+            rgb_from: Vec3::ONE,
+            rgb_to: Vec3::ONE,
+        }
+    }
+
+    fn combatant(id: &str, is_player: bool, name: &str) -> meld_client::net::CombatantView {
+        meld_client::net::CombatantView {
+            id: id.into(),
+            name: name.into(),
+            hp: 10,
+            max_hp: 10,
+            gauge: 0.0,
+            is_player,
+            level: 1,
+            statuses: vec![format!("name:{name}")],
+            player_id: None,
+        }
+    }
+
+    /// A level lands on the hero the card NAMES, matched through the `name:` token both
+    /// sides already carry rather than a second identifier invented for the purpose.
+    ///
+    /// ⚠️ And only on a PLAYER's body: a creature can be called anything, and a level-up
+    /// burst on something across the field is worse than no burst at all.
+    #[test]
+    fn a_level_lands_on_the_hero_that_earned_it() {
+        let roster = vec![
+            combatant("mob-1", false, "Rell"),
+            combatant("hero-2", true, "Rell"),
+            combatant("hero-3", true, "Sable"),
+        ];
+        assert_eq!(levelling_body("Rell", &roster), Some("hero-2"));
+        assert_eq!(levelling_body("Sable", &roster), Some("hero-3"));
+        // Nobody by that name is fielded: the card is honest on its own, and a burst with
+        // no body under it would be a light hanging in mid-air.
+        assert_eq!(levelling_body("Nobody", &roster), None);
+    }
+
+    /// Each kind of payout wears its own colour. Three is a distinction the eye can hold in
+    /// one dive; two that matched would make the chest — the only payout a player goes out
+    /// of their way for — indistinguishable from scenery they walked over.
+    #[test]
+    fn every_payout_has_its_own_colour() {
+        use meld_client::net::Payout::*;
+        let all = [payout_rgb(Chest), payout_rgb(Harvest), payout_rgb(Pickup)];
+        for (i, a) in all.iter().enumerate() {
+            for b in all.iter().skip(i + 1) {
+                assert_ne!(a, b, "two payouts share a colour");
+            }
+        }
+        // Treasure is gold: warmer than it is blue, which is what separates it at a glance
+        // from the pale of something that was merely lying there.
+        let gold = payout_rgb(Chest);
+        assert!(gold[0] > gold[2], "a chest should not pay out in blue: {gold:?}");
+        let pick = payout_rgb(Pickup);
+        assert!(pick[2] >= pick[0], "ground loot should stay cool: {pick:?}");
+    }
+
+    /// Every emitter lands inside the patch that is actually Shifting. Ground outside it
+    /// is not changing, and debris thrown off it says the wrong region is going.
+    #[test]
+    fn every_emitter_stands_inside_the_doomed_patch() {
+        let b = burst(300.0, 560.0, 0.8, 0.25);
+        for p in dust_points(&b, Vec2::new(320.0, 300.0), Vec2::Y, 40) {
+            let r = p.length();
+            assert!(r >= b.inner - 0.01 && r <= b.outer + 0.01, "r {r} outside band");
+            let d = wrapped(p.y.atan2(p.x) - b.arc_center).abs();
+            assert!(d <= b.arc_half + 0.01, "bearing {d} outside wedge");
+        }
+    }
+
+    /// The seeding follows the PLAYER, not the region's midpoint. A region can run
+    /// thousands of units around the fan, so two parties at opposite ends of one landing
+    /// must each get it under their own feet rather than sharing one patch between them.
+    #[test]
+    fn the_debris_is_seeded_where_somebody_is_standing() {
+        let b = burst(200.0, 3000.0, 0.0, 2.0);
+        // Both stand INSIDE the wedge (bearing within `arc_half` of its centre) and far
+        // apart along it — a point just outside is correctly given nothing at all, which is
+        // what the horizon rule above is for.
+        let (west, east) = (Vec2::new(0.0, 1800.0), Vec2::new(2400.0, 300.0));
+        let mine = |at: Vec2, from: Vec2| {
+            let pts = dust_points(&b, at, Vec2::Y, 24);
+            assert!(!pts.is_empty(), "nothing seeded for a party standing in the region");
+            pts.iter().map(|p| p.distance(from)).sum::<f32>() / pts.len() as f32
+        };
+        // Each party's own patch is under its feet and the other party's is not — which is
+        // the whole rule, and is not something a fixed patch on the region could satisfy.
+        assert!(mine(west, west) < SHIFT_FAR);
+        assert!(mine(east, east) < SHIFT_FAR);
+        assert!(mine(west, east) > SHIFT_FAR * 2.0, "both parties got the same patch");
+    }
+
+    /// A landing nobody is near throws nothing. Most Shifts a session hears about are
+    /// somewhere else in the world, and debris past the interest radius is a draw call for
+    /// ground that has not even been furnished.
+    #[test]
+    fn a_shift_over_the_horizon_costs_nothing() {
+        let b = burst(200.0, 3000.0, 0.0, 2.0);
+        // Outside the wedge by more than a screen: the party can see where it landed on
+        // the map and cannot see the land itself.
+        assert!(dust_points(&b, Vec2::new(-1500.0, 900.0), Vec2::Y, 24).is_empty());
+        // And outside the BAND, which is the other way to be nowhere near one: a party in
+        // the hub ring hears that the deep world rearranged itself.
+        let deep = burst(2000.0, 3000.0, 0.0, 2.0);
+        assert!(dust_points(&deep, Vec2::new(12.0, 3.0), Vec2::Y, 24).is_empty());
+        // The near edge of a band you are just outside still throws, though — a Shift you
+        // ran out of a moment ago is one you should be able to watch land.
+        assert!(!dust_points(&b, Vec2::new(150.0, 40.0), Vec2::Y, 24).is_empty());
+    }
+
+    /// A whole-ring landing (`arc_half <= 0`, what an older server sends) still seeds, and
+    /// still seeds near the player rather than collapsing onto one bearing.
+    #[test]
+    fn a_ring_with_no_wedge_still_breaks_ground_underfoot() {
+        let b = burst(100.0, 400.0, 0.0, 0.0);
+        let at = Vec2::new(-250.0, -80.0);
+        let pts = dust_points(&b, at, Vec2::Y, 24);
+        assert_eq!(pts.len(), 24);
+        // The bound is the view's own footprint: forward to the furnished edge, and
+        // opening sideways as it goes.
+        let far = SHIFT_FAR + SHIFT_WIDE_NEAR + SHIFT_FAR * SHIFT_WIDE_SLOPE;
+        assert!(pts.iter().all(|p| p.distance(at) < far));
+    }
 }

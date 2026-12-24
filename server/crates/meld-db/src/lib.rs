@@ -4453,6 +4453,369 @@ impl MemGear {
     }
 }
 
+// ------------------------------------------------------- the Vanguard Board ---
+
+/// One in-memory Vanguard posting. A named struct rather than a tuple because it grew a
+/// route (level / fights / flees) and a five-tuple stops saying what its fields are.
+#[derive(Debug, Clone, Copy)]
+struct MemVanguard {
+    distance: i32,
+    at: DateTime<Utc>,
+    at_level: i32,
+    fights: i32,
+    flees: i32,
+    star: bool,
+    clear_ms: Option<i64>,
+}
+
+/// One stored Vanguard Board record (roadmap P1-1). Unranked — rank is assigned
+/// by the reader from the query's order, so a slice of the board still ranks 1..n.
+#[derive(Debug, Clone)]
+pub struct VanguardRow {
+    pub player_id: Uuid,
+    pub username: String,
+    pub max_distance: i32,
+    pub achieved_at: DateTime<Utc>,
+    /// How the run got there — see `record_vanguard_distance`.
+    pub at_level: i32,
+    pub fights: i32,
+    pub flees: i32,
+    pub star: Option<String>,
+    pub clear_ms: Option<i64>,
+}
+
+// ---------------------------------------------------------- the delve boards ---
+
+/// Which of a delve's two boards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DelveBoard {
+    Deepest,
+    Fastest,
+}
+
+impl DelveBoard {
+    fn key(self) -> &'static str {
+        match self {
+            DelveBoard::Deepest => "deepest",
+            DelveBoard::Fastest => "fastest",
+        }
+    }
+
+    /// The ranking, as SQL. `Mem::delve_rows` is the same order in Rust.
+    fn order(self) -> &'static str {
+        match self {
+            DelveBoard::Deepest => "d.depth DESC, d.ticks ASC, d.achieved_at ASC, d.player_id ASC",
+            DelveBoard::Fastest => "d.ticks ASC, d.achieved_at ASC, d.player_id ASC",
+        }
+    }
+}
+
+/// One finished delve floor, as a board records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelvePosting {
+    /// Floors finished, from 1.
+    pub depth: i32,
+    /// World ticks from the start of the run to this floor being finished.
+    pub ticks: i64,
+    /// How many players went down together.
+    pub group_size: i32,
+    /// The class keys of this player's own party.
+    pub classes: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DelveRow {
+    pub player_id: Uuid,
+    pub username: String,
+    pub posting: DelvePosting,
+    pub achieved_at: DateTime<Utc>,
+}
+
+type PgDelveRow = (Uuid, String, i32, i64, i32, String, DateTime<Utc>);
+/// A [`PgDelveRow`] with its rank.
+type PgPlacedDelveRow = (Uuid, String, i32, i64, i32, String, DateTime<Utc>, i64);
+/// (season, delve, board, player) → the best and when it was set.
+type MemDelveBoard = HashMap<(i32, String, DelveBoard, Uuid), (DelvePosting, DateTime<Utc>)>;
+
+fn delve_row((player_id, username, depth, ticks, group_size, classes, achieved_at): PgDelveRow) -> DelveRow {
+    let classes = classes.split(',').filter(|c| !c.is_empty()).map(str::to_string).collect();
+    DelveRow { player_id, username, posting: DelvePosting { depth, ticks, group_size, classes }, achieved_at }
+}
+
+/// Seasons are back-to-back 13-week UTC epochs with no off-season gap
+/// (behaviors/endgame-seasons.md, CANON §B — structural). Season 0 opens at
+/// `SEASON_EPOCH_UNIX`; every board query resolves its season through here so
+/// the server never stores a wall-clock season id it would later disagree with.
+pub const SEASON_EPOCH_UNIX: i64 = 1_735_689_600;
+
+/// 13 weeks in seconds — the season length (structural, not a balance tunable).
+pub const SEASON_LEN_SECS: i64 = 13 * 7 * 24 * 60 * 60;
+
+/// Which season a unix-seconds instant falls in. Instants before the epoch clamp
+/// to season 0, so a clock skewed backwards can't mint a negative board.
+pub fn season_at(unix_secs: i64) -> i32 {
+    if unix_secs <= SEASON_EPOCH_UNIX {
+        return 0;
+    }
+    ((unix_secs - SEASON_EPOCH_UNIX) / SEASON_LEN_SECS) as i32
+}
+
+/// The season currently open.
+pub fn current_season() -> i32 {
+    season_at(Utc::now().timestamp())
+}
+
+/// Insert one owned, unequipped piece of gear inside an open transaction.
+///
+/// The single Postgres write behind every piece the persistent world hands over —
+/// extraction banking and a Hunt Board payout — so the column list cannot drift between
+/// them.
+async fn insert_gear_row(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    player_id: Uuid,
+    g: &LootedGear,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO gear (gear_id, owner_player_id, name, slot, class_key, insurance, tier, atk_bonus, def_bonus, spd_bonus, base_max_durability, max_durability, equipped_hero_slot, damage_modifiers, family, armor_weight, affixes, unique_key, set_key)
+         VALUES ($1, $2, $3, $4, $5, $18, $6, $7, $8, $9, $10, $11, NULL, $12, $13, $14, $15, $16, $17)
+         ON CONFLICT (gear_id) DO NOTHING",
+    )
+    .bind(g.gear_id)
+    .bind(player_id)
+    .bind(&g.name)
+    .bind(&g.slot)
+    .bind(&g.class_key)
+    .bind(g.tier)
+    .bind(g.atk_bonus)
+    .bind(g.def_bonus)
+    .bind(g.spd_bonus)
+    .bind(g.base_max_durability)
+    .bind(g.max_durability)
+    .bind(&g.damage_modifiers)
+    .bind(&g.family)
+    .bind(&g.armor_weight)
+    .bind(&g.affixes)
+    .bind(&g.unique_key)
+    .bind(&g.set_key)
+    .bind(insurance_word(g.insurance))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The in-memory backend's mirror of [`insert_gear_row`].
+fn mem_gear_row(player_id: Uuid, g: &LootedGear) -> MemGear {
+    MemGear {
+        gear_id: g.gear_id,
+        owner_player_id: player_id,
+        name: g.name.clone(),
+        slot: g.slot.clone(),
+        class_key: g.class_key.clone(),
+        insurance: insurance_word(g.insurance).to_string(),
+        family: g.family.clone(),
+        armor_weight: g.armor_weight.clone(),
+        affixes: g.affixes.clone(),
+        unique_key: g.unique_key.clone(),
+        set_key: g.set_key.clone(),
+        tier: g.tier,
+        atk_bonus: g.atk_bonus,
+        def_bonus: g.def_bonus,
+        spd_bonus: g.spd_bonus,
+        base_max_durability: g.base_max_durability,
+        max_durability: g.max_durability,
+        equipped_hero_slot: None,
+        damage_modifiers: g.damage_modifiers.clone(),
+    }
+}
+
+// ----------------------------------------------------------- the Hunt Board ---
+
+/// One stored hunt record (roadmap AD-4). Absent from the table means untouched:
+/// zero progress, unclaimed.
+#[derive(Debug, Clone)]
+pub struct HuntRow {
+    pub hunt_key: String,
+    pub progress: i32,
+    pub claimed: bool,
+    /// Whether the player has TAKEN this hunt. Progress is only credited to an accepted
+    /// hunt — every posted hunt used to track itself whether you had looked at the board or
+    /// not, so the board read as eight jobs you had been signed up for.
+    pub accepted: bool,
+}
+
+/// What crediting an event did to one hunt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HuntCredit {
+    pub progress: i32,
+    /// This credit is the one that finished it — true exactly once per hunt.
+    pub completed: bool,
+}
+
+/// The board's answer to a claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HuntClaim {
+    Paid { chits: i64 },
+    NotEarned { progress: i32 },
+    AlreadyClaimed,
+}
+
+/// One stored bounty contract (roadmap AD-4). `spec` is a serialized
+/// `meld_proto::bounties::BountySpec` — rolled once, then owned by the row.
+#[derive(Debug, Clone)]
+pub struct BountyRow {
+    pub bounty_id: Uuid,
+    pub spec: String,
+    pub state: String,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// The Den's answer to a bounty claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BountyClaim {
+    Paid { chits: i64 },
+    /// The mark is still standing.
+    NotCompleted,
+    AlreadyClaimed,
+    /// No such contract, or not this player's.
+    Missing,
+}
+
+/// One persisted world (CANON §W5). Everything here is either an integer the schedule
+/// is derived from or a small document of what players changed — the map itself is
+/// regenerated from `seed` and is never stored, which is what makes hibernating a world
+/// cheap enough to do unconditionally.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldSave {
+    pub world_key: String,
+    /// **WHEN THIS WORLD WENT TO SLEEP**, in epoch milliseconds — the one and only place
+    /// wall-clock enters the world (`SC-3`).
+    ///
+    /// CANON §W2 forbids scheduling anything against wall-clock, and this does not break
+    /// that: it is converted to a TARGET TICK at the world boundary, exactly the way
+    /// `MELD_*` reads are confined there, and everything inside stays a pure function of
+    /// `(seed, tick)`. Without it a world has no way to know how long it slept, so it
+    /// wakes at the tick it slept at and the Shifts, regrowth and weather it should have
+    /// had simply did not happen.
+    ///
+    /// Written by the DB rather than the caller (`updated_at` is `now()` in the same
+    /// statement), so it cannot disagree with the row it describes.
+    pub updated_at_ms: i64,
+    pub seed: i64,
+    /// The world clock. The Shift schedule is a pure function of `(seed, generation)`
+    /// driven by this, so restoring it resumes the weather mid-window.
+    pub tick_count: i64,
+    pub shift_generation: i64,
+    /// How far the frontier had streamed, in sections. Regenerating that many from the
+    /// seed reproduces the whole baseline map.
+    pub sections: i32,
+    /// The player-caused delta, as JSON. Opaque here on purpose: `meld-db` has no
+    /// business knowing what a resource node is, and the shape belongs to the world.
+    pub delta: String,
+}
+
+impl Db {
+    /// Write a world's delta (upsert). Called off the game loop through the DB-writer
+    /// task — a world save must never make the 100 ms tick wait on Postgres.
+    pub async fn save_world(&self, w: &WorldSave) -> Result<(), DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                sqlx::query(
+                    "INSERT INTO worlds (world_key, seed, tick_count, shift_generation, sections, delta, updated_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, now())
+                     ON CONFLICT (world_key) DO UPDATE SET
+                       seed = $2, tick_count = $3, shift_generation = $4,
+                       sections = $5, delta = $6, updated_at = now()",
+                )
+                .bind(&w.world_key)
+                .bind(w.seed)
+                .bind(w.tick_count)
+                .bind(w.shift_generation)
+                .bind(w.sections)
+                .bind(&w.delta)
+                .execute(pool)
+                .await?;
+            }
+            Backend::Mem(m) => {
+                // The in-memory backend has no `now()` of its own, so it stamps the save
+                // the way Postgres does — otherwise a `memory://` world would always wake
+                // believing no time had passed, and the catch-up path would be untestable
+                // in exactly the build (`play-solo`, the MCP harness) used to test it.
+                let mut w = w.clone();
+                w.updated_at_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                m.lock().unwrap().worlds.insert(w.world_key.clone(), w);
+            }
+        }
+        Ok(())
+    }
+
+    /// Read a hibernated world back, or `None` for a key nobody has ever dived into.
+    pub async fn load_world(&self, world_key: &str) -> Result<Option<WorldSave>, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let row = sqlx::query(
+                    "SELECT seed, tick_count, shift_generation, sections, delta,
+                            (EXTRACT(EPOCH FROM updated_at) * 1000)::float8 AS updated_at_ms
+                     FROM worlds WHERE world_key = $1",
+                )
+                .bind(world_key)
+                .fetch_optional(pool)
+                .await?;
+                Ok(row.map(|r| WorldSave {
+                    world_key: world_key.to_string(),
+                    updated_at_ms: r.get::<f64, _>("updated_at_ms") as i64,
+                    seed: r.get("seed"),
+                    tick_count: r.get("tick_count"),
+                    shift_generation: r.get("shift_generation"),
+                    sections: r.get("sections"),
+                    delta: r.get("delta"),
+                }))
+            }
+            Backend::Mem(m) => Ok(m.lock().unwrap().worlds.get(world_key).cloned()),
+        }
+    }
+
+    /// **Every hibernated world** (SC-3). The Router reads these at boot and stands each
+    /// one up on the first dive into it, so a world that outlived the process is waiting
+    /// under its own key rather than only the one key somebody thought to ask for.
+    ///
+    /// Ordered by `world_key` so the listing is stable run to run — a browser (SC-9)
+    /// renders this, and a list that reshuffles itself between reads is unusable.
+    pub async fn list_worlds(&self) -> Result<Vec<WorldSave>, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let rows = sqlx::query(
+                    "SELECT world_key, seed, tick_count, shift_generation, sections, delta,
+                            (EXTRACT(EPOCH FROM updated_at) * 1000)::float8 AS updated_at_ms
+                     FROM worlds ORDER BY world_key",
+                )
+                .fetch_all(pool)
+                .await?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| WorldSave {
+                        world_key: r.get("world_key"),
+                        updated_at_ms: r.get::<f64, _>("updated_at_ms") as i64,
+                        seed: r.get("seed"),
+                        tick_count: r.get("tick_count"),
+                        shift_generation: r.get("shift_generation"),
+                        sections: r.get("sections"),
+                        delta: r.get("delta"),
+                    })
+                    .collect())
+            }
+            Backend::Mem(m) => {
+                let mut out: Vec<WorldSave> = m.lock().unwrap().worlds.values().cloned().collect();
+                out.sort_by(|a, b| a.world_key.cmp(&b.world_key));
+                Ok(out)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5967,368 +6330,5 @@ mod tests {
         // And they are per account: another player's night is not yours.
         let q = db.register("bel", "pw").await.unwrap().player_id;
         assert_eq!(db.get_unlocks(q).await.unwrap(), vec!["class_explorer".to_string()]);
-    }
-}
-
-// ------------------------------------------------------- the Vanguard Board ---
-
-/// One in-memory Vanguard posting. A named struct rather than a tuple because it grew a
-/// route (level / fights / flees) and a five-tuple stops saying what its fields are.
-#[derive(Debug, Clone, Copy)]
-struct MemVanguard {
-    distance: i32,
-    at: DateTime<Utc>,
-    at_level: i32,
-    fights: i32,
-    flees: i32,
-    star: bool,
-    clear_ms: Option<i64>,
-}
-
-/// One stored Vanguard Board record (roadmap P1-1). Unranked — rank is assigned
-/// by the reader from the query's order, so a slice of the board still ranks 1..n.
-#[derive(Debug, Clone)]
-pub struct VanguardRow {
-    pub player_id: Uuid,
-    pub username: String,
-    pub max_distance: i32,
-    pub achieved_at: DateTime<Utc>,
-    /// How the run got there — see `record_vanguard_distance`.
-    pub at_level: i32,
-    pub fights: i32,
-    pub flees: i32,
-    pub star: Option<String>,
-    pub clear_ms: Option<i64>,
-}
-
-// ---------------------------------------------------------- the delve boards ---
-
-/// Which of a delve's two boards.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DelveBoard {
-    Deepest,
-    Fastest,
-}
-
-impl DelveBoard {
-    fn key(self) -> &'static str {
-        match self {
-            DelveBoard::Deepest => "deepest",
-            DelveBoard::Fastest => "fastest",
-        }
-    }
-
-    /// The ranking, as SQL. `Mem::delve_rows` is the same order in Rust.
-    fn order(self) -> &'static str {
-        match self {
-            DelveBoard::Deepest => "d.depth DESC, d.ticks ASC, d.achieved_at ASC, d.player_id ASC",
-            DelveBoard::Fastest => "d.ticks ASC, d.achieved_at ASC, d.player_id ASC",
-        }
-    }
-}
-
-/// One finished delve floor, as a board records it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DelvePosting {
-    /// Floors finished, from 1.
-    pub depth: i32,
-    /// World ticks from the start of the run to this floor being finished.
-    pub ticks: i64,
-    /// How many players went down together.
-    pub group_size: i32,
-    /// The class keys of this player's own party.
-    pub classes: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct DelveRow {
-    pub player_id: Uuid,
-    pub username: String,
-    pub posting: DelvePosting,
-    pub achieved_at: DateTime<Utc>,
-}
-
-type PgDelveRow = (Uuid, String, i32, i64, i32, String, DateTime<Utc>);
-/// A [`PgDelveRow`] with its rank.
-type PgPlacedDelveRow = (Uuid, String, i32, i64, i32, String, DateTime<Utc>, i64);
-/// (season, delve, board, player) → the best and when it was set.
-type MemDelveBoard = HashMap<(i32, String, DelveBoard, Uuid), (DelvePosting, DateTime<Utc>)>;
-
-fn delve_row((player_id, username, depth, ticks, group_size, classes, achieved_at): PgDelveRow) -> DelveRow {
-    let classes = classes.split(',').filter(|c| !c.is_empty()).map(str::to_string).collect();
-    DelveRow { player_id, username, posting: DelvePosting { depth, ticks, group_size, classes }, achieved_at }
-}
-
-/// Seasons are back-to-back 13-week UTC epochs with no off-season gap
-/// (behaviors/endgame-seasons.md, CANON §B — structural). Season 0 opens at
-/// `SEASON_EPOCH_UNIX`; every board query resolves its season through here so
-/// the server never stores a wall-clock season id it would later disagree with.
-pub const SEASON_EPOCH_UNIX: i64 = 1_735_689_600;
-
-/// 13 weeks in seconds — the season length (structural, not a balance tunable).
-pub const SEASON_LEN_SECS: i64 = 13 * 7 * 24 * 60 * 60;
-
-/// Which season a unix-seconds instant falls in. Instants before the epoch clamp
-/// to season 0, so a clock skewed backwards can't mint a negative board.
-pub fn season_at(unix_secs: i64) -> i32 {
-    if unix_secs <= SEASON_EPOCH_UNIX {
-        return 0;
-    }
-    ((unix_secs - SEASON_EPOCH_UNIX) / SEASON_LEN_SECS) as i32
-}
-
-/// The season currently open.
-pub fn current_season() -> i32 {
-    season_at(Utc::now().timestamp())
-}
-
-/// Insert one owned, unequipped piece of gear inside an open transaction.
-///
-/// The single Postgres write behind every piece the persistent world hands over —
-/// extraction banking and a Hunt Board payout — so the column list cannot drift between
-/// them.
-async fn insert_gear_row(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    player_id: Uuid,
-    g: &LootedGear,
-) -> Result<(), DbError> {
-    sqlx::query(
-        "INSERT INTO gear (gear_id, owner_player_id, name, slot, class_key, insurance, tier, atk_bonus, def_bonus, spd_bonus, base_max_durability, max_durability, equipped_hero_slot, damage_modifiers, family, armor_weight, affixes, unique_key, set_key)
-         VALUES ($1, $2, $3, $4, $5, $18, $6, $7, $8, $9, $10, $11, NULL, $12, $13, $14, $15, $16, $17)
-         ON CONFLICT (gear_id) DO NOTHING",
-    )
-    .bind(g.gear_id)
-    .bind(player_id)
-    .bind(&g.name)
-    .bind(&g.slot)
-    .bind(&g.class_key)
-    .bind(g.tier)
-    .bind(g.atk_bonus)
-    .bind(g.def_bonus)
-    .bind(g.spd_bonus)
-    .bind(g.base_max_durability)
-    .bind(g.max_durability)
-    .bind(&g.damage_modifiers)
-    .bind(&g.family)
-    .bind(&g.armor_weight)
-    .bind(&g.affixes)
-    .bind(&g.unique_key)
-    .bind(&g.set_key)
-    .bind(insurance_word(g.insurance))
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
-/// The in-memory backend's mirror of [`insert_gear_row`].
-fn mem_gear_row(player_id: Uuid, g: &LootedGear) -> MemGear {
-    MemGear {
-        gear_id: g.gear_id,
-        owner_player_id: player_id,
-        name: g.name.clone(),
-        slot: g.slot.clone(),
-        class_key: g.class_key.clone(),
-        insurance: insurance_word(g.insurance).to_string(),
-        family: g.family.clone(),
-        armor_weight: g.armor_weight.clone(),
-        affixes: g.affixes.clone(),
-        unique_key: g.unique_key.clone(),
-        set_key: g.set_key.clone(),
-        tier: g.tier,
-        atk_bonus: g.atk_bonus,
-        def_bonus: g.def_bonus,
-        spd_bonus: g.spd_bonus,
-        base_max_durability: g.base_max_durability,
-        max_durability: g.max_durability,
-        equipped_hero_slot: None,
-        damage_modifiers: g.damage_modifiers.clone(),
-    }
-}
-
-// ----------------------------------------------------------- the Hunt Board ---
-
-/// One stored hunt record (roadmap AD-4). Absent from the table means untouched:
-/// zero progress, unclaimed.
-#[derive(Debug, Clone)]
-pub struct HuntRow {
-    pub hunt_key: String,
-    pub progress: i32,
-    pub claimed: bool,
-    /// Whether the player has TAKEN this hunt. Progress is only credited to an accepted
-    /// hunt — every posted hunt used to track itself whether you had looked at the board or
-    /// not, so the board read as eight jobs you had been signed up for.
-    pub accepted: bool,
-}
-
-/// What crediting an event did to one hunt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HuntCredit {
-    pub progress: i32,
-    /// This credit is the one that finished it — true exactly once per hunt.
-    pub completed: bool,
-}
-
-/// The board's answer to a claim.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HuntClaim {
-    Paid { chits: i64 },
-    NotEarned { progress: i32 },
-    AlreadyClaimed,
-}
-
-/// One stored bounty contract (roadmap AD-4). `spec` is a serialized
-/// `meld_proto::bounties::BountySpec` — rolled once, then owned by the row.
-#[derive(Debug, Clone)]
-pub struct BountyRow {
-    pub bounty_id: Uuid,
-    pub spec: String,
-    pub state: String,
-    pub expires_at: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
-}
-
-/// The Den's answer to a bounty claim.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BountyClaim {
-    Paid { chits: i64 },
-    /// The mark is still standing.
-    NotCompleted,
-    AlreadyClaimed,
-    /// No such contract, or not this player's.
-    Missing,
-}
-
-/// One persisted world (CANON §W5). Everything here is either an integer the schedule
-/// is derived from or a small document of what players changed — the map itself is
-/// regenerated from `seed` and is never stored, which is what makes hibernating a world
-/// cheap enough to do unconditionally.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WorldSave {
-    pub world_key: String,
-    /// **WHEN THIS WORLD WENT TO SLEEP**, in epoch milliseconds — the one and only place
-    /// wall-clock enters the world (`SC-3`).
-    ///
-    /// CANON §W2 forbids scheduling anything against wall-clock, and this does not break
-    /// that: it is converted to a TARGET TICK at the world boundary, exactly the way
-    /// `MELD_*` reads are confined there, and everything inside stays a pure function of
-    /// `(seed, tick)`. Without it a world has no way to know how long it slept, so it
-    /// wakes at the tick it slept at and the Shifts, regrowth and weather it should have
-    /// had simply did not happen.
-    ///
-    /// Written by the DB rather than the caller (`updated_at` is `now()` in the same
-    /// statement), so it cannot disagree with the row it describes.
-    pub updated_at_ms: i64,
-    pub seed: i64,
-    /// The world clock. The Shift schedule is a pure function of `(seed, generation)`
-    /// driven by this, so restoring it resumes the weather mid-window.
-    pub tick_count: i64,
-    pub shift_generation: i64,
-    /// How far the frontier had streamed, in sections. Regenerating that many from the
-    /// seed reproduces the whole baseline map.
-    pub sections: i32,
-    /// The player-caused delta, as JSON. Opaque here on purpose: `meld-db` has no
-    /// business knowing what a resource node is, and the shape belongs to the world.
-    pub delta: String,
-}
-
-impl Db {
-    /// Write a world's delta (upsert). Called off the game loop through the DB-writer
-    /// task — a world save must never make the 100 ms tick wait on Postgres.
-    pub async fn save_world(&self, w: &WorldSave) -> Result<(), DbError> {
-        match &self.backend {
-            Backend::Pg(pool) => {
-                sqlx::query(
-                    "INSERT INTO worlds (world_key, seed, tick_count, shift_generation, sections, delta, updated_at)
-                     VALUES ($1, $2, $3, $4, $5, $6, now())
-                     ON CONFLICT (world_key) DO UPDATE SET
-                       seed = $2, tick_count = $3, shift_generation = $4,
-                       sections = $5, delta = $6, updated_at = now()",
-                )
-                .bind(&w.world_key)
-                .bind(w.seed)
-                .bind(w.tick_count)
-                .bind(w.shift_generation)
-                .bind(w.sections)
-                .bind(&w.delta)
-                .execute(pool)
-                .await?;
-            }
-            Backend::Mem(m) => {
-                // The in-memory backend has no `now()` of its own, so it stamps the save
-                // the way Postgres does — otherwise a `memory://` world would always wake
-                // believing no time had passed, and the catch-up path would be untestable
-                // in exactly the build (`play-solo`, the MCP harness) used to test it.
-                let mut w = w.clone();
-                w.updated_at_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0);
-                m.lock().unwrap().worlds.insert(w.world_key.clone(), w);
-            }
-        }
-        Ok(())
-    }
-
-    /// Read a hibernated world back, or `None` for a key nobody has ever dived into.
-    pub async fn load_world(&self, world_key: &str) -> Result<Option<WorldSave>, DbError> {
-        match &self.backend {
-            Backend::Pg(pool) => {
-                let row = sqlx::query(
-                    "SELECT seed, tick_count, shift_generation, sections, delta,
-                            (EXTRACT(EPOCH FROM updated_at) * 1000)::float8 AS updated_at_ms
-                     FROM worlds WHERE world_key = $1",
-                )
-                .bind(world_key)
-                .fetch_optional(pool)
-                .await?;
-                Ok(row.map(|r| WorldSave {
-                    world_key: world_key.to_string(),
-                    updated_at_ms: r.get::<f64, _>("updated_at_ms") as i64,
-                    seed: r.get("seed"),
-                    tick_count: r.get("tick_count"),
-                    shift_generation: r.get("shift_generation"),
-                    sections: r.get("sections"),
-                    delta: r.get("delta"),
-                }))
-            }
-            Backend::Mem(m) => Ok(m.lock().unwrap().worlds.get(world_key).cloned()),
-        }
-    }
-
-    /// **Every hibernated world** (SC-3). The Router reads these at boot and stands each
-    /// one up on the first dive into it, so a world that outlived the process is waiting
-    /// under its own key rather than only the one key somebody thought to ask for.
-    ///
-    /// Ordered by `world_key` so the listing is stable run to run — a browser (SC-9)
-    /// renders this, and a list that reshuffles itself between reads is unusable.
-    pub async fn list_worlds(&self) -> Result<Vec<WorldSave>, DbError> {
-        match &self.backend {
-            Backend::Pg(pool) => {
-                let rows = sqlx::query(
-                    "SELECT world_key, seed, tick_count, shift_generation, sections, delta,
-                            (EXTRACT(EPOCH FROM updated_at) * 1000)::float8 AS updated_at_ms
-                     FROM worlds ORDER BY world_key",
-                )
-                .fetch_all(pool)
-                .await?;
-                Ok(rows
-                    .into_iter()
-                    .map(|r| WorldSave {
-                        world_key: r.get("world_key"),
-                        updated_at_ms: r.get::<f64, _>("updated_at_ms") as i64,
-                        seed: r.get("seed"),
-                        tick_count: r.get("tick_count"),
-                        shift_generation: r.get("shift_generation"),
-                        sections: r.get("sections"),
-                        delta: r.get("delta"),
-                    })
-                    .collect())
-            }
-            Backend::Mem(m) => {
-                let mut out: Vec<WorldSave> = m.lock().unwrap().worlds.values().cloned().collect();
-                out.sort_by(|a, b| a.world_key.cmp(&b.world_key));
-                Ok(out)
-            }
-        }
     }
 }
