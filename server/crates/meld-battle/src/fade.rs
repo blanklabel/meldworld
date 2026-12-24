@@ -601,7 +601,7 @@ mod tests {
             let mut battle = fight(vec![hero("h")], vec![foe("m")]);
             let i = at(&battle, "m");
             battle.fighters[i].abilities = vec![slam()];
-            battle.fighters[i].channel = Some((0, battle.tick_count() + ticks));
+            battle.fighters[i].channel = Some(crate::Windup { ability: 0, lands_at: battle.tick_count() + ticks, aim: None, taken: 0, broken_pct: 0 });
             kill(&mut battle, "m", 90, 0);
             let mut cast = false;
             for _ in 0..600 {

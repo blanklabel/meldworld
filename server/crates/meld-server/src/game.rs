@@ -4614,6 +4614,7 @@ impl WorldActor {
                 synergies,
                 combos,
                 abilities: self.party_ability_views(pid),
+                cut_off: self.cut_off(),
             },
         ));
         out
@@ -4633,6 +4634,7 @@ impl WorldActor {
                 synergies,
                 combos,
                 abilities: self.party_ability_views(pid),
+                cut_off: self.cut_off(),
             },
         )]
     }
@@ -4773,6 +4775,7 @@ impl WorldActor {
                     synergies,
                     combos,
                     abilities: self.party_ability_views(pid),
+                    cut_off: self.cut_off(),
                 },
             ));
         }
@@ -5451,6 +5454,10 @@ impl WorldActor {
         (synergies, combos)
     }
 
+    fn cut_off(&self) -> (f64, f64) {
+        (self.balance.battle.cut_off_from, self.balance.battle.cut_off_gauge_loss)
+    }
+
     /// Every ability this player's classes can hold, with its magnitudes resolved from
     /// balance. The registry's prose is shared with the client, but the NUMBERS are
     /// `[TUNABLE]`s the client cannot read — so a row could say "Spends Adrenaline" and
@@ -5470,7 +5477,8 @@ impl WorldActor {
                 if !effect.is_empty() {
                     let adrenaline_cost =
                         meld_run::ability_effects::adrenaline_cost(def.key, &self.balance);
-                    out.push(wr::AbilityView { key: def.key.to_string(), effect, adrenaline_cost });
+                    let knock = meld_run::ability_effects::knock(def.key, &self.balance);
+                    out.push(wr::AbilityView { key: def.key.to_string(), effect, adrenaline_cost, knock });
                 }
             }
         }
@@ -5625,7 +5633,7 @@ impl WorldActor {
             .iter()
             .map(|pid| {
                 let (synergies, combos) = self.party_depth(pid);
-                out_msg(pid, &wr::Party { heroes: self.party_views(pid), synergies, combos, abilities: Vec::new() })
+                out_msg(pid, &wr::Party { heroes: self.party_views(pid), synergies, combos, abilities: Vec::new(), cut_off: self.cut_off() })
             })
             .collect()
     }
@@ -7747,7 +7755,7 @@ impl GameState {
                                     name.clone(),
                                 ));
                                 (
-                                    vec![out_msg(player_id, &wr::Party { heroes: Vec::new(), synergies: Vec::new(), combos: Vec::new(), abilities: Vec::new() })],
+                                    vec![out_msg(player_id, &wr::Party { heroes: Vec::new(), synergies: Vec::new(), combos: Vec::new(), abilities: Vec::new(), cut_off: (0.0, 0.0) })],
                                     vec![WorldEffect::SetSessionHeroName {
                                         player_id: player_id.to_string(),
                                         slot,
@@ -7789,7 +7797,7 @@ impl GameState {
                                     back,
                                 ));
                                 (
-                                    vec![out_msg(player_id, &wr::Party { heroes: Vec::new(), synergies: Vec::new(), combos: Vec::new(), abilities: Vec::new() })],
+                                    vec![out_msg(player_id, &wr::Party { heroes: Vec::new(), synergies: Vec::new(), combos: Vec::new(), abilities: Vec::new(), cut_off: (0.0, 0.0) })],
                                     vec![WorldEffect::SetSessionHeroRow {
                                         player_id: player_id.to_string(),
                                         slot,
@@ -8951,6 +8959,7 @@ impl GameState {
                         synergies,
                         combos,
                         abilities: inst.party_ability_views(pid),
+                        cut_off: inst.cut_off(),
                     }
                 },
             ));
@@ -9559,6 +9568,7 @@ impl WorldActor {
                     synergies,
                     combos,
                     abilities: self.party_ability_views(player_id),
+                    cut_off: self.cut_off(),
                 },
             ));
         }
@@ -10165,7 +10175,7 @@ impl WorldActor {
                 player_id,
                 &{
                     let (synergies, combos) = self.party_depth(player_id);
-                    wr::Party { heroes: self.party_views(player_id), synergies, combos, abilities: self.party_ability_views(player_id) }
+                    wr::Party { heroes: self.party_views(player_id), synergies, combos, abilities: self.party_ability_views(player_id), cut_off: self.cut_off() }
                 },
             )],
             effects,
@@ -10220,7 +10230,7 @@ impl WorldActor {
                 player_id,
                 &{
                     let (synergies, combos) = self.party_depth(player_id);
-                    wr::Party { heroes: self.party_views(player_id), synergies, combos, abilities: self.party_ability_views(player_id) }
+                    wr::Party { heroes: self.party_views(player_id), synergies, combos, abilities: self.party_ability_views(player_id), cut_off: self.cut_off() }
                 },
             )],
             effects,
@@ -12670,6 +12680,7 @@ impl WorldActor {
                     synergies,
                     combos,
                     abilities: self.party_ability_views(player_id),
+                    cut_off: self.cut_off(),
                 },
             ));
         }
@@ -12761,7 +12772,7 @@ impl WorldActor {
         let refreshed = self.party_views(player_id);
         let (synergies, combos) = self.party_depth(player_id);
         let abilities = self.party_ability_views(player_id);
-        out.push(out_msg(player_id, &wr::Party { heroes: refreshed, synergies, combos, abilities }));
+        out.push(out_msg(player_id, &wr::Party { heroes: refreshed, synergies, combos, abilities, cut_off: self.cut_off() }));
         (out, Vec::new())
     }
 
@@ -14318,7 +14329,9 @@ impl WorldActor {
                     combatant_id,
                     callout_text,
                     executes_at_tick,
+                    target_id,
                 } => {
+                    let lands_in_ms = self.lands_in_ms(battle_id, executes_at_tick);
                     let members = self.audience_of_battle(battle_id);
                     out.extend(broadcast(
                         members.iter().map(String::as_str),
@@ -14327,6 +14340,8 @@ impl WorldActor {
                             combatant_id,
                             callout_text,
                             executes_at_tick: executes_at_tick as i64,
+                            lands_in_ms,
+                            target_id,
                         },
                     ));
                 }
@@ -14504,7 +14519,7 @@ impl WorldActor {
             let party = self.party_views(&pid);
             let (synergies, combos) = self.party_depth(&pid);
             let abilities = self.party_ability_views(&pid);
-            out.push(out_msg(&pid, &wr::Party { heroes: party, synergies, combos, abilities }));
+            out.push(out_msg(&pid, &wr::Party { heroes: party, synergies, combos, abilities, cut_off: self.cut_off() }));
         }
         out
     }
@@ -14595,16 +14610,23 @@ impl WorldActor {
         )
     }
 
+    fn lands_in_ms(&self, battle_id: &str, at: u64) -> u32 {
+        let now = self.battle_by_id(battle_id).map_or(at, |s| s.battle.tick_count());
+        at.saturating_sub(now).saturating_mul(self.balance.battle.tick_ms) as u32
+    }
+
     /// For a player who was not there to hear it.
     fn trial_so_far(&self, battle_id: &str, player_id: &str) -> Option<Outgoing> {
         match self.battle_by_id(battle_id)?.battle.trial_opening()? {
-            BattleEvent::TelegraphStarted { combatant_id, callout_text, executes_at_tick } => Some(out_msg(
+            BattleEvent::TelegraphStarted { combatant_id, callout_text, executes_at_tick, target_id } => Some(out_msg(
                 player_id,
                 &wb::TelegraphStarted {
                     battle_id: battle_id.to_string(),
                     combatant_id,
                     callout_text,
                     executes_at_tick: executes_at_tick as i64,
+                    lands_in_ms: self.lands_in_ms(battle_id, executes_at_tick),
+                    target_id,
                 },
             )),
             BattleEvent::Resolved(res) => Some(out_msg(player_id, &resolved_msg(battle_id, &res))),
@@ -15719,7 +15741,7 @@ impl WorldActor {
             let heroes = self.party_views(pid);
             let (synergies, combos) = self.party_depth(pid);
             let abilities = self.party_ability_views(pid);
-            out.push(out_msg(pid, &wr::Party { heroes, synergies, combos, abilities }));
+            out.push(out_msg(pid, &wr::Party { heroes, synergies, combos, abilities, cut_off: self.cut_off() }));
         }
         // Perk tiers scale with run level, so they only change on a level-up.
         for pid in &leveled {

@@ -567,6 +567,7 @@ impl Battle {
                 combatant_id: self.fighters[boss].combatant_id.clone(),
                 callout_text: tell,
                 executes_at_tick: o.ends_at,
+                target_id: o.mark.map(|m| self.fighters[m].combatant_id.clone()),
             },
         })
     }

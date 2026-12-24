@@ -23,6 +23,8 @@ use meld_proto::Id;
 mod fade;
 mod room;
 mod trial;
+#[cfg(test)]
+mod windup_tests;
 
 use fade::Fade;
 
@@ -315,7 +317,9 @@ pub struct Fighter {
     /// An in-flight telegraphed ability: (pool index, executes_at tick). While
     /// set the monster is channeling — its gauge is frozen and it takes no
     /// other turns until the cast lands.
-    channel: Option<(usize, u64)>,
+    channel: Option<Windup>,
+    /// Held back near its turn already since it last acted.
+    cut_off: bool,
     /// Timed statuses (`(name, expires_at_tick)`) applied by monster abilities.
     /// `poison`/`burn` tick damage at the victim's turn start; anything else
     /// slows the victim's ATB fill while active.
@@ -474,6 +478,7 @@ impl Fighter {
             slow_floor: 0.0,
             ability_ready_at: HashMap::new(),
             channel: None,
+            cut_off: false,
             timed_statuses: Vec::new(),
             awaiting: false,
             ready_tick: 0,
@@ -572,6 +577,12 @@ impl Fighter {
         if self.staggered {
             v.push("staggered".to_string());
         }
+        if let Some(w) = self.channel {
+            v.push(format!("{WINDING_STATUS}:{}", w.broken_pct));
+        }
+        if self.cut_off {
+            v.push(CUT_OFF_STATUS.to_string());
+        }
         if let Some(c) = self.condition() {
             v.push(c.token().to_string());
         }
@@ -648,6 +659,8 @@ impl Fighter {
         self.adrenaline.hash(&mut h);
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
+        self.channel.map(|w| w.broken_pct).hash(&mut h);
+        self.cut_off.hash(&mut h);
         self.surrounded.hash(&mut h);
         self.condition().hash(&mut h);
         self.fading().hash(&mut h);
@@ -691,6 +704,17 @@ impl Fighter {
             statuses: self.build_wire_statuses(),
         }
     }
+}
+
+/// A telegraphed ability in the air.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Windup {
+    ability: usize,
+    lands_at: u64,
+    /// Who a single-target one is going to hit, chosen as it starts so it can be braced for.
+    aim: Option<usize>,
+    taken: i32,
+    broken_pct: u8,
 }
 
 /// Whether a timed ability status is a damage-over-time (poison/burn) rather
@@ -763,6 +787,14 @@ pub const RECOIL_STATUS: &str = "recoil";
 /// holds. Unlike a recoil it takes nothing away; it stops progress rather than undoing it,
 /// which is why the client draws it as something holding the body still rather than as a hit.
 pub const PINNED_STATUS: &str = "pinned";
+
+/// `winding:<pct>`: a wind-up in the air, and how close the damage it has taken is to
+/// breaking it. Gone the tick it lands or is stopped.
+pub const WINDING_STATUS: &str = "winding";
+/// Effect status: this blow stopped a wind-up.
+pub const INTERRUPTED_STATUS: &str = "interrupted";
+/// Already held back near its turn, so it cannot be again until it acts.
+pub const CUT_OFF_STATUS: &str = "cut_off";
 
 /// **STEADIED** — a blow found what this fighter resists, and its gauge fills faster for a
 /// moment. The other half of [`PINNED_STATUS`], for either side.
@@ -919,6 +951,7 @@ pub enum Event {
         combatant_id: Id,
         callout_text: String,
         executes_at_tick: u64,
+        target_id: Option<Id>,
     },
     /// A monster's `steal` effect connected with a player hero — the server
     /// deducts the stolen goods from that player's run (the engine itself
@@ -972,6 +1005,8 @@ pub struct Battle {
     /// Purely presentational: nothing in the engine reads it, and it is deliberately not
     /// on `Fighter`, because it is a property of an ACTION rather than of a combatant.
     last_damage_type: Option<DamageType>,
+    /// Wind-ups stopped by the resolution in hand.
+    stopped: Vec<usize>,
     /// Events a resolver raised that are not the resolution itself — a Shifter's
     /// theft, say, which only the server can settle. `submit` drains this, so a
     /// resolver deep in the call tree can report a fact without threading a return
@@ -1132,6 +1167,10 @@ pub struct Battle {
     /// Gauge fill-rate multiplier while BRACED (see [`BRACED_STATUS`]).
     defend_haste_mult: f64,
     recoil_gauge_loss: f64,
+    cut_off_from: f64,
+    cut_off_gauge_loss: f64,
+    windup_ticks_min: u64,
+    windup_break_fraction: f64,
     recoil_ticks: u64,
     pinned_ticks_min: u64,
     pinned_ticks_max: u64,
@@ -1365,6 +1404,7 @@ impl Battle {
         }
         let mut battle = Battle {
             last_damage_type: None,
+            stopped: Vec::new(),
             battle_id,
             encounter_class,
             pending_events: Vec::new(),
@@ -1522,6 +1562,10 @@ impl Battle {
             explorer_haste_ticks: balance.battle.explorer_haste_ticks,
             defend_haste_mult: balance.battle.defend_haste_mult,
             recoil_gauge_loss: balance.battle.recoil_gauge_loss,
+            cut_off_from: balance.battle.cut_off_from,
+            cut_off_gauge_loss: balance.battle.cut_off_gauge_loss,
+            windup_ticks_min: balance.battle.windup_ticks_min,
+            windup_break_fraction: balance.battle.windup_break_fraction,
             recoil_ticks: balance.battle.recoil_ticks,
             pinned_ticks_min: balance.battle.pinned_ticks_min,
             pinned_ticks_max: balance.battle.pinned_ticks_max,
@@ -1987,16 +2031,14 @@ impl Battle {
                 break;
             }
             let due = match self.fighters[i].channel {
-                Some((_, executes_at)) if self.fighters[i].alive => {
-                    self.tick_count >= executes_at
-                }
+                Some(w) if self.fighters[i].alive => self.tick_count >= w.lands_at,
                 _ => false,
             };
             if due {
-                let (ability_idx, _) = self.fighters[i].channel.take().unwrap();
+                let Some(w) = self.fighters[i].channel.take() else { continue };
                 let upkeep = self.start_of_turn(i);
                 if self.fighters[i].alive {
-                    let mut res = self.resolve_ability(i, ability_idx, &mut events);
+                    let mut res = self.resolve_ability(i, w.ability, w.aim, &mut events);
                     prepend_effects(&mut res, upkeep);
                     events.push(Event::Resolved(self.stamped(res)));
                 } else if !upkeep.is_empty() {
@@ -5432,17 +5474,21 @@ impl Battle {
             .ability_ready_at
             .insert(idx, self.tick_count + cooldown.max(0) as u64);
         if telegraph > 0 {
-            let executes_at = self.tick_count + telegraph as u64;
-            self.fighters[actor_i].channel = Some((idx, executes_at));
+            let executes_at = self.tick_count + (telegraph as u64).max(self.windup_ticks_min);
+            let single = self.fighters[actor_i].abilities[idx].aims_at_one();
+            let aim = if single { self.pick_weakest_hostile(actor_i) } else { None };
             self.reset_gauge(actor_i);
+            self.fighters[actor_i].channel =
+                Some(Windup { ability: idx, lands_at: executes_at, aim, taken: 0, broken_pct: 0 });
             events.push(Event::TelegraphStarted {
                 combatant_id: self.fighters[actor_i].combatant_id.clone(),
                 callout_text: callout,
                 executes_at_tick: executes_at,
+                target_id: aim.map(|t| self.fighters[t].combatant_id.clone()),
             });
             None
         } else {
-            Some(self.resolve_ability(actor_i, idx, events))
+            Some(self.resolve_ability(actor_i, idx, None, events))
         }
     }
 
@@ -5453,12 +5499,17 @@ impl Battle {
         &mut self,
         actor_i: usize,
         idx: usize,
+        aim: Option<usize>,
         events: &mut Vec<Event>,
     ) -> Resolution {
+        let aim = aim.filter(|t| self.fighters[*t].alive && !self.fighters[*t].away);
         let ability = self.fighters[actor_i].abilities[idx].clone();
         let mut effects = Vec::new();
         for eff in &ability.effects {
-            let targets = self.ability_targets(actor_i, eff.target);
+            let targets = match (eff.target, aim) {
+                (AbilityTarget::SingleEnemy, Some(t)) => vec![t],
+                _ => self.ability_targets(actor_i, eff.target),
+            };
             match eff.effect_kind {
                 AbilityEffectKind::Damage => {
                     let raw = self.scaled_amount(actor_i, eff.scaling_base, eff.coefficient);
@@ -5813,6 +5864,10 @@ impl Battle {
     fn stamped(&mut self, mut res: Resolution) -> Resolution {
         res.damage_type = self.last_damage_type.take();
         self.answer_the_blow(&mut res);
+        for t in std::mem::take(&mut self.stopped) {
+            let stopped = self.mark(t, INTERRUPTED_STATUS);
+            res.effects.push(stopped);
+        }
         res
     }
 
@@ -5860,6 +5915,15 @@ impl Battle {
         // grant, so four heroes on one hide extend it and never hand over a turn.
         for (t, crit, flag, dmg) in landed.iter().copied() {
             if t == actor_i {
+                continue;
+            }
+            if self.fighters[t].channel.is_some() {
+                self.strain(t, dmg, crit);
+                continue;
+            }
+            let cut = self.cut_off(actor_i, t);
+            if !cut.is_empty() {
+                res.effects.extend(cut);
                 continue;
             }
             let fx = if crit {
@@ -5950,6 +6014,63 @@ impl Battle {
             fx.push(self.mark(target_i, "staggered"));
         }
         fx
+    }
+
+    /// A blow on something winding up. A crit stops it, and so does enough damage. A boss is
+    /// only stopped by a knock: a party's ordinary swinging would do it without meaning to.
+    fn strain(&mut self, t: usize, dmg: i32, crit: bool) {
+        let need = (self.fighters[t].max_hp as f64 * self.windup_break_fraction).max(1.0);
+        let steady = self.fighters[t].gauge_guard_turns > 0 || !self.fighters[t].boss_kind.is_empty();
+        let Some(w) = self.fighters[t].channel.as_mut() else { return };
+        if steady {
+            return;
+        }
+        w.taken = w.taken.saturating_add(dmg);
+        let share = w.taken as f64 / need;
+        w.broken_pct = (share * 100.0).min(99.0) as u8;
+        if crit || share >= 1.0 {
+            self.interrupt(t);
+        }
+    }
+
+    /// Stop a wind-up dead. It arms the same guard a knock does, so the next one it starts
+    /// gets through, and no rebuke: losing the blow is the price, and it was paid.
+    fn interrupt(&mut self, t: usize) -> bool {
+        let guard = self.gauge_guard_turns;
+        let f = &mut self.fighters[t];
+        if !f.alive || f.channel.is_none() || f.gauge_guard_turns > 0 {
+            return false;
+        }
+        f.channel = None;
+        f.gauge = 0.0;
+        f.staggered = true;
+        f.gauge_guard_turns = guard;
+        if !f.statuses.iter().any(|s| s == GAUGE_GUARD_STATUS) {
+            f.statuses.push(GAUGE_GUARD_STATUS.to_string());
+        }
+        self.stopped.push(t);
+        true
+    }
+
+    /// A hero's blow on a creature about to act sends it back down the track. Once a turn,
+    /// which is what keeps four heroes from holding one creature there for good. Never a boss: any
+    /// party would then do better swinging than answering what the boss asks of it.
+    fn cut_off(&mut self, by: usize, t: usize) -> Vec<ResolvedEffect> {
+        let theirs = self.fighters[t].kind != CombatantKind::Player && self.fighters[t].boss_kind.is_empty();
+        if self.fighters[by].kind != CombatantKind::Player || !theirs {
+            return Vec::new();
+        }
+        let f = &mut self.fighters[t];
+        if !f.alive || f.cut_off || f.gauge < self.cut_off_from || f.gauge >= 1.0 {
+            return Vec::new();
+        }
+        f.cut_off = true;
+        f.gauge -= self.cut_off_gauge_loss;
+        f.flinch_guard_until = self.tick_count + self.flinch_guard_ticks;
+        let until = self.tick_count + self.recoil_ticks;
+        f.timed_statuses.retain(|(n, _)| n != RECOIL_STATUS);
+        f.timed_statuses.push((RECOIL_STATUS.to_string(), until));
+        vec![self.mark(t, CUT_OFF_STATUS), self.mark(t, RECOIL_STATUS)]
     }
 
     /// How many ticks this fighter needs to fill `share` of its gauge from empty, at its own
@@ -6308,6 +6429,9 @@ impl Battle {
         if self.fighters[target_i].gauge_guard_turns > 0 {
             return false;
         }
+        if self.fighters[target_i].channel.is_some() {
+            return self.interrupt(target_i);
+        }
         let before = self.fighters[target_i].gauge;
         self.fighters[target_i].gauge = match amount {
             None => 0.0,
@@ -6469,7 +6593,9 @@ impl Battle {
                 self.fighters[target_i].ward
             };
             let floor = (raw as f64) * self.damage_floor_fraction;
-            (((raw - shield) as f64).max(floor).round() as i32).max(self.min_damage)
+            let past = ((raw - shield) as f64).max(floor);
+            let guard = if self.fighters[target_i].defending { 1.0 - self.defend_reduction } else { 1.0 };
+            ((past * guard).round() as i32).max(self.min_damage)
         };
         // **A SPELL CAN CRIT.** Crits used to exist only inside `resolve_attack`, so the
         // entire ability half of the game — every hero skill, every creature ability, every
@@ -6888,6 +7014,7 @@ impl Battle {
         self.fighters[i].snared_turns = self.fighters[i].snared_turns.saturating_sub(1);
         // Acting is proof the hold lapsed, so nothing can be carried into the next charge.
         self.fighters[i].stagger_hold_until = 0;
+        self.fighters[i].cut_off = false;
         self.fighters[i].gauge = 0.0;
         self.fighters[i].awaiting = false;
     }

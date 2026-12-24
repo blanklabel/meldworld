@@ -269,6 +269,12 @@ pub(crate) fn fading_held() -> Option<f32> {
     std::env::var("MELD_FADING").ok()?.split_once(':')?.1.parse().ok()
 }
 
+/// `MELD_WINDUP=1`: in the battle mockup, one creature is winding up and the other is about
+/// to act, so `MELD_AIM=attack|skill` shows what a blow would do to each.
+pub(crate) fn windup_flag() -> bool {
+    std::env::var("MELD_WINDUP").is_ok()
+}
+
 /// Open the battle mockup with an order already being AIMED, so the targeting orbs can be
 /// looked at: `MELD_AIM=attack|skill|heal`.
 ///

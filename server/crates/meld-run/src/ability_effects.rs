@@ -92,6 +92,33 @@ pub fn adrenaline_cost(key: &str, balance: &Balance) -> Option<i32> {
     }
 }
 
+/// The share of a turn `key` takes off each creature it hits, 1.0 for all of it. Anything
+/// here also stops a wind-up.
+pub fn knock(key: &str, balance: &Balance) -> Option<f64> {
+    let (b, sm, kp) = (&balance.battle, &balance.smithwright, &balance.keeper);
+    match key {
+        "misdirection" => Some(b.explorer_read_ground_drain),
+        "snare" => Some(b.explorer_snare_drain),
+        "pin_the_prey" => Some(b.pin_the_prey_drain),
+        "temporal_anchor" => Some(b.psyker_anchor_gauge_drain),
+        "dominate_mind" | "holy_censure" | "hallowed_ground" => Some(1.0),
+        "ransack" => Some(b.shifter_ransack_drain),
+        "grand_larceny" => Some(b.shifter_larceny_drain),
+        "steal" => Some(b.shifter_steal_drain),
+        "mug" => Some(b.shifter_mug_drain),
+        "silvered_strike" | "eradication" => Some(b.phoenix_guard_swell_drain),
+        "hammer_fall" => Some(sm.hammer_gauge_drain),
+        "thornlash" => Some(kp.thornlash_gauge_drain),
+        "root_snare" => Some(kp.root_snare_gauge_drain),
+        "thorn_grove" => Some(kp.thorn_grove_gauge_drain),
+        "swell_step" => Some(b.iron_hull_swell_drain),
+        "kinetic_shock" => Some(1.0),
+        "resonant_wake" => Some(b.iron_hull_wake_drain),
+        "grand_cataclysm" => Some(b.rift_knight_cataclysm_drain),
+        _ => None,
+    }
+}
+
 /// The one-line magnitude for `key`, empty for anything outside the registry
 /// (Attack, Defend, Item). Keys are [`meld_proto::skills`] keys.
 pub fn effect_line(key: &str, balance: &Balance) -> String {
@@ -370,6 +397,7 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
                 trim(b.phoenix_guard_eradication_mult + b.phoenix_guard_eradication_missing_bonus)
             ),
             undead(balance),
+            turn(b.phoenix_guard_swell_drain),
         ]),
 
         // ---- Smithwright

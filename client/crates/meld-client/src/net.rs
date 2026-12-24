@@ -776,6 +776,8 @@ pub enum ServerMsg {
         /// grey out a skill the active hero can't currently afford instead of letting
         /// it submit and stall the hero for a turn it can never resolve.
         ability_costs: Vec<(String, i32)>,
+        ability_knocks: Vec<(String, f32)>,
+        cut_off: (f32, f32),
     },
     /// The caller's earned overworld class perks (avatar glow, minimap, intel).
     Perks { perks: PerksLine },
@@ -890,6 +892,8 @@ pub enum ServerMsg {
     Telegraph {
         combatant_id: String,
         text: String,
+        lands_in: f32,
+        target: Option<String>,
     },
     /// A second party merged into the battle (raid merge) — add their combatants.
     CombatantsJoined { combatants: Vec<CombatantView> },
@@ -3238,12 +3242,21 @@ impl Inner {
                             .collect()
                     })
                     .unwrap_or_default();
+                let ability_knocks = raw.payload["abilities"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| Some((a["key"].as_str()?.to_string(), a["knock"].as_f64()? as f32)))
+                    .collect();
+                let cut = |i: usize| raw.payload["cut_off"][i].as_f64().unwrap_or(0.0) as f32;
                 self.out.push_back(ServerMsg::Party {
                     heroes,
                     synergies,
                     combos,
                     abilities,
                     ability_costs,
+                    ability_knocks,
+                    cut_off: (cut(0), cut(1)),
                 });
             }
             "run.perks" => {
@@ -3515,6 +3528,8 @@ impl Inner {
                     self.out.push_back(ServerMsg::Telegraph {
                         combatant_id: t.combatant_id,
                         text: t.callout_text,
+                        lands_in: t.lands_in_ms as f32 / 1000.0,
+                        target: t.target_id,
                     });
                 }
             }

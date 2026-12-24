@@ -55,11 +55,11 @@ const PANEL_PAD: f32 = 7.0;
 /// The bar's track, in pixels. Fixed rather than a percentage: an icon's position along it
 /// is a pixel offset written every frame, and a track that re-measured with the window
 /// would need every one of them recomputed on resize anyway.
-const TRACK_W: f32 = 660.0;
+pub(crate) const TRACK_W: f32 = 660.0;
 /// One little sprite, square.
-const ICON: f32 = 30.0;
+pub(crate) const ICON: f32 = 30.0;
 /// How far an icon sits below the top of its own lane.
-const ICON_INSET: f32 = 3.0;
+pub(crate) const ICON_INSET: f32 = 3.0;
 /// A lane's height: an icon, the gap it sits in, and the room its bounce needs above it —
 /// DERIVED rather than picked, because a third lane turned "40 looks about right" into a
 /// one-pixel overlap where a bouncing icon clipped into the rail above it
@@ -70,7 +70,7 @@ const LANE_H: f32 = ICON + ICON_INSET + BOUNCE_PX;
 /// so the icon is a centre crop rather than the whole square — otherwise the figure floats
 /// in a box of nothing at half the size the slot allows. Expressed as a zoom so it works on
 /// the 240²/256² boss sheets too.
-const SPRITE_ZOOM: f32 = 2.1;
+pub(crate) const SPRITE_ZOOM: f32 = 2.1;
 /// Sparks per charge line.
 const SPARKS: usize = 3;
 /// How fast a spark runs the length of a line, in lines per second.
@@ -164,7 +164,7 @@ impl LaneSet {
 /// of the battle screen can start below it. Asked rather than copied: the bar grows a rail
 /// when allies turn up.
 pub(crate) fn bar_bottom(battle: &BattleData) -> f32 {
-    BAR_TOP + lane_set(battle).height() + PANEL_PAD * 2.0
+    BAR_TOP + lane_set(battle).height() + PANEL_PAD * 2.0 + crate::turn_preview::plates_height(battle)
 }
 
 /// The rails this battle needs: an ally lane only when somebody else's heroes are here.
@@ -487,7 +487,7 @@ pub(crate) struct TurnIcon {
 /// The sprite inside a [`TurnIcon`].
 #[derive(Component)]
 pub(crate) struct TurnFace {
-    id: String,
+    pub(crate) id: String,
 }
 
 /// A fading fighter's sprite beats red. In steps, so a still frame writes nothing.
@@ -537,6 +537,8 @@ pub(crate) struct TurnBarView {
     /// however many ticks the status rides for.
     pub(crate) hit: HashMap<String, f32>,
     pub(crate) was_hit: std::collections::HashSet<String>,
+    /// Where each icon was drawn this frame.
+    pub(crate) drawn: HashMap<String, f32>,
     /// The cast the current node tree was built for.
     pub(crate) key: u64,
 }
@@ -603,6 +605,11 @@ pub(crate) fn glide(shown: f32, target: f32, dt: f32) -> f32 {
     if target < shown - 0.5 {
         return target;
     }
+    slide(shown, target, dt)
+}
+
+/// Knocked back, however far, is seen to travel.
+fn slide(shown: f32, target: f32, dt: f32) -> f32 {
     shown + (target - shown) * (1.0 - (-GLIDE * dt).exp())
 }
 
@@ -766,6 +773,7 @@ pub(crate) fn rebuild_turn_bar(
                         ..default()
                     })
                     .with_children(|lane| {
+                        crate::turn_preview::spawn_zone(lane);
                         // ⚠️ **NO EMPTY RAIL UNDER A LANE.** The first cut drew a faint
                         // full-width line per lane for the charge lines to run along, which
                         // put four unfilled lines across the panel on top of the filled ones
@@ -949,6 +957,7 @@ pub(crate) fn rebuild_turn_bar(
                                 },
                             ));
                         }
+                        crate::turn_preview::spawn_preview(lane, set.height());
                     });
             });
         });
@@ -1003,8 +1012,11 @@ pub(crate) fn animate_turn_bar(
     // Ease every gauge first, so all four queries below read one consistent set of numbers.
     for c in bar_cast(&battle) {
         let target = c.gauge.clamp(0.0, 1.0) as f32;
+        // A wind-up is a turn being spent, so it waits at the end it reached.
+        let target = if crate::turn_preview::broken(c).is_some() { 1.0 } else { target };
         let shown = view.shown.get(&c.id).copied().unwrap_or(target);
-        view.shown.insert(c.id.clone(), glide(shown, target, dt));
+        let next = if view.hit.contains_key(&c.id) { slide(shown, target, dt) } else { glide(shown, target, dt) };
+        view.shown.insert(c.id.clone(), next);
     }
     // **ONE PUNCH PER KNOCK.** `recoil` rides the wire for several ticks, so the impact is
     // started on its RISING edge and aged locally — keyed off the status being newly present
@@ -1012,7 +1024,7 @@ pub(crate) fn animate_turn_bar(
     let knocked: std::collections::HashSet<String> = battle
         .combatants
         .iter()
-        .filter(|c| c.statuses.iter().any(|s| s == "recoil"))
+        .filter(|c| c.statuses.iter().any(|s| s == "recoil") || battle.stopped.contains(&c.id))
         .map(|c| c.id.clone())
         .collect();
     for id in &knocked {
@@ -1261,6 +1273,7 @@ pub(crate) fn animate_turn_bar(
             bg.0 = glass::EDGE.with_alpha(a);
         }
     }
+    view.drawn = display_x;
 }
 
 /// Write a pixel value only if it actually moved (see [`animate_turn_bar`]'s note).

@@ -241,6 +241,17 @@ A surrounded fighter wears `surrounded` in `statuses`. On screen, a back-row fig
 
 ---
 
+## Wind-ups and cutting in (DG-67)
+
+1. Every ordinary creature knows one heavy single-target blow from level 1, and always winds it up. A wind-up lasts at least `windup_ticks_min` (3 s) whatever the ability says, names its target when it starts, and hits that target if they are still standing and on the field. While it is in the air the creature's gauge does not fill.
+2. A wind-up is **stopped** by a skill that knocks a turn back, by a critical hit, or by damage adding up to `windup_break_fraction` of the creature's max HP while it is in the air. Only a knock stops a boss. The blow is lost with its cooldown spent, the creature starts from an empty gauge, and it is staggered until it acts. It earns no rebuke.
+3. A stopped creature has the same guard as a knocked one (`gauge_guard_turns`), so its next wind-up cannot be stopped.
+4. A guarding hero takes `defend_damage_reduction` off abilities as well as basic attacks.
+5. A hero's blow on a creature at or past `cut_off_from` of its gauge, whose turn has not arrived, takes `cut_off_gauge_loss` off it. This happens once per turn of that creature's own. Creatures cannot do it to heroes, and nobody can do it to a boss: a party would do better swinging than answering its trial.
+6. On the wire: `winding:<pct>` while winding up, where the number is how close its damage is to stopping it; `gauge_guard` while it cannot be stopped; `cut_off` once it has been held back this turn. A blow that did either carries the effect status `interrupted` or `cut_off`.
+
+---
+
 ## Invariants
 
 1. **Server authority:** every gauge value, damage number, status application, flee roll, loot roll, and XP award is computed server-side; clients submit intents and render results.

@@ -83,6 +83,7 @@ mod screens; // Join, co-op Lobby, Ended summary
 mod trapped_room;
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
+mod turn_preview; // what the blow being aimed, and the ones being wound up, will do to it
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
 mod warm; // a delve's pipelines, built at launch instead of on first sight
@@ -1212,6 +1213,15 @@ fn main() {
                 .after(battle_camera)
                 .run_if(in_state(Screen::Battle)),
         )
+        .add_systems(
+            Update,
+            (
+                turn_preview::tick_windups.before(turn_order::animate_turn_bar),
+                turn_preview::drive_preview.after(turn_order::animate_turn_bar),
+                turn_preview::drive_plates,
+            )
+                .run_if(in_state(Screen::Battle)),
+        )
         // Onboarding: the guided [T]-dive's first-fight command-menu walkthrough.
         // A separate call rather than folded into the Battle tuple above, which is
         // already nested once to stay under Bevy's arity cap.
@@ -1758,12 +1768,20 @@ struct PartyRoster {
     /// Ability key → Adrenaline cost, Hunter skills only. What the battle menu gates
     /// a row's `enabled` on — see `skill_entries`.
     ability_costs: HashMap<String, i32>,
+    /// Ability key to the share of a turn it takes, for the ones that do.
+    ability_knocks: HashMap<String, f32>,
+    /// How far along a creature has to be for any blow to send it back, and by how much.
+    cut_off: (f32, f32),
 }
 
 impl PartyRoster {
     /// The magnitudes for `key`, or empty until the server has sent a roster.
     fn effect(&self, key: &str) -> &str {
         self.ability_effects.get(key).map(String::as_str).unwrap_or("")
+    }
+
+    fn knock(&self, key: &str) -> Option<f32> {
+        self.ability_knocks.get(key).copied()
     }
 
     /// `key`'s Adrenaline cost, if it has one (Hunter skills only).
@@ -1994,6 +2012,9 @@ struct BattleData {
     /// exact special-ability clip (backstab vs frenzy, …) to play.
     last_skill: HashMap<String, String>,
     trial_news: Vec<trial_feed::Said>,
+    windups: Vec<turn_preview::WindupView>,
+    /// Creatures whose last wind-up was stopped, until they next do something.
+    stopped: HashSet<String>,
     /// The room it is fought in, if that room strikes everyone (DG-55), and how often it has.
     room: Option<&'static meld_proto::rooms::RoomDef>,
     room_beats: u32,
