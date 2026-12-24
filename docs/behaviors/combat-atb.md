@@ -80,6 +80,9 @@ changes no rule and delays no turn.
 - **The Psyker's body plays the spell too.** Casting or reinforcing one plays that spell's own
   animation; an aspect plays the one it deepens. A spell with no animation of its own, a hold and a
   revoke play the basic attack.
+- **An ability with no animation borrows one.** An upgrade plays the ability it replaces. Any other
+  blow plays the basic attack, and any other help plays the first help its class has art for, or
+  nothing if it has none: a body never swings to heal.
 - `MELD_BATTLE=1 MELD_ABILITY=<key>`, `<key>@<seconds>` or `all` shows them.
   `MELD_FEEL="ability_scene=0.5"` draws half of each, and 0 none.
 
