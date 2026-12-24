@@ -10535,7 +10535,7 @@ impl Arena {
 
         let heading = {
             let m = (nx * nx + ny * ny).sqrt();
-            (m > 1e-6).then(|| (nx / m, ny / m))
+            (m > 1e-6).then_some((nx / m, ny / m))
         };
         let a = self.avatar_mut(player_id)?;
         a.position = dest;

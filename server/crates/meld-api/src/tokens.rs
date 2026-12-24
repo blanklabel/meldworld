@@ -89,29 +89,6 @@ impl Sessions {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ticket_is_single_use() {
-        let t = Tickets::new(60_000);
-        let pid = Uuid::now_v7();
-        let ticket = t.mint(pid);
-        assert_eq!(t.consume(&ticket), Some(pid));
-        assert_eq!(t.consume(&ticket), None, "second use must fail");
-    }
-
-    #[test]
-    fn session_resolves_until_expiry() {
-        let s = Sessions::new();
-        let pid = Uuid::now_v7();
-        let tok = s.mint(pid, 86_400);
-        assert_eq!(s.resolve(&tok), Some(pid));
-        assert_eq!(s.resolve("mw-sess-nope"), None);
-    }
-}
-
 /// **WHO IS IN WHICH WORLD, FOR THE BROWSER** (`SC-9`).
 ///
 /// The game loop owns every world and nothing else may touch them (CANON §S), but the
@@ -189,5 +166,28 @@ impl GearDirty {
     pub fn drain(&self) -> Vec<String> {
         let mut g = self.inner.lock().unwrap();
         g.drain().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticket_is_single_use() {
+        let t = Tickets::new(60_000);
+        let pid = Uuid::now_v7();
+        let ticket = t.mint(pid);
+        assert_eq!(t.consume(&ticket), Some(pid));
+        assert_eq!(t.consume(&ticket), None, "second use must fail");
+    }
+
+    #[test]
+    fn session_resolves_until_expiry() {
+        let s = Sessions::new();
+        let pid = Uuid::now_v7();
+        let tok = s.mint(pid, 86_400);
+        assert_eq!(s.resolve(&tok), Some(pid));
+        assert_eq!(s.resolve("mw-sess-nope"), None);
     }
 }

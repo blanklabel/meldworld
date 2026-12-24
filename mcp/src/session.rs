@@ -604,7 +604,7 @@ fn heading_for(s: &State, steer: &Steer) -> Option<(f64, f64)> {
         Steer::At(x, y) => {
             let (dx, dy) = (x - s.pos.0, y - s.pos.1);
             let d = (dx * dx + dy * dy).sqrt();
-            (d > 0.3).then(|| (dx / d, dy / d))
+            (d > 0.3).then_some((dx / d, dy / d))
         }
         Steer::Toward(id) => {
             // A target that has left the snapshot is a target that has been fought, felled

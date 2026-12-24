@@ -1416,23 +1416,27 @@ re-snapshots the equipment as the price of fixing a typo — and remembering a k
 wearing is the whole reason a loadout stores gear. It is its own endpoint, and it refuses a
 name already in use rather than silently eating the other saved party.
 
-**Town has a nav, not just a plaza.** Every district is a chip in a frosted travel column
-(1/6 width, same as the menu's nav): click it or press its number to go there, and the one
-you are standing in reads as selected so the column doubles as "where am I". Walking still
-works — travel just lands you inside the district's radius so `[E]` behaves identically.
-`TRAVEL_KEYS` is held against `CITY_DISTRICTS` by a test, because the column advertises its
-keys and a district past the end of that list would silently have none (it already did).
+**The town is one mesh made of one picture** (`DG-66`, [`town.rs`](client/crates/meld-client/src/town.rs)).
+`client/scripts/make_town_tiles.py` draws the tiles and `town::plan` lays every street, house and
+district out of them, so the whole place is one draw and at the sprites' own grain. A new building
+is a function there, not a model. `plan` also says where a body cannot stand
+(`Town::blocks`), and its tests hold what is easy to break by moving something: every district can
+be walked to, nobody stands in a wall, and travelling never leaves you behind a building as the
+camera sees it. Street lights cast no shadows: four that did made the town unplayable. It is
+always the last of the light there (`world_render::TOWN_HOUR`).
+
+**Town has ONE menu, and it is a line for each thing.** The list of districts, what you have
+banked, and the few things that need no walk (Delve, Gear, Co-op, Exit) are one slim panel in the
+corner. Click a district or press its number to go there; the one you are in reads as selected.
+Walking works the same way: travel lands you inside the district's radius, so `[E]` behaves
+identically. `TRAVEL_KEYS` is held against `CITY_DISTRICTS` by a test, because the list advertises
+its keys and a district past the end of them would silently have none.
 
 **A district's name is fiction; the player still has to be told what the room is for.**
-"The Drill Yard" and "The Vault-Deep" are canon (§G) and stay, but nothing on screen said
-that one is where you pick your party and the other is where your gear lives — so town
-read as seven pretty doors. Every `District` now carries a plain-language **`purpose`**
-alongside its label, and the two always travel together: the nav chip shows the name with
-the purpose under it, the walk-up prompt is `name - purpose  [E] <verb>`
-(`district_prompt`), and every counter carries a `subtitle` under its title so a room
-explains itself the moment it opens. Tests hold both halves — a purpose is required, must
-be short enough for the 1/6 column, and must read as a phrase rather than a title —
-because a new district shipping with no purpose is a new district that reads as scenery.
+"The Drill Yard" and "The Vault-Deep" are canon (§G) and stay, so every `District` also carries a
+`kind`, the word or two at the end of its line in the menu, and a **`purpose`**, a short phrase.
+The walk-up prompt is `name - purpose  [E] <verb>` (`district_prompt`), and every counter carries
+a `subtitle` under its title.
 
 **The three-column convention.** ⚠️ **IT FIXES THE HORIZONTAL AXIS AND, UNTIL `PT-7`, LEFT
 THE VERTICAL ONE FREE — WHICH IS THE SAME BUG.** A cascade screen centres its columns row,
