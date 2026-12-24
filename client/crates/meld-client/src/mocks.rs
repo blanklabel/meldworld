@@ -79,7 +79,7 @@ pub(crate) fn mock_battle_setup(
         return;
     }
     if let Some(theme) = crate::flags::arena_flag() {
-        *scene = crate::world_render::DungeonSceneRes { active: true, delve: true, theme, ..default() };
+        *scene = crate::world_render::DungeonSceneRes { active: true, delve: true, theme, goal: crate::flags::goal_flag(), ..default() };
         crate::world_render::set_ground_flat(true);
     }
     if let Some((room, _)) = crate::flags::room_flag() {
