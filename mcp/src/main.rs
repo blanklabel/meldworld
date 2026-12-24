@@ -956,7 +956,7 @@ fn next_waypoint(st: &session::State) -> Option<(f64, f64)> {
         })?;
     let (dx, dy) = (wx - here.0, wy - here.1);
     let len = (dx * dx + dy * dy).sqrt();
-    (len > 1e-6).then(|| (dx / len, dy / len))
+    (len > 1e-6).then_some((dx / len, dy / len))
 }
 
 /// March outward, fighting what gets in the way, and report the ARC.

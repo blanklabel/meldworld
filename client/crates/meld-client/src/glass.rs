@@ -280,6 +280,23 @@ pub fn row_chip(on: bool) -> impl Bundle {
     )
 }
 
+/// One line of a list that has no room to spare: a name at the left and a word at the right.
+pub fn slim_row(on: bool) -> impl Bundle {
+    let rest = if on { CHIP_ON } else { Color::NONE };
+    (
+        Node {
+            border_radius: BorderRadius::all(Val::Px(4.0)),
+            width: Val::Percent(100.0),
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+            ..default()
+        },
+        BackgroundColor(rest),
+        ChipBase { rest, warn: false },
+    )
+}
+
 /// Chip fills. Public because interaction systems repaint them in place (mutating
 /// `BackgroundColor` on hover) rather than respawning the chip.
 ///

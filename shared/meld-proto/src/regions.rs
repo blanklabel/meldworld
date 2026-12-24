@@ -564,6 +564,55 @@ impl Regions {
     }
 }
 
+/// What a client needs to draw the decomposition: the grid, the gate that decides which
+/// themes a cell may draw, and the width the ground fades a boundary over.
+///
+/// The gate rides here for the same reason the coast constants ride in the ground uniform:
+/// the shader computes a cell's biome itself, so a shader that has not been told the gate
+/// paints a theme the server does not spawn. It is `[biome_gate]`, which is balance, and the
+/// client has no `balance.toml`.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct Regions {
+    pub grid: Grid,
+    /// `[biome_gate]` in [`BIOMES`] order.
+    pub gate: Vec<f32>,
+    /// World units the ground cross-fades across a cell boundary.
+    pub blend: f32,
+    /// **DEV/QA: the biome every cell is forced to** (`MELD_BIOME`), as an index into
+    /// [`BIOMES`], or `-1` in normal play.
+    ///
+    /// ⚠️ It has to cross the wire because the client DERIVES a cell's biome now rather than
+    /// being told it. The server honours the override when it spawns creatures and scatters
+    /// props; a client that has not been told paints the decomposition's own answer, and the
+    /// result was ashfall lava rocks strewn across green ground the HUD called Mire. Same
+    /// class of mismatch the per-section biome LUT was originally built to fix, one layer up.
+    #[serde(default = "no_force")]
+    pub force: i32,
+    /// **Cells a Shift has repainted** — see [`Repaints`]. Empty in a world nothing has
+    /// Shifted yet, which is why the derivation stays a pure function of the seed until
+    /// something actually happens to it.
+    #[serde(default)]
+    pub repaints: Repaints,
+}
+
+fn no_force() -> i32 {
+    -1
+}
+
+impl Default for Regions {
+    /// A decomposition with no ring step is the "there is no world here" state the menus and
+    /// the city render against, and the ground shader tests `ring_step <= 0` for exactly it.
+    fn default() -> Self {
+        Regions {
+            grid: Grid { arc_half: 0.0, ring_step: 0.0, cell_width: 250.0, warp: 0.0, seed: 0 },
+            gate: vec![0.0; BIOMES.len()],
+            blend: 26.0,
+            force: -1,
+            repaints: Repaints::default(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Every biome is authored, and no two share a colour. A theme that fell through to the
@@ -1156,55 +1205,6 @@ mod tests {
         }
         for (i, s) in seen.iter().enumerate() {
             assert!(*s, "{} never appears anywhere in the world", BIOMES[i]);
-        }
-    }
-}
-
-/// What a client needs to draw the decomposition: the grid, the gate that decides which
-/// themes a cell may draw, and the width the ground fades a boundary over.
-///
-/// The gate rides here for the same reason the coast constants ride in the ground uniform:
-/// the shader computes a cell's biome itself, so a shader that has not been told the gate
-/// paints a theme the server does not spawn. It is `[biome_gate]`, which is balance, and the
-/// client has no `balance.toml`.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
-pub struct Regions {
-    pub grid: Grid,
-    /// `[biome_gate]` in [`BIOMES`] order.
-    pub gate: Vec<f32>,
-    /// World units the ground cross-fades across a cell boundary.
-    pub blend: f32,
-    /// **DEV/QA: the biome every cell is forced to** (`MELD_BIOME`), as an index into
-    /// [`BIOMES`], or `-1` in normal play.
-    ///
-    /// ⚠️ It has to cross the wire because the client DERIVES a cell's biome now rather than
-    /// being told it. The server honours the override when it spawns creatures and scatters
-    /// props; a client that has not been told paints the decomposition's own answer, and the
-    /// result was ashfall lava rocks strewn across green ground the HUD called Mire. Same
-    /// class of mismatch the per-section biome LUT was originally built to fix, one layer up.
-    #[serde(default = "no_force")]
-    pub force: i32,
-    /// **Cells a Shift has repainted** — see [`Repaints`]. Empty in a world nothing has
-    /// Shifted yet, which is why the derivation stays a pure function of the seed until
-    /// something actually happens to it.
-    #[serde(default)]
-    pub repaints: Repaints,
-}
-
-fn no_force() -> i32 {
-    -1
-}
-
-impl Default for Regions {
-    /// A decomposition with no ring step is the "there is no world here" state the menus and
-    /// the city render against, and the ground shader tests `ring_step <= 0` for exactly it.
-    fn default() -> Self {
-        Regions {
-            grid: Grid { arc_half: 0.0, ring_step: 0.0, cell_width: 250.0, warp: 0.0, seed: 0 },
-            gate: vec![0.0; BIOMES.len()],
-            blend: 26.0,
-            force: -1,
-            repaints: Repaints::default(),
         }
     }
 }

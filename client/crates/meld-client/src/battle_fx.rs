@@ -631,236 +631,6 @@ pub(crate) fn reset_battle_fx(mut fx: ResMut<BattleFx>) {
     // and dropping it means re-uploading it at the first blow of the next battle.
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn view(id: &str, is_player: bool) -> meld_client::net::CombatantView {
-        meld_client::net::CombatantView {
-            id: id.into(),
-            name: id.into(),
-            hp: 0,
-            max_hp: 10,
-            level: 1,
-            gauge: 0.0,
-            is_player,
-            player_id: None,
-            statuses: Vec::new(),
-        }
-    }
-
-    /// **A FELLED CREATURE EARNS A BURST, AND A FALLEN HERO DOES NOT.** The arena stops
-    /// drawing a body the moment `hp > 0` goes false, so without this the thing you have
-    /// been hitting is replaced by nothing between two frames. Showering your own party in
-    /// ash for the same event reads as a loss rather than as a setback.
-    #[test]
-    fn a_felled_enemy_earns_a_burst_and_a_fallen_hero_does_not() {
-        let roster = vec![view("m1", false), view("h1", true)];
-        assert!(is_enemy_death("ko", "m1", &roster), "a felled creature drew nothing");
-        assert!(!is_enemy_death("ko", "h1", &roster), "a fallen hero showered the party in ash");
-        // …and only a KO. Every blow that merely HURT something must not fire it, or a
-        // fight is one long cloud of ash.
-        assert!(!is_enemy_death("damage", "m1", &roster));
-        assert!(!is_enemy_death("heal", "m1", &roster));
-        // A body the client has no view of yet (a reinforcement arriving mid-frame) is not
-        // assumed to be an enemy — the burst would be drawn at the origin.
-        assert!(!is_enemy_death("ko", "nobody", &roster));
-    }
-
-    /// **Every damage type draws something.** `element_of` is a total match, so the
-    /// compiler holds that every type has an entry — this pins the half it cannot: that
-    /// each entry names a kind the shader implements, and a colour bright enough for an
-    /// additive effect to be visible at all.
-    #[test]
-    fn every_damage_type_draws_something() {
-        use DamageType::*;
-        for ty in [
-            Blunt, Slash, Pierce, Water, Ice, Fire, Lightning, Wind, Earth, Poison, Infernal,
-            Celestial, Shadow, Mind, Ethereal, None,
-        ] {
-            let e = element_of(ty);
-            assert!(
-                (0.0..=12.0).contains(&e.kind),
-                "{ty:?} draws kind {} — the shader only implements 0..=12",
-                e.kind
-            );
-            assert_eq!(e.kind, e.kind.floor(), "{ty:?}'s kind is not a whole number");
-            assert!(
-                e.rgb.max_element() > 1.0,
-                "{ty:?} is dimmer than 1.0 on every channel, so an ADDITIVE effect will \
-                 not be visible against a lit arena: {:?}",
-                e.rgb
-            );
-        }
-    }
-
-    /// ⚠️ The `kind` numbers are a uniform shared with two WGSL files, so renumbering one
-    /// side draws fire where ice should be — silently, since a float is a float. Read the
-    /// shader's own constants and hold the Rust table against them.
-    #[test]
-    fn the_kind_numbers_match_the_shader() {
-        let src = include_str!("../assets/shaders/ability_fx.wesl");
-        let want = [
-            ("KIND_PHYSICAL", DamageType::Slash),
-            ("KIND_FIRE", DamageType::Fire),
-            ("KIND_ICE", DamageType::Ice),
-            ("KIND_LIGHTNING", DamageType::Lightning),
-            ("KIND_WATER", DamageType::Water),
-            ("KIND_WIND", DamageType::Wind),
-            ("KIND_EARTH", DamageType::Earth),
-            ("KIND_MIND", DamageType::Mind),
-            ("KIND_POISON", DamageType::Poison),
-            ("KIND_HOLY", DamageType::Celestial),
-            ("KIND_SHADOW", DamageType::Shadow),
-            // The three weapon marks. A cut, a punch and a chevron are three shapes, so
-            // they are three kinds — and the shader branches on the NUMBER, which means a
-            // renumber on one side draws a hammer blow as a spear thrust, silently.
-            ("KIND_BLUNT", DamageType::Blunt),
-            ("KIND_PIERCE", DamageType::Pierce),
-        ];
-        for (name, ty) in want {
-            let line = src
-                .lines()
-                .find(|l| l.trim_start().starts_with(&format!("const {name}:")))
-                .unwrap_or_else(|| {
-                    panic!(
-                        "ability_fx.wesl has no `{name}` — the Rust table names a kind the \
-                         shader does not implement"
-                    )
-                });
-            let n: f32 = line
-                .split('=')
-                .nth(1)
-                .and_then(|v| v.trim().trim_end_matches(';').parse().ok())
-                .unwrap_or_else(|| panic!("could not read a number out of `{line}`"));
-            assert_eq!(
-                element_of(ty).kind,
-                n,
-                "{ty:?} maps to kind {} in Rust and `{name}` is {n} in the shader",
-                element_of(ty).kind
-            );
-        }
-    }
-
-    /// A heal or a pure buff must not throw an impact — a burst over a mended ally reads
-    /// as the healer attacking them.
-    #[test]
-    fn a_cast_that_damaged_nobody_draws_nothing() {
-        let mut fx = BattleFx::default();
-        queue_cast(&mut fx, Some(DamageType::Fire), &[], false);
-        assert!(fx.queue.is_empty(), "an effect-less action queued a burst");
-        queue_cast(&mut fx, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
-        assert_eq!(fx.queue.len(), 1);
-    }
-
-    /// The wash is for a blow that took the field, not for a sword. Three bodies is the
-    /// bar: a two-target hit is a cleave, and a wash on every one of those is a strobe.
-    #[test]
-    fn only_a_wide_blow_washes_the_screen() {
-        let hit = |n: usize| {
-            let mut fx = BattleFx::default();
-            let hits: Vec<(String, i32, i32)> =
-                (0..n).map(|i| (format!("t{i}"), 10, 100)).collect();
-            queue_cast(&mut fx, Some(DamageType::Fire), &hits, false);
-            fx.queue[0].wide
-        };
-        assert!(!hit(1), "a single-target hit washed the screen");
-        assert!(!hit(2), "a two-target cleave washed the screen");
-        assert!(hit(3), "an all-enemy blast did not wash the screen");
-    }
-
-    /// Power is the WORST single hit as a share of that target's own pool, never the sum.
-    /// Summed, a chip landing on five bodies would out-rank a hit that nearly killed one,
-    /// and the screen would shout loudest at the least dangerous thing in the fight.
-    #[test]
-    fn a_wide_chip_is_not_a_big_hit() {
-        let mut fx = BattleFx::default();
-        queue_cast(
-            &mut fx,
-            Some(DamageType::Fire),
-            &[("a".into(), 5, 100), ("b".into(), 5, 100), ("c".into(), 5, 100)],
-            false,
-        );
-        let chip = fx.queue[0].power;
-        let mut fx2 = BattleFx::default();
-        queue_cast(&mut fx2, Some(DamageType::Fire), &[("a".into(), 80, 100)], false);
-        assert!(
-            fx2.queue[0].power > chip,
-            "a chip on three bodies ({chip}) out-ranked a hit that took 80% of one"
-        );
-    }
-
-    /// Two casts on one frame must not be the same cast — an ice burst and a fire burst
-    /// sharing a seed are two identical noise fields, which reads as a rendering glitch.
-    #[test]
-    fn two_casts_in_a_frame_do_not_share_a_seed() {
-        let mut fx = BattleFx::default();
-        let a = fx.next_seed();
-        let b = fx.next_seed();
-        assert_ne!(a, b);
-    }
-
-    /// **CARE GETS ITS OWN SHAPE.** A mend draws — drawing nothing left the most common
-    /// friendly action in the game with no visual on its target at all — but it draws the
-    /// holy COLUMN rather than an impact shape, quieter than a blow, and it never shakes
-    /// the camera. It washes the screen only when it reached three or more bodies, the same
-    /// bar a blow answers to.
-    #[test]
-    fn a_mend_draws_care_rather_than_an_impact() {
-        let mut fx = BattleFx::default();
-        queue_mend(&mut fx, &[]);
-        assert!(fx.queue.is_empty(), "mending nobody drew something");
-
-        queue_mend(&mut fx, &["a".into()]);
-        let one = fx.queue.pop().expect("a single mend drew nothing at all");
-        assert_eq!(one.targets.len(), 1, "a mend did not reach its target");
-        assert!(!one.wide, "a single heal washed the screen");
-        assert_eq!(fx.shake, 0.0, "care shook the camera");
-        assert_eq!(one.element.kind, 9.0, "a mend drew an impact shape instead of a column");
-
-        queue_mend(&mut fx, &["a".into(), "b".into(), "c".into()]);
-        assert!(fx.queue.pop().expect("no cast").wide, "a party-wide mend did not wash");
-
-        // And it must stay quieter than a blow, or the loudest thing on screen is the
-        // healer rather than whatever is trying to kill you.
-        let mut hit = BattleFx::default();
-        queue_cast(&mut hit, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
-        let blow = &hit.queue[0];
-        assert!(
-            one.power * one.strength < blow.power * blow.strength,
-            "a mend is louder than a blow that took 40% of a hero"
-        );
-        assert!(hit.shake > 0.0, "a blow did not move the camera");
-    }
-
-    /// A CRIT LOOKS LIKE ONE. The number says "CRIT!" already; if the burst does not agree
-    /// then the loudest feedback in a fight is a line of text.
-    #[test]
-    fn a_crit_hits_harder_on_screen_too() {
-        let mk = |crit: bool| {
-            let mut fx = BattleFx::default();
-            queue_cast(&mut fx, Some(DamageType::Slash), &[("a".into(), 12, 100)], crit);
-            (fx.queue[0].power, fx.shake)
-        };
-        let (plain, plain_shake) = mk(false);
-        let (crit, crit_shake) = mk(true);
-        assert!(crit > plain, "a crit drew the same burst as a graze ({crit} vs {plain})");
-        assert!(crit_shake > plain_shake, "a crit did not move the camera any harder");
-    }
-
-    /// The queue must not survive the fight it belongs to: a cast queued on the frame the
-    /// battle ended would be drawn over whichever combatant reused that id next.
-    #[test]
-    fn the_queue_does_not_outlive_the_fight() {
-        let mut fx = BattleFx::default();
-        queue_cast(&mut fx, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
-        let _ = fx.next_seed();
-        fx.queue.clear();
-        fx.seed = 0;
-        assert!(fx.queue.is_empty());
-    }
-}
-
 // ---------------------------------------------------------- death bursts ---
 
 /// **A FELLED CREATURE COMES APART.** One GPU particle burst, at the body that just fell.
@@ -1435,4 +1205,234 @@ pub(crate) fn spawn_state_fx(
     // Rebuilt rather than updated, so a combatant that left the fight stops being tracked and
     // one that comes back is treated as new.
     fx.seen = live;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(id: &str, is_player: bool) -> meld_client::net::CombatantView {
+        meld_client::net::CombatantView {
+            id: id.into(),
+            name: id.into(),
+            hp: 0,
+            max_hp: 10,
+            level: 1,
+            gauge: 0.0,
+            is_player,
+            player_id: None,
+            statuses: Vec::new(),
+        }
+    }
+
+    /// **A FELLED CREATURE EARNS A BURST, AND A FALLEN HERO DOES NOT.** The arena stops
+    /// drawing a body the moment `hp > 0` goes false, so without this the thing you have
+    /// been hitting is replaced by nothing between two frames. Showering your own party in
+    /// ash for the same event reads as a loss rather than as a setback.
+    #[test]
+    fn a_felled_enemy_earns_a_burst_and_a_fallen_hero_does_not() {
+        let roster = vec![view("m1", false), view("h1", true)];
+        assert!(is_enemy_death("ko", "m1", &roster), "a felled creature drew nothing");
+        assert!(!is_enemy_death("ko", "h1", &roster), "a fallen hero showered the party in ash");
+        // …and only a KO. Every blow that merely HURT something must not fire it, or a
+        // fight is one long cloud of ash.
+        assert!(!is_enemy_death("damage", "m1", &roster));
+        assert!(!is_enemy_death("heal", "m1", &roster));
+        // A body the client has no view of yet (a reinforcement arriving mid-frame) is not
+        // assumed to be an enemy — the burst would be drawn at the origin.
+        assert!(!is_enemy_death("ko", "nobody", &roster));
+    }
+
+    /// **Every damage type draws something.** `element_of` is a total match, so the
+    /// compiler holds that every type has an entry — this pins the half it cannot: that
+    /// each entry names a kind the shader implements, and a colour bright enough for an
+    /// additive effect to be visible at all.
+    #[test]
+    fn every_damage_type_draws_something() {
+        use DamageType::*;
+        for ty in [
+            Blunt, Slash, Pierce, Water, Ice, Fire, Lightning, Wind, Earth, Poison, Infernal,
+            Celestial, Shadow, Mind, Ethereal, None,
+        ] {
+            let e = element_of(ty);
+            assert!(
+                (0.0..=12.0).contains(&e.kind),
+                "{ty:?} draws kind {} — the shader only implements 0..=12",
+                e.kind
+            );
+            assert_eq!(e.kind, e.kind.floor(), "{ty:?}'s kind is not a whole number");
+            assert!(
+                e.rgb.max_element() > 1.0,
+                "{ty:?} is dimmer than 1.0 on every channel, so an ADDITIVE effect will \
+                 not be visible against a lit arena: {:?}",
+                e.rgb
+            );
+        }
+    }
+
+    /// ⚠️ The `kind` numbers are a uniform shared with two WGSL files, so renumbering one
+    /// side draws fire where ice should be — silently, since a float is a float. Read the
+    /// shader's own constants and hold the Rust table against them.
+    #[test]
+    fn the_kind_numbers_match_the_shader() {
+        let src = include_str!("../assets/shaders/ability_fx.wesl");
+        let want = [
+            ("KIND_PHYSICAL", DamageType::Slash),
+            ("KIND_FIRE", DamageType::Fire),
+            ("KIND_ICE", DamageType::Ice),
+            ("KIND_LIGHTNING", DamageType::Lightning),
+            ("KIND_WATER", DamageType::Water),
+            ("KIND_WIND", DamageType::Wind),
+            ("KIND_EARTH", DamageType::Earth),
+            ("KIND_MIND", DamageType::Mind),
+            ("KIND_POISON", DamageType::Poison),
+            ("KIND_HOLY", DamageType::Celestial),
+            ("KIND_SHADOW", DamageType::Shadow),
+            // The three weapon marks. A cut, a punch and a chevron are three shapes, so
+            // they are three kinds — and the shader branches on the NUMBER, which means a
+            // renumber on one side draws a hammer blow as a spear thrust, silently.
+            ("KIND_BLUNT", DamageType::Blunt),
+            ("KIND_PIERCE", DamageType::Pierce),
+        ];
+        for (name, ty) in want {
+            let line = src
+                .lines()
+                .find(|l| l.trim_start().starts_with(&format!("const {name}:")))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "ability_fx.wesl has no `{name}` — the Rust table names a kind the \
+                         shader does not implement"
+                    )
+                });
+            let n: f32 = line
+                .split('=')
+                .nth(1)
+                .and_then(|v| v.trim().trim_end_matches(';').parse().ok())
+                .unwrap_or_else(|| panic!("could not read a number out of `{line}`"));
+            assert_eq!(
+                element_of(ty).kind,
+                n,
+                "{ty:?} maps to kind {} in Rust and `{name}` is {n} in the shader",
+                element_of(ty).kind
+            );
+        }
+    }
+
+    /// A heal or a pure buff must not throw an impact — a burst over a mended ally reads
+    /// as the healer attacking them.
+    #[test]
+    fn a_cast_that_damaged_nobody_draws_nothing() {
+        let mut fx = BattleFx::default();
+        queue_cast(&mut fx, Some(DamageType::Fire), &[], false);
+        assert!(fx.queue.is_empty(), "an effect-less action queued a burst");
+        queue_cast(&mut fx, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
+        assert_eq!(fx.queue.len(), 1);
+    }
+
+    /// The wash is for a blow that took the field, not for a sword. Three bodies is the
+    /// bar: a two-target hit is a cleave, and a wash on every one of those is a strobe.
+    #[test]
+    fn only_a_wide_blow_washes_the_screen() {
+        let hit = |n: usize| {
+            let mut fx = BattleFx::default();
+            let hits: Vec<(String, i32, i32)> =
+                (0..n).map(|i| (format!("t{i}"), 10, 100)).collect();
+            queue_cast(&mut fx, Some(DamageType::Fire), &hits, false);
+            fx.queue[0].wide
+        };
+        assert!(!hit(1), "a single-target hit washed the screen");
+        assert!(!hit(2), "a two-target cleave washed the screen");
+        assert!(hit(3), "an all-enemy blast did not wash the screen");
+    }
+
+    /// Power is the WORST single hit as a share of that target's own pool, never the sum.
+    /// Summed, a chip landing on five bodies would out-rank a hit that nearly killed one,
+    /// and the screen would shout loudest at the least dangerous thing in the fight.
+    #[test]
+    fn a_wide_chip_is_not_a_big_hit() {
+        let mut fx = BattleFx::default();
+        queue_cast(
+            &mut fx,
+            Some(DamageType::Fire),
+            &[("a".into(), 5, 100), ("b".into(), 5, 100), ("c".into(), 5, 100)],
+            false,
+        );
+        let chip = fx.queue[0].power;
+        let mut fx2 = BattleFx::default();
+        queue_cast(&mut fx2, Some(DamageType::Fire), &[("a".into(), 80, 100)], false);
+        assert!(
+            fx2.queue[0].power > chip,
+            "a chip on three bodies ({chip}) out-ranked a hit that took 80% of one"
+        );
+    }
+
+    /// Two casts on one frame must not be the same cast — an ice burst and a fire burst
+    /// sharing a seed are two identical noise fields, which reads as a rendering glitch.
+    #[test]
+    fn two_casts_in_a_frame_do_not_share_a_seed() {
+        let mut fx = BattleFx::default();
+        let a = fx.next_seed();
+        let b = fx.next_seed();
+        assert_ne!(a, b);
+    }
+
+    /// **CARE GETS ITS OWN SHAPE.** A mend draws — drawing nothing left the most common
+    /// friendly action in the game with no visual on its target at all — but it draws the
+    /// holy COLUMN rather than an impact shape, quieter than a blow, and it never shakes
+    /// the camera. It washes the screen only when it reached three or more bodies, the same
+    /// bar a blow answers to.
+    #[test]
+    fn a_mend_draws_care_rather_than_an_impact() {
+        let mut fx = BattleFx::default();
+        queue_mend(&mut fx, &[]);
+        assert!(fx.queue.is_empty(), "mending nobody drew something");
+
+        queue_mend(&mut fx, &["a".into()]);
+        let one = fx.queue.pop().expect("a single mend drew nothing at all");
+        assert_eq!(one.targets.len(), 1, "a mend did not reach its target");
+        assert!(!one.wide, "a single heal washed the screen");
+        assert_eq!(fx.shake, 0.0, "care shook the camera");
+        assert_eq!(one.element.kind, 9.0, "a mend drew an impact shape instead of a column");
+
+        queue_mend(&mut fx, &["a".into(), "b".into(), "c".into()]);
+        assert!(fx.queue.pop().expect("no cast").wide, "a party-wide mend did not wash");
+
+        // And it must stay quieter than a blow, or the loudest thing on screen is the
+        // healer rather than whatever is trying to kill you.
+        let mut hit = BattleFx::default();
+        queue_cast(&mut hit, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
+        let blow = &hit.queue[0];
+        assert!(
+            one.power * one.strength < blow.power * blow.strength,
+            "a mend is louder than a blow that took 40% of a hero"
+        );
+        assert!(hit.shake > 0.0, "a blow did not move the camera");
+    }
+
+    /// A CRIT LOOKS LIKE ONE. The number says "CRIT!" already; if the burst does not agree
+    /// then the loudest feedback in a fight is a line of text.
+    #[test]
+    fn a_crit_hits_harder_on_screen_too() {
+        let mk = |crit: bool| {
+            let mut fx = BattleFx::default();
+            queue_cast(&mut fx, Some(DamageType::Slash), &[("a".into(), 12, 100)], crit);
+            (fx.queue[0].power, fx.shake)
+        };
+        let (plain, plain_shake) = mk(false);
+        let (crit, crit_shake) = mk(true);
+        assert!(crit > plain, "a crit drew the same burst as a graze ({crit} vs {plain})");
+        assert!(crit_shake > plain_shake, "a crit did not move the camera any harder");
+    }
+
+    /// The queue must not survive the fight it belongs to: a cast queued on the frame the
+    /// battle ended would be drawn over whichever combatant reused that id next.
+    #[test]
+    fn the_queue_does_not_outlive_the_fight() {
+        let mut fx = BattleFx::default();
+        queue_cast(&mut fx, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
+        let _ = fx.next_seed();
+        fx.queue.clear();
+        fx.seed = 0;
+        assert!(fx.queue.is_empty());
+    }
 }

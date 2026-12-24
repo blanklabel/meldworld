@@ -30,13 +30,12 @@
 >   (connect + park in the hub for inspection).
 > - **Walkable city (shipped on top of M0).** `Screen::City` is now a walkable HD-2D
 >   plaza, not a menu: you steer a hero avatar (WASD, camera-relative) around The Weld
->   and interact with the district you're standing in (`[E]`). Buildings/props are
->   Kenney CC0 kits — **Fantasy Town** (stalls, fountain, the Threshold arch, lanterns),
->   **Graveyard** (crypts as district buildings, gravestones, fire-baskets, dweller
->   NPCs), **Pirate** (the beached wreck + dock the city is salvaged from). Reuses the
->   overworld HD-2D machinery (camera, `CharSprite` walk animation, GLB scene loading);
->   the city is client-local (no server sim — matches the presence-only design).
->   Screenshot-verified via `?city` / `MELD_CITY`. See `assets/ATTRIBUTIONS.md`.
+>   and interact with the district you're standing in (`[E]`). It reuses the overworld
+>   HD-2D machinery (camera, `CharSprite` walk animation); the city is client-local (no
+>   server sim — matches the presence-only design). Screenshot-verified via `MELD_CITY`.
+> - **Rebuilt in `DG-66`.** The Kenney models it first stood on are gone: the streets,
+>   the houses and a building for each district are made in `town.rs` out of the tiles
+>   `client/scripts/make_town_tiles.py` draws.
 > - **Deferred to M1+:** functional Market/Forge/Bounty/Drill/Vanguard interiors (the
 >   buildings stand but only Threshold + Vault act), the town presence loop + Commons
 >   crowd (real other players), floating world-space building labels (the contextual
