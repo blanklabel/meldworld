@@ -2418,6 +2418,21 @@ circle.
 its own art gone pale, goes up as the stone comes up where it stood. A hero can be raised, so
 something has to hold its place, and raising it takes the stone away.
 
+**A WIND-UP CAN BE STOPPED, AND A CREATURE ABOUT TO ACT CAN BE SENT BACK** (`DG-67`,
+`combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1
+(`abilities::heavy_windup`) and says who it is for. A knock, a crit or enough damage stops it;
+the next one gets through. Only a knock stops a boss. Any hero's blow in the last quarter of the bar sends a creature
+back, once a turn, but never a boss. It is shown and never spelled out (owner's rule: obvious to
+look at, not told in words): `threats.rs` runs a crack across the floor to that hero while teeth
+close round their feet, breaking up as the creature is hurt and violet when it cannot be
+stopped. `turn_preview.rs` throws faces down the turn bar to where the blow being aimed would
+send its target, from numbers the server sends on `run.party`, so a skill that knocks needs an arm in
+`ability_effects::knock` (`knocks_are_what_they_say.rs` fights with each one to check).
+`MELD_BATTLE=1 MELD_WINDUP=<seconds left> MELD_AIM=attack|skill` shows it.
+
+⚠️ **ANYTHING THAT DELAYS A CREATURE NEEDS A LIMIT COUNTED IN ITS OWN TURNS.** Four heroes act
+about once a second, so a limit in ticks lets them hold one creature still for the whole fight.
+
 **A GOOD BLOW STAGGERS, AND FIVE IN A ROW BLAZE AHEAD** (`UX-15`). Three reactions hang off
 the finished resolution, in ONE place (`Battle::answer_the_blow`, called from `stamped` —
 the funnel every resolution already passes through on its way out, which is why the damage

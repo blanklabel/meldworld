@@ -717,6 +717,12 @@ pub mod battle {
         pub combatant_id: Id,
         pub callout_text: String,
         pub executes_at_tick: i64,
+        /// How long until it lands.
+        #[serde(default)]
+        pub lands_in_ms: u32,
+        /// Who it is going to hit, when it picks one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub target_id: Option<Id>,
     }
     impl Message for TelegraphStarted {
         const TYPE: &'static str = "battle.telegraph_started";
@@ -1288,6 +1294,10 @@ pub mod run {
         pub synergies: Vec<SynergyView>,
         #[serde(default)]
         pub combos: Vec<ComboView>,
+        /// How far along the track a creature has to be for any blow to send it back, and by
+        /// how much: what the turn bar needs to show where a blow would leave it.
+        #[serde(default)]
+        pub cut_off: (f64, f64),
     }
 
     /// One ability, as the battle menu and the abilities panel need it: the registry's
@@ -1302,6 +1312,9 @@ pub mod run {
         /// instead of letting the player submit it and be turn-lessly refused.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub adrenaline_cost: Option<i32>,
+        /// The share of a turn it takes off each creature it hits, 1.0 for all of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub knock: Option<f64>,
     }
 
     /// One active class-pair synergy, described for the party screen.
@@ -2637,11 +2650,12 @@ mod tests {
         let full = run::Party {
             heroes: Vec::new(),
             synergies: Vec::new(),
+            cut_off: (0.0, 0.0),
             combos: Vec::new(),
             abilities: vec![run::AbilityView {
                 key: "power_strike".into(),
                 effect: "1.75× damage · 40 of 100 Adrenaline (25 per Attack)".into(),
-                adrenaline_cost: Some(25),
+                adrenaline_cost: Some(25), knock: None,
             }],
         };
         let back: run::Party =

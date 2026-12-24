@@ -136,6 +136,54 @@ pub const AFFLICTION_MIN_LEVEL: i32 = 16;
 /// its `when` condition at selection time — the pool itself is permanent per
 /// kind across all runs.
 pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
+    let mut pool = authored_abilities(kind);
+    pool.extend(heavy_windup(kind));
+    pool
+}
+
+/// The one heavy blow every ordinary creature knows from level 1, always wound up so a party
+/// can stop it or brace for it from its first fight. Last in the pool and no rarer than the
+/// opener, so a creature's rarest ability, which is its rebuke, stays what its own kit says.
+/// Its size is measured (`delve_sim`): a party that plays the bar beats as many packs as before
+/// there were wind-ups, or more, and one that ignores it beats fewer.
+fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
+    let (key, callout, ty) = match kind {
+        "forest_bloom_stalker" => ("briar_pounce", "Briar Pounce!", Slash),
+        "thornback_boar" => ("thorn_charge", "Thorn Charge!", Pierce),
+        "sporeling" => ("spore_swell", "Spore Swell!", Poison),
+        "verdant_ooze" => ("engulf", "Engulf!", Poison),
+        "dune_wyrm" => ("breach", "Breach!", Earth),
+        "sand_shade" => ("long_shadow", "Long Shadow!", Shadow),
+        "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt),
+        "cinder_imp" => ("fire_pitch", "Fire Pitch!", Fire),
+        "magma_golem" => ("slag_hammer", "Slag Hammer!", Blunt),
+        "ember_wisp" => ("kindle", "Kindle!", Fire),
+        "frost_lurker" => ("icicle_drop", "Icicle Drop!", Ice),
+        "ice_revenant" => ("frozen_verdict", "Frozen Verdict!", Ice),
+        "glacier_maw" => ("deep_bite", "Deep Bite!", Blunt),
+        "bog_serpent" => ("coil_and_strike", "Coil and Strike!", Pierce),
+        "myconid" => ("uproot", "Uproot!", Blunt),
+        "bog_stinger" => ("dive_sting", "Dive Sting!", Pierce),
+        "bog_ooze" => ("swallow", "Swallow!", Poison),
+        "frog_tribesman" => ("leaping_club", "Leaping Club!", Blunt),
+        "amber_stag" => ("antler_rush", "Antler Rush!", Pierce),
+        "tinder_wolf" => ("ember_lunge", "Ember Lunge!", Fire),
+        "leaf_rook" => ("razor_dive", "Razor Dive!", Slash),
+        "cog_sentry" => ("piston_slam", "Piston Slam!", Blunt),
+        "rail_hound" => ("rail_charge", "Rail Charge!", Pierce),
+        "arc_phantom" => ("arc_surge", "Arc Surge!", Lightning),
+        "rot_grub" => ("bile_burst", "Bile Burst!", Poison),
+        "bloat_carrier" => ("rupture", "Rupture!", Poison),
+        "spore_midwife" => ("birthing_scream", "Birthing Scream!", Mind),
+        "velvet_lure" => ("velvet_grasp", "Velvet Grasp!", Mind),
+        "thorn_paramour" => ("last_embrace", "Last Embrace!", Pierce),
+        "gilded_hound" => ("golden_maul", "Golden Maul!", Slash),
+        _ => return None,
+    };
+    Some(ability(key, callout, 3, 130, 30, 1, None, vec![dmg(Attack, 1.8, ty, SingleEnemy)]))
+}
+
+fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
     match kind {
         // ---------------------------------------------------------- forest --
         "forest_bloom_stalker" => vec![
@@ -969,6 +1017,19 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_ordinary_creature_winds_something_up_from_level_one() {
+        for kind in crate::all_creature_kinds() {
+            let early: Vec<_> = creature_abilities(kind)
+                .into_iter()
+                .filter(|a| a.min_level <= 1 && a.telegraph_ticks > 0 && a.aims_at_one())
+                .collect();
+            assert_eq!(early.len(), 1, "{kind}");
+            let rarest = authored_abilities(kind).iter().map(|a| a.weight).min().unwrap_or(3);
+            assert!(early[0].weight >= rarest, "{kind}'s wind-up became its rebuke");
         }
     }
 

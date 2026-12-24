@@ -158,7 +158,7 @@ pub(crate) fn pump_net(
                 backpack.pouches = pouches;
                 backpack.pouch_capacity = capacity;
             }
-            ServerMsg::Party { heroes, synergies, combos, abilities, ability_costs } => {
+            ServerMsg::Party { heroes, synergies, combos, abilities, ability_costs, ability_knocks, cut_off } => {
                 roster.heroes = heroes;
                 // A party message with an empty roster is a formation/rename echo;
                 // don't let it wipe the depth lines the full roster carried.
@@ -171,6 +171,8 @@ pub(crate) fn pump_net(
                 if !abilities.is_empty() {
                     roster.ability_effects = abilities.into_iter().collect();
                     roster.ability_costs = ability_costs.into_iter().collect();
+                    roster.ability_knocks = ability_knocks.into_iter().collect();
+                    roster.cut_off = cut_off;
                 }
             }
             ServerMsg::Perks { perks: p } => perks.0 = p,
@@ -489,6 +491,8 @@ pub(crate) fn pump_net(
                 battle.acting.clear();
                 battle.queued.clear();
                 battle.trial_news.clear();
+                battle.windups.clear();
+                battle.stopped.clear();
                 battle.spectating = spectating;
                 // NOBODY is being commanded yet. The command panel is raised by a hero's
                 // gauge filling (`pick_active`), and pointing it at hero 1 before the bell
@@ -550,19 +554,27 @@ pub(crate) fn pump_net(
                 // A hero's gauge filled; it can now act (its queued order fires).
                 battle.ready.insert(combatant_id);
             }
-            ServerMsg::Telegraph { combatant_id, text } => {
+            ServerMsg::Telegraph { combatant_id, text, lands_in, target } => {
+                battle.stopped.remove(&combatant_id);
                 // A monster shouted a channeled cast (spec §3/§6): flash the
                 // bubble for the channel window and put the caster in its
-                // charging pose. Bubble TTL ~ the longest telegraph (3 s).
+                // charging pose.
                 hitfx.callouts.retain(|c| c.combatant_id != combatant_id);
                 if crate::trial_feed::performed(&battle, &combatant_id, &text) {
                     battle.trial_news.push(crate::trial_feed::Said::Opened);
                 } else {
+                    battle.windups.retain(|w| w.who != combatant_id);
+                    battle.windups.push(crate::turn_preview::WindupView {
+                        who: combatant_id.clone(),
+                        target,
+                        left: lands_in,
+                        total: lands_in,
+                    });
                     hitfx.callouts.push(Callout {
                         combatant_id: combatant_id.clone(),
                         text,
                         age: 0.0,
-                        ttl: 3.0,
+                        ttl: lands_in + 0.5,
                         flashing: true,
                     });
                 }
@@ -600,6 +612,13 @@ pub(crate) fn pump_net(
                 // winding up for three seconds after the blow it was winding up FOR, which
                 // is worse than no tell at all: it says "brace" while nothing is coming.
                 hitfx.callouts.retain(|c| !(c.combatant_id == actor && c.flashing));
+                battle.windups.retain(|w| w.who != actor);
+                battle.stopped.remove(&actor);
+                for e in effects.iter().filter(|e| e.status.as_deref() == Some("interrupted")) {
+                    hitfx.callouts.retain(|c| !(c.combatant_id == e.target && c.flashing));
+                    battle.windups.retain(|w| w.who != e.target);
+                    battle.stopped.insert(e.target.clone());
+                }
                 // An instant monster ability's shout pops briefly over the
                 // arena (telegraphed ones already arrived via `Telegraph`).
                 let said = crate::trial_feed::said_by(&effects);

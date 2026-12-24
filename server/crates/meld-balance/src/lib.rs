@@ -262,6 +262,14 @@ pub struct Battle {
     pub crit_mult: f64,
     /// Gauge a CRITICAL hit knocks off its target — it loses ground on the turn order.
     pub recoil_gauge_loss: f64,
+    /// A creature at least this far along the track is about to act, and a hero's blow then
+    /// sends it back by `cut_off_gauge_loss`, once a turn.
+    pub cut_off_from: f64,
+    pub cut_off_gauge_loss: f64,
+    /// The shortest any creature may wind up for, so a party has a turn to answer in.
+    pub windup_ticks_min: u64,
+    /// The share of its max HP that stops a wind-up when dealt during it.
+    pub windup_break_fraction: f64,
     /// How long the knocked-back tell rides the wire, in ticks (cosmetic).
     pub recoil_ticks: u64,
     /// How long a blow that found a target's WEAKNESS freezes its gauge, at its lightest and

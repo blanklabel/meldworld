@@ -88,6 +88,9 @@ struct Player {
     /// Whether support rows (a party Barrier, a haste) are used in the big fights.
     buffs: bool,
     moves: Moves,
+    /// Whether it plays the turn bar: a wind-up it can stop, or a creature about to act, comes
+    /// before the weakest foe, and whoever a wind-up it cannot stop is for guards (DG-67).
+    bar: bool,
     /// Ticks spent reading a boss's line before the next order, when it is going to be answered.
     reads: u64,
     /// Orders as `mcp`'s `auto_battle` gives them, to check this against fights it played.
@@ -96,7 +99,7 @@ struct Player {
 
 impl Default for Player {
     fn default() -> Self {
-        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, reads: 10, harness: false }
+        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, reads: 10, harness: false }
     }
 }
 
@@ -303,6 +306,8 @@ struct Sim<'a> {
     moves_met: HashSet<(&'static str, Watch)>,
     /// The boss's move now open, and whether this player answers it.
     move_now: Option<((&'static str, Watch), bool)>,
+    /// Who each creature's last wind-up was for.
+    wound_up_for: HashMap<String, String>,
     goal_now: &'static str,
 }
 
@@ -422,6 +427,7 @@ impl<'a> Sim<'a> {
             fighting: None,
             moves_met: HashSet::new(),
             move_now: None,
+            wound_up_for: HashMap::new(),
             goal_now: "",
         }
     }
@@ -481,8 +487,14 @@ impl<'a> Sim<'a> {
         for (id, events) in due {
             if !events.is_empty() {
                 for e in &events {
-                    if let BattleEvent::Resolved(r) = e {
-                        self.count_moves(r.effects.iter().filter_map(|e| e.status.as_deref()));
+                    match e {
+                        BattleEvent::Resolved(r) => {
+                            self.count_moves(r.effects.iter().filter_map(|e| e.status.as_deref()));
+                        }
+                        BattleEvent::TelegraphStarted { combatant_id, target_id: Some(t), .. } => {
+                            self.wound_up_for.insert(combatant_id.clone(), t.clone());
+                        }
+                        _ => {}
                     }
                 }
                 self.w.emit_battle_events(&id, events);
@@ -642,6 +654,13 @@ impl<'a> Sim<'a> {
                 pouch: &pouch,
                 turn: self.turns_taken[slot],
                 buffs: self.player.buffs,
+                cut_off_from: if self.player.bar { self.w.balance.battle.cut_off_from } else { f64::INFINITY },
+                braces: self.player.bar
+                    && foes.iter().any(|f| {
+                        f.hp > 0
+                            && wound_up(f) == Some(false)
+                            && self.wound_up_for.get(&f.combatant_id) == Some(&mine[slot].combatant_id)
+                    }),
             };
             let order = if self.player.harness {
                 harness_answers(&hero, heard, harness(&hero, &mine, &foes), &mine, &foes)
@@ -1274,9 +1293,24 @@ struct Hero<'a> {
     pouch: &'a [String],
     turn: u32,
     buffs: bool,
+    /// How far along a foe has to be to be worth sending back.
+    cut_off_from: f64,
+    /// Something it cannot stop is wound up to hit it.
+    braces: bool,
 }
 
 impl Hero<'_> {
+    /// Lower goes first: what it can stop, then what is about to act.
+    fn sooner(&self, foe: &Combatant) -> u8 {
+        let held = foe.statuses.iter().any(|s| s == "cut_off" || s.starts_with("boss:"));
+        match wound_up(foe) {
+            _ if self.cut_off_from.is_infinite() => 0,
+            Some(true) => 0,
+            None if !held && (self.cut_off_from..1.0).contains(&foe.gauge) => 1,
+            _ => 2,
+        }
+    }
+
     fn number(&self, token: &str) -> i32 {
         self.me.statuses.iter().find_map(|s| s.strip_prefix(token)?.parse().ok()).unwrap_or(0)
     }
@@ -1381,6 +1415,12 @@ impl Hero<'_> {
     }
 }
 
+/// Whether it is winding something up, and if so whether that can still be stopped.
+fn wound_up(c: &Combatant) -> Option<bool> {
+    let wears = |t: &str| c.statuses.iter().any(|s| s.starts_with(t));
+    wears("winding:").then(|| !wears("gauge_guard"))
+}
+
 fn wearing(of: &[Combatant], token: &str) -> Option<String> {
     of.iter().find(|c| c.statuses.iter().any(|s| s == token)).map(|c| c.combatant_id.clone())
 }
@@ -1460,7 +1500,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
     let (Some(worst), Some(weakest)) = (
         up.iter().min_by(|a, b| share(a).total_cmp(&share(b))),
-        foes.iter().filter(|c| c.hp > 0).min_by_key(|c| (fading(c), c.hp)),
+        foes.iter().filter(|c| c.hp > 0).min_by_key(|c| (fading(c), h.sooner(c), c.hp)),
     ) else {
         return guard;
     };
@@ -1516,7 +1556,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
             _ => h.strike(&the_boss.combatant_id),
         })),
     };
-    let order = rescue.or(answer).or_else(|| down
+    let order = rescue.or(answer).or_else(|| h.braces.then_some(guard.clone())).or_else(|| down
         .and_then(|c| h.mend(c, true).or_else(|| h.drink(&["waking_salt", "quintessence"], c)))
         .or_else(|| (share(worst) < 0.6 && !all_in).then(|| h.mend(worst, false)).flatten())
         .or_else(|| {
@@ -1767,8 +1807,12 @@ fn party_at(drop: &str, level: i32) -> Cell {
 
 /// The share of 8 packs a party beats on `drop`'s floor before it falls.
 fn packs_beaten(drop: &str, level: i32, gear: Gear) -> f64 {
+    packs_beaten_by(Player::default(), drop, level, gear)
+}
+
+fn packs_beaten_by(player: Player, drop: &str, level: i32, gear: Gear) -> f64 {
     const FIGHTS: u32 = 8;
-    let cell = Cell { gear, runs: 12, fights: Some(FIGHTS), ..party_at(drop, level) };
+    let cell = Cell { gear, player, runs: 12, fights: Some(FIGHTS), ..party_at(drop, level) };
     let beaten: usize = played(&cell).iter().map(|r| r.fights.len() - usize::from(r.end == "died")).sum();
     beaten as f64 / (cell.runs as u32 * FIGHTS) as f64
 }
@@ -1798,6 +1842,19 @@ fn leaving_a_boss_s_move_unanswered_costs_more_than_answering_it() {
         let (heeded, unheeded) = (left_by(boss, depth, Moves::Answers), left_by(boss, depth, Moves::Ignores));
         assert!(heeded > unheeded, "{boss}: {heeded:.2} of the party's HP left, against {unheeded:.2} unanswered");
     }
+}
+
+/// DG-67: the turn bar is worth reading.
+#[test]
+fn playing_the_turn_bar_beats_ignoring_it() {
+    let beaten = |bar| {
+        ["d3", "d6", "d9"].into_iter().zip([20, 48, 78]).fold(0.0, |sum, (drop, level)| {
+            let player = Player { bar, ..Player::default() };
+            sum + packs_beaten_by(player, drop, level, Gear::None)
+        })
+    };
+    let (played, ignored) = (beaten(true), beaten(false));
+    assert!(played > ignored, "{played:.2} of three floors' packs, against {ignored:.2} ignoring it");
 }
 
 /// AD-8 / DG-11: a player's first, ungeared runs are the hardest. Deeper is harder for a

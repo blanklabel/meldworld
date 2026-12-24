@@ -138,4 +138,8 @@ impl MonsterAbility {
     pub fn reaches_the_whole_party(&self) -> bool {
         self.effects.iter().any(|e| e.target == AbilityTarget::AllEnemies)
     }
+
+    pub fn aims_at_one(&self) -> bool {
+        self.effects.iter().any(|e| e.target == AbilityTarget::SingleEnemy)
+    }
 }

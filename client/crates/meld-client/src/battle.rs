@@ -4011,7 +4011,11 @@ pub(crate) fn render_hit_fx(
 
             // Monster ability shout bubbles (spec §3/§6): a channeling
             // telegraph flashes for its whole window; an instant callout fades.
-            for (i, c) in hitfx.callouts.iter().enumerate() {
+            // A wind-up with somebody in mind is drawn on the floor (`threats`).
+            let shown = |c: &&Callout| {
+                c.flashing && battle.windups.iter().any(|w| w.who == c.combatant_id && w.target.is_some())
+            };
+            for (i, c) in hitfx.callouts.iter().filter(|c| !shown(c)).enumerate() {
                 let alpha = if c.flashing {
                     // Flash between bright and dim while channeling.
                     0.55 + 0.45 * (c.age * 9.0).sin().abs()

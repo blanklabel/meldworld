@@ -317,6 +317,15 @@ crit_mult = 1.8                  # damage multiplier on a crit
 # reading of each: a crit is a blow that landed harder than it should have, while hitting
 # something's weakness is the moment it seizes up.
 recoil_gauge_loss = 0.10
+# **HIT IT JUST BEFORE ITS TURN.** Any hero's blow on a creature past `cut_off_from` sends it
+# back this far. Once per turn of the creature's own, so it delays a turn and can never hold
+# one off for good. [TUNABLE]
+cut_off_from = 0.75
+cut_off_gauge_loss = 0.50
+# **A WIND-UP CAN BE STOPPED**: by a knock, a crit, or this share of the creature's max HP
+# dealt while it is in the air. Then `gauge_guard_turns` lets the next ones through. [TUNABLE]
+windup_ticks_min = 30            # 3s: long enough for somebody's turn to come up
+windup_break_fraction = 0.25
 recoil_ticks = 5                 # how long the knocked-back tell rides the wire (~0.5s)
 # **PUSHED PAST THE START OF THE TRACK COSTS A WHOLE TURN.** A recoil that bottoms the gauge
 # out has nothing left to take, so the overflow is paid in TIME instead: the fighter is held
