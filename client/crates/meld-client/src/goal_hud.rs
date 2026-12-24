@@ -443,10 +443,10 @@ pub(crate) fn render_floor_goal(
     mut shown: Local<(f32, f32, Vec<String>, Option<(String, bool)>)>,
 ) {
     let has_map = perks.0.explorer_map > 0;
-    let goal = dungeon.goal.as_ref().filter(|_| dungeon.active && overlay.kind.is_none() && entrance.landed());
+    let goal = dungeon.goal.as_ref().filter(|_| dungeon.active && dungeon.shop.is_none() && overlay.kind.is_none() && entrance.landed());
     let mut lines = goal.map(floor_goal_lines).unwrap_or_default();
     // With a map the line under it already names the floor.
-    if let Some(g) = goal.filter(|_| !has_map && !lines.is_empty()) {
+    if let Some(g) = goal.filter(|g| !has_map && !g.shop && !lines.is_empty()) {
         lines.insert(0, floor_label(g.floor, (g.number, g.level, g.levels)));
     }
     let beside = entrance.kind.map_or(0.0, crate::goal_entrance::slot);

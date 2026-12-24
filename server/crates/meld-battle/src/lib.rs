@@ -667,6 +667,7 @@ impl Fighter {
         self.snared_turns.hash(&mut h);
         self.streak.hash(&mut h);
         self.surged.hash(&mut h);
+        self.once_spent.hash(&mut h);
         self.focus_max.hash(&mut h);
         for f in &self.foci {
             f.kind.hash(&mut h);
@@ -2025,6 +2026,8 @@ impl Battle {
                 (f.gauge + f.speed_stat as f64 * rate_mult / self.gauge_divisor).min(1.0);
         }
 
+        self.turn_wind_ups(&mut events);
+
         // 1b. Land any channeled casts that are due (independent of gauge).
         for i in 0..n {
             if self.ended {
@@ -2350,6 +2353,11 @@ impl Battle {
             };
             res.effects.extend(self.trial_wake(friend));
             self.last_damage_type = Some(self.fighters[i].basic_attack_type);
+            res
+        } else if is_psyker && action == BattleActionKind::Item {
+            let held = self.tick_foci(i);
+            let mut res = self.resolve_item(i, item_id.as_deref(), target, Some(action_id));
+            prepend_effects(&mut res, held);
             res
         } else if is_psyker && action != BattleActionKind::Flee {
             let res = self.resolve_psyker(i, skill_kind.as_deref(), target, Some(action_id), false);
@@ -3922,25 +3930,10 @@ impl Battle {
         Err(Reject::ValidationError("unknown or unsupported skill"))
     }
 
-    /// Resolve a Psyker's turn. First every active Focus fires (offense manifestations
-    /// crush the enemy ignoring armour, wards heal the Psyker, control drains the
-    /// enemy's ATB gauge); then the chosen op — encoded in `skill_kind` — runs:
-    ///
-    /// - `cast:<kind>`      occupy a free slot with a new Manifestation (fires at once)
-    /// - `reinforce:<kind>` stack an active Manifestation (max 2), firing the added stack
-    /// - `revoke:<kind>`    end a Manifestation, freeing its slot
-    /// - `hold` / absent    just let the Foci tick
-    fn resolve_psyker(
-        &mut self,
-        actor_i: usize,
-        op: Option<&str>,
-        target: Option<&str>,
-        action_id: Option<Id>,
-        auto: bool,
-    ) -> Resolution {
+    /// Every Focus held fires once.
+    fn tick_foci(&mut self, actor_i: usize) -> Vec<ResolvedEffect> {
         let mut effects = Vec::new();
-        // 1. Tick every active Focus (snapshot to avoid aliasing the Vec). Each
-        // offensive Focus fires at its own stored target (retargeting on death).
+        // Each offensive Focus fires at its own stored target (retargeting on death).
         let active: Vec<(String, u8, Option<Id>)> = self.fighters[actor_i]
             .foci
             .iter()
@@ -3957,8 +3950,28 @@ impl Battle {
                 break;
             }
         }
+        effects
+    }
 
-        // 2. Apply the management op. Offensive Manifestations remember the enemy the
+    /// Resolve a Psyker's turn. First every active Focus fires (offense manifestations
+    /// crush the enemy ignoring armour, wards heal the Psyker, control drains the
+    /// enemy's ATB gauge); then the chosen op — encoded in `skill_kind` — runs:
+    ///
+    /// - `cast:<kind>`      occupy a free slot with a new Manifestation (fires at once)
+    /// - `reinforce:<kind>` stack an active Manifestation (max 2), firing the added stack
+    /// - `revoke:<kind>`    end a Manifestation, freeing its slot
+    /// - `hold` / absent    just let the Foci tick
+    fn resolve_psyker(
+        &mut self,
+        actor_i: usize,
+        op: Option<&str>,
+        target: Option<&str>,
+        action_id: Option<Id>,
+        auto: bool,
+    ) -> Resolution {
+        let mut effects = self.tick_foci(actor_i);
+
+        // Offensive Manifestations remember the enemy the
         // player aimed them at; casting/reinforcing the same kind on a new enemy just
         // redirects it (see [`Focus::target_id`]).
         let op = op.unwrap_or("hold");
@@ -5191,6 +5204,7 @@ impl Battle {
         let chance = (self.flee_chance(tier_gap) + bonus).min(1.0);
         let roll = self.next_rand_unit();
         let success = roll < chance;
+        self.fighters[actor_i].defending = false;
         self.reset_gauge(actor_i);
         if success {
             for f in &mut self.fighters {
@@ -5457,9 +5471,9 @@ impl Battle {
         idx: usize,
         events: &mut Vec<Event>,
     ) -> Option<Resolution> {
-        let (cooldown, telegraph, callout, wide) = {
+        let (cooldown, telegraph, wide) = {
             let a = &self.fighters[actor_i].abilities[idx];
-            (a.cooldown_ticks, a.telegraph_ticks, a.callout_text.clone(), a.reaches_the_whole_party())
+            (a.cooldown_ticks, a.telegraph_ticks, a.reaches_the_whole_party())
         };
         // A raid boss's wide rows come back sooner. Floored at the TELEGRAPH, never below: a
         // shout has to still mean something, and an ability ready again before the last cast
@@ -5480,15 +5494,49 @@ impl Battle {
             self.reset_gauge(actor_i);
             self.fighters[actor_i].channel =
                 Some(Windup { ability: idx, lands_at: executes_at, aim, taken: 0, broken_pct: 0 });
-            events.push(Event::TelegraphStarted {
-                combatant_id: self.fighters[actor_i].combatant_id.clone(),
-                callout_text: callout,
-                executes_at_tick: executes_at,
-                target_id: aim.map(|t| self.fighters[t].combatant_id.clone()),
-            });
+            events.extend(self.wind_up_of(actor_i));
             None
         } else {
             Some(self.resolve_ability(actor_i, idx, None, events))
+        }
+    }
+
+    /// Whether a blow landing on `tick` would find this fighter.
+    fn there_at(&self, i: usize, tick: u64) -> bool {
+        let f = &self.fighters[i];
+        f.alive && !f.away && f.phased_until <= tick
+    }
+
+    fn wind_up_of(&self, i: usize) -> Option<Event> {
+        let f = &self.fighters[i];
+        let w = f.channel.filter(|_| f.alive)?;
+        Some(Event::TelegraphStarted {
+            combatant_id: f.combatant_id.clone(),
+            callout_text: f.abilities[w.ability].callout_text.clone(),
+            executes_at_tick: w.lands_at,
+            target_id: w.aim.map(|t| self.fighters[t].combatant_id.clone()),
+        })
+    }
+
+    /// Every blow in the air, for a player who was not there when it began.
+    pub fn wind_ups(&self) -> Vec<Event> {
+        (0..self.fighters.len()).filter_map(|i| self.wind_up_of(i)).collect()
+    }
+
+    /// A blow whose target will not be there goes to somebody else, and says so while that one
+    /// can still answer it.
+    fn turn_wind_ups(&mut self, events: &mut Vec<Event>) {
+        for i in 0..self.fighters.len() {
+            let Some(w) = self.fighters[i].channel.filter(|_| self.fighters[i].alive) else { continue };
+            if w.aim.is_none_or(|t| self.there_at(t, w.lands_at)) {
+                continue;
+            }
+            let next = self.pick_weakest_hostile(i).filter(|&t| self.there_at(t, w.lands_at));
+            if next.is_none() {
+                continue;
+            }
+            self.fighters[i].channel = Some(Windup { aim: next, ..w });
+            events.extend(self.wind_up_of(i));
         }
     }
 
@@ -5502,7 +5550,7 @@ impl Battle {
         aim: Option<usize>,
         events: &mut Vec<Event>,
     ) -> Resolution {
-        let aim = aim.filter(|t| self.fighters[*t].alive && !self.fighters[*t].away);
+        let aim = aim.filter(|t| self.there_at(*t, self.tick_count));
         let ability = self.fighters[actor_i].abilities[idx].clone();
         let mut effects = Vec::new();
         for eff in &ability.effects {
@@ -6344,6 +6392,7 @@ impl Battle {
             status: Some(why.to_string()),
             hp_after: self.fighters[i].hp,
         };
+        self.fighters[i].defending = false;
         self.reset_gauge(i);
         Resolution { ability: None, damage_type: None,
             action_id: None,
@@ -9990,6 +10039,29 @@ mod tests {
             assert_eq!(manifest_unlock_level(def.key), Some(def.unlock));
         }
         assert!(manifest_unlock_level("not_a_manifestation").is_none());
+    }
+
+    #[test]
+    fn a_psyker_drinks_what_it_reaches_for_and_its_foci_still_fire() {
+        let mut battle = Battle::new(
+            "b1".into(),
+            EncounterClass::Standard,
+            vec![psyker("p", 400, 1, 2)],
+            vec![monster("m", 100000, 1)],
+            &balance(),
+            7,
+        );
+        let act = |battle: &mut Battle, id: &str, action, skill: Option<&str>, item: Option<&str>| {
+            tick_to_ready(battle, "p");
+            battle.submit("p", id.into(), action, None, skill.map(Into::into), item.map(Into::into)).expect("it resolves")
+        };
+        act(&mut battle, "a", BattleActionKind::Skill, Some("cast:gravity_well"), None);
+        battle.fighters[0].hp = 5;
+        let foe = battle.fighters[1].hp;
+        let told = act(&mut battle, "b", BattleActionKind::Item, None, Some("bloom_salve"));
+        assert!(battle.fighters[0].hp > 5, "the salve did nothing");
+        assert!(battle.fighters[1].hp < foe, "the Focus held its fire");
+        assert!(told.iter().any(|e| matches!(e, Event::Resolved(r) if r.action == BattleActionKind::Item && r.action_id.as_deref() == Some("b"))));
     }
 
     #[test]

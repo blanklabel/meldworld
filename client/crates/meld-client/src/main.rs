@@ -50,6 +50,7 @@ mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
 mod graves; // DG-63: a dead hero's headstone and the soul that leaves it
+mod headstone;
 mod floor_fall; // an escape floor shaking, then falling, as its clock runs out
 mod goal_entrance; // each floor goal comes down in its own way, then goes under the map
 mod goal_hud; // the dive screen's next goal, and the party's levels
@@ -604,6 +605,7 @@ fn main() {
                 despawn::<CityRoot>,
                 despawn::<CityScene>,
                 despawn::<tutorial_predive::TutorialPreDiveRoot>,
+                despawn::<delve_air::Mote>,
                 tutorial::put_the_town_tour_away,
             ),
         )
@@ -630,6 +632,7 @@ fn main() {
                     city::travel_click,
                     city::travel_keys,
                     city::render_counter_panel,
+                    city::keep_row_in_view,
                     city::counter_click,
                     city::render_district_nameplates,
                 ),
@@ -669,7 +672,7 @@ fn main() {
                 .run_if(in_state(Screen::City)),
         )
         // Lobby (co-op)
-        .add_systems(OnEnter(Screen::Descending), screens::descending_ui)
+        .add_systems(OnEnter(Screen::Descending), (screens::descending_ui, delve_fog::forget))
         .add_systems(OnExit(Screen::Descending), despawn::<screens::DescendRoot>)
         .add_systems(
             Update,

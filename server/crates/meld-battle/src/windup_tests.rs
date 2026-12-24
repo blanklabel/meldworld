@@ -194,3 +194,60 @@ fn guarding_halves_a_creatures_ability() {
     };
     assert_eq!(f64::from(dealt(true)), f64::from(dealt(false)) * 0.5);
 }
+
+#[test]
+fn a_wind_up_whose_target_is_gone_goes_to_another_and_says_so() {
+    for how in ["dead", "phased"] {
+        let mut battle = fight(3);
+        let (at, target) = wind_up(&mut battle);
+        let t = battle.idx(&target.unwrap()).unwrap();
+        match how {
+            "dead" => drop(battle.fall(t)),
+            _ => battle.fighters[t].phased_until = at + 1,
+        }
+        let told: Vec<Id> = battle
+            .tick()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::TelegraphStarted { target_id, executes_at_tick, .. } => {
+                    assert_eq!(executes_at_tick, at, "{how}");
+                    target_id
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told.len(), 1, "{how}");
+        assert_ne!(battle.idx(&told[0]), Some(t), "{how}");
+        assert!(!battle.tick().iter().any(|e| matches!(e, Event::TelegraphStarted { .. })), "{how}: told twice");
+        let full = battle.fighters[t].hp;
+        while battle.tick_count() <= at {
+            battle.tick();
+        }
+        assert_eq!(battle.fighters[t].hp, full, "{how}");
+        assert!(battle.fighters[battle.idx(&told[0]).unwrap()].hp < 400, "{how}");
+    }
+}
+
+#[test]
+fn a_late_arrival_is_told_of_the_blows_in_the_air() {
+    let mut battle = fight(2);
+    assert!(battle.wind_ups().is_empty());
+    let (at, target) = wind_up(&mut battle);
+    match &battle.wind_ups()[..] {
+        [Event::TelegraphStarted { executes_at_tick, target_id, .. }] => {
+            assert_eq!((*executes_at_tick, target_id), (at, &target));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_guard_ends_with_a_failed_flee_or_a_lost_turn() {
+    let mut battle = fight(1);
+    battle.fighters[0].defending = true;
+    battle.skipped_turn(0, "paralyzed");
+    assert!(!battle.fighters[0].defending);
+    battle.fighters[0].defending = true;
+    battle.resolve_flee(0, None);
+    assert!(!battle.fighters[0].defending);
+}

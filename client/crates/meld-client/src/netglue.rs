@@ -563,12 +563,14 @@ pub(crate) fn pump_net(
                 if crate::trial_feed::performed(&battle, &combatant_id, &text) {
                     battle.trial_news.push(crate::trial_feed::Said::Opened);
                 } else {
+                    // One that turned on somebody else is still the same blow.
+                    let before = battle.windups.iter().find(|w| w.who == combatant_id).map_or(0.0, |w| w.total);
                     battle.windups.retain(|w| w.who != combatant_id);
                     battle.windups.push(crate::turn_preview::WindupView {
                         who: combatant_id.clone(),
                         target,
                         left: lands_in,
-                        total: lands_in,
+                        total: before.max(lands_in),
                     });
                     hitfx.callouts.push(Callout {
                         combatant_id: combatant_id.clone(),

@@ -27,6 +27,8 @@ const LIFT: f32 = 0.017;
 const SHADES: usize = 6;
 const THICKEST: f32 = 0.24;
 const PUFFS: u32 = 46;
+/// How many cells an arena's puffs keep from its walls, so that none is cut off flat by one.
+const PUFF_ROOM: i32 = 2;
 const PUFF_LIFE: f32 = 5.0;
 /// How long a strike shows.
 const FLARE: f32 = 0.7;
@@ -168,6 +170,10 @@ impl Kit {
             let puffs = (1..=SHADES).map(puff).collect();
             Look { sheet: mats.add(see_through(THICKEST)), puffs }
         });
+        // A fight leaves the one it used as bright as it burned at the end.
+        if let Some(mut m) = mats.get_mut(&self.looks[room].sheet) {
+            m.base_color.set_alpha(THICKEST);
+        }
     }
 
     fn lay(&self, commands: &mut Commands, room: &'static str, flat: Handle<Mesh>) {
@@ -230,6 +236,8 @@ impl Kit {
 #[derive(Default)]
 pub(crate) struct Lying {
     cells: HashMap<IVec2, &'static str>,
+    /// The ones no wall touches, where a puff has room.
+    clear: HashSet<IVec2>,
     next_look: f32,
 }
 
@@ -283,6 +291,8 @@ pub(crate) fn lie(
             if let Some(room) = rooms.iter().find(hazy) {
                 kit.fill(&mut commands, room);
             }
+            let walled = |c: &IVec2| (-1..=1).any(|y| (-1..=1).any(|x| solid.contains(&(*c + IVec2::new(x, y)))));
+            lying.clear = cells.keys().filter(|c| !walled(c)).copied().collect();
             lying.cells = cells;
             return;
         }
@@ -294,7 +304,7 @@ pub(crate) fn lie(
     let here = Vec2::new(me.x, me.y).floor().as_ivec2();
     kit.stir(puffs.iter_mut(), time.delta_secs(), cam.rotation, 0.0, |u, v| {
         let c = here + (Vec2::new(u, v) * (2 * REACH + 1) as f32).as_ivec2() - IVec2::splat(REACH);
-        let room = *lying.cells.get(&c)?;
+        let room = *lying.cells.get(&lying.clear.get(&c).copied()?)?;
         let hazy = meld_proto::rooms::room(room).is_some_and(|d| smokes(d.act));
         (hazy && fog.sight(c.x as u32, c.y as u32) == 2).then_some((c, room))
     });
@@ -396,9 +406,9 @@ pub(crate) fn fill_arena(
             }
         }
     }
-    let deep = FRONT - BACK;
+    let (wide, deep) = (2 * (half - PUFF_ROOM), FRONT - BACK - PUFF_ROOM);
     kit.stir(puffs.iter_mut(), dt, cam.rotation, flare.max(heat * 0.5), |u, v| {
-        let cell = IVec2::new((u * (2 * half) as f32) as i32 - half, (v * deep as f32) as i32 + BACK);
+        let cell = IVec2::new((u * wide as f32) as i32 - wide / 2, (v * deep as f32) as i32 + BACK + PUFF_ROOM);
         let mid = cell.as_vec2() + 0.5;
         (!bodies.iter().any(|b| hides(mid, Vec2::new(b.translation.x, b.translation.z)))).then_some((cell, room.key))
     });
@@ -564,8 +574,15 @@ pub(crate) fn warn(
     battle: Res<BattleData>,
     up: Query<Entity, With<Warning>>,
     mut clock: Query<(&mut Text, &mut TextColor), With<Clock>>,
+    mut posted: Query<&mut Node, With<Warning>>,
     mut said: Local<Option<&'static str>>,
 ) {
+    let top = Val::Px(crate::turn_order::bar_bottom(&battle) + 8.0);
+    for mut node in &mut posted {
+        if node.top != top {
+            node.top = top;
+        }
+    }
     let key = battle.room.map(|r| r.key);
     if *said != key || up.is_empty() != key.is_none() {
         *said = key;
@@ -573,7 +590,7 @@ pub(crate) fn warn(
             commands.entity(e).despawn();
         }
         if let Some(room) = battle.room {
-            post(&mut commands, room);
+            post(&mut commands, room, top);
         }
         return;
     }
@@ -587,7 +604,7 @@ pub(crate) fn warn(
     }
 }
 
-fn post(commands: &mut Commands, room: &RoomDef) {
+fn post(commands: &mut Commands, room: &RoomDef, top: Val) {
     let c = color_of(room.key);
     let color = Color::linear_rgb(c.x, c.y, c.z).mix(&Color::WHITE, 0.25);
     commands
@@ -596,7 +613,7 @@ fn post(commands: &mut Commands, room: &RoomDef) {
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(12.0),
-                top: Val::Px(12.0),
+                top,
                 width: Val::Percent(27.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(3.0),

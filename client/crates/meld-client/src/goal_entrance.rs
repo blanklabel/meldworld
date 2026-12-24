@@ -99,7 +99,7 @@ pub(crate) fn slot(kind: Kind) -> f32 {
 #[derive(Resource, Default)]
 pub(crate) struct Entrance {
     /// The drawn floor it was for, so going down a stair within one does not say it again.
-    place: Option<u32>,
+    place: Option<(u32, bool)>,
     pub(crate) kind: Option<Kind>,
     words: String,
     age: f32,
@@ -127,7 +127,8 @@ pub(crate) fn announce(
         }
         return;
     };
-    let place = if g.number > 0 { g.number } else { g.floor + 1 };
+    // A shop has the number of the floor above it.
+    let place = (if g.number > 0 { g.number } else { g.floor + 1 }, g.shop);
     if entrance.place != Some(place) {
         let kind = kind_of(g);
         *entrance = Entrance { place: Some(place), kind, words: kind.map_or_else(String::new, |k| words(k, g)), age: 0.0 };
@@ -238,7 +239,7 @@ fn letter(kind: Kind, i: usize, n: usize, age: f32) -> Pose {
 
 /// For which floor, and whether it is up beside a fight.
 #[derive(Component)]
-pub(crate) struct GoalPage(u32, bool);
+pub(crate) struct GoalPage((u32, bool), bool);
 
 #[derive(Component)]
 pub(crate) struct GoalWords;
@@ -268,7 +269,7 @@ pub(crate) fn act_out(
     mut emblems: ResMut<Assets<GoalEmblem>>,
     pages: Query<(Entity, &GoalPage)>,
     spoken: Query<Entity, With<GoalWords>>,
-    mut digits: Query<(&mut Text, &mut TextColor), (With<GoalDigits>, Without<GoalLetter>)>,
+    mut digits: Query<(&mut Text, &mut TextColor, &mut Node), (With<GoalDigits>, Without<GoalLetter>, Without<EmblemNode>)>,
     mut letters: Query<(&GoalLetter, &mut UiTransform, &mut TextColor, &mut TextShadow), Without<EmblemNode>>,
     mut emblem: Query<(&MaterialNode<GoalEmblem>, &mut Node, &mut UiTransform), With<EmblemNode>>,
 ) {
@@ -276,6 +277,7 @@ pub(crate) fn act_out(
     let goal = dungeon.goal.as_ref().filter(|_| dungeon.active);
     let shown = entrance.kind.zip(entrance.place).zip(goal).filter(|((k, _), _)| {
         overlay.kind.is_none()
+            && dungeon.shop.is_none()
             && if fighting { matches!(k, Clock | Gate) && !battle::results_showing(&report, &levels) } else { *state.get() == Screen::Overworld }
     });
     let Some(((kind, place), goal)) = shown else {
@@ -359,7 +361,11 @@ pub(crate) fn act_out(
         }
     }
     if let Some((left, late)) = clock.reads(time.elapsed_secs_f64()) {
-        for (mut text, mut color) in &mut digits {
+        let under = Val::Px(top + slot(kind) + 8.0);
+        for (mut text, mut color, mut node) in &mut digits {
+            if node.top != under {
+                node.top = under;
+            }
             if text.0 != left {
                 text.0.clone_from(&left);
                 color.0 = if late { crate::goal_hud::CLOCK_LATE } else { glass::TEXT };

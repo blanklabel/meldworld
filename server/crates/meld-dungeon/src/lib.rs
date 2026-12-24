@@ -752,6 +752,9 @@ grid = """
         assert_eq!(d.place_of(0), (1, 1, 2));
         assert_eq!(d.place_of(1), (1, 2, 2));
         assert_eq!(d.place_of(2), (2, 1, 1));
+        let mut shop = d.clone();
+        (shop.grids[1].shop, shop.grids[1].continues) = (true, false);
+        assert_eq!([0, 1, 2].map(|g| shop.place_of(g).0), [1, 1, 2], "a shop is no floor of its own");
         let refused = |r: Result<DungeonDef, Vec<DungeonError>>| {
             r.unwrap_err().iter().any(|e| matches!(e, DungeonError::BadLevel { .. }))
         };
