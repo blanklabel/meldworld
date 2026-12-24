@@ -1302,6 +1302,7 @@ pub(crate) fn mock_ability(
     looks.held = still;
     let key = if key == "all" { SKILLS[wait.1 % SKILLS.len()].key } else { key };
     let foe = battle.combatants.iter().find(|c| !c.is_player).map(|c| c.id.clone());
+    hitfx.act_clip.insert("h2".into(), key.into());
     fx.called.push(crate::ability_scene::Called {
         ability: key.into(),
         actor: "h2".into(),
