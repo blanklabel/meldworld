@@ -13,14 +13,9 @@ use super::*;
 
 // ------------------------------------------------------------- town tour ---
 
-/// The tour step that highlights the travel column — styled by
-/// `city::render_travel_column` itself (a brighter, thicker border on the
-/// REAL element while this step is active) rather than an approximated
-/// overlay box, so the highlight always covers exactly what's actually
-/// there regardless of how many districts the list holds.
+/// The step that points at the list of districts, and the one that points at the buttons
+/// under it. `city::render_travel_column` lights the edge of whichever it is.
 pub(crate) const TRAVEL_COLUMN_STEP: u8 = 2;
-/// The tour step that highlights the tap-action bar — styled the same way,
-/// by `city::highlight_tap_action_bar` mutating the real container's border.
 pub(crate) const TAP_ACTION_BAR_STEP: u8 = 3;
 
 struct TourStep {
@@ -35,7 +30,7 @@ const TOUR_STEPS: [TourStep; 6] = [
         caption: "This is your travel list — tap a district (or press its number) to walk straight to it.",
     },
     TourStep {
-        caption: "Quick actions live here: Party, Run, Vault, Co-op, and Exit — no walking required.",
+        caption: "What needs no walk is down here: Delve, Gear, Co-op and Exit.",
     },
     // Step 4: the "Tutorial" tip card (its own layout).
     TourStep { caption: "" },
@@ -59,11 +54,7 @@ pub(crate) struct TourBackBtn;
 
 /// Immediate-mode despawn/rebuild each changed step. Arms itself the moment
 /// the server sync has landed for an account that hasn't seen the tour yet.
-/// The travel-column and tap-action-bar highlight steps don't spawn anything
-/// of their own here — `city::render_travel_column` and
-/// `city::highlight_tap_action_bar` style the REAL elements directly (see
-/// `TRAVEL_COLUMN_STEP`/`TAP_ACTION_BAR_STEP`), so the highlight always
-/// covers exactly what's actually on screen.
+/// The two steps that point at the menu draw nothing there themselves.
 pub(crate) fn render_town_tour(
     mut commands: Commands,
     mut tutorial: ResMut<Tutorial>,
@@ -104,7 +95,7 @@ pub(crate) fn render_town_tour(
     // Defensive: don't point at the travel column while it's hidden (a
     // shop/craft/board/hunts/party panel open, or a run underway) — wait
     // rather than despawn, so the tour simply resumes once it's visible again.
-    if step_idx == TRAVEL_COLUMN_STEP
+    if (step_idx == TRAVEL_COLUMN_STEP || step_idx == TAP_ACTION_BAR_STEP)
         && (city.party_open
             || city.shop_open
             || city.craft_open

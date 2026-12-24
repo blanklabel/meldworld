@@ -1014,8 +1014,8 @@ pub(crate) struct WorldAssets {
     /// 3D harvest-node models keyed by resource content id → `(scene, baked_scale)`.
     pub(crate) resource_scenes: HashMap<String, (Handle<WorldAsset>, f32)>,
     /// **What a player-built structure is MADE OF, as kit pieces.** Keyed by structure
-    /// function; each entry is `(scene, local offset, yaw°, scale)`, composed the way
-    /// `CITY_PROPS` composes a crypt out of a body and a roof.
+    /// function; each entry is `(scene, local offset, yaw°, scale)`, composed
+    /// out of several.
     ///
     /// ⚠️ Before this, a wall and an anchor both drew as a tinted copy of
     /// `fx/portal_arch.png` — the same blue arch as a dungeon exit. The whole
@@ -2495,7 +2495,7 @@ pub(crate) fn tile_ground_detail(
     state: Res<State<Screen>>,
     frame: Res<crate::WorldFrame>,
     mut q: Query<(&mut GroundDetail, &mut Transform, &mut Visibility), Without<Camera3d>>,
-    mut last: Local<Option<(IVec2, u64)>>,
+    mut last: Local<Option<(IVec2, u64, bool)>>,
 ) {
     let _t = Spike::new("tile_ground_detail");
 
@@ -2508,10 +2508,11 @@ pub(crate) fn tile_ground_detail(
     // The height field's version, so a prop re-derives when the ground under it changes as
     // well as when the player walks the window onto new cells.
     let epoch = terrain_epoch();
-    if *last == Some((cc, epoch)) {
+    let paved = *state.get() == Screen::City;
+    if *last == Some((cc, epoch, paved)) {
         return; // same window, same ground — nothing to hand out or take back
     }
-    *last = Some((cc, epoch));
+    *last = Some((cc, epoch, paved));
 
     // What the window wants: every cell in it that rolls a prop, with the model it rolled
     // and where it stands. Position, model, yaw and scale all derive from the cell, so a
@@ -2522,6 +2523,9 @@ pub(crate) fn tile_ground_detail(
         for gx in -DETAIL_K..=DETAIL_K {
             let cell = cc + IVec2::new(gx, gz);
             let h = detail_hash(cell);
+            if paved {
+                continue;
+            }
             // Density gate: only ~45% of cells carry detail, so it scatters instead of
             // reading as a rigid grid.
             if (h & 0xff) as f32 / 255.0 > 0.45 {
@@ -4493,6 +4497,9 @@ const MOONLIGHT_SHARE: f32 = 550.0 / 21_000.0;
 /// (95 of 260) so retuning brightness does not silently change the day/night RATIO too.
 const NIGHT_AMBIENT_SHARE: f32 = 95.0 / 260.0;
 
+/// It is always the last of the light in town, when the lamps and the windows are lit.
+const TOWN_HOUR: f32 = 0.738;
+
 pub(crate) fn apply_sky(
     mut sky: ResMut<Sky>,
     skymats: Option<Res<SkyMats>>,
@@ -4511,7 +4518,8 @@ pub(crate) fn apply_sky(
 ) {
     use std::f32::consts::TAU;
     let Ok(mut ambient) = ambient_q.single_mut() else { return };
-    let sun_h = ((sky.t - 0.25) * TAU).sin(); // +1 at noon, -1 at midnight
+    let hour = if *screen.get() == crate::Screen::City { TOWN_HOUR } else { sky.t };
+    let sun_h = ((hour - 0.25) * TAU).sin(); // +1 at noon, -1 at midnight
     // Slower transition = a longer golden hour at dawn/dusk.
     let day = ((sun_h + 0.14) / 0.36).clamp(0.0, 1.0); // 0 night → 1 day
     let dusk = ((0.30 - sun_h.abs()).max(0.0) / 0.30).powf(1.2); // horizon glow
@@ -4552,7 +4560,7 @@ pub(crate) fn apply_sky(
     if let Ok((mut t, mut light)) = sun_q.single_mut() {
         // Keep a shallow angle even at night so the "moon" casts soft directional light.
         let pitch = (sun_h.abs() * 66.0).max(12.0);
-        let yaw = 40.0 + (sky.t - 0.5) * 55.0; // arc east → west across the day
+        let yaw = 40.0 + (hour - 0.5) * 55.0; // arc east → west across the day
         *t = Transform::from_rotation(Quat::from_euler(
             EulerRot::YXZ,
             yaw.to_radians(),
@@ -4618,7 +4626,7 @@ pub(crate) fn apply_sky(
         // The sun's direction, from the same pitch/yaw the light uses — so the glow in the
         // sky sits where the shadows say it should.
         let pitch = (sun_h.abs() * 66.0).max(12.0).to_radians();
-        let yaw = (40.0 + (sky.t - 0.5) * 55.0).to_radians();
+        let yaw = (40.0 + (hour - 0.5) * 55.0).to_radians();
         let dir = Vec3::new(
             yaw.sin() * pitch.cos(),
             pitch.sin() * sun_h.signum().max(0.0).max(0.08),

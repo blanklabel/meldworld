@@ -6,7 +6,6 @@ use bevy::ui_widgets::Button;
 use bevy::picking::hover::Hovered;
 use bevy::ui::Pressed;
 use meld_client::glass;
-use bevy::gltf::GltfAssetLabel;
 
 use meld_client::hd2d::{self, CharSprite};
 use meld_client::net::ClientCmd;
@@ -43,33 +42,20 @@ pub(crate) enum CityAction {
     Delve(&'static str),
 }
 
-/// A city action reachable by an on-screen (touch) button — always available, so a
-/// player can dive / open the Vault / go co-op with a tap instead of walking to the
-/// matching district and pressing a key. The keyboard paths (`city_input`) still work.
+/// What the buttons at the foot of the town's menu do. The districts above them are the rest.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum CityAct {
     Dive,
-    Vault,
     Coop,
-    /// The Drill Yard: open party management.
-    Party,
     /// What each hero wears.
     Gear,
-    /// Close the game window outright — the only place that quit lives besides
-    /// the Ended screen's Esc, since the hub has no "walk to the exit" district.
+    /// Close the game window outright: the only place that quit lives besides
+    /// the Ended screen's Esc.
     Quit,
 }
 
-/// Marks a tappable on-screen city action button.
 #[derive(Component)]
 pub(crate) struct CityActionButton(pub(crate) CityAct);
-
-/// The tap-action bar's own container — carries an invisible border by default,
-/// brightened by `highlight_tap_action_bar` while the town tour is pointing at
-/// it (`tutorial::TAP_ACTION_BAR_STEP`), so the highlight always bounds
-/// exactly the real, currently-rendered bar rather than a guessed box.
-#[derive(Component)]
-pub(crate) struct TapActionBar;
 
 /// Root UI node that holds the per-district nameplates (small, always-on labels
 /// floating above each district — distinct from the interactive travel column:
@@ -82,28 +68,31 @@ pub(crate) struct DistrictNameplate;
 
 /// A walkable district: an anchor on the plaza the avatar can stand in and act on.
 pub(crate) struct District {
-    label: &'static str,
+    pub(crate) label: &'static str,
+    /// What it is, in a word or two, for its one line in the menu.
+    kind: &'static str,
     /// What you actually do here, in plain words. The names are the city's fiction
     /// (CANON §G) and a fiction does not tell a new player where to sell a rock, so the
-    /// two always travel together: the nav chip, the walk-up prompt and the counter's
-    /// own header all carry this.
+    /// two always travel together: on the walk-up prompt and in the
+    /// counter's own header.
     purpose: &'static str,
-    x: f32,
-    z: f32,
+    pub(crate) x: f32,
+    pub(crate) z: f32,
     /// Radius the avatar must be within to interact.
-    radius: f32,
+    pub(crate) radius: f32,
     action: CityAction,
 }
 
 /// Where the bridge out of town is fenced off while world mode is locked: the first ground
 /// that is bridge and nothing else.
-const WORLD_GATE_Z: f32 = -(meld_proto::coast::CITY_TIP_REACH + 1.0);
+pub(crate) const WORLD_GATE_Z: f32 = -(meld_proto::coast::CITY_TIP_REACH + 1.0);
 
 /// The city's interactable districts (positions are plaza-local world x/z; the
 /// avatar spawns near +z/south and the camera looks north/-z).
 pub(crate) const CITY_DISTRICTS: &[District] = &[
     District {
         label: "The Threshold",
+        kind: "locked",
         purpose: "world mode: not open yet",
         x: 0.0,
         z: WORLD_GATE_Z + 3.0,
@@ -112,129 +101,76 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
     },
     District {
         label: "The Vault-Deep",
+        kind: "storage",
         purpose: "your storage: chits, materials, gear",
-        x: -13.0,
-        z: -5.0,
+        x: -15.4,
+        z: -11.6,
         radius: 5.0,
         action: CityAction::Vault,
     },
     District {
         label: "The Market Tiers",
+        kind: "shop",
         purpose: "buy supplies, sell what you hauled home",
-        x: 13.0,
-        z: 0.0,
-        radius: 6.0,
+        x: 14.6,
+        z: 4.2,
+        radius: 4.5,
         action: CityAction::Shop,
     },
     District {
         label: "The Forge & Alembic",
+        kind: "crafting",
         purpose: "craft, repair and re-roll gear",
-        x: -10.0,
-        z: 9.0,
-        radius: 5.0,
+        x: -14.8,
+        z: 4.2,
+        radius: 4.0,
         action: CityAction::Craft,
     },
     District {
         label: "The Bounty Board",
+        kind: "hunts",
         purpose: "hunts: what to go and do, and what it pays",
-        x: 8.0,
-        z: -12.0,
+        x: 7.6,
+        z: -14.6,
         radius: 4.5,
         action: CityAction::Hunts,
     },
     District {
         label: "The Drill Yard",
+        kind: "party",
         purpose: "pick the party you take down",
-        x: 15.0,
-        z: -13.0,
+        x: 15.2,
+        z: -9.4,
         radius: 5.0,
         action: CityAction::Party,
     },
     District {
         label: "The Vanguard Wall",
+        kind: "rankings",
         purpose: "this season's rankings",
-        x: -15.0,
-        z: -14.0,
-        radius: 5.0,
+        x: -7.6,
+        z: -14.2,
+        radius: 4.5,
         action: CityAction::Vanguard,
     },
     District {
         label: "The Underfold",
+        kind: "deep delve",
         purpose: "ten floors, deeper and harder",
-        x: -16.0,
-        z: 3.0,
+        x: -14.2,
+        z: 16.0,
         radius: 4.5,
         action: CityAction::Delve(meld_proto::delves::DEEP),
     },
     District {
         label: "The Sunken Garden",
+        kind: "first delve",
         purpose: "the first delve: earn your party here",
-        x: 15.0,
-        z: 11.0,
+        x: 14.2,
+        z: 17.8,
         radius: 4.5,
         action: CityAction::Delve(meld_proto::delves::FIRST),
     },
-];
-
-/// Static city props: `(model path under assets/models, x, z, yaw°, scale)`. The
-/// GLBs are Kenney CC0 kits; scales are eyeballed to a ~1-unit grid.
-pub(crate) const CITY_PROPS: &[(&str, f32, f32, f32, f32)] = &[
-    // The Threshold — a great archway on the bridge to the world, barred from side to side.
-    // Each half of it stands off to one side of where it is put, hence the two depths.
-    ("fantasy-town/wall-arch-top", 2.5, WORLD_GATE_Z + 2.25, 90.0, 5.0),
-    ("fantasy-town/wall-arch-top", -2.5, WORLD_GATE_Z - 2.25, 270.0, 5.0),
-    ("graveyard/iron-fence", -9.1, WORLD_GATE_Z, 0.0, 2.6),
-    ("graveyard/iron-fence", -6.5, WORLD_GATE_Z, 0.0, 2.6),
-    ("graveyard/iron-fence", -3.9, WORLD_GATE_Z, 0.0, 2.6),
-    ("graveyard/iron-fence", -1.3, WORLD_GATE_Z, 0.0, 2.6),
-    ("graveyard/iron-fence", 1.3, WORLD_GATE_Z, 0.0, 2.6),
-    ("graveyard/iron-fence", 3.9, WORLD_GATE_Z, 0.0, 2.6),
-    ("graveyard/iron-fence", 6.5, WORLD_GATE_Z, 0.0, 2.6),
-    ("graveyard/iron-fence", 9.1, WORLD_GATE_Z, 0.0, 2.6),
-    // The Vault-Deep — a large crypt strongroom + a hoard chest (west).
-    ("graveyard/crypt-large", -13.0, -5.0, 90.0, 2.6),
-    ("graveyard/crypt-large-roof", -13.0, -5.0, 90.0, 2.6),
-    ("pirate/chest", -13.0, -1.0, 0.0, 1.4),
-    // The Market Tiers — a row of stalls + a cart (east).
-    ("fantasy-town/stall-red", 13.0, -2.0, 180.0, 1.7),
-    ("fantasy-town/stall-green", 13.0, 1.5, 180.0, 1.7),
-    ("fantasy-town/stall", 15.5, -0.2, 180.0, 1.7),
-    ("fantasy-town/cart", 10.5, 2.0, 90.0, 1.5),
-    // The Forge & Alembic — a crypt workshop + a fire-basket (southwest).
-    ("graveyard/crypt-b", -10.0, 10.0, 0.0, 2.4),
-    ("graveyard/fire-basket", -10.0, 7.0, 0.0, 1.6),
-    ("pirate/barrel", -8.0, 8.5, 0.0, 1.2),
-    // The Bounty Board — a small crypt + a banner (northeast).
-    ("graveyard/crypt-a", 8.0, -13.0, 180.0, 2.2),
-    ("fantasy-town/banner-red", 8.0, -10.0, 0.0, 1.8),
-    // The Drill Yard — blades + crates behind a fence (far east-north).
-    ("fantasy-town/blade", 15.0, -12.0, 0.0, 1.4),
-    ("pirate/crate", 16.5, -14.0, 0.0, 1.2),
-    ("graveyard/iron-fence", 13.0, -13.0, 90.0, 1.5),
-    // The Underfold — a crypt mouth with a fire at its door (west).
-    ("graveyard/crypt-small", -16.0, 3.0, 90.0, 2.4),
-    ("graveyard/crypt-small-roof", -16.0, 3.0, 90.0, 2.4),
-    ("graveyard/fire-basket", -13.0, 5.5, 0.0, 1.4),
-    ("fantasy-town/hedge-large-gate", 15.0, 12.5, 0.0, 1.6),
-    ("fantasy-town/stairs-stone", 15.0, 10.5, 180.0, 1.4),
-    ("fantasy-town/hedge-large", 12.4, 12.5, 0.0, 1.6),
-    ("fantasy-town/hedge-large", 17.6, 12.5, 0.0, 1.6),
-    ("fantasy-town/tree-high-round", 18.5, 14.0, 0.0, 1.5),
-    ("fantasy-town/tree", 11.8, 14.2, 0.0, 1.4),
-    // The Vanguard Wall — carved gravestones + candles (northwest).
-    ("graveyard/gravestone-cross-large", -15.0, -14.0, 180.0, 2.0),
-    ("graveyard/gravestone-wide", -16.8, -13.0, 180.0, 1.6),
-    ("graveyard/gravestone-round", -13.3, -15.0, 180.0, 1.6),
-    ("graveyard/candle-multiple", -15.0, -12.0, 0.0, 1.6),
-    // The Commons — central fountain ringed by lanterns.
-    ("fantasy-town/fountain-round", 0.0, 0.0, 0.0, 2.2),
-    ("fantasy-town/lantern", 4.5, 3.5, 0.0, 1.6),
-    ("fantasy-town/lantern", -4.5, 3.5, 0.0, 1.6),
-    ("fantasy-town/lantern", 4.5, -3.5, 0.0, 1.6),
-    ("fantasy-town/lantern", -4.5, -3.5, 0.0, 1.6),
-    // Salvage the last city is welded from — a beached wreck + a dock (far corner).
-    ("pirate/ship-wreck", 21.0, -19.0, 210.0, 2.2),
-    ("pirate/structure-platform-dock", 19.0, -10.0, 0.0, 1.6),
 ];
 
 /// Who stands where, and which way they face. `(npc key, x, z, facing degrees)`.
@@ -261,25 +197,10 @@ pub(crate) struct Strolling {
     seed: u32,
 }
 
-/// How far out from the plaza the town is PAVED, and how far inside the beach ramp the
-/// paving stops. `CITY_TIP_REACH` is 34 and `BEACH_BLEND` 14, so a dry margin of 9 keeps
-/// every tile on ground that is flat to within a hand's width — a flat quad laid across
-/// the ramp itself would stair-step down the strand.
-/// The fountain's basin, as a wall. `fantasy-town/fountain-round` at scale 2.2 is about
-/// this wide, and it stands at the origin — the one prop in the plaza every walk crosses.
-const FOUNTAIN_RADIUS: f32 = 2.7;
-
-const PAVED_REACH: f32 = 24.0;
-const PAVED_DRY_MARGIN: f32 = 9.0;
-
-/// `(x, z, half-width)` of each garden left unpaved. South of the plaza, clear of every
-/// district anchor and of where the avatar arrives.
-const CITY_GARDENS: &[(f32, f32, f32)] = &[(-5.5, 16.5, 4.0), (7.5, 13.0, 3.5)];
-
 /// How far from home a stroller ranges, and how fast. Small on purpose: these people are
 /// meant to read as living in the plaza, not crossing it — and a tight radius is also what
 /// keeps them clear of the fountain and the counters without pathfinding around either.
-const STROLL_RADIUS: f32 = 3.2;
+pub(crate) const STROLL_RADIUS: f32 = 3.2;
 const STROLL_SPEED: f32 = 1.1;
 
 impl Strolling {
@@ -299,7 +220,11 @@ impl Strolling {
 }
 
 /// Walk the plaza's residents between idle spots near their homes.
-pub(crate) fn stroll_city_folk(time: Res<Time>, mut q: Query<(&mut Transform, &mut Strolling)>) {
+pub(crate) fn stroll_city_folk(
+    time: Res<Time>,
+    streets: Option<Res<crate::town::Streets>>,
+    mut q: Query<(&mut Transform, &mut Strolling)>,
+) {
     let dt = time.delta_secs();
     for (mut tf, mut s) in &mut q {
         if s.pause > 0.0 {
@@ -314,6 +239,11 @@ pub(crate) fn stroll_city_folk(time: Res<Time>, mut q: Query<(&mut Transform, &m
             let angle = s.roll() * std::f32::consts::TAU;
             let reach = STROLL_RADIUS * (0.35 + 0.65 * s.roll());
             let at = s.home + Vec3::new(angle.cos() * reach, 0.0, angle.sin() * reach);
+            let way = |p: Vec3| Vec2::new(p.x, p.z);
+            if streets.as_ref().is_some_and(|t| !t.0.open_way(way(tf.translation), way(at))) {
+                s.pause = 0.2;
+                continue;
+            }
             // On the ground they will actually be standing on, or the `dist < 0.1` arrival
             // test measures a height gap that walking can never close and they stall.
             s.target = Vec3::new(at.x, ground_at(at.x, at.z), at.z);
@@ -333,27 +263,26 @@ pub(crate) fn stroll_city_folk(time: Res<Time>, mut q: Query<(&mut Transform, &m
 /// they move: a plaza of statues reads as a diorama rather than a town.
 pub(crate) const CITY_FOLK: &[(&str, f32, f32, f32, bool)] = &[
     // At their counters, facing the plaza a player walks in from.
-    ("npc_master_smith", 11.5, -8.0, 200.0, false),
-    ("npc_alembic_keeper", 13.5, -6.0, 210.0, false),
-    ("npc_broker", -11.0, -7.5, 150.0, false),
-    ("npc_apothecary_keeper", -12.5, -5.5, 160.0, false),
-    ("npc_vault_clerk", -8.0, 11.0, 180.0, false),
-    ("npc_quartermaster", 8.5, 10.5, 190.0, false),
-    ("npc_bounty_clerk", 0.5, -13.0, 0.0, false),
-    ("npc_innkeeper", -5.0, -9.5, 20.0, false),
-    // The Wall is guarded; the plaza is lived in.
-    ("npc_soldier_spear", 3.2, 13.5, 0.0, false),
-    ("npc_phoenix_guard_sentry", -3.4, 13.5, 0.0, false),
-    ("npc_soldier_sword", 6.5, 6.5, 225.0, true),
-    ("npc_townsfolk_human", 2.5, 4.0, 180.0, true),
-    ("npc_townsfolk_halfling", -3.0, -1.0, 150.0, true),
-    ("npc_townsfolk_dwarf", 6.0, 2.0, 200.0, true),
-    ("npc_townsfolk_elf", -6.5, 3.5, 120.0, true),
-    ("npc_townsfolk_harefolk", 4.0, -4.5, 300.0, true),
-    ("npc_townsfolk_gnome", -1.5, 6.5, 170.0, true),
-    ("npc_child", 1.2, 5.2, 200.0, true),
-    ("npc_beggar", -7.5, -2.0, 90.0, true),
-    ("npc_cartographer", 7.5, -2.5, 250.0, true),
+    ("npc_master_smith", -15.6, 4.0, 20.0, false),
+    ("npc_alembic_keeper", -13.2, 3.4, 30.0, false),
+    ("npc_broker", 13.2, 3.0, 0.0, false),
+    ("npc_apothecary_keeper", 17.2, 2.6, 340.0, false),
+    ("npc_vault_clerk", -12.4, -11.8, 30.0, false),
+    ("npc_quartermaster", 13.0, -11.0, 0.0, false),
+    ("npc_bounty_clerk", 10.4, -14.6, 340.0, false),
+    ("npc_innkeeper", 9.6, 9.4, 300.0, false),
+    ("npc_soldier_spear", 3.6, -31.0, 0.0, false),
+    ("npc_phoenix_guard_sentry", -3.6, -31.0, 0.0, false),
+    ("npc_soldier_sword", 8.6, 12.4, 225.0, true),
+    ("npc_townsfolk_human", 6.6, 1.0, 180.0, true),
+    ("npc_townsfolk_halfling", -7.2, -2.4, 150.0, true),
+    ("npc_townsfolk_dwarf", 11.8, 7.0, 200.0, true),
+    ("npc_townsfolk_elf", -8.4, 7.6, 120.0, true),
+    ("npc_townsfolk_harefolk", 8.8, -4.6, 300.0, true),
+    ("npc_townsfolk_gnome", -5.0, 11.4, 170.0, true),
+    ("npc_child", 2.4, 13.8, 200.0, true),
+    ("npc_beggar", -9.0, 13.0, 90.0, true),
+    ("npc_cartographer", 0.0, -9.4, 250.0, true),
 ];
 
 /// The city HUD (2D overlay over the walkable scene): identity + live Vault line
@@ -460,9 +389,6 @@ pub(crate) fn city_hud(
     session.entered = false;
     session.status.clear();
 
-    let amber = Color::srgb(0.96, 0.78, 0.45);
-    let teal = Color::srgb(0.55, 0.85, 0.9);
-
     commands
         .spawn((
             CityRoot,
@@ -471,26 +397,12 @@ pub(crate) fn city_hud(
                 height: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::SpaceBetween,
+                justify_content: JustifyContent::FlexEnd,
                 padding: UiRect::all(Val::Px(18.0)),
                 ..default()
             },
         ))
         .with_children(|p| {
-            p.spawn(glass::hud(Val::Auto))
-            .with_children(|t| {
-                t.spawn((
-                    Text::new("THE LAST CITY"),
-                    TextFont { font_size: FontSize::Px(34.0), ..default() },
-                    TextColor(amber),
-                ));
-                t.spawn((
-                    CityVaultText,
-                    Text::new("The Vault-Deep is being tallied..."),
-                    TextFont { font_size: FontSize::Px(16.0), ..default() },
-                    TextColor(teal),
-                ));
-            });
             // The status line doubles as the Apothecary's shelf and the Vanguard
             // board, so it is a menu: it gets the shared glass rather than bare
             // text washing out against the plaza.
@@ -504,38 +416,6 @@ pub(crate) fn city_hud(
                 // The anvil's heat is struck here too, so the bar lives in the same
                 // panel the bench reads out of.
                 crate::overworld::spawn_heat_bar(panel);
-            });
-            // Always-available tap actions (bottom-right). Mirror the keyboard: Dive
-            // (Enter), Vault (V), Co-op (C) — so the hub is fully click/tap driven
-            // without having to walk to each district first.
-            p.spawn((
-                TapActionBar,
-                Node {
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
-                    position_type: PositionType::Absolute,
-                    right: Val::Px(16.0),
-                    bottom: Val::Px(16.0),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(8.0),
-                    align_items: AlignItems::FlexEnd,
-                    padding: UiRect::all(Val::Px(6.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                // Invisible until the tour highlights it (see `TapActionBar`).
-                BorderColor::all(Color::NONE),
-            ))
-            .with_children(|bar| {
-                for (act, label) in [
-                    (CityAct::Party, "Party"),
-                    (CityAct::Gear, "Gear"),
-                    (CityAct::Dive, "Delve"),
-                    (CityAct::Vault, "Vault"),
-                    (CityAct::Coop, "Co-op"),
-                    (CityAct::Quit, "Exit Game"),
-                ] {
-                    city_button(bar, act, label);
-                }
             });
             // Full-screen overlay that holds per-district nameplates, positioned in
             // screen space by `render_district_nameplates` (mirrors the overworld's
@@ -553,50 +433,6 @@ pub(crate) fn city_hud(
         });
 }
 
-/// Spawn one always-available city action button into the tap bar.
-fn city_button(parent: &mut ChildSpawnerCommands, act: CityAct, label: &str) {
-    parent
-        .spawn((
-            Button,
-            CityActionButton(act),
-            Node {
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                width: Val::Px(150.0),
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(11.0)),
-                justify_content: JustifyContent::Center,
-                border: UiRect::all(Val::Px(1.5)),
-                ..default()
-            },
-            BorderColor::all(glass::EDGE),
-            BackgroundColor(glass::ACTIVE),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new(label.to_string()),
-                TextFont { font_size: FontSize::Px(16.0), ..default() },
-                TextColor(Color::srgb(0.98, 0.9, 0.68)),
-            ));
-        });
-}
-
-/// Brightens the tap-action bar's own border while the town tour is pointing at
-/// it, and clears it otherwise — mutated in place every frame (like
-/// `battle::style_command_menu`) rather than despawned/respawned, since the bar
-/// itself is spawned once in `city_hud`, not rebuilt per frame.
-pub(crate) fn highlight_tap_action_bar(
-    tutorial: Res<Tutorial>,
-    mut bar: Query<&mut BorderColor, With<TapActionBar>>,
-) {
-    let Ok(mut border) = bar.single_mut() else { return };
-    *border = BorderColor::all(
-        if tutorial.town_step == Some(crate::tutorial::TAP_ACTION_BAR_STEP) {
-            glass::ACTIVE_EDGE
-        } else {
-            Color::NONE
-        },
-    );
-}
-
 /// Handle taps on the city action buttons — the same effects as the `city_input`
 /// keyboard shortcuts, so touch and keyboard stay interchangeable.
 #[allow(clippy::too_many_arguments)]
@@ -604,10 +440,6 @@ pub(crate) fn city_action_buttons(
     q: Query<&CityActionButton, Added<Pressed>>,
     net: NonSend<NetRes>,
     mut session: ResMut<Session>,
-    mut city: ResMut<CityUi>,
-    mut overlay: ResMut<Overlay>,
-    mut tab: ResMut<OverlayTab>,
-    mut inv: ResMut<InventoryData>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
     unlocks: Res<crate::UnlocksRes>,
@@ -630,27 +462,7 @@ pub(crate) fn city_action_buttons(
                     });
                 }
             }
-            CityAct::Party => {
-                city.party_open = !city.party_open;
-                if city.party_open {
-                    city.notice.clear();
-                    net.0.fetch_hero_names();
-                    net.0.fetch_loadouts();
-                }
-            }
             CityAct::Gear => {}
-            CityAct::Vault => {
-                if overlay.kind == Some(OverlayKind::Inventory) {
-                    overlay.kind = None;
-                } else {
-                    overlay.kind = Some(OverlayKind::Inventory);
-                    net.0.fetch_bounties();
-                    *tab = OverlayTab::Items;
-                    inv.loaded = false;
-                    net.0.fetch_inventory();
-                    net.0.fetch_hero_names();
-                }
-            }
             CityAct::Coop => {
                 session.coop = true;
                 next.set(Screen::Lobby);
@@ -692,33 +504,6 @@ pub(crate) fn open_town_gear(
     net.0.fetch_inventory();
 }
 
-/// Spawn the walkable 3D city: a plaza floor, the Kenney-kit buildings/props from
-/// [`CITY_PROPS`], and the player avatar (reusing the overworld HD-2D avatar).
-#[allow(clippy::too_many_arguments)]
-/// A flat road quad (XZ plane, centred at origin) of `len`×`width`, UV-tiled so the
-/// cobblestone texture repeats (~2.5 world units per tile) instead of stretching.
-fn road_mesh(len: f32, width: f32) -> Mesh {
-    use bevy::mesh::{Indices, PrimitiveTopology};
-    use bevy::asset::RenderAssetUsages;
-    let (hl, hw) = (len * 0.5, width * 0.5);
-    let tile = 2.5;
-    let (u, v) = (len / tile, width / tile);
-    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    m.insert_attribute(
-        Mesh::ATTRIBUTE_POSITION,
-        vec![[-hl, 0.0, -hw], [hl, 0.0, -hw], [hl, 0.0, hw], [-hl, 0.0, hw]],
-    );
-    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4]);
-    m.insert_attribute(
-        Mesh::ATTRIBUTE_UV_0,
-        vec![[0.0, 0.0], [u, 0.0], [u, v], [0.0, v]],
-    );
-    // Wind so the +Y (up) face is front-facing — the reverse order would put the
-    // visible face downward and get it back-face-culled from the overhead camera.
-    m.insert_indices(Indices::U32(vec![0, 2, 1, 0, 3, 2]));
-    m
-}
-
 /// **THE GROUND UNDER LAST CITY**, at `(x, z)` in the city's own coordinates.
 ///
 /// Everything in this scene used to be placed at a constant `y`, which was survivable only
@@ -734,166 +519,16 @@ fn ground_at(x: f32, z: f32) -> f32 {
     crate::world_render::city_ground_height(x, z)
 }
 
-/// A magitech street light: its point light breathes over time (see [`pulse_magitech`]).
-#[derive(Component)]
-pub(crate) struct MagitechLight {
-    phase: f32,
-    base: f32,
-}
-
-/// **HOW MUCH LIGHT A MONOLITH THROWS, AND HOW FAR.** Sized against the hero's own carried
-/// lamp rather than picked: a fixed street light that a passer-by out-shines is a prop.
-const MONOLITH_LIGHT: f32 = crate::battle::LAMP_STRENGTH * 0.8;
-const MONOLITH_REACH: f32 = crate::battle::LAMP_REACH * 0.85;
-
-/// How much brighter a monolith burns at midnight than at noon. It never goes OUT — the
-/// crystal is lit in daylight too, which is what makes it read as magitech rather than as
-/// a lamp post — so this is a lift on top of its base rather than the whole intensity.
-const MONOLITH_NIGHT_LIFT: f32 = 1.6;
-
-/// Gently pulse the magitech lamps so the hub feels alive (a slow energy breathing).
-pub(crate) fn pulse_magitech(
-    time: Res<Time>,
-    sky: Res<crate::Sky>,
-    mut q: Query<(&MagitechLight, &mut PointLight)>,
-) {
-    let t = time.elapsed_secs();
-    // Night lifts them, the same fact `illuminate_players` reads for a carried lamp — one
-    // source for "how dark is it", so the crowd's lamps and the street's monoliths come up
-    // together instead of on two schedules.
-    let night = (1.0 - sky.day).clamp(0.0, 1.0);
-    let lift = 1.0 + night * (MONOLITH_NIGHT_LIFT - 1.0);
-    for (m, mut light) in &mut q {
-        light.intensity = m.base * lift * (0.82 + 0.18 * (t * 2.0 + m.phase).sin());
-    }
-}
-
+/// The people of the town and the walkable avatar. What they stand on is [`crate::town`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn city_scene(
     mut commands: Commands,
-    assets: Res<AssetServer>,
     wa: Option<Res<WorldAssets>>,
     session: Res<Session>,
     look: Res<hd2d::Look>,
-    mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let Some(wa) = wa else { return };
-
-    // --- STREETS: a cobblestone plaza around the fountain + radial spokes out to
-    // each district, laid flat on the grass (y just above 0 to avoid z-fighting). ---
-    let street_mat = mats.add(StandardMaterial {
-        base_color: Color::srgb(0.8, 0.8, 0.84),
-        base_color_texture: Some(crate::world_render::load_tiled(&assets, "ground/tile_street.png")),
-        perceptual_roughness: 0.95,
-        ..default()
-    });
-    // --- THE SEA. Last City stands on a spit, so water on both flanks and ahead past the
-    // tip. Orientation: The Threshold sits at -z ("leave town"), so -z is the way to the
-    // maze (world east) and +z runs out to the tip; the flanks are ±x.
-    //
-    // ⚠️ THERE ARE NO WATER PLANES HERE ANY MORE, AND THAT IS THE FIX.
-    //
-    // The city's sea used to be three hand-placed quads sitting at y=0.05 — a hair
-    // ABOVE the lawn, because the plaza is flat and there was nothing for water to sit
-    // IN. That is precisely the "two hand-placed shorelines drift" failure
-    // `meld_proto::coast` exists to prevent, and it had already drifted: the city's sea
-    // silently missed every fix the world's sea got (the fresnel glaze, the per-biome
-    // depth tint, the swell), because they were never the same water.
-    //
-    // The ground shader draws it now, from the city's own spit handed down
-    // `sea_anim.yz` — so the plaza dips into a real bay, the waves reach its shore, and
-    // any future change to how water looks lands in both scenes by construction.
-    //
-    // What made this possible was a one-word fix elsewhere: `terrain_amp` flattens the
-    // LAND, not the sea. It used to scale the whole height expression, so at the City's
-    // amp of 0 the sea level was multiplied to zero along with the hills.
-
-    // --- THE TOWN IS PAVED, AND THE PAVING IS ITS OWN GEOMETRY. ---
-    //
-    // The ground SHADER draws forest grass under Last City: its city branch has no world
-    // region to ask, so it falls through to `biome_color(0)`. That made the hub a meadow
-    // with a cobbled square in the middle of it — and it is the one surface in the game
-    // that must not move, because a Meld repaints the world's cells and the town is the
-    // place you come back to. Laying the floor as static meshes settles both halves at
-    // once: it is stone because it is the street tile, and it cannot change because
-    // nothing derives it.
-    //
-    // A grid rather than one slab: the shelf ramps down to the waterline over
-    // `BEACH_BLEND`, and a single flat quad across that either floats at the shore or
-    // buries the plaza. Each tile stands on its own `ground_at`, the same rule every prop
-    // and every townsperson here already follows.
-    //
-    // The STRAND is deliberately left bare. Paving stops well inside the ramp, so the
-    // waterfront is sand and the wreck and the dock are standing on a beach rather than
-    // on a road that runs into the sea.
-    let tile = 4.0_f32;
-    let paving = meshes.add(road_mesh(tile, tile));
-    let mut x = -PAVED_REACH;
-    while x <= PAVED_REACH {
-        let mut z = -PAVED_REACH;
-        while z <= PAVED_REACH {
-            if meld_proto::coast::city_sea_depth(x, z) <= -PAVED_DRY_MARGIN
-                && !CITY_GARDENS.iter().any(|(gx, gz, r)| (x - gx).hypot(z - gz) < *r)
-            {
-                commands.spawn((
-                    CityScene,
-                    Mesh3d(paving.clone()),
-                    MeshMaterial3d(street_mat.clone()),
-                    Transform::from_xyz(x, ground_at(x, z) + 0.02, z),
-                ));
-            }
-            z += tile;
-        }
-        x += tile;
-    }
-    // …and the gardens, which are the whole reason the paving is a set of tiles that can
-    // be left out rather than a slab. Two of them: a hub of nothing but stone reads as a
-    // car park, and two is enough to say the city grows things without pretending the
-    // Foundry's plaza is a park.
-    let garden_mat = mats.add(StandardMaterial {
-        base_color: Color::srgb(0.82, 0.9, 0.78),
-        base_color_texture: Some(crate::world_render::load_tiled(&assets, "ground/grass_flowers0.png")),
-        perceptual_roughness: 0.97,
-        ..default()
-    });
-    for (gx, gz, r) in CITY_GARDENS {
-        commands.spawn((
-            CityScene,
-            Mesh3d(meshes.add(road_mesh(r * 2.0, r * 2.0))),
-            MeshMaterial3d(garden_mat.clone()),
-            Transform::from_xyz(*gx, ground_at(*gx, *gz) + 0.03, *gz),
-        ));
-        for k in 0..4 {
-            let a = std::f32::consts::TAU * (k as f32) / 4.0 + 0.4;
-            let (hx, hz) = (gx + a.cos() * (r - 0.9), gz + a.sin() * (r - 0.9));
-            commands.spawn((
-                CityScene,
-                WorldAssetRoot(
-                    assets.load(GltfAssetLabel::Scene(0).from_asset("models/fantasy-town/hedge.glb")),
-                ),
-                Transform::from_xyz(hx, ground_at(hx, hz), hz)
-                    .with_rotation(Quat::from_rotation_y(a))
-                    .with_scale(Vec3::splat(1.3)),
-            ));
-        }
-    }
-
-    // Buildings + district props (Kenney CC0 kits). The old fountain-ring lanterns are
-    // skipped here — replaced by the glowing magitech lamps spawned below.
-    for (path, x, z, yaw, scale) in CITY_PROPS {
-        if *path == "fantasy-town/lantern" {
-            continue;
-        }
-        commands.spawn((
-            CityScene,
-            WorldAssetRoot(
-                assets.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{path}.glb"))),
-            ),
-            Transform::from_xyz(*x, ground_at(*x, *z), *z)
-                .with_rotation(Quat::from_rotation_y(yaw.to_radians()))
-                .with_scale(Vec3::splat(*scale)),
-        ));
-    }
 
     // --- THE CROWD. Same `CharSprite` the player and every creature use, so
     // `animate_chars` drives them with no new system: each faces a fixed way and idles,
@@ -972,91 +607,6 @@ pub(crate) fn city_scene(
                     Transform::from_xyz(0.0, 0.02, 0.0)
                         .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
                         .with_scale(Vec3::new(0.85, 0.85 * 0.55, 0.85)),
-                ));
-            });
-    }
-
-    // --- MAGITECH LIGHTS: glowing cyan energy lamps (a bespoke sprite that blooms via
-    // an HDR emissive), each with a real point light so they illuminate day or night.
-    // Four ring the fountain (where the old lanterns were) + a pair down each spoke. ---
-    let lamp_tex = assets.load("props/decor_magitech_pylon.png");
-    let mut lamp_spots: Vec<Vec2> = vec![
-        Vec2::new(4.5, 3.5),
-        Vec2::new(-4.5, 3.5),
-        Vec2::new(4.5, -3.5),
-        Vec2::new(-4.5, -3.5),
-    ];
-    for d in CITY_DISTRICTS {
-        let dir = Vec2::new(d.x, d.z);
-        let len = dir.length();
-        // Only line the longest streets, so the plaza doesn't fill with lamps.
-        if len < 15.0 {
-            continue;
-        }
-        let n = dir / len;
-        // A lamp partway along the spoke, offset to the side so it lines the street.
-        let side = Vec2::new(-n.y, n.x) * 2.2;
-        lamp_spots.push(n * (len * 0.55) + side);
-    }
-    for (i, s) in lamp_spots.iter().enumerate() {
-        let h = 2.4;
-        let lmat = mats.add(StandardMaterial {
-            base_color: Color::srgb(0.7, 0.72, 0.78),
-            base_color_texture: Some(lamp_tex.clone()),
-            // Emissive is TEXTURED by the same sprite, so only its bright cyan crystal
-            // core glows/blooms — the dark metal body stays dark and keeps its detail
-            // (a flat emissive washed the whole pylon into a featureless cyan blob).
-            emissive_texture: Some(lamp_tex.clone()),
-            emissive: LinearRgba::rgb(0.8, 1.2, 1.5),
-            perceptual_roughness: 0.9,
-            double_sided: true,
-            cull_mode: None,
-            alpha_mode: AlphaMode::Mask(0.5),
-            ..default()
-        });
-        commands
-            .spawn((
-                CityScene,
-                Transform::from_xyz(s.x, ground_at(s.x, s.y), s.y),
-                Visibility::default(),
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    Mesh3d(wa.sprite_quad.clone()),
-                    MeshMaterial3d(lmat),
-                    Transform::from_xyz(0.0, h * 0.5, 0.0).with_scale(Vec3::splat(h / 2.2)),
-                    hd2d::Billboard,
-                ));
-                p.spawn((
-                    MagitechLight { phase: i as f32 * 1.7, base: MONOLITH_LIGHT },
-                    PointLight {
-                        color: Color::srgb(0.35, 0.85, 1.15),
-                        intensity: MONOLITH_LIGHT,
-                        range: MONOLITH_REACH,
-                        radius: 0.5,
-                        // ⚠️⚠️ **NO SHADOW MAPS ON THE MONOLITHS — THEY MADE THE TOWN
-                        // UNPLAYABLE, AND THE REASON IS MEASURED, NOT GUESSED.** `#379` turned
-                        // on the plaza four (`i < 4`) to make the street read as lit rather than
-                        // tinted. A shadow-mapped point light is SIX full scene passes — one per
-                        // cube face — and every sprite casts (`#349`), so each face writes all
-                        // ~9,200 town entities. Four of them, plus the hero's lamp, is ~30 extra
-                        // passes per frame. A Chrome trace of the town on an i5-10300H/RTX 3050
-                        // laptop put the frame at ~107 ms ON AC POWER (~200 ms on battery), of
-                        // which ~36 ms was `write_binned_instance_buffers<Shadow>` alone, with
-                        // the GPU sitting at `Idle` 210 MHz — the CPU could not feed it.
-                        // Reported from play as five-minute loads and a town that was
-                        // unplayable.
-                        //
-                        // `#351` — the change that gave the carried lamps their shadows, and was
-                        // confirmed good in play — put the rule in writing: shadows on the lights
-                        // the player moves with, and **"city district lights: off — static, and
-                        // the town is not what this is for"**. This restores that line. If the
-                        // plaza ever needs a real shadow again, ONE light near the player, gated
-                        // to night like the carried lamps (`illuminate_players`), is the budget.
-                        shadow_maps_enabled: false,
-                        ..default()
-                    },
-                    Transform::from_xyz(0.0, h * 0.78, 0.0),
                 ));
             });
     }
@@ -1515,6 +1065,7 @@ pub(crate) fn city_move(
     look: Res<hd2d::Look>,
     session: Res<Session>,
     city: Res<CityUi>,
+    streets: Option<Res<crate::town::Streets>>,
     mut q: Query<&mut Transform, With<CityPlayer>>,
 ) {
     let Ok(mut tf) = q.single_mut() else { return };
@@ -1558,8 +1109,10 @@ pub(crate) fn city_move(
     // shore at an angle sticks you to it instead of running along it. `city_sea_depth`
     // counts the span's deck as land, so the walk bound follows the crossing by
     // construction rather than by a second copy of where the crossing is.
+    let clear = |p: Vec2| streets.as_ref().is_none_or(|s| s.0.clear(p));
+    let stuck = !clear(here);
     let walkable = |p: Vec2| {
-        meld_proto::coast::city_sea_depth(p.x, p.y) <= 0.0 && p.y >= -CITY_WALK_REACH
+        meld_proto::coast::city_sea_depth(p.x, p.y) <= 0.0 && p.y >= -CITY_WALK_REACH && (stuck || clear(p))
     };
     let mut pos = here + step;
     if !walkable(pos) {
@@ -1569,19 +1122,6 @@ pub(crate) fn city_move(
             if !walkable(pos) {
                 return;
             }
-        }
-    }
-    // Soft-collide out of each building anchor, and out of the fountain — which is a
-    // stone basin the size of a room and the only prop in the plaza a player is
-    // guaranteed to walk at, since it is what the whole square is arranged around.
-    let solid = CITY_DISTRICTS
-        .iter()
-        .map(|d| (Vec2::new(d.x, d.z), 2.4))
-        .chain(std::iter::once((Vec2::ZERO, FOUNTAIN_RADIUS)));
-    for (c, block) in solid {
-        let off = pos - c;
-        if off.length() < block && off.length() > 1e-4 {
-            pos = c + off.normalize() * block;
         }
     }
     tf.translation.x = pos.x;
@@ -1611,6 +1151,10 @@ pub(crate) struct CityView {
     dist: f32,
 }
 
+/// Low and far enough back for the houses behind the square to be in the picture.
+pub(crate) const TOWN_PITCH: f32 = 25.0;
+const TOWN_DIST: f32 = 31.0;
+
 /// Frame the town the way it was first framed.
 ///
 /// The city is an AUTHORED space — its districts, its coast and its skyline are composed for
@@ -1630,11 +1174,17 @@ pub(crate) fn city_frame_camera(
             look.cam_dist = v.dist;
         }
         // First arrival IS the composition, whatever set it — the default, or a look file.
-        None => commands.insert_resource(CityView {
-            yaw: look.cam_yaw,
-            pitch: look.cam_pitch,
-            dist: look.cam_dist,
-        }),
+        None => {
+            let plain = hd2d::Look::default();
+            if (look.cam_pitch, look.cam_dist) == (plain.cam_pitch, plain.cam_dist) {
+                (look.cam_pitch, look.cam_dist) = (TOWN_PITCH, TOWN_DIST);
+            }
+            commands.insert_resource(CityView {
+                yaw: look.cam_yaw,
+                pitch: look.cam_pitch,
+                dist: look.cam_dist,
+            });
+        }
     }
 }
 
@@ -1710,22 +1260,13 @@ pub(crate) fn city_interact(players: Query<&Transform, With<CityPlayer>>, mut ci
 }
 
 pub(crate) fn render_city(
-    inv: Res<InventoryData>,
     session: Res<Session>,
     city: Res<CityUi>,
     heat: Res<crate::overworld::HeatUi>,
     notice: Res<Notice>,
     time: Res<Time>,
-    mut q_vault: Query<&mut Text, (With<CityVaultText>, Without<CityStatusText>)>,
     mut q_status: Query<&mut Text, With<CityStatusText>>,
 ) {
-    if let Ok(mut t) = q_vault.single_mut() {
-        // Compare before writing: an unconditional assignment re-shapes the text every frame.
-        let want = city_vault_text(&inv);
-        if **t != want {
-            **t = want;
-        }
-    }
     if let Ok(mut t) = q_status.single_mut() {
         let prompt = if !session.status.is_empty() {
             session.status.clone()
@@ -1733,8 +1274,7 @@ pub(crate) fn render_city(
             let d = &CITY_DISTRICTS[i];
             district_prompt(d)
         } else {
-            "WASD move    [E] enter a district    [ENTER] delve    [G] gear    [V] storage chest    [C] co-op"
-                .to_string()
+            "[WASD] walk    [E] use what you are standing at".to_string()
         };
         // The counters live in the centred three-column panel now — a shop is a menu, and
         // a menu belongs where the eye already is — so this strip is back to the one thing
@@ -1850,12 +1390,10 @@ pub(crate) fn district_prompt(d: &District) -> String {
     format!("{} - {}    {key}", d.label, d.purpose)
 }
 
-/// Compose the Vault-Deep's ambient one-line summary from the live `GET
-/// /v1/vault` data (the full material/gear/withdraw view lives in the tabbed
-/// inventory overlay now — `V`/`E` opens that instead of expanding this text).
+/// What is in the Vault, at the head of the town's menu.
 pub(crate) fn city_vault_text(inv: &InventoryData) -> String {
     if !inv.loaded {
-        return "The Vault-Deep is being tallied...".to_string();
+        return "...".to_string();
     }
     let mat_count: i32 = inv.materials.iter().map(|(_, n)| *n).sum();
     // ⚠️ **THE BANNER COUNTS WHAT IS ON THE SHELF, NOT WHAT THE VAULT HAS EVER HELD.**
@@ -1865,10 +1403,7 @@ pub(crate) fn city_vault_text(inv: &InventoryData) -> String {
     // a number you cannot act on is the wrong number: this line answers "what is here for me
     // to use", so a piece someone is wearing is not it.
     let spare_gear = inv.gear.iter().filter(|g| g.equipped_hero_slot.is_none()).count();
-    format!(
-        "The Vault-Deep:  {} chits    {} materials    {} gear     [V] open",
-        inv.chits, mat_count, spare_gear
-    )
+    format!("{} chits  {mat_count} materials  {spare_gear} gear", inv.chits)
 }
 
 #[cfg(test)]
@@ -1889,7 +1424,7 @@ pub(crate) fn overworld_board() -> VanguardBoardData {
 #[cfg(test)]
 mod tests {
     use super::{
-        planar_basis, CITY_DISTRICTS, CITY_FOLK, CITY_PROPS, CITY_WALK_REACH, STROLL_RADIUS, WORLD_GATE_Z,
+        planar_basis, CITY_DISTRICTS, CITY_FOLK, CITY_WALK_REACH, STROLL_RADIUS, WORLD_GATE_Z,
     };
     use bevy::math::Vec2;
     use meld_proto::coast::city_sea_depth;
@@ -1899,11 +1434,9 @@ mod tests {
     /// The city's shore is a `coast` constant and its contents are three tables here, and
     /// the two have no other relationship — so pulling the water in to where a player can
     /// see it (it stood thirty units past the edge of the picture) is exactly the kind of
-    /// change that drowns a market stall, and there is no build error for it. A prop MAY
-    /// stand on the strand: a beached wreck and a dock want to be at the waterline, and
-    /// `ground_at` puts them there. What none of them may do is stand in the water.
+    /// change that drowns a market stall, and there is no build error for it.
     #[test]
-    fn every_district_prop_and_townsperson_is_on_dry_land() {
+    fn every_district_and_townsperson_is_on_dry_land() {
         for d in CITY_DISTRICTS {
             // A district is a place you walk INTO, so its whole radius has to be dry.
             for i in 0..16 {
@@ -1915,9 +1448,6 @@ mod tests {
                     d.label
                 );
             }
-        }
-        for (path, x, z, _, _) in CITY_PROPS {
-            assert!(city_sea_depth(*x, *z) < 0.0, "`{path}` stands in the sea at ({x}, {z})");
         }
         for (key, x, z, _, strolls) in CITY_FOLK {
             // A stroller's whole range, not just where it is posted — they wander.
@@ -1935,17 +1465,7 @@ mod tests {
 
     /// World mode is locked (DG-16), so nobody walks round its gate and over the bridge.
     #[test]
-    fn the_gate_bars_the_whole_bridge() {
-        let fence: Vec<f32> = CITY_PROPS
-            .iter()
-            .filter(|p| p.0 == "graveyard/iron-fence" && p.2 == WORLD_GATE_Z)
-            .map(|p| p.1)
-            .collect();
-        let bridge = meld_proto::coast::CITY_SPAN_HALF_WIDTH * (1.0 - 0.5 * meld_proto::terrain::BRIDGE_PARAPET_SHARE);
-        for x in (-600..=600).map(|i| i as f32 * 0.1).filter(|x| x.abs() <= bridge) {
-            let gap = fence.iter().map(|f| (f - x).abs()).fold(f32::INFINITY, f32::min);
-            assert!(gap <= 1.5, "a way round the fence at x = {x}");
-        }
+    fn the_walk_out_of_town_ends_at_the_gate() {
         assert!((WORLD_GATE_Z..WORLD_GATE_Z + 2.0).contains(&-CITY_WALK_REACH), "stopped by nothing you can see");
         for step in 0..CITY_WALK_REACH as i32 {
             assert!(city_sea_depth(0.0, -step as f32) < 0.0, "the walk to the gate is wet at {step}");
@@ -5957,22 +5477,20 @@ pub(crate) struct TravelButton(pub usize);
 #[derive(Component)]
 pub(crate) struct TravelColumn;
 
-/// The town's nav: one chip per district, in the same 1/6 column the menu's nav uses.
-///
-/// Town used to be walk-only — every counter meant crossing the plaza to stand in a radius
-/// and press [E], and nothing on screen said where the shops were. This is the "button to
-/// quickly go to them", and it inherits the three-column convention rather than inventing
-/// another panel shape.
+const MENU_WIDE: f32 = 272.0;
+
+/// The town's one menu: what you have, a line for each district, and what needs no walk.
 pub(crate) fn render_travel_column(
     mut commands: Commands,
     city: Res<CityUi>,
     session: Res<Session>,
     tutorial: Res<Tutorial>,
+    inv: Res<InventoryData>,
     old: Query<Entity, With<TravelColumn>>,
     root_q: Query<Entity, With<CityRoot>>,
 ) {
     // Rebuild on change, not on frame — see `battle::render_enemy_panel`.
-    if !(old.is_empty() || city.is_changed() || session.is_changed() || tutorial.is_changed()) {
+    if !(old.is_empty() || city.is_changed() || session.is_changed() || tutorial.is_changed() || inv.is_changed()) {
         return;
     }
     for e in &old {
@@ -5982,80 +5500,86 @@ pub(crate) fn render_travel_column(
     // underway, or a counter is open and holding the same left third for its own nav — and
     // `travel_keys` already stands down for all three, so the column has to as well or it
     // advertises numbers that do nothing.
-    if city.party_open
-        || city.any_counter_open()
-        || session.entered
-    {
+    if city.party_open || city.any_counter_open() || session.entered {
         return;
     }
-    // The town tour highlights this column by brightening/thickening ITS OWN
-    // border rather than drawing an approximated overlay box on top — since
-    // this whole node is rebuilt fresh every frame anyway, the highlight is
-    // guaranteed to bound exactly what's actually rendered, however many
-    // districts the list holds.
-    let highlighted = tutorial.town_step == Some(crate::tutorial::TRAVEL_COLUMN_STEP);
+    let shown = |step: u8| tutorial.town_step == Some(step);
+    let edge = |lit: bool| BorderColor::all(if lit { glass::ACTIVE_EDGE } else { Color::NONE });
+    let list = |lit: bool| {
+        (
+            Node {
+                flex_direction: FlexDirection::Column,
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..default()
+            },
+            edge(lit),
+        )
+    };
     let Ok(root) = root_q.single() else { return };
     commands.entity(root).with_children(|p| {
         p.spawn((
             TravelColumn,
             Node {
-                border_radius: BorderRadius::all(Val::Px(10.0)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 position_type: PositionType::Absolute,
-                left: Val::Px(18.0),
-                top: Val::Px(90.0),
-                width: Val::Percent(glass::COL_NAV),
-                min_width: Val::Px(172.0),
+                left: Val::Px(14.0),
+                top: Val::Px(14.0),
+                width: Val::Px(MENU_WIDE),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(6.0),
-                padding: UiRect::all(Val::Px(14.0)),
-                border: UiRect::all(Val::Px(if highlighted { 3.0 } else { 1.0 })),
+                padding: UiRect::all(Val::Px(8.0)),
+                border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
             BackgroundColor(glass::GLASS),
-            BorderColor::all(if highlighted { glass::ACTIVE_EDGE } else { glass::EDGE }),
+            BorderColor::all(glass::EDGE_SOFT),
         ))
         .with_children(|col| {
-            col.spawn(glass::text("THE LAST CITY", 19.0, glass::TITLE));
-            col.spawn(glass::divider());
-            for (i, d) in CITY_DISTRICTS.iter().enumerate() {
-                // The one you are standing in reads as selected, so the column doubles as
-                // "where am I" — the same job the menu's nav does.
-                let here = city.near == Some(i);
-                col.spawn((Button, TravelButton(i), glass::row_chip(here)))
-                    .with_children(|b| {
-                        b.spawn(Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(2.0),
-                            ..default()
-                        })
-                        .with_children(|lines| {
-                            lines.spawn(glass::text(
-                                format!("{}  {}", i + 1, d.label),
-                                16.0,
-                                if here { glass::TITLE } else { glass::TEXT },
-                            ));
-                            lines.spawn(glass::text(d.purpose, 13.0, glass::DIM));
-                        });
+            col.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                ..default()
+            })
+            .with_children(|head| {
+                head.spawn(glass::text("The Last City", 17.0, glass::TITLE));
+                head.spawn(glass::text(city_vault_text(&inv), 12.0, glass::DIM));
+            });
+            col.spawn(list(shown(crate::tutorial::TRAVEL_COLUMN_STEP))).with_children(|rows| {
+                for (i, d) in CITY_DISTRICTS.iter().enumerate() {
+                    let here = city.near == Some(i);
+                    rows.spawn((Button, TravelButton(i), glass::slim_row(here))).with_children(|b| {
+                        let name = d.label.trim_start_matches("The ");
+                        let color = if here { glass::TITLE } else { glass::TEXT };
+                        b.spawn(glass::text(format!("{} {name}", i + 1), 14.0, color));
+                        b.spawn(glass::text(d.kind, 12.0, glass::DIM));
                     });
-            }
-            col.spawn(glass::text(
-                format!("[1]-[{}] go   [E] use", CITY_DISTRICTS.len()),
-                13.0,
-                glass::DIM,
-            ));
+                }
+            });
+            let lit = shown(crate::tutorial::TAP_ACTION_BAR_STEP);
+            col.spawn(list(lit)).with_children(|foot| {
+                for (act, name, key) in [
+                    (CityAct::Dive, "Delve", "Enter"),
+                    (CityAct::Gear, "Gear", "G"),
+                    (CityAct::Coop, "Co-op", "C"),
+                    (CityAct::Quit, "Exit game", ""),
+                ] {
+                    foot.spawn((Button, CityActionButton(act), glass::slim_row(false))).with_children(|b| {
+                        b.spawn(glass::text(name, 14.0, glass::TITLE));
+                        b.spawn(glass::text(key, 12.0, glass::DIM));
+                    });
+                }
+            });
         });
     });
 }
 
-/// A small, quiet nameplate floating above each district's world position — passive
-/// signage, not a menu: unlike [`render_travel_column`] this never hides (it isn't
-/// interactive and doesn't compete for the same screen space as a counter), so
-/// walking past always tells you what you're looking at. Rebuilt every frame from
-/// each district's fixed anchor, projected to screen space the same way
-/// `overworld::update_mob_nameplates` floats a plate over a mob's head.
+/// The name of each district over its door. Not a menu, so it stays while you walk about.
 pub(crate) fn render_district_nameplates(
     mut commands: Commands,
     city: Res<CityUi>,
+    windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     root_q: Query<Entity, With<DistrictNameplateRoot>>,
     old: Query<Entity, With<DistrictNameplate>>,
@@ -6069,52 +5593,41 @@ pub(crate) fn render_district_nameplates(
     for e in &old {
         commands.entity(e).despawn();
     }
-    // A plate is a label on the WORLD, and a modal panel is not the world: these are their
-    // own UI root, so Bevy drew "The Forge & Alembic" straight through the Drill Yard's nav
-    // column. The travel column already stands down for exactly this — a plate is the same
-    // decision one layer out.
+    // These are their own UI root, so Bevy would draw them through an open panel.
     if city.party_open || city.any_counter_open() {
         return;
     }
-    let Ok((cam, cam_tf)) = cam_q.single() else { return };
-    let Ok(root) = root_q.single() else { return };
+    let (Ok((cam, cam_tf)), Ok(root), Ok(window)) = (cam_q.single(), root_q.single(), windows.single()) else { return };
+    const WIDE: f32 = 340.0;
     commands.entity(root).with_children(|p| {
-        for d in CITY_DISTRICTS {
-            // A fixed height above the district's ground anchor — a little higher
-            // than a mob's head-height plate since a district is a structure, not
-            // a creature.
-            let anchor = Vec3::new(d.x, ground_at(d.x, d.z) + 3.0, d.z);
+        for (i, d) in CITY_DISTRICTS.iter().enumerate() {
+            // The line at the foot of the screen has the one you are in.
+            if city.near == Some(i) {
+                continue;
+            }
+            let anchor = Vec3::new(d.x, ground_at(d.x, d.z) + 3.2, d.z);
             let Ok(s) = cam.world_to_viewport(cam_tf, anchor) else {
                 continue; // behind the camera or otherwise unprojectable
             };
+            let under_menu = s.x < MENU_WIDE + 80.0 && s.y < 430.0;
+            if under_menu || s.y < 0.0 || s.x > window.width() || s.y > window.height() {
+                continue;
+            }
             p.spawn((
                 DistrictNameplate,
                 Node {
-                    border_radius: BorderRadius::all(Val::Px(6.0)),
                     position_type: PositionType::Absolute,
-                    left: Val::Px(s.x),
+                    left: Val::Px(s.x - WIDE * 0.5),
                     top: Val::Px(s.y),
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(glass::GLASS_THIN),
-                BorderColor::all(glass::EDGE_SOFT),
-            ))
-            .with_children(|b| {
-                // Name over purpose, the same pairing the nav chip and the walk-up prompt
-                // use: a plate that reads "The Drill Yard" and stops has told a new player
-                // the one thing they already knew — that it is called something.
-                b.spawn(Node {
+                    width: Val::Px(WIDE),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    row_gap: Val::Px(1.0),
                     ..default()
-                })
-                .with_children(|lines| {
-                    lines.spawn(glass::text(d.label, 12.0, glass::TEXT));
-                    lines.spawn(glass::text(d.purpose, 10.0, glass::DIM));
-                });
+                },
+            ))
+            .with_children(|lines| {
+                let shadow = TextShadow { offset: Vec2::splat(1.5), color: Color::srgba(0.0, 0.0, 0.0, 0.9) };
+                lines.spawn((glass::text(d.label, 14.0, glass::TEXT), shadow));
             });
         }
     });
@@ -6814,54 +6327,4 @@ fn commit_counter_pick(
         }
     }
     pick.clear();
-}
-
-
-#[cfg(test)]
-mod town_floor_tests {
-    use super::*;
-
-    /// Every garden has to be somewhere a player can actually reach and stand: on the dry
-    /// shelf, inside the paved area it is cut out of, and clear of the district anchors —
-    /// which are soft-collided, so a garden overlapping one is a flowerbed you are pushed
-    /// out of before you arrive.
-    #[test]
-    fn a_garden_is_on_dry_land_and_out_of_everybodys_way() {
-        for (gx, gz, r) in CITY_GARDENS {
-            assert!(
-                meld_proto::coast::city_sea_depth(*gx, *gz) <= -PAVED_DRY_MARGIN,
-                "the garden at ({gx}, {gz}) is on the strand or in the sea"
-            );
-            assert!(
-                gx.abs() + r <= PAVED_REACH && gz.abs() + r <= PAVED_REACH,
-                "the garden at ({gx}, {gz}) reaches past the paving it is cut out of"
-            );
-            for d in CITY_DISTRICTS {
-                let gap = (gx - d.x).hypot(gz - d.z);
-                assert!(
-                    gap > r + 2.4,
-                    "the garden at ({gx}, {gz}) overlaps {} ({gap:.1} apart)",
-                    d.label
-                );
-            }
-        }
-    }
-
-    /// The fountain is a wall now, so it must not be a wall the player starts inside of —
-    /// the soft-collide pushes outward from the centre, and a spawn AT the centre has no
-    /// direction to be pushed in.
-    #[test]
-    fn the_fountain_does_not_swallow_the_arrival() {
-        let spawn = Vec2::new(0.0, 11.0);
-        assert!(
-            spawn.length() > FOUNTAIN_RADIUS,
-            "the avatar arrives inside the fountain basin"
-        );
-        for (gx, gz, r) in CITY_GARDENS {
-            assert!(
-                Vec2::new(*gx, *gz).length() > FOUNTAIN_RADIUS + r,
-                "the garden at ({gx}, {gz}) is planted in the fountain"
-            );
-        }
-    }
 }

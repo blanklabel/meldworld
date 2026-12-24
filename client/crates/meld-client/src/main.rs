@@ -80,6 +80,7 @@ mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod screens; // Join, co-op Lobby, Ended summary
+mod town; // the buildings and streets of Last City, one mesh out of one picture
 mod trapped_room;
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
@@ -588,6 +589,7 @@ fn main() {
                 city::city_frame_camera,
                 city_hud,
                 city_scene,
+                town::raise,
                 despawn::<BattleActor>,
                 despawn::<WorldEntity>,
                 despawn::<PartyFollower>,
@@ -633,7 +635,7 @@ fn main() {
                 (heat_input, update_heat_bar),
                 (city_action_buttons, city::open_town_gear, menu::keep_town_party.after(city::seed_party_from_account)),
                 render_city,
-                pulse_magitech,
+                town::live,
                 hd2d::animate_chars,
                 hd2d::place_billboards,
                 hd2d::billboard.in_set(hd2d::BillboardSet),
@@ -654,9 +656,6 @@ fn main() {
                 tutorial::tour_buttons,
                 tutorial::tour_keyboard,
                 tutorial::tour_checkbox_click,
-                // Styles the real tap-action bar in place; lives in city.rs since it
-                // touches that module's own `TapActionBar` marker.
-                city::highlight_tap_action_bar,
             )
                 .run_if(in_state(Screen::City)),
         )
@@ -3347,11 +3346,7 @@ struct CityRoot;
 struct CityScene;
 /// The walkable player avatar in the city (moved locally, no server).
 #[derive(Component)]
-struct CityPlayer;
-/// The City's live Vault summary line (chits + banked-count), refreshed from
-/// [`InventoryData`] as it loads.
-#[derive(Component)]
-struct CityVaultText;
+pub(crate) struct CityPlayer;
 /// The City's status/prompt line (dive prompts + district notices).
 #[derive(Component)]
 struct CityStatusText;
