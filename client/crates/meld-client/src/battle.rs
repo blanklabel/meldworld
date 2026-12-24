@@ -1222,6 +1222,12 @@ fn creature_lamp_strength(statuses: &[String]) -> Option<f32> {
 /// The clip every class has: its basic battle attack.
 const GENERIC_STRIKE: &str = "attack";
 
+/// The clip a resolved `skill` asks for: what the server says was cast, else what this client
+/// last fired (a reinforced Focus is not named on the wire).
+pub(crate) fn action_clip<'a>(cast: Option<&'a str>, fired: Option<&'a str>) -> &'a str {
+    cast.or(fired.map(|f| f.split_once(':').map_or(f, |(_, focus)| focus))).unwrap_or(GENERIC_STRIKE)
+}
+
 /// Is this ability a blow aimed at the enemy — i.e. would a generic attack animation read
 /// as the truth? A heal, a ward or a self-buff would not, and gets no stand-in.
 fn swings_at_a_foe(skill: &str) -> bool {
@@ -1229,6 +1235,19 @@ fn swings_at_a_foe(skill: &str) -> bool {
         meld_proto::skills::target_of(skill),
         meld_proto::skills::Target::Enemy | meld_proto::skills::Target::AllEnemies
     )
+}
+
+/// A Psyker's aspect borrows the spell it deepens, and any other spell of theirs with no art
+/// swings, because their held Foci strike on every turn. For the other classes a swing stands in
+/// for a blow only: a hero must not slash the air to hand out a Barrier.
+fn clip_for(asked: &str, has: impl Fn(&str) -> bool) -> Option<&str> {
+    let def = meld_proto::skills::skill;
+    std::iter::successors(Some(asked), |k| def(k).and_then(|d| d.requires))
+        .find(|k| has(k))
+        .or_else(|| {
+            let strikes = swings_at_a_foe(asked) || def(asked).is_some_and(|d| d.class == "psyker");
+            (strikes && has(GENERIC_STRIKE)).then_some(GENERIC_STRIKE)
+        })
 }
 
 pub(crate) fn drive_battle_action_clips(
@@ -1247,21 +1266,8 @@ pub(crate) fn drive_battle_action_clips(
     for (ba, mut cs) in &mut q {
         if let Some(clip) = hitfx.act_clip.get(&ba.id) {
             played.push(ba.id.clone());
-            if cs.frames.clips.contains_key(clip) {
-                cs.action = Some((clip.clone(), 0.0));
-            } else if swings_at_a_foe(clip) && cs.frames.clips.contains_key(GENERIC_STRIKE) {
-                // ⚠️ MOST ABILITIES HAVE NO ART, AND A MISSING CLIP USED TO MEAN THE HERO
-                // JUST STOOD THERE. Measured against the registry: 74 of 92 abilities have
-                // no clip — every class's L35-and-up rungs (the art predates that ladder)
-                // and EVERY ability of the five classes whose sets were regenerated with
-                // only walk+attack, the Explorer among them. So the default class played
-                // nothing at all, for anything, which reads as the animations being stale.
-                //
-                // A generic swing is the honest stand-in for a blow and a LIE for anything
-                // else — a hero must not slash the air to hand out a Barrier — so the
-                // registry decides. Falling back on `target` rather than on a list means an
-                // ability added tomorrow is covered the day it lands.
-                cs.action = Some((GENERIC_STRIKE.to_string(), 0.0));
+            if let Some(play) = clip_for(clip, |c| cs.frames.clips.contains_key(c)) {
+                cs.action = Some((play.to_string(), 0.0));
             }
         }
     }
@@ -2084,6 +2090,16 @@ pub(crate) fn validate_active(mut battle: ResMut<BattleData>, mut menu: ResMut<B
     }
 }
 
+/// The skill an order fires, as [`BattleData::last_skill`] keeps it. A Psyker's cast keeps its
+/// `verb:`; a revoke or a hold fires nothing new.
+fn fired_skill(kind: QueuedKind) -> Option<String> {
+    match kind {
+        QueuedKind::Skill(sk) => Some(sk.to_string()),
+        QueuedKind::Focus(verb @ ("cast" | "reinforce"), focus) => Some(format!("{verb}:{focus}")),
+        _ => None,
+    }
+}
+
 /// Fire every hero whose gauge is full and who has a queued order, at its chosen
 /// target — retargeting to a sensible default if that target died while the gauge filled.
 pub(crate) fn auto_fire_queued(net: NonSend<NetRes>, mut battle: ResMut<BattleData>) {
@@ -2116,9 +2132,10 @@ pub(crate) fn auto_fire_queued(net: NonSend<NetRes>, mut battle: ResMut<BattleDa
         }
         // Remember the exact skill so the sprite layer can play its clip when the
         // server echoes back the (coarse) resolution.
-        if let QueuedKind::Skill(sk) = order.kind {
-            battle.last_skill.insert(hero.clone(), sk.to_string());
-        }
+        match fired_skill(order.kind) {
+            Some(sk) => battle.last_skill.insert(hero.clone(), sk),
+            None => battle.last_skill.remove(&hero),
+        };
         fire_order(&net.0, &battle_id, &hero, order.kind, target.as_deref());
         // The order is gone but the gauge is still full until the server resolves it — so
         // this hero is neither ready nor commandable for the frame or two in between (see
@@ -4741,6 +4758,57 @@ mod stage_tests {
             assert!(s.south + s.behind + WHEEL <= FRONT as f32, "{parties}");
             assert!(s.north - 1.0 >= BACK as f32 && s.side + 1.0 <= HALF as f32, "{parties}");
         }
+    }
+}
+
+#[cfg(test)]
+mod action_clip_tests {
+    use super::*;
+
+    fn psyker(asked: &str) -> Option<&str> {
+        let own = ["attack", "gravity_well", "kinetic_aegis", "mind_spike", "temporal_anchor"];
+        clip_for(asked, |c| own.contains(&c))
+    }
+
+    #[test]
+    fn a_psyker_spell_plays_its_own_clip() {
+        for key in ["gravity_well", "kinetic_aegis", "mind_spike", "temporal_anchor"] {
+            for verb in ["cast", "reinforce"] {
+                let fired = fired_skill(QueuedKind::Focus(verb, key));
+                assert_eq!(psyker(action_clip(None, fired.as_deref())), Some(key), "{verb}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_aspect_borrows_the_spell_it_deepens() {
+        assert_eq!(psyker("anchor"), Some("gravity_well"));
+        assert_eq!(psyker("shield"), Some("kinetic_aegis"));
+        assert_eq!(psyker("acceleration"), Some("temporal_anchor"));
+    }
+
+    #[test]
+    fn no_psyker_spell_leaves_the_body_standing_still() {
+        for s in meld_proto::skills::SKILLS.iter().filter(|s| s.class == "psyker") {
+            assert!(psyker(s.key).is_some(), "{}", s.key);
+        }
+    }
+
+    #[test]
+    fn a_turn_with_no_new_spell_does_not_replay_the_last_one() {
+        for kind in [QueuedKind::Hold, QueuedKind::Focus("revoke", "mind_spike"), QueuedKind::Attack] {
+            assert_eq!(action_clip(None, fired_skill(kind).as_deref()), GENERIC_STRIKE);
+        }
+    }
+
+    #[test]
+    fn what_the_server_says_was_cast_wins() {
+        assert_eq!(action_clip(Some("mind_spike"), Some("cast:gravity_well")), "mind_spike");
+    }
+
+    #[test]
+    fn another_class_never_swings_to_help_a_friend() {
+        assert_eq!(clip_for("mend_all", |c| c == GENERIC_STRIKE), None);
     }
 }
 

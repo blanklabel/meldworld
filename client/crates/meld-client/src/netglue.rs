@@ -618,7 +618,7 @@ pub(crate) fn pump_net(
                 // threat-sight (spec §6): unlocked when the party's Psyker perk
                 // is live, plain numbers otherwise.
                 let show_elements = perks.0.hunter_threat > 0;
-                if let Some(ability) = ability {
+                if let Some(ability) = ability.clone() {
                     let touched = effects.iter().map(|e| e.target.clone()).collect();
                     battle_fx.called.push(crate::ability_scene::Called { ability, actor: actor.clone(), touched });
                 }
@@ -703,18 +703,13 @@ pub(crate) fn pump_net(
                 if !did_damage {
                     crate::battle_fx::queue_mend(battle_fx, &mended);
                 }
-                // Pick the sprite clip: the basic `attack`, or the exact skill the
-                // client last fired (the wire `action` is only Attack/Skill/…). A
-                // non-damaging skill (heal/buff) still plays its clip, just no lunge.
+                // A non-damaging skill (heal/buff) still plays its clip, just no lunge.
                 let clip = match action.as_str() {
                     "attack" => Some("attack".to_string()),
-                    "skill" => Some(
-                        battle
-                            .last_skill
-                            .get(&actor)
-                            .cloned()
-                            .unwrap_or_else(|| "attack".to_string()),
-                    ),
+                    "skill" => {
+                        let fired = battle.last_skill.get(&actor).map(String::as_str);
+                        Some(crate::battle::action_clip(ability.as_deref(), fired).to_string())
+                    }
                     _ => None,
                 };
                 if let Some(clip) = clip {

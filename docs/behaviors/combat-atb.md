@@ -77,6 +77,9 @@ changes no rule and delays no turn.
   names are drawn, because the move's words are what the player has to read.
 - Health rings, wheel, target gems and numbers are never bent or tinted.
 - A Psyker's Focus has a look on the turn it is cast, and none on later turns.
+- **The Psyker's body plays the spell too.** Casting or reinforcing one plays that spell's own
+  animation; an aspect plays the one it deepens. A spell with no animation of its own, a hold and a
+  revoke play the basic attack.
 - `MELD_BATTLE=1 MELD_ABILITY=<key>`, `<key>@<seconds>` or `all` shows them.
   `MELD_FEEL="ability_scene=0.5"` draws half of each, and 0 none.
 
