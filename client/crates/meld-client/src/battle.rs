@@ -1237,22 +1237,9 @@ fn swings_at_a_foe(skill: &str) -> bool {
     )
 }
 
-/// The clip `asked` plays, out of the ones this body `has`.
-///
 /// A Psyker's aspect borrows the spell it deepens, and any other spell of theirs with no art
-/// swings: their held Foci strike on every turn, whatever the turn was spent on.
-///
-/// ⚠️ MOST ABILITIES HAVE NO ART, AND A MISSING CLIP USED TO MEAN THE HERO
-/// JUST STOOD THERE. Measured against the registry: 74 of 92 abilities have
-/// no clip — every class's L35-and-up rungs (the art predates that ladder)
-/// and EVERY ability of the five classes whose sets were regenerated with
-/// only walk+attack, the Explorer among them. So the default class played
-/// nothing at all, for anything, which reads as the animations being stale.
-///
-/// A generic swing is the honest stand-in for a blow and a LIE for anything
-/// else — a hero must not slash the air to hand out a Barrier — so the
-/// registry decides. Falling back on `target` rather than on a list means an
-/// ability added tomorrow is covered the day it lands.
+/// swings, because their held Foci strike on every turn. For the other classes a swing stands in
+/// for a blow only: a hero must not slash the air to hand out a Barrier.
 fn clip_for(asked: &str, has: impl Fn(&str) -> bool) -> Option<&str> {
     let def = meld_proto::skills::skill;
     std::iter::successors(Some(asked), |k| def(k).and_then(|d| d.requires))

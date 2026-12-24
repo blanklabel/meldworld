@@ -703,9 +703,7 @@ pub(crate) fn pump_net(
                 if !did_damage {
                     crate::battle_fx::queue_mend(battle_fx, &mended);
                 }
-                // Pick the sprite clip: the basic `attack`, or the exact skill (the wire
-                // `action` is only Attack/Skill/…). A
-                // non-damaging skill (heal/buff) still plays its clip, just no lunge.
+                // A non-damaging skill (heal/buff) still plays its clip, just no lunge.
                 let clip = match action.as_str() {
                     "attack" => Some("attack".to_string()),
                     "skill" => {
