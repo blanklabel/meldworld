@@ -619,8 +619,9 @@ mod tests {
     /// A cue nothing asks for is a file nobody hears. The bosses' are asked for by `boss_words`.
     #[test]
     fn every_cue_is_asked_for_somewhere() {
-        let src = include_str!("sound.rs");
-        let asked = &src[..src.find("mod tests").expect("tests")];
+        let asked = [include_str!("sound.rs"), include_str!("music.rs")]
+            .map(|src| &src[..src.find("mod tests").expect("tests")])
+            .concat();
         for cue in Cue::ALL.iter().filter(|c| !c.of_a_boss()) {
             assert!(asked.contains(&format!("Cue::{cue:?}")), "nothing plays {cue:?}");
         }

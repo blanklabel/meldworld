@@ -827,8 +827,12 @@ pub(crate) fn level_up_screen(
     mut lu: ResMut<LevelUpQueue>,
     mut next: ResMut<NextState<Screen>>,
     wa: Option<Res<WorldAssets>>,
+    report: Res<LootReport>,
     existing: Query<Entity, With<LevelUpRoot>>,
 ) {
+    if lu.current.is_none() && report.active {
+        return;
+    }
     // Pull the next hero when none is on screen.
     if lu.current.is_none() {
         match lu.pending.pop_front() {
@@ -1407,6 +1411,11 @@ mod the_fight_finishes_on_its_own_screen {
         }
     }
 
+    /// The tally, already put away.
+    fn read() -> LootReport {
+        LootReport { active: false, ..victory(false) }
+    }
+
     /// An app sitting in `Screen::Battle` with both cards' state loaded. The caller adds
     /// whichever of the two systems it is asserting about — they are deliberately run
     /// apart, because each end of the hand-off has to hold on its own.
@@ -1462,7 +1471,7 @@ mod the_fight_finishes_on_its_own_screen {
     #[test]
     fn the_last_stat_screen_is_what_walks_you_out() {
         let lu = LevelUpQueue { gate_return: true, ..default() };
-        let mut app = arena(victory(false), lu);
+        let mut app = arena(read(), lu);
         app.add_systems(Update, level_up_screen);
         app.update();
         app.update();
@@ -1497,8 +1506,20 @@ mod the_fight_finishes_on_its_own_screen {
     /// A level-up reached outside a fight — an XP mote on the road — must not teleport
     /// anyone: only a gate handed over by a tally moves the screen.
     #[test]
+    fn a_stat_screen_waits_for_the_tally_in_front_of_it() {
+        let up = LootReport { elapsed: 0.0, ..victory(true) };
+        let mut app = arena(up, LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
+        app.add_systems(Update, level_up_screen);
+        app.update();
+        assert!(app.world().resource::<LevelUpQueue>().current.is_none(), "it played out behind the tally");
+        app.world_mut().resource_mut::<LootReport>().active = false;
+        app.update();
+        assert!(app.world().resource::<LevelUpQueue>().current.is_some());
+    }
+
+    #[test]
     fn a_stat_screen_nobody_gated_moves_nothing() {
-        let mut app = arena(victory(false), LevelUpQueue::default());
+        let mut app = arena(read(), LevelUpQueue::default());
         app.add_systems(Update, level_up_screen);
         app.update();
         app.update();
@@ -1517,7 +1538,7 @@ mod the_fight_finishes_on_its_own_screen {
     /// order per hero into a fight that was already over. Both now ask one predicate.
     #[test]
     fn nothing_is_commandable_behind_a_results_card() {
-        let quiet = LootReport { active: false, ..victory(false) };
+        let quiet = read();
         assert!(
             crate::battle::results_showing(
                 &quiet,
@@ -1542,7 +1563,7 @@ mod the_fight_finishes_on_its_own_screen {
     /// tally's (100). Nothing else in the client would notice if this went away.
     #[test]
     fn the_stat_screen_is_not_drawn_through_by_the_arena() {
-        let mut app = arena(victory(false), LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
+        let mut app = arena(read(), LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
         app.add_systems(Update, level_up_screen);
         app.update();
         let mut q = app.world_mut().query::<(&LevelUpRoot, &GlobalZIndex)>();
@@ -1557,6 +1578,7 @@ mod the_fight_finishes_on_its_own_screen {
     fn the_stat_screen_draws_on_the_battle_screen() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(read());
         app.init_state::<Screen>();
         app.insert_state(Screen::Battle);
         app.init_resource::<ButtonInput<KeyCode>>();
