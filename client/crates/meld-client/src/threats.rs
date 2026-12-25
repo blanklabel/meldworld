@@ -99,9 +99,10 @@ pub(crate) fn drive_threats(
     rings: Query<(&CombatantRing, &GlobalTransform), Without<Threat>>,
     mut threats: Query<(Entity, &mut Threat, &mut Transform, &MeshMaterial3d<ThreatMat>)>,
 ) {
-    let up = battle.windups.iter().filter_map(|w| Some((w, w.target.as_ref()?)));
+    let standing = |id: &str| battle.view(id).is_some_and(|c| c.hp > 0);
+    let up = battle.windups.iter().filter_map(|w| Some((w, w.target.as_ref().filter(|t| standing(t))?)));
     for (w, target) in up {
-        if threats.iter().any(|(_, t, ..)| t.who == w.who && t.ending == Ending::Not) {
+        if threats.iter().any(|(_, t, ..)| t.who == w.who && t.target == *target && t.ending == Ending::Not) {
             continue;
         }
         let quad = quad.get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0)));
@@ -124,6 +125,11 @@ pub(crate) fn drive_threats(
     let at = |id: &str| rings.iter().find(|(r, _)| r.id == id).map(|(_, tf)| tf.translation());
     for (e, mut threat, mut tf, mat) in &mut threats {
         let w = battle.windups.iter().find(|w| w.who == threat.who);
+        let turned = w.is_some_and(|w| w.target.as_ref() != Some(&threat.target));
+        if threat.ending == Ending::Not && (turned || !standing(&threat.target)) {
+            commands.entity(e).despawn();
+            continue;
+        }
         if threat.ending == Ending::Not && w.is_none() {
             let felled = battle.view(&threat.who).is_none_or(|c| c.hp <= 0);
             let stopped = felled || battle.stopped.contains(&threat.who);

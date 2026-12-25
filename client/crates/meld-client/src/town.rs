@@ -537,7 +537,7 @@ impl Town {
         }
         self.crate_at(-1.2, -0.7, 0.0, 0.8);
         self.crate_at(1.1, -0.75, 0.0, 0.7);
-        self.lantern(v(0.0, 2.35, 0.75), 0.3);
+        self.lantern(v(0.0, 1.85, 0.75), 0.3);
         self.block(v(-1.7, 0.0, -1.1), v(1.7, 0.0, 0.95));
     }
 
@@ -647,6 +647,8 @@ impl Town {
             x += 5.5;
         }
         self.blocks.push([-99.0, 99.0, SOUTH - 0.2, 99.0]);
+        self.blocks.push([-99.0, 0.2 - EDGE, NORTH, 99.0]);
+        self.blocks.push([EDGE - 0.2, 99.0, NORTH, 99.0]);
     }
 
     fn threshold(&mut self) {
@@ -829,10 +831,10 @@ impl Town {
             let a = (i as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
             let (x, z) = (a.sin() * 2.35, a.cos() * 2.35);
             self.post(x, z, 0.4, 0.4, 0.0, 2.3, Brass, Coping);
-            self.bar(Vec3::new(x, 2.3, z), Vec3::new(x * 0.55, 3.2, z * 0.55), 0.14, Brass);
+            self.bar(Vec3::new(x, 2.28, z), Vec3::new(0.0, 3.2, 0.0), 0.2, Brass);
         }
-        self.post(0.0, 0.0, 1.5, 1.5, 3.1, 0.16, Brass, Verdigris);
-        self.lantern(Vec3::new(0.0, 3.05, 0.0), 0.42);
+        self.post(0.0, 0.0, 0.6, 0.6, 3.02, 0.3, Brass, Verdigris);
+        self.lantern(Vec3::new(0.0, 2.75, 0.0), 0.42);
         self.glow(Vec3::new(0.0, 1.5, 0.0), TEAL, 1.5, 13.0);
     }
 

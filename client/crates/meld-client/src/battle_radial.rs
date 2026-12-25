@@ -262,7 +262,6 @@ const LABEL_RISE: f32 = 0.0;
 /// wheel — the one direction with room at every hero's position, since the party stands at the
 /// bottom edge of the frame.
 const CAPTION_W: f32 = 300.0;
-const CAPTION_LIFT: f32 = 312.0;
 
 /// One wedge: the `menu_entries` Root index it fires, its label, and the key that presses it
 /// directly. Its POSITION is its place in this array — wedge `n` of `SLOTS.len()`, measured
@@ -658,9 +657,8 @@ pub(crate) fn rebuild_radial_menu(
                 Node {
                     border_radius: BorderRadius::all(Val::Px(8.0)),
                     position_type: PositionType::Absolute,
-                    left: Val::Px(-CAPTION_W * 0.5),
-                    top: Val::Px(-CAPTION_LIFT),
-                    width: Val::Px(CAPTION_W),
+                    left: Val::Px(-CAPTION_W),
+                    max_width: Val::Px(CAPTION_W),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     row_gap: Val::Px(2.0),
@@ -892,7 +890,7 @@ pub(crate) fn follow_radial_menu(
         (&WheelLabel, &mut Node, &mut UiTransform, &mut Visibility),
         Without<WheelCaption>,
     >,
-    mut caption: Query<&mut Node, With<WheelCaption>>,
+    mut caption: Query<(&mut Node, &ComputedNode), With<WheelCaption>>,
 ) {
     let Some(active) = battle.active.as_deref() else { return };
     let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
@@ -992,12 +990,14 @@ pub(crate) fn follow_radial_menu(
         }
     }
 
-    // The caption rides above the hero it is speaking for, clamped into the window so it can
-    // never be pushed off the edge by a body standing at the end of a wide formation.
-    if let Ok(mut node) = caption.single_mut() {
-        if let Ok(p) = cam.world_to_viewport(cam_tf, feet) {
-            let x = (p.x - CAPTION_W * 0.5).clamp(2.0, (sw - CAPTION_W - 2.0).max(2.0));
-            let y = (p.y - CAPTION_LIFT).max(2.0);
+    // The caption rides above the hero it is speaking for and whatever badges that one wears,
+    // clamped into the window so it can never be pushed off the edge by a body standing at the
+    // end of a wide formation.
+    if let Ok((mut node, plate)) = caption.single_mut() {
+        if let Ok(p) = cam.world_to_viewport(cam_tf, feet + Vec3::Y * crate::battle::BADGES_UP) {
+            let size = plate.size() * plate.inverse_scale_factor();
+            let x = (p.x - size.x * 0.5).clamp(2.0, (sw - size.x - 2.0).max(2.0));
+            let y = (p.y - crate::battle::STATUS_BADGE - 12.0 - size.y).max(2.0);
             if node.left != Val::Px(x) || node.top != Val::Px(y) {
                 node.left = Val::Px(x);
                 node.top = Val::Px(y);

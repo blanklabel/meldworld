@@ -588,12 +588,11 @@ impl DungeonDef {
         self.grids.iter().take(grid + 1).filter(|g| !g.shop && !g.continues).count()
     }
 
-    /// `(floor, level, levels)`, all from 1: which floor `grid` is counting a shop as one,
-    /// and which of that floor's levels.
+    /// `(floor, level, levels)`, all from 1: which floor `grid` is and which of that floor's
+    /// levels. A shop is no floor of its own, so it has the number of the one above it.
     pub fn place_of(&self, grid: usize) -> (usize, usize, usize) {
         let span = self.floor_span(grid);
-        let floor = (0..=*span.start()).filter(|&g| !self.grids[g].continues).count();
-        (floor, grid - span.start() + 1, span.end() - span.start() + 1)
+        (self.depth_of(grid), grid - span.start() + 1, span.end() - span.start() + 1)
     }
 
     /// The traps placed on `floor`.

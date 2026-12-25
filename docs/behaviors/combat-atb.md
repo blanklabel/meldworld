@@ -46,7 +46,7 @@ Related: [run-lifecycle.md](./run-lifecycle.md) (what victory/defeat/flee do to 
 |--------|--------------|--------|
 | `attack` | gauge full; living target | Weapon damage to target (server damage formula, content-defined) |
 | `skill` | gauge full; class skill known at current `run_level` build; any resource costs met | Skill effect (damage/heal/status per content tables) |
-| `item` | gauge full; consumable present in actor's `Backpack` | Consumes the item from the Backpack; applies its effect |
+| `item` | gauge full; consumable present in actor's `Backpack` | Consumes the item from the Backpack; applies its effect. A Psyker's Foci fire on the turn too |
 | `defend` | gauge full | Damage-reduction stance until the actor's next action (reduction value content-defined) |
 | `flee` | gauge full; encounter is not a `GatekeeperBoss` | Attempts escape per the flee formula below |
 
@@ -246,7 +246,7 @@ A surrounded fighter wears `surrounded` in `statuses`. On screen, a back-row fig
 
 ## Wind-ups and cutting in (DG-67)
 
-1. Every ordinary creature knows one heavy single-target blow from level 1, and always winds it up. A wind-up lasts at least `windup_ticks_min` (3 s) whatever the ability says, names its target when it starts, and hits that target if they are still standing and on the field. While it is in the air the creature's gauge does not fill.
+1. Every ordinary creature knows one heavy single-target blow from level 1, and always winds it up. A wind-up lasts at least `windup_ticks_min` (3 s) whatever the ability says, names its target when it starts, and hits that target. If they fall or leave the field first it turns on somebody else, and names them while they can still answer it. Whoever joins or starts watching mid-fight is told of every blow in the air. While it is in the air the creature's gauge does not fill.
 2. A wind-up is **stopped** by a skill that knocks a turn back, by a critical hit, or by damage adding up to `windup_break_fraction` of the creature's max HP while it is in the air. Only a knock stops a boss. The blow is lost with its cooldown spent, the creature starts from an empty gauge, and it is staggered until it acts. It earns no rebuke.
 3. A stopped creature has the same guard as a knocked one (`gauge_guard_turns`), so its next wind-up cannot be stopped.
 4. A guarding hero takes `defend_damage_reduction` off abilities as well as basic attacks.

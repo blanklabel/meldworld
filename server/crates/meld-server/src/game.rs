@@ -6103,6 +6103,9 @@ impl WorldActor {
     fn pack_piles_in(&mut self, pid: &str, battle_id: &str, id: &str) -> Vec<Outgoing> {
         let Some(slot) = self.battle_by_id(battle_id) else { return Vec::new() };
         let Some(DungeonBattle { key, floor, cleared, .. }) = slot.dungeon.clone() else { return Vec::new() };
+        if cleared.len() > self.balance.worldgen.delve_pile_in_packs {
+            return Vec::new();
+        }
         let (standing, players) = (slot.battle.creatures_standing(), slot.player_combatants.len());
         let group = slot.battle.next_group_id();
         let Some(d) = self.dungeons.get(&key) else { return Vec::new() };
@@ -9945,7 +9948,7 @@ impl WorldActor {
             }
         }
         self.watching.insert(player_id.to_string(), feed);
-        let told = self.trial_so_far(&battle_id, player_id);
+        let told = self.blows_so_far(&battle_id, player_id);
         let held = self.battle_by_id(&battle_id).map(|s| &s.battle);
         let (room, room_ms) = (held.and_then(|b| b.room()).map(|r| r.key.to_string()), held.and_then(|b| b.room_ms()));
         let mut out = vec![out_msg(
@@ -10614,7 +10617,7 @@ impl WorldActor {
             ));
         }
         for pid in &joiners {
-            out.extend(self.trial_so_far(&battle_id, pid));
+            out.extend(self.blows_so_far(&battle_id, pid));
         }
         // battle.party_joined (delta) to everyone already in the battle.
         let members = self
@@ -14616,8 +14619,10 @@ impl WorldActor {
     }
 
     /// For a player who was not there to hear it.
-    fn trial_so_far(&self, battle_id: &str, player_id: &str) -> Option<Outgoing> {
-        match self.battle_by_id(battle_id)?.battle.trial_opening()? {
+    fn blows_so_far(&self, battle_id: &str, player_id: &str) -> Vec<Outgoing> {
+        let Some(slot) = self.battle_by_id(battle_id) else { return Vec::new() };
+        let told = slot.battle.trial_opening().into_iter().chain(slot.battle.wind_ups());
+        told.filter_map(|e| match e {
             BattleEvent::TelegraphStarted { combatant_id, callout_text, executes_at_tick, target_id } => Some(out_msg(
                 player_id,
                 &wb::TelegraphStarted {
@@ -14631,7 +14636,8 @@ impl WorldActor {
             )),
             BattleEvent::Resolved(res) => Some(out_msg(player_id, &resolved_msg(battle_id, &res))),
             _ => None,
-        }
+        })
+        .collect()
     }
 
     fn trial_arrivals(&mut self, battle_id: &str) -> Vec<Outgoing> {
@@ -19868,6 +19874,10 @@ mod delve_tests {
         let (me, body) = (w.dungeons[&key].occupant("p1").unwrap().pos, *w.dungeons[&key].pack(&second).unwrap());
         assert!(body.hunting && me.distance_to(&body.pos) > 0.8, "it walked into the middle of the fight");
         Arc::make_mut(&mut w.balance).worldgen.delve_pile_in_max_foes = 8;
+        Arc::make_mut(&mut w.balance).worldgen.delve_pile_in_packs = 0;
+        let id = w.battles[0].battle_id.clone();
+        assert!(w.pack_piles_in("p1", &id, &second).is_empty(), "one pack too many");
+        Arc::make_mut(&mut w.balance).worldgen.delve_pile_in_packs = 1;
         assert!(!w.step_delve_packs(60, 0.1).is_empty(), "there is room now");
     }
 
