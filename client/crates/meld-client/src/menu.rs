@@ -96,11 +96,31 @@ impl MenuSection {
     }
 }
 
+/// Where the menu was opened, which decides what there is to look at in it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Place {
+    Town,
+    World,
+    Delve,
+}
+
+impl Place {
+    pub(crate) fn of(screen: &Screen, dungeon: &crate::world_render::DungeonSceneRes) -> Self {
+        match screen {
+            Screen::City => Place::Town,
+            _ if dungeon.active && dungeon.delve => Place::Delve,
+            _ => Place::World,
+        }
+    }
+}
+
 /// The nav rows this account can actually see, in order.
-pub(crate) fn visible_sections(owned: &[String]) -> Vec<MenuSection> {
+pub(crate) fn visible_sections(owned: &[String], place: Place) -> Vec<MenuSection> {
     MenuSection::ALL
         .iter()
         .copied()
+        // Town has no map to be on and nothing to raise on it.
+        .filter(|s| *s != MenuSection::Map || place != Place::Town)
         .filter(|s| match s.requires() {
             Some(key) => owned.iter().any(|k| k == key),
             None => true,
@@ -138,7 +158,8 @@ const GUIDE: [(&str, &[(&str, &str)]); 3] = [
             ("up / down", "move"),
             ("right / Enter", "open"),
             ("[Tab]", "next tab of the inventory"),
-            ("left / Esc", "back out"),
+            ("left", "back"),
+            ("Esc", "close"),
             ("[A]", "the focused hero's abilities"),
             ("[R]", "rename the focused hero"),
         ],
@@ -155,11 +176,13 @@ pub(crate) enum MenuPane {
     UseOn,
 }
 
-/// The cascade's state. `section` opens column two, `pane` opens column three for
-/// hero `member`; `cursor` walks the deepest open column.
-#[derive(Resource, Default)]
+/// The cascade's state. Column two always shows `section`, so no window is ever half empty;
+/// `in_nav` says the keys are still walking column one. `pane` opens column three for hero
+/// `member`, and `cursor` walks the deepest column the keys are in.
+#[derive(Resource)]
 pub(crate) struct MainMenu {
     pub(crate) section: Option<MenuSection>,
+    pub(crate) in_nav: bool,
     pub(crate) member: usize,
     pub(crate) pane: Option<MenuPane>,
     pub(crate) cursor: usize,
@@ -167,36 +190,47 @@ pub(crate) struct MainMenu {
     pub(crate) item_kind: Option<String>,
 }
 
+impl Default for MainMenu {
+    fn default() -> Self {
+        Self { section: Some(MenuSection::Items), in_nav: true, member: 0, pane: None, cursor: 0, item_kind: None }
+    }
+}
+
 impl MainMenu {
     /// How deep the cascade is open — which column the cursor and Back apply to.
     pub(crate) fn depth(&self) -> u8 {
-        match (self.section, self.pane) {
-            (_, Some(_)) => 2,
-            (Some(_), _) => 1,
-            _ => 0,
+        match self.pane {
+            Some(_) => 2,
+            None if self.in_nav || self.section.is_none() => 0,
+            None => 1,
+        }
+    }
+
+    /// Keep to a page this place has: the map of a dive is not there to show in town.
+    fn settle(&mut self, sections: &[MenuSection]) {
+        if !self.section.is_some_and(|s| sections.contains(&s.nav())) {
+            self.open_tab(MenuSection::Items);
+            self.in_nav = true;
         }
     }
 
     pub(crate) fn open_tab(&mut self, tab: MenuSection) {
         self.section = Some(tab);
+        self.in_nav = false;
         self.pane = None;
         self.item_kind = None;
         self.cursor = 0;
     }
 
-    /// Step back one column. Returns false when there is nothing left to close, so
-    /// the caller can shut the whole menu instead.
+    /// Step back one column. Returns false from column one, which has nothing behind it.
     pub(crate) fn back(&mut self) -> bool {
         self.cursor = 0;
         if self.pane.is_some() {
             self.pane = None;
             self.item_kind = None;
             true
-        } else if self.section.is_some() {
-            self.section = None;
-            true
         } else {
-            false
+            !std::mem::replace(&mut self.in_nav, true)
         }
     }
 }
@@ -263,6 +297,20 @@ pub(crate) fn inventory_potions(backpack: &RunBackpack) -> Vec<(String, i32)> {
         .filter(|(kind, qty)| *qty > 0 && meld_proto::consumables::is_consumable(kind))
         .cloned()
         .collect()
+}
+
+/// What the Vault holds that a hero could drink or throw on the next dive.
+fn vault_potions(inv: &InventoryData) -> Vec<(String, i32)> {
+    inv.materials.iter().filter(|(kind, _)| meld_proto::consumables::is_consumable(kind)).cloned().collect()
+}
+
+/// The piles on this page that a press packs for the next dive.
+fn packable(section: Option<MenuSection>, inv: &InventoryData, place: Place) -> Vec<(String, i32)> {
+    match section {
+        Some(MenuSection::Materials) => inv.materials.clone(),
+        Some(MenuSection::Items) if place == Place::Town => vault_potions(inv),
+        _ => Vec::new(),
+    }
 }
 
 /// Whether a potion does anything OUTSIDE a fight. Barrier/Regen/Evasion/Adrenaline
@@ -430,10 +478,39 @@ fn class_and_rank(class_key: &str, level: i32) -> String {
 ///
 /// Reading only. A contract is paid at the Bounty Board in town, so a finished one says so
 /// rather than offering a button that would hand you power in the middle of a run.
-fn quest_column(col: &mut ChildSpawnerCommands, bounties: &BountyData, wa: Option<&WorldAssets>) {
+fn quest_column(
+    col: &mut ChildSpawnerCommands,
+    hunts: &HuntBoardData,
+    bounties: &BountyData,
+    place: Place,
+    wa: Option<&WorldAssets>,
+) {
     use crate::counter_panel::{heading, pays};
-    if !bounties.loaded {
-        col.spawn(glass::text("The Den is checking its ledger...", 16.0, glass::DIM));
+    let taken: Vec<_> = hunts.hunts.iter().filter(|h| h.accepted && !h.claimed).collect();
+    heading(col, "Hunts", None, wa);
+    if taken.is_empty() {
+        col.spawn(glass::text("None taken. The Bounty Board in town has them.", 14.0, glass::DIM));
+    }
+    for h in taken {
+        col.spawn(glass::paper(Val::Percent(100.0))).with_children(|slip| {
+            slip.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::Center, ..default() }).with_children(|row| {
+                crate::city::quarry(&h.key).draw(row, wa, 64.0);
+                row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }).with_children(|t| {
+                    t.spawn(glass::text(h.name.clone(), 18.0, glass::INK));
+                    t.spawn(glass::text(h.objective.clone(), 14.0, glass::INK_DIM));
+                });
+                let (word, ink) = if h.claimable {
+                    ("Claim it at the board".to_string(), glass::INK_GOOD)
+                } else {
+                    (format!("{}/{}", h.progress, h.target), glass::INK)
+                };
+                row.spawn(glass::text(word, 18.0, ink));
+                pays(row, &crate::city::paid_in(h.reward_chits, &h.reward_material, h.reward_material_qty, h.reward_gear), glass::INK, wa);
+            });
+        });
+    }
+    // The Den's marks stand in the open world.
+    if place == Place::Delve || !bounties.loaded || bounties.rank == 0 {
         return;
     }
     let crown = Art::Item("ui_crown".into());
@@ -500,7 +577,7 @@ pub(crate) fn column_len(
     inv: &InventoryData,
     backpack: &RunBackpack,
     picker: &EquipPicker,
-    owned: &[String],
+    place: Place,
 ) -> usize {
     match (menu.section, menu.pane) {
         (Some(MenuSection::Party), Some(MenuPane::Abilities)) => {
@@ -526,23 +603,19 @@ pub(crate) fn column_len(
             if field { heroes * 2 } else { heroes }
         }
         (Some(MenuSection::Party), None) => party_lines(roster, names).len(),
-        (Some(MenuSection::Items), None) => inventory_potions(backpack).len().max(1),
-        (Some(MenuSection::Materials), None) => inv.materials.len().max(1),
+        (Some(MenuSection::Items), None) if place != Place::Town => inventory_potions(backpack).len().max(1),
+        (section @ Some(MenuSection::Items | MenuSection::Materials), None) => packable(section, inv, place).len().max(1),
         // Every piece the player holds, worn or spare, in one list. Reading only — putting
         // something ON belongs to the hero it goes on, which is the Party column.
         (Some(MenuSection::Equipment), None) => 0,
-        // Return to town, the two field stations, then ONE PER STRUCTURE from the registry.
-        // This was a literal `3`, so the keyboard could never reach a "Raise a ..." row —
-        // every buildable in `meld_proto::structures` was mouse-only, silently. A count
-        // written by hand is a count a new row gets left out of.
-        (Some(MenuSection::Map), None) => 3 + meld_proto::structures::STRUCTURES.len(),
+        (Some(MenuSection::Map), None) => map_rows(backpack, &[], place).len(),
         // Reading only — the cursor has nothing to land on.
         (Some(MenuSection::Guide), None) => 0,
         (Some(MenuSection::Sound), None) => crate::volume::ROWS,
         // Reading only, both columns: the board is a log, and the reward is taken at the
         // Bounty Board in town rather than from a menu mid-run.
         (Some(MenuSection::Quests), None) => 0,
-        (None, _) => visible_sections(owned).len(),
+        (None, _) => 0,
         // Only the Party column opens a third; anything else has nothing deeper.
         (Some(_), Some(_)) => 0,
     }
@@ -574,11 +647,14 @@ pub(crate) fn render_main_menu(
         // rebuild-on-frame cost the guard exists to avoid.
         Res<Time>,
         Res<crate::volume::Volumes>,
+        Res<HuntBoardData>,
+        Res<State<Screen>>,
     ),
     wa: Option<Res<WorldAssets>>,
-    (ground, dungeon): (
+    (ground, dungeon, floor_map): (
         Option<Res<crate::minimap::MinimapTiles>>,
         Res<crate::world_render::DungeonSceneRes>,
+        Res<crate::floor_map::FloorMap>,
     ),
     existing: Query<Entity, With<MainMenuRoot>>,
 ) {
@@ -595,7 +671,9 @@ pub(crate) fn render_main_menu(
         || reads.3.is_changed()
         || reads.4.is_changed()
         || reads.2.is_changed()
-        || reads.6.is_changed())
+        || reads.6.is_changed()
+        || reads.7.is_changed()
+        || dungeon.is_changed())
     {
         return;
     }
@@ -611,7 +689,8 @@ pub(crate) fn render_main_menu(
     let depth = menu.depth();
     // Whose gear or skills are shown. Until one is opened that is whoever the cursor is on,
     // and it is their gear.
-    let member = if menu.pane.is_none() { menu.cursor } else { menu.member };
+    let member = if depth == 1 { menu.cursor } else { menu.member };
+    let place = Place::of(reads.8.get(), &dungeon);
     let pane = menu.pane.or((menu.section == Some(MenuSection::Party)).then_some(MenuPane::Equipment));
     let wa = wa.as_deref();
 
@@ -622,9 +701,8 @@ pub(crate) fn render_main_menu(
                 crate::counter_panel::plaque(cols, "Menu");
                 // Column one never goes away, so you can always see where you are and step out.
                 cols.spawn((MenuNavColumn, glass::column(glass::COL_NAV))).with_children(|nav| {
-                    for (i, s) in visible_sections(&unlocks.owned).iter().enumerate() {
-                        let open = menu.section.map(MenuSection::nav) == Some(*s);
-                        let lit = open || (depth == 0 && menu.cursor == i);
+                    for s in &visible_sections(&unlocks.owned, place) {
+                        let lit = menu.section.map(MenuSection::nav) == Some(*s);
                         nav.spawn((Button, NavButton(*s), glass::row_chip(lit))).with_children(|b| {
                             crate::icons::spawn_icon(b, wa, s.mark(), 28.0);
                             b.spawn(glass::text(s.label(), 18.0, if lit { glass::TITLE } else { glass::TEXT }));
@@ -655,6 +733,10 @@ pub(crate) fn render_main_menu(
                         });
                     }
                     match section {
+                        MenuSection::Items if place == Place::Town => {
+                            packed(col, &inv, wa);
+                            pack_from(col, &vault_potions(&inv), (depth == 1).then_some(menu.cursor), wa);
+                        }
                         MenuSection::Items => {
                             let shared = inventory_potions(&backpack);
                             if shared.is_empty() {
@@ -703,19 +785,12 @@ pub(crate) fn render_main_menu(
                                 crate::icons::spawn_icon(t, wa, "chits", 24.0);
                                 t.spawn(glass::text(inv.chits.to_string(), 18.0, glass::INK));
                             });
-                            if inv.materials.is_empty() {
-                                col.spawn(glass::text("Nothing in the Vault.", 16.0, glass::DIM));
-                            }
-                            col.spawn(shelf()).with_children(|line| {
-                                for (i, (kind, n)) in inv.materials.iter().enumerate() {
-                                    let lit = depth == 1 && menu.cursor == i;
-                                    let mut t = line.spawn((Button, WithdrawButton { item_kind: kind.clone() }, glass::tile(lit, TILE)));
-                                    t.with_children(|b| pile(b, kind, *n, wa));
-                                }
-                            });
-                            if !inv.materials.is_empty() {
-                                col.spawn(glass::text("Press one to pack it for the next dive.", 14.0, glass::DIM));
-                            }
+                            packed(col, &inv, wa);
+                            pack_from(col, &inv.materials, (depth == 1).then_some(menu.cursor), wa);
+                        }
+                        MenuSection::Map if place == Place::Delve => {
+                            col.spawn(glass::text(crate::goal_hud::floor_label(dungeon.floor, dungeon.place), 18.0, glass::TITLE));
+                            floor_map.draw(col, perks.0.explorer_map > 0);
                         }
                         MenuSection::Map => {
                             // The centre column is the MAP. It used to sit under a stack of
@@ -747,12 +822,10 @@ pub(crate) fn render_main_menu(
                                 col.spawn(glass::text(format!("World {seed}"), 14.0, glass::DIM));
                             }
                             col.spawn(glass::divider());
-                            let ground =
-                                ground.as_deref().filter(|_| !(dungeon.active && dungeon.delve));
-                            explored_map(col, perks, explored, ground);
+                            explored_map(col, perks, explored, ground.as_deref());
                         }
                         MenuSection::Quests => {
-                            quest_column(col, bounties, wa);
+                            quest_column(col, &reads.7, bounties, place, wa);
                         }
                         MenuSection::Sound => {
                             let cursor = (depth == 1).then_some(menu.cursor);
@@ -793,11 +866,6 @@ pub(crate) fn render_main_menu(
                                 15.0,
                                 glass::DIM,
                             ));
-                            col.spawn(glass::text(
-                                "Walking west into the city is the free way back.",
-                                15.0,
-                                glass::DIM,
-                            ));
                         }
                         MenuSection::Party => {
                             for (i, h) in heroes.iter().enumerate() {
@@ -815,7 +883,7 @@ pub(crate) fn render_main_menu(
                 // act on; everything else uses it for a hero's gear or abilities.
                 if menu.section == Some(MenuSection::Map) {
                     cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|col| {
-                        map_actions(col, &menu, &backpack, &roster, depth, wa);
+                        map_actions(col, &menu, &backpack, &roster, place, wa);
                     });
                     return;
                 }
@@ -850,7 +918,7 @@ pub(crate) fn render_main_menu(
                                 c.spawn(glass::text(def.description, 14.0, glass::DIM));
                                 let fx = roster.effect(def.key);
                                 if !fx.is_empty() {
-                                    c.spawn(glass::text(fx, 14.0, glass::GOOD));
+                                    c.spawn(glass::text(crate::city::capital(fx), 14.0, glass::GOOD));
                                 }
                             });
                         }
@@ -926,7 +994,7 @@ pub(crate) fn render_main_menu(
                             &picker,
                             depth,
                             menu.cursor,
-                            notice.live(clock.elapsed_secs_f64()),
+                            notice.live(clock.elapsed_secs_f64()).filter(|_| place != Place::Town),
                             wa,
                         );
                     }
@@ -937,6 +1005,31 @@ pub(crate) fn render_main_menu(
 
 const TILE: f32 = 104.0;
 const NICHE: f32 = 52.0;
+
+/// What the next dive already starts with.
+fn packed(col: &mut ChildSpawnerCommands, inv: &InventoryData, wa: Option<&WorldAssets>) {
+    if inv.pending.is_empty() {
+        return;
+    }
+    crate::counter_panel::heading(col, "Packed for the next dive", None, wa);
+    col.spawn(shelf()).with_children(|line| {
+        for (kind, n) in &inv.pending {
+            line.spawn(glass::tile(false, TILE)).with_children(|b| pile(b, kind, *n, wa));
+        }
+    });
+}
+
+fn pack_from(col: &mut ChildSpawnerCommands, piles: &[(String, i32)], cursor: Option<usize>, wa: Option<&WorldAssets>) {
+    crate::counter_panel::heading(col, "In the Vault", None, wa);
+    let say = if piles.is_empty() { "Nothing here yet." } else { "Press one to pack it." };
+    col.spawn(glass::text(say, 14.0, glass::DIM));
+    col.spawn(shelf()).with_children(|line| {
+        for (i, (kind, n)) in piles.iter().enumerate() {
+            let mut t = line.spawn((Button, WithdrawButton { item_kind: kind.clone() }, glass::tile(cursor == Some(i), TILE)));
+            t.with_children(|b| pile(b, kind, *n, wa));
+        }
+    });
+}
 
 fn shelf() -> Node {
     Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), flex_shrink: 0.0, ..default() }
@@ -1027,7 +1120,7 @@ pub(crate) struct MapRow {
 /// Takes the party's CLASS KEYS rather than the whole roster: the only question it asks of
 /// the party is "is there a Smithwright / a Keeper in it", and narrowing the argument to
 /// that is what lets it be tested without constructing twenty fields of hero.
-pub(crate) fn map_rows(backpack: &RunBackpack, party_classes: &[&str]) -> Vec<MapRow> {
+pub(crate) fn map_rows(backpack: &RunBackpack, party_classes: &[&str], place: Place) -> Vec<MapRow> {
     let mut rows = Vec::new();
 
     let portals = backpack.count("town_portal");
@@ -1065,7 +1158,7 @@ pub(crate) fn map_rows(backpack: &RunBackpack, party_classes: &[&str]) -> Vec<Ma
 
     // The structures, from the REGISTRY rather than a list here: a new function is a row in
     // `meld_proto::structures`, and a hand-written list is a list a function gets left off.
-    for def in meld_proto::structures::STRUCTURES {
+    for def in meld_proto::structures::STRUCTURES.iter().filter(|_| place == Place::World) {
         let (label, tint) = build_row(def, backpack);
         rows.push(MapRow {
             kind: MapRowKind::Structure(def.key),
@@ -1082,14 +1175,14 @@ fn map_actions(
     menu: &MainMenu,
     backpack: &RunBackpack,
     roster: &PartyRoster,
-    depth: u8,
+    place: Place,
     wa: Option<&WorldAssets>,
 ) {
     crate::counter_panel::heading(col, "Here", None, wa);
     // Rendering only: every decision above, in `map_rows`.
     let classes: Vec<&str> = roster.heroes.iter().map(|h| h.class_key.as_str()).collect();
-    for (i, row) in map_rows(backpack, &classes).into_iter().enumerate() {
-        let focused = depth == 1 && menu.cursor == i;
+    for (i, row) in map_rows(backpack, &classes, place).into_iter().enumerate() {
+        let focused = menu.depth() == 1 && menu.cursor == i;
         let tint = if row.live { glass::TEXT } else { glass::DIM };
         let mark = match row.kind {
             MapRowKind::ReturnToTown => "town_portal",
@@ -1305,10 +1398,10 @@ fn equipment_pane(
         let lit = depth == 2 && cursor == GEAR_CATEGORIES.len();
         col.spawn((Button, EquipBestButton { member }, glass::chip_sized(lit, Val::Percent(100.0))))
             .with_child(glass::text("Equip best  [B]", 18.0, glass::TITLE));
-        // Whatever the last Vault write said, beside the press: a refusal that only reaches
-        // the HUD behind this window reads as a dead button.
+        // Whatever the last Vault write said, beside the press: in a dive it otherwise only
+        // reaches the HUD behind this window. Town has a line of its own under the menu.
         if let Some(text) = notice {
-            col.spawn(glass::text(text, 14.0, glass::WARN));
+            col.spawn(glass::text(text, 14.0, glass::TEXT));
         }
         return;
     };
@@ -1364,7 +1457,10 @@ fn equipment_ledger(
             col.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() }).with_children(|b| {
                 crate::icons::spawn_icon(b, wa, &crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight), 30.0);
                 b.spawn(glass::text(g.name.clone(), 14.0, if broken { glass::DIM } else { rarity_color(&g.name) }));
-                b.spawn(glass::text(format!("+{}", gear_slot_stat(g)), 14.0, glass::TEXT));
+                let adds = gear_slot_stat(g);
+                if adds > 0 {
+                    b.spawn(glass::text(format!("+{adds}"), 14.0, glass::TEXT));
+                }
                 if this_dive {
                     b.spawn(glass::text("this dive", 14.0, glass::WARN));
                 }
@@ -1443,7 +1539,7 @@ fn gear_category_label(cat: &str) -> &'static str {
 }
 
 /// Keyboard for the cascade: Up/Down walk the deepest open column, Right/Enter step
-/// into it, Left/Esc step back out one column (and close the menu from the nav).
+/// into it, Left steps back out one column and Esc closes the menu.
 pub(crate) fn main_menu_input(
     keys: Res<ButtonInput<KeyCode>>,
     mut overlay: ResMut<Overlay>,
@@ -1460,34 +1556,49 @@ pub(crate) fn main_menu_input(
     mut notice: ResMut<Notice>,
     clock: Res<Time>,
     mut volumes: ResMut<crate::volume::Volumes>,
+    (screen, dungeon): (Res<State<Screen>>, Res<crate::world_render::DungeonSceneRes>),
 ) {
     if overlay.kind != Some(OverlayKind::Inventory) || rename.slot.is_some() {
         return;
+    }
+    let place = Place::of(screen.get(), &dungeon);
+    let sections = visible_sections(&unlocks.owned, place);
+    if !menu.section.is_some_and(|s| sections.contains(&s.nav())) {
+        menu.settle(&sections);
     }
     if crate::volume::sound_keys(&keys, &menu, &mut volumes) {
         return;
     }
     let len =
-        column_len(&menu, &roster, &hero_names, &inv, &backpack, &picker, &unlocks.owned).max(1);
+        column_len(&menu, &roster, &hero_names, &inv, &backpack, &picker, place).max(1);
     if keys.just_pressed(KeyCode::Tab) {
         if let Some(at) = MenuSection::TABS.iter().position(|t| Some(*t) == menu.section) {
             menu.open_tab(MenuSection::TABS[(at + 1) % MenuSection::TABS.len()]);
             return;
         }
     }
-    if keys.just_pressed(KeyCode::ArrowDown) {
-        menu.cursor = (menu.cursor + 1) % len;
-    }
-    if keys.just_pressed(KeyCode::ArrowUp) {
-        menu.cursor = (menu.cursor + len - 1) % len;
+    let step = match (keys.just_pressed(KeyCode::ArrowDown), keys.just_pressed(KeyCode::ArrowUp)) {
+        (true, _) => 1,
+        (_, true) => -1,
+        _ => 0,
+    };
+    let along = |at: usize, len: usize| (at as i32 + step).rem_euclid(len.max(1) as i32) as usize;
+    if step != 0 && menu.depth() == 0 {
+        let at = sections.iter().position(|s| menu.section.map(MenuSection::nav) == Some(*s)).unwrap_or(0);
+        menu.open_tab(sections[along(at, sections.len())]);
+        menu.in_nav = true;
+    } else if step != 0 {
+        menu.cursor = along(menu.cursor, len);
     }
     let left_sound = menu.section == Some(MenuSection::Sound) && keys.just_pressed(KeyCode::Backspace);
     if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ArrowLeft) || left_sound {
         // A category picker is a step of its own: close it before the column.
         if picker.category.is_some() {
             picker.category = None;
-        } else if !menu.back() {
+        } else if keys.just_pressed(KeyCode::Escape) && menu.pane != Some(MenuPane::UseOn) {
             overlay.kind = None;
+        } else {
+            menu.back();
         }
         return;
     }
@@ -1497,24 +1608,25 @@ pub(crate) fn main_menu_input(
     {
         match menu.depth() {
             0 => {
-                menu.section = visible_sections(&unlocks.owned).get(menu.cursor).copied();
+                menu.in_nav = false;
                 menu.cursor = 0;
             }
-            1 if menu.section == Some(MenuSection::Map) && menu.cursor >= 1 => {
-                // The server checks the skill level and takes the stock; the client only
-                // declines to ask when there is plainly nothing to build from.
-                let kind = if menu.cursor == 1 { "smith" } else { "alembic" };
-                if carried_for(&backpack, kind).is_some() {
-                    net.0.send(ClientCmd::BuildStation { kind: kind.into() });
-                    overlay.kind = None;
+            1 if menu.section == Some(MenuSection::Map) => {
+                let classes: Vec<&str> = roster.heroes.iter().map(|h| h.class_key.as_str()).collect();
+                let rows = map_rows(&backpack, &classes, place);
+                let Some(row) = rows.get(menu.cursor).filter(|r| r.live) else { return };
+                net.0.send(match row.kind {
+                    MapRowKind::ReturnToTown => ClientCmd::TownPortal,
+                    MapRowKind::Station(kind) => ClientCmd::BuildStation { kind: kind.into() },
+                    MapRowKind::Structure(function) => ClientCmd::BuildStructure { function: function.into() },
+                });
+                overlay.kind = None;
+            }
+            1 if !packable(menu.section, &inv, place).is_empty() => {
+                if let Some((kind, _)) = packable(menu.section, &inv, place).get(menu.cursor) {
+                    net.0.withdraw_material(kind.clone(), 1);
                 }
             }
-            1 if menu.section == Some(MenuSection::Map) && menu.cursor == 0
-                // Explicit, and only when you actually hold one.
-                && backpack.count("town_portal") > 0 => {
-                    net.0.send(ClientCmd::TownPortal);
-                    overlay.kind = None;
-                }
             1 if menu.section == Some(MenuSection::Items) => {
                 let held = inventory_potions(&backpack);
                 if let Some((kind, _)) = held.get(menu.cursor) {
@@ -1588,7 +1700,7 @@ pub(crate) fn main_menu_input(
         net.0.equip_best(menu.member);
         // The key and the row are one control, so they have to answer alike — see
         // `equip_best_click`.
-        notice.say("dressing this hero from the spare gear...", clock.elapsed_secs_f64());
+        notice.say("Dressing this hero from the spare gear...", clock.elapsed_secs_f64());
     }
     // [A] jumps straight to the focused hero's abilities — the thing a player opens
     // the menu to read.
@@ -1749,6 +1861,7 @@ pub(crate) fn use_item_click(
         // Staging is NOT gated on `usable_in_field` any more: a fight-only potion still
         // has to be handed to a hero, and refusing to open the pane for it made exactly
         // the potions that need a pouch the ones you could not put in one.
+        menu.in_nav = false;
         menu.item_kind = Some(btn.item_kind.clone());
         menu.pane = Some(MenuPane::UseOn);
         menu.cursor = 0;
@@ -1802,7 +1915,7 @@ pub(crate) fn equip_best_click(
 ) {
     for btn in &rows {
         net.0.equip_best(btn.member);
-        notice.say("dressing this hero from the spare gear...", clock.elapsed_secs_f64());
+        notice.say("Dressing this hero from the spare gear...", clock.elapsed_secs_f64());
     }
 }
 
@@ -1815,16 +1928,7 @@ pub(crate) fn main_menu_click(
     mut equip_sel: ResMut<EquipSelection>,
 ) {
     for NavButton(section) in &nav {
-        // Clicking the open section again folds it away, so the nav doubles as
-        // the way back out.
-        if menu.section.map(MenuSection::nav) == Some(*section) {
-            menu.section = None;
-            menu.pane = None;
-        } else {
-            menu.section = Some(*section);
-            menu.pane = None;
-        }
-        menu.cursor = 0;
+        menu.open_tab(*section);
         picker.category = None;
     }
     for InventoryTabButton(tab) in &tabs {
@@ -1832,6 +1936,7 @@ pub(crate) fn main_menu_click(
         picker.category = None;
     }
     for btn in &panes {
+        menu.in_nav = false;
         menu.member = btn.member;
         equip_sel.hero_slot = btn.member;
         menu.pane = Some(btn.pane);
@@ -1857,6 +1962,21 @@ mod tests {
         assert_eq!(swapped[0].class_key, "psyker");
     }
 
+    #[test]
+    fn the_map_offers_only_what_can_be_done_where_you_are() {
+        use super::{map_rows, visible_sections, MapRowKind, MenuSection, Place};
+        let owned = ["class_hunter".to_string()];
+        assert!(!visible_sections(&owned, Place::Town).contains(&MenuSection::Map));
+        let structures = |place| {
+            map_rows(&crate::RunBackpack::default(), &[], place)
+                .iter()
+                .filter(|r| !matches!(r.kind, MapRowKind::ReturnToTown | MapRowKind::Station(_)))
+                .count()
+        };
+        assert!(visible_sections(&owned, Place::Delve).contains(&MenuSection::Map));
+        assert_eq!(structures(Place::Delve), 0, "nothing can be raised in a delve");
+        assert!(structures(Place::World) > 0);
+    }
 
     /// GR-5's free-the-off-hand-first rule reaches the rows the player actually clicks.
     /// It was computed by a helper whose only caller was its own unit test, while the
@@ -1907,6 +2027,7 @@ mod tests {
     fn the_cascade_closes_one_column_at_a_time() {
         let mut m = MainMenu {
             section: Some(MenuSection::Party),
+            in_nav: false,
             member: 2,
             pane: Some(MenuPane::Abilities),
             cursor: 4,
@@ -1981,18 +2102,18 @@ mod tests {
     #[test]
     fn quests_appears_with_the_hunter_and_not_before() {
         let none: Vec<String> = Vec::new();
-        assert!(!visible_sections(&none).contains(&MenuSection::Quests));
-        assert_eq!(visible_sections(&none).len(), MenuSection::ALL.len() - 1);
+        assert!(!visible_sections(&none, Place::World).contains(&MenuSection::Quests));
+        assert_eq!(visible_sections(&none, Place::World).len(), MenuSection::ALL.len() - 1);
 
         let owned = vec!["class_explorer".to_string(), "class_hunter".to_string()];
-        let with = visible_sections(&owned);
+        let with = visible_sections(&owned, Place::World);
         assert!(with.contains(&MenuSection::Quests));
         assert_eq!(with.len(), MenuSection::ALL.len());
         // Order is the nav's own order either way, so a row never moves under the cursor.
         assert_eq!(with, MenuSection::ALL.to_vec());
         let expected: Vec<MenuSection> =
             MenuSection::ALL.iter().copied().filter(|s| *s != MenuSection::Quests).collect();
-        assert_eq!(visible_sections(&none), expected);
+        assert_eq!(visible_sections(&none, Place::World), expected);
     }
 
     #[test]
@@ -2007,7 +2128,7 @@ mod tests {
             &InventoryData::default(),
             &RunBackpack::default(),
             &EquipPicker::default(),
-            &[],
+            Place::World,
         );
         assert_eq!(len, 0);
         assert_eq!(len.max(1), 1, "the guard the cursor relies on");
@@ -2127,8 +2248,7 @@ mod map_row_tests {
         // A party with NO Smithwright and NO Keeper, carrying both structural materials.
         let rows = map_rows(
             &bag(&[("heartoak_log", 9), ("river_granite", 9)]),
-            &(["explorer", "psyker", "resonant", "hunter"]),
-        );
+            &(["explorer", "psyker", "resonant", "hunter"]), Place::World);
         for def in meld_proto::structures::STRUCTURES {
             let r = row(&rows, &MapRowKind::Structure(def.key));
             assert!(
@@ -2151,8 +2271,7 @@ mod map_row_tests {
     fn a_bench_lights_up_for_the_crafter_who_owns_it() {
         let rows = map_rows(
             &bag(&[("heartoak_bark", 9), ("bloom_herb", 9)]),
-            &(["smithwright", "keeper"]),
-        );
+            &(["smithwright", "keeper"]), Place::World);
         assert!(row(&rows, &MapRowKind::Station("smith")).live, "a Smithwright with ore");
         assert!(row(&rows, &MapRowKind::Station("alembic")).live, "a Keeper with reagents");
     }
@@ -2174,10 +2293,10 @@ mod map_row_tests {
                 .expect("the other structural class exists")
                 .key;
 
-            let with_own = map_rows(&bag(&[(own, 9)]), &crafters);
+            let with_own = map_rows(&bag(&[(own, 9)]), &crafters, Place::World);
             assert!(row(&with_own, &MapRowKind::Structure(def.key)).live, "{} on {own}", def.key);
 
-            let with_other = map_rows(&bag(&[(other, 9)]), &crafters);
+            let with_other = map_rows(&bag(&[(other, 9)]), &crafters, Place::World);
             assert!(
                 !row(&with_other, &MapRowKind::Structure(def.key)).live,
                 "{} lit up on {other}, which cannot pay for it",
@@ -2185,7 +2304,7 @@ mod map_row_tests {
             );
 
             // And ore pays for NOTHING structural any more.
-            let with_ore = map_rows(&bag(&[("heartoak_bark", 40)]), &crafters);
+            let with_ore = map_rows(&bag(&[("heartoak_bark", 40)]), &crafters, Place::World);
             assert!(
                 !row(&with_ore, &MapRowKind::Structure(def.key)).live,
                 "{} lit up for a bag of ore",
@@ -2198,11 +2317,11 @@ mod map_row_tests {
     /// out of a dive must be findable, including when you cannot use it.
     #[test]
     fn the_way_home_is_dim_without_a_portal() {
-        let rows = map_rows(&bag(&[]), &(["explorer"]));
+        let rows = map_rows(&bag(&[]), &(["explorer"]), Place::World);
         let r = row(&rows, &MapRowKind::ReturnToTown);
         assert!(!r.live);
         assert!(r.label.contains("none held"), "{}", r.label);
-        let rows = map_rows(&bag(&[("town_portal", 2)]), &(["explorer"]));
+        let rows = map_rows(&bag(&[("town_portal", 2)]), &(["explorer"]), Place::World);
         assert!(row(&rows, &MapRowKind::ReturnToTown).live);
     }
 
@@ -2211,7 +2330,7 @@ mod map_row_tests {
     /// what every key below it pressed.
     #[test]
     fn the_column_has_a_row_for_everything_it_can_do() {
-        let rows = map_rows(&bag(&[]), &(["explorer"]));
+        let rows = map_rows(&bag(&[]), &(["explorer"]), Place::World);
         assert_eq!(rows.len(), 1 + 2 + meld_proto::structures::STRUCTURES.len());
     }
 }

@@ -113,13 +113,16 @@ async fn register(
         return Err(ApiReject::validation("Password must be 8–128 chars."));
     }
     match st.db.register(&req.username, &req.password).await {
-        Ok(row) => Ok((
-            StatusCode::CREATED,
-            Json(RegisterResponse {
-                player: to_player(row, default_skills()),
-            }),
-        )
-            .into_response()),
+        Ok(row) => {
+            fill_the_purse(&st.db, row.player_id).await.map_err(ApiReject::internal)?;
+            Ok((
+                StatusCode::CREATED,
+                Json(RegisterResponse {
+                    player: to_player(row, default_skills()),
+                }),
+            )
+                .into_response())
+        }
         Err(DbError::Conflict) => Err(ApiReject::new(
             StatusCode::CONFLICT,
             "conflict",
@@ -127,6 +130,23 @@ async fn register(
         )),
         Err(e) => Err(ApiReject::internal(e)),
     }
+}
+
+/// `MELD_PURSE=<chits>`: a new account starts with that much, some of every material, both
+/// trades learned and every unlock, so the counters can be tested. Only where accounts live in memory.
+async fn fill_the_purse(db: &Db, player: Uuid) -> Result<(), DbError> {
+    let Some(chits) = std::env::var("MELD_PURSE").ok().and_then(|n| n.parse().ok()) else { return Ok(()) };
+    if !db.in_memory() {
+        return Ok(());
+    }
+    let stock: Vec<(String, i32)> =
+        meld_proto::materials::MATERIALS.iter().map(|m| (m.key.to_string(), 20)).collect();
+    db.bank_extraction(player, &stock, chits).await?;
+    for trade in ["forging", "alchemy"] {
+        db.add_skill_xp(player, trade, 1_000_000).await?;
+    }
+    let all: Vec<String> = meld_proto::unlocks::UNLOCKS.iter().map(|u| u.key.to_string()).collect();
+    db.grant_unlocks(player, &all).await.map(drop)
 }
 
 async fn login(

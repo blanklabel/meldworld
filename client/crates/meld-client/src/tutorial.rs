@@ -45,7 +45,7 @@ pub(crate) struct TownTourRoot;
 /// (steps 0-1).
 #[derive(Component)]
 pub(crate) struct TourSkipCheckbox;
-/// Advance/finish (label reads "Next" or "Got it!" depending on the step).
+/// Advance/finish (label reads "Next", or "Done" on the last).
 #[derive(Component)]
 pub(crate) struct TourAdvanceBtn;
 /// Step back one (hidden on step 0 — nothing to go back to).
@@ -176,12 +176,12 @@ fn spawn_welcome_page(
             });
         row.spawn(glass::text("Don't show this tutorial again", 13.0, glass::DIM));
     });
-    spawn_nav_row(p, step_idx > 0);
+    spawn_nav_row(p, step_idx > 0, "Next");
 }
 
 fn spawn_step_card(p: &mut ChildSpawnerCommands, caption: &str, step_idx: u8) {
     p.spawn(glass::text(caption.to_string(), 15.0, glass::TEXT));
-    spawn_nav_row(p, step_idx > 0);
+    spawn_nav_row(p, step_idx > 0, "Next");
 }
 
 fn spawn_tutorial_tip_card(p: &mut ChildSpawnerCommands) {
@@ -192,7 +192,7 @@ fn spawn_tutorial_tip_card(p: &mut ChildSpawnerCommands) {
         14.0,
         glass::TEXT,
     ));
-    spawn_nav_row(p, true);
+    spawn_nav_row(p, true, "Next");
 }
 
 fn spawn_gotit_card(p: &mut ChildSpawnerCommands) {
@@ -203,10 +203,10 @@ fn spawn_gotit_card(p: &mut ChildSpawnerCommands) {
         14.0,
         glass::TEXT,
     ));
-    spawn_nav_row(p, true);
+    spawn_nav_row(p, true, "Done");
 }
 
-fn spawn_nav_row(p: &mut ChildSpawnerCommands, show_back: bool) {
+fn spawn_nav_row(p: &mut ChildSpawnerCommands, show_back: bool, onward: &str) {
     p.spawn(Node {
         flex_direction: FlexDirection::Row,
         column_gap: Val::Px(12.0),
@@ -223,7 +223,7 @@ fn spawn_nav_row(p: &mut ChildSpawnerCommands, show_back: bool) {
         }
         row.spawn((Button, TourAdvanceBtn, glass::chip(true)))
             .with_children(|b| {
-                b.spawn(glass::text("Next", 15.0, glass::TITLE));
+                b.spawn(glass::text(onward, 15.0, glass::TITLE));
             });
     });
 }

@@ -23,7 +23,6 @@ pub(crate) fn overlay_input(
     mut tab: ResMut<OverlayTab>,
     mut inv: ResMut<InventoryData>,
     mut picker: ResMut<EquipPicker>,
-    mut cursor: ResMut<OverlayCursor>,
     roster: Res<PartyRoster>,
     mut rename: ResMut<HeroRename>,
     mut hero_names: ResMut<AccountHeroNames>,
@@ -88,21 +87,16 @@ pub(crate) fn overlay_input(
         } else {
             overlay.kind = Some(OverlayKind::Inventory);
             net.0.fetch_bounties();
+        net.0.fetch_hunts();
             *tab = OverlayTab::Items;
             inv.loaded = false;
             net.0.fetch_inventory();
         }
         picker.category = None;
     }
-    // ESC backs out of the Equip picker screen first (if it's open), only
-    // closing the whole menu once that's already closed.
-    if keys.just_pressed(KeyCode::Escape) {
-        if picker.category.is_some() {
-            picker.category = None;
-            cursor.index = 0;
-        } else {
-            overlay.kind = None;
-        }
+    // The party menu closes itself, a step at a time (`main_menu_input`).
+    if keys.just_pressed(KeyCode::Escape) && overlay.kind != Some(OverlayKind::Inventory) {
+        overlay.kind = None;
     }
     // On the Status tab, digits 1-4 start renaming that hero slot.
     if overlay.kind == Some(OverlayKind::Inventory) && *tab == OverlayTab::Status {
@@ -759,7 +753,7 @@ pub(crate) fn render_loot_report(
                         }
                     });
                 }
-                p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..line() }).with_children(|haul| {
+                p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), align_items: AlignItems::Stretch, ..line() }).with_children(|haul| {
                     for (kind, qty) in &report.items {
                         haul.spawn(glass::tile(false, HAUL_W)).with_children(|b| {
                             crate::icons::spawn_icon(b, wa.as_deref(), kind, 48.0);
@@ -774,7 +768,7 @@ pub(crate) fn render_loot_report(
                 for (name, ins) in &report.gear {
                     let piece = run_gear.gear.iter().rev().find(|g| g.name == *name);
                     p.spawn(line()).with_children(|row| {
-                        let kind = piece.map_or("main_hand".to_string(), |g| {
+                        let kind = piece.map_or("ui_bag".to_string(), |g| {
                             crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight)
                         });
                         crate::icons::spawn_icon(row, wa.as_deref(), &kind, 34.0);

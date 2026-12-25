@@ -220,6 +220,7 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
             let alchemy = craft.recipes.get(craft.cursor).is_some_and(|r| r.skill == "alchemy");
             sfx.play(workshop_cue(text, alchemy));
         }
+        ServerMsg::Dressed { text } => sfx.play(workshop_cue(text, false)),
         ServerMsg::SmithResult { ok, .. } => sfx.play(if *ok { Cue::Boon } else { Cue::UiRefuse }),
         ServerMsg::LobbyState { members, .. } => {
             if ears.lobby > 0 && members.len() > ears.lobby {

@@ -11,6 +11,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use meld_client::glass;
 use meld_client::net::EntityKind;
 
 use crate::overworld::{spawn_compass_label, COMPASS_LABEL_SIZE, MINIMAP_BORDER};
@@ -64,6 +65,7 @@ impl Mark {
     }
 }
 
+const GROUND: Color = Color::srgba(0.03, 0.04, 0.07, 0.94);
 const FLOOR: [u8; 4] = [58, 66, 82, 255];
 const PARTY: [u8; 4] = [255, 255, 255, 255];
 
@@ -92,6 +94,37 @@ pub(crate) fn panel_height(cols: u32, rows: u32) -> f32 {
 /// number here keeps every wall the same thickness.
 fn cell_px(cols: u32, rows: u32) -> f32 {
     (MOST.x / cols.max(1) as f32).min(MOST.y / rows.max(1) as f32).floor().max(2.0)
+}
+
+impl FloorMap {
+    /// The same plan, as large as the menu's map page has room for.
+    pub(crate) fn draw(&self, page: &mut ChildSpawnerCommands, has_map: bool) {
+        const TALLEST: f32 = 460.0;
+        if !has_map {
+            page.spawn(glass::text("No map. An Explorer in the party keeps one.", 16.0, glass::DIM));
+            return;
+        }
+        if self.size.0 == 0 {
+            return;
+        }
+        let aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+        page.spawn((
+            Node {
+                align_self: AlignSelf::Center,
+                width: Val::Percent(100.0),
+                max_width: Val::Px(TALLEST * aspect + 2.0 * SIDE),
+                padding: UiRect::all(Val::Px(SIDE)),
+                flex_shrink: 0.0,
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(GROUND),
+        ))
+        .with_child((
+            ImageNode { image_mode: NodeImageMode::Stretch, ..ImageNode::new(self.image.clone()) },
+            Node { width: Val::Percent(100.0), aspect_ratio: Some(aspect), ..default() },
+        ));
+    }
 }
 
 fn inside(size: Cell, (x, y): Cell) -> bool {
@@ -295,8 +328,8 @@ pub(crate) fn update(
                 border: UiRect::all(Val::Px(MINIMAP_BORDER)),
                 ..default()
             },
-            BorderColor::all(meld_client::glass::EDGE_SOFT),
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.94)),
+            BorderColor::all(glass::EDGE_SOFT),
+            BackgroundColor(GROUND),
         ))
         .with_children(|p| {
             p.spawn((

@@ -55,14 +55,26 @@ pub(crate) struct LoginFocus(pub Option<u8>);
 /// clip is a slow push-in, which would jump on a plain loop, so it plays **ping-pong**
 /// — forwards, then backwards — and joins itself seamlessly.
 ///
-/// The handles live here only while the Join screen is up, so the frame textures are
-/// handed back to the GPU on log-in.
+/// The handles live here only while a screen that shows it is up, so the frame textures are
+/// handed back to the GPU afterwards.
 #[derive(Resource, Default)]
 pub(crate) struct LoginBg {
     frames: Vec<Handle<Image>>,
     idx: usize,
     forward: bool,
     t: f32,
+}
+
+impl LoginBg {
+    fn load(&mut self, assets: &AssetServer) {
+        *self = Self {
+            frames: (0..LOGIN_BG_FRAMES)
+                .map(|i| assets.load(format!("loginscreens/gears_and_forest/frame{i:03}.webp")))
+                .collect(),
+            forward: true,
+            ..default()
+        };
+    }
 }
 
 const LOGIN_BG_FRAMES: usize = 120;
@@ -150,12 +162,7 @@ pub(crate) fn join_ui(
     mut bg: ResMut<LoginBg>,
     mut login: ResMut<LoginFocus>,
 ) {
-    bg.frames = (0..LOGIN_BG_FRAMES)
-        .map(|i| assets.load(format!("loginscreens/gears_and_forest/frame{i:03}.webp")))
-        .collect();
-    bg.idx = 0;
-    bg.forward = true;
-    bg.t = 0.0;
+    bg.load(&assets);
 
     // A field is focused up front, so the first thing a player types lands in the
     // username instead of being swallowed (they should not have to find the click).
@@ -174,25 +181,7 @@ pub(crate) fn join_ui(
             },
         ))
         .with_children(|p| {
-            p.spawn((
-                LoginBgImage,
-                ImageNode::new(bg.frames[0].clone()).with_color(BG_TINT),
-                Node { position_type: PositionType::Absolute, ..default() },
-                BackgroundColor(Color::BLACK),
-                ZIndex(0),
-            ));
-            // The backdrop is a busy painting, so the panel needs a real scrim under
-            // it — glass alone leaves 12 px hint text fighting bark and gear teeth.
-            p.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                BackgroundColor(glass::SCRIM),
-                ZIndex(1),
-            ));
+            backdrop(p, &bg);
 
             let mut window = p.spawn((glass::panel(Val::Px(600.0)), ZIndex(2)));
             window.entry::<Node>().and_modify(|mut n| n.align_items = AlignItems::Center);
@@ -239,6 +228,28 @@ pub(crate) fn join_ui(
         });
 }
 
+/// The painting behind every screen that has no world to stand over, and the scrim that keeps small text
+/// readable over it.
+fn backdrop(p: &mut ChildSpawnerCommands, bg: &LoginBg) {
+    p.spawn((
+        LoginBgImage,
+        ImageNode::new(bg.frames[0].clone()).with_color(BG_TINT),
+        Node { position_type: PositionType::Absolute, ..default() },
+        BackgroundColor(Color::BLACK),
+        ZIndex(0),
+    ));
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        },
+        BackgroundColor(glass::SCRIM),
+        ZIndex(1),
+    ));
+}
+
 /// How far the backdrop is knocked down before any UI sits on it.
 const BG_TINT: Color = Color::srgb(0.62, 0.62, 0.68);
 
@@ -277,14 +288,19 @@ pub(crate) fn login_bg_play(
     }
 }
 
-/// Cover-fit the backdrop to the window: fill it in both axes and centre the
-/// overflow, so the clip never stretches to the window's aspect.
+/// Cover-fit the backdrop to the screen it is on: fill it in both axes and centre the
+/// overflow, so the clip never stretches to the screen's aspect. It measures the node behind it,
+/// because a full-screen window can report less height than it draws.
 pub(crate) fn login_bg_fit(
-    window: Query<&Window>,
-    mut q: Query<&mut Node, With<LoginBgImage>>,
+    screens: Query<&ComputedNode>,
+    mut q: Query<(&mut Node, &ChildOf), With<LoginBgImage>>,
 ) {
-    let (Ok(win), Ok(mut node)) = (window.single(), q.single_mut()) else { return };
-    let (ww, wh) = (win.width(), win.height());
+    let Ok((mut node, on)) = q.single_mut() else { return };
+    let Ok(screen) = screens.get(on.parent()) else { return };
+    let (ww, wh) = (screen.size() * screen.inverse_scale_factor()).into();
+    if wh <= 0.0 {
+        return;
+    }
     let (w, h) = if ww / wh > LOGIN_BG_ASPECT {
         (ww, ww / LOGIN_BG_ASPECT)
     } else {
@@ -793,7 +809,13 @@ pub(crate) fn render_descending(
     }
 }
 
-pub(crate) fn lobby_ui(mut commands: Commands, mut worlds: ResMut<WorldListData>) {
+pub(crate) fn lobby_ui(
+    mut commands: Commands,
+    mut worlds: ResMut<WorldListData>,
+    assets: Res<AssetServer>,
+    mut bg: ResMut<LoginBg>,
+) {
+    bg.load(&assets);
     // SC-9 — re-ask each time the screen opens. `asked` exists to stop a per-frame
     // request storm, not to cache the list for the session: occupancy is the whole point
     // of the browser, and a world list frozen at whatever it was the first time you
@@ -813,7 +835,8 @@ pub(crate) fn lobby_ui(mut commands: Commands, mut worlds: ResMut<WorldListData>
             },
         ))
         .with_children(|p| {
-            p.spawn(glass::panel(Val::Px(720.0))).with_children(|p| {
+            backdrop(p, &bg);
+            p.spawn((glass::panel(Val::Px(720.0)), ZIndex(2))).with_children(|p| {
             p.spawn((glass::text("Co-op", 28.0, glass::TITLE), TextLayout::justify(Justify::Center)));
             p.spawn((LobbyBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), ..default() }));
             // Tap actions. Which are visible depends on lobby state (`render_lobby`
@@ -906,6 +929,9 @@ pub(crate) fn lobby_input(
             leave_lobby_state(&mut lobby, &mut next);
             return;
         }
+        if !lobby.refused.is_empty() && keys.get_just_pressed().next().is_some() {
+            lobby.refused.clear();
+        }
         // **TWO FIELDS, BECAUSE THEY ARE OPPOSITE ACTIONS** (SC-3). A CODE joins somebody
         // else's group; a SEED names the world your own group is going to. Collapsing
         // them onto one line would mean guessing which a player meant from what they
@@ -985,6 +1011,9 @@ pub(crate) fn lobby_input(
     }
 
     // In a lobby: ready up, start (host), or leave.
+    if !lobby.refused.is_empty() && keys.get_just_pressed().next().is_some() {
+        lobby.refused.clear();
+    }
     if keys.just_pressed(KeyCode::KeyR) {
         let want = !lobby.my_ready;
         lobby.my_ready = want;
@@ -1013,6 +1042,7 @@ fn leave_lobby_state(lobby: &mut LobbyData, next: &mut NextState<Screen>) {
     lobby.editing_seed = false;
     lobby.seed = None;
     lobby.my_ready = false;
+    lobby.refused.clear();
     next.set(Screen::City);
 }
 
@@ -1058,10 +1088,20 @@ pub(crate) fn render_lobby(
     session: Res<Session>,
     unlocks: Res<crate::UnlocksRes>,
     body: Query<(Entity, Option<&Children>), With<LobbyBody>>,
-    mut btns: Query<(&LobbyButton, &mut Node)>,
+    mut btns: Query<(&LobbyButton, &mut Node, &Children)>,
+    mut inks: Query<&mut TextColor>,
 ) {
     let host_is_me = lobby.host == session.player_id;
-    for (btn, mut node) in &mut btns {
+    let everyone = lobby.members.iter().all(|(_, _, ready)| *ready);
+    for (btn, mut node, label) in &mut btns {
+        if btn.0 == LobbyAct::Start {
+            let ink = if everyone { glass::TITLE } else { glass::DIM };
+            for word in label {
+                if let Ok(mut c) = inks.get_mut(*word) {
+                    c.set_if_neq(TextColor(ink));
+                }
+            }
+        }
         let show = if lobby_button_visible(btn.0, lobby.in_lobby, host_is_me) { Display::Flex } else { Display::None };
         if node.display != show {
             node.display = show;
@@ -1073,6 +1113,11 @@ pub(crate) fn render_lobby(
     }
     commands.entity(body).despawn_children().with_children(|p| {
         let line = || Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() };
+        let refusal = |p: &mut ChildSpawnerCommands| {
+            if !lobby.refused.is_empty() {
+                p.spawn(glass::text(lobby.refused.clone(), 18.0, glass::WARN));
+            }
+        };
         if lobby.in_lobby {
             p.spawn(line()).with_children(|r| {
                 r.spawn(glass::text("Code", 18.0, glass::DIM));
@@ -1097,13 +1142,13 @@ pub(crate) fn render_lobby(
                     r.spawn(glass::text(word, 14.0, ink));
                 });
             }
-            let everyone = lobby.members.iter().all(|(_, _, ready)| *ready);
             let next = match (host_is_me, everyone) {
                 (true, true) => "[Enter] start",
                 (true, false) => "[R] ready    Everyone has to be ready to start.",
                 (false, _) => "[R] ready    The host starts it.",
             };
             p.spawn(glass::text(next, 14.0, glass::DIM));
+            refusal(p);
             return;
         }
         // Two boxes because they are opposite actions: a code joins somebody else's group,
@@ -1152,6 +1197,7 @@ pub(crate) fn render_lobby(
             crate::icons::spawn_icon(r, None, "ui_stairs", 24.0);
             r.spawn(glass::text(mode_line(true, Some(meld_proto::delves::steer(&unlocks.owned))), 18.0, glass::TEXT));
         });
+        refusal(p);
         p.spawn(glass::text("[Tab] other box    [Enter] go    [Esc] back", 14.0, glass::DIM));
     });
 }
@@ -1214,7 +1260,8 @@ pub(crate) fn lobby_buttons(
 
 // ----------------------------------------------------------------- ended ---
 
-pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>) {
+pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>, assets: Res<AssetServer>, mut bg: ResMut<LoginBg>) {
+    bg.load(&assets);
     let home = matches!(end.outcome.as_str(), "victory" | "extracted");
     let (title, color, art) = match end.outcome.as_str() {
         "victory" => ("Victory", glass::GOOD, "ui_crown"),
@@ -1236,7 +1283,8 @@ pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>) {
             },
         ))
         .with_children(|p| {
-            let mut card = p.spawn(glass::panel_capped(Val::Auto, Val::Px(760.0)));
+            backdrop(p, &bg);
+            let mut card = p.spawn((glass::panel_capped(Val::Auto, Val::Px(760.0)), ZIndex(2)));
             card.entry::<Node>().and_modify(|mut n| {
                 n.align_items = AlignItems::Center;
                 n.min_width = Val::Px(520.0);

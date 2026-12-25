@@ -1755,6 +1755,12 @@ is always a brand-new one, so the only frame the party screen could otherwise pr
 one hero beside one class, which is not a size at which a layout can be judged.
 `MELD_SCREEN=lobby|descend|died|extracted|field` opens on a full-screen card that otherwise takes
 a whole run to reach, and `MELD_INVENTORY=1 MELD_MENU=<page>` opens the menu on that page.
+**`MELD_PURSE=<chits>`** gives a new in-memory account that much money, some of every material,
+both trades and every unlock, so a counter has something to sell and buy.
+**`<MELD_SHOT_CHANNEL>/meld-game-hands`** plays the game for you: put lines such as `press Buy`,
+`key Tab`, `type AB12`, `wait 1`, `shot 3`, `list` and `lint` in that file and they are done in order
+with the real mouse and keyboard ([`hands.rs`](client/crates/meld-client/src/hands.rs)). Use it on any
+menu you change: a picture shows how a button looks and never that pressing it does nothing.
 
 ⚠️ **A FRAME MEASUREMENT THROUGH VSYNC MEASURES THE DISPLAY.** `MELD_FPS=1` prints
 `frame_time`, and Bevy presents with `AutoVsync` by default — so a GPU that finishes inside

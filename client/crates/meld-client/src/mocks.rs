@@ -820,6 +820,7 @@ pub(crate) fn mock_overlay_setup(
             _ => (Some(MenuSection::Party), None),
         };
         main_menu.section = section;
+        main_menu.in_nav = false;
         main_menu.pane = pane;
     }
     // CL-1: queue an unlock banner with no server behind it, and show the roster

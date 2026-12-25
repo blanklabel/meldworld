@@ -52,6 +52,9 @@ pub(crate) fn plaque(window: &mut ChildSpawnerCommands, name: &str) {
 
 /// Which row the detail side is about: the one picked, else the one the keys are on.
 pub(crate) fn focus(view: &CounterView, pick: &CounterPick) -> Option<usize> {
+    if pick.emptied() {
+        return None;
+    }
     pick.row.filter(|i| *i < view.rows.len()).or_else(|| view.rows.iter().position(|r| r.current))
 }
 
@@ -188,7 +191,12 @@ fn goods(line: &mut ChildSpawnerCommands, i: usize, r: &CounterRow, on: bool, wa
                 bar(b, left, of);
             }
             if !r.tag.is_empty() {
-                b.spawn(glass::text(r.tag.clone(), 18.0, if on { glass::TITLE } else { glass::WARN }));
+                let ink = match r.wear {
+                    _ if on => glass::TITLE,
+                    Some((left, of)) if left < of => glass::WARN,
+                    _ => glass::TEXT,
+                };
+                b.spawn(glass::text(r.tag.clone(), 18.0, ink));
             }
         }
         Shape::Tile => {
@@ -227,7 +235,13 @@ fn goods(line: &mut ChildSpawnerCommands, i: usize, r: &CounterRow, on: bool, wa
                 TextLayout::justify(Justify::Center),
                 Node { min_height: Val::Px(36.0), ..default() },
             ));
-            b.spawn(glass::text(r.tag.clone(), 18.0, if r.enabled { glass::INK_WARN } else { glass::INK_DIM }));
+            let ink = match (r.enabled, r.verb.is_empty()) {
+                (false, _) => glass::INK_DIM,
+                (true, true) => glass::INK,
+                (true, false) => glass::INK_GOOD,
+            };
+            b.spawn(glass::text(r.tag.clone(), 18.0, ink));
+            b.spawn(Node { flex_grow: 1.0, ..default() });
             pays(b, &r.pays, glass::INK, wa);
         }
     });
@@ -322,7 +336,9 @@ fn in_hand(hand: &mut ChildSpawnerCommands, r: &CounterRow, qty: i32, wa: Option
     pays(hand, &r.pays, glass::TITLE, wa);
     hand.spawn(Node { flex_grow: 1.0, ..default() });
     if !r.blocked.is_empty() {
-        hand.spawn((glass::text(r.blocked.clone(), 14.0, glass::WARN), TextLayout::justify(Justify::Center)));
+        let whole = r.wear.is_some_and(|(left, of)| left >= of);
+        let ink = if whole { glass::GOOD } else { glass::WARN };
+        hand.spawn((glass::text(r.blocked.clone(), 14.0, ink), TextLayout::justify(Justify::Center)));
     }
     if !r.enabled || r.verb.is_empty() {
         return;

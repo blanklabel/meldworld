@@ -2064,6 +2064,10 @@ impl Db {
         Ok(rows)
     }
 
+    pub fn in_memory(&self) -> bool {
+        matches!(self.backend, Backend::Mem(_))
+    }
+
     /// Grant unlocks, returning the keys that were actually NEW. Idempotent: a
     /// milestone reported twice grants nothing the second time, which is what lets
     /// the game loop fire it freely without tracking whether it already has.

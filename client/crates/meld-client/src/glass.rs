@@ -510,14 +510,15 @@ pub fn scroll_hovered(
         .read()
         .map(|w| match w.unit {
             bevy::input::mouse::MouseScrollUnit::Line => w.y * LINE_SCROLL,
-            bevy::input::mouse::MouseScrollUnit::Pixel => w.y,
+            bevy::input::mouse::MouseScrollUnit::Pixel => w.y / windows.single().map_or(1.0, Window::scale_factor),
         })
         .sum();
     if dy == 0.0 {
         return;
     }
     let Ok(window) = windows.single() else { return };
-    let Some(cursor) = window.cursor_position() else { return };
+    // Laid-out nodes are in physical pixels; a scroll position is in logical ones.
+    let Some(cursor) = window.physical_cursor_position() else { return };
 
     // Smallest node containing the cursor that has somewhere to scroll. Size rather than
     // hierarchy depth, because depth does not tell you which box is drawn inside which — a
@@ -536,7 +537,7 @@ pub fn scroll_hovered(
         }
         let area = size.x * size.y;
         if winner.as_ref().is_none_or(|(a, _, _)| area < *a) {
-            winner = Some((area, scroll, overflow));
+            winner = Some((area, scroll, overflow * computed.inverse_scale_factor()));
         }
     }
     if let Some((_, mut scroll, overflow)) = winner {

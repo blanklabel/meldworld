@@ -398,6 +398,7 @@ pub(crate) fn pump_net(
             }
             ServerMsg::LobbyState { code, host, members, seed, dungeon_mode, delve } => {
                 lobby.in_lobby = true;
+                lobby.refused.clear();
                 lobby.code = code;
                 lobby.seed = seed;
                 lobby.dungeon_mode = dungeon_mode;
@@ -1001,6 +1002,7 @@ pub(crate) fn pump_net(
                 }
             }
             ServerMsg::VaultNotice { text } => notice.say(text, clock.elapsed_secs_f64()),
+            ServerMsg::Dressed { text } => notice.say(crate::city::capital(&text), clock.elapsed_secs_f64()),
             ServerMsg::CraftResult { text } => {
                 craft.last = text;
                 // The book's `craftable` flags are the server's answer at fetch time, so
@@ -1177,6 +1179,7 @@ pub(crate) fn pump_net(
                     };
                 } else {
                     session.status = format!("error: {message}");
+                    lobby.refused = message.clone();
                     // In a run, a refusal has to be VISIBLE: the player pressed a key
                     // and is owed a reason. The server's own wording is the message.
                     notice.say(message.clone(), clock.elapsed_secs_f64());
