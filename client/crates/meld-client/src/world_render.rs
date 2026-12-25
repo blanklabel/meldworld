@@ -659,7 +659,7 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
 /// Per-class hero sprites (PixelLab v3, 8-directional): idle rotations + a `walk` clip plus
 /// battle `attack` and one clip per special ability, loaded into `CharacterFrames::clips`
 /// and played in battle via `CharSprite::action`.
-fn class_clips(class: &str) -> &'static [(&'static str, usize)] {
+pub(crate) fn class_clips(class: &str) -> &'static [(&'static str, usize)] {
     match class {
         "shifter" => &[
             ("walk", 8), ("attack", 8), ("backstab", 8), ("flicker", 8), ("ransack", 8),

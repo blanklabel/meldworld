@@ -1265,17 +1265,23 @@ fn swings_at_a_foe(skill: &str) -> bool {
     )
 }
 
-/// A Psyker's aspect borrows the spell it deepens, and any other spell of theirs with no art
-/// swings, because their held Foci strike on every turn. For the other classes a swing stands in
-/// for a blow only: a hero must not slash the air to hand out a Barrier.
+/// A Psyker swings for any spell because its held Foci strike on every turn; nobody else may
+/// slash the air to hand out a Barrier.
 fn clip_for(asked: &str, has: impl Fn(&str) -> bool) -> Option<&str> {
     let def = meld_proto::skills::skill;
-    std::iter::successors(Some(asked), |k| def(k).and_then(|d| d.requires))
-        .find(|k| has(k))
-        .or_else(|| {
-            let strikes = swings_at_a_foe(asked) || def(asked).is_some_and(|d| d.class == "psyker");
-            (strikes && has(GENERIC_STRIKE)).then_some(GENERIC_STRIKE)
-        })
+    let parent = |k: &&str| def(k).and_then(|d| d.requires.or(d.upgrades));
+    if let Some(own) = std::iter::successors(Some(asked), parent).find(|k| has(k)) {
+        return Some(own);
+    }
+    let class = def(asked).map(|d| d.class);
+    if swings_at_a_foe(asked) || class == Some("psyker") {
+        return has(GENERIC_STRIKE).then_some(GENERIC_STRIKE);
+    }
+    meld_proto::skills::SKILLS
+        .iter()
+        .filter(|s| Some(s.class) == class && !swings_at_a_foe(s.key) && has(s.key))
+        .min_by_key(|s| s.unlock)
+        .map(|s| s.key)
 }
 
 pub(crate) fn drive_battle_action_clips(
@@ -4918,6 +4924,35 @@ mod action_clip_tests {
     #[test]
     fn another_class_never_swings_to_help_a_friend() {
         assert_eq!(clip_for("mend_all", |c| c == GENERIC_STRIKE), None);
+    }
+
+    fn drawn(s: &'static meld_proto::skills::SkillDef) -> Option<&'static str> {
+        let art = crate::world_render::class_clips(s.class);
+        clip_for(s.key, |c| art.iter().any(|(name, _)| *name == c))
+    }
+
+    #[test]
+    fn an_upgrade_plays_the_ability_it_replaces() {
+        let clip = |key| drawn(meld_proto::skills::skill(key).unwrap());
+        assert_eq!(clip("crushing_blow"), Some("power_strike"));
+        assert_eq!(clip("apex_predator"), Some("frenzy"));
+        assert_eq!(clip("assassinate"), Some("backstab"));
+    }
+
+    #[test]
+    fn help_moves_the_body_in_every_class_with_art_for_it() {
+        let helps = |s: &&meld_proto::skills::SkillDef| !swings_at_a_foe(s.key) && s.class != "psyker";
+        let mut still = 0;
+        for s in meld_proto::skills::SKILLS.iter().filter(helps) {
+            let art = crate::world_render::class_clips(s.class);
+            if !art.iter().any(|(c, _)| meld_proto::skills::skill(c).as_ref().is_some_and(helps)) {
+                still += 1;
+                continue;
+            }
+            let clip = drawn(s);
+            assert!(clip.is_some_and(|c| c != GENERIC_STRIKE), "{} plays {clip:?}", s.key);
+        }
+        assert_eq!(still, 23, "the classes with only a swing still need art of their own");
     }
 }
 
