@@ -2308,26 +2308,29 @@ fn phoenix_guard_autoplay_op(view: &CombatantView) -> QueuedKind {
         .map_or(QueuedKind::Attack, |s| QueuedKind::Skill(s.key))
 }
 
-/// Autoplay heuristic for a Psyker hero: fill free slots with unlocked
-/// manifestations (offense first, then the ward), then reinforce, else hold.
+/// The Foci auto-battle holds, best first, as measured in the delve simulator (AD-10). The two
+/// that only drain a gauge are left to a player, who can see when a turn is worth taking.
+const PSYKER_BLOWS: [&str; 7] = [
+    "reality_collapse", "mind_spike", "gravity_well", "thermal_flux", "matter_dissolution",
+    "kinetic_wave", "gravity_vortex",
+];
+
+/// Never revokes: a Focus the player raised before switching to auto stays up.
 fn psyker_autoplay_op(view: &CombatantView) -> QueuedKind {
     let (max, foci) = parse_foci(&view.statuses);
-    let has = |k: &str| foci.iter().any(|(kind, _)| kind == k);
+    let stacks = |k: &str| foci.iter().find(|(kind, _)| kind == k).map(|(_, n)| *n);
+    let known = || PSYKER_BLOWS.into_iter().filter(|k| view.level >= meld_proto::skills::unlock_level(k));
     if foci.len() < max {
-        for def in manifests() {
-            if view.level >= def.unlock && !has(def.key) {
-                return QueuedKind::Focus("cast", def.key);
-            }
+        if let Some(k) = known().find(|k| stacks(k).is_none()) {
+            return QueuedKind::Focus("cast", k);
         }
     }
-    for (kind, stacks) in &foci {
-        if *stacks < 2 {
-            if let Some(def) = manifests().into_iter().find(|d| d.key == kind.as_str()) {
-                return QueuedKind::Focus("reinforce", def.key);
-            }
-        }
-    }
-    QueuedKind::Hold
+    let held = || manifests().into_iter().filter_map(|d| Some((d.key, stacks(d.key)?)));
+    held()
+        .find(|(_, n)| *n < 2)
+        .map(|(k, _)| k)
+        .or_else(|| known().find(|k| stacks(k).is_some()))
+        .map_or(QueuedKind::Hold, |k| QueuedKind::Focus("reinforce", k))
 }
 
 /// Which overworld overlay screen is open (none/inventory/level-up).
@@ -4247,6 +4250,50 @@ mod harvest_pop_tests {
 #[cfg(test)]
 mod autoplay_tests {
     use super::*;
+
+    fn psyker_with(level: i32, foci: &[&str]) -> CombatantView {
+        CombatantView {
+            id: "p".into(),
+            name: "P".into(),
+            hp: 40,
+            max_hp: 40,
+            gauge: 1.0,
+            is_player: true,
+            player_id: Some("me".into()),
+            level,
+            statuses: ["class:psyker"].iter().chain(foci).map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn auto_battle_psyker_holds_the_foci_that_hurt() {
+        let op = |foci: &[&str]| psyker_autoplay_op(&psyker_with(20, foci));
+        assert_eq!(op(&["focus_slots:2"]), QueuedKind::Focus("cast", "mind_spike"));
+        assert_eq!(op(&["focus_slots:2", "focus:mind_spike:1"]), QueuedKind::Focus("cast", "gravity_well"));
+        assert_eq!(
+            op(&["focus_slots:2", "focus:mind_spike:2", "focus:gravity_well:2"]),
+            QueuedKind::Focus("reinforce", "mind_spike"),
+            "with nothing left to raise it aims at the creature the party is hitting"
+        );
+    }
+
+    #[test]
+    fn auto_battle_psyker_keeps_what_the_player_raised() {
+        let wards = ["focus_slots:2", "focus:kinetic_aegis:2", "focus:shield:2"];
+        assert_eq!(psyker_autoplay_op(&psyker_with(20, &wards)), QueuedKind::Hold);
+    }
+
+    #[test]
+    fn every_psyker_focus_that_strikes_is_ranked_or_left_to_the_player() {
+        use meld_proto::skills::{skills_for_class, Target};
+        let left: Vec<&str> = skills_for_class("psyker")
+            .into_iter()
+            .filter(|s| s.requires.is_none() && matches!(s.target, Target::Enemy | Target::AllEnemies))
+            .map(|s| s.key)
+            .filter(|k| !PSYKER_BLOWS.contains(k))
+            .collect();
+        assert_eq!(left, ["temporal_anchor", "dominate_mind"]);
+    }
 
     /// **AUTOPLAY MUST NOT PRESS A SKILL THE HERO HAS NOT LEARNED.** It bypasses
     /// `menu_entries` entirely, so nothing greys its rows — it just submits, and the server

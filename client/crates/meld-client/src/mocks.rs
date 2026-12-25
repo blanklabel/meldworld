@@ -1319,11 +1319,18 @@ pub(crate) fn mock_ability(
     looks.held = still;
     let key = if key == "all" { SKILLS[wait.1 % SKILLS.len()].key } else { key };
     let foe = battle.combatants.iter().find(|c| !c.is_player).map(|c| c.id.clone());
-    hitfx.act_clip.insert("h2".into(), key.into());
+    let owner = meld_proto::skills::skill(key).map(|d| format!("class:{}", d.class));
+    let actor = battle
+        .combatants
+        .iter()
+        .find(|c| c.is_player && c.statuses.iter().any(|s| Some(s) == owner.as_ref()))
+        .map_or("h2".to_string(), |c| c.id.clone());
+    let friend = if actor == "h3" { "h2" } else { "h3" };
+    hitfx.act_clip.insert(actor.clone(), key.into());
     fx.called.push(crate::ability_scene::Called {
         ability: key.into(),
-        actor: "h2".into(),
-        touched: foe.into_iter().chain(["h3".to_string()]).collect(),
+        actor,
+        touched: foe.into_iter().chain([friend.to_string()]).collect(),
     });
     *wait = (if still.is_some() { f32::MAX } else { 3.0 }, wait.1 + 1);
 }

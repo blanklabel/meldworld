@@ -36,7 +36,7 @@ Auto is one on/off flag (`AutoBattle(bool)`, main.rs:2850). When on, the client 
 |---|---|---|---|
 | Explorer | Marks an unmarked target, else swings | Marks twice in a row (decided early). Never heals, distracts, shields, hastes, or calls Now | main.rs:2127 |
 | Hunter | Below 40% health Second Wind; from level 20 only Frenzy and Attack | Never uses Snare, Crushing Blow (35), Apex Predator (50), Iron Lung or Pin the Prey. Skill keys and costs are written by hand | main.rs:2089, 2106 |
-| Psyker | Fills Focus slots in unlock order, then reinforces to two, then holds forever | With two slots it takes Gravity Well and one more and never swaps for a stronger one. Decided early, it casts a Focus it already holds, and that turn does nothing | main.rs:2169; lib.rs:3824 |
+| Psyker | Holds the attack Foci that beat the most packs in the simulator (AD-10), reinforces to two, then keeps aiming the best of them | Never raises a ward or an aspect. Decided early, it casts a Focus it already holds, and that turn does nothing | `psyker_autoplay_op` in main.rs; lib.rs:3824 |
 | Resonant | Transfuse if anyone is under 70%, else swings | Pays its own health for every heal. Never Regen Boon, Ward, Mend All, Revitalize or Sanctuary | main.rs:2066 |
 | Shifter | Flicker if it has no evasion, else Backstab | Flickers twice (decided early). Still asks for Backstab after Assassinate replaces it at 50. Never Steal, Ransack or Grand Larceny | main.rs:2149 |
 | Phoenix Guard | The newest single-target strike | From 10 to 49 that is Holy Censure every turn. Its gauge knock bounces while the target is guarded, and each one that lands arms a boss's rebuke (lib.rs:6284). From 50 it is Eradication, which is weak on a healthy target | main.rs:2158 |
