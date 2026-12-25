@@ -27,7 +27,6 @@ pub(crate) fn sprite_key(kind: &str) -> Option<String> {
     PROP_KEYS.contains(&key.as_str()).then_some(key)
 }
 
-/// What a row, a tile or a card is a picture of.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Art {
     Item(String),
@@ -60,7 +59,6 @@ impl Art {
     }
 }
 
-/// A character's own art, cropped to the character.
 pub(crate) fn figure_node(image: Handle<Image>, side: f32) -> impl Bundle {
     (
         ImageNode { image, rect: Some(FIGURE), image_mode: NodeImageMode::Stretch, ..default() },
@@ -99,7 +97,6 @@ pub(crate) fn display_name(kind: &str) -> String {
     kind.split('_').map(crate::world_render::title_case).collect::<Vec<_>>().join(" ")
 }
 
-/// `kind`'s picture, `px` across.
 pub(crate) fn spawn_icon(
     row: &mut ChildSpawnerCommands,
     wa: Option<&WorldAssets>,

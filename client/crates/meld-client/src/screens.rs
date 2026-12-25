@@ -1048,7 +1048,6 @@ pub(crate) fn mode_line(dungeon: bool, delve: Option<&str>) -> String {
 #[derive(Component)]
 pub(crate) struct LobbyField(bool);
 
-/// Press a world to name it.
 #[derive(Component)]
 pub(crate) struct LobbyWorld(u64);
 

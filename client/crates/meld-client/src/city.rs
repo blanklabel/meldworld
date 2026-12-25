@@ -322,7 +322,6 @@ pub(crate) fn city_hud(
         city.bounty_tab = true;
         net.0.fetch_bounties();
     }
-    // `MELD_YARD` opens the party screen on arrival.
     //
     // It also stands the ACCOUNT up to four slots and the full roster, client-side, the way
     // `MELD_HEAT` seeds a heat and `MELD_TALLY` seeds a haul: an in-memory account is always
@@ -2025,28 +2024,20 @@ pub(crate) struct CounterRow {
     /// The one fact worth knowing next to the name: whose it is, what it adds.
     pub(crate) sub: String,
     pub(crate) shape: Shape,
-    /// Starts a new shelf under this name.
     pub(crate) section: Option<(String, Option<Art>)>,
     pub(crate) art: Option<Art>,
-    /// Who was there, for a row about people.
     pub(crate) faces: Vec<Art>,
     /// The state it is in, in a word: `on`, `3/8`, `floor 4`.
     pub(crate) tag: String,
-    /// How many are in the pile.
     pub(crate) count: i32,
     pub(crate) enabled: bool,
     pub(crate) current: bool,
-    /// What it does, once it is looked at. Short.
     pub(crate) describe: Vec<String>,
     /// What it is made of: the kind, how many are in the Vault, how many it takes.
     pub(crate) needs: Vec<(String, i32, i32)>,
-    /// What finishing it hands over.
     pub(crate) pays: Vec<(String, i64)>,
-    /// Durability left, and what it was made with.
     pub(crate) wear: Option<(i32, i32)>,
-    /// The skill level it waits for.
     pub(crate) lock: Option<i32>,
-    /// Why it cannot be had just now.
     pub(crate) blocked: String,
     /// Chits per one of it. `0` for a row that is not priced (a recipe, a switch).
     pub(crate) unit_price: i64,
@@ -2087,7 +2078,6 @@ impl CounterRow {
         self.tag = tag.into();
         self
     }
-    /// Greyed, and why.
     pub(crate) fn dim(mut self, why: impl Into<String>) -> Self {
         self.enabled = false;
         self.blocked = why.into();
@@ -2197,9 +2187,7 @@ impl CounterTab {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct CounterView {
     pub(crate) title: String,
-    /// Who stands behind it.
     pub(crate) keeper: &'static str,
-    /// What the player has to spend, where that matters.
     pub(crate) purse: Option<i64>,
     pub(crate) nav: Vec<CounterTab>,
     pub(crate) rows: Vec<CounterRow>,
@@ -2842,7 +2830,6 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
             .cursor(i == craft.cursor)
             .under((i == 0).then(|| ("Recipes".to_string(), None)))
             .saying(vec![what])
-            // One batch at a time, and a confirm in front of it.
             .committed_by(if r.skill == "forging" { "Forge" } else { "Brew" });
         row.count = r.output_quantity;
         row.needs = r.inputs.iter().map(|(kind, need)| (kind.clone(), held(inv, kind), *need)).collect();
@@ -2875,7 +2862,6 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
         (false, _) => CounterRow::new("C", "Quench").item("stag_antler"),
     };
     v.rows.push(quench.tagged(if craft.catalyze { "on" } else { "off" }).flipping("quench"));
-    // A control that cannot act says so before it is pressed.
     let short = match (&stock, craft.catalyze, &trophy) {
         (None, _, _) => "nothing refined - smelt an ore first",
         (Some(_), true, None) => "a quench needs a trophy",
@@ -2972,7 +2958,6 @@ fn repair_side(v: &mut CounterView, inv: &InventoryData) {
             .doing("repair_one");
         row.wear = Some((g.max_durability, g.base_max_durability));
         row.sub = format!("tier {}", g.tier);
-        // Nothing to buy back: the row stays readable and only the commit stands down.
         v.rows.push(if g.base_max_durability > g.max_durability { row } else { row.dim("good as new") });
     }
     if v.rows.is_empty() {
@@ -4019,7 +4004,6 @@ pub(crate) struct LoadoutNameText;
 #[derive(Component)]
 pub(crate) struct PartySlotHeroName(pub usize);
 
-/// Click to start renaming the hero in this slot.
 #[derive(Component)]
 pub(crate) struct YardRenameButton(pub usize);
 
@@ -4857,7 +4841,6 @@ fn counter_nav_action(
         .and_then(|t| t.action)
 }
 
-/// Draw whichever counter is open.
 pub(crate) fn render_counter_panel(
     mut commands: Commands,
     city: Res<CityUi>,

@@ -848,7 +848,6 @@ pub(crate) fn render_main_menu(
                             col.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), flex_shrink: 0.0, margin: UiRect::top(Val::Px(6.0)), ..default() }).with_children(|c| {
                                 c.spawn(glass::text(def.name, 18.0, if lit { glass::TITLE } else { glass::TEXT }));
                                 c.spawn(glass::text(def.description, 14.0, glass::DIM));
-                                // The prose says what kind of thing it is; this says how much.
                                 let fx = roster.effect(def.key);
                                 if !fx.is_empty() {
                                     c.spawn(glass::text(fx, 14.0, glass::GOOD));
@@ -939,12 +938,10 @@ pub(crate) fn render_main_menu(
 const TILE: f32 = 104.0;
 const NICHE: f32 = 52.0;
 
-/// A line of tiles that wraps.
 fn shelf() -> Node {
     Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), flex_shrink: 0.0, ..default() }
 }
 
-/// A stack of one thing, as the inside of a tile.
 fn pile(b: &mut ChildSpawnerCommands, kind: &str, n: i32, wa: Option<&WorldAssets>) {
     crate::icons::spawn_icon(b, wa, kind, 48.0);
     b.spawn((glass::text(crate::icons::display_name(kind), 14.0, glass::TEXT), TextLayout::justify(Justify::Center)));

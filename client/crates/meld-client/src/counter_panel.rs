@@ -246,7 +246,6 @@ fn corner(b: &mut ChildSpawnerCommands, word: &str, left: bool) {
     b.spawn((glass::text(word, 14.0, if left { glass::DIM } else { glass::TITLE }), at));
 }
 
-/// What is left of something, as a bar.
 pub(crate) fn bar(b: &mut ChildSpawnerCommands, left: i32, of: i32) {
     let share = (left.max(0) as f32 / of.max(1) as f32).min(1.0);
     let fill = if share > 0.6 { glass::GOOD } else if share > 0.25 { glass::TITLE } else { glass::WARN };
@@ -273,7 +272,6 @@ pub(crate) fn pays(b: &mut ChildSpawnerCommands, what: &[(String, i64)], ink: Co
     });
 }
 
-/// Something written down.
 pub(crate) fn slip(hand: &mut ChildSpawnerCommands, lines: &[String]) {
     if lines.iter().all(String::is_empty) {
         return;

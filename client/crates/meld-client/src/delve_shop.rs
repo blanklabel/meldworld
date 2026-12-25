@@ -24,7 +24,6 @@ const ROW_KEYS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
-/// The vendor as a counter like any in town.
 pub(crate) fn delve_counter(stock: &ShopStock) -> CounterView {
     CounterView {
         title: "The Inn".into(),
@@ -124,7 +123,6 @@ pub(crate) fn delve_shop_input(
     }
 }
 
-/// Draw the counter while it is open.
 pub(crate) fn render_delve_shop(
     mut commands: Commands,
     dungeon: Res<world_render::DungeonSceneRes>,

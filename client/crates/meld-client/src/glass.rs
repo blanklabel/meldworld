@@ -63,7 +63,6 @@ pub const INK_WARN: Color = Color::srgb(0.68, 0.16, 0.11);
 pub const ACTIVE: Color = Color::srgba(0.80, 0.54, 0.24, 0.55);
 pub const ACTIVE_EDGE: Color = Color::srgba(1.0, 0.86, 0.5, 0.9);
 
-/// A picture a surface is made of.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Skin {
     /// The window: timber with brass corners round dark boards.
@@ -77,7 +76,6 @@ pub enum Skin {
     SlotOn,
     /// A pinned notice.
     Paper,
-    /// A price tag.
     Tag,
     /// A plate that stands on its own over play.
     Sign,
@@ -254,7 +252,6 @@ fn framed(width: Val, max_width: Val, direction: FlexDirection) -> (Node, ImageN
     )
 }
 
-/// The standard menu window, laid out as a column.
 pub fn panel(width: Val) -> impl Bundle {
     framed(width, Val::Auto, FlexDirection::Column)
 }
@@ -316,7 +313,6 @@ pub fn tag() -> impl Bundle {
     )
 }
 
-/// The niche a picture stands in, `side` across.
 pub fn niche(side: f32, lit: bool) -> impl Bundle {
     (
         Node {
@@ -414,7 +410,6 @@ pub fn row_chip(on: bool) -> impl Bundle {
     pressable(node, if on { Skin::ButtonOn } else { Skin::Button }, false)
 }
 
-/// A thing on a shelf: a picture over its name, `width` across.
 pub fn tile(on: bool, width: f32) -> impl Bundle {
     let node = Node {
         width: Val::Px(width),
@@ -428,7 +423,6 @@ pub fn tile(on: bool, width: f32) -> impl Bundle {
     pressable(node, if on { Skin::SlotOn } else { Skin::Slot }, false)
 }
 
-/// A notice that can be pressed.
 pub fn notice(on: bool, width: f32) -> impl Bundle {
     let node = Node {
         width: Val::Px(width),

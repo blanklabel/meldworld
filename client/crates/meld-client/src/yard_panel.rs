@@ -17,7 +17,6 @@ use crate::screens::class_info;
 #[derive(Component)]
 pub(crate) struct PartyPanelRoot;
 
-/// Which third of the window this is.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum YardSide {
     Saved,
@@ -73,7 +72,6 @@ pub(crate) fn party_panel(
     });
 }
 
-/// Fill whichever side has changed.
 pub(crate) fn fill_party_panel(
     mut commands: Commands,
     city: Res<CityUi>,
@@ -140,7 +138,6 @@ fn saved_side(nav: &mut ChildSpawnerCommands, loadouts: &LoadoutData, wa: Option
             });
     }
     nav.spawn(Node { flex_grow: 1.0, ..default() });
-    // The field does two jobs and has to say which one.
     nav.spawn((LoadoutNameLabel, glass::text("", 14.0, glass::DIM)));
     // Its height is fixed: an empty field's text has none for half of every blink, and the
     // box would shut and open in time with the caret.
