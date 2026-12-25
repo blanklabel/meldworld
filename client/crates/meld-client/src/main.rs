@@ -55,6 +55,8 @@ mod floor_fall; // an escape floor shaking, then falling, as its clock runs out
 mod goal_entrance; // each floor goal comes down in its own way, then goes under the map
 mod goal_hud; // the dive screen's next goal, and the party's levels
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
+mod counter_panel;
+mod yard_panel;
 mod delve_shop; // DG-33: a delve shop floor's vendor
 mod delve_air; // DG-53: dust, embers and each theme's motes
 mod delve_grime; // DG-53: webs, growth, cracks and bones
@@ -522,7 +524,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            (setup, load_ui_font, apply_class_flag, mock_battle_setup, mock_overlay_setup, world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -617,8 +619,7 @@ fn main() {
                 city_camera,
                 city::seed_party_from_account,
                 city::prompt_party_if_unset,
-                city::party_panel,
-                city::party_picker_panel,
+                (yard_panel::party_panel, yard_panel::fill_party_panel).chain(),
                 (
                     city::party_panel_buttons,
                     city::loadout_buttons,
@@ -626,7 +627,6 @@ fn main() {
                     city::loadout_name_caret,
                 ),
                 city::yard_rename_input,
-                city::party_panel_refresh,
                 (
                     city::render_travel_column,
                     city::travel_click,
@@ -1255,6 +1255,7 @@ fn main() {
         // counters read as dead was precisely that hover had been solved per-screen and
         // the city was never one of the screens. See `glass::ChipBase`.
         .add_systems(Update, glass::repaint_hovered_chips)
+        .add_systems(PostUpdate, glass::set_in_pixels.before(bevy::ui::UiSystems::Content))
         // …and every long list scrolls, from one system, for exactly the same reason. A node
         // that can scroll gets scrolling the day it is spawned rather than the day somebody
         // wires it per screen — which is how every list in town came to be clipped at the
@@ -2677,10 +2678,6 @@ struct CityUi {
     /// hovered or clicked. Separate from the party itself, so you can read a class
     /// before deciding to field it.
     yard_focus: String,
-    /// Which party slot the class picker is open FOR, if it is open. The palette is a
-    /// dialog you open by clicking a hero rather than a column standing there permanently,
-    /// so the slot is the question the picker exists to answer.
-    yard_picker: Option<usize>,
 }
 
 impl CityUi {
@@ -3337,6 +3334,7 @@ struct GearButton {
 #[derive(Component)]
 struct CategoryButton {
     category: &'static str,
+    member: usize,
 }
 /// The picker screen's explicit "remove" row: clicking clears whatever the
 /// hero currently has equipped in `category` (both Vault and run-loot) and
@@ -3344,6 +3342,7 @@ struct CategoryButton {
 #[derive(Component)]
 struct PickerUnequipButton {
     category: &'static str,
+    member: usize,
 }
 /// The picker screen's "back" control: clicking closes it without changing
 /// anything, returning to the main Equip screen (mirrors pressing Escape).
@@ -3423,7 +3422,7 @@ struct HudText;
 struct LobbyRoot;
 /// The lobby screen's dynamic body (member list / join prompt).
 #[derive(Component)]
-struct LobbyText;
+struct LobbyBody;
 
 // ---------------------------------------------------------------- setup ----
 

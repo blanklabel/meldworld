@@ -93,6 +93,12 @@ pub(crate) fn tally_preview_flag() -> bool {
     std::env::var("MELD_TALLY").is_ok()
 }
 
+/// Open on a full-screen card that otherwise takes a whole run to reach:
+/// `MELD_SCREEN=lobby|descend|died|extracted|field`.
+pub(crate) fn screen_flag() -> Option<String> {
+    std::env::var("MELD_SCREEN").ok()
+}
+
 /// Light the Vanguard Wall on arrival (with `MELD_CITY`) — a stable frame for
 /// screenshotting the board without having to walk over and press [E].
 /// `MELD_WALL`; `2`-`4` open on that delve board rather than the first.
@@ -137,15 +143,6 @@ pub(crate) fn yard_preview_flag() -> bool {
 /// otherwise out of frame.
 pub(crate) fn city_at_flag() -> Option<usize> {
     std::env::var("MELD_CITY_AT").ok()?.parse::<usize>().ok()?.checked_sub(1)
-}
-
-/// Land with one hero's CLASS PICKER already open (`MELD_YARD_PICK=<slot>`, 0-based, with
-/// `MELD_YARD`) — the picker is a click deep and a capture is one frame. Its own variable
-/// rather than a value on `MELD_YARD`, because every other flag here is `=1` and
-/// `MELD_YARD=1` reading as "slot 1" is a trap: it opens the picker when you asked for the
-/// screen.
-pub(crate) fn yard_pick_preview_flag() -> Option<usize> {
-    std::env::var("MELD_YARD_PICK").ok().and_then(|v| v.trim().parse().ok()).filter(|i| *i < 4)
 }
 
 /// PIN the Drill Yard's detail column on one class (`MELD_YARD_FOCUS=<class key>`, with

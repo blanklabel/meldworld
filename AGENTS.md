@@ -1387,18 +1387,18 @@ arena faces the party (`hd2d::load_creature_clips`). Which one a spawn uses come
 `encounter_class` on the overworld and the `pack:minion` status in battle — both were
 already on the wire and neither was being drawn.
 
-**Every item wears its own icon, and never instead of its name.** One rule, in
-[`icons.rs`](client/crates/meld-client/src/icons.rs): if we drew art for it, show the art —
-every harvestable has a `resource_<kind>.png`, and a shrunk copy of the bush you pulled it
-off beats any symbol. If we did not, show a **Nerd Font glyph for its TYPE** (sword, shield,
-flask, gold bars for refined stock, a bone for a trophy), coloured by type so the glyph
-carries two facts. The count and the name always stay on the row; an icon narrows the guess,
-it is not the answer. Used by the counters, the Vault list, the extraction tally and the
-over-head harvest pop, which is why it lives in one place. **Name the glyph, never the
-codepoint**: this font's Material Design block is shifted from the upstream table, so a
-hand-copied codepoint lands on a neighbour — `md-tshirt_crew` drew a *keyboard*, and a test
-that only asked "is this glyph in the font?" passed on it. `nf::ALL` is checked against the
-face's own `glyph_name`, so being wrong now requires naming the wrong thing.
+**THE MENUS ARE TIMBER, BRASS AND PARCHMENT, AND THINGS ARE PICTURES FIRST** (`DG-71`). Every
+surface is a nine-slice picture drawn by `client/scripts/make_menu_art.py` (`glass::Skin`), and
+every line of text is set in a pixel font from `make_menu_font.py`; both scripts write into
+`assets/ui` and `assets/fonts`, so change the script and run it, never the picture. Spawn a surface
+through a [`glass.rs`](client/crates/meld-client/src/glass.rs) builder and it gets the look, the
+hover and the font with no more code.
+
+**Every item, class, creature and shopkeeper has a picture** and one place draws it:
+[`icons.rs`](client/crates/meld-client/src/icons.rs) (`spawn_icon` by kind, `Art` for the rest).
+The world's own sprite is used where there is one; the item sheet covers everything else. A new
+item needs a cell in `make_menu_art.py`, and a test fails until it has one. Keep words to a name, a
+number and one short sentence: the picture says what it is.
 
 **A SAVED PARTY IS ONLY AS REAL AS ITS EDGES** (`PT-4`). The Drill Yard's named
 compositions (save / load / delete / rename, per account, with the gear each was wearing)
@@ -1445,7 +1445,7 @@ HOVERED re-measures the row on every hover and slides every column — including
 cursor is on ("everyone is kinda bouncing around as you highlight them"). `glass::
 columns_fixed(height)` pins it and `glass::column` fills the height it is given, scrolling
 its own overflow. Opt-in, because a counter with three rows in it would become a
-window-height pane of empty glass; reach for it on any screen whose detail column changes
+window-height empty window; reach for it on any screen whose detail column changes
 with the cursor. The same rule applies INSIDE a column: the Drill Yard's role sentence
 keeps three lines of room whether it needs them or not, or the stat bars under it move.
 Every cascade screen is **nav | main | detail** at fixed
@@ -1456,13 +1456,11 @@ all, so opening a third column re-centred the whole thing and clicking a nav ite
 nav item you just clicked. Nothing shrinks; only `main` grows, so it absorbs whatever the
 minimum widths leave over. Build new panels out of `glass::columns()` + `glass::column()`
 rather than hand-rolled widths, and use `glass::row_chip` for list rows (full width,
-left-aligned) and `glass::chip` for tabs. **The town counters are on it too** — the Apothecary,
-the Broker, the Forge & Alembic and the Vanguard Wall all build a `CounterView` (title, nav,
-rows, detail) that `render_counter_panel` draws centred, rather than composing one long string
-into the city's bottom strip, where they read as scenery running off both edges. Rows as data
-is what lets each be its own tappable chip; the strip keeps the walking-around prompt and the
-anvil's heat bar, which wants to hold still. The travel column stands down while a counter is
-open, since both want the same left sixth.
+left-aligned) and `glass::chip` for tabs. **Every shop is one of these**, in
+town and in a delve: it builds a `CounterView` (keeper, purse, rows) and
+[`counter_panel.rs`](client/crates/meld-client/src/counter_panel.rs) draws it, with the keeper on
+the left, the goods in the middle and the one in hand on the right. A row says why it cannot be had
+(`blocked`) before it is pressed. The travel column stands down while a counter is open.
 
 **The board tells you what to go and do, and pays when you come home.** The Bounty
 Board district used to be the one thing in town that said "come back later"; it is now
@@ -1755,8 +1753,8 @@ lands. `MELD_YARD` does two more things for the same reason: it stands the town 
 stands the ACCOUNT up to four slots and the full roster client-side — an in-memory account
 is always a brand-new one, so the only frame the party screen could otherwise produce is
 one hero beside one class, which is not a size at which a layout can be judged.
-`MELD_YARD_PICK=<slot>` lands with that hero's class picker already open, which is the half
-of that screen a capture cannot reach without a click.
+`MELD_SCREEN=lobby|descend|died|extracted|field` opens on a full-screen card that otherwise takes
+a whole run to reach, and `MELD_INVENTORY=1 MELD_MENU=<page>` opens the menu on that page.
 
 ⚠️ **A FRAME MEASUREMENT THROUGH VSYNC MEASURES THE DISPLAY.** `MELD_FPS=1` prints
 `frame_time`, and Bevy presents with `AutoVsync` by default — so a GPU that finishes inside

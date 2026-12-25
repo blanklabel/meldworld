@@ -171,64 +171,29 @@ pub(crate) fn render_overlay(
     if kind == OverlayKind::Inventory {
         return;
     }
-    let label = |p: &mut ChildSpawnerCommands, text: String, size: f32, color: Color| {
-        p.spawn((
-            Text::new(text),
-            TextFont { font_size: size.into(), ..default() },
-            TextColor(color),
-        ));
-    };
-    let gold = Color::srgb(0.95, 0.85, 0.5);
-    let dim = Color::srgb(0.72, 0.78, 0.9);
-    let _green = Color::srgb(0.5, 0.9, 0.55);
-    let _red = Color::srgb(0.9, 0.45, 0.45);
-    // Keyboard cursor highlight: a bright border on whatever row Up/Down is on.
-    let _focus_border = Color::srgb(1.0, 0.9, 0.5);
-    let _no_border = Color::NONE;
-    // A small item icon: the material's harvest-node sprite reused from the world,
-    // so the vault/backpack lists read like DQ3's item panel. Falls back to a
-    // nerdfont glyph when a material has no node art (e.g. consumables).
-    let _mat_icon = |row: &mut ChildSpawnerCommands, kind: &str| {
-        spawn_item_icon(row, wa.as_deref(), kind, 28.0);
-    };
-    commands
-        .spawn((
-            OverlayRoot,
-            glass::scrim(),
-        ))
-        .with_children(|root| {
-            root.spawn(glass::panel(Val::Px(660.0)))
-            .with_children(|p| match kind {
-                // The Inventory overlay is the three-column cascade in `menu.rs`;
-                // this renderer only draws the level-up summary now.
-                OverlayKind::Inventory => {}
-                OverlayKind::LevelUp => {
-                    label(p, "LEVEL UP".into(), 24.0, gold);
-                    if !prog.loaded {
-                        label(p, "loading...".into(), 16.0, dim);
-                        label(p, "[ESC] close".into(), 13.0, dim);
-                        return;
-                    }
-                    label(p, "- Meld Skills -".into(), 15.0, gold);
-                    for s in &prog.skills {
-                        label(
-                            p,
-                            format!("  {:<12} Lv {}   ({} XP)", s.kind.replace('_', " "), s.level, s.xp),
-                            16.0,
-                            Color::srgb(0.7, 0.85, 1.0),
-                        );
-                    }
-                    label(p, "- Classes Unlocked -".into(), 15.0, gold);
-                    let classes = if prog.classes.is_empty() {
-                        "  (none)".to_string()
-                    } else {
-                        format!("  {}", prog.classes.join(", "))
-                    };
-                    label(p, classes, 15.0, dim);
-                    label(p, "[ESC] close   [I] inventory".into(), 13.0, dim);
+    commands.spawn((OverlayRoot, glass::scrim())).with_children(|root| {
+        root.spawn(glass::panel(Val::Px(560.0))).with_children(|p| {
+            p.spawn((glass::text("What you have learned", 25.0, glass::TITLE), TextLayout::justify(Justify::Center)));
+            if !prog.loaded {
+                p.spawn(glass::text("loading...", 14.0, glass::DIM));
+            }
+            for s in &prog.skills {
+                p.spawn(Node { column_gap: Val::Px(12.0), ..default() }).with_children(|row| {
+                    row.spawn(glass::text(crate::world_render::title_case(&s.kind.replace('_', " ")), 18.0, glass::TEXT));
+                    row.spawn(Node { flex_grow: 1.0, ..default() });
+                    row.spawn(glass::text(format!("{} XP", s.xp), 14.0, glass::DIM));
+                    row.spawn(glass::text(format!("Lv {}", s.level), 18.0, glass::TITLE));
+                });
+            }
+            p.spawn(glass::divider());
+            p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..default() }).with_children(|line| {
+                for class in &prog.classes {
+                    crate::icons::Art::Class(class.trim_start_matches("class_").to_string()).draw(line, wa.as_deref(), 60.0);
                 }
             });
+            p.spawn(glass::text("[Esc] close", 14.0, glass::DIM));
         });
+    });
 }
 
 /// The single combat stat a gear item's own category cares about (main hand →
@@ -436,9 +401,7 @@ pub(crate) fn render_gear_tooltip(
         }
     };
 
-    let gold = Color::srgb(0.95, 0.85, 0.5);
-    let dim = Color::srgb(0.72, 0.78, 0.9);
-    let good = Color::srgb(0.6, 0.95, 0.7);
+    let (dim, good) = (glass::DIM, glass::GOOD);
     let stat_label = match item.slot.as_str() {
         "main_hand" => "Attack",
         "accessory" => "Speed",
@@ -461,7 +424,7 @@ pub(crate) fn render_gear_tooltip(
     // a player must never lose an item without having been told it was temporary.
     let ins_color = insurance_color(ins);
     let mut lines: Vec<(String, Color)> = vec![
-        (item.name.clone(), gold),
+        (item.name.clone(), rarity_color(&item.name)),
         (format!("{} | Tier {}", class_display(&item.slot), item.tier), dim),
         (ins_label, ins_color),
         (format!("Class: {class_label}"), dim),
@@ -500,27 +463,20 @@ pub(crate) fn render_gear_tooltip(
             GearTooltipRoot,
             GlobalZIndex(1000),
             Node {
-                border_radius: BorderRadius::all(Val::Px(6.0)),
                 position_type: PositionType::Absolute,
                 left: Val::Px(pos.x),
                 top: Val::Px(pos.y),
                 flex_direction: FlexDirection::Column,
-                padding: UiRect::all(Val::Px(8.0)),
-                row_gap: Val::Px(2.0),
-                max_width: Val::Px(260.0),
-                border: UiRect::all(Val::Px(1.0)),
+                padding: UiRect::all(Val::Px(14.0)),
+                row_gap: Val::Px(3.0),
+                max_width: Val::Px(300.0),
                 ..default()
             },
-            BackgroundColor(glass::GLASS),
-            BorderColor::all(Color::srgb(0.45, 0.55, 0.85)),
+            glass::Skin::Sign.node(),
         ))
         .with_children(|t| {
             for (i, (text, color)) in lines.into_iter().enumerate() {
-                t.spawn((
-                    Text::new(text),
-                    TextFont { font_size: FontSize::Px(if i == 0 { 15.0 } else { 12.0 }), ..default() },
-                    TextColor(color),
-                ));
+                t.spawn(glass::text(text, if i == 0 { 18.0 } else { 14.0 }, color));
             }
         });
 }
@@ -569,9 +525,18 @@ pub(crate) fn gear_click(
 pub(crate) fn category_button_click(
     mut picker: ResMut<EquipPicker>,
     mut cursor: ResMut<OverlayCursor>,
+    mut menu: ResMut<MainMenu>,
+    mut equip_sel: ResMut<EquipSelection>,
     rows: Query<&CategoryButton, Added<Pressed>>,
 ) {
     for c in &rows {
+        // The gear shown beside the party before anyone is opened is pressable too.
+        if menu.pane != Some(MenuPane::Equipment) || menu.member != c.member {
+            menu.pane = Some(MenuPane::Equipment);
+            menu.member = c.member;
+            menu.cursor = 0;
+        }
+        equip_sel.hero_slot = c.member;
         picker.category = Some(c.category);
         cursor.index = 0;
     }
@@ -583,13 +548,12 @@ pub(crate) fn picker_unequip_click(
     net: NonSend<NetRes>,
     inv: Res<InventoryData>,
     run_gear: Res<RunGearData>,
-    equip_sel: Res<EquipSelection>,
     mut picker: ResMut<EquipPicker>,
     mut cursor: ResMut<OverlayCursor>,
     rows: Query<&PickerUnequipButton, Added<Pressed>>,
 ) {
     for u in &rows {
-        unequip_category(&net.0, &inv, &run_gear, u.category, equip_sel.hero_slot);
+        unequip_category(&net.0, &inv, &run_gear, u.category, u.member);
         picker.category = None;
         cursor.index = 0;
     }
@@ -683,25 +647,8 @@ pub(crate) fn insurance_color(ins: Insurance) -> Color {
         // Insured is worth calling out too — it is the tier that survives a wipe, and a
         // player choosing what to risk should be able to see which is which.
         Insurance::Insured => Color::srgb(0.55, 0.75, 0.98),
-        Insurance::Standard => Color::srgb(0.72, 0.78, 0.9),
+        Insurance::Standard => glass::DIM,
     }
-}
-
-/// `kind`'s icon at the head of a row. A thin wrapper: the rule lives in [`crate::icons`],
-/// which every other panel reaches for too.
-pub(crate) fn spawn_item_icon(
-    row: &mut ChildSpawnerCommands,
-    wa: Option<&WorldAssets>,
-    kind: &str,
-    px: f32,
-) {
-    crate::icons::spawn_icon(row, wa, kind, px);
-}
-
-/// A gear row's icon: a kit glyph in the piece's own rarity colour, so a legendary reads as
-/// one at a glance in the haul. Thin wrapper over [`crate::icons`].
-pub(crate) fn spawn_gear_chip(row: &mut ChildSpawnerCommands, rarity: Color, px: f32) {
-    crate::icons::spawn_gear_icon(row, rarity, px);
 }
 
 /// Put the last fight's cards away, and with them the walk out they were holding: closing
@@ -784,142 +731,91 @@ pub(crate) fn render_loot_report(
             },
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(6.0),
+            let mut card = root.spawn(glass::panel_capped(Val::Auto, Val::Px(760.0)));
+            card.entry::<Node>().and_modify(|mut n| n.align_items = AlignItems::Center);
+            card.with_children(|p| {
+                p.spawn(glass::text(report.title.clone(), 28.0, glass::TITLE));
+                let line = || Node {
                     align_items: AlignItems::Center,
-                    padding: UiRect::axes(Val::Px(32.0), Val::Px(20.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BorderColor::all(glass::EDGE_SOFT),
-                BackgroundColor(glass::GLASS_THIN),
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    Text::new(report.title.clone()),
-                    TextFont { font_size: FontSize::Px(28.0), ..default() },
-                    TextColor(Color::srgb(0.95, 0.85, 0.5)),
-                ));
-                let totals = match report.xp {
-                    Some(xp) => format!("+{xp} XP    +{} chits", report.chits),
-                    None => format!("+{} chits", report.chits),
-                };
-                p.spawn((
-                    Text::new(totals),
-                    TextFont { font_size: FontSize::Px(20.0), ..default() },
-                    TextColor(Color::srgb(0.85, 0.92, 1.0)),
-                ));
-                // WHY it is that number. Punching up pays more and farming ground you have
-                // outgrown pays less, and neither is learnable from a total — so the base
-                // and each named multiplier get their own line, gains in green and the
-                // penalty in amber, which is the same warm/cool split the condition tints
-                // use for "this is being done TO you".
-                if !report.xp_bonuses.is_empty() {
-                    p.spawn((
-                        Text::new(format!("   base {} XP", report.xp_base)),
-                        TextFont { font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(glass::DIM),
-                    ));
-                    for (label, pct) in &report.xp_bonuses {
-                        p.spawn((
-                            Text::new(format!("   {label}  {pct:+}%")),
-                            TextFont { font_size: FontSize::Px(15.0), ..default() },
-                            TextColor(if *pct >= 0 { glass::GOOD } else { glass::WARN }),
-                        ));
-                    }
-                }
-                // What you hauled out, as a row per stack: the thing's own icon, then
-                // how many. A tally is the payoff of the whole dive, so it should read
-                // like a loot list rather than a paragraph of text.
-                let row_node = || Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
                     column_gap: Val::Px(8.0),
+                    flex_shrink: 0.0,
                     ..default()
                 };
-                for (kind, qty) in &report.items {
-                    p.spawn(row_node()).with_children(|row| {
-                        crate::icons::spawn_stack(row, wa.as_deref(), kind, *qty, 24.0);
+                p.spawn(line()).with_children(|t| {
+                    if let Some(xp) = report.xp {
+                        t.spawn(glass::text(format!("+{xp} XP"), 18.0, glass::TEXT));
+                        t.spawn(Node { width: Val::Px(12.0), ..default() });
+                    }
+                    crate::icons::spawn_icon(t, wa.as_deref(), "chits", 28.0);
+                    t.spawn(glass::text(format!("+{}", report.chits), 18.0, glass::TITLE));
+                });
+                // Why it is that number: punching up pays more and farming ground you have
+                // outgrown pays less, and neither can be learned from a total.
+                if !report.xp_bonuses.is_empty() {
+                    p.spawn(line()).with_children(|t| {
+                        for (label, pct) in &report.xp_bonuses {
+                            t.spawn(glass::text(format!("{label} {pct:+}%"), 14.0, if *pct >= 0 { glass::GOOD } else { glass::WARN }));
+                        }
                     });
                 }
-                for (name, ins) in &report.gear {
-                    p.spawn(row_node()).with_children(|row| {
-                        spawn_gear_chip(row, rarity_color(name), 24.0);
-                        row.spawn((
-                            Text::new("x1".to_string()),
-                            TextFont { font_size: FontSize::Px(17.0), ..default() },
-                            TextColor(Color::srgb(0.95, 0.85, 0.5)),
-                        ));
-                        row.spawn((
-                            Text::new(name.clone()),
-                            TextFont { font_size: FontSize::Px(16.0), ..default() },
-                            TextColor(rarity_color(name)),
-                        ));
-                        // The WORD, on the row, in the tier's own colour (`GR-6`). This card
-                        // is the last thing read before a player decides what to carry back
-                        // out, and a piece that burns has to say so HERE — the gear tooltip
-                        // is a hover away and a hover is not a thing a phone has.
-                        if *ins != Insurance::Standard {
-                            row.spawn((
-                                Text::new(ins.label().to_string()),
-                                TextFont { font_size: FontSize::Px(14.0), ..default() },
-                                TextColor(insurance_color(*ins)),
+                p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..line() }).with_children(|haul| {
+                    for (kind, qty) in &report.items {
+                        haul.spawn(glass::tile(false, HAUL_W)).with_children(|b| {
+                            crate::icons::spawn_icon(b, wa.as_deref(), kind, 48.0);
+                            b.spawn((
+                                glass::text(crate::icons::display_name(kind), 14.0, glass::TEXT),
+                                TextLayout::justify(Justify::Center),
                             ));
+                            b.spawn(glass::text(format!("x{qty}"), 14.0, glass::TITLE));
+                        });
+                    }
+                });
+                for (name, ins) in &report.gear {
+                    let piece = run_gear.gear.iter().rev().find(|g| g.name == *name);
+                    p.spawn(line()).with_children(|row| {
+                        let kind = piece.map_or("main_hand".to_string(), |g| {
+                            crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight)
+                        });
+                        crate::icons::spawn_icon(row, wa.as_deref(), &kind, 34.0);
+                        row.spawn(glass::text(name.clone(), 18.0, rarity_color(name)));
+                        // The word is on the row (`GR-6`): this is the last thing read before
+                        // deciding what to carry back out, and a phone cannot hover.
+                        if *ins != Insurance::Standard {
+                            row.spawn(glass::text(ins.label(), 14.0, insurance_color(*ins)));
                         }
-                        // Better or worse than what is worn. Left unsaid until the Vault
-                        // loadout is known, rather than calling a filled slot empty.
-                        let hint = (inv.loaded || !inv.gear.is_empty())
-                            .then(|| run_gear.gear.iter().rev().find(|g| g.name == *name))
-                            .flatten()
+                        // Unsaid until the Vault loadout is known, rather than calling a
+                        // filled slot empty.
+                        let hint = piece
+                            .filter(|_| inv.loaded || !inv.gear.is_empty())
                             .and_then(|g| drop_hint(g, &roster.heroes, &inv.gear, &run_gear.gear));
                         if let Some((words, color)) = hint {
-                            row.spawn((
-                                Text::new(words),
-                                TextFont { font_size: FontSize::Px(14.0), ..default() },
-                                TextColor(color),
-                            ));
+                            row.spawn(glass::text(words, 14.0, color));
                         }
                     });
                 }
-                // Spelled out ONCE under the haul rather than per row: four ephemeral
-                // pieces do not need the same sentence four times, and a tally is read in
-                // a few seconds.
                 if report.gear.iter().any(|(_, i)| *i == Insurance::Ephemeral) {
-                    p.spawn((
-                        Text::new(Insurance::Ephemeral.tooltip().to_string()),
-                        TextFont { font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(insurance_color(Insurance::Ephemeral)),
-                    ));
+                    p.spawn(glass::text(Insurance::Ephemeral.tooltip(), 14.0, insurance_color(Insurance::Ephemeral)));
                 }
-                // The COST, last and in the colour of a warning rather than a prize: the
-                // card is a balance sheet, and one that shows only the winnings teaches
-                // the player that dying is free. ASCII only — the default font has no
-                // em-dash and draws a missing-glyph box in its place.
-                for (hero, points, burned) in &report.worn {
-                    p.spawn((
-                        Text::new(format!("{hero} fell: kit worn -{points} durability")),
-                        TextFont { font_size: FontSize::Px(17.0), ..default() },
-                        TextColor(glass::WARN),
-                    ));
-                    // And the part that does not come back. Named piece by piece, because an
-                    // ephemeral drop is the widest build in the game and "you lost some gear"
-                    // does not tell a player which build just ended. No leading indent: this
-                    // card CENTRES its rows, so whitespace buys nothing and the colour plus
-                    // the position under the hero's own line is what carries the hierarchy
-                    // (screenshot-checked, `MELD_TALLY`).
-                    for name in burned {
-                        p.spawn((
-                            Text::new(format!("{name} burned - Ephemeral, gone with them")),
-                            TextFont { font_size: FontSize::Px(15.0), ..default() },
-                            TextColor(insurance_color(Insurance::Ephemeral)),
-                        ));
-                    }
-                }
+                // What it cost. A card that shows only the winnings teaches that dying is free.
+                fallen(p, &report.worn, wa.as_deref());
             });
         });
+}
+
+const HAUL_W: f32 = 104.0;
+
+/// Who fell, what it wore off their kit, and what burned with them.
+pub(crate) fn fallen(p: &mut ChildSpawnerCommands, worn: &[(String, i32, Vec<String>)], wa: Option<&WorldAssets>) {
+    for (hero, points, burned) in worn {
+        p.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() }).with_children(|row| {
+            crate::icons::spawn_icon(row, wa, "ui_skull", 28.0);
+            row.spawn(glass::text(format!("{hero} fell: kit worn -{points}"), 18.0, glass::WARN));
+        });
+        for name in burned {
+            p.spawn(glass::text(format!("{name} burned with them"), 14.0, insurance_color(Insurance::Ephemeral)));
+        }
+    }
 }
 
 /// Seconds between each stat line revealing, and the hold before auto-advancing.
@@ -936,6 +832,7 @@ pub(crate) fn level_up_screen(
     keys: Res<ButtonInput<KeyCode>>,
     mut lu: ResMut<LevelUpQueue>,
     mut next: ResMut<NextState<Screen>>,
+    wa: Option<Res<WorldAssets>>,
     existing: Query<Entity, With<LevelUpRoot>>,
 ) {
     // Pull the next hero when none is on screen.
@@ -990,7 +887,7 @@ pub(crate) fn level_up_screen(
 
     // The five stat lines, in classic order.
     let lines: [(&str, (i32, i32)); TOTAL_LINES] = [
-        ("HP ", h.max_hp),
+        ("HP", h.max_hp),
         ("STR", h.str_),
         ("MND", h.mnd),
         ("DEX", h.dex),
@@ -1000,9 +897,6 @@ pub(crate) fn level_up_screen(
     for e in &existing {
         commands.entity(e).despawn();
     }
-    let gold = Color::srgb(0.98, 0.86, 0.42);
-    let dim = Color::srgb(0.72, 0.78, 0.9);
-    let gain_col = Color::srgb(0.55, 0.98, 0.62);
     commands
         .spawn((
             LevelUpRoot,
@@ -1017,56 +911,37 @@ pub(crate) fn level_up_screen(
             glass::scrim(),
         ))
         .with_children(|root| {
-            root.spawn(glass::panel(Val::Px(420.0)))
-            .with_children(|p| {
-                let label = |p: &mut ChildSpawnerCommands, text: String, size: f32, color: Color| {
-                    p.spawn((
-                        Text::new(text),
-                        TextFont { font_size: size.into(), ..default() },
-                        TextColor(color),
-                    ));
-                };
-                label(p, "*  LEVEL UP!  *".into(), 26.0, gold);
-                label(p, h.name.clone(), 22.0, Color::srgb(0.9, 0.95, 1.0));
-                label(
-                    p,
-                    format!("{}  -  now Level {}", class_display(&h.class_key), h.level),
-                    14.0,
-                    dim,
-                );
-                // Divider.
-                p.spawn(glass::divider());
-                for (i, (name, (before, after))) in lines.iter().enumerate() {
-                    if i >= reveal {
-                        break;
-                    }
-                    let gain = after - before;
-                    let (arrow, gcol) = if gain > 0 {
-                        (format!("+{gain}"), gain_col)
-                    } else {
-                        ("--".to_string(), dim)
-                    };
-                    // One row: STAT   before -> after        +gain
-                    p.spawn((Node {
-                        width: Val::Percent(100.0),
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..default()
-                    },))
-                        .with_children(|row| {
-                            row.spawn((
-                                Text::new(format!("{name}   {before} -> {after}")),
-                                TextFont { font_size: FontSize::Px(18.0), ..default() },
-                                TextColor(if gain > 0 { Color::srgb(0.9, 0.95, 1.0) } else { dim }),
-                            ));
-                            row.spawn((
-                                Text::new(arrow),
-                                TextFont { font_size: FontSize::Px(18.0), ..default() },
-                                TextColor(gcol),
-                            ));
+            root.spawn(glass::panel(Val::Px(520.0))).with_children(|p| {
+                let mid = || TextLayout::justify(Justify::Center);
+                p.spawn((glass::text("LEVEL UP!", 28.0, glass::TITLE), mid()));
+                p.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(20.0), ..default() }).with_children(|card| {
+                    card.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(6.0), ..default() })
+                        .with_children(|who| {
+                            who.spawn(glass::niche(168.0, true)).with_children(|n| {
+                                crate::icons::Art::Class(h.class_key.clone()).draw(n, wa.as_deref(), 144.0);
+                            });
+                            who.spawn(glass::text(h.name.clone(), 18.0, glass::TEXT));
+                            who.spawn(glass::text(format!("{} {}", class_display(&h.class_key), h.level), 14.0, glass::DIM));
                         });
-                }
-                let footer = if more { "[Space] next hero" } else { "[Space] continue" };
-                label(p, footer.into(), 12.0, dim);
+                    card.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), flex_grow: 1.0, ..default() }).with_children(|stats| {
+                        for (i, (name, (before, after))) in lines.iter().enumerate() {
+                            // Every line keeps its place from the first, so nothing slides as
+                            // the next one lands.
+                            let (words, gained) = if i < reveal {
+                                (format!("{before} \u{2192} {after}"), after - before)
+                            } else {
+                                (String::new(), 0)
+                            };
+                            stats.spawn(Node { min_height: Val::Px(24.0), ..default() }).with_children(|row| {
+                                row.spawn((Node { width: Val::Px(56.0), ..default() }, glass::text(*name, 18.0, glass::DIM)));
+                                row.spawn(glass::text(words, 18.0, if gained > 0 { glass::TEXT } else { glass::DIM }));
+                                row.spawn(Node { flex_grow: 1.0, ..default() });
+                                row.spawn(glass::text(if gained > 0 { format!("+{gained}") } else { String::new() }, 18.0, glass::GOOD));
+                            });
+                        }
+                    });
+                });
+                p.spawn((glass::text(if more { "[Space] next" } else { "[Space] on" }, 14.0, glass::DIM), mid()));
             });
         });
 }
@@ -1292,17 +1167,10 @@ pub(crate) fn unlock_banner(
     for e in &existing {
         commands.entity(e).despawn();
     }
-    let gold = Color::srgb(0.98, 0.86, 0.42);
-    let dim = Color::srgb(0.78, 0.84, 0.95);
-    // A class unlock shows the class's own portrait; a slot unlock has no face.
-    let portrait = u
-        .class_key
-        .as_ref()
-        .zip(wa.as_ref())
-        .map(|(k, w)| w.class_portrait(k));
-    let title = match u.kind.as_str() {
-        "party_slot" => "*  PARTY SLOT UNLOCKED  *".to_string(),
-        _ => "*  CLASS UNLOCKED  *".to_string(),
+    let (title, art) = match (&u.class_key, u.kind.as_str()) {
+        (Some(class), _) => ("Class unlocked", crate::icons::Art::Class(class.clone())),
+        (None, "party_slot") => ("Party slot unlocked", crate::icons::Art::Item("ui_party".into())),
+        (None, _) => ("Unlocked", crate::icons::Art::Item("ui_crown".into())),
     };
     commands
         .spawn((
@@ -1323,6 +1191,7 @@ pub(crate) fn unlock_banner(
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
                 align_items: AlignItems::Center,
+                flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::FlexEnd,
                 padding: UiRect::bottom(Val::Percent(8.0)),
                 ..default()
@@ -1330,38 +1199,16 @@ pub(crate) fn unlock_banner(
             BackgroundColor(glass::SCRIM),
         ))
         .with_children(|root| {
-            root.spawn(glass::panel_row(Val::Px(560.0)))
-            .with_children(|p| {
-                if let Some(tex) = portrait {
-                    p.spawn((
-                        ImageNode::new(tex),
-                        Node { width: Val::Px(76.0), height: Val::Px(104.0), ..default() },
-                    ));
-                }
-                p.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(4.0),
-                    flex_grow: 1.0,
-                    ..default()
-                })
-                .with_children(|col| {
-                    let label = |c: &mut ChildSpawnerCommands, t: String, s: f32, col: Color| {
-                        c.spawn((
-                            Text::new(t),
-                            TextFont { font_size: s.into(), ..default() },
-                            TextColor(col),
-                        ));
-                    };
-                    label(col, title, 17.0, gold);
-                    label(col, u.name.clone(), 30.0, Color::srgb(0.92, 0.96, 1.0));
-                    label(col, u.banner.clone(), 15.0, dim);
-                    let footer = if more > 0 {
-                        format!("[Space] next  ({more} more)")
-                    } else {
-                        "[Space] dismiss".to_string()
-                    };
-                    label(col, footer, 13.0, Color::srgb(0.62, 0.68, 0.82));
-                });
+            root.spawn(glass::panel_row(Val::Px(620.0))).with_children(|p| {
+                p.spawn(glass::niche(152.0, true)).with_children(|n| art.draw(n, wa.as_deref(), 128.0));
+                p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() })
+                    .with_children(|col| {
+                        col.spawn(glass::text(title, 14.0, glass::DIM));
+                        col.spawn(glass::text(u.name.clone(), 28.0, glass::TITLE));
+                        col.spawn(glass::text(u.banner.clone(), 14.0, glass::TEXT));
+                        let next = if more > 0 { format!("[Space] next, {more} more") } else { "[Space] on".to_string() };
+                        col.spawn(glass::text(next, 14.0, glass::DIM));
+                    });
             });
         });
 }

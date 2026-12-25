@@ -45,35 +45,6 @@ pub(crate) fn class_info(key: &str) -> &'static ClassInfo {
     CLASS_INFO.iter().find(|c| c.key == key).unwrap_or(&CLASS_INFO[0])
 }
 
-/// The kit as a multi-line "Skills\n  Name — what it does" block for the detail panel,
-/// read from [`meld_proto::skills`] — the one registry the server gates on and the battle
-/// menu builds from. It used to be a hand-copied list on each `ClassInfo`, which had
-/// already drifted: the Explorer's card still named "Set Anchor" and put its rungs at
-/// Lv2/5/9 when the registry says 4/9/16.
-pub(crate) fn kit_text(ci: &ClassInfo) -> String {
-    let mut s = String::from("Skills");
-    for def in meld_proto::skills::skills_for_class(ci.key).iter().take(KIT_ROWS) {
-        let at = if def.unlock > 1 {
-            format!(" (Lv{})", def.unlock)
-        } else {
-            String::new()
-        };
-        s.push_str(&format!("\n  {} \u{2014} {}{at}", def.name, def.description));
-    }
-    // Say what is behind the cut. Every ladder now runs to level 100, so a card that
-    // silently showed four of eight read as "this is the whole class".
-    let rest = meld_proto::skills::skills_for_class(ci.key).len().saturating_sub(KIT_ROWS);
-    if rest > 0 {
-        let top = meld_proto::skills::ladder_top(meld_proto::skills::archetype(ci.key));
-        s.push_str(&format!("\n  ...and {rest} more, out to level {top}"));
-    }
-    s
-}
-
-/// Kit rows the Join screen's card shows before it runs out of room.
-const KIT_ROWS: usize = 4;
-
-
 /// Which account-login field is being typed into: 0 = username, 1 = password, None =
 /// no field (so 1-4 / arrows still drive the class picker).
 #[derive(Resource, Default)]
@@ -157,11 +128,9 @@ fn field_box(
                     height: Val::Px(30.0),
                     align_items: AlignItems::Center,
                     padding: UiRect::horizontal(Val::Px(8.0)),
-                    border: UiRect::all(Val::Px(1.5)),
                     ..default()
                 },
-                BorderColor::all(glass::EDGE_SOFT),
-                BackgroundColor(glass::GLASS_DEEP),
+                glass::Skin::Slot.node(),
             ))
             .with_children(|b| {
                 b.spawn((
@@ -225,33 +194,10 @@ pub(crate) fn join_ui(
                 ZIndex(1),
             ));
 
-            p.spawn((
-                Node {
-                    border_radius: BorderRadius::all(Val::Px(14.0)),
-                    width: Val::Px(560.0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: Val::Px(7.0),
-                    padding: UiRect::axes(Val::Px(28.0), Val::Px(24.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(glass::GLASS),
-                BorderColor::all(glass::EDGE_SOFT),
-                ZIndex(2),
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    Text::new("MELDWORLD"),
-                    TextFont { font_size: FontSize::Px(44.0), ..default() },
-                    TextColor(glass::TITLE),
-                ));
-                p.spawn((
-                    Text::new("Log in \u{2014} then muster your party in the Last City."),
-                    TextFont { font_size: FontSize::Px(17.0), ..default() },
-                    TextColor(glass::DIM),
-                    Node { margin: UiRect::bottom(Val::Px(6.0)), ..default() },
-                ));
+            let mut window = p.spawn((glass::panel(Val::Px(600.0)), ZIndex(2)));
+            window.entry::<Node>().and_modify(|mut n| n.align_items = AlignItems::Center);
+            window.with_children(|p| {
+                p.spawn(glass::text("MELDWORLD", 44.0, glass::TITLE));
 
                 // Account login (real, persistent accounts): click a field and type;
                 // TAB switches fields. New name → account is created on first login.
@@ -265,16 +211,8 @@ pub(crate) fn join_ui(
                     field_box(row, "Username", JoinUserField, JoinUserText);
                     field_box(row, "Password", JoinPassField, JoinPassText);
                 });
-                p.spawn((
-                    Text::new("Type, TAB to switch field, ENTER to log in \u{2014} first login creates your account."),
-                    TextFont { font_size: FontSize::Px(13.0), ..default() },
-                    TextColor(glass::DIM),
-                ));
-                p.spawn((
-                    Text::new("username 3\u{2013}20 \u{b7} password 8+ characters"),
-                    TextFont { font_size: FontSize::Px(12.0), ..default() },
-                    TextColor(Color::srgba(0.72, 0.78, 0.9, 0.6)),
-                ));
+                p.spawn(glass::text("[Tab] next field    [Enter] log in", 14.0, glass::TEXT));
+                p.spawn(glass::text("A new name makes a new account. 8+ characters for the password.", 14.0, glass::DIM));
 
                 // The season's Vanguard Board. The party used to be built here, but this
                 // screen runs BEFORE login: it cannot know which classes the account owns,
@@ -282,32 +220,12 @@ pub(crate) fn join_ui(
                 // party is mustered in town (the Drill Yard), where the unlock set is
                 // known. What belongs on a login screen is a reason to log in.
                 p.spawn((
-                    Text::new("The Vanguard Wall"),
                     JoinBoardTitle,
-                    TextFont { font_size: FontSize::Px(16.0), ..default() },
-                    TextColor(glass::TITLE),
+                    glass::text("The Vanguard Wall", 18.0, glass::TITLE),
                     Node { margin: UiRect::top(Val::Px(12.0)), ..default() },
                 ));
-                p.spawn((
-                    Node {
-                        border_radius: BorderRadius::all(Val::Px(12.0)),
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(3.0),
-                        padding: UiRect::all(Val::Px(14.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(glass::EDGE_SOFT),
-                    BackgroundColor(glass::GLASS_DEEP),
-                ))
-                .with_children(|d| {
-                    d.spawn((
-                        Text::new("reading the board..."),
-                        JoinBoardText,
-                        TextFont { font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(glass::TEXT),
-                    ));
+                p.spawn(glass::paper(Val::Percent(100.0))).with_children(|d| {
+                    d.spawn((JoinBoardText, glass::text("reading the board...", 14.0, glass::INK)));
                 });
 
                 p.spawn((
@@ -566,7 +484,7 @@ pub(crate) fn join_input(
 
 
 /// Render the account login fields: username as typed, password masked, a caret on
-/// the focused field, and a gold border on it.
+/// the focused field, and brass round it.
 #[allow(clippy::type_complexity)]
 pub(crate) fn join_login_refresh(
     time: Res<Time>,
@@ -574,10 +492,8 @@ pub(crate) fn join_login_refresh(
     login: Res<LoginFocus>,
     mut user_text: Query<&mut Text, (With<JoinUserText>, Without<JoinPassText>)>,
     mut pass_text: Query<&mut Text, (With<JoinPassText>, Without<JoinUserText>)>,
-    mut user_border: Query<&mut BorderColor, (With<JoinUserField>, Without<JoinPassField>)>,
-    mut pass_border: Query<&mut BorderColor, (With<JoinPassField>, Without<JoinUserField>)>,
+    mut boxes: Query<(&mut ImageNode, Has<JoinPassField>), Or<(With<JoinUserField>, With<JoinPassField>)>>,
 ) {
-    let gold = glass::EDGE;
     // One caret for every typable box in the game (`glass::caret`), so a field that can be
     // typed into is recognisable as one wherever you meet it.
     let now = time.elapsed_secs();
@@ -588,11 +504,12 @@ pub(crate) fn join_login_refresh(
         let masked: String = "\u{2022}".repeat(session.password.chars().count());
         **t = format!("{masked}{}", glass::caret(now, login.0 == Some(1)));
     }
-    if let Ok(mut b) = user_border.single_mut() {
-        *b = BorderColor::all(if login.0 == Some(0) { gold } else { glass::EDGE_SOFT });
-    }
-    if let Ok(mut b) = pass_border.single_mut() {
-        *b = BorderColor::all(if login.0 == Some(1) { gold } else { glass::EDGE_SOFT });
+    for (mut skin, password) in &mut boxes {
+        let typing = login.0 == Some(u8::from(password));
+        let want = if typing { glass::Skin::SlotOn } else { glass::Skin::Slot }.node();
+        if skin.image != want.image {
+            *skin = want;
+        }
     }
 }
 
@@ -775,37 +692,19 @@ pub(crate) fn descending_ui(mut commands: Commands, mut descent: ResMut<Descent>
                 row_gap: Val::Px(18.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 1.0)),
+            BackgroundColor(Color::srgb(0.045, 0.03, 0.045)),
         ))
         .with_children(|p| {
-            p.spawn((
-                Text::new("THE THRESHOLD"),
-                TextFont { font_size: FontSize::Px(44.0), ..default() },
-                TextColor(Color::srgb(0.86, 0.91, 1.0)),
-            ));
-            p.spawn((
-                // ⚠️ Not "made FOR YOU": a world outlives its divers (CANON §W1) and a co-op
-                // dive joins one somebody else opened, so the personal phrasing is false half
-                // the time. It IS always being drawn, though — restoring a saved world
-                // regenerates it from its seed and replays its Shift log, which is the same
-                // work.
-                Text::new("The world is being drawn."),
-                TextFont { font_size: FontSize::Px(22.0), ..default() },
-                TextColor(Color::srgb(0.72, 0.80, 0.95)),
-            ));
+            p.spawn(glass::text("The Threshold", 44.0, glass::TITLE));
             // The pass the server is on, and one clause on what that pass does. Not invented
             // steps: `meld_world::GenStage` reports the real ones, in the order they run.
             p.spawn((
                 DescendPass,
-                Text::new(""),
-                TextFont { font_size: FontSize::Px(20.0), ..default() },
-                TextColor(Color::srgb(0.86, 0.91, 1.0)),
+                glass::text("", 18.0, glass::TEXT),
             ));
             p.spawn((
                 DescendDetail,
-                Text::new(""),
-                TextFont { font_size: FontSize::Px(15.0), ..default() },
-                TextColor(Color::srgb(0.50, 0.58, 0.74)),
+                glass::text("", 14.0, glass::DIM),
             ));
             // The bar. Fixed width so it never resizes the column as the fill moves, and it
             // stays in place (empty) when nothing has told us a count — a bar that appears
@@ -813,24 +712,22 @@ pub(crate) fn descending_ui(mut commands: Commands, mut descent: ResMut<Descent>
             p.spawn((
                 Node {
                     width: Val::Px(420.0),
-                    height: Val::Px(6.0),
-                    margin: UiRect::top(Val::Px(4.0)),
+                    height: Val::Px(28.0),
+                    padding: UiRect::all(Val::Px(8.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.30, 0.38, 0.55, 0.35)),
+                glass::Skin::Slot.node(),
             ))
             .with_children(|bar| {
                 bar.spawn((
                     DescendFill,
                     Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() },
-                    BackgroundColor(Color::srgb(0.62, 0.74, 0.98)),
+                    BackgroundColor(glass::EDGE),
                 ));
             });
             p.spawn((
                 DescendStatus,
-                Text::new(""),
-                TextFont { font_size: FontSize::Px(18.0), ..default() },
-                TextColor(Color::srgb(0.78, 0.86, 1.0)),
+                glass::text("", 14.0, glass::DIM),
             ));
         });
 }
@@ -916,17 +813,9 @@ pub(crate) fn lobby_ui(mut commands: Commands, mut worlds: ResMut<WorldListData>
             },
         ))
         .with_children(|p| {
-            p.spawn((
-                Text::new("CO-OP LOBBY"),
-                TextFont { font_size: FontSize::Px(40.0), ..default() },
-                TextColor(Color::srgb(0.85, 0.9, 1.0)),
-            ));
-            p.spawn((
-                LobbyText,
-                Text::new(""),
-                TextFont { font_size: FontSize::Px(20.0), ..default() },
-                TextColor(Color::srgb(0.8, 0.88, 1.0)),
-            ));
+            p.spawn(glass::panel(Val::Px(720.0))).with_children(|p| {
+            p.spawn((glass::text("Co-op", 28.0, glass::TITLE), TextLayout::justify(Justify::Center)));
+            p.spawn((LobbyBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), ..default() }));
             // Tap actions. Which are visible depends on lobby state (`render_lobby`
             // toggles them): Create before you're in a lobby; Ready/Start/Leave once
             // you are. Typing/joining by CODE stays on the keyboard (text entry).
@@ -938,13 +827,14 @@ pub(crate) fn lobby_ui(mut commands: Commands, mut worlds: ResMut<WorldListData>
             })
             .with_children(|row| {
                 for (act, label) in [
-                    (LobbyAct::Create, "Create Lobby"),
+                    (LobbyAct::Create, "Open a lobby"),
                     (LobbyAct::Ready, "Ready"),
                     (LobbyAct::Start, "Start"),
                     (LobbyAct::Leave, "Leave"),
                 ] {
                     lobby_button(row, act, label);
                 }
+            });
             });
         });
 }
@@ -953,6 +843,7 @@ pub(crate) fn lobby_ui(mut commands: Commands, mut worlds: ResMut<WorldListData>
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum LobbyAct {
     Create,
+    Join,
     Ready,
     Start,
     Leave,
@@ -964,27 +855,9 @@ pub(crate) struct LobbyButton(pub(crate) LobbyAct);
 
 /// Spawn one lobby button (starts hidden; `render_lobby` reveals the relevant ones).
 fn lobby_button(parent: &mut ChildSpawnerCommands, act: LobbyAct, label: &str) {
-    parent
-        .spawn((
-            Button,
-            LobbyButton(act),
-            Node {
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                display: Display::None,
-                padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)),
-                border: UiRect::all(Val::Px(1.5)),
-                ..default()
-            },
-            BorderColor::all(glass::EDGE_SOFT),
-            BackgroundColor(glass::GLASS),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new(label.to_string()),
-                TextFont { font_size: FontSize::Px(18.0), ..default() },
-                TextColor(Color::srgb(0.9, 0.94, 1.0)),
-            ));
-        });
+    let mut button = parent.spawn((Button, LobbyButton(act), glass::chip_sized(false, Val::Px(120.0))));
+    button.entry::<Node>().and_modify(|mut n| n.display = Display::None);
+    button.with_child(glass::text(label, 18.0, glass::TEXT));
 }
 
 /// Map a just-pressed key to a lobby-code character (A–Z, 0–9).
@@ -1154,7 +1027,7 @@ fn leave_lobby_state(lobby: &mut LobbyData, next: &mut NextState<Screen>) {
 /// it, and it had already been wrong once.
 pub(crate) fn lobby_button_visible(act: LobbyAct, in_lobby: bool, host_is_me: bool) -> bool {
     match act {
-        LobbyAct::Create => !in_lobby,
+        LobbyAct::Create | LobbyAct::Join => !in_lobby,
         LobbyAct::Ready => in_lobby,
         LobbyAct::Leave => true,
         LobbyAct::Start => in_lobby && host_is_me,
@@ -1165,103 +1038,123 @@ pub(crate) fn lobby_button_visible(act: LobbyAct, in_lobby: bool, host_is_me: bo
 pub(crate) fn mode_line(dungeon: bool, delve: Option<&str>) -> String {
     if dungeon {
         let name = delve.and_then(meld_proto::delves::by_key).map_or("a delve", |d| d.name);
-        format!("dungeon mode - down {name}")
+        format!("Down {name}")
     } else {
         "a world dive".to_string()
     }
 }
 
+/// Press one of the two boxes to type in it. `true` is the world's.
+#[derive(Component)]
+pub(crate) struct LobbyField(bool);
+
+/// Press a world to name it.
+#[derive(Component)]
+pub(crate) struct LobbyWorld(u64);
+
 pub(crate) fn render_lobby(
+    mut commands: Commands,
     lobby: Res<LobbyData>,
     worlds: Res<WorldListData>,
     session: Res<Session>,
     unlocks: Res<crate::UnlocksRes>,
-    mut q: Query<&mut Text, With<LobbyText>>,
-    mut btns: Query<(&LobbyButton, &mut Node), Without<LobbyText>>,
+    body: Query<(Entity, Option<&Children>), With<LobbyBody>>,
+    mut btns: Query<(&LobbyButton, &mut Node)>,
 ) {
-    // Reveal only the buttons that apply to the current lobby state: Create before
-    // you're in a lobby; Ready/Leave once in; Start only for the host.
     let host_is_me = lobby.host == session.player_id;
     for (btn, mut node) in &mut btns {
-        let show = lobby_button_visible(btn.0, lobby.in_lobby, host_is_me);
-        node.display = if show { Display::Flex } else { Display::None };
-    }
-    let Ok(mut t) = q.single_mut() else { return };
-    if !lobby.in_lobby {
-        // The caret marks which field [Tab] is on, so "why is nothing typing" is never a
-        // question — with two fields and one keyboard, an invisible focus is a dead key.
-        let (code_caret, seed_caret) = if lobby.editing_seed { ("", "_") } else { ("_", "") };
-        let world = if lobby.seed_input.is_empty() {
-            "a new world".to_string()
-        } else {
-            format!("world {}", lobby.seed_input)
-        };
-        // **SC-9 — THE WORLDS YOU CAN SEE.** Before this the only way to reach a world
-        // was for somebody to read its seed out to you, which is why the mental model
-        // people arrive with ("browse the worlds, see who is on each") kept reading as a
-        // broken version of the join code. Occupancy is the whole reason it is worth
-        // showing: a list of bare numbers is the thing this replaces.
-        let mut browser = String::new();
-        if worlds.worlds.is_empty() {
-            browser.push_str("\n(no worlds yet - ENTER with no code starts a new one)");
-        } else {
-            browser.push_str("\nWorlds:");
-            for (i, w) in worlds.worlds.iter().take(9).enumerate() {
-                let who = match (w.live, w.players) {
-                    (false, _) => "asleep".to_string(),
-                    (true, 0) => "empty".to_string(),
-                    (true, 1) => "1 diver".to_string(),
-                    (true, n) => format!("{n} divers"),
-                };
-                // A full world says so HERE rather than at the moment you are refused:
-                // the browser exists so the choice is made before you commit to it.
-                if w.queued > 0 {
-                    browser.push_str(&format!(
-                        "\n  [{}] {}  -  {who}, {} waiting",
-                        i + 1,
-                        w.seed,
-                        w.queued
-                    ));
-                } else {
-                    browser.push_str(&format!("\n  [{}] {}  -  {who}", i + 1, w.seed));
-                }
-            }
-            browser.push_str("\n  (press a number to pick one)");
+        let show = if lobby_button_visible(btn.0, lobby.in_lobby, host_is_me) { Display::Flex } else { Display::None };
+        if node.display != show {
+            node.display = show;
         }
-        let mode = mode_line(true, Some(meld_proto::delves::steer(&unlocks.owned)));
-        **t = format!(
-            "Join code: {}{code_caret}\n     World: {}{seed_caret}   ({world})\n      Mode: {mode}\n\n             [TAB] switch field\n\ntype a code + ENTER to join someone,\n             or ENTER with no code to create a lobby\n{browser}\n\n[ESC] back to the city",
-            lobby.code_input, lobby.seed_input,
-        );
+    }
+    let Ok((body, drawn)) = body.single() else { return };
+    if drawn.is_some() && !lobby.is_changed() && !worlds.is_changed() && !unlocks.is_changed() {
         return;
     }
-    let host_is_me = lobby.host == session.player_id;
-    // The world is the SERVER's answer, never the host's own input echoed back — a
-    // joiner never typed one and still has to see which place they are agreeing to go to.
-    let world = match lobby.seed {
-        Some(seed) => format!("World {seed}"),
-        None => "World: a new one".to_string(),
-    };
-    let mut lines = vec![
-        format!("Code: {}    {world}", lobby.code),
-        format!("Mode: {}", mode_line(lobby.dungeon_mode, lobby.delve.as_deref())),
-        String::new(),
-    ];
-    for (id, username, ready) in &lobby.members {
-        let you = if id == &session.player_id { " (you)" } else { "" };
-        let host = if id == &lobby.host { " [host]" } else { "" };
-        let tag = if *ready { "READY" } else { "..." };
-        lines.push(format!("  {username}{you}{host}  -  {tag}"));
-    }
-    lines.push(String::new());
-    let all_ready = !lobby.members.is_empty() && lobby.members.iter().all(|(_, _, r)| *r);
-    let start = if host_is_me {
-        if all_ready { "ENTER: start the run" } else { "ENTER: start (need everyone READY)" }
-    } else {
-        "waiting for the host to start..."
-    };
-    lines.push(format!("R: toggle ready    {start}    ESC: leave"));
-    **t = lines.join("\n");
+    commands.entity(body).despawn_children().with_children(|p| {
+        let line = || Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() };
+        if lobby.in_lobby {
+            p.spawn(line()).with_children(|r| {
+                r.spawn(glass::text("Code", 18.0, glass::DIM));
+                r.spawn(glass::tag()).with_child(glass::text(lobby.code.clone(), 28.0, glass::INK));
+                r.spawn(Node { flex_grow: 1.0, ..default() });
+                r.spawn(glass::text(mode_line(lobby.dungeon_mode, lobby.delve.as_deref()), 18.0, glass::TEXT));
+            });
+            // The server's answer, never the host's own input: a joiner typed no world and
+            // still has to see which one they are agreeing to.
+            if let Some(seed) = lobby.seed {
+                p.spawn(glass::text(format!("World {seed}"), 14.0, glass::DIM));
+            }
+            for (id, username, ready) in &lobby.members {
+                p.spawn(glass::row_chip(false)).with_children(|r| {
+                    crate::icons::spawn_icon(r, None, if id == &lobby.host { "ui_crown" } else { "ui_party" }, 28.0);
+                    r.spawn(glass::text(username.clone(), 18.0, if id == &session.player_id { glass::TITLE } else { glass::TEXT }));
+                    r.spawn(Node { flex_grow: 1.0, ..default() });
+                    if *ready {
+                        crate::icons::spawn_icon(r, None, "ui_done", 24.0);
+                    }
+                    let (word, ink) = if *ready { ("ready", glass::GOOD) } else { ("not ready", glass::DIM) };
+                    r.spawn(glass::text(word, 14.0, ink));
+                });
+            }
+            let everyone = lobby.members.iter().all(|(_, _, ready)| *ready);
+            let next = match (host_is_me, everyone) {
+                (true, true) => "[Enter] start",
+                (true, false) => "[R] ready    Everyone has to be ready to start.",
+                (false, _) => "[R] ready    The host starts it.",
+            };
+            p.spawn(glass::text(next, 14.0, glass::DIM));
+            return;
+        }
+        // Two boxes because they are opposite actions: a code joins somebody else's group,
+        // a world names where your own is going.
+        for (seed, name, typed, empty) in
+            [(false, "Friend's code", &lobby.code_input, ""), (true, "World", &lobby.seed_input, "a new one")]
+        {
+            let typing = lobby.editing_seed == seed;
+            p.spawn(line()).with_children(|r| {
+                r.spawn((Node { width: Val::Px(150.0), ..default() }, glass::text(name, 18.0, glass::TEXT)));
+                let skin = if typing { glass::Skin::SlotOn } else { glass::Skin::Slot };
+                r.spawn((
+                    Button,
+                    LobbyField(seed),
+                    Node { width: Val::Px(260.0), height: Val::Px(40.0), align_items: AlignItems::Center, padding: UiRect::horizontal(Val::Px(12.0)), ..default() },
+                    skin.node(),
+                ))
+                .with_children(|b| {
+                    let caret = if typing { "_" } else { "" };
+                    let (words, ink) = if typed.is_empty() && !typing { (empty.to_string(), glass::DIM) } else { (format!("{typed}{caret}"), glass::TITLE) };
+                    b.spawn(glass::text(words, 18.0, ink));
+                });
+                if !seed {
+                    r.spawn((Button, LobbyButton(LobbyAct::Join), glass::chip(!typed.is_empty())))
+                        .with_child(glass::text("Join", 18.0, if typed.is_empty() { glass::DIM } else { glass::TITLE }));
+                }
+            });
+        }
+        // How busy each world is, so nobody has to be told a seed to find the others.
+        for (i, w) in worlds.worlds.iter().take(9).enumerate() {
+            let who = match (w.live, w.players) {
+                (false, _) => "asleep".to_string(),
+                (true, 0) => "empty".to_string(),
+                (true, 1) => "1 diver".to_string(),
+                (true, n) => format!("{n} divers"),
+            };
+            let who = if w.queued > 0 { format!("{who}, {} waiting", w.queued) } else { who };
+            p.spawn((Button, LobbyWorld(w.seed), glass::row_chip(lobby.seed_input == w.seed.to_string()))).with_children(|r| {
+                r.spawn(glass::text((i + 1).to_string(), 14.0, glass::DIM));
+                r.spawn(glass::text(format!("World {}", w.seed), 14.0, glass::TEXT));
+                r.spawn(Node { flex_grow: 1.0, ..default() });
+                r.spawn(glass::text(who, 14.0, glass::DIM));
+            });
+        }
+        p.spawn(line()).with_children(|r| {
+            crate::icons::spawn_icon(r, None, "ui_stairs", 24.0);
+            r.spawn(glass::text(mode_line(true, Some(meld_proto::delves::steer(&unlocks.owned))), 18.0, glass::TEXT));
+        });
+        p.spawn(glass::text("[Tab] other box    [Enter] go    [Esc] back", 14.0, glass::DIM));
+    });
 }
 
 /// Tap handler for the lobby buttons — same effects as [`lobby_input`] (except code
@@ -1269,14 +1162,28 @@ pub(crate) fn render_lobby(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lobby_buttons(
     q: Query<&LobbyButton, Added<Pressed>>,
+    fields: Query<&LobbyField, Added<Pressed>>,
+    picked: Query<&LobbyWorld, Added<Pressed>>,
     net: NonSend<NetRes>,
     session: Res<Session>,
     mut lobby: ResMut<LobbyData>,
     mut next: ResMut<NextState<Screen>>,
     unlocks: Res<crate::UnlocksRes>,
 ) {
+    for f in &fields {
+        lobby.editing_seed = f.0;
+    }
+    for w in &picked {
+        lobby.seed_input = w.0.to_string();
+        lobby.editing_seed = true;
+    }
     for btn in &q {
         match btn.0 {
+            LobbyAct::Join => {
+                if !lobby.code_input.is_empty() {
+                    net.0.send(ClientCmd::LobbyJoin { code: lobby.code_input.clone(), party: session.party.clone() });
+                }
+            }
             LobbyAct::Create => {
                 net.0.send(ClientCmd::LobbyCreate {
                     party: session.party.clone(),
@@ -1309,32 +1216,14 @@ pub(crate) fn lobby_buttons(
 // ----------------------------------------------------------------- ended ---
 
 pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>) {
-    let (title, color): (String, Color) = match end.outcome.as_str() {
-        "victory" => ("VICTORY - the creature is slain!".into(), Color::srgb(0.5, 0.95, 0.6)),
-        "extracted" => {
-            let mut msg = format!(
-                "EXTRACTED - banked {} item(s) + {} chits to your Vault",
-                end.banked, end.chits
-            );
-            if end.gear > 0 {
-                msg.push_str(&format!(" - {} gear", end.gear));
-            }
-            (msg, Color::srgb(0.4, 0.9, 0.95))
-        }
-        "defeat" | "died" => {
-            let msg = if end.chits > 0 {
-                format!("DEFEAT - your hero has fallen. Lost {} chits.", end.chits)
-            } else {
-                "DEFEAT - your hero has fallen.".into()
-            };
-            (msg, Color::srgb(0.95, 0.4, 0.4))
-        }
+    let home = matches!(end.outcome.as_str(), "victory" | "extracted");
+    let (title, color, art) = match end.outcome.as_str() {
+        "victory" => ("Victory", glass::GOOD, "ui_crown"),
+        "extracted" => ("You made it home", glass::GOOD, "ui_portal"),
+        "defeat" | "died" => ("You fell", glass::WARN, "ui_skull"),
         // WG-4: walked back west across the border into Last City (run abandoned).
-        "abandoned" => (
-            "RETURNED to Last City - you slipped back west through the wall.".into(),
-            Color::srgb(0.75, 0.85, 0.95),
-        ),
-        _ => ("The run is over.".into(), Color::srgb(0.8, 0.8, 0.8)),
+        "abandoned" => ("Back in the Last City", glass::TEXT, "ui_portal"),
+        _ => ("The run is over", glass::TEXT, "ui_portal"),
     };
     commands
         .spawn((
@@ -1342,90 +1231,56 @@ pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>) {
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                row_gap: Val::Px(14.0),
                 ..default()
             },
         ))
         .with_children(|p| {
-            p.spawn((
-                Text::new(title),
-                TextFont {
-                    font_size: FontSize::Px(40.0),
-                    ..default()
-                },
-                TextColor(color),
-            ));
-            // A guided dive says what getting home just did: the one lesson a new player
-            // cannot learn from a count.
-            if end.guided && end.outcome == "extracted" {
-                for line in guided_haul_lines(&end.haul) {
-                    p.spawn((
-                        Text::new(line),
-                        TextFont {
-                            font_size: FontSize::Px(18.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.85, 0.92, 1.0)),
-                    ));
+            let mut card = p.spawn(glass::panel_capped(Val::Auto, Val::Px(760.0)));
+            card.entry::<Node>().and_modify(|mut n| {
+                n.align_items = AlignItems::Center;
+                n.min_width = Val::Px(520.0);
+            });
+            card.with_children(|p| {
+                crate::icons::spawn_icon(p, None, art, 72.0);
+                p.spawn(glass::text(title, 28.0, color));
+                let line = || Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), ..default() };
+                p.spawn(line()).with_children(|t| {
+                    if home && end.banked > 0 {
+                        crate::icons::spawn_icon(t, None, "ui_bag", 28.0);
+                        t.spawn(glass::text(format!("+{}", end.banked), 18.0, glass::TEXT));
+                    }
+                    if home && end.gear > 0 {
+                        crate::icons::spawn_icon(t, None, "main_hand", 28.0);
+                        t.spawn(glass::text(format!("+{}", end.gear), 18.0, glass::TEXT));
+                    }
+                    if end.chits > 0 {
+                        let (sign, ink) = if home { ("+", glass::TITLE) } else { ("-", glass::WARN) };
+                        crate::icons::spawn_icon(t, None, "chits", 28.0);
+                        t.spawn(glass::text(format!("{sign}{}", end.chits), 18.0, ink));
+                    }
+                });
+                // A guided dive says what getting home just did: the one lesson a new player
+                // cannot learn from a count.
+                if end.guided && end.outcome == "extracted" {
+                    for line in guided_haul_lines(&end.haul) {
+                        p.spawn(glass::text(line, 14.0, glass::TEXT));
+                    }
                 }
-            }
-            // The wipe's bill, itemised per hero. A TPK is the largest durability charge
-            // in the game and the one a player is least able to infer, since every hero
-            // in the party paid it at once.
-            for (hero, points, burned) in &end.worn {
-                p.spawn((
-                    Text::new(format!("{hero} fell: kit worn -{points} durability")),
-                    TextFont {
-                        font_size: FontSize::Px(18.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.95, 0.75, 0.35)),
-                ));
-                // The ephemeral half of the bill, named. It is not repairable and not
-                // recoverable, so it belongs on the death screen more than the durability
-                // line does — that one is an invoice, this one is a eulogy.
-                for name in burned {
-                    p.spawn((
-                        Text::new(format!("{name} burned - Ephemeral, gone with them")),
-                        TextFont {
-                            font_size: FontSize::Px(16.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.98, 0.62, 0.35)),
-                    ));
+                crate::overlays::fallen(p, &end.worn, None);
+                if !end.worn.is_empty() {
+                    p.spawn(glass::text("The Forge can mend it.", 14.0, glass::DIM));
                 }
-            }
-            if !end.worn.is_empty() {
-                p.spawn((
-                    Text::new("Repair at the Forge before your next dive.".to_string()),
-                    TextFont {
-                        font_size: FontSize::Px(16.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.7, 0.75, 0.85)),
-                ));
-            }
-            p.spawn((
-                Text::new("Tap a button below, or press ENTER to return / ESC to quit"),
-                TextFont {
-                    font_size: FontSize::Px(18.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.6, 0.65, 0.8)),
-            ));
-            // Tap equivalents of Enter / Esc, so the summary is click/tap driven too.
-            p.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(14.0),
-                margin: UiRect::top(Val::Px(6.0)),
-                ..default()
-            })
-            .with_children(|row| {
-                ended_button(row, EndedAct::Continue, "Return to The Last City", Color::srgb(0.35, 0.55, 0.85));
-                ended_button(row, EndedAct::Quit, "Quit", Color::srgb(0.55, 0.3, 0.3));
+                p.spawn(Node { column_gap: Val::Px(14.0), margin: UiRect::top(Val::Px(10.0)), ..default() }).with_children(|row| {
+                    for (act, label, main) in [
+                        (EndedAct::Continue, "To the city  [Enter]", true),
+                        (EndedAct::Quit, "Quit  [Esc]", false),
+                    ] {
+                        row.spawn((Button, EndedButton(act), glass::chip(main)))
+                            .with_child(glass::text(label, 18.0, if main { glass::TITLE } else { glass::TEXT }));
+                    }
+                });
             });
         });
 }
@@ -1457,30 +1312,6 @@ pub(crate) enum EndedAct {
 /// Marks a tappable button on the Ended screen.
 #[derive(Component)]
 pub(crate) struct EndedButton(pub(crate) EndedAct);
-
-/// Spawn one Ended-screen button.
-fn ended_button(parent: &mut ChildSpawnerCommands, act: EndedAct, label: &str, bg: Color) {
-    parent
-        .spawn((
-            Button,
-            EndedButton(act),
-            Node {
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                padding: UiRect::axes(Val::Px(20.0), Val::Px(12.0)),
-                border: UiRect::all(Val::Px(1.5)),
-                ..default()
-            },
-            BorderColor::all(Color::srgb(0.5, 0.6, 0.85)),
-            BackgroundColor(bg),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new(label.to_string()),
-                TextFont { font_size: FontSize::Px(18.0), ..default() },
-                TextColor(Color::srgb(0.95, 0.97, 1.0)),
-            ));
-        });
-}
 
 pub(crate) fn ended_input(
     keys: Res<ButtonInput<KeyCode>>,
@@ -1584,26 +1415,6 @@ mod tests {
         assert_eq!(pass_words(&d).0, "the Amber Wood is laid down");
     }
 
-    /// Every class card's kit comes from the ONE registry, so a card can never again name
-    /// an ability that was renamed or put its unlocks at the wrong level — the Explorer's
-    /// card still said "Set Anchor" at Lv9 long after the registry said otherwise.
-    #[test]
-    fn every_class_card_reads_its_kit_from_the_registry() {
-        for ci in CLASS_INFO.iter() {
-            let defs = meld_proto::skills::skills_for_class(ci.key);
-            assert!(!defs.is_empty(), "{} has no abilities in the registry", ci.key);
-            let text = kit_text(ci);
-            for def in defs.iter().take(KIT_ROWS) {
-                assert!(
-                    text.contains(def.name),
-                    "{}'s card omits {} - the card and the registry have drifted",
-                    ci.key,
-                    def.name
-                );
-            }
-        }
-    }
-
     /// World mode is locked, so the overworld's distances are a board nobody can get onto.
     #[test]
     fn a_locked_world_shows_the_underfolds_floors_on_the_login_screen() {
@@ -1638,21 +1449,6 @@ mod tests {
         }]))
         .unwrap();
         assert_eq!(body, " 1.  mara                  floor 4 in 1m 05s");
-    }
-
-    /// And the ability that used to be called "Set Anchor" is gone from the setting: an
-    /// Anchor takes three orders to make and only an Explorer of Serin may set one, so a
-    /// routine party Barrier must not borrow the name (docs/lore/factions.md).
-    #[test]
-    fn no_class_claims_to_set_an_anchor() {
-        for ci in CLASS_INFO.iter() {
-            let text = kit_text(ci);
-            assert!(!text.contains("Set Anchor"), "{} still claims to set Anchors", ci.key);
-        }
-        assert!(
-            kit_text(class_info("explorer")).contains("Stable Ground"),
-            "the Explorer should offer Stable Ground instead"
-        );
     }
 
     use super::*;

@@ -10,6 +10,7 @@ use meld_client::glass;
 use meld_client::hd2d::{self, CharSprite};
 use meld_client::net::ClientCmd;
 
+use crate::icons::Art;
 use super::*;
 
 // ----------------------------------------------------------------- city ----
@@ -321,8 +322,7 @@ pub(crate) fn city_hud(
         city.bounty_tab = true;
         net.0.fetch_bounties();
     }
-    // `MELD_YARD` opens the party screen on arrival, and `MELD_YARD_PICK=<slot>` opens that
-    // hero's class picker with it — the picker is a click deep, and a capture is one frame.
+    // `MELD_YARD` opens the party screen on arrival.
     //
     // It also stands the ACCOUNT up to four slots and the full roster, client-side, the way
     // `MELD_HEAT` seeds a heat and `MELD_TALLY` seeds a haul: an in-memory account is always
@@ -331,7 +331,6 @@ pub(crate) fn city_hud(
     // server is untouched and clamps the party at dive time as it always did.
     if crate::flags::yard_preview_flag() {
         city.party_open = true;
-        city.yard_picker = crate::flags::yard_pick_preview_flag();
         if let Some(key) = crate::flags::yard_focus_preview_flag() {
             city.yard_focus = key;
         }
@@ -406,7 +405,7 @@ pub(crate) fn city_hud(
             // The status line doubles as the Apothecary's shelf and the Vanguard
             // board, so it is a menu: it gets the shared glass rather than bare
             // text washing out against the plaza.
-            p.spawn((CityStrip, glass::hud(Val::Auto))).insert(BackgroundColor(glass::GLASS)).with_children(|panel| {
+            p.spawn((CityStrip, glass::hud(Val::Auto))).with_children(|panel| {
                 panel.spawn((
                     CityStatusText,
                     Text::new(""),
@@ -498,7 +497,6 @@ pub(crate) fn open_town_gear(
         || (!std::mem::replace(&mut *staged, true) && crate::flags::menu_flag().is_some());
     let Some(member) = yard.iter().next().map(|b| b.0).or(pressed.then_some(0)) else { return };
     city.party_open = false;
-    city.yard_picker = None;
     crate::menu::open_gear(member, &mut overlay, &mut menu, &mut picker, &mut sel);
     inv.loaded = false;
     net.0.fetch_inventory();
@@ -884,7 +882,10 @@ pub(crate) fn city_input(
             if !keys.just_pressed(*key) {
                 continue;
             }
-            pick.pick(i);
+            let digit = (i + 1).to_string();
+            if let Some(row) = shop_view(&shop, &inv, shop_selling.0).rows.iter().position(|r| r.key == digit) {
+                pick.pick(row);
+            }
             return;
         }
         if pick.row.is_some() {
@@ -903,6 +904,7 @@ pub(crate) fn city_input(
                     &inv,
                     &mut craft,
                     hunts,
+                    &boards.1,
                     &shop_selling,
                     &mut pick,
                     &roster,
@@ -1408,22 +1410,6 @@ pub(crate) fn district_prompt(d: &District) -> String {
     format!("{} - {}    {key}", d.label, d.purpose)
 }
 
-/// What is in the Vault, at the head of the town's menu.
-pub(crate) fn city_vault_text(inv: &InventoryData) -> String {
-    if !inv.loaded {
-        return "...".to_string();
-    }
-    let mat_count: i32 = inv.materials.iter().map(|(_, n)| *n).sum();
-    // ⚠️ **THE BANNER COUNTS WHAT IS ON THE SHELF, NOT WHAT THE VAULT HAS EVER HELD.**
-    // `inv.gear` is every row the account owns, EQUIPPED PIECES INCLUDED — so a party in
-    // full kit read as dozens of pieces "in the Vault" while the stash itself might be
-    // empty. Beside chits and materials, which are both quantities you can spend right now,
-    // a number you cannot act on is the wrong number: this line answers "what is here for me
-    // to use", so a piece someone is wearing is not it.
-    let spare_gear = inv.gear.iter().filter(|g| g.equipped_hero_slot.is_none()).count();
-    format!("{} chits  {mat_count} materials  {spare_gear} gear", inv.chits)
-}
-
 #[cfg(test)]
 /// The Wall with the world open and nothing on it.
 pub(crate) fn overworld_board() -> VanguardBoardData {
@@ -1892,7 +1878,7 @@ mod tests {
     #[test]
     fn leaving_the_yard_ends_a_name_edit() {
         let mut app = yard_app();
-        app.add_systems(Update, party_panel);
+        app.add_systems(Update, crate::yard_panel::party_panel);
         app.world_mut().resource_mut::<CityUi>().loadout_rename = Some("Reapers".into());
         app.world_mut().resource_mut::<CityUi>().loadout_name = "Reapersa".into();
         app.update();
@@ -1949,59 +1935,22 @@ mod tests {
         );
     }
 
-    /// Clicking a hero opens the picker FOR THAT HERO, and the class you then choose
-    /// dresses that hero. The old panel took the class first and applied it to whichever
-    /// slot the cursor had been left on, so a click on a class re-dressed somebody you
-    /// were not looking at.
     #[test]
-    fn a_class_lands_on_the_hero_whose_card_opened_the_picker() {
+    fn a_class_lands_on_the_hero_that_was_pressed() {
         let mut app = yard_app();
         app.insert_resource(UnlocksRes {
             party_slots: 4,
             owned: vec!["class_explorer".into(), "class_hunter".into()],
             ..Default::default()
         });
-        app.world_mut().resource_mut::<Session>().party =
-            vec!["explorer".into(), "explorer".into(), "explorer".into(), "explorer".into()];
+        app.world_mut().resource_mut::<Session>().party = vec!["explorer".into(); 4];
         let card = app.world_mut().spawn((PartySlotButton(2), Pressed)).id();
         app.update();
-        assert_eq!(
-            app.world().resource::<CityUi>().yard_picker,
-            Some(2),
-            "clicking a hero card should open the picker for that hero"
-        );
         app.world_mut().entity_mut(card).despawn();
         app.world_mut().spawn((PartyClassButton("hunter"), Pressed));
         app.update();
         let session = app.world().resource::<Session>();
-        assert_eq!(session.party[2], "hunter", "the class landed on the wrong hero");
-        assert_eq!(session.party[0], "explorer", "it dressed a hero nobody clicked");
-        assert!(
-            app.world().resource::<CityUi>().yard_picker.is_none(),
-            "answering the question should close the dialog"
-        );
-    }
-
-    /// Esc backs out of the picker without changing the party, and only when no hero
-    /// is being renamed, since Esc belongs to the rename buffer while one is open.
-    #[test]
-    fn esc_closes_the_picker_and_leaves_the_party_alone() {
-        let mut app = yard_app();
-        app.world_mut().resource_mut::<CityUi>().yard_picker = Some(1);
-        press(&mut app, KeyCode::Escape);
-        assert!(app.world().resource::<CityUi>().yard_picker.is_none());
-    }
-
-    /// The party name field swallows letters, but not from behind the picker: a name the
-    /// player never saw themselves type is a name they did not mean to save.
-    #[test]
-    fn the_name_field_stands_down_while_the_picker_is_open() {
-        let mut app = yard_app();
-        app.world_mut().resource_mut::<CityUi>().yard_picker = Some(0);
-        for k in [KeyCode::KeyA, KeyCode::KeyB] {
-            press(&mut app, k);
-        }
-        assert_eq!(app.world().resource::<CityUi>().loadout_name, "");
+        assert_eq!(session.party, ["explorer", "explorer", "hunter", "explorer"]);
     }
 
     /// The two fields must not both eat the same keystroke: typing a hero's name should
@@ -2042,10 +1991,10 @@ mod tests {
         board.entries = (1..=8).map(|i| line(i, &format!("digger{i}"), 900 - i * 10)).collect();
         board.you = Some(4);
         let lit = wall_view(&board).flat();
-        assert!(lit.contains("[1] digger1 — d890"), "{lit}");
+        assert!(lit.contains("[1] 1. digger1 |  | d890"), "{lit}");
         // The wall has a column to itself now, so it shows the whole top ten rather than
         // the five that fitted on the city's one status line.
-        assert!(lit.contains("[8] digger8"), "{lit}");
+        assert!(lit.contains("[8] 8. digger8"), "{lit}");
         assert!(lit.contains("You are #4"), "{lit}");
 
         board.you = None;
@@ -2053,99 +2002,115 @@ mod tests {
     }
 }
 
-/// The Apothecary's shelf as the city's one status line can carry it: name, price,
-/// and what the player can currently afford (EC-2). Buying is `[1]`-`[4]`.
-/// One actionable line on a counter: the key that runs it and the line itself.
+/// How a row stands at a counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Shape {
+    /// A line across the shelf: a switch, a name on the Wall.
+    #[default]
+    Row,
+    /// A thing on the shelf: its picture, its name, its price.
+    Tile,
+    /// A paper pinned to the board.
+    Notice,
+}
+
+/// One actionable thing at a counter.
 ///
-/// `enabled` is advisory — the SERVER prices and refuses. A greyed row still says what it
-/// would cost, because "you cannot afford this" is a decision and "nothing happened when I
-/// pressed 5" is a bug report.
-#[derive(Debug, Clone, PartialEq)]
+/// `enabled` is advisory: the SERVER prices and refuses. A greyed row can still be looked at,
+/// says what it is short of, and only its commit stands down.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct CounterRow {
     pub(crate) key: String,
-    pub(crate) label: String,
+    pub(crate) name: String,
+    /// The one fact worth knowing next to the name: whose it is, what it adds.
+    pub(crate) sub: String,
+    pub(crate) shape: Shape,
+    /// Starts a new shelf under this name.
+    pub(crate) section: Option<(String, Option<Art>)>,
+    pub(crate) art: Option<Art>,
+    /// Who was there, for a row about people.
+    pub(crate) faces: Vec<Art>,
+    /// The state it is in, in a word: `on`, `3/8`, `floor 4`.
+    pub(crate) tag: String,
+    /// How many are in the pile.
+    pub(crate) count: i32,
     pub(crate) enabled: bool,
     pub(crate) current: bool,
-    /// The item kind this row is about, so the panel can put its icon in front of the
-    /// words — its own sprite where we drew one, else a glyph for its type. `None` for a
-    /// row that is a switch rather than a thing (the anvil's quench, a leaderboard entry).
-    pub(crate) icon: Option<String>,
-    /// What this row IS, for the detail column once it is picked: what the thing does, what
-    /// a recipe needs, what the Broker is paying for.
-    ///
-    /// Every counter used to act on the press — a tap bought, sold or forged immediately —
-    /// so the only way to find out what something did was to own it. A price with no
-    /// description is not a decision.
+    /// What it does, once it is looked at. Short.
     pub(crate) describe: Vec<String>,
+    /// What it is made of: the kind, how many are in the Vault, how many it takes.
+    pub(crate) needs: Vec<(String, i32, i32)>,
+    /// What finishing it hands over.
+    pub(crate) pays: Vec<(String, i64)>,
+    /// Durability left, and what it was made with.
+    pub(crate) wear: Option<(i32, i32)>,
+    /// The skill level it waits for.
+    pub(crate) lock: Option<i32>,
+    /// Why it cannot be had just now.
+    pub(crate) blocked: String,
     /// Chits per one of it. `0` for a row that is not priced (a recipe, a switch).
     pub(crate) unit_price: i64,
-    /// Whether more than one can be had at once, and so whether the detail column offers
-    /// an amount. A recipe makes one batch; a potion is bought by the handful.
+    /// Whether more than one can be had at once, and so whether an amount is offered.
     pub(crate) countable: bool,
-    /// The most of it that can be had right now — chits for a buy, stock for a sell.
+    /// The most of it that can be had right now: chits for a buy, stock for a sell.
     pub(crate) max_qty: i32,
-    /// The word on the button that commits it: `"Buy"`, `"Sell"`, `"Forge"`.
+    /// The word on the button that commits it. Empty for a row there is nothing to do to.
     pub(crate) verb: String,
     /// What this row DOES, named, for a counter whose rows are not all the same kind of
-    /// thing. The Forge's `main` column is a recipe book with the anvil and the bench as
-    /// rows beside it, and a commit path that re-derived their positions would drift the
-    /// moment a row is added or a tier hides one.
-    ///
-    /// That is not hypothetical: it is exactly how the anvil shipped **unclickable**.
-    /// `commit_counter_pick` looked every picked index up in `craft.recipes`, so the four
-    /// rows past the end of the book — including `[F] forge from`, the one row that earns
-    /// the Smithwright — picked, raised a Confirm button, and silently did nothing.
+    /// thing. A commit path that re-derived it from the row's position would drift the moment
+    /// a row is added or a tier hides one.
     pub(crate) action: Option<&'static str>,
-    /// A row that spends nothing and is undone by another press acts ON the press. The
-    /// pick-then-confirm two-step exists so a mis-tap cannot spend chits or materials
-    /// unread; a switch has nothing to read and nothing to spend, so confirming one is
-    /// two clicks for no decision.
+    /// A row that spends nothing and is undone by another press acts ON the press.
     pub(crate) instant: bool,
 }
 
 impl CounterRow {
-    fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            label: label.into(),
-            enabled: true,
-            current: false,
-            icon: None,
-            describe: Vec::new(),
-            unit_price: 0,
-            countable: false,
-            max_qty: 1,
-            verb: "Confirm".into(),
-            action: None,
-            instant: false,
-        }
+    pub(crate) fn new(key: impl Into<String>, name: impl Into<String>) -> Self {
+        Self { key: key.into(), name: name.into(), enabled: true, max_qty: 1, ..default() }
     }
-    fn of(mut self, kind: impl Into<String>) -> Self {
-        self.icon = Some(kind.into());
+    pub(crate) fn tile(mut self) -> Self {
+        self.shape = Shape::Tile;
         self
     }
-    fn dim(mut self) -> Self {
+    fn of(mut self, art: Art) -> Self {
+        self.art = Some(art);
+        self
+    }
+    pub(crate) fn item(self, kind: impl Into<String>) -> Self {
+        self.of(Art::Item(kind.into()))
+    }
+    fn under(mut self, section: Option<(String, Option<Art>)>) -> Self {
+        self.section = section;
+        self
+    }
+    fn tagged(mut self, tag: impl Into<String>) -> Self {
+        self.tag = tag.into();
+        self
+    }
+    /// Greyed, and why.
+    pub(crate) fn dim(mut self, why: impl Into<String>) -> Self {
         self.enabled = false;
+        self.blocked = why.into();
         self
     }
-    fn cursor(mut self, on: bool) -> Self {
+    pub(crate) fn cursor(mut self, on: bool) -> Self {
         self.current = on;
         self
     }
     /// What it does, in the player's words. One line per sentence.
-    fn saying(mut self, lines: Vec<String>) -> Self {
+    pub(crate) fn saying(mut self, lines: Vec<String>) -> Self {
         self.describe = lines;
         self
     }
     /// Priced, and how many of it are within reach.
-    fn priced(mut self, unit: i64, max_qty: i32) -> Self {
+    pub(crate) fn priced(mut self, unit: i64, max_qty: i32) -> Self {
         self.unit_price = unit;
         self.countable = max_qty > 1;
         self.max_qty = max_qty.max(1);
         self
     }
     /// The verb on its commit button.
-    fn committed_by(mut self, verb: &str) -> Self {
+    pub(crate) fn committed_by(mut self, verb: &str) -> Self {
         self.verb = verb.into();
         self
     }
@@ -2192,13 +2157,9 @@ impl CounterPick {
     }
 }
 
-/// A counter as the three-column convention sees it: **nav | rows | detail**.
+/// A counter: its keeper and sides, its rows, and what the detail says with none in hand.
 ///
-/// A view rather than a string, because a string can only be poured into one text node —
-/// which is what made the counters read as scenery along the bottom of the screen instead
-/// of as the menus they are. Rows as data is what lets each one be its own tappable chip
-/// and gives the detail column something to say about the one under the cursor.
-/// One chip in a counter's nav column.
+/// Rows as data is what lets each be pressed, pictured and tested. One chip in its nav column:
 ///
 /// ⚠️ **A TAB AND A LEGEND LOOK IDENTICAL AND ARE NOT THE SAME THING.** The column used to
 /// be `Vec<(String, bool)>` and `render_counter_panel` spawned every entry as a `Button`,
@@ -2236,43 +2197,46 @@ impl CounterTab {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct CounterView {
     pub(crate) title: String,
-    /// What this counter is for, in plain words, under its name. A player who walked in
-    /// on the strength of a chip should not have to press a row to find out what the
-    /// room does.
-    pub(crate) subtitle: String,
+    /// Who stands behind it.
+    pub(crate) keeper: &'static str,
+    /// What the player has to spend, where that matters.
+    pub(crate) purse: Option<i64>,
     pub(crate) nav: Vec<CounterTab>,
     pub(crate) rows: Vec<CounterRow>,
     pub(crate) detail: Vec<String>,
-    pub(crate) footer: Vec<String>,
 }
 
 impl CounterView {
-    /// Everything the panel would draw, as one string. For tests — the panel itself walks
-    /// the fields.
+    /// Everything the panel would draw, as one string. For tests: the panel walks the fields.
     #[cfg(test)]
     pub(crate) fn flat(&self) -> String {
         let mut out = self.title.clone();
-        if !self.subtitle.is_empty() {
-            out.push_str(&format!("\n{}", self.subtitle));
+        if let Some(chits) = self.purse {
+            out.push_str(&format!("\n{chits} chits"));
         }
         for t in &self.nav {
-            out.push_str(&format!(
-                "\n{}{}{}",
-                if t.on { "> " } else { "  " },
-                t.label,
-                if t.action.is_some() { "" } else { " (legend)" }
-            ));
+            let legend = if t.action.is_some() { "" } else { " (legend)" };
+            out.push_str(&format!("\n{}{}{legend}", if t.on { "> " } else { "  " }, t.label));
         }
         for r in &self.rows {
-            out.push_str(&format!(
-                "\n{}{}{}{}",
-                if r.current { "> " } else { "  " },
-                if r.key.is_empty() { String::new() } else { format!("[{}] ", r.key) },
-                r.label,
-                if r.enabled { "" } else { " (locked)" }
-            ));
+            if let Some((name, _)) = &r.section {
+                out.push_str(&format!("\n== {name}"));
+            }
+            let key = if r.key.is_empty() { String::new() } else { format!("[{}] ", r.key) };
+            let price = if r.unit_price > 0 { format!(" {}c", r.unit_price) } else { String::new() };
+            let mut line = format!("\n{}{key}{} | {} | {}{price}", if r.current { "> " } else { "  " }, r.name, r.sub, r.tag);
+            if r.count > 1 {
+                line.push_str(&format!(" x{}", r.count));
+            }
+            for (kind, have, need) in &r.needs {
+                line.push_str(&format!(" {have}/{need} {}", crate::icons::display_name(kind)));
+            }
+            if !r.enabled {
+                line.push_str(&format!(" (dim: {})", r.blocked));
+            }
+            out.push_str(&line);
         }
-        for l in self.detail.iter().chain(self.footer.iter()) {
+        for l in &self.detail {
             out.push_str(&format!("\n{l}"));
         }
         out
@@ -2284,141 +2248,107 @@ impl CounterView {
 pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, selling: bool) -> CounterView {
     let mut v = CounterView {
         title: if selling { "The Broker".into() } else { shop.vendor.clone() },
-        subtitle: if selling {
-            "sell what you will never use".into()
-        } else {
-            "supplies and plain gear, for chits".into()
-        },
+        keeper: if selling { "npc_broker" } else { "npc_apothecary_keeper" },
+        purse: Some(inv.chits),
         nav: vec![
             CounterTab::tab("Buy", !selling, "buy"),
             CounterTab::tab("Sell", selling, "sell"),
         ],
-        footer: vec![format!(
-            "{}   [E]/[ESC] leave",
-            if selling { "[B] buy instead" } else { "[B] sell" }
-        )],
         ..default()
     };
     if !shop.loaded {
         v.detail = vec!["The Apothecary is unpacking crates...".into()];
         return v;
     }
-    v.detail.push(format!("{} chits", inv.chits));
-    let held = |kind: &str| -> i32 {
-        inv.materials.iter().find(|(k, _)| k == kind).map_or(0, |(_, q)| *q)
-    };
     if selling {
-        let rows = sellable(shop, inv);
-        if rows.is_empty() {
-            v.detail.push("There is nothing in the Vault it wants.".into());
-            return v;
-        }
-        v.detail.push(
-            "The Broker pays a floor, not a living — this is the answer to \"I will never \
-             use this\"."
-                .into(),
-        );
-        v.rows = rows
+        v.rows = sellable(shop, inv)
             .iter()
             .take(ITEM_ROWS + GEAR_ROWS)
             .enumerate()
             .map(|(i, (kind, price))| {
-                let have = held(kind);
-                CounterRow::new(
-                    (i + 1).to_string(),
-                    format!(
-                        "{} x{have} @{price}c",
-                        crate::icons::display_name(kind)
-                    ),
-                )
-                .of(kind)
-                .saying(vec![
-                    material_blurb(kind),
-                    format!("You hold {have}. The Broker pays {price}c each."),
-                ])
-                // Selling used to fire on the press, one unit, with no confirmation: a
-                // mis-tap sold something and the only tell was the notice line.
-                .priced(*price, have.min(SELL_QTY_CAP))
-                .committed_by("Sell")
+                let have = held(inv, kind);
+                let mut row = CounterRow::new((i + 1).to_string(), crate::icons::display_name(kind))
+                    .tile()
+                    .item(kind)
+                    .cursor(i == 0)
+                    .saying(vec![material_blurb(kind)])
+                    .priced(*price, have.min(SELL_QTY_CAP))
+                    .committed_by("Sell");
+                row.count = have;
+                row
             })
             .collect();
+        if v.rows.is_empty() {
+            v.detail.push("There is nothing in the Vault it wants.".into());
+        }
         return v;
     }
     if shop.items.is_empty() {
         v.detail.push("The Apothecary has nothing on the shelf.".into());
         return v;
     }
-    // Mark what the player cannot afford, so a price is a decision rather than a
-    // rejection they discover by pressing a key.
-    let afford = |price: i64| if inv.chits >= price { "" } else { " (short)" };
+    let priced = |row: CounterRow, price: i64| {
+        if inv.chits >= price { row } else { row.dim(format!("{} chits short", price - inv.chits)) }
+    };
     for (i, s) in shop.items.iter().take(ITEM_ROWS).enumerate() {
-        // The server has always SENT the description; the counter simply never showed it, so
-        // every shelf read as a price list of names.
-        let affordable = if s.price_chits > 0 {
-            ((inv.chits / s.price_chits) as i32).min(BUY_QTY_CAP)
-        } else {
-            1
-        };
-        let row = CounterRow::new(
-            (i + 1).to_string(),
-            format!("{} {}c{}", s.name, s.price_chits, afford(s.price_chits)),
-        )
-        .of(s.item_kind.clone())
-        .saying(vec![s.description.clone()])
-        .priced(s.price_chits, affordable)
-        .committed_by("Buy");
-        v.rows.push(if inv.chits >= s.price_chits { row } else { row.dim() });
+        let within = if s.price_chits > 0 { ((inv.chits / s.price_chits) as i32).min(BUY_QTY_CAP) } else { 1 };
+        let row = CounterRow::new((i + 1).to_string(), s.name.clone())
+            .tile()
+            .item(s.item_kind.clone())
+            .cursor(i == 0)
+            .under((i == 0).then(|| ("Supplies".to_string(), None)))
+            .saying(vec![s.description.clone()])
+            .priced(s.price_chits, within)
+            .committed_by("Buy");
+        v.rows.push(priced(row, s.price_chits));
     }
-    // The Requisition's plain gear shares the counter, on the keys after the items:
-    // "spend chits so the next dive is easier" is one errand, not two.
-    // **EVERY PIECE THE COUNTER STOCKS, not the first four.** The Requisition stocks one
-    // shelf per class the account has EARNED, so a player with four classes unlocked has
-    // far more than `GEAR_ROWS` on offer and the rest were simply not drawn — a shop that
-    // silently hides most of its stock is the catalogue problem from the other direction.
-    // The numeric key runs out long before the rows do; past it the row is mouse-only,
-    // which is what every long list in this game already is.
+    // One shelf per class the account has earned, so all of it is drawn: the number keys run
+    // out long before the rows do, and past them a row is for the mouse.
+    let mut whose = "";
     for (i, g) in shop.gear.iter().enumerate() {
-        let stat = [("atk", g.atk), ("def", g.def), ("spd", g.spd)]
-            .into_iter()
-            .find(|(_, v)| *v > 0)
-            .map(|(n, v)| format!(" +{v} {n}"))
-            .unwrap_or_default();
-        let stats = [("atk", g.atk), ("def", g.def), ("spd", g.spd)]
+        let stats: Vec<String> = [("atk", g.atk), ("def", g.def), ("spd", g.spd)]
             .into_iter()
             .filter(|(_, v)| *v > 0)
             .map(|(n, v)| format!("+{v} {n}"))
-            .collect::<Vec<_>>()
-            .join("  ");
-        // WHO CAN USE IT, on the row rather than only in the detail. With one shelf per
-        // unlocked class the same slot appears several times over, so the class is the
-        // only thing separating two rows that are otherwise the same words and the same
-        // price — and a player cannot pick between them by reading the detail of one.
-        let who = crate::overworld::class_display(&g.class_key);
+            .collect();
+        let shelf = (g.class_key != whose).then(|| {
+            (crate::overworld::class_display(&g.class_key), Some(Art::Class(g.class_key.clone())))
+        });
+        whose = &g.class_key;
         let key = if i < GEAR_ROWS { (ITEM_ROWS + i + 1).to_string() } else { String::new() };
-        let row = CounterRow::new(
-            key,
-            format!("{}{}  {who}  {}c{}", g.name, stat, g.price_chits, afford(g.price_chits)),
-        )
-        .of(g.slot.clone())
-        .saying(vec![
-            format!("Plain {} for a {who}. No affixes.", g.slot.replace('_', " ")),
-            if stats.is_empty() { "No bonuses.".into() } else { stats },
-            "Bought straight onto that class's hero when you have one.".into(),
-        ])
-        // One piece at a time: a second copy of the same plain item is not a decision.
-        .priced(g.price_chits, 1)
-        .committed_by("Buy");
-        v.rows.push(if inv.chits >= g.price_chits { row } else { row.dim() });
-    }
-    if !shop.gear.is_empty() {
-        v.detail.push(format!(
-            "Rows {}-{} are the Requisition: plain gear, no affixes, so the next run starts \
-             dressed.",
-            ITEM_ROWS + 1,
-            ITEM_ROWS + shop.gear.len().min(GEAR_ROWS)
-        ));
+        let mut row = CounterRow::new(key, g.name.clone())
+            .tile()
+            .item(shop_gear_kind(g))
+            .under(shelf)
+            // One piece at a time: a second copy of the same plain item is not a decision.
+            .priced(g.price_chits, 1)
+            .committed_by("Buy");
+        row.sub = stats.join("   ");
+        v.rows.push(priced(row, g.price_chits));
     }
     v
+}
+
+/// A shelf piece says its slot and class and not its make, so it wears what that class holds.
+fn shop_gear_kind(g: &meld_client::net::GearShopLine) -> String {
+    let class = g.class_key.as_str();
+    let held = match (g.slot.as_str(), class) {
+        ("main_hand", "hunter") => "bow",
+        ("main_hand", "psyker") => "globe",
+        ("main_hand", "resonant" | "keeper") => "staff",
+        ("main_hand", "shifter") => "dagger",
+        ("main_hand", "rift_knight") => "spear",
+        ("main_hand", "iron_hull") => "gauntlet",
+        ("main_hand", "smithwright") => "hammer",
+        ("off_hand", "shifter") => "parry_blade",
+        ("chest", "psyker" | "resonant" | "keeper" | "iron_hull") => "robe",
+        (slot, _) => slot,
+    };
+    held.to_string()
+}
+
+fn held(inv: &InventoryData, kind: &str) -> i32 {
+    inv.materials.iter().find(|(k, _)| k == kind).map_or(0, |(_, q)| *q)
 }
 
 /// The Vanguard Wall as a counter with nothing to press: the season's deepest dives, best
@@ -2438,12 +2368,14 @@ pub(crate) fn wall_view(board: &VanguardBoardData) -> CounterView {
         Some(d) if d.world_mode_open => vanguard_view(board),
         Some(d) => delve_wall_view(d, board.tab),
         None => CounterView {
-            title: "The Vanguard Wall".into(),
-            footer: vec!["[E]/[ESC] leave".into()],
             detail: vec!["The Vanguard Wall flickers awake...".into()],
-            ..default()
+            ..the_wall()
         },
     }
+}
+
+fn the_wall() -> CounterView {
+    CounterView { title: "The Vanguard Wall".into(), keeper: "npc_soldier_captain", ..default() }
 }
 
 /// The nav actions of the delve wall, in tab order.
@@ -2468,15 +2400,9 @@ pub(crate) fn delve_score(e: &meld_proto::http::DelveEntry, fastest: bool) -> St
 
 /// The Wall in dungeon mode (AD-6): each delve's deepest floor and fastest clear.
 fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: usize) -> CounterView {
-    let mut v = CounterView {
-        title: "The Vanguard Wall".into(),
-        subtitle: "the delves' best this season".into(),
-        footer: vec!["[B] next board   [E]/[ESC] leave".into()],
-        ..default()
-    };
+    let mut v = the_wall();
     let tab = tab % (boards.delves.len() * 2).max(1);
     let Some(delve) = boards.delves.get(tab / 2) else {
-        v.footer = vec!["[E]/[ESC] leave".into()];
         v.detail = vec!["The Wall is dark just now. Leave and come back to read it again.".into()];
         return v;
     };
@@ -2515,21 +2441,12 @@ fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: usize) -
         .map(|e| {
             let party: Vec<String> =
                 e.classes.iter().map(|c| crate::overworld::class_display(c)).collect();
-            let mut describe = vec![format!("{}: {}", e.username, score(e))];
-            describe.push(if e.group_size > 1 {
-                format!("Went down as a group of {}", e.group_size)
-            } else {
-                "Went down solo".to_string()
-            });
-            if !party.is_empty() {
-                describe.push(format!("Party: {}", party.join(", ")));
-            }
-            CounterRow::new(
-                e.rank.to_string(),
-                format!("{} - {} ({})", e.username, score(e), group_words(e.group_size)),
-            )
-            .saying(describe)
-            .committed_by("Close")
+            let mut row = CounterRow::new(e.rank.to_string(), format!("{}. {}", e.rank, e.username))
+                .tagged(score(e))
+                .saying(vec![party.join(", ")]);
+            row.sub = format!("{}, {}", score(e), group_words(e.group_size));
+            row.faces = e.classes.iter().map(|c| Art::Class(c.clone())).collect();
+            row
         })
         .collect();
     v.detail.push(match &standings.you {
@@ -2537,17 +2454,11 @@ fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: usize) -
         None if fastest => "You have not finished it this season.".into(),
         None => "You have not cleared a floor of it this season.".into(),
     });
-    v.detail.push("Press a name to see their party.".into());
     v
 }
 
 fn vanguard_view(board: &VanguardBoardData) -> CounterView {
-    let mut v = CounterView {
-        title: "The Vanguard Wall".into(),
-        subtitle: "who got deepest this season".into(),
-        footer: vec!["[E]/[ESC] leave".into()],
-        ..default()
-    };
+    let mut v = the_wall();
     if !board.loaded {
         v.detail = vec!["The Vanguard Wall flickers awake...".into()];
         return v;
@@ -2584,10 +2495,9 @@ fn vanguard_view(board: &VanguardBoardData) -> CounterView {
                     _ => format!("Felled the end fight ({star})"),
                 });
             }
-            CounterRow::new(e.rank.to_string(), format!("{} — d{}", e.username, e.max_distance))
+            CounterRow::new(e.rank.to_string(), format!("{}. {}", e.rank, e.username))
+                .tagged(format!("d{}", e.max_distance))
                 .saying(describe)
-                // Reading only: there is nothing to do to somebody else's posting.
-                .committed_by("Close")
         })
         .collect();
     v.detail = vec![
@@ -2595,7 +2505,6 @@ fn vanguard_view(board: &VanguardBoardData) -> CounterView {
             Some(rank) => format!("You are #{rank}."),
             None => "You are uncarved.".into(),
         },
-        "Press a name to read how that run went.".into(),
     ];
     v
 }
@@ -2606,18 +2515,11 @@ fn vanguard_view(board: &VanguardBoardData) -> CounterView {
 /// A finished hunt is a row you can press; everything else states its progress. The
 /// numbers are all the server's — the panel never computes a reward or a completion.
 pub(crate) fn hunts_view(board: &HuntBoardData) -> CounterView {
-    // ⚠️ **THE DEN HAD NO DOOR.** This side used to show `Hunts` and a claim count and no
-    // `Bounties` chip at all, so the only way to reach the board's other half was `[B]` —
-    // a key printed in the footer of the side you were already on. A counter with two
-    // sides names both of them.
-    //
-    // ABOVE the early returns, deliberately: a board that is bare or still loading is
-    // exactly when you want to look at the other half, and a nav built after them would
-    // leave those two frames with no way across but a key nobody was told about.
+    // The tabs come before the early returns: a board that is bare or still loading is exactly
+    // when you want to look at its other half.
     let mut v = CounterView {
         title: "The Bounty Board".into(),
-        subtitle: "go and do these; claim the reward here".into(),
-        footer: vec!["[1]-[8] claim   [E]/[ESC] leave".into()],
+        keeper: "npc_bounty_clerk",
         nav: vec![
             CounterTab::tab("Hunts", true, "hunts"),
             CounterTab::tab("Bounties", false, "bounties"),
@@ -2629,99 +2531,65 @@ pub(crate) fn hunts_view(board: &HuntBoardData) -> CounterView {
         return v;
     }
     let claimable = board.hunts.iter().filter(|h| h.claimable).count();
-    v.nav.push(CounterTab::legend(
-        if claimable > 0 { format!("{claimable} to claim") } else { "nothing to claim".into() },
-        false,
-    ));
+    if claimable > 0 {
+        v.nav.push(CounterTab::legend(format!("{claimable} to claim"), false));
+    }
     if board.hunts.is_empty() {
         v.detail = vec!["The board is bare.".into()];
-        return v;
-    }
-    if board.hunts.iter().any(|h| h.reward_gear) {
-        v.footer.insert(0, "* also pays a piece of gear".into());
     }
     v.rows = board
         .hunts
         .iter()
         .enumerate()
         .map(|(i, h)| {
-            let state = if h.claimed {
-                " - paid".to_string()
+            let (tag, verb) = if h.claimed {
+                ("paid".to_string(), "")
             } else if h.claimable {
-                " - CLAIM".to_string()
+                ("CLAIM".to_string(), "Claim")
             } else if !h.accepted {
-                " - not taken".to_string()
+                (String::new(), "Accept")
             } else {
-                format!(" {}/{}", h.progress, h.target)
+                (format!("{}/{}", h.progress, h.target), "")
             };
-            let mark = if h.reward_gear { " *" } else { "" };
-            let mut describe = vec![h.objective.clone()];
-            if !h.where_to_look.is_empty() {
-                describe.push(h.where_to_look.clone());
-            }
-            let mut reward = format!("Pays {}c", h.reward_chits);
-            if h.reward_material_qty > 0 && !h.reward_material.is_empty() {
-                reward.push_str(&format!(
-                    ", {} {}",
-                    h.reward_material_qty,
-                    crate::icons::display_name(&h.reward_material)
-                ));
-            }
-            if h.reward_gear {
-                reward.push_str(" and a piece of gear");
-            }
-            describe.push(reward);
-            describe.push(if h.claimed {
-                "Already paid.".to_string()
-            } else if !h.accepted {
-                "You have not taken this one - nothing you do counts toward it yet."
-                    .to_string()
-            } else {
-                format!("Taken. {}/{}", h.progress, h.target)
-            });
-            describe.push(h.blurb.clone());
             // Only eight rows have a number key; held world hunts can push past that.
             let key = if i < 8 { (i + 1).to_string() } else { String::new() };
-            let row = CounterRow::new(key, format!("{}{mark}{state}", h.name))
+            let mut row = CounterRow::new(key, h.name.clone())
+                .of(quarry(&h.key))
                 .cursor(i == board.cursor)
-                .saying(describe)
-                .committed_by(if h.claimed {
-                    "Paid"
-                } else if h.claimable {
-                    "Claim"
-                } else if !h.accepted {
-                    "Accept"
-                } else {
-                    "Close"
-                });
-            if h.claimed {
-                row.dim()
-            } else {
-                row
-            }
+                .tagged(tag)
+                .saying(vec![h.objective.clone(), h.where_to_look.clone()])
+                .committed_by(verb);
+            row.shape = Shape::Notice;
+            row.pays = paid_in(h.reward_chits, &h.reward_material, h.reward_material_qty, h.reward_gear);
+            if h.claimed { row.dim("") } else { row }
         })
         .collect();
-    if let Some(h) = board.hunts.get(board.cursor) {
-        let mut reward = format!("Pays {}c", h.reward_chits);
-        if h.reward_material_qty > 0 && !h.reward_material.is_empty() {
-            reward.push_str(&format!(
-                ", {} {}",
-                h.reward_material_qty,
-                crate::icons::display_name(&h.reward_material)
-            ));
-        }
-        // The piece is the reason to work a deep hunt, so it is on the row's own line
-        // rather than buried at the end of the price.
-        if h.reward_gear {
-            reward.push_str(" and a piece of gear");
-        }
-        v.detail = vec![h.objective.clone(), reward];
-        if !h.where_to_look.is_empty() {
-            v.detail.push(h.where_to_look.clone());
-        }
-        v.detail.push(h.blurb.clone());
-    }
     v
+}
+
+/// What a hunt is a picture of: the thing to fell, or the place to get to.
+fn quarry(hunt: &str) -> Art {
+    use meld_proto::hunts::HuntGoal as G;
+    let mark = |kind: &str| Art::Item(kind.to_string());
+    match meld_proto::hunts::hunt(hunt).map(|h| h.goal) {
+        Some(G::Fell { creature, .. }) => Art::Creature(creature.to_string()),
+        Some(G::FellClass { .. }) => mark("ui_crown"),
+        Some(G::Depth { .. } | G::ClearFloor { .. }) => mark("ui_stairs"),
+        Some(G::ExtractFrom { .. } | G::ExtractCleared { .. }) => mark("ui_portal"),
+        Some(G::EscapeFloor { .. }) => mark("ui_clock"),
+        Some(G::ClearDungeon { .. }) | None => mark("ui_skull"),
+    }
+}
+
+pub(crate) fn paid_in(chits: i64, material: &str, n: i32, gear: bool) -> Vec<(String, i64)> {
+    let mut pays = vec![("chits".to_string(), chits)];
+    if n > 0 && !material.is_empty() {
+        pays.push((material.to_string(), i64::from(n)));
+    }
+    if gear {
+        pays.push(("main_hand".to_string(), 1));
+    }
+    pays
 }
 
 /// The Den's side of the Bounty Board: the contracts with your name on them (AD-4).
@@ -2732,8 +2600,7 @@ pub(crate) fn hunts_view(board: &HuntBoardData) -> CounterView {
 pub(crate) fn bounty_view(board: &BountyData) -> CounterView {
     let mut v = CounterView {
         title: "The Bounty Board".into(),
-        subtitle: "the Den's contracts, with your name on them".into(),
-        footer: vec!["[1]-[8] claim   [B] posted hunts   [E]/[ESC] leave".into()],
+        keeper: "npc_bounty_clerk",
         nav: vec![
             CounterTab::tab("Hunts", false, "hunts"),
             CounterTab::tab("Bounties", true, "bounties"),
@@ -2744,15 +2611,8 @@ pub(crate) fn bounty_view(board: &BountyData) -> CounterView {
         v.detail = vec!["The Den is checking its ledger...".into()];
         return v;
     }
-    let ready = board.active.iter().filter(|b| b.state == "completed").count();
-    v.nav.push(CounterTab::legend(
-        if ready > 0 {
-            format!("{ready} to claim")
-        } else {
-            format!("rank {} - {}", board.rank, board.rank_title)
-        },
-        false,
-    ));
+    v.nav.push(CounterTab::legend(format!("Rank {} {}", board.rank, board.rank_title), false));
+    v.nav.push(CounterTab::legend(format!("{} XP to the next", board.rank_xp_to_next), false));
     if board.active.is_empty() {
         v.detail = vec![if board.notice.is_empty() {
             "The Den has nothing posted for you.".into()
@@ -2767,31 +2627,20 @@ pub(crate) fn bounty_view(board: &BountyData) -> CounterView {
         .enumerate()
         .map(|(i, b)| {
             let done = b.state == "completed";
-            let row = CounterRow::new(
-                (i + 1).to_string(),
-                format!("{}{}", b.mark_name, if done { " - CLAIM" } else { "" }),
-            );
-            if done {
-                row
-            } else {
-                row.dim()
-            }
+            let mut row = CounterRow::new((i + 1).to_string(), b.mark_name.clone())
+                .of(Art::Boss(b.boss_kind.clone()))
+                .cursor(i == 0)
+                .tagged(if done { "CLAIM" } else { "" })
+                .saying(vec![b.where_to_look.clone()])
+                .committed_by(if done { "Claim" } else { "" });
+            row.shape = Shape::Notice;
+            row.pays = paid_in(b.reward_chits, &b.reward_material, b.reward_material_qty, b.reward_gear);
+            row
         })
         .collect();
-    let head = board.active.first();
-    if let Some(b) = head {
-        v.detail = vec![
-            b.where_to_look.clone(),
-            format!("Pays {}c and {} rank XP", b.reward_chits, b.reward_rank_xp),
-        ];
-    }
     if !board.notice.is_empty() {
         v.detail.push(board.notice.clone());
     }
-    v.detail.push(format!(
-        "Hunter rank {} - {}. {} XP to the next.",
-        board.rank, board.rank_title, board.rank_xp_to_next
-    ));
     v
 }
 
@@ -2961,20 +2810,12 @@ fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, ac
 pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView {
     let mut v = CounterView {
         title: "The Forge & Alembic".into(),
-        subtitle: "brew, smelt, forge, mend".into(),
-        // Legends, not tabs: all three sections are in `main` at once, so there is nothing
-        // to turn around to. `UX-12` left these spawned as dead buttons.
-        // The two SIDES are real tabs; the workbench headings beside them stay legends,
-        // because all three of those sections are in `main` at once and there is nothing to
-        // turn around to (`UX-12` left them spawned as dead buttons).
+        keeper: if craft.repair_tab { "npc_master_smith" } else { "npc_alembic_keeper" },
+        purse: Some(inv.chits),
         nav: vec![
-            CounterTab::tab("Workshop", !craft.repair_tab, "workshop"),
+            CounterTab::tab("Make", !craft.repair_tab, "workshop"),
             CounterTab::tab("Repair", craft.repair_tab, "repair_tab"),
-            CounterTab::legend("Recipes  up/down", false),
-            CounterTab::legend("Anvil  S C F", false),
-            CounterTab::legend("Bench  left/right R", false),
         ],
-        footer: vec!["ENTER craft   [E]/[ESC] leave".into()],
         ..default()
     };
     if !craft.loaded {
@@ -2982,204 +2823,106 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
         return v;
     }
     if craft.repair_tab {
-        repair_side(&mut v, craft, inv);
+        repair_side(&mut v, inv);
         return v;
     }
-    let held = |kind: &str| -> i32 {
-        inv.materials.iter().find(|(k, _)| k == kind).map_or(0, |(_, q)| *q)
-    };
     if craft.recipes.is_empty() {
         v.detail = vec!["No recipes known.".into()];
     }
     for (i, r) in craft.recipes.iter().enumerate() {
-        let short = r.inputs.iter().any(|(kind, need)| held(kind) < *need);
-        let gate = if !r.craftable {
-            format!("  (needs {} {})", r.skill, r.required_level)
-        } else if short {
-            "  (short)".to_string()
-        } else {
-            String::new()
-        };
         let output = meld_proto::consumables::recipe(&r.recipe)
             .map_or_else(|| r.recipe.clone(), |d| d.output.to_string());
-        // What the thing you are about to MAKE does. A recipe row named its inputs and its
-        // skill and never once said what came out of it, so the book read as a list of costs.
-        let mut describe = vec![format!("Makes {} x{}.", crate::icons::display_name(&output), r.output_quantity)];
-        if let Some(def) = meld_proto::consumables::consumable(&output) {
-            describe.push(def.description.to_string());
-        }
-        describe.push(format!("{} line.", r.skill));
-        for (kind, need) in &r.inputs {
-            describe.push(format!(
-                "  {}/{need} {}",
-                held(kind),
-                crate::icons::display_name(kind)
-            ));
-        }
-        if !r.craftable {
-            describe.push(format!("Locked until {} {}.", r.skill, r.required_level));
+        let what = match meld_proto::consumables::consumable(&output) {
+            Some(def) => def.description.to_string(),
+            None => material_blurb(&output),
+        };
+        let mut row = CounterRow::new("", r.name.clone())
+            .tile()
+            .item(output)
+            .cursor(i == craft.cursor)
+            .under((i == 0).then(|| ("Recipes".to_string(), None)))
+            .saying(vec![what])
+            // One batch at a time, and a confirm in front of it.
+            .committed_by(if r.skill == "forging" { "Forge" } else { "Brew" });
+        row.count = r.output_quantity;
+        row.needs = r.inputs.iter().map(|(kind, need)| (kind.clone(), held(inv, kind), *need)).collect();
+        let short = row.needs.iter().any(|(_, have, need)| have < need);
+        v.rows.push(if !r.craftable {
+            row.lock = Some(r.required_level);
+            row.dim(format!("needs {} {}", r.skill, r.required_level))
         } else if short {
-            describe.push("You are short of a material.".into());
-        }
-        let row = CounterRow::new(
-            String::new(),
-            format!("{} x{}{gate}", r.name, r.output_quantity),
-        )
-        .cursor(i == craft.cursor)
-        .of(output)
-        .saying(describe)
-        // One batch at a time, and a confirm in front of it: forging used to fire on the
-        // press and spend the materials before the player had read the row.
-        .committed_by(if r.skill == "forging" { "Forge" } else { "Brew" });
-        v.rows.push(if r.craftable && !short { row } else { row.dim() });
+            row.dim("short of a material")
+        } else {
+            row
+        });
     }
     let stock = best_stock(inv, meld_proto::materials::MaterialClass::Refined);
     let trophy = best_stock(inv, meld_proto::materials::MaterialClass::Trophy);
-    let anvil = stock.as_deref().unwrap_or("nothing refined");
-    let quench = if craft.catalyze { "on" } else { "off" };
+    let slot = FORGE_SLOTS[craft.slot];
+    let slot_words = slot.replace('_', " ");
     v.rows.push(
-        CounterRow::new("S", format!("slot: {}", FORGE_SLOTS[craft.slot])).flipping("slot"),
+        CounterRow::new("S", format!("Making: {slot_words}"))
+            .item(slot)
+            .under(Some(("Anvil".to_string(), Some(Art::Item("hammer".into())))))
+            .tagged("change")
+            .flipping("slot"),
     );
-    // On the LABEL, not in a description: a switch acts on the press, so its detail column
-    // is never drawn and anything written there would be text no player can reach.
-    v.rows.push(
-        CounterRow::new(
-            "C",
-            match (craft.catalyze, &trophy) {
-                (true, Some(t)) => {
-                    format!("quench: on - {}", crate::icons::display_name(t))
-                }
-                (true, None) => "quench: on - no trophy in the Vault".to_string(),
-                (false, _) => format!("quench: {quench}"),
-            },
-        )
-        .flipping("quench"),
-    );
-    // ⚠️ **THE ANVIL USED TO READ AS LIVE WITH NOTHING ON IT.** The row was always
-    // `enabled`, so an empty Vault got a bright `[F] forge from nothing refined` and a
-    // Forge button, and the only way to learn it could not work was to press it and read
-    // the refusal. That is the shop's `(short)` rule applied one counter over: a cost you
-    // cannot meet is a DECISION, and a control that cannot act must say so before it is
-    // pressed. The refusal in `run_craft_action` stays — it is what answers the keyboard,
-    // which has no greying to protect it — and the server still prices everything.
-    let short = match (&stock, craft.catalyze, &trophy) {
-        (None, _, _) => Some("the anvil needs refined stock - smelt an ore first"),
-        (Some(_), true, None) => Some("a quench needs a trophy - take the quench off, or fell something"),
-        _ => None,
+    // On the NAME, not in a description: a switch acts on the press, so its detail is never
+    // drawn and anything written there is text no player can reach.
+    let quench = match (craft.catalyze, &trophy) {
+        (true, Some(t)) => CounterRow::new("C", format!("Quench in {}", crate::icons::display_name(t))).item(t),
+        (true, None) => CounterRow::new("C", "Quench: no trophy in the Vault").item("stag_antler"),
+        (false, _) => CounterRow::new("C", "Quench").item("stag_antler"),
     };
-    let forge = CounterRow::new(
-        "F",
-        match short {
-            Some(_) => format!("forge from {anvil}   (short)"),
-            None => format!("forge from {anvil}"),
-        },
-    )
-    .of(anvil)
-    // No magnitudes: the costs are `[forge]` tunables and the client has no
-    // balance.toml, so the server prices it and answers in its own words.
-    .saying({
-        let mut lines = vec![
-            format!("Forge a {} from refined stock.", FORGE_SLOTS[craft.slot]),
-            format!("The anvil would take {anvil}."),
-            "Spends stock and chits; the Forging skill sets the tier.".into(),
-        ];
-        if let Some(why) = short {
-            lines.push(why.to_string());
-        }
-        lines
-    })
-    .committed_by("Forge")
-    .doing("forge");
-    v.rows.push(if short.is_some() { forge.dim() } else { forge });
-    // The bench is a ROW PER SERVICE, not one line advertising four keys. It read as a
-    // status line because it WAS one, lifted from the field forge's strip — where the
-    // player has no rows to tap — and pasted into a column, which left the smith's two
-    // services reachable by keyboard alone.
-    match bench_gear(craft, inv) {
-        None => v.rows
-            .push(CounterRow::new("left/right", "bench: nothing in the Vault to work on").dim()),
-        Some(g) => {
-            let ins = meld_proto::enums::Insurance::from_wire(&g.insurance);
-            v.rows.push(
-                CounterRow::new(
-                    "left/right",
-                    format!(
-                        "bench: {} T{} {}  ({}/{} dur, {} affix)",
-                        g.name,
-                        g.tier,
-                        ins.map(|i| i.label()).unwrap_or("?"),
-                        g.max_durability,
-                        g.base_max_durability,
-                        g.affixes.len(),
-                    ),
-                )
-                // Keyed by SLOT like every other gear row: the icon table answers for a
-                // kind, and a piece's rolled NAME is not one.
-                .of(g.slot.clone())
-                .flipping("bench_next"),
-            );
-            let (rerollable, repairable) = bench_services(g);
-            if rerollable {
-                // Same rule as the anvil: a reroll with no refined stock in the Vault is
-                // refused by `run_craft_action` before it ever reaches the wire, so the row
-                // says so instead of looking live and then apologising.
-                let have = stock.is_some();
-                let row = CounterRow::new(
-                    "R",
-                    match have {
-                        true => format!("reroll ({} stock)", g.reroll_cost),
-                        false => format!("reroll ({} stock)   (short)", g.reroll_cost),
-                    },
-                )
-                .saying({
-                    let mut lines = vec![
-                        "Another draw on this piece's affixes.".into(),
-                        format!("Spends {} refined stock.", g.reroll_cost),
-                    ];
-                    if !have {
-                        lines.push("Nothing refined in the Vault - smelt an ore first.".into());
-                    }
-                    lines
-                })
-                .committed_by("Reroll")
-                .doing("reroll");
-                v.rows.push(if have { row } else { row.dim() });
-            }
-            if repairable {
-                v.rows.push(
-                    CounterRow::new("P", "repair".to_string())
-                        .saying(vec!["Buy back the durability a death chewed off.".into()])
-                        .committed_by("Repair")
-                        .doing("repair"),
-                );
-            }
-            if !rerollable && !repairable {
-                v.rows.push(CounterRow::new("", "nothing a smith can do with this").dim());
-            }
-        }
+    v.rows.push(quench.tagged(if craft.catalyze { "on" } else { "off" }).flipping("quench"));
+    // A control that cannot act says so before it is pressed.
+    let short = match (&stock, craft.catalyze, &trophy) {
+        (None, _, _) => "nothing refined - smelt an ore first",
+        (Some(_), true, None) => "a quench needs a trophy",
+        _ => "",
+    };
+    // No magnitudes: the costs are `[forge]` tunables and the client has no balance.toml.
+    let forge = CounterRow::new("F", format!("Forge the {slot_words}"))
+        .item(stock.as_deref().unwrap_or("dune_ingot"))
+        .tagged(stock.as_deref().map(crate::icons::display_name).unwrap_or_default())
+        .saying(vec!["Spends stock and chits. Your Forging sets the tier.".into()])
+        .committed_by("Forge")
+        .doing("forge");
+    v.rows.push(if short.is_empty() { forge } else { forge.dim(short) });
+    let bench = Some(("Bench".to_string(), Some(Art::Npc("npc_master_smith"))));
+    let Some(g) = bench_gear(craft, inv) else {
+        v.rows.push(CounterRow::new("left/right", "Bench").under(bench).dim("nothing in the Vault to work on"));
+        return v;
+    };
+    let tier = meld_proto::enums::Insurance::from_wire(&g.insurance).map(|i| i.label()).unwrap_or("?");
+    let mut piece = CounterRow::new("left/right", format!("{}, {tier}", g.name))
+        .item(crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight))
+        .under(bench)
+        .tagged("change")
+        .flipping("bench_next");
+    piece.wear = Some((g.max_durability, g.base_max_durability));
+    v.rows.push(piece);
+    let (rerollable, repairable) = bench_services(g);
+    if rerollable {
+        let row = CounterRow::new("R", "Reroll")
+            .item(stock.as_deref().unwrap_or("dune_ingot"))
+            .tagged(format!("{} stock", g.reroll_cost))
+            .saying(vec!["Another draw on this piece's affixes.".into()])
+            .committed_by("Reroll")
+            .doing("reroll");
+        v.rows.push(if stock.is_some() { row } else { row.dim("nothing refined - smelt an ore first") });
     }
-    // The detail column belongs to whatever the cursor is on: which materials, how many of
-    // each are already in the Vault, and what comes out. "1/2 dune_iron" is the whole
-    // answer to "why is this row greyed out", and it needs room a status line never had.
-    match craft.recipes.get(craft.cursor) {
-        Some(r) => {
-            v.detail.push(r.name.clone());
-            v.detail.push(format!("Makes {} — {} line", r.output_quantity, r.skill));
-            for (kind, need) in &r.inputs {
-                v.detail.push(format!(
-                    "  {}/{need} {}",
-                    held(kind),
-                    crate::icons::display_name(kind)
-                ));
-            }
-            if !r.craftable {
-                v.detail.push(format!("Locked until {} {}.", r.skill, r.required_level));
-            }
-        }
-        None => v.detail.push(format!("{} chits", inv.chits)),
+    if repairable {
+        v.rows.push(
+            CounterRow::new("P", "Repair")
+                .item("hammer")
+                .saying(vec!["Buy back the durability a death chewed off.".into()])
+                .committed_by("Repair")
+                .doing("repair"),
+        );
     }
-    if !craft.last.is_empty() {
-        v.detail.push(craft.last.clone());
+    if !rerollable && !repairable {
+        v.rows.push(CounterRow::new("", "Nothing a smith can do with this").dim("it burns on the way home"));
     }
     v
 }
@@ -3215,50 +2958,26 @@ pub(crate) fn bench_services(g: &GearLine) -> (bool, bool) {
 /// the press. That is the counter's own rule and it is the right one here: a repair's cost
 /// scales with the points missing, so the number the player needs is exactly the one the
 /// detail column shows between the pick and the Confirm.
-fn repair_side(v: &mut CounterView, craft: &CraftData, inv: &InventoryData) {
-    let pieces = repairable_gear(inv);
-    if pieces.is_empty() {
-        v.rows.push(
-            CounterRow::new("", "nothing in the Vault takes a repair").dim(),
-        );
-        v.detail = vec![
-            "A repair buys back the max durability a hero's death chews off.".into(),
-            "Only INSURED gear erodes, so only insured gear can be mended.".into(),
-        ];
-        return;
-    }
-    for g in &pieces {
-        let missing = (g.base_max_durability - g.max_durability).max(0);
-        let row = CounterRow::new(
-            "",
-            format!(
-                "{}  {}/{} dur{}",
-                g.name,
-                g.max_durability.max(0),
-                g.base_max_durability,
-                if g.max_durability <= 0 { "   BROKEN" } else { "" },
-            ),
-        )
-        .of(g.slot.clone())
-        .saying(vec![
-            format!("Tier {} {}.", g.tier, g.slot.replace('_', " ")),
-            format!("{missing} points of max durability missing."),
-            if g.max_durability <= 0 {
-                "Broken: it cannot be worn until it is mended.".into()
+fn repair_side(v: &mut CounterView, inv: &InventoryData) {
+    for (i, g) in repairable_gear(inv).iter().enumerate() {
+        let mut row = CounterRow::new("", g.name.clone())
+            .item(crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight))
+            .cursor(i == 0)
+            .tagged(if g.max_durability <= 0 {
+                "BROKEN".to_string()
             } else {
-                "Mending buys back what a death chewed off.".into()
-            },
-        ])
-        .committed_by("Repair")
-        .doing("repair_one");
-        // Nothing to buy back is not a refusal worth hiding — the row stays readable and
-        // only the commit stands down, the same as every other short row on this counter.
-        v.rows.push(if missing > 0 { row } else { row.dim() });
+                format!("{}/{}", g.max_durability, g.base_max_durability)
+            })
+            .committed_by("Repair")
+            .doing("repair_one");
+        row.wear = Some((g.max_durability, g.base_max_durability));
+        row.sub = format!("tier {}", g.tier);
+        // Nothing to buy back: the row stays readable and only the commit stands down.
+        v.rows.push(if g.base_max_durability > g.max_durability { row } else { row.dim("good as new") });
     }
-    if v.detail.is_empty() {
-        v.detail = vec![format!("{} piece(s) a smith can mend.", pieces.len())];
+    if v.rows.is_empty() {
+        v.detail = vec!["Nothing in the Vault takes a repair. Only insured gear wears down.".into()];
     }
-    let _ = craft;
 }
 
 /// The Vault pieces a repair can be spent on, worst first.
@@ -3437,11 +3156,7 @@ mod shop_tests {
         assert_eq!(row.verb, "Sell");
         assert_eq!(row.max_qty, 7, "you can sell what you hold");
         assert_eq!(row.unit_price, 4);
-        assert!(
-            row.describe.iter().any(|l| l.contains("You hold 7")),
-            "a sell row should say what you have: {:?}",
-            row.describe
-        );
+        assert_eq!(row.count, 7, "a sell row should show what you have");
     }
 
     /// The amount is held inside 1..=max however hard the stepper is pressed — a zero or a
@@ -3490,8 +3205,8 @@ mod shop_tests {
         };
         let v = wall_view(&board);
         assert_eq!(v.nav.iter().filter(|t| t.action.is_some()).count(), 4);
-        assert!(v.rows[0].label.contains("mara - floor 4 in"), "{}", v.rows[0].label);
-        assert!(v.rows[0].label.ends_with("(group of 2)"), "{}", v.rows[0].label);
+        assert!(v.rows[0].sub.contains("floor 4 in"), "{}", v.rows[0].sub);
+        assert!(v.rows[0].sub.contains("group of 2"), "{}", v.rows[0].sub);
         assert!(v.detail.iter().any(|l| l.starts_with("You have not cleared a floor")));
         board.tab = 3;
         let v = wall_view(&board);
@@ -3525,7 +3240,10 @@ mod shop_tests {
         ] {
             assert!(!v.title.is_empty(), "{name} has no title");
             assert!(!v.nav.is_empty(), "{name} has an empty nav column");
-            assert!(!v.detail.is_empty(), "{name} has an empty detail column");
+            assert!(
+                crate::counter_panel::focus(&v, &CounterPick::default()).is_some() || !v.detail.is_empty(),
+                "{name} has an empty detail column"
+            );
             // Exactly one nav chip reads as selected, or the column stops saying where
             // you are — which is the other half of its job.
             assert_eq!(
@@ -3674,7 +3392,7 @@ mod shop_tests {
         let order = repairable_gear(&inv);
         assert_eq!(order[0].name, "Wrecked", "the most damaged piece was not first");
         // …and the durability is on the row, which is the whole question being asked.
-        assert!(text.contains("0/40") && text.contains("38/40"), "{text}");
+        assert!(text.contains("38/40"), "{text}");
         assert!(text.contains("BROKEN"), "a broken piece did not say so: {text}");
     }
 
@@ -3695,7 +3413,7 @@ mod shop_tests {
                 assert!(
                     !r.countable && r.unit_price == 0,
                     "{name}'s '{}' is priced, so the stepper has to learn about this counter",
-                    r.label
+                    r.name
                 );
             }
         }
@@ -3715,11 +3433,11 @@ mod shop_tests {
         inv.chits = 30;
         let text = shop_view(&shop, &inv, false).flat();
         assert!(text.contains("The Apothecary"), "{text}");
-        assert!(text.contains("[1] Bloom Salve 25c"), "{text}");
+        assert!(text.contains("[1] Bloom Salve |  |  25c"), "{text}");
         // 30 chits buys the salve but not the portal, and the row says so BEFORE the
         // player spends a keypress on it.
-        assert!(!text.contains("Bloom Salve 25c (short)"), "{text}");
-        assert!(text.contains("Town Portal 60c (short)"), "{text}");
+        assert!(!text.contains("Bloom Salve |  |  25c (dim"), "{text}");
+        assert!(text.contains("Town Portal |  |  60c (dim: 30 chits short)"), "{text}");
         assert!(text.contains("30 chits"), "{text}");
     }
 
@@ -3756,7 +3474,7 @@ mod shop_tests {
         let text = craft_view(&craft, &inv).flat();
         // Have/need per input is the whole answer to "what am I missing".
         assert!(text.contains("1/2 Bloom Herb"), "{text}");
-        assert!(text.contains("(short)"), "{text}");
+        assert!(text.contains("short of a material"), "{text}");
         // A locked row names the level rather than just refusing later.
         assert!(text.contains("needs alchemy 9"), "{text}");
         // The cursor is visible, and moves.
@@ -3770,9 +3488,9 @@ mod shop_tests {
         inv.materials = vec![("bloom_herb".to_string(), 5)];
         let view = craft_view(&craft, &inv);
         assert!(view.flat().contains("5/2 Bloom Herb"), "{}", view.flat());
-        let salve = view.rows.iter().find(|r| r.label.starts_with("Bloom Salve")).unwrap();
+        let salve = view.rows.iter().find(|r| r.name.starts_with("Bloom Salve")).unwrap();
         assert!(salve.enabled, "a stocked, unlocked recipe is not greyed: {salve:?}");
-        assert!(!salve.label.contains("(short)"), "{salve:?}");
+        assert!(salve.blocked.is_empty(), "{salve:?}");
     }
 
     // The anvil spends the best refined stock in the Vault rather than making anyone
@@ -3800,9 +3518,9 @@ mod shop_tests {
         };
         let text = craft_view(&craft, &inv).flat();
         assert!(text.contains("nothing refined"), "the anvil should say it is empty: {text}");
-        assert!(text.contains("[F] forge from"), "{text}");
-        assert!(text.contains("[S] slot: main_hand"), "{text}");
-        assert!(text.contains("[C] quench: off"), "{text}");
+        assert!(text.contains("[F] Forge the main hand"), "{text}");
+        assert!(text.contains("[S] Making: main hand"), "{text}");
+        assert!(text.contains("[C] Quench |  | off"), "{text}");
     }
 
     // Selling is the same counter turned around: only what you HOLD and it WANTS, the
@@ -3841,17 +3559,17 @@ mod shop_tests {
         let text = shop_view(&shop, &inv, true).flat();
         assert!(text.contains("The Broker"), "{text}");
         // Richest first, with the stack you hold and the price each.
-        assert!(text.contains("[1] Bog Ichor x2 @66c"), "{text}");
-        assert!(text.contains("[2] Bloom Herb x4 @5c"), "{text}");
+        assert!(text.contains("[1] Bog Ichor |  |  66c x2"), "{text}");
+        assert!(text.contains("[2] Bloom Herb |  |  5c x4"), "{text}");
         // A price for something you do not carry is noise.
         assert!(!text.to_lowercase().contains("mystery"), "{text}");
         // And the way back is on the row.
-        assert!(text.contains("[B] buy instead"), "{text}");
+        assert!(text.contains("  Buy"), "{text}");
         assert!(sellable(&shop, &inv).len() == 2);
 
         // The buy side advertises the other half too.
         shop.items = vec![line("bloom_salve", "Bloom Salve", 25)];
-        assert!(shop_view(&shop, &inv, false).flat().contains("[B] sell"));
+        assert!(shop_view(&shop, &inv, false).flat().contains("  Sell"));
     }
 
     fn bench_piece(id: &str, name: &str, dur: i32, base: i32) -> GearLine {
@@ -3905,12 +3623,12 @@ mod shop_tests {
         let text = craft_view(&craft, &inv).flat();
         // Both services are advertised, and the piece's state is the reason to use them.
         assert!(text.contains("Worn Warblade"), "{text}");
-        assert!(text.contains("6/10 dur"), "{text}");
-        assert!(text.contains("[R] reroll"), "{text}");
-        assert!(text.contains("[P] repair"), "{text}");
+        let bench = craft_view(&craft, &inv).rows.into_iter().find(|r| r.key == "left/right").unwrap();
+        assert_eq!(bench.wear, Some((6, 10)));
+        assert!(text.contains("[P] Repair"), "{text}");
         // The reroll names the stock it eats, which is the server's number for THIS
         // piece's tier — a deep item costs more to re-draw than a starter blade.
-        assert!(text.contains("[R] reroll (5 stock)"), "{text}");
+        assert!(text.contains("[R] Reroll |  | 5 stock"), "{text}");
 
         // The cursor is taken modulo the Vault, so a stale index left by a smaller
         // Vault (a piece sold, or lost on a death) can never index out of range.
@@ -3946,7 +3664,7 @@ mod shop_tests {
                 assert!(
                     r.action.is_some() || !r.enabled,
                     "row {i} ({:?}) is pressable and resolves to nothing",
-                    r.label
+                    r.name
                 );
             }
         }
@@ -4029,12 +3747,7 @@ mod shop_tests {
         for key in ["F", "R"] {
             let row = by_key(&empty, key);
             assert!(!row.enabled, "[{key}] reads as live with nothing to work from");
-            assert!(row.label.contains("(short)"), "[{key}] is grey and will not say why: {}", row.label);
-            assert!(
-                row.describe.iter().any(|l| l.contains("smelt an ore")),
-                "[{key}] does not say what would fix it: {:?}",
-                row.describe
-            );
+            assert!(row.blocked.contains("smelt an ore"), "[{key}] does not say what would fix it: {}", row.blocked);
             // A dim row is still readable — that is the whole reason it is a row.
             assert!(row.action.is_some(), "[{key}] stopped naming its own action");
         }
@@ -4058,11 +3771,7 @@ mod shop_tests {
             .find(|r| r.key == "F")
             .expect("the forge has no [F] row");
         assert!(!row.enabled, "the anvil reads as live with a quench it cannot pour");
-        assert!(
-            row.describe.iter().any(|l| l.contains("quench needs a trophy")),
-            "{:?}",
-            row.describe
-        );
+        assert!(row.blocked.contains("quench needs a trophy"), "{}", row.blocked);
     }
 
     // A smith's two services do not apply to every tier, and a key that is certain to
@@ -4080,22 +3789,22 @@ mod shop_tests {
         };
         let insured = rows(&inv);
         assert!(insured.contains("Insured"), "{insured}");
-        assert!(insured.contains("[R] reroll (7 stock)"), "{insured}");
-        assert!(insured.contains("[P] repair"), "{insured}");
+        assert!(insured.contains("[R] Reroll |  | 7 stock"), "{insured}");
+        assert!(insured.contains("[P] Repair"), "{insured}");
 
         // Standard never degrades, so there is nothing to mend — but it is yours, so
         // it is worth re-drawing.
         inv.gear = vec![bench_piece_of("standard", 0, "g", "Issued Blade", 20, 20)];
         let standard = rows(&inv);
-        assert!(standard.contains("[R] reroll (3 stock)"), "{standard}");
-        assert!(!standard.contains("[P] repair"), "{standard}");
+        assert!(standard.contains("[R] Reroll |  | 3 stock"), "{standard}");
+        assert!(!standard.contains("[P] Repair"), "{standard}");
 
         // Ephemeral burns on the walk home: neither service is worth a chit.
         inv.gear = vec![bench_piece_of("ephemeral", 4, "g", "Cinderglass Edge", 30, 30)];
         let ephemeral = rows(&inv);
-        assert!(!ephemeral.contains("[R] reroll"), "{ephemeral}");
-        assert!(!ephemeral.contains("[P] repair"), "{ephemeral}");
-        assert!(ephemeral.contains("nothing a smith can do"), "{ephemeral}");
+        assert!(!ephemeral.contains("[R] Reroll"), "{ephemeral}");
+        assert!(!ephemeral.contains("[P] Repair"), "{ephemeral}");
+        assert!(ephemeral.contains("Nothing a smith can do"), "{ephemeral}");
 
         // And the one rule both surfaces ask, directly: the field forge builds its own
         // strip and must offer the same two services on the same tiers.
@@ -4129,14 +3838,16 @@ mod shop_tests {
         // never moves when the shelf is short.
         assert!(text.contains("[1] Bloom Salve"), "{text}");
         assert!(text.contains("[5] Issued Warblade"), "{text}");
+        // Pressing the row buys the piece drawn on it, though only one supply stands before it.
+        let row = shop_view(&shop, &inv, false).rows.iter().position(|r| r.name == "Issued Warblade").unwrap();
+        assert_eq!(gear_on_row(&shop, row).map(|g| g.name.as_str()), Some("Issued Warblade"));
         // What the piece DOES is on the row — a price with no stat is not a decision.
         assert!(text.contains("+3 atk"), "{text}");
-        assert!(text.contains("Requisition"), "{text}");
-        assert!(!text.contains("Warblade +3 atk 220c (short)"), "300 chits covers it: {text}");
+        assert!(!text.contains("220c (dim"), "300 chits covers it: {text}");
 
         // …and when it does not, the row says so before a keypress is spent.
         inv.chits = 10;
-        assert!(shop_view(&shop, &inv, false).flat().contains("220c (short)"));
+        assert!(shop_view(&shop, &inv, false).flat().contains("220c (dim: 210 chits short)"));
     }
 }
 
@@ -4267,11 +3978,6 @@ pub(crate) fn fieldable_classes(unlocks: &UnlocksRes) -> Vec<&'static str> {
     out
 }
 
-
-/// Marks the Drill Yard panel root, so it can be despawned when the yard closes.
-#[derive(Component)]
-pub(crate) struct PartyPanelRoot;
-
 /// A clickable party slot (index) in the Drill Yard.
 #[derive(Component)]
 pub(crate) struct PartySlotButton(pub usize);
@@ -4309,650 +4015,21 @@ pub(crate) struct LoadoutSaveButton;
 #[derive(Component)]
 pub(crate) struct LoadoutNameText;
 
-/// The label inside a slot button (kept in sync by [`party_panel_refresh`]).
-#[derive(Component)]
-pub(crate) struct PartySlotLabel(pub usize);
-
-/// The portrait on a party slot card.
-#[derive(Component)]
-pub(crate) struct PartySlotSprite(pub usize);
-
 /// A slot card's hero name — the editable one, not the class.
 #[derive(Component)]
 pub(crate) struct PartySlotHeroName(pub usize);
 
-/// The portrait on a palette class card.
-#[derive(Component)]
-pub(crate) struct PartyClassSprite(pub &'static str);
-
-/// The detail panel's parts, filled from [`CityUi::yard_focus`].
-#[derive(Component)]
-pub(crate) struct YardDetailSprite;
-#[derive(Component)]
-pub(crate) struct YardDetailName;
-#[derive(Component)]
-pub(crate) struct YardDetailRole;
-#[derive(Component)]
-pub(crate) struct YardDetailKit;
-
-/// One segment of one 0..5 stat bar in the detail panel.
-#[derive(Component)]
-pub(crate) struct YardStatFill {
-    pub stat: u8,
-    pub seg: u8,
-}
-
-/// Click to start renaming the hero in this slot. It carries the slot rather than acting
-/// on the cursor: with the class palette behind a modal, "click the hero then click
-/// Rename" would mean opening the picker and cancelling out of it to rename anybody.
+/// Click to start renaming the hero in this slot.
 #[derive(Component)]
 pub(crate) struct YardRenameButton(pub usize);
 
 #[derive(Component)]
 pub(crate) struct YardGearButton(pub usize);
 
-/// The party column's status line — what to do, or what the rename you are in the middle
-/// of expects next.
-#[derive(Component)]
-pub(crate) struct YardRenameText;
-
 /// The heading over the name field, which says whether the field is naming the next SAVE
 /// or renaming a party you already have.
 #[derive(Component)]
 pub(crate) struct LoadoutNameLabel;
-
-/// Marks the class picker's root, so it can be despawned when the picker closes.
-#[derive(Component)]
-pub(crate) struct PartyPickerRoot;
-
-/// Dismiss the class picker without choosing.
-#[derive(Component)]
-pub(crate) struct PartyPickerCancel;
-
-/// One framed card: a portrait over a label, optionally with a second line under it.
-/// Shared by the four party slots and the class palette, so a hero you have and a
-/// class you could field are literally the same object at two sizes.
-#[allow(clippy::too_many_arguments)]
-const CARD_CLASS_INK: Color = Color::srgb(0.6, 0.65, 0.8);
-
-fn yard_card(
-    parent: &mut ChildSpawnerCommands,
-    sprite: Handle<Image>,
-    label: &str,
-    sub: &str,
-    w: f32,
-    tags: impl Bundle,
-    sprite_tag: impl Bundle,
-    label_tag: impl Bundle,
-    sub_tag: impl Bundle,
-) {
-    parent
-        .spawn((
-            Button,
-            tags,
-            Node {
-                border_radius: BorderRadius::all(Val::Px(10.0)),
-                width: Val::Px(w),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(3.0),
-                padding: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                ..default()
-            },
-            BorderColor::all(glass::EDGE),
-            BackgroundColor(glass::GLASS_DEEP),
-        ))
-        .with_children(|c| {
-            c.spawn((
-                ImageNode::new(sprite),
-                sprite_tag,
-                Node { width: Val::Px(w * 0.86), height: Val::Px(w * 0.86), ..default() },
-            ));
-            c.spawn((
-                Text::new(label.to_string()),
-                label_tag,
-                TextFont { font_size: FontSize::Px(17.0), ..default() },
-                TextColor(Color::srgb(0.92, 0.94, 1.0)),
-            ));
-            c.spawn((
-                Text::new(sub.to_string()),
-                sub_tag,
-                TextFont { font_size: FontSize::Px(13.0), ..default() },
-                TextColor(CARD_CLASS_INK),
-            ));
-        });
-}
-
-/// Build (or tear down) the Drill Yard's party panel as `city.party_open` flips.
-///
-/// Spawned rather than drawn into the shared HUD line so the slots and classes are
-/// real buttons — mustering a party is pointing at heroes, not memorising [1]-[4].
-///
-/// **THE PARTY IS THE MAIN COLUMN, AND THE ROSTER IS A DIALOG.** The first cut put the
-/// four heroes in the 1/6 nav and the whole class palette in `main`, which had it exactly
-/// backwards: the thing this screen is *about* is the party you are taking down, and it
-/// was the smallest thing on it — four 38px portraits in a sixth of the window — while
-/// ten classes you are not currently choosing between took half. Now `main` holds four
-/// big cards and picking a class is a modal you open by clicking the hero it is for, so
-/// the palette costs nothing until you actually want it. The saved parties move into the
-/// nav, which is what a nav is for everywhere else in this game: a list you scroll.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn party_panel(
-    mut commands: Commands,
-    mut city: ResMut<CityUi>,
-    unlocks: Res<UnlocksRes>,
-    session: Res<Session>,
-    hero_names: Res<AccountHeroNames>,
-    wa: Option<Res<WorldAssets>>,
-    loadouts: Res<LoadoutData>,
-    existing: Query<Entity, With<PartyPanelRoot>>,
-    mut was_open: Local<bool>,
-    mut shown: Local<(usize, usize, i64)>,
-) {
-    // Rebuild when the yard opens/closes OR when the saved list changes, so a save or
-    // delete is reflected without closing and reopening the panel.
-    //
-    // The unlock set is in that signature too, because the panel can OPEN before it
-    // has arrived: `prompt_party_if_unset` fires as soon as the hero roster loads,
-    // and a palette built a moment earlier would offer the Explorer alone and keep
-    // offering it for as long as the panel stayed up — a player looking straight at
-    // a class they own and cannot pick.
-    // Keyed on the NAMES rather than the count, because the two edits that do not change
-    // the count are exactly the two that looked broken: saving over an existing name, and
-    // renaming one. Both left `len()` identical, so the panel never rebuilt and the player
-    // watched a list that had already changed underneath them do nothing.
-    let names: i64 = loadouts.list.iter().fold(0i64, |acc, l| {
-        // Order-sensitive so a re-ordered list rebuilds too (the server returns
-        // newest-touched first, so a save bumps a row up).
-        l.name.bytes().fold(acc.rotate_left(7), |h, c| h.wrapping_mul(31) ^ i64::from(c))
-    });
-    let sig = (loadouts.list.len(), unlocks.owned.len(), unlocks.party_slots as i64 ^ names);
-    if city.party_open == *was_open && (!city.party_open || sig == *shown) {
-        return;
-    }
-    // Opening or closing the yard ends any name edit in progress, HERE rather than at the
-    // five places that write `party_open`: the panel owns the field, so a new way in or out
-    // of the yard cannot leave a rename armed at a party the player is no longer looking
-    // at. Same rule the picker's own panel states one system down.
-    if city.party_open != *was_open {
-        city.loadout_rename = None;
-        city.loadout_name.clear();
-    }
-    *was_open = city.party_open;
-    *shown = sig;
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-    if !city.party_open {
-        return;
-    }
-    let slots = (unlocks.party_slots.max(1) as usize).min(4);
-    let sprite = |key: &str| -> Handle<Image> {
-        wa.as_ref().map(|w| w.class_portrait(key)).unwrap_or_default()
-    };
-    let focus = class_info(if city.yard_focus.is_empty() {
-        session.party.first().map(|s| s.as_str()).unwrap_or("explorer")
-    } else {
-        city.yard_focus.as_str()
-    });
-    // ⚠️ **THE THREE-COLUMN CONVENTION, BECAUSE THIS PANEL WAS CONTENT-SIZED.** Every
-    // element sat in one centred auto-width column, so the whole screen re-measured every
-    // time the detail text changed — and the detail text changes on hover. Picking a class
-    // moved the classes. `glass::columns()` is fixed fractions of the WINDOW, and every
-    // column's slot is spawned whether or not it has anything in it, so nothing here can
-    // shift sideways again.
-    //
-    // nav = the parties you have saved, a list you scroll.
-    // main = the party you are taking down, four cards you can actually see.
-    // detail = what the class you are looking at IS.
-    commands
-        .spawn((
-            PartyPanelRoot,
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: Val::Px(10.0),
-                ..default()
-            },
-            BackgroundColor(glass::SCRIM),
-        ))
-        .with_children(|p| {
-            p.spawn((
-                Text::new("THE DRILL YARD"),
-                TextFont { font_size: FontSize::Px(30.0), ..default() },
-                TextColor(glass::TITLE),
-            ));
-            // FIXED HEIGHT, because the detail column describes whatever the cursor is on
-            // and the row was as tall as its tallest column: every hover re-measured the row,
-            // and a vertically-centred row moves EVERY column when it does — including the
-            // cards you are pointing at. Reported as the party bouncing around as you
-            // highlight it. Each column scrolls its own overflow instead.
-            p.spawn(glass::columns_fixed(Val::Vh(76.0))).with_children(|cols| {
-                // ── NAV: the parties you have already mustered. A loadout is a thing you
-                // pick off a list, which is what the nav column is everywhere else.
-                cols.spawn(glass::column(glass::COL_NAV)).with_children(|nav| {
-                    nav.spawn(glass::text("SAVED PARTIES", 13.0, glass::DIM));
-                    if loadouts.list.is_empty() {
-                        nav.spawn(glass::text(
-                            "none yet \u{2014} muster one and save it",
-                            12.0,
-                            Color::srgb(0.45, 0.48, 0.58),
-                        ));
-                    }
-                    for l in &loadouts.list {
-                        nav.spawn((
-                            Button,
-                            LoadoutLoadButton(l.name.clone()),
-                            glass::row_chip(false),
-                        ))
-                        .with_children(|b| {
-                            b.spawn(Node {
-                                flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(1.0),
-                                ..default()
-                            })
-                            .with_children(|t| {
-                                t.spawn(glass::text(l.name.clone(), 14.0, glass::TEXT));
-                                let comp = l
-                                    .classes
-                                    .iter()
-                                    .map(|c| class_info(c).name)
-                                    .collect::<Vec<_>>()
-                                    .join(" / ");
-                                t.spawn(glass::text(comp, 11.0, glass::DIM));
-                            });
-                        });
-                        nav.spawn(Node {
-                            flex_direction: FlexDirection::Row,
-                            column_gap: Val::Px(6.0),
-                            margin: UiRect::bottom(Val::Px(4.0)),
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            row.spawn((
-                                Button,
-                                LoadoutRenameButton(l.name.clone()),
-                                glass::chip_sized(false, Val::Px(74.0)),
-                            ))
-                            .with_children(|b| {
-                                b.spawn(glass::text("rename", 12.0, Color::srgb(0.78, 0.82, 0.95)));
-                            });
-                            // Forgetting a saved party is the one irreversible thing on
-                            // this screen, so it lights RED rather than blue.
-                            row.spawn((
-                                Button,
-                                LoadoutDeleteButton(l.name.clone()),
-                                glass::chip_sized_warn(false, Val::Px(34.0)),
-                            ))
-                            .with_children(|b| {
-                                b.spawn(glass::text("x", 13.0, Color::srgb(0.9, 0.6, 0.6)));
-                            });
-                        });
-                    }
-                    nav.spawn(glass::divider());
-                    // The field does two jobs and has to say which one, or "rename" and
-                    // "Save this party" are two buttons pointed at one anonymous box.
-                    nav.spawn((
-                        Text::new("NAME"),
-                        LoadoutNameLabel,
-                        TextFont { font_size: FontSize::Px(12.0), ..default() },
-                        TextColor(glass::DIM),
-                    ));
-                    // A real FIELD: the focused edge every other typable box in the game
-                    // has, and the caret below blinks in it.
-                    //
-                    // ⚠️ **ITS HEIGHT IS FIXED, AND THAT IS THE WHOLE BUG.** The caret is
-                    // "|" for half a cycle and "" for the other half, so an EMPTY field's
-                    // text node had no glyphs at all every other half-second — it collapsed
-                    // to zero height, the box shut around it, and the whole panel re-flowed
-                    // underneath. Reported as the name box opening and closing in time with
-                    // the cursor. A field is a fixed shape whatever is (or is not) in it.
-                    nav.spawn((
-                        Node {
-                            border_radius: BorderRadius::all(Val::Px(5.0)),
-                            width: Val::Percent(100.0),
-                            height: Val::Px(30.0),
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(0.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BorderColor::all(glass::EDGE),
-                        BackgroundColor(glass::GLASS_DEEP),
-                    ))
-                    .with_children(|f| {
-                        f.spawn((
-                            Text::new(String::new()),
-                            LoadoutNameText,
-                            TextFont { font_size: FontSize::Px(13.0), ..default() },
-                            TextColor(glass::TEXT),
-                        ));
-                    });
-                    nav.spawn((Button, LoadoutSaveButton, glass::row_chip(false))).with_children(
-                        |b| {
-                            b.spawn(glass::text("Save this party", 13.0, glass::TEXT));
-                        },
-                    );
-                });
-
-                // ── MAIN: the party itself, big enough to read. A locked slot is DRAWN
-                // rather than omitted, so the roster you are working toward is legible
-                // instead of a list that stops short.
-                cols.spawn(glass::column(glass::COL_MAIN)).with_children(|main| {
-                    main.spawn(glass::text("YOUR PARTY", 13.0, glass::DIM));
-                    main.spawn((
-                        Text::new("Click a hero to choose their class.".to_string()),
-                        YardRenameText,
-                        TextFont { font_size: FontSize::Px(12.0), ..default() },
-                        TextColor(glass::DIM),
-                    ));
-                    main.spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(10.0),
-                        row_gap: Val::Px(10.0),
-                        flex_wrap: FlexWrap::Wrap,
-                        justify_content: JustifyContent::Center,
-                        margin: UiRect::top(Val::Px(6.0)),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        for i in 0..4 {
-                            if i >= slots {
-                                yard_locked_card(row, i);
-                                continue;
-                            }
-                            let cls =
-                                session.party.get(i).cloned().unwrap_or_else(|| "explorer".into());
-                            let name = hero_names
-                                .names
-                                .get(i)
-                                .cloned()
-                                .filter(|n| !n.is_empty())
-                                .unwrap_or_else(|| format!("Hero {}", i + 1));
-                            row.spawn(Node {
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Center,
-                                row_gap: Val::Px(5.0),
-                                ..default()
-                            })
-                            .with_children(|cell| {
-                                yard_card(
-                                    cell,
-                                    sprite(&cls),
-                                    &name,
-                                    class_info(&cls).name,
-                                    SLOT_CARD_W,
-                                    PartySlotButton(i),
-                                    PartySlotSprite(i),
-                                    PartySlotHeroName(i),
-                                    PartySlotLabel(i),
-                                );
-                                cell.spawn((
-                                    Button,
-                                    YardGearButton(i),
-                                    glass::chip_sized(false, Val::Px(SLOT_CARD_W)),
-                                ))
-                                .with_children(|b| {
-                                    b.spawn(glass::text("gear", 12.0, glass::TEXT));
-                                });
-                                cell.spawn((
-                                    Button,
-                                    YardRenameButton(i),
-                                    glass::chip_sized(false, Val::Px(SLOT_CARD_W)),
-                                ))
-                                .with_children(|b| {
-                                    b.spawn(glass::text("rename", 12.0, glass::DIM));
-                                });
-                            });
-                        }
-                    });
-                    main.spawn(glass::text(
-                        format!("{slots} of 4 slots earned"),
-                        12.0,
-                        glass::DIM,
-                    ));
-                    main.spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::Center,
-                        margin: UiRect::top(Val::Px(8.0)),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        row.spawn((Button, PartyDoneButton, glass::chip_sized(true, Val::Px(140.0))))
-                            .with_children(|b| {
-                                b.spawn(glass::text("Done", 16.0, glass::TITLE));
-                            });
-                    });
-                });
-
-                // ── DETAIL: what a class actually IS, at the moment you are deciding
-                // whether to field it. On the far right, where every other cascade screen
-                // in the game puts the thing it is describing.
-                cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|d| {
-                    d.spawn((
-                        ImageNode::new(sprite(focus.key)),
-                        YardDetailSprite,
-                        Node {
-                            width: Val::Px(112.0),
-                            height: Val::Px(112.0),
-                            align_self: AlignSelf::Center,
-                            ..default()
-                        },
-                    ));
-                    d.spawn((
-                        Text::new(focus.name.to_string()),
-                        YardDetailName,
-                        TextFont { font_size: FontSize::Px(24.0), ..default() },
-                        TextColor(glass::TITLE),
-                    ));
-                    // Three lines of room, held whether the role needs them or not: the
-                    // roles run one to three lines and everything under this — the stat
-                    // bars, the kit — slid up and down with the sentence above them. The
-                    // longest authored role is 85 characters, which is two lines in this
-                    // column, so the third is headroom rather than a clip waiting to happen.
-                    d.spawn((
-                        Text::new(focus.role.to_string()),
-                        YardDetailRole,
-                        TextFont { font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(Color::srgb(0.78, 0.82, 0.95)),
-                        Node { height: Val::Px(DETAIL_ROLE_LINES * 18.0), ..default() },
-                    ));
-                    d.spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(4.0),
-                        margin: UiRect::top(Val::Px(4.0)),
-                        ..default()
-                    })
-                    .with_children(|stats| {
-                        for (si, name) in ["HP", "ATK", "SPD", "MAG", "DEF"].iter().enumerate() {
-                            stats
-                                .spawn(Node {
-                                    flex_direction: FlexDirection::Row,
-                                    align_items: AlignItems::Center,
-                                    column_gap: Val::Px(6.0),
-                                    ..default()
-                                })
-                                .with_children(|r| {
-                                    r.spawn((
-                                        Text::new(name.to_string()),
-                                        TextFont { font_size: FontSize::Px(12.0), ..default() },
-                                        TextColor(glass::DIM),
-                                        Node { width: Val::Px(34.0), ..default() },
-                                    ));
-                                    for seg in 0..5u8 {
-                                        r.spawn((
-                                            YardStatFill { stat: si as u8, seg },
-                                            Node {
-                                                border_radius: BorderRadius::all(Val::Px(2.0)),
-                                                width: Val::Px(18.0),
-                                                height: Val::Px(9.0),
-                                                ..default()
-                                            },
-                                            BackgroundColor(glass::CHIP_OFF),
-                                        ));
-                                    }
-                                });
-                        }
-                    });
-                    d.spawn((
-                        Text::new(crate::screens::kit_text(focus)),
-                        YardDetailKit,
-                        TextFont { font_size: FontSize::Px(13.0), ..default() },
-                        TextColor(Color::srgb(0.7, 0.85, 0.7)),
-                        Node { margin: UiRect::top(Val::Px(6.0)), ..default() },
-                    ));
-                });
-            });
-        });
-}
-
-/// Lines of room the detail column keeps for a class's role, whatever that class's role
-/// actually needs. See the note at its spawn.
-const DETAIL_ROLE_LINES: f32 = 3.0;
-
-/// How wide a hero card is in the party column. Four of them plus their gaps fit inside
-/// half the window at the reference 1280, and `FlexWrap::Wrap` folds them 2x2 below that
-/// rather than crushing the art.
-const SLOT_CARD_W: f32 = 148.0;
-
-/// **THE CLASS PICKER, WHICH IS ONLY ON SCREEN WHILE YOU ARE PICKING.** Its own root and
-/// its own system, keyed off `CityUi::yard_picker`, so the party panel underneath is not
-/// rebuilt to open or close it — rebuilding on a click is what re-measured the whole
-/// screen and moved the thing you had just clicked.
-pub(crate) fn party_picker_panel(
-    mut commands: Commands,
-    city: Res<CityUi>,
-    unlocks: Res<UnlocksRes>,
-    hero_names: Res<AccountHeroNames>,
-    wa: Option<Res<WorldAssets>>,
-    existing: Query<Entity, With<PartyPickerRoot>>,
-    mut shown: Local<Option<usize>>,
-) {
-    // A closed yard has no picker over it, however the yard was closed — the flag is
-    // owned by the panel, not by every exit remembering to clear it.
-    let want = if city.party_open { city.yard_picker } else { None };
-    if want == *shown {
-        return;
-    }
-    *shown = want;
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-    let Some(slot) = want else { return };
-    let pool = fieldable_classes(&unlocks);
-    let sprite = |key: &str| -> Handle<Image> {
-        wa.as_ref().map(|w| w.class_portrait(key)).unwrap_or_default()
-    };
-    let hero = hero_names
-        .names
-        .get(slot)
-        .cloned()
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| format!("Hero {}", slot + 1));
-    commands
-        .spawn((
-            PartyPickerRoot,
-            // It covers the nav and the party, and DELIBERATELY NOT the detail column:
-            // the one thing you want while choosing a class is the description of the
-            // class you are pointing at, and a full-screen modal dims exactly that. So the
-            // dialog takes the two columns whose question it is answering and leaves the
-            // answer visible beside it.
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(glass::COL_NAV + glass::COL_MAIN),
-                height: Val::Percent(100.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                padding: UiRect::all(Val::Px(14.0)),
-                ..default()
-            },
-            BackgroundColor(glass::SCRIM),
-            // Over the party panel it is answering a question about, rather than
-            // wherever Bevy happens to order two UI roots.
-            GlobalZIndex(60),
-        ))
-        .with_children(|p| {
-            p.spawn(glass::panel_capped(Val::Percent(100.0), Val::Px(760.0))).with_children(|c| {
-                c.spawn(glass::text(format!("A CLASS FOR {}", hero.to_uppercase()), 20.0, glass::TITLE));
-                c.spawn(glass::text(
-                    "Every class this account has earned. Hover to read one on the right.",
-                    12.0,
-                    glass::DIM,
-                ));
-                c.spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(10.0),
-                    row_gap: Val::Px(10.0),
-                    flex_wrap: FlexWrap::Wrap,
-                    justify_content: JustifyContent::Center,
-                    margin: UiRect::top(Val::Px(8.0)),
-                    ..default()
-                })
-                .with_children(|row| {
-                    for key in &pool {
-                        let ci = class_info(key);
-                        yard_card(
-                            row,
-                            sprite(key),
-                            ci.name,
-                            "",
-                            120.0,
-                            PartyClassButton(key),
-                            PartyClassSprite(key),
-                            (),
-                            (),
-                        );
-                    }
-                });
-                c.spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::Center,
-                    margin: UiRect::top(Val::Px(10.0)),
-                    ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((
-                        Button,
-                        PartyPickerCancel,
-                        glass::chip_sized(false, Val::Px(140.0)),
-                    ))
-                    .with_children(|b| {
-                        b.spawn(glass::text("Cancel  [Esc]", 13.0, glass::TEXT));
-                    });
-                });
-            });
-        });
-}
-
-/// A slot the account has not earned yet, drawn at the same size as a hero card so the
-/// party reads as four places rather than as a list that stops short.
-fn yard_locked_card(parent: &mut ChildSpawnerCommands, i: usize) {
-    parent
-        .spawn((
-            Node {
-                border_radius: BorderRadius::all(Val::Px(10.0)),
-                width: Val::Px(SLOT_CARD_W),
-                height: Val::Px(SLOT_CARD_W + 34.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: Val::Px(4.0),
-                border: UiRect::all(Val::Px(2.0)),
-                ..default()
-            },
-            BorderColor::all(glass::EDGE_SOFT),
-            BackgroundColor(glass::GLASS_THIN),
-        ))
-        .with_children(|c| {
-            c.spawn(glass::text(format!("Slot {}", i + 1), 15.0, Color::srgb(0.5, 0.54, 0.66)));
-            c.spawn(glass::text("locked", 12.0, Color::srgb(0.45, 0.48, 0.58)));
-        });
-}
 
 /// Clicks inside the Drill Yard: pick a slot, assign a class, or close.
 #[allow(clippy::too_many_arguments)]
@@ -4963,19 +4040,14 @@ pub(crate) fn party_panel_buttons(
     class_hover_q: Query<(&Hovered, &PartyClassButton), Changed<Hovered>>,
     done_q: Query<(), (With<PartyDoneButton>, Added<Pressed>)>,
     rename_q: Query<&YardRenameButton, Added<Pressed>>,
-    cancel_q: Query<(), (With<PartyPickerCancel>, Added<Pressed>)>,
-    keys: Res<ButtonInput<KeyCode>>,
     unlocks: Res<UnlocksRes>,
     hero_names: Res<AccountHeroNames>,
     mut rename: ResMut<HeroRename>,
     mut session: ResMut<Session>,
     mut city: ResMut<CityUi>,
 ) {
-    // Hovering reads, CLICKING ASKS: a hero card is the way into the class picker, because
-    // "who is this for" is the question the palette is answering and clicking the hero is
-    // the only gesture that carries the answer with it. The old panel took the class first
-    // and applied it to whichever slot the cursor had been left on, which is how a click on
-    // a class quietly re-dressed a hero you were not looking at.
+    // Hovering reads. Pressing a hero says who is being chosen for, and it stays lit; pressing
+    // a class answers for that one.
     // `MELD_YARD_FOCUS` pins the detail column for a capture, and a pin the cursor can
     // shove off the moment it crosses a card is not a pin.
     let pinned = crate::flags::yard_focus_preview_flag().is_some();
@@ -4994,9 +4066,6 @@ pub(crate) fn party_panel_buttons(
         if let Some(k) = session.party.get(b.0).filter(|_| !pinned) {
             city.yard_focus = k.clone();
         }
-        if rename.slot.is_none() {
-            city.yard_picker = Some(b.0);
-        }
     }
     let start_rename = |rename: &mut HeroRename, slot: usize| {
         rename.slot = Some(slot);
@@ -5004,23 +4073,9 @@ pub(crate) fn party_panel_buttons(
     };
     for b in &rename_q {
         if rename.slot.is_none() {
-            // A rename and the picker want the same click and the same keyboard, so
-            // starting one closes the other.
-            city.yard_picker = None;
             session.party_cursor = b.0;
             start_rename(&mut rename, b.0);
         }
-    }
-    if !cancel_q.is_empty() {
-        city.yard_picker = None;
-    }
-    // Esc backs out of the picker. Guarded on a rename NOT being open, because Esc there
-    // drops the name you are typing and `yard_rename_input` owns that key.
-    if city.yard_picker.is_some()
-        && rename.slot.is_none()
-        && keys.just_pressed(KeyCode::Escape)
-    {
-        city.yard_picker = None;
     }
     // NO bare [R] shortcut here, deliberately. The yard is the one screen in town with
     // a text field in it, and a letter key that also opens a dialog means a party named
@@ -5033,24 +4088,16 @@ pub(crate) fn party_panel_buttons(
             session.party.resize(slots, "explorer".to_string());
         }
         session.party.truncate(slots.max(1));
-        // The slot the picker was OPENED for, never a cursor that may have drifted since.
-        let slot = city
-            .yard_picker
-            .unwrap_or(session.party_cursor)
-            .min(session.party.len().saturating_sub(1));
+        let slot = session.party_cursor.min(session.party.len().saturating_sub(1));
         session.party[slot] = b.0.to_string();
         session.party_chosen = true;
         session.party_cursor = slot;
         if !pinned {
             city.yard_focus = b.0.to_string();
         }
-        // Answered, so the dialog goes. Leaving it up to pick a second class for the same
-        // hero would make every choice provisional and the last click the one that counts.
-        city.yard_picker = None;
     }
     if !done_q.is_empty() {
         city.party_open = false;
-        city.yard_picker = None;
         session.party_chosen = true;
         city.notice = "Party set.".to_string();
     }
@@ -5072,7 +4119,7 @@ pub(crate) fn loadout_name_input(
     // belong to it, or naming a hero would also name the loadout. And while the class
     // picker is up nothing is being typed at all — letters landing in a field behind a
     // modal is a name the player never sees themselves write.
-    if !city.party_open || rename.slot.is_some() || city.yard_picker.is_some() {
+    if !city.party_open || rename.slot.is_some() {
         return;
     }
     // ENTER COMMITS, because a field you can type into and cannot submit is a field that
@@ -5155,8 +4202,8 @@ pub(crate) fn loadout_name_caret(
     // next Enter changes.
     if let Ok(mut t) = label_q.single_mut() {
         let want = match &city.loadout_rename {
-            Some(from) => format!("RENAMING \"{from}\"\nEnter to keep, Esc to drop"),
-            None => "NAME\nEnter saves this party".to_string(),
+            Some(from) => format!("Rename \"{from}\""),
+            None => "Name this party".to_string(),
         };
         if **t != want {
             **t = want;
@@ -5181,7 +4228,7 @@ pub(crate) fn loadout_name_caret(
     // Focus follows the same rule the keyboard does: while a hero is being renamed the
     // letters belong to it, so this field is not the one being typed into and must not
     // claim a cursor.
-    let focused = city.party_open && rename.slot.is_none() && city.yard_picker.is_none();
+    let focused = city.party_open && rename.slot.is_none();
     let body = if city.loadout_name.is_empty() && !focused {
         "type a name\u{2026}".to_string()
     } else {
@@ -5278,139 +4325,6 @@ pub(crate) fn loadout_buttons(
         city.loadout_rename = None;
         net.0.save_loadout(name.clone(), session.party.clone());
         city.notice = format!("Saved as \"{name}\".");
-    }
-}
-
-/// Keep the slot labels and the selected-slot highlight honest as clicks land.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-pub(crate) fn party_panel_refresh(
-    session: Res<Session>,
-    city: Res<CityUi>,
-    rename: Res<HeroRename>,
-    hero_names: Res<AccountHeroNames>,
-    wa: Option<Res<WorldAssets>>,
-    mut labels: Query<(&PartySlotLabel, &mut Text, &mut TextColor), (Without<PartySlotHeroName>, Without<YardDetailName>, Without<YardDetailRole>, Without<YardDetailKit>, Without<YardRenameText>)>,
-    mut hero_name_q: Query<(&PartySlotHeroName, &mut Text), (Without<PartySlotLabel>, Without<YardDetailName>, Without<YardDetailRole>, Without<YardDetailKit>, Without<YardRenameText>)>,
-    mut slot_sprites: Query<(&PartySlotSprite, &mut ImageNode), (Without<PartyClassSprite>, Without<YardDetailSprite>)>,
-    mut class_sprites: Query<(&PartyClassSprite, &mut ImageNode), (Without<PartySlotSprite>, Without<YardDetailSprite>)>,
-    mut slot_borders: Query<(&PartySlotButton, &mut BorderColor, &mut BackgroundColor)>,
-    mut det_sprite: Query<&mut ImageNode, (With<YardDetailSprite>, Without<PartySlotSprite>, Without<PartyClassSprite>)>,
-    mut det_name: Query<&mut Text, (With<YardDetailName>, Without<PartySlotLabel>, Without<PartySlotHeroName>, Without<YardDetailRole>, Without<YardDetailKit>, Without<YardRenameText>)>,
-    mut det_role: Query<&mut Text, (With<YardDetailRole>, Without<PartySlotLabel>, Without<PartySlotHeroName>, Without<YardDetailName>, Without<YardDetailKit>, Without<YardRenameText>)>,
-    mut det_kit: Query<&mut Text, (With<YardDetailKit>, Without<PartySlotLabel>, Without<PartySlotHeroName>, Without<YardDetailName>, Without<YardDetailRole>, Without<YardRenameText>)>,
-    mut rename_text: Query<&mut Text, (With<YardRenameText>, Without<PartySlotLabel>, Without<PartySlotHeroName>, Without<YardDetailName>, Without<YardDetailRole>, Without<YardDetailKit>)>,
-    mut stat_fills: Query<(&YardStatFill, &mut BackgroundColor), Without<PartySlotButton>>,
-) {
-    for (tag, mut t, mut ink) in &mut labels {
-        let tint = if tag.0 == session.party_cursor { Color::WHITE } else { CARD_CLASS_INK };
-        if ink.0 != tint {
-            ink.0 = tint;
-        }
-        let cls = session.party.get(tag.0).cloned().unwrap_or_else(|| "explorer".into());
-        let want = class_info(&cls).name.to_string();
-        if **t != want {
-            **t = want;
-        }
-    }
-    // While typing, the card shows the buffer with a caret — you are editing the hero
-    // in front of you, not filling in a form somewhere else on screen.
-    for (tag, mut t) in &mut hero_name_q {
-        // The slot BEING renamed belongs to `loadout_name_caret`, which owns every field
-        // with a cursor in it. This system is at Bevy's 16-param ceiling and cannot take a
-        // clock, and a caret written by something that only runs on a keypress is a still
-        // underscore rather than a cursor.
-        if rename.slot == Some(tag.0) {
-            continue;
-        }
-        let want = hero_names
-            .names
-            .get(tag.0)
-            .cloned()
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| format!("Hero {}", tag.0 + 1));
-        if **t != want {
-            **t = want;
-        }
-    }
-    // The cursor is a WASH as well as an edge: a nav row is the same chip a menu row is,
-    // and selection has to say "selected" the one way it says it everywhere else. Repainted
-    // in place rather than by rebuilding the panel — rebuilding on the cursor is what
-    // re-measured the whole screen every click.
-    for (tag, mut bc, mut fill) in &mut slot_borders {
-        let on = tag.0 == session.party_cursor;
-        let want = if on { glass::EDGE } else { glass::EDGE_SOFT };
-        if bc.top != want {
-            *bc = BorderColor::all(want);
-        }
-        let want_fill = if on { glass::CHIP_ON } else { glass::CHIP_OFF };
-        if fill.0 != want_fill {
-            *fill = BackgroundColor(want_fill);
-        }
-    }
-    if let Ok(mut t) = rename_text.single_mut() {
-        let want = if rename.slot.is_some() {
-            "Typing a name \u{2014} Enter to keep, Esc to drop".to_string()
-        } else {
-            "Click a hero to choose their class.".to_string()
-        };
-        if **t != want {
-            **t = want;
-        }
-    }
-
-    // Sprites re-assign every frame rather than once at spawn: the panel can open
-    // before the class art has finished loading, and a card that stayed blank until
-    // it was rebuilt is the bug that reads as "the portraits don't work".
-    let Some(wa) = wa else { return };
-    let img = |key: &str| wa.class_portrait(key);
-    for (tag, mut node) in &mut slot_sprites {
-        if let Some(k) = session.party.get(tag.0) {
-            node.image = img(k);
-        }
-    }
-    for (tag, mut node) in &mut class_sprites {
-        node.image = img(tag.0);
-    }
-
-    let focus = class_info(if city.yard_focus.is_empty() {
-        session.party.first().map(|s| s.as_str()).unwrap_or("explorer")
-    } else {
-        city.yard_focus.as_str()
-    });
-    if let Ok(mut n) = det_sprite.single_mut() {
-        n.image = img(focus.key);
-    }
-    if let Ok(mut t) = det_name.single_mut() {
-        if **t != focus.name {
-            **t = focus.name.to_string();
-        }
-    }
-    if let Ok(mut t) = det_role.single_mut() {
-        if **t != focus.role {
-            **t = focus.role.to_string();
-        }
-    }
-    if let Ok(mut t) = det_kit.single_mut() {
-        let want = crate::screens::kit_text(focus);
-        if **t != want {
-            **t = want;
-        }
-    }
-    let vals = [focus.hp, focus.atk, focus.spd, focus.mag, focus.def];
-    let cols = [
-        Color::srgb(0.4, 0.75, 0.45),
-        Color::srgb(0.9, 0.5, 0.4),
-        Color::srgb(0.5, 0.8, 0.9),
-        Color::srgb(0.7, 0.55, 1.0),
-        Color::srgb(0.6, 0.65, 0.85),
-    ];
-    for (f, mut bg) in &mut stat_fills {
-        let on = f.seg < vals[f.stat as usize];
-        let want =
-            if on { cols[f.stat as usize] } else { Color::srgb(0.2, 0.22, 0.3) };
-        if bg.0 != want {
-            bg.0 = want;
-        }
     }
 }
 
@@ -5545,12 +4459,7 @@ pub(crate) fn render_travel_column(
     let edge = |lit: bool| BorderColor::all(if lit { glass::ACTIVE_EDGE } else { Color::NONE });
     let list = |lit: bool| {
         (
-            Node {
-                flex_direction: FlexDirection::Column,
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(6.0)),
-                ..default()
-            },
+            Node { flex_direction: FlexDirection::Column, border: UiRect::all(Val::Px(2.0)), ..default() },
             edge(lit),
         )
     };
@@ -5559,42 +4468,45 @@ pub(crate) fn render_travel_column(
         p.spawn((
             TravelColumn,
             Node {
-                border_radius: BorderRadius::all(Val::Px(8.0)),
                 position_type: PositionType::Absolute,
-                left: Val::Px(14.0),
-                top: Val::Px(14.0),
+                left: Val::Px(12.0),
+                top: Val::Px(12.0),
                 width: Val::Px(MENU_WIDE),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(6.0),
-                padding: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(1.0)),
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(14.0)),
                 ..default()
             },
-            BackgroundColor(glass::GLASS),
-            BorderColor::all(glass::EDGE_SOFT),
+            glass::Skin::Sign.node(),
         ))
         .with_children(|col| {
             col.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(2.0),
-                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
                 ..default()
             })
             .with_children(|head| {
-                head.spawn(glass::text("The Last City", 17.0, glass::TITLE));
-                head.spawn(glass::text(city_vault_text(&inv), 12.0, glass::DIM));
+                head.spawn(glass::text("The Last City", 18.0, glass::TITLE));
+                head.spawn(glass::tag()).with_children(|t| {
+                    crate::icons::spawn_icon(t, None, "chits", 18.0);
+                    t.spawn(glass::text(if inv.loaded { inv.chits.to_string() } else { "...".into() }, 14.0, glass::INK));
+                });
             });
             col.spawn(list(shown(crate::tutorial::TRAVEL_COLUMN_STEP))).with_children(|rows| {
                 for (i, d) in CITY_DISTRICTS.iter().enumerate() {
                     let here = city.near == Some(i);
                     rows.spawn((Button, TravelButton(i), glass::slim_row(here))).with_children(|b| {
+                        crate::icons::spawn_icon(b, None, district_mark(d), 24.0);
                         let name = d.label.trim_start_matches("The ");
-                        let color = if here { glass::TITLE } else { glass::TEXT };
-                        b.spawn(glass::text(format!("{} {name}", i + 1), 14.0, color));
-                        b.spawn(glass::text(d.kind, 12.0, if here { glass::TEXT } else { glass::DIM }));
+                        b.spawn(glass::text(name, 14.0, if here { glass::TITLE } else { glass::TEXT }));
+                        b.spawn(Node { flex_grow: 1.0, ..default() });
+                        b.spawn(glass::text(d.kind, 14.0, glass::DIM));
+                        b.spawn(glass::text((i + 1).to_string(), 14.0, glass::DIM));
                     });
                 }
             });
+            col.spawn(glass::divider());
             let lit = shown(crate::tutorial::TAP_ACTION_BAR_STEP);
             col.spawn(list(lit)).with_children(|foot| {
                 for (act, name, key) in [
@@ -5605,12 +4517,26 @@ pub(crate) fn render_travel_column(
                 ] {
                     foot.spawn((Button, CityActionButton(act), glass::slim_row(false))).with_children(|b| {
                         b.spawn(glass::text(name, 14.0, glass::TITLE));
-                        b.spawn(glass::text(key, 12.0, glass::DIM));
+                        b.spawn(Node { flex_grow: 1.0, ..default() });
+                        b.spawn(glass::text(key, 14.0, glass::DIM));
                     });
                 }
             });
         });
     });
+}
+
+fn district_mark(d: &District) -> &'static str {
+    match d.action {
+        CityAction::World => "ui_lock",
+        CityAction::Vault => "ui_bag",
+        CityAction::Shop => "mending_draught",
+        CityAction::Craft => "hammer",
+        CityAction::Vanguard => "ui_crown",
+        CityAction::Hunts => "ui_skull",
+        CityAction::Party => "ui_party",
+        CityAction::Delve(_) => "ui_stairs",
+    }
 }
 
 /// The name of each district over its door. Not a menu, so it stays while you walk about.
@@ -5665,13 +4591,9 @@ pub(crate) fn render_district_nameplates(
                 },
             ))
             .with_children(|lines| {
-                let plate = Node {
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
-                    border_radius: BorderRadius::all(Val::Px(5.0)),
-                    ..default()
-                };
+                let board = Node { padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), ..default() };
                 lines
-                    .spawn((plate, BackgroundColor(glass::GLASS_DEEP.with_alpha(0.72))))
+                    .spawn((board, glass::Skin::Button.node()))
                     .with_child(glass::text(d.label, 14.0, glass::TEXT));
             });
         }
@@ -5823,9 +4745,6 @@ pub(crate) struct CounterList;
 #[derive(Component)]
 pub(crate) struct CurrentRow;
 
-/// More rows than this and a counter takes a fixed height and scrolls.
-const ROWS_BEFORE_SCROLL: usize = 12;
-
 /// Walking the rows with the keys brings the one they are on into view.
 pub(crate) fn keep_row_in_view(
     mut list: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<CounterList>>,
@@ -5878,13 +4797,9 @@ pub(crate) struct CounterQtyButton(pub i32);
 #[derive(Component, Clone, Copy)]
 pub(crate) struct CounterCommitButton;
 
-/// Drop the pick without doing anything.
-#[derive(Component, Clone, Copy)]
-pub(crate) struct CounterCancelButton;
-
 /// The counter's way OUT, at the foot of its nav column.
 ///
-/// Spawned by [`render_counter_panel`] for every counter rather than by each `*_view`
+/// Spawned by `counter_panel::draw` for every counter rather than by each `*_view`
 /// builder, because a per-builder list is a list the next counter gets left off — which is
 /// exactly how the claims screen shipped with no exit at all. A player who arrived by
 /// clicking a travel chip has no reason to know that [Esc] is the way back, and travel
@@ -5942,12 +4857,7 @@ fn counter_nav_action(
         .and_then(|t| t.action)
 }
 
-/// Draw whichever counter is open as **nav | main | detail**, centred.
-///
-/// A shop is a menu, so it gets the menu treatment: the same three columns at the same
-/// 1/6, 1/2, 1/3 as everything else, in the middle of the screen where the player is
-/// already looking. Poured into the city's bottom status strip it was a wall of text
-/// running off both edges, and it read as scenery rather than as something to use.
+/// Draw whichever counter is open.
 pub(crate) fn render_counter_panel(
     mut commands: Commands,
     city: Res<CityUi>,
@@ -5993,184 +4903,8 @@ pub(crate) fn render_counter_panel(
     };
     let Ok(root) = root_q.single() else { return };
     commands.entity(root).with_children(|p| {
-        p.spawn((
-            CounterPanel,
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(90.0),
-                left: Val::Px(0.0),
-                width: Val::Vw(100.0),
-                ..default()
-            },
-        ))
-        .with_children(|scrim| {
-            let mut cols = if view.rows.len() > ROWS_BEFORE_SCROLL {
-                scrim.spawn(glass::columns_fixed(Val::Vh(86.0)))
-            } else {
-                scrim.spawn(glass::columns())
-            };
-            cols.with_children(|cols| {
-                cols.spawn(glass::column(glass::COL_NAV)).with_children(|nav| {
-                    nav.spawn(glass::text(view.title.clone(), 19.0, glass::TITLE));
-                    if !view.subtitle.is_empty() {
-                        nav.spawn(glass::text(view.subtitle.clone(), 12.0, glass::DIM));
-                    }
-                    nav.spawn(glass::divider());
-                    for (i, t) in view.nav.iter().enumerate() {
-                        let tint = if t.on { glass::TITLE } else { glass::TEXT };
-                        // A LEGEND is text. Spawning it as a chip made it light under the
-                        // cursor and promise something it has no way to do.
-                        let Some(_) = t.action else {
-                            nav.spawn(glass::text(t.label.clone(), 15.0, glass::DIM));
-                            continue;
-                        };
-                        nav.spawn((Button, CounterNavButton(i), glass::row_chip(t.on)))
-                            .with_children(|b| {
-                                b.spawn(glass::text(t.label.clone(), 15.0, tint));
-                            });
-                    }
-                    nav.spawn(glass::divider());
-                    nav.spawn((Button, CounterCloseButton, glass::row_chip(false)))
-                        .with_children(|b| {
-                            b.spawn(glass::text("Leave  [Esc]".to_string(), 15.0, glass::TEXT));
-                        });
-                });
-                cols.spawn((glass::column(glass::COL_MAIN), CounterList, scrolled)).with_children(|main| {
-                    for (i, r) in view.rows.iter().enumerate() {
-                        // Every row is its own chip, so the counter is as usable by thumb as
-                        // by number key — the same rule the over-head prompts follow.
-                        let mut chip = main.spawn((Button, CounterRowButton(i), glass::row_chip(r.current)));
-                        chip.entry::<Node>().and_modify(|mut n| n.flex_shrink = 0.0);
-                        if r.current {
-                            chip.insert(CurrentRow);
-                        }
-                        chip.with_children(|b| {
-                                if let Some(kind) = &r.icon {
-                                    crate::icons::spawn_icon(b, wa.as_deref(), kind, 22.0);
-                                }
-                                let label = if r.key.is_empty() {
-                                    r.label.clone()
-                                } else {
-                                    format!("[{}]  {}", r.key, r.label)
-                                };
-                                b.spawn(glass::text(
-                                    label,
-                                    16.0,
-                                    if !r.enabled {
-                                        if r.current { glass::TEXT } else { glass::DIM }
-                                    } else if r.current {
-                                        glass::TITLE
-                                    } else {
-                                        glass::TEXT
-                                    },
-                                ));
-                            });
-                    }
-                    for line in &view.footer {
-                        main.spawn(glass::text(line.clone(), 13.0, glass::DIM));
-                    }
-                });
-                if view.detail.is_empty() {
-                    cols.spawn(glass::column_empty(glass::COL_DETAIL));
-                } else {
-                    cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|d| {
-                        // A PICKED row owns the detail column: what it is, how many, and the
-                        // two buttons that commit or back out. Nothing at a counter acts on
-                        // the press any more, so this column is the whole second step.
-                        // A row you cannot afford is still a row you are allowed to READ.
-                        // Filtering the pick by `enabled` meant a broke player could not find
-                        // out what anything did — which is the whole complaint this column
-                        // exists to answer. Only the COMMIT stands down.
-                        let picked = pick.row.and_then(|i| view.rows.get(i));
-                        if let Some(row) = picked {
-                            d.spawn(glass::text(row.label.clone(), 17.0, glass::TITLE));
-                            for line in &row.describe {
-                                d.spawn(glass::text(line.clone(), 14.0, glass::TEXT));
-                            }
-                            d.spawn(glass::divider());
-                            if row.countable && row.enabled {
-                                d.spawn(Node {
-                                    flex_direction: FlexDirection::Row,
-                                    align_items: AlignItems::Center,
-                                    column_gap: Val::Px(8.0),
-                                    ..default()
-                                })
-                                .with_children(|qty| {
-                                    qty.spawn((Button, CounterQtyButton(-1), glass::chip(false)))
-                                        .with_children(|b| {
-                                            b.spawn(glass::text("-".to_string(), 17.0, glass::TEXT));
-                                        });
-                                    qty.spawn(glass::text(
-                                        format!("{}", pick.qty),
-                                        17.0,
-                                        glass::TITLE,
-                                    ));
-                                    qty.spawn((Button, CounterQtyButton(1), glass::chip(false)))
-                                        .with_children(|b| {
-                                            b.spawn(glass::text("+".to_string(), 17.0, glass::TEXT));
-                                        });
-                                    qty.spawn(glass::text(
-                                        format!("of {}", row.max_qty),
-                                        13.0,
-                                        glass::DIM,
-                                    ));
-                                });
-                            }
-                            if row.unit_price > 0 {
-                                d.spawn(glass::text(
-                                    format!(
-                                        "{}c each - {}c for {}",
-                                        row.unit_price,
-                                        row.unit_price * pick.qty as i64,
-                                        pick.qty
-                                    ),
-                                    14.0,
-                                    glass::TEXT,
-                                ));
-                            }
-                            d.spawn(Node {
-                                flex_direction: FlexDirection::Row,
-                                column_gap: Val::Px(8.0),
-                                ..default()
-                            })
-                            .with_children(|act| {
-                                if row.enabled {
-                                    act.spawn((Button, CounterCommitButton, glass::chip(true)))
-                                        .with_children(|b| {
-                                            b.spawn(glass::text(
-                                                row.verb.clone(),
-                                                16.0,
-                                                glass::TITLE,
-                                            ));
-                                        });
-                                } else {
-                                    // No button at all rather than a dead one: a chip in this
-                                    // UI is a promise that pressing it does something.
-                                    act.spawn(glass::text(
-                                        "Out of reach for now.".to_string(),
-                                        14.0,
-                                        glass::DIM,
-                                    ));
-                                }
-                                act.spawn((Button, CounterCancelButton, glass::chip(false)))
-                                    .with_children(|b| {
-                                        b.spawn(glass::text(
-                                            if row.enabled { "Cancel" } else { "Back" }.to_string(),
-                                            16.0,
-                                            glass::TEXT,
-                                        ));
-                                    });
-                            });
-                            return;
-                        }
-                        for (i, line) in view.detail.iter().enumerate() {
-                            let (size, colour) =
-                                if i == 0 { (17.0, glass::TITLE) } else { (14.0, glass::TEXT) };
-                            d.spawn(glass::text(line.clone(), size, colour));
-                        }
-                    });
-                }
-            });
+        p.spawn((CounterPanel, crate::counter_panel::stage())).with_children(|stage| {
+            crate::counter_panel::draw(stage, &view, &pick, scrolled, wa.as_deref());
         });
     });
 }
@@ -6191,7 +4925,7 @@ pub(crate) fn counter_click(
     mut hunts: ResMut<HuntBoardData>,
     mut board: ResMut<VanguardBoardData>,
     bounties: Res<BountyData>,
-    // The six chip queries travel as ONE param: this system is at Bevy's 16-param ceiling,
+    // The chip queries travel as ONE param: this system is at Bevy's 16-param ceiling,
     // the same reason `city_input` above groups its boards.
     chips: (
         Query<&CounterRowButton, Added<Pressed>>,
@@ -6199,15 +4933,13 @@ pub(crate) fn counter_click(
         Query<&CounterCloseButton, Added<Pressed>>,
         Query<&CounterQtyButton, Added<Pressed>>,
         Query<&CounterCommitButton, Added<Pressed>>,
-        Query<&CounterCancelButton, Added<Pressed>>,
     ),
     mut pick: ResMut<CounterPick>,
     roster: Res<crate::PartyRoster>,
 ) {
-    let (rows, navs, closes, qtys, commits, cancels) =
-        (&chips.0, &chips.1, &chips.2, &chips.3, &chips.4, &chips.5);
-    let (mut rows, mut navs, mut closes, mut qtys, mut commits, mut cancels) =
-        (rows.iter(), navs.iter(), closes.iter(), qtys.iter(), commits.iter(), cancels.iter());
+    let (rows, navs, closes, qtys, commits) = (&chips.0, &chips.1, &chips.2, &chips.3, &chips.4);
+    let (mut rows, mut navs, mut closes, mut qtys, mut commits) =
+        (rows.iter(), navs.iter(), closes.iter(), qtys.iter(), commits.iter());
     if closes.next().is_some() {
         pick.clear();
         city.close_counters();
@@ -6241,9 +4973,13 @@ pub(crate) fn counter_click(
         pick.clear();
         return;
     }
-    if cancels.next().is_some() {
-        pick.clear();
-        return;
+    // The detail side also shows the row the keys are on, so its buttons act on that one.
+    if pick.row.is_none() && (!chips.3.is_empty() || !chips.4.is_empty()) {
+        let shown = open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling)
+            .and_then(|v| crate::counter_panel::focus(&v, &pick));
+        if let Some(i) = shown {
+            pick.pick(i);
+        }
     }
     if let Some(btn) = qtys.next() {
         let max = counter_pick_max(&city, &shop, &inv, &craft, &shop_selling, &pick);
@@ -6258,6 +4994,7 @@ pub(crate) fn counter_click(
             &inv,
             &mut craft,
             &hunts,
+            &bounties,
             &shop_selling,
             &mut pick,
             &roster,
@@ -6327,6 +5064,12 @@ fn counter_pick_max(
 /// different by thumb than by key is the sort of thing nobody notices until a player buys the
 /// wrong gear.
 #[allow(clippy::too_many_arguments)]
+/// The piece of gear on this row of the shelf, which starts after however many supplies there
+/// are rather than after a fixed four.
+fn gear_on_row(shop: &ShopData, row: usize) -> Option<&meld_client::net::GearShopLine> {
+    shop.gear.get(row.checked_sub(shop.items.len().min(ITEM_ROWS))?)
+}
+
 fn commit_counter_pick(
     net: &NetRes,
     city: &mut CityUi,
@@ -6334,6 +5077,7 @@ fn commit_counter_pick(
     inv: &InventoryData,
     craft: &mut CraftData,
     hunts: &HuntBoardData,
+    bounties: &BountyData,
     selling: &ShopSelling,
     pick: &mut CounterPick,
     roster: &crate::PartyRoster,
@@ -6380,7 +5124,11 @@ fn commit_counter_pick(
         return;
     }
     if city.hunts_open {
-        claim_hunt_row(net, city, hunts, idx);
+        if city.bounty_tab {
+            claim_bounty_row(net, city, bounties, idx);
+        } else {
+            claim_hunt_row(net, city, hunts, idx);
+        }
         pick.clear();
         return;
     }
@@ -6390,12 +5138,10 @@ fn commit_counter_pick(
                 net.0.sell_material(kind.clone(), qty);
                 city.notice = format!("sold {qty} {kind} for {}c", price * qty as i64);
             }
-        } else if idx < ITEM_ROWS {
-            if let Some(line) = shop.items.get(idx) {
-                net.0.buy_item(line.item_kind.clone(), qty);
-                city.notice = format!("bought {qty} x {}", line.name);
-            }
-        } else if let Some(g) = shop.gear.get(idx - ITEM_ROWS) {
+        } else if let Some(line) = shop.items.iter().take(ITEM_ROWS).nth(idx) {
+            net.0.buy_item(line.item_kind.clone(), qty);
+            city.notice = format!("bought {qty} x {}", line.name);
+        } else if let Some(g) = gear_on_row(shop, idx) {
             // ONE STEP: if a hero of that class is on the roster, the piece goes straight
             // onto them. The server does the equipping and re-checks every rule, so a
             // refusal there simply leaves the piece in the Vault rather than lying here.
