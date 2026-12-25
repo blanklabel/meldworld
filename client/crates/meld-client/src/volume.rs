@@ -210,7 +210,7 @@ fn nudge(row: &mut ChildSpawnerCommands, sign: &str, turn: Turn) {
 /// The arrows while the cursor is on this column. True when the key was spent here, so the
 /// menu does not also read a left arrow as "back".
 pub(crate) fn sound_keys(keys: &ButtonInput<KeyCode>, menu: &MainMenu, volumes: &mut ResMut<Volumes>) -> bool {
-    if menu.section != Some(MenuSection::Sound) {
+    if menu.section != Some(MenuSection::Sound) || menu.in_nav {
         return false;
     }
     let by = i8::from(keys.just_pressed(KeyCode::ArrowRight)) - i8::from(keys.just_pressed(KeyCode::ArrowLeft));
@@ -280,7 +280,7 @@ mod tests {
     fn the_arrows_turn_the_row_under_the_cursor_and_leave_the_other_columns_alone() {
         let mut app = App::new();
         app.insert_resource(Volumes::default()).init_resource::<ButtonInput<KeyCode>>();
-        app.insert_resource(MainMenu { section: Some(MenuSection::Sound), cursor: 1, ..default() });
+        app.insert_resource(MainMenu { section: Some(MenuSection::Sound), in_nav: false, cursor: 1, ..default() });
         app.add_systems(Update, |keys: Res<ButtonInput<KeyCode>>, menu: Res<MainMenu>, mut v: ResMut<Volumes>| {
             sound_keys(&keys, &menu, &mut v);
         });

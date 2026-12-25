@@ -1347,6 +1347,7 @@ pub(crate) fn overworld_click_menu(
     if on_sprite || near_feet {
         overlay.kind = Some(OverlayKind::Inventory);
         net.0.fetch_bounties();
+        net.0.fetch_hunts();
         inv.loaded = false;
         net.0.fetch_inventory();
     }
@@ -2433,10 +2434,8 @@ pub(crate) fn sync_overworld_sprites(
                 add_ground_ring(&mut commands, &wa, root);
             }
             EntityKind::Vendor => {
-                // The town Apothecary's keeper, come down to sell from a shop floor
-                // (DG-33): a face a player already knows means "a shop".
                 let tex = wa
-                    .npc_frames("npc_apothecary_keeper")
+                    .npc_frames(crate::delve_shop::KEEPER)
                     .map(|f| f.idle[0].clone())
                     .unwrap_or_else(|| wa.portal_sprite.clone());
                 spawn_billboard_entity(

@@ -62,7 +62,7 @@ pub(crate) fn floor_label(floor: u32, (number, level, levels): (u32, u32, u32)) 
 /// A delve floor's goals, one a line. Its clock is told apart ([`GoalClock`]).
 pub(crate) fn floor_goal_lines(g: &FloorGoal) -> Vec<String> {
     if g.shop {
-        return vec!["A shop: [E] at the vendor to rest at the inn and trade".to_string()];
+        return vec!["Rest and trade at the inn".to_string()];
     }
     let mut lines = Vec::new();
     match g.boss_beaten {
@@ -490,7 +490,10 @@ pub(crate) fn render_floor_goal(
                 panel.spawn(glass::text(left.clone(), 34.0, if *late { CLOCK_LATE } else { glass::TEXT }));
             }
             for line in lines {
-                panel.spawn(glass::text(line.clone(), 16.0, glass::TEXT));
+                // Held to a width of its own: a box that only has a widest it may be is
+                // measured as if the line never wrapped, and comes out a line short.
+                let room = Node { max_width: Val::Px(FLOOR_GOAL_WIDTH - 26.0 - beside), ..default() };
+                panel.spawn((glass::text(line.clone(), 16.0, glass::TEXT), room));
             }
         });
 }
@@ -827,7 +830,7 @@ mod tests {
         let cleared = FloorGoal { packs_left: Some(0), way_on_open: true, ..clear };
         assert_eq!(floor_goal_lines(&cleared), ["Floor cleared", "The way on is open"]);
         let shop = FloorGoal { floor: 4, shop: true, way_on_open: true, ..Default::default() };
-        assert!(floor_goal_lines(&shop)[0].starts_with("A shop"));
+        assert_eq!(floor_goal_lines(&shop)[0], "Rest and trade at the inn");
         assert!(floor_goal_lines(&Default::default()).is_empty(), "a floor with no goal says nothing");
     }
 

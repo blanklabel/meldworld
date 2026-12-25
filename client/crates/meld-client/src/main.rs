@@ -79,6 +79,7 @@ mod overlays; // inventory/equip/status, gear tooltip, loot report, level-up
 mod perf; // frame-time percentiles by scene, under MELD_FPS
 mod overworld; // movement/camera, sprite reconciler, terrain, followers, minimap
 mod ring_digits; // the HP number, printed onto the feet ring itself as forward decals
+mod hands; // `MELD_SHOT_CHANNEL`: press, type and look from a file, for testing menus
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
@@ -360,6 +361,7 @@ fn main() {
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
         .add_plugins(offscreen::Offscreen)
+        .add_plugins(hands::Hands)
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
         // every click meant for a button on another layer. With markers on, only what is
@@ -623,7 +625,9 @@ fn main() {
                 (
                     city::party_panel_buttons,
                     city::loadout_buttons,
-                    city::loadout_name_input,
+                    // Before the hero's name field, whose Enter would otherwise be read here
+                    // too, as this one's.
+                    city::loadout_name_input.before(city::yard_rename_input),
                     city::loadout_name_caret,
                 ),
                 city::yard_rename_input,
@@ -634,6 +638,7 @@ fn main() {
                     city::render_counter_panel,
                     city::keep_row_in_view,
                     city::counter_click,
+                    city::counter_keys,
                     city::render_district_nameplates,
                 ),
                 city_input,
@@ -679,10 +684,10 @@ fn main() {
             screens::render_descending.run_if(in_state(Screen::Descending)),
         )
         .add_systems(OnEnter(Screen::Lobby), lobby_ui)
-        .add_systems(OnExit(Screen::Lobby), despawn::<LobbyRoot>)
+        .add_systems(OnExit(Screen::Lobby), (despawn::<LobbyRoot>, login_bg_unload))
         .add_systems(
             Update,
-            (lobby_input, lobby_buttons, render_lobby).run_if(in_state(Screen::Lobby)),
+            (lobby_input, lobby_buttons, render_lobby, login_bg_play, login_bg_fit).run_if(in_state(Screen::Lobby)),
         )
         // Overworld
         //
@@ -1248,8 +1253,8 @@ fn main() {
                 despawn::<PartyFollower>,
             ),
         )
-        .add_systems(OnExit(Screen::Ended), despawn::<EndedRoot>)
-        .add_systems(Update, (ended_input, ended_buttons).run_if(in_state(Screen::Ended)))
+        .add_systems(OnExit(Screen::Ended), (despawn::<EndedRoot>, login_bg_unload))
+        .add_systems(Update, (ended_input, ended_buttons, login_bg_play, login_bg_fit).run_if(in_state(Screen::Ended)))
         // EVERY chip lights under the cursor, on every screen, from one system. Not gated
         // on a state: a chip is a chip wherever it is spawned, and the reason the town
         // counters read as dead was precisely that hover had been solved per-screen and
@@ -1368,6 +1373,8 @@ struct LobbyData {
     /// Whether the group is going down a delve (DG-12), as the server reports it.
     dungeon_mode: bool,
     delve: Option<String>,
+    /// Why the last press did nothing, in the server's words.
+    refused: String,
 }
 
 // ------------------------------------------------------------- resources ---

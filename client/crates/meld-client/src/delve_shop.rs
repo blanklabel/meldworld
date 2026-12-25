@@ -9,6 +9,9 @@ use bevy::ui::Pressed;
 use crate::city::{CounterCloseButton, CounterCommitButton, CounterPick, CounterRow, CounterRowButton, CounterView};
 use meld_proto::realtime::run::{ShopStock, INN_REST};
 
+/// Who stands at the inn, and whose face is on its counter.
+pub(crate) const KEEPER: &str = "npc_innkeeper";
+
 #[derive(Component)]
 pub(crate) struct DelveShopRoot;
 
@@ -27,7 +30,7 @@ const ROW_KEYS: [KeyCode; 9] = [
 pub(crate) fn delve_counter(stock: &ShopStock) -> CounterView {
     CounterView {
         title: "The Inn".into(),
-        keeper: "npc_innkeeper",
+        keeper: KEEPER,
         purse: Some(stock.chits),
         rows: stock
             .rows
@@ -90,6 +93,7 @@ pub(crate) fn delve_shop_input(
         (Option<&CounterRowButton>, Has<CounterCommitButton>, Has<CounterCloseButton>),
         Added<Pressed>,
     >,
+    rows: Query<(&CounterRowButton, &UiGlobalTransform)>,
 ) {
     let Some(stock) = dungeon.shop.clone() else { return };
     let in_reach = match (world.entities.get(&session.player_id), world.entities.get(&stock.entity_id)) {
@@ -105,6 +109,11 @@ pub(crate) fn delve_shop_input(
         if keys.just_pressed(*k) {
             pick.pick(i);
         }
+    }
+    if let Some(by) = crate::city::arrow(&keys) {
+        let at: Vec<(usize, Vec2)> = rows.iter().map(|(b, t)| (b.0, t.translation)).collect();
+        let from = pick.row.unwrap_or(0);
+        pick.pick(crate::city::step_row(&at, from, by));
     }
     let mut spend = keys.just_pressed(KeyCode::Enter);
     for (row, commit, leave) in &taps {

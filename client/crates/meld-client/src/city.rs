@@ -706,31 +706,15 @@ pub(crate) fn city_input(
     mut overlay: ResMut<Overlay>,
     mut tab: ResMut<OverlayTab>,
     mut inv: ResMut<InventoryData>,
-    shop: Res<ShopData>,
     mut craft: ResMut<CraftData>,
-    // The two boards travel as one param: this system is at Bevy's 16-param ceiling, and
-    // the Bounty Board's own two sides are the natural pair to group.
-    mut boards: (ResMut<HuntBoardData>, Res<BountyData>, ResMut<VanguardBoardData>),
-    mut shop_selling: ResMut<ShopSelling>,
-    // Grouped for the same reason as `boards` above: this system is already at
-    // Bevy's 16-param ceiling.
-    // No `UnlocksRes` here any more: its only reader was the unreachable Drill-Yard branch
-    // this system returns above (see the note further down). `pick` rides this tuple because
-    // the system is at Bevy's 16-param ceiling.
-    // `roster` rides here for the same reason `pick` does: the Requisition dresses the hero
-    // it just bought for, so the commit has to know who is on the roster.
-    // `unlocks` rides here too: a delve taken from anywhere but its own mouth is the one
-    // the account is steered to (DG-21), and that turns on what it owns.
-    (tutorial, mut pick, roster, unlocks, rename): (
-        Res<Tutorial>,
-        ResMut<CounterPick>,
-        Res<crate::PartyRoster>,
-        Res<crate::UnlocksRes>,
-        Res<HeroRename>,
-    ),
-    predive: Res<tutorial_predive::TutorialPreDive>,
+    mut menu: ResMut<MainMenu>,
+    tutorial: Res<Tutorial>,
+    mut pick: ResMut<CounterPick>,
+    // A delve taken from anywhere but its own mouth is the one the account is steered to
+    // (DG-21), and that turns on what it owns.
+    unlocks: Res<crate::UnlocksRes>,
+    (rename, predive): (Res<HeroRename>, Res<tutorial_predive::TutorialPreDive>),
 ) {
-    let (hunts, bounties) = (&mut boards.0, &boards.1);
     // The welcome tour has its own keyboard handler (`tutorial::tour_keyboard`)
     // reading the same Enter/Space keys to advance its steps — without this
     // guard, pressing Enter to step the tour would ALSO fire a dive here.
@@ -764,8 +748,13 @@ pub(crate) fn city_input(
         if overlay.kind == Some(OverlayKind::Inventory) {
             overlay.kind = None;
         } else {
+            pick.clear();
+            city.close_counters();
             overlay.kind = Some(OverlayKind::Inventory);
+            // The storage chest opens on what is in it.
+            menu.open_tab(MenuSection::Materials);
             net.0.fetch_bounties();
+            net.0.fetch_hunts();
             *tab = OverlayTab::Items;
             inv.loaded = false;
             net.0.fetch_inventory();
@@ -822,8 +811,7 @@ pub(crate) fn city_input(
         });
         return;
     }
-    // The bench quenches with [C].
-    if keys.just_pressed(KeyCode::KeyC) && !city.craft_open {
+    if keys.just_pressed(KeyCode::KeyC) && !city.any_counter_open() {
         // Co-op: open the lobby to create/join a party by code.
         session.coop = true;
         next.set(Screen::Lobby);
@@ -835,204 +823,10 @@ pub(crate) fn city_input(
     // open, so the slot/class/[E] handling that used to sit at this point was unreachable
     // for as long as that early-out has existed. The yard's own systems
     // (`party_panel_buttons`, `yard_rename_input`, `loadout_name_input`) drive it.
-    // Esc closes whatever town screen is open — the counter, the bench or the board —
-    // the same way walking away already does (`city_interact`), so there's always a
-    // key that gets you out without having to find the district's own toggle again.
-    // A pick is the newest thing on screen, so it's dropped first rather than falling
-    // through to close the counter underneath it.
-    //
-    // Then ONE call, not a chain of `else if`s over each flag. The chain is how the claims
-    // board ended up with no way out at all: it was the one panel nobody added to it, and
-    // travel lands you inside a district so there was nothing to walk out of either. The
-    // Leave chip already routed through `close_counters`; this is the other exit joining it,
-    // so a new panel cannot be closable by mouse and stuck by key.
     if keys.just_pressed(KeyCode::Escape) {
-        if pick.row.is_some() {
-            pick.clear();
-        } else {
-            city.close_counters();
-        }
+        pick.clear();
+        city.close_counters();
         return;
-    }
-    // While the counter is open, [1]-[4] buy an item and [5]-[8] buy a piece of plain
-    // gear. The server prices and refuses; the client only names the row.
-    if city.shop_open {
-        const KEYS: [KeyCode; 8] = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-            KeyCode::Digit7,
-            KeyCode::Digit8,
-        ];
-        // [B] turns the counter around. Buying and selling are the same errand from
-        // opposite sides, so they share one button and one set of number keys rather
-        // than doubling the key space.
-        if keys.just_pressed(KeyCode::KeyB) {
-            shop_selling.0 = !shop_selling.0;
-            return;
-        }
-        // A number PICKS its row, exactly as a tap does — the amount and the commit live in
-        // the detail column for both. Left/right nudge the amount, ENTER commits, ESC drops
-        // the pick (handled with the other Escapes above).
-        for (i, key) in KEYS.iter().enumerate() {
-            if !keys.just_pressed(*key) {
-                continue;
-            }
-            let digit = (i + 1).to_string();
-            if let Some(row) = shop_view(&shop, &inv, shop_selling.0).rows.iter().position(|r| r.key == digit) {
-                pick.pick(row);
-            }
-            return;
-        }
-        if pick.row.is_some() {
-            let dir = i32::from(keys.just_pressed(KeyCode::ArrowRight))
-                - i32::from(keys.just_pressed(KeyCode::ArrowLeft));
-            if dir != 0 {
-                let max = counter_pick_max(&city, &shop, &inv, &craft, &shop_selling, &pick);
-                pick.nudge(dir, max);
-                return;
-            }
-            if keys.just_pressed(KeyCode::Enter) {
-                commit_counter_pick(
-                    &net,
-                    &mut city,
-                    &shop,
-                    &inv,
-                    &mut craft,
-                    hunts,
-                    &boards.1,
-                    &shop_selling,
-                    &mut pick,
-                    &roster,
-                );
-                return;
-            }
-        }
-    }
-    // The Vanguard Wall: [B] turns it to the next delve board (AD-6).
-    if city.board_open && keys.just_pressed(KeyCode::KeyB) {
-        let n = boards.2.delves.as_ref().map_or(0, |d| d.delves.len() * 2);
-        if n > 0 {
-            boards.2.tab = (boards.2.tab + 1) % n;
-            pick.clear();
-        }
-        return;
-    }
-    // The Bounty Board: ↑/↓ walk the hunts, [1]-[8] (or ENTER on the row) claim one, and
-    // [B] turns the board around to the Den's own contracts.
-    if city.hunts_open {
-        if keys.just_pressed(KeyCode::KeyB) {
-            city.bounty_tab = !city.bounty_tab;
-            if city.bounty_tab {
-                net.0.fetch_bounties();
-            }
-            return;
-        }
-        if city.bounty_tab {
-            const BOUNTY_KEYS: [KeyCode; 8] = [
-                KeyCode::Digit1,
-                KeyCode::Digit2,
-                KeyCode::Digit3,
-                KeyCode::Digit4,
-                KeyCode::Digit5,
-                KeyCode::Digit6,
-                KeyCode::Digit7,
-                KeyCode::Digit8,
-            ];
-            for (i, key) in BOUNTY_KEYS.iter().enumerate() {
-                if keys.just_pressed(*key) && i < bounties.active.len() {
-                    claim_bounty_row(&net, &mut city, bounties, i);
-                    return;
-                }
-            }
-            return;
-        }
-        let n = hunts.hunts.len();
-        if n > 0 && keys.just_pressed(KeyCode::ArrowDown) {
-            hunts.cursor = (hunts.cursor + 1) % n;
-            return;
-        }
-        if n > 0 && keys.just_pressed(KeyCode::ArrowUp) {
-            hunts.cursor = (hunts.cursor + n - 1) % n;
-            return;
-        }
-        if keys.just_pressed(KeyCode::Enter) {
-            claim_hunt_row(&net, &mut city, hunts, hunts.cursor);
-            return;
-        }
-        const HUNT_KEYS: [KeyCode; 8] = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-            KeyCode::Digit7,
-            KeyCode::Digit8,
-        ];
-        for (i, key) in HUNT_KEYS.iter().enumerate() {
-            if keys.just_pressed(*key) && i < n {
-                hunts.cursor = i;
-                claim_hunt_row(&net, &mut city, hunts, i);
-                return;
-            }
-        }
-    }
-    // The Forge & Alembic: ↑/↓ walk the recipe book, ENTER runs the highlighted recipe,
-    // [S] cycles which slot the anvil would make, [C] arms a trophy quench, [F] forges.
-    // Every refusal comes back from the server in its own words.
-    if city.craft_open {
-        let n = craft.recipes.len();
-        if n > 0 && keys.just_pressed(KeyCode::ArrowDown) {
-            craft.cursor = (craft.cursor + 1) % n;
-            return;
-        }
-        if n > 0 && keys.just_pressed(KeyCode::ArrowUp) {
-            craft.cursor = (craft.cursor + n - 1) % n;
-            return;
-        }
-        if keys.just_pressed(KeyCode::Enter) {
-            if let Some(r) = craft.recipes.get(craft.cursor) {
-                net.0.craft(r.recipe.clone());
-                craft.last = format!("working {}...", r.name);
-            }
-            return;
-        }
-        if keys.just_pressed(KeyCode::KeyS) {
-            run_craft_action(&net, &mut craft, &inv, "slot");
-            return;
-        }
-        if keys.just_pressed(KeyCode::KeyC) {
-            run_craft_action(&net, &mut craft, &inv, "quench");
-            return;
-        }
-        // Left/right walk the bench; [R] and [P] are the smith's two services on
-        // whatever is on it. Both go over HTTP against the Vault, so the reply comes
-        // back through the same `craft.last` line every other refusal uses.
-        let bench_n = inv.gear.len();
-        if bench_n > 0 && keys.just_pressed(KeyCode::ArrowRight) {
-            craft.bench = (craft.bench + 1) % bench_n;
-            return;
-        }
-        if bench_n > 0 && keys.just_pressed(KeyCode::ArrowLeft) {
-            craft.bench = (craft.bench + bench_n - 1) % bench_n;
-            return;
-        }
-        if keys.just_pressed(KeyCode::KeyP) {
-            run_craft_action(&net, &mut craft, &inv, "repair");
-            return;
-        }
-        if keys.just_pressed(KeyCode::KeyR) {
-            run_craft_action(&net, &mut craft, &inv, "reroll");
-            return;
-        }
-        if keys.just_pressed(KeyCode::KeyF) {
-            run_craft_action(&net, &mut craft, &inv, "forge");
-            return;
-        }
     }
     // E interacts with whichever other district the avatar is standing in.
     if keys.just_pressed(KeyCode::KeyE) {
@@ -1281,6 +1075,7 @@ pub(crate) fn render_city(
     notice: Res<Notice>,
     time: Res<Time>,
     overlay: Res<Overlay>,
+    craft: Res<CraftData>,
     mut q_status: Query<&mut Text, With<CityStatusText>>,
     mut strip: Query<&mut Node, With<CityStrip>>,
 ) {
@@ -1304,7 +1099,9 @@ pub(crate) fn render_city(
         let spoken = notice
             .live(time.elapsed_secs_f64())
             .map(str::to_string)
-            .or_else(|| (!city.notice.is_empty()).then(|| city.notice.clone()));
+            .or_else(|| (!city.notice.is_empty()).then(|| city.notice.clone()))
+            .or_else(|| (city.craft_open && !craft.last.is_empty()).then(|| craft.last.clone()))
+            .map(|said| capital(&said));
         let prompt = (!panel_open(&city, &overlay)).then_some(prompt);
         let said = crate::overworld::heat_line(&heat, time.elapsed_secs_f64()).or(spoken);
         let want = said.into_iter().chain(prompt).collect::<Vec<_>>().join("\n");
@@ -1318,6 +1115,12 @@ pub(crate) fn render_city(
             **t = want;
         }
     }
+}
+
+/// Replies are written lower-case so `sound::workshop_cue` can tell them by their first word.
+pub(crate) fn capital(said: &str) -> String {
+    let mut c = said.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 /// The walk-up line for the district you are standing in: its name, what it is for, and
@@ -1432,12 +1235,6 @@ mod tests {
     use bevy::math::Vec2;
     use meld_proto::coast::city_sea_depth;
 
-    /// **NOTHING AUTHORED IN THIS TOWN MAY STAND IN THE SEA.**
-    ///
-    /// The city's shore is a `coast` constant and its contents are three tables here, and
-    /// the two have no other relationship — so pulling the water in to where a player can
-    /// see it (it stood thirty units past the edge of the picture) is exactly the kind of
-    /// change that drowns a market stall, and there is no build error for it.
     #[test]
     fn a_list_moves_only_as_far_as_the_row_needs() {
         use super::out_of_view;
@@ -1447,6 +1244,12 @@ mod tests {
         assert!(out_of_view(-200.0, 30.0, 300.0) < -65.0);
     }
 
+    /// **NOTHING AUTHORED IN THIS TOWN MAY STAND IN THE SEA.**
+    ///
+    /// The city's shore is a `coast` constant and its contents are three tables here, and
+    /// the two have no other relationship — so pulling the water in to where a player can
+    /// see it (it stood thirty units past the edge of the picture) is exactly the kind of
+    /// change that drowns a market stall, and there is no build error for it.
     #[test]
     fn every_district_and_townsperson_is_on_dry_land() {
         for d in CITY_DISTRICTS {
@@ -2109,6 +1912,10 @@ impl CounterRow {
         self.action = Some(action);
         self
     }
+    /// Which thing this is, whatever row it is on. An anvil row is renamed by what it makes.
+    fn id(&self) -> &str {
+        self.action.filter(|a| *a != "repair_one").unwrap_or(&self.name)
+    }
     /// A switch: the same action, run on the press rather than on a confirm.
     fn flipping(mut self, action: &'static str) -> Self {
         self.instant = true;
@@ -2122,28 +1929,51 @@ impl CounterRow {
 /// spot. So nothing could describe what a thing did before you owned it, an amount was
 /// always exactly one, and selling had no confirmation at all. Picking and committing are
 /// two steps now, and the detail column is where the second one lives.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, PartialEq, Debug)]
 pub(crate) struct CounterPick {
     /// Index into the open [`CounterView`]'s rows.
     pub(crate) row: Option<usize>,
     pub(crate) qty: i32,
+    /// Which thing that row was. Selling the last of a stack brings the next one up under the
+    /// same index, and a second press must not sell that.
+    held: Option<String>,
 }
 
 impl CounterPick {
     pub(crate) fn clear(&mut self) {
-        self.row = None;
-        self.qty = 1;
+        *self = Self { qty: 1, ..default() };
     }
 
     /// Pick a row, starting at one of it.
     pub(crate) fn pick(&mut self, row: usize) {
-        self.row = Some(row);
-        self.qty = 1;
+        *self = Self { row: Some(row), qty: 1, held: None };
     }
 
     /// Nudge the amount, held inside `1..=max`.
     pub(crate) fn nudge(&mut self, by: i32, max: i32) {
         self.qty = (self.qty + by).clamp(1, max.max(1));
+    }
+
+    /// Stay on the thing picked as the rows round it change.
+    pub(crate) fn follow(&mut self, view: &CounterView) {
+        let Some(row) = self.row.filter(|_| !view.rows.is_empty()) else { return };
+        let here = view.rows.get(row).map(CounterRow::id);
+        match &self.held {
+            None => self.held = here.map(str::to_string),
+            Some(held) if here != Some(held.as_str()) => {
+                self.row = view.rows.iter().position(|r| r.id() == held);
+                self.qty = 1;
+            }
+            Some(_) => {}
+        }
+        if let Some(r) = self.row.and_then(|i| view.rows.get(i)) {
+            self.qty = self.qty.clamp(1, r.max_qty.max(1));
+        }
+    }
+
+    /// The thing picked is gone, so nothing is in hand until something else is.
+    pub(crate) fn emptied(&self) -> bool {
+        self.row.is_none() && self.held.is_some()
     }
 }
 
@@ -2195,6 +2025,12 @@ pub(crate) struct CounterView {
 }
 
 impl CounterView {
+    /// Which counter this is and which side of it is turned to you.
+    fn side(&self) -> Vec<String> {
+        let on = self.nav.iter().enumerate().filter(|(_, t)| t.on).map(|(i, _)| i.to_string());
+        std::iter::once(self.title.clone()).chain(on).collect()
+    }
+
     /// Everything the panel would draw, as one string. For tests: the panel walks the fields.
     #[cfg(test)]
     pub(crate) fn flat(&self) -> String {
@@ -2251,11 +2087,11 @@ pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, selling: bool) -> 
     if selling {
         v.rows = sellable(shop, inv)
             .iter()
-            .take(ITEM_ROWS + GEAR_ROWS)
             .enumerate()
             .map(|(i, (kind, price))| {
                 let have = held(inv, kind);
-                let mut row = CounterRow::new((i + 1).to_string(), crate::icons::display_name(kind))
+                let key = if i < ITEM_ROWS + GEAR_ROWS { (i + 1).to_string() } else { String::new() };
+                let mut row = CounterRow::new(key, crate::icons::display_name(kind))
                     .tile()
                     .item(kind)
                     .cursor(i == 0)
@@ -2280,7 +2116,7 @@ pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, selling: bool) -> 
     };
     for (i, s) in shop.items.iter().take(ITEM_ROWS).enumerate() {
         let within = if s.price_chits > 0 { ((inv.chits / s.price_chits) as i32).min(BUY_QTY_CAP) } else { 1 };
-        let row = CounterRow::new((i + 1).to_string(), s.name.clone())
+        let mut row = CounterRow::new((i + 1).to_string(), s.name.clone())
             .tile()
             .item(s.item_kind.clone())
             .cursor(i == 0)
@@ -2288,6 +2124,7 @@ pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, selling: bool) -> 
             .saying(vec![s.description.clone()])
             .priced(s.price_chits, within)
             .committed_by("Buy");
+        row.sub = in_the_vault(inv, &s.item_kind);
         v.rows.push(priced(row, s.price_chits));
     }
     // One shelf per class the account has earned, so all of it is drawn: the number keys run
@@ -2333,6 +2170,13 @@ fn shop_gear_kind(g: &meld_client::net::GearShopLine) -> String {
         (slot, _) => slot,
     };
     held.to_string()
+}
+
+fn in_the_vault(inv: &InventoryData, kind: &str) -> String {
+    match held(inv, kind) {
+        0 => String::new(),
+        n => format!("You have {n}"),
+    }
 }
 
 fn held(inv: &InventoryData, kind: &str) -> i32 {
@@ -2397,13 +2241,14 @@ fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: usize) -
     v.nav = boards
         .delves
         .iter()
-        .flat_map(|d| {
-            let name = d.name.trim_start_matches("The ");
-            [format!("{name}: depth"), format!("{name}: speed")]
-        })
-        .zip(DELVE_TABS)
+        .zip(DELVE_TABS.chunks(2))
         .enumerate()
-        .map(|(i, (label, action))| CounterTab::tab(label, i == tab, action))
+        .flat_map(|(i, (d, acts))| {
+            let name = CounterTab::legend(d.name.trim_start_matches("The "), false);
+            let sides = ["Deepest", "Fastest"].into_iter().zip(acts).enumerate();
+            std::iter::once(name)
+                .chain(sides.map(move |(k, (label, act))| CounterTab::tab(label, i * 2 + k == tab, act)))
+        })
         .collect();
     v.nav.push(CounterTab::legend(format!("Season {}", boards.season), false));
     let fastest = tab % 2 == 1;
@@ -2556,7 +2401,7 @@ pub(crate) fn hunts_view(board: &HuntBoardData) -> CounterView {
 }
 
 /// What a hunt is a picture of: the thing to fell, or the place to get to.
-fn quarry(hunt: &str) -> Art {
+pub(crate) fn quarry(hunt: &str) -> Art {
     use meld_proto::hunts::HuntGoal as G;
     let mark = |kind: &str| Art::Item(kind.to_string());
     match meld_proto::hunts::hunt(hunt).map(|h| h.goal) {
@@ -2599,8 +2444,10 @@ pub(crate) fn bounty_view(board: &BountyData) -> CounterView {
         v.detail = vec!["The Den is checking its ledger...".into()];
         return v;
     }
-    v.nav.push(CounterTab::legend(format!("Rank {} {}", board.rank, board.rank_title), false));
-    v.nav.push(CounterTab::legend(format!("{} XP to the next", board.rank_xp_to_next), false));
+    if board.rank > 0 {
+        v.nav.push(CounterTab::legend(format!("Rank {} {}", board.rank, board.rank_title), false));
+        v.nav.push(CounterTab::legend(format!("{} XP to the next", board.rank_xp_to_next), false));
+    }
     if board.active.is_empty() {
         v.detail = vec![if board.notice.is_empty() {
             "The Den has nothing posted for you.".into()
@@ -2658,7 +2505,7 @@ fn claim_hunt_row(net: &NetRes, city: &mut CityUi, board: &HuntBoardData, row: u
     // signed you up for and "accept" meant nothing.
     if !h.accepted {
         net.0.accept_hunt(h.key.clone());
-        city.notice = format!("took {}.", h.name);
+        city.notice = format!("Took {}.", h.name);
         return;
     }
     if !h.claimable {
@@ -2826,19 +2673,20 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
         };
         let mut row = CounterRow::new("", r.name.clone())
             .tile()
-            .item(output)
+            .item(output.clone())
             .cursor(i == craft.cursor)
             .under((i == 0).then(|| ("Recipes".to_string(), None)))
             .saying(vec![what])
             .committed_by(if r.skill == "forging" { "Forge" } else { "Brew" });
         row.count = r.output_quantity;
+        row.sub = in_the_vault(inv, &output);
         row.needs = r.inputs.iter().map(|(kind, need)| (kind.clone(), held(inv, kind), *need)).collect();
         let short = row.needs.iter().any(|(_, have, need)| have < need);
         v.rows.push(if !r.craftable {
             row.lock = Some(r.required_level);
-            row.dim(format!("needs {} {}", r.skill, r.required_level))
+            row.dim(format!("Needs {} {}", r.skill, r.required_level))
         } else if short {
-            row.dim("short of a material")
+            row.dim("Short of a material")
         } else {
             row
         });
@@ -2949,16 +2797,18 @@ fn repair_side(v: &mut CounterView, inv: &InventoryData) {
         let mut row = CounterRow::new("", g.name.clone())
             .item(crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight))
             .cursor(i == 0)
-            .tagged(if g.max_durability <= 0 {
-                "BROKEN".to_string()
-            } else {
-                format!("{}/{}", g.max_durability, g.base_max_durability)
+            .tagged(match g.max_durability {
+                ..=0 => "BROKEN".to_string(),
+                n if n < g.base_max_durability => format!("{n}/{}", g.base_max_durability),
+                _ => String::new(),
             })
             .committed_by("Repair")
             .doing("repair_one");
         row.wear = Some((g.max_durability, g.base_max_durability));
-        row.sub = format!("tier {}", g.tier);
-        v.rows.push(if g.base_max_durability > g.max_durability { row } else { row.dim("good as new") });
+        if g.tier > 0 {
+            row.sub = format!("tier {}", g.tier);
+        }
+        v.rows.push(if g.base_max_durability > g.max_durability { row } else { row.dim("Good as new") });
     }
     if v.rows.is_empty() {
         v.detail = vec!["Nothing in the Vault takes a repair. Only insured gear wears down.".into()];
@@ -3034,6 +2884,47 @@ mod shop_tests {
             description: "…".into(),
             price_chits: price,
         }
+    }
+
+    fn shelf(names: &[&str]) -> CounterView {
+        CounterView {
+            title: "Broker".into(),
+            keeper: "",
+            purse: None,
+            nav: Vec::new(),
+            rows: names.iter().map(|n| CounterRow::new("", n.to_string()).item(n.to_string())).collect(),
+            detail: Vec::new(),
+        }
+    }
+
+    /// Selling the last of a stack moves every later row up one, so a second press on the
+    /// same index would sell something the player never picked.
+    #[test]
+    fn the_thing_picked_stays_picked_and_never_becomes_its_neighbour() {
+        let mut pick = CounterPick::default();
+        pick.pick(1);
+        pick.follow(&shelf(&["ash", "bark", "cap"]));
+        pick.follow(&shelf(&["bark", "cap"]));
+        assert_eq!(pick.row, Some(0), "it moved up a row and the pick went with it");
+        pick.follow(&shelf(&["cap"]));
+        assert_eq!(pick.row, None);
+        assert!(pick.emptied(), "the last of it is sold, so nothing is in hand");
+        pick.pick(0);
+        pick.follow(&shelf(&["cap"]));
+        assert!(!pick.emptied());
+    }
+
+    /// Two lines of three with the second one short, as a counter lays its tiles out.
+    #[test]
+    fn the_arrows_walk_the_tiles_as_they_are_drawn() {
+        let rows: Vec<(usize, Vec2)> =
+            (0..5).map(|i| (i, Vec2::new((i % 3) as f32 * 100.0, (i / 3) as f32 * 80.0))).collect();
+        assert_eq!(step_row(&rows, 0, IVec2::X), 1);
+        assert_eq!(step_row(&rows, 0, IVec2::NEG_X), 0);
+        assert_eq!(step_row(&rows, 1, IVec2::Y), 4);
+        assert_eq!(step_row(&rows, 2, IVec2::Y), 4, "nothing under it, so the nearest below");
+        assert_eq!(step_row(&rows, 4, IVec2::NEG_Y), 1);
+        assert_eq!(step_row(&rows, 4, IVec2::X), 4);
     }
 
     /// The Wall showed a name and a distance and nothing else, though the endpoint has always
@@ -3459,9 +3350,9 @@ mod shop_tests {
         let text = craft_view(&craft, &inv).flat();
         // Have/need per input is the whole answer to "what am I missing".
         assert!(text.contains("1/2 Bloom Herb"), "{text}");
-        assert!(text.contains("short of a material"), "{text}");
+        assert!(text.contains("Short of a material"), "{text}");
         // A locked row names the level rather than just refusing later.
-        assert!(text.contains("needs alchemy 9"), "{text}");
+        assert!(text.contains("Needs alchemy 9"), "{text}");
         // The cursor is visible, and moves.
         assert!(text.contains("> Bloom Salve"), "{text}");
         craft.cursor = 1;
@@ -4095,7 +3986,7 @@ pub(crate) fn loadout_name_input(
     keys: Res<ButtonInput<KeyCode>>,
     net: NonSend<NetRes>,
     rename: Res<HeroRename>,
-    session: Res<Session>,
+    mut session: ResMut<Session>,
     loadouts: Res<LoadoutData>,
     mut city: ResMut<CityUi>,
 ) {
@@ -4148,7 +4039,11 @@ pub(crate) fn loadout_name_input(
     // Esc drops a rename edit and leaves the saved party alone. It cannot reach the class
     // picker from here (that arm is guarded above on the picker being shut), and the hero
     // rename owns Esc while ITS field is open, so the three never contend for the key.
-    if keys.just_pressed(KeyCode::Escape) && city.loadout_rename.is_some() {
+    if keys.just_pressed(KeyCode::Escape) {
+        if city.loadout_rename.is_none() && city.loadout_name.is_empty() {
+            city.party_open = false;
+            session.party_chosen = true;
+        }
         city.loadout_rename = None;
         city.loadout_name.clear();
         return;
@@ -4213,11 +4108,7 @@ pub(crate) fn loadout_name_caret(
     // letters belong to it, so this field is not the one being typed into and must not
     // claim a cursor.
     let focused = city.party_open && rename.slot.is_none();
-    let body = if city.loadout_name.is_empty() && !focused {
-        "type a name\u{2026}".to_string()
-    } else {
-        city.loadout_name.clone()
-    };
+    let body = city.loadout_name.clone();
     let want = format!("{body}{}", glass::caret(time.elapsed_secs(), focused));
     if **t != want {
         **t = want;
@@ -4259,6 +4150,7 @@ pub(crate) fn loadout_buttons(
                 })
                 .collect();
             if !party.is_empty() {
+                city.yard_focus = party[0].clone();
                 session.party = party;
                 session.party_chosen = true;
                 session.party_cursor = 0;
@@ -4412,7 +4304,7 @@ pub(crate) struct TravelButton(pub usize);
 #[derive(Component)]
 pub(crate) struct TravelColumn;
 
-const MENU_WIDE: f32 = 272.0;
+const MENU_WIDE: f32 = 300.0;
 
 /// The town's one menu: what you have, a line for each district, and what needs no walk.
 pub(crate) fn render_travel_column(
@@ -4852,10 +4744,11 @@ pub(crate) fn render_counter_panel(
     board: Res<VanguardBoardData>,
     hunts: Res<HuntBoardData>,
     bounties: Res<BountyData>,
-    pick: Res<CounterPick>,
+    mut pick: ResMut<CounterPick>,
     wa: Option<Res<WorldAssets>>,
     (old, lists): (Query<Entity, With<CounterPanel>>, Query<&ScrollPosition, With<CounterList>>),
     root_q: Query<Entity, With<CityRoot>>,
+    mut shown: Local<Vec<String>>,
 ) {
     // Rebuild on change, not on frame — see `battle::render_enemy_panel`.
     if !(old.is_empty()
@@ -4872,7 +4765,7 @@ pub(crate) fn render_counter_panel(
     {
         return;
     }
-    let scrolled = lists.iter().next().cloned().unwrap_or_default();
+    let mut scrolled = lists.iter().next().cloned().unwrap_or_default();
     for e in &old {
         commands.entity(e).despawn();
     }
@@ -4884,6 +4777,12 @@ pub(crate) fn render_counter_panel(
     else {
         return;
     };
+    pick.bypass_change_detection().follow(&view);
+    let side = view.side();
+    if *shown != side {
+        scrolled = ScrollPosition::default();
+        *shown = side;
+    }
     let Ok(root) = root_q.single() else { return };
     commands.entity(root).with_children(|p| {
         p.spawn((CounterPanel, crate::counter_panel::stage())).with_children(|stage| {
@@ -4935,33 +4834,15 @@ pub(crate) fn counter_click(
         let action = counter_nav_action(
             &city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling, btn.0,
         );
-        match action {
-            Some("buy") => shop_selling.0 = false,
-            Some("sell") => shop_selling.0 = true,
-            Some("workshop") => craft.repair_tab = false,
-            Some("repair_tab") => craft.repair_tab = true,
-            Some("hunts") => city.bounty_tab = false,
-            Some(tab) if DELVE_TABS.contains(&tab) => {
-                board.tab = DELVE_TABS.iter().position(|t| *t == tab).unwrap_or(0);
-            }
-            Some("bounties") => {
-                city.bounty_tab = true;
-                // The Den is fetched on demand, exactly as `[B]` does it.
-                net.0.fetch_bounties();
-            }
-            _ => return,
+        if let Some(action) = action {
+            turn_counter(action, &net, &mut city, &mut shop_selling, &mut craft, &mut board, &mut pick);
         }
-        // The two sides hold different things on the same row numbers, so a pick made on
-        // one side must not survive the flip.
-        pick.clear();
         return;
     }
     // The detail side also shows the row the keys are on, so its buttons act on that one.
-    if pick.row.is_none() && (!chips.3.is_empty() || !chips.4.is_empty()) {
-        let shown = open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling)
-            .and_then(|v| crate::counter_panel::focus(&v, &pick));
-        if let Some(i) = shown {
-            pick.pick(i);
+    if !chips.3.is_empty() || !chips.4.is_empty() {
+        if let Some(v) = open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling) {
+            hold_what_is_shown(&mut pick, &v);
         }
     }
     if let Some(btn) = qtys.next() {
@@ -4996,7 +4877,7 @@ pub(crate) fn counter_click(
                 .and_then(|r| r.action);
             if let Some(action) = flip {
                 run_craft_action(&net, &mut craft, &inv, action);
-                pick.clear();
+                pick.pick(btn.0);
                 return;
             }
         }
@@ -5005,14 +4886,184 @@ pub(crate) fn counter_click(
         // it, and a mis-tap spent chits or materials with no way back. The detail column
         // holds the second step.
         pick.pick(btn.0);
-        // Keep each counter's own cursor on the picked row, since the detail those panels
-        // build for themselves (a hunt's objective, a recipe's inputs) reads from it.
-        if city.craft_open && btn.0 < craft.recipes.len() {
-            craft.cursor = btn.0;
+        remember_row(btn.0, &city, &mut craft, &mut hunts);
+    }
+}
+
+/// Each counter opens on the row it was last left on.
+fn remember_row(row: usize, city: &CityUi, craft: &mut CraftData, hunts: &mut HuntBoardData) {
+    if city.craft_open && !craft.repair_tab && row < craft.recipes.len() {
+        craft.cursor = row;
+    }
+    if city.hunts_open && !city.bounty_tab && row < hunts.hunts.len() {
+        hunts.cursor = row;
+    }
+}
+
+/// Make the row on show the one picked, so a button or a key acts on what is being looked at.
+fn hold_what_is_shown(pick: &mut CounterPick, view: &CounterView) {
+    pick.follow(view);
+    if pick.row.is_none() {
+        if let Some(i) = crate::counter_panel::focus(view, pick) {
+            pick.pick(i);
+            pick.follow(view);
         }
-        if city.hunts_open && btn.0 < hunts.hunts.len() {
-            hunts.cursor = btn.0;
+    }
+}
+
+/// Turn the counter to another of its sides. The two hold different things on the same rows,
+/// and what was said about one is not news on the other.
+fn turn_counter(
+    action: &str,
+    net: &NetRes,
+    city: &mut CityUi,
+    selling: &mut ShopSelling,
+    craft: &mut CraftData,
+    board: &mut VanguardBoardData,
+    pick: &mut CounterPick,
+) {
+    match action {
+        "buy" => selling.0 = false,
+        "sell" => selling.0 = true,
+        "workshop" => craft.repair_tab = false,
+        "repair_tab" => craft.repair_tab = true,
+        "hunts" => city.bounty_tab = false,
+        "bounties" => {
+            city.bounty_tab = true;
+            net.0.fetch_bounties();
         }
+        tab => match DELVE_TABS.iter().position(|t| *t == tab) {
+            Some(i) => board.tab = i,
+            None => return,
+        },
+    }
+    pick.clear();
+    city.notice.clear();
+    craft.last.clear();
+}
+
+/// Where an arrow goes from the row at `from`, on the shelf as it is laid out: along the line,
+/// or to the nearest on the next line that way.
+pub(crate) fn step_row(rows: &[(usize, Vec2)], from: usize, by: IVec2) -> usize {
+    const SAME_LINE: f32 = 6.0;
+    let Some(&(_, here)) = rows.iter().find(|(i, _)| *i == from) else { return from };
+    if by.x != 0 {
+        let next = from.saturating_add_signed(by.x as isize);
+        return if rows.iter().any(|(i, _)| *i == next) { next } else { from };
+    }
+    let down = |p: Vec2| (p.y - here.y) * by.y as f32;
+    let line = rows.iter().map(|(_, p)| down(*p)).filter(|d| *d > SAME_LINE).fold(f32::MAX, f32::min);
+    rows.iter()
+        .filter(|(_, p)| (down(*p) - line).abs() <= SAME_LINE)
+        .min_by(|(_, a), (_, b)| (a.x - here.x).abs().total_cmp(&(b.x - here.x).abs()))
+        .map_or(from, |(i, _)| *i)
+}
+
+/// The arrow pressed this frame, as a step across and down.
+pub(crate) fn arrow(keys: &ButtonInput<KeyCode>) -> Option<IVec2> {
+    [
+        (KeyCode::ArrowLeft, IVec2::NEG_X),
+        (KeyCode::ArrowRight, IVec2::X),
+        (KeyCode::ArrowUp, IVec2::NEG_Y),
+        (KeyCode::ArrowDown, IVec2::Y),
+    ]
+    .into_iter()
+    .find_map(|(key, by)| keys.just_pressed(key).then_some(by))
+}
+
+const DIGITS: [KeyCode; 9] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+
+/// The keys at any counter: the arrows walk the shelf, a number picks its row, `-` and `+`
+/// change the amount, [Tab] and [B] turn it to its next side, and Enter is the button.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn counter_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    net: NonSend<NetRes>,
+    mut city: ResMut<CityUi>,
+    (inv, shop, bounties, roster): (Res<InventoryData>, Res<ShopData>, Res<BountyData>, Res<crate::PartyRoster>),
+    mut selling: ResMut<ShopSelling>,
+    mut craft: ResMut<CraftData>,
+    mut hunts: ResMut<HuntBoardData>,
+    mut board: ResMut<VanguardBoardData>,
+    mut pick: ResMut<CounterPick>,
+    (overlay, session, tutorial): (Res<Overlay>, Res<Session>, Res<Tutorial>),
+    rows: Query<(&CounterRowButton, &UiGlobalTransform)>,
+) {
+    if keys.get_just_pressed().next().is_none()
+        || overlay.kind.is_some()
+        || session.entered
+        || tutorial.town_step.is_some()
+    {
+        return;
+    }
+    let Some(view) = open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &selling) else { return };
+    if keys.just_pressed(KeyCode::Tab) || keys.just_pressed(KeyCode::KeyB) {
+        let tabs: Vec<&CounterTab> = view.nav.iter().filter(|t| t.action.is_some()).collect();
+        let on = tabs.iter().position(|t| t.on).unwrap_or(0);
+        if let Some(action) = tabs.get((on + 1) % tabs.len().max(1)).and_then(|t| t.action) {
+            turn_counter(action, &net, &mut city, &mut selling, &mut craft, &mut board, &mut pick);
+        }
+        return;
+    }
+    let digit = DIGITS.iter().position(|k| keys.just_pressed(*k)).map(|i| (i + 1).to_string());
+    let to = match (digit, arrow(&keys)) {
+        (Some(d), _) => view.rows.iter().position(|r| r.key == d),
+        (None, Some(by)) => {
+            let at: Vec<(usize, Vec2)> = rows.iter().map(|(b, t)| (b.0, t.translation)).collect();
+            match crate::counter_panel::focus(&view, &pick) {
+                Some(from) => Some(step_row(&at, from, by)),
+                None => (!view.rows.is_empty()).then_some(0),
+            }
+        }
+        _ => None,
+    };
+    if let Some(row) = to {
+        if pick.row != Some(row) {
+            pick.pick(row);
+        }
+        remember_row(row, &city, &mut craft, &mut hunts);
+        return;
+    }
+    if city.craft_open && !craft.repair_tab {
+        let named = [
+            (KeyCode::KeyS, "slot"),
+            (KeyCode::KeyC, "quench"),
+            (KeyCode::KeyF, "forge"),
+            (KeyCode::KeyR, "reroll"),
+            (KeyCode::KeyP, "repair"),
+        ];
+        if let Some((_, action)) = named.into_iter().find(|(k, _)| keys.just_pressed(*k)) {
+            if view.rows.iter().any(|r| r.enabled && r.action == Some(action)) {
+                run_craft_action(&net, &mut craft, &inv, action);
+            }
+            return;
+        }
+    }
+    let by = i32::from(keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd))
+        - i32::from(keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::NumpadSubtract));
+    if by == 0 && !keys.just_pressed(KeyCode::Enter) {
+        return;
+    }
+    hold_what_is_shown(&mut pick, &view);
+    let Some(row) = pick.row.and_then(|i| view.rows.get(i)) else { return };
+    if by != 0 {
+        pick.nudge(by, row.max_qty);
+    } else if let Some(action) = row.action.filter(|_| row.instant) {
+        run_craft_action(&net, &mut craft, &inv, action);
+    } else if row.enabled && !row.verb.is_empty() {
+        commit_counter_pick(
+            &net, &mut city, &shop, &inv, &mut craft, &hunts, &bounties, &selling, &mut pick, &roster,
+        );
     }
 }
 
@@ -5041,18 +5092,15 @@ fn counter_pick_max(
     pick.row.and_then(|i| view.rows.get(i)).map_or(1, |r| r.max_qty)
 }
 
-/// Do the thing the picked row says, for the amount chosen, then drop the pick.
-///
-/// ONE place, so the mouse and the keyboard commit identically — a row that buys something
-/// different by thumb than by key is the sort of thing nobody notices until a player buys the
-/// wrong gear.
-#[allow(clippy::too_many_arguments)]
 /// The piece of gear on this row of the shelf, which starts after however many supplies there
 /// are rather than after a fixed four.
 fn gear_on_row(shop: &ShopData, row: usize) -> Option<&meld_client::net::GearShopLine> {
     shop.gear.get(row.checked_sub(shop.items.len().min(ITEM_ROWS))?)
 }
 
+/// Do the thing the picked row says, for the amount chosen. The mouse and the keys both come
+/// here, and the pick stays, so what was just bought is still the thing being looked at.
+#[allow(clippy::too_many_arguments)]
 fn commit_counter_pick(
     net: &NetRes,
     city: &mut CityUi,
@@ -5066,14 +5114,13 @@ fn commit_counter_pick(
     roster: &crate::PartyRoster,
 ) {
     let Some(idx) = pick.row else { return };
-    let qty = pick.qty.max(1);
+    let qty = std::mem::replace(&mut pick.qty, 1).max(1);
     if city.craft_open {
         if let Some(r) = craft.recipes.get(idx).filter(|_| !craft.repair_tab) {
             if r.craftable {
                 net.0.craft(r.recipe.clone());
                 craft.last = format!("working {}...", r.name);
             }
-            pick.clear();
             return;
         }
         // The REPAIR side's rows are the repairable pieces themselves, in `repairable_gear`
@@ -5092,7 +5139,6 @@ fn commit_counter_pick(
                     });
                 }
             }
-            pick.clear();
             return;
         }
         // Past the book stand the anvil and the bench, and each of those rows NAMES what
@@ -5103,7 +5149,6 @@ fn commit_counter_pick(
         if let Some(action) = action {
             run_craft_action(net, craft, inv, action);
         }
-        pick.clear();
         return;
     }
     if city.hunts_open {
@@ -5112,18 +5157,17 @@ fn commit_counter_pick(
         } else {
             claim_hunt_row(net, city, hunts, idx);
         }
-        pick.clear();
         return;
     }
     if city.shop_open {
         if selling.0 {
             if let Some((kind, price)) = sellable(shop, inv).get(idx) {
                 net.0.sell_material(kind.clone(), qty);
-                city.notice = format!("sold {qty} {kind} for {}c", price * qty as i64);
+                city.notice = format!("Sold {qty} {} for {} chits", crate::icons::display_name(kind), price * i64::from(qty));
             }
         } else if let Some(line) = shop.items.iter().take(ITEM_ROWS).nth(idx) {
             net.0.buy_item(line.item_kind.clone(), qty);
-            city.notice = format!("bought {qty} x {}", line.name);
+            city.notice = format!("Bought {qty} {}", line.name);
         } else if let Some(g) = gear_on_row(shop, idx) {
             // ONE STEP: if a hero of that class is on the roster, the piece goes straight
             // onto them. The server does the equipping and re-checks every rule, so a
@@ -5134,16 +5178,9 @@ fn commit_counter_pick(
                 .position(|h| h.class_key == g.class_key);
             net.0.buy_gear(g.slot.clone(), g.class_key.clone(), wearer);
             city.notice = match wearer {
-                Some(i) => format!(
-                    "bought {} and equipped it on {}",
-                    g.name,
-                    roster.heroes[i].name
-                ),
-                None => format!("bought {} - no {} in the party, so it waits in the Vault",
-                    g.name,
-                    crate::overworld::class_display(&g.class_key)),
+                Some(i) => format!("Bought {}. {} is wearing it.", g.name, roster.heroes[i].name),
+                None => format!("Bought {}. It waits in the Vault.", g.name),
             };
         }
     }
-    pick.clear();
 }

@@ -974,6 +974,8 @@ pub enum ServerMsg {
     BrokerQuotes { quotes: Vec<BrokerQuote> },
     /// The result of a craft or a forge, in the player's words.
     CraftResult { text: String },
+    /// What "equip best" changed, or why it changed nothing.
+    Dressed { text: String },
     /// Why a Vault write was refused, in the player's words. Only ever a refusal — a
     /// successful equip shows itself in the list, and narrating it would be noise.
     VaultNotice { text: String },
@@ -1119,6 +1121,7 @@ struct Inner {
     recipes_rx: Option<mpsc::Receiver<Vec<RecipeLine>>>,
     broker_rx: Option<mpsc::Receiver<Vec<BrokerQuote>>>,
     craft_rx: Option<mpsc::Receiver<String>>,
+    dressed_rx: Option<mpsc::Receiver<String>>,
     /// Replies from Vault WRITES (equip/unequip). A refusal that reaches nobody is the
     /// same as a dead button from the player's side, and this is the only way back.
     vault_rx: Option<mpsc::Receiver<String>>,
@@ -1170,6 +1173,7 @@ pub fn start(base: String) -> Net {
             recipes_rx: None,
             broker_rx: None,
             craft_rx: None,
+            dressed_rx: None,
             vault_rx: None,
         ticket: String::new(),
         player_id: String::new(),
@@ -1478,6 +1482,10 @@ impl Inner {
                 self.broker_rx = None;
                 self.out.push_back(ServerMsg::BrokerQuotes { quotes });
             }
+        }
+        if let Some(text) = self.dressed_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.dressed_rx = None;
+            self.out.push_back(ServerMsg::Dressed { text });
         }
         if let Some(rx) = &self.craft_rx {
             if let Ok(text) = rx.try_recv() {
@@ -1883,7 +1891,7 @@ impl Inner {
         );
         req.headers.insert("Authorization", format!("Bearer {token}"));
         let (tx, rx) = mpsc::channel();
-        self.craft_rx = Some(rx);
+        self.dressed_rx = Some(rx);
         let (itx, irx) = mpsc::channel();
         self.inv_rx = Some(irx);
         ehttp::fetch(req, move |res| {
@@ -3969,23 +3977,7 @@ fn craft_reply_text(res: &Result<ehttp::Response, String>) -> String {
     }
     let name = v["name"].as_str().or(v["crafted"].as_str()).unwrap_or("something");
     let qty = v["quantity"].as_i64().unwrap_or(1);
-    let spent: Vec<String> = v["spent"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|m| {
-            format!(
-                "{} {}",
-                m["quantity"].as_i64().unwrap_or(0),
-                m["item_kind"].as_str().unwrap_or("")
-            )
-        })
-        .collect();
-    if spent.is_empty() {
-        format!("made {qty}x {name}")
-    } else {
-        format!("made {qty}x {name} from {}", spent.join(" + "))
-    }
+    format!("made {qty}x {name}")
 }
 
 /// Same, for a forge — the success case names the STATS, since that is the whole
@@ -4005,7 +3997,7 @@ fn forge_reply_text(res: &Result<ehttp::Response, String>) -> String {
         .join(" ");
     let quenched = if v["catalyzed"].as_bool().unwrap_or(false) { " (quenched)" } else { "" };
     let affixes = v["affixes"].as_array().map(|a| a.len()).unwrap_or(0);
-    let affix_note = if affixes > 0 { format!(", {affixes} affix(es)") } else { String::new() };
+    let affix_note = if affixes > 0 { format!(", {affixes} {}", if affixes == 1 { "affix" } else { "affixes" }) } else { String::new() };
     format!(
         "forged {name}{quenched} - tier {} {stats}{affix_note}",
         v["tier"].as_i64().unwrap_or(0)
@@ -4085,7 +4077,7 @@ fn reply_json(res: &Result<ehttp::Response, String>) -> Option<Value> {
     res.as_ref().ok()?.text().and_then(|t| serde_json::from_str::<Value>(t).ok())
 }
 
-/// What "equip best" did, in a line: which slots changed, or that nothing better was spare.
+/// What "equip best" did, in a line: what was put on, or that nothing better was spare.
 fn equip_best_reply(res: &Result<ehttp::Response, String>) -> String {
     if let Some(msg) = save_refusal(res) {
         return msg;
@@ -4102,17 +4094,8 @@ fn equip_best_reply(res: &Result<ehttp::Response, String>) -> String {
     if rows.is_empty() {
         return "nothing spare beats what this hero already wears".to_string();
     }
-    let what: Vec<String> = rows
-        .iter()
-        .map(|r| {
-            format!(
-                "{} -> {}",
-                r["slot"].as_str().unwrap_or("?").replace('_', " "),
-                r["name"].as_str().unwrap_or("?")
-            )
-        })
-        .collect();
-    format!("equipped {}: {}", rows.len(), what.join(", "))
+    let what: Vec<&str> = rows.iter().filter_map(|r| r["name"].as_str()).collect();
+    format!("equipped {}", what.join(", "))
 }
 
 /// The server's own words when a write is refused, or `None` when it went through.

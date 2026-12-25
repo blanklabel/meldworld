@@ -150,6 +150,7 @@ fn main() {
                 | ServerMsg::Recipes { .. }
                 | ServerMsg::BrokerQuotes { .. }
                 | ServerMsg::CraftResult { .. }
+                | ServerMsg::Dressed { .. }
                 | ServerMsg::SmithResult { .. }
                 | ServerMsg::TempoStarted { .. }
                 | ServerMsg::RunGear { .. }
