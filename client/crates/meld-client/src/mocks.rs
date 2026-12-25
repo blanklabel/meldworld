@@ -720,6 +720,30 @@ pub(crate) fn mock_tally_setup(mut report: ResMut<LootReport>) {
     };
 }
 
+pub(crate) fn mock_screen_setup(mut end: ResMut<EndInfo>, mut next: ResMut<NextState<Screen>>) {
+    let Some(card) = crate::flags::screen_flag() else { return };
+    next.set(match card.as_str() {
+        "lobby" => Screen::Lobby,
+        "descend" => Screen::Descending,
+        "field" => Screen::Overworld,
+        _ => Screen::Ended,
+    });
+    let died = card == "died";
+    *end = EndInfo {
+        outcome: card,
+        banked: 14,
+        chits: 137,
+        gear: 2,
+        haul: Vec::new(),
+        guided: false,
+        worn: if died {
+            vec![("Kestrel".into(), 30, vec!["Ashfall Warblade of Fury".into()]), ("Mara".into(), 30, Vec::new())]
+        } else {
+            Vec::new()
+        },
+    };
+}
+
 pub(crate) fn mock_overlay_setup(
     mut overlay: ResMut<Overlay>,
     mut tab: ResMut<OverlayTab>,

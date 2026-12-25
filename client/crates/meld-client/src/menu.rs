@@ -18,6 +18,8 @@ use bevy::ui_widgets::Button;
 use bevy::ui::Pressed;
 use meld_client::glass;
 
+use crate::icons::Art;
+
 use super::*;
 
 /// Which nav row is open (column two's content).
@@ -57,9 +59,20 @@ impl MenuSection {
         if self == MenuSection::Items { "Items" } else { self.label() }
     }
 
+    fn mark(self) -> &'static str {
+        match self {
+            MenuSection::Items | MenuSection::Equipment | MenuSection::Materials => "ui_bag",
+            MenuSection::Party => "ui_party",
+            MenuSection::Map => "ui_map",
+            MenuSection::Quests => "ui_skull",
+            MenuSection::Guide => "ui_guide",
+            MenuSection::Sound => "ui_sound",
+        }
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
-            MenuSection::Items => "Party Inventory",
+            MenuSection::Items => "Inventory",
             MenuSection::Equipment => "Equipment",
             MenuSection::Materials => "Materials",
             MenuSection::Party => "Party",
@@ -124,7 +137,7 @@ const GUIDE: [(&str, &[(&str, &str)]); 3] = [
         &[
             ("up / down", "move"),
             ("right / Enter", "open"),
-            ("[Tab]", "next tab of the Party Inventory"),
+            ("[Tab]", "next tab of the inventory"),
             ("left / Esc", "back out"),
             ("[A]", "the focused hero's abilities"),
             ("[R]", "rename the focused hero"),
@@ -417,75 +430,46 @@ fn class_and_rank(class_key: &str, level: i32) -> String {
 ///
 /// Reading only. A contract is paid at the Bounty Board in town, so a finished one says so
 /// rather than offering a button that would hand you power in the middle of a run.
-fn quest_column(col: &mut ChildSpawnerCommands, bounties: &BountyData) {
+fn quest_column(col: &mut ChildSpawnerCommands, bounties: &BountyData, wa: Option<&WorldAssets>) {
+    use crate::counter_panel::{heading, pays};
     if !bounties.loaded {
         col.spawn(glass::text("The Den is checking its ledger...", 16.0, glass::DIM));
         return;
     }
-    col.spawn(glass::text(
-        format!("Hunter rank {} - {}", bounties.rank, bounties.rank_title),
-        17.0,
-        glass::TITLE,
-    ));
-    col.spawn(glass::text(
-        format!("{} XP to the next rank", bounties.rank_xp_to_next),
-        14.0,
-        glass::DIM,
-    ));
-    col.spawn(glass::divider());
-
-    col.spawn(glass::text("Standing", 17.0, glass::TITLE));
+    let crown = Art::Item("ui_crown".into());
+    heading(col, &format!("Rank {} {}", bounties.rank, bounties.rank_title), Some(&crown), wa);
     if !bounties.notice.is_empty() {
-        col.spawn(glass::text(bounties.notice.clone(), 15.0, glass::DIM));
+        col.spawn(glass::text(bounties.notice.clone(), 14.0, glass::DIM));
     } else if bounties.active.is_empty() {
-        col.spawn(glass::text("Nothing posted for you.", 15.0, glass::DIM));
+        col.spawn(glass::text("Nothing posted for you.", 14.0, glass::DIM));
     }
     for b in &bounties.active {
         let done = b.state == "completed";
-        col.spawn(glass::text(
-            format!("{}{}", b.mark_name, if done { "  - felled" } else { "" }),
-            16.0,
-            if done { glass::TITLE } else { glass::TEXT },
-        ));
-        col.spawn(glass::text(format!("   {}", b.where_to_look), 14.0, glass::DIM));
-        let reward = match (b.reward_material_qty > 0, b.reward_gear) {
-            (true, true) => format!(
-                "   Pays {}c, {} {} and a piece of gear",
-                b.reward_chits,
-                b.reward_material_qty,
-                crate::icons::display_name(&b.reward_material)
-            ),
-            (true, false) => format!(
-                "   Pays {}c and {} {}",
-                b.reward_chits,
-                b.reward_material_qty,
-                crate::icons::display_name(&b.reward_material)
-            ),
-            _ => format!("   Pays {}c", b.reward_chits),
-        };
-        col.spawn(glass::text(reward, 14.0, glass::DIM));
-        col.spawn(glass::text(
-            if done {
-                "   Claim it at the Bounty Board.".to_string()
-            } else {
-                format!(
-                    "   {}x a standard creature at that depth   -   {}",
-                    format_power(b.power),
-                    remaining(b.expires_in_secs)
-                )
-            },
-            14.0,
-            glass::DIM,
-        ));
+        col.spawn(glass::paper(Val::Percent(100.0))).with_children(|slip| {
+            slip.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::Center, ..default() }).with_children(|row| {
+                Art::Boss(b.boss_kind.clone()).draw(row, wa, 84.0);
+                row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }).with_children(|t| {
+                    t.spawn(glass::text(b.mark_name.clone(), 18.0, glass::INK));
+                    t.spawn(glass::text(b.where_to_look.clone(), 14.0, glass::INK_DIM));
+                    let (state, ink) = if done {
+                        ("Felled. Claim it at the board.".to_string(), glass::INK_GOOD)
+                    } else {
+                        (format!("{}x as strong    {}", format_power(b.power), remaining(b.expires_in_secs)), glass::INK_DIM)
+                    };
+                    t.spawn(glass::text(state, 14.0, ink));
+                });
+                row.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
+                    pays(p, &crate::city::paid_in(b.reward_chits, &b.reward_material, b.reward_material_qty, b.reward_gear), glass::INK, wa);
+                });
+            });
+        });
     }
-    col.spawn(glass::divider());
-    col.spawn(glass::text("Settled", 17.0, glass::TITLE));
-    if bounties.history.is_empty() {
-        col.spawn(glass::text("Nothing yet.", 15.0, glass::DIM));
+    if !bounties.history.is_empty() {
+        heading(col, "Settled", None, wa);
     }
     for b in bounties.history.iter().take(12) {
         let tail = if b.state == "claimed" { "paid" } else { "withdrawn" };
-        col.spawn(glass::text(format!("{} - {tail}", b.mark_name), 15.0, glass::DIM));
+        col.spawn(glass::text(format!("{}, {tail}", b.mark_name), 14.0, glass::DIM));
     }
 }
 
@@ -625,28 +609,28 @@ pub(crate) fn render_main_menu(
     }
     let heroes = party_lines(&roster, &hero_names);
     let depth = menu.depth();
+    // Whose gear or skills are shown. Until one is opened that is whoever the cursor is on,
+    // and it is their gear.
+    let member = if menu.pane.is_none() { menu.cursor } else { menu.member };
+    let pane = menu.pane.or((menu.section == Some(MenuSection::Party)).then_some(MenuPane::Equipment));
+    let wa = wa.as_deref();
 
     commands
         .spawn((MainMenuRoot, GlobalZIndex(MENU_Z), glass::scrim()))
         .with_children(|root| {
-            root.spawn(glass::columns()).with_children(|cols| {
-                // ---- column one: the nav. Always present, so you can always see
-                // where you are and step back out.
+            root.spawn(glass::columns_fixed(Val::Vh(86.0))).with_children(|cols| {
+                crate::counter_panel::plaque(cols, "Menu");
+                // Column one never goes away, so you can always see where you are and step out.
                 cols.spawn((MenuNavColumn, glass::column(glass::COL_NAV))).with_children(|nav| {
-                    nav.spawn(glass::text("MENU", 26.0, glass::TITLE));
-                    nav.spawn(glass::divider());
                     for (i, s) in visible_sections(&unlocks.owned).iter().enumerate() {
                         let open = menu.section.map(MenuSection::nav) == Some(*s);
-                        let focused = depth == 0 && menu.cursor == i;
-                        nav.spawn((Button, NavButton(*s), glass::chip(open || focused)))
-                            .with_children(|b| {
-                                b.spawn(glass::text(
-                                    s.label(),
-                                    22.0,
-                                    if open || focused { glass::TITLE } else { glass::TEXT },
-                                ));
-                            });
+                        let lit = open || (depth == 0 && menu.cursor == i);
+                        nav.spawn((Button, NavButton(*s), glass::row_chip(lit))).with_children(|b| {
+                            crate::icons::spawn_icon(b, wa, s.mark(), 28.0);
+                            b.spawn(glass::text(s.label(), 18.0, if lit { glass::TITLE } else { glass::TEXT }));
+                        });
                     }
+                    nav.spawn(Node { flex_grow: 1.0, ..default() });
                     nav.spawn(glass::text("[Esc] close", 14.0, glass::DIM));
                 });
 
@@ -658,138 +642,80 @@ pub(crate) fn render_main_menu(
                     cols.spawn(glass::column_empty(glass::COL_DETAIL));
                     return;
                 };
-                cols.spawn(glass::column(glass::COL_MAIN)).with_children(|col| {
-                    col.spawn(glass::text(section.nav().label().to_uppercase(), 26.0, glass::TITLE));
+                // A page that opens nothing beside it gets the whole window.
+                let alone = !matches!(section, MenuSection::Party | MenuSection::Map | MenuSection::Items);
+                cols.spawn(glass::column(if alone { glass::COL_WIDE } else { glass::COL_MAIN })).with_children(|col| {
                     if MenuSection::TABS.contains(&section) {
-                        col.spawn(Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(8.0),
-                            ..default()
-                        })
-                        .with_children(|tabs| {
+                        col.spawn(Node { column_gap: Val::Px(6.0), flex_shrink: 0.0, ..default() }).with_children(|tabs| {
                             for tab in MenuSection::TABS {
                                 let on = tab == section;
                                 tabs.spawn((Button, InventoryTabButton(tab), glass::chip(on)))
-                                    .with_children(|b| {
-                                        let color = if on { glass::TITLE } else { glass::TEXT };
-                                        b.spawn(glass::text(tab.tab_label(), 18.0, color));
-                                    });
+                                    .with_child(glass::text(tab.tab_label(), 18.0, if on { glass::TITLE } else { glass::TEXT }));
                             }
-                            tabs.spawn(glass::text("[Tab]", 14.0, glass::DIM));
                         });
                     }
-                    col.spawn(glass::divider());
                     match section {
                         MenuSection::Items => {
-                            col.spawn(glass::text(
-                                "shared — a hero cannot reach this in a fight",
-                                14.0,
-                                glass::DIM,
-                            ));
                             let shared = inventory_potions(&backpack);
                             if shared.is_empty() {
-                                col.spawn(glass::text("(carrying nothing)", 16.0, glass::DIM));
+                                col.spawn(glass::text("The bag is empty.", 16.0, glass::DIM));
                             }
-                            for (i, (kind, qty)) in shared.iter().enumerate() {
-                                let name = meld_proto::consumables::consumable(kind)
-                                    .map(|c| c.name.to_string())
-                                    .unwrap_or_else(|| kind.clone());
-                                let focused = depth == 1 && menu.cursor == i;
-                                let chosen = menu.item_kind.as_deref() == Some(kind.as_str());
-                                col.spawn((
-                                    Button,
-                                    UseItemButton { item_kind: kind.clone() },
-                                    glass::inset(focused || chosen),
-                                ))
-                                .with_children(|row| {
-                                    crate::icons::spawn_icon(row, wa.as_deref(), kind, 24.0);
-                                    row.spawn(glass::text(
-                                        format!("{name}  x{qty}"),
-                                        18.0,
-                                        glass::TEXT,
-                                    ));
-                                });
-                            }
-                            if !shared.is_empty() {
-                                col.spawn(glass::text(
-                                    "pick one, then give it to a hero or have them drink it",
-                                    14.0,
-                                    glass::DIM,
-                                ));
-                            }
-                            // The pouches, read-only here: this is the answer to "who is
-                            // carrying the heals", which is the question the split exists
-                            // to make you ask before you walk into something.
-                            col.spawn(glass::divider());
-                            col.spawn(glass::text("POUCHES", 18.0, glass::TITLE));
+                            col.spawn(shelf()).with_children(|line| {
+                                for (i, (kind, qty)) in shared.iter().enumerate() {
+                                    let lit = (depth == 1 && menu.cursor == i) || menu.item_kind.as_deref() == Some(kind.as_str());
+                                    let mut t = line.spawn((Button, UseItemButton { item_kind: kind.clone() }, glass::tile(lit, TILE)));
+                                    t.with_children(|b| pile(b, kind, *qty, wa));
+                                }
+                            });
+                            // Who is carrying the heals, which is the question to ask before
+                            // walking into something: the bag is out of reach in a fight.
+                            crate::counter_panel::heading(col, "In a fight they can reach", None, wa);
                             let cap = backpack.pouch_capacity;
-                            for (slot, h) in party_lines(&roster, &hero_names).iter().enumerate() {
+                            for (slot, h) in heroes.iter().enumerate() {
                                 let pouch = backpack.pouch(slot);
-                                col.spawn(glass::text(
-                                    format!("{}   {}/{cap}", h.name, pouch.len()),
-                                    17.0,
-                                    glass::TEXT,
-                                ));
-                                if pouch.is_empty() {
-                                    col.spawn(glass::text("   (empty)", 14.0, glass::DIM));
-                                }
-                                for (kind, qty) in pouch {
-                                    let name = meld_proto::consumables::consumable(kind)
-                                        .map(|c| c.name.to_string())
-                                        .unwrap_or_else(|| kind.clone());
-                                    col.spawn((
-                                        Button,
-                                        TakeBackButton { slot, item_kind: kind.clone() },
-                                        glass::row_chip(false),
-                                    ))
-                                    .with_children(|row| {
-                                        crate::icons::spawn_icon(row, wa.as_deref(), kind, 22.0);
-                                        row.spawn(glass::text(
-                                            format!("{name} x{qty}   - take back"),
-                                            15.0,
-                                            glass::DIM,
-                                        ));
-                                    });
-                                }
+                                col.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() }).with_children(|row| {
+                                    Art::Class(h.class_key.clone()).draw(row, wa, 48.0);
+                                    row.spawn((Node { width: Val::Px(110.0), ..default() }, glass::text(h.name.clone(), 14.0, glass::TEXT)));
+                                    for (kind, qty) in pouch {
+                                        let mut held = row.spawn((Button, TakeBackButton { slot, item_kind: kind.clone() }, glass::tile(false, NICHE)));
+                                        held.with_children(|b| {
+                                            crate::icons::spawn_icon(b, wa, kind, 30.0);
+                                            b.spawn(glass::text(qty.to_string(), 14.0, glass::TITLE));
+                                        });
+                                    }
+                                    row.spawn(Node { flex_grow: 1.0, ..default() });
+                                    row.spawn(glass::text(format!("{}/{cap}", pouch.len()), 14.0, glass::DIM));
+                                });
                             }
                         }
                         MenuSection::Equipment => {
-                            equipment_ledger(col, &inv.gear, &run_gear.gear, &roster, &hero_names);
+                            equipment_ledger(col, &inv.gear, &run_gear.gear, &heroes, wa);
                         }
                         MenuSection::Materials => {
+                            col.spawn(glass::tag()).insert(Node {
+                                align_self: AlignSelf::FlexStart,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(6.0),
+                                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                                flex_shrink: 0.0,
+                                ..default()
+                            }).with_children(|t| {
+                                crate::icons::spawn_icon(t, wa, "chits", 24.0);
+                                t.spawn(glass::text(inv.chits.to_string(), 18.0, glass::INK));
+                            });
                             if inv.materials.is_empty() {
-                                col.spawn(glass::text("(nothing banked)", 16.0, glass::DIM));
+                                col.spawn(glass::text("Nothing in the Vault.", 16.0, glass::DIM));
                             }
-                            for (kind, n) in &inv.materials {
-                                col.spawn((
-                                    Button,
-                                    WithdrawButton { item_kind: kind.clone() },
-                                    glass::row_chip(false),
-                                ))
-                                .with_children(|b| {
-                                    crate::icons::spawn_icon(b, wa.as_deref(), kind, 26.0);
-                                    b.spawn(glass::text(
-                                        format!(
-                                            "{}  x{n}",
-                                            crate::icons::display_name(kind)
-                                        ),
-                                        18.0,
-                                        glass::TEXT,
-                                    ));
-                                });
+                            col.spawn(shelf()).with_children(|line| {
+                                for (i, (kind, n)) in inv.materials.iter().enumerate() {
+                                    let lit = depth == 1 && menu.cursor == i;
+                                    let mut t = line.spawn((Button, WithdrawButton { item_kind: kind.clone() }, glass::tile(lit, TILE)));
+                                    t.with_children(|b| pile(b, kind, *n, wa));
+                                }
+                            });
+                            if !inv.materials.is_empty() {
+                                col.spawn(glass::text("Press one to pack it for the next dive.", 14.0, glass::DIM));
                             }
-                            col.spawn(glass::text(
-                                "click a material to take it on your next run",
-                                14.0,
-                                glass::DIM,
-                            ));
-                            col.spawn(glass::divider());
-                            col.spawn(glass::text(
-                                format!("{} chits", inv.chits),
-                                18.0,
-                                glass::WARN,
-                            ));
                         }
                         MenuSection::Map => {
                             // The centre column is the MAP. It used to sit under a stack of
@@ -798,13 +724,11 @@ pub(crate) fn render_main_menu(
                             // to read a route off. The rows it shared with are choices ABOUT
                             // the place, so they belong in the detail column beside it, the
                             // way a hero's equipment sits beside the hero.
-                            for line in [
-                                format!("Distance   {}", stats.distance),
-                                format!("Tier       {}", stats.tier),
-                                format!("Biome      {}", stats.biome),
-                            ] {
-                                col.spawn(glass::text(line, 19.0, glass::TEXT));
-                            }
+                            col.spawn(glass::text(
+                                format!("{}    {} out    tier {}", stats.biome, stats.distance, stats.tier),
+                                18.0,
+                                glass::TEXT,
+                            ));
                             // **WHICH WORLD THIS IS** (CANON D19: the overworld is a
                             // *player-seeded* World, and §W5 stores this number instead of a
                             // map because the baseline is a pure function of it). It belongs
@@ -820,11 +744,7 @@ pub(crate) fn render_main_menu(
                             // a name that does not work.
                             let seed = crate::world_render::world_seed();
                             if seed != 0 {
-                                col.spawn(glass::text(
-                                    format!("World      {seed}"),
-                                    19.0,
-                                    glass::TEXT,
-                                ));
+                                col.spawn(glass::text(format!("World {seed}"), 14.0, glass::DIM));
                             }
                             col.spawn(glass::divider());
                             let ground =
@@ -832,7 +752,7 @@ pub(crate) fn render_main_menu(
                             explored_map(col, perks, explored, ground);
                         }
                         MenuSection::Quests => {
-                            quest_column(col, bounties);
+                            quest_column(col, bounties, wa);
                         }
                         MenuSection::Sound => {
                             let cursor = (depth == 1).then_some(menu.cursor);
@@ -881,167 +801,10 @@ pub(crate) fn render_main_menu(
                         }
                         MenuSection::Party => {
                             for (i, h) in heroes.iter().enumerate() {
-                                let focused = depth == 1 && menu.cursor == i;
-                                let selected = menu.member == i;
-                                col.spawn(glass::inset(focused || selected))
-                                .with_children(|cell| {
-                                    // Sprite on the left half, everything else on the
-                                    // right: sharing the vertical space is what keeps
-                                    // four heroes on one screen.
-                                    cell.spawn(Node {
-                                        flex_direction: FlexDirection::Row,
-                                        column_gap: Val::Px(10.0),
-                                        align_items: AlignItems::Center,
-                                        ..default()
-                                    })
-                                    .with_children(|row| {
-                                        // The portrait takes the left of the cell. Kept
-                                        // square, because the class sheets are square
-                                        // and a rectangle would stretch the figure.
-                                        if let Some(w) = wa.as_ref() {
-                                            // The class sheets are 188² canvases with a
-                                            // lot of transparent margin, so the
-                                            // portrait draws a SUB-RECT of the source
-                                            // rather than the whole square: the figure
-                                            // fills its half of the cell instead of
-                                            // floating in a box of nothing, and the
-                                            // cell's height stays the text's business.
-                                            row.spawn((
-                                                ImageNode {
-                                                    image: w
-                                                        .class_frames(&h.class_key)
-                                                        .idle[0]
-                                                        .clone(),
-                                                    rect: Some(Rect::new(
-                                                        44.0, 16.0, 144.0, 172.0,
-                                                    )),
-                                                    ..default()
-                                                },
-                                                Node {
-                                                    width: Val::Px(96.0),
-                                                    height: Val::Px(150.0),
-                                                    flex_shrink: 0.0,
-                                                    ..default()
-                                                },
-                                            ));
-                                        }
-                                        row.spawn(Node {
-                                            flex_direction: FlexDirection::Column,
-                                            row_gap: Val::Px(2.0),
-                                            flex_grow: 1.0,
-                                            ..default()
-                                        })
-                                        .with_children(|txt| {
-                                            // Being DOWN, or carrying something that will
-                                            // not wear off, belongs on the same line as the
-                                            // name — a hero at 0 HP read as an ordinary
-                                            // row, and an affliction (which never expires
-                                            // out of combat) was invisible everywhere
-                                            // outside the battle screen.
-                                            let state = h.condition_label();
-                                            txt.spawn(glass::text(
-                                                if state.is_empty() {
-                                                    format!("{}   Lv {}", h.name, h.level)
-                                                } else {
-                                                    format!(
-                                                        "{}   Lv {}   {}",
-                                                        h.name, h.level, state
-                                                    )
-                                                },
-                                                21.0,
-                                                if state.is_empty() {
-                                                    glass::TEXT
-                                                } else {
-                                                    glass::WARN
-                                                },
-                                            ));
-                                            txt.spawn(glass::text(
-                                                class_and_rank(&h.class_key, h.level),
-                                                15.0,
-                                                glass::TITLE,
-                                            ));
-                                            if h.max_hp > 0 {
-                                                txt.spawn(glass::text(
-                                                    format!("HP  {}/{}", h.hp, h.max_hp),
-                                                    17.0,
-                                                    glass::TEXT,
-                                                ));
-                                            }
-                                            if let Some(res) = hero_resource(&h.class_key) {
-                                                txt.spawn(glass::text(res, 15.0, glass::DIM));
-                                            }
-                                            if h.max_hp > 0 {
-                                                crate::goal_hud::xp_bar(txt, h, 0);
-                                                txt.spawn(glass::text(
-                                                    crate::goal_hud::level_progress_line(h),
-                                                    15.0,
-                                                    glass::DIM,
-                                                ));
-                                                txt.spawn(glass::text(
-                                                    format!(
-                                                        "STR {}  MND {}  DEX {}  WLL {}",
-                                                        h.str_, h.mnd, h.dex, h.wll
-                                                    ),
-                                                    15.0,
-                                                    glass::DIM,
-                                                ));
-                                            }
-                                            // Row, Equipment and Abilities share one
-                                            // line — three buttons, one row of height.
-                                            txt.spawn(Node {
-                                                flex_direction: FlexDirection::Row,
-                                                column_gap: Val::Px(5.0),
-                                                margin: UiRect::top(Val::Px(3.0)),
-                                                ..default()
-                                            })
-                                            .with_children(|btns| {
-                                                btns.spawn((
-                                                    Button,
-                                                    FormationButton {
-                                                        slot: i as i32,
-                                                        back_row: h.back_row,
-                                                    },
-                                                    glass::chip_sized(
-                                                        h.back_row,
-                                                        Val::Px(108.0),
-                                                    ),
-                                                ))
-                                                .with_children(|b| {
-                                                    b.spawn(glass::text(
-                                                        if h.back_row {
-                                                            "Row: Back"
-                                                        } else {
-                                                            "Row: Front"
-                                                        },
-                                                        15.0,
-                                                        glass::TEXT,
-                                                    ));
-                                                });
-                                                for (pane, label) in [
-                                                    (MenuPane::Equipment, "Equipment"),
-                                                    (MenuPane::Abilities, "Abilities"),
-                                                ] {
-                                                    let on = selected && menu.pane == Some(pane);
-                                                    btns.spawn((
-                                                        Button,
-                                                        PaneButton { member: i, pane },
-                                                        glass::chip(on),
-                                                    ))
-                                                    .with_children(|b| {
-                                                        b.spawn(glass::text(
-                                                            label,
-                                                            15.0,
-                                                            if on {
-                                                                glass::TITLE
-                                                            } else {
-                                                                glass::TEXT
-                                                            },
-                                                        ));
-                                                    });
-                                                }
-                                            });
-                                        });
-                                    });
+                                let lit = member == i;
+                                col.spawn(glass::inset(lit)).with_children(|cell| {
+                                    cell.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::Center, ..default() })
+                                        .with_children(|row| hero_card(row, i, h, lit, pane.filter(|_| lit), wa));
                                 });
                             }
                         }
@@ -1052,53 +815,44 @@ pub(crate) fn render_main_menu(
                 // act on; everything else uses it for a hero's gear or abilities.
                 if menu.section == Some(MenuSection::Map) {
                     cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|col| {
-                        map_actions(col, &menu, &backpack, &roster, depth, wa.as_deref());
+                        map_actions(col, &menu, &backpack, &roster, depth, wa);
                     });
                     return;
                 }
                 // ---- column three: a hero's gear, or a hero's abilities. Also always a
                 // slot, for the same reason.
-                let (Some(pane), Some(hero)) = (menu.pane, heroes.get(menu.member)) else {
-                    cols.spawn(glass::column_empty(glass::COL_DETAIL));
+                let (Some(pane), Some(hero)) = (pane, heroes.get(member)) else {
+                    if !alone {
+                        cols.spawn(glass::column_empty(glass::COL_DETAIL));
+                    }
                     return;
                 };
                 cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|col| match pane {
                     MenuPane::Abilities => {
-                        col.spawn(glass::text("ABILITIES", 26.0, glass::TITLE));
-                        col.spawn(glass::text(
-                            class_and_rank(&hero.class_key, hero.level),
-                            16.0,
-                            glass::DIM,
-                        ));
-                        col.spawn(glass::divider());
+                        let face = Art::Class(hero.class_key.clone());
+                        crate::counter_panel::heading(col, &class_and_rank(&hero.class_key, hero.level), Some(&face), wa);
                         // ONLY what the hero has. What comes later, and what it takes,
                         // is theirs to discover.
                         let owned = meld_proto::skills::skills_for_class_at(
                             &hero.class_key,
                             hero.level,
                         );
+                        if hero.max_hp > 0 {
+                            col.spawn(glass::text(crate::goal_hud::level_progress_line(hero), 14.0, glass::DIM));
+                        }
                         if owned.is_empty() {
                             col.spawn(glass::text("(none yet)", 16.0, glass::DIM));
                         }
                         for (i, def) in owned.iter().enumerate() {
-                            let focused = depth == 2 && menu.cursor == i;
-                            col.spawn(glass::text(
-                                def.name,
-                                21.0,
-                                if focused { glass::TITLE } else { glass::TEXT },
-                            ));
-                            col.spawn(glass::text(
-                                format!("   {}", def.description),
-                                15.0,
-                                glass::DIM,
-                            ));
-                            // The prose says what KIND of thing it is; this says how
-                            // much. Without it the ladder is unreadable — Power Strike
-                            // and Frenzy differ only in numbers nobody could see.
-                            let fx = roster.effect(def.key);
-                            if !fx.is_empty() {
-                                col.spawn(glass::text(format!("   {fx}"), 14.0, glass::TITLE));
-                            }
+                            let lit = depth == 2 && menu.cursor == i;
+                            col.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), flex_shrink: 0.0, margin: UiRect::top(Val::Px(6.0)), ..default() }).with_children(|c| {
+                                c.spawn(glass::text(def.name, 18.0, if lit { glass::TITLE } else { glass::TEXT }));
+                                c.spawn(glass::text(def.description, 14.0, glass::DIM));
+                                let fx = roster.effect(def.key);
+                                if !fx.is_empty() {
+                                    c.spawn(glass::text(fx, 14.0, glass::GOOD));
+                                }
+                            });
                         }
                     }
                     MenuPane::UseOn => {
@@ -1106,13 +860,16 @@ pub(crate) fn render_main_menu(
                         let kind_ref = (!kind.is_empty()).then_some(kind.as_str());
                         let field_usable = usable_in_field(&kind);
                         let def = meld_proto::consumables::consumable(&kind);
-                        col.spawn(glass::text("WHO CARRIES IT?", 26.0, glass::TITLE));
-                        col.spawn(glass::text(
-                            def.map(|c| c.name.to_string()).unwrap_or_else(|| kind.clone()),
-                            16.0,
-                            glass::DIM,
+                        col.spawn(Node { justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() }).with_children(|p| {
+                            p.spawn(glass::niche(104.0, true)).with_children(|n| crate::icons::spawn_icon(n, wa, &kind, 72.0));
+                        });
+                        col.spawn((
+                            glass::text(crate::icons::display_name(&kind), 18.0, glass::TITLE),
+                            TextLayout::justify(Justify::Center),
                         ));
-                        col.spawn(glass::divider());
+                        if let Some(def) = def {
+                            crate::counter_panel::slip(col, &[def.description.to_string()]);
+                        }
                         // A revive aims at the FALLEN and every other potion at the
                         // living, so the two lists are disjoint — showing the wrong
                         // half as clickable would only earn a rejection.
@@ -1125,76 +882,52 @@ pub(crate) fn render_main_menu(
                         // fight-only ones: handing a Bulwark Tonic to whoever will need it
                         // is the whole point of a pouch, and it is the only thing you can
                         // do with a potion that does nothing out here.
-                        col.spawn(glass::text("GIVE TO", 16.0, glass::TITLE));
+                        crate::counter_panel::heading(col, "Give to", None, wa);
                         let cap = backpack.pouch_capacity;
                         for (i, h) in heroes.iter().enumerate() {
                             let pouch = backpack.pouch(i);
-                            let carried = pouch
-                                .iter()
-                                .find(|(k, _)| Some(k.as_str()) == kind_ref)
-                                .map_or(0, |(_, q)| *q);
+                            let carried = pouch.iter().find(|(k, _)| Some(k.as_str()) == kind_ref).map_or(0, |(_, q)| *q);
                             let room = pouch.len() < cap as usize || carried > 0;
-                            let focused = depth == 2 && menu.cursor == i;
-                            col.spawn((
-                                Button,
-                                GiveToHeroButton { slot: i },
-                                glass::inset(focused),
-                            ))
-                            .with_children(|row| {
-                                let carrying =
-                                    if carried > 0 { format!("  (has {carried})") } else { String::new() };
-                                row.spawn(glass::text(
-                                    format!("{}   {}/{cap}{carrying}", h.name, pouch.len()),
-                                    18.0,
-                                    if room { glass::TEXT } else { glass::DIM },
-                                ));
+                            let lit = depth == 2 && menu.cursor == i;
+                            col.spawn((Button, GiveToHeroButton { slot: i }, glass::row_chip(lit))).with_children(|row| {
+                                Art::Class(h.class_key.clone()).draw(row, wa, 36.0);
+                                row.spawn(glass::text(h.name.clone(), 18.0, if room { glass::TEXT } else { glass::DIM }));
+                                row.spawn(Node { flex_grow: 1.0, ..default() });
+                                if carried > 0 {
+                                    crate::icons::spawn_icon(row, wa, &kind, 24.0);
+                                    row.spawn(glass::text(carried.to_string(), 14.0, glass::TITLE));
+                                }
+                                row.spawn(glass::text(if room { "" } else { "full" }, 14.0, glass::WARN));
                             });
                         }
-                        if !field_usable {
-                            col.spawn(glass::text(
-                                "only works in a fight - give it to whoever will need it",
-                                14.0,
-                                glass::DIM,
-                            ));
-                        }
                         if field_usable {
-                            col.spawn(glass::divider());
-                            col.spawn(glass::text("DRINK NOW", 16.0, glass::TITLE));
+                            crate::counter_panel::heading(col, "Drink now", None, wa);
                             for (i, h) in heroes.iter().enumerate() {
                                 let down = h.hp <= 0;
                                 let full = h.hp >= h.max_hp && h.max_hp > 0;
                                 let ok = if reviving { down } else { !down && !full };
-                                let focused = depth == 2 && menu.cursor == heroes.len() + i;
-                                col.spawn((
-                                    Button,
-                                    UseOnHeroButton { slot: i },
-                                    glass::inset(focused),
-                                ))
-                                .with_children(|row| {
-                                    row.spawn(glass::text(
-                                        format!("{}   {}/{}", h.name, h.hp.max(0), h.max_hp),
-                                        18.0,
-                                        if ok { glass::TEXT } else { glass::DIM },
-                                    ));
+                                let lit = depth == 2 && menu.cursor == heroes.len() + i;
+                                col.spawn((Button, UseOnHeroButton { slot: i }, glass::row_chip(lit))).with_children(|row| {
+                                    Art::Class(h.class_key.clone()).draw(row, wa, 36.0);
+                                    row.spawn(glass::text(h.name.clone(), 18.0, if ok { glass::TEXT } else { glass::DIM }));
+                                    row.spawn(Node { flex_grow: 1.0, ..default() });
+                                    crate::counter_panel::bar(row, h.hp, h.max_hp);
                                 });
                             }
                         }
                     }
                     MenuPane::Equipment => {
-                        col.spawn(glass::text("EQUIPMENT", 26.0, glass::TITLE));
-                        col.spawn(glass::text(hero.name.clone(), 16.0, glass::DIM));
-                        col.spawn(glass::divider());
                         equipment_pane(
                             col,
-                            menu.member,
-                            &hero.class_key,
+                            member,
+                            hero,
                             &inv,
                             &run_gear,
                             &picker,
                             depth,
                             menu.cursor,
-                            notice,
-                            clock.elapsed_secs_f64(),
+                            notice.live(clock.elapsed_secs_f64()),
+                            wa,
                         );
                     }
                 });
@@ -1202,18 +935,56 @@ pub(crate) fn render_main_menu(
         });
 }
 
-/// The class's own combat resource, shown where MP would sit. The ATB adaptation
-/// has no cast pool, so a literal "MP 0/0" would be a lie on every hero; each class
-/// gets the bar it actually spends instead.
-fn hero_resource(class_key: &str) -> Option<String> {
-    match class_key {
-        // One line each: a wrapped label costs a whole row of cell height, and four
-        // cells have to fit one screen.
-        "hunter" => Some("Adrenaline".to_string()),
-        "psyker" => Some("Focus slots".to_string()),
-        "resonant" => Some("Pays in its own HP".to_string()),
-        _ => None,
-    }
+const TILE: f32 = 104.0;
+const NICHE: f32 = 52.0;
+
+fn shelf() -> Node {
+    Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), flex_shrink: 0.0, ..default() }
+}
+
+fn pile(b: &mut ChildSpawnerCommands, kind: &str, n: i32, wa: Option<&WorldAssets>) {
+    crate::icons::spawn_icon(b, wa, kind, 48.0);
+    b.spawn((glass::text(crate::icons::display_name(kind), 14.0, glass::TEXT), TextLayout::justify(Justify::Center)));
+    b.spawn(glass::text(format!("x{n}"), 14.0, glass::TITLE));
+}
+
+/// One of the four: the figure, how they are doing, and what can be opened about them.
+fn hero_card(
+    row: &mut ChildSpawnerCommands,
+    i: usize,
+    h: &meld_client::net::HeroLine,
+    lit: bool,
+    open: Option<MenuPane>,
+    wa: Option<&WorldAssets>,
+) {
+    Art::Class(h.class_key.clone()).draw(row, wa, 104.0);
+    row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), flex_grow: 1.0, ..default() }).with_children(|txt| {
+        txt.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|t| {
+            t.spawn(glass::text(h.name.clone(), 18.0, if lit { glass::TITLE } else { glass::TEXT }));
+            // Down, or carrying something that will not wear off: nowhere else says so.
+            t.spawn(glass::text(h.condition_label(), 14.0, glass::WARN));
+            t.spawn(glass::text(format!("Lv {}", h.level), 18.0, glass::TITLE));
+        });
+        txt.spawn(glass::text(class_display(&h.class_key), 14.0, glass::DIM));
+        if h.max_hp > 0 {
+            txt.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), ..default() }).with_children(|b| {
+                crate::counter_panel::bar(b, h.hp, h.max_hp);
+                b.spawn(glass::text(format!("{}/{}", h.hp, h.max_hp), 14.0, glass::TEXT));
+            });
+            crate::goal_hud::xp_bar(txt, h, 0);
+        }
+        txt.spawn(Node { column_gap: Val::Px(5.0), ..default() }).with_children(|btns| {
+            btns.spawn((Button, FormationButton { slot: i as i32, back_row: h.back_row }, glass::chip_sized(h.back_row, Val::Px(100.0))))
+                .with_child(glass::text(if h.back_row { "Back row" } else { "Front row" }, 14.0, glass::TEXT));
+            for (pane, label, mark) in [(MenuPane::Equipment, "Gear", "shield"), (MenuPane::Abilities, "Skills", "ui_guide")] {
+                let on = open == Some(pane);
+                btns.spawn((Button, PaneButton { member: i, pane }, glass::chip(on))).with_children(|b| {
+                    crate::icons::spawn_icon(b, wa, mark, 18.0);
+                    b.spawn(glass::text(label, 14.0, if on { glass::TITLE } else { glass::TEXT }));
+                });
+            }
+        });
+    });
 }
 
 /// The Map column's CHOICES: go home, raise a bench, raise a structure — one per row, in
@@ -1314,20 +1085,19 @@ fn map_actions(
     depth: u8,
     wa: Option<&WorldAssets>,
 ) {
-    let _ = wa;
-    col.spawn(glass::text("HERE".to_string(), 26.0, glass::TITLE));
-    col.spawn(glass::text(
-        "what you can do where you stand".to_string(),
-        13.0,
-        glass::DIM,
-    ));
-    col.spawn(glass::divider());
+    crate::counter_panel::heading(col, "Here", None, wa);
     // Rendering only: every decision above, in `map_rows`.
     let classes: Vec<&str> = roster.heroes.iter().map(|h| h.class_key.as_str()).collect();
     for (i, row) in map_rows(backpack, &classes).into_iter().enumerate() {
         let focused = depth == 1 && menu.cursor == i;
         let tint = if row.live { glass::TEXT } else { glass::DIM };
-        let mut ent = col.spawn((Button, glass::inset(focused)));
+        let mark = match row.kind {
+            MapRowKind::ReturnToTown => "town_portal",
+            MapRowKind::Station("alembic") => "mending_draught",
+            MapRowKind::Station(_) => "hammer",
+            MapRowKind::Structure(_) => "shield",
+        };
+        let mut ent = col.spawn((Button, glass::row_chip(focused)));
         match row.kind {
             MapRowKind::ReturnToTown => {
                 ent.insert(ReturnToTownButton);
@@ -1340,7 +1110,8 @@ fn map_actions(
             }
         }
         ent.with_children(|r| {
-            r.spawn(glass::text(row.label, 19.0, tint));
+            crate::icons::spawn_icon(r, wa, mark, 28.0);
+            r.spawn(glass::text(row.label, 14.0, tint));
         });
         if let Some(d) = row.detail {
             col.spawn(glass::text(d, 14.0, glass::DIM));
@@ -1479,182 +1250,140 @@ pub(crate) fn map_legend(
     )
 }
 
-/// Column three's Equipment body: the six categories with what is worn, or — once a
-/// category is opened — the candidates for it. Both reuse the existing equip flow's
-/// buttons, so clicking still routes through the same equip/unequip commands.
+/// Column three's Equipment body: the hero with the six slots round them, or, once a slot is
+/// opened, everything that could go in it.
 #[allow(clippy::too_many_arguments)]
 fn equipment_pane(
     col: &mut ChildSpawnerCommands,
     member: usize,
-    class_key: &str,
+    hero: &meld_client::net::HeroLine,
     inv: &InventoryData,
     run_gear: &RunGearData,
     picker: &EquipPicker,
     depth: u8,
     cursor: usize,
-    notice: &Notice,
-    now: f64,
+    notice: Option<&str>,
+    wa: Option<&WorldAssets>,
 ) {
-    let class = (!class_key.is_empty()).then_some(class_key);
-    match picker.category {
-        None => {
-            for (i, cat) in GEAR_CATEGORIES.iter().enumerate() {
-                let worn = category_gear(&inv.gear, cat, member, class)
-                    .into_iter()
-                    .find(|g| g.equipped_hero_slot == Some(member))
-                    .or_else(|| {
-                        category_gear(&run_gear.gear, cat, member, class)
-                            .into_iter()
-                            .find(|g| g.equipped_hero_slot == Some(member))
-                    });
-                let focused = depth == 2 && cursor == i;
-                col.spawn((Button, CategoryButton { category: cat }, glass::chip(focused)))
-                    .with_children(|b| {
-                        b.spawn(glass::text(
-                            format!(
-                                "{}   {}",
-                                gear_category_label(cat),
-                                worn.map(|g| g.name.clone()).unwrap_or_else(|| "-".into())
-                            ),
-                            18.0,
-                            if focused { glass::TITLE } else { glass::TEXT },
-                        ));
-                    });
-            }
-            // One press to dress the hero from the SPARE gear. The server picks (it owns
-            // every legality rule already), so this row only has to ask.
-            col.spawn((Button, EquipBestButton { member }, glass::chip(depth == 2 && cursor == GEAR_CATEGORIES.len())))
-                .with_children(|b| {
-                    b.spawn(glass::text("Equip best   [B]", 18.0, glass::WARN));
-                });
-            col.spawn(glass::text("[Enter] change  [B] equip best  [Esc] back", 14.0, glass::DIM));
-            // Whatever the last Vault write said, at the press's own elbow. A refusal that
-            // only reaches the overworld HUD behind this panel is a refusal nobody reads,
-            // and "nothing happened" is indistinguishable from a dead button.
-            if let Some(text) = notice.live(now) {
-                col.spawn(glass::text(text.to_string(), 14.0, glass::WARN));
-            }
-        }
-        Some(cat) => {
-            col.spawn(glass::text(gear_category_label(cat), 19.0, glass::WARN));
-            col.spawn((Button, PickerUnequipButton { category: cat }, glass::chip_warn(false)))
-                .with_children(|b| {
-                    b.spawn(glass::text("Remove", 18.0, glass::TEXT));
-                });
-            let held = (inv.gear.as_slice(), run_gear.gear.as_slice());
-            for g in category_gear(&inv.gear, cat, member, class) {
-                gear_row(col, g, member, GearSource::Vault, class, &inv.gear, held);
-            }
-            for g in category_gear(&run_gear.gear, cat, member, class) {
-                gear_row(col, g, member, GearSource::RunLoot, class, &run_gear.gear, held);
-            }
-            col.spawn((Button, PickerBackButton, glass::chip(false))).with_children(|b| {
-                b.spawn(glass::text("Back", 18.0, glass::DIM));
+    let class = (!hero.class_key.is_empty()).then_some(hero.class_key.as_str());
+    let Some(cat) = picker.category else {
+        let slot = |side: &mut ChildSpawnerCommands, i: usize| {
+            let cat = GEAR_CATEGORIES[i];
+            let worn = [&inv.gear, &run_gear.gear]
+                .into_iter()
+                .flat_map(|g| category_gear(g, cat, member, class))
+                .find(|g| g.equipped_hero_slot == Some(member));
+            let lit = depth == 2 && cursor == i;
+            side.spawn((Button, CategoryButton { category: cat, member }, glass::tile(lit, SLOT_W))).with_children(|b| {
+                let (name, tint) = match worn {
+                    Some(g) => {
+                        crate::icons::spawn_icon(b, wa, &crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight), 48.0);
+                        (g.name.as_str(), rarity_color(&g.name))
+                    }
+                    None => {
+                        crate::icons::spawn_ghost(b, cat, 48.0);
+                        (gear_category_label(cat), glass::DIM)
+                    }
+                };
+                b.spawn((glass::text(name, 14.0, tint), TextLayout::justify(Justify::Center)));
             });
+        };
+        let side = || Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), flex_shrink: 0.0, ..default() };
+        col.spawn(Node { justify_content: JustifyContent::SpaceBetween, flex_shrink: 0.0, ..default() }).with_children(|doll| {
+            doll.spawn(side()).with_children(|s| (0..3).for_each(|i| slot(s, i)));
+            doll.spawn(Node { align_items: AlignItems::Center, row_gap: Val::Px(6.0), ..side() }).with_children(|mid| {
+                Art::Class(hero.class_key.clone()).draw(mid, wa, 120.0);
+                mid.spawn(glass::text(hero.name.clone(), 18.0, glass::TITLE));
+                if hero.max_hp > 0 {
+                    for (name, n) in [("STR", hero.str_), ("MND", hero.mnd), ("DEX", hero.dex), ("WLL", hero.wll)] {
+                        mid.spawn(glass::text(format!("{name} {n}"), 14.0, glass::DIM));
+                    }
+                }
+            });
+            doll.spawn(side()).with_children(|s| (3..GEAR_CATEGORIES.len()).for_each(|i| slot(s, i)));
+        });
+        let lit = depth == 2 && cursor == GEAR_CATEGORIES.len();
+        col.spawn((Button, EquipBestButton { member }, glass::chip_sized(lit, Val::Percent(100.0))))
+            .with_child(glass::text("Equip best  [B]", 18.0, glass::TITLE));
+        // Whatever the last Vault write said, beside the press: a refusal that only reaches
+        // the HUD behind this window reads as a dead button.
+        if let Some(text) = notice {
+            col.spawn(glass::text(text, 14.0, glass::WARN));
+        }
+        return;
+    };
+    crate::counter_panel::heading(col, gear_category_label(cat), Some(&Art::Class(hero.class_key.clone())), wa);
+    let held = (inv.gear.as_slice(), run_gear.gear.as_slice());
+    for (source, pool) in [(GearSource::Vault, &inv.gear), (GearSource::RunLoot, &run_gear.gear)] {
+        for g in category_gear(pool, cat, member, class) {
+            gear_row(col, g, member, source, class, pool, held, wa);
         }
     }
+    col.spawn(Node { justify_content: JustifyContent::SpaceBetween, margin: UiRect::top(Val::Px(8.0)), flex_shrink: 0.0, ..default() }).with_children(|b| {
+        b.spawn((Button, PickerBackButton, glass::chip(false))).with_child(glass::text("Back", 18.0, glass::TEXT));
+        b.spawn((Button, PickerUnequipButton { category: cat, member }, glass::chip_warn(false)))
+            .with_child(glass::text("Take off", 18.0, glass::WARN));
+    });
 }
 
-/// **EVERY PIECE YOU HOLD, IN ONE PLACE.**
-///
-/// A hero's equipment has always been reachable — three columns deep, under
-/// *Party → that hero → Equipment* — which answers "what is this hero wearing" and cannot
-/// answer "what do I own". Reported from play as equipment not showing up anywhere: a
-/// player who has just picked a sword up off the floor has no screen that will admit it
-/// exists until they guess which of four heroes to open.
-///
-/// So this is the LEDGER, and it is deliberately reading-only. Putting something on is a
-/// decision about one hero — it needs a hero's class to judge legality and a hero's slot to
-/// fill — so it stays in the Party column where the hero is. Here you find out what you
-/// have and who has it; there you act on it.
-///
-/// Both sources are listed together and the row SAYS which it is, because they behave
-/// differently and a player cannot otherwise tell: a `run` piece is this dive's loot and is
-/// gone if you die, while a vault piece is banked. Grouped by slot rather than by source,
-/// though — "what can go in my main hand" is the question being asked.
+const SLOT_W: f32 = 104.0;
+
+/// Every piece the party holds, worn or spare, in one place. Reading only: putting something
+/// on is a decision about one hero, so it stays with the hero.
 fn equipment_ledger(
     col: &mut ChildSpawnerCommands,
     vault: &[GearLine],
     run_loot: &[GearLine],
-    roster: &PartyRoster,
-    names: &AccountHeroNames,
+    heroes: &[meld_client::net::HeroLine],
+    wa: Option<&WorldAssets>,
 ) {
-    let all: Vec<(&GearLine, &str)> = vault
-        .iter()
-        .map(|g| (g, "vault"))
-        .chain(run_loot.iter().map(|g| (g, "run")))
-        .collect();
-    if all.is_empty() {
-        col.spawn(glass::text("(you are carrying no equipment)", 16.0, glass::DIM));
+    if vault.is_empty() && run_loot.is_empty() {
+        col.spawn(glass::text("No equipment yet.", 16.0, glass::DIM));
         return;
     }
-    col.spawn(glass::text(
-        "everything you hold - equip it on a hero from the Party column",
-        14.0,
-        glass::DIM,
-    ));
-    let worn_by = |g: &GearLine| -> Option<String> {
-        let slot = g.equipped_hero_slot?;
-        Some(
-            crate::hero_name_at(roster, names, slot)
-                .unwrap_or_else(|| format!("hero {}", slot + 1)),
-        )
-    };
     for cat in GEAR_CATEGORIES {
-        let mut rows: Vec<&(&GearLine, &str)> =
-            all.iter().filter(|(g, _)| g.slot == cat).collect();
+        // This dive's loot is lost if the party falls, so it has to say which it is.
+        let mut rows: Vec<(&GearLine, bool)> = vault
+            .iter()
+            .map(|g| (g, false))
+            .chain(run_loot.iter().map(|g| (g, true)))
+            .filter(|(g, _)| g.slot == cat)
+            .collect();
         if rows.is_empty() {
             continue;
         }
-        // Worn first, then by name: the pieces in play are the ones being looked for.
         rows.sort_by(|(a, _), (b, _)| {
             b.equipped_hero_slot
                 .is_some()
                 .cmp(&a.equipped_hero_slot.is_some())
                 .then_with(|| a.name.cmp(&b.name))
         });
-        col.spawn(glass::text(gear_category_label(cat), 15.0, glass::WARN));
-        for (g, source) in rows {
-            // A broken piece cannot be worn by anybody, so it reads as unavailable here
-            // exactly as it does in the picker — the same rule, said in the same words.
+        crate::counter_panel::heading(col, gear_category_label(cat), None, wa);
+        for (g, this_dive) in rows {
             let broken = g.max_durability <= 0;
-            let who = worn_by(g);
-            let tail = match (broken, &who) {
-                (true, _) => "  BROKEN".to_string(),
-                (false, Some(name)) => format!("  worn by {name}"),
-                (false, None) => "  spare".to_string(),
-            };
-            let tint = if broken {
-                Color::srgb(0.55, 0.5, 0.5)
-            } else if who.is_some() {
-                glass::TITLE
-            } else {
-                glass::TEXT
-            };
-            col.spawn(glass::inset(false)).with_children(|b| {
-                b.spawn(glass::text(
-                    format!("{}  +{}{tail}", g.name, gear_slot_stat(g)),
-                    17.0,
-                    tint,
-                ));
-                // The source and the durability are the two facts that decide whether a
-                // piece is worth building around, and neither is in the name.
-                b.spawn(glass::text(
-                    format!(
-                        "   {source}   {}/{}",
-                        g.max_durability.max(0),
-                        g.base_max_durability
-                    ),
-                    13.0,
-                    glass::DIM,
-                ));
+            col.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() }).with_children(|b| {
+                crate::icons::spawn_icon(b, wa, &crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight), 30.0);
+                b.spawn(glass::text(g.name.clone(), 14.0, if broken { glass::DIM } else { rarity_color(&g.name) }));
+                b.spawn(glass::text(format!("+{}", gear_slot_stat(g)), 14.0, glass::TEXT));
+                if this_dive {
+                    b.spawn(glass::text("this dive", 14.0, glass::WARN));
+                }
+                b.spawn(Node { flex_grow: 1.0, ..default() });
+                if let Some(h) = g.equipped_hero_slot.and_then(|slot| heroes.get(slot)) {
+                    Art::Class(h.class_key.clone()).draw(b, wa, 32.0);
+                }
+                if broken {
+                    b.spawn(glass::text("BROKEN", 14.0, glass::WARN));
+                } else {
+                    crate::counter_panel::bar(b, g.max_durability, g.base_max_durability);
+                }
             });
         }
     }
 }
 
-/// One candidate row in the equip picker. A piece the class cannot wear renders dim
-/// with the reason, rather than being hidden or handed to the server to refuse.
+/// One candidate in the equip picker. A piece the class cannot wear is dim and says why.
+#[allow(clippy::too_many_arguments)]
 fn gear_row(
     col: &mut ChildSpawnerCommands,
     g: &GearLine,
@@ -1665,6 +1394,7 @@ fn gear_row(
     worn_pool: &[GearLine],
     // (Vault, this run's loot), for what the piece would be measured against.
     held: (&[GearLine], &[GearLine]),
+    wa: Option<&WorldAssets>,
 ) {
     let blocked = gear_block_reason(g, class);
     let worn = g.equipped_hero_slot == Some(member);
@@ -1679,30 +1409,24 @@ fn gear_row(
             source,
             target_hero_slot: member,
             blocked: blocked.is_some(),
-            // GR-5: a two-hander puts the off-hand away first rather than bouncing the
-            // player off a 409. This was hardcoded `None` here, so the rule only existed
-            // in a helper nothing called and a test nobody noticed was the sole caller.
+            // GR-5: a two-hander puts the off-hand away first.
             free_first: off_hand_in_the_way(worn_pool, g, member),
         },
-        glass::chip(worn),
+        glass::row_chip(worn),
     ))
     .with_children(|b| {
-        b.spawn(glass::text(
-            format!("{}  +{}", g.name, gear_slot_stat(g)),
-            18.0,
-            if blocked.is_some() {
-                Color::srgb(0.55, 0.5, 0.5)
-            } else {
-                rarity_color(&g.name)
-            },
-        ));
-        if let Some(why) = blocked {
-            b.spawn(glass::text(format!("   {why}"), 14.0, glass::WARN));
-        }
-        if let Some(delta) = delta {
-            let (words, color) = crate::overlays::delta_label(&g.slot, delta);
-            b.spawn(glass::text(format!("   {words}"), 14.0, color));
-        }
+        crate::icons::spawn_icon(b, wa, &crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight), 40.0);
+        b.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }).with_children(|t| {
+            let tint = if blocked.is_some() { glass::DIM } else { rarity_color(&g.name) };
+            t.spawn(glass::text(g.name.clone(), 14.0, tint));
+            let (words, color) = match (blocked, delta) {
+                (Some(why), _) => (why.to_string(), glass::WARN),
+                (None, Some(delta)) => crate::overlays::delta_label(&g.slot, delta),
+                (None, None) => ("worn".to_string(), glass::DIM),
+            };
+            t.spawn(glass::text(words, 14.0, color));
+        });
+        b.spawn(glass::text(format!("+{}", gear_slot_stat(g)), 18.0, glass::TEXT));
     });
 }
 
@@ -2358,6 +2082,25 @@ mod build_row_tests {
 #[cfg(test)]
 mod map_row_tests {
     use super::*;
+
+    /// The gear beside the party belongs to whoever the cursor is on, so pressing a slot has
+    /// to open that hero and not the one opened last.
+    #[test]
+    fn a_slot_pressed_beside_the_party_opens_the_hero_it_belongs_to() {
+        let mut app = App::new();
+        app.init_resource::<EquipPicker>()
+            .init_resource::<OverlayCursor>()
+            .init_resource::<MainMenu>()
+            .init_resource::<EquipSelection>()
+            .add_systems(Update, crate::overlays::category_button_click);
+        app.world_mut().spawn((CategoryButton { category: "head", member: 2 }, Pressed));
+        app.update();
+        let menu = app.world().resource::<MainMenu>();
+        assert_eq!((menu.member, menu.pane), (2, Some(MenuPane::Equipment)));
+        assert_eq!(app.world().resource::<EquipSelection>().hero_slot, 2);
+        assert_eq!(app.world().resource::<EquipPicker>().category, Some("head"));
+    }
+
 
     fn bag(items: &[(&str, i32)]) -> RunBackpack {
         RunBackpack {

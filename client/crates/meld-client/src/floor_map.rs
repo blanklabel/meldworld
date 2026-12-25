@@ -295,7 +295,7 @@ pub(crate) fn update(
                 border: UiRect::all(Val::Px(MINIMAP_BORDER)),
                 ..default()
             },
-            BorderColor::all(Color::srgba(0.6, 0.8, 1.0, 0.5)),
+            BorderColor::all(meld_client::glass::EDGE_SOFT),
             BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.94)),
         ))
         .with_children(|p| {

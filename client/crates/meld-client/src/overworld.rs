@@ -360,7 +360,7 @@ pub(crate) fn overworld_ui(
                 // Just Menu, which is where going home lives. Interact and Boon used to sit
                 // here too, duplicating prompts that now live over the player's head — and
                 // each prompt there is its own tappable chip, so touch loses nothing.
-                action_button(bar, OverworldAct::Menu, "\u{f0214} Menu"); // list icon
+                action_button(bar, OverworldAct::Menu, "Menu");
             });
             // Virtual thumbstick (base ring + knob), shown only while dragging.
             p.spawn((
@@ -423,7 +423,7 @@ pub(crate) fn overworld_ui(
                     display: Display::None,
                     ..default()
                 },
-                BorderColor::all(Color::srgba(0.6, 0.8, 1.0, 0.5)),
+                BorderColor::all(glass::EDGE_SOFT),
                 BackgroundColor(glass::GLASS_THIN),
             ))
             .with_children(|p| {
@@ -510,28 +510,10 @@ pub(crate) fn joystick_visual(
 
 /// Spawn one action button into the touch bar.
 pub(crate) fn action_button(parent: &mut ChildSpawnerCommands, act: OverworldAct, label: &str) {
-    parent
-        .spawn((
-            Button,
-            TouchActionButton(act),
-            Node {
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                width: Val::Px(150.0),
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(11.0)),
-                justify_content: JustifyContent::Center,
-                border: UiRect::all(Val::Px(1.5)),
-                ..default()
-            },
-            BorderColor::all(Color::srgb(0.4, 0.5, 0.8)),
-            BackgroundColor(glass::GLASS),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new(label.to_string()),
-                TextFont { font_size: FontSize::Px(16.0), ..default() },
-                TextColor(Color::srgb(0.88, 0.92, 1.0)),
-            ));
-        });
+    parent.spawn((Button, TouchActionButton(act), glass::chip_sized(false, Val::Px(130.0)))).with_children(|b| {
+        crate::icons::spawn_icon(b, None, "ui_bag", 24.0);
+        b.spawn(glass::text(label, 18.0, glass::TEXT));
+    });
 }
 
 /// The corner bar's one remaining button: Menu. Interact and Boon moved onto the plate over
