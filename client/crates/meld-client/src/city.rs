@@ -406,7 +406,7 @@ pub(crate) fn city_hud(
             // The status line doubles as the Apothecary's shelf and the Vanguard
             // board, so it is a menu: it gets the shared glass rather than bare
             // text washing out against the plaza.
-            p.spawn(glass::hud(Val::Auto)).with_children(|panel| {
+            p.spawn((CityStrip, glass::hud(Val::Auto))).insert(BackgroundColor(glass::GLASS)).with_children(|panel| {
                 panel.spawn((
                     CityStatusText,
                     Text::new(""),
@@ -724,11 +724,12 @@ pub(crate) fn city_input(
     // it just bought for, so the commit has to know who is on the roster.
     // `unlocks` rides here too: a delve taken from anywhere but its own mouth is the one
     // the account is steered to (DG-21), and that turns on what it owns.
-    (tutorial, mut pick, roster, unlocks): (
+    (tutorial, mut pick, roster, unlocks, rename): (
         Res<Tutorial>,
         ResMut<CounterPick>,
         Res<crate::PartyRoster>,
         Res<crate::UnlocksRes>,
+        Res<HeroRename>,
     ),
     predive: Res<tutorial_predive::TutorialPreDive>,
 ) {
@@ -748,7 +749,7 @@ pub(crate) fn city_input(
     // it is open: `T` is a tutorial dive and `Enter` is a dive, and both sit in the
     // middle of the alphabet you type a hero's name out of. Autoplay never opens the
     // yard (`prompt_party_if_unset` skips it), so its dive path is untouched.
-    if city.party_open {
+    if city.party_open || rename.slot.is_some() {
         return;
     }
     // ⚠️ **THE OPEN INVENTORY OWNS THE KEYBOARD, AND ITS OWN TOGGLE IS THE WAY OUT.**
@@ -796,7 +797,7 @@ pub(crate) fn city_input(
         CityAction::Delve(key) => Some(key),
         _ => None,
     });
-    let delve = keys.just_pressed(KeyCode::Enter)
+    let delve = (keys.just_pressed(KeyCode::Enter) && !city.any_counter_open())
         || (keys.just_pressed(KeyCode::KeyE) && at_delve.is_some());
     if delve
         && !world
@@ -824,7 +825,8 @@ pub(crate) fn city_input(
         });
         return;
     }
-    if keys.just_pressed(KeyCode::KeyC) {
+    // The bench quenches with [C].
+    if keys.just_pressed(KeyCode::KeyC) && !city.craft_open {
         // Co-op: open the lobby to create/join a party by code.
         session.coop = true;
         next.set(Screen::Lobby);
@@ -1056,6 +1058,11 @@ pub(crate) fn planar_basis(yaw_deg: f32) -> (Vec2, Vec2) {
     (fwd, Vec2::new(-fwd.y, fwd.x))
 }
 
+/// Whether a panel has the screen and the keyboard, so the town behind it stands down.
+fn panel_open(city: &CityUi, overlay: &Overlay) -> bool {
+    city.party_open || city.any_counter_open() || overlay.kind.is_some()
+}
+
 /// How far behind the plaza the avatar may walk: up to the Threshold's fence.
 const CITY_WALK_REACH: f32 = -WORLD_GATE_Z - 1.0;
 
@@ -1065,6 +1072,7 @@ pub(crate) fn city_move(
     look: Res<hd2d::Look>,
     session: Res<Session>,
     city: Res<CityUi>,
+    overlay: Res<Overlay>,
     streets: Option<Res<crate::town::Streets>>,
     mut q: Query<&mut Transform, With<CityPlayer>>,
 ) {
@@ -1072,8 +1080,8 @@ pub(crate) fn city_move(
     if session.entered {
         return; // stepping through The Threshold — stop walking
     }
-    // WASD is also four letters of a hero's name, so the yard holds you still.
-    if city.party_open {
+    // WASD is also four letters of a hero's name, and the arrows walk a counter's rows.
+    if panel_open(&city, &overlay) {
         return;
     }
     let (fwd, right) = planar_basis(look.cam_yaw);
@@ -1243,6 +1251,12 @@ pub(crate) fn city_interact(players: Query<&Transform, With<CityPlayer>>, mut ci
     {
         city.shop_open = false;
     }
+    if city.craft_open
+        && !crate::flags::forge_preview_flag()
+        && !near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Craft))
+    {
+        city.craft_open = false;
+    }
     if city.board_open
         && !crate::flags::wall_preview_flag()
         && !near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Vanguard))
@@ -1265,7 +1279,9 @@ pub(crate) fn render_city(
     heat: Res<crate::overworld::HeatUi>,
     notice: Res<Notice>,
     time: Res<Time>,
+    overlay: Res<Overlay>,
     mut q_status: Query<&mut Text, With<CityStatusText>>,
+    mut strip: Query<&mut Node, With<CityStrip>>,
 ) {
     if let Ok(mut t) = q_status.single_mut() {
         let prompt = if !session.status.is_empty() {
@@ -1288,13 +1304,15 @@ pub(crate) fn render_city(
             .live(time.elapsed_secs_f64())
             .map(str::to_string)
             .or_else(|| (!city.notice.is_empty()).then(|| city.notice.clone()));
-        let want = match crate::overworld::heat_line(&heat, time.elapsed_secs_f64()) {
-            Some(bar) => format!("{bar}\n{prompt}"),
-            None => match spoken {
-                Some(line) => format!("{line}\n{prompt}"),
-                None => prompt,
-            },
-        };
+        let prompt = (!panel_open(&city, &overlay)).then_some(prompt);
+        let said = crate::overworld::heat_line(&heat, time.elapsed_secs_f64()).or(spoken);
+        let want = said.into_iter().chain(prompt).collect::<Vec<_>>().join("\n");
+        let show = if want.is_empty() { Display::None } else { Display::Flex };
+        for mut node in &mut strip {
+            if node.display != show {
+                node.display = show;
+            }
+        }
         if **t != want {
             **t = want;
         }
@@ -1435,6 +1453,15 @@ mod tests {
     /// the two have no other relationship — so pulling the water in to where a player can
     /// see it (it stood thirty units past the edge of the picture) is exactly the kind of
     /// change that drowns a market stall, and there is no build error for it.
+    #[test]
+    fn a_list_moves_only_as_far_as_the_row_needs() {
+        use super::out_of_view;
+        assert_eq!(out_of_view(0.0, 30.0, 300.0), 0.0);
+        assert_eq!(out_of_view(100.0, 30.0, 300.0), 0.0);
+        assert!(out_of_view(200.0, 30.0, 300.0) > 65.0 && out_of_view(200.0, 30.0, 300.0) < 200.0);
+        assert!(out_of_view(-200.0, 30.0, 300.0) < -65.0);
+    }
+
     #[test]
     fn every_district_and_townsperson_is_on_dry_land() {
         for d in CITY_DISTRICTS {
@@ -4346,6 +4373,8 @@ pub(crate) struct PartyPickerCancel;
 /// Shared by the four party slots and the class palette, so a hero you have and a
 /// class you could field are literally the same object at two sizes.
 #[allow(clippy::too_many_arguments)]
+const CARD_CLASS_INK: Color = Color::srgb(0.6, 0.65, 0.8);
+
 fn yard_card(
     parent: &mut ChildSpawnerCommands,
     sprite: Handle<Image>,
@@ -4390,7 +4419,7 @@ fn yard_card(
                 Text::new(sub.to_string()),
                 sub_tag,
                 TextFont { font_size: FontSize::Px(13.0), ..default() },
-                TextColor(Color::srgb(0.6, 0.65, 0.8)),
+                TextColor(CARD_CLASS_INK),
             ));
         });
 }
@@ -5260,7 +5289,7 @@ pub(crate) fn party_panel_refresh(
     rename: Res<HeroRename>,
     hero_names: Res<AccountHeroNames>,
     wa: Option<Res<WorldAssets>>,
-    mut labels: Query<(&PartySlotLabel, &mut Text), (Without<PartySlotHeroName>, Without<YardDetailName>, Without<YardDetailRole>, Without<YardDetailKit>, Without<YardRenameText>)>,
+    mut labels: Query<(&PartySlotLabel, &mut Text, &mut TextColor), (Without<PartySlotHeroName>, Without<YardDetailName>, Without<YardDetailRole>, Without<YardDetailKit>, Without<YardRenameText>)>,
     mut hero_name_q: Query<(&PartySlotHeroName, &mut Text), (Without<PartySlotLabel>, Without<YardDetailName>, Without<YardDetailRole>, Without<YardDetailKit>, Without<YardRenameText>)>,
     mut slot_sprites: Query<(&PartySlotSprite, &mut ImageNode), (Without<PartyClassSprite>, Without<YardDetailSprite>)>,
     mut class_sprites: Query<(&PartyClassSprite, &mut ImageNode), (Without<PartySlotSprite>, Without<YardDetailSprite>)>,
@@ -5272,7 +5301,11 @@ pub(crate) fn party_panel_refresh(
     mut rename_text: Query<&mut Text, (With<YardRenameText>, Without<PartySlotLabel>, Without<PartySlotHeroName>, Without<YardDetailName>, Without<YardDetailRole>, Without<YardDetailKit>)>,
     mut stat_fills: Query<(&YardStatFill, &mut BackgroundColor), Without<PartySlotButton>>,
 ) {
-    for (tag, mut t) in &mut labels {
+    for (tag, mut t, mut ink) in &mut labels {
+        let tint = if tag.0 == session.party_cursor { Color::WHITE } else { CARD_CLASS_INK };
+        if ink.0 != tint {
+            ink.0 = tint;
+        }
         let cls = session.party.get(tag.0).cloned().unwrap_or_else(|| "explorer".into());
         let want = class_info(&cls).name.to_string();
         if **t != want {
@@ -5469,6 +5502,10 @@ pub(crate) const TRAVEL_KEYS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
+/// The line at the foot of the town.
+#[derive(Component)]
+pub(crate) struct CityStrip;
+
 /// A district chip in the town's travel column: click it to go there and open it.
 #[derive(Component, Clone, Copy)]
 pub(crate) struct TravelButton(pub usize);
@@ -5486,11 +5523,12 @@ pub(crate) fn render_travel_column(
     session: Res<Session>,
     tutorial: Res<Tutorial>,
     inv: Res<InventoryData>,
+    overlay: Res<Overlay>,
     old: Query<Entity, With<TravelColumn>>,
     root_q: Query<Entity, With<CityRoot>>,
 ) {
     // Rebuild on change, not on frame — see `battle::render_enemy_panel`.
-    if !(old.is_empty() || city.is_changed() || session.is_changed() || tutorial.is_changed() || inv.is_changed()) {
+    if !(old.is_empty() || city.is_changed() || session.is_changed() || tutorial.is_changed() || inv.is_changed() || overlay.is_changed()) {
         return;
     }
     for e in &old {
@@ -5500,7 +5538,7 @@ pub(crate) fn render_travel_column(
     // underway, or a counter is open and holding the same left third for its own nav — and
     // `travel_keys` already stands down for all three, so the column has to as well or it
     // advertises numbers that do nothing.
-    if city.party_open || city.any_counter_open() || session.entered {
+    if panel_open(&city, &overlay) || session.entered {
         return;
     }
     let shown = |step: u8| tutorial.town_step == Some(step);
@@ -5553,7 +5591,7 @@ pub(crate) fn render_travel_column(
                         let name = d.label.trim_start_matches("The ");
                         let color = if here { glass::TITLE } else { glass::TEXT };
                         b.spawn(glass::text(format!("{} {name}", i + 1), 14.0, color));
-                        b.spawn(glass::text(d.kind, 12.0, glass::DIM));
+                        b.spawn(glass::text(d.kind, 12.0, if here { glass::TEXT } else { glass::DIM }));
                     });
                 }
             });
@@ -5579,6 +5617,7 @@ pub(crate) fn render_travel_column(
 pub(crate) fn render_district_nameplates(
     mut commands: Commands,
     city: Res<CityUi>,
+    overlay: Res<Overlay>,
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     root_q: Query<Entity, With<DistrictNameplateRoot>>,
@@ -5587,14 +5626,14 @@ pub(crate) fn render_district_nameplates(
 ) {
     // Rebuild on change, not on frame — see `battle::render_enemy_panel`. The plates are
     // projected, so the camera moving is a change.
-    if !(old.is_empty() || city.is_changed() || !cam_moved.is_empty()) {
+    if !(old.is_empty() || city.is_changed() || overlay.is_changed() || !cam_moved.is_empty()) {
         return;
     }
     for e in &old {
         commands.entity(e).despawn();
     }
     // These are their own UI root, so Bevy would draw them through an open panel.
-    if city.party_open || city.any_counter_open() {
+    if panel_open(&city, &overlay) {
         return;
     }
     let (Ok((cam, cam_tf)), Ok(root), Ok(window)) = (cam_q.single(), root_q.single(), windows.single()) else { return };
@@ -5626,8 +5665,14 @@ pub(crate) fn render_district_nameplates(
                 },
             ))
             .with_children(|lines| {
-                let shadow = TextShadow { offset: Vec2::splat(1.5), color: Color::srgba(0.0, 0.0, 0.0, 0.9) };
-                lines.spawn((glass::text(d.label, 14.0, glass::TEXT), shadow));
+                let plate = Node {
+                    padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                    border_radius: BorderRadius::all(Val::Px(5.0)),
+                    ..default()
+                };
+                lines
+                    .spawn((plate, BackgroundColor(glass::GLASS_DEEP.with_alpha(0.72))))
+                    .with_child(glass::text(d.label, 14.0, glass::TEXT));
             });
         }
     });
@@ -5745,6 +5790,7 @@ pub(crate) fn travel_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut city: ResMut<CityUi>,
     session: Res<Session>,
+    overlay: Res<Overlay>,
     mut player: Query<&mut Transform, With<CityPlayer>>,
     mut landed: Local<bool>,
 ) {
@@ -5757,10 +5803,7 @@ pub(crate) fn travel_keys(
         }
     }
     // While a counter is open the number keys buy things, and the yard types names.
-    if city.party_open
-        || city.any_counter_open()
-        || session.entered
-    {
+    if panel_open(&city, &overlay) || session.entered {
         return;
     }
     let Ok(mut tf) = player.single_mut() else { return };
@@ -5770,6 +5813,43 @@ pub(crate) fn travel_keys(
             return;
         }
     }
+}
+
+/// A counter's rows, which scroll once they outrun the window.
+#[derive(Component)]
+pub(crate) struct CounterList;
+
+/// The row the keys are on.
+#[derive(Component)]
+pub(crate) struct CurrentRow;
+
+/// More rows than this and a counter takes a fixed height and scrolls.
+const ROWS_BEFORE_SCROLL: usize = 12;
+
+/// Walking the rows with the keys brings the one they are on into view.
+pub(crate) fn keep_row_in_view(
+    mut list: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<CounterList>>,
+    row: Query<(&CounterRowButton, &ComputedNode, &UiGlobalTransform), With<CurrentRow>>,
+    mut last: Local<Option<usize>>,
+) {
+    let (Ok((frame, at, mut scroll)), Ok((index, chip, chip_at))) = (list.single_mut(), row.single()) else {
+        *last = None;
+        return;
+    };
+    if *last == Some(index.0) || chip.size().y <= 0.0 || frame.size().y <= 0.0 {
+        return;
+    }
+    *last = Some(index.0);
+    let by = out_of_view(chip_at.translation.y - at.translation.y, chip.size().y, frame.size().y) * chip.inverse_scale_factor();
+    if by != 0.0 {
+        scroll.0.y = (scroll.0.y + by).max(0.0);
+    }
+}
+
+/// How far a list must move for a row whose middle is `off` its own to sit wholly inside it.
+fn out_of_view(off: f32, row: f32, frame: f32) -> f32 {
+    let room = ((frame - row) * 0.5 - row * 0.6).max(0.0);
+    off - off.clamp(-room, room)
 }
 
 /// Marker for the counter panel, rebuilt each frame.
@@ -5881,7 +5961,7 @@ pub(crate) fn render_counter_panel(
     bounties: Res<BountyData>,
     pick: Res<CounterPick>,
     wa: Option<Res<WorldAssets>>,
-    old: Query<Entity, With<CounterPanel>>,
+    (old, lists): (Query<Entity, With<CounterPanel>>, Query<&ScrollPosition, With<CounterList>>),
     root_q: Query<Entity, With<CityRoot>>,
 ) {
     // Rebuild on change, not on frame — see `battle::render_enemy_panel`.
@@ -5899,6 +5979,7 @@ pub(crate) fn render_counter_panel(
     {
         return;
     }
+    let scrolled = lists.iter().next().cloned().unwrap_or_default();
     for e in &old {
         commands.entity(e).despawn();
     }
@@ -5923,7 +6004,12 @@ pub(crate) fn render_counter_panel(
             },
         ))
         .with_children(|scrim| {
-            scrim.spawn(glass::columns()).with_children(|cols| {
+            let mut cols = if view.rows.len() > ROWS_BEFORE_SCROLL {
+                scrim.spawn(glass::columns_fixed(Val::Vh(86.0)))
+            } else {
+                scrim.spawn(glass::columns())
+            };
+            cols.with_children(|cols| {
                 cols.spawn(glass::column(glass::COL_NAV)).with_children(|nav| {
                     nav.spawn(glass::text(view.title.clone(), 19.0, glass::TITLE));
                     if !view.subtitle.is_empty() {
@@ -5949,12 +6035,16 @@ pub(crate) fn render_counter_panel(
                             b.spawn(glass::text("Leave  [Esc]".to_string(), 15.0, glass::TEXT));
                         });
                 });
-                cols.spawn(glass::column(glass::COL_MAIN)).with_children(|main| {
+                cols.spawn((glass::column(glass::COL_MAIN), CounterList, scrolled)).with_children(|main| {
                     for (i, r) in view.rows.iter().enumerate() {
                         // Every row is its own chip, so the counter is as usable by thumb as
                         // by number key — the same rule the over-head prompts follow.
-                        main.spawn((Button, CounterRowButton(i), glass::row_chip(r.current)))
-                            .with_children(|b| {
+                        let mut chip = main.spawn((Button, CounterRowButton(i), glass::row_chip(r.current)));
+                        chip.entry::<Node>().and_modify(|mut n| n.flex_shrink = 0.0);
+                        if r.current {
+                            chip.insert(CurrentRow);
+                        }
+                        chip.with_children(|b| {
                                 if let Some(kind) = &r.icon {
                                     crate::icons::spawn_icon(b, wa.as_deref(), kind, 22.0);
                                 }
@@ -5967,7 +6057,7 @@ pub(crate) fn render_counter_panel(
                                     label,
                                     16.0,
                                     if !r.enabled {
-                                        glass::DIM
+                                        if r.current { glass::TEXT } else { glass::DIM }
                                     } else if r.current {
                                         glass::TITLE
                                     } else {

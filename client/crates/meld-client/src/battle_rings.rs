@@ -320,6 +320,14 @@ fn room_left(below: i32, c: &CombatantView) -> f32 {
     1.0 - (below as f32 / c.max_hp.max(1) as f32).clamp(0.0, 1.0)
 }
 
+/// What a body's ring measures, and whether that is its fall rather than its health.
+fn level_of(c: &CombatantView) -> (f32, bool) {
+    match crate::below_zero(&c.statuses) {
+        Some((_, below)) => (room_left(below, c), true),
+        None => (hp_fill(c), false),
+    }
+}
+
 /// The HP a rolling ring is currently SHOWING, as a whole number. It is what the digits in the
 /// stroke read, so the number and the bar can never disagree about how far through a roll they
 /// are — and a body still standing never reads 0 mid-roll, since the last point is exactly the
@@ -403,14 +411,16 @@ pub(crate) fn spawn_ring(
     mesh: Handle<Mesh>,
     rings: &mut Assets<FeetRing>,
     digits: Option<&crate::ring_digits::DigitAtlas>,
-    id: &str,
+    body: &CombatantView,
     col: Color,
-    fill: f32,
 ) {
-    let c = col.to_linear();
+    let (id, tint) = (body.id.as_str(), col.to_linear());
+    let (fill, fading) = level_of(body);
+    let ghost = if fading { 0.0 } else { fill };
+    let (level, state) = if fading { (1.0 - fill, 2.0) } else { (fill, 0.0) };
     let mat = rings.add(FeetRing {
-        params: Vec4::new(fill, fill, 0.0, 0.0),
-        tint: Vec4::new(c.red, c.green, c.blue, 0.0),
+        params: Vec4::new(level, ghost, 0.0, state),
+        tint: Vec4::new(tint.red, tint.green, tint.blue, 0.0),
         pulse: Vec4::ZERO,
         view: Vec4::ZERO,
         wave: [Vec4::ZERO; WAVE_VEC4S],
@@ -419,14 +429,14 @@ pub(crate) fn spawn_ring(
         CombatantRing {
             id: id.to_string(),
             mat: mat.clone(),
-            ghost: fill,
+            ghost,
             last: fill,
             heal: 0.0,
             hit: 0.0,
             hold: 0.0,
             flow: 0.0,
             shown: fill,
-            fading: false,
+            fading,
             wave: RingWave::default(),
         },
         Mesh3d(mesh),
@@ -546,9 +556,8 @@ pub(crate) fn drive_rings(
         }
         // Below zero the ring turns over: what it measures is the fall still ahead, and what it
         // fills with is the fall so far.
-        let falling = crate::below_zero(&c.statuses);
-        let left_ms = falling.map(|(ms, _)| ms);
-        let target = falling.map_or_else(|| hp_fill(c), |(_, below)| room_left(below, c));
+        let left_ms = crate::fading_ms(&c.statuses);
+        let (target, _) = level_of(c);
         let begins = left_ms.is_some() && !ring.fading;
         if ring.fading != left_ms.is_some() {
             ring.fading = left_ms.is_some();

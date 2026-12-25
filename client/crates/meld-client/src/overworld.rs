@@ -3979,7 +3979,9 @@ pub(crate) fn update_minimap_distance(
     }
     let mut line = if dungeon.active && dungeon.delve {
         // How far along the road says nothing down here; which floor does.
-        format!("{}  \u{b7}  {}", crate::goal_hud::floor_label(dungeon.floor, dungeon.place), title_case(&dungeon.theme))
+        let shop = dungeon.goal.as_ref().is_some_and(|g| g.shop);
+        let floor = if shop { "Shop".to_string() } else { crate::goal_hud::floor_label(dungeon.floor, dungeon.place) };
+        format!("{floor}  \u{b7}  {}", title_case(&dungeon.theme))
     } else {
         format!("{} m  \u{b7}  T{}  \u{b7}  {}", stats.distance, stats.tier, stats.biome)
     };
@@ -6250,6 +6252,7 @@ pub(crate) fn update_action_hud(
     wa: Option<Res<WorldAssets>>,
     tutorial_run: Res<TutorialRun>,
     roster: Res<PartyRoster>,
+    dungeon: Res<world_render::DungeonSceneRes>,
 ) {
     // Age the floaters and drop the ones that have had their moment. Read-only when there
     // are none, so `pops` is only flagged changed while something is actually in the air.
@@ -6293,18 +6296,20 @@ pub(crate) fn update_action_hud(
     let conditions: Vec<String> = roster
         .heroes
         .iter()
+        // The dead follow the party as ghosts, so they need no line.
+        .filter(|h| !h.fallen())
         .filter_map(|h| {
             let state = h.condition_label();
             (!state.is_empty()).then(|| format!("{}: {state}", h.name))
         })
         .collect();
-    if target.is_none()
+    let nothing = target.is_none()
         && boon.is_none()
         && watch.is_none()
         && !session.channeling
         && pops.items.is_empty()
-        && conditions.is_empty()
-    {
+        && conditions.is_empty();
+    if nothing || dungeon.shop.is_some() {
         // Nothing to say, so nothing on screen (the [E]-only rule).
         for (e, _, _) in &old {
             commands.entity(e).despawn();

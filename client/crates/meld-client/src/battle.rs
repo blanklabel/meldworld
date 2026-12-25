@@ -360,8 +360,8 @@ const SURROUNDED: Stage = Stage {
     aim: -2.4,
 };
 
-fn stage_of(battle: &BattleData) -> Stage {
-    if surrounded(battle) { SURROUNDED } else { stage_for(parties_in(battle)) }
+fn stage_of(battle: &BattleData, caught: bool) -> Stage {
+    if caught { SURROUNDED } else { stage_for(parties_in(battle)) }
 }
 
 /// Which pack a creature came in with. The one that opened the fight is 0.
@@ -370,7 +370,9 @@ fn front_of(c: &CombatantView) -> usize {
 }
 
 fn surrounded(battle: &BattleData) -> bool {
-    parties_in(battle) <= 1 && battle.combatants.iter().any(|c| !c.is_player && front_of(c) > 0)
+    let sides: HashSet<usize> =
+        battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0).map(|c| side_of(front_of(c))).collect();
+    parties_in(battle) <= 1 && sides.len() > 1
 }
 
 /// Left, right, up the room, and round again: never between the player and the party.
@@ -524,9 +526,8 @@ pub(crate) fn spawn_hero_actor(
                     wa.ring_liquid_mesh.clone(),
                     rings,
                     digits,
-                    &c.id,
+                    c,
                     crate::battle_rings::ring_color(c, battle.your_ids.contains(&c.id)),
-                    crate::battle_rings::hp_fill(c),
                 );
                 // …and, for a body that BANKS something, a second hoop inside the first.
                 // ⚠️ Spawned through `resource_of` rather than off a class name, so the arena
@@ -726,9 +727,8 @@ pub(crate) fn spawn_enemy_actor(
                 wa.ring_liquid_mesh.clone(),
                 rings,
                 digits,
-                &c.id,
+                c,
                 crate::battle_rings::ring_color(c, false),
-                crate::battle_rings::hp_fill(c),
             );
             // Nothing in the engine gives a creature a resource today, so this spawns for
             // none of them — but asking is the same three lines as assuming, and assuming is
@@ -834,6 +834,7 @@ pub(crate) fn sync_battle_actors(
     mut rings: ResMut<Assets<crate::battle_rings::FeetRing>>,
     mut banked: ResMut<Assets<crate::battle_rings::ResourceRing>>,
     digits: Option<Res<crate::ring_digits::DigitAtlas>>,
+    mut bcam: ResMut<BattleCam>,
     q: Query<(Entity, &BattleActor)>,
 ) {
     let Some(wa) = wa else { return };
@@ -884,9 +885,12 @@ pub(crate) fn sync_battle_actors(
         .collect();
     let have: HashSet<(&str, &str)> =
         q.iter().map(|(_, a)| (a.id.as_str(), a.class.as_str())).collect();
-    if live == have {
+    let foes_left = battle.combatants.iter().any(|c| !c.is_player && c.hp > 0);
+    let caught = if foes_left { surrounded(&battle) } else { bcam.caught };
+    if live == have && (caught == bcam.caught || !dissolving.is_empty()) {
         return;
     }
+    bcam.caught = caught;
     for (ent, _) in &q {
         commands.entity(ent).despawn();
     }
@@ -909,8 +913,7 @@ pub(crate) fn sync_battle_actors(
             allies.entry(owner).or_default().push(c);
         }
     }
-    let stage = stage_of(&battle);
-    let caught = surrounded(&battle);
+    let stage = stage_of(&battle, caught);
 
     // My party fans across the foreground so ALL FOUR read clearly (not two hidden
     // behind two): laid out in party order along a shallow arc facing north, with
@@ -1057,6 +1060,8 @@ pub(crate) fn highlight_target(
     menu: Res<BattleMenu>,
     mut target: ResMut<BattleTarget>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    cam: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    bodies: Query<(&BattleActor, &GlobalTransform)>,
     mut orbs: Query<(
         &TargetDiamond,
         &mut Transform,
@@ -1065,6 +1070,7 @@ pub(crate) fn highlight_target(
         &mut PointLight,
     )>,
 ) {
+    let bar = crate::turn_order::bar_bottom(&battle);
     // Drop a stale sticky pick (its enemy died / the battle moved on).
     if let Some(sel) = target.selected.clone() {
         if !battle
@@ -1104,14 +1110,23 @@ pub(crate) fn highlight_target(
         if !(on || candidate) {
             continue;
         }
+        let body = bodies.iter().find(|(b, _)| b.id == d.id);
+        let (hero, at) = (body.is_some_and(|(b, _)| !b.class.is_empty()), body.map(|(_, gt)| gt.translation()));
+        let (hang, forward) = cam.single().ok().zip(at).map_or((d.base_y, 0.0), |((cam, cam_tf), at)| {
+            hang_below(d.base_y, |y| {
+                cam.world_to_viewport(cam_tf, at + Vec3::Y * y).is_ok_and(|p| p.y > bar + GEM_ROOM)
+            })
+        });
+        tf.translation.z = forward;
         // The cursor's orb bobs, spins and sits full size; the others hold still and small, so
         // "these are your options" and "this is the one" are two states and not two brightnesses.
         if on {
-            tf.translation.y = d.base_y + bob;
+            tf.translation.y = hang + bob;
             tf.rotation = spin;
-            tf.scale = Vec3::ONE;
+            // Smaller where it would hide a face.
+            tf.scale = Vec3::splat(if hero || forward > 0.0 { 0.65 } else { 1.0 });
         } else {
-            tf.translation.y = d.base_y;
+            tf.translation.y = hang;
             tf.rotation = Quat::IDENTITY;
             tf.scale = Vec3::splat(0.45);
         }
@@ -1146,6 +1161,19 @@ pub(crate) fn highlight_target(
             light.intensity = intensity;
         }
     }
+}
+
+/// Pixels a gem takes up below the point it hangs from the turn bar by.
+const GEM_ROOM: f32 = 46.0;
+
+/// How high a gem hangs, and how far in front of its body: over the head, unless the turn bar
+/// is in the way.
+fn hang_below(over_head: f32, clear: impl Fn(f32) -> bool) -> (f32, f32) {
+    let mut y = over_head;
+    while y > 1.2 && !clear(y) {
+        y -= 0.15;
+    }
+    (y, if y < over_head { 0.7 } else { 0.0 })
 }
 
 /// Show the active-turn arrow over whichever hero `battle.active` names — the
@@ -1600,10 +1628,12 @@ pub(crate) struct BattleCam {
     zoom: f32,
     /// Distance and aim now, on their way to the [`Stage`]'s. `None` until the fight is framed.
     at: Option<Vec2>,
+    /// Whether the arena is laid out round a party caught in the middle.
+    caught: bool,
 }
 impl Default for BattleCam {
     fn default() -> Self {
-        BattleCam { zoom: 1.0, at: None }
+        BattleCam { zoom: 1.0, at: None, caught: false }
     }
 }
 
@@ -1655,7 +1685,7 @@ pub(crate) fn battle_camera(
         With<Camera3d>,
     >,
 ) {
-    let stage = stage_of(&battle);
+    let stage = stage_of(&battle, bcam.caught);
     let at = ease_framing(bcam.at, Vec2::new(stage.camera, stage.aim), time.delta_secs());
     bcam.at = Some(at);
     let dist = at.x * bcam.zoom;
@@ -3352,7 +3382,7 @@ pub(crate) fn render_ring_labels(
                     })
                     .flatten();
                 if let Some(name_at) = name_at {
-                    let nfs = (fs * 0.82).max(8.0);
+                    let nfs = (fs * 0.9).max(12.0);
                     let w = nfs * 0.62 * (commanding_name.chars().count() as f32) + 10.0;
                     p.spawn((
                         Node {
@@ -3367,13 +3397,13 @@ pub(crate) fn render_ring_labels(
                         },
                         // A plate, because the inside of the ring is bare ground: the name is
                         // the one thing here NOT painted on the stroke, so it carries its own.
-                        BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.62)),
+                        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.86)),
                     ))
                     .with_children(|n| {
                         n.spawn((
                             Text::new(commanding_name.clone()),
                             TextFont { font_size: FontSize::Px(nfs), ..default() },
-                            TextColor(battle_rings::ring_color(c, mine)),
+                            TextColor(battle_rings::ring_color(c, mine).mix(&Color::WHITE, 0.5)),
                         ));
                     });
                 }
@@ -3607,7 +3637,9 @@ fn status_icon_ink(glyph: &str) -> f32 {
 /// from inside the border — placing the ink by the outer width put every glyph a border's
 /// width too far right, which a screenshot measurement caught after the maths said it
 /// should be centred.
-const STATUS_BADGE: f32 = 30.0;
+pub(crate) const STATUS_BADGE: f32 = 30.0;
+/// How far above a body's feet its badges ride.
+pub(crate) const BADGES_UP: f32 = 2.55;
 const STATUS_BADGE_BORDER: f32 = 1.5;
 
 /// Gap between two badges in a body's condition row.
@@ -3749,7 +3781,7 @@ pub(crate) fn render_status_icons(
                 let up = if aside {
                     hd2d::sprite_head_y(hd2d::SPRITE_QUAD_HEIGHT * hd2d::HERO_SPRITE_SCALE)
                 } else {
-                    2.55
+                    BADGES_UP
                 };
                 let Ok(head) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * up)
                 else {
@@ -3914,6 +3946,7 @@ pub(crate) fn render_hit_fx(
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     actors: Query<(&BattleActor, &GlobalTransform)>,
+    heads: Query<&TargetDiamond>,
     existing: Query<Entity, With<HitFxRoot>>,
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
     words: Res<crate::boss_words::BossWords>,
@@ -4021,23 +4054,42 @@ pub(crate) fn render_hit_fx(
             let shown = |c: &&Callout| {
                 c.flashing && battle.windups.iter().any(|w| w.who == c.combatant_id && w.target.is_some())
             };
-            for (i, c) in hitfx.callouts.iter().filter(|c| !shown(c)).enumerate() {
+            let mut said: Vec<Rect> = battle
+                .combatants
+                .iter()
+                .filter(|c| !c.is_player && c.hp > 0)
+                .filter_map(|c| {
+                    let worn = status_effects(&c.statuses).len().min(STATUS_BADGES_MAX);
+                    let (cam, cam_tf) = cam?;
+                    let (_, gt) = actors.iter().find(|(a, _)| a.id == c.id).filter(|_| worn > 0)?;
+                    let at = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * BADGES_UP).ok()?;
+                    let row = Vec2::new(badge_row_width(worn), STATUS_BADGE + 6.0);
+                    let at = at - Vec2::new(row.x * 0.5, row.y);
+                    (at.y >= bar).then(|| Rect::from_corners(at, at + row))
+                })
+                .collect();
+            for c in hitfx.callouts.iter().filter(|c| !shown(c)) {
                 let alpha = if c.flashing {
                     // Flash between bright and dim while channeling.
                     0.55 + 0.45 * (c.age * 9.0).sin().abs()
                 } else {
                     (1.0 - c.age / c.ttl).clamp(0.0, 1.0)
                 };
-                // One row per speaker. Every bubble used to be pinned to the same spot,
-                // so two monsters shouting at once drew on top of each other and neither
-                // was readable — which is also why `combatant_id` was being recorded and
-                // then ignored.
+                let size = Vec2::new(c.text.chars().count() as f32 * SHOUT_SIZE * 0.6 + 24.0, SHOUT_SIZE * 1.2 + 12.0);
+                let head = cam.and_then(|(cam, cam_tf)| {
+                    let (_, gt) = actors.iter().find(|(a, _)| a.id == c.combatant_id)?;
+                    let up = heads.iter().find(|d| d.id == c.combatant_id).map_or(2.55, |d| d.base_y);
+                    cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * up).ok()
+                });
+                let head = head.unwrap_or(Vec2::new(w * 0.5, bar));
+                let at = shout_at(head, size, bar + 6.0, w, &said);
+                said.push(Rect::from_corners(at, at + size));
                 p.spawn((
                     Node {
                         border_radius: BorderRadius::all(Val::Px(6.0)),
                         position_type: PositionType::Absolute,
-                        left: Val::Px(w * 0.5 - 90.0),
-                        top: Val::Px((h * 0.12).max(bar + 6.0) + i as f32 * 34.0),
+                        left: Val::Px(at.x),
+                        top: Val::Px(at.y),
                         padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                         border: UiRect::all(Val::Px(2.0)),
                         ..default()
@@ -4049,7 +4101,7 @@ pub(crate) fn render_hit_fx(
                 .with_children(|b| {
                     b.spawn((
                         Text::new(c.text.clone()),
-                        TextFont { font_size: FontSize::Px(22.0), ..default() },
+                        TextFont { font_size: FontSize::Px(SHOUT_SIZE), ..default() },
                         TextColor(Color::srgba(1.0, 0.92, 0.55, alpha)),
                     ));
                 });
@@ -4062,6 +4114,28 @@ pub(crate) fn render_hit_fx(
             // whole fight, so this second copy was the same state stated twice in two corners,
             // which is how they end up disagreeing.
         });
+}
+
+const SHOUT_SIZE: f32 = 20.0;
+
+/// Where a shout's box goes: over the head of whoever said it, beside it where the turn bar
+/// leaves no room, and over any box it would cover, or under it where that is no room either.
+fn shout_at(head: Vec2, size: Vec2, roof: f32, wide: f32, said: &[Rect]) -> Vec2 {
+    let over = head - Vec2::new(size.x * 0.5, size.y + 4.0);
+    let mut at = if over.y >= roof { over } else { Vec2::new(head.x + 64.0, roof) };
+    at.x = at.x.min(wide - size.x - 8.0).max(8.0);
+    let covers = |at: Vec2| said.iter().find(|r| !r.intersect(Rect::from_corners(at, at + size)).is_empty());
+    let mut up = at;
+    while let Some(r) = covers(up) {
+        up.y = r.min.y - size.y - 4.0;
+    }
+    if up.y >= roof {
+        return up;
+    }
+    while let Some(r) = covers(at) {
+        at.y = r.max.y + 4.0;
+    }
+    at
 }
 
 /// Start height keeping the whole climb between `roof` and `floor`, and columns to shift over.
@@ -4295,6 +4369,22 @@ mod pack_tests {
     /// Nerd Font icons in a monospace face: the ink is wider than the cell it advances, so
     /// flex centring alone leaves the glyph pushed right — the skull sat 1.35px off and the
     /// eye 2.86px. A new icon added without an entry here would silently do the same.
+    #[test]
+    fn a_gem_and_a_shout_keep_clear_of_the_turn_bar() {
+        assert_eq!(hang_below(2.0, |_| true), (2.0, 0.0));
+        let (y, forward) = hang_below(4.0, |y| y < 2.5);
+        assert!((2.2..2.5).contains(&y) && forward > 0.0);
+        let size = Vec2::new(120.0, 30.0);
+        let free = shout_at(Vec2::new(400.0, 300.0), size, 90.0, 900.0, &[]);
+        assert_eq!(free, Vec2::new(340.0, 266.0), "over the head");
+        let tight = shout_at(Vec2::new(400.0, 60.0), size, 90.0, 900.0, &[]);
+        assert!(tight.y >= 90.0 && tight.x > 400.0, "beside it, not across its face");
+        let second = shout_at(Vec2::new(410.0, 300.0), size, 90.0, 900.0, &[Rect::from_corners(free, free + size)]);
+        assert!(second.y + size.y <= free.y, "on top of the first");
+        let third = shout_at(Vec2::new(400.0, 60.0), size, 90.0, 900.0, &[Rect::from_corners(tight, tight + size)]);
+        assert!(third.y >= tight.y + size.y, "no room above, so below");
+    }
+
     #[test]
     fn every_status_icon_has_a_measured_ink_width() {
         // One combatant carrying everything the badge can draw.
@@ -4750,6 +4840,21 @@ mod stage_tests {
         assert_eq!((left.1.x, right.1.x), (1.0, -1.0), "they do not look at the party");
         let third = seat_round(2, false, 0, 1);
         assert!(third.0.z < SURROUNDED.south - 3.0 && third.1.y > 0.0);
+        let body = |id: &str, hp, front: &str| CombatantView {
+            id: id.into(),
+            name: id.into(),
+            hp,
+            max_hp: 40,
+            gauge: 0.0,
+            is_player: false,
+            player_id: None,
+            level: 1,
+            statuses: vec![front.into()],
+        };
+        let caught = |foes: Vec<CombatantView>| surrounded(&BattleData { combatants: foes, ..default() });
+        assert!(caught(vec![body("a", 9, "front:0"), body("b", 9, "front:1")]));
+        assert!(!caught(vec![body("a", 0, "front:0"), body("b", 9, "front:1")]), "one side of them is clear");
+        assert!(!caught(vec![body("a", 9, "front:1"), body("b", 9, "front:1")]), "they all came from one side");
         let mut seats: Vec<Vec3> = Vec::new();
         for (front, back, i) in (0..3).flat_map(|f| [false, true].into_iter().flat_map(move |b| (0..3).map(move |i| (f, b, i)))) {
             let at = seat_round(front, back, i, 3).0;

@@ -2,10 +2,8 @@
 
 use super::*;
 
-const STONES: [&str; 4] = ["gravestone-round", "gravestone-bevel", "gravestone-decorative", "gravestone-cross"];
-const STONE_SCALE: f32 = 2.6;
-/// Taller than the tallest of [`STONES`], so one starts wholly underground.
-const STONE_DEPTH: f32 = 0.95 * STONE_SCALE;
+/// Taller than a stone, so one starts wholly underground.
+const STONE_DEPTH: f32 = headstone::TALL + 0.1;
 const STONE_SECS: f32 = 0.55;
 const SOUL_SECS: f32 = 3.2;
 const SOUL_CLIMB: f32 = 4.4;
@@ -111,7 +109,8 @@ pub(crate) fn tend_graves(
     battle: Res<BattleData>,
     look: Res<hd2d::Look>,
     wa: Option<Res<WorldAssets>>,
-    assets: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut stones: Local<Option<(Handle<Mesh>, Vec<Handle<StandardMaterial>>)>>,
     mut graves: ResMut<Graves>,
     (mut shades, mut images): (ResMut<Shades>, ResMut<Assets<Image>>),
     mut mats: ResMut<Assets<StandardMaterial>>,
@@ -157,13 +156,21 @@ pub(crate) fn tend_graves(
         let Some((_, root)) = actors.iter().find(|(a, _)| a.id == *id) else { continue };
         if !has_stone.contains(id) {
             let pick = id.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
-            let model = format!("models/graveyard/{}.glb", STONES[pick % STONES.len()]);
+            let (slab, faces) = stones.get_or_insert_with(|| {
+                let face = |kind| StandardMaterial {
+                    base_color_texture: Some(images.add(headstone::picture(kind))),
+                    perceptual_roughness: 1.0,
+                    reflectance: 0.1,
+                    ..default()
+                };
+                (meshes.add(headstone::mesh()), (0..headstone::KINDS).map(face).map(|m| mats.add(m)).collect())
+            });
             commands.spawn((
                 Grave(id.clone()),
-                WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(model))),
+                Mesh3d(slab.clone()),
+                MeshMaterial3d(faces[pick % faces.len()].clone()),
                 Transform::from_translation(root.translation - Vec3::Y * STONE_DEPTH * (1.0 - risen(age)))
-                    .with_rotation(Quat::from_rotation_y((pick % 7) as f32 * 0.09 - 0.27))
-                    .with_scale(Vec3::splat(STONE_SCALE)),
+                    .with_rotation(Quat::from_rotation_y((pick % 7) as f32 * 0.07 - 0.21)),
             ));
         }
         if has_soul.contains(id) || age > SOUL_SECS {
@@ -340,13 +347,5 @@ mod tests {
             .map(|(n, hp)| meld_client::net::HeroLine { max_hp: 40, ..hero(n, hp) })
             .collect();
         assert_eq!(marching_order(&line), [1, 3, 0, 2]);
-    }
-
-    #[test]
-    fn every_headstone_is_a_file() {
-        for stone in STONES {
-            let file = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/models/graveyard/");
-            assert!(std::path::Path::new(&format!("{file}{stone}.glb")).exists(), "{stone}");
-        }
     }
 }

@@ -63,6 +63,13 @@ fn alpha(now: u8, explored: bool) -> u8 {
     }
 }
 
+/// Floors are numbered alike in every delve, so nothing seen of one may outlive it.
+pub(crate) fn forget(mut fog: ResMut<FogOfWar>) {
+    fog.explored.clear();
+    fog.now.clear();
+    fog.drawn = None;
+}
+
 pub(crate) fn draw(
     mut commands: Commands,
     scene: Res<crate::world_render::DungeonSceneRes>,
