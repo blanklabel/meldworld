@@ -82,8 +82,9 @@ file ends on the exact sample its first bar follows. A new track has to do the s
 ### Dungeons
 
 A dungeon floor plays the music of the biome it is built of, or of its look where that has its own
-(`OWN` in `music.rs`), and picks it up where it stopped after a fight. `client/scripts/make_dungeons.py` composes them. Each opens on the first four notes of the
-victory theme.
+(`OWN` in `music.rs`), and picks it up where it stopped after a fight.
+`client/scripts/make_dungeons.py` composes them. Each opens on the first four notes of the victory
+theme.
 
 | Floor | Key and meter | Led by |
 |---|---|---|
@@ -98,6 +99,27 @@ victory theme.
 | Hearth-Plains | F major, 4/4, slow | a lullaby with one wrong chord |
 | Seraphic Oubliette | D minor, 4/4, slow | choir, organ, tower bells |
 | Drowned Temple, in forest or mire | F minor, 6/8, slow | flute and its echo, then a cello, over a sunken bell |
+
+### Bosses
+
+A fight with a named boss in it plays that boss's music from start to end; with several, the first
+one's. Every other fight keeps the battle track. `client/scripts/make_bosses.py` composes them. Each
+has the victory theme's first four notes with the third crushed flat, which winning puts right. A new
+boss needs one: `music.rs` fails without it.
+
+| Boss | Key and meter | Led by |
+|---|---|---|
+| Gloamhound | C minor, 6/8, fast | hunting horns; in the middle only howls and a heartbeat |
+| Rustfang | E phrygian, 4/4, slow | brass over falling plates and a grinding bass |
+| Choirmother | A minor, 3/4 | a voice alone, then a choir, then a whirling waltz |
+| Pyrewarden | D phrygian, flamenco's 12 | guitars and hand claps, then brass |
+| Sepulcher | D minor, 4/4 | bones, a fiddle, then brass, over organ and bell |
+| Hollow Bishop | B minor, 4/4 | an organ that stops dead four times |
+| Ironmaw | F minor, 3+3+2 | low brass, with jaws shutting on the last two beats |
+| Weeping Colossus | C minor, 4/4, slow | seven seconds of footsteps, then seven of strings and choir, as it shuts and opens |
+| Miredrowned | G minor, 6/8 | an accordion, then its crew, as the water rises |
+| Ashen Leviathan | D minor, 4/4, fast | everything; it stops to breathe in before the end |
+| The Briar Lord | G minor, 4/4, fast | harpsichord and fiddles |
 
 ## Winning
 

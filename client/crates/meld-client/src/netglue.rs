@@ -819,7 +819,7 @@ pub(crate) fn pump_net(
                     report.xp_bonuses = xp_bonuses;
                     report.worn = worn;
                     report.gate_return = *state.get() == Screen::Battle;
-                    report.boss = battle.had_a_boss();
+                    report.boss = battle.boss().is_some();
                 } else if outcome == "fled" {
                     // Fleeing keeps the run alive — back to the overworld, not the
                     // death screen. The server already charged the toll and mirrored
