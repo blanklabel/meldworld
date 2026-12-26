@@ -264,6 +264,9 @@ pub(crate) fn pump_net(
                 dungeon_scene.delve = delve;
                 dungeon_scene.place = place;
                 dungeon_scene.dirty |= changed;
+                if changed {
+                    dungeon_scene.stair_ask = None;
+                }
             }
             ServerMsg::FloorGoal(g) => {
                 let any = g.boss_beaten.is_some()

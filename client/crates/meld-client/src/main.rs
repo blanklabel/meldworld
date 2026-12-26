@@ -1275,6 +1275,7 @@ fn main() {
             OnEnter(Screen::Ended),
             (
                 ended_ui,
+                delve_coach::forget_the_stair,
                 despawn::<BattleActor>,
                 despawn::<WorldEntity>,
                 despawn::<CityScene>,

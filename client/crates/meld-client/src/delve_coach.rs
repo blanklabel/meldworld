@@ -557,6 +557,12 @@ pub(crate) fn what_next_card(
     });
 }
 
+/// A party that falls with the question up is no longer on that stair: left set, it would hold
+/// the next run still at its start.
+pub(crate) fn forget_the_stair(mut dungeon: ResMut<world_render::DungeonSceneRes>) {
+    dungeon.stair_ask = None;
+}
+
 /// Leaving the summary is having read it.
 pub(crate) fn put_the_summary_away(end: Res<EndInfo>, mut coach: ResMut<DelveCoach>) {
     if coach.owned_before.take().is_some() {
