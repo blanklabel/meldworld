@@ -43,6 +43,9 @@ pub const STYLES: &[StyleDef] = &[
     StyleDef { key: "buried_tomb", name: "Buried Tomb", unlock: Some("style_buried_tomb") },
     StyleDef { key: "ice_cave", name: "Ice Cave", unlock: Some("style_ice_cave") },
     StyleDef { key: "lava_cave", name: "Lava Cave", unlock: Some("style_lava_cave") },
+    StyleDef { key: "swamp", name: "Sunken Mire", unlock: Some("style_swamp") },
+    StyleDef { key: "hollow_tree", name: "Hollow Tree", unlock: Some("style_hollow_tree") },
+    StyleDef { key: "bone_hive", name: "Bone Hive", unlock: Some("style_bone_hive") },
 ];
 
 pub fn style(key: &str) -> Option<&'static StyleDef> {

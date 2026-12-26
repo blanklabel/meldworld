@@ -4,7 +4,7 @@ wheel and rings as the Look page shows them. `make_menu_art.py` writes them out.
 import math
 import random
 
-from menu_paint import BONE, INK, blank, boxed, mix, order, ramp, ring, sample
+from menu_paint import BONE, GOLD, INK, blank, boxed, mix, order, ramp, ring, sample
 
 EDGE, TILE, WIDE = 14, 20, 48
 
@@ -746,6 +746,370 @@ FORGE = {
 }
 
 
+PEAT = [(32, 27, 19), (52, 44, 29), (80, 68, 43), (116, 100, 64), (162, 146, 98)]
+SPORE = [(66, 70, 18), (118, 122, 30), (178, 184, 52), (222, 230, 104), (250, 255, 198)]
+
+
+def twist():
+    """Two roots wound round each other, one turn to a tile."""
+    rows = [["."] * TILE for _ in range(6)]
+    for a in range(TILE):
+        c = math.cos((a + 0.5) / TILE * 2 * math.pi)
+        falling = a < TILE // 2
+        for lead in ([-1, 1] if falling else [1, -1]):
+            y = 2.5 - lead * 1.75 * c
+            for d in range(6):
+                if abs(d - y) < 1.15:
+                    rows[d][a] = "l" if d < y - 0.4 else "d" if d > y + 0.4 else "m"
+    for a in (0, 10):
+        rows[2][a], rows[3][a] = "y", "g"
+        rows[2][(a - 1) % TILE], rows[3][(a - 1) % TILE] = "g", "g"
+    return ["".join(r) for r in rows]
+
+
+def mire_frame():
+    def tone(x, y):
+        v = math.sin(2 * math.pi * (y / 10 + 0.16 * math.sin(2 * math.pi * x / 20)))
+        pad = math.hypot((x - 13) / 1.5, y - 6)
+        if pad < 3.2 and not (x > 13 and y == 6):
+            return 0.17 if pad > 2.4 else 0.11
+        return 0.09 if v > 0.86 else -0.3 if v < -0.86 else 0.0
+    px = boards((27, 29, 20), (150, 160, 84), tone, 61)
+    for i, (tl, br) in enumerate([(INK, INK), (PEAT[4], PEAT[1]), *[(PEAT[0], PEAT[0])] * 6, (PEAT[3], PEAT[0]), (INK, INK), ((16, 17, 11), (54, 56, 36))]):
+        ring(px, i, tl, br)
+    band(px, 2, twist(), {"l": PEAT[4], "m": PEAT[3], "d": PEAT[1], "g": SPORE[2], "y": SPORE[4]})
+    corners(px, [
+        "....IIIIII...",
+        "..IIlyyyllII.",
+        ".IlyywwyylllI",
+        "IlyywwyylgglI",
+        "IlyyyylllgggI",
+        "IglwwllgyylgI",
+        "IgglllggllgdI",
+        "IIggggggggdII",
+        ".IIIcbbcIIII.",
+        "...IcbbkI....",
+        "...IcbbkI....",
+        "...IccbkI....",
+        "....IIII.....",
+    ], {"I": INK, "d": SPORE[0], "g": SPORE[1], "l": SPORE[2], "y": SPORE[3], "w": SPORE[4], "c": (232, 222, 184), "b": (190, 176, 132), "k": (128, 112, 78)})
+    return px
+
+
+MIRE = {
+    "skins": skins(mire_frame, lambda: page((210, 208, 166), (150, 146, 84), (88, 80, 38), [0.66, 0.36, 0.2, 0.1], 62), PEAT, SPORE, (112, 114, 32), (27, 29, 20), (220, 220, 172), (80, 74, 34)),
+    "sample": lambda: sample((PEAT[0], PEAT[1]), SPORE[1], SPORE[4], PEAT[3], lambda d, a: a % 9 < 4 and 1 < d < 5),
+    "icons": {
+        # A fishing spear.
+        "attack": order((255, 87, 71), [
+            "eee.........",
+            "edd.ee......",
+            "ed.ddd......",
+            ".edddc.ee...",
+            ".eddcddd....",
+            "..d.dcc.....",
+            "..e.d.ij....",
+            "..ed..jij...",
+            "...d...jij..",
+            "........jij.",
+            ".........jij",
+            "..........ji",
+        ]),
+        # A water lily.
+        "skill": order((107, 158, 255), [
+            "......e......",
+            "...e.ede.d...",
+            "...eddeddd...",
+            ".e.edwdddc.d.",
+            ".eededwddcdc.",
+            "..eddwwddcc..",
+            "..nedwwddcm..",
+            ".onnddddccmm.",
+            "..nnnnnnmmm..",
+            "....nnmmm....",
+        ]),
+        # A frog.
+        "item": order((97, 242, 133), [
+            "..ee...ee..",
+            ".ewad.dwac.",
+            ".edddddddc.",
+            "edddddddccb",
+            "eaddddddacb",
+            "eeaaaaaaccb",
+            ".eeeeeddcb.",
+            ".deeeeddcb.",
+            "edcddddcbcb",
+            ".dd....bcb.",
+        ]),
+        # A turtle's shell.
+        "defend": order((184, 209, 242), [
+            "...eeeed...",
+            ".eedaadccc.",
+            ".edaeedacc.",
+            "edaeedddacb",
+            "aaeedddcaaa",
+            "edaddddcacb",
+            "eddaddcaccb",
+            ".ddcaaaccb.",
+            ".dccaaccbb.",
+            "...ccbbb...",
+        ]),
+        # A fish.
+        "flee": order((255, 184, 77), [
+            "e.....edd...",
+            "ed...eeeed..",
+            "edd.eedddddc",
+            ".ddeddddwadd",
+            "..ddcdcddddd",
+            ".cddddcddaa.",
+            "ccc.cdddccc.",
+            "cc...cccc...",
+            "c.....cc....",
+        ]),
+    },
+}
+
+
+BARK = [(40, 20, 17), (66, 34, 24), (100, 54, 34), (146, 84, 50), (196, 128, 78)]
+AMBER = [(120, 50, 12), (188, 96, 18), (240, 156, 36), (255, 206, 92), (255, 244, 190)]
+
+
+def tree_frame():
+    def tone(x, y):
+        knot = math.hypot((x - 6) / 1.0, (y - 12) / 1.7)
+        if knot < 3.4:
+            return -0.34 if int(knot * 1.3) % 2 else 0.1
+        v = math.sin(2 * math.pi * (x / 5 + 0.22 * math.sin(2 * math.pi * y / 20)))
+        return -0.26 if v > 0.8 else 0.07 if v < -0.7 else 0.0
+    px = boards((36, 20, 16), (150, 88, 54), tone, 71)
+    for i, (tl, br) in enumerate([(INK, INK), (BARK[4], BARK[1]), *[(BARK[1], BARK[1])] * 6, (BARK[3], BARK[0]), (INK, INK), ((22, 11, 9), (70, 40, 28))]):
+        ring(px, i, tl, br)
+    band(px, 2, [
+        "skkksskkkskksskkkssk",
+        "ks.Ioeeo.Iksds.r.kss",
+        "s.IoywyeoI.sdrRRr.sd",
+        "d.IoeyeeoI.drRrRRr.d",
+        "dd.Ioeeo.Iddd.rr.ddd",
+        "dddd.II.ddddddr.dddd",
+    ], {"k": BARK[3], "s": BARK[2], "d": BARK[0], "I": INK, "o": AMBER[1], "e": AMBER[2], "y": AMBER[3], "w": AMBER[4], "r": (150, 40, 22), "R": (214, 78, 34)})
+    corners(px, [
+        "IIIIIIIIIIII.",
+        "IkkkkkkkkkksI",
+        "IkIIIIIIIIksI",
+        "IkIoeeeeoIksI",
+        "IkIeywwyeoIsI",
+        "IkIewyIyeeIsI",
+        "IkIeyIIIyeIsI",
+        "IkIeyyIyyoIsI",
+        "IkIoeIyIeoIsI",
+        "IkkIoeeooIsdI",
+        "IkskIIIIIsdI.",
+        "IsssssssddI..",
+        ".IIIIIIIII...",
+    ], {"I": INK, "k": BARK[4], "s": BARK[3], "d": BARK[1], "o": AMBER[1], "e": AMBER[2], "y": AMBER[3], "w": AMBER[4]})
+    return px
+
+
+TREE = {
+    "skins": skins(tree_frame, lambda: page((236, 212, 164), (196, 134, 72), (132, 62, 26), [0.64, 0.34, 0.2, 0.1], 72), BARK, AMBER, (182, 92, 20), (36, 20, 16), (244, 220, 170), (124, 60, 26)),
+    "sample": lambda: sample((BARK[0], BARK[1]), AMBER[1], AMBER[3], BARK[3], lambda d, a: d in (2, 4)),
+    "icons": {
+        # An arrow.
+        "attack": order((255, 87, 71), [
+            "eeee........",
+            "eddddc......",
+            "edwdc.......",
+            "edddc.......",
+            ".dcciji.....",
+            ".c..jiji....",
+            ".....jiji...",
+            "......jij.d.",
+            ".......jidd.",
+            "........ddic",
+            ".......dddcj",
+            "........cc..",
+        ]),
+        # An owl.
+        "skill": order((107, 158, 255), [
+            "..e.....d..",
+            ".eeddddddd.",
+            ".edeeddeec.",
+            "eewwedwwecb",
+            "edwaedwaecb",
+            "eddeebeeccb",
+            "edddwbdwccb",
+            "eddwdwdwdcb",
+            ".eddwdwdcb.",
+            ".edddddccb.",
+            "...ddddc...",
+            "...k.k.....",
+        ], BONE),
+        # A green apple.
+        "item": order((97, 242, 133), [
+            ".....j.nn..",
+            ".....inno..",
+            "..eedidddc.",
+            ".eeddddddcc",
+            "eewdddddccb",
+            "ewddddddccb",
+            "edddddddccb",
+            "eddddddcccb",
+            ".eddddddcb.",
+            "..ddddccb..",
+            "..ccd.cbb..",
+        ]),
+        # A slice of trunk.
+        "defend": order((184, 209, 242), [
+            "..eeeedd..",
+            ".ebbbbbbd.",
+            "ebddddddbc",
+            "ebdbbbbdbc",
+            "ebdbedbdbc",
+            "ebdbddbdbc",
+            "dbdbbbbdbb",
+            "dbddddddbb",
+            ".cbbbbbbb.",
+            "..cccbbb..",
+        ]),
+        # A squirrel.
+        "flee": order((255, 184, 77), [
+            "..eee.......",
+            ".eeddd...e..",
+            ".edcddd.eded",
+            ".dd.cdd.ddad",
+            "..d..dd.dddd",
+            "....ddddddc.",
+            "...cddddddc.",
+            "...ccddddc..",
+            "....ccc.cc..",
+        ]),
+    },
+}
+
+
+SHELL = [(38, 22, 46), (60, 36, 70), (90, 57, 101), (132, 91, 142), (184, 144, 188)]
+MARROW = [(100, 76, 64), (152, 126, 102), (202, 180, 148), (236, 220, 190), (255, 250, 232)]
+HONEY = [(148, 70, 14), (222, 130, 26), (255, 196, 80), (255, 240, 176)]
+
+
+def comb(x, y):
+    """The cell of a honeycomb a point is in, meeting itself every twenty, and how far it is from
+    the wall."""
+    away = sorted((math.hypot(x + 0.5 - (10 * i + 5 * (j % 2)), (y + 0.5 - 10 * j) * 0.94), i % 2 + 2 * (j % 2)) for i in range(-1, 4) for j in range(-1, 4))
+    return away[0][1], away[1][0] - away[0][0]
+
+
+def hive_frame():
+    def tone(x, y):
+        which, gap = comb(x, y)
+        return 0.2 if gap < 1.2 else -0.42 if gap < 2.6 else [-0.12, 0.0, -0.05, -0.16][which]
+    px = boards((36, 21, 44), (158, 112, 166), tone, 81)
+    for y in range(WIDE):
+        for x in range(WIDE):
+            which, gap = comb((x - EDGE) % TILE, (y - EDGE) % TILE)
+            if which == 3 and gap > 3.4:
+                px[y][x] = mix(px[y][x], HONEY[0], 0.42 if gap < 6 else 0.62)
+    for i, (tl, br) in enumerate([(INK, INK), (MARROW[4], MARROW[1]), *[(SHELL[0], SHELL[0])] * 6, (SHELL[3], SHELL[0]), (INK, INK), ((22, 12, 28), (70, 42, 80))]):
+        ring(px, i, tl, br)
+    band(px, 2, [
+        "bbbbbbbbbbbbbbbbbbbb",
+        "dwwwwwbddwbddwwbddwb",
+        ".wwwwbd..wb..wwbd.wb",
+        "..wwbb.h.wb...wb..wb",
+        "..wwb..H..b.h.wb.hb.",
+        "...b...h...H...b.H..",
+    ], {"w": MARROW[4], "b": MARROW[2], "d": MARROW[0], "h": HONEY[1], "H": HONEY[2]})
+    corners(px, [
+        "...IIIIIII...",
+        "..IwwwwwwwI..",
+        ".IwbbbbbbbwI.",
+        "IwbbIIIIIbbwI",
+        "IwbIhhyyhIbdI",
+        "IwbIhyYYyhIdI",
+        "IwbIhyYyyhIdI",
+        "IwbIhhyyhoIdI",
+        "IwbbIohhoIbdI",
+        ".IwbbIIIIbdI.",
+        "..IbbbbbbdI..",
+        "...IdddddI...",
+        "....IIIII....",
+    ], {"I": INK, "w": MARROW[4], "b": MARROW[2], "d": MARROW[0], "o": HONEY[0], "h": HONEY[1], "y": HONEY[2], "Y": HONEY[3]})
+    return px
+
+
+HIVE = {
+    "skins": skins(hive_frame, lambda: page((232, 220, 204), (172, 140, 170), (96, 58, 104), [0.62, 0.32, 0.18, 0.08], 82), SHELL, MARROW, (120, 66, 134), (36, 21, 44), (238, 226, 208), (98, 62, 106)),
+    "sample": lambda: sample((SHELL[0], SHELL[1]), MARROW[2], MARROW[4], MARROW[2], lambda d, a: (a + (3 if d > 3 else 0)) % 6 == 0 or d == 3),
+    "icons": {
+        # A stinger.
+        "attack": order((255, 87, 71), [
+            "e...........",
+            "eed.........",
+            ".eddd.......",
+            "..edddc.....",
+            "..eedddcc...",
+            "...eeddddc..",
+            "....edddddo.",
+            ".....eddoonn",
+            "......doonnm",
+            ".......onnmm",
+            "........nmm.",
+        ], GOLD, SHELL[3]),
+        # The queen's crown.
+        "skill": order((107, 158, 255), [
+            ".....ee....",
+            ".e...ed...d",
+            ".ee.eedd.dd",
+            ".ed.eddd.dc",
+            ".eddeddddcc",
+            ".edddwwddcc",
+            ".edddwaddcb",
+            "..eddddddb.",
+            "..aaaaaaab.",
+            "..eedwddc..",
+        ]),
+        # A pot of what they make.
+        "item": order((97, 242, 133), [
+            "...llllk..",
+            "..jjjjjii.",
+            ".eeedddcc.",
+            "eeddddddcb",
+            "ewdabbadcb",
+            "ewabddbacb",
+            "edabddbacb",
+            "eddabbadcb",
+            ".edddddcb.",
+            "..ddcccb..",
+        ]),
+        # A skull.
+        "defend": order((184, 209, 242), [
+            "..eeeeddd..",
+            ".eeddddddc.",
+            "eedddddddcb",
+            "edaaddaadcb",
+            "edaaddaadcb",
+            "eddddaddccb",
+            ".ddddaddcb.",
+            "..dadadab..",
+            "..dadcdcb..",
+            "...ccccb...",
+        ]),
+        # A wasp.
+        "flee": order((255, 184, 77), [
+            "...vww......",
+            "...vwww.ww..",
+            "....vwwwwv..",
+            ".....vwwv...",
+            ".ddaddaddee.",
+            "cddaddaddeae",
+            ".cdaddaddddd",
+            "..cdacdacc..",
+            ".....c..c...",
+        ]),
+    },
+}
+
+
 LOOKS = {
     "drowned_temple": {
         "skins": DROWNED_SKINS,
@@ -756,4 +1120,7 @@ LOOKS = {
     "buried_tomb": TOMB,
     "ice_cave": COLD,
     "lava_cave": FORGE,
+    "swamp": MIRE,
+    "hollow_tree": TREE,
+    "bone_hive": HIVE,
 }
