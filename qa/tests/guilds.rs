@@ -2,6 +2,7 @@
 //! Requires Postgres: set `MELD_DATABASE_URL` (see qa/scripts/local_pg.sh).
 
 use meld_db::{Db, DbError};
+use meld_proto::flags::{Flag, Part};
 use meld_proto::guilds::{Act, Joining, Rank};
 use uuid::Uuid;
 
@@ -52,11 +53,17 @@ async fn a_guild_is_kept_and_its_rules_hold_in_postgres() {
     assert!(refused(act(&cleo, Act::Join).await).contains("full"));
     act(&anna, Act::SetRank { username: bert.1.clone(), rank: Rank::Officer }).await.unwrap();
     act(&bert, Act::Motto { text: "Onward".into() }).await.unwrap();
+    let new = db.guild(g).await.unwrap().unwrap().flag;
+    assert_eq!(new, Flag::of(g.as_u128()));
+    let flag = Flag::of(9).with(Part::Emblem, 7);
+    act(&bert, Act::Flag { flag }).await.unwrap();
     act(&anna, Act::Joining { how: Joining::Open }).await.unwrap();
 
     // Read by a connection that had nothing to do with any of it.
     let again = Db::connect(&url, 1).await.unwrap();
     let kept = again.guild(g).await.unwrap().unwrap();
+    assert_eq!(kept.flag, flag);
+    assert!(again.list_guilds().await.unwrap().iter().all(|l| l.id != g.to_string() || l.flag == flag));
     assert_eq!((kept.motto.as_str(), kept.joining, kept.asks.len()), ("Onward", Joining::Open, 1));
     let ranks: Vec<_> = kept.members.iter().map(|m| (m.username.as_str(), m.rank)).collect();
     assert_eq!(ranks, [(anna.1.as_str(), Rank::Leader), (bert.1.as_str(), Rank::Officer)]);

@@ -1472,6 +1472,7 @@ fn snapshot_stamp(e: &wm::SnapshotEntity) -> u64 {
     e.encounter_class.hash(&mut h);
     e.aggression.hash(&mut h);
     e.player_name.hash(&mut h);
+    e.player_flag.hash(&mut h);
     e.player_class.hash(&mut h);
     h.finish()
 }
@@ -2130,6 +2131,8 @@ fn barren_world() -> bool {
 }
 
 struct WorldActor {
+    /// The guild flag each player here walks under, for whoever has one.
+    flags: HashMap<String, meld_proto::flags::Flag>,
     /// **This world's identity, and its row in `worlds`** (CANON §W1: a world's identity
     /// IS its seed). A shared world's key is its seed in decimal; a TUTORIAL world's is a
     /// minted `tutorial:<uuid>` — the guided corridor is onboarding rather than a place,
@@ -3495,6 +3498,7 @@ impl WorldActor {
                 avatar_state: Some(a.state.clone()),
                 level: Some(a.elevation),
                 player_name: self.name_of(&a.player_id),
+                player_flag: self.flags.get(&a.player_id).copied(),
                 player_class: self.walks_as(&a.player_id),
                 ..Default::default()
             })
@@ -5381,6 +5385,7 @@ impl WorldActor {
                     avatar_state: Some(if self.battle_of_player(opid).is_some() { "in_battle" } else { "active" }.to_string()),
                     level: Some(0),
                     player_name: self.name_of(opid),
+                    player_flag: self.flags.get(opid).copied(),
                     player_class: self.walks_as(opid),
                     ..Default::default()
                 });
@@ -7420,6 +7425,7 @@ impl GameState {
             self.dispatch(moved);
             let told = self.announce_guilds();
             self.dispatch(told);
+            self.hand_out_flags();
             self.hibernate_worlds();
             // Cheap (one small row per live world) and it has to be after the tick, or a
             // world stood up this pass is invisible to the browser until the next one.
@@ -8692,6 +8698,7 @@ impl GameState {
                 ),
             };
             let world = WorldActor {
+                flags: HashMap::new(),
                 key: world_key.clone(),
                 balance: balance.clone(),
                 db_writes: self.db_writes.clone(),
@@ -17264,6 +17271,7 @@ mod shifting_lands_tests {
         tx: mpsc::UnboundedSender<DbWrite>,
     ) -> WorldActor {
         WorldActor {
+            flags: HashMap::new(),
             key: world_key_of(arena.seed),
             balance: balance.clone(),
             db_writes: tx,
@@ -18988,6 +18996,11 @@ mod sharding_tests {
         let after = partner(w);
         assert_eq!(after.player_class.as_deref(), Some("psyker"), "a fallen leader still walks in front");
         assert_ne!(snapshot_stamp(&before), snapshot_stamp(&after), "a delta would never say so");
+        let flag = meld_proto::flags::Flag::of(1);
+        w.flags.insert(ids[1].clone(), flag);
+        let flying = partner(w);
+        assert_eq!((after.player_flag, flying.player_flag), (None, Some(flag)));
+        assert_ne!(snapshot_stamp(&after), snapshot_stamp(&flying));
 
         // The open world's rows are built apart from a delve's.
         for pid in &ids {
@@ -18998,6 +19011,7 @@ mod sharding_tests {
         let rows = serde_json::to_value(&world.payload).unwrap();
         let row = rows["entities"].as_array().unwrap().iter().find(|e| e["entity_id"] == ids[1].as_str()).unwrap().clone();
         assert_eq!((row["player_name"].as_str(), row["player_class"].as_str()), (Some("p1"), Some("psyker")));
+        assert_eq!(row["player_flag"], flag.code());
     }
 
     #[tokio::test]
