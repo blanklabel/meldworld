@@ -1,0 +1,35 @@
+[package]
+name = "meld-android"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "The game as an Android library (SC-11): meld-client's own main.rs, built as a cdylib."
+
+# Android loads a shared library and calls `android_main`, which `#[bevy_main]` writes. The
+# crate root IS the client's, so there is no second copy of the game to keep in step.
+[lib]
+name = "meldworld"
+path = "../meld-client/src/main.rs"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[features]
+embedded-assets = []
+embedded-server = []
+
+[dependencies]
+meld-client = { path = "../meld-client" }
+meld-proto = { path = "../../../shared/meld-proto" }
+bevy = { version = "0.20", features = ["mp3", "webp"] }
+ewebsock = "0.6"
+ehttp = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "v7"] }
+bevy_ecs_tilemap = "0.20"
+rlimit = "0.10"
+bevy_hanabi = { version = "0.20", default-features = false, features = ["3d"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+bevy = { version = "0.20", features = ["android-native-activity"] }
