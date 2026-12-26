@@ -202,6 +202,8 @@ Shared object shapes referenced by the detail files.
 | C2S | `run.join_battle` | Opt into a fight already in progress nearby | — *undocumented* |
 | C2S | `run.watch_battle` | WATCH the nearest fight in reach without joining (`SOC-3`) | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.stop_watching` | Stop watching (idempotent) | [run-social.md](realtime-protocol/run-social.md) |
+| S2C | `run.watching` | From here on, this player's whole run is mirrored to you (`AX-8`) | [run-social.md](realtime-protocol/run-social.md) |
+| S2C | `run.watching_ended` | The run you were watching is over for you (finished / left / stopped) | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.rename_hero` | Rename one of the caller's heroes (persistent) | — *undocumented* |
 | C2S | `run.set_formation` | Put a hero in the front or back row | — *undocumented* |
 | C2S | `run.begin_extraction` | Start a `portal` or `town_portal` extraction channel | [run-social.md](realtime-protocol/run-social.md) |
@@ -234,6 +236,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `lobby.decline` | Turn down the invitation to the group `code` | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.lead` | Host only: hand the group to `player_id`, who has to be online | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.kick` | Host only: put `player_id` out of the group | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
+| C2S | `lobby.watch` | Watch the run instead of playing in it, or go back to playing (`AX-8`) | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `lobby.start` | Host only: launch the dive | — *undocumented* |
 | S2C | `lobby.state` | The group, sent to every member on any change; each member has a `place` (`town`, `run`, `offline`), and `invited` names who has been asked | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | S2C | `lobby.closed` | The recipient is out of the group; `kicked` when the host did it | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |

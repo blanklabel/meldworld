@@ -234,6 +234,12 @@ pub mod movement {
         pub encounter_class: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub aggression: Option<String>,
+        /// Players only (SOC-5): who this is, and the class of the hero at the front of
+        /// their line, the first one still living.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub player_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub player_class: Option<String>,
     }
     #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
     pub struct Velocity {
@@ -2023,6 +2029,29 @@ pub mod run {
         const TYPE: &'static str = "run.stop_watching";
     }
 
+    /// S2C — the caller is now watching `player_id`'s whole run (`AX-8`): every
+    /// `world.*`, `battle.*` and run message that player is sent comes to the caller too,
+    /// until `run.watching_ended`. `run.stop_watching` ends it early.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Watching {
+        pub player_id: Id,
+        pub username: String,
+    }
+    impl Message for Watching {
+        const TYPE: &'static str = "run.watching";
+    }
+
+    /// S2C — a watched run is over for the caller: `finished`, `left` (the player
+    /// disconnected) or `stopped` (the caller asked).
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct WatchingEnded {
+        pub player_id: Id,
+        pub reason: String,
+    }
+    impl Message for WatchingEnded {
+        const TYPE: &'static str = "run.watching_ended";
+    }
+
     /// C2S — rename one of the caller's heroes (persistent, per-account). Takes
     /// effect immediately (the roster is re-sent) and is saved to the account.
     #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2531,6 +2560,16 @@ pub mod lobby {
         const TYPE: &'static str = "lobby.lead";
     }
 
+    /// C2S — choose between playing and only watching (`AX-8`). A watcher brings no
+    /// heroes, does not have to be ready, and is shown the run a player in the lobby has.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Watch {
+        pub watching: bool,
+    }
+    impl Message for Watch {
+        const TYPE: &'static str = "lobby.watch";
+    }
+
     /// C2S — leave the current lobby.
     #[derive(Debug, Clone, Default, Serialize, Deserialize)]
     pub struct Leave {}
@@ -2567,6 +2606,8 @@ pub mod lobby {
         pub ready: bool,
         #[serde(default)]
         pub place: Place,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub watching: bool,
     }
 
     /// S2C — authoritative lobby state, broadcast to all members on any change.
@@ -2828,6 +2869,8 @@ mod tests {
             max_hp: Some(52),
             encounter_class: Some("elite".into()),
             aggression: Some("aggressive".into()),
+            player_name: None,
+            player_class: None,
         };
         let s = serde_json::to_string(&full).unwrap();
         let back: movement::SnapshotEntity = serde_json::from_str(&s).unwrap();

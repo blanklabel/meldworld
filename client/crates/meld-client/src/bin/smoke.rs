@@ -183,6 +183,8 @@ fn main() {
                 | ServerMsg::LobbyUninvited { .. }
                 | ServerMsg::LobbyDeclined { .. }
                 | ServerMsg::LobbyClosed { .. }
+                | ServerMsg::Watching { .. }
+                | ServerMsg::WatchingEnded { .. }
                 | ServerMsg::Grew { .. }
                 | ServerMsg::RunEnded { .. } => {}
             }

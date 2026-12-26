@@ -57,6 +57,9 @@ pub fn look(s: &State) -> String {
     if let Some(r) = &s.run_result {
         out.push_str(&format!("RUN OVER: {r}\n"));
     }
+    if !s.lobby.members.is_empty() {
+        out.push_str(&format!("{}\norders: {}\n", s.lobby.describe(), s.orders.describe()));
+    }
     out.push_str(&party_line(s));
 
     let mut near: Vec<_> = s
@@ -93,6 +96,8 @@ pub fn look(s: &State) -> String {
                         (false, None) => String::new(),
                     }
                 )
+            } else if let Some((name, class)) = &e.player {
+                format!("{name} ({class}, {})", e.state.replace('_', " "))
             } else {
                 e.state.clone()
             };

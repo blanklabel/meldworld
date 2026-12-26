@@ -31,8 +31,12 @@ impl LobbyData {
         self.invite_input.clear();
     }
 
+    pub(crate) fn fresh_news(&self, now: f64) -> Option<&String> {
+        self.news.as_ref().filter(|(_, at)| now - at < NEWS_SECS).map(|(n, _)| n)
+    }
+
     pub(crate) fn has_a_seat(&self) -> bool {
-        self.members.len() < meld_proto::limits::PARTY_MAX
+        self.members.iter().filter(|m| !m.watching).count() < meld_proto::limits::PARTY_MAX
     }
 
     /// Why the group cannot start yet. The same rule as the server's `lobby.start`, which
@@ -41,8 +45,11 @@ impl LobbyData {
         if let Some(m) = self.members.iter().find(|m| m.place == Place::Run) {
             return Some(format!("{} is still on a run.", m.name));
         }
-        let ready = self.members.iter().filter(|m| m.place != Place::Offline).all(|m| m.ready);
-        (!ready).then(|| "Everyone has to be ready to start.".to_string())
+        let mut playing = self.members.iter().filter(|m| m.place != Place::Offline && !m.watching).peekable();
+        if playing.peek().is_none() {
+            return Some("Someone has to play.".to_string());
+        }
+        (!playing.all(|m| m.ready)).then(|| "Everyone has to be ready to start.".to_string())
     }
 }
 
@@ -51,6 +58,7 @@ pub(crate) fn standing(m: &GroupMember) -> (&'static str, Color) {
     match (m.place, m.ready) {
         (Place::Offline, _) => ("offline", glass::DIM),
         (Place::Run, _) => ("on a run", glass::TEXT),
+        _ if m.watching => ("watching", glass::TEXT),
         (Place::Town, true) => ("ready", glass::GOOD),
         (Place::Town, false) => ("not ready", glass::DIM),
     }
@@ -91,7 +99,7 @@ pub(crate) fn render_group_card(
     drawn: Query<(Entity, &GroupCard)>,
     root: Query<Entity, With<CityRoot>>,
 ) {
-    let news = lobby.news.as_ref().filter(|(_, at)| time.elapsed_secs_f64() - at < NEWS_SECS).map(|(n, _)| n);
+    let news = lobby.fresh_news(time.elapsed_secs_f64());
     let hidden = session.entered || panel_open(&city, &overlay);
     let asking = lobby.invitations.first();
     let empty = asking.is_none() && !lobby.in_lobby && news.is_none();
@@ -234,7 +242,7 @@ mod tests {
     use super::*;
 
     fn member(name: &str, ready: bool, place: Place) -> GroupMember {
-        GroupMember { id: name.into(), name: name.into(), ready, place }
+        GroupMember { id: name.into(), name: name.into(), ready, watching: false, place }
     }
 
     #[test]
@@ -248,6 +256,18 @@ mod tests {
         g.members.push(member("d", false, Place::Run));
         assert_eq!(g.waiting_on().unwrap(), "d is still on a run.");
         assert!(!g.has_a_seat());
+    }
+
+    #[test]
+    fn a_watcher_is_not_waited_for_and_takes_no_seat() {
+        let watcher = |name: &str| GroupMember { watching: true, ..member(name, false, Place::Town) };
+        let mut g = LobbyData { members: vec![watcher("a")], ..default() };
+        assert_eq!(g.waiting_on().unwrap(), "Someone has to play.");
+        g.members.push(member("b", true, Place::Town));
+        assert_eq!(g.waiting_on(), None);
+        g.members.extend(["c", "d"].map(|n| member(n, true, Place::Town)));
+        assert!(g.has_a_seat());
+        assert_eq!(standing(&g.members[0]).0, "watching");
     }
 
     #[test]
