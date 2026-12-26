@@ -94,6 +94,7 @@ mod town; // the buildings and streets of Last City, one mesh out of one picture
 mod trapped_room;
 mod trees; // the trees of Last City, in the same grain as its buildings
 mod contraptions;
+mod props;
 mod wild_trees; // and those of the Shifting Lands, light enough for a forest
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
@@ -380,7 +381,7 @@ fn main() {
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
         .add_plugins(offscreen::Offscreen)
-        .add_plugins((hands::Hands, contraptions::plugin))
+        .add_plugins((hands::Hands, contraptions::plugin, props::plugin))
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
         // every click meant for a button on another layer. With markers on, only what is
@@ -959,7 +960,7 @@ fn main() {
                 build_world_walls,
                 sync_chests,
                 // Grouped: Bevy's system tuples cap at 20 elements.
-                (pulse_collectibles, glow_practice_nodes, update_reach_halo),
+                (glow_practice_nodes, update_reach_halo),
                 // Overworld class perks ("party sense").
                 update_explorer_lamp,
                 update_mob_nameplates,
@@ -3520,12 +3521,6 @@ impl Default for PartyView {
 struct PartyFollower {
     slot: usize,
 }
-
-/// A gatherable/pickup (harvest node or ground loot) whose own material slowly
-/// pulses an emissive glow to draw the eye — instead of a flat disc on the ground
-/// that z-fights the terrain. `pulse_collectibles` animates the emissive.
-#[derive(Component)]
-struct Collectible;
 
 /// The overworld HUD line that reports distance + current biome.
 #[derive(Component)]

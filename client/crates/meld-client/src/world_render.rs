@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use bevy::gltf::GltfAssetLabel;
 use bevy::light::NotShadowCaster;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::render::render_resource::AsBindGroup;
@@ -994,20 +993,7 @@ pub(crate) struct WorldAssets {
     /// drawn.
     pub(crate) server: AssetServer,
     pub(crate) monster_pool: Vec<Handle<Image>>,
-    /// 3D harvest-node models keyed by resource content id → `(scene, baked_scale)`.
-    pub(crate) resource_scenes: HashMap<String, (Handle<WorldAsset>, f32)>,
-    /// **What a player-built structure is MADE OF, as kit pieces.** Keyed by structure
-    /// function; each entry is `(scene, local offset, yaw°, scale)`, composed
-    /// out of several.
-    ///
-    /// ⚠️ Before this, a wall and an anchor both drew as a tinted copy of
-    /// `fx/portal_arch.png` — the same blue arch as a dungeon exit. The whole
-    /// player-building pillar had no art at all, so "I built a wall" and "there is a
-    /// portal here" were the same picture.
-    pub(crate) structure_parts: HashMap<&'static str, Vec<(Handle<WorldAsset>, Vec3, f32, f32)>>,
     pub(crate) portal_sprite: Handle<Image>,
-    pub(crate) portal_mesh: Handle<Mesh>,
-    pub(crate) portal_mat: Handle<StandardMaterial>,
     pub(crate) rock_mesh: Handle<Mesh>,
     /// Unit cube (origin at its base) for solid dungeon walls — adjacent wall tiles
     /// stamped with this merge into a continuous masonry wall (DG-6b), unlike the
@@ -1313,53 +1299,6 @@ pub(crate) fn setup(
     .into_iter()
     .map(ld)
     .collect();
-    // Load a Kenney Nature Kit GLB as a spawnable 3D scene, paired with a baked scale
-    // that brings its native size to a sensible world height (computed from each
-    // model's bounding box; see assets/ATTRIBUTIONS.md).
-    let sc = |p: &str, s: f32| -> (Handle<WorldAsset>, f32) {
-        (
-            assets.load(GltfAssetLabel::Scene(0).from_asset(format!("models/nature/{p}.glb"))),
-            s,
-        )
-    };
-    // Resource content id → 3D harvest-node model (reagents read as plants/fungi,
-    // ores as rocks/stones). Kinds from `meld-world::resources_for_biome`.
-    let resource_scenes: HashMap<String, (Handle<WorldAsset>, f32)> = [
-        ("bloom_herb", sc("flower_purpleA", 3.299)),
-        ("heartoak_bark", sc("log", 4.041)),
-        ("sun_salts", sc("stone_smallC", 7.337)),
-        ("dune_iron", sc("rock_smallB", 5.656)),
-        ("ember_ash", sc("flower_redA", 2.735)),
-        ("cinder_ore", sc("rock_smallA", 5.229)),
-        ("frost_lichen", sc("plant_bushSmall", 4.824)),
-        ("rime_ore", sc("stone_smallC", 7.337)),
-        ("bog_myrrh", sc("mushroom_redGroup", 4.791)),
-        ("peat_iron", sc("rock_smallB", 5.656)),
-        // ⚠️ BD-1's STRUCTURAL NODES, AND THEY MUST BE HERE OR THEY ARE INVISIBLE.
-        //
-        // The node spawn tries `resource_<kind>.png` first and falls through to this map —
-        // and if BOTH miss, it spawns NOTHING AT ALL. So shipping seven new materials
-        // without a row here put seven kinds of gatherable stock into the world that no
-        // player could see: the server knew they were there, `[E]` would even harvest one
-        // you happened to stand on, and the ground looked empty. A material you cannot see
-        // is a material that does not exist, the same way a token nothing renders does not.
-        //
-        // Timber reads as a stack of cut logs (deadfall you can carry off, not a standing
-        // tree — that is CR's `Flora`); masonry as loose stone, sized and shaped to its
-        // band. Bespoke billboards should replace these the moment the art exists, which is
-        // what the `resource_<kind>.png` branch above is for.
-        ("heartoak_log", sc("log_stack", 3.4)),
-        ("bog_root_timber", sc("log", 4.041)),
-        ("river_granite", sc("stone_smallFlatA", 6.2)),
-        ("sun_sandstone", sc("stone_smallC", 7.337)),
-        ("basalt_slab", sc("stone_smallFlatB", 6.2)),
-        ("rime_stone", sc("stone_tallC", 5.4)),
-        ("peat_shale", sc("stone_largeA", 4.6)),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v))
-    .collect();
-
     // Every class the client can muster, off the client's own roster — a hand-written
     // list here is a class whose art silently never loads, and the Smithwright and the
     // Keeper spent a release wearing the Explorer's coat because of exactly that.
@@ -1451,46 +1390,7 @@ pub(crate) fn setup(
         }),
         monster_sprites,
         monster_pool,
-        resource_scenes,
-        structure_parts: {
-            // Kenney CC0 `fantasy-town`, already the kit Last City is built from — and its
-            // matched wood/stone lines map onto BD-1's timber/masonry split exactly: a
-            // palisade is `wall-wood`, an anchor is a standing stone.
-            let kit = |p: &str| -> Handle<WorldAsset> {
-                assets.load(GltfAssetLabel::Scene(0).from_asset(format!("models/fantasy-town/{p}.glb")))
-            };
-            let mut m: HashMap<&'static str, Vec<(Handle<WorldAsset>, Vec3, f32, f32)>> =
-                HashMap::new();
-            // A palisade: three timber panels in a short run, so it reads as a LENGTH of
-            // wall rather than one lonely panel — a wall you cannot tell the facing of is a
-            // wall you cannot line up with the next one.
-            m.insert(
-                "wall",
-                vec![
-                    (kit("wall-wood"), Vec3::new(0.0, 0.0, 0.0), 0.0, 2.2),
-                    (kit("wall-wood"), Vec3::new(2.0, 0.0, 0.0), 0.0, 2.2),
-                    (kit("wall-wood"), Vec3::new(-2.0, 0.0, 0.0), 0.0, 2.2),
-                ],
-            );
-            // An anchor: a standing stone on a plinth. It has to read as PERMANENT from a
-            // distance, because that is the entire claim it makes about the ground.
-            m.insert(
-                "anchor",
-                vec![
-                    (kit("pillar-stone"), Vec3::new(0.0, 0.0, 0.0), 0.0, 2.6),
-                    (kit("wall-block-half"), Vec3::new(0.0, 0.0, 0.0), 0.0, 2.0),
-                ],
-            );
-            m
-        },
         portal_sprite: ld("fx/portal_arch.png"),
-        // A faint emissive ground-ring keeps the portal glowing under the billboard.
-        portal_mesh: meshes.add(Torus::new(1.0, 1.15)),
-        portal_mat: mats.add(StandardMaterial {
-            base_color: Color::srgb(0.1, 0.4, 0.5),
-            emissive: LinearRgba::rgb(0.1, 1.5, 1.8),
-            ..default()
-        }),
         rock_mesh: meshes.add(Cuboid::new(1.0, 0.7, 1.0)),
         wall_mesh: meshes.add(Cuboid::new(1.0, 1.0, 1.0)), // unit cube for solid dungeon walls
         // A dungeon wall is a vertical face, so it wants a SIDE-VIEW texture. It wore
@@ -1724,10 +1624,8 @@ pub(crate) fn raise_outdoors(
     // Pushed WAY out (was a ring at 165-220 that loomed as a wall on every side and read
     // as a corridor); now beyond ~300u it's a faint fogged silhouette on the horizon, not
     // an arena wall. Fewer of them, too, so gaps of open sky show between.
-    let backdrop: Vec<Handle<WorldAsset>> = ["cliff_large_rock", "rock_largeA", "cliff_cornerLarge_rock"]
-        .into_iter()
-        .map(|p| assets.load(GltfAssetLabel::Scene(0).from_asset(format!("models/nature/{p}.glb"))))
-        .collect();
+    let peaks: Vec<Handle<Mesh>> = (0..3).map(|i| meshes.add(crate::props::mountain(i))).collect();
+    let rock = mats.add(crate::props::far_rock(&assets));
     for i in 0..8 {
         let ang = i as f32 / 8.0 * std::f32::consts::TAU + (rnd() - 0.5) * 0.5;
         let rad = 320.0 + rnd() * 140.0;
@@ -1747,7 +1645,8 @@ pub(crate) fn raise_outdoors(
             // entities, and these are glTF meshes. Anything spawned huge and far out needs
             // this by hand.
             NotShadowCaster,
-            WorldAssetRoot(backdrop[i % backdrop.len()].clone()),
+            Mesh3d(peaks[i % peaks.len()].clone()),
+            MeshMaterial3d(rock.clone()),
             Transform::from_translation(Vec3::new(off.x, -0.5, off.y))
                 .with_scale(Vec3::splat(size))
                 .with_rotation(Quat::from_rotation_y(rnd() * std::f32::consts::TAU)),
@@ -1800,9 +1699,6 @@ pub(crate) fn raise_outdoors(
         Visibility::Hidden,
     ));
 
-
-
-    commands.insert_resource(Skyline { _models: backdrop });
 
     // ── Giant volcanoes (Ashfall biome only) ────────────────────────────────
     // A ring of huge dark cones with glowing lava craters, looming on the horizon
@@ -1888,12 +1784,6 @@ pub(crate) fn ground_focus(cam: &Transform) -> Vec3 {
     } else {
         cam.translation
     }
-}
-
-/// Held so a delve, which clears every rock wearing them, does not unload the models.
-#[derive(Resource)]
-pub(crate) struct Skyline {
-    _models: Vec<Handle<WorldAsset>>,
 }
 
 /// **THE TERRAIN EPOCH** — bumped whenever anything [`terrain_height`] reads changes.
@@ -2817,7 +2707,7 @@ pub(crate) fn title_case(s: &str) -> String {
 /// A const rather than a literal inside `setup`, because the menus reach for the same
 /// sprites (`icons`) and a name that only exists at the call site cannot be checked — a
 /// menu asking for art nobody loads draws a hole where the icon should be.
-pub(crate) const PROP_KEYS: [&str; 37] = [
+pub(crate) const PROP_KEYS: [&str; 27] = [
     "obstacle_tree", "obstacle_pond", "obstacle_frozen_pond", "obstacle_bog_pool",
     "resource_bloom_herb", "resource_heartoak_bark", "resource_sun_salts",
     "resource_dune_iron", "resource_ember_ash", "resource_cinder_ore",
@@ -2829,13 +2719,6 @@ pub(crate) const PROP_KEYS: [&str; 37] = [
     "resource_basalt_slab", "resource_bog_root_timber", "resource_heartoak_log",
     "resource_peat_shale", "resource_rime_stone", "resource_river_granite",
     "resource_sun_sandstone",
-    "connector_ladder", "connector_rope", "connector_ramp",
-    "item_chest_common", "item_chest_rare", "item_chest_open", "item_gold_pile", "item_loot_gem",
-    "marker_target_marker",
-    // The best chest in the game. `chest:<tier>` has always been on the wire and the
-    // client drew every chest as the common one, so the blue art already in this list
-    // was never once shown and the tier meant nothing to look at.
-    "item_chest_red",
 ];
 
 /// Biome theme name → ground-texture / ring index (matches `BIOMES` order in
@@ -5420,12 +5303,7 @@ mod creature_sprite_tests {
 }
 
 #[cfg(test)]
-mod node_art_tests {
-    /// **Every gatherable material must have something to draw.** The node spawn tries a
-    /// bespoke `resource_<kind>.png` billboard, falls back to a 3D scene, and if BOTH miss
-    /// it spawns nothing at all — so a material with neither is invisible stock. BD-1
-    /// shipped seven of them that way for one commit.
-    ///
+mod obstacle_art_tests {
     /// Every obstacle kind the world may place has art on this side.
     ///
     /// Held against `meld_proto::obstacles::KINDS` rather than a list here, because the two
@@ -5439,102 +5317,6 @@ mod node_art_tests {
                 || crate::wild::stands(kind)
                 || dir.join(format!("obstacle_{kind}.png")).is_file();
             assert!(drawn, "nothing draws a {kind}");
-        }
-    }
-
-    /// Checked against the material REGISTRY rather than a list, because the failure mode is
-    /// adding a material and forgetting the art, and a hand-written list is a list the new
-    /// material gets left off.
-    #[test]
-    fn every_gatherable_material_has_something_to_render() {
-        // The scene map is built inside `setup` against a live `AssetServer`, so mirror just
-        // its KEYS here — the same discipline as the shader-mirror tests.
-        const SCENE_KEYS: &[&str] = &[
-            "bloom_herb", "heartoak_bark", "sun_salts", "dune_iron", "ember_ash", "cinder_ore",
-            "frost_lichen", "rime_ore", "bog_myrrh", "peat_iron", "heartoak_log",
-            "bog_root_timber", "river_granite", "sun_sandstone", "basalt_slab", "rime_stone",
-            "peat_shale",
-        ];
-        for m in meld_proto::materials::MATERIALS {
-            // Only the ones the world actually scatters as nodes: refined stock is smelted
-            // and a trophy comes off a carcass, so neither is ever a thing standing in a
-            // field waiting to be harvested.
-            if !matches!(
-                m.class,
-                meld_proto::materials::MaterialClass::Reagent
-                    | meld_proto::materials::MaterialClass::Ore
-                    | meld_proto::materials::MaterialClass::Wood
-                    | meld_proto::materials::MaterialClass::Stone
-            ) {
-                continue;
-            }
-            let art = std::path::Path::new("assets/props")
-                .join(format!("resource_{}.png", m.key))
-                .exists();
-            assert!(
-                art || SCENE_KEYS.contains(&m.key),
-                "`{}` ({:?}) has neither a resource_{}.png billboard nor a scene — it would \
-                 spawn NOTHING and be invisible in the world",
-                m.key,
-                m.class,
-                m.key
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod structure_art_tests {
-    /// **Every buildable thing must have its own art.** The bug this closes had a wall and
-    /// an anchor drawing as the same tinted `portal_arch` billboard a dungeon exit uses — so
-    /// the whole player-building pillar rendered as "there is a portal here", and the two
-    /// functions were indistinguishable.
-    ///
-    /// Read off the registry rather than a list, because the failure is adding a structure
-    /// function and forgetting the art — and it fails SILENTLY, since the fallback still
-    /// draws something you can walk up to.
-    #[test]
-    fn every_structure_function_has_its_own_kit_parts() {
-        // Mirror of the keys built in `setup` (which needs a live AssetServer), plus the
-        // model files they name — so a renamed .glb fails here rather than at runtime.
-        const PARTS: &[(&str, &[&str])] = &[
-            ("wall", &["wall-wood"]),
-            ("anchor", &["pillar-stone", "wall-block-half"]),
-        ];
-        for def in meld_proto::structures::STRUCTURES {
-            let entry = PARTS.iter().find(|(k, _)| *k == def.key);
-            let Some((_, pieces)) = entry else {
-                panic!(
-                    "`{}` has no kit parts — it would fall back to the placeholder and be \
-                     indistinguishable from every other structure",
-                    def.key
-                );
-            };
-            for piece in *pieces {
-                let path = std::path::Path::new("assets/models/fantasy-town")
-                    .join(format!("{piece}.glb"));
-                assert!(path.exists(), "{} names `{piece}`, which is not in the kit", def.key);
-            }
-        }
-    }
-
-    /// A palisade is timber and an anchor is masonry (BD-1), and the ART has to agree — a
-    /// stone-looking wall you paid wood for is a lie about the cost.
-    #[test]
-    fn the_art_matches_the_material_it_is_built_from() {
-        use meld_proto::materials::MaterialClass;
-        for def in meld_proto::structures::STRUCTURES {
-            let looks_wooden = match def.key {
-                "wall" => true,
-                "anchor" => false,
-                other => panic!("`{other}` has no art claim in this test"),
-            };
-            let is_wooden = def.material == MaterialClass::Wood;
-            assert_eq!(
-                looks_wooden, is_wooden,
-                "`{}` is built from {:?} but its kit pieces read the other way",
-                def.key, def.material
-            );
         }
     }
 }
