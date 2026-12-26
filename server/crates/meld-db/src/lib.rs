@@ -6359,8 +6359,8 @@ mod tests {
     #[tokio::test]
     async fn a_lesson_is_kept_once_and_per_account() {
         let db = mem().await;
-        let p = db.register("orla", "pw").await.unwrap().player_id;
-        let q = db.register("bel", "pw").await.unwrap().player_id;
+        let p = db.register("orla", &Uuid::new_v4().to_string()).await.unwrap().player_id;
+        let q = db.register("bel", &Uuid::new_v4().to_string()).await.unwrap().player_id;
         for lesson in ["chest", "trap", "chest"] {
             db.add_lesson_learned(p, lesson).await.unwrap();
         }
