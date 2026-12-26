@@ -22,15 +22,21 @@ pub(crate) enum Track {
     Party,
     Town,
     Overworld,
-    /// A dungeon floor, by the biome it is built of.
+    /// A dungeon floor, by the biome it is built of or, for one of `OWN`, by its look.
     Dungeon(&'static str),
     Battle,
     Victory,
     BossVictory,
 }
 
+/// Looks with music of their own, whatever biome they stand in.
+const OWN: [&str; 1] = ["drowned_temple"];
+
 impl Track {
-    fn dungeon(theme: &str) -> Option<Track> {
+    fn dungeon(theme: &str, look: &str) -> Option<Track> {
+        if let Some(own) = OWN.iter().find(|l| **l == look) {
+            return Some(Track::Dungeon(own));
+        }
         BIOMES.iter().find(|b| **b == theme).map(|b| Track::Dungeon(if *b == "field" { "forest" } else { b }))
     }
 
@@ -116,10 +122,9 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
         overworld: assets.load("music/overworld.ogg"),
         dungeons: BIOMES
             .iter()
-            .filter_map(|b| match Track::dungeon(b)? {
-                Track::Dungeon(b) => Some((b, assets.load(format!("music/dungeon_{b}.ogg")))),
-                _ => None,
-            })
+            .chain(&OWN)
+            .filter(|b| **b != "field")
+            .map(|b| (*b, assets.load(format!("music/dungeon_{b}.ogg"))))
             .collect(),
         battle: assets.load("music/battle.ogg"),
         victory: assets.load("music/victory.ogg"),
@@ -187,7 +192,7 @@ pub(crate) fn update_music(
         .then_some(if report.boss { Track::BossVictory } else { Track::Victory });
     let leaving = !matches!(*next, NextState::Unchanged);
     let at = time.elapsed_secs();
-    let dungeon = scene.active.then(|| Track::dungeon(&scene.theme)).flatten();
+    let dungeon = scene.active.then(|| Track::dungeon(&scene.theme, &scene.look)).flatten();
     let want = choose(state.get(), dungeon, won, leaving, now.track, at - now.since);
     if now.track == Some(want) {
         return;
@@ -285,6 +290,7 @@ pub(crate) fn follow_volumes(
 mod tests {
     use super::*;
     use bevy::audio::Decodable;
+    use meld_proto::looks::LOOKS;
 
     /// Each theme, and where its march comes in.
     const THEMES: [(Track, &str, f32); 2] = [(Track::Victory, "victory", 6.96), (Track::BossVictory, "victory_boss", 13.91)];
@@ -314,11 +320,13 @@ mod tests {
             ("dungeon_nestiphian_cradle", 32_000, bars(64.0, 76.0)),
             ("dungeon_hearth_plains", 32_000, bars(64.0, 72.0)),
             ("dungeon_seraphic_oubliette", 32_000, bars(64.0, 66.0)),
+            ("dungeon_drowned_temple", 32_000, bars(72.0, 84.0)),
             ("victory", 32_000, bars(80.0, 138.0)),
             ("victory_boss", 32_000, bars(96.0, 138.0)),
         ];
-        for b in BIOMES {
-            let Some(Track::Dungeon(b)) = Track::dungeon(b) else { panic!("{b} has no music") };
+        let floors = LOOKS.iter().flat_map(|l| l.biomes.iter().map(|b| (*b, l.key)));
+        for (b, look) in BIOMES.map(|b| (b, "")).into_iter().chain(floors) {
+            let Some(Track::Dungeon(b)) = Track::dungeon(b, look) else { panic!("{b} has no music") };
             assert!(tracks.iter().any(|(file, ..)| *file == format!("dungeon_{b}")), "{b}'s music is not held to its length");
         }
         std::thread::scope(|s| {
@@ -369,10 +377,14 @@ mod tests {
 
     #[test]
     fn a_dungeon_floor_plays_its_own_music_and_the_open_world_does_not() {
-        let mire = Track::dungeon("mire");
+        let mire = Track::dungeon("mire", "swamp");
         assert_eq!(mire, Some(Track::Dungeon("mire")));
-        assert_eq!(Track::dungeon("field"), Track::dungeon("forest"));
-        assert_eq!(Track::dungeon("nowhere"), None);
+        assert_eq!(Track::dungeon("field", ""), Track::dungeon("forest", "overgrown_ruin"));
+        assert_eq!(Track::dungeon("nowhere", ""), None);
+        for biome in ["forest", "mire"] {
+            assert_eq!(Track::dungeon(biome, "drowned_temple"), Some(Track::Dungeon("drowned_temple")));
+        }
+        assert!(OWN.iter().all(|own| LOOKS.iter().any(|l| l.key == *own)));
         let at = |screen, dungeon, playing| choose(&screen, dungeon, None, false, playing, 1.0);
         assert_eq!(at(Screen::Overworld, mire, None), Track::Dungeon("mire"));
         assert_eq!(at(Screen::Overworld, None, mire), Track::Overworld);

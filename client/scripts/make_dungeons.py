@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compose and perform a looping theme for each dungeon type, with `make_victory.py`'s orchestra.
+"""Compose and perform a looping theme for each kind of dungeon floor, with `make_victory.py`'s orchestra.
 
 Each has its own scale, meter and instruments, and each opens on the first four notes of the
 victory theme (5-1-2-5), so that winning sounds like the answer to wherever you were.
@@ -483,7 +483,44 @@ def seraphic_oubliette():
     return mix.master(3.4, -16.5)
 
 
-THEMES = [forest, desert, ashfall, tundra, mire, amber_wood, seized_engine, nestiphian_cradle, hearth_plains, seraphic_oubliette]
+def drowned_temple():
+    """A boat song in F minor for a flute and its echo, a cello, and a bell still ringing under water."""
+    mix = Desk(84, 72, 31)
+    r = mix.r
+    plan = harmony(mix, "Fm|Bb|Fm|Eb|Ab|Eb|Bb|C|Db|Ab|Eb|Fm|Db|Ab|Bb|C|Fm|Bb|Fm|Eb|Db|Eb|Fm|Fm", 3)
+    lead = """C5:.5 F5:.5 G5:.5 C6:1.5 | Bb5:1 F5:.5 D5:1.5 | C5:.5 F5:.5 Ab5:.5 G5:.5 F5:1 | G5:2 r:1 |
+              C5:.5 Eb5:.5 Ab5:.5 C6:1.5 | Bb5:1 G5:.5 Eb5:1.5 | D5:.5 F5:.5 Bb5:.5 Ab5:.5 F5:1 | E5:2.5 r:.5"""
+    answer = """F4:1.5 Ab4:1.5 | C5:2 Ab4:1 | Bb4:1.5 G4:1.5 | Ab4:2.5 r:.5 |
+                Db5:1.5 F5:1.5 | Eb5:2 C5:1 | D5:1.5 Bb4:1 F4:.5 | G4:2.5 r:.5"""
+    last = """C5:.5 F5:.5 G5:.5 C6:1.5 | D6:1 Bb5:.5 F5:1.5 | Ab5:.5 G5:.5 F5:.5 C5:1.5 | Eb5:2 r:1 |
+              F5:.5 Ab5:.5 Db6:.5 C6:.5 Ab5:1 | Bb5:1 G5:.5 Eb5:1.5 | F5:2.5 r:.5 | r:3"""
+    mix.part("lead", 0, 0.1, 0.6)
+    for text, at in ((lead, 0), (last, 48)):
+        for late, side, loud in ((0, 0, 1), (0.75, -0.7, 0.32), (1.5, 0.6, 0.15)):
+            mix.line(text, lambda m, s: flute(r, m, s, 0.7, 0.07), at + late, side, loud)
+    mix.part("answer", -1, -0.15, 0.5).line(answer, lambda m, s: fiddle(r, m, s), 24, up=-12)
+    mix.part("choir", -9, 0.1, 0.9).chords([p for p in plan if p[0] >= 24], lambda m, s: choir(r, m, s * 0.95, 0.5), 53, 3)
+    mix.part("harp", -7, 0, 0.6).arp(plan, lambda m: pluck(r, m, 0.5, 0.6, 0.7, 2.0), 53, 5, (0, 1, 2, 3, 4, 3, 2, 3, 4, 3, 2, 1), 0.25, sway=0.7)
+    mix.part("bass", -7, 0, 0.2).roots(plan, lambda m: pluck(r, m, 1.0, 0.9, 0.4, 1.8), 36, ((0, 0), (1.5, 7), (2.5, 12)))
+    mix.part("deep", -11, 0, 0.6).chords(plan, lambda m, s: pad(r, m, s, 0.7, 520), 48, 4)
+    mix.part("bell", -10, 0.45, 0.9)
+    for beat in range(0, 72, 12):
+        mix.put(tower_bell(65 if beat % 24 == 0 else 60, 0.8, 4.0), beat)
+    mix.part("water", -15, 0, 0.7)
+    for beat in (2.2, 8.6, 17.4, 23.1, 29.7, 38.3, 44.8, 50.5, 59.2, 66.4, 70.1):
+        mix.put(water_drop(), beat, r.uniform(-0.8, 0.8))
+    for start in (5, 20, 33, 47, 62):
+        side = r.uniform(-0.7, 0.7)
+        for k in range(9):
+            mix.put(bubble(r, 220 + 45 * k, 0.09), start + k * r.uniform(0.10, 0.17), side + 0.04 * k, 0.5)
+    mix.part("tide", -17, 0, 0.3)
+    for k, beat in enumerate(range(0, 72, 6)):
+        mix.put(gust(r, 6, 180, 700), beat, 0.7 * (-1) ** k)
+    return mix.master(3.2, -16.5)
+
+
+THEMES = [forest, desert, ashfall, tundra, mire, amber_wood, seized_engine, nestiphian_cradle, hearth_plains,
+          seraphic_oubliette, drowned_temple]
 
 
 def make(job):

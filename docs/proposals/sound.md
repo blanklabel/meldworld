@@ -81,8 +81,8 @@ file ends on the exact sample its first bar follows. A new track has to do the s
 
 ### Dungeons
 
-A dungeon floor plays the music of the biome it is built of, and picks it up where it stopped after a
-fight. `client/scripts/make_dungeons.py` composes them. Each opens on the first four notes of the
+A dungeon floor plays the music of the biome it is built of, or of its look where that has its own
+(`OWN` in `music.rs`), and picks it up where it stopped after a fight. `client/scripts/make_dungeons.py` composes them. Each opens on the first four notes of the
 victory theme.
 
 | Floor | Key and meter | Led by |
@@ -97,6 +97,7 @@ victory theme.
 | Nestiphian Cradle | F sharp minor, 4/4 | a sliding voice over a heartbeat |
 | Hearth-Plains | F major, 4/4, slow | a lullaby with one wrong chord |
 | Seraphic Oubliette | D minor, 4/4, slow | choir, organ, tower bells |
+| Drowned Temple, in forest or mire | F minor, 6/8, slow | flute and its echo, then a cello, over a sunken bell |
 
 ## Winning
 
