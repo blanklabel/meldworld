@@ -382,6 +382,31 @@ pub fn families_for_slot(class: CharacterClass, slot: &str) -> Vec<ItemFamily> {
         .collect()
 }
 
+/// What each class calls each weapon it can find, for the classes with more than one.
+/// The first row of a class is the word its weapons are named with before this is asked.
+const WEAPON_NOUNS: [(&str, ItemFamily, &str); 10] = [
+    ("explorer", ItemFamily::Sword, "Warblade"),
+    ("explorer", ItemFamily::Spear, "Trailspear"),
+    ("explorer", ItemFamily::Whip, "Trailwhip"),
+    ("hunter", ItemFamily::Sword, "Culling Blade"),
+    ("hunter", ItemFamily::Bow, "Culling Bow"),
+    ("hunter", ItemFamily::Sling, "Culling Sling"),
+    ("hunter", ItemFamily::ThrownSpear, "Culling Javelin"),
+    ("shifter", ItemFamily::Dagger, "Glitchblade"),
+    ("shifter", ItemFamily::Sling, "Glitch Sling"),
+    ("shifter", ItemFamily::ThrownSpear, "Glitch Javelin"),
+];
+
+/// `name`, calling the weapon what it is: a Hunter's bow is not a "Culling Blade".
+pub fn name_the_weapon(name: &str, class_key: &str, family: &str) -> String {
+    let mut nouns = WEAPON_NOUNS.iter().filter(|(c, ..)| *c == class_key);
+    let right = nouns.clone().find(|(_, f, _)| f.wire() == family);
+    match (nouns.next(), right) {
+        (Some((.., usual)), Some((.., right))) => name.replace(usual, right),
+        _ => name.to_string(),
+    }
+}
+
 /// Whether this class has an off-hand to fill at all.
 pub fn has_off_hand(class: CharacterClass) -> bool {
     !families_for_slot(class, "off_hand").is_empty()
@@ -949,6 +974,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_weapon_is_called_what_it_is() {
+        assert_eq!(name_the_weapon("Rare Ashen Culling Blade of Fury", "hunter", "bow"), "Rare Ashen Culling Bow of Fury");
+        assert_eq!(name_the_weapon("Issued Warblade", "explorer", "sword"), "Issued Warblade");
+        assert_eq!(name_the_weapon("Ashen Ward Stave", "resonant", "staff"), "Ashen Ward Stave");
+        for class in crate::skills::all_classes() {
+            let class = class_from_key(&class).unwrap();
+            let held = families_for_slot(class, "main_hand");
+            let named: Vec<_> = WEAPON_NOUNS.iter().filter(|(c, ..)| *c == class_key(class)).map(|(_, f, _)| *f).collect();
+            assert!(held.len() == 1 || held.iter().all(|f| named.contains(f)), "{class:?} has a weapon with no name of its own");
+        }
+    }
 
     #[test]
     fn each_built_class_has_a_recognizable_hand() {

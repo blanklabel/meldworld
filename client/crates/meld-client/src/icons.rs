@@ -8,6 +8,7 @@ use bevy::prelude::*;
 
 use meld_client::glass;
 use crate::world_render::{WorldAssets, PROP_KEYS};
+use meld_client::net::GearLine;
 
 /// Whose picture each cell of the sheet is, in order. Written by the script that draws it.
 const SHEET: &str = include_str!("../assets/ui/items.txt");
@@ -77,6 +78,47 @@ pub(crate) fn gear_kind(slot: &str, family: &str, weight: &str) -> String {
     }
 }
 
+/// What `class` puts in `slot`, for a piece that doesn't say what it is.
+pub(crate) fn held_kind<'a>(slot: &'a str, class: &str) -> &'a str {
+    match (slot, class) {
+        ("main_hand", "explorer") => "sword",
+        ("main_hand", "hunter") => "bow",
+        ("main_hand", "psyker") => "globe",
+        ("main_hand", "resonant" | "keeper") => "staff",
+        ("main_hand", "shifter") => "dagger",
+        ("main_hand", "rift_knight") => "spear",
+        ("main_hand", "iron_hull" | "phoenix_guard") => "gauntlet",
+        ("main_hand", "smithwright") => "hammer",
+        ("off_hand", "shifter") => "parry_blade",
+        ("chest", "psyker" | "resonant" | "keeper" | "iron_hull") => "robe",
+        _ => slot,
+    }
+}
+
+/// A piece's name and picture on a hero of `class`. The starting kit is the same "Novice
+/// Blade" for everybody, so it is called and drawn as what that class really holds.
+pub(crate) fn piece(g: &GearLine, class: Option<&str>) -> (String, String) {
+    let class = class.unwrap_or(&g.class_key);
+    let name = meld_proto::equipment::name_the_weapon(&g.name, class, &g.family);
+    let kind = gear_kind(&g.slot, &g.family, &g.armor_weight);
+    if kind == "gauntlet" && class == "smithwright" {
+        return (name, "hammer".to_string());
+    }
+    let grade = ["Novice", "Chipped"].into_iter().find(|w| g.name.starts_with(w));
+    let held = match held_kind(&g.slot, class) {
+        // What a Hunter is drawn with, and what they start on: the bow is found or bought.
+        "bow" => "sword",
+        held => held,
+    };
+    match grade {
+        Some(grade) if g.family.is_empty() && held != g.slot => {
+            let noun = if held == "sword" { "Blade".to_string() } else { display_name(held) };
+            (format!("{grade} {noun}"), held.to_string())
+        }
+        _ => (name, kind),
+    }
+}
+
 /// A kind's own name, from whichever registry owns it. `bog_myrrh` is a key, not a word.
 pub(crate) fn display_name(kind: &str) -> String {
     if kind == "chits" {
@@ -122,6 +164,25 @@ pub(crate) fn spawn_ghost(row: &mut ChildSpawnerCommands, kind: &str, px: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reported from play: the Resonant looked like they were holding a sword.
+    #[test]
+    fn every_class_starts_with_a_weapon_it_can_hold() {
+        use meld_proto::equipment as eq;
+        let start = GearLine { name: "Novice Blade".into(), slot: "main_hand".into(), ..default() };
+        assert_eq!(piece(&start, Some("resonant")), ("Novice Staff".into(), "staff".into()));
+        assert_eq!(piece(&start, None).0, "Novice Blade", "on nobody, it stays what it is");
+        for class in &meld_proto::skills::all_classes() {
+            let c = eq::class_from_key(class).unwrap();
+            let (name, kind) = piece(&start, Some(class));
+            let family = if kind == "hammer" { "gauntlet" } else { &kind };
+            let family = eq::ItemFamily::from_wire(family).unwrap_or_else(|| panic!("{class} holds a {kind}"));
+            assert!(eq::allows_family(c, family), "{class} cannot hold {name}");
+            assert!(cell(&kind).is_some(), "{kind} has no picture");
+        }
+        let found = GearLine { name: "Ashen Culling Blade".into(), family: "bow".into(), ..start };
+        assert_eq!(piece(&found, Some("hunter")), ("Ashen Culling Bow".into(), "bow".into()), "one stored before it had its own name");
+    }
 
     /// ⚠️ THE FONT FAMILY WE ASK FOR MUST BE THE ONE THE FACE ANNOUNCES.
     ///

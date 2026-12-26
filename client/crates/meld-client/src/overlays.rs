@@ -210,8 +210,70 @@ pub(crate) enum GearDelta {
     Change(i32),
 }
 
-/// `g` against what hero `member` (of `class`) wears in its slot. `None` when they are
-/// wearing `g`.
+/// What hero `member` (of `class`) really has on in `slot`, by the server's own rule
+/// (`without_displaced`): this dive's loot fills the slot first, and the best stored pieces
+/// keep whatever room is left. A stored piece keeps its hero while it is set aside, so
+/// `equipped_hero_slot` alone does not say it is worn.
+pub(crate) fn wearing<'a>(
+    slot: &str,
+    member: usize,
+    class: Option<&str>,
+    vault: &'a [GearLine],
+    run: &'a [GearLine],
+) -> Vec<&'a GearLine> {
+    // A broken or wrong-class piece gives this hero nothing, so holds no slot.
+    // The starter shield adds nothing, and a class with a two-handed weapon has no hand for it.
+    let both_hands = class
+        .and_then(meld_proto::equipment::class_from_key)
+        .is_some_and(|c| !meld_proto::equipment::has_off_hand(c));
+    let on = |pool: &'a [GearLine], slot: &str| -> Vec<&'a GearLine> {
+        pool.iter()
+            .filter(|w| w.slot == slot && w.equipped_hero_slot == Some(member))
+            .filter(|w| !(both_hands && slot == "off_hand" && w.family.is_empty() && gear_slot_stat(w) == 0))
+            .filter(|w| gear_block_reason(w, class).is_none())
+            .collect()
+    };
+    let mut worn = on(run, slot);
+    if slot == "off_hand" && on(run, "main_hand").into_iter().any(two_handed) {
+        return worn;
+    }
+    let mut banked = on(vault, slot);
+    banked.sort_by_key(|g| std::cmp::Reverse((g.atk_bonus + g.def_bonus + g.spd_bonus, g.tier)));
+    banked.truncate(meld_proto::equipment::category_capacity(slot).saturating_sub(worn.len()));
+    worn.extend(banked);
+    worn
+}
+
+fn two_handed(g: &GearLine) -> bool {
+    meld_proto::equipment::ItemFamily::from_wire(&g.family).is_some_and(|f| f.reserves_off_hand())
+}
+
+/// The found pieces hero `member` must put down before the stored piece `g` counts.
+pub(crate) fn found_in_the_way(
+    g: &GearLine,
+    member: usize,
+    class: Option<&str>,
+    vault: &[GearLine],
+    run: &[GearLine],
+) -> Vec<String> {
+    let worn = wearing(&g.slot, member, class, vault, run);
+    if worn.iter().any(|w| w.gear_id == g.gear_id) {
+        return Vec::new();
+    }
+    let full = worn.len() >= meld_proto::equipment::category_capacity(&g.slot);
+    run.iter()
+        .filter(|w| w.equipped_hero_slot == Some(member))
+        .filter(|w| {
+            (w.slot == g.slot && full)
+                || (g.slot == "off_hand" && w.slot == "main_hand" && two_handed(w))
+                || (w.slot == "off_hand" && two_handed(g))
+        })
+        .map(|w| w.gear_id.clone())
+        .collect()
+}
+
+/// `g` against what hero `member` (of `class`) wears in its slot. `None` when it is already
+/// theirs.
 pub(crate) fn gear_delta(
     g: &GearLine,
     member: usize,
@@ -222,26 +284,11 @@ pub(crate) fn gear_delta(
     if g.equipped_hero_slot == Some(member) {
         return None;
     }
-    let worn_in = |pool: &[GearLine]| -> Vec<i32> {
-        pool.iter()
-            .filter(|w| w.slot == g.slot && w.equipped_hero_slot == Some(member))
-            // A broken or wrong-class piece gives this hero nothing, so holds no slot.
-            .filter(|w| gear_block_reason(w, class).is_none())
-            .map(gear_slot_stat)
-            .collect()
-    };
-    // The server's rule: this dive's loot fills the category first, and the best Vault
-    // pieces keep whatever room is left.
-    let room = meld_proto::equipment::category_capacity(&g.slot);
-    let mut worn = worn_in(run);
-    let mut banked = worn_in(vault);
-    banked.sort_unstable_by_key(|s| std::cmp::Reverse(*s));
-    banked.truncate(room.saturating_sub(worn.len()));
-    worn.extend(banked);
-    if worn.len() < room {
+    let worn = wearing(&g.slot, member, class, vault, run);
+    if worn.len() < meld_proto::equipment::category_capacity(&g.slot) {
         return Some(GearDelta::Free);
     }
-    worn.into_iter().min().map(|w| GearDelta::Change(gear_slot_stat(g) - w))
+    worn.into_iter().map(gear_slot_stat).min().map(|w| GearDelta::Change(gear_slot_stat(g) - w))
 }
 
 /// The words and colour for a [`GearDelta`].
@@ -417,8 +464,10 @@ pub(crate) fn render_gear_tooltip(
     // Ephemeral gets its own amber line rather than a word buried in a header:
     // a player must never lose an item without having been told it was temporary.
     let ins_color = insurance_color(ins);
+    let class_of = |slot: usize| inv.classes.get(slot).map(String::as_str).filter(|c| !c.is_empty());
+    let class = class_of(item.equipped_hero_slot.unwrap_or(g.target_hero_slot));
     let mut lines: Vec<(String, Color)> = vec![
-        (item.name.clone(), rarity_color(&item.name)),
+        (crate::icons::piece(item, class).0, rarity_color(&item.name)),
         (format!("{} | Tier {}", class_display(&item.slot), item.tier), dim),
         (ins_label, ins_color),
         (format!("Class: {class_label}"), dim),
@@ -449,7 +498,8 @@ pub(crate) fn render_gear_tooltip(
     lines.push((format!("Durability: {dur}"), dim));
     if let Some(slot) = item.equipped_hero_slot {
         let who = hero_name_at(&roster, &hero_names, slot).unwrap_or_else(|| format!("Hero {}", slot + 1));
-        lines.push((format!("Equipped - {who}"), good));
+        let on = wearing(&item.slot, slot, class, &inv.gear, &run_gear.gear).iter().any(|w| w.gear_id == item.gear_id);
+        lines.push(if on { (format!("Equipped - {who}"), good) } else { (format!("Set aside - {who}"), dim) });
     }
 
     commands
@@ -492,7 +542,10 @@ pub(crate) fn gear_click(
     for g in &rows {
         if !g.gear_id.is_empty() && !g.blocked {
             let target = Some(g.target_hero_slot);
+            let put_down = |id: &String| net.0.send(ClientCmd::EquipLoot { gear_id: id.clone(), hero_slot: None });
+            g.put_down.iter().for_each(put_down);
             match g.source {
+                GearSource::Vault if g.banked_on => {}
                 GearSource::Vault => match &g.free_first {
                     // Both hands: put the off-hand away first, rather than
                     // bouncing the player off a 409 (GR-5).
@@ -503,10 +556,13 @@ pub(crate) fn gear_click(
                     ),
                     None => net.0.equip_gear(g.gear_id.clone(), target),
                 },
-                GearSource::RunLoot => net.0.send(ClientCmd::EquipLoot {
-                    gear_id: g.gear_id.clone(),
-                    hero_slot: target.map(|s| s as i32),
-                }),
+                GearSource::RunLoot => {
+                    g.free_first.iter().for_each(put_down);
+                    net.0.send(ClientCmd::EquipLoot {
+                        gear_id: g.gear_id.clone(),
+                        hero_slot: target.map(|s| s as i32),
+                    });
+                }
             }
             picker.category = None;
             cursor.index = 0;
@@ -1263,6 +1319,35 @@ mod gear_delta_tests {
         let run = [piece("found", "main_hand", 5, 0, Some(0))];
         assert_eq!(gear_delta(&new, 0, None, &vault, &run), Some(GearDelta::Change(-2)));
         assert_eq!(gear_delta(&run[0], 0, None, &vault, &run), None, "it is what they wear");
+    }
+
+    /// Every hero starts in a full stored set, so a page that shows the stored piece first
+    /// never shows anything found on a dive.
+    #[test]
+    fn a_found_piece_is_what_a_hero_wears_and_the_stored_one_is_set_aside() {
+        let names = |slot, vault: &[GearLine], run: &[GearLine]| -> Vec<String> {
+            wearing(slot, 0, None, vault, run).iter().map(|g| g.name.clone()).collect()
+        };
+        let vault = [piece("novice", "main_hand", 1, 0, Some(0)), piece("shield", "off_hand", 0, 0, Some(0))];
+        assert_eq!(names("main_hand", &vault, &[]), ["novice"]);
+        let mut found = [piece("found", "main_hand", 5, 0, Some(0))];
+        assert_eq!(names("main_hand", &vault, &found), ["found"]);
+        assert_eq!(names("off_hand", &vault, &found), ["shield"]);
+        assert!(wearing("off_hand", 0, Some("resonant"), &vault, &[]).is_empty(), "a staff takes both hands");
+        assert_eq!(found_in_the_way(&vault[0], 0, None, &vault, &found), ["found"], "going back to it puts the found one down");
+        found[0].family = "staff".into();
+        assert!(names("off_hand", &vault, &found).is_empty(), "both hands are on the staff");
+        assert_eq!(found_in_the_way(&vault[1], 0, None, &vault, &found), ["found"]);
+    }
+
+    #[test]
+    fn both_accessories_show_and_a_found_one_takes_the_weaker_ones_place() {
+        let vault = [piece("charm", "accessory", 0, 1, Some(0)), piece("band", "accessory", 0, 3, Some(0))];
+        let worn = |run: &[GearLine]| -> Vec<String> {
+            wearing("accessory", 0, None, &vault, run).iter().map(|g| g.name.clone()).collect()
+        };
+        assert_eq!(worn(&[]), ["band", "charm"]);
+        assert_eq!(worn(&[piece("loop", "accessory", 0, 2, Some(0))]), ["loop", "band"]);
     }
 
     #[test]
