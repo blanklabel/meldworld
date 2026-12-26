@@ -173,14 +173,14 @@ pub(crate) fn lane_set(battle: &BattleData) -> LaneSet {
     LaneSet {
         ally: cast
             .iter()
-            .any(|c| c.is_player && !battle.your_ids.contains(&c.id)),
+            .any(|c| c.is_player && !battle.ours(&c.id)),
         // ⚠️ **ASKED THROUGH `lane_of`, never by re-reading the statuses.** Which tokens mean
         // "fast" is one rule, and a second copy here would drift the first time one is added
         // — into the worst shape available, a rail that exists with nobody on it or a fighter
         // sent to a rail that was never drawn.
         fast: cast
             .iter()
-            .any(|c| lane_of(c, battle.your_ids.contains(&c.id)) == Lane::Fast),
+            .any(|c| lane_of(c, battle.ours(&c.id)) == Lane::Fast),
     }
 }
 
@@ -564,7 +564,7 @@ pub(crate) fn cast_key(battle: &BattleData) -> u64 {
                 c.is_player,
                 // Mine or somebody else's: it decides whether this fight has an ally rail
                 // at all, which changes the panel's height and every lane under it.
-                battle.your_ids.contains(&c.id),
+                battle.ours(&c.id),
                 c.name.as_str(),
                 c.statuses
                     .iter()
@@ -1047,7 +1047,7 @@ pub(crate) fn animate_turn_bar(
     let lanes: HashMap<String, Lane> = battle
         .combatants
         .iter()
-        .map(|c| (c.id.clone(), lane_of(c, battle.your_ids.contains(&c.id))))
+        .map(|c| (c.id.clone(), lane_of(c, battle.ours(&c.id))))
         .collect();
     let fading: std::collections::HashSet<&str> = battle
         .combatants

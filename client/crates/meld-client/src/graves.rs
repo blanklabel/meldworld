@@ -225,11 +225,13 @@ fn drift(t: f32, slot: usize) -> Vec3 {
 }
 
 /// On the walk, a dead hero is a faint ghost at the back of the line until it is raised.
+/// Another player is one figure, whoever is at the front of their own line.
 #[allow(clippy::type_complexity)]
 pub(crate) fn haunt_the_line(
     mut commands: Commands,
     time: Res<Time>,
     session: Res<Session>,
+    world: Res<crate::Overworld>,
     roster: Res<PartyRoster>,
     look: Res<hd2d::Look>,
     wa: Option<Res<WorldAssets>>,
@@ -248,6 +250,14 @@ pub(crate) fn haunt_the_line(
         let slot = match (follower, entity) {
             (Some(f), _) => f.slot,
             (None, Some(we)) if we.0 == session.player_id => 0,
+            (None, Some(we)) => {
+                let who = world.entities.get(&we.0).and_then(|e| e.player.as_ref());
+                if let Some(who) = who.filter(|w| was.is_none_or(|was| was.class != w.class)) {
+                    figure.frames = wa.class_frames(&who.class).clone();
+                    commands.entity(e).insert(Walks { class: who.class.clone(), ghost: false, tint: Color::WHITE });
+                }
+                continue;
+            }
             _ => continue,
         };
         let Some(hero) = order.get(slot).map(|&i| &roster.heroes[i]) else { continue };

@@ -12,11 +12,15 @@
 //! boots a fresh one and drops the last.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
+
+use crate::account;
+use crate::companion::{pilot, Duty, Lobby, Orders};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Mutex, Notify};
 use tokio_tungstenite::connect_async;
@@ -93,6 +97,7 @@ pub struct Ent {
     /// ever worth making.
     pub hp: i64,
     pub max_hp: i64,
+    pub player: Option<(String, String)>,
 }
 
 impl Ent {
@@ -300,6 +305,19 @@ pub struct State {
     pub mends: HashMap<String, bool>,
     /// The skill order in flight, as `(actor, skill, target)`, until it resolves.
     pub aimed: Option<(String, String, String)>,
+    pub orders: Orders,
+    /// The group this run formed up in, kept once it starts: it says who is who.
+    pub lobby: Lobby,
+    /// The delve floor stood on, and every wall and door frame seen on any.
+    pub floor: Option<i64>,
+    pub walls: std::collections::HashSet<(i64, i64, i64)>,
+    /// Where each other player was last seen, `(floor, x, y)`.
+    pub last_seen: HashMap<String, (i64, f64, f64)>,
+    pub stairs: std::collections::HashSet<String>,
+    pub tried_chests: std::collections::HashSet<String>,
+    pub news: u64,
+    pub refused: Option<String>,
+    pub gone: bool,
 }
 
 impl State {
@@ -313,6 +331,17 @@ impl State {
             self.log.drain(..200);
         }
     }
+    fn tell(&mut self, line: impl Into<String>) {
+        self.news += 1;
+        self.note(line);
+    }
+
+    fn hang_up(&mut self) {
+        self.gone = true;
+        self.run_active = false;
+        self.tell("the server closed the connection.");
+    }
+
     pub fn drain_log(&mut self) -> Vec<String> {
         std::mem::take(&mut self.log)
     }
@@ -342,15 +371,66 @@ enum Cmd {
     Steer(Steer),
 }
 
-/// A live game. Dropping it drops the socket and the server with it.
-pub struct Session {
+/// The live connection: what the tools and the pilot both hold.
+#[derive(Clone)]
+pub struct Link {
     pub state: Arc<Mutex<State>>,
     /// Bumped on every authoritative message, so a tool can wait for one rather than poll.
     pub bump: Arc<Notify>,
     tx: mpsc::UnboundedSender<Cmd>,
+    /// How many tools are driving right now, which the pilot stands aside for.
+    driven: Arc<AtomicUsize>,
+}
+
+pub struct Driving(Arc<AtomicUsize>);
+
+impl Drop for Driving {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A live game. Dropping it drops the socket, and the server too if it booted one.
+pub struct Session {
+    link: Link,
     pub boot: Boot,
     pub addr: String,
-    _shutdown: mpsc::Sender<()>,
+    pilot: tokio::task::JoinHandle<()>,
+    _shutdown: Option<mpsc::Sender<()>>,
+}
+
+impl std::ops::Deref for Session {
+    type Target = Link;
+    fn deref(&self) -> &Link {
+        &self.link
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.pilot.abort();
+    }
+}
+
+enum Entry {
+    Dive(Value),
+    Lobby { code: Option<String>, party: Vec<String> },
+}
+
+impl Entry {
+    fn opening(&self) -> Vec<Value> {
+        match self {
+            Entry::Dive(payload) => vec![json!({ "type": "run.enter_maze", "payload": payload })],
+            Entry::Lobby { code, party } => {
+                let party = (!party.is_empty()).then_some(party);
+                let enter = match code {
+                    Some(code) => json!({ "type": "lobby.join", "payload": { "code": code, "party": party } }),
+                    None => json!({ "type": "lobby.create", "payload": { "party": party, "dungeon_mode": true } }),
+                };
+                vec![enter]
+            }
+        }
+    }
 }
 
 impl Session {
@@ -398,29 +478,10 @@ impl Session {
                 .await;
         });
 
-        let http = reqwest::Client::new();
         let base = format!("http://{addr}");
         let username = format!("mcp_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-        let creds = json!({ "username": username, "password": "correct-horse-battery" });
-        http.post(format!("{base}/v1/auth/register"))
-            .json(&creds)
-            .send()
-            .await
-            .map_err(|e| format!("register: {e}"))?;
-        let login: Value = http
-            .post(format!("{base}/v1/auth/login"))
-            .json(&creds)
-            .send()
-            .await
-            .map_err(|e| format!("login: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("login body: {e}"))?;
-        let ticket = login["realtime_ticket"]
-            .as_str()
-            .ok_or_else(|| format!("no ticket in {login}"))?
-            .to_string();
-        let player_id = login["player"]["player_id"].as_str().unwrap_or_default().to_string();
+        let me = account::sign_in(&base, &username, "correct-horse-battery").await?;
+        let player_id = me.player_id.clone();
 
         // Every class and every party slot. `run.enter_maze` CLAMPS a party to what the
         // account owns, so without this a four-hero request silently collapses to one
@@ -435,20 +496,95 @@ impl Session {
             let _ = built.db.grant_unlocks(pid, &keys).await;
         }
 
-        let (mut ws, _) = connect_async(format!("ws://{addr}/v1/realtime"))
+        let mut dive = json!({"tutorial": boot.tutorial, "solo": true, "party": boot.party});
+        if let Some(d) = &boot.delve {
+            dive["dungeon_mode"] = json!(true);
+            dive["delve"] = json!(d);
+        }
+        let link = Link::open(&base, me, Entry::Dive(dive)).await?;
+        let session = Session { pilot: tokio::spawn(pilot(link.clone())), link, boot, addr, _shutdown: Some(shutdown) };
+        // A dive that never starts is the difference between "the game is hard" and "the
+        // harness is broken", so surface it here rather than in whatever tool asks next.
+        session
+            .wait_until(Duration::from_secs(180), |s| s.run_active || s.run_result.is_some())
+            .await;
+        if !session.state.lock().await.run_active {
+            return Err("the run never started (no run.started within 180s)".into());
+        }
+        session.first_sight().await;
+        Ok(session)
+    }
+
+    /// Play on somebody's running server (`AX-8`): in the lobby with this code, or in one
+    /// of our own that others can join.
+    pub async fn join(server: &str, name: &str, code: Option<String>, party: Vec<String>) -> Result<Session, String> {
+        let base = account::base_of(server)?;
+        let me = account::sign_in_as_agent(&base, name).await?;
+        let link = Link::open(&base, me, Entry::Lobby { code: code.clone(), party: party.clone() }).await?;
+        let wanted = code.as_deref().map(|c| c.trim().to_uppercase());
+        let elsewhere = |s: &State| wanted.as_ref().is_some_and(|w| s.lobby.code != *w);
+        let session = Session {
+            pilot: tokio::spawn(pilot(link.clone())),
+            link,
+            boot: Boot { party: party.clone(), ..Boot::default() },
+            addr: base,
+            _shutdown: None,
+        };
+        session
+            .wait_until(Duration::from_secs(10), |s| !s.lobby.members.is_empty() || s.refused.is_some() || s.gone)
+            .await;
+        // A dropped connection keeps its seat, so this may be an older group's.
+        let mut st = session.state.lock().await;
+        if !st.lobby.members.is_empty() && elsewhere(&st) {
+            st.refused = None;
+            st.lobby = Default::default();
+            drop(st);
+            session.send(json!({ "type": "lobby.leave", "payload": {} }));
+            for v in (Entry::Lobby { code, party }).opening() {
+                session.send(v);
+            }
+            session.wait_until(Duration::from_secs(10), |s| !elsewhere(s) || s.refused.is_some() || s.gone).await;
+            st = session.state.lock().await;
+        }
+        if !st.lobby.members.is_empty() {
+            // The ready goes out on the server's answer, so what is reported is after it.
+            drop(st);
+            session.wait_until(Duration::from_secs(3), |s| !s.lobby.waits_for(&s.player_id) || s.gone).await;
+            st = session.state.lock().await;
+        }
+        if st.lobby.members.is_empty() {
+            return Err(st.refused.clone().unwrap_or_else(|| "the server never answered".to_string()));
+        }
+        drop(st);
+        Ok(session)
+    }
+}
+
+impl Link {
+    /// `run.started` precedes the first snapshot by a tick, so an opening view taken on it
+    /// alone is of an empty world, which reads exactly like one that failed to generate.
+    pub async fn first_sight(&self) {
+        self.wait_until(Duration::from_secs(5), |s| !s.entities.is_empty() && !s.heroes.is_empty()).await;
+    }
+
+    pub fn drive(&self) -> Driving {
+        self.driven.fetch_add(1, Ordering::SeqCst);
+        Driving(self.driven.clone())
+    }
+
+    pub fn is_driven(&self) -> bool {
+        self.driven.load(Ordering::SeqCst) > 0
+    }
+
+    async fn open(base: &str, me: account::SignedIn, entry: Entry) -> Result<Link, String> {
+        let (mut ws, _) = connect_async(format!("{}/v1/realtime", base.replacen("http", "ws", 1)))
             .await
             .map_err(|e| format!("realtime connect: {e}"))?;
 
-        let state = Arc::new(Mutex::new(State {
-            player_id: player_id.clone(),
-            ..Default::default()
-        }));
+        let state = Arc::new(Mutex::new(State { player_id: me.player_id, ..Default::default() }));
         let bump = Arc::new(Notify::new());
         let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
-
-        let party: Vec<Value> = boot.party.iter().map(|c| json!(c)).collect();
-        let tutorial = boot.tutorial;
-        let delve = boot.delve.clone();
+        let ticket = me.ticket;
         let st = state.clone();
         let nudge = bump.clone();
         tokio::spawn(async move {
@@ -496,20 +632,28 @@ impl Session {
                         }
                     }
                     msg = ws.next() => {
-                        let Some(Ok(Message::Text(t))) = msg else { break };
+                        let t = match msg {
+                            Some(Ok(Message::Text(t))) => t,
+                            Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Binary(_))) => continue,
+                            _ => {
+                                st.lock().await.hang_up();
+                                nudge.notify_waiters();
+                                break;
+                            }
+                        };
                         let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
                         let mut g = st.lock().await;
                         let dive = apply(&mut g, &v);
+                        let ready = v["type"] == "lobby.state" && g.lobby.waits_for(&g.player_id);
                         drop(g);
+                        if ready {
+                            let ready = json!({ "type": "lobby.ready", "payload": { "ready": true } });
+                            let _ = send_env(&mut ws, &mut seq, ready).await;
+                        }
                         if dive {
-                            let mut payload = json!({"tutorial": tutorial, "solo": true, "party": party});
-                            if let Some(d) = &delve {
-                                payload["dungeon_mode"] = json!(true);
-                                payload["delve"] = json!(d);
+                            for v in entry.opening() {
+                                let _ = send_env(&mut ws, &mut seq, v).await;
                             }
-                            let _ = send_env(&mut ws, &mut seq, json!({"type":"run.enter_maze",
-                                "payload": payload}))
-                                .await;
                         }
                         nudge.notify_waiters();
                     }
@@ -517,31 +661,7 @@ impl Session {
             }
         });
 
-        let session = Session {
-            state,
-            bump,
-            tx,
-            boot,
-            addr,
-            _shutdown: shutdown,
-        };
-        // A dive that never starts is the difference between "the game is hard" and "the
-        // harness is broken", so surface it here rather than in whatever tool asks next.
-        session
-            .wait_until(Duration::from_secs(180), |s| s.run_active || s.run_result.is_some())
-            .await;
-        if !session.state.lock().await.run_active {
-            return Err("the run never started (no run.started within 180s)".into());
-        }
-        // `run.started` precedes the first snapshot by a tick, so returning on it alone
-        // hands back an opening view of an empty world — which reads exactly like a world
-        // that failed to generate.
-        session
-            .wait_until(Duration::from_secs(5), |s| {
-                !s.entities.is_empty() && !s.heroes.is_empty()
-            })
-            .await;
-        Ok(session)
+        Ok(Link { state, bump, tx, driven: Arc::new(AtomicUsize::new(0)) })
     }
 
     pub fn send(&self, v: Value) {
@@ -628,10 +748,31 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
     match v["type"].as_str().unwrap_or("") {
         "session.authenticated" => return true,
         "session.error" => {
-            s.note(format!("! server refused: {}", p["message"].as_str().unwrap_or("?")))
+            let why = p["message"].as_str().unwrap_or("?").to_string();
+            s.note(format!("! server refused: {why}"));
+            s.refused = Some(why);
+        }
+        "lobby.state" => {
+            let was = std::mem::replace(&mut s.lobby, Lobby::read(p));
+            if was.describe() != s.lobby.describe() {
+                let line = s.lobby.describe();
+                s.tell(line);
+            }
+        }
+        "lobby.closed" => {
+            s.lobby = Lobby::default();
+            let put_out = p["kicked"].as_bool().unwrap_or(false);
+            s.tell(if put_out { "the leader put you out of the lobby" } else { "you are out of the lobby" }.to_string());
+        }
+        "lobby.invited" => {
+            let text = |k: &str| p[k].as_str().unwrap_or("?");
+            let line = format!("{} asks you into their lobby: join_game with code {}", text("from"), text("code"));
+            s.tell(line);
         }
         "world.snapshot" => {
             let mut ents = Vec::new();
+            let floor = p["fog"]["floor"].as_i64();
+            s.floor = floor;
             for e in p["entities"].as_array().unwrap_or(&empty) {
                 let id = e["entity_id"].as_str().unwrap_or_default().to_string();
                 let (x, y) = (
@@ -640,6 +781,17 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                 );
                 if id == s.player_id {
                     s.pos = (x, y);
+                }
+                let state = e["avatar_state"].as_str().unwrap_or_default();
+                if state == "stair" {
+                    s.stairs.insert(id.clone());
+                }
+                if let Some(n) = floor {
+                    if state.starts_with("obstacle:dungeon_wall") {
+                        s.walls.insert((n, x.floor() as i64, y.floor() as i64));
+                    } else if s.lobby.members.iter().any(|m| m.id == id) {
+                        s.last_seen.insert(id.clone(), (n, x, y));
+                    }
                 }
                 ents.push(Ent {
                     id,
@@ -651,6 +803,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                     elevation: e["level"].as_i64().unwrap_or(0),
                     hp: e["hp"].as_i64().unwrap_or(0),
                     max_hp: e["max_hp"].as_i64().unwrap_or(0),
+                    player: e["player_name"].as_str().zip(e["player_class"].as_str()).map(|(n, c)| (n.to_string(), c.to_string())),
                 });
             }
             s.entities = ents;
@@ -676,7 +829,15 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                 })
                 .unwrap_or_default();
             s.base_level = p["base_run_level"].as_i64().unwrap_or(1) as i32;
-            s.note(format!("dive started — heroes at level {}", s.base_level));
+            s.explored.clear();
+            s.walls.clear();
+            s.last_seen.clear();
+            s.tried_chests.clear();
+            s.stairs.clear();
+            if s.orders.duty == Duty::Off && !s.lobby.members.is_empty() {
+                s.orders.duty = s.lobby.first_duty(&s.player_id);
+            }
+            s.tell(format!("dive started — heroes at level {}", s.base_level));
         }
         "run.party" => {
             if let Some(h) = p["heroes"].as_array() {
@@ -732,7 +893,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                     (Some(l), Some(of)) => format!(", level {l} of {of}"),
                     _ => String::new(),
                 };
-                s.note(format!("now on floor {number}{level} ({})", p["theme"].as_str().unwrap_or("?")));
+                s.tell(format!("now on floor {number}{level} ({})", p["theme"].as_str().unwrap_or("?")));
             }
         }
         "world.floor_goal" => {
@@ -855,7 +1016,11 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             // is the world reporting itself, and a person talking to you must not scroll
             // past inside a wall of damage numbers.
             s.chat.push(line.clone());
-            s.note(line);
+            if p["player_id"].as_str() == Some(s.player_id.as_str()) {
+                s.note(line);
+            } else {
+                s.tell(line);
+            }
         }
         "run.world_end_felled" => {
             let omen = p["omen"].as_str().unwrap_or("").to_string();
@@ -872,6 +1037,8 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
         // does not arrive for a solo extraction at all, so watching only for that leaves a
         // successful dive looking like a channel that silently did nothing.
         "run.member_result" => {
+            // Orders are for one run: who is playing and who is watching may change.
+            s.orders.duty = Duty::Off;
             let r = p["result"].as_str().unwrap_or("?").to_string();
             let banked: Vec<String> = p["banked"]
                 .as_array()
@@ -898,6 +1065,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             ));
             s.run_active = false;
             s.run_result = Some(r);
+            s.news += 1;
         }
         "run.ended" => {
             s.run_active = false;
@@ -1035,6 +1203,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
         }
         "battle.ended" => {
             if let Some(mut b) = s.battle.take() {
+                s.news += 1;
                 b.ended = Some(p["outcome"].as_str().unwrap_or("?").to_string());
                 b.loot = p["loot"]
                     .as_array()

@@ -474,13 +474,46 @@ Stop watching whatever fight this session was watching.
 **Server validation** — a caller watching nothing is a **no-op, not an error**: the client
 toggles this off the same key that opened the feed.
 
-**Results in** — `battle.watch_ended` (`reason: "stopped"`).
+**Results in** — `battle.watch_ended` (`reason: "stopped"`), or `run.watching_ended` for a
+session watching a whole run.
 
 **Example**
 
 ```json
 {"type": "run.stop_watching", "seq": 640, "ts": 1783729480000, "payload": {}}
 ```
+
+---
+
+### `lobby.watch` (C2S)
+
+Watch the run this lobby is forming up for instead of playing in it, or go back to playing.
+Clears the caller's ready flag. A watcher needn't be ready, and `lobby.start` gives them no run.
+
+**Source:** `AX-8`; [`behaviors/agent-companions.md`](../../behaviors/agent-companions.md).
+
+**Payload** — `{"watching": true}`.
+
+**Server validation** — `INVALID_STATE` when not in a lobby, when `LOBBY_WATCHERS_MAX` (4)
+are already watching, or when going back to playing with every place taken. A lobby where
+everyone is watching cannot be started.
+
+**Results in** — `lobby.state`, whose members carry `watching: true` when they are.
+
+---
+
+### `run.watching` (S2C)
+
+Sent to each watcher just before the run starts, naming the player whose run it is:
+`{"player_id": "…", "username": "Ember"}`. From then on they receive that player's `world.*`,
+`battle.*` and `run.*` messages as the player does, except what belongs to the account. Every
+`battle.started` arrives with `spectating: true` and none of the caller's combatants, and
+`battle.watch_ended` stands in for `battle.ended`.
+
+### `run.watching_ended` (S2C)
+
+`{"player_id": "…", "reason": "finished"}`. The reason is `finished` (the run ended, after its
+`run.member_result`), `left` (the player dropped) or `stopped` (`run.stop_watching`).
 
 ---
 
