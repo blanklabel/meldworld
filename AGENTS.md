@@ -1049,9 +1049,8 @@ Transparency — which this camera runs — `pbr.wgsl` hands the fragment to `oi
 DISCARDS it *before* the decal's own edge-fade alpha is applied, so the fade that normally stops
 a decal printing on distant geometry never runs. What keeps the digits on the tube is that a
 fragment which misses it lands in margin.
-The glyphs are baked from the game's own font by `client/scripts/make_digit_atlas.py` —
-JetBrains Mono is MONOSPACE, which is what makes a uniform-grid atlas exact and lets a glyph be
-picked with nothing but a `uv_transform` offset. Eleven immutable materials and a handle swap,
+The glyphs are baked from the menus' pixel font (`make_menu_font.py`) by
+`client/scripts/make_digit_atlas.py`, one 9-texel file each. Twelve immutable materials and a handle swap,
 never a material write: `Assets::get_mut` rebuilds a bind group, and that would be up to
 sixty-three of them a frame for a readout that changes a few times a second.
 ⚠️ The red bed **holds** before it drains — a bar that starts closing on the frame it opened
@@ -1087,9 +1086,10 @@ ripple's amplitude IS the flow, so a settled bar is perfectly flat, and its phas
 axis the pool drains along, so a crest travels toward the empty end while draining and back
 toward full while filling.
 A **Barrier** lines the inner wall in steel blue (temp HP is a shell in front of health, so it
-belongs on the health readout and inside the stroke, which is what a blow meets first), the
-pool **boils and embers** under a third of a bar, and a blow sends a narrow line across the
-stroke. The fighter's NAME sits inside the circle in its own side's colour.
+belongs on the health readout and inside the stroke, which is what a blow meets first).
+**The rings and the wheel are drawn in the sprites' own texels** (`DG-82`, `ring_texel.wesl`): 32 to
+a world unit, an ink outline, five flat tones a colour, lit from the upper left, the wheel in the
+menus' timber and brass. Never put a smooth gradient on one. The fighter's NAME sits inside the circle in its own side's colour.
 ⚠️ **AND THE RING FOLLOWS THE BODY.** The lunge, recoil and shake are written onto the sprite
 BILLBOARD and the ring is its SIBLING, so a hero that stepped forward to swing left its health
 bar behind it. `ring_follows_body` copies the sprite's own horizontal offset rather than
@@ -1184,13 +1184,12 @@ the narrow ones — DEFEND ran over the hero standing beside the wheel, and each
 it fit was a smaller word in a shape that was still wrong. An icon is one glyph: it fits any
 sector at any zoom by construction. What the highlighted verb IS is said once, in full, in the
 CAPTION above the wheel, where there is room for a sentence.
-⚠️ **AND THE GLYPH IS SIZED FROM ITS SECTOR EVERY FRAME, WITH NO FLOOR.** Reported from play:
-*"when I scale out or scale in with the camera, the text moves."* It did, and it had to — a
-label is a screen-space node laid over a world-space shape, so unless its size tracks the
-projection the two diverge the moment the camera moves, and a floor makes that certain (past the
-zoom where the clamp bites, the sector keeps shrinking and the glyph does not). The HIT BOX
-keeps its minimum, because a target too small to click is the one failure this menu may not
-have — it is invisible, so it may diverge where a glyph may not.
+⚠️ **AND THE ICON STEPS IN SIZE; IT DOES NOT SLIDE.** Fitted to its sector every frame, it grew and
+shrank under the player's hand (*"when I scale out or scale in with the camera, the text
+moves"*). Its pixels are the wheel's own, rounded down to whole screen pixels (`icon_texel`). The
+five are cells on the menus' item sheet (`order_*` in `make_menu_art.py`). Perspective squashes the
+far wedges, so lay a long picture along its wedge; `every_icon_fits_its_wedge` fails if one hangs
+over.
 
 ⚠️ **AND THE WHEEL IS SMALL, BECAUSE A BIG ONE READS AS UNCENTRED.** A thicker band was asked
 for; the only way to get one is to shrink the hole and grow the wheel, since `W_OUT` is already

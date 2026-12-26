@@ -152,7 +152,7 @@ pub fn item_shadow(cell: Rect, side: f32) -> impl Bundle {
     item_tinted(cell, side, Color::srgba(0.42, 0.30, 0.27, 0.45))
 }
 
-fn item_tinted(cell: Rect, side: f32, color: Color) -> impl Bundle {
+pub fn item_tinted(cell: Rect, side: f32, color: Color) -> impl Bundle {
     (
         ImageNode { image: ITEM_SHEET, rect: Some(cell), color, image_mode: NodeImageMode::Stretch, ..default() },
         Node { width: Val::Px(side), height: Val::Px(side), flex_shrink: 0.0, ..default() },

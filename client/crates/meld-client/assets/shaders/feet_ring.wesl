@@ -1,30 +1,20 @@
-// THE LIQUID INSIDE A COMBATANT'S HEALTH RING.
+// A COMBATANT'S HEALTH, AS A RING AT ITS FEET.
 //
-// The ring is a glass TUBE lying on the ground at a fighter's feet, and this is what is in it:
-// a green pool filling it round from the arc nearest the camera, the red bed a hit opens
-// behind the pool, and nothing at all past that — where the tube is empty you see empty glass,
-// because the shell (a plain `StandardMaterial` with specular transmission) is always there.
+// A metal channel holding liquid, drawn in texels (`ring_texel.wesl`): ink on both silhouettes,
+// a rim inside each, five rows of liquid between them. Green is what is left and red is what a
+// blow just took; past both the channel is empty. The outer rim is the colour of the side the
+// body is on, and a Barrier plates the inner one.
 //
-// ⚠️ **AND IT IS ONE TORUS, VESSEL AND CONTENTS TOGETHER.** The glass was a SECOND, fatter
-// torus wrapped around this one, a `StandardMaterial` with real specular transmission. Two
-// concentric tori do not read as liquid in a vessel at the size a feet ring draws — they read
-// as **two rings stacked on one body**, which is how it came back from play — and the shell
-// greyed the pool out from in front of it, so a fighter at FULL health drew as a bare grey
-// ring. The vessel is the `d > ghost` branch below now: same mesh, same normals, same light,
-// so the glass cannot separate from the liquid it holds because it IS the liquid's own mesh.
-//
-// ⚠️ **IT IS A TORUS, NOT AN ANNULUS CUT FROM A DISC.** The flat version was shaded to look
-// round with three hand-written terms — a specular, a far wall, a fresnel — and still came back
-// from play as not reading as a tube. It never could: the light was a guess about a surface
-// that was not there. A torus carries real normals and real depth, so the scene's own light
-// does the work, and its UVs are already the two coordinates this bar needs.
-//
-// ⚠️ **AND THE LEVEL IS MEASURED FROM THE CAMERA, NOT FROM THE MESH.** `u` starts wherever the
-// torus generator began winding; the pool has to start at the arc NEAREST THE VIEWER, so the
-// Rust side hands in that bearing (`front`). Reading the mesh's own seam instead is what put
-// the pool behind the body for a whole build.
+// One mesh, vessel and contents together: a second torus for the vessel reads as two rings
+// stacked on one body. The level is measured from the arc nearest the camera (`view.x`), never
+// from the mesh's own seam.
 
-import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::{
+    render::forward_io::VertexOutput,
+    render::mesh_functions::get_world_from_local,
+    render::mesh_view_bindings::view,
+};
+import super::ring_texel::{texel_of, ramp, hash, INK, TAU};
 
 struct RingParams {
     // x = filled fraction 0..1, y = the fraction the red bed reaches, z = seconds,
@@ -51,14 +41,15 @@ struct RingParams {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> ring: RingParams;
 
-const TAU: f32 = 6.2831853;
-// Life, and what life cost. Green is ALWAYS life — the level is read from how much there is,
-// never from what colour it is.
+// `battle_rings::POOL_LIFE` and `RING_MAJOR`, mirrored; tests hold them together.
 const LIFE: vec3<f32> = vec3<f32>(0.16, 0.86, 0.36);
-const LOSS: vec3<f32> = vec3<f32>(0.93, 0.20, 0.22);
-// How wide the gradient between the two is, in fractions of the half-ring.
-const BLEND: f32 = 0.024;
-const DEATH: vec3<f32> = vec3<f32>(1.7, 0.03, 0.02);
+const MAJOR: f32 = 0.78;
+const LOSS: vec3<f32> = vec3<f32>(0.90, 0.10, 0.12);
+const WARD: vec3<f32> = vec3<f32>(0.30, 0.62, 1.00);
+const HOLLOW: vec3<f32> = vec3<f32>(0.10, 0.11, 0.17);
+// `TEXELS_PER_UNIT` round the ring and across it.
+const COLS: f32 = 156.0;
+const ROWS: f32 = 9.0;
 
 fn wave_at(i: i32) -> f32 {
     let q = ring.wave[i / 4];
@@ -77,104 +68,91 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fill = clamp(ring.params.x, 0.0, 1.0);
     let ghost = clamp(max(ring.params.y, ring.params.x), 0.0, 1.0);
     let t = ring.params.z;
-    // ⚠️ Not `active`: a reserved word in WGSL, and naming a local after it fails the shader at
-    // PIPELINE BUILD — which `make check` never reaches.
-    let dying = step(1.5, ring.params.w);
-    let is_turn = ring.params.w - 2.0 * dying;
+    // Not `active`: that is a reserved word, and fails only when the pipeline is built.
+    let dying = ring.params.w > 1.5;
+    let is_turn = fract(ring.params.w * 0.5) > 0.25;
     let heal = clamp(ring.pulse.x, 0.0, 1.0);
     let hit = clamp(ring.pulse.y, 0.0, 1.0);
+    let ward = clamp(ring.pulse.z, 0.0, 1.0);
 
-    // How far round from the camera-facing arc, as a fraction of the half-ring. The pool is
-    // symmetric about that arc, so both ends of it are the same number — which keeps the half
-    // the player is looking at full until the fighter is nearly gone.
-    let rel = fract(in.uv.x - ring.view.x + 1.0);
-    let signed = rel - select(0.0, 1.0, rel > 0.5);
-    let d = abs(signed) * 2.0;
+    let centre = get_world_from_local(in.instance_index)[3].xyz;
+    let x = texel_of(in.uv, centre, view.world_position, MAJOR, COLS, ROWS);
 
-    // ── real light on a real surface ──────────────────────────────────────────────────────
-    // The torus gives us its own normal, so this is shading rather than an impression of it.
-    // ⚠️ It is computed BEFORE the empty branch, because the EMPTY glass is lit by the same
-    // normal the liquid is — that shared light is what makes one tube out of two states.
-    let n = normalize(in.world_normal);
-    let key = normalize(vec3<f32>(-0.35, 0.85, 0.40));
-    let lambert = clamp(dot(n, key), 0.0, 1.0);
-    // The tube's upper half catches the light; `v` runs round the cross-section, so this is
-    // the meniscus — liquid climbing the glass — sitting where it physically would.
-    let climb = pow(clamp(sin(in.uv.y * TAU), 0.0, 1.0), 2.0);
-    // A hot line where the eye grazes the tube's silhouette: the tube's own edges, which is
-    // what says "cylinder" rather than "painted stripe" whether or not anything is inside it.
-    let sheen = pow(clamp(1.0 - abs(sin(in.uv.y * TAU)), 0.0, 1.0), 3.0);
+    // How far round from the camera-facing arc, as a fraction of the half-ring. Both ends of the
+    // pool are the same number, so the half being looked at stays full longest.
+    let rel = fract(x.u - ring.view.x + 1.0);
+    let d = abs(rel - select(0.0, 1.0, rel > 0.5)) * 2.0;
+    let one = 2.0 / COLS;
 
-    // Mixed, never added: orange over green is yellow, and yellow already says Injured.
-    let turn = in.uv.x * TAU;
-    let wall = 1.0 - abs(sin(in.uv.y * TAU));
-    let lick = sin(turn * 7.0 + t * 5.0) * sin(turn * 11.0 - t * 3.1) + 0.5 * sin(turn * 23.0 + t * 8.0);
+    // A boss's grudge: flames climbing in from both walls, higher with each unanswered trial.
     let heat = ring.tint.a;
-    let flame = smoothstep(0.0, 0.22, wall + 0.2 * lick - (1.0 - 0.85 * heat)) * step(0.01, heat);
-    let ember = mix(vec3<f32>(1.0, 0.10, 0.02), vec3<f32>(2.9, 0.85, 0.10), wall);
-
-    // ⚠️ **PAST THE BED IS EMPTY GLASS, NOT A HOLE.** `discard` here is what forced a second
-    // mesh to exist: something has to draw the part of the tube that has no liquid in it, or
-    // the vessel simply stops where the health does and the bar has no length to read against.
-    // Drawn by this mesh, the empty end is unmistakably the same tube — dark, cool, and lit by
-    // the same key — and there is no second object to stack.
-    if (d > ghost + BLEND) {
-        let glass = vec3<f32>(0.20, 0.24, 0.31) * (0.55 + 0.75 * lambert);
-        // The rim is the brightest thing on empty glass: with nothing inside to carry light,
-        // the silhouette IS the read.
-        let lit = mix(glass, vec3<f32>(0.62, 0.71, 0.86), sheen * 0.55 + climb * 0.18);
-        return vec4<f32>(mix(lit, ember, flame), KEEP);
+    let wall = min(x.row, ROWS - 1.0 - x.row);
+    let lick = hash(vec2<f32>(floor(x.col / 2.0), floor(t * 9.0)))
+        + 0.6 * sin(x.u * TAU * 9.0 + t * 4.0);
+    let climb = heat * 4.2 + lick * 1.1 - 0.6;
+    if (heat > 0.01 && wall < climb) {
+        let k = climb - wall;
+        if (k < 0.8) { return vec4<f32>(0.75, 0.05, 0.01, KEEP); }
+        if (k < 1.9) { return vec4<f32>(1.60, 0.32, 0.03, KEEP); }
+        return vec4<f32>(2.40, 1.15, 0.18, KEEP);
     }
 
-    let green = 1.0 - smoothstep(fill - BLEND, fill + BLEND, d);
-    let red = clamp(1.0 - green, 0.0, 1.0) * (1.0 - smoothstep(ghost - BLEND, ghost + BLEND, d));
+    if (wall < 0.5) {
+        return vec4<f32>(INK, KEEP);
+    }
 
-    // The simulated surface, sampled round the ring and interpolated so it reads as one sheet
-    // rather than as 48 stripes. HIGH PARTS ARE LIGHTER.
-    let wpos = fract(in.uv.x) * 48.0;
-    let w0 = i32(floor(wpos)) % 48;
-    let wf = fract(wpos);
-    let h = mix(wave_at(w0), wave_at((w0 + 1) % 48), wf);
+    if (wall < 1.5) {
+        let outer = x.row < ROWS * 0.5;
+        // Every so often a rivet, so the rim is a made thing.
+        let rivet = select(0.0, 1.0, x.col - floor(x.col / 13.0) * 13.0 < 1.5);
+        let tone = floor(1.0 + x.lit * 2.2 + rivet);
+        var rim = ramp(ring.tint.rgb * 0.72, tone);
+        if (!outer) {
+            rim = ramp(vec3<f32>(0.42, 0.40, 0.46), tone - 1.0);
+            if (d < ward) {
+                rim = ramp(WARD, tone + 1.0) * 1.25;
+            }
+        }
+        // Whose turn it is: a light running round both rims.
+        if (is_turn && fract(x.u - t * 0.18) < 0.075) {
+            rim = vec3<f32>(1.5, 1.35, 0.85);
+        }
+        return vec4<f32>(rim, KEEP);
+    }
+
+    // The simulated surface moves tones about. It never moves the level: that is the number.
+    let w = x.u * 48.0;
+    let w0 = i32(floor(w)) % 48;
+    let h = mix(wave_at(w0), wave_at((w0 + 1) % 48), fract(w));
     let crest = clamp(h * 9.0, -1.0, 1.0);
+    let tone = 0.90 + x.lit * 3.7 + crest * 1.3 + (x.grain - 0.5) * 0.35;
 
-
-    // ⚠️ **THE LIQUID CARRIES ITS OWN LIGHT.** It is seen THROUGH a shell, and anything that
-    // only reflects the scene comes out the far side as grey — the bar went pale the moment the
-    // glass became visible enough to read. A pool that glows survives its own container, which
-    // is also what a health bar should do: be the brightest thing on the body.
     let life = select(LIFE, ring.view.yzw, dot(ring.view.yzw, vec3<f32>(1.0)) > 0.0);
-    var col = mix(LOSS, life, green);
-    // BELOW ZERO IT FILLS WITH DEATH: black, burning red at its leading end, until the whole of
-    // it is red and the body is gone.
-    let burn = pow(mix(clamp(d / max(fill, 0.02), 0.0, 1.0), 1.0, fill * fill * fill * fill), 3.0);
-    col = mix(col, mix(vec3<f32>(0.004, 0.0, 0.002), DEATH, burn), dying);
-    col = col * (1.05 + 0.45 * lambert + 0.20 * crest);
-    // A bright meniscus where the liquid meets the glass, lifted by the wave passing under it.
-    let shine = mix(1.0, 0.15, dying * (1.0 - burn));
-    col = mix(col, mix(col, vec3<f32>(1.0), 0.55), climb * (0.30 + 0.25 * crest) * shine);
-
-    // THE WATERLINE, and the two things that happen at it. ⚠️ Neither ever MOVES it: the
-    // boundary is the health number, and a boundary that wobbles reads as the number changing
-    // — which came back from play as people thinking they were being healed.
-    let edge = 1.0 - smoothstep(0.0, BLEND * 0.9, abs(d - fill));
-    let has_line = (1.0 - step(0.999, fill)) * step(0.001, fill);
-    col = mix(col, mix(life, vec3<f32>(1.0), 0.5), edge * has_line * 0.45);
-    col = mix(col, vec3<f32>(0.72, 1.0, 0.80), edge * heal * 0.8);
-    col = mix(col, vec3<f32>(1.0, 0.72, 0.62), red * hit * 0.4);
-
-    // WHOSE BODY THIS IS, on the liquid's own rim — one hairline, because the body standing
-    // inside the ring has already answered that. Same `sheen` the empty glass wears, so the
-    // tube's silhouette runs unbroken through the waterline instead of starting at it.
-    col = mix(col, ring.tint.rgb, sheen * 0.30 * shine);
-    col = mix(col, mix(col, vec3<f32>(1.0), 0.6), sheen * 0.22 * shine);
-
-    // WHOSE TURN IT IS: a light running round the tube. The turn-order bar says who is NEXT;
-    // this says who is being asked right now, on the body about to be given an order.
-    if (is_turn > 0.5) {
-        let chase = fract(in.uv.x - t * 0.18);
-        let spark = 1.0 - smoothstep(0.0, 0.07, chase);
-        col = mix(col, mix(col, vec3<f32>(1.0, 0.97, 0.86), 0.85), spark * 0.7);
+    if (d > ghost) {
+        // The number covers a nearly empty pool, so a creature's condition stains the channel too.
+        let stain = select(0.0, 0.30, life.r > life.g * 0.6 && !dying);
+        return vec4<f32>(ramp(HOLLOW + life * stain, min(tone - 0.6, 3.0)), KEEP);
     }
 
-    return vec4<f32>(mix(col, ember, flame), KEEP);
+    if (dying) {
+        // It fills with death: black, burning red at its leading end, until all of it is red.
+        let near = clamp(d / max(fill, 0.02), 0.0, 1.0);
+        let burn = pow(mix(near, 1.0, fill * fill * fill * fill), 3.0);
+        let k = floor(burn * 4.0 + x.grain * 0.9);
+        var ember = vec3<f32>(0.012, 0.0, 0.006);
+        if (k > 0.5) { ember = vec3<f32>(0.16, 0.0, 0.015); }
+        if (k > 1.5) { ember = vec3<f32>(0.52, 0.01, 0.02); }
+        if (k > 2.5) { ember = vec3<f32>(1.10, 0.03, 0.02); }
+        if (k > 3.5) { ember = vec3<f32>(1.90, 0.20, 0.06); }
+        return vec4<f32>(ember, KEEP);
+    }
+
+    if (d > fill) {
+        return vec4<f32>(ramp(LOSS, tone + hit * 1.4), KEEP);
+    }
+    // The end of the pool, one texel wide, so where the level stands is never a guess.
+    if (d > fill - one && fill < 0.999) {
+        return vec4<f32>(ramp(life, 4.0) * (1.0 + 0.6 * heal), KEEP);
+    }
+    return vec4<f32>(ramp(life, tone + heal * 1.2), KEEP);
 }
