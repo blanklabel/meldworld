@@ -2755,7 +2755,7 @@ pub(crate) fn build_world_walls(
             z += SEG_W;
         }
         // Gatehouse dead-centre (the doorway) + two flanking towers with pennants. The
-        // gatehouse always goes up — it IS the Threshold — but everything beside it is
+        // gatehouse always goes up — it IS the way in from town — but everything beside it is
         // conditional on there being dry ground under it.
         prop(&mut commands, "pirate/castle-gate", wx, 0.0, gate_yaw, WALL_SCALE);
         for tz in [-(GATE_HALF + 1.0), GATE_HALF + 1.0] {
@@ -3962,7 +3962,7 @@ pub(crate) fn update_minimap_distance(
         // How far along the road says nothing down here; which floor does.
         let shop = dungeon.goal.as_ref().is_some_and(|g| g.shop);
         let floor = if shop { "Shop".to_string() } else { crate::goal_hud::floor_label(dungeon.floor, dungeon.place) };
-        format!("{floor}  \u{b7}  {}", title_case(&dungeon.theme))
+        format!("{floor}  \u{b7}  {}", dungeon.place_name())
     } else {
         format!("{} m  \u{b7}  T{}  \u{b7}  {}", stats.distance, stats.tier, stats.biome)
     };

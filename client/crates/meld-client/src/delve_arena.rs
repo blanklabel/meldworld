@@ -7,8 +7,9 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::delve_air::{self, roll, Mote};
-use crate::delve_grime::{key, on_floor, on_wall, GrimeKit, Stuff};
-use crate::delve_walls::{flicker, Flame, WallKit, FLAME_FPS, FLAME_FRAMES, TORCH_LIGHTS, TORCH_POWER, TORCH_RANGE};
+use crate::delve_grime::{key, on_floor, on_wall, GrimeKit, Stuff, DROPPED};
+use crate::delve_looks::Stand;
+use crate::delve_walls::{flicker, Flame, WallKit, Workshop, FLAME_FPS, FLAME_FRAMES, TORCH_LIGHTS, TORCH_POWER, TORCH_RANGE};
 use crate::world_render::{DungeonSceneRes, WorldAssets};
 use crate::BattleData;
 
@@ -45,7 +46,7 @@ fn half_width(longest: usize) -> i32 {
 
 /// Where the torches hang and which way they face, those that throw light first.
 fn torches(half: i32) -> Vec<(Vec3, IVec2)> {
-    let (back, side) = (BACK as f32 + 0.07, half as f32 - 0.07);
+    let (back, side) = (BACK as f32 + 0.02, half as f32 - 0.02);
     let mut at = Vec::new();
     for x in [0.66, 0.22] {
         for s in [-1.0, 1.0] {
@@ -60,52 +61,67 @@ fn torches(half: i32) -> Vec<(Vec3, IVec2)> {
     at
 }
 
-/// The walls' inner faces, the tops of them, and unlit rock from there on out.
-fn room(half: i32) -> Mesh {
-    let (mut pos, mut nor, mut uv, mut col, mut idx) = (vec![], vec![], vec![], vec![], vec![]);
-    let mut quad = |p: [Vec3; 4], shade: [f32; 4]| {
+/// Unlit rock from the walls on out.
+fn rock(half: i32) -> Mesh {
+    let (mut pos, mut nor, mut idx) = (vec![], vec![], vec![]);
+    let mut quad = |p: [Vec3; 4]| {
         let base = pos.len() as u32;
-        let (wide, high) = (p[0].distance(p[1]), p[0].distance(p[3]));
         pos.extend(p.map(|v| v.to_array()));
         nor.extend([(p[1] - p[0]).cross(p[3] - p[0]).normalize().to_array(); 4]);
-        uv.extend([[0.0, high], [wide, high], [wide, 0.0], [0.0, 0.0]]);
-        col.extend(shade.map(|s| [s, s, s, 1.0]));
         idx.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
     };
-    let (h, b, f) = (half as f32, BACK as f32, FRONT as f32);
+    let (b, e, o, r) = (BACK as f32 - 1.0, FRONT as f32 + 1.0, half as f32 + 1.0, ROCK);
     let v = Vec3::new;
-    let face = [0.45, 0.45, 1.0, 1.0];
-    quad([v(-h, 0.0, b), v(h, 0.0, b), v(h, TALL, b), v(-h, TALL, b)], face);
-    quad([v(-h, 0.0, f), v(-h, 0.0, b), v(-h, TALL, b), v(-h, TALL, f)], face);
-    quad([v(h, 0.0, b), v(h, 0.0, f), v(h, TALL, f), v(h, TALL, b)], face);
-    quad([v(h, 0.0, f), v(-h, 0.0, f), v(-h, LOW, f), v(h, LOW, f)], face);
-    let mut top = |x0: f32, x1: f32, z0: f32, z1: f32, y: f32, shade: f32| {
-        quad([v(x0, y, z1), v(x1, y, z1), v(x1, y, z0), v(x0, y, z0)], [shade; 4]);
-    };
-    let (o, r) = (h + 1.0, ROCK);
-    for (x0, x1, z0, z1, y, shade) in [
-        (-o, o, b - 1.0, b, TALL, 0.30),
-        (-o, -h, b, f + 1.0, TALL, 0.30),
-        (h, o, b, f + 1.0, TALL, 0.30),
-        (-h, h, f, f + 1.0, LOW, 0.75),
-        (-r, r, -r, b - 1.0, TALL, 0.0),
-        (-r, -o, b - 1.0, f + 1.0, TALL, 0.0),
-        (o, r, b - 1.0, f + 1.0, TALL, 0.0),
-        (-r, r, f + 1.0, r, LOW, 0.0),
-    ] {
-        top(x0, x1, z0, z1, y, shade);
+    for (x0, x1, z0, z1, y) in [(-r, r, -r, b, TALL), (-r, -o, b, e, TALL), (o, r, b, e, TALL), (-r, r, e, r, LOW)] {
+        quad([v(x0, y, z1), v(x1, y, z1), v(x1, y, z0), v(x0, y, z0)]);
     }
-    // The ends of the side walls, where the low rock in front of them begins.
-    let e = f + 1.0;
-    for (x0, x1, shade) in [(-r, -o, 0.0), (-o, -h, 0.45), (h, o, 0.45), (o, r, 0.0)] {
-        quad([v(x0, LOW, e), v(x1, LOW, e), v(x1, TALL, e), v(x0, TALL, e)], [shade; 4]);
+    // Where the low rock in front begins.
+    for (x0, x1) in [(-r, -o), (o, r)] {
+        quad([v(x0, LOW, e), v(x1, LOW, e), v(x1, TALL, e), v(x0, TALL, e)]);
     }
+    let n = pos.len();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0, 0.0, 0.0, 1.0]; n])
         .with_inserted_indices(Indices::U32(idx))
+}
+
+/// The cells its walls are made of, and whether each is one the camera looks over.
+fn wall_cells(half: i32) -> impl Iterator<Item = (IVec2, bool)> {
+    let ends = (-half - 1..=half).flat_map(|x| [(IVec2::new(x, BACK - 1), false), (IVec2::new(x, FRONT), true)]);
+    let sides = (BACK..FRONT).flat_map(move |z| [(IVec2::new(-half - 1, z), false), (IVec2::new(half, z), false)]);
+    ends.chain(sides)
+}
+
+/// What stands along its walls: pillars either side of each lamp, and features between them.
+fn along_them(kit: &WallKit, half: i32, fight: u32) -> Vec<(IVec2, IVec2, Stand)> {
+    let fires = torches(half);
+    let mut last: Option<IVec2> = None;
+    let mut out = Vec::new();
+    for (cell, wall) in along_the_walls(half) {
+        let corner = cell.y == BACK && (cell.x == -half || cell.x == half - 1);
+        let by = |v: Vec3| if wall.x == 0 { (v.x.floor() as i32 - cell.x).abs() } else { (v.z.floor() as i32 - cell.y).abs() };
+        let far = fires.iter().filter(|(_, o)| *o == -wall).map(|(at, _)| by(*at)).min().unwrap_or(9);
+        if corner || far == 0 || cell.y >= FRONT - 2 {
+            continue;
+        }
+        let seed = key(cell, fight, 91);
+        let near = last.is_some_and(|l| (l - cell).abs().max_element() <= 1);
+        // The places in a wall's rhythm that are a pillar and a feature.
+        let what = if far == 1 { kit.stands(5 * (seed % 9) as i32 + 1, seed) } else if near { None } else {
+            let bay = 5 * (cell.x + cell.y * 3).rem_euclid(40);
+            kit.stands(bay + 2, fight).or_else(|| kit.stands(bay + 3, fight))
+        };
+        if let Some(what) = what {
+            if far != 1 {
+                last = Some(cell);
+            }
+            out.push((cell + wall, -wall, what));
+        }
+    }
+    out
 }
 
 fn number(fight: &str) -> u32 {
@@ -125,10 +141,10 @@ fn out_of_the_way(cell: IVec2, half: i32) -> bool {
     cell.x < -half + 2 || cell.x >= half - 2 || cell.y < BACK + 1
 }
 
-fn litter(p: &mut ChildSpawnerCommands, kit: &GrimeKit, half: i32, fight: u32) {
+fn litter(p: &mut ChildSpawnerCommands, kit: &GrimeKit, stones: &WallKit, half: i32, fight: u32) {
     let mid = |c: IVec2, y: f32| Vec3::new(c.x as f32 + 0.5, y, c.y as f32 + 0.5);
     for cell in (BACK..FRONT).flat_map(|z| (-half..half).map(move |x| IVec2::new(x, z))) {
-        if let Some(stuff) = on_floor(cell, fight).filter(|s| *s != Stuff::Bones || out_of_the_way(cell, half)) {
+        if let Some(stuff) = on_floor(cell, fight).filter(|s| kit.gathers(*s) && (*s != Stuff::Bones || out_of_the_way(cell, half))) {
             p.spawn(kit.lay(stuff, key(cell, fight, 2), mid(cell, GRIME_LIFT)));
         }
     }
@@ -141,7 +157,7 @@ fn litter(p: &mut ChildSpawnerCommands, kit: &GrimeKit, half: i32, fight: u32) {
             .then(|| if wall.y != 0 { IVec2::new(cell.x.signum() | 1, 0) } else { IVec2::NEG_Y });
         if let Some(along) = corner {
             let which = key(IVec2::new(cell.x.signum(), 0), fight, 3);
-            if roll(which, 0) < 0.8 {
+            if kit.gathers(Stuff::Web) && roll(which, 0) < 0.8 {
                 p.spawn((stone, Visibility::default())).with_child(kit.web(seed, -wall, along, TALL));
             }
             continue;
@@ -151,11 +167,11 @@ fn litter(p: &mut ChildSpawnerCommands, kit: &GrimeKit, half: i32, fight: u32) {
         if burning {
             continue;
         }
-        if let Some(stuff) = on_wall(cell, wall, fight) {
+        if let Some(stuff) = on_wall(cell, wall, fight).filter(|s| kit.gathers(*s)) {
             p.spawn((stone, Visibility::default())).with_child(kit.cling(stuff, seed, -wall, TALL));
         }
-        if roll(seed, 6) < 0.10 {
-            p.spawn(kit.heap(wall, c));
+        if roll(seed, 6) < DROPPED {
+            p.spawn(stones.drop(seed, wall, c));
         }
     }
 }
@@ -169,8 +185,7 @@ pub(crate) fn raise(
     wa: Option<Res<WorldAssets>>,
     mut walls: ResMut<WallKit>,
     mut grime: ResMut<GrimeKit>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut shop: Workshop,
     standing: Query<(Entity, &Arena)>,
     motes: Query<Entity, With<Mote>>,
 ) {
@@ -182,11 +197,11 @@ pub(crate) fn raise(
     };
     let half = half_width(ranks(false).max(ranks(true)));
     // It never shrinks as the dead leave it.
-    let fits = |a: &Arena| a.theme == scene.theme && a.fight == fight && a.half >= half;
+    let fits = |a: &Arena| a.theme == scene.built_as() && a.fight == fight && a.half >= half;
     if now.map(|(_, a)| fits(a)) == wanted.as_ref().map(|_| true) {
         return;
     }
-    let retheme = now.is_none_or(|(_, a)| a.theme != scene.theme);
+    let retheme = now.is_none_or(|(_, a)| a.theme != scene.built_as());
     for (e, _) in &standing {
         commands.entity(e).despawn();
     }
@@ -196,21 +211,30 @@ pub(crate) fn raise(
         }
     }
     let Some(wa) = wanted else { return };
-    walls.wear(&scene.theme, &wa, &mut meshes, &mut mats);
-    grime.wear(&scene.theme, &wa, &mut meshes, &mut mats);
+    walls.build(scene.built_as(), &wa, &mut shop);
+    grime.wear(scene.built_as(), &wa, &mut shop.meshes, &mut shop.mats);
     if retheme {
-        delve_air::fill(&mut commands, &scene.theme, &mut meshes, &mut mats);
+        delve_air::fill(&mut commands, scene.built_as(), &mut shop.meshes, &mut shop.mats);
     }
     commands
         .spawn((
-            Arena { theme: scene.theme.clone(), fight, half },
-            Mesh3d(meshes.add(room(half))),
+            Arena { theme: scene.built_as().to_string(), fight, half },
+            Mesh3d(shop.meshes.add(rock(half))),
             MeshMaterial3d(walls.face()),
             Transform::default(),
             Visibility::default(),
             NotShadowCaster,
         ))
         .with_children(|p| {
+            for (cell, low) in wall_cells(half) {
+                let seed = key(cell, fight, 7) / 7;
+                let at = Transform::from_xyz(cell.x as f32 + 0.5, 0.0, cell.y as f32 + 0.5);
+                p.spawn((if low { walls.low_wall(seed) } else { walls.room_wall(seed) }, at));
+            }
+            for (cell, out, what) in along_them(&walls, half, fight) {
+                let at = Transform::from_xyz(cell.x as f32 + 0.5, 0.0, cell.y as f32 + 0.5);
+                p.spawn((at, Visibility::default())).with_children(|p| walls.furnish(p, what, out, None));
+            }
             for (i, (at, out)) in torches(half).into_iter().enumerate() {
                 let phase = roll(fight, i as u32);
                 let mut torch = p.spawn((
@@ -218,11 +242,11 @@ pub(crate) fn raise(
                     Transform::from_translation(at),
                     Visibility::default(),
                 ));
-                torch.with_children(|p| crate::delve_walls::bracket_and_flame(p, &walls, &wa));
+                torch.with_children(|p| crate::delve_walls::lamp_and_flames(p, &walls, &wa, out));
                 if i < TORCH_LIGHTS {
                     torch.with_child((
                         PointLight {
-                            color: walls.flame_color(),
+                            color: walls.lamplight(),
                             intensity: TORCH_POWER,
                             range: TORCH_RANGE,
                             shadow_maps_enabled: false,
@@ -233,7 +257,7 @@ pub(crate) fn raise(
                     ));
                 }
             }
-            litter(p, &grime, half, fight);
+            litter(p, &grime, &walls, half, fight);
         });
 }
 
@@ -260,7 +284,7 @@ pub(crate) fn live(
         for &c in children {
             if let Ok(mut light) = lights.get_mut(c) {
                 light.intensity = TORCH_POWER * flicker(t, torch.phase);
-                fires.push(tf.translation);
+                fires.extend(kit.burns().then_some(tf.translation));
             } else if let (true, Ok(mut m)) = (turn, flames.get_mut(c)) {
                 m.0 = kit.flame(frame);
             }
@@ -295,21 +319,12 @@ mod tests {
     }
 
     #[test]
-    fn every_face_looks_at_the_camera_side_it_should() {
-        let mesh = room(HALF);
-        let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
-            panic!("no positions")
-        };
-        let Some(bevy::mesh::VertexAttributeValues::Float32x3(nor)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else {
-            panic!("no normals")
-        };
-        let middle = Vec3::new(0.0, 1.0, 0.0);
-        for (p, n) in pos.chunks(4).zip(nor.chunks(4)) {
-            let c = p.iter().map(|v| Vec3::from(*v)).sum::<Vec3>() / 4.0;
-            let n = Vec3::from(n[0]);
-            let end = c.z == FRONT as f32 + 1.0;
-            assert!(if n.y != 0.0 { n.y > 0.99 } else if end { n.z > 0.99 } else { n.dot(middle - c) > 0.0 }, "{c} faces {n}");
+    fn its_walls_close_round_the_floor() {
+        let cells: std::collections::HashSet<IVec2> = wall_cells(HALF).map(|c| c.0).collect();
+        for (cell, wall) in along_the_walls(HALF) {
+            assert!(!cells.contains(&cell) && cells.contains(&(cell + wall)), "{cell}");
         }
+        assert_eq!(cells.len() as i32, 2 * (2 * HALF + 2) + 2 * (FRONT - BACK), "none twice");
     }
 
     #[test]

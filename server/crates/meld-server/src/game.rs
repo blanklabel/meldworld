@@ -1475,6 +1475,12 @@ fn stair_ask(def: &meld_dungeon_content::DungeonDef, next: usize) -> ww::StairAs
     ww::StairAsk { number: place_on_wire(def, next).0, levels: (low, high), boss, last_stand: def.last_stand(next) }
 }
 
+/// What kind of place `grid` is built as. The levels of one floor are all of a kind.
+fn look_on_wire(def: &meld_dungeon_content::DungeonDef, grid: usize, seed: u64) -> &'static str {
+    let biomes = (0..def.grids.len().min(grid + 1)).filter(|g| !def.grids[*g].continues).map(|g| def.floor_biome(g));
+    meld_proto::looks::look_after(biomes, seed).map_or("", |l| l.key)
+}
+
 fn out_msg<M: Message>(player_id: &str, m: &M) -> Outgoing {
     Outgoing {
         player_id: player_id.to_string(),
@@ -5139,6 +5145,7 @@ impl WorldActor {
         let dungeon = self.dungeon_of(pid).and_then(|(key, _)| self.dungeons.get(&key));
         let delve = dungeon.is_some_and(|d| d.def().delve);
         let (number, level, levels) = dungeon.map_or((0, 0, 0), |d| place_on_wire(d.def(), desired.1));
+        let look = dungeon.filter(|d| d.def().delve).map_or("", |d| look_on_wire(d.def(), desired.1, d.descent_seed));
         Some(out_msg(
             pid,
             &ww::DungeonScene {
@@ -5151,6 +5158,7 @@ impl WorldActor {
                 number,
                 level,
                 levels,
+                look: look.to_string(),
             },
         ))
     }
@@ -22410,6 +22418,9 @@ grid = """
         let scene = w.dungeon_scene_delta("p1").expect("a scene");
         let scene: ww::DungeonScene = serde_json::from_str(scene.payload.get()).expect("scene");
         assert_eq!((scene.number, scene.level, scene.levels), (1, 2, 2));
+        let def = w.dungeons[&key].def();
+        assert_eq!(scene.look, look_on_wire(def, 0, 0), "every level of a floor is the same place");
+        assert!(meld_proto::looks::looks_of(&scene.theme).any(|l| l.key == scene.look), "{}", scene.look);
     }
 
     #[test]

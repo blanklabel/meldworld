@@ -617,7 +617,7 @@ fn pass_words(d: &Descent) -> (String, &'static str) {
         // persisted seed until the restore path started narrating, and it is still what the
         // first instant of any dive looks like.
         "" => (
-            "the threshold is opening".into(),
+            "the way is opening".into(),
             "a world already drawn is entered without a word — only a new one has passes to name",
         ),
         other => (other.to_string(), "the world is being drawn"),
@@ -654,12 +654,17 @@ fn biome_words(key: &str) -> String {
         .join(" ")
 }
 
+/// The name of where a dive is going.
+fn bound_for(delve: Option<&str>) -> &'static str {
+    delve.and_then(meld_proto::delves::by_key).map_or("The Shifting Lands", |d| d.name)
+}
+
 /// **THE WORLD IS BEING MADE, AND THE PLAYER SHOULD SEE THAT.**
 ///
 /// Between the dive and `run.started` the server builds an entire world: the maze is decided,
 /// its ranges raised, its rivers walked downhill, its guaranteed route routed. That is the most
 /// expensive thing this game does. The player used to wait through it in the city, looking at a
-/// one-line status string in the bottom strip — *"stepping through The Threshold…"* — which
+/// one-line status string in the bottom strip — *"stepping through the gate…"* — which
 /// does not read as work happening. It reads as a hang.
 ///
 /// ⚠️ **THE READOUT IS HONEST, WHICH IS THE WHOLE POINT — AND NOW IT CAN AFFORD TO SAY MORE.**
@@ -676,7 +681,7 @@ fn biome_words(key: &str) -> String {
 ///
 /// **Reported at 3.4-4.2 s in release for the initial chain**, and several times that when the
 /// route does not hold — this is not a flash the player never sees.
-pub(crate) fn descending_ui(mut commands: Commands, mut descent: ResMut<Descent>) {
+pub(crate) fn descending_ui(mut commands: Commands, session: Res<crate::Session>, mut descent: ResMut<Descent>) {
     // A previous dive's last pass is not this one's first. Forget it, or a re-dive opens on
     // "the way out is walked" for a world nobody is drawing.
     *descent = match crate::flags::descend_stage_flag() {
@@ -711,7 +716,7 @@ pub(crate) fn descending_ui(mut commands: Commands, mut descent: ResMut<Descent>
             BackgroundColor(Color::srgb(0.045, 0.03, 0.045)),
         ))
         .with_children(|p| {
-            p.spawn(glass::text("The Threshold", 44.0, glass::TITLE));
+            p.spawn(glass::text(bound_for(session.delve), 44.0, glass::TITLE));
             // The pass the server is on, and one clause on what that pass does. Not invented
             // steps: `meld_world::GenStage` reports the real ones, in the order they run.
             p.spawn((
@@ -1410,6 +1415,14 @@ pub(crate) fn ended_buttons(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_wait_is_named_after_where_you_are_going() {
+        for d in meld_proto::delves::DELVES {
+            assert_eq!(super::bound_for(Some(d.key)), d.name);
+        }
+        assert_eq!(super::bound_for(None), crate::city::CITY_DISTRICTS[0].label);
+    }
+
     /// **EVERY PASS THE SERVER CAN REPORT HAS WORDS ON THIS SIDE.** `pass_words` falls back
     /// to printing the bare key, so a step nobody wrote a line for does not fail — it just
     /// puts `section` on screen where a sentence should be, which is this repo's oldest

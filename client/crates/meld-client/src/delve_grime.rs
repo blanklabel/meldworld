@@ -8,7 +8,8 @@ use bevy::prelude::*;
 
 use crate::delve_air::roll;
 use crate::delve_fog::FogOfWar;
-use crate::delve_walls::{look_of, torch_side, DelveWall, TALL};
+use crate::delve_looks::resolve;
+use crate::delve_walls::{look_of, torch_side, DelveWall, WallKit, TALL};
 use crate::world_render::{DungeonSceneRes, WorldAssets};
 
 pub(crate) const VARIANTS: usize = 3;
@@ -19,42 +20,37 @@ pub(crate) enum Stuff {
     Crack,
     Stain,
     Bones,
-    /// Climbing from the foot of a wall: moss, frost, sand, soot.
-    Creep,
-    /// Something running through the stone.
-    Vein,
     Chain,
 }
 
 /// In the order of [`Stuff`], as `make_delve_grime.py` names them.
-pub(crate) const PICTURES: [&str; 7] = ["web", "crack", "stain", "bones", "creep", "vein", "chain"];
+pub(crate) const PICTURES: [&str; 5] = ["web", "crack", "stain", "bones", "chain"];
 
+/// What gathers in a look besides what is on its own sheet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Dirt {
-    growth: Stuff,
-    color: [f32; 3],
-    /// How brightly the growth shines of itself.
-    glow: f32,
-    stain: [f32; 3],
+    webs: bool,
+    chains: bool,
+    /// Whether its floor cracks.
+    cracks: bool,
+    /// What is spilled in it, if anything is.
+    spilled: Option<[f32; 3]>,
 }
 
-/// `None` for a name that is not a biome.
-fn authored(theme: &str) -> Option<Dirt> {
-    use Stuff::{Creep, Vein};
-    let (growth, color, glow, stain) = match theme {
-        "field" | "forest" => (Creep, [0.34, 0.60, 0.20], 0.0, [0.16, 0.22, 0.10]),
-        "desert" => (Creep, [0.90, 0.72, 0.42], 0.0, [0.30, 0.21, 0.11]),
-        "ashfall" => (Vein, [1.0, 0.30, 0.06], 4.0, [0.10, 0.08, 0.08]),
-        "tundra" => (Creep, [0.88, 0.96, 1.0], 0.0, [0.30, 0.42, 0.54]),
-        "mire" => (Creep, [0.38, 0.52, 0.16], 0.0, [0.12, 0.18, 0.08]),
-        "amber_wood" => (Vein, [1.0, 0.60, 0.12], 1.6, [0.40, 0.22, 0.06]),
-        "seized_engine" => (Vein, [0.24, 0.80, 1.0], 3.0, [0.08, 0.08, 0.09]),
-        "nestiphian_cradle" => (Vein, [0.95, 0.24, 0.72], 1.8, [0.36, 0.10, 0.30]),
-        "hearth_plains" => (Creep, [0.12, 0.09, 0.09], 0.0, [0.26, 0.10, 0.07]),
-        "seraphic_oubliette" => (Vein, [1.0, 0.86, 0.42], 2.2, [0.24, 0.20, 0.12]),
+/// By the look a floor is built as, or a biome, which is the first of its looks.
+fn authored(name: &str) -> Option<Dirt> {
+    let (webs, chains, cracks, spilled) = match resolve(name)? {
+        "overgrown_ruin" | "buried_tomb" => (true, false, true, None),
+        "swamp" | "hollow_tree" => (true, false, false, None),
+        "drowned_temple" | "lava_cave" => (false, false, true, None),
+        "ice_cave" => (false, false, false, None),
+        "machine_works" => (false, true, false, Some([0.05, 0.05, 0.06])),
+        "bone_hive" => (true, false, false, Some([0.30, 0.12, 0.05])),
+        "velvet_hall" => (true, false, false, Some([0.24, 0.01, 0.03])),
+        "panopticon" => (false, true, true, None),
         _ => return None,
     };
-    Some(Dirt { growth, color, glow, stain })
+    Some(Dirt { webs, chains, cracks, spilled })
 }
 
 pub(crate) fn key(cell: IVec2, floor: u32, pick: u32) -> u32 {
@@ -92,8 +88,7 @@ fn webbed(cell: IVec2, wall: IVec2, floor: u32, solid: impl Fn(IVec2) -> bool) -
 pub(crate) fn on_wall(cell: IVec2, wall: IVec2, floor: u32) -> Option<Stuff> {
     let pick = 30 + (wall.x + 1) as u32 * 3 + (wall.y + 1) as u32;
     match roll(key(cell, floor, pick), 0) {
-        r if r < 0.30 => Some(Stuff::Creep),
-        r if r < 0.36 => Some(Stuff::Chain),
+        r if r < 0.14 => Some(Stuff::Chain),
         _ => None,
     }
 }
@@ -119,7 +114,7 @@ pub(crate) struct Swept {
 #[derive(Resource, Default)]
 pub(crate) struct GrimeKit {
     theme: Option<String>,
-    growth: Option<Stuff>,
+    dirt: Option<Dirt>,
     quad: Handle<Mesh>,
     flat: Handle<Mesh>,
     rubble: Handle<Mesh>,
@@ -155,6 +150,17 @@ impl GrimeKit {
         (self.rubble.clone(), self.stone.clone())
     }
 
+    /// Whether any of it gathers in this look.
+    pub(crate) fn gathers(&self, stuff: Stuff) -> bool {
+        self.dirt.is_none_or(|d| match stuff {
+            Stuff::Web => d.webs,
+            Stuff::Chain => d.chains,
+            Stuff::Crack => d.cracks,
+            Stuff::Stain => d.spilled.is_some(),
+            Stuff::Bones => true,
+        })
+    }
+
     fn picture(&self, stuff: Stuff, seed: u32) -> MeshMaterial3d<StandardMaterial> {
         MeshMaterial3d(self.mats[stuff as usize][variant(seed)].clone())
     }
@@ -179,21 +185,8 @@ impl GrimeKit {
 
     /// On a wall `tall` high, from the middle of its cell.
     pub(crate) fn cling(&self, stuff: Stuff, seed: u32, out: IVec2, tall: f32) -> Look {
-        let stuff = if stuff == Stuff::Creep { self.growth.unwrap_or(stuff) } else { stuff };
-        let (up, size) = match stuff {
-            Stuff::Vein => (0.75, 1.5),
-            Stuff::Chain => (tall - 0.6, 1.0),
-            _ => (0.5, 1.0),
-        };
-        let place = hang(out, Vec3::ZERO, up, size, roll(seed, 5) > 0.5);
+        let place = hang(out, Vec3::ZERO, tall - 0.6, 1.0, roll(seed, 5) > 0.5);
         (Mesh3d(self.quad.clone()), self.picture(stuff, seed), place, NotShadowCaster)
-    }
-
-    /// Fallen from the wall that stands `wall` of the cell round `mid`.
-    pub(crate) fn heap(&self, wall: IVec2, mid: Vec3) -> (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform) {
-        let n = Vec3::new(wall.x as f32, 0.0, wall.y as f32);
-        let tf = Transform::from_translation(mid + n * 0.28).with_rotation(Quat::from_rotation_y((-n.x).atan2(-n.z)));
-        (Mesh3d(self.rubble.clone()), MeshMaterial3d(self.stone.clone()), tf)
     }
 
     pub(crate) fn wear(&mut self, theme: &str, wa: &WorldAssets, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
@@ -201,7 +194,7 @@ impl GrimeKit {
             return;
         }
         self.theme = Some(theme.to_string());
-        self.growth = authored(theme).map(|d| d.growth);
+        self.dirt = authored(theme);
         if self.mats.is_empty() {
             self.quad = meshes.add(Rectangle::new(1.0, 1.0));
             self.flat = meshes.add(Plane3d::default().mesh().size(1.0, 1.0));
@@ -215,26 +208,20 @@ impl GrimeKit {
             perceptual_roughness: 1.0,
             ..default()
         });
-        let dirt = authored(theme);
+        let stain = self.dirt.and_then(|d| d.spilled).map_or(stone * 0.6, Vec3::from);
         self.mats = (0..PICTURES.len())
             .map(|i| {
-                let growing = i == Stuff::Creep as usize || i == Stuff::Vein as usize;
-                let (color, glow) = match dirt {
-                    Some(d) if growing => (Vec3::from(d.color), d.glow),
-                    Some(d) if i == Stuff::Stain as usize => (Vec3::from(d.stain), 0.0),
-                    _ if i == Stuff::Web as usize => (Vec3::splat(0.86), 0.0),
-                    _ if i == Stuff::Bones as usize => (Vec3::new(0.86, 0.80, 0.66), 0.0),
-                    _ if i == Stuff::Chain as usize => (Vec3::new(0.34, 0.30, 0.29), 0.0),
-                    _ => (stone * 0.6, 0.0),
+                let color = match i {
+                    _ if i == Stuff::Stain as usize => stain,
+                    _ if i == Stuff::Web as usize => Vec3::splat(0.86),
+                    _ if i == Stuff::Bones as usize => Vec3::new(0.86, 0.80, 0.66),
+                    _ if i == Stuff::Chain as usize => Vec3::new(0.34, 0.30, 0.29),
+                    _ => stone * 0.5,
                 };
                 std::array::from_fn(|v| {
-                    let picture = wa.grime[i][v].clone();
-                    let lit = color * glow;
                     mats.add(StandardMaterial {
                         base_color: Color::linear_rgb(color.x, color.y, color.z),
-                        base_color_texture: Some(picture.clone()),
-                        emissive: LinearRgba::rgb(lit.x, lit.y, lit.z),
-                        emissive_texture: Some(picture),
+                        base_color_texture: Some(wa.grime[i][v].clone()),
                         alpha_mode: AlphaMode::Mask(0.5),
                         perceptual_roughness: 1.0,
                         cull_mode: None,
@@ -251,13 +238,15 @@ impl GrimeKit {
 fn hang(out: IVec2, along: Vec3, up: f32, size: f32, flip: bool) -> Transform {
     let n = Vec3::new(out.x as f32, 0.0, out.y as f32);
     Transform {
-        translation: n * 0.51 + along + Vec3::Y * up,
+        translation: n * 0.56 + along + Vec3::Y * up,
         rotation: Quat::from_rotation_y(n.x.atan2(n.z)),
         scale: Vec3::new(if flip { -size } else { size }, size, 1.0),
     }
 }
 
 const WEB: f32 = 1.3;
+/// The share of cells by a wall that have something of the look's own lying in them.
+pub(crate) const DROPPED: f32 = 0.17;
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn litter(
@@ -267,7 +256,7 @@ pub(crate) fn litter(
     wa: Option<Res<WorldAssets>>,
     time: Res<Time>,
     mut swept: Local<Swept>,
-    mut kit: ResMut<GrimeKit>,
+    (mut kit, stones): (ResMut<GrimeKit>, Res<WallKit>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     walls: Query<(Entity, &DelveWall)>,
@@ -282,12 +271,12 @@ pub(crate) fn litter(
         swept.done.clear();
         return;
     };
-    let here = (scene.theme.clone(), scene.floor);
+    let here = (scene.built_as().to_string(), scene.floor);
     if swept.at.as_ref() != Some(&here) {
         for e in &floors {
             commands.entity(e).despawn();
         }
-        kit.wear(&scene.theme, &wa, &mut meshes, &mut mats);
+        kit.wear(scene.built_as(), &wa, &mut meshes, &mut mats);
         swept.at = Some(here);
         swept.done.clear();
         return;
@@ -322,7 +311,7 @@ pub(crate) fn litter(
         swept.done.insert(cell);
         let seed = key(cell, scene.floor, 2);
         let mid = Vec3::new(cell.x as f32 + 0.5, 0.0, cell.y as f32 + 0.5);
-        if let Some(stuff) = on_floor(cell, scene.floor) {
+        if let Some(stuff) = on_floor(cell, scene.floor).filter(|s| kit.gathers(*s)) {
             commands.spawn((FloorGrime, kit.lay(stuff, seed, mid + Vec3::Y * 0.03)));
         }
         for wall in around {
@@ -330,14 +319,14 @@ pub(crate) fn litter(
             let seed = key(cell, scene.floor, 50 + (wall.x + 1) as u32 * 3 + (wall.y + 1) as u32);
             let out = -wall;
             let hang_on = || Hung { cell, wall: Some(entity) };
-            if let Some(along) = webbed(cell, wall, scene.floor, solid) {
+            if let Some(along) = webbed(cell, wall, scene.floor, solid).filter(|_| kit.gathers(Stuff::Web)) {
                 commands.entity(entity).with_child((hang_on(), kit.web(seed, out, along, TALL), Visibility::Hidden));
             } else if torch_side(cell + wall, open) != Some(out) {
-                if let Some(stuff) = on_wall(cell, wall, scene.floor) {
+                if let Some(stuff) = on_wall(cell, wall, scene.floor).filter(|s| kit.gathers(*s)) {
                     commands.entity(entity).with_child((hang_on(), kit.cling(stuff, seed, out, TALL), Visibility::Hidden));
                 }
-                if roll(seed, 6) < 0.07 {
-                    commands.spawn((FloorGrime, Hung { cell, wall: None }, kit.heap(wall, mid), Visibility::Hidden));
+                if roll(seed, 6) < DROPPED {
+                    commands.spawn((FloorGrime, Hung { cell, wall: None }, stones.drop(seed, wall, mid), Visibility::Hidden));
                 }
             }
         }
@@ -349,15 +338,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_biome_gathers_its_own_dirt() {
-        let mut seen: Vec<(&str, Dirt)> = Vec::new();
-        for b in meld_proto::regions::BIOMES {
-            let dirt = authored(b).unwrap_or_else(|| panic!("{b} is swept clean"));
-            for (other, d) in &seen {
-                let twins = [b, *other].iter().all(|n| ["field", "forest"].contains(n));
-                assert!(twins || *d != dirt, "{b} and {other} share their dirt");
-            }
-            seen.push((b, dirt));
+    fn every_look_gathers_something() {
+        for l in meld_proto::looks::LOOKS {
+            assert!(authored(l.key).is_some(), "{} is swept clean", l.key);
         }
     }
 

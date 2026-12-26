@@ -213,9 +213,14 @@ pub(crate) fn battle_mockup_flag() -> bool {
     std::env::var("MELD_BATTLE").is_ok()
 }
 
-/// `MELD_ARENA=<theme>`: the battle mockup is fought in a delve of that theme.
+/// `MELD_ARENA=<biome or look>`: the battle mockup is fought in a delve of that kind.
 pub(crate) fn arena_flag() -> Option<String> {
     std::env::var("MELD_ARENA").ok().filter(|t| !t.is_empty())
+}
+
+/// `MELD_LOOK=<key of meld_proto::looks>`: every delve floor is drawn as that.
+pub(crate) fn look_flag() -> Option<String> {
+    std::env::var("MELD_LOOK").ok().filter(|l| meld_proto::looks::look(l).is_some())
 }
 
 /// `MELD_ROOM=<key of meld_proto::rooms>[:<seconds>]`: the battle mockup is fought in that room,

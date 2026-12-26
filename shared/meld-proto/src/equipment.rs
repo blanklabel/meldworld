@@ -268,6 +268,15 @@ pub fn weapon_families(class: CharacterClass) -> &'static [ItemFamily] {
     }
 }
 
+/// What a class holds before it finds anything: the starting kit is one unlabelled weapon
+/// for everybody. A Hunter starts on the sword they are drawn with, not the bow they can find.
+pub fn starter_weapon(class: CharacterClass) -> Option<ItemFamily> {
+    if class == CharacterClass::Hunter {
+        return Some(ItemFamily::Sword);
+    }
+    families_for_slot(class, "main_hand").first().copied()
+}
+
 /// The armor weights a class may wear.
 pub fn armor_weights(class: CharacterClass) -> &'static [ArmorWeight] {
     match class {
@@ -974,6 +983,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn every_class_starts_with_a_weapon_of_its_own() {
+        for key in crate::skills::all_classes() {
+            let class = class_from_key(&key).unwrap();
+            let held = starter_weapon(class).unwrap_or_else(|| panic!("{key} starts with nothing"));
+            assert!(allows_family(class, held) && held.fits_slot("main_hand"), "{key} cannot hold a {held:?}");
+            assert!(!held.reaches_past_the_front() && !held.sweeps_a_rank(), "{key} starts with a weapon worth finding");
+        }
+    }
 
     #[test]
     fn a_weapon_is_called_what_it_is() {

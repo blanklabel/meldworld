@@ -1416,6 +1416,7 @@ mod report_cost_tests {
             worn: vec![("Kestrel".to_string(), 30, Vec::new())],
             elapsed: 0.0,
             gate_return: false,
+            boss: false,
         });
         assert!(
             lines.iter().any(|l| l.contains("Kestrel") && l.contains("30") && l.is_ascii()),
@@ -1440,6 +1441,7 @@ mod report_cost_tests {
             worn: vec![("Kestrel".to_string(), 30, Vec::new())],
             elapsed: 4.0,
             gate_return: true,
+            boss: false,
         };
         card.raise("TREASURE!", None, 12, vec![], vec![]);
         assert!(card.worn.is_empty(), "the chest inherited the last fight's bill");
@@ -1463,6 +1465,7 @@ mod report_cost_tests {
             worn: vec![],
             elapsed: 0.0,
             gate_return: false,
+            boss: false,
         });
         assert!(
             !lines.iter().any(|l| l.contains("kit worn")),
@@ -1507,6 +1510,7 @@ mod the_fight_finishes_on_its_own_screen {
             // Already past its life, so the first frame dismisses it.
             elapsed: LOOT_REPORT_DURATION + 1.0,
             gate_return: gate,
+            boss: false,
         }
     }
 

@@ -65,6 +65,9 @@ mod delve_arena; // DG-54: the room a fight in a delve happens in
 mod light_beams; // DG-61: rays round torches, and shafts through cracks overhead
 mod living_light; // DG-61: lamps that waver, and creatures that light themselves
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
+mod delve_build; // DG-76: solid shapes cut from a tile sheet
+mod delve_looks; // DG-76: what each kind of delve floor is built from
+mod delve_floor; // DG-76: a delve's floor, and the water or lava on it
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
@@ -72,7 +75,7 @@ mod delve_fog; // fog of war over a delve floor: black, remembered, in sight
 mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
 mod minimap; // the corner map's GROUND: a bevy_ecs_tilemap grid rendered to a texture
 mod mocks; // offline screenshot/demo seeds
-mod music; // one looping background track per screen (assets/music/*.mp3)
+mod music; // one looping background track per screen (assets/music/*.ogg)
 mod sound; // what makes a sound and which one: the server's news, the menus, the walk
 mod volume; // music / effects / interface volumes, the menu's Sound column
 mod netglue; // server messages → state, demo driver, despawn + font install
@@ -88,6 +91,7 @@ mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
 mod trapped_room;
+mod trees; // the trees of Last City, in the same grain as its buildings
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
 mod turn_preview; // what the blow being aimed, and the ones being wound up, will do to it
@@ -416,7 +420,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
-        .add_plugins((soft_focus::plugin, living_light::plugin, light_beams::plugin))
+        .add_plugins((soft_focus::plugin, living_light::plugin, light_beams::plugin, delve_floor::plugin))
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -610,6 +614,7 @@ fn main() {
                 city_hud,
                 city_scene,
                 town::raise,
+                trees::raise,
                 despawn::<BattleActor>,
                 despawn::<WorldEntity>,
                 despawn::<PartyFollower>,
@@ -658,7 +663,7 @@ fn main() {
                 (heat_input, update_heat_bar),
                 (city_action_buttons, city::open_town_gear, menu::keep_town_party.after(city::seed_party_from_account)),
                 render_city,
-                town::live,
+                (town::live, trees::live),
                 hd2d::animate_chars,
                 hd2d::place_billboards,
                 hd2d::billboard.in_set(hd2d::BillboardSet),
@@ -746,6 +751,7 @@ fn main() {
                     despawn::<delve_walls::TorchLight>,
                     despawn::<delve_air::Mote>,
                     despawn::<delve_grime::FloorGrime>,
+                    despawn::<delve_floor::Ground3d>,
                     despawn::<trapped_room::Rigged>,
                     despawn::<floor_fall::Masonry>,
                 ),
@@ -955,6 +961,7 @@ fn main() {
                     (
                         delve_fog::draw,
                         delve_walls::raise_walls,
+                        delve_walls::mind_pieces,
                         delve_walls::burn_torches,
                         delve_air::drift_motes,
                         delve_grime::litter,
@@ -1039,6 +1046,7 @@ fn main() {
                 (
                     despawn::<BattleScene>,
                     despawn::<delve_arena::Arena>,
+                    despawn::<delve_floor::Ground3d>,
                     despawn::<delve_air::Mote>,
                     despawn::<floor_fall::Masonry>,
                     despawn::<trapped_room::Rigged>,
@@ -1140,6 +1148,7 @@ fn main() {
                 .after(battle_camera)
                 .run_if(in_state(Screen::Battle)),
         )
+        .add_systems(Update, delve_walls::turn_wheels)
         .add_systems(
             Update,
             floor_fall::bring_down
@@ -1363,14 +1372,14 @@ enum Screen {
     Join,
     /// The Last City — the persistent hub city. Post-auth home and the return target
     /// after every run: spend chits, read the Vault, and step through The
-    /// Threshold to dive again. Closes the extract-or-die loop (see docs/proposals/last-city.md).
+    /// gate to dive again. Closes the extract-or-die loop (see docs/proposals/last-city.md).
     City,
     /// Co-op lobby: create/join by code, ready up, host starts the shared dive.
     Lobby,
     /// **The world is being made.** Between pressing the dive and `run.started` landing, the
     /// server generates an entire world — the maze, its ranges, its rivers, the guaranteed
     /// route — and the player used to sit in the city looking at a one-line status string
-    /// ("stepping through The Threshold…") with no sign that anything was happening. A wait
+    /// ("stepping through the gate…") with no sign that anything was happening. A wait
     /// nobody explains reads as a hang, and this one is the game doing its most expensive
     /// work.
     Descending,
@@ -1426,6 +1435,8 @@ struct Session {
     password: String,
     connecting: bool,
     entered: bool,
+    /// The delve being entered, or none for the world.
+    delve: Option<&'static str>,
     channeling: bool,
     /// Whether the running channel is an EXTRACTION rather than a harvest. The method only
     /// ever survived as a status string ("extracting..." / "gathering..."), and deciding
@@ -1467,6 +1478,7 @@ impl Default for Session {
             password: String::new(),
             connecting: false,
             entered: false,
+            delve: None,
             channeling: false,
             channel_fill_ms: 0,
             extracting: false,
@@ -2129,6 +2141,10 @@ fn order_side(kind: QueuedKind) -> Option<Side> {
 }
 
 impl BattleData {
+    fn had_a_boss(&self) -> bool {
+        self.combatants.iter().any(|c| !c.is_player && c.statuses.iter().any(|s| s.starts_with("boss:")))
+    }
+
     /// The hero's (persistent) name, falling back to its party-order label.
     fn hero_label(&self, id: &str) -> String {
         if let Some(c) = self.view(id) {
@@ -2945,6 +2961,8 @@ struct LootReport {
     /// fight belongs on the screen the fight happened on, not on top of a world you
     /// are already walking around in.
     gate_return: bool,
+    /// The fight had a named boss in it, which earns the bigger victory theme (`music.rs`).
+    boss: bool,
 }
 
 impl LootReport {
@@ -2974,6 +2992,7 @@ impl LootReport {
             worn: Vec::new(),
             elapsed: 0.0,
             gate_return: false,
+            boss: false,
         };
     }
 }

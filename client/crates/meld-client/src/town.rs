@@ -899,16 +899,6 @@ fn beds() -> impl Iterator<Item = Block> {
     [[-9.0, -5.0, 15.0, 18.0], [5.0, 9.0, 15.0, 18.0], [-6.5, -4.5, -10.0, -7.0], [4.5, 6.5, -10.0, -7.0]].into_iter()
 }
 
-/// Where a tree stands, which it is, and how tall.
-const TREES: &[(f32, f32, usize, f32)] = &[
-    (-7.8, 16.4, 0, 4.6),
-    (-6.0, 16.8, 2, 3.8),
-    (6.2, 16.6, 1, 4.4),
-    (8.0, 16.3, 3, 4.0),
-    (-5.5, -8.5, 3, 4.0),
-    (5.5, -8.5, 0, 4.2),
-];
-
 fn in_block(p: Vec2, [x0, x1, z0, z1]: Block, more: f32) -> bool {
     p.x > x0 - more && p.x < x1 + more && p.y > z0 - more && p.y < z1 + more
 }
@@ -1070,17 +1060,6 @@ pub(crate) fn raise(
                 bevy::light::NotShadowCaster,
             ));
         }
-    }
-    for &(x, z, which, h) in TREES {
-        let tex = assets.load(format!("props/obstacle_amber_tree_{}.png", which + 1));
-        commands
-            .spawn((crate::CityScene, Transform::from_xyz(x, city_ground_height(x, z) + 0.1, z), Visibility::default()))
-            .with_child((
-                Mesh3d(wa.sprite_quad.clone()),
-                MeshMaterial3d(mats.add(hd2d::sprite_material(Color::srgb(0.95, 0.92, 0.88), tex))),
-                Transform::from_xyz(0.0, h * 0.5, 0.0).with_scale(Vec3::splat(h / 2.2)),
-                hd2d::Billboard,
-            ));
     }
     delve_air::fill(&mut commands, AIR, &mut meshes, &mut mats);
     if let Some(t) = fresh {

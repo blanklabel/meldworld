@@ -4213,8 +4213,9 @@ fn dress(b: &mut GearBonus, piece: VaultPiece, hero_class: Option<&str>) {
     if !piece.armor_weight.is_empty() {
         own.armor_weights.push(piece.armor_weight.to_string());
     }
-    note_weapon(&mut own, piece.slot, piece.family);
     let class = hero_class.and_then(eq::class_from_key);
+    let starter = class.and_then(eq::starter_weapon).map_or("", |f| f.wire());
+    note_weapon(&mut own, piece.slot, if piece.family.is_empty() { starter } else { piece.family });
     eq::fold_affixes(&mut own, &meld_proto::affixes::from_json(piece.affixes), class);
     eq::fold_chase_tiers(&mut own, piece.unique_key, piece.set_key);
     b.absorb(&own);
@@ -4909,6 +4910,17 @@ mod tests {
         assert_eq!(gear[0].equipped_hero_slot, Some(0));
         assert_eq!(db.equipped_gear_bonuses(p.player_id, 4, &[]).await.unwrap()[0].atk, 3);
         assert_eq!(db.get_vault(p.player_id).await.unwrap(), (0, vec![]));
+    }
+
+    /// The whole party starts on the same unlabelled weapon, and it has to fight as the one
+    /// each of them is shown holding.
+    #[tokio::test]
+    async fn the_starting_weapon_fights_as_what_its_wearer_holds() {
+        let db = mem().await;
+        let p = db.register("newcomer", &Uuid::new_v4().to_string()).await.unwrap().player_id;
+        let party = ["explorer", "rift_knight", "resonant", "hunter"].map(String::from);
+        let held: Vec<_> = db.equipped_gear_bonuses(p, 4, &party).await.unwrap().into_iter().map(|b| b.main_hand).collect();
+        assert_eq!(held, ["sword", "spear", "staff", "sword"].map(|w| Some(w.to_string())));
     }
 
     #[tokio::test]

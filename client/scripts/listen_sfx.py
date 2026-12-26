@@ -223,7 +223,7 @@ def packed(x, small):
 def scene(events, track, sounds, gains, big):
     x = check_sfx.mix(events, sounds, gains)
     x = np.concatenate([x, np.zeros(RATE)])
-    music = check_sfx.decoded(os.path.join(check_sfx.CLIENT, f"assets/music/{track}.mp3"))
+    music = check_sfx.decoded(os.path.join(check_sfx.CLIENT, f"assets/music/{track}.ogg"))
     music = np.tile(music, 1 + len(x) // len(music))[: len(x)]
     fade = np.minimum(1, np.arange(len(x))[::-1] / RATE)
     return (x + check_sfx.duck(events, sounds, big, len(x)) * music) * fade

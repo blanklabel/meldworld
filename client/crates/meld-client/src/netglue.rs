@@ -244,7 +244,7 @@ pub(crate) fn pump_net(
                 );
                 terrain.sections.insert(section.index, section);
             }
-            ServerMsg::DungeonScene { active, theme, floor, width, height, delve, place } => {
+            ServerMsg::DungeonScene { active, theme, look, floor, width, height, delve, place } => {
                 // Before the snapshot that follows is stood on the ground.
                 crate::world_render::set_ground_flat(active && delve);
                 // DG-6b: flip the client-only dungeon re-skin. Mark dirty only on a real
@@ -258,6 +258,7 @@ pub(crate) fn pump_net(
                     || dungeon_scene.delve != delve;
                 dungeon_scene.active = active;
                 dungeon_scene.theme = theme;
+                dungeon_scene.look = crate::flags::look_flag().filter(|_| delve).unwrap_or(look);
                 dungeon_scene.floor = floor;
                 dungeon_scene.width = width;
                 dungeon_scene.height = height;
@@ -294,7 +295,7 @@ pub(crate) fn pump_net(
             ServerMsg::Connected { player_id } => {
                 session.player_id = player_id;
                 // Post-auth home is the hub city (The Last City). From there the player
-                // steps through The Threshold to dive (solo or co-op). This is what
+                // steps through the gate to dive (solo or co-op). This is what
                 // makes the city the always-there base of the extract-or-die loop.
                 session.status = "arrived in The Last City".to_string();
                 net.0.send(ClientCmd::StairMode { ask: crate::delve_coach::someone_to_teach() });
@@ -360,7 +361,7 @@ pub(crate) fn pump_net(
                 // A new dive is a blank map: the previous run's walk belonged to a
                 // world that no longer exists (instances are discarded on close).
                 explored.forget();
-                // The dive can start from the City (solo, via The Threshold) or
+                // The dive can start from the City (solo, via the gate) or
                 // the Lobby (co-op).
                 lobby.in_lobby = false;
                 // …or from `Descending`, the screen that covers the wait while the server
@@ -818,6 +819,7 @@ pub(crate) fn pump_net(
                     report.xp_bonuses = xp_bonuses;
                     report.worn = worn;
                     report.gate_return = *state.get() == Screen::Battle;
+                    report.boss = battle.had_a_boss();
                 } else if outcome == "fled" {
                     // Fleeing keeps the run alive — back to the overworld, not the
                     // death screen. The server already charged the toll and mirrored

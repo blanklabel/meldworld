@@ -138,13 +138,16 @@ def pages(packets, granules, serial=1):
     return bytes(out)
 
 
-def encode(x, rate, block=1024, quality=0.5):
-    """`x` in [-1, 1], one row per channel. Higher `quality` spends more bits."""
+def encode(x, rate, block=1024, quality=0.5, loop=False, note=""):
+    """`x` in [-1, 1], one row per channel. Higher `quality` spends more bits. A `loop` decodes to
+    exactly the samples it was given, so its end meets its start; `note` is a comment in the file."""
     n, m = block, block // 2
     rangebits = m.bit_length() - 1
-    x = np.pad(np.atleast_2d(np.asarray(x, float)), ((0, 0), (m, 2 * m)))
+    x = np.atleast_2d(np.asarray(x, float))
+    length = x.shape[1]
+    x = np.pad(x, ((0, 0), (m, 2 * m)), mode="wrap" if loop else "constant")
     channels = len(x)
-    frames = (x.shape[1] - n) // m + 1
+    frames = -(-length // m) + 1 if loop else (x.shape[1] - n) // m + 1
     s = np.sin(np.pi / n * (np.arange(n) + 0.5))
     window = np.sin(np.pi / 2 * s * s)
     basis = np.cos(np.pi / m * np.outer(np.arange(n) + 0.5 + m / 2, np.arange(m) + 0.5))
@@ -239,7 +242,9 @@ def encode(x, rate, block=1024, quality=0.5):
     ident = b"\x01vorbis" + struct.pack("<IBIiii", 0, channels, rate, 0, 0, 0)
     ident += bytes([(n.bit_length() - 1) * 17, 1])
     vendor = b"meldworld make_sfx.py"
-    comment = b"\x03vorbis" + struct.pack("<I", len(vendor)) + vendor + struct.pack("<I", 0) + b"\x01"
+    said = [b"DESCRIPTION=" + note.encode()] if note else []
+    comment = b"\x03vorbis" + struct.pack("<I", len(vendor)) + vendor + struct.pack("<I", len(said))
+    comment += b"".join(struct.pack("<I", len(s)) + s for s in said) + b"\x01"
     b = Bits()
     for v in b"\x05vorbis":
         b.put(v, 8)
@@ -303,5 +308,5 @@ def encode(x, rate, block=1024, quality=0.5):
                 for e in entries:
                     books[1 + c].write(b, e)
         packets.append(b.done())
-        granules.append(i * m)
+        granules.append(min(i * m, length) if loop else i * m)
     return pages(packets, granules)
