@@ -412,7 +412,7 @@ fn draw(
     let key = glass::redraw_key(&(
         (screen.get(), chat.open, chat.edition, chat.unread),
         if chat.open { 0 } else { fresh },
-        lobby.in_lobby,
+        (lobby.in_lobby, chat.guilded),
     ));
     if drawn.single().is_ok_and(|(_, was)| was.0 == key) {
         return;
@@ -608,6 +608,11 @@ mod tests {
         c.turn_to(Channel::World, String::new());
         assert_eq!(c.channel(true), Channel::World);
         assert!(!c.rooms(false).contains(&Channel::Group));
+        c.turn_to(Channel::Guild, String::new());
+        assert_eq!((c.channel(true), c.channel(false)), (Channel::Group, Channel::Party), "no guild to talk to");
+        c.guilded = true;
+        assert_eq!(c.channel(false), Channel::Guild);
+        assert!(c.rooms(false).contains(&Channel::Guild));
     }
 
     #[test]
