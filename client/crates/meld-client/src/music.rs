@@ -2,6 +2,7 @@
 //! (`assets/music/`) map to the game's contexts by name:
 //! `party_screen` → Join/Lobby party building, `town` → The Last City,
 //! `overworld` → the open world, `dungeon_*` → a dungeon floor of that biome, `battle` → combat,
+//! `boss_*` → a fight against that named boss,
 //! `victory` and `victory_boss` → a won fight. A single
 //! [`update_music`] system swaps the audio entity only when the desired track actually
 //! changes (so Join→Lobby, both party music, doesn't restart the track).
@@ -9,12 +10,13 @@
 use bevy::audio::{AudioSinkPlayback, PlaybackMode, Volume};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use meld_proto::bosses::BOSSES;
 use meld_proto::regions::BIOMES;
 
 use crate::sfx::{Cue, Sfx};
 use crate::volume::{Knob, Volumes};
 use crate::world_render::DungeonSceneRes;
-use crate::{LevelUpQueue, LootReport, Screen};
+use crate::{BattleData, LevelUpQueue, LootReport, Screen};
 
 /// Which track a screen wants. Equality drives "should we swap?" in [`update_music`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -25,6 +27,8 @@ pub(crate) enum Track {
     /// A dungeon floor, by the biome it is built of or, for one of `OWN`, by its look.
     Dungeon(&'static str),
     Battle,
+    /// The fight against a named boss, by its key.
+    Boss(&'static str),
     Victory,
     BossVictory,
 }
@@ -38,6 +42,15 @@ impl Track {
             return Some(Track::Dungeon(own));
         }
         BIOMES.iter().find(|b| **b == theme).map(|b| Track::Dungeon(if *b == "field" { "forest" } else { b }))
+    }
+
+    /// The music of a fight, given the named boss in it.
+    fn fight(boss: Option<&str>) -> Track {
+        BOSSES.iter().find(|(key, _)| Some(*key) == boss).map_or(Track::Battle, |(key, _)| Track::Boss(key))
+    }
+
+    fn is_fight(self) -> bool {
+        matches!(self, Track::Battle | Track::Boss(_))
     }
 
     /// Music of a place, which a fight interrupts and does not end.
@@ -64,6 +77,7 @@ pub(crate) struct MusicAssets {
     overworld: Handle<AudioSource>,
     dungeons: HashMap<&'static str, Handle<AudioSource>>,
     battle: Handle<AudioSource>,
+    bosses: HashMap<&'static str, Handle<AudioSource>>,
     victory: Handle<AudioSource>,
     boss_victory: Handle<AudioSource>,
 }
@@ -76,6 +90,7 @@ impl MusicAssets {
             Track::Overworld => self.overworld.clone(),
             Track::Dungeon(b) => self.dungeons.get(b).unwrap_or(&self.overworld).clone(),
             Track::Battle => self.battle.clone(),
+            Track::Boss(key) => self.bosses.get(key).unwrap_or(&self.battle).clone(),
             Track::Victory => self.victory.clone(),
             Track::BossVictory => self.boss_victory.clone(),
         }
@@ -127,6 +142,7 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
             .map(|b| (*b, assets.load(format!("music/dungeon_{b}.ogg"))))
             .collect(),
         battle: assets.load("music/battle.ogg"),
+        bosses: BOSSES.iter().map(|(key, _)| (*key, assets.load(format!("music/boss_{key}.ogg")))).collect(),
         victory: assets.load("music/victory.ogg"),
         boss_victory: assets.load("music/victory_boss.ogg"),
     });
@@ -136,7 +152,7 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
 
 /// Pick the track for a screen. Join + Lobby (party building) share the party
 /// theme; the result screen keeps the floor's until the loop returns home.
-fn track_for(screen: &Screen, dungeon: Option<Track>, playing: Option<Track>) -> Track {
+fn track_for(screen: &Screen, dungeon: Option<Track>, fight: Track, playing: Option<Track>) -> Track {
     match screen {
         Screen::Join | Screen::Lobby => Track::Party,
         // The descent keeps the TOWN theme rather than starting the overworld's: the player
@@ -146,7 +162,7 @@ fn track_for(screen: &Screen, dungeon: Option<Track>, playing: Option<Track>) ->
         Screen::City | Screen::Descending => Track::Town,
         Screen::Overworld => dungeon.unwrap_or(Track::Overworld),
         Screen::Ended => playing.filter(|t| t.is_floor()).or(dungeon).unwrap_or(Track::Overworld),
-        Screen::Battle => Track::Battle,
+        Screen::Battle => fight,
     }
 }
 
@@ -155,6 +171,7 @@ fn track_for(screen: &Screen, dungeon: Option<Track>, playing: Option<Track>) ->
 fn choose(
     screen: &Screen,
     dungeon: Option<Track>,
+    fight: Track,
     won: Option<Track>,
     leaving: bool,
     playing: Option<Track>,
@@ -165,7 +182,7 @@ fn choose(
         (Screen::Battle, Some(won), _) => won,
         (Screen::Battle, None, Some((theme, _))) if leaving => theme,
         (Screen::Overworld, _, Some((theme, opening))) if age < opening => theme,
-        _ => track_for(screen, dungeon, playing),
+        _ => track_for(screen, dungeon, fight, playing),
     }
 }
 
@@ -176,6 +193,7 @@ pub(crate) fn update_music(
     mut commands: Commands,
     state: Res<State<Screen>>,
     next: Res<NextState<Screen>>,
+    battle: Res<BattleData>,
     report: Res<LootReport>,
     levels: Res<LevelUpQueue>,
     scene: Res<DungeonSceneRes>,
@@ -193,14 +211,14 @@ pub(crate) fn update_music(
     let leaving = !matches!(*next, NextState::Unchanged);
     let at = time.elapsed_secs();
     let dungeon = scene.active.then(|| Track::dungeon(&scene.theme, &scene.look)).flatten();
-    let want = choose(state.get(), dungeon, won, leaving, now.track, at - now.since);
+    let want = choose(state.get(), dungeon, Track::fight(battle.boss()), won, leaving, now.track, at - now.since);
     if now.track == Some(want) {
         return;
     }
     if let (Some(e), Some(was)) = (now.entity.take(), now.track) {
-        if was.opening().is_some() && want != Track::Battle {
+        if was.opening().is_some() && !want.is_fight() {
             commands.entity(e).remove::<MusicEntity>().insert(Fading(FADE));
-        } else if let (Track::Battle, true, Ok(sink)) = (want, was.is_floor(), sinks.get(e)) {
+        } else if let (true, true, Ok(sink)) = (want.is_fight(), was.is_floor(), sinks.get(e)) {
             sink.pause();
             commands.entity(e).remove::<MusicEntity>();
             now.held = Some((was, e));
@@ -214,7 +232,7 @@ pub(crate) fn update_music(
             sfx.play(Cue::Victory);
         }
     }
-    let during_a_fight = want == Track::Battle || want.opening().is_some();
+    let during_a_fight = want.is_fight() || want.opening().is_some();
     let held = if during_a_fight { None } else { now.held.take() };
     now.track = Some(want);
     now.since = at;
@@ -321,6 +339,17 @@ mod tests {
             ("dungeon_hearth_plains", 32_000, bars(64.0, 72.0)),
             ("dungeon_seraphic_oubliette", 32_000, bars(64.0, 66.0)),
             ("dungeon_drowned_temple", 32_000, bars(72.0, 84.0)),
+            ("boss_gloamhound", 32_000, bars(192.0, 190.0)),
+            ("boss_rustfang", 32_000, bars(96.0, 100.0)),
+            ("boss_choirmother", 32_000, bars(144.0, 150.0)),
+            ("boss_pyrewarden", 32_000, bars(192.0, 210.0)),
+            ("boss_sepulcher", 32_000, bars(96.0, 96.0)),
+            ("boss_hollowbishop", 32_000, bars(128.0, 120.0)),
+            ("boss_ironmaw", 32_000, bars(128.0, 126.0)),
+            ("boss_weepingcolossus", 32_000, 56.0),
+            ("boss_miredrowned", 32_000, bars(144.0, 160.0)),
+            ("boss_ashenleviathan", 32_000, bars(192.0, 150.0)),
+            ("boss_briarlord", 32_000, bars(128.0, 132.0)),
             ("victory", 32_000, bars(80.0, 138.0)),
             ("victory_boss", 32_000, bars(96.0, 138.0)),
         ];
@@ -328,6 +357,9 @@ mod tests {
         for (b, look) in BIOMES.map(|b| (b, "")).into_iter().chain(floors) {
             let Some(Track::Dungeon(b)) = Track::dungeon(b, look) else { panic!("{b} has no music") };
             assert!(tracks.iter().any(|(file, ..)| *file == format!("dungeon_{b}")), "{b}'s music is not held to its length");
+        }
+        for (key, _) in BOSSES {
+            assert!(tracks.iter().any(|(file, ..)| *file == format!("boss_{key}")), "{key} has no fight music");
         }
         std::thread::scope(|s| {
             for (file, rate, secs) in tracks {
@@ -349,18 +381,18 @@ mod tests {
 
     #[test]
     fn a_win_takes_over_from_the_fight_and_holds_while_its_results_are_up() {
-        assert_eq!(choose(&Screen::Battle, None, None, false, Some(Track::Battle), 40.0), Track::Battle);
+        assert_eq!(choose(&Screen::Battle, None, Track::Battle, None, false, Some(Track::Battle), 40.0), Track::Battle);
         for (theme, ..) in THEMES {
-            assert_eq!(choose(&Screen::Battle, None, Some(theme), false, Some(Track::Battle), 40.0), theme);
-            assert_eq!(choose(&Screen::Battle, None, Some(theme), false, Some(theme), 60.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, Track::Battle, Some(theme), false, Some(Track::Battle), 40.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, Track::Battle, Some(theme), false, Some(theme), 60.0), theme);
         }
     }
 
     #[test]
     fn the_fight_does_not_come_back_for_the_frame_between_the_results_and_the_door() {
         for (theme, ..) in THEMES {
-            assert_eq!(choose(&Screen::Battle, None, None, true, Some(theme), 4.0), theme);
-            assert_eq!(choose(&Screen::Battle, None, None, true, Some(theme), 60.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, Track::Battle, None, true, Some(theme), 4.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, Track::Battle, None, true, Some(theme), 60.0), theme);
         }
     }
 
@@ -368,11 +400,11 @@ mod tests {
     fn the_fanfare_finishes_on_the_way_out_and_then_the_floor_has_its_music_back() {
         for (theme, ..) in THEMES {
             let opening = theme.opening().unwrap();
-            assert_eq!(choose(&Screen::Overworld, None, None, false, Some(theme), opening - 0.1), theme);
-            assert_eq!(choose(&Screen::Overworld, None, None, false, Some(theme), opening), Track::Overworld);
-            assert_eq!(choose(&Screen::City, None, None, false, Some(theme), 1.0), Track::Town);
+            assert_eq!(choose(&Screen::Overworld, None, Track::Battle, None, false, Some(theme), opening - 0.1), theme);
+            assert_eq!(choose(&Screen::Overworld, None, Track::Battle, None, false, Some(theme), opening), Track::Overworld);
+            assert_eq!(choose(&Screen::City, None, Track::Battle, None, false, Some(theme), 1.0), Track::Town);
         }
-        assert_eq!(choose(&Screen::Overworld, None, None, false, Some(Track::Overworld), 1.0), Track::Overworld);
+        assert_eq!(choose(&Screen::Overworld, None, Track::Battle, None, false, Some(Track::Overworld), 1.0), Track::Overworld);
     }
 
     #[test]
@@ -385,7 +417,7 @@ mod tests {
             assert_eq!(Track::dungeon(biome, "drowned_temple"), Some(Track::Dungeon("drowned_temple")));
         }
         assert!(OWN.iter().all(|own| LOOKS.iter().any(|l| l.key == *own)));
-        let at = |screen, dungeon, playing| choose(&screen, dungeon, None, false, playing, 1.0);
+        let at = |screen, dungeon, playing| choose(&screen, dungeon, Track::Battle, None, false, playing, 1.0);
         assert_eq!(at(Screen::Overworld, mire, None), Track::Dungeon("mire"));
         assert_eq!(at(Screen::Overworld, None, mire), Track::Overworld);
         assert_eq!(at(Screen::Battle, mire, mire), Track::Battle);
@@ -397,7 +429,7 @@ mod tests {
     #[test]
     fn a_new_fight_cuts_the_last_ones_fanfare() {
         for (theme, ..) in THEMES {
-            assert_eq!(choose(&Screen::Battle, None, None, false, Some(theme), 2.0), Track::Battle);
+            assert_eq!(choose(&Screen::Battle, None, Track::Battle, None, false, Some(theme), 2.0), Track::Battle);
         }
     }
 
@@ -421,25 +453,48 @@ mod tests {
         }
     }
 
+    fn fight_with(is_player: bool, statuses: &[&str]) -> BattleData {
+        let body = |status: &&str| crate::CombatantView {
+            id: "m".into(),
+            name: "M".into(),
+            hp: 0,
+            max_hp: 60,
+            gauge: 0.0,
+            is_player,
+            player_id: None,
+            level: 5,
+            statuses: vec!["class:hunter".into(), status.to_string()],
+        };
+        BattleData { combatants: statuses.iter().map(body).collect(), ..default() }
+    }
+
     #[test]
     fn only_a_fight_against_a_named_boss_earns_the_bigger_theme() {
-        let foe = |is_player: bool, status: &str| crate::BattleData {
-            combatants: vec![crate::CombatantView {
-                id: "m".into(),
-                name: "M".into(),
-                hp: 0,
-                max_hp: 60,
-                gauge: 0.0,
-                is_player,
-                player_id: None,
-                level: 5,
-                statuses: vec![status.into()],
-            }],
-            ..default()
-        };
-        assert!(foe(false, "boss:ironmaw").had_a_boss(), "a boss counts once it is down");
-        assert!(!foe(false, "pack:leader").had_a_boss());
-        assert!(!foe(false, "boss_band:2").had_a_boss());
-        assert!(!foe(true, "boss:ironmaw").had_a_boss());
+        assert_eq!(fight_with(false, &["boss:ironmaw"]).boss(), Some("ironmaw"), "a boss counts once it is down");
+        assert_eq!(fight_with(false, &["pack:leader"]).boss(), None);
+        assert_eq!(fight_with(false, &["boss_band:2"]).boss(), None);
+        assert_eq!(fight_with(true, &["boss:ironmaw"]).boss(), None);
+    }
+
+    #[test]
+    fn a_named_boss_fights_to_its_own_music_and_nothing_else_does() {
+        for (key, _) in BOSSES {
+            let status = format!("boss:{key}");
+            let foes = fight_with(false, &["pack:minion", &status]);
+            let fight = Track::fight(foes.boss());
+            assert_eq!(fight, Track::Boss(key));
+            assert_eq!(choose(&Screen::Battle, None, fight, None, false, None, 1.0), fight);
+            assert_eq!(choose(&Screen::Battle, None, fight, Some(Track::BossVictory), false, Some(fight), 40.0), Track::BossVictory);
+            assert_eq!(choose(&Screen::Overworld, None, fight, None, false, Some(fight), 40.0), Track::Overworld);
+        }
+        assert_eq!(Track::fight(fight_with(false, &["pack:leader"]).boss()), Track::Battle);
+        assert_eq!(Track::fight(Some("somebody_new")), Track::Battle);
+    }
+
+    #[test]
+    fn several_bosses_at_once_keep_one_theme_to_the_end() {
+        let mut peers = fight_with(false, &["boss:ironmaw", "boss:sepulcher", "boss:pyrewarden"]);
+        peers.combatants[2].hp = 60;
+        assert_eq!(Track::fight(peers.boss()), Track::Boss("ironmaw"));
     }
 }
