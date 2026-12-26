@@ -24,19 +24,22 @@ struct Air {
     count: usize,
 }
 
-/// `None` for a name that is not a biome.
-fn authored(theme: &str) -> Option<Air> {
-    let (color, heat, size, rise, sway, life, count) = match theme {
-        "field" | "forest" => ([0.80, 1.0, 0.34], 3.0, 0.060, 0.06, 0.55, 5.0, 26),
-        "desert" => ([0.95, 0.76, 0.44], 0.8, 0.045, -0.12, 1.10, 4.0, 60),
-        "ashfall" => ([1.0, 0.30, 0.08], 3.2, 0.055, -0.45, 0.40, 5.0, 48),
-        "tundra" => ([0.80, 0.93, 1.0], 1.4, 0.055, -0.38, 0.45, 6.0, 60),
-        "mire" => ([0.46, 1.0, 0.34], 1.8, 0.060, 0.22, 0.45, 6.0, 44),
-        "amber_wood" => ([1.0, 0.56, 0.12], 1.1, 0.085, -0.42, 0.75, 6.0, 34),
-        "seized_engine" => ([0.36, 0.90, 1.0], 4.0, 0.045, -1.30, 0.10, 1.6, 30),
-        "nestiphian_cradle" => ([1.0, 0.42, 0.90], 1.9, 0.065, 0.14, 0.60, 6.0, 44),
-        "hearth_plains" => ([1.0, 0.50, 0.14], 3.0, 0.050, 0.60, 0.30, 4.0, 40),
-        "seraphic_oubliette" => ([1.0, 0.92, 0.60], 2.4, 0.055, 0.10, 0.25, 7.0, 50),
+/// By the look a floor is built as, or a biome, which is the first of its looks.
+fn authored(name: &str) -> Option<Air> {
+    let (color, heat, size, rise, sway, life, count) = match crate::delve_looks::resolve(name)? {
+        // Fireflies.
+        "overgrown_ruin" => ([0.80, 1.0, 0.34], 3.0, 0.060, 0.06, 0.55, 5.0, 26),
+        // Drops from the vault.
+        "drowned_temple" => ([0.56, 0.94, 1.0], 1.6, 0.050, -1.05, 0.04, 2.4, 46),
+        "swamp" => ([0.62, 1.0, 0.30], 2.2, 0.060, 0.16, 0.60, 6.0, 48),
+        "buried_tomb" => ([0.95, 0.76, 0.44], 0.8, 0.045, -0.12, 1.10, 4.0, 60),
+        "hollow_tree" => ([1.0, 0.50, 0.12], 1.1, 0.085, -0.42, 0.75, 6.0, 34),
+        "ice_cave" => ([0.86, 0.95, 1.0], 1.4, 0.055, -0.38, 0.45, 6.0, 60),
+        "lava_cave" => ([1.0, 0.34, 0.08], 4.0, 0.055, 0.62, 0.40, 4.0, 60),
+        "machine_works" => ([1.0, 0.80, 0.40], 5.0, 0.040, -1.30, 0.10, 1.6, 30),
+        "bone_hive" => ([1.0, 0.52, 0.18], 1.9, 0.065, 0.14, 0.60, 6.0, 44),
+        "velvet_hall" => ([0.90, 0.10, 0.16], 1.2, 0.075, -0.34, 0.60, 6.0, 30),
+        "panopticon" => ([1.0, 0.92, 0.60], 2.4, 0.055, 0.10, 0.25, 7.0, 50),
         _ => return None,
     };
     Some(Air { color, heat, size, rise, sway, life, count })
@@ -107,10 +110,11 @@ pub(crate) fn drift_motes(
     walls: Query<&DelveWall>,
     lights: Query<&TorchLight>,
     torches: Query<&Transform, (With<Torch>, Without<Mote>)>,
+    kit: Res<crate::delve_walls::WallKit>,
     mut motes: Query<(Entity, &mut Mote, &mut Transform)>,
 ) {
     let delving = scene.active && scene.delve;
-    if !delving || (laid.theme.as_deref() != Some(scene.theme.as_str()) && !motes.is_empty()) {
+    if !delving || (laid.theme.as_deref() != Some(scene.built_as()) && !motes.is_empty()) {
         for (e, ..) in &motes {
             commands.entity(e).despawn();
         }
@@ -118,8 +122,8 @@ pub(crate) fn drift_motes(
         return;
     }
     if motes.is_empty() {
-        fill(&mut commands, &scene.theme, &mut meshes, &mut mats);
-        laid.theme = Some(scene.theme.clone());
+        fill(&mut commands, scene.built_as(), &mut meshes, &mut mats);
+        laid.theme = Some(scene.built_as().to_string());
         return;
     }
     let Ok(cam) = cam.single() else { return };
@@ -135,7 +139,7 @@ pub(crate) fn drift_motes(
         c.x >= 0 && c.y >= 0 && fog.sight(c.x as u32, c.y as u32) == 2 && !laid.walls.contains(&c)
     };
     let lit: Vec<Vec3> =
-        lights.iter().filter_map(|l| l.burning()).filter_map(|e| torches.get(e).ok()).map(|t| t.translation).collect();
+        lights.iter().filter(|_| kit.burns()).filter_map(|l| l.burning()).filter_map(|e| torches.get(e).ok()).map(|t| t.translation).collect();
     let here = Vec2::new(me.x, me.z).floor().as_ivec2();
     let spot = |u: f32, v: f32| {
         let cell = here + (Vec2::new(u, v) * (2 * REACH + 1) as f32).as_ivec2() - IVec2::splat(REACH);
@@ -143,7 +147,7 @@ pub(crate) fn drift_motes(
     };
     blow(
         motes.iter_mut().map(|(_, m, tf)| (m, tf)),
-        &scene.theme,
+        scene.built_as(),
         time.delta_secs(),
         cam.rotation,
         spot,
@@ -229,14 +233,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_biome_has_an_air_of_its_own() {
+    fn every_look_has_an_air_of_its_own() {
         let mut seen: Vec<(&str, Air)> = Vec::new();
-        for b in meld_proto::regions::BIOMES {
+        for b in meld_proto::looks::LOOKS.iter().map(|l| l.key) {
             let air = authored(b).unwrap_or_else(|| panic!("{b} has nothing in its air"));
             assert!(air.count <= 60 && air.size < 0.1, "{b} is meant to be a haze, not a storm");
             for (other, x) in &seen {
-                let twins = [b, *other].iter().all(|n| ["field", "forest"].contains(n));
-                assert!(twins || *x != air, "{b} and {other} share their air");
+                assert!(*x != air, "{b} and {other} share their air");
             }
             seen.push((b, air));
         }

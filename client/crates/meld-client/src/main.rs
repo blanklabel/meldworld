@@ -64,6 +64,9 @@ mod delve_arena; // DG-54: the room a fight in a delve happens in
 mod light_beams; // DG-61: rays round torches, and shafts through cracks overhead
 mod living_light; // DG-61: lamps that waver, and creatures that light themselves
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
+mod delve_build; // DG-76: solid shapes cut from a tile sheet
+mod delve_looks; // DG-76: what each kind of delve floor is built from
+mod delve_floor; // DG-76: a delve's floor, and the water or lava on it
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
@@ -405,7 +408,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
-        .add_plugins((soft_focus::plugin, living_light::plugin, light_beams::plugin))
+        .add_plugins((soft_focus::plugin, living_light::plugin, light_beams::plugin, delve_floor::plugin))
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -734,6 +737,7 @@ fn main() {
                     despawn::<delve_walls::TorchLight>,
                     despawn::<delve_air::Mote>,
                     despawn::<delve_grime::FloorGrime>,
+                    despawn::<delve_floor::Ground3d>,
                     despawn::<trapped_room::Rigged>,
                     despawn::<floor_fall::Masonry>,
                 ),
@@ -928,6 +932,7 @@ fn main() {
                     (
                         delve_fog::draw,
                         delve_walls::raise_walls,
+                        delve_walls::mind_pieces,
                         delve_walls::burn_torches,
                         delve_air::drift_motes,
                         delve_grime::litter,
@@ -1012,6 +1017,7 @@ fn main() {
                 (
                     despawn::<BattleScene>,
                     despawn::<delve_arena::Arena>,
+                    despawn::<delve_floor::Ground3d>,
                     despawn::<delve_air::Mote>,
                     despawn::<floor_fall::Masonry>,
                     despawn::<trapped_room::Rigged>,
@@ -1113,6 +1119,7 @@ fn main() {
                 .after(battle_camera)
                 .run_if(in_state(Screen::Battle)),
         )
+        .add_systems(Update, delve_walls::turn_wheels)
         .add_systems(
             Update,
             floor_fall::bring_down
