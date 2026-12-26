@@ -215,8 +215,11 @@ Shared object shapes referenced by the detail files.
 | C2S | `run.move_item` | Move items between the shared bag and a hero's pouch | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.equip_loot` | Equip/unequip this run's not-yet-banked loot gear | — *undocumented* |
 | S2C | `run.gear` | Snapshot of the caller's current run-loot gear | — *undocumented* |
-| C2S | `chat.say` | Say something | — *undocumented* |
-| S2C | `chat.line` | Somebody said something (echoed to the sender too) | — *undocumented* |
+| C2S | `chat.say` | Say `text` on a `channel`: `party` (the default: the same delve, or town), `group`, `world`, or `whisper` with the name in `to` | [chat.md](../behaviors/chat.md) |
+| S2C | `chat.line` | Somebody said something (echoed to the sender too); a whisper carries `to` | [chat.md](../behaviors/chat.md) |
+| S2C | `chat.refused` | Why the caller's line was not sent, in `why` | [chat.md](../behaviors/chat.md) |
+| C2S | `chat.block` | Stop hearing `username` (`blocked: true`), or hear them again | [chat.md](../behaviors/chat.md) |
+| S2C | `chat.blocked` | The `names` the caller has blocked: on connect and on every change | [chat.md](../behaviors/chat.md) |
 | C2S | `onboarding.town_seen` | Caller dismissed the town welcome tour | — *undocumented* |
 | C2S | `onboarding.run_seen` | Caller dismissed the first-dive briefing | — *undocumented* |
 | C2S | `onboarding.lesson_learned` | One of the first delve's lessons (`onboarding::LESSONS`) is learned; an unknown key is dropped | — *undocumented* |

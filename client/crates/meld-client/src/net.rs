@@ -17,7 +17,7 @@ use std::sync::mpsc;
 use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use meld_proto::common::Combatant;
 use meld_proto::realtime::{
-    battle as wb, lobby as wl, movement as wm, onboarding as wo, run as wr, session as ws,
+    battle as wb, chat as wc, lobby as wl, movement as wm, onboarding as wo, run as wr, session as ws,
     world as ww, Message as _,
 };
 use meld_proto::RawEnvelope;
@@ -126,6 +126,8 @@ pub enum ClientCmd {
     LobbyDecline { code: String },
     LobbyKick { player_id: String },
     LobbyLead { player_id: String },
+    ChatSay { channel: wc::Channel, to: Option<String>, text: String },
+    ChatBlock { username: String, blocked: bool },
     LobbyStart,
     LobbyLeave,
     /// Dismiss the town welcome tour (finished OR skipped) — persisted per-account.
@@ -757,6 +759,13 @@ pub struct Invitation {
     pub members: Vec<String>,
 }
 
+pub enum ChatEvent {
+    Line(wc::Line),
+    Refused(String),
+    /// Everybody this player has blocked. `news` when they have just changed it.
+    Blocked { names: Vec<String>, news: bool },
+}
+
 /// Events emitted from the network layer up to Bevy.
 pub enum ServerMsg {
     Connected { player_id: String },
@@ -1141,6 +1150,10 @@ type LoginResult = Result<(String, String, String), String>;
 
 struct Inner {
     base: String,
+    /// What has been said, apart from `out` because only the chat box reads it.
+    chat: VecDeque<ChatEvent>,
+    /// The blocked list has come once on this connection, so the next is a change to it.
+    blocks_known: bool,
     phase: Phase,
     ws_tx: Option<WsSender>,
     ws_rx: Option<WsReceiver>,
@@ -1195,6 +1208,8 @@ pub struct Net(Rc<RefCell<Inner>>);
 pub fn start(base: String) -> Net {
     Net(Rc::new(RefCell::new(Inner {
         base,
+        chat: VecDeque::new(),
+        blocks_known: false,
         phase: Phase::Idle,
         ws_tx: None,
         ws_rx: None,
@@ -1417,6 +1432,10 @@ impl Net {
     /// Advance the state machine: fire queued commands, pump HTTP + WS.
     pub fn poll(&self) {
         self.0.borrow_mut().step();
+    }
+
+    pub fn try_chat(&self) -> Option<ChatEvent> {
+        self.0.borrow_mut().chat.pop_front()
     }
 
     /// Pop the next server event, if any.
@@ -2640,6 +2659,12 @@ impl Inner {
             ClientCmd::LobbyLead { player_id } => {
                 self.send_env(wl::Lead::TYPE, json!({ "player_id": player_id }))
             }
+            ClientCmd::ChatSay { channel, to, text } => {
+                self.send_env(wc::Say::TYPE, json!({ "channel": channel, "to": to, "text": text }))
+            }
+            ClientCmd::ChatBlock { username, blocked } => {
+                self.send_env(wc::Block::TYPE, json!({ "username": username, "blocked": blocked }))
+            }
             ClientCmd::LobbyStart => self.send_env(wl::Start::TYPE, json!({})),
             ClientCmd::LobbyLeave => self.send_env(wl::Leave::TYPE, json!({})),
             ClientCmd::OnboardingTownSeen => self.send_env(wo::TownSeen::TYPE, json!({})),
@@ -2869,6 +2894,7 @@ impl Inner {
         };
         match raw.msg_type.as_str() {
             "session.authenticated" => {
+                self.blocks_known = false;
                 self.phase = Phase::Ready;
                 // Ask for delta snapshots: the full ones re-sent every static prop in a
                 // 128-unit disc ten times a second (tens of kilobytes a tick), and this
@@ -3521,6 +3547,22 @@ impl Inner {
             "lobby.closed" => self.out.push_back(ServerMsg::LobbyClosed {
                 kicked: raw.payload["kicked"].as_bool().unwrap_or(false),
             }),
+            "chat.line" => {
+                if let Ok(line) = serde_json::from_value::<wc::Line>(raw.payload) {
+                    self.chat.push_back(ChatEvent::Line(line));
+                }
+            }
+            "chat.refused" => {
+                if let Ok(r) = serde_json::from_value::<wc::Refused>(raw.payload) {
+                    self.chat.push_back(ChatEvent::Refused(r.why));
+                }
+            }
+            "chat.blocked" => {
+                if let Ok(b) = serde_json::from_value::<wc::Blocked>(raw.payload) {
+                    let news = std::mem::replace(&mut self.blocks_known, true);
+                    self.chat.push_back(ChatEvent::Blocked { names: b.names, news });
+                }
+            }
             "lobby.invited" => {
                 if let Ok(i) = serde_json::from_value::<wl::Invited>(raw.payload) {
                     self.out.push_back(ServerMsg::LobbyInvited(Invitation {

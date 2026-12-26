@@ -222,8 +222,9 @@ fn tool_schemas() -> Value {
                 "type": "object",
                 "properties": {
                     "text": { "type": "string", "description": "What to say (up to 400 characters)." },
-                    "channel": { "type": "string", "enum": ["party", "world"],
-                                 "description": "party = the people you are among (in the maze with you, or in town with you). world = everyone connected. Default party." }
+                    "channel": { "type": "string", "enum": ["party", "group", "world", "whisper"],
+                                 "description": "party = the people you are among (in the same delve, or in town with you). group = your co-op group, wherever they are. world = everyone connected. whisper = one player, named in `to`. Default party." },
+                    "to": { "type": "string", "description": "Who a whisper is for, by name." }
                 },
                 "required": ["text"]
             }
@@ -366,7 +367,7 @@ async fn call(game: &mut Option<Session>, name: &str, args: &Value) -> Result<St
         "say" => {
             let text = args["text"].as_str().ok_or("say needs text")?;
             let channel = args["channel"].as_str().unwrap_or("party");
-            s.send(json!({"type":"chat.say","payload":{"text": text, "channel": channel}}));
+            s.send(json!({"type":"chat.say","payload":{"text": text, "channel": channel, "to": args["to"].as_str()}}));
             // Wait for the server's ECHO rather than reporting the send: a line that was
             // refused (empty, or a session the server has since dropped) otherwise reads
             // as delivered, which is the one thing a chat box must never do.

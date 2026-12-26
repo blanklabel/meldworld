@@ -2265,14 +2265,9 @@ pub mod run {
 
 /// Saying something to the other people on the server.
 ///
-/// LC-1 scopes the full thing — ward-sharded presence and **proximity** chat on a separate
-/// town loop. This is the two messages that epic needs anyway, landed early and additively,
-/// because a game you can only be alone in is a different game: an agent driving the MCP
-/// harness and a human in the same world had no way to say a word to each other.
-///
 /// Deliberately NOT proximity: distance would make a line silently vanish, and "did that
 /// send?" is the worst possible first experience of a chat box. A channel is a named room
-/// you can reason about — the party you dived with, or everyone connected.
+/// you can reason about.
 pub mod chat {
     use super::*;
 
@@ -2280,13 +2275,16 @@ pub mod chat {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum Channel {
-        /// Everyone in the sender's own maze instance. The default: the people you can
-        /// actually affect.
+        /// Everyone the sender is among: in the same delve, or in town. The default.
         #[default]
         Party,
         /// Every authenticated session, in a dive or not — so someone in town can answer
         /// someone who is deep, which is the whole reason to have a second channel.
         World,
+        /// The sender's co-op group (SOC-1), wherever its members are.
+        Group,
+        /// One player, by name.
+        Whisper,
     }
 
     /// C2S — say something. The server stamps who and when; a client that claimed either
@@ -2296,6 +2294,9 @@ pub mod chat {
         pub text: String,
         #[serde(default)]
         pub channel: Channel,
+        /// Whom a whisper is for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub to: Option<String>,
     }
     impl Message for Say {
         const TYPE: &'static str = "chat.say";
@@ -2309,10 +2310,41 @@ pub mod chat {
         pub username: String,
         pub text: String,
         pub channel: Channel,
+        /// Whom a whisper was for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub to: Option<String>,
         pub ts: u64,
     }
     impl Message for Line {
         const TYPE: &'static str = "chat.line";
+    }
+
+    /// S2C — why a line was not sent, in words for the player.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Refused {
+        pub why: String,
+    }
+    impl Message for Refused {
+        const TYPE: &'static str = "chat.refused";
+    }
+
+    /// C2S — stop hearing somebody (`blocked`), or hear them again. Kept with the account.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Block {
+        pub username: String,
+        pub blocked: bool,
+    }
+    impl Message for Block {
+        const TYPE: &'static str = "chat.block";
+    }
+
+    /// S2C — everybody the caller has blocked: on connect, and whenever it changes.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Blocked {
+        pub names: Vec<String>,
+    }
+    impl Message for Blocked {
+        const TYPE: &'static str = "chat.blocked";
     }
 
     /// The longest thing anyone may say at once. A cap belongs on the wire type rather
