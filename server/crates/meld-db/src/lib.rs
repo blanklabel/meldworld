@@ -4868,7 +4868,7 @@ mod tests {
     #[tokio::test]
     async fn the_starting_weapon_fights_as_what_its_wearer_holds() {
         let db = mem().await;
-        let p = db.register("newcomer", "pw").await.unwrap().player_id;
+        let p = db.register("newcomer", &Uuid::new_v4().to_string()).await.unwrap().player_id;
         let party = ["explorer", "rift_knight", "resonant", "hunter"].map(String::from);
         let held: Vec<_> = db.equipped_gear_bonuses(p, 4, &party).await.unwrap().into_iter().map(|b| b.main_hand).collect();
         assert_eq!(held, ["sword", "spear", "staff", "sword"].map(|w| Some(w.to_string())));
