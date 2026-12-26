@@ -2044,87 +2044,9 @@ pub(crate) struct Backdrop {
     off: Vec2,
 }
 
-/// Wind sway for foliage: the sprite leans back and forth around its BASE, so the canopy
-/// travels and the trunk stays planted. Lives on the billboard QUAD (not its root), because
-/// a billboard owns its own world rotation — see [`animate_sway`] for why that decides
-/// everything about how this is applied.
-///
-/// `pivot_y` is the quad's local height above the ground it stands on; the lean is a
-/// rotation about that point rather than about the quad's centre, which is the difference
-/// between a tree bending and a tree see-sawing at its waist.
-#[derive(Component)]
-pub(crate) struct Sway {
-    pub(crate) pivot_y: f32,
-    pub(crate) phase: f32,
-    pub(crate) amp: f32,
-    pub(crate) speed: f32,
-}
-
-/// Per-obstacle-kind wind-sway amplitude (radians of lean at full storm); `None` = rigid
-/// (rock/cliff/etc). Read together with [`gust_response`], which is shaped so these numbers
-/// land on the degrees the comments below claim.
-pub(crate) fn sway_amp(kind: &str) -> Option<f32> {
-    // ⚠️ THESE WERE A THIRD OF WHAT YOU CAN SEE. `animate_sway` multiplies them by
-    // `0.06 + wind * 2.4`, which is 0.42 in fair weather — so a tree at 0.05 leaned ONE
-    // POINT TWO DEGREES, and 4.6 even in a full storm. Giving Fair a real breeze fixed the
-    // wind and changed nothing on screen, because the amplitude it drives was never large
-    // enough to read. Two bugs stacked: a wind that never blew, and a lean nobody could see
-    // if it had.
-    //
-    // Sized so fair weather is a visible stir (~4 degrees on a tree) and a storm is a real
-    // toss (~15). Stylised rather than physical — this is a diorama seen from a distance,
-    // and a botanically-correct two-degree sway is indistinguishable from a still frame.
-    match kind {
-        "tree" => Some(0.17),
-        // A bare autumn canopy has less to catch the wind than a full one; a snow-laden
-        // conifer is weighed down and barely moves. Same wind, different mass.
-        "amber_tree" => Some(0.14),
-        "mire_tree" => Some(0.10),
-        "snow_tree" => Some(0.05),
-        // A cactus is a water tank on a stalk. It moves, barely, and that contrast is worth
-        // keeping — a desert where nothing stirs reads as a painting.
-        "cactus" => Some(0.05),
-        _ => None,
-    }
-}
-
-/// Lean every [`Sway`] prop on the wind — top-heavy (pivots at the grounded base),
-/// phase-offset per prop, and gustier while it's raining. Overworld only.
-pub(crate) fn animate_sway(time: Res<Time>, sky: Option<Res<Sky>>, mut q: Query<(&Sway, &mut Transform)>) {
-    let t = time.elapsed_secs();
-    // Trees toss ONLY with the wind: dead calm in fair weather, building as the gust
-    // rises before a storm and hardest in the downpour. A hair of idle sway keeps a
-    // calm forest from looking frozen.
-    let wind = sky.map(|s| s.wind).unwrap_or(0.0);
-    let gust = gust_response(wind);
-    for (s, mut tf) in &mut q {
-        // Faster, choppier motion the harder it blows.
-        let a = (t * s.speed * (1.0 + wind) + s.phase).sin() * s.amp * gust;
-        // ⚠️ COMPOSE ONTO THE BILLBOARD'S YAW, NEVER REPLACE IT — the same rule the grass
-        // lean follows, for the same reason: `hd2d::billboard` wrote this rotation, and
-        // assigning over it drops the sprite's facing and turns it edge-on. Ordered
-        // `.after(hd2d::billboard)` at the registration, so the yaw is already here.
-        //
-        // Leaning about Z in the billboard's OWN frame is what makes the lean read as a lean
-        // from every camera bearing. Rotating the ROOT instead would pivot at the base for
-        // free, but the root is a billboard's ancestor, and a lean applied there tips the
-        // sprite toward the camera rather than across the screen whenever the camera looks
-        // down the world Z axis.
-        let q = tf.rotation * Quat::from_rotation_z(a);
-        tf.rotation = q;
-        // Which leaves the pivot to rebuild by hand: a quad's own origin is its CENTRE, so
-        // rotating there swings the trunk out as far as the canopy. Carrying the quad's
-        // offset through the same rotation pivots the whole sprite about the ground instead.
-        tf.translation = q * Vec3::new(0.0, s.pivot_y, 0.0);
-    }
-}
-
 /// How hard the wind leans things, per unit of `sky.wind`.
 ///
-/// Shaped rather than arbitrary: [`sway_amp`] is multiplied by this, so the two together
-/// decide the actual angle, and an amplitude table nobody can read in degrees is what let a
-/// tree ship leaning one and a half degrees. These coefficients put a tree (`0.17`) at **4°
-/// in fair weather and 15° in a super storm** — the design the table's own comments state.
+/// The trees multiply their own lean by it (`wild_trees::live`).
 pub(crate) fn gust_response(wind: f32) -> f32 {
     0.213 + wind * 1.327
 }
@@ -2895,20 +2817,8 @@ pub(crate) fn title_case(s: &str) -> String {
 /// A const rather than a literal inside `setup`, because the menus reach for the same
 /// sprites (`icons`) and a name that only exists at the call site cannot be checked — a
 /// menu asking for art nobody loads draws a hole where the icon should be.
-pub(crate) const PROP_KEYS: [&str; 79] = [
-    "obstacle_tree", "obstacle_tree_pine", "obstacle_tree_birch", "obstacle_tree_dead",
-    "obstacle_tree_willow", "obstacle_tree_bushy",
-    "obstacle_pond", "obstacle_frozen_pond", "obstacle_bog_pool", "obstacle_cactus",
-    // A WOOD IS THE BIOME IT GROWS IN. One `tree` kind drawn from one pool put the same
-    // five trees in a swamp, a tundra and an autumn wood — so the thing you walk through,
-    // which is most of what a biome LOOKS like, was the one part that never changed.
-    // Each of these is its own obstacle kind with its own pool of four.
-    "obstacle_amber_tree_1", "obstacle_amber_tree_2", "obstacle_amber_tree_3",
-    "obstacle_amber_tree_4",
-    "obstacle_mire_tree_1", "obstacle_mire_tree_2", "obstacle_mire_tree_3",
-    "obstacle_mire_tree_4",
-    "obstacle_snow_tree_1", "obstacle_snow_tree_2", "obstacle_snow_tree_3",
-    "obstacle_snow_tree_4",
+pub(crate) const PROP_KEYS: [&str; 37] = [
+    "obstacle_tree", "obstacle_pond", "obstacle_frozen_pond", "obstacle_bog_pool",
     "resource_bloom_herb", "resource_heartoak_bark", "resource_sun_salts",
     "resource_dune_iron", "resource_ember_ash", "resource_cinder_ore",
     "resource_frost_lichen", "resource_rime_ore", "resource_bog_myrrh", "resource_peat_iron",
@@ -2926,18 +2836,6 @@ pub(crate) const PROP_KEYS: [&str; 79] = [
     // client drew every chest as the common one, so the blue art already in this list
     // was never once shown and the tier meant nothing to look at.
     "item_chest_red",
-    // Dungeon traps, FOUR SPRITES PER KIND. A trap rides the wire as `trap:<kind>` and
-    // used to draw as the target marker tinted red for every kind alike — so the one
-    // thing the warning could have told you, which is what you are about to step on, was
-    // the one thing it did not. Variants for the same reason creatures have them: a
-    // corridor of identical thorn traps reads as copy-paste, and the pick is by entity
-    // id so a given trap looks the same every time you walk past it.
-    "trap_thorns_0", "trap_thorns_1", "trap_thorns_2", "trap_thorns_3",
-    "trap_dart_0", "trap_dart_1", "trap_dart_2", "trap_dart_3",
-    "trap_snare_0", "trap_snare_1", "trap_snare_2", "trap_snare_3",
-    "trap_rune_0", "trap_rune_1", "trap_rune_2", "trap_rune_3",
-    "trap_acid_0", "trap_acid_1", "trap_acid_2", "trap_acid_3",
-    "trap_pit_0", "trap_pit_1", "trap_pit_2", "trap_pit_3",
 ];
 
 /// Biome theme name → ground-texture / ring index (matches `BIOMES` order in
@@ -3867,7 +3765,7 @@ pub(crate) fn wind_and_rain_targets(phase: u8, super_storm: bool) -> (f32, f32) 
         3 => (0.3, 0.0),
         // ⚠️ FAIR IS A BREEZE, NOT DEAD CALM — AND THIS IS WHY NOTHING EVER SWAYED.
         //
-        // `Sway` and the grass lean both scale off `sky.wind`, and Fair used to target 0.0.
+        // The trees and the grass both scale off `sky.wind`, and Fair used to target 0.0.
         // Fair also runs for 600 seconds against a 16-second gust, 22 of storm and 14 of
         // clearing — so the world spent 92% OF ITS WALL-CLOCK perfectly motionless, and the
         // one window where anything moved was under a minute in every eleven. Both the trees
@@ -4007,8 +3905,8 @@ pub(crate) fn delve_floor_and_shadows(
 
 /// DG-6b: build or tear down the dungeon enclosure when the scene changes. On
 /// descent it rings the play area `[0,width] × [0,height]` with a DEEP, DENSE belt
-/// of biome props — for `forest`, a wall of the SAME PixelLab tree sprites the
-/// overworld uses, tall and several rows deep so the angled camera can't see past
+/// of biome props — for `forest`, a wall of the SAME trees the overworld uses,
+/// tall and several rows deep so the angled camera can't see past
 /// it to the open world — and hides stray overworld terraces; on exit it despawns
 /// the belt and restores them. Collision-free: the authoritative blocking line is
 /// the server's dungeon perimeter walls (§ WG-1/DG-6b, `docs/behaviors/dungeons.md`).
@@ -4075,7 +3973,8 @@ pub(crate) fn manage_dungeon_scene(
                 // Thin the FAR field (its tall canopies overlap, so gaps don't show) to
                 // keep the billboard count sane while still filling the frame: full
                 // density at the rim ramping to ~45% at the edge.
-                let dens = 1.0 - t * 0.62;
+                // A tree fills the ground a few of the boulders do.
+                let dens = (1.0 - t * 0.62) * if matches!(bi, 0 | 5) { 0.4 } else { 1.0 };
                 if (hash_pick(&format!("dk{i}"), 100) as f32) < dens * 100.0 {
                     spawn_enclosure_prop(&mut commands, &wa, &mut mats, bi, fx + jx, fy + jy, i, t);
                 }
@@ -4089,8 +3988,8 @@ pub(crate) fn manage_dungeon_scene(
 
 /// One dungeon-enclosure prop, tagged [`DungeonDecor`]. `t` is the normalised
 /// distance from the clearing rim (0) to the far edge (1); prop height ramps with it
-/// — a low shrub rim you can see the hero over, rising to towering forest far out.
-/// The WOODED biomes (forest 0, amber_wood 5) use the world's tree sprites; the rest use
+/// — low at the rim, rising to towering forest far out.
+/// The WOODED biomes (forest 0, amber_wood 5) use the world's trees; the rest use
 /// tinted boulders.
 fn spawn_enclosure_prop(
     commands: &mut Commands,
@@ -4103,55 +4002,21 @@ fn spawn_enclosure_prop(
     t: f32,
 ) {
     let id = format!("denc-{idx}");
-    // Height ramps rim→far: ~1.6 (waist-high shrub) up to ~9 (canopy), with per-prop
-    // jitter so the treeline is layered, not a smooth wall.
-    let vf = 0.85 + (hash_pick(&id, 100) as f32 / 100.0) * 0.3;
-    let height = ((1.6 + t * 7.4) * vf).clamp(1.4, 9.5);
     // A WOOD IS RINGED BY TREES, and `amber_wood` is a wood. The tree belt used to be
     // `bi == 0` alone, so every other biome fell through to the boulder ridge — which was
     // fine while no amber-wood section could host a dungeon (its pool was empty), and
     // wrong the moment one did: `forest_temple` would stand in a grey rock ring in the
     // middle of a golden wood.
     if bi == 0 || bi == 5 {
-        // Near the rim, prefer the bushier sprites (reads as undergrowth); farther out,
-        // the full tree pool (a tall canopy).
-        const TREES: [&str; 5] = [
-            // No `obstacle_tree` — the rune tree is reserved as a deliberate landmark
-            // rather than one-in-six of a backdrop wood. See the overworld pool.
-            "obstacle_tree_pine", "obstacle_tree_birch",
-            "obstacle_tree_dead", "obstacle_tree_willow", "obstacle_tree_bushy",
-        ];
-        const SHRUBS: [&str; 2] = ["obstacle_tree_bushy", "obstacle_tree_willow"];
-        let keys: &[&str] = if t < 0.18 { &SHRUBS } else { &TREES };
-        let pool: Vec<Handle<Image>> = keys
-            .iter()
-            .filter_map(|k| wa.prop_sprites.get(*k).cloned())
-            .collect();
-        if !pool.is_empty() {
-            let tex = pool[hash_pick(&id, pool.len())].clone();
-            // The same trees, turned. Amber wood shares the forest's sprite set and is
-            // separated from it by colour, exactly as the overworld separates them.
-            let tint = if bi == 5 { Color::srgb(1.0, 0.78, 0.46) } else { Color::WHITE };
-            let mat = mats.add(hd2d::sprite_material(tint, tex));
-            commands
-                .spawn((
-                    DungeonDecor,
-                    Transform::from_translation(crate::overworld::world_pos(x, y, 0.0)),
-                    Visibility::default(),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Mesh3d(wa.sprite_quad.clone()),
-                        MeshMaterial3d(mat),
-                        Transform::from_xyz(0.0, height * 0.5, 0.0)
-                            .with_scale(Vec3::splat(height / 2.2)),
-                        hd2d::Billboard,
-                    ));
-                });
-            return;
-        }
+        commands.spawn((
+            DungeonDecor,
+            crate::wild_trees::backdrop(bi == 5, &id, t),
+            Transform::from_translation(crate::overworld::world_pos(x, y, 0.0)),
+            Visibility::default(),
+        ));
+        return;
     }
-    // Non-forest (or tree sprites missing) → a rugged biome-tinted boulder ridge, also
+    // Anywhere else a rugged biome-tinted boulder ridge, also
     // ramping taller with distance.
     let s = (1.4 + t * 3.2) + (hash_pick(&id, 24) as f32) * 0.04;
     let col = match bi {
@@ -4159,7 +4024,6 @@ fn spawn_enclosure_prop(
         2 => Color::srgb(0.30, 0.26, 0.28), // ashfall basalt
         3 => Color::srgb(0.80, 0.85, 0.92), // tundra ice-rock
         4 => Color::srgb(0.28, 0.34, 0.28), // mire mossy stone
-        5 => Color::srgb(0.55, 0.40, 0.24), // amber wood (only if its tree sprites are absent)
         _ => Color::srgb(0.48, 0.48, 0.54),
     };
     let mat = mats.add(StandardMaterial { base_color: col, perceptual_roughness: 1.0, ..default() });
@@ -5566,26 +5430,15 @@ mod node_art_tests {
     ///
     /// Held against `meld_proto::obstacles::KINDS` rather than a list here, because the two
     /// sides cannot see each other: the server picks the kinds, this draws them, and the
-    /// registry is the only place both read. A wooded kind needs a whole POOL — one missing
-    /// variant is a tree that silently never appears in the rotation.
+    /// registry is the only place both read. Trees and cacti are grown instead (`wild_trees`).
     #[test]
     fn every_obstacle_kind_has_art() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/props");
         for kind in meld_proto::obstacles::KINDS {
-            if let Some(pool) = crate::overworld::tree_pool(kind) {
-                assert!(!pool.is_empty(), "{kind} is wooded but its pool is empty");
-                for k in pool {
-                    assert!(dir.join(format!("{k}.png")).is_file(), "{kind}: {k}.png missing");
-                }
-            } else {
-                assert!(
-                    crate::wild::stands(kind) || dir.join(format!("obstacle_{kind}.png")).is_file(),
-                    "{kind} has no obstacle_{kind}.png — it would spawn nothing"
-                );
-            }
-        }
-        for kind in meld_proto::obstacles::WOODED {
-            assert!(crate::overworld::tree_pool(kind).is_some(), "{kind} is wooded but has no pool");
+            let drawn = crate::wild_trees::seedling(kind, "forest", "o-1", 1.5).is_some()
+                || crate::wild::stands(kind)
+                || dir.join(format!("obstacle_{kind}.png")).is_file();
+            assert!(drawn, "nothing draws a {kind}");
         }
     }
 
@@ -5720,91 +5573,11 @@ mod weather_tests {
         assert_eq!(wind_and_rain_targets(3, false).1, 0.0, "clearing stops raining");
     }
 
-    /// The amplitude table is multiplied by [`gust_response`], so neither number is the angle
-    /// on its own — which is exactly how a tree shipped leaning one and a half degrees while
-    /// its table entry looked reasonable. Assert the DEGREES, so what the comments promise is
-    /// what the wind does.
+    /// The grass leans on top of the yaw the billboard pass writes, so it has to run after it.
     #[test]
-    fn a_tree_leans_the_degrees_the_table_claims() {
-        let tree = sway_amp("tree").expect("a tree sways");
-        let fair = (tree * gust_response(wind_and_rain_targets(0, false).0)).to_degrees();
-        let storm = (tree * gust_response(wind_and_rain_targets(2, true).0)).to_degrees();
-        assert!(
-            (3.5..4.5).contains(&fair),
-            "fair weather should stir a tree about 4 degrees, got {fair:.1}"
-        );
-        assert!(
-            (14.0..16.0).contains(&storm),
-            "a super storm should toss a tree about 15 degrees, got {storm:.1}"
-        );
-        // And a cactus is a water tank on a stalk: it moves, barely.
-        let cactus = sway_amp("cactus").expect("a cactus sways");
-        assert!(cactus * 3.0 < tree, "a cactus should stay far stiffer than a tree");
-        assert!(sway_amp("boulder").is_none(), "rock is rigid");
-    }
-
-    /// ⚠️ **A SPRITE'S OWN ORIGIN IS ITS CENTRE, SO A LEAN ABOUT IT SEE-SAWS.** The trunk
-    /// swings out as far as the canopy and the tree stops touching the ground. `animate_sway`
-    /// carries the quad's offset through the same rotation to pivot about the base instead;
-    /// this is that arithmetic, checked rather than asserted in a comment.
-    #[test]
-    fn a_leaning_sprite_pivots_at_its_base_not_its_middle() {
-        let pivot_y = 3.5_f32; // a 7-unit tree
-        for lean in [0.07_f32, 0.26] {
-            // `hd2d::billboard` has already put the camera-facing yaw here; take it as
-            // identity (camera dead ahead) so the lean is the only thing moving anything.
-            let q = Quat::IDENTITY * Quat::from_rotation_z(lean);
-            let centre = q * Vec3::new(0.0, pivot_y, 0.0);
-            // The quad's bottom edge sits `pivot_y` below its centre in its own frame.
-            let base = centre + q * Vec3::new(0.0, -pivot_y, 0.0);
-            assert!(
-                base.length() < 1e-5,
-                "the trunk left the ground at lean {lean}: {base:?}"
-            );
-        }
-        // And the canopy genuinely travels, or the whole exercise renders as a still frame.
-        let q = Quat::from_rotation_z(0.26);
-        let travel = (q * Vec3::new(0.0, pivot_y, 0.0)).x.abs();
-        assert!(travel > 0.8, "a full storm moved the canopy {travel:.2} units");
-    }
-
-    /// ⚠️ **A SWAYING KIND WITH NO SPRITE SILENTLY LOSES ITS SWAY.** `Sway` now lives on the
-    /// billboard quad, so a kind that falls through to the 3D-model path gets none — which is
-    /// the bug this replaces, where every swaying kind took the sprite path and the only
-    /// `Sway` insertion sat on the model path nothing reached.
-    #[test]
-    fn every_swaying_kind_draws_as_a_sprite() {
-        for (kind, sprite) in [
-            ("tree", "obstacle_tree_pine"),
-            ("cactus", "obstacle_cactus"),
-        ] {
-            assert!(sway_amp(kind).is_some(), "{kind} should sway");
-            assert!(
-                PROP_KEYS.contains(&sprite),
-                "`{kind}` sways, so it must draw as a sprite — `{sprite}` is missing from \
-                 PROP_KEYS, which drops it onto the 3D-model path where nothing sways"
-            );
-        }
-    }
-
-    /// Both wind leans compose onto the yaw rather than assigning over it, and both are
-    /// ordered so there is a yaw to compose onto. One rule, two call sites, held in one place.
-    #[test]
-    fn both_wind_leans_compose_after_the_billboard() {
-        let here = include_str!("world_render.rs");
-        assert!(
-            here.contains("let q = tf.rotation * Quat::from_rotation_z(a);"),
-            "the prop lean must post-multiply onto the billboard yaw"
-        );
-        assert!(
-            here.contains("tf.translation = q * Vec3::new(0.0, s.pivot_y, 0.0);"),
-            "the prop lean must carry the quad's offset through the rotation, or it see-saws"
-        );
-        let main = include_str!("main.rs");
-        for sys in ["animate_sway.after(hd2d::BillboardSet)",
-                    "ambient::update_ambient_scatter.after(hd2d::BillboardSet)"] {
-            assert!(main.contains(sys), "`{sys}` must be ordered after the billboard pass");
-        }
+    fn the_grass_leans_after_the_billboard() {
+        let sys = "ambient::update_ambient_scatter.after(hd2d::BillboardSet)";
+        assert!(include_str!("main.rs").contains(sys), "`{sys}` must be ordered after the billboard pass");
     }
 
     /// ⚠️ **A GRASS BLADE IS A BILLBOARD, AND TWO SYSTEMS WANT ITS ROTATION.**

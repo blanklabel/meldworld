@@ -35,6 +35,10 @@ pub(crate) const fn pillar(i: usize) -> Tile {
 pub(crate) const fn special(i: usize) -> Tile {
     tile(6 + i, 0, 2)
 }
+/// What the floor is laid with.
+pub(crate) const fn ground(i: usize) -> Tile {
+    tile(i, 2, 1)
+}
 pub(crate) const fn cap(i: usize) -> Tile {
     tile(i, 3, 1)
 }

@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""What traps and puzzle pieces are fitted with: `contraptions.png`, and `_glow.png` for what is lit.
+
+It is laid out as `make_delve_tiles.py` lays out a floor's own sheet, so `delve_build` can cut from
+it: eight materials in row 3 and sixteen pictures in rows 6 and 7. Their stone is the floor's own.
+"""
+import math
+import random
+
+from make_delve_tiles import GOLD, HAZARD, LAVA, RUST, Wave, at, cracks, fill
+from make_town_tiles import BLOOD, BRASS, IRON, MOSS, N, OUT, SPORE, TEAL, WOOD, Pic, save
+
+SIDE = 8 * N
+
+
+def iron(p):
+    w = Wave(p.r)
+    fill(p, IRON, lambda x, y: 2.2 + 0.7 * w(x, y) - (1.2 if y % 16 == 15 else 0) + (0.7 if y % 16 == 0 else 0))
+    for y in (4, 20):
+        for x in range(4, N, 8):
+            p.dot(x, y, IRON[4])
+            p.dot(x, y + 1, IRON[0])
+
+
+def rusty(p):
+    w = Wave(p.r)
+    fill(p, RUST, lambda x, y: 1.7 + 1.3 * w(x, y), 0.3)
+    for _ in range(60):
+        p.dot(p.r.randrange(N), p.r.randrange(N), IRON[p.r.choice([1, 2, 3])])
+
+
+def brass(p):
+    w = Wave(p.r)
+    fill(p, BRASS, lambda x, y: 2.5 + 0.8 * w(x, y) + (0.6 if (x + y) % 16 == 0 else 0))
+
+
+def wood(p):
+    w = Wave(p.r, most=2)
+    fill(p, WOOD, lambda x, y: 0.3 if x % 8 == 7 else 2.3 + 0.9 * math.sin((x * 1.3 + 2 * w(x // 8 * 8, y)) * 1.7) * 0.6)
+
+
+def acid(p):
+    """A bright pool, darker in the hollows between its bubbles."""
+    w = Wave(p.r, most=3)
+    fill(p, SPORE, lambda x, y: 2.5 + 1.3 * w(x, y), 0.1, lit=True)
+    for _ in range(9):
+        x, y, r = p.r.randrange(3, N - 3), p.r.randrange(3, N - 3), p.r.choice([1.5, 2, 2.6])
+        for a in range(24):
+            q = a / 24 * math.tau
+            p.glow(x + math.cos(q) * r, y + math.sin(q) * r, SPORE[4 if math.sin(q) < 0 else 1])
+
+
+def dark(p):
+    p.rect(0, 0, N, N, (9, 8, 12))
+    cracks(p, (18, 16, 22), 5, 12)
+
+
+def gold(p):
+    w = Wave(p.r)
+    fill(p, GOLD, lambda x, y: 2.6 + 1.1 * w(x, y))
+
+
+def vine(p):
+    w = Wave(p.r)
+    fill(p, [(30, 34, 24), (50, 58, 32), (76, 86, 42), (108, 112, 56), (146, 142, 78)], lambda x, y: 1.9 + w(x, y) + (0.8 if x % 8 == 2 else 0), 0.3)
+
+
+def ring(p, r, wide, ramp, k):
+    for y in range(N):
+        for x in range(N):
+            d = math.hypot(x - 15.5, y - 15.5)
+            if r - wide <= d < r:
+                p.glow(x, y, at(ramp, k))
+
+
+def strokes(p, lines, ramp, k):
+    for x0, y0, x1, y1 in lines:
+        n = int(max(abs(x1 - x0), abs(y1 - y0))) + 1
+        for i in range(n + 1):
+            x, y = x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n
+            p.glow(x, y, at(ramp, k))
+            p.glow(x + 1, y, at(ramp, k - 0.8))
+
+
+def rune(p):
+    """A flame in a circle, for the trap that burns."""
+    ring(p, 15.5, 2, LAVA, 2.4)
+    ring(p, 11.6, 1, LAVA, 1.6)
+    strokes(p, [(15, 5, 9, 16), (9, 16, 12, 23), (12, 23, 19, 23), (19, 23, 22, 16), (22, 16, 18, 12), (18, 12, 15, 5), (15, 14, 13, 19), (15, 14, 18, 19)], LAVA, 3.2)
+    for i in range(12):
+        a = i / 12 * math.tau
+        p.glow(15.5 + math.cos(a) * 12.8, 15.5 + math.sin(a) * 12.8, LAVA[4])
+
+
+def emblem(p):
+    """The foot of whoever should stand here."""
+    for y in range(N):
+        for x in range(N):
+            sole = ((x - 15) / 4.2) ** 2 + ((y - 13) / 6.5) ** 2 < 1
+            heel = ((x - 15.5) / 3.4) ** 2 + ((y - 24) / 3.0) ** 2 < 1
+            if sole or heel:
+                p.glow(x, y, at(TEAL, 3.0 if (x + y) % 5 else 2.4))
+
+
+def scuffs(p):
+    """Ground somebody has been at."""
+    cracks(p, (22, 19, 24), 9, 13)
+    cracks(p, (58, 52, 54), 4, 7)
+    for _ in range(34):
+        a, d = p.r.uniform(0, math.tau), p.r.uniform(2, 14)
+        p.dot(15 + math.cos(a) * d, 15 + math.sin(a) * d, p.r.choice([(40, 35, 38), (74, 66, 64), (96, 86, 78)]))
+
+
+def leaves(p):
+    for _ in range(40):
+        x, y, c = p.r.randrange(2, N - 3), p.r.randrange(2, N - 3), MOSS[p.r.choice([1, 2, 2, 3])]
+        for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1), (2, 1)):
+            p.dot(x + dx, y + dy, c)
+    for _ in range(9):
+        x, y = p.r.randrange(3, N - 3), p.r.randrange(3, N - 3)
+        for dx, dy, k in ((0, 0, 4), (1, 0, 3), (0, 1, 3), (1, 1, 2)):
+            p.dot(x + dx, y + dy, BLOOD[k])
+
+
+def arrow(p):
+    """Cut into a block, to say it can be pushed."""
+    for y in range(6, 26):
+        half = (y - 5) * 0.62 if y < 17 else 3.2
+        for x in range(N):
+            if abs(x - 15.5) <= half:
+                p.glow(x, y, at(HAZARD, 2.6 if x < 15 else 2.0))
+
+
+def ember(p):
+    """Something burning under a crust."""
+    w = Wave(p.r, most=3)
+    fill(p, LAVA, lambda x, y: 2.4 + 1.5 * w(x, y), 0.15, lit=True)
+
+
+MATERIALS = [iron, rusty, brass, wood, acid, dark, gold, vine]
+PICTURES = [rune, emblem, scuffs, leaves, arrow, ember]
+
+
+def main():
+    px = [[None] * SIDE for _ in range(SIDE)]
+    lit = [[None] * SIDE for _ in range(SIDE)]
+    for (row, draws) in ((3, MATERIALS), (6, PICTURES)):
+        for i, draw in enumerate(draws):
+            p = Pic(random.Random(7000 + row * 40 + i))
+            draw(p)
+            for y in range(N):
+                for x in range(N):
+                    px[row * N + y][i * N + x] = p.px[y][x]
+                    lit[row * N + y][i * N + x] = p.lit[y][x]
+    save(OUT / "contraptions.png", px, 0)
+    save(OUT / "contraptions_glow.png", lit, 255)
+
+
+if __name__ == "__main__":
+    main()

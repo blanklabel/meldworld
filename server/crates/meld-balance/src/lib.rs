@@ -1416,6 +1416,10 @@ pub struct WorldGen {
     pub dungeon_trap_damage: i32,
     /// How near an armed trap shows its faint sign to a party with no Shifter (DG-47).
     pub dungeon_trap_notice_tiles: f64,
+    /// The share of a delve's traps only a Shifter can see (DG-81)...
+    pub delve_trap_hidden_chance: f64,
+    /// ...from the first floor whose monsters reach this level.
+    pub delve_trap_hidden_from_level: u32,
     /// In a delve a trap costs each standing hero this share of its own max HP on floor 1...
     pub delve_trap_hp_share: f64,
     /// ...and this much more on each floor below.

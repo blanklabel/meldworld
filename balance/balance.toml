@@ -1760,6 +1760,12 @@ dungeon_depth_level_step = 25    # effective-distance added per floor descended 
 dungeon_trap_damage = 30         # base HP a sprung dungeon trap deals; scaled up by depth (DG-3b/DG-4). Not in a delve
 # DG-47: about half a second's walk of warning. [TUNABLE]
 dungeon_trap_notice_tiles = 3.0
+# DG-81: the share of a delve's traps that give no sign at all, so that only a Shifter reads them.
+# They start on the first floor whose monsters reach this level, below the first delve, which a
+# player goes down before they can have a Shifter. A trap that rigs its room is never one: its
+# ground shows. [TUNABLE]
+delve_trap_hidden_chance = 0.35
+delve_trap_hidden_from_level = 21
 # A delve's trap takes a share of each standing hero's own max HP: 15% on floor 1, 28.5% on
 # floor 10. Flat damage was most of a level-1 hero and nothing to a level-90 one. [TUNABLE]
 delve_trap_hp_share = 0.15

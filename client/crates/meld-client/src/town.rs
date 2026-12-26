@@ -998,7 +998,7 @@ pub(crate) fn raise(
     mut made: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
 ) {
     let Some(wa) = wa else { return };
-    kit.wear(AIR, &wa, &mut meshes, &mut mats);
+    kit.wear(AIR, &wa, &mut mats);
     let fresh = streets.is_none().then(plan);
     let town = match (&fresh, &streets) {
         (Some(t), _) => t,

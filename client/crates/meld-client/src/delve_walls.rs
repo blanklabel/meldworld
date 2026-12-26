@@ -2,9 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::delve_air::roll;
@@ -75,7 +73,6 @@ pub(crate) fn look_of(theme: &str) -> ThemeLook {
 pub(crate) const DELVE_AMBIENT: f32 = 0.30;
 pub(crate) const DELVE_SUN: f32 = 0.15;
 
-const DOOR: Color = Color::srgb(0.60, 0.42, 0.26);
 pub(crate) const TALL: f32 = 2.0;
 pub(crate) const LOW: f32 = 0.55;
 const RISE_RATE: f32 = 7.0;
@@ -86,7 +83,6 @@ const REMEMBERED: f32 = 0.41;
 #[derive(Component)]
 pub(crate) struct DelveWall {
     pub(crate) cell: IVec2,
-    pub(crate) door: bool,
     pub(crate) height: f32,
     want: f32,
     worn: Option<(bool, bool)>,
@@ -97,12 +93,11 @@ pub(crate) struct DelveWall {
     given: f32,
 }
 
-/// A wall or a shut door of a delve floor. It is given its shape by [`raise_walls`].
-pub(crate) fn wall(x: f32, y: f32, door: bool) -> impl Bundle {
+/// A wall of a delve floor. It is given its shape by [`raise_walls`].
+pub(crate) fn wall(x: f32, y: f32) -> impl Bundle {
     (
         DelveWall {
             cell: IVec2::new(x.floor() as i32, y.floor() as i32),
-            door,
             height: LOW,
             want: LOW,
             worn: None,
@@ -131,9 +126,6 @@ pub(crate) struct WallKit {
     tall: Vec<Handle<Mesh>>,
     low: Vec<Handle<Mesh>>,
     room: Vec<Handle<Mesh>>,
-    door: [Handle<Mesh>; 2],
-    /// By `[in sight]`.
-    wood: [Handle<StandardMaterial>; 2],
     /// By `[in sight]`: everything cut from the look's sheet.
     sheet: [Handle<StandardMaterial>; 2],
     pictures: Option<(Handle<Image>, Handle<Image>)>,
@@ -165,43 +157,12 @@ const LIT: f32 = 1.9;
 /// on is that one color.
 const TINT: f32 = 0.5;
 
-/// A block standing on the ground, one cell wide, with its courses square whatever its
-/// height. The foot of each face and the cap are darker, so it reads as cut out of rock.
-fn block(height: f32, foot: f32, cap: f32) -> Mesh {
-    let (mut pos, mut nor, mut uv, mut col, mut idx) = (vec![], vec![], vec![], vec![], vec![]);
-    let mut quad = |p: [[f32; 3]; 4], n: [f32; 3], v: f32, shade: [f32; 4]| {
-        let base = pos.len() as u32;
-        pos.extend(p);
-        nor.extend([n; 4]);
-        uv.extend([[0.0, v], [1.0, v], [1.0, 0.0], [0.0, 0.0]]);
-        col.extend(shade.map(|s| [s, s, s, 1.0]));
-        idx.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
-    };
-    let h = height;
-    let sides = [
-        ([[-0.5, 0.0, 0.5], [0.5, 0.0, 0.5], [0.5, h, 0.5], [-0.5, h, 0.5]], [0.0, 0.0, 1.0]),
-        ([[0.5, 0.0, -0.5], [-0.5, 0.0, -0.5], [-0.5, h, -0.5], [0.5, h, -0.5]], [0.0, 0.0, -1.0]),
-        ([[0.5, 0.0, 0.5], [0.5, 0.0, -0.5], [0.5, h, -0.5], [0.5, h, 0.5]], [1.0, 0.0, 0.0]),
-        ([[-0.5, 0.0, -0.5], [-0.5, 0.0, 0.5], [-0.5, h, 0.5], [-0.5, h, -0.5]], [-1.0, 0.0, 0.0]),
-    ];
-    for (p, n) in sides {
-        quad(p, n, h, [foot, foot, 1.0, 1.0]);
-    }
-    quad([[-0.5, h, 0.5], [0.5, h, 0.5], [0.5, h, -0.5], [-0.5, h, -0.5]], [0.0, 1.0, 0.0], 1.0, [cap; 4]);
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-        .with_inserted_indices(Indices::U32(idx))
-}
-
 impl WallKit {
     /// Whether it had to change into `theme`.
-    pub(crate) fn wear(&mut self, theme: &str, wa: &WorldAssets, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) -> bool {
+    pub(crate) fn wear(&mut self, theme: &str, wa: &WorldAssets, mats: &mut Assets<StandardMaterial>) -> bool {
         let change = self.theme.as_deref() != Some(theme);
         if change {
-            self.dress(theme, wa, meshes, mats);
+            self.dress(theme, wa, mats);
         }
         change
     }
@@ -230,22 +191,14 @@ impl WallKit {
         self.pictures.clone().filter(|_| self.built == Some(look))
     }
 
-    fn dress(&mut self, theme: &str, wa: &WorldAssets, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
+    fn dress(&mut self, theme: &str, wa: &WorldAssets, mats: &mut Assets<StandardMaterial>) {
         let look = look_of(theme);
-        let mut stone = |tint: Color, share: f32| {
-            let c = tint.to_linear() * share;
-            mats.add(StandardMaterial {
-                base_color: Color::LinearRgba(c.with_alpha(1.0)),
-                base_color_texture: Some(wa.wall_tex.clone()),
-                perceptual_roughness: 1.0,
-                ..default()
-            })
-        };
-        if self.theme.is_none() {
-            self.door = [meshes.add(block(LOW, 0.70, 0.75)), meshes.add(block(TALL, 0.45, 0.30))];
-            self.wood = [stone(DOOR, REMEMBERED), stone(DOOR, 1.0)];
-        }
-        self.face = stone(look.wall, 1.0);
+        self.face = mats.add(StandardMaterial {
+            base_color: look.wall,
+            base_color_texture: Some(wa.wall_tex.clone()),
+            perceptual_roughness: 1.0,
+            ..default()
+        });
         self.flame_color = look.flame;
         self.flame = std::array::from_fn(|i| {
             let hot = look.flame.to_linear() * 9.0;
@@ -263,7 +216,7 @@ impl WallKit {
 
     /// Whether it had to change into what `name` is built as.
     pub(crate) fn build(&mut self, name: &str, wa: &WorldAssets, shop: &mut Workshop) -> bool {
-        self.wear(name, wa, &mut shop.meshes, &mut shop.mats);
+        self.wear(name, wa, &mut shop.mats);
         let look = resolve(name).unwrap_or(meld_proto::looks::LOOKS[0].key);
         if self.built == Some(look) {
             return false;
@@ -305,6 +258,11 @@ impl WallKit {
         self.hot = shop.mats.add(StandardMaterial { base_color: Color::LinearRgba(hot.with_alpha(1.0)), unlit: true, ..default() });
         self.flow = shop.flows.add(flow_mat(look));
         true
+    }
+
+    /// The look it is built as, and what the solid things of that look are cut from.
+    pub(crate) fn stone(&self) -> Option<(&'static str, Handle<StandardMaterial>)> {
+        Some((self.built?, self.sheet[1].clone()))
     }
 
     /// A cell of the wall of a room a fight happens in.
@@ -532,13 +490,13 @@ pub(crate) fn raise_walls(
             if wall.want != want {
                 wall.want = want;
             }
-            if wall.torch.is_none() && !wall.door {
+            if wall.torch.is_none() {
                 if let Some(side) = torch_side(wall.cell, open) {
                     wall.torch = Some(spawn_torch(&mut commands, &kit, &wa, e, wall.cell, side));
                 }
             }
             for (i, side) in sides(wall.cell).into_iter().enumerate() {
-                if wall.done[i] || wall.door {
+                if wall.done[i] {
                     continue;
                 }
                 if let Ok(what) = standing(&kit, wall.cell, side, scene.floor, known, solid) {
@@ -558,8 +516,8 @@ pub(crate) fn raise_walls(
             wall.height = if left.abs() < 0.02 { wall.want } else { wall.height + left * ease };
         }
         let low = wall.height == LOW;
-        // A wall that holds a torch or a door stands to the end.
-        let given = if wall.door || wall.torch.is_some() { 0.0 } else { crumbled(wall.cell, unrest.fall) };
+        // A wall that holds a torch stands to the end.
+        let given = if wall.torch.is_some() { 0.0 } else { crumbled(wall.cell, unrest.fall) };
         if wall.given != given {
             if wall.given == 0.0 && seen {
                 unrest.landed.push(tf.translation.with_y(0.2));
@@ -573,13 +531,9 @@ pub(crate) fn raise_walls(
         }
         if retheme || wall.worn != Some((low, seen)) {
             wall.worn = Some((low, seen));
-            let (mesh, mat) = if wall.door {
-                (&kit.door[usize::from(!low)], &kit.wood)
-            } else {
-                let which = crate::delve_grime::key(wall.cell, scene.floor, 7) as usize / 7 % VARIANTS;
-                (if low { &kit.low[which] } else { &kit.tall[which] }, &kit.sheet)
-            };
-            commands.entity(e).insert((Mesh3d(mesh.clone()), MeshMaterial3d(mat[usize::from(seen)].clone())));
+            let which = crate::delve_grime::key(wall.cell, scene.floor, 7) as usize / 7 % VARIANTS;
+            let mesh = if low { &kit.low[which] } else { &kit.tall[which] };
+            commands.entity(e).insert((Mesh3d(mesh.clone()), MeshMaterial3d(kit.sheet[usize::from(seen)].clone())));
         }
     }
 }

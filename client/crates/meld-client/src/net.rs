@@ -217,6 +217,9 @@ pub enum EntityKind {
     /// Ground that strikes everyone who fights on it (DG-55). `monster_kind` is a key of
     /// `meld_proto::rooms`, `radius` how far it reaches.
     Rigged,
+    /// A piece of a dungeon's puzzle (DG-80): `monster_kind` says which, and `opened` that it
+    /// is at work.
+    Device,
 }
 
 fn hit_effect(e: wb::Effect) -> HitEffect {
@@ -304,6 +307,8 @@ pub struct Sensed {
     pub chest_gear: Option<String>,
     /// A trap this party has only noticed, not found or read (DG-47).
     pub faint_trap: bool,
+    /// A trap only a Shifter can see (DG-81).
+    pub hidden_trap: bool,
 }
 
 /// One saved party composition (PT-2).
@@ -2703,8 +2708,17 @@ impl Inner {
                     Some(s) if s.starts_with("trap:") => {
                         let mut parts = s["trap:".len()..].split(':');
                         let kind = parts.next().unwrap_or_default().to_string();
-                        sensed.faint_trap = parts.any(|p| p == "faint");
+                        for mark in parts {
+                            sensed.faint_trap |= mark == "faint";
+                            sensed.hidden_trap |= mark == "hidden";
+                        }
                         (EntityKind::Trap, Some(kind), None)
+                    }
+                    Some(s) if s.starts_with("device:") => {
+                        let rest = &s["device:".len()..];
+                        let (kind, on) = rest.rsplit_once(':').unwrap_or((rest, "0"));
+                        opened = on == "1";
+                        (EntityKind::Device, Some(kind.to_string()), None)
                     }
                     Some(s) if s.starts_with("chest:") => {
                         let t = parse_chest_state(s);
