@@ -45,7 +45,7 @@ Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks u
 | A floor to survive | **silent clock**: time running down is good news there | | |
 | **A fight opens and ends** | | | |
 | Ordinary / ambushed / surprised them | `fight_start` / `ambush` / `surprise` | + / ++ / + | once |
-| Victory | the victory theme (`music/victory.ogg`) in place of the fight's music; what it paid is heard one bar in | ++ | see below |
+| Victory | the victory theme (`music/victory.ogg`, or `victory_boss.ogg` if there was a named boss) in place of the fight's music; what it paid is heard one bar in | ++ | see below |
 | Level up, defeat, fled, out alive | `level_up` `defeat` `fled` `home` | ++ (fled +) | once; level up per hero |
 | New class or slot | `unlock` | ++ | once per card |
 | **Blows** | | | |
@@ -80,8 +80,12 @@ screens keep the march going. A new fight cuts it off at once. It answers to the
 a player with music off hears the short `victory` cue instead. Level-ups and loot do not duck it,
 since they are in its key (C major).
 
-`client/scripts/make_victory.py` writes it. `FANFARE`, `FADE` and `TRIUMPH` in `music.rs` are how
-long it is owed, how it leaves and how loud it stands.
+Beating a **named boss** plays a grander version. It has the same tune at the same speed, but the
+fanfare climbs a second time to a higher last note and takes 14 seconds, with a choir, bells, a
+gong and war drums.
+
+`client/scripts/make_victory.py` writes both. `Track::opening`, `FADE` and `TRIUMPH` in `music.rs`
+are how long a theme is owed, how it leaves and how loud it stands.
 
 ## Who gets a signature
 

@@ -2094,6 +2094,10 @@ fn order_side(kind: QueuedKind) -> Option<Side> {
 }
 
 impl BattleData {
+    fn had_a_boss(&self) -> bool {
+        self.combatants.iter().any(|c| !c.is_player && c.statuses.iter().any(|s| s.starts_with("boss:")))
+    }
+
     /// The hero's (persistent) name, falling back to its party-order label.
     fn hero_label(&self, id: &str) -> String {
         if let Some(c) = self.view(id) {
@@ -2910,6 +2914,8 @@ struct LootReport {
     /// fight belongs on the screen the fight happened on, not on top of a world you
     /// are already walking around in.
     gate_return: bool,
+    /// The fight had a named boss in it, which earns the bigger victory theme (`music.rs`).
+    boss: bool,
 }
 
 impl LootReport {
@@ -2939,6 +2945,7 @@ impl LootReport {
             worn: Vec::new(),
             elapsed: 0.0,
             gate_return: false,
+            boss: false,
         };
     }
 }
