@@ -21,7 +21,8 @@ struct ResourceParams {
     params: vec4<f32>,
     // rgb = this resource's own colour, a = the hoop's opacity.
     tint: vec4<f32>,
-    // x = something was just banked (1 → 0), y = something was just spent (1 → 0). z/w spare.
+    // x = something was just banked (1 → 0), y = something was just spent (1 → 0),
+    // z = the player's style, by its place in `meld_proto::styles::STYLES`. w spare.
     //
     // ⚠️ **THE ORDER OF THESE FIELDS IS THE ABI.** `AsBindGroup` packs one `#[uniform(100)]`
     // struct in DECLARATION order, so a member added here in a different place than in the
@@ -64,6 +65,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(INK, KEEP);
     }
 
+    let drowned = res.pulse.z > 0.5;
     let hue = res.tint.rgb;
     let full = fill > 0.999;
     let held = span < fill;
@@ -79,6 +81,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (!held) {
             return vec4<f32>(ramp(hue * 0.16 + vec3<f32>(0.03), tone - 0.4 + spend), KEEP);
         }
+        if (drowned) {
+            // Pearls: rounded off at both ends, lit on the shoulder toward the light.
+            // The first one crosses the near point, so only its far end is an end.
+            let end = select(from_end, 1.0 / units - span, span < 0.5 / units) / one;
+            if (end < 1.75 && (x.row < 1.5 || x.row > 2.5)) {
+                return vec4<f32>(INK, KEEP);
+            }
+            let shoulder = select(0.0, 1.6, end > 1.75 && end < 3.6 && x.row < 2.5);
+            let roll = select(0.0, 1.2, fract(x.u * 2.0 - t * 0.16) < 0.06);
+            let pearl = mix(hue, vec3<f32>(0.80, 0.86, 1.00), 0.35);
+            return vec4<f32>(ramp(pearl, tone + 0.4 + shoulder + roll + gain) * 1.15, KEEP);
+        }
         // A cut stone: bright face, darker toward its ends, a glint that crosses it.
         let bevel = select(0.0, -1.0, from_end < one * 2.0 && span > one * 2.5);
         let glint = select(0.0, 1.6, fract(x.u * 3.0 - t * 0.22 + x.row * 0.03) < 0.05);
@@ -90,6 +104,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // What a spend just burned through glows for a moment before it goes cold.
         let ash = ramp(vec3<f32>(0.11, 0.09, 0.12), tone - 0.4);
         return vec4<f32>(mix(ash, vec3<f32>(0.8, 0.12, 0.02), floor(spend * 4.0) / 4.0 * 0.7), KEEP);
+    }
+    if (drowned) {
+        // The same fire as a running sea: crests that roll toward the end of the pool, quicker
+        // and brighter the more there is.
+        let run = floor(t * (6.0 + 10.0 * fill));
+        let away = select(x.col, COLS - x.col, rel > 0.5) - run;
+        let k = away - floor(away / 9.0) * 9.0;
+        let curl = x.row - 1.0;
+        let foam = k + curl * 1.4;
+        var c = vec3<f32>(0.40, 0.030, 0.020);
+        if (foam > 3.0) { c = vec3<f32>(0.90, 0.110, 0.020); }
+        if (foam > 5.6) { c = vec3<f32>(hue.r * 1.35, hue.g * 1.1, hue.b); }
+        if (foam > 7.6 && foam < 9.4) { c = vec3<f32>(2.0, 1.35, 0.55); }
+        return vec4<f32>(c * (0.75 + 0.45 * fill + gain * 0.4), KEEP);
     }
     // FURY. Tongues that hold still for a few frames at a time, as drawn fire does.
     let beat = floor(t * (5.0 + 7.0 * fill));

@@ -42,6 +42,8 @@ pub enum UnlockKind {
     /// The first thing here is the Pacifist, and the distinction matters: a title is the
     /// game noticing a way of playing rather than paying you to play that way.
     Title,
+    /// A way for the player's own interface to look (`crate::styles`). No power either.
+    Style,
 }
 
 /// The condition that grants an unlock. Evaluated server-side against a
@@ -81,6 +83,8 @@ pub enum Trigger {
     PacifistDepth { distance: i32 },
     /// A resource node is worked dry. The Open Flower notices people who tend.
     NodeExhausted,
+    /// A boss is beaten on a delve floor built as `look` (`crate::looks`).
+    BossBeatenIn { look: &'static str },
 }
 
 /// One earnable thing.
@@ -267,6 +271,16 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  Barriers for the party, and a drag on the enemy's ATB gauge.",
         requires: Some("party_slot_4"),
     },
+    UnlockDef {
+        key: "style_drowned_temple",
+        name: "Drowned Temple look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeatenIn { look: "drowned_temple" },
+        trigger_text: "Beat a boss on a Drowned Temple floor.",
+        banner: "Wet stone and green bronze for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
 ];
 
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
@@ -380,6 +394,7 @@ pub fn view(def: &UnlockDef, owned: &[String]) -> crate::realtime::run::UnlockVi
         // A title grants no power, so it names no class and opens no slot — the party
         // builder ignores it and only the banner has anything to say.
         UnlockKind::Title => ("title", None, None),
+        UnlockKind::Style => ("style", None, None),
     };
     crate::realtime::run::UnlockView {
         key: def.key.to_string(),
@@ -408,6 +423,7 @@ pub enum Milestone {
     PartyWiped { heroes: i32 },
     GearForged,
     NodeExhausted,
+    BossBeatenIn { look: &'static str },
     /// A new deepest tile, and how many fights the run had taken by then. Both travel
     /// together so the Pacifist can be judged on the spot — asking "was it untouched?"
     /// later would need a history the run does not keep.
@@ -434,6 +450,7 @@ pub fn granted_by(milestone: Milestone, owned: &[String]) -> Vec<&'static Unlock
             (Trigger::PartyWipe { heroes }, Milestone::PartyWiped { heroes: got }) => got >= heroes,
             (Trigger::GearForged, Milestone::GearForged) => true,
             (Trigger::NodeExhausted, Milestone::NodeExhausted) => true,
+            (Trigger::BossBeatenIn { look }, Milestone::BossBeatenIn { look: at }) => look == at,
             (
                 Trigger::PacifistDepth { distance },
                 Milestone::ReachedUntouched { distance: got, fights },
@@ -607,6 +624,19 @@ mod tests {
             UNLOCKS.iter().filter(|u| matches!(u.kind, UnlockKind::Class(_))).count(),
             10
         );
+    }
+
+    #[test]
+    fn a_look_is_earned_where_it_is_found() {
+        for u in UNLOCKS {
+            if let Trigger::BossBeatenIn { look } = u.trigger {
+                let place = crate::looks::look(look).expect("a real look");
+                assert!(u.trigger_text.contains(place.name), "{} does not say where", u.key);
+            }
+        }
+        let beat = |look| keys(granted_by(Milestone::BossBeatenIn { look }, &[]));
+        assert_eq!(beat("drowned_temple"), vec!["style_drowned_temple"]);
+        assert!(beat("ice_cave").is_empty());
     }
 
     #[test]

@@ -176,6 +176,7 @@ pub(crate) fn pump_net(
                 }
             }
             ServerMsg::Perks { perks: p } => perks.0 = p,
+            ServerMsg::Worn(w) => announce.wardrobe.0 = w,
             ServerMsg::OnboardingStatus { town_seen, run_seen, lessons } => {
                 *announce.coach = crate::delve_coach::DelveCoach::recalling(&lessons);
                 announce.tutorial.loaded = true;

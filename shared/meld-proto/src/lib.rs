@@ -43,6 +43,7 @@ pub mod skills;
 pub mod sky;
 pub mod statuses;
 pub mod structures;
+pub mod styles;
 pub mod synergies;
 pub mod coast;
 pub mod regions;

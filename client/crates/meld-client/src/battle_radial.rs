@@ -40,6 +40,7 @@ use bevy::shader::ShaderRef;
 
 
 use meld_client::glass;
+use meld_proto::styles::{Part, FIRST};
 
 use super::*;
 
@@ -480,6 +481,14 @@ pub(crate) fn radial_root(battle: &BattleData, menu: &BattleMenu) -> bool {
     menu.level == MenuLevel::Root && battle.active_class() != "psyker"
 }
 
+/// An order's picture in `style`: `order_attack`, or `drowned_temple_attack`.
+pub(crate) fn order_icon(style: &str, icon: &str) -> String {
+    if style == FIRST {
+        return icon.to_string();
+    }
+    icon.replacen("order", style, 1)
+}
+
 /// Build the arc around whichever hero is being asked for an order.
 ///
 /// Rebuilt on its SIGNATURE: the chips' contents depend on which hero and which page, not on
@@ -495,6 +504,7 @@ pub(crate) fn rebuild_radial_menu(
     roster: Res<PartyRoster>,
     backpack: Res<RunBackpack>,
     tutorial_run: Res<TutorialRun>,
+    worn: Res<crate::wardrobe::Wardrobe>,
     existing: Query<Entity, With<RadialMenu>>,
     mut last_sig: Local<String>,
 ) {
@@ -505,7 +515,8 @@ pub(crate) fn rebuild_radial_menu(
         && radial_root(&battle, &menu);
     let active_id = battle.active.clone().unwrap_or_default();
     // The cursor rides the signature so the caption's prose follows the highlighted chip.
-    let sig = format!("{show}|{active_id}|{}|{:?}", menu.cursor, tutorial_run.battle_intro);
+    let style = worn.0.on(Part::Icons);
+    let sig = format!("{show}|{active_id}|{}|{:?}|{style}", menu.cursor, tutorial_run.battle_intro);
     if sig == *last_sig && (existing.is_empty() == !show) {
         return;
     }
@@ -610,7 +621,7 @@ pub(crate) fn rebuild_radial_menu(
                     // the STACK, which puts the icon itself above the middle of its wedge.
                     // The verb's name and its key are said in the caption, once, where there
                     // is room for them.
-                    chip.spawn((WheelIcon, crate::icons::tinted(slot.icon, crate::icons::CELL * ICON_TEXEL, shown)));
+                    chip.spawn((WheelIcon, crate::icons::tinted(&order_icon(style, slot.icon), crate::icons::CELL * ICON_TEXEL, shown)));
                 });
             }
 
@@ -686,7 +697,7 @@ pub(crate) struct CommandWheel {
     /// The acting side's colour, with the wheel's overall opacity in `a`.
     #[uniform(100)]
     pub(crate) tint: Vec4,
-    /// `(hovered wedge, openness, _, _)` — see `command_wheel.wesl`.
+    /// `(hovered wedge, openness, style, _)` — see `command_wheel.wesl`.
     #[uniform(100)]
     pub(crate) state: Vec4,
     /// One colour per SECTOR, sector 0 being the empty front. `wedge_hues` says why it is
@@ -719,6 +730,7 @@ pub(crate) fn drive_command_wheel(
     levelup: Res<LevelUpQueue>,
     assets: Option<Res<crate::world_render::WorldAssets>>,
     mut mats: ResMut<Assets<CommandWheel>>,
+    worn: Res<crate::wardrobe::Wardrobe>,
     rings: Query<(&crate::battle_rings::CombatantRing, &GlobalTransform)>,
     cam: Query<&GlobalTransform, With<Camera3d>>,
     mut disc: Query<(
@@ -832,6 +844,7 @@ pub(crate) fn drive_command_wheel(
             wheel_bearing(),
         );
         m.state.y = state.open;
+        m.state.z = worn.nth(Part::Wheel) as f32;
     }
 }
 
@@ -1123,7 +1136,9 @@ mod tests {
             aspect_ratio: 16.0 / 9.0,
             ..default()
         };
-        let icons: Vec<Vec<Vec2>> = SLOTS.iter().map(|s| crate::icons::filled(s.icon)).collect();
+        let styled = meld_proto::styles::STYLES.iter().flat_map(|st| SLOTS.iter().map(|s| order_icon(st.key, s.icon)));
+        let names: Vec<String> = styled.collect();
+        let icons: Vec<Vec<Vec2>> = names.iter().map(|n| crate::icons::filled(n)).collect();
         let (r_in, r_out) = band_radii(WHEEL_SCALE);
         let rim = 2.0 / TEXELS_PER_UNIT;
         let mut out = std::collections::BTreeMap::new();
@@ -1141,7 +1156,8 @@ mod tests {
                         let feet = Vec3::new(x, RING_LIFT, z);
                         let front = (cam.translation - feet).with_y(0.0).normalize();
                         let texel = icon_texel(feet, front.cross(Vec3::Y), dpi, project).unwrap();
-                        for (n, icon) in icons.iter().enumerate() {
+                        for (i, icon) in icons.iter().enumerate() {
+                            let n = i % SLOTS.len();
                             let mid = sector_centre(feet, front, slot_turns(n), WHEEL_SCALE, project).unwrap();
                             for px in icon {
                                 let ndc = (mid + *px * texel) / size * 2.0 - 1.0;
@@ -1158,7 +1174,7 @@ mod tests {
                                     Vec2::new(at(feet.y + up).xz().length() - RING_MAJOR, up).length() < RING_MINOR
                                 });
                                 if r < r_in + rim || r > r_out - rim || side < rim || behind_ring {
-                                    *out.entry(format!("{} parties={parties} high={high} x={x} z={z}", SLOTS[n].word)).or_insert(0) += 1;
+                                    *out.entry(format!("{} parties={parties} high={high} x={x} z={z}", names[i])).or_insert(0) += 1;
                                 }
                             }
                         }

@@ -75,6 +75,7 @@ ui_party
 ui_map
 ui_guide
 ui_sound
+ui_look
 ui_lock
 ui_skull
 ui_crown
@@ -87,3 +88,8 @@ order_skill
 order_item
 order_defend
 order_flee
+drowned_temple_attack
+drowned_temple_skill
+drowned_temple_item
+drowned_temple_defend
+drowned_temple_flee

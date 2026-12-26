@@ -21,9 +21,10 @@ use meld_proto::equipment::GearBonus;
 use meld_proto::common::{Combatant, ItemStack, LootGear, Position};
 use meld_proto::enums::*;
 use meld_proto::realtime::{
-    battle as wb, chat as wc, lobby as wl, movement as wm, onboarding as wo, run as wr,
+    battle as wb, chat as wc, lobby as wl, look as wk, movement as wm, onboarding as wo, run as wr,
     session as ws, world as ww, Message,
 };
+use meld_proto::styles::Wearing;
 use meld_proto::RawEnvelope;
 use meld_dungeon_content::{ObjectKind, StairDir, Tile};
 use meld_dungeon_run::{DungeonInstance, Location, TrapHit};
@@ -277,6 +278,8 @@ enum DbWrite {
     LessonLearned(String, String),
     /// (player, the name they blocked, or `false` to hear them again).
     ChatBlock(String, String, bool),
+    /// What a player's interface wears now: (player, `styles::Wearing` as JSON).
+    Wearing(String, String),
     /// Credit progress toward one posted hunt: (player, hunt key, delta, target).
     /// The session already decided this is worth writing, so the DB call is a store
     /// rather than a second ruling.
@@ -422,6 +425,13 @@ async fn run_db_writer(db: Db, balance: Arc<Balance>, mut rx: mpsc::UnboundedRec
                 if let Ok(uid) = Uuid::parse_str(&pid) {
                     if let Err(e) = db.add_lesson_learned(uid, &lesson).await {
                         tracing::error!("lesson-learned persist failed for {pid}: {e}");
+                    }
+                }
+            }
+            DbWrite::Wearing(pid, wearing) => {
+                if let Ok(uid) = Uuid::parse_str(&pid) {
+                    if let Err(e) = db.set_wearing(uid, &wearing).await {
+                        tracing::error!("wearing persist failed for {pid}: {e}");
                     }
                 }
             }
@@ -1039,6 +1049,8 @@ struct Session {
     tutorial_run_seen: bool,
     /// The first delve's lessons this account has learned (`onboarding::LESSONS`).
     lessons: HashSet<String>,
+    /// What this account's interface wears. Settled once `unlocks` has loaded.
+    wearing: Wearing,
     /// PG-2: the deepest distance this account has EVER reached, all-time. The bar every
     /// departure hub is gated on — loaded on connect from the `vanguard` record, which is
     /// written off validated movement and cannot be client-submitted.
@@ -7504,6 +7516,7 @@ impl GameState {
                         tutorial_town_seen: false,
                         tutorial_run_seen: false,
                         lessons: HashSet::new(),
+                        wearing: Wearing::default(),
                         deepest_ever: 0,
                         unlocks: None,
                         pending_materials: Vec::new(),
@@ -7846,6 +7859,7 @@ impl GameState {
             wo::TownSeen::TYPE => self.handle_onboarding_town_seen(player_id, raw.seq),
             wo::RunSeen::TYPE => self.handle_onboarding_run_seen(player_id, raw.seq),
             wo::LessonLearned::TYPE => self.handle_lesson_learned(player_id, raw),
+            wk::Wear::TYPE => self.handle_wear(player_id, raw),
             wr::BeginExtraction::TYPE => {
                 let (out, eff) = match self.world_of_mut(player_id) {
                     Some(w) => w.handle_begin_extraction(player_id, raw),
@@ -9553,6 +9567,19 @@ impl GameState {
             }
         }
         Vec::new()
+    }
+
+    fn handle_wear(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
+        let Ok(req) = serde_json::from_value::<wk::Wear>(raw.payload) else {
+            return vec![error(player_id, ErrorCode::ValidationError, "bad look.wear", Some(raw.seq))];
+        };
+        let Some(s) = self.sessions.get_mut(player_id) else { return Vec::new() };
+        if s.wearing.wear(req.part, &req.style, s.unlocks.as_deref().unwrap_or_default()) {
+            if let Ok(saved) = serde_json::to_string(&s.wearing) {
+                let _ = self.db_writes.send(DbWrite::Wearing(player_id.to_string(), saved));
+            }
+        }
+        vec![out_msg(player_id, &wk::Worn { wearing: s.wearing.clone() })]
     }
 
     fn handle_lobby_start(&mut self, player_id: &str, seq: u32) -> Vec<Outgoing> {
@@ -11981,10 +12008,14 @@ impl GameState {
                     let deepest =
                         self.sessions.get(&pid).map(|s| s.deepest_ever).unwrap_or(0);
                     let inventory = unlock_inventory(&owned, &[], false, deepest);
+                    let saved = self.db.get_wearing(uid).await.unwrap_or_default();
+                    let wearing = Wearing::read(&saved, &owned);
+                    let worn = wk::Worn { wearing: wearing.clone() };
                     if let Some(s) = self.sessions.get_mut(&pid) {
                         s.unlocks = Some(owned);
+                        s.wearing = wearing;
                     }
-                    self.dispatch(vec![out_msg(&pid, &inventory)]);
+                    self.dispatch(vec![out_msg(&pid, &inventory), out_msg(&pid, &worn)]);
                 }
                 self.load_hunt_board(&pid).await;
                 self.load_chat_blocks(&pid, uid).await;
@@ -15424,6 +15455,10 @@ impl WorldActor {
                 let dungeon_boss = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.boss);
                 let mut felled_champion = dungeon_boss.is_some();
                 let mut felled_rite = dungeon_boss == Some(DungeonBossKind::Risen);
+                let beaten_in = inst.battles[bidx].dungeon.as_ref().filter(|d| d.boss.is_some()).and_then(|d| {
+                    let at = inst.dungeons.get(&d.key).filter(|at| at.def().delve)?;
+                    Some(look_on_wire(at.def(), d.floor, at.descent_seed))
+                });
                 // AD-4 reads the same carcasses: what a hunt counts is the creature's
                 // OWN kind and class, taken before the encounter leaves the arena.
                 let mut felled: Vec<(String, String)> = Vec::new();
@@ -15476,6 +15511,12 @@ impl WorldActor {
                         effects.push(WorldEffect::Milestone {
                             player_id: r.player_id.clone(),
                             milestone: meld_proto::unlocks::Milestone::SurvivedUndeadRite,
+                        });
+                    }
+                    if let Some(look) = beaten_in {
+                        effects.push(WorldEffect::Milestone {
+                            player_id: r.player_id.clone(),
+                            milestone: meld_proto::unlocks::Milestone::BossBeatenIn { look },
                         });
                     }
                     // The party-slot bars: report the DEEPEST bar this party clears
@@ -18724,6 +18765,7 @@ mod sharding_tests {
                     tutorial_town_seen: true,
                     tutorial_run_seen: true,
                     lessons: HashSet::new(),
+                    wearing: Wearing::default(),
                     deepest_ever: 0,
                     unlocks: None,
                     pending_materials: Vec::new(),
@@ -18940,6 +18982,47 @@ mod sharding_tests {
             })
             .collect();
         assert_eq!(kept, ["trap"]);
+    }
+
+    #[tokio::test]
+    async fn a_player_wears_what_they_have_earned_and_it_is_saved() {
+        use meld_proto::styles::Part;
+        let (mut g, _rx, ids) = router(1).await;
+        let (tx, mut writes) = mpsc::unbounded_channel();
+        g.db_writes = tx;
+        let wear = |g: &mut GameState, style: &str| -> Wearing {
+            let payload = serde_json::json!({ "part": "wheel", "style": style });
+            let raw = RawEnvelope { msg_type: wk::Wear::TYPE.into(), seq: 1, ts: 0, payload };
+            let out = g.handle_wear(&ids[0], raw);
+            let worn: wk::Worn = serde_json::from_str(out[0].payload.get()).unwrap();
+            worn.wearing
+        };
+        assert_eq!(wear(&mut g, "drowned_temple"), Wearing::default(), "not earned yet");
+        assert!(writes.try_recv().is_err());
+        g.sessions.get_mut("p0").unwrap().unlocks = Some(vec!["style_drowned_temple".into()]);
+        let now = wear(&mut g, "drowned_temple");
+        assert_eq!((now.on(Part::Wheel), now.on(Part::Menu)), ("drowned_temple", "timber"));
+        let Ok(DbWrite::Wearing(_, saved)) = writes.try_recv() else { panic!("not saved") };
+        assert_eq!(Wearing::read(&saved, &["style_drowned_temple".into()]), now);
+    }
+
+    #[tokio::test]
+    async fn what_a_player_wears_is_back_on_when_they_log_in_again() {
+        let (mut g, mut rxs, ids) = router(1).await;
+        let account = g.db.register("orla", "pw").await.unwrap().player_id;
+        let earned = vec!["style_drowned_temple".to_string()];
+        g.db.grant_unlocks(account, &earned).await.unwrap();
+        let mut worn = Wearing::default();
+        assert!(worn.wear(meld_proto::styles::Part::Rings, "drowned_temple", &earned));
+        g.db.set_wearing(account, &serde_json::to_string(&worn).unwrap()).await.unwrap();
+
+        let session = g.sessions.remove(&ids[0]).unwrap();
+        g.sessions.insert(account.to_string(), session);
+        g.pending_hero_load.push(account.to_string());
+        g.flush_hero_loads().await;
+        assert_eq!(g.sessions[&account.to_string()].wearing, worn);
+        let sent = std::iter::from_fn(|| rxs[0].try_recv().ok()).find(|m| m.contains(wk::Worn::TYPE));
+        assert!(sent.expect("the client was never told").contains(r#""rings":"drowned_temple""#));
     }
 
     /// DG-40: a delve floor is sent as what changed. A party standing still costs a few
@@ -21716,6 +21799,23 @@ mod delve_tests {
         assert!(!pack.contains(&EliteFelled) && !pack.contains(&SurvivedUndeadRite), "{pack:?}");
     }
 
+    /// UX-33: a boss earns the look of the floor it was beaten on, and a pack earns none.
+    #[test]
+    fn a_delve_boss_earns_the_look_of_its_floor() {
+        use meld_proto::unlocks::Milestone::BossBeatenIn;
+        let looks = |id: &str| -> Vec<&'static str> {
+            let beat = milestones_for_beating(id);
+            beat.iter().filter_map(|m| if let BossBeatenIn { look } = m { Some(*look) } else { None }).collect()
+        };
+        let wet = ["overgrown_ruin", "drowned_temple", "swamp"];
+        let boss = looks("B1");
+        assert!(boss.len() == 1 && wet.contains(&boss[0]), "{boss:?}");
+        let (w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let pack = w.dungeons[&key].def().placements.iter().find(|p| (p.floor, p.x, p.y) == (0, x, y));
+        assert!(looks(&pack.expect("a pack").id).is_empty());
+    }
+
     /// DG-34: the boss a party walks into is the one the run drew for that floor (its kit,
     /// title and lineage ride `boss:<key>`), and the last floor's is the one authored there.
     #[test]
@@ -21829,6 +21929,11 @@ mod delve_tests {
                     bosses.iter().any(|b| meld_world::abilities::boss_faction(b) == Some("undead"))
                 }
                 Trigger::PacifistDepth { .. } => false,
+                Trigger::BossBeatenIn { look } => defs.iter().any(|d| {
+                    let bosses = d.placements.iter().filter(|p| matches!(d.objects.get(&p.id), Some(ObjectKind::Boss { .. })));
+                    let mut floors = bosses.map(|p| p.floor);
+                    floors.any(|f| (0..64).any(|seed| look_on_wire(d, f, seed) == look))
+                }),
             };
             assert!(earned, "{} cannot be earned in dungeon mode", u.key);
         }
