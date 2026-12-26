@@ -50,7 +50,7 @@ BUSY = {
     "an all-enemy critical on a weakness": [(0, "hit_fire"), (0, "hit_heavy"), (0, "crit"), (0, "weak"), (0, "foe_down"), (0.03, "turn_ready")],
     "a boss's blow that drops a hero": [(0, "breath_blast"), (0, "hit_fire"), (0, "hit_heavy"), (0, "hero_down"), (0.02, "low_health"), (0.05, "turn_ready")],
     "a capstone landing": [(0, "big_call"), (0.0, "hit_holy"), (0, "hit_heavy"), (0, "crit"), (0, "stagger")],
-    "the last blow, the tally and a level": [(0, "hit_earth"), (0, "hit_heavy"), (0, "foe_down"), (0, "victory"), (1.2, "loot_legendary"), (1.3, "level_up")],
+    "the last blow, the tally and a level": [(0, "hit_earth"), (0, "hit_heavy"), (0, "foe_down"), (0, "victory"), (1.75, "loot_legendary"), (1.85, "level_up")],
     "a trap under a chase": [(0, "trap"), (0, "low_health"), (0, "notice"), (0.02, "step_stone"), (0.05, "ambush")],
     "a menu mashed": [(0, "ui_press"), (0, "ui_open"), (0.02, "ui_move"), (0.03, "ui_refuse"), (0.05, "buy"), (0.06, "coins")],
 }

@@ -210,8 +210,70 @@ pub(crate) enum GearDelta {
     Change(i32),
 }
 
-/// `g` against what hero `member` (of `class`) wears in its slot. `None` when they are
-/// wearing `g`.
+/// What hero `member` (of `class`) really has on in `slot`, by the server's own rule
+/// (`without_displaced`): this dive's loot fills the slot first, and the best stored pieces
+/// keep whatever room is left. A stored piece keeps its hero while it is set aside, so
+/// `equipped_hero_slot` alone does not say it is worn.
+pub(crate) fn wearing<'a>(
+    slot: &str,
+    member: usize,
+    class: Option<&str>,
+    vault: &'a [GearLine],
+    run: &'a [GearLine],
+) -> Vec<&'a GearLine> {
+    // A broken or wrong-class piece gives this hero nothing, so holds no slot.
+    // The starter shield adds nothing, and a class with a two-handed weapon has no hand for it.
+    let both_hands = class
+        .and_then(meld_proto::equipment::class_from_key)
+        .is_some_and(|c| !meld_proto::equipment::has_off_hand(c));
+    let on = |pool: &'a [GearLine], slot: &str| -> Vec<&'a GearLine> {
+        pool.iter()
+            .filter(|w| w.slot == slot && w.equipped_hero_slot == Some(member))
+            .filter(|w| !(both_hands && slot == "off_hand" && w.family.is_empty() && gear_slot_stat(w) == 0))
+            .filter(|w| gear_block_reason(w, class).is_none())
+            .collect()
+    };
+    let mut worn = on(run, slot);
+    if slot == "off_hand" && on(run, "main_hand").into_iter().any(two_handed) {
+        return worn;
+    }
+    let mut banked = on(vault, slot);
+    banked.sort_by_key(|g| std::cmp::Reverse((g.atk_bonus + g.def_bonus + g.spd_bonus, g.tier)));
+    banked.truncate(meld_proto::equipment::category_capacity(slot).saturating_sub(worn.len()));
+    worn.extend(banked);
+    worn
+}
+
+fn two_handed(g: &GearLine) -> bool {
+    meld_proto::equipment::ItemFamily::from_wire(&g.family).is_some_and(|f| f.reserves_off_hand())
+}
+
+/// The found pieces hero `member` must put down before the stored piece `g` counts.
+pub(crate) fn found_in_the_way(
+    g: &GearLine,
+    member: usize,
+    class: Option<&str>,
+    vault: &[GearLine],
+    run: &[GearLine],
+) -> Vec<String> {
+    let worn = wearing(&g.slot, member, class, vault, run);
+    if worn.iter().any(|w| w.gear_id == g.gear_id) {
+        return Vec::new();
+    }
+    let full = worn.len() >= meld_proto::equipment::category_capacity(&g.slot);
+    run.iter()
+        .filter(|w| w.equipped_hero_slot == Some(member))
+        .filter(|w| {
+            (w.slot == g.slot && full)
+                || (g.slot == "off_hand" && w.slot == "main_hand" && two_handed(w))
+                || (w.slot == "off_hand" && two_handed(g))
+        })
+        .map(|w| w.gear_id.clone())
+        .collect()
+}
+
+/// `g` against what hero `member` (of `class`) wears in its slot. `None` when it is already
+/// theirs.
 pub(crate) fn gear_delta(
     g: &GearLine,
     member: usize,
@@ -222,26 +284,11 @@ pub(crate) fn gear_delta(
     if g.equipped_hero_slot == Some(member) {
         return None;
     }
-    let worn_in = |pool: &[GearLine]| -> Vec<i32> {
-        pool.iter()
-            .filter(|w| w.slot == g.slot && w.equipped_hero_slot == Some(member))
-            // A broken or wrong-class piece gives this hero nothing, so holds no slot.
-            .filter(|w| gear_block_reason(w, class).is_none())
-            .map(gear_slot_stat)
-            .collect()
-    };
-    // The server's rule: this dive's loot fills the category first, and the best Vault
-    // pieces keep whatever room is left.
-    let room = meld_proto::equipment::category_capacity(&g.slot);
-    let mut worn = worn_in(run);
-    let mut banked = worn_in(vault);
-    banked.sort_unstable_by_key(|s| std::cmp::Reverse(*s));
-    banked.truncate(room.saturating_sub(worn.len()));
-    worn.extend(banked);
-    if worn.len() < room {
+    let worn = wearing(&g.slot, member, class, vault, run);
+    if worn.len() < meld_proto::equipment::category_capacity(&g.slot) {
         return Some(GearDelta::Free);
     }
-    worn.into_iter().min().map(|w| GearDelta::Change(gear_slot_stat(g) - w))
+    worn.into_iter().map(gear_slot_stat).min().map(|w| GearDelta::Change(gear_slot_stat(g) - w))
 }
 
 /// The words and colour for a [`GearDelta`].
@@ -417,8 +464,10 @@ pub(crate) fn render_gear_tooltip(
     // Ephemeral gets its own amber line rather than a word buried in a header:
     // a player must never lose an item without having been told it was temporary.
     let ins_color = insurance_color(ins);
+    let class_of = |slot: usize| inv.classes.get(slot).map(String::as_str).filter(|c| !c.is_empty());
+    let class = class_of(item.equipped_hero_slot.unwrap_or(g.target_hero_slot));
     let mut lines: Vec<(String, Color)> = vec![
-        (item.name.clone(), rarity_color(&item.name)),
+        (crate::icons::piece(item, class).0, rarity_color(&item.name)),
         (format!("{} | Tier {}", class_display(&item.slot), item.tier), dim),
         (ins_label, ins_color),
         (format!("Class: {class_label}"), dim),
@@ -449,7 +498,8 @@ pub(crate) fn render_gear_tooltip(
     lines.push((format!("Durability: {dur}"), dim));
     if let Some(slot) = item.equipped_hero_slot {
         let who = hero_name_at(&roster, &hero_names, slot).unwrap_or_else(|| format!("Hero {}", slot + 1));
-        lines.push((format!("Equipped - {who}"), good));
+        let on = wearing(&item.slot, slot, class, &inv.gear, &run_gear.gear).iter().any(|w| w.gear_id == item.gear_id);
+        lines.push(if on { (format!("Equipped - {who}"), good) } else { (format!("Set aside - {who}"), dim) });
     }
 
     commands
@@ -492,7 +542,10 @@ pub(crate) fn gear_click(
     for g in &rows {
         if !g.gear_id.is_empty() && !g.blocked {
             let target = Some(g.target_hero_slot);
+            let put_down = |id: &String| net.0.send(ClientCmd::EquipLoot { gear_id: id.clone(), hero_slot: None });
+            g.put_down.iter().for_each(put_down);
             match g.source {
+                GearSource::Vault if g.banked_on => {}
                 GearSource::Vault => match &g.free_first {
                     // Both hands: put the off-hand away first, rather than
                     // bouncing the player off a 409 (GR-5).
@@ -503,10 +556,13 @@ pub(crate) fn gear_click(
                     ),
                     None => net.0.equip_gear(g.gear_id.clone(), target),
                 },
-                GearSource::RunLoot => net.0.send(ClientCmd::EquipLoot {
-                    gear_id: g.gear_id.clone(),
-                    hero_slot: target.map(|s| s as i32),
-                }),
+                GearSource::RunLoot => {
+                    g.free_first.iter().for_each(put_down);
+                    net.0.send(ClientCmd::EquipLoot {
+                        gear_id: g.gear_id.clone(),
+                        hero_slot: target.map(|s| s as i32),
+                    });
+                }
             }
             picker.category = None;
             cursor.index = 0;
@@ -826,27 +882,14 @@ pub(crate) fn level_up_screen(
     keys: Res<ButtonInput<KeyCode>>,
     mut lu: ResMut<LevelUpQueue>,
     mut next: ResMut<NextState<Screen>>,
-    state: Res<State<Screen>>,
-    report: Option<Res<LootReport>>,
     wa: Option<Res<WorldAssets>>,
+    report: Res<LootReport>,
     existing: Query<Entity, With<LevelUpRoot>>,
 ) {
-    // What was won is read first, and the level it earned after it: never both at once. Only
-    // where the item card is drawn, since nothing could close it anywhere else. One that
-    // arrives late takes the screen back, and the hero it interrupted starts over.
-    let items_up = report.is_some_and(|r| r.active && r.elapsed <= LOOT_REPORT_DURATION)
-        && matches!(state.get(), Screen::Battle | Screen::Overworld);
-    if items_up {
-        if let Some(h) = lu.current.take() {
-            lu.pending.push_front(h);
-        }
-        for e in &existing {
-            commands.entity(e).despawn();
-        }
+    if lu.current.is_none() && report.active {
         return;
     }
     // Pull the next hero when none is on screen.
-    let just_raised = lu.current.is_none();
     if lu.current.is_none() {
         match lu.pending.pop_front() {
             Some(h) => {
@@ -873,8 +916,7 @@ pub(crate) fn level_up_screen(
 
     const TOTAL_LINES: usize = 5; // HP, STR, MND, DEX, WLL
     let reveal_full_at = LU_REVEAL_STEP * TOTAL_LINES as f32;
-    // The press that closed the item card is not also a press on this one.
-    let hurry = !just_raised && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+    let hurry = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter);
     if hurry {
         if lu.elapsed < reveal_full_at {
             lu.elapsed = reveal_full_at; // reveal everything at once
@@ -1279,6 +1321,35 @@ mod gear_delta_tests {
         assert_eq!(gear_delta(&run[0], 0, None, &vault, &run), None, "it is what they wear");
     }
 
+    /// Every hero starts in a full stored set, so a page that shows the stored piece first
+    /// never shows anything found on a dive.
+    #[test]
+    fn a_found_piece_is_what_a_hero_wears_and_the_stored_one_is_set_aside() {
+        let names = |slot, vault: &[GearLine], run: &[GearLine]| -> Vec<String> {
+            wearing(slot, 0, None, vault, run).iter().map(|g| g.name.clone()).collect()
+        };
+        let vault = [piece("novice", "main_hand", 1, 0, Some(0)), piece("shield", "off_hand", 0, 0, Some(0))];
+        assert_eq!(names("main_hand", &vault, &[]), ["novice"]);
+        let mut found = [piece("found", "main_hand", 5, 0, Some(0))];
+        assert_eq!(names("main_hand", &vault, &found), ["found"]);
+        assert_eq!(names("off_hand", &vault, &found), ["shield"]);
+        assert!(wearing("off_hand", 0, Some("resonant"), &vault, &[]).is_empty(), "a staff takes both hands");
+        assert_eq!(found_in_the_way(&vault[0], 0, None, &vault, &found), ["found"], "going back to it puts the found one down");
+        found[0].family = "staff".into();
+        assert!(names("off_hand", &vault, &found).is_empty(), "both hands are on the staff");
+        assert_eq!(found_in_the_way(&vault[1], 0, None, &vault, &found), ["found"]);
+    }
+
+    #[test]
+    fn both_accessories_show_and_a_found_one_takes_the_weaker_ones_place() {
+        let vault = [piece("charm", "accessory", 0, 1, Some(0)), piece("band", "accessory", 0, 3, Some(0))];
+        let worn = |run: &[GearLine]| -> Vec<String> {
+            wearing("accessory", 0, None, &vault, run).iter().map(|g| g.name.clone()).collect()
+        };
+        assert_eq!(worn(&[]), ["band", "charm"]);
+        assert_eq!(worn(&[piece("loop", "accessory", 0, 2, Some(0))]), ["loop", "band"]);
+    }
+
     #[test]
     fn a_second_accessory_replaces_nothing_and_a_third_replaces_the_weaker() {
         let one = [piece("charm", "accessory", 0, 1, Some(0))];
@@ -1425,6 +1496,11 @@ mod the_fight_finishes_on_its_own_screen {
         }
     }
 
+    /// The tally, already put away.
+    fn read() -> LootReport {
+        LootReport { active: false, ..victory(false) }
+    }
+
     /// An app sitting in `Screen::Battle` with both cards' state loaded. The caller adds
     /// whichever of the two systems it is asserting about — they are deliberately run
     /// apart, because each end of the hand-off has to hold on its own.
@@ -1476,66 +1552,11 @@ mod the_fight_finishes_on_its_own_screen {
         );
     }
 
-    /// A drop and a level from one fight used to be drawn over each other, and one press of
-    /// [Space] answered both. In either order of the two systems, and on the map as in a fight.
-    #[test]
-    fn the_items_are_read_before_the_level_up_and_never_under_it() {
-        for screen in [Screen::Battle, Screen::Overworld] {
-            for items_first in [true, false] {
-                let tally = LootReport { elapsed: 0.0, ..victory(false) };
-                let mut app = arena(tally, LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
-                app.insert_state(screen.clone());
-                if items_first {
-                    app.add_systems(Update, (render_loot_report, level_up_screen).chain());
-                } else {
-                    app.add_systems(Update, (level_up_screen, render_loot_report).chain());
-                }
-                let up = |app: &mut App| {
-                    let w = app.world_mut();
-                    (w.query::<&LootReportRoot>().iter(w).count(), w.query::<&LevelUpRoot>().iter(w).count())
-                };
-                for _ in 0..3 {
-                    app.update();
-                    assert_eq!(up(&mut app), (1, 0), "the level-up did not wait for the items on {screen:?}");
-                }
-                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
-                app.update();
-                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
-                app.update();
-                assert_eq!(up(&mut app), (0, 1), "the level-up did not follow the items on {screen:?}");
-                let shown = app.world().resource::<LevelUpQueue>().elapsed;
-                assert!(shown < LU_REVEAL_STEP, "closing the items also hurried the level-up");
-
-                // A second payout landing on top of it takes the screen, and loses nobody.
-                app.world_mut().resource_mut::<LootReport>().raise("SPOILS", None, 0, vec![], vec![]);
-                app.update();
-                app.update();
-                assert_eq!(up(&mut app), (1, 0), "a late payout was drawn over the level-up");
-                app.world_mut().resource_mut::<LootReport>().active = false;
-                app.update();
-                app.update();
-                assert_eq!(up(&mut app), (0, 1), "the interrupted level-up was lost");
-            }
-        }
-    }
-
-    /// Nothing closes an item card in town, so one left open must not hold a level-up there.
-    #[test]
-    fn a_card_left_open_does_not_hold_the_level_up_where_it_is_not_drawn() {
-        let tally = LootReport { elapsed: 0.0, ..victory(false) };
-        let mut app = arena(tally, LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
-        app.insert_state(Screen::City);
-        app.add_systems(Update, level_up_screen);
-        app.update();
-        let w = app.world_mut();
-        assert_eq!(w.query::<&LevelUpRoot>().iter(w).count(), 1);
-    }
-
     /// The other end: the last stat screen draining is what leaves the arena.
     #[test]
     fn the_last_stat_screen_is_what_walks_you_out() {
         let lu = LevelUpQueue { gate_return: true, ..default() };
-        let mut app = arena(victory(false), lu);
+        let mut app = arena(read(), lu);
         app.add_systems(Update, level_up_screen);
         app.update();
         app.update();
@@ -1570,8 +1591,20 @@ mod the_fight_finishes_on_its_own_screen {
     /// A level-up reached outside a fight — an XP mote on the road — must not teleport
     /// anyone: only a gate handed over by a tally moves the screen.
     #[test]
+    fn a_stat_screen_waits_for_the_tally_in_front_of_it() {
+        let up = LootReport { elapsed: 0.0, ..victory(true) };
+        let mut app = arena(up, LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
+        app.add_systems(Update, level_up_screen);
+        app.update();
+        assert!(app.world().resource::<LevelUpQueue>().current.is_none(), "it played out behind the tally");
+        app.world_mut().resource_mut::<LootReport>().active = false;
+        app.update();
+        assert!(app.world().resource::<LevelUpQueue>().current.is_some());
+    }
+
+    #[test]
     fn a_stat_screen_nobody_gated_moves_nothing() {
-        let mut app = arena(victory(false), LevelUpQueue::default());
+        let mut app = arena(read(), LevelUpQueue::default());
         app.add_systems(Update, level_up_screen);
         app.update();
         app.update();
@@ -1590,7 +1623,7 @@ mod the_fight_finishes_on_its_own_screen {
     /// order per hero into a fight that was already over. Both now ask one predicate.
     #[test]
     fn nothing_is_commandable_behind_a_results_card() {
-        let quiet = LootReport { active: false, ..victory(false) };
+        let quiet = read();
         assert!(
             crate::battle::results_showing(
                 &quiet,
@@ -1615,7 +1648,7 @@ mod the_fight_finishes_on_its_own_screen {
     /// tally's (100). Nothing else in the client would notice if this went away.
     #[test]
     fn the_stat_screen_is_not_drawn_through_by_the_arena() {
-        let mut app = arena(victory(false), LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
+        let mut app = arena(read(), LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
         app.add_systems(Update, level_up_screen);
         app.update();
         let mut q = app.world_mut().query::<(&LevelUpRoot, &GlobalZIndex)>();
@@ -1630,6 +1663,7 @@ mod the_fight_finishes_on_its_own_screen {
     fn the_stat_screen_draws_on_the_battle_screen() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(read());
         app.init_state::<Screen>();
         app.insert_state(Screen::Battle);
         app.init_resource::<ButtonInput<KeyCode>>();

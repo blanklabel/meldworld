@@ -903,6 +903,7 @@ fn main() {
                 weather_fx::drive_lightning,
             ),
         )
+        .add_systems(Update, learn_party_classes)
         .add_systems(
             Update,
             (
@@ -2552,6 +2553,30 @@ struct InventoryData {
     /// Materials withdrawn from the Vault (storage chest), staged to seed the
     /// next dive's Backpack.
     pending: Vec<(String, i32)>,
+    /// Each hero's class, so a piece can be named for whoever wears it.
+    classes: Vec<String>,
+}
+
+impl InventoryData {
+    /// The class of the hero who has `g`, if anybody does.
+    fn wearer(&self, g: &GearLine) -> Option<&str> {
+        self.classes.get(g.equipped_hero_slot?).map(String::as_str).filter(|c| !c.is_empty())
+    }
+}
+
+fn learn_party_classes(
+    roster: Res<PartyRoster>,
+    names: Res<AccountHeroNames>,
+    mut inv: ResMut<InventoryData>,
+) {
+    if !roster.is_changed() && !names.is_changed() {
+        return;
+    }
+    let classes: Vec<String> =
+        crate::menu::party_lines(&roster, &names).into_iter().map(|h| h.class_key).collect();
+    if inv.classes != classes {
+        inv.classes = classes;
+    }
 }
 
 /// Meld skills + class unlocks for the level-up overlay.
@@ -3372,6 +3397,10 @@ struct GearButton {
     blocked: bool,
     /// The off-hand item that has to come off first for this (two-handed) item.
     free_first: Option<String>,
+    /// Found pieces that would keep a stored one set aside, so they come off with the press.
+    put_down: Vec<String>,
+    /// Already on this hero in the Vault, so there is nothing to ask the Vault for.
+    banked_on: bool,
 }
 /// A category row on the Equip tab's main screen ("Weapon", "Armor",
 /// "Accessory"). Clicking opens the picker screen for that category.
@@ -4235,6 +4264,7 @@ mod harvest_pop_tests {
             .insert_resource(ButtonInput::<KeyCode>::default())
             .insert_resource(UnlocksRes::default())
             .insert_resource(LevelUpQueue::default())
+            .init_resource::<LootReport>()
             .add_plugins(announce_plugin);
         app.world_mut().resource_mut::<NextState<Screen>>().set(screen);
         app.update();

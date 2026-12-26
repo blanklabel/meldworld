@@ -1273,6 +1273,13 @@ fn roll_loot(
         let is_signature = tier >= gr.class_signature_min_tier
             && rng.unit() < gr.class_signature_chance
             && has_signature;
+        // An authored weapon is its class's own kind: a Cleaver is never a whip.
+        let family = match drop_class {
+            Some(c) if is_signature && slot == "main_hand" => {
+                eq::families_for_slot(c, slot).first().map(|f| f.wire().to_string()).unwrap_or_default()
+            }
+            _ => family,
+        };
         let signature_mult = if is_signature { gr.class_signature_mult } else { 1.0 };
         // The tier is rolled BEFORE the stat because it scales it. Only a reward-spike
         // encounter (`loot_mult > 1` — a champion, gatekeeper, rite or chest, and
@@ -1326,7 +1333,7 @@ fn roll_loot(
         let base_name = if is_signature {
             class_signature_name(class_key, slot).to_string()
         } else {
-            gear_catalog_name(class_key, slot, tier, floor_tier)
+            eq::name_the_weapon(&gear_catalog_name(class_key, slot, tier, floor_tier), class_key, &family)
         };
         // AD-1 chase tiers. A unique replaces the drop wholesale — its slot, name,
         // affixes and drawback are authored, not rolled — and only a reward spike
@@ -1675,7 +1682,7 @@ pub fn rolled_gear(
     let base = format!(
         "{} {}",
         POWER_ADJECTIVES[rng.below(POWER_ADJECTIVES.len())],
-        class_slot_noun(class_key, slot)
+        eq::name_the_weapon(class_slot_noun(class_key, slot), class_key, &family)
     );
     let name = match aff::name_suffix(&affixes) {
         Some(suffix) => format!("{base} {suffix}"),
@@ -1731,7 +1738,7 @@ pub fn shop_gear(balance: &Balance, slot: &str, class_key: &str) -> GearDrop {
         _ => String::new(),
     };
     GearDrop {
-        name: format!("Issued {}", class_slot_noun(class_key, slot)),
+        name: format!("Issued {}", eq::name_the_weapon(class_slot_noun(class_key, slot), class_key, &family)),
         rarity: "common".to_string(),
         slot: slot.to_string(),
         class_key: class_key.to_string(),

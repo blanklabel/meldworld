@@ -437,6 +437,11 @@ function now (`meld_proto::equipment::fold_affixes`) called by both paths, and a
 this dive contributes its FAMILY too, or a bow you just picked up does not reach. Same shape
 as the twice-declared `GearBonus` below: a property that reaches the Vault and not the fight.
 
+**`equipped_hero_slot` DOES NOT SAY A PIECE IS WORN** (`DG-73`). A found piece takes the slot and
+the stored one keeps its hero while it is set aside, so the menus ask `overlays::wearing`, which
+follows the server's `without_displaced`. The starting kit is one "Novice Blade" for every class;
+`icons::piece` names and draws it as what its wearer really holds.
+
 **AN AFFIX POOL WITH NOTHING RARE IN IT HAS NOTHING TO CHASE.** Draws are **weighted** by
 affix class (`[affix] weight_stat` … `weight_synergy`) and taken **without replacement**.
 Both halves were wrong: a uniform pool put every reachable key on 32-34% of a deep
@@ -1920,6 +1925,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   goal with that much of its clock left (drawing only), and **`MELD_GOAL_AGE=<seconds>`** holds
   it that far into coming down (DG-64). `MELD_GOAL=clock:20` is a floor falling in. With `MELD_ARENA` the mockup
   fight happens on that floor.
+- **`MELD_FOUND=<tier>`** starts a dive with a found piece for every slot of every hero, worn by
+  nobody, so putting loot on can be tried.
 - **`MELD_RIGGED=1`** makes every delve trap that can rig its room do it (DG-59);
   `MELD_RIGGED=<room>` makes each of them that room. `MELD_ROOM=<room>` with
   `MELD_ARENA=<theme>` holds the battle mockup in it, striking every three seconds;

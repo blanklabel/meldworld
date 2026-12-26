@@ -1,4 +1,4 @@
-"""A small Ogg Vorbis I encoder: mono, one block size, codebooks fitted to each file.
+"""A small Ogg Vorbis I encoder: mono or stereo, one block size, codebooks fitted to each file.
 
 The game decodes mp3 and vorbis and neither this repo nor a stock Python can write either, so
 `make_sfx.py` brings its own. It aims at short effects: correct and small, not transparent.
@@ -139,15 +139,16 @@ def pages(packets, granules, serial=1):
 
 
 def encode(x, rate, block=1024, quality=0.5):
-    """`x` in [-1, 1]. Higher `quality` spends more bits."""
+    """`x` in [-1, 1], one row per channel. Higher `quality` spends more bits."""
     n, m = block, block // 2
     rangebits = m.bit_length() - 1
-    x = np.concatenate([np.zeros(m), np.asarray(x, float), np.zeros(2 * m)])
-    frames = (len(x) - n) // m + 1
+    x = np.pad(np.atleast_2d(np.asarray(x, float)), ((0, 0), (m, 2 * m)))
+    channels = len(x)
+    frames = (x.shape[1] - n) // m + 1
     s = np.sin(np.pi / n * (np.arange(n) + 0.5))
     window = np.sin(np.pi / 2 * s * s)
     basis = np.cos(np.pi / m * np.outer(np.arange(n) + 0.5 + m / 2, np.arange(m) + 0.5))
-    cut = np.stack([x[i * m : i * m + n] for i in range(frames)])
+    cut = np.stack([side[i * m : i * m + n] for i in range(frames) for side in x])
     spec = (cut * window) @ basis * (2.0 / m)
 
     # Floor posts, closer together where hearing resolves more.
@@ -235,7 +236,7 @@ def encode(x, rate, block=1024, quality=0.5):
     books = [Book(floor_counts), Book(class_counts)]
     books += [Book(c, d, t) for c, (d, t) in zip(book_counts, CLASSES)]
 
-    ident = b"\x01vorbis" + struct.pack("<IBIiii", 0, 1, rate, 0, 0, 0)
+    ident = b"\x01vorbis" + struct.pack("<IBIiii", 0, channels, rate, 0, 0, 0)
     ident += bytes([(n.bit_length() - 1) * 17, 1])
     vendor = b"meldworld make_sfx.py"
     comment = b"\x03vorbis" + struct.pack("<I", len(vendor)) + vendor + struct.pack("<I", 0) + b"\x01"
@@ -280,20 +281,25 @@ def encode(x, rate, block=1024, quality=0.5):
     b.put(1, 1)
     packets, granules = [ident, comment, b.done()], [0, 0, 0]
 
-    for i, plan in enumerate(plans):
+    for i in range(frames):
         b = Bits()
         b.put(0, 1)
-        if plan is None:
-            b.put(0, 1)
-        else:
-            want, post, parts_ = plan
+        both = plans[i * channels : (i + 1) * channels]
+        for plan in both:
+            if plan is None:
+                b.put(0, 1)
+                continue
+            want, post, _ = plan
             b.put(1, 1)
             b.put(want[0], 7)
             b.put(want[1], 7)
             for v in post:
                 books[0].write(b, v)
-            for c, entries in parts_:
+        heard = [plan[2] for plan in both if plan]
+        for part in zip(*heard):
+            for c, _ in part:
                 books[1].write(b, c)
+            for c, entries in part:
                 for e in entries:
                     books[1 + c].write(b, e)
         packets.append(b.done())
