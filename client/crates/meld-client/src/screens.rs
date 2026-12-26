@@ -105,6 +105,7 @@ pub(crate) fn typed_char(key: KeyCode, shift: bool) -> Option<char> {
         KeyY => 'y', KeyZ => 'z',
         Digit0 => '0', Digit1 => '1', Digit2 => '2', Digit3 => '3', Digit4 => '4',
         Digit5 => '5', Digit6 => '6', Digit7 => '7', Digit8 => '8', Digit9 => '9',
+        Minus if shift => '_',
         Minus => '-', Period => '.',
         _ => return None,
     };
@@ -855,10 +856,11 @@ pub(crate) fn lobby_ui(
             })
             .with_children(|row| {
                 for (act, label) in [
-                    (LobbyAct::Create, "Open a lobby"),
+                    (LobbyAct::Create, "Start a group"),
                     (LobbyAct::Ready, "Ready"),
                     (LobbyAct::Start, "Start"),
-                    (LobbyAct::Leave, "Leave"),
+                    (LobbyAct::Leave, "Leave group"),
+                    (LobbyAct::Back, "Back to town"),
                 ] {
                     lobby_button(row, act, label);
                 }
@@ -875,6 +877,8 @@ pub(crate) enum LobbyAct {
     Ready,
     Start,
     Leave,
+    /// Out of the screen. The group, if there is one, stays.
+    Back,
 }
 
 /// Marks a tappable lobby button; `render_lobby` shows/hides it per lobby state.
@@ -931,7 +935,7 @@ pub(crate) fn lobby_input(
         // No `LobbyLeave` sent: there is nothing to leave yet, and telling the server you
         // left a lobby you were never in is a message that means nothing.
         if keys.just_pressed(KeyCode::Escape) {
-            leave_lobby_state(&mut lobby, &mut next);
+            back_to_town(&mut lobby, &mut next);
             return;
         }
         if !lobby.refused.is_empty() && keys.get_just_pressed().next().is_some() {
@@ -1015,22 +1019,62 @@ pub(crate) fn lobby_input(
         return;
     }
 
-    // In a lobby: ready up, start (host), or leave.
     if !lobby.refused.is_empty() && keys.get_just_pressed().next().is_some() {
         lobby.refused.clear();
+    }
+    // The invite line owns the keyboard while it is open: a name has an R in it.
+    if lobby.naming {
+        let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        if keys.just_pressed(KeyCode::Escape) {
+            lobby.naming = false;
+            lobby.invite_input.clear();
+        } else if keys.just_pressed(KeyCode::Enter) {
+            send_invite(&net, &mut lobby);
+        } else if keys.just_pressed(KeyCode::Backspace) {
+            lobby.invite_input.pop();
+        } else {
+            for c in keys.get_just_pressed().filter_map(|k| typed_char(*k, shift)) {
+                if lobby.invite_input.len() < meld_proto::limits::USERNAME_MAX {
+                    lobby.invite_input.push(c);
+                }
+            }
+        }
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyI) && lobby.has_a_seat() {
+        lobby.naming = true;
+        return;
     }
     if keys.just_pressed(KeyCode::KeyR) {
         let want = !lobby.my_ready;
         lobby.my_ready = want;
-        net.0.send(ClientCmd::LobbyReady { ready: want });
+        net.0.send(ClientCmd::LobbyReady { ready: want, party: Some(session.party.clone()) });
     }
     if keys.just_pressed(KeyCode::Enter) && lobby.host == session.player_id {
         net.0.send(ClientCmd::LobbyStart);
     }
     if keys.just_pressed(KeyCode::Escape) {
-        net.0.send(ClientCmd::LobbyLeave);
-        leave_lobby_state(&mut lobby, &mut next);
+        back_to_town(&mut lobby, &mut next);
     }
+}
+
+fn send_invite(net: &NetRes, lobby: &mut LobbyData) {
+    let name = std::mem::take(&mut lobby.invite_input).trim().to_string();
+    lobby.naming = false;
+    if !name.is_empty() {
+        net.0.send(ClientCmd::LobbyInvite { username: name });
+    }
+}
+
+/// Off the screen, with whatever group there is left standing.
+fn back_to_town(lobby: &mut LobbyData, next: &mut NextState<Screen>) {
+    lobby.code_input.clear();
+    lobby.seed_input.clear();
+    lobby.editing_seed = false;
+    lobby.naming = false;
+    lobby.invite_input.clear();
+    lobby.refused.clear();
+    next.set(Screen::City);
 }
 
 /// Drop every trace of the lobby and go back to the city.
@@ -1041,21 +1085,15 @@ pub(crate) fn lobby_input(
 /// toggled, and the next `[R]` sent `ready: false` — un-readying you in a lobby you had
 /// never readied in. Shared by the key and the button so a third exit cannot forget again.
 fn leave_lobby_state(lobby: &mut LobbyData, next: &mut NextState<Screen>) {
-    lobby.in_lobby = false;
-    lobby.code_input.clear();
-    lobby.seed_input.clear();
-    lobby.editing_seed = false;
-    lobby.seed = None;
-    lobby.my_ready = false;
-    lobby.refused.clear();
-    next.set(Screen::City);
+    lobby.forget_group();
+    back_to_town(lobby, next);
 }
 
 #[allow(clippy::type_complexity)]
 /// Which lobby buttons apply right now: Create before you are in one, Ready once in,
-/// Start only for the host — and **LEAVE IN BOTH STATES**.
+/// Start only for the host — and **BACK IN BOTH STATES**.
 ///
-/// That last one is the way out of the SCREEN rather than out of a lobby, which is what a
+/// That last one is the way out of the SCREEN rather than out of a group, which is what a
 /// player who opened co-op by mistake reaches for, before they have joined anything. It is
 /// pulled out of the render loop so `a_player_can_always_leave_the_lobby_screen` can hold
 /// it: the rule was a one-line arm inside a `for` over `Node`s, where nothing could reach
@@ -1063,8 +1101,8 @@ fn leave_lobby_state(lobby: &mut LobbyData, next: &mut NextState<Screen>) {
 pub(crate) fn lobby_button_visible(act: LobbyAct, in_lobby: bool, host_is_me: bool) -> bool {
     match act {
         LobbyAct::Create | LobbyAct::Join => !in_lobby,
-        LobbyAct::Ready => in_lobby,
-        LobbyAct::Leave => true,
+        LobbyAct::Ready | LobbyAct::Leave => in_lobby,
+        LobbyAct::Back => true,
         LobbyAct::Start => in_lobby && host_is_me,
     }
 }
@@ -1086,6 +1124,14 @@ pub(crate) struct LobbyField(bool);
 #[derive(Component)]
 pub(crate) struct LobbyWorld(u64);
 
+/// Put this player out of the group.
+#[derive(Component)]
+pub(crate) struct LobbyKick(String);
+
+/// The invite line: the box to type a name in, or (`true`) the button that sends it.
+#[derive(Component)]
+pub(crate) struct LobbyInvite(bool);
+
 pub(crate) fn render_lobby(
     mut commands: Commands,
     lobby: Res<LobbyData>,
@@ -1097,7 +1143,8 @@ pub(crate) fn render_lobby(
     mut inks: Query<&mut TextColor>,
 ) {
     let host_is_me = lobby.host == session.player_id;
-    let everyone = lobby.members.iter().all(|(_, _, ready)| *ready);
+    let waiting = lobby.waiting_on();
+    let everyone = waiting.is_none();
     for (btn, mut node, label) in &mut btns {
         if btn.0 == LobbyAct::Start {
             let ink = if everyone { glass::TITLE } else { glass::DIM };
@@ -1135,24 +1182,64 @@ pub(crate) fn render_lobby(
             if let Some(seed) = lobby.seed {
                 p.spawn(glass::text(format!("World {seed}"), 14.0, glass::DIM));
             }
-            for (id, username, ready) in &lobby.members {
+            for m in &lobby.members {
+                let me = m.id == session.player_id;
                 p.spawn(glass::row_chip(false)).with_children(|r| {
-                    crate::icons::spawn_icon(r, None, if id == &lobby.host { "ui_crown" } else { "ui_party" }, 28.0);
-                    r.spawn(glass::text(username.clone(), 18.0, if id == &session.player_id { glass::TITLE } else { glass::TEXT }));
+                    crate::icons::spawn_icon(r, None, if m.id == lobby.host { "ui_crown" } else { "ui_party" }, 28.0);
+                    r.spawn(glass::text(m.name.clone(), 18.0, if me { glass::TITLE } else { glass::TEXT }));
                     r.spawn(Node { flex_grow: 1.0, ..default() });
-                    if *ready {
+                    if m.ready {
                         crate::icons::spawn_icon(r, None, "ui_done", 24.0);
                     }
-                    let (word, ink) = if *ready { ("ready", glass::GOOD) } else { ("not ready", glass::DIM) };
+                    let (word, ink) = crate::group::standing(m);
                     r.spawn(glass::text(word, 14.0, ink));
+                    if host_is_me && !me {
+                        r.spawn((Button, LobbyKick(m.id.clone()), glass::chip_sized_warn(false, Val::Px(0.0))))
+                            .with_child(glass::text("Remove", 14.0, glass::TEXT));
+                    }
                 });
             }
-            let next = match (host_is_me, everyone) {
-                (true, true) => "[Enter] start",
-                (true, false) => "[R] ready    Everyone has to be ready to start.",
-                (false, _) => "[R] ready    The host starts it.",
+            for name in &lobby.invited {
+                p.spawn(glass::row_chip(false)).with_children(|r| {
+                    crate::icons::spawn_icon(r, None, "ui_party", 28.0);
+                    r.spawn(glass::text(name.clone(), 18.0, glass::DIM));
+                    r.spawn(Node { flex_grow: 1.0, ..default() });
+                    r.spawn(glass::text("asked", 14.0, glass::DIM));
+                });
+            }
+            if lobby.has_a_seat() {
+                p.spawn(line()).with_children(|r| {
+                    r.spawn(glass::text("Invite", 18.0, glass::TEXT));
+                    let skin = if lobby.naming { glass::Skin::SlotOn } else { glass::Skin::Slot };
+                    r.spawn((
+                        Button,
+                        LobbyInvite(false),
+                        Node { width: Val::Px(300.0), height: Val::Px(40.0), align_items: AlignItems::Center, padding: UiRect::horizontal(Val::Px(12.0)), ..default() },
+                        skin.node(),
+                    ))
+                    .with_children(|b| {
+                        let (words, ink) = if lobby.naming {
+                            (format!("{}_", lobby.invite_input), glass::TITLE)
+                        } else {
+                            ("a player's name".to_string(), glass::DIM)
+                        };
+                        b.spawn(glass::text(words, 18.0, ink));
+                    });
+                    let typed = !lobby.invite_input.is_empty();
+                    r.spawn((Button, LobbyInvite(true), glass::chip(typed)))
+                        .with_child(glass::text("Ask", 18.0, if typed { glass::TITLE } else { glass::DIM }));
+                });
+            }
+            let next = match (lobby.naming, host_is_me, waiting) {
+                (true, ..) => "[Enter] ask    [Esc] cancel".to_string(),
+                (_, true, None) => "[Enter] start    [I] invite    [Esc] back to town".to_string(),
+                (_, true, Some(why)) => format!("[R] ready    [I] invite    [Esc] back to town    {why}"),
+                (_, false, _) => "[R] ready    [I] invite    [Esc] back to town    The leader starts it.".to_string(),
             };
             p.spawn(glass::text(next, 14.0, glass::DIM));
+            if let Some((news, _)) = &lobby.news {
+                p.spawn(glass::text(news.clone(), 18.0, glass::TEXT));
+            }
             refusal(p);
             return;
         }
@@ -1212,7 +1299,8 @@ pub(crate) fn render_lobby(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lobby_buttons(
     q: Query<&LobbyButton, Added<Pressed>>,
-    fields: Query<&LobbyField, Added<Pressed>>,
+    (fields, kicks): (Query<&LobbyField, Added<Pressed>>, Query<&LobbyKick, Added<Pressed>>),
+    invites: Query<&LobbyInvite, Added<Pressed>>,
     picked: Query<&LobbyWorld, Added<Pressed>>,
     net: NonSend<NetRes>,
     session: Res<Session>,
@@ -1222,6 +1310,16 @@ pub(crate) fn lobby_buttons(
 ) {
     for f in &fields {
         lobby.editing_seed = f.0;
+    }
+    for k in &kicks {
+        net.0.send(ClientCmd::LobbyKick { player_id: k.0.clone() });
+    }
+    for send in &invites {
+        if send.0 {
+            send_invite(&net, &mut lobby);
+        } else {
+            lobby.naming = true;
+        }
     }
     for w in &picked {
         lobby.seed_input = w.0.to_string();
@@ -1245,7 +1343,7 @@ pub(crate) fn lobby_buttons(
             LobbyAct::Ready => {
                 let want = !lobby.my_ready;
                 lobby.my_ready = want;
-                net.0.send(ClientCmd::LobbyReady { ready: want });
+                net.0.send(ClientCmd::LobbyReady { ready: want, party: Some(session.party.clone()) });
             }
             LobbyAct::Start => {
                 if lobby.host == session.player_id {
@@ -1253,12 +1351,10 @@ pub(crate) fn lobby_buttons(
                 }
             }
             LobbyAct::Leave => {
-                // Only tell the server when there is something to leave.
-                if lobby.in_lobby {
-                    net.0.send(ClientCmd::LobbyLeave);
-                }
+                net.0.send(ClientCmd::LobbyLeave);
                 leave_lobby_state(&mut lobby, &mut next);
             }
+            LobbyAct::Back => back_to_town(&mut lobby, &mut next),
         }
     }
 }
@@ -1530,7 +1626,7 @@ mod tests {
         for in_lobby in [false, true] {
             for host_is_me in [false, true] {
                 assert!(
-                    lobby_button_visible(LobbyAct::Leave, in_lobby, host_is_me),
+                    lobby_button_visible(LobbyAct::Back, in_lobby, host_is_me),
                     "no way out at in_lobby={in_lobby} host={host_is_me}"
                 );
             }
@@ -1544,6 +1640,8 @@ mod tests {
         assert!(!lobby_button_visible(LobbyAct::Create, true, false));
         assert!(!lobby_button_visible(LobbyAct::Ready, false, false));
         assert!(lobby_button_visible(LobbyAct::Ready, true, false));
+        assert!(lobby_button_visible(LobbyAct::Leave, true, false));
+        assert!(!lobby_button_visible(LobbyAct::Leave, false, false));
         // Start is the host's alone, and only once there is a lobby to start.
         assert!(lobby_button_visible(LobbyAct::Start, true, true));
         assert!(!lobby_button_visible(LobbyAct::Start, true, false));

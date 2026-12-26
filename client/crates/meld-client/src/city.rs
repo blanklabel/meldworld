@@ -441,9 +441,11 @@ pub(crate) fn city_action_buttons(
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
     unlocks: Res<crate::UnlocksRes>,
+    lobby: Res<LobbyData>,
 ) {
     for btn in &q {
         match btn.0 {
+            CityAct::Dive if lobby.in_lobby => next.set(Screen::Lobby),
             CityAct::Dive => {
                 if !session.entered {
                     session.entered = true;
@@ -715,7 +717,7 @@ pub(crate) fn city_input(
     // A delve taken from anywhere but its own mouth is the one the account is steered to
     // (DG-21), and that turns on what it owns.
     unlocks: Res<crate::UnlocksRes>,
-    (rename, predive): (Res<HeroRename>, Res<tutorial_predive::TutorialPreDive>),
+    (rename, predive, lobby): (Res<HeroRename>, Res<tutorial_predive::TutorialPreDive>, Res<LobbyData>),
 ) {
     // The welcome tour has its own keyboard handler (`tutorial::tour_keyboard`)
     // reading the same Enter/Space keys to advance its steps — without this
@@ -795,6 +797,15 @@ pub(crate) fn city_input(
         city.notice = DEEP_DELVE_LOCKED.to_string();
         return;
     }
+    if lobby.in_lobby && (world || delve) && !session.entered {
+        if world {
+            session.entered = true;
+            net.0.send(ClientCmd::LobbyReady { ready: true, party: Some(session.party.clone()) });
+        } else {
+            next.set(Screen::Lobby);
+        }
+        return;
+    }
     if (world || delve) && !session.entered {
         session.entered = true;
         session.coop = false;
@@ -802,7 +813,7 @@ pub(crate) fn city_input(
         next.set(Screen::Descending);
         if let Some(code) = crate::flags::lobby_flag().filter(|_| world) {
             net.0.send(ClientCmd::LobbyJoin { code, party: session.party.clone() });
-            net.0.send(ClientCmd::LobbyReady { ready: true });
+            net.0.send(ClientCmd::LobbyReady { ready: true, party: None });
             return;
         }
         net.0.send(ClientCmd::EnterMaze {
@@ -857,7 +868,7 @@ pub(crate) fn planar_basis(yaw_deg: f32) -> (Vec2, Vec2) {
 }
 
 /// Whether a panel has the screen and the keyboard, so the town behind it stands down.
-fn panel_open(city: &CityUi, overlay: &Overlay) -> bool {
+pub(crate) fn panel_open(city: &CityUi, overlay: &Overlay) -> bool {
     city.party_open || city.any_counter_open() || overlay.kind.is_some()
 }
 
@@ -1169,6 +1180,7 @@ pub(crate) fn send_a_new_account_down_the_first_delve(
     mut session: ResMut<Session>,
     mut city: ResMut<CityUi>,
     mut next: ResMut<NextState<Screen>>,
+    lobby: Res<LobbyData>,
     mut decided: Local<bool>,
 ) {
     if *decided || !unlocks.loaded {
@@ -1176,6 +1188,7 @@ pub(crate) fn send_a_new_account_down_the_first_delve(
     }
     *decided = true;
     if a_flag_holds_the_town()
+        || lobby.in_lobby
         || session.entered
         || meld_proto::delves::first_delve_done(&unlocks.owned)
     {
