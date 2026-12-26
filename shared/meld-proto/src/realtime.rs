@@ -1626,7 +1626,7 @@ pub mod run {
     pub struct UnlockView {
         pub key: String,
         pub name: String,
-        /// `party_slot` or `class`.
+        /// `party_slot`, `class`, `title` or `style`.
         pub kind: String,
         /// The class key, when `kind == "class"`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2407,6 +2407,33 @@ pub mod onboarding {
     }
     impl Message for Status {
         const TYPE: &'static str = "onboarding.status";
+    }
+}
+
+// --------------------------------------------------------------------- look ---
+
+/// How the caller's own interface looks (`crate::styles`). Nobody else is told.
+pub mod look {
+    use super::*;
+    use crate::styles::{Part, Wearing};
+
+    /// C2S. Wear `style` on one part. Answered with [`Worn`] either way.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Wear {
+        pub part: Part,
+        pub style: String,
+    }
+    impl Message for Wear {
+        const TYPE: &'static str = "look.wear";
+    }
+
+    /// S2C. What this account has on: once after connecting, and after every [`Wear`].
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Worn {
+        pub wearing: Wearing,
+    }
+    impl Message for Worn {
+        const TYPE: &'static str = "look.worn";
     }
 }
 

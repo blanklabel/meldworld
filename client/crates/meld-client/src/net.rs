@@ -136,6 +136,8 @@ pub enum ClientCmd {
     OnboardingRunSeen,
     /// One of the first delve's lessons is learned — persisted per-account.
     LessonLearned { lesson: &'static str },
+    /// Wear a style on one part of the interface; answered with [`ServerMsg::Worn`].
+    Wear { part: meld_proto::styles::Part, style: &'static str },
 }
 
 /// A render-ready combatant view for the battle screen.
@@ -831,6 +833,7 @@ pub enum ServerMsg {
     /// race-free w.r.t. a returning player's saved state (never rides the
     /// immediate `Connected` message, which fires before the load can land).
     OnboardingStatus { town_seen: bool, run_seen: bool, lessons: Vec<String> },
+    Worn(meld_proto::styles::Wearing),
     /// CL-1: what the account owns, plus anything just earned to announce.
     Unlocked {
         newly: Vec<UnlockLine>,
@@ -2677,6 +2680,9 @@ impl Inner {
             ClientCmd::LessonLearned { lesson } => {
                 self.send_env(wo::LessonLearned::TYPE, json!({ "lesson": lesson }))
             }
+            ClientCmd::Wear { part, style } => {
+                self.send_env(meld_proto::realtime::look::Wear::TYPE, json!({ "part": part, "style": style }))
+            }
             ClientCmd::Connect { .. } => {}
         }
     }
@@ -3488,6 +3494,11 @@ impl Inner {
                     banner: raw.payload["banner"].as_bool().unwrap_or(false),
                     deepest_ever: raw.payload["deepest_ever"].as_i64().unwrap_or(0) as i32,
                 });
+            }
+            "look.worn" => {
+                if let Ok(w) = serde_json::from_value(raw.payload["wearing"].clone()) {
+                    self.out.push_back(ServerMsg::Worn(w));
+                }
             }
             "onboarding.status" => {
                 self.out.push_back(ServerMsg::OnboardingStatus {

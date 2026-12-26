@@ -158,6 +158,7 @@ fn main() {
                 | ServerMsg::Party { .. }
                 | ServerMsg::Perks { .. }
                 | ServerMsg::OnboardingStatus { .. }
+                | ServerMsg::Worn(_)
                 | ServerMsg::LevelUp { .. }
                 | ServerMsg::Unlocked { .. }
                 | ServerMsg::WorldPath { .. }

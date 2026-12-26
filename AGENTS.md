@@ -1405,6 +1405,15 @@ The world's own sprite is used where there is one; the item sheet covers everyth
 item needs a cell in `make_menu_art.py`, and a test fails until it has one. Keep words to a name, a
 number and one short sentence: the picture says what it is.
 
+**THE MENUS, WHEEL, RINGS AND ORDER ICONS EACH WEAR A STYLE** (`UX-33`, `meld_proto::styles`),
+earned as an unlock, kept on the account, and picked on the menu's **Look** page
+([`wardrobe.rs`](client/crates/meld-client/src/wardrobe.rs)). A style only changes how things look:
+red strikes, blue is a skill, green mends and health's own colours stay the same in all of them, and
+only the player's own heroes wear it. A new one is a row in `STYLES` with its unlock, a folder of
+frames and five order icons from `make_menu_art.py`, a line in `glass::STYLE_ART`, and a branch in
+the three ring and wheel shaders, which know a style by its place in `STYLES`. `MELD_STYLE=<style>`
+puts it on without a server; `MELD_PURSE` earns them all.
+
 **A SAVED PARTY IS ONLY AS REAL AS ITS EDGES** (`PT-4`). The Drill Yard's named
 compositions (save / load / delete / rename, per account, with the gear each was wearing)
 had been shipped for a while and still read as absent, because four small things each broke
@@ -1441,6 +1450,11 @@ pixels) in both, so nothing is stretched. Rocks are shapes built per biome and o
 (`wild::build`): a new one is a function there, and a test holds it to about the width it blocks.
 Grass, flowers and rubble (`wild::floor`, `wild::bends`) come from the biome under each square, never
 grow where a fight is being fought, and cast no shadows. Trees are not in it.
+What is there to be used (what can be gathered, chests, dropped loot, benches, player buildings) is
+[`props.rs`](client/crates/meld-client/src/props.rs) (`DG-83`), cut from `make_prop_tiles.py`'s
+sheet; `MELD_PROPS=1` lays one of each out round the player. A new material or structure needs a
+shape there, and a test fails until it has one. The gate home is the town's own (`town::outer_gate`).
+There are no 3D model files.
 `MELD_WORLD_FEEL="hour=0.4"` holds a dive at an hour in fair weather; `sky_t` cannot, because the
 server's clock sets the sky.
 
@@ -1880,11 +1894,6 @@ a continuous pulse gets quantised so its writes land a few times a second. **And
 shadow map per scene**: a shadowed point light is six scene passes a frame, so `illuminate_players`
 lets only the strongest lit lamp cast — a night fight with six lamps ran 37 views a frame and
 18.6 ms of render thread, 3.0 ms with one caster.
-
-**A GLB INSTANCE KEEPS ITS MODEL FOR LIFE.** Reassigning a `WorldAssetRoot` despawns and
-re-instantiates the hierarchy. The ground-detail pool used to do that per cell crossing, a
-whole row of the window at a time — the "p90 425 ms, worst 3,732 ms" hitches. Deal cells to
-parked instances of the right model instead (`tile_ground_detail`).
 
 **`terrain_height` MUST NOT ALLOCATE.** It runs per entity that moved, per detail cell, per
 grass blade, and per minimap tile; every landform table behind it is an `Arc<Vec<_>>`

@@ -224,6 +224,8 @@ Shared object shapes referenced by the detail files.
 | C2S | `onboarding.run_seen` | Caller dismissed the first-dive briefing | — *undocumented* |
 | C2S | `onboarding.lesson_learned` | One of the first delve's lessons (`onboarding::LESSONS`) is learned; an unknown key is dropped | — *undocumented* |
 | S2C | `onboarding.status` | What this account has already dismissed, and the `lessons` it has learned | — *undocumented* |
+| C2S | `look.wear` | Wear one style on one part of the caller's interface (`meld_proto::styles`); answered with `look.worn` whether or not it was allowed | [meta-progression.md](../behaviors/meta-progression.md) (Looks) |
+| S2C | `look.worn` | What the caller's account has on, after connecting and after each `look.wear` | [meta-progression.md](../behaviors/meta-progression.md) (Looks) |
 | C2S | `lobby.create` | Create a lobby (caller becomes host); `dungeon_mode` forms it up for a delve (DG-12), `delve` names which (DG-21) | — *undocumented* |
 | C2S | `lobby.join` | Join an existing lobby by code | — *undocumented* |
 | C2S | `lobby.ready` | Set the caller's ready flag; `party` replaces the heroes they joined with | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |

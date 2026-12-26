@@ -806,6 +806,9 @@ pub(crate) fn mock_overlay_setup(
             loaded: true,
         };
     }
+    if let Some(u) = crate::flags::style_flag().and_then(|s| meld_proto::styles::style(&s)).and_then(|s| s.unlock) {
+        unlocks.owned.push(u.into());
+    }
     // Open the cascade at a given depth for screenshots.
     if let Some(spec) = menu_flag() {
         let (section, pane) = match spec.as_str() {
@@ -815,6 +818,7 @@ pub(crate) fn mock_overlay_setup(
             "map" => (Some(MenuSection::Map), None),
             "guide" => (Some(MenuSection::Guide), None),
             "sound" => (Some(MenuSection::Sound), None),
+            "look" => (Some(MenuSection::Look), None),
             "quests" => (Some(MenuSection::Quests), None),
             "party.abilities" => (Some(MenuSection::Party), Some(MenuPane::Abilities)),
             "party.equipment" => (Some(MenuSection::Party), Some(MenuPane::Equipment)),
@@ -839,6 +843,7 @@ pub(crate) fn mock_overlay_setup(
                     meld_proto::unlocks::UnlockKind::PartySlot(_) => "party_slot".into(),
                     meld_proto::unlocks::UnlockKind::Class(_) => "class".into(),
                     meld_proto::unlocks::UnlockKind::Title => "title".into(),
+                    meld_proto::unlocks::UnlockKind::Style => "style".into(),
                 },
                 class_key: match def.kind {
                     meld_proto::unlocks::UnlockKind::Class(c) => {

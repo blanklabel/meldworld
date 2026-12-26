@@ -13,10 +13,11 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::ui::Pressed;
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::{uuid::Uuid, AssetId, RenderAssetUsages};
 use bevy::prelude::*;
 use bevy::text::FontSource;
 use bevy::ui::VisualBox;
+use meld_proto::styles::STYLES;
 
 /// One `u64` for a panel's inputs, so an immediate-mode UI system can ask "did anything I
 /// draw change" before it tears its node tree down. Rebuilding UI every frame re-runs layout
@@ -94,23 +95,20 @@ impl Skin {
         Skin::Sign,
     ];
 
-    /// The picture, and how many of its pixels at each side are edge.
-    fn art(self) -> (&'static [u8], f32) {
+    /// How many of the picture's pixels at each side are edge.
+    fn edge(self) -> f32 {
         match self {
-            Skin::Frame => (include_bytes!("../assets/ui/frame.png"), 14.0),
-            Skin::Plate => (include_bytes!("../assets/ui/plate.png"), 2.0),
-            Skin::Button => (include_bytes!("../assets/ui/button.png"), 3.0),
-            Skin::ButtonOn => (include_bytes!("../assets/ui/button_on.png"), 3.0),
-            Skin::Slot => (include_bytes!("../assets/ui/slot.png"), 4.0),
-            Skin::SlotOn => (include_bytes!("../assets/ui/slot_on.png"), 4.0),
-            Skin::Paper => (include_bytes!("../assets/ui/paper.png"), 8.0),
-            Skin::Tag => (include_bytes!("../assets/ui/tag.png"), 2.0),
-            Skin::Sign => (include_bytes!("../assets/ui/sign.png"), 5.0),
+            Skin::Frame => 14.0,
+            Skin::Paper => 8.0,
+            Skin::Sign => 5.0,
+            Skin::Slot | Skin::SlotOn => 4.0,
+            Skin::Button | Skin::ButtonOn => 3.0,
+            Skin::Plate | Skin::Tag => 2.0,
         }
     }
 
-    fn id(self) -> bevy::asset::uuid::Uuid {
-        bevy::asset::uuid::Uuid::from_u128(0x6d65_6c64_7569_4000_8000_0000_0000_0100 + self as u128)
+    fn id(self) -> Uuid {
+        Uuid::from_u128(FIRST_PICTURE + self as u128)
     }
 
     /// This picture as the background of whatever node it is spawned with.
@@ -119,12 +117,21 @@ impl Skin {
     }
 
     pub fn tinted(self, color: Color) -> ImageNode {
+        self.drawn(self.id(), color)
+    }
+
+    /// The same surface as `style` has it, whatever is worn. Style by its place in `STYLES`.
+    pub fn of_style(self, style: usize) -> ImageNode {
+        self.drawn(styled(style, self as u128), Color::WHITE)
+    }
+
+    fn drawn(self, picture: Uuid, color: Color) -> ImageNode {
         let tile = SliceScaleMode::Tile { stretch_value: GRAIN };
         ImageNode {
-            image: Handle::Uuid(self.id(), std::marker::PhantomData),
+            image: Handle::Uuid(picture, std::marker::PhantomData),
             color,
             image_mode: NodeImageMode::Sliced(TextureSlicer {
-                border: BorderRect::all(self.art().1),
+                border: BorderRect::all(self.edge()),
                 center_scale_mode: tile,
                 sides_scale_mode: tile,
                 max_corner_scale: GRAIN,
@@ -133,6 +140,60 @@ impl Skin {
             ..default()
         }
     }
+}
+
+const FIRST_PICTURE: u128 = 0x6d65_6c64_7569_4000_8000_0000_0000_0100;
+
+/// Picture `n` of a style: its skins in `Skin`'s order, then its sample.
+fn styled(style: usize, n: u128) -> Uuid {
+    Uuid::from_u128(FIRST_PICTURE + 0x1000 * (style as u128 + 1) + n)
+}
+
+macro_rules! pictures {
+    ($at:literal, $sample:literal) => {
+        pictures!($at, $sample; "frame", "plate", "button", "button_on", "slot", "slot_on", "paper", "tag", "sign")
+    };
+    ($at:literal, $sample:literal; $($name:literal),*) => {
+        [$(include_bytes!(concat!("../assets/ui/", $at, $name, ".png")),)* include_bytes!(concat!("../assets/ui/", $sample, "/sample.png"))]
+    };
+}
+
+/// Every style's pictures, in `meld_proto::styles::STYLES`' order.
+const STYLE_ART: [(&str, [&[u8]; 10]); STYLES.len()] =
+    [("timber", pictures!("", "timber")), ("drowned_temple", pictures!("drowned_temple/", "drowned_temple"))];
+
+/// A small picture of a style's battle ring, or of its order wheel.
+pub fn style_sample(style: usize, ring: bool, side: f32) -> impl Bundle {
+    let image = Handle::Uuid(styled(style, Skin::ALL.len() as u128), std::marker::PhantomData);
+    let x = if ring { 40.0 } else { 0.0 };
+    (
+        ImageNode { image, rect: Some(Rect::new(x, 0.0, x + 40.0, 40.0)), image_mode: NodeImageMode::Stretch, ..default() },
+        Node { width: Val::Px(side), height: Val::Px(side), flex_shrink: 0.0, ..default() },
+    )
+}
+
+pub fn has_style(style: &str) -> bool {
+    STYLE_ART.iter().any(|(key, _)| *key == style)
+}
+
+/// Draw every surface there is in `style`, those already on screen included.
+pub fn dress(images: &mut Assets<Image>, style: &str) {
+    let Some((_, art)) = STYLE_ART.iter().find(|(key, _)| *key == style) else { return };
+    for (s, bytes) in Skin::ALL.into_iter().zip(art) {
+        let _ = images.insert(AssetId::Uuid { uuid: s.id() }, picture(bytes));
+    }
+}
+
+fn picture(bytes: &[u8]) -> Image {
+    Image::from_buffer(
+        bytes,
+        bevy::image::ImageType::Extension("png"),
+        default(),
+        true,
+        bevy::image::ImageSampler::nearest(),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .expect("the menu art is baked in")
 }
 
 /// Screen pixels to one of a picture's.
@@ -160,19 +221,11 @@ pub fn item_tinted(cell: Rect, side: f32, color: Color) -> impl Bundle {
 }
 
 pub fn load_skins(mut images: ResMut<Assets<Image>>, mut fonts: ResMut<Assets<Font>>) {
-    let picture = |bytes: &[u8]| {
-        Image::from_buffer(
-            bytes,
-            bevy::image::ImageType::Extension("png"),
-            default(),
-            true,
-            bevy::image::ImageSampler::nearest(),
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .expect("the menu art is baked in")
-    };
-    for s in Skin::ALL {
-        let _ = images.insert(bevy::asset::AssetId::Uuid { uuid: s.id() }, picture(s.art().0));
+    dress(&mut images, meld_proto::styles::FIRST);
+    for (i, (_, art)) in STYLE_ART.iter().enumerate() {
+        for (n, bytes) in art.iter().enumerate() {
+            let _ = images.insert(AssetId::Uuid { uuid: styled(i, n as u128) }, picture(bytes));
+        }
     }
     let _ = images.insert(&ITEM_SHEET, picture(include_bytes!("../assets/ui/items.png")));
     let _ = fonts.insert(&PIXEL_FONT, Font::from_bytes(PIXEL_FONT_BYTES.to_vec()));

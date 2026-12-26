@@ -95,12 +95,14 @@ mod town; // the buildings and streets of Last City, one mesh out of one picture
 mod trapped_room;
 mod trees; // the trees of Last City, in the same grain as its buildings
 mod contraptions;
+mod props;
 mod wild_trees; // and those of the Shifting Lands, light enough for a forest
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
 mod turn_preview; // what the blow being aimed, and the ones being wound up, will do to it
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
+mod wardrobe; // how the player's own interface looks, and the menu's Look page
 mod warm; // a delve's pipelines, built at launch instead of on first sight
 mod wild; // the rocks, roots, grass and flowers of the open world
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
@@ -131,8 +133,7 @@ const MOVE_INTENT_HZ: f32 = 20.0;
 /// server opens many files at once loading the ~84 MB of art; a process launched
 /// with a low soft `RLIMIT_NOFILE` (256 on a GUI/launchd-started macOS app) runs
 /// out of descriptors and loads fail with "Too many open files (os error 24)" —
-/// which silently drops sprite atlases and GLB models (missing creatures, a
-/// wrecked/absent castle, ground decals). Harmless no-op when the limit is already
+/// which silently drops sprites (missing creatures, bare ground). Harmless no-op when the limit is already
 /// high.
 fn raise_open_file_limit() {
     let _ = rlimit::increase_nofile_limit(u64::MAX);
@@ -381,7 +382,7 @@ fn main() {
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
         .add_plugins(offscreen::Offscreen)
-        .add_plugins((hands::Hands, contraptions::plugin))
+        .add_plugins((hands::Hands, contraptions::plugin, props::plugin))
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
         // every click meant for a button on another layer. With markers on, only what is
@@ -605,8 +606,7 @@ fn main() {
             )
                 .run_if(in_state(Screen::Join)),
         )
-        // City — The Last City (persistent hub): a walkable HD-2D plaza built from Kenney
-        // CC0 kits, reusing the overworld camera/avatar/animation machinery.
+        // City — The Last City (persistent hub): a walkable HD-2D plaza, reusing the overworld camera/avatar/animation machinery.
         // Each state ENTRY purges the actor kinds that don't belong to it, so a sprite
         // can never stick across a transition: `WorldEntity` lives only in Overworld,
         // `BattleActor` only in Battle, `CityScene` only in City. (OnExit handlers do
@@ -960,7 +960,7 @@ fn main() {
                 build_world_walls,
                 sync_chests,
                 // Grouped: Bevy's system tuples cap at 20 elements.
-                (pulse_collectibles, glow_practice_nodes, update_reach_halo),
+                (glow_practice_nodes, update_reach_halo),
                 // Overworld class perks ("party sense").
                 update_explorer_lamp,
                 update_mob_nameplates,
@@ -1323,6 +1323,7 @@ fn main() {
         .add_systems(Update, glass::scroll_hovered)
         .add_plugins(sound::SoundPlugin)
         .add_plugins(chat::plugin)
+        .add_plugins(wardrobe::WardrobePlugin)
         .add_plugins(announce_plugin)
         .add_systems(Last, perf::log_frames.run_if(fps_on))
         .run();
@@ -1775,8 +1776,7 @@ struct WorldWeb {
 }
 
 /// One elevation level of a terrace lifts the ground (and anything standing on it)
-/// by this many world units — roughly one Kenney cliff-block tall, so a terrace
-/// edge is dressed with a single row of `cliff_rock` models (see `spawn_terrace_cliffs`).
+/// by this many world units.
 const STEP_HEIGHT: f32 = 2.0;
 
 // (CLIFF_EDGE_SCALE/CLIFF_YAW_OFFSET removed — terrace edges are now HD-2D cliff
@@ -1952,6 +1952,7 @@ struct Announce<'w> {
     tutorial: ResMut<'w, Tutorial>,
     tutorial_run: ResMut<'w, TutorialRun>,
     coach: ResMut<'w, delve_coach::DelveCoach>,
+    wardrobe: ResMut<'w, wardrobe::Wardrobe>,
 }
 
 /// Per-account onboarding popups: the town welcome tour and the first-dive
@@ -3522,12 +3523,6 @@ impl Default for PartyView {
 struct PartyFollower {
     slot: usize,
 }
-
-/// A gatherable/pickup (harvest node or ground loot) whose own material slowly
-/// pulses an emissive glow to draw the eye — instead of a flat disc on the ground
-/// that z-fights the terrain. `pulse_collectibles` animates the emissive.
-#[derive(Component)]
-struct Collectible;
 
 /// The overworld HUD line that reports distance + current biome.
 #[derive(Component)]

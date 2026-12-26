@@ -135,6 +135,11 @@ impl Shape {
         self.raw(p, [at(u0, v1), at(u1, v1), at(u1, v0), at(u0, v0)], shade);
     }
 
+    /// A face showing the part of `t` that `uv` picks out, corner by corner.
+    pub(crate) fn cut(&mut self, p: [Vec3; 4], t: Tile, uv: [[f32; 2]; 4], shade: [f32; 4]) {
+        self.raw(p, uv.map(|[u, v]| [(t.col + u.clamp(INSET, 1.0 - INSET)) / SIDE, (t.row + v.clamp(INSET, t.high - INSET)) / SIDE]), shade);
+    }
+
     /// A flat stretch `wide` by `high` from its bottom left corner, tiled from the bottom up.
     pub(crate) fn slab(&mut self, from: Vec3, right: Vec3, up: Vec3, [wide, high]: [f32; 2], t: Tile, [foot, head]: [f32; 2]) {
         let mut y = 0.0;
