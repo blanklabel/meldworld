@@ -101,7 +101,7 @@ pub(crate) fn shelves(main: &mut ChildSpawnerCommands, s: &Shelves, inv: &Invent
         main.spawn(glass::text("Opening the storeroom...", 18.0, glass::DIM));
         return;
     };
-    heading(main, &format!("The guild has, {} of {} places used", held.items.len() + held.gear.len(), held.places), None, None);
+    heading(main, &format!("In storage: {} of {} places used", held.items.len() + held.gear.len(), held.places), None, None);
     if held.chits == 0 && held.items.is_empty() && held.gear.is_empty() {
         main.spawn(glass::text("Nothing yet. Pick something of yours to put in.", 14.0, glass::DIM));
     } else {
