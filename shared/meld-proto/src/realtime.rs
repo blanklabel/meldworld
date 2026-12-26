@@ -472,6 +472,26 @@ pub mod world {
         const TYPE: &'static str = "world.floor_goal";
     }
 
+    /// S2C: the player stands on a stair down in the first delve and is asked before being
+    /// taken (`run.take_stair` is the yes; walking off is the no). Sent only to a client
+    /// that asked to be asked with `run.stair_mode`.
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct StairAsk {
+        /// The floor the stair leads to, from 1.
+        pub number: u32,
+        /// The lowest and highest creature level down there.
+        pub levels: (u32, u32),
+        /// A boss stands on that floor.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub boss: bool,
+        /// That boss cannot be beaten: whoever goes down loses there, and keeps their haul.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub last_stand: bool,
+    }
+    impl Message for StairAsk {
+        const TYPE: &'static str = "world.stair_ask";
+    }
+
     /// S2C — the tell. A region of the Shifting Lands is about to swap (CANON D20/§W2):
     /// the sky over the ring `[inner_radius, outer_radius]` turns, and the player has
     /// `lands_in_ms` to be somewhere else.
@@ -706,6 +726,17 @@ pub mod battle {
     }
     impl Message for SubmitAction {
         const TYPE: &'static str = "battle.submit_action";
+    }
+
+    /// C2S: the player is reading the battle explainer, so stop their fight (`hold`) or let
+    /// it go on. Only a fight nobody else is in, on the first delve or a guided dive, waits.
+    /// Outside a fight on the first delve it is the opening briefing: no pack comes meanwhile.
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    pub struct Hold {
+        pub hold: bool,
+    }
+    impl Message for Hold {
+        const TYPE: &'static str = "battle.hold";
     }
 
     /// S2C — a monster shouted a telegraphed ability and entered channeling;
@@ -1763,6 +1794,23 @@ pub mod run {
         const TYPE: &'static str = "run.disarm_trap";
     }
 
+    /// C2S: whether to be asked before a stair down in the first delve (`world.stair_ask`).
+    /// Off until sent, so a harness that walks onto a stair is still taken down it.
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    pub struct StairMode {
+        pub ask: bool,
+    }
+    impl Message for StairMode {
+        const TYPE: &'static str = "run.stair_mode";
+    }
+
+    /// C2S: yes, take the stair the player is standing on.
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    pub struct TakeStair {}
+    impl Message for TakeStair {
+        const TYPE: &'static str = "run.take_stair";
+    }
+
     /// S2C: a trap went off under the caller's party (DG-47). `hp_lost` is the most any one
     /// hero lost; the roster that follows carries the rest.
     #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2082,7 +2130,8 @@ pub mod run {
         /// this run. Minted into the persistent economy only on extraction.
         #[serde(default)]
         pub chits: i64,
-        /// Red-chest gear banked into the Vault on extraction (empty on death).
+        /// Red-chest gear banked into the Vault on extraction (empty on death, unless `banked`
+        /// says the haul went home from the fight nobody can win).
         #[serde(default)]
         pub gear_banked: Vec<LootGear>,
         /// Whether this run cost any INSURED gear max durability. The tax rides hero
@@ -2291,6 +2340,22 @@ pub mod onboarding {
         const TYPE: &'static str = "onboarding.run_seen";
     }
 
+    /// Everything the first delve explains once per account, by key. The server keeps no
+    /// other, so a client cannot fill an account with words of its own.
+    pub const LESSONS: &[&str] = &[
+        "heal", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "exit",
+        "stair", "goal", "walk", "fight", "homecoming", "defeat", "last_stand",
+    ];
+
+    /// C2S — the caller has learned one of [`LESSONS`]. Idempotent; an unknown key is dropped.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct LessonLearned {
+        pub lesson: String,
+    }
+    impl Message for LessonLearned {
+        const TYPE: &'static str = "onboarding.lesson_learned";
+    }
+
     /// S2C — what this account has already dismissed. Sent once, right after the
     /// account's post-connect DB load lands (never on the immediate `Connected`
     /// message, which fires before that load could possibly have finished) — so
@@ -2300,6 +2365,9 @@ pub mod onboarding {
     pub struct Status {
         pub town_seen: bool,
         pub run_seen: bool,
+        /// The [`LESSONS`] this account has learned.
+        #[serde(default)]
+        pub lessons: Vec<String>,
     }
     impl Message for Status {
         const TYPE: &'static str = "onboarding.status";

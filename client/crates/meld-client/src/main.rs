@@ -54,6 +54,7 @@ mod headstone;
 mod floor_fall; // an escape floor shaking, then falling, as its clock runs out
 mod goal_entrance; // each floor goal comes down in its own way, then goes under the map
 mod goal_hud; // the dive screen's next goal, and the party's levels
+mod delve_coach; // the first delve's coaching, and the question at its stairs
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod counter_panel;
 mod yard_panel;
@@ -134,6 +135,15 @@ fn win_size() -> Option<(u32, u32)> {
     let v = std::env::var("MELD_WIN").ok()?;
     let (w, h) = v.split_once('x')?;
     Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+/// `MELD_WINDOW_AT=<x>,<y>` creates the window with its corner there, in desktop pixels, and
+/// leaves the keyboard where it was: a test run opens on the screen its watcher asked for,
+/// not on the main one first. Windowed runs only.
+fn window_at() -> Option<IVec2> {
+    let v = std::env::var("MELD_WINDOW_AT").ok()?;
+    let (x, y) = v.split_once(',')?;
+    Some(IVec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
 /// The window mode at launch: borderless-fullscreen, which is big and readable.
@@ -313,7 +323,8 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "MELDWORLD".to_string(),
-                        focused: !flags::offscreen_flag(),
+                        focused: !flags::offscreen_flag() && window_at().is_none(),
+                        position: window_at().map_or(WindowPosition::Automatic, WindowPosition::At),
                         window_level: if flags::offscreen_flag() {
                             bevy::window::WindowLevel::AlwaysOnBottom
                         } else {
@@ -506,6 +517,7 @@ fn main() {
         .init_resource::<UnlocksRes>()
         .init_resource::<Tutorial>()
         .init_resource::<TutorialRun>()
+        .init_resource::<delve_coach::DelveCoach>()
         .init_resource::<tutorial_predive::TutorialPreDive>()
         .init_resource::<LoadoutData>()
         .init_resource::<WorldFrame>()
@@ -749,7 +761,12 @@ fn main() {
                 despawn::<tutorial::ChestExplainRoot>,
                 despawn::<tutorial::EquippedCardRoot>,
                 despawn::<tutorial::ExitTutorialRoot>,
-                menu::close_menu,
+                (
+                    despawn::<delve_coach::CoachRoot>,
+                    despawn::<delve_coach::StairAskRoot>,
+                    despawn::<goal_hud::SalveRoot>,
+                    menu::close_menu,
+                ),
             ),
         )
         .add_systems(
@@ -801,6 +818,7 @@ fn main() {
                 goal_hud::render_goal_line,
                 goal_hud::render_floor_goal.after(goal_entrance::act_out),
                 goal_hud::render_party_strip,
+                goal_hud::drink_a_salve,
                 delve_shop::open_for_capture,
                 delve_shop::delve_shop_input,
                 delve_shop::render_delve_shop.after(delve_shop::delve_shop_input),
@@ -817,6 +835,15 @@ fn main() {
             Update,
             tutorial::render_tutorial_caption.run_if(in_state(Screen::Overworld)),
         )
+        // The first delve: its lessons, its first fight's explainer, and its stairs.
+        .add_systems(
+            Update,
+            (delve_coach::coach_the_delve, delve_coach::stair_ask_card).run_if(in_state(Screen::Overworld)),
+        )
+        .add_systems(OnEnter(Screen::Battle), delve_coach::explain_the_first_fight)
+        .add_systems(OnExit(Screen::Battle), delve_coach::put_the_explainer_away)
+        .add_systems(Update, (delve_coach::hold_the_fight_while_reading, delve_coach::save_the_lessons))
+        .add_systems(Update, delve_coach::what_next_card.run_if(in_state(Screen::Ended)))
         // Not gated by screen: a fight starting is one of the ways the Equip step ends.
         .add_systems(Update, tutorial::finish_equip_step)
         .add_systems(Update, tutorial::follow_tutorial_fight)
@@ -1253,8 +1280,13 @@ fn main() {
                 despawn::<PartyFollower>,
             ),
         )
-        .add_systems(OnExit(Screen::Ended), (despawn::<EndedRoot>, login_bg_unload))
-        .add_systems(Update, (ended_input, ended_buttons, login_bg_play, login_bg_fit).run_if(in_state(Screen::Ended)))
+        .add_systems(OnExit(Screen::Ended), (despawn::<EndedRoot>, login_bg_unload, delve_coach::put_the_summary_away))
+        // Before the banner reads the same key: dismissing it must not leave the summary too.
+        .add_systems(
+            Update,
+            (ended_input.before(unlock_banner), ended_buttons, login_bg_play, login_bg_fit)
+                .run_if(in_state(Screen::Ended)),
+        )
         // EVERY chip lights under the cursor, on every screen, from one system. Not gated
         // on a state: a chip is a chip wherever it is spawned, and the reason the town
         // counters read as dead was precisely that hover had been solved per-screen and
@@ -1884,6 +1916,7 @@ struct Announce<'w> {
     unlocks: ResMut<'w, UnlocksRes>,
     tutorial: ResMut<'w, Tutorial>,
     tutorial_run: ResMut<'w, TutorialRun>,
+    coach: ResMut<'w, delve_coach::DelveCoach>,
 }
 
 /// Per-account onboarding popups: the town welcome tour and the first-dive
@@ -1942,6 +1975,7 @@ enum BattleIntroStep {
     Rings,
     Attack,
     Defend,
+    Item,
     Skill,
     Flee,
     Aim,

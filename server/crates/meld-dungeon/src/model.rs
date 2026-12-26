@@ -214,6 +214,8 @@ pub enum ObjectKind {
     /// `hp_percent` sizes it against an ordinary boss of its level (DG-21): a delve's
     /// first boss can be one a lone hero is meant to beat. Absent, 100.
     /// `wasting` gives it a bite only another hero's healing closes (DG-22).
+    /// `unbeatable` is the fight a party is meant to lose: nothing kills it, nobody flees it,
+    /// and the haul of whoever falls to it goes home.
     Boss {
         sprite: String,
         on_enter_spawn: bool,
@@ -221,6 +223,8 @@ pub enum ObjectKind {
         hp_percent: Option<u32>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         wasting: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unbeatable: bool,
     },
     /// An ORDINARY encounter guarding a room (DG-10): `count` creatures drawn from the
     /// dungeon's own biome roster. Walking in starts the fight; winning satisfies
@@ -600,6 +604,17 @@ impl DungeonDef {
         self.placements
             .iter()
             .filter(move |p| p.floor == floor && matches!(self.objects.get(&p.id), Some(ObjectKind::Trap { .. })))
+    }
+
+    /// Whether `floor` holds a boss nobody can beat, which is then the only way off it.
+    pub fn last_stand(&self, floor: usize) -> bool {
+        self.bosses_on(floor)
+            .any(|id| matches!(self.objects.get(id), Some(ObjectKind::Boss { unbeatable: true, .. })))
+    }
+
+    /// The deepest floor with a way out on it, which is the one that finishes the dungeon.
+    pub fn finishing_floor(&self) -> usize {
+        self.exits.iter().map(|p| p.floor).max().unwrap_or(self.grids.len().saturating_sub(1))
     }
 
     /// The bosses placed on `floor`.

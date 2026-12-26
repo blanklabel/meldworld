@@ -1908,7 +1908,14 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   again. It covers every descent in the process. Chest contents roll from that seed, the
   chest and the account, so the same account gets the same loot back.
 - **`MELD_DELVE_FLOOR=<grid|d<N>|shop>`** starts a delve on that floor; `:boss` after it starts
-  beside its boss, `:trap` beside one of its traps, `:packs` between two packs on its trail.
+  beside its boss, `:trap` beside one of its traps, `:packs` between two packs on its trail,
+  `:stair` just west of its stair down.
+- **`MELD_COACH=1`** with `MELD_AUTOPLAY` shows the first delve's lessons and asks at its
+  stairs, as for a new player (`delve_coach.rs`). Autoplay alone has neither. Nobody answers
+  the stair, so the run stops there.
+- **`MELD_WINDOW_AT=<x>,<y>`** with `MELD_WINDOWED=1` creates the window there, in desktop
+  pixels, without taking the keyboard, so a run opens on the screen its watcher wants. Add
+  `MELD_OFFSCREEN=1` to keep it under the other windows and still capture.
 - **`MELD_GOAL=<clock|gate|claws|blades|light>[:<seconds>]`** has every delve floor show that
   goal with that much of its clock left (drawing only), and **`MELD_GOAL_AGE=<seconds>`** holds
   it that far into coming down (DG-64). `MELD_GOAL=clock:20` is a floor falling in. With `MELD_ARENA` the mockup

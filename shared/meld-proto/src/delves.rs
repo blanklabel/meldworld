@@ -29,6 +29,9 @@ pub const DELVES: &[Delve] = &[
     },
 ];
 
+/// The floor of the first delve, from 1, whose boss opens a wound only another hero closes.
+pub const FIRST_WASTING_FLOOR: u32 = 4;
+
 /// Not the Resonant: it needs a wipe, and a lone hero who never wipes would otherwise be
 /// held in the first delve for good.
 pub const FIRST_DELVE_EARNS: &[&str] = &["party_slot_2", "class_hunter"];

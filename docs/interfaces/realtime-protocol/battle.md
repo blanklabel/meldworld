@@ -134,6 +134,18 @@ A second (or later) party merged into an already-active battle by touching the s
 
 ---
 
+### `battle.hold` (C2S)
+
+The player is reading the battle explainer: stop their fight, or let it go on.
+
+| Field | Type | Required | Nullable | Default | Description |
+|-------|------|----------|----------|---------|-------------|
+| hold | boolean | Yes | No | — | `true` stops the fight; `false` lets it go on. |
+
+**Server behavior** — honoured only for a fight with one player in it, on the first delve or a guided dive, and for three minutes at most. The fight does not advance while held: no gauge fills and nothing acts. Sent outside a fight on the first delve, it means the opening briefing is being read: no pack sees or touches the player until they let go or take a step. No ack.
+
+---
+
 ### `battle.submit_action` (C2S)
 
 Submits the acting player's chosen action once their gauge is full.

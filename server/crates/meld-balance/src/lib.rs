@@ -197,6 +197,8 @@ pub struct Runs {
     /// Finite battle heal items each dive starts with (consumed on use in battle).
     pub starting_salves: i32,
     pub starting_elixirs: i32,
+    /// Salves a run down the first delve starts with, until the account has finished it.
+    pub first_delve_salves: i32,
 }
 
 /// How the four attributes (Str/Mnd/Dex/Wll) map to combat stats. See the
@@ -453,6 +455,10 @@ pub struct Battle {
     pub explorer_misdirection_miss: f64,
     pub explorer_misdirection_flee_bonus: f64,
     pub explorer_misdirection_ticks: u64,
+    /// An unbeatable boss fights at its own strength this long, then its blows double every
+    /// `unbeatable_doubles_ms`, so a strong party's last stand still ends.
+    pub unbeatable_patience_ms: u64,
+    pub unbeatable_doubles_ms: u64,
     pub explorer_stable_ground_fraction: f64,
     pub explorer_safe_passage_evasion: f64,
     pub explorer_haste_mult: f64,
@@ -1491,6 +1497,8 @@ pub struct WorldGen {
     pub delve_coop_max_foes: i64,
     /// A boss gains this fraction of its health for every player beyond the first.
     pub delve_coop_boss_hp_per_player: f64,
+    /// How many levels over its floor an unbeatable boss stands.
+    pub delve_unbeatable_levels_over: u32,
     pub dungeon_dark_lantern_mult: f64,
     pub dungeon_disarm_dex_divisor: f64,
     pub dungeon_disarm_shifter_bonus: f64,

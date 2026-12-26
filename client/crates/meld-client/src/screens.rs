@@ -1262,11 +1262,13 @@ pub(crate) fn lobby_buttons(
 
 pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>, assets: Res<AssetServer>, mut bg: ResMut<LoginBg>) {
     bg.load(&assets);
-    let home = matches!(end.outcome.as_str(), "victory" | "extracted");
+    // The last stand is a fall, but what was carried still went home.
+    let home = matches!(end.outcome.as_str(), "victory" | "extracted" | "last_stand");
     let (title, color, art) = match end.outcome.as_str() {
         "victory" => ("Victory", glass::GOOD, "ui_crown"),
         "extracted" => ("You made it home", glass::GOOD, "ui_portal"),
         "defeat" | "died" => ("You fell", glass::WARN, "ui_skull"),
+        "last_stand" => ("You fell, as everyone does", glass::TITLE, "ui_skull"),
         // WG-4: walked back west across the border into Last City (run abandoned).
         "abandoned" => ("Back in the Last City", glass::TEXT, "ui_portal"),
         _ => ("The run is over", glass::TEXT, "ui_portal"),
@@ -1319,6 +1321,7 @@ pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>, assets: Res<As
                 if !end.worn.is_empty() {
                     p.spawn(glass::text("The Forge can mend it.", 14.0, glass::DIM));
                 }
+                p.spawn((crate::delve_coach::WhatNextSlot, Node::default()));
                 p.spawn(Node { column_gap: Val::Px(14.0), margin: UiRect::top(Val::Px(10.0)), ..default() }).with_children(|row| {
                     for (act, label, main) in [
                         (EndedAct::Continue, "To the city  [Enter]", true),
@@ -1362,10 +1365,15 @@ pub(crate) struct EndedButton(pub(crate) EndedAct);
 
 pub(crate) fn ended_input(
     keys: Res<ButtonInput<KeyCode>>,
+    unlocks: Res<UnlocksRes>,
     mut session: ResMut<Session>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    // An unlock banner over the summary takes the key.
+    if unlocks.current.is_some() || !unlocks.pending.is_empty() {
+        return;
+    }
     // Return to the hub — banked loot (or, on death, your insured blue gear) is
     // waiting there. `city_ui` re-fetches the Vault and re-arms the next dive.
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {

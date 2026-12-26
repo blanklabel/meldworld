@@ -2956,11 +2956,12 @@ pub(crate) struct BattleIntroNextBtn;
 #[derive(Component)]
 pub(crate) struct BattleIntroSkipBtn;
 
-const BATTLE_INTRO_SEQUENCE: [BattleIntroStep; 8] = [
+const BATTLE_INTRO_SEQUENCE: [BattleIntroStep; 9] = [
     BattleIntroStep::TurnBar,
     BattleIntroStep::Rings,
     BattleIntroStep::Attack,
     BattleIntroStep::Defend,
+    BattleIntroStep::Item,
     BattleIntroStep::Skill,
     BattleIntroStep::Flee,
     BattleIntroStep::Aim,
@@ -2971,8 +2972,8 @@ fn battle_intro_text(step: BattleIntroStep) -> &'static str {
     match step {
         BattleIntroStep::TurnBar => {
             "The bar across the top is who acts next. Icons slide right as they charge (foes \
-             above the line, your party below) and act when they reach GO. The fight does not \
-             wait for you."
+             above the line, your party below) and act when they reach GO. This fight waits \
+             while you read; no other one will."
         }
         BattleIntroStep::Rings => {
             "The ring at each fighter's feet is its health: green is what is left, red is what \
@@ -2984,6 +2985,10 @@ fn battle_intro_text(step: BattleIntroStep) -> &'static str {
         }
         BattleIntroStep::Defend => {
             "Defend — braces: halves the next hit, and your next turn comes round sooner."
+        }
+        BattleIntroStep::Item => {
+            "Item — drinks or throws something this hero carries. A Bloom Salve heals. What is \
+             gone is gone, so save them for when you need them."
         }
         BattleIntroStep::Skill => "Skill — spends your class's own resource for a stronger move.",
         BattleIntroStep::Flee => "Flee — pulls your whole party out of the fight together.",
@@ -3037,7 +3042,7 @@ pub(crate) fn battle_intro_card(
             root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(420.0)))
                 .with_children(|p| {
                     p.spawn(glass::text(
-                        format!("Guided Dive   {} / {}", at + 1, BATTLE_INTRO_SEQUENCE.len()),
+                        format!("Your First Fight   {} / {}", at + 1, BATTLE_INTRO_SEQUENCE.len()),
                         12.0,
                         glass::DIM,
                     ));

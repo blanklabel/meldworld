@@ -1106,6 +1106,7 @@ pub fn enemy_fighters(
             let ability_key = if m.boss_kind.is_empty() { &m.monster_kind } else { &m.boss_kind };
             f.boss_kind = m.boss_kind.clone();
             f.abilities = meld_world::abilities::creature_abilities(ability_key);
+            f.unbeatable = m.unbeatable;
             if m.wasting {
                 f.abilities.push(meld_world::abilities::wasting_bite());
             }

@@ -166,6 +166,7 @@ fn main() {
                 | ServerMsg::DungeonScene { .. }
                 | ServerMsg::FloorGoal(_)
                 | ServerMsg::DelveShop(_)
+                | ServerMsg::StairAsk(_)
                 | ServerMsg::WorldFrame { .. }
                 | ServerMsg::Snapshot { .. }
                 | ServerMsg::CombatantsJoined { .. }

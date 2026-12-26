@@ -165,6 +165,9 @@ fn goals(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         if goals.beat_boss && d.bosses_on(floor).next().is_none() {
             errs.push(bad("beat_boss, but no boss is placed on the floor"));
         }
+        if goals.beat_boss && d.last_stand(floor) {
+            errs.push(bad("beat_boss, but its boss cannot be beaten"));
+        }
         if goals.time_limit == Some(0) {
             errs.push(bad("time_limit must be at least one second"));
         }

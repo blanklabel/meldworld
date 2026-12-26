@@ -1860,6 +1860,8 @@ pub struct MonsterSpawn {
     pub expects_parties: u8,
     /// This boss carries [`abilities::wasting_bite`] on top of its own kit (DG-22).
     pub wasting: bool,
+    /// Nothing kills this boss and nobody flees it: a fight meant to be lost.
+    pub unbeatable: bool,
     /// Off unless asked for: only delve bosses are tuned for trials.
     pub trial: bool,
     pub position: Position,
@@ -2078,6 +2080,7 @@ impl MonsterSpawn {
             affix: String::new(),
             expects_parties: 1,
             wasting: false,
+            unbeatable: false,
             trial: false,
             position,
             home: position,

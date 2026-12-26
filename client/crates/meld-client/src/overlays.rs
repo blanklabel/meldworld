@@ -826,10 +826,27 @@ pub(crate) fn level_up_screen(
     keys: Res<ButtonInput<KeyCode>>,
     mut lu: ResMut<LevelUpQueue>,
     mut next: ResMut<NextState<Screen>>,
+    state: Res<State<Screen>>,
+    report: Option<Res<LootReport>>,
     wa: Option<Res<WorldAssets>>,
     existing: Query<Entity, With<LevelUpRoot>>,
 ) {
+    // What was won is read first, and the level it earned after it: never both at once. Only
+    // where the item card is drawn, since nothing could close it anywhere else. One that
+    // arrives late takes the screen back, and the hero it interrupted starts over.
+    let items_up = report.is_some_and(|r| r.active && r.elapsed <= LOOT_REPORT_DURATION)
+        && matches!(state.get(), Screen::Battle | Screen::Overworld);
+    if items_up {
+        if let Some(h) = lu.current.take() {
+            lu.pending.push_front(h);
+        }
+        for e in &existing {
+            commands.entity(e).despawn();
+        }
+        return;
+    }
     // Pull the next hero when none is on screen.
+    let just_raised = lu.current.is_none();
     if lu.current.is_none() {
         match lu.pending.pop_front() {
             Some(h) => {
@@ -856,7 +873,8 @@ pub(crate) fn level_up_screen(
 
     const TOTAL_LINES: usize = 5; // HP, STR, MND, DEX, WLL
     let reveal_full_at = LU_REVEAL_STEP * TOTAL_LINES as f32;
-    let hurry = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter);
+    // The press that closed the item card is not also a press on this one.
+    let hurry = !just_raised && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
     if hurry {
         if lu.elapsed < reveal_full_at {
             lu.elapsed = reveal_full_at; // reveal everything at once
@@ -1456,6 +1474,61 @@ mod the_fight_finishes_on_its_own_screen {
             &Screen::Overworld,
             "an ordinary victory left the player stranded on the battle screen"
         );
+    }
+
+    /// A drop and a level from one fight used to be drawn over each other, and one press of
+    /// [Space] answered both. In either order of the two systems, and on the map as in a fight.
+    #[test]
+    fn the_items_are_read_before_the_level_up_and_never_under_it() {
+        for screen in [Screen::Battle, Screen::Overworld] {
+            for items_first in [true, false] {
+                let tally = LootReport { elapsed: 0.0, ..victory(false) };
+                let mut app = arena(tally, LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
+                app.insert_state(screen.clone());
+                if items_first {
+                    app.add_systems(Update, (render_loot_report, level_up_screen).chain());
+                } else {
+                    app.add_systems(Update, (level_up_screen, render_loot_report).chain());
+                }
+                let up = |app: &mut App| {
+                    let w = app.world_mut();
+                    (w.query::<&LootReportRoot>().iter(w).count(), w.query::<&LevelUpRoot>().iter(w).count())
+                };
+                for _ in 0..3 {
+                    app.update();
+                    assert_eq!(up(&mut app), (1, 0), "the level-up did not wait for the items on {screen:?}");
+                }
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+                app.update();
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+                app.update();
+                assert_eq!(up(&mut app), (0, 1), "the level-up did not follow the items on {screen:?}");
+                let shown = app.world().resource::<LevelUpQueue>().elapsed;
+                assert!(shown < LU_REVEAL_STEP, "closing the items also hurried the level-up");
+
+                // A second payout landing on top of it takes the screen, and loses nobody.
+                app.world_mut().resource_mut::<LootReport>().raise("SPOILS", None, 0, vec![], vec![]);
+                app.update();
+                app.update();
+                assert_eq!(up(&mut app), (1, 0), "a late payout was drawn over the level-up");
+                app.world_mut().resource_mut::<LootReport>().active = false;
+                app.update();
+                app.update();
+                assert_eq!(up(&mut app), (0, 1), "the interrupted level-up was lost");
+            }
+        }
+    }
+
+    /// Nothing closes an item card in town, so one left open must not hold a level-up there.
+    #[test]
+    fn a_card_left_open_does_not_hold_the_level_up_where_it_is_not_drawn() {
+        let tally = LootReport { elapsed: 0.0, ..victory(false) };
+        let mut app = arena(tally, LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
+        app.insert_state(Screen::City);
+        app.add_systems(Update, level_up_screen);
+        app.update();
+        let w = app.world_mut();
+        assert_eq!(w.query::<&LevelUpRoot>().iter(w).count(), 1);
     }
 
     /// The other end: the last stat screen draining is what leaves the arena.

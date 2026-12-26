@@ -178,6 +178,10 @@ impl Db {
         sqlx::query("ALTER TABLE players ADD COLUMN IF NOT EXISTS tutorial_run_seen BOOLEAN NOT NULL DEFAULT false")
             .execute(pool)
             .await?;
+        // What the first delve has already explained to this account (onboarding::LESSONS).
+        sqlx::query("ALTER TABLE players ADD COLUMN IF NOT EXISTS lessons_learned TEXT[] NOT NULL DEFAULT '{}'")
+            .execute(pool)
+            .await?;
         // The Vault: per-player persistent chits balance + banked item stacks.
         // (Gear/gems/durability land with the gear slice; materials/consumables
         // are stacked by kind here.) One statement per query() — sqlx uses
@@ -2275,6 +2279,49 @@ impl Db {
         Ok(())
     }
 
+    pub async fn get_lessons_learned(&self, player_id: Uuid) -> Result<Vec<String>, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let row = sqlx::query("SELECT lessons_learned FROM players WHERE player_id = $1")
+                    .bind(player_id)
+                    .fetch_optional(pool)
+                    .await?;
+                Ok(row.map(|r| r.get::<Vec<String>, _>("lessons_learned")).unwrap_or_default())
+            }
+            Backend::Mem(m) => Ok(m
+                .lock()
+                .unwrap()
+                .players
+                .get(&player_id)
+                .map(|p| p.lessons_learned.clone())
+                .unwrap_or_default()),
+        }
+    }
+
+    /// Mark that this account has learned `lesson`. Idempotent.
+    pub async fn add_lesson_learned(&self, player_id: Uuid, lesson: &str) -> Result<(), DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                sqlx::query(
+                    "UPDATE players SET lessons_learned = array_append(lessons_learned, $2)
+                     WHERE player_id = $1 AND NOT ($2 = ANY(lessons_learned))",
+                )
+                .bind(player_id)
+                .bind(lesson)
+                .execute(pool)
+                .await?;
+            }
+            Backend::Mem(m) => {
+                if let Some(p) = m.lock().unwrap().players.get_mut(&player_id) {
+                    if !p.lessons_learned.iter().any(|l| l == lesson) {
+                        p.lessons_learned.push(lesson.to_string());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Bank a run's backpack into the player's Vault atomically (extraction).
     /// Upserts each item stack and adds `chits`; creates the vault row if absent.
     pub async fn bank_extraction(
@@ -2445,6 +2492,7 @@ impl Db {
                         has_dived: false,
                         tutorial_town_seen: false,
                         tutorial_run_seen: false,
+                        lessons_learned: Vec::new(),
                     },
                 );
                 m.chits.insert(player_id, 0);
@@ -4396,6 +4444,7 @@ struct MemPlayer {
     has_dived: bool,
     tutorial_town_seen: bool,
     tutorial_run_seen: bool,
+    lessons_learned: Vec<String>,
 }
 
 impl MemPlayer {
@@ -6305,6 +6354,18 @@ mod tests {
         assert!(!db.record_class_best(p, "explorer", 0).await.unwrap());
         assert!(!db.record_class_best(p, "", 40).await.unwrap());
         assert_eq!(db.get_class_bests(p).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_lesson_is_kept_once_and_per_account() {
+        let db = mem().await;
+        let p = db.register("orla", "pw").await.unwrap().player_id;
+        let q = db.register("bel", "pw").await.unwrap().player_id;
+        for lesson in ["chest", "trap", "chest"] {
+            db.add_lesson_learned(p, lesson).await.unwrap();
+        }
+        assert_eq!(db.get_lessons_learned(p).await.unwrap(), vec!["chest", "trap"]);
+        assert!(db.get_lessons_learned(q).await.unwrap().is_empty());
     }
 
     #[tokio::test]

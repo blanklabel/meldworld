@@ -576,6 +576,7 @@ pub(crate) fn rebuild_radial_menu(
                 let step = match slot.index {
                     0 => Some(BattleIntroStep::Attack),
                     1 => Some(BattleIntroStep::Defend),
+                    2 => Some(BattleIntroStep::Item),
                     3 => Some(BattleIntroStep::Skill),
                     4 => Some(BattleIntroStep::Flee),
                     _ => None,
