@@ -67,6 +67,10 @@ pub struct Grid {
     /// [`DungeonDef::floor_biome`].
     #[serde(default)]
     pub biome: Option<String>,
+    /// What this floor is built as, a key of `meld_proto::looks`, when it is not for its
+    /// biome to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
     /// The monster levels met on this floor, `[lowest, highest]` (DG-11). Absent, the
     /// floor is scaled off where the entrance stood, as every dungeon was before.
     #[serde(default)]

@@ -519,7 +519,6 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             ability("winter_comes_to_court", "WINTER COMES TO THE COURT!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
                 vec![dmg(Magic, 1.6, Ice, AllEnemies), status("chill", 60, AllEnemies)]),
         ],
-        // THE MAJOR BOSSES (CANON D28), each a floor of The Still Point.
         "termina" => vec![
             ability("piston_fist", "Piston Fist!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.15, Blunt, SingleEnemy)]),

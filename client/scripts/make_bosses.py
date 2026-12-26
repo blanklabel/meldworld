@@ -598,7 +598,6 @@ def termina():
     for text, at in ((soar, 64), (TERMINA, 128), (soar, 160)):
         mix.line(text, lambda m, s: choir(r, m, s, 1.0), at, -0.4)
         mix.line(text, lambda m, s: choir(r, m, s, 1.0), at, 0.4, up=-12)
-    # Four speeds: the chuffs come on the beat, then two to it, then three, then four.
     gears = ((0, 16, 1.0), (16, 64, 0.5), (64, 96, 1 / 3), (96, 112, 0.5), (112, 120, 1 / 3), (120, 192, 0.25))
     mix.part("steam", -4, -0.15, 0.25)
     for a, b, step in gears:
@@ -628,7 +627,6 @@ def termina():
         mix.roots([p for p in plan if a <= p[0] < b], lambda m: np.tanh(2.2 * bass(r, m, 0.34, 0.9, 0.8)) * 0.5, 37, hits)
     mix.part("bows", -7, 0, 0.3).chug(plan, "XxxXxxXx", 0.5, 49, 3, 32, 96)
     mix.chug(plan, "XxxxXxxx", 0.25, 49, 3, 120)
-    # The signals: each lights further down the line than the last, then all of them, then the train.
     mix.part("signals", -2, 0, 0.6)
     lamps = (61, 64, 68, 73, 76, 80, 85, 88)
     for first, gap, count in ((96, 2.0, 4), (104, 1.0, 8), (112, 0.5, 8), (116, 0.25, 8)):
@@ -669,7 +667,6 @@ def nestiph():
     mix.put(glide(r, NESTIPH, mix.beat, 0.8), 99)
     mix.line(NESTIPH, sing, 99, -0.3, 0.6, up=-12)
     mix.line(dying, sing, 171, 0, 0.7)
-    # The last time round there are three of her, a bar apart, and none will fall alone.
     mix.part("pods", 0, 0, 0.6)
     for k, (play, up, side) in enumerate(((sing, 0, -0.5), (lambda m, s: brass(r, m, s, 0.85, 3, True), -12, 0.0),
                                           (lambda m, s: fiddle(r, m, s), 0, 0.6))):
@@ -693,7 +690,6 @@ def nestiph():
     mix.drum("X.ox.ox.o", 1, {"X": lambda: war_drum(r, 1.0, 0.8), "x": lambda: war_drum(r, 0.7), "o": lambda: snare(r, 0.6)}, 198, 270)
     mix.part("bows", -8, 0, 0.35).chug(plan, "XxxXxxXxx", 1, 51, 3, 99, 171)
     mix.chug(plan, "XxxXxxXxx", 0.5, 51, 3, 198, 270)
-    # Grown back: the same harp notes played backwards, so each swells up out of nothing, three threes rising.
     mix.part("regrow", -3, 0, 0.7)
     for a in cycles:
         for k in range(3):
@@ -770,7 +766,6 @@ def slake():
     mix.roll(194, 6, lambda v: snare(r, v), 0.5)
     mix.roll(250, 10, lambda v: snare(r, v), 0.25)
     mix.roll(250, 10, lambda v: timpani(r, 44, v, 0.8), 0.5)
-    # Enough. Everything is cut dead; one swallow, one cup set down, and the drummer counts the feast back in.
     mix.stop(260, 16)
     mix.part("after", -12, 0, 0.9)
     mix.put(thump(48, 1.2, 4.0, 2.6), 260)
@@ -816,7 +811,6 @@ def ometus():
     for at in (bars(4), bars(12), bars(50)):
         mix.line(theme, sing, at, -0.4)
         mix.line(theme, sing, at, 0.4, up=-12)
-    # Her line, last note first, over her train; then the pods' song dropped a fourth; then the feast, a step up.
     mix.part("devil", -1, 0.2, 0.45).line(hers, lambda m, s: brass(r, m, s, 0.95, 3), bars(20), up=-3)
     mix.line(hers, lambda m, s: strings(r, m, s, 1.0), bars(20), -0.4, up=-15)
     mix.line(" ".join(hers.split()[:20]), lambda m, s: fiddle(r, m, s), bars(20) + 64, 0.4, up=-3)
@@ -828,7 +822,6 @@ def ometus():
     mix.part("glutton", -1, 0.1, 0.45).line(spilt, lambda m, s: reed(r, m, s, 0.9, False), bars(40), 0.3, up=2)
     mix.line(spilt, lambda m, s: fiddle(r, m, s, 0.95), bars(40), -0.3, up=2)
     mix.line(spilt, lambda m, s: brass(r, m, s, 0.8, 3, True), bars(40), 0, 0.8, up=-10)
-    # All three at once, over him.
     mix.part("chorus", -1, 0, 0.55).line(slowed(TERMINA, 2), lambda m, s: brass(r, m, s, 0.9, 3), bars(50) + 22, 0.5, up=-3)
     mix.line(NESTIPH, lambda m, s: fiddle(r, m, s), bars(50) + 11, -0.6, up=-5)
     mix.line(SLAKE, lambda m, s: reed(r, m, s, 0.9, False), bars(50), 0.1, up=2)
@@ -884,7 +877,6 @@ def ometus():
         mix.put(gong(r, 1.0), bars(n))
         mix.put(crash(r, 1.0), bars(n), 0.3)
         mix.put(timpani(r, 34, 1.0), bars(n), -0.3)
-    # Time running backwards into every new age of the fight, and round to the start of it.
     mix.part("undo", -3, 0, 0.4)
     for n in (4, 12, 20, 30, 50, 60, 68):
         x = crash(r, 1.0)[::-1]
@@ -893,7 +885,6 @@ def ometus():
     mix.roll(bars(59), 11, lambda v: timpani(r, 41, v, 0.8), 0.5)
     mix.roll(bars(67), 11, lambda v: snare(r, v), 0.5)
     mix.stop(bars(49) + 9, 2)
-    # His move: the same thing twice. Whole stretches are torn back and heard again.
     for at, size in ((bars(13), 11), (bars(17), 11), (bars(19) + 5.5, 2.75), (bars(19) + 8.25, 2.75), (bars(29), 11),
                      (bars(39) + 3, 3), (bars(39) + 6, 3), (bars(55), 11)):
         mix.again(at - size, at, size)

@@ -608,6 +608,26 @@ fn descent_seed(replay: Option<u64>, pinned: bool, world_seed: u64, key: u64, cl
 
 /// The copy of `def` that `seed` makes: its floors drawn, its run rolled and its chests
 /// seeded.
+/// A drawn delve's floors for one descent, with whatever hangs under it joined on.
+fn drawn_floors(balance: &Balance, def: &meld_dungeon_content::DungeonDef, seed: u64) -> meld_dungeon_content::DungeonDef {
+    let w = &balance.worldgen;
+    let rules = meld_dungeon_content::DrawRules {
+        tiles_per_sec: balance.world.avatar_speed_tiles_per_sec,
+        escape_walk_mult: w.delve_escape_walk_mult,
+        escape_secs_per_pack: w.delve_escape_secs_per_pack,
+        reach_level_share: w.delve_reach_level_share,
+        survive_wave_secs: w.delve_survive_wave_secs,
+        survive_wave_packs: w.delve_survive_wave_packs,
+        survive_pack_share: w.delve_survive_pack_share,
+        shop_floors: w.delve_shop_floors,
+    };
+    let drawn = meld_dungeon_content::draw(def, seed, &rules);
+    match def.below.as_deref().and_then(meld_dungeon_content::by_name) {
+        Some(below) => meld_dungeon_content::join(drawn, below),
+        None => drawn,
+    }
+}
+
 fn instantiate_dungeon(
     balance: &Balance,
     def: &meld_dungeon_content::DungeonDef,
@@ -618,23 +638,7 @@ fn instantiate_dungeon(
     let w = &balance.worldgen;
     let depth_step = w.dungeon_depth_level_step;
     let mut dungeon = if def.drawn {
-        let rules = meld_dungeon_content::DrawRules {
-            tiles_per_sec: balance.world.avatar_speed_tiles_per_sec,
-            escape_walk_mult: w.delve_escape_walk_mult,
-            escape_secs_per_pack: w.delve_escape_secs_per_pack,
-            reach_level_share: w.delve_reach_level_share,
-            survive_wave_secs: w.delve_survive_wave_secs,
-            survive_wave_packs: w.delve_survive_wave_packs,
-            survive_pack_share: w.delve_survive_pack_share,
-            shop_floors: w.delve_shop_floors,
-        };
-        let drawn = meld_dungeon_content::draw(def, seed, &rules);
-        let below = def.below.as_deref().and_then(meld_dungeon_content::by_name);
-        let whole = match below {
-            Some(below) => meld_dungeon_content::join(drawn, below),
-            None => drawn,
-        };
-        DungeonInstance::from_owned(key, whole, level, depth_step)
+        DungeonInstance::from_owned(key, drawn_floors(balance, def, seed), level, depth_step)
     } else {
         DungeonInstance::new(key, def, level, depth_step)
     };
@@ -1532,6 +1536,10 @@ fn stair_ask(def: &meld_dungeon_content::DungeonDef, next: usize) -> ww::StairAs
 
 /// What kind of place `grid` is built as. The levels of one floor are all of a kind.
 fn look_on_wire(def: &meld_dungeon_content::DungeonDef, grid: usize, seed: u64) -> &'static str {
+    let own = def.grids.get(grid).and_then(|g| g.look.as_deref()).and_then(meld_proto::looks::look);
+    if let Some(own) = own {
+        return own.key;
+    }
     let biomes = (0..def.grids.len().min(grid + 1)).filter(|g| !def.grids[*g].continues).map(|g| def.floor_biome(g));
     meld_proto::looks::look_after(biomes, seed).map_or("", |l| l.key)
 }

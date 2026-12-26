@@ -53,7 +53,8 @@ struct Open {
     need: f64,
     done: f64,
     offences: HashMap<usize, u32>,
-    /// In a `RefrainStrikes`, each hero that has spent a turn, and whether it guarded in one.
+    /// Each hero that has spent a turn, and whether it guarded in one: in a `RefrainStrikes`, in a
+    /// `Feed` once it is full, and in an `Echo` past the hero's first.
     braced: BTreeMap<usize, bool>,
     last_knock: Option<(u64, Option<usize>)>,
 }
@@ -338,7 +339,9 @@ impl Battle {
             Watch::Signals if guards && mark == Some(i) => 1.0,
             Watch::Signals if guards => -self.opened().map_or(0.0, |o| o.done),
             Watch::Pods => {
-                let grows = self.tick_count + tune.pod_ticks;
+                let (pods, able) = (self.opened().map_or(1, |o| o.bodies.len()), self.able().len());
+                let short = pods as f64 / able.clamp(1, pods.max(1)) as f64;
+                let grows = self.tick_count + (tune.pod_ticks as f64 * short) as u64;
                 if let (Some(pod), Some((o, _))) = (body, self.opened_by(boss)) {
                     o.plates.retain(|(p, _)| *p != pod);
                     o.plates.push((pod, grows));
@@ -410,12 +413,18 @@ impl Battle {
         let next = (watch == Watch::Bare && done > 0.0).then(|| self.another_bare()).flatten();
         if let Some((o, _)) = self.opened_by(boss) {
             o.done += done;
-            o.last.insert(i, kind);
+            let first = o.last.insert(i, kind).is_none();
             o.bare = next.or(o.bare);
             if offends {
                 *o.offences.entry(i).or_default() += 1;
             }
-            if watch == Watch::RefrainStrikes && (guards || order.sounds(psyker)) {
+            let counts = match watch {
+                Watch::RefrainStrikes => guards || order.sounds(psyker),
+                Watch::Feed => o.done - done >= o.need,
+                Watch::Echo => guards || !first,
+                _ => false,
+            };
+            if counts {
                 *o.braced.entry(i).or_default() |= guards;
             }
         }
@@ -760,13 +769,12 @@ impl Battle {
             Watch::Guards => o.done >= o.need.min(standing),
             Watch::Signals => o.done >= o.need,
             Watch::Pods => self.pods_down(o) >= o.bodies.len(),
-            Watch::Feed => o.done == o.need && self.tick_count >= o.fed_at + t.tune.feed_rest_ticks,
-            Watch::Echo => over && o.offences.is_empty(),
+            Watch::Feed => o.done == o.need && exposed.is_empty() && self.tick_count >= o.fed_at + t.tune.feed_rest_ticks,
             Watch::Body => o.bodies.iter().all(|b| {
                 let f = &self.fighters[*b];
                 !f.alive || f.fade.is_some()
             }),
-            Watch::RefrainStrikes | Watch::Silence => over && o.offences.is_empty() && exposed.is_empty(),
+            Watch::RefrainStrikes | Watch::Silence | Watch::Echo => over && o.offences.is_empty() && exposed.is_empty(),
             Watch::Timing => {
                 let need = o.need.min((standing * t.tune.crack_blows_per_hero).ceil());
                 o.done >= need + o.tighter(&t.tune)
@@ -1042,7 +1050,7 @@ impl Battle {
                     o.last.iter().filter(|(_, k)| **k == Kind::Guard).map(|(i, _)| *i).collect()
                 }
                 Watch::Plates | Watch::Brace | Watch::Breath | Watch::Timing => t.stance.iter().copied().collect(),
-                Watch::RefrainStrikes => o.braced.iter().filter(|(_, held)| **held).map(|(i, _)| *i).collect(),
+                Watch::RefrainStrikes | Watch::Feed => o.braced.iter().filter(|(_, held)| **held).map(|(i, _)| *i).collect(),
                 _ => Vec::new(),
             };
             for i in held {

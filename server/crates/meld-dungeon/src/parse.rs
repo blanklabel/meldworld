@@ -235,6 +235,8 @@ struct RawFloor {
     #[serde(default)]
     biome: Option<String>,
     #[serde(default)]
+    look: Option<String>,
+    #[serde(default)]
     levels: Option<[u32; 2]>,
     #[serde(default)]
     chests: Option<usize>,
@@ -524,6 +526,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             cells,
             dark: f.dark,
             biome: f.biome.clone(),
+            look: f.look.clone(),
             levels: f.levels,
             chests: f.chests,
             nodes: f.nodes,

@@ -524,7 +524,6 @@ def still_point():
     mix = Desk(50, 80, 32)
     r = mix.r
     plan = harmony(mix, "Bbsus|Bbsus|Gbmaj7|Bbsus|Ebm7|Bbsus|Gbmaj7|Bbsus", 10)
-    # The victory tune, whole the first time and afterwards stopping short of its last note.
     tune = """r:4 F5:2 Bb5:2 C6:2 F6:5 r:5 | r:4 F5:2 Bb5:2 C6:5 r:7 | r:6 F4:2 Bb4:3 r:9 | r:4 F5:3 Bb5:3 C6:3 F6:4 r:3"""
     mix.part("lead", 0, 0.1, 0.9).line(tune, lambda m, s: glass(m, s, 0.6))
     mix.part("breath", -6, -0.3, 0.9).line(tune, lambda m, s: flute(r, m, s, 0.4, 0.2), up=-12)
@@ -534,7 +533,6 @@ def still_point():
     mix.part("rings", -7, 0, 0.9)
     for beat, m, side in ((0, 58, -0.6), (17, 65, 0.7), (33, 54, -0.2), (50, 63, 0.4), (67, 58, -0.7)):
         mix.put(tower_bell(m, 0.6, 9.0), beat, side)
-    # Three ticks, and it never gets to the fourth.
     mix.part("clock", -15, 0.35, 0.7)
     for start in (12, 28, 46, 71):
         for k in range(3):

@@ -12,7 +12,7 @@
 use super::*;
 use meld_dungeon_content::DungeonDef;
 use meld_dungeon_run::cell_center;
-use meld_proto::equipment;
+use meld_proto::{bosses, equipment};
 use meld_proto::skills::{self, Target};
 use meld_proto::trials::{self, Answer, Watch};
 use serde::{Deserialize, Serialize};
@@ -237,6 +237,13 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
         let (what, at) = lever.split_once('@').expect("lever@depth");
         if what == "boss_hp" {
             def.boss_hp_percent.insert(at.to_string(), *by as u32);
+            for o in def.objects.values_mut() {
+                if let ObjectKind::Boss { sprite, hp_percent, .. } = o {
+                    if sprite == at {
+                        *hp_percent = Some(*by as u32);
+                    }
+                }
+            }
             continue;
         }
         let grids: Vec<usize> = (0..def.grids.len())
@@ -370,7 +377,18 @@ impl<'a> Sim<'a> {
         let (key, _) = w.dungeon_of(PID).expect("inside");
         if !cell.content.is_empty() || cell.boss.is_some() {
             let was = &w.dungeons[&key];
-            let mut def = with_content(meld_dungeon_content::by_name(&cell.delve).expect("a delve"), &cell.content);
+            let own = meld_dungeon_content::by_name(&cell.delve).expect("a delve");
+            let floors = depth_of(own, own.grids.len() - 1);
+            let deep = |lever: &str| {
+                let at = lever.split_once('@').expect("lever@depth").1;
+                at.parse::<usize>().map_or(bosses::MAJOR.contains(&at), |d| d > floors)
+            };
+            let (under, over) = cell.content.iter().map(|(k, v)| (k.clone(), *v)).partition(|(k, _)| deep(k));
+            let mut def = with_content(own, &over);
+            if !BTreeMap::is_empty(&under) {
+                def = with_content(&drawn_floors(balance, &def, was.descent_seed), &under);
+                def.drawn = false;
+            }
             if let Some(only) = &cell.boss {
                 def.boss_tiers.clear();
                 for o in def.objects.values_mut() {
@@ -1184,6 +1202,7 @@ impl<'a> Sim<'a> {
     fn play(mut self) -> (Self, &'static str) {
         let mut seq = 0;
         let mut on = usize::MAX;
+        let bottom = self.dungeon().map_or(0, |(d, _)| depth_of(d.def(), d.def().bottom().unwrap_or(d.def().finishing_floor())));
         let ten_hours = 10 * 3_600_000 / self.tick_ms;
         let worn = self.w.gear_bonuses.get(PID).cloned().unwrap_or_default();
         self.report.worn = worn.iter().fold((0, 0), |(a, d), g| (a + g.atk, d + g.def));
@@ -1191,8 +1210,6 @@ impl<'a> Sim<'a> {
         let end = loop {
             if self.w.extraction.contains_key(PID) {
                 let last = self.report.floors.last().map_or(0, |f| f.depth);
-                let bottom = meld_dungeon_content::by_name(&self.cell.delve)
-                    .map_or(0, |d| depth_of(d, d.grids.len() - 1));
                 self.close_floor(true);
                 break if last == bottom { "finished" } else { "left" };
             }

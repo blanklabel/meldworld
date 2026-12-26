@@ -40,9 +40,11 @@ pub enum Watch {
     Signals,
     /// A blow aimed at a pod cuts it, and it grows back. All must be down at once.
     Pods,
-    /// So many blows and no more, then left alone while it swallows.
+    /// So many blows and no more, then left alone while it swallows. Whoever takes a turn then
+    /// guards in one of them.
     Feed,
     /// No hero may give the same kind of order twice running: a blow, a guard, or neither.
+    /// Whoever takes two turns guards in one of them.
     Echo,
 }
 
@@ -503,7 +505,7 @@ pub fn clock_on<S: AsRef<str>>(statuses: &[S]) -> Option<f32> {
 
 pub const MARK_TOKEN: &str = "trial_mark";
 
-/// On a hero standing in a guard it ordered. In a `RefrainStrikes`, on one that has guarded;
+/// On a hero standing in a guard it ordered. In a `RefrainStrikes` or a full `Feed`, on one that has;
 /// in an `Echo`, on one whose last order was a guard.
 pub const GUARD_TOKEN: &str = "trial_guard";
 
@@ -554,7 +556,8 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Body => Answer::StrikeTheBody,
         Watch::Marked | Watch::Signals if marked => Answer::Defend,
         Watch::Marked | Watch::Signals => Answer::Free,
-        Watch::Feed if holds => Answer::HoldFire,
+        Watch::Feed if holds && guarded => Answer::HoldFire,
+        Watch::Feed if holds => Answer::Defend,
         Watch::Feed => Answer::Strike,
         Watch::Echo if guarded => Answer::Strike,
         Watch::Echo => Answer::Defend,

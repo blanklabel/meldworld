@@ -6,6 +6,7 @@ pub struct LookDef {
     pub key: &'static str,
     pub name: &'static str,
     /// The biomes whose floors may be built this way. A biome's first is what it is by itself.
+    /// With none, only a floor that names it is.
     pub biomes: &'static [&'static str],
 }
 
@@ -21,6 +22,7 @@ pub const LOOKS: &[LookDef] = &[
     LookDef { key: "bone_hive", name: "Bone Hive", biomes: &["nestiphian_cradle"] },
     LookDef { key: "velvet_hall", name: "Velvet Hall", biomes: &["hearth_plains"] },
     LookDef { key: "panopticon", name: "Panopticon", biomes: &["seraphic_oubliette"] },
+    LookDef { key: "still_point", name: "The Still Point", biomes: &[] },
 ];
 
 pub fn look(key: &str) -> Option<&'static LookDef> {
@@ -63,7 +65,7 @@ mod tests {
         }
         for (i, l) in LOOKS.iter().enumerate() {
             assert!(l.biomes.iter().all(|b| crate::regions::BIOMES.contains(b)), "{}", l.key);
-            assert!(!l.biomes.is_empty() && LOOKS[..i].iter().all(|o| o.key != l.key), "{}", l.key);
+            assert!(LOOKS[..i].iter().all(|o| o.key != l.key), "{}", l.key);
         }
     }
 
