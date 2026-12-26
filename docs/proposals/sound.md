@@ -40,12 +40,13 @@ Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks u
 | Loot | `loot_common` … `loot_legendary` | o to ++ | only the best piece of a haul |
 | Healing on foot, slow regen | **silent**; a real rest plays `heal` | | |
 | **A floor's goal** | | | |
-| Way on opens | `floor_clear`, after the victory tune | ++ | once |
+| Way on opens | `floor_clear`, two bars into the victory theme | ++ | once |
 | Time limit | `clock_low` at 60, 30, 20, then every second from 10 | o | as said |
 | A floor to survive | **silent clock**: time running down is good news there | | |
 | **A fight opens and ends** | | | |
 | Ordinary / ambushed / surprised them | `fight_start` / `ambush` / `surprise` | + / ++ / + | once |
-| Victory, level up, defeat, fled, out alive | `victory` `level_up` `defeat` `fled` `home` | ++ (fled +) | once; level up per hero |
+| Victory | the victory theme (`music/victory.ogg`) in place of the fight's music; what it paid is heard one bar in | ++ | see below |
+| Level up, defeat, fled, out alive | `level_up` `defeat` `fled` `home` | ++ (fled +) | once; level up per hero |
 | New class or slot | `unlock` | ++ | once per card |
 | **Blows** | | | |
 | Any damage | `hit_*`, 13 sounds for 16 damage types | o to + | every blow; softer for a scratch |
@@ -69,6 +70,18 @@ Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks u
 | **Other players** | | | |
 | Joins your lobby or fight | `joined` | o | each |
 | Leaves, chats, fights nearby | **silent**: already on screen, never urgent | | |
+
+## Winning
+
+The last blow stops the battle track dead and the victory theme starts: a four-bar brass fanfare,
+then a march. The results close themselves after 4 seconds and the fanfare needs 7, so it follows
+the party out of the arena, finishes its last note and fades into the floor's music. Level-up
+screens keep the march going. A new fight cuts it off at once. It answers to the **music** slider;
+a player with music off hears the short `victory` cue instead. Level-ups and loot do not duck it,
+since they are in its key (C major).
+
+`client/scripts/make_victory.py` writes it. `FANFARE`, `FADE` and `TRIUMPH` in `music.rs` are how
+long it is owed, how it leaves and how loud it stands.
 
 ## Who gets a signature
 

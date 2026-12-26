@@ -61,7 +61,7 @@ GROUPS = [
         "fight_start": "an ordinary fight",
         "ambush": "they caught you: they move first",
         "surprise": "you caught them: you move first",
-        "victory": "won",
+        "victory": "won, for a player with the music off; anyone else hears music/victory.ogg",
         "level_up": "each hero's LEVEL UP card",
         "fled": "you ran",
         "defeat": "the party fell",

@@ -22,8 +22,10 @@ const HEAVY: f32 = 1.0 / 3.0;
 /// The share at which a health ring starts to boil, and a heart is heard.
 const LOW: f32 = 1.0 / 3.0;
 const STRIDE: f32 = 2.1;
-/// How long a victory has the floor to itself.
-const JINGLE: f64 = 2.0;
+/// The victory theme (`music.rs`) has its first bar to itself, then what the fight paid is heard;
+/// anything else the win brought waits one more.
+const FIRST_BAR: f32 = 1.75;
+const JINGLE: f64 = 3.5;
 
 pub(crate) fn hit_cue(ty: DamageType) -> Cue {
     match ty {
@@ -165,9 +167,8 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
         }
         ServerMsg::BattleEnded { outcome, chits, gear_drops, .. } => match outcome.as_str() {
             "victory" => {
-                sfx.play(Cue::Victory);
                 ears.won_at = Some(now);
-                pay(gear_drops.iter().map(|(n, _)| n.as_str()), *chits, 1.2, sfx);
+                pay(gear_drops.iter().map(|(n, _)| n.as_str()), *chits, FIRST_BAR, sfx);
             }
             "fled" => sfx.play(Cue::Fled),
             _ => sfx.play(Cue::Defeat),
@@ -647,7 +648,7 @@ impl Plugin for SoundPlugin {
                 (
                     (hear_buttons, hear_menus, hear_the_anvil, hear_cards, hear_steps, hear_the_floor, hear_the_clock),
                     sfx::play_sfx,
-                    (sfx::follow_volumes, music::follow_volumes, volume::remember),
+                    (sfx::follow_volumes, music::follow_volumes, music::fade_out, volume::remember),
                 )
                     .chain(),
             )
@@ -863,7 +864,7 @@ mod tests {
         assert!(tell(&mut ears, 2.0, goal(0, true)).later().is_empty(), "restated");
         assert!(tell(&mut ears, 3.0, goal(1, true)).later().is_empty(), "a floor with no goal is not cleared by arriving");
         ears.won_at = Some(10.0);
-        assert!((ears.after_the_jingle(10.5) - 1.5).abs() < 1e-3);
+        assert!((ears.after_the_jingle(10.5) - 3.0).abs() < 1e-3);
         assert_eq!(ears.after_the_jingle(30.0), 0.0);
     }
 
