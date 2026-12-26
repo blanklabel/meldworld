@@ -32,6 +32,8 @@ use meld_world::{Arena, Area};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod groups;
+
 /// What one player forfeits when the party flees a fight: rolled per stack, so the
 /// mutable borrow of the runs ends before the messages go out.
 struct FleeLoss {
@@ -6634,11 +6636,15 @@ impl WorldActor {
     }
 }
 
-/// One member of a pre-maze co-op lobby.
+/// One member of a co-op group.
 struct LobbyMember {
     player_id: String,
+    /// Kept here because an offline member has no session to read it from.
+    username: String,
     party: Vec<CharacterClass>,
     ready: bool,
+    /// Where the group was last told this member is, so a move is announced once.
+    shown: wl::Place,
 }
 
 /// **One request to start a dive.** Bundled rather than eight loose arguments, which is
@@ -6776,7 +6782,8 @@ impl Banked {
     }
 }
 
-/// A pre-maze co-op lobby: a group forming up before diving together.
+/// A co-op group (SOC-1). It outlives its dives and is held in memory only: it goes when
+/// nobody in it is online. What a member can do beyond forming up is in [`groups`].
 struct Lobby {
     code: String,
     host: String,
@@ -6788,8 +6795,15 @@ struct Lobby {
     seed: Option<u64>,
     /// The group is going down a delve (DG-12), settled at create like `seed`.
     dungeon_mode: bool,
-    /// Which one, when the host named it (DG-21).
+    /// Which one, when the host named it (DG-21). For the first run only, like `seed`:
+    /// after that it is the one the host's account is steered to ([`GameState::group_delve`]).
     delve: Option<String>,
+    /// Asked and not answered yet: `(player_id, username)`.
+    invited: Vec<(String, String)>,
+    /// Put out by the host. The code alone does not let them back in; an invitation does.
+    kicked: HashSet<String>,
+    /// Turned the group down. It cannot ask again; the code still lets them in.
+    declined: HashSet<String>,
 }
 
 struct GameState {
@@ -7236,6 +7250,10 @@ impl GameState {
                 w.respawn_delve_packs(now_ms());
             }
             self.dispatch(channels);
+            // After everything that can start or end a run, so whoever moved this pass is
+            // announced to their group in it.
+            let moved = self.announce_group_moves();
+            self.dispatch(moved);
             self.hibernate_worlds();
             // Cheap (one small row per live world) and it has to be after the tick, or a
             // world stood up this pass is invisible to the browser until the next one.
@@ -7378,13 +7396,12 @@ impl GameState {
                 // The city anvil lays its heat out against the caller's own Forging
                 // level, so it is needed from the moment they connect, not just on a dive.
                 self.pending_skill_load.push(player_id.clone());
-                self.pending_hero_load.push(player_id);
-                Vec::new()
+                self.pending_hero_load.push(player_id.clone());
+                self.group_of_a_returning_player(&player_id)
             }
             ServerEvent::Disconnected { player_id } => {
-                // Drop the player from any lobby first (notifying the rest), then
-                // from the instance, and only THEN from the session. The leaver's own
-                // `lobby.closed` is discarded since their socket is gone.
+                // Tell the player's group first, then drop them from the instance, and
+                // only THEN from the session.
                 //
                 // ⚠️ **The session has to outlive the world work.** Which world a player
                 // is in now lives on their `Session` (SC-3's routing entry), so removing
@@ -7392,7 +7409,7 @@ impl GameState {
                 // the abandoned-run burn would silently not fire and the leaver would
                 // stay enrolled in a world nothing could ever drop them from. It was safe
                 // in the other order only while "the world" was a field on the Router.
-                let mut out = self.leave_lobby(&player_id);
+                let mut out = self.member_went_offline(&player_id);
                 // …and out of any line they were standing in. No `run.queue_left` for
                 // the leaver — their socket is gone — but everyone behind them moves up
                 // and has to be told.
@@ -7760,6 +7777,9 @@ impl GameState {
             wl::Ready::TYPE => self.handle_lobby_ready(player_id, raw),
             wl::Leave::TYPE => self.handle_lobby_leave(player_id, raw.seq),
             wl::Start::TYPE => self.handle_lobby_start(player_id, raw.seq),
+            wl::Invite::TYPE => self.handle_lobby_invite(player_id, raw),
+            wl::Decline::TYPE => self.handle_lobby_decline(player_id, raw),
+            wl::Kick::TYPE => self.handle_lobby_kick(player_id, raw),
             wo::TownSeen::TYPE => self.handle_onboarding_town_seen(player_id, raw.seq),
             wo::RunSeen::TYPE => self.handle_onboarding_run_seen(player_id, raw.seq),
             wo::LessonLearned::TYPE => self.handle_lesson_learned(player_id, raw),
@@ -8202,12 +8222,11 @@ impl GameState {
                 Some(client_seq),
             )];
         }
-        // Co-op is the lobby flow — you can't solo/quick-enter while in a lobby.
         if self.player_lobby.contains_key(player_id) {
             return vec![error(
                 player_id,
                 ErrorCode::InvalidState,
-                "You're in a lobby — start the dive from there.",
+                "You're in a group. Start from the Co-op screen, or leave the group first.",
                 Some(client_seq),
             )];
         }
@@ -9290,13 +9309,10 @@ impl GameState {
             .iter()
             .map(|m| wl::MemberView {
                 player_id: m.player_id.clone(),
-                username: self
-                    .sessions
-                    .get(&m.player_id)
-                    .map(|s| s.username.clone())
-                    .unwrap_or_default(),
+                username: m.username.clone(),
                 party: m.party.clone(),
                 ready: m.ready,
+                place: self.place_of(&m.player_id),
             })
             .collect();
         let msg = wl::State {
@@ -9305,11 +9321,13 @@ impl GameState {
             members,
             seed: lobby.seed,
             dungeon_mode: lobby.dungeon_mode,
-            delve: lobby.delve.clone(),
+            delve: self.group_delve(lobby),
+            invited: lobby.invited.iter().map(|(_, name)| name.clone()).collect(),
         };
         lobby
             .members
             .iter()
+            .filter(|m| self.sessions.contains_key(&m.player_id))
             .map(|m| out_msg(&m.player_id, &msg))
             .collect()
     }
@@ -9336,7 +9354,7 @@ impl GameState {
             return vec![error(
                 player_id,
                 ErrorCode::InvalidState,
-                "Already in a lobby or a run.",
+                "You're already in a group or on a run.",
                 Some(raw.seq),
             )];
         }
@@ -9355,14 +9373,13 @@ impl GameState {
             Lobby {
                 code: code.clone(),
                 host: player_id.to_string(),
-                members: vec![LobbyMember {
-                    player_id: player_id.to_string(),
-                    party,
-                    ready: false,
-                }],
+                members: vec![self.new_member(player_id, party)],
                 seed,
                 dungeon_mode,
                 delve,
+                invited: Vec::new(),
+                kicked: HashSet::new(),
+                declined: HashSet::new(),
             },
         );
         self.player_lobby.insert(player_id.to_string(), code.clone());
@@ -9376,7 +9393,7 @@ impl GameState {
             return vec![error(
                 player_id,
                 ErrorCode::InvalidState,
-                "Already in a lobby or a run.",
+                "You're already in a group or on a run.",
                 Some(raw.seq),
             )];
         }
@@ -9388,32 +9405,44 @@ impl GameState {
             }
         };
         let code = req.code.trim().to_uppercase();
-        let party = self.lobby_party(req.party);
+        let member = self.new_member(player_id, self.lobby_party(req.party));
         let Some(lobby) = self.lobbies.get_mut(&code) else {
-            return vec![error(player_id, ErrorCode::NotFound, "No such lobby.", Some(seq))];
+            return vec![error(player_id, ErrorCode::NotFound, "There is no group with that code.", Some(seq))];
         };
-        if lobby.members.len() >= meld_proto::limits::PARTY_MAX {
-            return vec![error(player_id, ErrorCode::InvalidState, "Lobby is full.", Some(seq))];
+        if lobby.kicked.contains(player_id) {
+            return vec![error(
+                player_id,
+                ErrorCode::Forbidden,
+                "The leader put you out of that group. They have to invite you back.",
+                Some(seq),
+            )];
         }
-        lobby.members.push(LobbyMember {
-            player_id: player_id.to_string(),
-            party,
-            ready: false,
-        });
+        if lobby.members.len() >= meld_proto::limits::PARTY_MAX {
+            return vec![error(player_id, ErrorCode::InvalidState, "That group is full.", Some(seq))];
+        }
+        lobby.members.push(member);
         self.player_lobby.insert(player_id.to_string(), code.clone());
-        self.broadcast_lobby(&code)
+        let mut out = self.settle_invites(&code, player_id);
+        out.extend(self.broadcast_lobby(&code));
+        out
     }
 
     fn handle_lobby_ready(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
         let Some(code) = self.player_lobby.get(player_id).cloned() else {
-            return vec![error(player_id, ErrorCode::InvalidState, "Not in a lobby.", Some(raw.seq))];
+            return vec![error(player_id, ErrorCode::InvalidState, "You're not in a group.", Some(raw.seq))];
         };
-        let ready = serde_json::from_value::<wl::Ready>(raw.payload)
-            .map(|r| r.ready)
-            .unwrap_or(true);
+        let req = serde_json::from_value::<wl::Ready>(raw.payload).ok();
+        let ready = req.as_ref().is_none_or(|r| r.ready);
+        if ready && self.in_instance(player_id) {
+            return vec![error(player_id, ErrorCode::InvalidState, "Finish your run first.", Some(raw.seq))];
+        }
+        let party = req.and_then(|r| r.party).map(|p| self.lobby_party(Some(p)));
         if let Some(lobby) = self.lobbies.get_mut(&code) {
             if let Some(m) = lobby.members.iter_mut().find(|m| m.player_id == player_id) {
                 m.ready = ready;
+                if let Some(party) = party {
+                    m.party = party;
+                }
             }
         }
         self.broadcast_lobby(&code)
@@ -9462,45 +9491,29 @@ impl GameState {
         Vec::new()
     }
 
-    /// Remove a player from whatever lobby they're in; dissolve it if empty,
-    /// promote a new host if the host left, and broadcast the result.
-    fn leave_lobby(&mut self, player_id: &str) -> Vec<Outgoing> {
-        let Some(code) = self.player_lobby.remove(player_id) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if let Some(lobby) = self.lobbies.get_mut(&code) {
-            lobby.members.retain(|m| m.player_id != player_id);
-            if lobby.members.is_empty() {
-                self.lobbies.remove(&code);
-            } else {
-                if lobby.host == player_id {
-                    lobby.host = lobby.members[0].player_id.clone();
-                }
-                out = self.broadcast_lobby(&code);
-            }
-        }
-        // Tell the leaver their lobby view is gone.
-        out.push(out_msg(player_id, &wl::Closed {}));
-        out
-    }
-
     fn handle_lobby_start(&mut self, player_id: &str, seq: u32) -> Vec<Outgoing> {
         let Some(code) = self.player_lobby.get(player_id).cloned() else {
-            return vec![error(player_id, ErrorCode::InvalidState, "Not in a lobby.", Some(seq))];
+            return vec![error(player_id, ErrorCode::InvalidState, "You're not in a group.", Some(seq))];
         };
         let Some(lobby) = self.lobbies.get(&code) else {
-            return vec![error(player_id, ErrorCode::NotFound, "No such lobby.", Some(seq))];
+            return vec![error(player_id, ErrorCode::NotFound, "There is no group with that code.", Some(seq))];
         };
         if lobby.host != player_id {
             return vec![error(
                 player_id,
                 ErrorCode::InvalidState,
-                "Only the host can start.",
+                "Only the leader can start.",
                 Some(seq),
             )];
         }
-        if !lobby.members.iter().all(|m| m.ready) {
+        if let Some(away) = lobby.members.iter().find(|m| self.in_instance(&m.player_id)) {
+            let why = format!("{} is still on a run.", away.username);
+            return vec![error(player_id, ErrorCode::InvalidState, &why, Some(seq))];
+        }
+        // Somebody who is offline is left behind rather than waited for: their seat is
+        // theirs when they come back, and the leader can free it.
+        let online = |m: &&LobbyMember| self.sessions.contains_key(&m.player_id);
+        if !lobby.members.iter().filter(online).all(|m| m.ready) {
             return vec![error(
                 player_id,
                 ErrorCode::InvalidState,
@@ -9508,11 +9521,10 @@ impl GameState {
                 Some(seq),
             )];
         }
-        // Push each member's chosen party onto their session, then dissolve the
-        // lobby and form one shared run.
         let members: Vec<(String, Vec<CharacterClass>)> = lobby
             .members
             .iter()
+            .filter(online)
             .map(|m| (m.player_id.clone(), m.party.clone()))
             .collect();
         for (pid, party) in &members {
@@ -9520,18 +9532,16 @@ impl GameState {
                 s.character_class = party.first().copied().unwrap_or(CharacterClass::Explorer);
                 s.party_comp = Some(party.clone());
             }
-            self.player_lobby.remove(pid);
         }
         let seed = lobby.seed;
         let dungeon_mode = lobby.dungeon_mode;
-        let delve = lobby.delve.clone();
-        self.lobbies.remove(&code);
+        let delve = self.group_delve(lobby);
         let ids: Vec<String> = members.into_iter().map(|(pid, _)| pid).collect();
         // Co-op dives are always the normal randomized run (the tutorial is a solo,
         // first-load onboarding — never the shared lobby path).
         // A co-op dive departs from the INITIATOR's deepest hub — the lobby leader is the
         // one whose record the run is scoped to, and `form_run` clamps it anyway.
-        self.form_run(Dive {
+        let mut out = self.form_run(Dive {
             party: ids,
             initiator: player_id.to_string(),
             client_seq: Some(seq),
@@ -9541,7 +9551,9 @@ impl GameState {
             admitting: false,
             dungeon_mode,
             delve,
-        })
+        });
+        out.extend(self.group_set_out(&code));
+        out
     }
 
 }
@@ -18607,7 +18619,7 @@ mod sharding_tests {
 
     /// A Router with `n` connected sessions named `p0..pn`, and the receivers kept alive
     /// (dropping them makes `dispatch` treat every client as gone).
-    async fn router(n: usize) -> (GameState, Vec<mpsc::Receiver<String>>, Vec<String>) {
+    pub(super) async fn router(n: usize) -> (GameState, Vec<mpsc::Receiver<String>>, Vec<String>) {
         let (tx, _rx) = mpsc::unbounded_channel();
         // `Db` is only touched by the async flush paths; nothing here reaches Postgres.
         let db = Db::connect("memory://sharding", 4).await.unwrap();

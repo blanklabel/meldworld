@@ -1591,6 +1591,11 @@ hold one) — the primary way out of a dive belongs somewhere a player can find,
 key they have to be told about. The deep portal stays an `[E]` world interaction, and
 walking west into the city wedge is still an instant free return (no channel, no item).
 
+**A co-op group outlives its run** (`SOC-1`, `meld_server::game::groups`). The `lobby.*` lobby IS
+the group: starting a run leaves everybody in it, and a dropped connection keeps its seat. So never
+read "in a lobby" as "waiting to start"; ask a member's `place` (town, run or offline). Rules:
+[`behaviors/dungeons.md`](docs/behaviors/dungeons.md), "Co-op groups".
+
 Build your **party of four** on the Join screen (keys 1–4 cycle each slot's class),
 or preset it with `MELD_PARTY=explorer,psyker,resonant,explorer` /
 `MELD_CLASS=psyker` (lead). `MELD_AUTOPLAY` self-drives the
