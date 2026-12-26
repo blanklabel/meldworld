@@ -440,7 +440,8 @@ as the twice-declared `GearBonus` below: a property that reaches the Vault and n
 **`equipped_hero_slot` DOES NOT SAY A PIECE IS WORN** (`DG-73`). A found piece takes the slot and
 the stored one keeps its hero while it is set aside, so the menus ask `overlays::wearing`, which
 follows the server's `without_displaced`. The starting kit is one "Novice Blade" for every class;
-`icons::piece` names and draws it as what its wearer really holds.
+`icons::piece` names and draws it as what its wearer really holds, and it fights as that too
+(`equipment::starter_weapon`, `DG-75`).
 
 **AN AFFIX POOL WITH NOTHING RARE IN IT HAS NOTHING TO CHASE.** Draws are **weighted** by
 affix class (`[affix] weight_stat` … `weight_synergy`) and taken **without replacement**.
