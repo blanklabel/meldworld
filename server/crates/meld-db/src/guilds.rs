@@ -8,6 +8,7 @@ use meld_proto::guilds::{is_valid_name, is_valid_tag, tidy_name, Act, Joining, L
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::guild_stores::weight;
 use super::{Backend, Db, DbError};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +58,7 @@ fn no<T>(why: impl Into<String>) -> Result<T, Refused> {
 const TAKEN: &str = "You are in a guild already.";
 
 impl Guild {
-    fn member(&self, id: Uuid) -> Option<&Member> {
+    pub(super) fn member(&self, id: Uuid) -> Option<&Member> {
         self.members.iter().find(|m| m.player_id == id)
     }
 
@@ -218,7 +219,7 @@ impl Guild {
     }
 }
 
-fn refuse(why: impl Into<String>) -> DbError {
+pub(super) fn refuse(why: impl Into<String>) -> DbError {
     DbError::Refused(why.into())
 }
 
@@ -362,6 +363,9 @@ impl Db {
                         forget_asks(&mut tx, m.player_id, Some(g.id)).await?;
                     }
                 } else {
+                    if weight(&mut tx, g.id).await? != (0, 0) {
+                        return Err(refuse(HOLDS));
+                    }
                     sqlx::query("DELETE FROM guilds WHERE guild_id = $1").bind(g.id).execute(&mut *tx).await?;
                 }
                 tx.commit().await?;
@@ -372,6 +376,9 @@ impl Db {
                 let was = m.guilds.get(&guild).cloned().ok_or_else(gone)?;
                 let mut g = was.clone();
                 let lives = g.act(by, act, found, most, now).map_err(DbError::Refused)?;
+                if !lives && (m.guild_places(guild) > 0 || m.chits.get(&guild).is_some_and(|c| *c > 0)) {
+                    return Err(refuse(HOLDS));
+                }
                 let new: Vec<Uuid> =
                     g.members.iter().map(|p| p.player_id).filter(|p| was.member(*p).is_none()).collect();
                 let elsewhere = |p: &Uuid| m.guilds.values().any(|o| o.id != guild && o.member(*p).is_some());
@@ -490,6 +497,7 @@ impl Db {
     }
 }
 
+const HOLDS: &str = "Empty the guild's storage first.";
 const ELSEWHERE: &str = "They have joined another guild.";
 
 fn own_ask(g: &Guild, player: Uuid) -> Option<(Guild, Ask)> {
@@ -504,7 +512,7 @@ fn acted(was: Guild, g: Guild, lives: bool) -> Acted {
     Acted { guild: lives.then_some(g), touched }
 }
 
-async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Option<Guild>, DbError> {
+pub(super) async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Option<Guild>, DbError> {
     let q = if lock {
         "SELECT name, tag, motto, joining FROM guilds WHERE guild_id = $1 FOR UPDATE"
     } else {

@@ -91,6 +91,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/worlds", get(world_list))
         .route("/v1/guilds", get(guilds::registry).post(guilds::found))
         .route("/v1/guilds/:guild/act", post(guilds::act))
+        .route("/v1/guilds/:guild/vault", get(guilds::stores).post(guilds::move_goods))
+        .route("/v1/guilds/:guild/vault/ledger", get(guilds::ledger))
         // ⚠️ `:seed`, not `{seed}` — this is axum 0.7, where the braces form is not a
         // path parameter at all and the route silently 404s with an empty body.
         .route("/v1/leaderboards/world/:seed", get(world_board))
@@ -2294,6 +2296,33 @@ async fn withdraw_material(
     }
 }
 
+fn gear_view(st: &ApiState, g: meld_db::GearRow) -> GearView {
+    GearView {
+        gear_id: g.gear_id.to_string(),
+        name: g.name,
+        slot: g.slot,
+        class_key: g.class_key,
+        // Stored rows keep the chest-colour words; the wire speaks the
+        // player-facing tier so no client has to decode "red" (GR-6).
+        insurance: meld_proto::enums::Insurance::from_wire(&g.insurance)
+            .map(|i| i.wire().to_string())
+            .unwrap_or(g.insurance),
+        tier: g.tier,
+        atk_bonus: g.atk_bonus,
+        def_bonus: g.def_bonus,
+        spd_bonus: g.spd_bonus,
+        base_max_durability: g.base_max_durability,
+        max_durability: g.max_durability,
+        equipped_hero_slot: g.equipped_hero_slot,
+        family: g.family,
+        armor_weight: g.armor_weight,
+        affixes: meld_proto::affixes::from_json(&g.affixes),
+        unique_key: g.unique_key,
+        set_key: g.set_key,
+        reroll_cost: st.balance.forge.reroll_materials(g.tier),
+    }
+}
+
 async fn vault_gear(State(st): State<ApiState>, headers: HeaderMap) -> Result<Response, ApiReject> {
     let player_id = authenticate(&st, &headers)?;
     // Self-heals accounts created before the starter kit existed (or that
@@ -2303,33 +2332,7 @@ async fn vault_gear(State(st): State<ApiState>, headers: HeaderMap) -> Result<Re
     }
     match st.db.get_gear(player_id).await {
         Ok(rows) => {
-            let data = rows
-                .into_iter()
-                .map(|g| GearView {
-                    gear_id: g.gear_id.to_string(),
-                    name: g.name,
-                    slot: g.slot,
-                    class_key: g.class_key,
-                    // Stored rows keep the chest-colour words; the wire speaks the
-                    // player-facing tier so no client has to decode "red" (GR-6).
-                    insurance: meld_proto::enums::Insurance::from_wire(&g.insurance)
-                        .map(|i| i.wire().to_string())
-                        .unwrap_or(g.insurance),
-                    tier: g.tier,
-                    atk_bonus: g.atk_bonus,
-                    def_bonus: g.def_bonus,
-                    spd_bonus: g.spd_bonus,
-                    base_max_durability: g.base_max_durability,
-                    max_durability: g.max_durability,
-                    equipped_hero_slot: g.equipped_hero_slot,
-                    family: g.family,
-                    armor_weight: g.armor_weight,
-                    affixes: meld_proto::affixes::from_json(&g.affixes),
-                    unique_key: g.unique_key,
-                    set_key: g.set_key,
-                    reroll_cost: st.balance.forge.reroll_materials(g.tier),
-                })
-                .collect();
+            let data = rows.into_iter().map(|g| gear_view(&st, g)).collect();
             Ok((StatusCode::OK, Json(GearListResponse { data })).into_response())
         }
         Err(e) => Err(ApiReject::internal(e)),

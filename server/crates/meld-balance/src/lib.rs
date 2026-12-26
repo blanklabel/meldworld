@@ -135,6 +135,11 @@ pub struct Chat {
 pub struct Guild {
     pub founding_cost: i64,
     pub max_members: usize,
+    pub storage_places: usize,
+    pub officer_chits_per_day: i64,
+    pub officer_items_per_day: i64,
+    pub member_chits_per_day: i64,
+    pub member_items_per_day: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

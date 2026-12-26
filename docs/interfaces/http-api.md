@@ -163,6 +163,9 @@ Ephemeral concerns are documented in the realtime protocol spec, not here. Hando
 | GET | `/v1/guilds` | yes | Every guild, and what founding one costs | [guilds.md](http-api/guilds.md) |
 | POST | `/v1/guilds` | yes | Found a guild | [guilds.md](http-api/guilds.md) |
 | POST | `/v1/guilds/{id}/act` | yes | Join, leave, invite, promote and the rest | [guilds.md](http-api/guilds.md) |
+| GET | `/v1/guilds/{id}/vault` | yes | What the guild holds | [guilds.md](http-api/guilds.md) |
+| POST | `/v1/guilds/{id}/vault` | yes | Put something in, or take it out | [guilds.md](http-api/guilds.md) |
+| GET | `/v1/guilds/{id}/vault/ledger` | yes | Who moved what | [guilds.md](http-api/guilds.md) |
 | GET | `/v1/seasons` | **no** | List seasons | [leaderboards.md](http-api/leaderboards.md) |
 | GET | `/v1/seasons/{season_id}` | **no** | Season info | [leaderboards.md](http-api/leaderboards.md) |
 

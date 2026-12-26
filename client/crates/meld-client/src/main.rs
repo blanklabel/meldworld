@@ -90,6 +90,7 @@ mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
 mod group; // the co-op group between dives: its card in town, invitations
 mod guild_house;
+mod guild_stores;
 mod spectate;
 mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for

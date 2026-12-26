@@ -178,10 +178,11 @@ K3's throughput needs defending, `potion_drop_chance` is the dial, not the drop.
 | T3 | Contract payout | Escrow → (fulfiller Vault `R − T`) + (sink K2 `T`) |
 | T4 | Contract refund (expiry/cancel) | Escrow → poster Vault, in full |
 | T5 | Camp rebuild cost, if chits-denominated | Player Vault → destroyed — **note:** this would be a third sink; flagged as a design decision needed before implementation (see [meta-progression.md](meta-progression.md) Notes) |
+| T6 | A guild's storage, in or out ([guilds.md](guilds.md)) | Member's Vault ↔ guild |
 
 ### Invariants
 
-- **I1:** `Σ(vault chits) + Σ(contract escrow) + Σ(backpack chits in live runs)` changes only by S1+S2+S3 (up) and K1–K5 (down).
+- **I1:** `Σ(vault chits) + Σ(guild chits) + Σ(contract escrow) + Σ(backpack chits in live runs)` changes only by S1+S2+S3 (up) and K1–K5 (down).
 - **I2:** Every purchase/payout is atomic; no observable state exists where chits left one party without arriving (net of tax) at the other.
 - **I3:** Escrowed chits (stall items are item-escrow; contract rewards are chits-escrow) is owned by no player and is unspendable until release.
 - **I4:** Tax is computed with `round_up` so `T ≥ 1` on any taxed transaction of `P ≥ 1` — the sink can never round to zero **[TUNABLE — rounding direction chosen by this spec; CANON specifies only the rate]**.

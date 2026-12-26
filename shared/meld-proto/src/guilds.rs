@@ -7,6 +7,8 @@ pub const NAME_MAX: usize = 24;
 pub const TAG_MIN: usize = 2;
 pub const TAG_MAX: usize = 5;
 pub const MOTTO_MAX: usize = 140;
+/// Lines of a guild's ledger read at once.
+pub const LEDGER_PAGE: usize = 50;
 
 /// Highest first, so `a < b` reads "a outranks b".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -26,6 +28,10 @@ pub enum Right {
     /// Put out, promote or demote whoever ranks below.
     Manage,
     Motto,
+    /// Leave things in the guild's storage.
+    Put,
+    /// Take them out, up to a rank's share of a day.
+    Take,
     /// How people join, handing the guild over, and ending it.
     Own,
 }
@@ -37,7 +43,8 @@ impl Rank {
         let lowest = match right {
             Right::Own => Rank::Leader,
             Right::Admit | Right::Manage | Right::Motto => Rank::Officer,
-            Right::Invite => Rank::Member,
+            Right::Invite | Right::Take => Rank::Member,
+            Right::Put => Rank::Recruit,
         };
         self <= lowest
     }
@@ -156,6 +163,66 @@ pub struct Registry {
     pub guilds: Vec<Listing>,
     pub founding_cost: i64,
     pub max_members: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    Put,
+    Take,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Goods {
+    Chits { amount: i64 },
+    Item { kind: String, amount: i32 },
+    Gear { id: String },
+}
+
+/// `POST /v1/guilds/:id/vault`: one thing from the caller's Vault to the guild's, or back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Move {
+    pub way: Way,
+    #[serde(flatten)]
+    pub goods: Goods,
+}
+
+/// `GET /v1/guilds/:id/vault`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Stores {
+    pub chits: i64,
+    pub items: Vec<(String, i32)>,
+    pub gear: Vec<crate::http::GearView>,
+    /// A kind of item takes one place however many there are, and a piece of gear takes one.
+    pub places: usize,
+    /// What the caller may still take today. Absent for whoever has no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<Share>,
+    pub log: Vec<Entry>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Share {
+    pub chits: i64,
+    pub items: i64,
+}
+
+/// One line of a guild's ledger, which is only ever added to. Newest first when read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: String,
+    pub who: String,
+    pub way: Way,
+    /// `chits`, `gear`, or a kind of item.
+    pub kind: String,
+    /// What the piece was called, for gear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub amount: i64,
+    pub chits_after: i64,
+    /// Milliseconds since 1970.
+    pub at: i64,
 }
 
 /// Runs of spaces become one, so two names cannot differ only in how wide they are.

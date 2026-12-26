@@ -21,10 +21,10 @@ It gives no advantage in a fight.
 
   | Rank | May |
   |---|---|
-  | Leader | choose how people join, hand the guild over, end it |
-  | Officer | let people in, put out, promote and demote whoever ranks below, write the motto |
-  | Member | invite |
-  | Recruit | leave |
+  | Leader | choose how people join, hand the guild over, end it, take from storage without limit |
+  | Officer | let people in, put out, promote and demote whoever ranks below, write the motto, take more a day |
+  | Member | invite, take from storage |
+  | Recruit | put into storage, leave |
 
   Nobody acts on somebody of their own rank or above, and nobody gives a rank as high as their own.
 - **There is always one leader.** A leader hands the guild to somebody before leaving, or ends it.
@@ -33,4 +33,24 @@ It gives no advantage in a fight.
 - **Guild chat** reaches every member who is online. The tag stands before a member's name on every
   channel. An invitation from a player you have blocked is not shown.
 
-Still to come: a shared vault, flags, and what a guild earns.
+
+## Storage
+
+A guild owns chits, items and gear together, kept in the Charterhouse.
+
+- **Putting in and taking out** moves things between a member's own Vault and the guild's, with no
+  tax. Both sides and the ledger's line change together or not at all.
+- **Anybody can put in. A recruit cannot take out.** An officer and a member may each take so many
+  chits and so many things a day (`[guild] officer_*_per_day`, `member_*_per_day`; a day turns at
+  midnight UTC); a leader has no limit. A piece of gear counts as one thing. Putting something back
+  does not buy more, and nor does leaving and joining again.
+- **There is room for `[guild] storage_places`**: each kind of item takes one place however many
+  there are, and each piece of gear takes one. Chits take none.
+- **Gear changes hands whole**, with its wear, and stays for the class it was made for. A piece a
+  hero wears must come off first. Starting gear and ephemeral gear cannot be given.
+- **The ledger** says who moved what and when. Every member can read all of it, and nothing in it is
+  ever changed.
+- **A guild that holds anything cannot end**, whether by its leader ending it or its last member
+  leaving.
+
+Still to come: flags, and what a guild earns.
