@@ -1224,6 +1224,7 @@ pub(crate) fn unlock_banner(
     let (title, art) = match (&u.class_key, u.kind.as_str()) {
         (Some(class), _) => ("Class unlocked", crate::icons::Art::Class(class.clone())),
         (None, "party_slot") => ("Party slot unlocked", crate::icons::Art::Item("ui_party".into())),
+        (None, "style") => ("A new look", crate::icons::Art::Item("ui_look".into())),
         (None, _) => ("Unlocked", crate::icons::Art::Item("ui_crown".into())),
     };
     commands
@@ -1272,7 +1273,7 @@ pub(crate) fn unlock_banner(
 pub(crate) fn locked_roster_lines(owned: &[String]) -> Vec<(String, String)> {
     meld_proto::unlocks::UNLOCKS
         .iter()
-        .filter(|u| !owned.iter().any(|o| o == u.key))
+        .filter(|u| !owned.iter().any(|o| o == u.key) && u.kind != meld_proto::unlocks::UnlockKind::Style)
         // `how_to_earn`, NOT `trigger_text`: an unlock behind a prerequisite the account
         // does not hold yet has to name it, or the row describes a condition you can meet
         // over and over with nothing to show for it.

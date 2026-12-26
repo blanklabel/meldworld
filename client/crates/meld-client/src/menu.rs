@@ -12,7 +12,8 @@
 //!
 //! **Nothing here shows how to unlock anything.** No locked ability rows, no
 //! "reach level N", no trigger hints — finding out is the game. Only what a hero
-//! actually has is listed.
+//! actually has is listed. The **Look** page is the one exception: a look is a trophy with no
+//! power in it, so it says what there is to win (`wardrobe`).
 
 use bevy::ui_widgets::Button;
 use bevy::ui::Pressed;
@@ -32,17 +33,19 @@ pub(crate) enum MenuSection {
     Map,
     Quests,
     Guide,
+    Look,
     Sound,
 }
 
 impl MenuSection {
     /// The rows of the nav.
-    pub(crate) const ALL: [MenuSection; 6] = [
+    pub(crate) const ALL: [MenuSection; 7] = [
         MenuSection::Items,
         MenuSection::Party,
         MenuSection::Map,
         MenuSection::Quests,
         MenuSection::Guide,
+        MenuSection::Look,
         MenuSection::Sound,
     ];
 
@@ -66,6 +69,7 @@ impl MenuSection {
             MenuSection::Map => "ui_map",
             MenuSection::Quests => "ui_skull",
             MenuSection::Guide => "ui_guide",
+            MenuSection::Look => "ui_look",
             MenuSection::Sound => "ui_sound",
         }
     }
@@ -79,6 +83,7 @@ impl MenuSection {
             MenuSection::Map => "Map",
             MenuSection::Quests => "Quests",
             MenuSection::Guide => "Guide",
+            MenuSection::Look => "Look",
             MenuSection::Sound => "Sound",
         }
     }
@@ -612,6 +617,7 @@ pub(crate) fn column_len(
         (Some(MenuSection::Map), None) => map_rows(backpack, &[], place).len(),
         // Reading only — the cursor has nothing to land on.
         (Some(MenuSection::Guide), None) => 0,
+        (Some(MenuSection::Look), None) => crate::wardrobe::ROWS,
         (Some(MenuSection::Sound), None) => crate::volume::ROWS,
         // Reading only, both columns: the board is a log, and the reward is taken at the
         // Bounty Board in town rather than from a menu mid-run.
@@ -650,6 +656,7 @@ pub(crate) fn render_main_menu(
         Res<crate::volume::Volumes>,
         Res<HuntBoardData>,
         Res<State<Screen>>,
+        Res<crate::wardrobe::Wardrobe>,
     ),
     wa: Option<Res<WorldAssets>>,
     (ground, dungeon, floor_map): (
@@ -674,6 +681,7 @@ pub(crate) fn render_main_menu(
         || reads.2.is_changed()
         || reads.6.is_changed()
         || reads.7.is_changed()
+        || reads.9.is_changed()
         || dungeon.is_changed())
     {
         return;
@@ -827,6 +835,10 @@ pub(crate) fn render_main_menu(
                         }
                         MenuSection::Quests => {
                             quest_column(col, &reads.7, bounties, place, wa);
+                        }
+                        MenuSection::Look => {
+                            let cursor = (depth == 1).then_some(menu.cursor);
+                            crate::wardrobe::look_column(col, &reads.9, &unlocks.owned, cursor);
                         }
                         MenuSection::Sound => {
                             let cursor = (depth == 1).then_some(menu.cursor);
@@ -1575,7 +1587,7 @@ pub(crate) fn main_menu_input(
     net: NonSend<NetRes>,
     mut notice: ResMut<Notice>,
     clock: Res<Time>,
-    mut volumes: ResMut<crate::volume::Volumes>,
+    (mut volumes, mut worn): (ResMut<crate::volume::Volumes>, ResMut<crate::wardrobe::Wardrobe>),
     (screen, dungeon): (Res<State<Screen>>, Res<crate::world_render::DungeonSceneRes>),
 ) {
     if overlay.kind != Some(OverlayKind::Inventory) || rename.slot.is_some() {
@@ -1587,6 +1599,10 @@ pub(crate) fn main_menu_input(
         menu.settle(&sections);
     }
     if crate::volume::sound_keys(&keys, &menu, &mut volumes) {
+        return;
+    }
+    if let Some(change) = crate::wardrobe::look_keys(&keys, &menu, &worn, &unlocks.owned) {
+        change.make(&mut worn, &unlocks.owned, &net);
         return;
     }
     let len =
@@ -2083,6 +2099,8 @@ mod tests {
             MenuSection::Party,
             MenuSection::Map,
             MenuSection::Guide,
+            MenuSection::Look,
+            MenuSection::Sound,
         ] {
             assert!(MenuSection::ALL.contains(&s.nav()), "{s:?} is off the nav");
             assert!(!s.label().is_empty());

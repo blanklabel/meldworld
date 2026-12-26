@@ -182,6 +182,10 @@ impl Db {
         sqlx::query("ALTER TABLE players ADD COLUMN IF NOT EXISTS lessons_learned TEXT[] NOT NULL DEFAULT '{}'")
             .execute(pool)
             .await?;
+        // What this account's interface wears (`styles::Wearing`, as JSON).
+        sqlx::query("ALTER TABLE players ADD COLUMN IF NOT EXISTS wearing TEXT NOT NULL DEFAULT ''")
+            .execute(pool)
+            .await?;
         // The Vault: per-player persistent chits balance + banked item stacks.
         // (Gear/gems/durability land with the gear slice; materials/consumables
         // are stacked by kind here.) One statement per query() — sqlx uses
@@ -2322,6 +2326,40 @@ impl Db {
         Ok(())
     }
 
+    /// What [`Db::set_wearing`] last saved, or empty.
+    pub async fn get_wearing(&self, player_id: Uuid) -> Result<String, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let row = sqlx::query("SELECT wearing FROM players WHERE player_id = $1")
+                    .bind(player_id)
+                    .fetch_optional(pool)
+                    .await?;
+                Ok(row.map(|r| r.get::<String, _>("wearing")).unwrap_or_default())
+            }
+            Backend::Mem(m) => {
+                Ok(m.lock().unwrap().players.get(&player_id).map(|p| p.wearing.clone()).unwrap_or_default())
+            }
+        }
+    }
+
+    pub async fn set_wearing(&self, player_id: Uuid, wearing: &str) -> Result<(), DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                sqlx::query("UPDATE players SET wearing = $2 WHERE player_id = $1")
+                    .bind(player_id)
+                    .bind(wearing)
+                    .execute(pool)
+                    .await?;
+            }
+            Backend::Mem(m) => {
+                if let Some(p) = m.lock().unwrap().players.get_mut(&player_id) {
+                    p.wearing = wearing.to_string();
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Bank a run's backpack into the player's Vault atomically (extraction).
     /// Upserts each item stack and adds `chits`; creates the vault row if absent.
     pub async fn bank_extraction(
@@ -2493,6 +2531,7 @@ impl Db {
                         tutorial_town_seen: false,
                         tutorial_run_seen: false,
                         lessons_learned: Vec::new(),
+                        wearing: String::new(),
                     },
                 );
                 m.chits.insert(player_id, 0);
@@ -4446,6 +4485,7 @@ struct MemPlayer {
     tutorial_town_seen: bool,
     tutorial_run_seen: bool,
     lessons_learned: Vec<String>,
+    wearing: String,
 }
 
 impl MemPlayer {
@@ -6378,6 +6418,17 @@ mod tests {
         }
         assert_eq!(db.get_lessons_learned(p).await.unwrap(), vec!["chest", "trap"]);
         assert!(db.get_lessons_learned(q).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_is_worn_is_kept_per_account() {
+        let db = mem().await;
+        let p = db.register("orla", "pw").await.unwrap().player_id;
+        let q = db.register("bel", "pw").await.unwrap().player_id;
+        db.set_wearing(p, "first").await.unwrap();
+        db.set_wearing(p, "second").await.unwrap();
+        assert_eq!(db.get_wearing(p).await.unwrap(), "second");
+        assert_eq!(db.get_wearing(q).await.unwrap(), "");
     }
 
     #[tokio::test]

@@ -244,6 +244,9 @@ pub(crate) struct FeetRing {
     /// The liquid's surface, four samples to a `vec4`, [`WAVE_N`] round the ring.
     #[uniform(100)]
     pub(crate) wave: [Vec4; WAVE_VEC4S],
+    /// `(style, _, _, _)`: how the player's own heroes' rings are made. 0 for anybody else's.
+    #[uniform(100)]
+    pub(crate) style: Vec4,
 }
 
 impl Material for FeetRing {
@@ -424,6 +427,7 @@ pub(crate) fn spawn_ring(
         pulse: Vec4::ZERO,
         view: Vec4::ZERO,
         wave: [Vec4::ZERO; WAVE_VEC4S],
+        style: Vec4::ZERO,
     });
     parent.spawn((
         CombatantRing {
@@ -454,6 +458,16 @@ pub(crate) fn spawn_ring(
             crate::ring_digits::spawn_ring_digits(r, digits, id);
         }
     });
+}
+
+/// Which style a body's rings are drawn in. A style is its wearer's own, so an ally's ring and
+/// a creature's stay as they are.
+fn style_for(battle: &BattleData, worn: &crate::wardrobe::Wardrobe, id: &str) -> f32 {
+    if battle.your_ids.iter().any(|h| h == id) {
+        worn.nth(meld_proto::styles::Part::Rings) as f32
+    } else {
+        0.0
+    }
 }
 
 /// Anything lying on the ground at one fighter's feet, and whose body it belongs to.
@@ -529,6 +543,7 @@ pub(crate) fn drive_rings(
     time: Res<Time>,
     battle: Res<BattleData>,
     mut rings: ResMut<Assets<FeetRing>>,
+    worn: Res<crate::wardrobe::Wardrobe>,
     cam: Query<&Transform, With<Camera3d>>,
     mut q: Query<(&mut CombatantRing, &mut GlobalTransform, &mut Visibility), Without<Camera3d>>,
     // Who was being asked last frame. The command wheel pushing this body's circle out is the
@@ -625,6 +640,7 @@ pub(crate) fn drive_rings(
         mat.params = Vec4::new(level, bed, t, state);
         mat.pulse = Vec4::new(ring.heal, ring.hit, barrier_fill(c), ring.flow);
         mat.wave = ring.wave.packed();
+        mat.style.x = style_for(&battle, &worn, &ring.id);
         mat.tint.w = grudge_heat(&c.statuses);
         // ⚠️ **THE TORUS'S `u = 0` IS WHEREVER ITS GENERATOR STARTED WINDING**, which has
         // nothing to do with the camera. Bevy winds it from +x, so the bearing of the viewer in
@@ -763,7 +779,7 @@ pub(crate) struct ResourceRing {
     /// This resource's own colour, opacity in `a`.
     #[uniform(100)]
     pub(crate) tint: Vec4,
-    /// `(gain, spend, _, _)`.
+    /// `(gain, spend, style, _)`.
     #[uniform(100)]
     pub(crate) pulse: Vec4,
 }
@@ -844,6 +860,7 @@ pub(crate) fn drive_resource_rings(
     time: Res<Time>,
     battle: Res<BattleData>,
     mut mats: ResMut<Assets<ResourceRing>>,
+    worn: Res<crate::wardrobe::Wardrobe>,
     cam: Query<&Transform, With<Camera3d>>,
     mut q: Query<(&mut ResourceRingOf, &GlobalTransform, &mut Visibility)>,
 ) {
@@ -895,7 +912,7 @@ pub(crate) fn drive_resource_rings(
         // colour on the same hoop — so it is written rather than fixed at spawn.
         let c = res.hue.to_linear();
         let params = Vec4::new(shown, res.units, if animating { t } else { now.params.z }, front);
-        let pulse = Vec4::new(gain, spend, 0.0, 0.0);
+        let pulse = Vec4::new(gain, spend, style_for(&battle, &worn, &ring.id), 0.0);
         let tint = Vec4::new(c.red, c.green, c.blue, 1.0);
         if now.params == params && now.pulse == pulse && now.tint == tint {
             continue;
@@ -928,6 +945,16 @@ mod tests {
         }
         assert!((drain_toward(0.8, 0.8, 4000, 1.0) - 0.6).abs() < 1e-4);
         assert!(drain_toward(0.0, 0.8, 4000, 0.1) > 0.0, "raised and struck down again");
+    }
+
+    #[test]
+    fn a_style_is_worn_by_the_players_own_heroes_only() {
+        let battle = BattleData { your_ids: vec!["h1".into()], ..default() };
+        let worn = crate::wardrobe::Wardrobe(meld_proto::styles::Wearing { rings: "drowned_temple".into(), ..default() });
+        assert!(style_for(&battle, &worn, "h1") > 0.0);
+        for other in ["h2", "m1"] {
+            assert_eq!(style_for(&battle, &worn, other), 0.0);
+        }
     }
 
     #[test]

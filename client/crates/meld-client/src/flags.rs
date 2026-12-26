@@ -427,6 +427,12 @@ pub(crate) fn menu_flag() -> Option<String> {
     std::env::var("MELD_MENU").ok().filter(|s| !s.is_empty())
 }
 
+/// `MELD_STYLE=<style>`: the interface wears that (`meld_proto::styles`) until a server says
+/// what the account really has on.
+pub(crate) fn style_flag() -> Option<String> {
+    std::env::var("MELD_STYLE").ok().filter(|s| !s.is_empty())
+}
+
 /// `MELD_HERO_LEVEL=<n>` / `?hero_level=` — the level the mock roster's heroes are at.
 /// Defaults to 1. The deep ability rungs land at 49 and 100, so without this the
 /// mocked Abilities pane can only ever show a level-1 kit and the rows added out

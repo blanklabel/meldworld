@@ -37,6 +37,8 @@ struct RingParams {
     // `#[uniform(100)]` block in declaration order, so a member added in a different place on
     // one side makes the shader read another's bytes, silently and with no error.
     wave: array<vec4<f32>, 12>,
+    // x = the player's style, by its place in `meld_proto::styles::STYLES`.
+    style: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> ring: RingParams;
@@ -47,6 +49,9 @@ const MAJOR: f32 = 0.78;
 const LOSS: vec3<f32> = vec3<f32>(0.90, 0.10, 0.12);
 const WARD: vec3<f32> = vec3<f32>(0.30, 0.62, 1.00);
 const HOLLOW: vec3<f32> = vec3<f32>(0.10, 0.11, 0.17);
+// The Drowned Temple: green bronze, and dark water where the pool has gone.
+const BRONZE: vec3<f32> = vec3<f32>(0.130, 0.640, 0.460);
+const DEEP: vec3<f32> = vec3<f32>(0.030, 0.120, 0.190);
 // `TEXELS_PER_UNIT` round the ring and across it.
 const COLS: f32 = 156.0;
 const ROWS: f32 = 9.0;
@@ -62,6 +67,20 @@ fn wave_at(i: i32) -> f32 {
 
 // Alpha `boss_scene.wesl` reads as "leave this pixel alone": health keeps its colour under any look.
 const KEEP: f32 = 2.0;
+
+// Fish scales laid over the pool in the tones it already has, so what it says is unchanged, and
+// a glint that swims round them.
+fn scales(col: f32, row: f32, t: f32) -> f32 {
+    let line = floor((row - 1.0) / 2.0);
+    let along = col + line * 3.0;
+    let k = along - floor(along / 6.0) * 6.0;
+    let low = (row - 1.0) - line * 2.0 > 0.5;
+    if ((!low && k < 0.5) || (low && (abs(k - 1.0) < 0.5 || k > 4.5))) {
+        return -1.15;
+    }
+    let swim = fract(floor(along / 6.0) * 0.077 - floor(t * 8.0) / 8.0 * 0.16 + line * 0.05);
+    return select(0.0, 1.1, swim < 0.06);
+}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -97,6 +116,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(2.40, 1.15, 0.18, KEEP);
     }
 
+    let drowned = ring.style.x > 0.5;
     if (wall < 0.5) {
         return vec4<f32>(INK, KEEP);
     }
@@ -104,11 +124,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (wall < 1.5) {
         let outer = x.row < ROWS * 0.5;
         // Every so often a rivet, so the rim is a made thing.
-        let rivet = select(0.0, 1.0, x.col - floor(x.col / 13.0) * 13.0 < 1.5);
+        var rivet = select(0.0, 1.0, x.col - floor(x.col / 13.0) * 13.0 < 1.5);
+        if (drowned) {
+            // Scalloped instead: a shell's lip, bright on each curve and dark between two.
+            let lip = x.col - floor(x.col / 6.0) * 6.0;
+            rivet = select(select(0.0, 1.0, lip > 1.5 && lip < 4.5), -2.0, lip < 0.5);
+        }
         let tone = floor(1.0 + x.lit * 2.2 + rivet);
         var rim = ramp(ring.tint.rgb * 0.72, tone);
         if (!outer) {
-            rim = ramp(vec3<f32>(0.42, 0.40, 0.46), tone - 1.0);
+            rim = ramp(select(vec3<f32>(0.42, 0.40, 0.46), BRONZE, drowned), tone - select(1.0, 0.0, drowned));
             if (d < ward) {
                 rim = ramp(WARD, tone + 1.0) * 1.25;
             }
@@ -125,13 +150,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let w0 = i32(floor(w)) % 48;
     let h = mix(wave_at(w0), wave_at((w0 + 1) % 48), fract(w));
     let crest = clamp(h * 9.0, -1.0, 1.0);
-    let tone = 0.90 + x.lit * 3.7 + crest * 1.3 + (x.grain - 0.5) * 0.35;
+    var tone = 0.90 + x.lit * 3.7 + crest * 1.3;
+    if (drowned) {
+        tone = max(tone, 1.6) + scales(x.col, x.row, t);
+    } else {
+        tone = tone + (x.grain - 0.5) * 0.35;
+    }
 
     let life = select(LIFE, ring.view.yzw, dot(ring.view.yzw, vec3<f32>(1.0)) > 0.0);
     if (d > ghost) {
         // The number covers a nearly empty pool, so a creature's condition stains the channel too.
         let stain = select(0.0, 0.30, life.r > life.g * 0.6 && !dying);
-        return vec4<f32>(ramp(HOLLOW + life * stain, min(tone - 0.6, 3.0)), KEEP);
+        let hollow = select(HOLLOW, DEEP, drowned);
+        return vec4<f32>(ramp(hollow + life * stain, min(tone - 0.6, 3.0)), KEEP);
     }
 
     if (dying) {
