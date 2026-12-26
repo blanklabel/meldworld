@@ -1,15 +1,19 @@
 //! Background music, one looping track per screen, and one for having won. The tracks
 //! (`assets/music/`) map to the game's contexts by name:
 //! `party_screen` → Join/Lobby party building, `town` → The Last City,
-//! `overworld` → the dive, `battle` → combat, `victory` and `victory_boss` → a won fight. A single
+//! `overworld` → the open world, `dungeon_*` → a dungeon floor of that biome, `battle` → combat,
+//! `victory` and `victory_boss` → a won fight. A single
 //! [`update_music`] system swaps the audio entity only when the desired track actually
 //! changes (so Join→Lobby, both party music, doesn't restart the track).
 
 use bevy::audio::{AudioSinkPlayback, PlaybackMode, Volume};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use meld_proto::regions::BIOMES;
 
 use crate::sfx::{Cue, Sfx};
 use crate::volume::{Knob, Volumes};
+use crate::world_render::DungeonSceneRes;
 use crate::{LevelUpQueue, LootReport, Screen};
 
 /// Which track a screen wants. Equality drives "should we swap?" in [`update_music`].
@@ -18,12 +22,23 @@ pub(crate) enum Track {
     Party,
     Town,
     Overworld,
+    /// A dungeon floor, by the biome it is built of.
+    Dungeon(&'static str),
     Battle,
     Victory,
     BossVictory,
 }
 
 impl Track {
+    fn dungeon(theme: &str) -> Option<Track> {
+        BIOMES.iter().find(|b| **b == theme).map(|b| Track::Dungeon(if *b == "field" { "forest" } else { b }))
+    }
+
+    /// Music of a place, which a fight interrupts and does not end.
+    fn is_floor(self) -> bool {
+        matches!(self, Track::Overworld | Track::Dungeon(_))
+    }
+
     /// For a victory theme, how long its opening runs, into its last held note. The results close
     /// sooner than that, so it follows the party out of the arena.
     fn opening(self) -> Option<f32> {
@@ -41,6 +56,7 @@ pub(crate) struct MusicAssets {
     party: Handle<AudioSource>,
     town: Handle<AudioSource>,
     overworld: Handle<AudioSource>,
+    dungeons: HashMap<&'static str, Handle<AudioSource>>,
     battle: Handle<AudioSource>,
     victory: Handle<AudioSource>,
     boss_victory: Handle<AudioSource>,
@@ -52,6 +68,7 @@ impl MusicAssets {
             Track::Party => self.party.clone(),
             Track::Town => self.town.clone(),
             Track::Overworld => self.overworld.clone(),
+            Track::Dungeon(b) => self.dungeons.get(b).unwrap_or(&self.overworld).clone(),
             Track::Battle => self.battle.clone(),
             Track::Victory => self.victory.clone(),
             Track::BossVictory => self.boss_victory.clone(),
@@ -66,6 +83,8 @@ pub(crate) struct NowPlaying {
     entity: Option<Entity>,
     /// When it began, in seconds.
     since: f32,
+    /// The floor's music, paused while a fight is on.
+    held: Option<(Track, Entity)>,
 }
 
 /// How loud the music is right now: the player's setting, under whatever moment is sounding.
@@ -95,6 +114,13 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
         party: assets.load("music/party_screen.ogg"),
         town: assets.load("music/town.ogg"),
         overworld: assets.load("music/overworld.ogg"),
+        dungeons: BIOMES
+            .iter()
+            .filter_map(|b| match Track::dungeon(b)? {
+                Track::Dungeon(b) => Some((b, assets.load(format!("music/dungeon_{b}.ogg")))),
+                _ => None,
+            })
+            .collect(),
         battle: assets.load("music/battle.ogg"),
         victory: assets.load("music/victory.ogg"),
         boss_victory: assets.load("music/victory_boss.ogg"),
@@ -104,8 +130,8 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
 }
 
 /// Pick the track for a screen. Join + Lobby (party building) share the party
-/// theme; the result screen keeps the overworld theme until the loop returns home.
-fn track_for(screen: &Screen) -> Track {
+/// theme; the result screen keeps the floor's until the loop returns home.
+fn track_for(screen: &Screen, dungeon: Option<Track>, playing: Option<Track>) -> Track {
     match screen {
         Screen::Join | Screen::Lobby => Track::Party,
         // The descent keeps the TOWN theme rather than starting the overworld's: the player
@@ -113,20 +139,28 @@ fn track_for(screen: &Screen) -> Track {
         // a stub of overworld, then overworld again once the world lands — is worse than
         // holding one until they are actually through.
         Screen::City | Screen::Descending => Track::Town,
-        Screen::Overworld | Screen::Ended => Track::Overworld,
+        Screen::Overworld => dungeon.unwrap_or(Track::Overworld),
+        Screen::Ended => playing.filter(|t| t.is_floor()).or(dungeon).unwrap_or(Track::Overworld),
         Screen::Battle => Track::Battle,
     }
 }
 
 /// What should be playing. `won` is the theme of a won fight whose results are still up; `leaving`
 /// is the arena about to close, which is a frame after they are.
-fn choose(screen: &Screen, won: Option<Track>, leaving: bool, playing: Option<Track>, age: f32) -> Track {
+fn choose(
+    screen: &Screen,
+    dungeon: Option<Track>,
+    won: Option<Track>,
+    leaving: bool,
+    playing: Option<Track>,
+    age: f32,
+) -> Track {
     let theme = playing.and_then(|t| Some((t, t.opening()?)));
     match (screen, won, theme) {
         (Screen::Battle, Some(won), _) => won,
         (Screen::Battle, None, Some((theme, _))) if leaving => theme,
         (Screen::Overworld, _, Some((theme, opening))) if age < opening => theme,
-        _ => track_for(screen),
+        _ => track_for(screen, dungeon, playing),
     }
 }
 
@@ -139,9 +173,11 @@ pub(crate) fn update_music(
     next: Res<NextState<Screen>>,
     report: Res<LootReport>,
     levels: Res<LevelUpQueue>,
+    scene: Res<DungeonSceneRes>,
     time: Res<Time>,
     volumes: Res<Volumes>,
     assets: Option<Res<MusicAssets>>,
+    mut sinks: Query<&mut AudioSink>,
     mut now: ResMut<NowPlaying>,
     mut level: ResMut<MusicLevel>,
     mut sfx: ResMut<Sfx>,
@@ -151,13 +187,18 @@ pub(crate) fn update_music(
         .then_some(if report.boss { Track::BossVictory } else { Track::Victory });
     let leaving = !matches!(*next, NextState::Unchanged);
     let at = time.elapsed_secs();
-    let want = choose(state.get(), won, leaving, now.track, at - now.since);
+    let dungeon = scene.active.then(|| Track::dungeon(&scene.theme)).flatten();
+    let want = choose(state.get(), dungeon, won, leaving, now.track, at - now.since);
     if now.track == Some(want) {
         return;
     }
-    if let Some(e) = now.entity.take() {
-        if now.track.is_some_and(|t| t.opening().is_some()) && want != Track::Battle {
+    if let (Some(e), Some(was)) = (now.entity.take(), now.track) {
+        if was.opening().is_some() && want != Track::Battle {
             commands.entity(e).remove::<MusicEntity>().insert(Fading(FADE));
+        } else if let (Track::Battle, true, Ok(sink)) = (want, was.is_floor(), sinks.get(e)) {
+            sink.pause();
+            commands.entity(e).remove::<MusicEntity>();
+            now.held = Some((was, e));
         } else {
             commands.entity(e).despawn();
         }
@@ -167,6 +208,21 @@ pub(crate) fn update_music(
         if level.0 == 0.0 {
             sfx.play(Cue::Victory);
         }
+    }
+    let during_a_fight = want == Track::Battle || want.opening().is_some();
+    let held = if during_a_fight { None } else { now.held.take() };
+    now.track = Some(want);
+    now.since = at;
+    if let Some((track, e)) = held {
+        if let (true, Ok(mut sink)) = (track == want, sinks.get_mut(e)) {
+            debug!("music: {want:?}, from {:.1} s", sink.position().as_secs_f32());
+            sink.set_volume(Volume::Linear(level.0));
+            sink.play();
+            commands.entity(e).insert(MusicEntity);
+            now.entity = Some(e);
+            return;
+        }
+        commands.entity(e).despawn();
     }
     debug!("music: {want:?}");
     let entity = commands
@@ -180,7 +236,7 @@ pub(crate) fn update_music(
             MusicEntity,
         ))
         .id();
-    *now = NowPlaying { track: Some(want), entity: Some(entity), since: at };
+    now.entity = Some(entity);
 }
 
 pub(crate) fn fade_out(
@@ -248,9 +304,23 @@ mod tests {
             ("overworld", 44_100, bars(64.0, 140.0)),
             ("town", 44_100, bars(32.0, 80.0)),
             ("party_screen", 44_100, bars(344.0, 120.0)),
+            ("dungeon_forest", 32_000, bars(80.0, 100.0)),
+            ("dungeon_desert", 32_000, bars(80.0, 96.0)),
+            ("dungeon_ashfall", 32_000, bars(64.0, 84.0)),
+            ("dungeon_tundra", 32_000, bars(64.0, 68.0)),
+            ("dungeon_mire", 32_000, bars(80.0, 100.0)),
+            ("dungeon_amber_wood", 32_000, bars(96.0, 116.0)),
+            ("dungeon_seized_engine", 32_000, bars(98.0, 126.0)),
+            ("dungeon_nestiphian_cradle", 32_000, bars(64.0, 76.0)),
+            ("dungeon_hearth_plains", 32_000, bars(64.0, 72.0)),
+            ("dungeon_seraphic_oubliette", 32_000, bars(64.0, 66.0)),
             ("victory", 32_000, bars(80.0, 138.0)),
             ("victory_boss", 32_000, bars(96.0, 138.0)),
         ];
+        for b in BIOMES {
+            let Some(Track::Dungeon(b)) = Track::dungeon(b) else { panic!("{b} has no music") };
+            assert!(tracks.iter().any(|(file, ..)| *file == format!("dungeon_{b}")), "{b}'s music is not held to its length");
+        }
         std::thread::scope(|s| {
             for (file, rate, secs) in tracks {
                 s.spawn(move || {
@@ -271,18 +341,18 @@ mod tests {
 
     #[test]
     fn a_win_takes_over_from_the_fight_and_holds_while_its_results_are_up() {
-        assert_eq!(choose(&Screen::Battle, None, false, Some(Track::Battle), 40.0), Track::Battle);
+        assert_eq!(choose(&Screen::Battle, None, None, false, Some(Track::Battle), 40.0), Track::Battle);
         for (theme, ..) in THEMES {
-            assert_eq!(choose(&Screen::Battle, Some(theme), false, Some(Track::Battle), 40.0), theme);
-            assert_eq!(choose(&Screen::Battle, Some(theme), false, Some(theme), 60.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, Some(theme), false, Some(Track::Battle), 40.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, Some(theme), false, Some(theme), 60.0), theme);
         }
     }
 
     #[test]
     fn the_fight_does_not_come_back_for_the_frame_between_the_results_and_the_door() {
         for (theme, ..) in THEMES {
-            assert_eq!(choose(&Screen::Battle, None, true, Some(theme), 4.0), theme);
-            assert_eq!(choose(&Screen::Battle, None, true, Some(theme), 60.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, None, true, Some(theme), 4.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, None, true, Some(theme), 60.0), theme);
         }
     }
 
@@ -290,17 +360,32 @@ mod tests {
     fn the_fanfare_finishes_on_the_way_out_and_then_the_floor_has_its_music_back() {
         for (theme, ..) in THEMES {
             let opening = theme.opening().unwrap();
-            assert_eq!(choose(&Screen::Overworld, None, false, Some(theme), opening - 0.1), theme);
-            assert_eq!(choose(&Screen::Overworld, None, false, Some(theme), opening), Track::Overworld);
-            assert_eq!(choose(&Screen::City, None, false, Some(theme), 1.0), Track::Town);
+            assert_eq!(choose(&Screen::Overworld, None, None, false, Some(theme), opening - 0.1), theme);
+            assert_eq!(choose(&Screen::Overworld, None, None, false, Some(theme), opening), Track::Overworld);
+            assert_eq!(choose(&Screen::City, None, None, false, Some(theme), 1.0), Track::Town);
         }
-        assert_eq!(choose(&Screen::Overworld, None, false, Some(Track::Overworld), 1.0), Track::Overworld);
+        assert_eq!(choose(&Screen::Overworld, None, None, false, Some(Track::Overworld), 1.0), Track::Overworld);
+    }
+
+    #[test]
+    fn a_dungeon_floor_plays_its_own_music_and_the_open_world_does_not() {
+        let mire = Track::dungeon("mire");
+        assert_eq!(mire, Some(Track::Dungeon("mire")));
+        assert_eq!(Track::dungeon("field"), Track::dungeon("forest"));
+        assert_eq!(Track::dungeon("nowhere"), None);
+        let at = |screen, dungeon, playing| choose(&screen, dungeon, None, false, playing, 1.0);
+        assert_eq!(at(Screen::Overworld, mire, None), Track::Dungeon("mire"));
+        assert_eq!(at(Screen::Overworld, None, mire), Track::Overworld);
+        assert_eq!(at(Screen::Battle, mire, mire), Track::Battle);
+        assert_eq!(at(Screen::City, mire, mire), Track::Town);
+        assert_eq!(at(Screen::Ended, None, mire), Track::Dungeon("mire"), "the results keep the floor they were earned on");
+        assert_eq!(at(Screen::Ended, None, Some(Track::Battle)), Track::Overworld);
     }
 
     #[test]
     fn a_new_fight_cuts_the_last_ones_fanfare() {
         for (theme, ..) in THEMES {
-            assert_eq!(choose(&Screen::Battle, None, false, Some(theme), 2.0), Track::Battle);
+            assert_eq!(choose(&Screen::Battle, None, None, false, Some(theme), 2.0), Track::Battle);
         }
     }
 
