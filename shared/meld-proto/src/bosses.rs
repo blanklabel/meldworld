@@ -15,9 +15,10 @@
 /// Every named boss as `(key, title)`, in tier order: elite (gloamhound, rustfang),
 /// miniboss (choirmother, pyrewarden), dungeon (sepulcher, hollowbishop), region
 /// (ironmaw, weepingcolossus), biome (miredrowned, ashenleviathan), then the
-/// dungeon-only courts ([`DUNGEON_ONLY`]). Each key has a PixelLab sprite set under the
+/// dungeon-only courts ([`DUNGEON_ONLY`]), the last four of which are the major bosses of
+/// The Still Point ([`MAJOR`]). Each key has a PixelLab sprite set under the
 /// client's `assets/bosses/<key>/`.
-pub const BOSSES: [(&str, &str); 11] = [
+pub const BOSSES: [(&str, &str); 15] = [
     ("gloamhound", "Gloamhound"),
     ("rustfang", "Rustfang"),
     ("choirmother", "Choirmother"),
@@ -29,7 +30,18 @@ pub const BOSSES: [(&str, &str); 11] = [
     ("miredrowned", "Miredrowned"),
     ("ashenleviathan", "Ashen Leviathan"),
     ("briarlord", "The Briar Lord"),
+    ("termina", "Termina"),
+    ("nestiph", "Nestiph"),
+    ("slake", "Slake"),
+    ("ometus", "Ometus"),
 ];
+
+/// The major bosses, in the order The Still Point stands them in (CANON D28). Beating the
+/// last beats the game.
+pub const MAJOR: [&str; 4] = ["termina", "nestiph", "slake", "ometus"];
+
+/// The boss whose fall beats the game.
+pub const LAST: &str = "ometus";
 
 /// Bosses that are **sealed behind a dungeon door** and never placed in the open world.
 ///
@@ -38,7 +50,7 @@ pub const BOSSES: [(&str, &str); 11] = [
 /// down into its barrow to find it would otherwise turn up standing in a field at d3200.
 /// The open-world pools ask [`wanders_the_overworld`]; a dungeon claims its own by name
 /// in its `[boss.B1] sprite`.
-pub const DUNGEON_ONLY: &[&str] = &["briarlord"];
+pub const DUNGEON_ONLY: &[&str] = &["briarlord", "termina", "nestiph", "slake", "ometus"];
 
 /// Bespoke DUNGEON sprites: an authored dungeon's `[boss.B1] sprite` that gets a real
 /// animated sprite set but is NOT one of the named bosses.
@@ -66,23 +78,9 @@ pub fn sprite_is_loadable(key: &str) -> bool {
     is_boss(key) || DUNGEON_SPRITES.contains(&key)
 }
 
-/// The **world bosses** (`EW`): Termina, Nestiph, Slake, Ometus, and the hidden apex the
-/// non-combat personas get. Art only, for now.
-///
-/// ⚠️ DELIBERATELY NOT IN [`BOSSES`]. That list is the pool the open world draws from —
-/// elite champions, Gatekeepers, undead rites, and the three peers at the end fight — so
-/// putting a world boss in it would stand Ometus in a field at d3200 as a random named
-/// elite, ahead of the unlock ladder that is supposed to gate it (`proposals/endgame-bosses.md`:
-/// all three known bosses fall before Ometus is reachable at all). They are here so the
-/// sprites are loaded and named rather than sitting unreferenced on disk; the encounter
-/// that places them is `EW-1` and does not exist yet.
-pub const WORLD_BOSSES: [(&str, &str); 5] = [
-    ("termina", "Termina"),
-    ("nestiph", "Nestiph"),
-    ("slake", "Slake"),
-    ("ometus", "Ometus"),
-    ("allfather", "The All-Father"),
-];
+/// The hidden apex the non-combat personas get (`EW`). Art only, for now, so it stays out of
+/// [`BOSSES`], whose every entry has a kit, a move and music.
+pub const WORLD_BOSSES: [(&str, &str); 1] = [("allfather", "The All-Father")];
 
 /// A world boss's LIEUTENANT, and the biome it is bound to.
 ///
@@ -186,6 +184,14 @@ mod tests {
                 "{key} is bound to {biome}, which is not a biome"
             );
             assert!(!wanders_the_overworld(key), "{key} must not be in the open-world pool");
+        }
+    }
+
+    #[test]
+    fn the_major_bosses_are_met_only_in_a_dungeon_and_the_last_ends_the_game() {
+        assert_eq!(MAJOR.last(), Some(&LAST));
+        for key in MAJOR {
+            assert!(keys().any(|k| k == key) && DUNGEON_ONLY.contains(&key), "{key}");
         }
     }
 

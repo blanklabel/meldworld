@@ -1,7 +1,7 @@
 //! A drawn delve (CANON D27): each run reshuffles which authored floor stands at each
 //! depth and what goal it carries, from the run seed alone.
 
-use crate::model::{DungeonDef, FloorGoals, ObjectKind, Placement, StairDir};
+use crate::model::{DungeonDef, FloorGoals, ObjectKind, Placement, StairDir, Tile};
 use crate::validate::fastest_walk;
 
 /// The derived numbers behind a drawn goal. Coefficients, so they come from balance.
@@ -175,6 +175,58 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
     }
     crate::arena::raise_all(&mut out);
     out
+}
+
+/// `upper` with `lower`'s floors hung under it (CANON D28): a stair beside the way home off
+/// `upper`'s last floor comes out where `lower` is entered. A party that beats the last floor
+/// goes home or goes on down, in one run.
+pub fn join(mut upper: DungeonDef, lower: &DungeonDef) -> DungeonDef {
+    let last = upper.grids.len() - 1;
+    let below = |id: &str| format!("below-{id}");
+    let sunk = |p: &Placement| Placement { id: below(&p.id), floor: p.floor + last + 1, ..p.clone() };
+    let (Some(top), Some(door)) = (stair_spot(&upper, last), lower.entrances.first()) else { return upper };
+
+    upper.beyond = Some(last + 1);
+    upper.grids.extend(lower.grids.iter().enumerate().map(|(at, g)| {
+        let mut g = g.clone();
+        g.biome = Some(lower.floor_biome(at).to_string());
+        g.cells.iter_mut().filter_map(|c| c.object.as_mut()).for_each(|id| *id = below(id));
+        g
+    }));
+    upper.objects.extend(lower.objects.iter().map(|(id, k)| (below(id), k.clone())));
+    upper.placements.extend(lower.placements.iter().map(sunk));
+    upper.exits.extend(lower.exits.iter().map(|p| Placement { floor: p.floor + last + 1, ..p.clone() }));
+
+    let id = "stair-below".to_string();
+    upper.objects.insert(id.clone(), ObjectKind::Stair);
+    for (floor, (x, y), dir) in [(last, top, StairDir::Down), (last + 1, (door.x, door.y), StairDir::Up)] {
+        let g = &mut upper.grids[floor];
+        let w = g.width;
+        g.cells[y * w + x].object = Some(id.clone());
+        upper.placements.push(Placement { id: id.clone(), floor, x, y, dir: Some(dir) });
+    }
+    upper
+}
+
+/// Room for a stair near `floor`'s exit: clear on every side, and far enough off to be told
+/// from it.
+fn stair_spot(d: &DungeonDef, floor: usize) -> Option<(usize, usize)> {
+    const REACH: usize = 3;
+    let exit = d.exits.iter().find(|p| p.floor == floor)?;
+    let g = &d.grids[floor];
+    let apart = |x: usize, y: usize| x.abs_diff(exit.x).max(y.abs_diff(exit.y));
+    let clear = |x: usize, y: usize| {
+        (y - 1..=y + 1).all(|y| {
+            (x - 1..=x + 1).all(|x| {
+                let c = g.at(x, y);
+                c.tile == Tile::Floor && c.object.is_none() && (x, y) != (exit.x, exit.y)
+            })
+        })
+    };
+    (1..g.height - 1)
+        .flat_map(|y| (1..g.width - 1).map(move |x| (x, y)))
+        .filter(|&(x, y)| apart(x, y) <= REACH && clear(x, y))
+        .max_by_key(|&(x, y)| apart(x, y))
 }
 
 /// CANON D27 (DG-34). A tier may stand one boss floor deeper than its rank and no further,

@@ -35,10 +35,19 @@ pub enum Watch {
     Silence,
     /// Struck out of a guard once it starts to crack; an earlier blow asks for more.
     Timing,
+    /// A light stands on one hero at a time, who guards to pass it on. A guard out of turn puts
+    /// them all out.
+    Signals,
+    /// A blow aimed at a pod cuts it, and it grows back. All must be down at once.
+    Pods,
+    /// So many blows and no more, then left alone while it swallows.
+    Feed,
+    /// No hero may give the same kind of order twice running: a blow, a guard, or neither.
+    Echo,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 11] = [
+    pub const ALL: [Watch; 15] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -50,6 +59,10 @@ impl Watch {
         Watch::RefrainStrikes,
         Watch::Silence,
         Watch::Timing,
+        Watch::Signals,
+        Watch::Pods,
+        Watch::Feed,
+        Watch::Echo,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -66,6 +79,10 @@ impl Watch {
             Watch::RefrainStrikes => "no_strikes",
             Watch::Silence => "silence",
             Watch::Timing => "wait",
+            Watch::Signals => "signals",
+            Watch::Pods => "pods",
+            Watch::Feed => "feed",
+            Watch::Echo => "echo",
         }
     }
 
@@ -77,18 +94,18 @@ impl Watch {
     pub fn wants_strikes(self) -> bool {
         !matches!(
             self,
-            Watch::Marked | Watch::Guards | Watch::RefrainStrikes | Watch::Silence
+            Watch::Marked | Watch::Guards | Watch::RefrainStrikes | Watch::Silence | Watch::Signals
         )
     }
 
     /// Its bodies stand unhurt until it closes.
     pub fn bodies_are_proof(self) -> bool {
-        self == Watch::Bare
+        matches!(self, Watch::Bare | Watch::Pods)
     }
 
     /// Settled when the window ends.
     pub fn runs_to_the_end(self) -> bool {
-        matches!(self, Watch::RefrainStrikes | Watch::Silence)
+        matches!(self, Watch::RefrainStrikes | Watch::Silence | Watch::Echo)
     }
 }
 
@@ -108,9 +125,11 @@ pub enum Missed {
     AllPayPerOffence,
     /// Each offender takes `offence_hit` for each of its own, up to `offence_cap`.
     OffendersPay,
+    /// Underfed it hits every hero for `wide_hit`; overfed it heals `missed_heal`.
+    HungersOrGorges,
 }
 
-/// What a `Body` or `Bare` trial summons.
+/// What a `Body`, `Bare` or `Pods` trial summons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bodies {
     pub name: &'static str,
@@ -129,6 +148,8 @@ pub struct Trial {
     pub shell: bool,
     pub missed: Missed,
     pub bodies: Option<Bodies>,
+    /// Its window is `quick_mult` of the usual.
+    pub quick: bool,
     /// `{hero}` is the named hero. No line says what to do: finding out is the game. The client
     /// performs these (`boss_words.rs`).
     pub tell: &'static str,
@@ -141,6 +162,12 @@ impl Trial {
     pub fn names_a_hero(&self) -> bool {
         matches!(self.watch, Watch::Marked | Watch::Wake)
             || matches!(self.missed, Missed::HitsTheMarked | Missed::GripsTheMarked | Missed::CrushesTheMarked)
+    }
+
+    /// The hero a `Wake` takes only sways while the boss sings. A boss that keeps acting puts
+    /// them to work on their friends.
+    pub fn turns_the_taken(&self) -> bool {
+        self.watch == Watch::Wake && self.mode == Mode::Acts
     }
 }
 
@@ -157,6 +184,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::HitsTheMarked,
         bodies: None,
+        quick: false,
         tell: "The briarlord points at {hero}",
         answered_text: "The thorns break on a raised guard",
         missed_text: "The thorns go deep",
@@ -169,6 +197,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::HitsAll,
         bodies: Some(Bodies { name: "Shade", count: 2, acts: true }),
+        quick: false,
         tell: "Something answers its howl",
         answered_text: "It howls, and nothing answers",
         missed_text: "The dark closes round it",
@@ -181,6 +210,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::HitsAll,
         bodies: None,
+        quick: false,
         tell: "Its plates slam shut",
         answered_text: "Its plates hang open",
         missed_text: "The plates burst outward",
@@ -193,6 +223,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::HealsTheBoss,
         bodies: None,
+        quick: false,
         tell: "She begins to sing",
         answered_text: "Her voice breaks",
         missed_text: "Her own song mends her",
@@ -205,6 +236,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::AllPayPerOffence,
         bodies: None,
+        quick: false,
         tell: "He cloaks himself in fire!",
         answered_text: "Unfed, the fire burns out",
         missed_text: "The fire you fed bursts out",
@@ -217,6 +249,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::GripsTheMarked,
         bodies: Some(Bodies { name: "Headstone", count: 1, acts: false }),
+        quick: false,
         tell: "A grave opens",
         answered_text: "The stone falls, and the grave with it",
         missed_text: "What the stone held down climbs out",
@@ -229,6 +262,7 @@ pub const TRIALS: &[Trial] = &[
         shell: false,
         missed: Missed::OffendersPay,
         bodies: None,
+        quick: false,
         tell: "Sermon of silence!",
         answered_text: "The silence passes, unbroken",
         missed_text: "The silence broke, and he heard",
@@ -241,6 +275,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::CrushesTheMarked,
         bodies: None,
+        quick: false,
         tell: "The jaws close",
         answered_text: "The jaws are forced wide",
         missed_text: "The jaws meet",
@@ -253,6 +288,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::HitsAll,
         bodies: None,
+        quick: false,
         tell: "It folds in on itself",
         answered_text: "It cracks open, hollow and bright",
         missed_text: "It shuts tighter still",
@@ -265,6 +301,7 @@ pub const TRIALS: &[Trial] = &[
         shell: false,
         missed: Missed::HitsAll,
         bodies: None,
+        quick: false,
         tell: "The water is rising",
         answered_text: "The water falls back",
         missed_text: "The water comes down on you all",
@@ -277,6 +314,7 @@ pub const TRIALS: &[Trial] = &[
         shell: true,
         missed: Missed::HitsAll,
         bodies: Some(Bodies { name: "Scale", count: 3, acts: false }),
+        quick: false,
         tell: "Its scales close",
         answered_text: "Bare hide shows between its scales",
         missed_text: "Its scales flare white hot",
@@ -289,9 +327,140 @@ pub const TRIALS: &[Trial] = &[
         shell: false,
         missed: Missed::HitsAll,
         bodies: None,
+        quick: false,
         tell: "It draws a breath",
         answered_text: "It chokes on its own ash",
         missed_text: "The breath comes back as fire",
+    },
+    Trial {
+        boss: "termina",
+        opens: Opens::Every,
+        mode: Mode::Channel,
+        watch: Watch::Signals,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: None,
+        quick: false,
+        tell: "Signals light down the line",
+        answered_text: "The points switch, and the train goes by",
+        missed_text: "The train does not stop",
+    },
+    Trial {
+        boss: "termina",
+        opens: Opens::AtInjured,
+        mode: Mode::Channel,
+        watch: Watch::Body,
+        shell: true,
+        missed: Missed::HealsTheBoss,
+        bodies: Some(Bodies { name: "Cogwright", count: 1, acts: true }),
+        quick: false,
+        tell: "The Cogwright climbs out of the works",
+        answered_text: "Nobody is left to wind her",
+        missed_text: "The Cogwright sets her right",
+    },
+    Trial {
+        boss: "nestiph",
+        opens: Opens::Every,
+        mode: Mode::Acts,
+        watch: Watch::Pods,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: Some(Bodies { name: "Pod", count: 3, acts: false }),
+        quick: false,
+        tell: "Pods swell and split around her",
+        answered_text: "All of it withers together",
+        missed_text: "What was cut has grown back",
+    },
+    Trial {
+        boss: "nestiph",
+        opens: Opens::AtInjured,
+        mode: Mode::Acts,
+        watch: Watch::Wake,
+        shell: true,
+        missed: Missed::HealsTheBoss,
+        bodies: None,
+        quick: false,
+        tell: "Spores settle over {hero}",
+        answered_text: "{hero} coughs up the last of it",
+        missed_text: "It flowers in {hero}, and she is fed",
+    },
+    Trial {
+        boss: "slake",
+        opens: Opens::Every,
+        mode: Mode::Channel,
+        watch: Watch::Feed,
+        shell: true,
+        missed: Missed::HungersOrGorges,
+        bodies: None,
+        quick: false,
+        tell: "He lays his table and opens his mouth",
+        answered_text: "He sits back, content",
+        missed_text: "Not what he asked for",
+    },
+    Trial {
+        boss: "slake",
+        opens: Opens::AtInjured,
+        mode: Mode::Acts,
+        watch: Watch::Marked,
+        shell: true,
+        missed: Missed::GripsTheMarked,
+        bodies: None,
+        quick: false,
+        tell: "A chair is drawn out for {hero}",
+        answered_text: "{hero} will not eat",
+        missed_text: "{hero} stays for every course",
+    },
+    Trial {
+        boss: "ometus",
+        opens: Opens::Every,
+        mode: Mode::Acts,
+        watch: Watch::Echo,
+        shell: false,
+        missed: Missed::AllPayPerOffence,
+        bodies: None,
+        quick: false,
+        tell: "This moment has happened before",
+        answered_text: "The moment passes, and stays past",
+        missed_text: "It happens again, and worse",
+    },
+    Trial {
+        boss: "ometus",
+        opens: Opens::AtInjured,
+        mode: Mode::Acts,
+        watch: Watch::Signals,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: None,
+        quick: true,
+        tell: "Far off, her signals light again",
+        answered_text: "Another train goes by",
+        missed_text: "The train was always coming",
+    },
+    Trial {
+        boss: "ometus",
+        opens: Opens::AtInjured,
+        mode: Mode::Channel,
+        watch: Watch::Pods,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: Some(Bodies { name: "Pod", count: 3, acts: false }),
+        quick: true,
+        tell: "Her garden comes up through the floor",
+        answered_text: "Her garden withers",
+        missed_text: "It grows back as if never cut",
+    },
+    Trial {
+        boss: "ometus",
+        opens: Opens::AtInjured,
+        mode: Mode::Acts,
+        watch: Watch::Feed,
+        shell: true,
+        missed: Missed::HungersOrGorges,
+        bodies: None,
+        quick: true,
+        tell: "His table is laid again",
+        answered_text: "The plate is pushed away",
+        missed_text: "The feast is never right",
     },
 ];
 
@@ -334,13 +503,14 @@ pub fn clock_on<S: AsRef<str>>(statuses: &[S]) -> Option<f32> {
 
 pub const MARK_TOKEN: &str = "trial_mark";
 
-/// On a hero standing in a guard it ordered. In a `RefrainStrikes`, on one that has guarded.
+/// On a hero standing in a guard it ordered. In a `RefrainStrikes`, on one that has guarded;
+/// in an `Echo`, on one whose last order was a guard.
 pub const GUARD_TOKEN: &str = "trial_guard";
 
-/// On the bare body of a `Bare` trial.
+/// On the bare body of a `Bare` trial, or each pod still standing.
 pub const BARE_TOKEN: &str = "trial_bare";
 
-/// On a boss that has drawn its breath and holds it.
+/// On a boss that has drawn its breath and holds it, or has its mouth full.
 pub const HOLD_TOKEN: &str = "trial_hold";
 
 pub const SUMMONED_TOKEN: &str = "summoned";
@@ -378,12 +548,16 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Wake => Answer::StrikeTheTaken,
         Watch::Brace if marked => Answer::Defend,
         Watch::Brace => Answer::Strike,
-        Watch::Bare => Answer::StrikeTheBare,
+        Watch::Bare | Watch::Pods => Answer::StrikeTheBare,
         Watch::Breath if counts && !holds => Answer::Strike,
         Watch::Breath => Answer::Defend,
         Watch::Body => Answer::StrikeTheBody,
-        Watch::Marked if marked => Answer::Defend,
-        Watch::Marked => Answer::Free,
+        Watch::Marked | Watch::Signals if marked => Answer::Defend,
+        Watch::Marked | Watch::Signals => Answer::Free,
+        Watch::Feed if holds => Answer::HoldFire,
+        Watch::Feed => Answer::Strike,
+        Watch::Echo if guarded => Answer::Strike,
+        Watch::Echo => Answer::Defend,
         Watch::Guards => Answer::Defend,
         Watch::RefrainStrikes if guarded => Answer::HoldFire,
         Watch::RefrainStrikes => Answer::Defend,
@@ -473,7 +647,7 @@ mod tests {
     #[test]
     fn only_a_trial_about_bodies_summons_them() {
         for t in TRIALS {
-            let about = matches!(t.watch, Watch::Body | Watch::Bare);
+            let about = matches!(t.watch, Watch::Body | Watch::Bare | Watch::Pods);
             assert_eq!(t.bodies.is_some(), about, "{}", t.boss);
             assert!(t.bodies.is_none_or(|b| b.count > 0), "{}", t.boss);
             // Or striking the boss past the body would be the better play.

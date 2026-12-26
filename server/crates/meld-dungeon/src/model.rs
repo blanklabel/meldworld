@@ -539,6 +539,12 @@ pub struct DungeonDef {
     /// Raised by [`crate::draw`], which leaves none here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub arenas: BTreeMap<String, crate::arena::Arena>,
+    /// The delve whose floors hang under this one's last (CANON D28): see [`crate::draw::join`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below: Option<String>,
+    /// The first grid of the floors joined on below, once they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beyond: Option<usize>,
 }
 
 impl DungeonDef {
@@ -613,8 +619,15 @@ impl DungeonDef {
     }
 
     /// The deepest floor with a way out on it, which is the one that finishes the dungeon.
+    /// Floors joined on below are past the end.
     pub fn finishing_floor(&self) -> usize {
-        self.exits.iter().map(|p| p.floor).max().unwrap_or(self.grids.len().saturating_sub(1))
+        let end = self.beyond.unwrap_or(self.grids.len());
+        self.exits.iter().map(|p| p.floor).filter(|f| *f < end).max().unwrap_or(end.saturating_sub(1))
+    }
+
+    /// The last floor of the ones joined on below: nothing is deeper.
+    pub fn bottom(&self) -> Option<usize> {
+        self.beyond.map(|_| self.grids.len() - 1)
     }
 
     /// The bosses placed on `floor`.

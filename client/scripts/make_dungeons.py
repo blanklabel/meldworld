@@ -519,8 +519,39 @@ def drowned_temple():
     return mix.master(3.2, -16.5)
 
 
+def still_point():
+    """B flat, under the Underfold: one note that never leaves, a clock that does not go on, and gold rings turning."""
+    mix = Desk(50, 80, 32)
+    r = mix.r
+    plan = harmony(mix, "Bbsus|Bbsus|Gbmaj7|Bbsus|Ebm7|Bbsus|Gbmaj7|Bbsus", 10)
+    # The victory tune, whole the first time and afterwards stopping short of its last note.
+    tune = """r:4 F5:2 Bb5:2 C6:2 F6:5 r:5 | r:4 F5:2 Bb5:2 C6:5 r:7 | r:6 F4:2 Bb4:3 r:9 | r:4 F5:3 Bb5:3 C6:3 F6:4 r:3"""
+    mix.part("lead", 0, 0.1, 0.9).line(tune, lambda m, s: glass(m, s, 0.6))
+    mix.part("breath", -6, -0.3, 0.9).line(tune, lambda m, s: flute(r, m, s, 0.4, 0.2), up=-12)
+    mix.part("stone", -1, 0, 0.5).chords([(at, 10, "Bbsus") for at in range(0, 80, 10)], lambda m, s: pad(r, m, s, 0.8, 420), 34, 2, 0.3)
+    mix.part("air", -5, 0, 0.8).chords(plan, lambda m, s: pad(r, m, s, 0.6, 1300), 53, 4)
+    mix.part("far", -11, 0, 1.0).chords([p for p in plan if p[2] != "Bbsus"], lambda m, s: choir(r, m, s * 0.9, 0.5), 58, 3)
+    mix.part("rings", -7, 0, 0.9)
+    for beat, m, side in ((0, 58, -0.6), (17, 65, 0.7), (33, 54, -0.2), (50, 63, 0.4), (67, 58, -0.7)):
+        mix.put(tower_bell(m, 0.6, 9.0), beat, side)
+    # Three ticks, and it never gets to the fourth.
+    mix.part("clock", -15, 0.35, 0.7)
+    for start in (12, 28, 46, 71):
+        for k in range(3):
+            mix.put(tick(r, 1250, 0.9 - 0.2 * k), start + 0.833 * k)
+    mix.part("pieces", -13, 0, 1.0)
+    for beat, m, side in ((7.3, 89, 0.8), (15.8, 94, -0.7), (23.1, 82, 0.5), (37.6, 87, -0.9), (43.2, 96, 0.3),
+                          (55.7, 80, -0.4), (63.4, 92, 0.9), (76.2, 85, -0.6)):
+        mix.put(glass(m, 0.2, 0.5), beat, side)
+        mix.put(wood(m - 36, 0.7, 0.9), beat + 0.4, side * 0.5)
+    mix.part("deep", -14, 0, 0.6)
+    for k, beat in enumerate(range(0, 80, 16)):
+        mix.put(gust(r, 22, 60, 300 + 60 * (k % 2)), beat, 0.5 * (-1) ** k)
+    return mix.master(4.5, -17.0)
+
+
 THEMES = [forest, desert, ashfall, tundra, mire, amber_wood, seized_engine, nestiphian_cradle, hearth_plains,
-          seraphic_oubliette, drowned_temple]
+          seraphic_oubliette, drowned_temple, still_point]
 
 
 def make(job):
@@ -530,7 +561,7 @@ def make(job):
     if wav:
         write(os.path.join(wav, f"{name}.wav"), x)
         return f"{name}: {x.shape[1] / RATE:.2f}s"
-    data = vorbis.encode(x, RATE, block=2048, quality=0.6, loop=True)
+    data = vorbis.encode(x, RATE, block=2048, quality=getattr(play, "quality", 0.6), loop=True)
     with open(os.path.join(os.path.dirname(SFX), f"music/{name}.ogg"), "wb") as f:
         f.write(data)
     return f"{name}: {x.shape[1] / RATE:.2f}s, {len(data) // 1024} KB"

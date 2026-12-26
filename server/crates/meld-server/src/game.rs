@@ -628,7 +628,13 @@ fn instantiate_dungeon(
             survive_pack_share: w.delve_survive_pack_share,
             shop_floors: w.delve_shop_floors,
         };
-        DungeonInstance::from_owned(key, meld_dungeon_content::draw(def, seed, &rules), level, depth_step)
+        let drawn = meld_dungeon_content::draw(def, seed, &rules);
+        let below = def.below.as_deref().and_then(meld_dungeon_content::by_name);
+        let whole = match below {
+            Some(below) => meld_dungeon_content::join(drawn, below),
+            None => drawn,
+        };
+        DungeonInstance::from_owned(key, whole, level, depth_step)
     } else {
         DungeonInstance::new(key, def, level, depth_step)
     };
@@ -1140,7 +1146,7 @@ fn delve_to_enter(asked: Option<&str>, first_unfinished: bool) -> Option<String>
     let asked = if first_unfinished { Some(meld_proto::delves::FIRST) } else { asked };
     asked
         .and_then(meld_dungeon_content::by_name)
-        .filter(|d| d.delve)
+        .filter(|d| meld_proto::delves::by_key(&d.name).is_some())
         .or_else(meld_dungeon_content::gentlest_delve)
         .map(|d| d.name.clone())
 }

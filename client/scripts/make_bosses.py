@@ -9,10 +9,10 @@ Writes assets/music/boss_<key>.ogg.
 """
 import numpy as np
 
-from make_dungeons import (Desk, anvil, fiddle, glide, gust, heart, main, pad, pipe, pluck, reed, shake, skin,
-                           tick, wood)
-from make_sfx import RATE, band, bubble, plate, thump, ts, water_drop
-from make_victory import (bass, brass, chord, chord_at, choir, crash, gong, harmony, kick, notes, snare,
+from make_dungeons import (Desk, anvil, fiddle, flute, glass, glide, gust, heart, main, pad, pipe, pluck, reed, shake,
+                           skin, tick, wood)
+from make_sfx import RATE, band, bar, bubble, hit_lightning, plate, thump, ts, water_drop
+from make_victory import (bass, brass, chord, chord_at, choir, crash, gong, harmony, hertz, kick, notes, snare,
                           strings, timpani, tower_bell, under, voicing)
 
 
@@ -48,6 +48,15 @@ class Arena(Desk):
         gate[:soft], gate[-soft:] = np.linspace(1, 0, soft), np.linspace(0, 1, soft)
         for side, *_ in self.parts.values():
             side[:, a:b] *= gate
+
+    def again(self, src, at, beats):
+        """What played from `src` is heard once more from `at`, in place of what was there."""
+        n, a, b = (int(x * self.beat * RATE) for x in (beats, src, at))
+        edge = int(0.006 * RATE)
+        fade = np.ones(n)
+        fade[:edge], fade[-edge:] = np.linspace(0, 1, edge), np.linspace(1, 0, edge)
+        for side, *_ in self.parts.values():
+            side[:, b : b + n] = side[:, b : b + n] * (1 - fade) + side[:, a : a + n] * fade
 
 
 def war_drum(r, vel=1.0, secs=0.9):
@@ -544,8 +553,359 @@ def ashenleviathan():
     return mix.master(2.4, -14.6)
 
 
+# The last three under the Underfold. Their tunes are out here because Ometus quotes each of them.
+TERMINA = """G#4:.5 C#5:.5 D5:1 G#5:2 | F#5:.5 E5:.5 D#5:.5 E5:.5 C#5:2 | A4:.5 C#5:.5 E5:1 A5:2 | G#5:1 F#5:.5 E5:.5 D#5:2 |
+             G#4:.5 C#5:.5 D5:1 G#5:2 | B5:1 G#5:.5 E5:.5 B4:2 | A5:1 F#5:.5 D5:.5 A5:1 D6:1 | C6:3 r:1"""
+NESTIPH = """Bb4:1.5 Eb5:1.5 E5:1.5 Bb5:4.5 | Ab5:3 E5:1.5 B5:3 Ab5:1.5 | Gb5:1.5 Eb5:1.5 Bb4:1.5 Eb5:1.5 Gb5:1.5 Bb5:1.5 |
+             B5:3 Ab5:3 Eb5:3 | Eb6:4.5 D6:1.5 B5:3 | B5:3 Ab5:1.5 E5:3 Ab5:1.5 | F5:1.5 Bb5:1.5 D6:1.5 F6:4.5 | D6:3 Bb5:3 r:3"""
+SLAKE = """Eb4:1.5 Ab4:1.5 A4:2 Eb5:5 | E5:3 Db5:2 C5:2 A4:3 | Ab4:1 Bb4:1 C5:1 Eb5:2 E5:2 Eb5:3 | Db5:3 E5:2 Ab5:2 E5:3 |
+           G5:1.5 Bb5:1.5 C6:2 Bb5:1 G5:1 Eb5:3 | E5:1 Db5:1 E5:1 A5:2 Ab5:2 E5:3 | Db5:1.5 E5:1.5 Ab5:2 Db6:2 C6:3 | Bb5:3 G5:2 Eb5:2 r:3"""
+
+
+def headroom(x, top=0.89):
+    """These four are dense enough that the encoder's overshoot would clip at `Mix`'s ceiling."""
+    over = np.maximum(np.abs(x) - 0.6, 0)
+    return np.sign(x) * (np.minimum(np.abs(x), 0.6) + (top - 0.6) * np.tanh(over / (top - 0.6)))
+
+
+def whistle(r, secs, vel=0.8):
+    """A steam whistle: three pipes blown at once, scooping up into pitch and sagging as the valve shuts."""
+    n = secs + 0.3
+    t, out = ts(n), 0.0
+    bend = 1 - 0.07 * np.exp(-t * 11) - 0.05 * np.clip((t - secs) / 0.3, 0, 1)
+    for m in (73, 76, 80):
+        phase = 2 * np.pi * np.cumsum(440 * 2 ** ((m - 69) / 12) * bend * (1 + 0.004 * np.sin(2 * np.pi * 6.3 * t + m))) / RATE
+        out = out + np.sin(phase) + 0.45 * np.sin(2 * phase) + 0.2 * np.sin(3 * phase)
+    air = band(r.noise(n), 1200, 7000)[: len(t)]
+    return (out / 3 + 0.5 * air) * np.minimum(t / 0.06, 1) * np.clip((n - t) / 0.3, 0, 1) * vel * 0.4
+
+
+def termina():
+    """C sharp minor: the devil in the machine. A locomotive that keeps finding another gear, and the signals on its line."""
+    mix = Arena(144, 192, 52)
+    r = mix.r
+    head = "C#m|C#m|A|G#|C#m|E|D|G#"
+    soar = """E5:3 C#5:1 | F#5:3 D5:1 | G#5:2 E5:1 G#5:1 | D#5:3 r:1 | C#5:2 E5:1 A5:1 | G#5:2 E5:1 B4:1 | D5:1 F#5:1 A5:1 D6:1 | C6:3 r:1"""
+    plan = harmony(mix, "|".join(("C#m|C#m|D|C#m|C#m|C#m|D|G#", head, "C#m|D|E|G#|A|E|D|G#", "C#m|C#m|D|D|F#m|F#m|G#|G#7",
+                                  head, "C#m|D|E|G#|A|E|D|G#")), 4)
+    mix.part("lead", 0, 0, 0.35).brasses(TERMINA, plan, 32, 0.95)
+    mix.brasses(TERMINA, plan, 128, 1.0)
+    mix.brasses(soar, plan, 160, 1.0)
+    mix.part("soar", 0, 0, 0.5).line(soar, lambda m, s: strings(r, m, s, 1.0), 64, -0.3)
+    mix.line(soar, lambda m, s: brass(r, m, s, 0.8, 3, True), 64, 0.2, up=-12)
+    mix.line(TERMINA, lambda m, s: strings(r, m, s, 1.0), 128, 0.35, up=12)
+    mix.part("throat", -2, 0, 0.7)
+    for text, at in ((soar, 64), (TERMINA, 128), (soar, 160)):
+        mix.line(text, lambda m, s: choir(r, m, s, 1.0), at, -0.4)
+        mix.line(text, lambda m, s: choir(r, m, s, 1.0), at, 0.4, up=-12)
+    # Four speeds: the chuffs come on the beat, then two to it, then three, then four.
+    gears = ((0, 16, 1.0), (16, 64, 0.5), (64, 96, 1 / 3), (96, 112, 0.5), (112, 120, 1 / 3), (120, 192, 0.25))
+    mix.part("steam", -4, -0.15, 0.25)
+    for a, b, step in gears:
+        for k in range(int(round((b - a) / step))):
+            lean = (1.0, 0.45, 0.65, 0.45)[k % 4]
+            mix.put(shake(r, lean, min(0.2, step * mix.beat * 1.4), 250, 2600 + 1400 * (k % 4 == 0)), a + k * step, 0.2 * (-1) ** k)
+    mix.part("rails", -6, 0, 0.3)
+    for start in range(0, 192, 4):
+        for beat, side in ((0, -0.5), (0.5, -0.5), (2, 0.5), (2.5, 0.5)):
+            mix.put(plate(r, 520 if side < 0 else 470, 0.18, 30), start + beat, side, 0.7)
+            mix.put(thump(90, 0.18, 24, 2.0), start + beat, side)
+    mix.part("works", -13, 0.3, 0.2)
+    mix.drum("abab", 0.25, {"a": lambda: tick(r, 2100, 0.9), "b": lambda: tick(r, 2900, 0.5)}, 0, 120)
+    mix.part("iron", -6, -0.2, 0.45)
+    for start in range(32, 192, 4):
+        if not 96 <= start < 128:
+            mix.put(anvil(r, 415 if start % 8 else 311, 1.0, 1.0), start + 2)
+    mix.part("drums", -3, 0, 0.3)
+    mix.drum("X...x...X...x.x.", 0.25, {"X": lambda: war_drum(r, 1.0, 0.7), "x": lambda: war_drum(r, 0.6, 0.5)}, 32, 96)
+    mix.drum("....o.......o...", 0.25, {"o": lambda: snare(r, 0.9)}, 32, 96)
+    mix.drum("X..xX..xX.x.X.xx", 0.25, {"X": lambda: war_drum(r, 1.0, 0.7), "x": lambda: war_drum(r, 0.55, 0.5)}, 128)
+    mix.drum("....o.......o.oo", 0.25, {"o": lambda: snare(r, 1.0)}, 128)
+    mix.drum("X.", 0.5, {"X": lambda: kick(1.0)}, 128)
+    mix.part("boiler", -5, 0, 0.12)
+    for a, b, hits in ((0, 32, ((0, 0), (2, 0))), (32, 96, ((0, 0), (0.5, 0), (1.5, 7), (2, 0), (3, 12), (3.5, 0))),
+                       (128, 192, ((0, 0), (0.5, 0), (1, 12), (1.5, 0), (2, 0), (2.5, 7), (3, 1), (3.5, 0)))):
+        mix.roots([p for p in plan if a <= p[0] < b], lambda m: np.tanh(2.2 * bass(r, m, 0.34, 0.9, 0.8)) * 0.5, 37, hits)
+    mix.part("bows", -7, 0, 0.3).chug(plan, "XxxXxxXx", 0.5, 49, 3, 32, 96)
+    mix.chug(plan, "XxxxXxxx", 0.25, 49, 3, 120)
+    # The signals: each lights further down the line than the last, then all of them, then the train.
+    mix.part("signals", -2, 0, 0.6)
+    lamps = (61, 64, 68, 73, 76, 80, 85, 88)
+    for first, gap, count in ((96, 2.0, 4), (104, 1.0, 8), (112, 0.5, 8), (116, 0.25, 8)):
+        for k in range(count):
+            for again in (0, 0.5 * gap):
+                mix.put(bar(hertz(lamps[k]), 1.1, 4.0, 0.3), first + k * gap + again, -0.9 + 1.8 * k / 7, 1.0 if again == 0 else 0.5)
+    mix.part("held", -9, 0, 0.8).chords([p for p in plan if 96 <= p[0] < 128], lambda m, s: choir(r, m, s, 0.8), 49, 4)
+    mix.part("whistle", -3, 0.15, 0.6)
+    for at, secs in ((0, 1.0), (3, 0.35), (30, 0.7), (62, 0.7), (94, 1.0), (123, 0.4), (124.5, 1.9), (158, 0.7), (188, 1.3)):
+        mix.put(whistle(r, secs), at)
+    mix.part("storm", -5, 0, 0.6)
+    for at, side in ((16, -0.8), (48, 0.7), (64, -0.6), (103, 0.8), (128, 0.0), (144, -0.7), (160, 0.7), (176, -0.5)):
+        mix.put(hit_lightning(), at, side)
+    mix.part("cut", -7, 0.2, 0.5)
+    for at in (32, 64, 128, 160):
+        mix.put(crash(r, 1.0), at)
+    mix.put(gong(r, 1.0), 128)
+    mix.roll(30, 2, lambda v: snare(r, v))
+    mix.roll(124, 4, lambda v: snare(r, v))
+    mix.roll(124, 4, lambda v: timpani(r, 37, v, 0.8), 0.5)
+    mix.roll(190, 2, lambda v: snare(r, v))
+    return headroom(mix.master(1.8, -14.6))
+
+
+def nestiph():
+    """E flat minor in nine: three threes, three times over. Each time it is cut down, and each time it comes back up bigger."""
+    mix = Arena(216, 297, 53)
+    r = mix.r
+    cycle = "Ebm|E|Ebm|Abm|B|E|Bb|Bb|Ebm|B|Bb"
+    plan = harmony(mix, "|".join((cycle,) * 3), 9)
+    cycles = (0, 99, 198)
+    dying = """Gb5:3 Eb5:3 Bb4:3 | B4:4.5 Gb4:4.5"""
+    sing = lambda m, s: choir(r, m, s, 1.0)
+    mix.part("cap", 0, 0.15, 0.6).line(NESTIPH, lambda m, s: glass(m, s), 0)
+    mix.line(NESTIPH, lambda m, s: glass(m, s, 0.45), 99, 0.4, up=12)
+    mix.line(NESTIPH, lambda m, s: glass(m, s, 0.45), 198, 0.4, up=12)
+    mix.part("goddess", -1, -0.1, 0.8)
+    mix.put(glide(r, NESTIPH, mix.beat, 0.8), 99)
+    mix.line(NESTIPH, sing, 99, -0.3, 0.6, up=-12)
+    mix.line(dying, sing, 171, 0, 0.7)
+    # The last time round there are three of her, a bar apart, and none will fall alone.
+    mix.part("pods", 0, 0, 0.6)
+    for k, (play, up, side) in enumerate(((sing, 0, -0.5), (lambda m, s: brass(r, m, s, 0.85, 3, True), -12, 0.0),
+                                          (lambda m, s: fiddle(r, m, s), 0, 0.6))):
+        mix.line(NESTIPH, play, 198 + 9 * k, side, up=up)
+    mix.part("breath", -5, -0.3, 0.7).line(NESTIPH, lambda m, s: flute(r, m, s, 0.7, 0.2), 0, up=-12)
+    mix.line(dying, lambda m, s: flute(r, m, s, 0.6, 0.25), 72)
+    mix.line(dying, lambda m, s: reed(r, m, s, 0.6), 270, up=-12)
+    mix.part("roots", -6, 0, 0.5).arp(plan, lambda m: pluck(r, m, 0.6, 0.6, 0.7, 2.2), 51, 5, (0, 1, 2, 2, 3, 4, 4, 3, 2), 1, 0, 72, sway=0.7)
+    for a in (99, 198):
+        mix.arp(plan, lambda m: pluck(r, m, 0.5, 0.7, 0.9, 2.6), 51, 6, (0, 2, 4, 1, 3, 5, 2, 4, 5), 1, a, a + 72, sway=0.8)
+    mix.part("loam", -7, 0, 0.6).chords(plan, lambda m, s: pad(r, m, s, 0.7, 900), 51, 4)
+    mix.part("chapel", -5, 0, 0.7).chords([p for p in plan if 198 <= p[0] < 270], lambda m, s: pipe(m, s * 0.97), 51, 4)
+    mix.chords([p for p in plan if 135 <= p[0] < 171], lambda m, s: strings(r, m, s, 0.8, 0.4), 58, 3)
+    mix.part("ground", -6, 0, 0.2)
+    for a, b in ((0, 72), (99, 171), (198, 270)):
+        mix.roots([p for p in plan if a <= p[0] < b], lambda m: bass(r, m, 0.5, 0.85, 0.3), 39, ((0, 0), (3, 7), (6, 12)))
+    mix.part("pulse", -7, 0, 0.3)
+    mix.drum("X..x..x..", 1, {"X": lambda: heart(1.0), "x": lambda: heart(0.6)}, 0, 72)
+    mix.part("drums", -4, 0, 0.35)
+    mix.drum("X..x..x..", 1, {"X": lambda: war_drum(r, 0.9, 0.7), "x": lambda: skin(r, 88, 0.8)}, 99, 171)
+    mix.drum("X.ox.ox.o", 1, {"X": lambda: war_drum(r, 1.0, 0.8), "x": lambda: war_drum(r, 0.7), "o": lambda: snare(r, 0.6)}, 198, 270)
+    mix.part("bows", -8, 0, 0.35).chug(plan, "XxxXxxXxx", 1, 51, 3, 99, 171)
+    mix.chug(plan, "XxxXxxXxx", 0.5, 51, 3, 198, 270)
+    # Grown back: the same harp notes played backwards, so each swells up out of nothing, three threes rising.
+    mix.part("regrow", -3, 0, 0.7)
+    for a in cycles:
+        for k in range(3):
+            for i, m in enumerate(voicing(chord_at(plan, a + 90), 58 + 7 * k, 3)):
+                x = pluck(r, m, 0.9, 0.9, 0.9, 1.6)[::-1]
+                end = a + 90 + 3 * k + i + 1
+                mix.put(x, end - len(x) / RATE / mix.beat, (-0.6, 0.0, 0.6)[i], 0.7 + 0.15 * k)
+    mix.part("spores", -11, 0, 0.8)
+    for a in cycles:
+        for k in range(3):
+            mix.put(gust(r, 1.6, 1800 + 900 * k, 7000 + 1500 * k), a + 72 + 3 * k, (-0.7, 0.7, 0.0)[k])
+        for k in range(60):
+            mix.put(glass(int(r.choice((87, 90, 94, 99))), 0.1, r.uniform(0.1, 0.5)), a + r.uniform(72, 99), r.uniform(-0.9, 0.9))
+    mix.part("cut", -6, 0, 0.6)
+    for k, a in enumerate(cycles):
+        mix.put(thump(52, 1.4, 4.0, 2.4), a + 72)
+        mix.put(crash(r, 0.6 + 0.2 * k), a, 0.2)
+    mix.put(gong(r, 1.0), 198)
+    mix.part("bells", -8, 0.4, 0.9)
+    for beat in range(0, 297, 27):
+        mix.put(tower_bell(chord(chord_at(plan, beat))[0] + 60, 0.9, 4.0), beat)
+    return headroom(mix.master(2.8, -14.6))
+
+
+def slake():
+    """A flat in ten, 3+2+2+3: the feast. Every course is bigger than the last, until the one too many."""
+    mix = Arena(208, 280, 54)
+    r = mix.r
+    course = "Ab|A|Ab|Dbm|Eb|A|Dbm|Eb7"
+    plan = harmony(mix, "|".join(("Ab|A|Ab|Eb7", course, course, "Ab|A|Ab|Dbm|Eb|A", "A|Eb7")), 10)
+    accordion = lambda m, s: reed(r, m, s, 0.9, False)
+    mix.part("cup", 0, 0.2, 0.4).line(SLAKE, lambda m, s: reed(r, m, s), 40)
+    mix.put(glide(r, SLAKE, mix.beat, 0.6), 40, -0.2, 0.35)
+    mix.part("wine", 0, -0.2, 0.5).line(SLAKE, lambda m, s: fiddle(r, m, s, 0.95), 120)
+    mix.line(SLAKE, lambda m, s: strings(r, m, s, 0.9), 120, -0.5, up=-12)
+    mix.line(SLAKE, lambda m, s: flute(r, m, s, 0.5, 0.15), 120, 0.6, 0.5, up=12)
+    glut = " ".join(SLAKE.split("|")[:6])
+    mix.part("glut", 2, 0, 0.45).brasses(glut, plan, 200, 1.0)
+    mix.line(glut, accordion, 200, 0.5, up=12)
+    mix.line(glut, lambda m, s: strings(r, m, s, 1.0), 200, -0.5, up=12)
+    mix.line(glut, lambda m, s: choir(r, m, s, 1.0), 200, 0.0)
+    feast = [p for p in plan if p[0] < 260]
+    mix.part("harp", -6, 0, 0.45).arp(feast, lambda m: pluck(r, m, 0.5, 0.7, 0.9, 2.6), 56, 6, (0, 2, 4, 1, 3, 2, 4, 3, 5, 4), 1, 0, 200, sway=0.6)
+    mix.arp(feast, lambda m: pluck(r, m, 0.4, 0.8, 1.1, 3.0), 56, 6, (0, 1, 2, 3, 4, 5, 4, 3, 2, 1), 0.5, 200, 260, sway=0.8)
+    mix.part("lute", -7, -0.35, 0.3)
+    for at, _, name in feast[4:]:
+        for b in (3, 5, 8, 9):
+            for k, m in enumerate(voicing(name, 56, 4)):
+                mix.put(pluck(r, m, 0.3, 0.7, 1.15, 5.0), at + b + 0.06 * k)
+    mix.part("hips", -7, 0, 0.2).roots(feast, lambda m: bass(r, m, 0.45, 0.85, 0.35), 37, ((0, 0), (3, 7), (5, 12), (7, 0), (8.5, 7)))
+    hands = {"d": lambda: skin(r, 70, 1.0, 0.55, 0.15), "t": lambda: skin(r, 300, 0.55, 0.16, 0.8), "k": lambda: skin(r, 300, 0.25, 0.12, 0.8)}
+    mix.part("hands", -5, 0.1, 0.25).drum("d.kt.d.d.kdkt.d.tkk.", 0.5, hands, 0, 200)
+    mix.drum("dkktkdkdktdkktkdktkk", 0.5, hands, 200, 260)
+    mix.part("zills", -13, 0.5, 0.35)
+    mix.drum("x..x.x.x..", 1, {"x": lambda: bar(hertz(104), 0.5, 7.0, 0.5)}, 40, 200)
+    mix.drum("x.xx.x.xx.", 0.5, {"x": lambda: bar(hertz(104), 0.4, 9.0, 0.5)}, 200, 260)
+    mix.part("drums", -4, 0, 0.35)
+    mix.drum("X..x.x.X..", 1, {"X": lambda: war_drum(r, 0.9, 0.7), "x": lambda: war_drum(r, 0.55, 0.5)}, 120, 200)
+    mix.drum("X.x.X.X.x.X.X.x.XxXx", 0.5, {"X": lambda: war_drum(r, 1.0, 0.7), "x": lambda: war_drum(r, 0.6, 0.5)}, 200, 260)
+    mix.part("claps", -9, -0.4, 0.3)
+    mix.drum("...x.x.x..", 1, {"x": lambda: clap(r)}, 80, 200)
+    mix.drum("x.x", 0.5, {"x": lambda: clap(r)}, 230, 260)
+    mix.part("arms", -9, 0, 0.5).chords([p for p in plan if 40 <= p[0] < 120], lambda m, s: pad(r, m, s, 0.7, 1100), 56, 3)
+    mix.chords([p for p in plan if 120 <= p[0] < 260], lambda m, s: strings(r, m, s, 0.8, 0.25), 56, 4)
+    mix.part("bows", -7, 0, 0.3).chug(plan, "XxxXxXxXxx", 1, 56, 3, 120, 200)
+    mix.chug(plan, "XxxxxxXxxxXxxxXxxxxx", 0.5, 56, 3, 200, 260)
+    mix.part("cups", -9, 0, 0.8)
+    for k in range(70):
+        beat = 260 * r.uniform() ** 0.6
+        mix.put(glass(int(r.choice((92, 96, 99, 104))), 0.1, r.uniform(0.3, 1)), beat, r.uniform(-0.9, 0.9))
+    mix.part("cut", -7, 0.2, 0.55)
+    for at in (120, 200, 220, 240):
+        mix.put(crash(r, 1.0), at)
+    mix.roll(194, 6, lambda v: snare(r, v), 0.5)
+    mix.roll(250, 10, lambda v: snare(r, v), 0.25)
+    mix.roll(250, 10, lambda v: timpani(r, 44, v, 0.8), 0.5)
+    # Enough. Everything is cut dead; one swallow, one cup set down, and the drummer counts the feast back in.
+    mix.stop(260, 16)
+    mix.part("after", -12, 0, 0.9)
+    mix.put(thump(48, 1.2, 4.0, 2.6), 260)
+    mix.put(bubble(r, 120, 0.3), 264)
+    mix.put(glass(92, 1.0, 0.8), 268, 0.3)
+    mix.part("again", -8, 0.1, 0.4)
+    for beat, f, vel in ((270, 300, 0.4), (272, 300, 0.5), (274, 300, 0.6), (276, 70, 0.7), (277, 300, 0.7), (278, 70, 0.9), (279, 300, 0.8), (279.5, 300, 0.9)):
+        mix.put(skin(r, f, vel, 0.5 if f < 100 else 0.16, 0.6), beat)
+    return headroom(mix.master(1.9, -14.6))
+
+
+def backwards(text):
+    return " ".join(reversed(text.replace("|", " ").split()))
+
+
+def slowed(text, by):
+    return " ".join(f"{name}:{float(beats) * by}" for name, beats in (w.split(":") for w in text.replace("|", " ").split()))
+
+
+def ometus():
+    """B flat phrygian in eleven, 3+3+3+2: the thing behind every Shift. Bars play twice, his three servants' tunes
+    come back backwards and out of time, and nothing is ever said the same way again."""
+    mix = Arena(252, 748, 55)
+    r = mix.r
+    bars = lambda n: 11 * n
+    own, quoted = "Bbm|B|Bbm|Gb|Ebm|B|F|F", "Bbm|Bbm|B|B|Gb|Gb|Ebm|B|F|F"
+    plan = harmony(mix, "|".join(("Bbm|Bbm|B|F", own, own, quoted, quoted, quoted, "Bbm|B|Gb|Ebm|Bbm|B|Gb|B|F|F",
+                                  "Bbm|Gb|B|Bbm|Ebm|B|F|F")), 11)
+    theme = """F4:3 Bb4:3 B4:3 F5:2 | Gb5:6 Eb5:3 B4:2 | Bb4:3 Db5:3 F5:3 Bb5:2 | Bb5:6 Gb5:3 Db5:2 |
+               Eb5:3 Gb5:3 Bb5:3 Db6:2 | B5:6 Gb5:3 Eb5:2 | C6:3 A5:3 F5:3 A5:2 | C6:9 r:2"""
+    vast = "F5:11 | Bb5:11 | B5:11 | F6:11 | Eb6:6 Gb5:5 | B5:6 Eb6:5 | C6:6 A5:5 | F5:9 r:2"
+    hers = backwards(slowed(TERMINA, 2))
+    ometus_in = lambda m, s: brass(r, m, s, 1.0, 3)
+    sing = lambda m, s: choir(r, m, s, 1.0)
+    mix.part("tear", 0, 0, 0.7)
+    for at, up in ((0, -12), (22, 0)):
+        mix.line("F4:3 Bb4:3 B4:3 F5:13", ometus_in, at, -0.2, up=up)
+        mix.line("F4:3 Bb4:3 B4:3 F5:13", sing, at, 0.3, up=up)
+    mix.part("throne", 0, 0, 0.45).brasses(theme, plan, bars(4), 0.95)
+    mix.brasses(theme, plan, bars(12), 1.0)
+    mix.line(theme, lambda m, s: pipe(m, s * 0.97), bars(12), 0.3, up=12)
+    mix.part("host", -1, 0, 0.7)
+    for at in (bars(4), bars(12), bars(50)):
+        mix.line(theme, sing, at, -0.4)
+        mix.line(theme, sing, at, 0.4, up=-12)
+    # Her line, last note first, over her train; then the pods' song dropped a fourth; then the feast, a step up.
+    mix.part("devil", -1, 0.2, 0.45).line(hers, lambda m, s: brass(r, m, s, 0.95, 3), bars(20), up=-3)
+    mix.line(hers, lambda m, s: strings(r, m, s, 1.0), bars(20), -0.4, up=-15)
+    mix.line(" ".join(hers.split()[:20]), lambda m, s: fiddle(r, m, s), bars(20) + 64, 0.4, up=-3)
+    late = NESTIPH + " " + " ".join(NESTIPH.split("|")[:4])
+    mix.part("spore", 0, -0.2, 0.7).line(late, lambda m, s: glass(m, s), bars(30), 0.3, up=-5)
+    mix.put(glide(r, late, mix.beat, 0.8), bars(30), -0.3, 0.7)
+    mix.line(late, lambda m, s: flute(r, m, s, 0.7, 0.2), bars(30) + 11, -0.6, 0.6, up=-5 - 12)
+    spilt = SLAKE + " " + " ".join(SLAKE.split("|")[:3])
+    mix.part("glutton", -1, 0.1, 0.45).line(spilt, lambda m, s: reed(r, m, s, 0.9, False), bars(40), 0.3, up=2)
+    mix.line(spilt, lambda m, s: fiddle(r, m, s, 0.95), bars(40), -0.3, up=2)
+    mix.line(spilt, lambda m, s: brass(r, m, s, 0.8, 3, True), bars(40), 0, 0.8, up=-10)
+    # All three at once, over him.
+    mix.part("chorus", -1, 0, 0.55).line(slowed(TERMINA, 2), lambda m, s: brass(r, m, s, 0.9, 3), bars(50) + 22, 0.5, up=-3)
+    mix.line(NESTIPH, lambda m, s: fiddle(r, m, s), bars(50) + 11, -0.6, up=-5)
+    mix.line(SLAKE, lambda m, s: reed(r, m, s, 0.9, False), bars(50), 0.1, up=2)
+    mix.part("king", 0, 0, 0.45).brasses(theme, plan, bars(50), 0.9, up=-12)
+    mix.part("end", 1, 0, 0.6).brasses(vast, plan, bars(60), 1.0)
+    mix.line(vast, sing, bars(60), -0.4)
+    mix.line(vast, sing, bars(60), 0.4, up=-12)
+    mix.line(vast, lambda m, s: strings(r, m, s, 1.0), bars(60), 0.0, up=12)
+    mix.part("weep", -6, 0, 0.9)
+    for text, at in ((vast, bars(60)), (slowed(backwards("F5:3 Bb5:3 B5:3 F6:2"), 4), bars(16))):
+        mix.put(glide(r, text, mix.beat, 0.8), at, 0.3)
+    steady = [p for p in plan if not bars(20) <= p[0] < bars(50)]
+    mix.part("mass", -8, 0, 0.6).chords(plan, lambda m, s: choir(r, m, s, 0.7), 46, 4)
+    mix.part("organ", -6, 0, 0.7).chords([p for p in steady if p[0] >= bars(4)], lambda m, s: pipe(m, s * 0.97), 46, 4)
+    mix.part("pedal", -6, 0, 0.3).chords(plan, lambda m, s: pipe(m, s * 0.97, 0.9), 34, 1)
+    mix.part("ground", -4, 0, 0.12).roots(steady, lambda m: np.tanh(2.0 * bass(r, m, 0.5, 0.95, 0.7)) * 0.5, 34, ((0, 0), (3, 0), (6, 1), (9, 0)))
+    mix.roots([p for p in plan if bars(20) <= p[0] < bars(50)], lambda m: bass(r, m, 0.4, 0.85, 0.4), 34, ((0, 0), (3, 7), (6, 12), (9, 0)))
+    mix.part("bows", -6, 0, 0.25)
+    for a, b in ((bars(4), bars(20)), (bars(50), bars(68))):
+        mix.chug(plan, "XxxXxxXxxXx", 1, 46, 3, a, b)
+    mix.part("scales", -7, 0, 0.3)
+    for a, b in ((bars(12), bars(20)), (bars(56), bars(68))):
+        mix.arp(plan, lambda m: strings(r, m, 0.09, 1.0, 0.008), 58, 5, (0, 1, 2, 3, 4, 3, 2, 1, 0, 2, 4), 0.5, a, b, sway=0.7)
+    mix.part("drums", -2, 0, 0.35)
+    stride = "X..x..X..x."
+    for a, b in ((bars(4), bars(20)), (bars(50), bars(68))):
+        mix.drum(stride, 1, {"X": lambda: war_drum(r, 1.0, 0.9), "x": lambda: war_drum(r, 0.65, 0.6)}, a, b)
+        mix.drum("......o..o.", 1, {"o": lambda: snare(r, 1.0)}, a, b)
+    for a, b in ((bars(12), bars(20)), (bars(56), bars(68))):
+        mix.drum("X.....", 1, {"X": lambda: kick(1.0)}, a, b)
+    mix.part("engine", -7, 0, 0.3)
+    for k, beat in enumerate(np.arange(bars(20), bars(30), 0.5)):
+        mix.put(shake(r, (1.0, 0.45, 0.65, 0.45)[k % 4], 0.16, 250, 3000)[::-1], beat, 0.3 * (-1) ** k)
+    for beat in (bars(20), bars(25), bars(29)):
+        mix.put(whistle(r, 1.4)[::-1], beat)
+    mix.part("pulse", -7, 0, 0.4)
+    mix.drum("X..x..x..", 1, {"X": lambda: heart(1.0), "x": lambda: heart(0.6)}, bars(30), bars(40))
+    mix.part("table", -7, 0.2, 0.25)
+    hands = {"d": lambda: skin(r, 70, 1.0, 0.55, 0.15), "t": lambda: skin(r, 300, 0.55, 0.16, 0.8), "k": lambda: skin(r, 300, 0.25, 0.12, 0.8)}
+    mix.drum("d.kt.d.d.kdkt.d.tkk.", 0.5, hands, bars(40), bars(50))
+    mix.part("chains", -7, 0, 0.55)
+    for n in range(68):
+        for k in range(5 if n % 4 == 3 else 2):
+            mix.put(plate(r, r.uniform(600, 1100), 0.3, 18), bars(n) + 9 + 0.35 * k, r.uniform(-0.9, 0.9), 0.8 - 0.1 * k)
+    mix.part("rings", -6, 0, 0.9)
+    for n in range(0, 68, 2):
+        mix.put(anvil(r, (233, 277, 349)[n // 2 % 3], 0.8, 2.4), bars(n), (-0.6, 0.6)[n // 2 % 2])
+    mix.part("bell", -6, 0.3, 0.9)
+    for n in range(0, 68, 4):
+        mix.put(tower_bell(chord(chord_at(plan, bars(n)))[0] + 60, 1.0, 5.0), bars(n))
+    mix.part("cut", -5, 0, 0.6)
+    for n in (0, 4, 12, 20, 30, 40, 50, 60):
+        mix.put(gong(r, 1.0), bars(n))
+        mix.put(crash(r, 1.0), bars(n), 0.3)
+        mix.put(timpani(r, 34, 1.0), bars(n), -0.3)
+    # Time running backwards into every new age of the fight, and round to the start of it.
+    mix.part("undo", -3, 0, 0.4)
+    for n in (4, 12, 20, 30, 50, 60, 68):
+        x = crash(r, 1.0)[::-1]
+        mix.put(x, bars(n) - len(x) / RATE / mix.beat)
+    mix.roll(bars(49), 11, lambda v: snare(r, v), 0.5)
+    mix.roll(bars(59), 11, lambda v: timpani(r, 41, v, 0.8), 0.5)
+    mix.roll(bars(67), 11, lambda v: snare(r, v), 0.5)
+    mix.stop(bars(49) + 9, 2)
+    # His move: the same thing twice. Whole stretches are torn back and heard again.
+    for at, size in ((bars(13), 11), (bars(17), 11), (bars(19) + 5.5, 2.75), (bars(19) + 8.25, 2.75), (bars(29), 11),
+                     (bars(39) + 3, 3), (bars(39) + 6, 3), (bars(55), 11)):
+        mix.again(at - size, at, size)
+    return headroom(mix.master(3.2, -14.6))
+
+
+# Noise costs bytes: a little coarser keeps the two busiest near the size of the others.
+termina.quality, slake.quality = 0.45, 0.5
+
+
 THEMES = [gloamhound, rustfang, choirmother, pyrewarden, sepulcher, hollowbishop, ironmaw, weepingcolossus, miredrowned,
-          ashenleviathan, briarlord]
+          ashenleviathan, briarlord, termina, nestiph, slake, ometus]
 
 
 if __name__ == "__main__":
