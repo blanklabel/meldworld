@@ -1433,6 +1433,16 @@ be walked to, nobody stands in a wall, and travelling never leaves you behind a 
 camera sees it. Street lights cast no shadows: four that did made the town unplayable. It is
 always the last of the light there (`world_render::TOWN_HOUR`).
 
+**The open world is drawn the same way** (`DG-78`, [`wild.rs`](client/crates/meld-client/src/wild.rs)).
+`make_wild_ground.py` draws each biome's ground, cliffs and map colour, and the bridges;
+`make_wild_tiles.py` draws what its rocks and plants are cut from. A tile is one world unit (32
+pixels) in both, so nothing is stretched. Rocks are shapes built per biome and obstacle kind
+(`wild::build`): a new one is a function there, and a test holds it to about the width it blocks.
+Grass, flowers and rubble (`wild::floor`, `wild::bends`) come from the biome under each square, never
+grow where a fight is being fought, and cast no shadows. Trees are not in it.
+`MELD_WORLD_FEEL="hour=0.4"` holds a dive at an hour in fair weather; `sky_t` cannot, because the
+server's clock sets the sky.
+
 **Town has ONE menu, and it is a line for each thing.** The list of districts, what you have
 banked, and the few things that need no walk (Delve, Gear, Co-op, Exit) are one slim panel in the
 corner. Click a district or press its number to go there; the one you are in reads as selected.
@@ -1590,6 +1600,11 @@ explicit choice on the menu's **Map** column ("Return to town", enabled only whi
 hold one) — the primary way out of a dive belongs somewhere a player can find, not on a
 key they have to be told about. The deep portal stays an `[E]` world interaction, and
 walking west into the city wedge is still an instant free return (no channel, no item).
+
+**A co-op group outlives its run** (`SOC-1`, `meld_server::game::groups`). The `lobby.*` lobby IS
+the group: starting a run leaves everybody in it, and a dropped connection keeps its seat. So never
+read "in a lobby" as "waiting to start"; ask a member's `place` (town, run or offline). Rules:
+[`behaviors/dungeons.md`](docs/behaviors/dungeons.md), "Co-op groups".
 
 Build your **party of four** on the Join screen (keys 1–4 cycle each slot's class),
 or preset it with `MELD_PARTY=explorer,psyker,resonant,explorer` /

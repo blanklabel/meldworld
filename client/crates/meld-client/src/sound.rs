@@ -229,7 +229,8 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
             }
             ears.lobby = members.len();
         }
-        ServerMsg::LobbyClosed => ears.lobby = 0,
+        ServerMsg::LobbyInvited(_) => sfx.play(Cue::Joined),
+        ServerMsg::LobbyClosed { .. } => ears.lobby = 0,
         ServerMsg::Error { .. } | ServerMsg::VaultNotice { .. } => sfx.play(Cue::UiRefuse),
         _ => {}
     }

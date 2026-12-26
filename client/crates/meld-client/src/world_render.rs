@@ -422,18 +422,6 @@ pub(crate) struct GroundBiome {
     tundra: Handle<Image>,
     #[texture(104)]
     mire: Handle<Image>,
-    /// The SEA's own tiles, so the coast is drawn with the same art the city's water and
-    /// every pond/bog-pool/frozen-pond already uses. It was a pair of hardcoded RGB
-    /// constants in the shader at first — which meant the arena and Last City rendered the
-    /// same sea two different ways, in exactly the two scenes `meld_proto::coast` exists to
-    /// keep from disagreeing. Three, keyed off the fragment's biome, because a tundra shore
-    /// is ice and a mire shore is bog: the same mapping `WorldAssets::water_mats` uses.
-    #[texture(107)]
-    water_clear: Handle<Image>,
-    #[texture(108)]
-    water_bog: Handle<Image>,
-    #[texture(109)]
-    water_ice: Handle<Image>,
     /// SIDE-VIEW rock, one per biome, for the steep parts of the terrain.
     ///
     /// The overworld is a single displaced plane, so a cliff is not a separate mesh — it
@@ -476,8 +464,7 @@ pub(crate) struct GroundBiome {
     cliff_hearth_plains: Handle<Image>,
     #[texture(125)]
     cliff_seraphic_oubliette: Handle<Image>,
-    /// A bridge's DECK — worn flagstone, and its PARAPETS — a rampart wall. Both are ground
-    /// textures the tiling work already shipped; a bridge needs no art of its own.
+    /// A bridge's DECK, and its PARAPETS.
     #[texture(126)]
     bridge_deck: Handle<Image>,
     #[texture(127)]
@@ -942,7 +929,7 @@ pub(crate) struct WorldAssets {
     boss_chars: RwLock<HashMap<String, CharacterFrames>>,
     /// Bespoke HD-2D pixel-art billboards (PixelLab) for world props, keyed by full
     /// prop key: `obstacle_<kind>`, `resource_<kind>`, `connector_<kind>`,
-    /// `item_<name>`, `marker_<name>`. Preferred over the 3D `prop_scenes`/primitives
+    /// `item_<name>`, `marker_<name>`. Preferred over the primitives
     /// where present, so the world matches the hand-drawn sprite style.
     pub(crate) prop_sprites: HashMap<String, Handle<Image>>,
     pub(crate) sprite_quad: Handle<Mesh>,
@@ -1007,10 +994,6 @@ pub(crate) struct WorldAssets {
     /// drawn.
     pub(crate) server: AssetServer,
     pub(crate) monster_pool: Vec<Handle<Image>>,
-    /// Real 3D prop models (Kenney Nature Kit, CC0) keyed by terrain-obstacle kind →
-    /// several `(scene, baked_scale)` variants (picked per-entity by id hash), so the
-    /// world is built from actual geometry instead of flat billboards.
-    pub(crate) prop_scenes: HashMap<String, Vec<(Handle<WorldAsset>, f32)>>,
     /// 3D harvest-node models keyed by resource content id → `(scene, baked_scale)`.
     pub(crate) resource_scenes: HashMap<String, (Handle<WorldAsset>, f32)>,
     /// **What a player-built structure is MADE OF, as kit pieces.** Keyed by structure
@@ -1204,9 +1187,7 @@ pub(crate) fn setup(
     // plane's 0..1 UVs up so each tile is ~3 world units (nearest-sampled → crisp).
     // Per-biome ground textures (green grass in the forest, sand in the desert, …);
     // `hd2d_follow` swaps the material's texture as you cross biomes.
-    // Detailed per-biome ground tiles extracted from the PixelLab Wang tilesets
-    // (seamless "full lower" terrain tile per biome); the `GroundBiome` shader still
-    // applies each biome's colour tint on top.
+    // Drawn by `scripts/make_wild_ground.py`.
     let ground_tex: Vec<Handle<Image>> = [
         "ground/atlas/forest.png",  // Forest
         "ground/atlas/desert.png",  // Desert
@@ -1217,17 +1198,9 @@ pub(crate) fn setup(
     .iter()
     .map(|p| load_tiled(&assets, p))
     .collect();
-    // A bridge's deck and parapets. Existing ground art, tiled the same way — the span needed
-    // no assets of its own, which is why it could ship with the rest of the feature.
-    //
-    // ⚠️ THE DECK IS STONE, NOT A DIRT PATH. It shipped as `tile_path.png` and read as a
-    // brown boardwalk, which is the one thing it is not: a span over open water with stone
-    // parapets is masonry, and the parapets beside it were already `wall_rampart`. The
-    // cobbles are the city's own street tile — the same art Last City's plaza is paved with,
-    // which is exactly the association a causeway to its gate wants.
     let bridge_tex = (
-        load_tiled(&assets, "ground/tile_street.png"),
-        load_tiled(&assets, "ground/wall_rampart.png"),
+        load_tiled(&assets, "ground/atlas/bridge.png"),
+        load_tiled(&assets, "ground/cliff_bridge.png"),
     );
     // The ground is ONE plane wearing a biome-blending shader (`GroundBiome`): it
     // picks the biome from each fragment's world position and cross-fades between
@@ -1251,11 +1224,6 @@ pub(crate) fn setup(
             ashfall: ground_tex[2].clone(),
             tundra: ground_tex[3].clone(),
             mire: ground_tex[4].clone(),
-            // The same three water tiles the pond/bog-pool/frozen-pond props use, so the
-            // arena's coast is drawn with the art the rest of the game's water already is.
-            water_clear: load_tiled(&assets, "ground/water_clear.png"),
-            water_bog: load_tiled(&assets, "ground/water_bog.png"),
-            water_ice: load_tiled(&assets, "ground/water_ice.png"),
             // Side-view rock per biome, tiled like everything else here.
             cliff_forest: load_tiled(&assets, "ground/cliff_forest.png"),
             cliff_desert: load_tiled(&assets, "ground/cliff_desert.png"),
@@ -1354,112 +1322,6 @@ pub(crate) fn setup(
             s,
         )
     };
-    // Terrain-obstacle kind → real 3D model variants (picked per entity by id hash),
-    // so every biome's cover is actual geometry that lights and casts shadow. Water
-    // kinds (pond/lava/…) stay flat pools; hard fallbacks use the boulder mesh.
-    let prop_scenes: HashMap<String, Vec<(Handle<WorldAsset>, f32)>> = [
-        (
-            "tree",
-            vec![
-                sc("tree_default", 3.045),
-                sc("tree_oak", 3.751),
-                sc("tree_detailed", 3.452),
-                sc("tree_fat", 3.651),
-                sc("tree_tall", 3.081),
-                sc("tree_thin", 3.221),
-                sc("tree_pineRoundC", 3.672),
-            ],
-        ),
-        (
-            "boulder",
-            vec![
-                sc("rock_largeA", 7.699),
-                sc("rock_largeC", 6.851),
-                sc("rock_largeD", 4.575),
-                sc("rock_largeE", 8.212),
-                sc("rock_largeF", 5.428),
-                sc("stone_largeA", 7.699),
-            ],
-        ),
-        (
-            "dune",
-            vec![
-                sc("stone_smallFlatA", 9.239),
-                sc("stone_smallFlatB", 9.239),
-                sc("rock_largeA", 7.699),
-            ],
-        ),
-        (
-            "rock_spire",
-            vec![
-                sc("rock_tallB", 3.621),
-                sc("rock_tallF", 4.532),
-                sc("rock_tallH", 4.784),
-                sc("rock_tallJ", 5.806),
-                sc("stone_tallC", 3.832),
-            ],
-        ),
-        ("cactus", vec![sc("cactus_tall", 3.467), sc("cactus_short", 3.189)]),
-        (
-            "cliff",
-            vec![
-                sc("cliff_large_rock", 4.2),
-                sc("cliff_cornerLarge_rock", 4.2),
-                sc("cliff_top_rock", 3.4),
-                sc("cliff_diagonal_rock", 3.4),
-                sc("cliff_waterfall_rock", 4.0),
-                sc("cliff_rock", 2.6),
-                sc("cliff_block_rock", 2.6),
-            ],
-        ),
-        (
-            "cinder_rock",
-            vec![
-                sc("rock_smallA", 5.229),
-                sc("rock_smallB", 5.656),
-                sc("stone_smallC", 7.337),
-            ],
-        ),
-        (
-            "ice_spire",
-            vec![
-                sc("rock_tallD", 3.885),
-                sc("rock_tallH", 4.784),
-                sc("rock_tallJ", 5.806),
-                sc("stone_tallC", 3.832),
-                sc("rock_tallB", 3.621),
-            ],
-        ),
-        (
-            "snow_drift",
-            vec![
-                sc("stone_smallFlatA", 9.239),
-                sc("stone_smallFlatB", 9.239),
-                sc("rock_smallA", 5.229),
-            ],
-        ),
-        (
-            "mire_root",
-            vec![
-                sc("stump_old", 3.752),
-                sc("stump_squareDetailed", 4.5),
-                sc("log_stack", 3.175),
-                sc("log", 4.041),
-            ],
-        ),
-        (
-            "fungal_wall",
-            vec![
-                sc("mushroom_redGroup", 4.791),
-                sc("mushroom_redTall", 5.988),
-                sc("mushroom_tanGroup", 4.791),
-                sc("plant_bushLarge", 5.351),
-            ],
-        ),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v))
-    .collect();
     // Resource content id → 3D harvest-node model (reagents read as plants/fungi,
     // ores as rocks/stones). Kinds from `meld-world::resources_for_biome`.
     let resource_scenes: HashMap<String, (Handle<WorldAsset>, f32)> = [
@@ -1589,7 +1451,6 @@ pub(crate) fn setup(
         }),
         monster_sprites,
         monster_pool,
-        prop_scenes,
         resource_scenes,
         structure_parts: {
             // Kenney CC0 `fantasy-town`, already the kit Last City is built from — and its
@@ -1785,7 +1646,7 @@ pub(crate) fn raise_outdoors(
     mut images: ResMut<Assets<Image>>,
     assets: Res<AssetServer>,
 ) {
-    // A new pool stands nowhere, and `tile_ground_detail` deals cells out only when the
+    // A new pool stands nowhere, and `wild::cover_the_ground` deals cells out only when the
     // ground or the window has changed.
     bump_terrain_epoch();
 
@@ -1941,55 +1802,7 @@ pub(crate) fn raise_outdoors(
 
 
 
-    // ── Cosmetic ground detail (client-only) ────────────────────────────────
-    // Small Kenney nature props (flowers/bushes/mushrooms/pebbles) scattered to
-    // give the ground life the tiled texture can't. Server-authoritative props
-    // are untouched — this is pure decoration, spawned as a fixed pool of entities
-    // that `tile_ground_detail` recycles onto a player-anchored grid, so coverage
-    // is endless with a bounded entity count. Position + type + visibility all
-    // derive from the world cell, so a spot always looks the same (no popping).
-    let detail_scenes: Vec<(Handle<WorldAsset>, f32)> = [
-        ("flower_purpleA", 2.6),
-        ("flower_redA", 2.6),
-        ("plant_bushSmall", 2.2),
-        ("plant_bushLarge", 1.8),
-        ("mushroom_redGroup", 2.4),
-        ("mushroom_tanGroup", 2.4),
-        ("rock_smallA", 2.0),
-        ("rock_smallB", 2.0),
-        ("stone_smallFlatA", 2.2),
-        ("stone_smallC", 1.8),
-    ]
-    .into_iter()
-    .map(|(p, sc)| {
-        (
-            assets.load(GltfAssetLabel::Scene(0).from_asset(format!("models/nature/{p}.glb"))),
-            sc,
-        )
-    })
-    .collect();
-    // **AN INSTANCE KEEPS ITS MODEL FOR LIFE.** The pool used to map each slot to one
-    // world cell and swap the slot's `WorldAssetRoot` to whatever that cell rolled — and a
-    // reassigned root makes Bevy despawn the old GLB hierarchy and instantiate a new one.
-    // Walking crosses a 4-unit cell every second or two, and each crossing re-derived a
-    // whole row of the 17x17 window: dozens of scene instantiations in one frame, which is
-    // exactly the hitch profile measured ("p90 425 ms, worst 3,732 ms"). Now each instance
-    // is spawned ONCE with a fixed model, and `tile_ground_detail` hands cells to free
-    // instances of the model the cell rolled. Moving a transform is free; a scene is not.
-    let variants = detail_scenes.len();
-    let total = ((2 * DETAIL_K + 1) * (2 * DETAIL_K + 1)) as usize;
-    for i in 0..total {
-        let variant = i % variants;
-        commands.spawn((
-            GroundDetail { variant, cell: None, epoch: u64::MAX },
-            WorldAssetRoot(detail_scenes[variant].0.clone()),
-            Transform::default(),
-            Visibility::Hidden,
-        ));
-    }
-    commands.insert_resource(DetailKit { scenes: detail_scenes, _skyline: backdrop });
-
-
+    commands.insert_resource(Skyline { _models: backdrop });
 
     // ── Giant volcanoes (Ashfall biome only) ────────────────────────────────
     // A ring of huge dark cones with glowing lava craters, looming on the horizon
@@ -2064,13 +1877,8 @@ pub(crate) struct Ashfall {
     pub(crate) intensity: f32,
 }
 
-/// Grid cell size (world units) for the cosmetic ground-detail field.
-pub(crate) const DETAIL_CELL: f32 = 4.0;
-/// Half-extent of the detail grid around the focus point: `(2K+1)²` entities.
-pub(crate) const DETAIL_K: i32 = 8;
-
 /// The ground point the camera is aimed at (where its view ray meets y=0) — the
-/// centre of the visible play area. Both the detail grid and the motes anchor here
+/// centre of the visible play area. Both the ground cover and the motes anchor here
 /// rather than to the camera itself, which sits well behind/above the play area.
 pub(crate) fn ground_focus(cam: &Transform) -> Vec3 {
     let fwd = Vec3::from(cam.forward());
@@ -2082,18 +1890,16 @@ pub(crate) fn ground_focus(cam: &Transform) -> Vec3 {
     }
 }
 
-/// Loaded small nature props for the cosmetic ground-detail field: `(scene, base_scale)`.
+/// Held so a delve, which clears every rock wearing them, does not unload the models.
 #[derive(Resource)]
-pub(crate) struct DetailKit {
-    scenes: Vec<(Handle<WorldAsset>, f32)>,
-    /// Held so a delve, which clears every rock wearing them, does not unload the models.
-    _skyline: Vec<Handle<WorldAsset>>,
+pub(crate) struct Skyline {
+    _models: Vec<Handle<WorldAsset>>,
 }
 
 /// **THE TERRAIN EPOCH** — bumped whenever anything [`terrain_height`] reads changes.
 ///
 /// ⚠️ **GROUND DETAIL IS GROUNDED ONCE PER CELL, AND TERRAIN ARRIVES LATER THAN THE DETAIL
-/// STANDING ON IT.** `tile_ground_detail` re-derives a slot only when its world CELL
+/// STANDING ON IT.** `wild::cover_the_ground` re-derives a slot only when its world CELL
 /// changes, and the height is computed inside that branch — so a mushroom placed before its
 /// section's peaks, ranges, bridges or coastline arrived keeps the height it was given, for
 /// as long as the player stays in the same cell. A Shift is the same story from the other
@@ -2119,31 +1925,6 @@ fn bump_terrain_epoch() {
 pub(crate) fn terrain_epoch() -> u64 {
     TERRAIN_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
 }
-
-/// One recyclable cosmetic ground-detail prop. `slot` is its fixed offset (in cells)
-/// from the player's current cell; `last` is the world cell it currently shows, so a
-/// prop only re-derives (and swaps scene) when it actually moves to a new cell.
-#[derive(Component)]
-#[require(Outdoors)]
-pub(crate) struct GroundDetail {
-    /// Which model this instance IS, for life — an index into `DetailKit::scenes`.
-    variant: usize,
-    /// The world cell it is standing in, or `None` while it is parked (hidden, free).
-    cell: Option<IVec2>,
-    /// The epoch this instance's height was computed against. Differing from
-    /// [`terrain_epoch`] means the ground moved under it and it must be re-derived.
-    epoch: u64,
-}
-
-impl GroundDetail {
-    /// A prop with no cell assigned — enough for tests that only care that the pool
-    /// can be hidden.
-    #[cfg(test)]
-    pub(crate) fn for_test() -> Self {
-        Self { variant: 0, cell: None, epoch: u64::MAX }
-    }
-}
-
 
 /// Deterministic hash of a world cell → 64 bits of stable per-cell randomness.
 /// **WHERE DOES A 3.7-SECOND FRAME GO?** Reported from play as "the overworld chugs", and this
@@ -2300,7 +2081,6 @@ pub(crate) fn sway_amp(kind: &str) -> Option<f32> {
         "amber_tree" => Some(0.14),
         "mire_tree" => Some(0.10),
         "snow_tree" => Some(0.05),
-        "fungal_wall" => Some(0.15),
         // A cactus is a water tank on a stalk. It moves, barely, and that contrast is worth
         // keeping — a desert where nothing stirs reads as a painting.
         "cactus" => Some(0.05),
@@ -2422,16 +2202,13 @@ pub(crate) fn drift_clouds(
 /// Recycle the cosmetic ground-detail pool onto a grid centred on the player. Each
 /// prop maps its fixed `slot` to the world cell `player_cell + slot`; position, type,
 /// scale, yaw and visibility all derive deterministically from that cell, so a given
-/// spot always looks identical and props never appear to slide or flicker — they only
-/// re-derive (at the grid's edge, off-screen) as new cells scroll in.
-#[allow(clippy::type_complexity)]
 /// Is this world point OPEN SEA, and therefore no place for scenery?
 ///
 /// **Both scatter systems place by world position and neither asked.** So mushrooms, grass
 /// tufts and bushes were strewn across the ocean — a whole meadow floating on open water,
 /// which is the first thing anyone notices about the coast.
 ///
-/// One predicate, both call sites ([`tile_ground_detail`] and
+/// One predicate, both call sites ([`crate::wild::cover_the_ground`] and
 /// [`crate::ambient::update_ambient_scatter`]), because two copies of "where is the water"
 /// is the exact drift that has bitten this repo repeatedly — the wall-collision line that
 /// went into one mover and not the other, the maze density written twice, and `is_water_kind`
@@ -2486,112 +2263,6 @@ pub(crate) fn nothing_grows_here(
             meld_proto::coast::city_sea_depth(wx, wz) > 0.0
         }
         _ => false,
-    }
-}
-
-pub(crate) fn tile_ground_detail(
-    cam_q: Query<&Transform, With<Camera3d>>,
-    kit: Option<Res<DetailKit>>,
-    state: Res<State<Screen>>,
-    frame: Res<crate::WorldFrame>,
-    mut q: Query<(&mut GroundDetail, &mut Transform, &mut Visibility), Without<Camera3d>>,
-    mut last: Local<Option<(IVec2, u64, bool)>>,
-) {
-    let _t = Spike::new("tile_ground_detail");
-
-    let (Ok(cam), Some(kit)) = (cam_q.single(), kit) else { return };
-    let focus = ground_focus(cam);
-    let cc = IVec2::new(
-        (focus.x / DETAIL_CELL).floor() as i32,
-        (focus.z / DETAIL_CELL).floor() as i32,
-    );
-    // The height field's version, so a prop re-derives when the ground under it changes as
-    // well as when the player walks the window onto new cells.
-    let epoch = terrain_epoch();
-    let paved = *state.get() == Screen::City;
-    if *last == Some((cc, epoch, paved)) {
-        return; // same window, same ground — nothing to hand out or take back
-    }
-    *last = Some((cc, epoch, paved));
-
-    // What the window wants: every cell in it that rolls a prop, with the model it rolled
-    // and where it stands. Position, model, yaw and scale all derive from the cell, so a
-    // spot always looks identical however the instances behind it are dealt.
-    let variants = kit.scenes.len().max(1);
-    let mut wanted: Vec<(IVec2, usize, Vec3, f32, f32)> = Vec::new();
-    for gz in -DETAIL_K..=DETAIL_K {
-        for gx in -DETAIL_K..=DETAIL_K {
-            let cell = cc + IVec2::new(gx, gz);
-            let h = detail_hash(cell);
-            if paved {
-                continue;
-            }
-            // Density gate: only ~45% of cells carry detail, so it scatters instead of
-            // reading as a rigid grid.
-            if (h & 0xff) as f32 / 255.0 > 0.45 {
-                continue;
-            }
-            let variant = ((h >> 8) as usize) % variants;
-            let base = kit.scenes[variant].1;
-            let jx = ((h >> 16) & 0xffff) as f32 / 65535.0;
-            let jz = ((h >> 32) & 0xffff) as f32 / 65535.0;
-            let yaw = ((h >> 24) & 0xff) as f32 / 255.0 * std::f32::consts::TAU;
-            let sc = base * (0.7 + ((h >> 48) & 0xff) as f32 / 255.0 * 0.7);
-            let (wx, wz) = ((cell.x as f32 + jx) * DETAIL_CELL, (cell.y as f32 + jz) * DETAIL_CELL);
-            // Nothing grows on the sea.
-            if nothing_grows_here(&frame, state.get(), wx, wz) {
-                continue;
-            }
-            // Height comes from `terrain_height`, which applies the `terrain_amp` flatten
-            // AND the sea dip itself — a prop on a beach has to ride the ramp down, and a
-            // prop on the City's flat plaza has to stay level. Multiplying by an amp out
-            // here (which this used to do) cannot express both.
-            wanted.push((cell, variant, Vec3::new(wx, terrain_height(wx, wz), wz), yaw, sc));
-        }
-    }
-    // Take back every instance whose cell left the window (or whose ground moved), keep
-    // the ones still standing where they should, then deal the newly wanted cells to
-    // parked instances of the right model. An instance never changes model, so nothing
-    // here instantiates a scene.
-    let mut still: Vec<bool> = vec![false; wanted.len()];
-    for (mut d, _, mut vis) in &mut q {
-        let Some(cell) = d.cell else { continue };
-        let keep = d.epoch == epoch
-            && wanted.iter().position(|w| w.0 == cell && w.1 == d.variant).map(|i| {
-                still[i] = true;
-            })
-            .is_some();
-        if !keep {
-            d.cell = None;
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
-            }
-        }
-    }
-    let mut free_pos = 0usize;
-    let mut instances: Vec<(Mut<GroundDetail>, Mut<Transform>, Mut<Visibility>)> =
-        q.iter_mut().filter(|(d, _, _)| d.cell.is_none()).collect();
-    for (i, w) in wanted.iter().enumerate() {
-        if still[i] {
-            continue;
-        }
-        // The first parked instance of this model. Linear, over a pool of a few hundred.
-        let Some(k) = instances[free_pos..]
-            .iter()
-            .position(|(d, _, _)| d.variant == w.1)
-            .map(|k| k + free_pos)
-        else {
-            continue; // the pool ran out of this model — that cell stays bare this pass
-        };
-        instances.swap(free_pos, k);
-        let (d, tf, vis) = &mut instances[free_pos];
-        free_pos += 1;
-        d.cell = Some(w.0);
-        d.epoch = epoch;
-        tf.translation = w.2;
-        tf.rotation = Quat::from_rotation_y(w.3);
-        tf.scale = Vec3::splat(w.4);
-        **vis = Visibility::Inherited;
     }
 }
 
@@ -3224,13 +2895,10 @@ pub(crate) fn title_case(s: &str) -> String {
 /// A const rather than a literal inside `setup`, because the menus reach for the same
 /// sprites (`icons`) and a name that only exists at the call site cannot be checked — a
 /// menu asking for art nobody loads draws a hole where the icon should be.
-pub(crate) const PROP_KEYS: [&str; 93] = [
+pub(crate) const PROP_KEYS: [&str; 79] = [
     "obstacle_tree", "obstacle_tree_pine", "obstacle_tree_birch", "obstacle_tree_dead",
     "obstacle_tree_willow", "obstacle_tree_bushy",
-    "obstacle_boulder", "obstacle_pond", "obstacle_dune",
-    "obstacle_rock_spire", "obstacle_cactus", "obstacle_cliff", "obstacle_lava",
-    "obstacle_cinder_rock", "obstacle_ice_spire", "obstacle_frozen_pond",
-    "obstacle_snow_drift", "obstacle_bog_pool", "obstacle_mire_root", "obstacle_fungal_wall",
+    "obstacle_pond", "obstacle_frozen_pond", "obstacle_bog_pool", "obstacle_cactus",
     // A WOOD IS THE BIOME IT GROWS IN. One `tree` kind drawn from one pool put the same
     // five trees in a swamp, a tundra and an autumn wood — so the thing you walk through,
     // which is most of what a biome LOOKS like, was the one part that never changed.
@@ -3241,9 +2909,6 @@ pub(crate) const PROP_KEYS: [&str; 93] = [
     "obstacle_mire_tree_4",
     "obstacle_snow_tree_1", "obstacle_snow_tree_2", "obstacle_snow_tree_3",
     "obstacle_snow_tree_4",
-    // The boulder had exactly one rock. Four now, so a scree slope stops being one stone
-    // stamped forty times.
-    "obstacle_boulder_1", "obstacle_boulder_2", "obstacle_boulder_3", "obstacle_boulder_4",
     "resource_bloom_herb", "resource_heartoak_bark", "resource_sun_salts",
     "resource_dune_iron", "resource_ember_ash", "resource_cinder_ore",
     "resource_frost_lichen", "resource_rime_ore", "resource_bog_myrrh", "resource_peat_iron",
@@ -4154,6 +3819,9 @@ pub(crate) fn advance_sky(
     // client eases the trees into a gust is a look, not a fact, and belongs on
     // `WorldFeel` with the rest of the look.
     if sky.advance_world(dt) {
+        if feel.hour >= 0.0 {
+            (sky.t, sky.weather) = (feel.hour, 0.0);
+        }
         return;
     }
     sky.t = (sky.t + dt / feel.day_len.max(1.0)).fract();
@@ -4936,7 +4604,7 @@ mod ground_uniform_tests {
         // source that does the reading.
         let full = include_str!("world_render.rs");
         // Anchored on THIS module by name, not on `#[cfg(test)]` — that attribute also sits
-        // on `GroundDetail::for_test` a thousand lines earlier, and cutting there silently
+        // on another test's helper a thousand lines earlier, and cutting there silently
         // hid every real cut from the scan. The count assertion below is what caught that.
         let src = &full[..full.find("mod ground_uniform_tests").unwrap_or(full.len())];
         let lines: Vec<&str> = src.lines().collect();
@@ -4980,7 +4648,7 @@ mod ground_uniform_tests {
 
     /// **EVERY TERRAIN SETTER MUST INVALIDATE THE SCENERY STANDING ON IT.**
     ///
-    /// `tile_ground_detail` grounds a slot once per world CELL, so anything that moves the
+    /// `wild::cover_the_ground` grounds a slot once per world CELL, so anything that moves the
     /// height field after the fact leaves scenery at the old height — mushrooms on open
     /// water, props sunk into a range. The epoch is what re-derives them, and it only works
     /// if every setter feeding `terrain_height` bumps it.
@@ -5207,14 +4875,14 @@ mod ground_uniform_tests {
     /// Fog is the only thing that hides where the world stops being furnished, and it can
     /// only hide what it reaches. Measured: obstacles and creatures arrive through the
     /// snapshot's interest cull at `interest_radius_chunks x chunk_size` = **128 units**,
-    /// the client-side ground detail reaches **32** (`DETAIL_K` x `DETAIL_CELL`), and
+    /// the client-side ground detail reaches `wild::REACH`, and
     /// `Look::fog_start` is **200** — so a 72-unit band of bare, fully-lit ground sits
     /// between the last tree and the first wisp of haze, and pulling the camera back walks
     /// you straight into it. Reported as "the camera can zoom out further than trees/water
     /// are populated".
     ///
     /// This does not fix the look — closing the gap properly wants a client-side FAR-FIELD
-    /// scatter (the same hashed, recycled trick `tile_ground_detail` already uses, at a
+    /// scatter (the same hashed, recycled trick `wild::cover_the_ground` already uses, at a
     /// coarser cell and a bigger ring, so the distance costs nothing on the wire) rather than
     /// a bigger interest radius, which buys the same pixels with bandwidth on every tick. It
     /// holds the RELATIONSHIP, so whichever way that is closed, the two numbers cannot drift
@@ -5234,7 +4902,7 @@ mod ground_uniform_tests {
             look.fog_start
         );
         // …and the detail ring has to reach the fog too, or the near field thins out first.
-        let detail = DETAIL_K as f32 * DETAIL_CELL;
+        let detail = crate::wild::REACH;
         assert!(
             detail >= look.fog_start * 0.5,
             "ground detail reaches {detail} against a fog that starts at {}",
@@ -5911,7 +5579,7 @@ mod node_art_tests {
                 }
             } else {
                 assert!(
-                    dir.join(format!("obstacle_{kind}.png")).is_file(),
+                    crate::wild::stands(kind) || dir.join(format!("obstacle_{kind}.png")).is_file(),
                     "{kind} has no obstacle_{kind}.png — it would spawn nothing"
                 );
             }
@@ -6109,7 +5777,6 @@ mod weather_tests {
         for (kind, sprite) in [
             ("tree", "obstacle_tree_pine"),
             ("cactus", "obstacle_cactus"),
-            ("fungal_wall", "obstacle_fungal_wall"),
         ] {
             assert!(sway_amp(kind).is_some(), "{kind} should sway");
             assert!(
@@ -6371,12 +6038,12 @@ mod delve_floor_tests {
             .init_asset::<StandardMaterial>()
             .init_asset::<WorldAsset>()
             .init_resource::<DungeonSceneRes>()
-            .add_systems(Startup, (raise_outdoors, crate::ambient::setup_ambient))
+            .add_systems(Startup, (raise_outdoors, (crate::wild::setup, (crate::wild::sow, crate::ambient::setup_ambient)).chain()))
             .add_systems(
                 Update,
                 (
                     clear_outdoors.run_if(not(above_ground)),
-                    (raise_outdoors, crate::ambient::setup_ambient)
+                    (raise_outdoors, crate::wild::sow, crate::ambient::setup_ambient)
                         .run_if(outdoors_missing),
                 ),
             );

@@ -2380,9 +2380,10 @@ pub mod onboarding {
 
 // -------------------------------------------------------------------- lobby ---
 
-/// Pre-maze co-op lobby: create/join a party by code, ready up, and the host
-/// starts a shared dive (everyone lands in one instance). Solo play skips this
-/// entirely via `run.enter_maze { solo: true }`.
+/// A co-op group (SOC-1): up to four players who form up by code or by invitation, ready
+/// up, and go down together. It outlives the dive: `lobby.start` empties nobody out of it,
+/// so the same group is there when its members come home. Solo play skips this entirely
+/// via `run.enter_maze { solo: true }`.
 pub mod lobby {
     use super::*;
 
@@ -2426,9 +2427,40 @@ pub mod lobby {
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct Ready {
         pub ready: bool,
+        /// The heroes the caller is bringing now. Absent keeps the ones they joined with:
+        /// a group outlives its dives, and a party is mustered again between them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub party: Option<Vec<CharacterClass>>,
     }
     impl Message for Ready {
         const TYPE: &'static str = "lobby.ready";
+    }
+
+    /// C2S — ask an online player into the caller's group, by name. Any member may.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Invite {
+        pub username: String,
+    }
+    impl Message for Invite {
+        const TYPE: &'static str = "lobby.invite";
+    }
+
+    /// C2S — turn an invitation down. Accepting one is `lobby.join` with its code.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Decline {
+        pub code: String,
+    }
+    impl Message for Decline {
+        const TYPE: &'static str = "lobby.decline";
+    }
+
+    /// C2S — host only: put a member out of the group. A run they are on goes on.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Kick {
+        pub player_id: Id,
+    }
+    impl Message for Kick {
+        const TYPE: &'static str = "lobby.kick";
     }
 
     /// C2S — leave the current lobby.
@@ -2438,11 +2470,24 @@ pub mod lobby {
         const TYPE: &'static str = "lobby.leave";
     }
 
-    /// C2S — host only: launch the dive with all (ready) members.
+    /// C2S — host only: launch the dive with every member who is online. All of them have
+    /// to be in town and ready.
     #[derive(Debug, Clone, Default, Serialize, Deserialize)]
     pub struct Start {}
     impl Message for Start {
         const TYPE: &'static str = "lobby.start";
+    }
+
+    /// Where a member of a group is.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Place {
+        #[default]
+        Town,
+        /// On a run, with the group or without it.
+        Run,
+        /// Disconnected. Their seat is kept while anybody else in the group is online.
+        Offline,
     }
 
     /// One member in a lobby (S2C view).
@@ -2452,6 +2497,8 @@ pub mod lobby {
         pub username: String,
         pub party: Vec<CharacterClass>,
         pub ready: bool,
+        #[serde(default)]
+        pub place: Place,
     }
 
     /// S2C — authoritative lobby state, broadcast to all members on any change.
@@ -2468,17 +2515,55 @@ pub mod lobby {
         /// The group is going down a delve (DG-12) rather than into the world.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub dungeon_mode: bool,
-        /// Which delve, when the host named one (DG-21).
+        /// Which delve: the one the host named, or the one the host's account is steered to
+        /// (DG-21).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub delve: Option<String>,
+        /// Names of players who have been asked and have not answered.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub invited: Vec<String>,
     }
     impl Message for State {
         const TYPE: &'static str = "lobby.state";
     }
 
-    /// S2C — the lobby was disbanded (host left / everyone gone).
+    /// S2C — somebody wants the recipient in their group.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Invited {
+        pub code: String,
+        /// Who asked, by name.
+        pub from: String,
+        /// Everybody in the group already, by name.
+        pub members: Vec<String>,
+    }
+    impl Message for Invited {
+        const TYPE: &'static str = "lobby.invited";
+    }
+
+    /// S2C — an invitation no longer stands: the group is gone or has no seat left.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Uninvited {
+        pub code: String,
+    }
+    impl Message for Uninvited {
+        const TYPE: &'static str = "lobby.uninvited";
+    }
+
+    /// S2C, to the whole group — somebody turned its invitation down.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Declined {
+        pub username: String,
+    }
+    impl Message for Declined {
+        const TYPE: &'static str = "lobby.declined";
+    }
+
+    /// S2C — the recipient is no longer in the group: they left, or the host put them out.
     #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-    pub struct Closed {}
+    pub struct Closed {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub kicked: bool,
+    }
     impl Message for Closed {
         const TYPE: &'static str = "lobby.closed";
     }

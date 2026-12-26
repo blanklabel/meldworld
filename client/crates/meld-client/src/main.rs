@@ -87,6 +87,7 @@ mod hands; // `MELD_SHOT_CHANNEL`: press, type and look from a file, for testing
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
+mod group; // the co-op group between dives: its card in town, invitations
 mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
@@ -98,6 +99,7 @@ mod turn_preview; // what the blow being aimed, and the ones being wound up, wil
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
 mod warm; // a delve's pipelines, built at launch instead of on first sight
+mod wild; // the rocks, roots, grass and flowers of the open world
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
 mod weather_fx; // rain, snow, ashfall and fireflies as GPU particles sized to the view
 mod world_fx; // the world's own big moments as particles: the Shift's debris
@@ -542,7 +544,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), world_render::raise_outdoors, (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -565,7 +567,8 @@ fn main() {
                 world_render::anchor_sky_dome,
                 (
                     drift_clouds,
-                    tile_ground_detail,
+                    wild::cover_the_ground,
+                    wild::raise,
                     drive_ashfall,
                     anchor_backdrop,
                     anchor_sky_fx,
@@ -671,6 +674,16 @@ fn main() {
                 .run_if(in_state(Screen::City)),
         )
         .add_systems(Update, city::stroll_city_folk.run_if(in_state(Screen::City)))
+        .add_systems(
+            Update,
+            (group::render_group_card, group::answer_an_invitation, group::group_card_click)
+                .run_if(in_state(Screen::City)),
+        )
+        .add_systems(
+            Update,
+            group::bring_who_was_mustered
+                .run_if(|at: Res<State<Screen>>| matches!(at.get(), Screen::City | Screen::Lobby)),
+        )
         .add_systems(
             Update,
             city::send_a_new_account_down_the_first_delve.run_if(in_state(Screen::City)),
@@ -874,9 +887,9 @@ fn main() {
             Update,
             (
                 world_render::clear_outdoors.run_if(not(world_render::above_ground)),
-                (world_render::raise_outdoors, ambient::setup_ambient, minimap::lay_tiles)
+                (world_render::raise_outdoors, wild::sow, ambient::setup_ambient, minimap::lay_tiles)
                     .run_if(world_render::outdoors_missing)
-                    .before(tile_ground_detail),
+                    .before(wild::cover_the_ground),
             ),
         )
         .add_systems(
@@ -1394,8 +1407,16 @@ struct LobbyData {
     in_lobby: bool,
     code: String,
     host: String,
-    /// (player_id, username, ready)
-    members: Vec<(String, String, bool)>,
+    members: Vec<net::GroupMember>,
+    /// Asked by this group and not answered yet, by name.
+    invited: Vec<String>,
+    /// Groups asking for this player, oldest first.
+    invitations: Vec<net::Invitation>,
+    /// The name being typed on the invite line, and whether the keyboard is on it.
+    invite_input: String,
+    naming: bool,
+    /// News about the group that was nobody's refusal, and when it came.
+    news: Option<(String, f64)>,
     /// The code being typed on the join line (before joining).
     code_input: String,
     /// **SC-3 — the world being named on the create line**, digits only (a world's

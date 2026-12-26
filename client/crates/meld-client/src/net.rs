@@ -21,6 +21,7 @@ use meld_proto::realtime::{
     world as ww, Message as _,
 };
 use meld_proto::RawEnvelope;
+pub use meld_proto::realtime::lobby::Place;
 use serde_json::{json, Value};
 
 pub const GUEST_PASSWORD: &str = "meld-guest-password";
@@ -119,7 +120,11 @@ pub enum ClientCmd {
     /// Co-op lobby.
     LobbyCreate { party: Vec<String>, seed: Option<u64>, dungeon_mode: bool, delve: Option<String> },
     LobbyJoin { code: String, party: Vec<String> },
-    LobbyReady { ready: bool },
+    /// `party` is who is being brought, when that has changed since joining.
+    LobbyReady { ready: bool, party: Option<Vec<String>> },
+    LobbyInvite { username: String },
+    LobbyDecline { code: String },
+    LobbyKick { player_id: String },
     LobbyStart,
     LobbyLeave,
     /// Dismiss the town welcome tour (finished OR skipped) — persisted per-account.
@@ -734,6 +739,23 @@ impl HeroLine {
 type InvPayload = (i64, Vec<(String, i32)>, Vec<GearLine>, Vec<(String, i32)>);
 type ProgPayload = (Vec<SkillLine>, Vec<String>);
 
+/// One player in the caller's co-op group.
+#[derive(Debug, Clone, PartialEq, Hash)]
+pub struct GroupMember {
+    pub id: String,
+    pub name: String,
+    pub ready: bool,
+    pub place: Place,
+}
+
+/// Somebody else's group, asking for this player.
+#[derive(Debug, Clone, PartialEq, Hash)]
+pub struct Invitation {
+    pub code: String,
+    pub from: String,
+    pub members: Vec<String>,
+}
+
 /// Events emitted from the network layer up to Bevy.
 pub enum ServerMsg {
     Connected { player_id: String },
@@ -1076,11 +1098,13 @@ pub enum ServerMsg {
         skills: Vec<SkillLine>,
         classes: Vec<String>,
     },
-    /// Co-op lobby state — members are (player_id, username, ready).
+    /// The co-op group the caller is in (SOC-1).
     LobbyState {
         code: String,
         host: String,
-        members: Vec<(String, String, bool)>,
+        members: Vec<GroupMember>,
+        /// Asked and not answered yet, by name.
+        invited: Vec<String>,
         /// SC-3 — the world this group is forming up to enter, as the SERVER reports it.
         /// `None` means the seed is not decided yet and `lobby.start` will roll one.
         seed: Option<u64>,
@@ -1093,8 +1117,12 @@ pub enum ServerMsg {
     SkyTick {
         tick: u64,
     },
-    /// The lobby was disbanded / this player left it.
-    LobbyClosed,
+    /// Somebody wants this player in their group.
+    LobbyInvited(Invitation),
+    LobbyUninvited { code: String },
+    LobbyDeclined { username: String },
+    /// This player is out of the group: they left, or its leader put them out.
+    LobbyClosed { kicked: bool },
     Disconnected,
 }
 
@@ -2598,8 +2626,15 @@ impl Inner {
             ClientCmd::LobbyJoin { code, party } => {
                 self.send_env(wl::Join::TYPE, json!({ "code": code, "party": party }))
             }
-            ClientCmd::LobbyReady { ready } => {
-                self.send_env(wl::Ready::TYPE, json!({ "ready": ready }))
+            ClientCmd::LobbyReady { ready, party } => {
+                self.send_env(wl::Ready::TYPE, json!({ "ready": ready, "party": party }))
+            }
+            ClientCmd::LobbyInvite { username } => {
+                self.send_env(wl::Invite::TYPE, json!({ "username": username }))
+            }
+            ClientCmd::LobbyDecline { code } => self.send_env(wl::Decline::TYPE, json!({ "code": code })),
+            ClientCmd::LobbyKick { player_id } => {
+                self.send_env(wl::Kick::TYPE, json!({ "player_id": player_id }))
             }
             ClientCmd::LobbyStart => self.send_env(wl::Start::TYPE, json!({})),
             ClientCmd::LobbyLeave => self.send_env(wl::Leave::TYPE, json!({})),
@@ -3453,11 +3488,12 @@ impl Inner {
                     .map(|arr| {
                         arr.iter()
                             .map(|m| {
-                                (
-                                    m["player_id"].as_str().unwrap_or("").to_string(),
-                                    m["username"].as_str().unwrap_or("").to_string(),
-                                    m["ready"].as_bool().unwrap_or(false),
-                                )
+                                GroupMember {
+                                    id: m["player_id"].as_str().unwrap_or("").to_string(),
+                                    name: m["username"].as_str().unwrap_or("").to_string(),
+                                    ready: m["ready"].as_bool().unwrap_or(false),
+                                    place: serde_json::from_value(m["place"].clone()).unwrap_or_default(),
+                                }
                             })
                             .collect()
                     })
@@ -3466,6 +3502,7 @@ impl Inner {
                     code: raw.payload["code"].as_str().unwrap_or("").to_string(),
                     host: raw.payload["host_player_id"].as_str().unwrap_or("").to_string(),
                     members,
+                    invited: serde_json::from_value(raw.payload["invited"].clone()).unwrap_or_default(),
                     seed: raw.payload["seed"].as_u64(),
                     dungeon_mode: raw.payload["dungeon_mode"].as_bool().unwrap_or(false),
                     delve: raw.payload["delve"].as_str().map(String::from),
@@ -3477,7 +3514,28 @@ impl Inner {
                     self.out.push_back(ServerMsg::SkyTick { tick });
                 }
             }
-            "lobby.closed" => self.out.push_back(ServerMsg::LobbyClosed),
+            "lobby.closed" => self.out.push_back(ServerMsg::LobbyClosed {
+                kicked: raw.payload["kicked"].as_bool().unwrap_or(false),
+            }),
+            "lobby.invited" => {
+                if let Ok(i) = serde_json::from_value::<wl::Invited>(raw.payload) {
+                    self.out.push_back(ServerMsg::LobbyInvited(Invitation {
+                        code: i.code,
+                        from: i.from,
+                        members: i.members,
+                    }));
+                }
+            }
+            "lobby.uninvited" => {
+                if let Ok(u) = serde_json::from_value::<wl::Uninvited>(raw.payload) {
+                    self.out.push_back(ServerMsg::LobbyUninvited { code: u.code });
+                }
+            }
+            "lobby.declined" => {
+                if let Ok(d) = serde_json::from_value::<wl::Declined>(raw.payload) {
+                    self.out.push_back(ServerMsg::LobbyDeclined { username: d.username });
+                }
+            }
             "world.snapshot" => {
                 if let Ok(s) = serde_json::from_value::<wm::Snapshot>(raw.payload) {
                     self.on_snapshot(s);

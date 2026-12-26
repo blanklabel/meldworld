@@ -6144,11 +6144,13 @@ impl Arena {
             if !mount_gatekeeper {
                 continue;
             }
+            // Nothing lives in the last biome, so there is nobody to stand here.
+            let Some(kind) = kinds.first() else { continue };
             let gk_pos = Position::new(bd, path_y_at(&self.corridor_path, bd));
             let gidx = self.monsters.len();
             let gseed = section_seed(self.seed_base, i) ^ (0x6A7E_0000_0000_0000 | bd as u64);
             self.monsters
-                .push(MonsterSpawn::build(balance, format!("mob-{gidx}"), kinds[0], gk_pos, gseed));
+                .push(MonsterSpawn::build(balance, format!("mob-{gidx}"), kind, gk_pos, gseed));
             self.monsters[gidx].area_min_x = start_x;
             self.monsters[gidx].area_max_x = end_x;
             self.monsters[gidx].promote(
@@ -11774,6 +11776,16 @@ mod tests {
             }
         }
         assert!(feuds > 0, "the rosters no longer mix enemies, so this holds nothing");
+    }
+
+    #[test]
+    fn a_gate_into_a_biome_where_nothing_lives_has_nobody_in_it() {
+        let b = Balance::load_default().unwrap();
+        let mut a = Arena::generate_with(&b, 7, false, Some("seraphic_oubliette"));
+        while a.cursor < 520.0 {
+            a.ensure_frontier(&b, 520.0);
+        }
+        assert!(a.monsters.is_empty(), "{:?}", a.monsters.iter().map(|m| &m.monster_kind).collect::<Vec<_>>());
     }
 
     #[test]

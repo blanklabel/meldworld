@@ -229,6 +229,13 @@ The game ships first as **dungeon mode**: a run is an expedition down a delve's 
   - On login the client goes straight down it instead of stopping in town. This happens once per launch; a player who comes home part-way is left in town, to field the Hunter they just earned, for instance.
   - The server sends every dungeon-mode dive down it, whatever delve was asked for, if anyone in the party has not finished it. A veteran who brings a new player along goes down the garden with them.
   - The Underfold's mouth does not open, and says why. A co-op lobby is always a dungeon-mode lobby while world mode is locked, and takes its whole group down one delve together. Exactly the group goes in: a dungeon-mode run sets out from a shared world's hub, and nobody else standing there is swept along.
+- **Co-op groups** (`SOC-1`). Up to four players form a group and go down together. It is held in memory, so a server restart ends it.
+  - **It outlives the run.** Starting empties nobody out of it, and it is the same group when its members come home, together or one at a time. Everybody readies up afresh for each run, and the heroes brought are the ones mustered then.
+  - **Getting in.** By the group's code, or by an invitation: any member may ask an online player by name. The one asked answers in town. An invitation lapses when the group fills up or ends, and a player who says no is not asked again by that group, though its code still lets them in.
+  - **Starting is the leader's.** Everyone who is online has to be in town and ready; somebody still on a run holds it up, by name. Somebody offline does not, and is left behind.
+  - **Being put out.** The leader may remove anybody. A run they are on goes on. The code does not let them back in; an invitation from the leader does.
+  - **A dropped connection keeps its seat**, and the player is back in the group when they log in. The lead passes to a member who is online. A group with nobody online is gone.
+  - **Where it goes.** Down the delve the leader is steered to, or the Sunken Garden while anybody in the group has not finished it. While in a group nobody goes down alone: the Delve button opens the group instead.
 - **Every hero starts the run at level 1** and levels inside it (D22). Levels do not carry from one run to the next.
 - **A way home is an extraction.** Stepping onto any way out of a delve, an authored exit or the entrance on the first floor, returns the party to the Last City and banks the backpack, exactly as any extraction does.
 - **A party wipe ends the run** and the backpack is lost, as any death (D6). The one exception is the last floor of the Sunken Garden (D26; *Floor 7*, above).
