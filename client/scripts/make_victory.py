@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Compose and perform the victory theme from arithmetic, like `make_sfx.py`: no recordings.
+"""Compose and perform the victory themes from arithmetic, like `make_sfx.py`: no recordings.
 
-A four-bar fanfare that every win plays to its last note (`FANFARE` in `music.rs`), then a march
-that leads back to its start. In C major, because the loot and level-up cues sound on top of it.
+A fanfare that every win plays to its last note (`Track::opening` in `music.rs`), then a march that
+leads back to its start. In C major, because the loot and level-up cues sound on top of it.
 
-Regenerate:  python3 client/scripts/make_victory.py [out.wav]
-Writes assets/music/victory.ogg, or the same thing uncompressed.
+Regenerate:  python3 client/scripts/make_victory.py [out dir]
+Writes assets/music/victory.ogg and victory_boss.ogg, or uncompressed copies in the directory.
 """
 import os
 import sys
@@ -14,7 +14,7 @@ import wave
 import numpy as np
 
 import vorbis
-from make_sfx import OUT as SFX, RATE, Rng, band, bar, strike, thump, ts
+from make_sfx import OUT as SFX, RATE, Rng, band, bar, strike, thump, ts, voice
 
 STEPS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 CHORDS = {"": (0, 4, 7), "m": (0, 3, 7), "7": (0, 4, 7, 10)}
@@ -95,6 +95,15 @@ def strings(r, m, secs, vel=0.6, attack=0.07):
         for k in range(1, min(14, int(9000 / f0)) + 1):
             out = out + np.sin(phase * k) / k / (1 + (k * f0 / 3400) ** 2)
     return out * env * vel * 0.12
+
+
+def choir(r, m, secs, vel=0.6):
+    env = held(secs, 0.11, 0.25, 0.95)
+    t, out = np.arange(len(env)) / RATE, 0.0
+    for _ in range(3):
+        pitch = hertz(m) * (1 + r.normal(0, 0.004) + 0.006 * np.sin(2 * np.pi * r.uniform(4.9, 5.7) * t + r.uniform(0, 6)))
+        out = out + voice(pitch, [(0, "oo"), (0.12, "ah"), (9, "ah")], r, 0.01, 1.3)
+    return out * env * vel * 0.10
 
 
 def bass(r, m, secs, vel=0.8, growl=0.5):
@@ -180,23 +189,46 @@ def chord_at(plan, beat):
     return [c for at, _, c in plan if at <= beat + 1e-6][-1]
 
 
-def crown():
-    """Heroic march: full brass, timpani, snare. The hook climbs 5-1-2-5 and opens out."""
+def war_drum(r, vel=1.0, secs=0.9):
+    skin = band(r.noise(secs), 60, 420) * np.exp(-ts(secs) * 24)
+    return (thump(46, secs, 5.5, 2.4) + 0.9 * skin) * vel * 0.9
+
+
+def gong(r, vel=1.0, secs=5.0):
+    t = ts(secs)
+    low = sum(np.sin(2 * np.pi * f * t + f) * np.exp(-t * (0.7 + f / 900)) for f in (82, 123, 171, 233, 311, 402))
+    wash = band(r.noise(secs), 500, 6000) * np.minimum(t / 0.5, 1) * np.exp(-t * 1.6)
+    return (0.16 * low + 0.35 * wash) * np.minimum(t / 0.01, 1) * vel
+
+
+def tower_bell(m, vel=0.7, secs=3.0):
+    f = hertz(m)
+    return strike(secs, [(f, 1), (f * 2, 0.6), (f * 2.4, 0.4), (f * 3, 0.3), (f * 4.2, 0.18), (f * 5.4, 0.1)], 1.5, 0.9) * vel * 0.16
+
+
+def crown(boss=False):
+    """Heroic march: full brass, timpani, snare. The hook climbs 5-1-2-5 and opens out. For a
+    boss it climbs a second time, past where it stopped, with a choir, bells and war drums."""
     hook = "G4:.5 C5:.5 D5:.5 G5:2 F5:.25 E5:.25 | D5:.75 F5:.25 Bb5:2 A5:.5 G5:.5 | A5:1 F5:.5 A5:.5 B5:1 G5:.5 B5:.5 | C6:3 r:1"
+    opening = "C | Bb | F G | C |"
+    if boss:
+        hook = hook.replace("r:1", "G5:.5 B5:.5") + " | C5:.5 Eb5:.5 Ab5:2 G5:.25 Ab5:.25 Bb5:.5 | D5:.5 F5:.5 Bb5:2 Bb5:.5 D6:.5 | E6:6 r:2"
+        opening += "Ab | Bb | C | C |"
     song = """G4:.5 C5:.5 D5:.5 G5:1.5 E5:.5 D5:.5 | C5:1.5 E5:.5 A5:1 G5:1 | F5:.5 E5:.5 F5:.5 A5:1.5 G5:.5 F5:.5 | D5:3 r:1 |
               G4:.5 C5:.5 D5:.5 G5:1.5 E5:.5 D5:.5 | F5:1.5 D5:.5 Bb5:1 A5:1 | A5:1 G5:.5 F5:.5 G5:1 D5:1 | E5:3 r:1"""
     lift = """C5:2 F5:1 A5:1 | B5:1.5 A5:.5 G5:2 | G5:1 E5:1 B4:1 E5:1 | A5:3 G5:1 |
               F5:1.5 G5:.5 A5:1 C6:1 | D6:1.5 C6:.5 A5:1 F#5:1 | G5:2 A5:.5 B5:.5 C6:.5 D6:.5 | D6:2 r:2"""
-    mix = Mix(138, 80, 11)
+    go = 32 if boss else 16
+    mix = Mix(138, go + 64, 11)
     r = mix.r
-    plan = harmony(mix, "C | Bb | F G | C |" + "C | Am | F | G | C | Bb | F G | C |" + "F | G | Em | Am | F | D7 | G | G", 4)
+    plan = harmony(mix, opening + "C | Am | F | G | C | Bb | F G | C |" + "F | G | Em | Am | F | D7 | G | G", 4)
     trumpets = lambda m, s: brass(r, m, s, 0.92)
     horns = lambda m, s: brass(r, m, s, 0.72, 3, True)
     mix.line(hook, trumpets, 0, 0.12, 0.95)
-    mix.line(song, trumpets, 16, 0.12, 0.8)
-    mix.line(lift, horns, 48, -0.25, 1.15, up=-12)
-    mix.line(lift, lambda m, s: strings(r, m, s, 0.9), 48, 0.2, 1.0, 0.4)
-    for text, at in ((hook, 0), (song, 16)):
+    mix.line(song, trumpets, go, 0.12, 0.8)
+    mix.line(lift, horns, go + 32, -0.25, 1.15, up=-12)
+    mix.line(lift, lambda m, s: strings(r, m, s, 0.9), go + 32, 0.2, 1.0, 0.4)
+    for text, at in ((hook, 0), (song, go)):
         for beat, m, beats in notes(text)[0]:
             for k, low in enumerate(under(chord_at(plan, at + beat), m, 2)):
                 mix.put(horns(low, beats * mix.beat * 0.92), at + beat, (-0.35, 0.4)[k], 0.5)
@@ -205,32 +237,59 @@ def crown():
         for k, m in enumerate(voicing(name, 55, 4)):
             mix.put(strings(r, m, beats * mix.beat, 0.6), at, (-0.6, 0.5, -0.3, 0.6)[k], 0.75, 0.45)
         mix.put(brass(r, root + (12 if root < 41 else 0), beats * mix.beat * 0.6, 0.7, 2, True), at, -0.1, 0.75, 0.2)
-        if at >= 16:
+        if at >= go:
             for b in np.arange(0, beats, 1.0):
                 mix.put(bass(r, root + (7 if b % 2 else 0), mix.beat * 0.8, 0.8, 0.25), at + b, 0, 0.6, 0.1)
                 for m in voicing(name, 60, 3):
                     mix.put(strings(r, m, mix.beat * 0.22, 0.8, 0.012), at + b + 0.5, 0.45, 0.6)
-    for at, vel in ((0, 1), (1.5, 1), (4, 0.9), (5, 0.8), (8, 0.8), (10, 0.9), (12, 1.2), (16, 1), (32, 1), (48, 1), (64, 1)):
-        mix.put(timpani(r, 36 + chord(chord_at(plan, at))[0] % 12 + 0, vel), at, -0.2, 0.9, 0.35)
-    for at, vel in ((1.5, 0.9), (12, 1.1), (16, 0.7), (48, 0.9), (64, 0.6)):
+    landing = go - 4 - 4 * boss
+    for at, vel in ((0, 1), (1.5, 1), (4, 0.9), (5, 0.8), (8, 0.8), (10, 0.9), (landing, 1.2), (go, 1), (go + 16, 1), (go + 32, 1), (go + 48, 1)):
+        mix.put(timpani(r, 36 + chord(chord_at(plan, at))[0], vel), at, -0.2, 0.9, 0.35)
+    for at, vel in ((1.5, 0.9), (landing, 1.1), (go, 0.7), (go + 32, 0.9), (go + 48, 0.6)):
         mix.put(crash(r, vel), at, 0.3, 0.7)
     march = ((0, 0.9), (1, 0.45), (1.5, 0.35), (1.75, 0.35), (2, 0.8), (3, 0.5), (3.25, 0.3), (3.5, 0.45), (3.75, 0.35))
-    for start in range(0, 80, 4):
-        if start in (12, 76):
+    for start in range(0, go + 64, 4):
+        if start in (go - 4, go + 60) or (boss and start < go):
             continue
         for b, v in march:
-            mix.put(snare(r, v), start + b, 0.15, 0.4 if start < 48 else 0.32)
-        if start >= 16:
+            mix.put(snare(r, v), start + b, 0.15, 0.4 if start < go + 32 else 0.32)
+        if start >= go:
             mix.put(kick(0.8), start, 0, 0.7, 0.05)
             mix.put(kick(0.7), start + 2, 0, 0.7, 0.05)
-    for start in (14, 78):
+    for start in (go - 2, go + 62):
         for k in range(16):
             mix.put(snare(r, 0.2 + 0.05 * k), start + k / 8, 0.15, 0.55)
             if k % 2 == 0:
                 mix.put(timpani(r, 43, 0.25 + 0.05 * k, 0.8), start + k / 8, -0.2, 0.7)
     for beat, m, beats in notes(song)[0]:
-        mix.put(bell(m + 12, beats * mix.beat, 0.5), 16 + beat, 0.5, 0.55, 0.5)
-    return mix.master()
+        mix.put(bell(m + 12, beats * mix.beat, 0.5), go + beat, 0.5, 0.55, 0.5)
+    if boss:
+        coronation(mix, plan, hook, lift, go)
+    return mix.master(2.4 if boss else 1.7)
+
+
+def coronation(mix, plan, hook, lift, go):
+    r = mix.r
+    sing = lambda m, s: choir(r, m, s, 0.9)
+    mix.line(hook, sing, 0, -0.15, 0.8, 0.55)
+    mix.line(hook, sing, 0, 0.3, 0.5, 0.55, up=-12)
+    mix.line(lift, sing, go + 32, -0.1, 0.8, 0.55)
+    for at, beats, name in plan:
+        for k, m in enumerate(voicing(name, 52, 4)):
+            mix.put(choir(r, m, beats * mix.beat, 0.6), at, (-0.7, 0.6, -0.4, 0.5)[k], 0.6 if at < go else 0.35, 0.6)
+        mix.put(brass(r, 36 + chord(name)[0], beats * mix.beat * 0.8, 0.85, 2, True), at, 0.1, 0.6, 0.25)
+    for start in range(0, go + 64, 4):
+        hits = ((0, 1), (1.5, 0.6), (2.5, 0.75), (3, 0.5), (3.5, 0.6)) if start < go - 8 else ((0, 1),) if start < go else ((0, 0.8), (2, 0.55))
+        for b, v in hits:
+            mix.put(war_drum(r, v), start + b, (0.25, -0.25)[b % 1 == 0], 0.85, 0.35)
+    for at, m in ((0, 60), (4, 58), (8, 60), (12, 60), (16, 56), (20, 58), (24, 60), (26, 67), (28, 64), (go, 60), (go + 32, 60), (go + 48, 60)):
+        mix.put(tower_bell(m + 12), at, 0.4, 1.0, 0.6)
+    for k, start in enumerate(np.arange(16, 24, 0.5)):
+        up = voicing(chord_at(plan, start), 60 + k // 2, 3)
+        mix.put(strings(r, up[k % 3], mix.beat * 0.4, 1.0, 0.012), start, -0.4, 0.9)
+    for at, vel in ((16, 0.8), (20, 0.8)):
+        mix.put(crash(r, vel), at, -0.3, 0.6)
+    mix.put(gong(r, 0.9), go - 8, 0, 0.9, 0.4)
 
 
 def write(path, x):
@@ -242,13 +301,17 @@ def write(path, x):
 
 
 def main():
-    x = crown()
     if sys.argv[1:]:
-        return write(sys.argv[1], x)
-    data = vorbis.encode(x, RATE, block=2048, quality=0.8)
-    with open(os.path.join(os.path.dirname(SFX), "music/victory.ogg"), "wb") as f:
-        f.write(data)
-    print(f"{x.shape[1] / RATE:.1f}s, {len(data) // 1024} KB")
+        os.makedirs(sys.argv[1], exist_ok=True)
+    for name, boss in (("victory", False), ("victory_boss", True)):
+        x = crown(boss)
+        if sys.argv[1:]:
+            write(os.path.join(sys.argv[1], f"{name}.wav"), x)
+            continue
+        data = vorbis.encode(x, RATE, block=2048, quality=0.8)
+        with open(os.path.join(os.path.dirname(SFX), f"music/{name}.ogg"), "wb") as f:
+            f.write(data)
+        print(f"{name}: {x.shape[1] / RATE:.1f}s, {len(data) // 1024} KB")
 
 
 if __name__ == "__main__":

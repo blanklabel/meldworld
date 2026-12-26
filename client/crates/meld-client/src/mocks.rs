@@ -717,6 +717,7 @@ pub(crate) fn mock_tally_setup(mut report: ResMut<LootReport>) {
         )],
         elapsed: 0.0,
         gate_return: false,
+        boss: false,
     };
 }
 

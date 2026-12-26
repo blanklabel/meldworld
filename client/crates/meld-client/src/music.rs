@@ -1,7 +1,7 @@
 //! Background music, one looping track per screen, and one for having won. The tracks
 //! (`assets/music/`) map to the game's contexts by name:
 //! `party_screen` → Join/Lobby party building, `town` → The Last City,
-//! `overworld` → the dive, `battle` → combat, `victory` → a won fight. A single
+//! `overworld` → the dive, `battle` → combat, `victory` and `victory_boss` → a won fight. A single
 //! [`update_music`] system swaps the audio entity only when the desired track actually
 //! changes (so Join→Lobby, both party music, doesn't restart the track).
 
@@ -20,6 +20,19 @@ pub(crate) enum Track {
     Overworld,
     Battle,
     Victory,
+    BossVictory,
+}
+
+impl Track {
+    /// For a victory theme, how long its opening runs, into its last held note. The results close
+    /// sooner than that, so it follows the party out of the arena.
+    fn opening(self) -> Option<f32> {
+        match self {
+            Track::Victory => Some(6.2),
+            Track::BossVictory => Some(13.1),
+            _ => None,
+        }
+    }
 }
 
 /// The loaded looping-music handles (one per [`Track`]).
@@ -30,6 +43,7 @@ pub(crate) struct MusicAssets {
     overworld: Handle<AudioSource>,
     battle: Handle<AudioSource>,
     victory: Handle<AudioSource>,
+    boss_victory: Handle<AudioSource>,
 }
 
 impl MusicAssets {
@@ -40,6 +54,7 @@ impl MusicAssets {
             Track::Overworld => self.overworld.clone(),
             Track::Battle => self.battle.clone(),
             Track::Victory => self.victory.clone(),
+            Track::BossVictory => self.boss_victory.clone(),
         }
     }
 }
@@ -63,12 +78,8 @@ const FULL: f32 = 0.5;
 /// The victory theme stands a little over the fight it ends.
 const TRIUMPH: f32 = 0.62;
 
-/// How long the victory theme's opening runs, into its last held note. The results close sooner
-/// than that, so it follows the party out of the arena.
-const FANFARE: f32 = 6.2;
-
-/// How long it takes the victory theme to give way to the floor's music: gone before its march
-/// comes in at 6.96.
+/// How long it takes a victory theme to give way to the floor's music: gone before its march
+/// comes in.
 const FADE: f32 = 0.75;
 
 /// Marker for the single background-music audio entity.
@@ -86,6 +97,7 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
         overworld: assets.load("music/overworld.mp3"),
         battle: assets.load("music/battle.mp3"),
         victory: assets.load("music/victory.ogg"),
+        boss_victory: assets.load("music/victory_boss.ogg"),
     });
     commands.init_resource::<NowPlaying>();
     commands.insert_resource(MusicLevel(FULL * volumes.gain(Knob::Music)));
@@ -106,13 +118,14 @@ fn track_for(screen: &Screen) -> Track {
     }
 }
 
-/// What should be playing. `won` is a won fight's results still up; `leaving` is the arena about
-/// to close, which is a frame after they are.
-fn choose(screen: &Screen, won: bool, leaving: bool, playing: Option<Track>, age: f32) -> Track {
-    let theme = playing == Some(Track::Victory);
-    match screen {
-        Screen::Battle if won || (theme && leaving) => Track::Victory,
-        Screen::Overworld if theme && age < FANFARE => Track::Victory,
+/// What should be playing. `won` is the theme of a won fight whose results are still up; `leaving`
+/// is the arena about to close, which is a frame after they are.
+fn choose(screen: &Screen, won: Option<Track>, leaving: bool, playing: Option<Track>, age: f32) -> Track {
+    let theme = playing.and_then(|t| Some((t, t.opening()?)));
+    match (screen, won, theme) {
+        (Screen::Battle, Some(won), _) => won,
+        (Screen::Battle, None, Some((theme, _))) if leaving => theme,
+        (Screen::Overworld, _, Some((theme, opening))) if age < opening => theme,
         _ => track_for(screen),
     }
 }
@@ -134,7 +147,8 @@ pub(crate) fn update_music(
     mut sfx: ResMut<Sfx>,
 ) {
     let Some(assets) = assets else { return };
-    let won = report.gate_return || levels.gate_return;
+    let won = (report.gate_return || levels.gate_return)
+        .then_some(if report.boss { Track::BossVictory } else { Track::Victory });
     let leaving = !matches!(*next, NextState::Unchanged);
     let at = time.elapsed_secs();
     let want = choose(state.get(), won, leaving, now.track, at - now.since);
@@ -142,13 +156,13 @@ pub(crate) fn update_music(
         return;
     }
     if let Some(e) = now.entity.take() {
-        if now.track == Some(Track::Victory) && want != Track::Battle {
+        if now.track.is_some_and(|t| t.opening().is_some()) && want != Track::Battle {
             commands.entity(e).remove::<MusicEntity>().insert(Fading(FADE));
         } else {
             commands.entity(e).despawn();
         }
     }
-    if want == Track::Victory {
+    if want.opening().is_some() {
         level.0 = TRIUMPH * volumes.gain(Knob::Music);
         if level.0 == 0.0 {
             sfx.play(Cue::Victory);
@@ -196,7 +210,7 @@ pub(crate) fn follow_volumes(
     let Some(mut level) = level else { return };
     // The theme and a level-up are in one key and are the same news, so neither steps back.
     let share = match now.and_then(|n| n.track) {
-        Some(Track::Victory) => TRIUMPH,
+        Some(t) if t.opening().is_some() => TRIUMPH,
         _ => FULL * crate::sfx::duck(voices.iter()),
     };
     let want = share * volumes.gain(Knob::Music);
@@ -216,48 +230,84 @@ mod tests {
     use super::*;
     use bevy::audio::Decodable;
 
-    const WON: Option<Track> = Some(Track::Victory);
+    /// Each theme, and where its march comes in.
+    const THEMES: [(Track, &str, f32); 2] = [(Track::Victory, "victory", 6.96), (Track::BossVictory, "victory_boss", 13.91)];
 
     #[test]
     fn a_win_takes_over_from_the_fight_and_holds_while_its_results_are_up() {
-        assert_eq!(choose(&Screen::Battle, false, false, Some(Track::Battle), 40.0), Track::Battle);
-        assert_eq!(choose(&Screen::Battle, true, false, Some(Track::Battle), 40.0), Track::Victory);
-        assert_eq!(choose(&Screen::Battle, true, false, WON, 60.0), Track::Victory);
+        assert_eq!(choose(&Screen::Battle, None, false, Some(Track::Battle), 40.0), Track::Battle);
+        for (theme, ..) in THEMES {
+            assert_eq!(choose(&Screen::Battle, Some(theme), false, Some(Track::Battle), 40.0), theme);
+            assert_eq!(choose(&Screen::Battle, Some(theme), false, Some(theme), 60.0), theme);
+        }
     }
 
     #[test]
     fn the_fight_does_not_come_back_for_the_frame_between_the_results_and_the_door() {
-        assert_eq!(choose(&Screen::Battle, false, true, WON, 4.0), Track::Victory);
-        assert_eq!(choose(&Screen::Battle, false, true, WON, 60.0), Track::Victory);
+        for (theme, ..) in THEMES {
+            assert_eq!(choose(&Screen::Battle, None, true, Some(theme), 4.0), theme);
+            assert_eq!(choose(&Screen::Battle, None, true, Some(theme), 60.0), theme);
+        }
     }
 
     #[test]
     fn the_fanfare_finishes_on_the_way_out_and_then_the_floor_has_its_music_back() {
-        assert_eq!(choose(&Screen::Overworld, false, false, WON, 4.0), Track::Victory);
-        assert_eq!(choose(&Screen::Overworld, false, false, WON, FANFARE), Track::Overworld);
-        assert_eq!(choose(&Screen::Overworld, false, false, Some(Track::Overworld), 1.0), Track::Overworld);
-        assert_eq!(choose(&Screen::City, false, false, WON, 1.0), Track::Town);
+        for (theme, ..) in THEMES {
+            let opening = theme.opening().unwrap();
+            assert_eq!(choose(&Screen::Overworld, None, false, Some(theme), opening - 0.1), theme);
+            assert_eq!(choose(&Screen::Overworld, None, false, Some(theme), opening), Track::Overworld);
+            assert_eq!(choose(&Screen::City, None, false, Some(theme), 1.0), Track::Town);
+        }
+        assert_eq!(choose(&Screen::Overworld, None, false, Some(Track::Overworld), 1.0), Track::Overworld);
     }
 
     #[test]
     fn a_new_fight_cuts_the_last_ones_fanfare() {
-        assert_eq!(choose(&Screen::Battle, false, false, WON, 2.0), Track::Battle);
+        for (theme, ..) in THEMES {
+            assert_eq!(choose(&Screen::Battle, None, false, Some(theme), 2.0), Track::Battle);
+        }
     }
 
     #[test]
-    fn the_victory_theme_decodes_whole_and_unclipped() {
-        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/music/victory.ogg")).unwrap();
-        let samples: Vec<f32> = AudioSource { bytes: bytes.into() }.decoder().collect();
-        let secs = samples.len() as f32 / 2.0 / 32_000.0;
-        assert!((34.7..34.9).contains(&secs), "it runs {secs} s");
-        let peak = samples.iter().fold(0.0f32, |a, s| a.max(s.abs()));
-        assert!((0.5..0.99).contains(&peak), "it peaks at {peak}");
-        let loud = |from: f32, to: f32| {
-            let part = &samples[(from * 64_000.0) as usize..(to * 64_000.0) as usize];
-            (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt()
+    fn the_victory_themes_decode_whole_and_unclipped() {
+        for (theme, file, march) in THEMES {
+            let bytes = std::fs::read(format!("{}/assets/music/{file}.ogg", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let samples: Vec<f32> = AudioSource { bytes: bytes.into() }.decoder().collect();
+            let secs = samples.len() as f32 / 2.0 / 32_000.0;
+            let whole = march + 64.0 * 60.0 / 138.0;
+            assert!((secs - whole).abs() < 0.1, "{file} runs {secs} s of {whole}");
+            let peak = samples.iter().fold(0.0f32, |a, s| a.max(s.abs()));
+            assert!((0.5..0.99).contains(&peak), "{file} peaks at {peak}");
+            let loud = |from: f32, to: f32| {
+                let part = &samples[(from * 64_000.0) as usize..(to * 64_000.0) as usize];
+                (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt()
+            };
+            assert!(loud(0.0, 0.25) > 0.05, "{file} is late");
+            let opening = theme.opening().unwrap();
+            assert!(opening + FADE < march, "{file}'s march starts and is cut off");
+            assert!(loud(opening - 0.9, opening - 0.2) > 0.1, "{file} has no last note where `opening` waits for it");
+        }
+    }
+
+    #[test]
+    fn only_a_fight_against_a_named_boss_earns_the_bigger_theme() {
+        let foe = |is_player: bool, status: &str| crate::BattleData {
+            combatants: vec![crate::CombatantView {
+                id: "m".into(),
+                name: "M".into(),
+                hp: 0,
+                max_hp: 60,
+                gauge: 0.0,
+                is_player,
+                player_id: None,
+                level: 5,
+                statuses: vec![status.into()],
+            }],
+            ..default()
         };
-        assert!(loud(0.0, 0.25) > 0.05, "it is late");
-        const { assert!(FANFARE + FADE < 6.96, "the march starts and is cut off") };
-        assert!(loud(5.3, 6.0) > 0.1, "its last note is not where `FANFARE` waits for it");
+        assert!(foe(false, "boss:ironmaw").had_a_boss(), "a boss counts once it is down");
+        assert!(!foe(false, "pack:leader").had_a_boss());
+        assert!(!foe(false, "boss_band:2").had_a_boss());
+        assert!(!foe(true, "boss:ironmaw").had_a_boss());
     }
 }
