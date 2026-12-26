@@ -5,7 +5,7 @@ A refusal is `409 conflict` with the reason in `error.message`, in words for the
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/v1/guilds` | | `guilds` (id, name, tag, motto, joining, members, leader; the largest first, at most 100), `founding_cost`, `max_members` |
+| GET | `/v1/guilds` | | `guilds` (id, name, tag, flag, motto, joining, members, leader; the largest first, at most 100), `founding_cost`, `max_members` |
 | POST | `/v1/guilds` | `name`, `tag` | `201` with the new `id` |
 | POST | `/v1/guilds/:id/act` | an act, below | `204` |
 | GET | `/v1/guilds/:id/vault` | | what the guild holds, below; members only |
@@ -24,10 +24,16 @@ An act is one object, told apart by `do`:
 | `set_rank` | `username`, `rank` | officer and up |
 | `hand_over` | `username` | leader |
 | `motto` | `text` | officer and up |
+| `flag` | `flag` | officer and up |
 | `joining` | `how`: `open`, `ask` or `closed` | leader |
 | `disband` | | leader |
 
 Everybody an act touches who is online is sent `guild.state`.
+
+A flag is six lower-case letters, `a` for the first choice on a list: shape, pattern, cloth, second
+cloth, emblem and the emblem's color, from the lists in `meld_proto::flags`. A letter past the end of
+its list is refused with `422`. The same six letters are `flag` on `guild.state` and `chat.line`, and
+`player_flag` on a player's row in `world.snapshot`.
 
 ## Storage
 

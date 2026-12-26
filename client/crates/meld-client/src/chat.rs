@@ -543,6 +543,9 @@ fn draw(
 
 fn words(r: &mut ChildSpawnerCommands, said: &Said, me: &str) {
     let (who, tint) = heading(said, me);
+    if let Some(flag) = said.line.as_ref().and_then(|l| l.flag) {
+        r.spawn(crate::guild_flags::flag(flag, 1.0));
+    }
     if !who.is_empty() {
         r.spawn((Node { flex_shrink: 0.0, ..default() }, glass::text(who, 14.0, tint)));
     }
@@ -577,7 +580,7 @@ mod tests {
     use super::*;
 
     fn line(from: &str, channel: Channel, text: &str) -> Line {
-        Line { player_id: from.into(), username: from.into(), text: text.into(), channel, to: None, tag: None, ts: 0 }
+        Line { player_id: from.into(), username: from.into(), text: text.into(), channel, to: None, tag: None, flag: None, ts: 0 }
     }
 
     #[test]

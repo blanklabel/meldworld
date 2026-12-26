@@ -6,7 +6,8 @@
 > (`SOC-4`, [`behaviors/chat.md`](../behaviors/chat.md)), and so is Part B's M1 with guild chat
 > (`SOC-2`, [`behaviors/guilds.md`](../behaviors/guilds.md)), over HTTP and with four fixed ranks.
 > The guild vault and its log (B.5, B.6) are built there too, with one `POST` for both ways.
-> Flags, levels and raid groups are still PROPOSED.** This is the design doc the
+> Flags (Part D) are built too: they travel as six letters, so nothing is fetched by a flag's id.
+> Levels and raid groups are still PROPOSED.** This is the design doc the
 > ROADMAP epic **SOC** (`SOC-1` co-op groups, `SOC-2` guilds) and **MON-2** point
 > at but defer. It graduates the two unchecked roadmap items into a full spec:
 > data models, HTTP + realtime surface, balance tunables, a phased build plan, and

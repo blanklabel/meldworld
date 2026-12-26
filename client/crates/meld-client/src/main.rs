@@ -91,6 +91,7 @@ mod chat; // the chat box
 mod group; // the co-op group between dives: its card in town, invitations
 mod guild_house;
 mod guild_stores;
+mod guild_flags;
 mod spectate;
 mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
@@ -1332,7 +1333,7 @@ fn main() {
         // panel edge with no way to reach the rest. See `glass::scroll_hovered`.
         .add_systems(Update, glass::scroll_hovered)
         .add_plugins(sound::SoundPlugin)
-        .add_plugins((chat::plugin, guild_house::plugin))
+        .add_plugins((chat::plugin, guild_house::plugin, guild_flags::plugin))
         .add_plugins(wardrobe::WardrobePlugin)
         .add_plugins(announce_plugin)
         .add_systems(Last, perf::log_frames.run_if(fps_on))

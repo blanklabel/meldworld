@@ -98,7 +98,7 @@ impl Flag {
     }
 
     /// The flag `seed` stands for: what a guild flies until it chooses, and what the editor's
-    /// dice give. Always an emblem, in a color that is neither cloth's.
+    /// dice give. Always an emblem, in a color that stands out from the cloth.
     pub fn of(seed: u128) -> Flag {
         let mut left = seed ^ (seed >> 61);
         let mut pick = |n: usize| {
@@ -109,7 +109,7 @@ impl Flag {
         let cloth = pick(n);
         let second = (cloth + 1 + pick(n - 1)) % n;
         let from = pick(n);
-        let ink = (0..n).map(|i| (from + i) % n).find(|c| *c != cloth && *c != second).unwrap_or(from);
+        let ink = (0..n).map(|i| (from + i) % n).find(|c| *c != second && stands_out(*c, cloth)).unwrap_or(from);
         Flag([0; 6])
             .with(Part::Shape, pick(SHAPES.len()))
             .with(Part::Pattern, pick(PATTERNS.len()))
@@ -118,6 +118,14 @@ impl Flag {
             .with(Part::Emblem, 1 + pick(EMBLEMS.len() - 1))
             .with(Part::Ink, ink)
     }
+}
+
+fn stands_out(ink: usize, cloth: usize) -> bool {
+    let light = |i: usize| {
+        let (r, g, b) = COLORS[i];
+        (299 * i32::from(r) + 587 * i32::from(g) + 114 * i32::from(b)) / 1000
+    };
+    (light(ink) - light(cloth)).abs() >= 50
 }
 
 impl From<Flag> for String {
@@ -155,7 +163,7 @@ mod tests {
         assert!(made.len() > 450, "{} of 500 differ", made.len());
         for f in made {
             assert!(f.part(Part::Emblem) != 0);
-            assert!(f.part(Part::Ink) != f.part(Part::Cloth) && f.part(Part::Ink) != f.part(Part::Second), "{}", f.code());
+            assert!(stands_out(f.part(Part::Ink), f.part(Part::Cloth)) && f.part(Part::Ink) != f.part(Part::Second), "{}", f.code());
             assert_ne!(f.part(Part::Cloth), f.part(Part::Second));
         }
     }

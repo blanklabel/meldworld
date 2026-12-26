@@ -22,7 +22,7 @@ It gives no advantage in a fight.
   | Rank | May |
   |---|---|
   | Leader | choose how people join, hand the guild over, end it, take from storage without limit |
-  | Officer | let people in, put out, promote and demote whoever ranks below, write the motto, take more a day |
+  | Officer | let people in, put out, promote and demote whoever ranks below, write the motto, change the flag, take more a day |
   | Member | invite, take from storage |
   | Recruit | put into storage, leave |
 
@@ -33,6 +33,17 @@ It gives no advantage in a fight.
 - **Guild chat** reaches every member who is online. The tag stands before a member's name on every
   channel. An invitation from a player you have blocked is not shown.
 
+
+## Flag
+
+Every guild has a flag from the moment it starts, and an officer or the leader may change it at the
+Charterhouse whenever they like.
+
+- **It is chosen, never uploaded**: a shape, a pattern, two cloths, an emblem and the emblem's color,
+  each from a fixed list (`meld_proto::flags`). There is nothing to check for a bad picture.
+- **It is seen** beside the guild's name in the Charterhouse, beside what its members say, and beside
+  their names on a run.
+- The lists may grow at their ends. They are never put in another order, or flags would change.
 
 ## Storage
 
@@ -53,4 +64,4 @@ A guild owns chits, items and gear together, kept in the Charterhouse.
 - **A guild that holds anything cannot end**, whether by its leader ending it or its last member
   leaving.
 
-Still to come: flags, and what a guild earns.
+Still to come: what a guild earns.
