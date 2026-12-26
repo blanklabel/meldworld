@@ -87,6 +87,7 @@ mod hands; // `MELD_SHOT_CHANNEL`: press, type and look from a file, for testing
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
+mod group; // the co-op group between dives: its card in town, invitations
 mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
@@ -673,6 +674,16 @@ fn main() {
                 .run_if(in_state(Screen::City)),
         )
         .add_systems(Update, city::stroll_city_folk.run_if(in_state(Screen::City)))
+        .add_systems(
+            Update,
+            (group::render_group_card, group::answer_an_invitation, group::group_card_click)
+                .run_if(in_state(Screen::City)),
+        )
+        .add_systems(
+            Update,
+            group::bring_who_was_mustered
+                .run_if(|at: Res<State<Screen>>| matches!(at.get(), Screen::City | Screen::Lobby)),
+        )
         .add_systems(
             Update,
             city::send_a_new_account_down_the_first_delve.run_if(in_state(Screen::City)),
@@ -1396,8 +1407,16 @@ struct LobbyData {
     in_lobby: bool,
     code: String,
     host: String,
-    /// (player_id, username, ready)
-    members: Vec<(String, String, bool)>,
+    members: Vec<net::GroupMember>,
+    /// Asked by this group and not answered yet, by name.
+    invited: Vec<String>,
+    /// Groups asking for this player, oldest first.
+    invitations: Vec<net::Invitation>,
+    /// The name being typed on the invite line, and whether the keyboard is on it.
+    invite_input: String,
+    naming: bool,
+    /// News about the group that was nobody's refusal, and when it came.
+    news: Option<(String, f64)>,
     /// The code being typed on the join line (before joining).
     code_input: String,
     /// **SC-3 — the world being named on the create line**, digits only (a world's

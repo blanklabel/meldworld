@@ -363,7 +363,6 @@ pub(crate) fn pump_net(
                 explored.forget();
                 // The dive can start from the City (solo, via the gate) or
                 // the Lobby (co-op).
-                lobby.in_lobby = false;
                 // …or from `Descending`, the screen that covers the wait while the server
                 // builds the world. Leaving it OUT of this match would strand a diver on the
                 // transition screen forever, which is a worse failure than the one it fixes.
@@ -403,7 +402,7 @@ pub(crate) fn pump_net(
                     announce.tutorial_run.step = None;
                 }
             }
-            ServerMsg::LobbyState { code, host, members, seed, dungeon_mode, delve } => {
+            ServerMsg::LobbyState { code, host, members, invited, seed, dungeon_mode, delve } => {
                 lobby.in_lobby = true;
                 lobby.refused.clear();
                 lobby.code = code;
@@ -412,24 +411,31 @@ pub(crate) fn pump_net(
                 lobby.delve = delve;
                 lobby.my_ready = members
                     .iter()
-                    .find(|(id, _, _)| id == &session.player_id)
-                    .map(|(_, _, r)| *r)
-                    .unwrap_or(false);
+                    .find(|m| m.id == session.player_id)
+                    .is_some_and(|m| m.ready);
+                lobby.invitations.clear();
+                lobby.invited = invited;
                 lobby.host = host;
                 lobby.members = members;
-                if matches!(*state.get(), Screen::Join | Screen::City) {
-                    next.set(Screen::Lobby);
-                }
+            }
+            ServerMsg::LobbyInvited(i) => {
+                lobby.invitations.retain(|old| old.code != i.code);
+                lobby.invitations.push(i);
+            }
+            ServerMsg::LobbyUninvited { code } => lobby.invitations.retain(|i| i.code != code),
+            ServerMsg::LobbyDeclined { username } => {
+                lobby.news = Some((format!("{username} said no."), clock.elapsed_secs_f64()));
             }
             // FS-5 — the world clock, restated. A SNAP, not a nudge: both sides hold the
             // same integer, so there is nothing to reconcile, and a client that stalled
             // has to catch up rather than converge slowly on a time already gone by.
             ServerMsg::SkyTick { tick } => sky.sync(tick),
-            ServerMsg::LobbyClosed => {
-                lobby.in_lobby = false;
-                lobby.members.clear();
-                lobby.code.clear();
-                lobby.seed = None;
+            ServerMsg::LobbyClosed { kicked } => {
+                lobby.forget_group();
+                if kicked {
+                    let said = "The leader put you out of the group.".to_string();
+                    lobby.news = Some((said, clock.elapsed_secs_f64()));
+                }
             }
             ServerMsg::Snapshot { entities, last_input_seq, delta, removed, fog } => {
                 world.last_input_seq = last_input_seq;
