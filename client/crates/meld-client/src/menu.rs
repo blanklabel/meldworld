@@ -373,7 +373,7 @@ pub(crate) fn close_menu(
 
 /// The hero rows column two's Party pane shows: the live run's roster when there is
 /// one, else the account's saved names (browsing from town between dives).
-fn party_lines(roster: &PartyRoster, names: &AccountHeroNames) -> Vec<meld_client::net::HeroLine> {
+pub(crate) fn party_lines(roster: &PartyRoster, names: &AccountHeroNames) -> Vec<meld_client::net::HeroLine> {
     if !roster.heroes.is_empty() {
         return roster.heroes.clone();
     }
@@ -1363,23 +1363,29 @@ fn equipment_pane(
     let Some(cat) = picker.category else {
         let slot = |side: &mut ChildSpawnerCommands, i: usize| {
             let cat = GEAR_CATEGORIES[i];
-            let worn = [&inv.gear, &run_gear.gear]
-                .into_iter()
-                .flat_map(|g| category_gear(g, cat, member, class))
-                .find(|g| g.equipped_hero_slot == Some(member));
+            let mut worn = crate::overlays::wearing(cat, member, class, &inv.gear, &run_gear.gear);
+            if worn.is_empty() {
+                // Broken, so it does nothing, but it is still what is on them.
+                worn.extend(category_gear(&inv.gear, cat, member, class).into_iter().find(|g| g.equipped_hero_slot == Some(member) && g.max_durability <= 0));
+            }
             let lit = depth == 2 && cursor == i;
             side.spawn((Button, CategoryButton { category: cat, member }, glass::tile(lit, SLOT_W))).with_children(|b| {
-                let (name, tint) = match worn {
-                    Some(g) => {
-                        crate::icons::spawn_icon(b, wa, &crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight), 48.0);
-                        (g.name.as_str(), rarity_color(&g.name))
-                    }
-                    None => {
-                        crate::icons::spawn_ghost(b, cat, 48.0);
-                        (gear_category_label(cat), glass::DIM)
-                    }
+                let line = |b: &mut ChildSpawnerCommands, name: &str, tint| {
+                    b.spawn((glass::text(name, 14.0, tint), TextLayout::justify(Justify::Center)));
                 };
-                b.spawn((glass::text(name, 14.0, tint), TextLayout::justify(Justify::Center)));
+                if worn.is_empty() {
+                    crate::icons::spawn_ghost(b, cat, 48.0);
+                    line(b, gear_category_label(cat), glass::DIM);
+                }
+                b.spawn(Node::default()).with_children(|icons| {
+                    let size = if worn.len() > 1 { 40.0 } else { 48.0 };
+                    for g in &worn {
+                        crate::icons::spawn_icon(icons, wa, &crate::icons::piece(g, class).1, size);
+                    }
+                });
+                for g in &worn {
+                    line(b, &crate::icons::piece(g, class).0, if g.max_durability <= 0 { glass::WARN } else { rarity_color(&g.name) });
+                }
             });
         };
         let side = || Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), flex_shrink: 0.0, ..default() };
@@ -1410,7 +1416,7 @@ fn equipment_pane(
     let held = (inv.gear.as_slice(), run_gear.gear.as_slice());
     for (source, pool) in [(GearSource::Vault, &inv.gear), (GearSource::RunLoot, &run_gear.gear)] {
         for g in category_gear(pool, cat, member, class) {
-            gear_row(col, g, member, source, class, pool, held, wa);
+            gear_row(col, g, member, source, class, held, wa);
         }
     }
     col.spawn(Node { justify_content: JustifyContent::SpaceBetween, margin: UiRect::top(Val::Px(8.0)), flex_shrink: 0.0, ..default() }).with_children(|b| {
@@ -1455,9 +1461,11 @@ fn equipment_ledger(
         crate::counter_panel::heading(col, gear_category_label(cat), None, wa);
         for (g, this_dive) in rows {
             let broken = g.max_durability <= 0;
+            let wearer = g.equipped_hero_slot.and_then(|slot| Some((slot, heroes.get(slot)?)));
+            let (name, kind) = crate::icons::piece(g, wearer.map(|(_, h)| h.class_key.as_str()));
             col.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() }).with_children(|b| {
-                crate::icons::spawn_icon(b, wa, &crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight), 30.0);
-                b.spawn(glass::text(g.name.clone(), 14.0, if broken { glass::DIM } else { rarity_color(&g.name) }));
+                crate::icons::spawn_icon(b, wa, &kind, 30.0);
+                b.spawn(glass::text(name, 14.0, if broken { glass::DIM } else { rarity_color(&g.name) }));
                 let adds = gear_slot_stat(g);
                 if adds > 0 {
                     b.spawn(glass::text(format!("+{adds}"), 14.0, glass::TEXT));
@@ -1466,7 +1474,11 @@ fn equipment_ledger(
                     b.spawn(glass::text("this dive", 14.0, glass::WARN));
                 }
                 b.spawn(Node { flex_grow: 1.0, ..default() });
-                if let Some(h) = g.equipped_hero_slot.and_then(|slot| heroes.get(slot)) {
+                let on = |slot: usize, h: &meld_client::net::HeroLine| {
+                    let worn = crate::overlays::wearing(cat, slot, Some(&h.class_key), vault, run_loot);
+                    broken || worn.iter().any(|w| w.gear_id == g.gear_id)
+                };
+                if let Some((_, h)) = wearer.filter(|(slot, h)| on(*slot, h)) {
                     Art::Class(h.class_key.clone()).draw(b, wa, 32.0);
                 }
                 if broken {
@@ -1487,17 +1499,21 @@ fn gear_row(
     member: usize,
     source: GearSource,
     class: Option<&str>,
-    // Everything this hero could be wearing, so a two-hander knows what it displaces.
-    worn_pool: &[GearLine],
     // (Vault, this run's loot), for what the piece would be measured against.
     held: (&[GearLine], &[GearLine]),
     wa: Option<&WorldAssets>,
 ) {
     let blocked = gear_block_reason(g, class);
-    let worn = g.equipped_hero_slot == Some(member);
+    let (vault, run) = held;
+    let theirs = g.equipped_hero_slot == Some(member);
+    let worn = theirs && crate::overlays::wearing(&g.slot, member, class, vault, run).iter().any(|w| w.gear_id == g.gear_id);
+    let (own_pool, put_down) = match source {
+        GearSource::Vault => (vault, crate::overlays::found_in_the_way(g, member, class, vault, run)),
+        GearSource::RunLoot => (run, Vec::new()),
+    };
     let delta = blocked
         .is_none()
-        .then(|| crate::overlays::gear_delta(g, member, class, held.0, held.1))
+        .then(|| crate::overlays::gear_delta(g, member, class, vault, run))
         .flatten();
     col.spawn((
         Button,
@@ -1507,19 +1523,22 @@ fn gear_row(
             target_hero_slot: member,
             blocked: blocked.is_some(),
             // GR-5: a two-hander puts the off-hand away first.
-            free_first: off_hand_in_the_way(worn_pool, g, member),
+            free_first: off_hand_in_the_way(own_pool, g, member),
+            put_down,
+            banked_on: theirs,
         },
         glass::row_chip(worn),
     ))
     .with_children(|b| {
-        crate::icons::spawn_icon(b, wa, &crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight), 40.0);
+        crate::icons::spawn_icon(b, wa, &crate::icons::piece(g, class).1, 40.0);
         b.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }).with_children(|t| {
             let tint = if blocked.is_some() { glass::DIM } else { rarity_color(&g.name) };
-            t.spawn(glass::text(g.name.clone(), 14.0, tint));
+            t.spawn(glass::text(crate::icons::piece(g, class).0, 14.0, tint));
             let (words, color) = match (blocked, delta) {
                 (Some(why), _) => (why.to_string(), glass::WARN),
                 (None, Some(delta)) => crate::overlays::delta_label(&g.slot, delta),
-                (None, None) => ("worn".to_string(), glass::DIM),
+                (None, None) if worn => ("worn".to_string(), glass::DIM),
+                (None, None) => ("Set aside".to_string(), glass::DIM),
             };
             t.spawn(glass::text(words, 14.0, color));
         });

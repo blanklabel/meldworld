@@ -5621,7 +5621,7 @@ pub(crate) fn station_line(
     }
     Some(format!(
         "{head}   <-/-> {} T{} {}   {}   [X] pack up   [E] leave",
-        g.name,
+        crate::icons::piece(g, inv.wearer(g)).0,
         g.tier,
         ins.map(|i| i.label()).unwrap_or("?"),
         keys.join("   ")

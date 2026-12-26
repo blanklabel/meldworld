@@ -386,7 +386,7 @@ pub struct SeamLine {
 }
 
 /// A gear row for the inventory screen.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct GearLine {
     pub gear_id: String,
     pub name: String,
@@ -1154,6 +1154,8 @@ struct Inner {
     /// (mirrors `run.gear` snapshots from the server). Separate from
     /// `run_gear` above, which stays a flat display-only list for the HUD.
     run_loot_gear: Vec<GearLine>,
+    /// Loot already on when "equip best" was pressed, until the server answers.
+    worn_before_best: Option<Vec<String>>,
 }
 
 /// Bevy-side handle. Cloneable (shared `Rc`), single-threaded (NonSend resource).
@@ -1195,6 +1197,7 @@ pub fn start(base: String) -> Net {
         run_chits: 0,
         run_gear: Vec::new(),
         run_loot_gear: Vec::new(),
+        worn_before_best: None,
     })))
 }
 
@@ -1886,7 +1889,10 @@ impl Inner {
         // not working in a dive. The run's own gear is the world actor's, so it takes the
         // realtime path; with no loot this run there is nothing for it to pick and the
         // message is not worth sending.
-        if !self.run_loot_gear.is_empty() {
+        let looking_at_loot = !self.run_loot_gear.is_empty();
+        if looking_at_loot {
+            let worn = self.run_loot_gear.iter().filter(|g| g.equipped_hero_slot.is_some());
+            self.worn_before_best = Some(worn.map(|g| g.gear_id.clone()).collect());
             self.send_env(wr::EquipLootBest::TYPE, json!({ "hero_slot": hero_slot as i32 }));
         }
         if self.session_token.is_empty() {
@@ -1904,7 +1910,10 @@ impl Inner {
         let (itx, irx) = mpsc::channel();
         self.inv_rx = Some(irx);
         ehttp::fetch(req, move |res| {
-            let _ = tx.send(equip_best_reply(&res));
+            let text = equip_best_reply(&res);
+            if !(looking_at_loot && text == NOTHING_SPARE) {
+                let _ = tx.send(text);
+            }
             spawn_inventory_fetch(base, token, itx);
         });
     }
@@ -3191,6 +3200,19 @@ impl Inner {
                         reroll_cost: g["reroll_cost"].as_i64().unwrap_or(0) as i32,
                     })
                     .collect();
+                if let Some(before) = self.worn_before_best.take() {
+                    let put_on: Vec<&str> = gear
+                        .iter()
+                        .filter(|g| g.equipped_hero_slot.is_some() && !before.contains(&g.gear_id))
+                        .map(|g| g.name.as_str())
+                        .collect();
+                    let text = match put_on[..] {
+                        [] => NOTHING_SPARE.to_string(),
+                        [one] => format!("equipped {one}"),
+                        _ => format!("equipped {} pieces", put_on.len()),
+                    };
+                    self.out.push_back(ServerMsg::Dressed { text });
+                }
                 self.run_loot_gear = gear.clone();
                 self.out.push_back(ServerMsg::RunGear { gear });
             }
@@ -4100,6 +4122,8 @@ fn reply_json(res: &Result<ehttp::Response, String>) -> Option<Value> {
     res.as_ref().ok()?.text().and_then(|t| serde_json::from_str::<Value>(t).ok())
 }
 
+const NOTHING_SPARE: &str = "nothing spare beats what this hero already wears";
+
 /// What "equip best" did, in a line: what was put on, or that nothing better was spare.
 fn equip_best_reply(res: &Result<ehttp::Response, String>) -> String {
     if let Some(msg) = save_refusal(res) {
@@ -4115,7 +4139,7 @@ fn equip_best_reply(res: &Result<ehttp::Response, String>) -> String {
     };
     let rows = v["data"]["changed"].as_array().cloned().unwrap_or_default();
     if rows.is_empty() {
-        return "nothing spare beats what this hero already wears".to_string();
+        return NOTHING_SPARE.to_string();
     }
     let what: Vec<&str> = rows.iter().filter_map(|r| r["name"].as_str()).collect();
     format!("equipped {}", what.join(", "))
@@ -4608,6 +4632,25 @@ mod run_loot_tests {
             });
             assert_eq!(said, Some(shout));
         }
+    }
+
+    #[test]
+    fn equip_best_says_which_found_pieces_it_put_on() {
+        let net = start("http://127.0.0.1:1".into());
+        let mut inner = net.0.borrow_mut();
+        let mut press = |worn: Option<i32>| {
+            let gear = |slot: Option<i32>| json!({ "gear": [{ "gear_id": "g1", "name": "Stave", "slot": "main_hand", "equipped_hero_slot": slot }] });
+            inner.equip_best(0);
+            inner.out.clear();
+            inner.handle_text(&envelope("run.gear", gear(worn)));
+            inner.out.iter().find_map(|m| match m {
+                ServerMsg::Dressed { text } => Some(text.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(press(None), None, "no loot yet, so storage answers");
+        assert_eq!(press(Some(0)).as_deref(), Some("equipped Stave"));
+        assert_eq!(press(Some(0)).as_deref(), Some(NOTHING_SPARE));
     }
 
     /// ⚠️ **THIS RUN'S LOOT DIES WITH THE RUN.** `run_loot_gear` was cleared only on the
