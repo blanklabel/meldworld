@@ -408,6 +408,10 @@ pub mod world {
         pub level: u32,
         #[serde(default, skip_serializing_if = "is_zero")]
         pub levels: u32,
+        /// What kind of place a delve's floor is built as (DG-76), a key of [`crate::looks`].
+        /// Empty when not sent, and the client takes its biome's first.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        pub look: String,
     }
     impl Message for DungeonScene {
         const TYPE: &'static str = "world.dungeon_scene";
@@ -2526,6 +2530,7 @@ mod tests {
             number: 2,
             level: 2,
             levels: 3,
+            look: "drowned_temple".to_string(),
         };
         let s = serde_json::to_string(&scene).unwrap();
         let back: world::DungeonScene = serde_json::from_str(&s).unwrap();

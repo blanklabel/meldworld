@@ -1914,6 +1914,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   chest and the account, so the same account gets the same loot back.
 - **`MELD_DELVE_FLOOR=<grid|d<N>|shop>`** starts a delve on that floor; `:boss` after it starts
   beside its boss, `:trap` beside one of its traps, `:packs` between two packs on its trail.
+- **`MELD_LOOK=<look>`** draws every delve floor as that kind of place (`meld_proto::looks`, e.g.
+  `drowned_temple`), and `MELD_ARENA` takes a look as well as a biome (DG-76).
 - **`MELD_GOAL=<clock|gate|claws|blades|light>[:<seconds>]`** has every delve floor show that
   goal with that much of its clock left (drawing only), and **`MELD_GOAL_AGE=<seconds>`** holds
   it that far into coming down (DG-64). `MELD_GOAL=clock:20` is a floor falling in. With `MELD_ARENA` the mockup

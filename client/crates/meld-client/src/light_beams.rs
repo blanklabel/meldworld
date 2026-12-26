@@ -138,8 +138,8 @@ fn dress(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    if scene.active && scene.delve && kit.theme.as_deref() != Some(scene.theme.as_str()) {
-        kit.wear(&scene.theme, &mut meshes, &mut mats, &mut images);
+    if scene.active && scene.delve && kit.theme.as_deref() != Some(scene.built_as()) {
+        kit.wear(scene.built_as(), &mut meshes, &mut mats, &mut images);
     }
 }
 

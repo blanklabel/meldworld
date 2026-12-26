@@ -33,6 +33,7 @@ pub mod http;
 pub mod hubs;
 pub mod hunts;
 pub mod limits;
+pub mod looks;
 pub mod materials;
 pub mod names;
 pub mod perks;
