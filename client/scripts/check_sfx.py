@@ -185,7 +185,7 @@ def main():
     bad += [f"{a} and {b} measure {d:.1f} dB apart" for d, a, b in pairs if d < 7]
     if shutil.which("afconvert"):
         big = moments()
-        tracks = [decoded(os.path.join(CLIENT, f"assets/music/{t}.mp3")) for t in ("battle", "overworld", "town")]
+        tracks = [decoded(os.path.join(CLIENT, f"assets/music/{t}.ogg")) for t in ("battle", "overworld", "town")]
         for what, events in BUSY.items():
             top = max(over_music(events, sounds, gains, big, t) for t in tracks)
             print(f"{what}: peak {top:.2f} over the loudest track")

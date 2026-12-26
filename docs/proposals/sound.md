@@ -71,6 +71,14 @@ Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks u
 | Joins your lobby or fight | `joined` | o | each |
 | Leaves, chats, fights nearby | **silent**: already on screen, never urgent | | |
 
+## The screens' music
+
+Battle, overworld, town and the party screen each play one track, over and over. They are cut from
+AI-generated clips that were never made to loop, by `client/scripts/loop_music.py`, which says where
+each join is and why. A join falls on a beat, on a downbeat or where the clip repeats itself, and a
+file ends on the exact sample its first bar follows. A new track has to do the same, and
+`every_track_runs_from_its_last_bar_straight_into_its_first` in `music.rs` holds them to it.
+
 ## Winning
 
 The last blow stops the battle track dead and the victory theme starts: a four-bar brass fanfare,

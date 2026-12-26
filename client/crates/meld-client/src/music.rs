@@ -92,10 +92,10 @@ pub(crate) struct Fading(f32);
 
 pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volumes: Res<Volumes>) {
     commands.insert_resource(MusicAssets {
-        party: assets.load("music/party_screen.mp3"),
-        town: assets.load("music/town.mp3"),
-        overworld: assets.load("music/overworld.mp3"),
-        battle: assets.load("music/battle.mp3"),
+        party: assets.load("music/party_screen.ogg"),
+        town: assets.load("music/town.ogg"),
+        overworld: assets.load("music/overworld.ogg"),
+        battle: assets.load("music/battle.ogg"),
         victory: assets.load("music/victory.ogg"),
         boss_victory: assets.load("music/victory_boss.ogg"),
     });
@@ -233,6 +233,42 @@ mod tests {
     /// Each theme, and where its march comes in.
     const THEMES: [(Track, &str, f32); 2] = [(Track::Victory, "victory", 6.96), (Track::BossVictory, "victory_boss", 13.91)];
 
+    fn decoded(file: &str) -> Vec<f32> {
+        let bytes = std::fs::read(format!("{}/assets/music/{file}.ogg", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        AudioSource { bytes: bytes.into() }.decoder().collect()
+    }
+
+    /// The game repeats a file from its last sample to its first, so anything the encoder leaves
+    /// after the last bar is a gap in the beat every time round.
+    #[test]
+    fn every_track_runs_from_its_last_bar_straight_into_its_first() {
+        let bars = |beats: f32, bpm: f32| beats * 60.0 / bpm;
+        let tracks = [
+            ("battle", 44_100, 39.159),
+            ("overworld", 44_100, bars(64.0, 140.0)),
+            ("town", 44_100, bars(32.0, 80.0)),
+            ("party_screen", 44_100, bars(344.0, 120.0)),
+            ("victory", 32_000, bars(80.0, 138.0)),
+            ("victory_boss", 32_000, bars(96.0, 138.0)),
+        ];
+        std::thread::scope(|s| {
+            for (file, rate, secs) in tracks {
+                s.spawn(move || {
+                    let samples = decoded(file);
+                    let runs = samples.len() as f32 / 2.0 / rate as f32;
+                    assert!((runs - secs).abs() < 0.001, "{file} runs {runs} s of {secs}");
+                    let near = rate / 10 * 2;
+                    let seam = [&samples[samples.len() - near..], &samples[..near]].concat();
+                    let quietest = seam
+                        .chunks_exact(rate / 100 * 2)
+                        .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
+                        .fold(1.0f32, f32::min);
+                    assert!(quietest > 0.01, "{file} drops to {quietest} where it loops");
+                });
+            }
+        });
+    }
+
     #[test]
     fn a_win_takes_over_from_the_fight_and_holds_while_its_results_are_up() {
         assert_eq!(choose(&Screen::Battle, None, false, Some(Track::Battle), 40.0), Track::Battle);
@@ -271,8 +307,7 @@ mod tests {
     #[test]
     fn the_victory_themes_decode_whole_and_unclipped() {
         for (theme, file, march) in THEMES {
-            let bytes = std::fs::read(format!("{}/assets/music/{file}.ogg", env!("CARGO_MANIFEST_DIR"))).unwrap();
-            let samples: Vec<f32> = AudioSource { bytes: bytes.into() }.decoder().collect();
+            let samples = decoded(file);
             let secs = samples.len() as f32 / 2.0 / 32_000.0;
             let whole = march + 64.0 * 60.0 / 138.0;
             assert!((secs - whole).abs() < 0.1, "{file} runs {secs} s of {whole}");
