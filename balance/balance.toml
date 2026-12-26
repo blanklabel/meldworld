@@ -18,6 +18,12 @@ max_blocked = 200                # names one account may block
 [guild]                          # SOC-2
 founding_cost = 5000             # chits, from the founder's Vault
 max_members = 50                 # and as many again on the way in
+storage_places = 100             # a kind of item is one, a piece of gear is one
+# What a rank may take out in a day (UTC). The leader has no limit, a recruit takes nothing.
+officer_chits_per_day = 10000
+officer_items_per_day = 50
+member_chits_per_day = 1000
+member_items_per_day = 10
 
 [auth]
 bcrypt_cost = 12                 # CANON D17
