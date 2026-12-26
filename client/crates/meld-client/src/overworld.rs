@@ -3962,7 +3962,7 @@ pub(crate) fn update_minimap_distance(
         // How far along the road says nothing down here; which floor does.
         let shop = dungeon.goal.as_ref().is_some_and(|g| g.shop);
         let floor = if shop { "Shop".to_string() } else { crate::goal_hud::floor_label(dungeon.floor, dungeon.place) };
-        format!("{floor}  \u{b7}  {}", title_case(&dungeon.theme))
+        format!("{floor}  \u{b7}  {}", dungeon.place_name())
     } else {
         format!("{} m  \u{b7}  T{}  \u{b7}  {}", stats.distance, stats.tier, stats.biome)
     };

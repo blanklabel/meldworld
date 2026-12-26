@@ -128,39 +128,6 @@ def bones(r):
     return p
 
 
-def creep(r):
-    """Growth climbing from the foot of a wall."""
-    p = Page()
-    tops = [r.uniform(4, 9)]
-    while len(tops) < N:
-        tops.append(min(26, max(2, tops[-1] + r.uniform(-2.6, 2.6))))
-    for x, h in enumerate(tops):
-        for y in range(N):
-            up = N - 1 - y
-            if up < h - 2 or (up < h + 3 and (x + y) % 2 == 0) or (up < h + 8 and r.random() < 0.07):
-                p.dot(x, y, 235 if (x * 7 + y * 5) % 11 < 3 else 180 if up > h - 5 else 130)
-    return p
-
-
-def vein(r):
-    p = Page()
-
-    def run(x, y, a, left):
-        while left > 0 and 0 <= x < N and 0 <= y < N:
-            p.dot(x, y, 255 if left > 6 else 170)
-            if left > 14:
-                p.dot(x + 1, y, 200)
-            x += math.cos(a)
-            y += math.sin(a)
-            a += r.uniform(-0.4, 0.4) + (-math.pi / 2 - a) * 0.08
-            left -= 1
-            if r.random() < 0.13 and left > 7:
-                run(x, y, a + r.choice([-0.8, 0.8]), left * 0.6)
-
-    run(r.randrange(12, 20), N - 1, -math.pi / 2, 30)
-    return p
-
-
 def chain(r):
     p = Page()
     for x, n in ((r.randrange(6, 12), r.randrange(17, 28)), (r.randrange(19, 26), r.randrange(10, 20))):
@@ -178,6 +145,6 @@ def chain(r):
 
 
 if __name__ == "__main__":
-    for i, draw in enumerate((web, crack, stain, bones, creep, vein, chain)):
+    for i, draw in ((0, web), (1, crack), (2, stain), (3, bones), (6, chain)):
         for v in range(3):
             draw(random.Random(i * 100 + v + 5)).save(f"{draw.__name__}_{v}")

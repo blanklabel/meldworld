@@ -243,7 +243,7 @@ pub(crate) fn pump_net(
                 );
                 terrain.sections.insert(section.index, section);
             }
-            ServerMsg::DungeonScene { active, theme, floor, width, height, delve, place } => {
+            ServerMsg::DungeonScene { active, theme, look, floor, width, height, delve, place } => {
                 // Before the snapshot that follows is stood on the ground.
                 crate::world_render::set_ground_flat(active && delve);
                 // DG-6b: flip the client-only dungeon re-skin. Mark dirty only on a real
@@ -257,6 +257,7 @@ pub(crate) fn pump_net(
                     || dungeon_scene.delve != delve;
                 dungeon_scene.active = active;
                 dungeon_scene.theme = theme;
+                dungeon_scene.look = crate::flags::look_flag().filter(|_| delve).unwrap_or(look);
                 dungeon_scene.floor = floor;
                 dungeon_scene.width = width;
                 dungeon_scene.height = height;
@@ -812,6 +813,7 @@ pub(crate) fn pump_net(
                     report.xp_bonuses = xp_bonuses;
                     report.worn = worn;
                     report.gate_return = *state.get() == Screen::Battle;
+                    report.boss = battle.had_a_boss();
                 } else if outcome == "fled" {
                     // Fleeing keeps the run alive — back to the overworld, not the
                     // death screen. The server already charged the toll and mirrored

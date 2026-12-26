@@ -4224,6 +4224,8 @@ pub(crate) fn wind_and_rain_targets(phase: u8, super_storm: bool) -> (f32, f32) 
 pub(crate) struct DungeonSceneRes {
     pub(crate) active: bool,
     pub(crate) theme: String,
+    /// What kind of place a delve's floor is built as (DG-76). Empty if the server did not say.
+    pub(crate) look: String,
     pub(crate) floor: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -4241,6 +4243,17 @@ pub(crate) struct DungeonSceneRes {
 }
 
 impl DungeonSceneRes {
+    /// What to draw it as: a look, or the biome that stands for its first.
+    pub(crate) fn built_as(&self) -> &str {
+        if self.look.is_empty() { &self.theme } else { &self.look }
+    }
+
+    /// What the player is told it is.
+    pub(crate) fn place_name(&self) -> String {
+        let look = crate::delve_looks::resolve(self.built_as()).and_then(meld_proto::looks::look);
+        look.map_or_else(|| title_case(&self.theme), |l| l.name.to_string())
+    }
+
     /// A run began or ended. The server only speaks of dungeons when a player moves in or
     /// out of one, so a run that ends inside a delve would leave the sky above it bare.
     pub(crate) fn leave_delve(&mut self) {
@@ -4674,7 +4687,7 @@ pub(crate) fn apply_sky(
     // overworld. Layered LAST so it wins over the day/weather/ashfall sky, and it
     // uses FIXED values (no day/night cycle underground — the space is enclosed).
     if dungeon.active {
-        let look = crate::delve_walls::look_of(&dungeon.theme);
+        let look = crate::delve_walls::look_of(dungeon.built_as());
         // Not in a fight: a creature stands beyond the party's lamps and carries none.
         let (amb_share, sun_share) = if dungeon.delve && *screen.get() == crate::Screen::Overworld {
             (crate::delve_walls::DELVE_AMBIENT, crate::delve_walls::DELVE_SUN)

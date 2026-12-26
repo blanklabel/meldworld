@@ -508,7 +508,13 @@ pub(crate) fn close_in(
                     MeshMaterial3d(stone.face()),
                     Transform::from_xyz(side * arena.half as f32, 0.0, z).with_rotation(turn),
                     NotShadowCaster,
-                ));
+                ))
+                .with_children(|p| {
+                    for z in BACK..FRONT {
+                        let at = Transform::from_xyz(0.48, 0.0, z as f32 + 0.5);
+                        p.spawn((stone.room_wall((z - BACK) as u32 * 5 + 1), at, NotShadowCaster));
+                    }
+                });
             }
             return;
         }
