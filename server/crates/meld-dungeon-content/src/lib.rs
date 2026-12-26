@@ -489,7 +489,7 @@ mod first_delve_tests {
     #[test]
     fn its_floors_climb_gently_from_level_one() {
         let d = garden();
-        assert_eq!(d.grids.len(), 4, "a short delve: four floors");
+        assert_eq!(d.grids.len(), 7);
         let levels: Vec<[u32; 2]> = d
             .grids
             .iter()
@@ -557,6 +557,21 @@ mod first_delve_tests {
         assert!(matches!(resonant.trigger, Trigger::PartyWipe { heroes: 1 }));
         assert_eq!(resonant.requires, None, "a lone hero can earn it");
     }
+
+    #[test]
+    fn the_garden_ends_at_level_twenty_on_a_fight_nobody_can_win() {
+        let d = garden();
+        assert_eq!(d.floor_goals(5).reach_level, Some(20));
+        assert_eq!((0..7).filter(|&f| d.last_stand(f)).collect::<Vec<_>>(), [6]);
+        assert!((4..7).all(|f| !has_exit(d, f)), "past floor 4 the only way is down");
+        assert_eq!(d.finishing_floor(), 3, "beating the healer boss is still what finishes it");
+        assert!(delves().filter(|d| d.name != "sunken_garden").all(|d| d.finishing_floor() == d.grids.len() - 1));
+        // The client says what a boss's wound is by the floor it is on.
+        let wasting = d.placements.iter().find(|p| {
+            matches!(d.objects.get(&p.id), Some(ObjectKind::Boss { wasting: true, .. }))
+        });
+        assert_eq!(wasting.map(|p| p.floor as u32 + 1), Some(delves::FIRST_WASTING_FLOOR));
+    }
 }
 
 #[cfg(test)]
@@ -606,7 +621,7 @@ mod drawn_delve_tests {
             assert_eq!(traps, std::iter::once(4).chain(7..=15).collect::<Vec<_>>(), "seed {seed}");
         }
         let garden = by_name("sunken_garden").unwrap();
-        assert_eq!(depths(garden).into_iter().map(|f| on(garden, f)).collect::<Vec<_>>(), [0, 2, 3, 2]);
+        assert_eq!(depths(garden).into_iter().map(|f| on(garden, f)).collect::<Vec<_>>(), [0, 2, 3, 2, 4, 5, 0]);
     }
 
     /// The hearth plains floor once walled off four rooms: a `clear` drawn there could not

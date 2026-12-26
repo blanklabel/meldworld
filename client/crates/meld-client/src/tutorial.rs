@@ -357,6 +357,7 @@ pub(crate) fn first_run_popup(
                         p.spawn(glass::text("Before You Dive", 20.0, glass::TITLE));
                         p.spawn(glass::divider());
                         for line in [
+                            "It is hard on purpose, and hardest now. You start with a few Bloom Salves to heal with; good gear is what makes it easier.",
                             "Push as deep as you dare — gear and chits are the reward for the fights you win.",
                             "Death is real, and it will happen. You lose this run's gear and level — never your account, classes, or Vault.",
                             "Every run starts fresh at hero level 1. What you loot from monsters is what keeps you alive further down.",
@@ -785,7 +786,7 @@ pub(crate) fn equipped_card(
 }
 
 /// Where the guided dive's own always-on pieces sit: over the world, under the menu.
-const COACHING_Z: i32 = 50;
+pub(crate) const COACHING_Z: i32 = 50;
 
 pub(crate) fn render_tutorial_caption(
     mut commands: Commands,

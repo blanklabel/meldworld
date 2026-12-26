@@ -176,7 +176,8 @@ pub(crate) fn pump_net(
                 }
             }
             ServerMsg::Perks { perks: p } => perks.0 = p,
-            ServerMsg::OnboardingStatus { town_seen, run_seen } => {
+            ServerMsg::OnboardingStatus { town_seen, run_seen, lessons } => {
+                *announce.coach = crate::delve_coach::DelveCoach::recalling(&lessons);
                 announce.tutorial.loaded = true;
                 announce.tutorial.town_seen = town_seen;
                 announce.tutorial.run_seen = run_seen;
@@ -264,6 +265,9 @@ pub(crate) fn pump_net(
                 dungeon_scene.delve = delve;
                 dungeon_scene.place = place;
                 dungeon_scene.dirty |= changed;
+                if changed {
+                    dungeon_scene.stair_ask = None;
+                }
             }
             ServerMsg::FloorGoal(g) => {
                 let any = g.boss_beaten.is_some()
@@ -278,6 +282,7 @@ pub(crate) fn pump_net(
                 dungeon_scene.goal = any.then(|| crate::flags::goal_flag().unwrap_or(g));
             }
             ServerMsg::DelveShop(s) => dungeon_scene.shop = Some(s),
+            ServerMsg::StairAsk(a) => dungeon_scene.stair_ask = Some(a),
             ServerMsg::WorldFrame { x_min, x_max, lateral, west_return_border, radial_arc_degrees, seams } => {
                 world_frame.have = true;
                 world_frame.x_min = x_min as f32;
@@ -293,6 +298,7 @@ pub(crate) fn pump_net(
                 // steps through the gate to dive (solo or co-op). This is what
                 // makes the city the always-there base of the extract-or-die loop.
                 session.status = "arrived in The Last City".to_string();
+                net.0.send(ClientCmd::StairMode { ask: crate::delve_coach::someone_to_teach() });
                 if *state.get() == Screen::Join {
                     next.set(Screen::City);
                 }
@@ -357,7 +363,6 @@ pub(crate) fn pump_net(
                 explored.forget();
                 // The dive can start from the City (solo, via the gate) or
                 // the Lobby (co-op).
-                lobby.in_lobby = false;
                 // …or from `Descending`, the screen that covers the wait while the server
                 // builds the world. Leaving it OUT of this match would strand a diver on the
                 // transition screen forever, which is a worse failure than the one it fixes.
@@ -397,7 +402,7 @@ pub(crate) fn pump_net(
                     announce.tutorial_run.step = None;
                 }
             }
-            ServerMsg::LobbyState { code, host, members, seed, dungeon_mode, delve } => {
+            ServerMsg::LobbyState { code, host, members, invited, seed, dungeon_mode, delve } => {
                 lobby.in_lobby = true;
                 lobby.refused.clear();
                 lobby.code = code;
@@ -406,24 +411,31 @@ pub(crate) fn pump_net(
                 lobby.delve = delve;
                 lobby.my_ready = members
                     .iter()
-                    .find(|(id, _, _)| id == &session.player_id)
-                    .map(|(_, _, r)| *r)
-                    .unwrap_or(false);
+                    .find(|m| m.id == session.player_id)
+                    .is_some_and(|m| m.ready);
+                lobby.invitations.clear();
+                lobby.invited = invited;
                 lobby.host = host;
                 lobby.members = members;
-                if matches!(*state.get(), Screen::Join | Screen::City) {
-                    next.set(Screen::Lobby);
-                }
+            }
+            ServerMsg::LobbyInvited(i) => {
+                lobby.invitations.retain(|old| old.code != i.code);
+                lobby.invitations.push(i);
+            }
+            ServerMsg::LobbyUninvited { code } => lobby.invitations.retain(|i| i.code != code),
+            ServerMsg::LobbyDeclined { username } => {
+                lobby.news = Some((format!("{username} said no."), clock.elapsed_secs_f64()));
             }
             // FS-5 — the world clock, restated. A SNAP, not a nudge: both sides hold the
             // same integer, so there is nothing to reconcile, and a client that stalled
             // has to catch up rather than converge slowly on a time already gone by.
             ServerMsg::SkyTick { tick } => sky.sync(tick),
-            ServerMsg::LobbyClosed => {
-                lobby.in_lobby = false;
-                lobby.members.clear();
-                lobby.code.clear();
-                lobby.seed = None;
+            ServerMsg::LobbyClosed { kicked } => {
+                lobby.forget_group();
+                if kicked {
+                    let said = "The leader put you out of the group.".to_string();
+                    lobby.news = Some((said, clock.elapsed_secs_f64()));
+                }
             }
             ServerMsg::Snapshot { entities, last_input_seq, delta, removed, fog } => {
                 world.last_input_seq = last_input_seq;
@@ -859,6 +871,7 @@ pub(crate) fn pump_net(
                         rgb: crate::world_fx::payout_rgb(meld_client::net::Payout::Chest),
                     });
                 }
+                announce.coach.learn(crate::delve_coach::Lesson::Chest);
                 report.raise("TREASURE!", None, chits, items, gear);
                 // Order-independent: a curious player can open the chest before
                 // harvesting (nothing blocks it, and a chest can't be reopened to
@@ -983,6 +996,7 @@ pub(crate) fn pump_net(
             }
             ServerMsg::TrapSprung { kind, hp_lost } => pops.stung(&kind, hp_lost),
             ServerMsg::Harvested { kind, qty } => {
+                announce.coach.learn(crate::delve_coach::Lesson::Gather);
                 pops.banked(&kind, qty);
                 if let Some((from, toward)) = payout_path(&world, &session) {
                     world_fx.payouts.push(crate::world_fx::PayoutBurst {

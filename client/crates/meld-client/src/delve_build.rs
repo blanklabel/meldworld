@@ -22,7 +22,7 @@ pub(crate) struct Tile {
     pub(crate) high: f32,
 }
 
-const fn tile(i: usize, row: usize, high: usize) -> Tile {
+pub(crate) const fn tile(i: usize, row: usize, high: usize) -> Tile {
     Tile { col: (i % 8) as f32, row: (row + i / 8) as f32, high: high as f32 }
 }
 
@@ -92,6 +92,18 @@ impl Shape {
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv.clone())
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col.clone())
             .with_inserted_indices(Indices::U32(self.idx.clone()))
+    }
+
+    /// Everything `draw` adds is lit as the ground under it is.
+    pub(crate) fn lit_from_above(&mut self, draw: impl FnOnce(&mut Shape)) {
+        let was = self.nor.len();
+        draw(self);
+        self.nor[was..].fill([0.0, 1.0, 0.0]);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn corners(&self) -> &[[f32; 3]] {
+        &self.pos
     }
 
     /// Everything `draw` adds is moved by `tf`.

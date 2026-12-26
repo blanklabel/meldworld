@@ -166,6 +166,7 @@ fn main() {
                 | ServerMsg::DungeonScene { .. }
                 | ServerMsg::FloorGoal(_)
                 | ServerMsg::DelveShop(_)
+                | ServerMsg::StairAsk(_)
                 | ServerMsg::WorldFrame { .. }
                 | ServerMsg::Snapshot { .. }
                 | ServerMsg::CombatantsJoined { .. }
@@ -177,7 +178,10 @@ fn main() {
                 | ServerMsg::InventoryData { .. }
                 | ServerMsg::ProgressData { .. }
                 | ServerMsg::LobbyState { .. }
-                | ServerMsg::LobbyClosed
+                | ServerMsg::LobbyInvited(_)
+                | ServerMsg::LobbyUninvited { .. }
+                | ServerMsg::LobbyDeclined { .. }
+                | ServerMsg::LobbyClosed { .. }
                 | ServerMsg::Grew { .. }
                 | ServerMsg::RunEnded { .. } => {}
             }

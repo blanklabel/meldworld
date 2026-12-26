@@ -282,6 +282,8 @@ pub struct Fighter {
     /// here can turn a hit into a one-shot, which is exactly why it is safe where scaling
     /// attack is not.
     pub raid_parties: u8,
+    /// Cannot be killed or fled: a fight meant to be lost (`ObjectKind::Boss::unbeatable`).
+    pub unbeatable: bool,
     /// Which of the 10 named bosses (FS-4) this fighter is, if any — empty for
     /// players and plain creatures. Rides the wire as a `boss:<key>` status
     /// (see `build_wire_statuses`) so the client can render the actual boss
@@ -469,6 +471,7 @@ impl Fighter {
             braced: false,
             abilities: Vec::new(),
             raid_parties: 1,
+            unbeatable: false,
             boss_kind: String::new(),
             ward: 0,
             element_power: HashMap::new(),
@@ -1161,6 +1164,8 @@ pub struct Battle {
     explorer_misdirection_miss: f64,
     explorer_misdirection_flee_bonus: f64,
     explorer_misdirection_ticks: u64,
+    unbeatable_patience_ms: u64,
+    unbeatable_doubles_ms: u64,
     explorer_stable_ground_fraction: f64,
     explorer_safe_passage_evasion: f64,
     explorer_haste_mult: f64,
@@ -1557,6 +1562,8 @@ impl Battle {
             explorer_misdirection_miss: balance.battle.explorer_misdirection_miss,
             explorer_misdirection_flee_bonus: balance.battle.explorer_misdirection_flee_bonus,
             explorer_misdirection_ticks: balance.battle.explorer_misdirection_ticks,
+            unbeatable_patience_ms: balance.battle.unbeatable_patience_ms,
+            unbeatable_doubles_ms: balance.battle.unbeatable_doubles_ms,
             explorer_stable_ground_fraction: balance.battle.explorer_stable_ground_fraction,
             explorer_safe_passage_evasion: balance.battle.explorer_safe_passage_evasion,
             explorer_haste_mult: balance.battle.explorer_haste_mult,
@@ -5201,7 +5208,8 @@ impl Battle {
             .enumerate()
             .any(|(i, f)| f.alive && f.kind != CombatantKind::Player && self.is_distracted(i));
         let bonus = if distracted_foe { self.explorer_misdirection_flee_bonus } else { 0.0 };
-        let chance = (self.flee_chance(tier_gap) + bonus).min(1.0);
+        let held = self.fighters.iter().any(|f| f.alive && f.unbeatable);
+        let chance = if held { 0.0 } else { (self.flee_chance(tier_gap) + bonus).min(1.0) };
         let roll = self.next_rand_unit();
         let success = roll < chance;
         self.fighters[actor_i].defending = false;
@@ -6794,6 +6802,8 @@ impl Battle {
         } else {
             dmg
         };
+        let last_stand = self.last_stand_mult(target_i);
+        let dmg = if last_stand > 1.0 { ((dmg as f64) * last_stand).round() as i32 } else { dmg };
         let trial = self.trial_damage_mult(target_i);
         let dmg = if trial != 1.0 { ((dmg as f64) * trial).round() as i32 } else { dmg };
         // A BLOW BRINGS YOU ROUND. Being struck knocks dread and confusion out of whoever
@@ -6863,10 +6873,24 @@ impl Battle {
         effects
     }
 
+    /// How much harder a hero is hit the longer they stand against a boss nobody can beat.
+    fn last_stand_mult(&self, target_i: usize) -> f64 {
+        if self.fighters[target_i].kind != CombatantKind::Player || !self.fighters.iter().any(|f| f.unbeatable) {
+            return 1.0;
+        }
+        let over = (self.tick_count() as f64 * self.tick_ms - self.unbeatable_patience_ms as f64).max(0.0);
+        (over / self.unbeatable_doubles_ms.max(1) as f64).min(16.0).exp2()
+    }
+
     /// The one way anybody dies.
     fn fall(&mut self, i: usize) -> Vec<ResolvedEffect> {
         let f = &mut self.fighters[i];
         if !f.alive {
+            return Vec::new();
+        }
+        if f.unbeatable {
+            f.hp = 1;
+            f.fade = None;
             return Vec::new();
         }
         f.alive = false;
@@ -10158,6 +10182,26 @@ mod tests {
             !foci_of(&battle, "a").iter().any(|s| s.starts_with("barrier:")),
             "barrier fully spent"
         );
+    }
+
+    #[test]
+    fn an_unbeatable_boss_cannot_be_killed_or_fled_and_grows_angrier() {
+        let b = Balance::load_default().unwrap();
+        let mut boss = monster("m1", 100, 10);
+        boss.unbeatable = true;
+        let hero = player("h1", 60);
+        let mut bt = Battle::new("b".into(), EncounterClass::Standard, vec![hero], vec![boss], &b, 7);
+        let (h, m) = (bt.idx("h1").unwrap(), bt.idx("m1").unwrap());
+        for _ in 0..3 {
+            bt.apply_damage(m, 1_000_000);
+        }
+        assert!(bt.fighters[m].alive && bt.fighters[m].hp == 1);
+        assert_eq!(bt.last_stand_mult(h), 1.0);
+        bt.tick_count = (b.battle.unbeatable_patience_ms + 2 * b.battle.unbeatable_doubles_ms) / b.battle.tick_ms;
+        assert!((bt.last_stand_mult(h) - 4.0).abs() < 1e-9);
+        assert_eq!(bt.last_stand_mult(m), 1.0, "its own hide does not change");
+        let _ = bt.resolve_flee(h, None);
+        assert!(bt.fighters[h].alive && !bt.is_over(), "nobody leaves");
     }
 
     #[test]

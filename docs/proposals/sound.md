@@ -79,6 +79,26 @@ each join is and why. A join falls on a beat, on a downbeat or where the clip re
 file ends on the exact sample its first bar follows. A new track has to do the same, and
 `every_track_runs_from_its_last_bar_straight_into_its_first` in `music.rs` holds them to it.
 
+### Dungeons
+
+A dungeon floor plays the music of the biome it is built of, or of its look where that has its own
+(`OWN` in `music.rs`), and picks it up where it stopped after a fight. `client/scripts/make_dungeons.py` composes them. Each opens on the first four notes of the
+victory theme.
+
+| Floor | Key and meter | Led by |
+|---|---|---|
+| Forest, field | D dorian, 4/4 | flute and fiddle over a harp |
+| Desert | D hijaz, 4/4 | oud and a breathy flute, hand drums |
+| Ashfall | C minor, 4/4 | brass over war drums |
+| Tundra | E minor, 4/4, slow | glass bells, a far choir, wind |
+| Mire | G minor, 5/4 | clarinet and marimba |
+| Amber Wood | A minor, 3/4 | fiddle, then accordion |
+| Seized Engine | B minor, 7/8 | brass over clockwork that jams every eighth bar |
+| Nestiphian Cradle | F sharp minor, 4/4 | a sliding voice over a heartbeat |
+| Hearth-Plains | F major, 4/4, slow | a lullaby with one wrong chord |
+| Seraphic Oubliette | D minor, 4/4, slow | choir, organ, tower bells |
+| Drowned Temple, in forest or mire | F minor, 6/8, slow | flute and its echo, then a cello, over a sunken bell |
+
 ## Winning
 
 The last blow stops the battle track dead and the victory theme starts: a four-bar brass fanfare,

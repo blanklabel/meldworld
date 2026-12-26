@@ -54,6 +54,7 @@ mod headstone;
 mod floor_fall; // an escape floor shaking, then falling, as its clock runs out
 mod goal_entrance; // each floor goal comes down in its own way, then goes under the map
 mod goal_hud; // the dive screen's next goal, and the party's levels
+mod delve_coach; // the first delve's coaching, and the question at its stairs
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod counter_panel;
 mod yard_panel;
@@ -86,6 +87,7 @@ mod hands; // `MELD_SHOT_CHANNEL`: press, type and look from a file, for testing
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
+mod group; // the co-op group between dives: its card in town, invitations
 mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
@@ -99,6 +101,7 @@ mod turn_preview; // what the blow being aimed, and the ones being wound up, wil
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
 mod warm; // a delve's pipelines, built at launch instead of on first sight
+mod wild; // the rocks, roots, grass and flowers of the open world
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
 mod weather_fx; // rain, snow, ashfall and fireflies as GPU particles sized to the view
 mod world_fx; // the world's own big moments as particles: the Shift's debris
@@ -140,6 +143,15 @@ fn win_size() -> Option<(u32, u32)> {
     let v = std::env::var("MELD_WIN").ok()?;
     let (w, h) = v.split_once('x')?;
     Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+/// `MELD_WINDOW_AT=<x>,<y>` creates the window with its corner there, in desktop pixels, and
+/// leaves the keyboard where it was: a test run opens on the screen its watcher asked for,
+/// not on the main one first. Windowed runs only.
+fn window_at() -> Option<IVec2> {
+    let v = std::env::var("MELD_WINDOW_AT").ok()?;
+    let (x, y) = v.split_once(',')?;
+    Some(IVec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
 /// The window mode at launch: borderless-fullscreen, which is big and readable.
@@ -319,7 +331,8 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "MELDWORLD".to_string(),
-                        focused: !flags::offscreen_flag(),
+                        focused: !flags::offscreen_flag() && window_at().is_none(),
+                        position: window_at().map_or(WindowPosition::Automatic, WindowPosition::At),
                         window_level: if flags::offscreen_flag() {
                             bevy::window::WindowLevel::AlwaysOnBottom
                         } else {
@@ -471,7 +484,6 @@ fn main() {
         .init_resource::<Overlay>()
         .init_resource::<OwInterp>()
         // One material per sprite rather than one per prop, so a forest BATCHES.
-        .init_resource::<overworld::SpriteMats>()
         .init_resource::<overworld::SpritePads>()
         .init_resource::<OverlayTab>()
         .init_resource::<MainMenu>()
@@ -512,6 +524,7 @@ fn main() {
         .init_resource::<UnlocksRes>()
         .init_resource::<Tutorial>()
         .init_resource::<TutorialRun>()
+        .init_resource::<delve_coach::DelveCoach>()
         .init_resource::<tutorial_predive::TutorialPreDive>()
         .init_resource::<LoadoutData>()
         .init_resource::<WorldFrame>()
@@ -532,7 +545,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -555,7 +568,8 @@ fn main() {
                 world_render::anchor_sky_dome,
                 (
                     drift_clouds,
-                    tile_ground_detail,
+                    wild::cover_the_ground,
+                    wild::raise,
                     drive_ashfall,
                     anchor_backdrop,
                     anchor_sky_fx,
@@ -663,6 +677,16 @@ fn main() {
         .add_systems(Update, city::stroll_city_folk.run_if(in_state(Screen::City)))
         .add_systems(
             Update,
+            (group::render_group_card, group::answer_an_invitation, group::group_card_click)
+                .run_if(in_state(Screen::City)),
+        )
+        .add_systems(
+            Update,
+            group::bring_who_was_mustered
+                .run_if(|at: Res<State<Screen>>| matches!(at.get(), Screen::City | Screen::Lobby)),
+        )
+        .add_systems(
+            Update,
             city::send_a_new_account_down_the_first_delve.run_if(in_state(Screen::City)),
         )
         // Onboarding: the town welcome tour. A separate call rather than folded into
@@ -757,7 +781,12 @@ fn main() {
                 despawn::<tutorial::ChestExplainRoot>,
                 despawn::<tutorial::EquippedCardRoot>,
                 despawn::<tutorial::ExitTutorialRoot>,
-                menu::close_menu,
+                (
+                    despawn::<delve_coach::CoachRoot>,
+                    despawn::<delve_coach::StairAskRoot>,
+                    despawn::<goal_hud::SalveRoot>,
+                    menu::close_menu,
+                ),
             ),
         )
         .add_systems(
@@ -784,9 +813,7 @@ fn main() {
                 hd2d_follow,
                 hd2d::place_billboards,
                 hd2d::billboard.in_set(hd2d::BillboardSet),
-                // Both wind leans compose onto the yaw `hd2d::billboard` writes, so both
-                // have to read a yaw that is already there.
-                animate_sway.after(hd2d::BillboardSet),
+                // The grass leans on top of the yaw `hd2d::billboard` writes.
                 ambient::update_ambient_scatter.after(hd2d::BillboardSet),
                 (update_overworld_hud, update_run_stats, update_action_hud),
                 render_overlay,
@@ -809,6 +836,7 @@ fn main() {
                 goal_hud::render_goal_line,
                 goal_hud::render_floor_goal.after(goal_entrance::act_out),
                 goal_hud::render_party_strip,
+                goal_hud::drink_a_salve,
                 delve_shop::open_for_capture,
                 delve_shop::delve_shop_input,
                 delve_shop::render_delve_shop.after(delve_shop::delve_shop_input),
@@ -825,6 +853,15 @@ fn main() {
             Update,
             tutorial::render_tutorial_caption.run_if(in_state(Screen::Overworld)),
         )
+        // The first delve: its lessons, its first fight's explainer, and its stairs.
+        .add_systems(
+            Update,
+            (delve_coach::coach_the_delve, delve_coach::stair_ask_card).run_if(in_state(Screen::Overworld)),
+        )
+        .add_systems(OnEnter(Screen::Battle), delve_coach::explain_the_first_fight)
+        .add_systems(OnExit(Screen::Battle), delve_coach::put_the_explainer_away)
+        .add_systems(Update, (delve_coach::hold_the_fight_while_reading, delve_coach::save_the_lessons))
+        .add_systems(Update, delve_coach::what_next_card.run_if(in_state(Screen::Ended)))
         // Not gated by screen: a fight starting is one of the ways the Equip step ends.
         .add_systems(Update, tutorial::finish_equip_step)
         .add_systems(Update, tutorial::follow_tutorial_fight)
@@ -849,9 +886,9 @@ fn main() {
             Update,
             (
                 world_render::clear_outdoors.run_if(not(world_render::above_ground)),
-                (world_render::raise_outdoors, ambient::setup_ambient, minimap::lay_tiles)
+                (world_render::raise_outdoors, wild::sow, ambient::setup_ambient, minimap::lay_tiles)
                     .run_if(world_render::outdoors_missing)
-                    .before(tile_ground_detail),
+                    .before(wild::cover_the_ground),
             ),
         )
         .add_systems(
@@ -1259,14 +1296,20 @@ fn main() {
             OnEnter(Screen::Ended),
             (
                 ended_ui,
+                delve_coach::forget_the_stair,
                 despawn::<BattleActor>,
                 despawn::<WorldEntity>,
                 despawn::<CityScene>,
                 despawn::<PartyFollower>,
             ),
         )
-        .add_systems(OnExit(Screen::Ended), (despawn::<EndedRoot>, login_bg_unload))
-        .add_systems(Update, (ended_input, ended_buttons, login_bg_play, login_bg_fit).run_if(in_state(Screen::Ended)))
+        .add_systems(OnExit(Screen::Ended), (despawn::<EndedRoot>, login_bg_unload, delve_coach::put_the_summary_away))
+        // Before the banner reads the same key: dismissing it must not leave the summary too.
+        .add_systems(
+            Update,
+            (ended_input.before(unlock_banner), ended_buttons, login_bg_play, login_bg_fit)
+                .run_if(in_state(Screen::Ended)),
+        )
         // EVERY chip lights under the cursor, on every screen, from one system. Not gated
         // on a state: a chip is a chip wherever it is spawned, and the reason the town
         // counters read as dead was precisely that hover had been solved per-screen and
@@ -1363,8 +1406,16 @@ struct LobbyData {
     in_lobby: bool,
     code: String,
     host: String,
-    /// (player_id, username, ready)
-    members: Vec<(String, String, bool)>,
+    members: Vec<net::GroupMember>,
+    /// Asked by this group and not answered yet, by name.
+    invited: Vec<String>,
+    /// Groups asking for this player, oldest first.
+    invitations: Vec<net::Invitation>,
+    /// The name being typed on the invite line, and whether the keyboard is on it.
+    invite_input: String,
+    naming: bool,
+    /// News about the group that was nobody's refusal, and when it came.
+    news: Option<(String, f64)>,
     /// The code being typed on the join line (before joining).
     code_input: String,
     /// **SC-3 — the world being named on the create line**, digits only (a world's
@@ -1899,6 +1950,7 @@ struct Announce<'w> {
     unlocks: ResMut<'w, UnlocksRes>,
     tutorial: ResMut<'w, Tutorial>,
     tutorial_run: ResMut<'w, TutorialRun>,
+    coach: ResMut<'w, delve_coach::DelveCoach>,
 }
 
 /// Per-account onboarding popups: the town welcome tour and the first-dive
@@ -1957,6 +2009,7 @@ enum BattleIntroStep {
     Rings,
     Attack,
     Defend,
+    Item,
     Skill,
     Flee,
     Aim,

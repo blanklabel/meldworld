@@ -1542,7 +1542,7 @@ pub(crate) fn gather_steer(
     mut stairs: Local<crate::delve_route::Route>,
 ) {
     steer.0 = Vec2::ZERO;
-    if overlay.kind.is_some() || session.channeling {
+    if overlay.kind.is_some() || session.channeling || dungeon.stair_ask.is_some() {
         stick.touch = None;
         tap.0 = None;
         return;
@@ -1828,8 +1828,6 @@ pub(crate) fn sync_overworld_sprites(
     time: Res<Time>,
     wa: Option<Res<WorldAssets>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    // One material per sprite rather than one per prop — see `SpriteMats`.
-    mut sprite_mats: ResMut<SpriteMats>,
     rifts: Option<Res<crate::portal_fx::RiftKit>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut interp: ResMut<OwInterp>,
@@ -2270,7 +2268,7 @@ pub(crate) fn sync_overworld_sprites(
                     _ => (1.6, tint),
                 };
                 let size = size * shrink;
-                spawn_billboard_entity(&mut commands, &mut mats, &wa, id, e, tex, size, tint, 0.55, None, None);
+                spawn_billboard_entity(&mut commands, &mut mats, &wa, id, e, tex, size, tint, 0.55);
             }
             EntityKind::Portal | EntityKind::Stair | EntityKind::Entrance => {
                 if let (Some(kit), Some(way)) = (&rifts, crate::portal_fx::Way::of(e.kind, id)) {
@@ -2355,7 +2353,7 @@ pub(crate) fn sync_overworld_sprites(
                 }
                 let theme = if dungeon.active { dungeon.theme.as_str() } else { "" };
                 spawn_obstacle(
-                    &mut commands, &mut mats, &mut sprite_mats, &mut meshes, &wa, id, e, theme,
+                    &mut commands, &mut mats, &mut meshes, &wa, id, e, theme,
                     &water_bodies,
                 );
             }
@@ -2377,8 +2375,6 @@ pub(crate) fn sync_overworld_sprites(
                     1.8,
                     Color::srgb(1.5, 1.0, 0.55),
                     0.25,
-                    None,
-                    None,
                 );
                 add_ground_ring(&mut commands, &wa, root);
             }
@@ -2459,8 +2455,6 @@ pub(crate) fn sync_overworld_sprites(
                     3.4,
                     Color::srgb(1.22, 1.19, 1.12),
                     0.85,
-                    None,
-                    None,
                 );
             }
             EntityKind::Trap | EntityKind::Device => {
@@ -4034,29 +4028,6 @@ pub(crate) fn creature_sprite(wa: &WorldAssets, name: &str) -> Handle<Image> {
 
 
 
-/// `sway` is the wind-lean amplitude from [`sway_amp`], or `None` for anything rigid. It
-/// lands on the QUAD rather than the root because a billboard owns its own world rotation
-/// (see [`animate_sway`]); the root stays translation-only, which is the invariant
-/// `hd2d::billboard` depends on.
-/// **ONE MATERIAL PER SPRITE, NOT ONE PER ENTITY.**
-///
-/// ⚠️ EVERY BILLBOARD IN THE WORLD ALLOCATED ITS OWN `StandardMaterial`. The quad MESH was
-/// shared, so it looked batched — but two trees with byte-identical materials are two
-/// different assets to Bevy, and a distinct material is a distinct draw call. Measured near
-/// the hub: **2,139 obstacles, so 2,139 materials and 2,139 draw calls** for what is a couple
-/// of dozen distinct sprites. That is the real ceiling on draw distance — the wire cost is
-/// fixable by streaming, but 10,277 draw calls at a 400-unit radius is not.
-///
-/// Keyed on the texture AND the tint, because the tint is the material's other input; every
-/// obstacle passes `Color::WHITE`, so in practice obstacles collapse onto one material per
-/// sprite.
-///
-/// ⚠️ **ONLY FOR SPRITES NOTHING MUTATES PER INSTANCE.** A shared material is shared
-/// state: `pulse_collectibles`, `illuminate_players` and `update_reach_halo` all reach into
-/// a material and write it, and the moment two entities share one, lighting up the thing in
-/// reach lights up every other one of its kind. Obstacles are the verified-safe set (nothing
-/// writes an obstacle's own material — the reach glow is a separate halo entity with its own
-/// material), which is why the cache is threaded to the obstacle path and nowhere else.
 /// **HOW HIGH A SPRITE SITS IS A PROPERTY OF ITS ART, NOT OF ITS CATEGORY.**
 ///
 /// A billboard maps the WHOLE png onto its quad, so grounding the picture's feet means
@@ -4137,53 +4108,14 @@ pub(crate) fn ground_billboards_on_their_art(
     mut commands: Commands,
     imgs: Res<Assets<Image>>,
     mut pads: ResMut<SpritePads>,
-    mut q: Query<(Entity, &GroundOnArt, &mut Transform, Option<&mut crate::world_render::Sway>)>,
+    mut q: Query<(Entity, &GroundOnArt, &mut Transform)>,
 ) {
-    for (entity, g, mut t, sway) in &mut q {
+    for (entity, g, mut t) in &mut q {
         let Some(pad) = pads.pad_of(&imgs, &g.tex) else {
             continue;
         };
         t.translation.y = g.height * (0.5 - pad);
-        // The sway pivots about the sprite, so it follows the grounding rather than
-        // restating it — a pivot left behind rocks the tree about a point in the air.
-        if let Some(mut sway) = sway {
-            sway.pivot_y = t.translation.y;
-        }
         commands.entity(entity).remove::<GroundOnArt>();
-    }
-}
-
-#[derive(Resource, Default)]
-pub(crate) struct SpriteMats(
-    std::collections::HashMap<(bevy::asset::AssetId<Image>, u32), Handle<StandardMaterial>>,
-);
-
-impl SpriteMats {
-    /// How many distinct sprite materials are shared right now.
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// The shared material for this `(sprite, tint)`, minted on first use.
-    pub(crate) fn get(
-        &mut self,
-        mats: &mut Assets<StandardMaterial>,
-        tint: Color,
-        tex: Handle<Image>,
-    ) -> Handle<StandardMaterial> {
-        // The tint as bits, so the key is exact rather than an epsilon compare.
-        let c = tint.to_srgba();
-        let key = (
-            tex.id(),
-            (((c.red * 255.0) as u32) << 16)
-                | (((c.green * 255.0) as u32) << 8)
-                | ((c.blue * 255.0) as u32),
-        );
-        self.0
-            .entry(key)
-            .or_insert_with(|| mats.add(hd2d::sprite_material(tint, tex)))
-            .clone()
     }
 }
 
@@ -4198,10 +4130,6 @@ pub(crate) fn spawn_billboard_entity(
     height: f32,
     tint: Color,
     shadow: f32,
-    sway: Option<f32>,
-    // `Some` to take a SHARED material for this sprite — see `SpriteMats` for which
-    // sprites may and which may not.
-    shared: Option<&mut SpriteMats>,
 ) -> Entity {
     // The shared quad mesh is 2.2 world-units tall; scale to the wanted height and lift it
     // so the ART'S FEET — not the quad's bottom edge — sit on the ground plane. See
@@ -4211,12 +4139,7 @@ pub(crate) fn spawn_billboard_entity(
     // A starting guess only: `ground_billboards_on_their_art` replaces it with the padding
     // measured from this very texture as soon as the image is available.
     let centre_y = hd2d::grounded_centre(height);
-    let mat = match shared {
-        // The shared path: one material per sprite (see `SpriteMats`).
-        Some(cache) => cache.get(mats, tint, tex.clone()),
-        // Per-instance, for the sprites something writes a material on.
-        None => mats.add(hd2d::sprite_material(tint, tex.clone())),
-    };
+    let mat = mats.add(hd2d::sprite_material(tint, tex.clone()));
     commands
         .spawn((
             WorldEntity(id.to_string()),
@@ -4224,25 +4147,13 @@ pub(crate) fn spawn_billboard_entity(
             Visibility::default(),
         ))
         .with_children(|p| {
-            let mut quad = p.spawn((
+            p.spawn((
                 Mesh3d(wa.sprite_quad.clone()),
                 MeshMaterial3d(mat),
                 Transform::from_xyz(0.0, centre_y, 0.0).with_scale(Vec3::splat(scale)),
                 hd2d::Billboard,
                 GroundOnArt { height, tex: tex.clone() },
             ));
-            if let Some(amp) = sway {
-                // Phase and speed off the id, so neighbouring trees never toss in lockstep.
-                let h = hash_pick(id, 10000);
-                quad.insert(Sway {
-                    // The quad's own centre, whatever that is — the sway pivots about the
-                    // sprite, so it has to follow the grounding rather than restate it.
-                    pivot_y: centre_y,
-                    phase: (h % 628) as f32 / 100.0,
-                    amp,
-                    speed: 0.7 + ((h / 628) % 60) as f32 / 100.0,
-                });
-            }
             if shadow > 0.0 {
                 p.spawn((
                     Mesh3d(wa.shadow_mesh.clone()),
@@ -4284,9 +4195,6 @@ fn add_ground_ring(commands: &mut Commands, wa: &WorldAssets, root: Entity) {
 pub(crate) fn spawn_obstacle(
     commands: &mut Commands,
     mats: &mut Assets<StandardMaterial>,
-    // One material per sprite rather than one per tree — see `SpriteMats`. A forest is the
-    // case that needs it: a desert can afford a draw call per prop, a wood cannot.
-    sprite_mats: &mut SpriteMats,
     meshes: &mut Assets<Mesh>,
     wa: &WorldAssets,
     id: &str,
@@ -4341,6 +4249,15 @@ pub(crate) fn spawn_obstacle(
     // scaled by the collision radius. Water pools keep their animated shader (below),
     // where the moving surface reads better than a flat sprite.
     let is_water = meld_proto::coast::is_water_kind(name);
+    if crate::wild::stands(name) {
+        commands.spawn((
+            WorldEntity(id.to_string()),
+            crate::wild::Stands { kind: name.to_string(), r },
+            Transform::from_translation(world_pos(e.x, e.y, 0.0)),
+            Visibility::default(),
+        ));
+        return;
+    }
     if !is_water {
         // Trees and cacti are solid, and grow in a system of their own.
         if let Some(seedling) = crate::wild_trees::seedling(name, biome_at_world(e.x, e.y), id, r) {
@@ -4350,59 +4267,6 @@ pub(crate) fn spawn_obstacle(
                 Visibility::default(),
                 seedling,
             ));
-            return;
-        }
-        // The boulder has four rocks now; everything else still has one sprite.
-        if name == "boulder" {
-            let pool: Vec<Handle<Image>> = ["obstacle_boulder_1", "obstacle_boulder_2",
-                "obstacle_boulder_3", "obstacle_boulder_4"]
-                .iter()
-                .filter_map(|k| wa.prop_sprites.get(*k).cloned())
-                .collect();
-            if !pool.is_empty() {
-                let tex = pool[hash_pick(id, pool.len())].clone();
-                let height = (1.8 + r * 0.8).clamp(1.8, 4.5);
-                spawn_billboard_entity(
-                    commands, mats, wa, id, e, tex, height, Color::WHITE, 0.55,
-                    sway_amp(name),
-                    Some(sprite_mats),
-                );
-                return;
-            }
-        }
-        if let Some(tex) = wa.prop_sprites.get(&format!("obstacle_{name}")) {
-            let height = (1.8 + r * 0.8).clamp(1.8, 4.5);
-            spawn_billboard_entity(
-                commands, mats, wa, id, e, tex.clone(), height, Color::WHITE, 0.55,
-                sway_amp(name),
-                Some(sprite_mats),
-            );
-            return;
-        }
-    }
-    // 3D prop model (tree/rock/cliff/cactus/mushroom/…), variant + yaw from the id.
-    if let Some(variants) = wa.prop_scenes.get(name) {
-        if !variants.is_empty() {
-            let (scene, base) = &variants[hash_pick(id, variants.len())];
-            // Gently modulate the baked scale by the collision radius so bigger
-            // obstacles read bigger, without drifting far from the tuned size.
-            let scale = base * (0.85 + r * 0.15).clamp(0.85, 1.5);
-            let yaw = (hash_pick(id, 360) as f32).to_radians();
-            commands.spawn((
-                WorldEntity(id.to_string()),
-                WorldAssetRoot(scene.clone()),
-                Transform::from_translation(world_pos(e.x, e.y, 0.0))
-                    .with_scale(Vec3::splat(scale))
-                    .with_rotation(Quat::from_rotation_y(yaw)),
-            ));
-            // ⚠️ NO SWAY ON THE 3D-MODEL PATH, AND THAT IS WHY TREES NEVER SWAYED. Every
-            // kind `sway_amp` answers for — tree, cactus, fungal_wall — has a prop sprite in
-            // `PROP_KEYS`, and the sprite branch above returns before reaching here. So this
-            // was the ONLY place `Sway` was ever inserted, on a path nothing takes: the
-            // feature had no live entities at all. It belongs on the billboard quad, where
-            // `spawn_billboard_entity` now puts it. A swaying 3D model would need its own
-            // path, since rotating a mesh root and rotating a billboard are different
-            // problems.
             return;
         }
     }
@@ -4559,7 +4423,7 @@ pub(crate) fn faction_color(faction: &str) -> Color {
 /// Hide the field's decorative scatter when a battle opens.
 ///
 /// The grass blades ([`crate::ambient::GrassBlade`]) and ground props
-/// ([`crate::world_render::GroundDetail`]) are a persistent pool that follows the
+/// ([`crate::wild::Cover`]) are a persistent pool that follows the
 /// player and is repositioned by systems gated to `Screen::Overworld`. They are not
 /// snapshot entities, so `clear_overworld_sprites` never touched them — on entering a
 /// battle they simply froze where they stood and kept drawing, which put grass and
@@ -4567,7 +4431,7 @@ pub(crate) fn faction_color(faction: &str) -> Color {
 /// on the way back out, so hiding is all this needs to do.
 pub(crate) fn hide_field_decor(
     mut grass: Query<&mut Visibility, With<crate::ambient::GrassBlade>>,
-    mut props: Query<&mut Visibility, (With<crate::world_render::GroundDetail>, Without<crate::ambient::GrassBlade>)>,
+    mut props: Query<&mut Visibility, (With<crate::wild::Cover>, Without<crate::ambient::GrassBlade>)>,
 ) {
     for mut v in &mut grass {
         *v = Visibility::Hidden;
@@ -5032,7 +4896,7 @@ pub(crate) mod tests {
             .id();
         let prop = app
             .world_mut()
-            .spawn((crate::world_render::GroundDetail::for_test(), Visibility::Visible))
+            .spawn((crate::wild::Cover::for_test(), Visibility::Visible))
             .id();
         app.update();
         assert_eq!(
@@ -5781,57 +5645,6 @@ pub(crate) fn heat_input(
     // The last blow closes the bar: the answer arrives as a smith result.
     if heat.struck >= heat.strikes {
         heat.job_id = None;
-    }
-}
-
-#[cfg(test)]
-mod sprite_mat_tests {
-    use super::*;
-
-    /// **A FOREST HAS TO BATCH, AND A PER-INSTANCE MATERIAL IS WHAT STOPS IT.**
-    ///
-    /// The quad mesh was already shared, so obstacle billboards looked batched — but every
-    /// one allocated its own `StandardMaterial`, and to Bevy two byte-identical materials are
-    /// two assets, so each prop was its own draw call. Measured at the hub, seed 424242:
-    /// **2,139 obstacles → 2,139 materials**, for what turns out to be **nine** distinct
-    /// sprites. With the cache the same scene reports `standard_materials` 449 total and
-    /// **9 shared sprite materials** — the forest collapses to nine batches.
-    ///
-    /// It is worth a test rather than a comment because the failure is invisible: the world
-    /// looks identical either way and only the frame time knows. Anything that goes back to
-    /// minting a material per prop fails here.
-    #[test]
-    fn one_material_per_sprite_not_one_per_prop() {
-        let mut mats: Assets<StandardMaterial> = Assets::default();
-        let mut imgs: Assets<Image> = Assets::default();
-        let mut cache = SpriteMats::default();
-        let blank = || Image::new_fill(
-            bevy::render::render_resource::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            bevy::render::render_resource::TextureDimension::D2,
-            &[255, 255, 255, 255],
-            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-            bevy::asset::RenderAssetUsages::default(),
-        );
-        let oak = imgs.add(blank());
-        let pine = imgs.add(blank());
-
-        // A thousand oaks are ONE material…
-        let first = cache.get(&mut mats, Color::WHITE, oak.clone());
-        for _ in 0..1000 {
-            assert_eq!(
-                cache.get(&mut mats, Color::WHITE, oak.clone()),
-                first,
-                "every prop of one sprite must share a material, or the wood cannot batch"
-            );
-        }
-        assert_eq!(cache.len(), 1, "a thousand oaks minted {} materials", cache.len());
-
-        // …a different SPRITE is its own, or every tree would wear the same bark.
-        assert_ne!(cache.get(&mut mats, Color::WHITE, pine.clone()), first);
-        // …and so is a different TINT, since the tint is the material's other input.
-        assert_ne!(cache.get(&mut mats, Color::srgb(1.0, 0.5, 0.5), oak), first);
-        assert_eq!(cache.len(), 3, "sprite and tint both have to key the cache");
-        assert_eq!(mats.len(), 3, "the cache minted more assets than it keys");
     }
 }
 

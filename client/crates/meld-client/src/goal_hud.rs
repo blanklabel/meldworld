@@ -106,7 +106,7 @@ pub(crate) fn goal_line(f: &GoalFacts) -> Option<String> {
             return Some(format!("Get {} back up with a Waking Salt", h.name));
         }
     }
-    if let Some((item, hero)) = unworn_upgrade(f) {
+    if let Some((item, hero)) = unworn_upgrade(f.heroes, f.found, f.vault) {
         return Some(format!("Equip {item} on {hero}"));
     }
     if let Some(line) = hunt_goal(f.hunts) {
@@ -125,15 +125,91 @@ pub(crate) fn goal_line(f: &GoalFacts) -> Option<String> {
     })
 }
 
+pub(crate) const SALVE: &str = "bloom_salve";
+
+/// The slot of the most hurt hero who is standing and has a Bloom Salve in reach: the party
+/// bag, or their own pouch.
+pub(crate) fn who_drinks(heroes: &[HeroLine], bag: &RunBackpack) -> Option<usize> {
+    let share = |h: &HeroLine| h.hp as f32 / h.max_hp.max(1) as f32;
+    let reaches = |slot: usize| {
+        bag.count(SALVE) > 0 || bag.pouch(slot).iter().any(|(kind, qty)| kind == SALVE && *qty > 0)
+    };
+    heroes
+        .iter()
+        .enumerate()
+        .filter(|(i, h)| h.hp > 0 && h.hp < h.max_hp && reaches(*i))
+        .min_by(|(_, a), (_, b)| share(a).total_cmp(&share(b)))
+        .map(|(i, _)| i)
+}
+
+/// Every Bloom Salve the party carries, wherever it is.
+pub(crate) fn salves_held(bag: &RunBackpack) -> i32 {
+    let pouched = bag.pouches.iter().flatten().filter(|(kind, _)| kind == SALVE).map(|(_, qty)| *qty);
+    bag.count(SALVE) + pouched.sum::<i32>()
+}
+
+#[derive(Component)]
+pub(crate) struct SalveRoot;
+#[derive(Component)]
+pub(crate) struct SalveBtn;
+
+/// `[H]`, or a tap on its chip beside the party: the most hurt hero drinks a Bloom Salve. The
+/// chip is only up while there is somebody to heal and something to heal them with.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drink_a_salve(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    net: NonSend<NetRes>,
+    roster: Res<PartyRoster>,
+    bag: Res<RunBackpack>,
+    overlay: Res<Overlay>,
+    tapped: Query<(), (With<SalveBtn>, Added<bevy::ui::Pressed>)>,
+    chips: Query<Entity, With<SalveRoot>>,
+    mut shown: Local<Option<String>>,
+) {
+    let who = who_drinks(&roster.heroes, &bag).filter(|_| overlay.kind.is_none());
+    if let Some(slot) = who.filter(|_| keys.just_pressed(KeyCode::KeyH) || !tapped.is_empty()) {
+        net.0.send(ClientCmd::UseItem { item_kind: SALVE.into(), hero_slot: slot as i32 });
+    }
+    let says = who.map(|slot| format!("[H] Heal {} ({} left)", roster.heroes[slot].name, salves_held(&bag)));
+    if *shown == says && chips.is_empty() == says.is_none() {
+        return;
+    }
+    for e in &chips {
+        commands.entity(e).despawn();
+    }
+    shown.clone_from(&says);
+    let Some(says) = says else { return };
+    commands
+        .spawn((
+            SalveRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(274.0),
+                bottom: Val::Px(14.0),
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn((Button, SalveBtn, glass::chip(false))).with_children(|b| {
+                b.spawn(glass::text(says, 15.0, glass::TEXT));
+            });
+        });
+}
+
 /// The found piece that would help most, and who it would help.
-fn unworn_upgrade(f: &GoalFacts) -> Option<(String, String)> {
+pub(crate) fn unworn_upgrade(
+    heroes: &[HeroLine],
+    found: &[GearLine],
+    vault: &[GearLine],
+) -> Option<(String, String)> {
     let mut best: Option<(i32, &GearLine, &HeroLine)> = None;
-    for g in f.found.iter().filter(|g| g.equipped_hero_slot.is_none()) {
-        for (slot, h) in f.heroes.iter().enumerate() {
+    for g in found.iter().filter(|g| g.equipped_hero_slot.is_none()) {
+        for (slot, h) in heroes.iter().enumerate() {
             if gear_block_reason(g, Some(&h.class_key)).is_some() {
                 continue;
             }
-            let gain = match gear_delta(g, slot, Some(&h.class_key), f.vault, f.found) {
+            let gain = match gear_delta(g, slot, Some(&h.class_key), vault, found) {
                 Some(GearDelta::Free) => gear_slot_stat(g),
                 Some(GearDelta::Change(n)) => n,
                 None => continue,
@@ -643,6 +719,20 @@ mod tests {
             back_row: false,
             afflictions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_worst_hurt_standing_hero_who_can_reach_a_salve_drinks_it() {
+        let party =
+            [hero("A", "explorer", 1, 0, 30), hero("B", "hunter", 1, 0, 10), hero("C", "hunter", 1, 0, 0)];
+        let mut bag = RunBackpack::default();
+        assert_eq!(who_drinks(&party, &bag), None, "nothing to drink");
+        bag.pouches = vec![vec![(SALVE.into(), 2)], vec![], vec![]];
+        assert_eq!(who_drinks(&party, &bag), Some(0), "B cannot reach into another pouch");
+        bag.items = vec![(SALVE.into(), 1)];
+        assert_eq!(who_drinks(&party, &bag), Some(1), "C is down, not hurt");
+        assert_eq!(salves_held(&bag), 3);
+        assert_eq!(who_drinks(&[hero("A", "explorer", 1, 0, 40)], &bag), None, "nobody is hurt");
     }
 
     fn charm(id: &str, spd: i32, worn: Option<usize>) -> GearLine {

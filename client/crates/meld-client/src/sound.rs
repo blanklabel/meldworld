@@ -183,7 +183,7 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
             (ears.floor, ears.way_on, ears.purse, ears.counter) = (None, None, None, None);
             match result.as_str() {
                 "extracted" => sfx.play(Cue::Home),
-                "died" | "defeat" => sfx.play(Cue::Defeat),
+                "died" | "defeat" | "last_stand" => sfx.play(Cue::Defeat),
                 _ => {}
             }
         }
@@ -229,7 +229,8 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
             }
             ears.lobby = members.len();
         }
-        ServerMsg::LobbyClosed => ears.lobby = 0,
+        ServerMsg::LobbyInvited(_) => sfx.play(Cue::Joined),
+        ServerMsg::LobbyClosed { .. } => ears.lobby = 0,
         ServerMsg::Error { .. } | ServerMsg::VaultNotice { .. } => sfx.play(Cue::UiRefuse),
         _ => {}
     }

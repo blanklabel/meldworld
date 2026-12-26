@@ -30,6 +30,12 @@ pub(crate) fn take_stairs_flag() -> bool {
     std::env::var("MELD_TAKE_STAIRS").is_ok()
 }
 
+/// With autoplay, coach the first delve and ask at its stairs as for a new player, so both
+/// can be captured. `MELD_COACH`.
+pub(crate) fn coach_flag() -> bool {
+    std::env::var("MELD_COACH").is_ok()
+}
+
 /// Connect, then **park in The Last City** (the hub city) instead of diving — a stable
 /// City frame for screenshotting / iterating on the hub. Reuses the autoplay
 /// connect path but gates the auto-dive. `MELD_CITY`.
