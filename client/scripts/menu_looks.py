@@ -1,0 +1,759 @@
+"""The looks a player can earn (`meld_proto::styles`): each one's frames, its order icons, and its
+wheel and rings as the Look page shows them. `make_menu_art.py` writes them out.
+"""
+import math
+import random
+
+from menu_paint import BONE, INK, blank, boxed, mix, order, ramp, ring, sample
+
+EDGE, TILE, WIDE = 14, 20, 48
+
+
+def skins(frame, paper, stone, trim, on, dark, page, ink):
+    """The nine surfaces of a look from its two metals (five tones each), what lights up, its
+    darkest boards and its parchment."""
+    deep, glow = mix(dark, (0, 0, 0), 0.45), mix(on, (0, 0, 0), 0.34)
+    return {
+        "frame": frame,
+        "plate": lambda: boxed(12, mix(dark, (0, 0, 0), 0.14), [(deep, stone[2]), (mix(dark, (0, 0, 0), 0.3), stone[1])], 0.04, 2),
+        "button": lambda: boxed(14, stone[1], [(INK, INK), (stone[3], stone[0]), (stone[2], stone[1])], 0.05, 3),
+        "button_on": lambda: boxed(14, on, [(trim[4], trim[3]), (INK, INK), (trim[2], glow)], 0.05, 3),
+        "slot": lambda: boxed(14, mix(dark, (0, 0, 0), 0.2), [(INK, INK), (stone[3], stone[2]), (stone[1], stone[1]), (deep, stone[1])], 0.05, 5),
+        "slot_on": lambda: boxed(14, mix(on, dark, 0.3), [(trim[4], trim[4]), (trim[3], trim[2]), (INK, INK), (glow, trim[1])], 0.05, 5),
+        "paper": paper,
+        "tag": lambda: boxed(8, page, [(ink, ink), (mix(page, (255, 255, 255), 0.5), mix(page, ink, 0.3))]),
+        "sign": lambda: boxed(20, stone[1], [(INK, INK), (trim[3], trim[1]), (INK, INK), (stone[3], stone[0]), (stone[2], stone[1])], 0.06, 7, 2),
+    }
+
+
+def boards(dark, light, tone, seed):
+    """The middle of a frame. `tone(x, y)` is -1..1 on a tile twenty pixels each way."""
+    r = random.Random(seed)
+    px = blank(WIDE, WIDE, dark)
+    for y in range(WIDE):
+        for x in range(WIDE):
+            v = tone((x - EDGE) % TILE, (y - EDGE) % TILE) + r.choice([0, 0, 0, 0.05, -0.07])
+            px[y][x] = mix(dark, light if v > 0 else mix(dark, (0, 0, 0), 0.8), min(1, abs(v)))
+    return px
+
+
+def band(px, at, rows, tones):
+    """A strip laid along all four sides, its first row outermost. The far sides are darker."""
+    for a in range(WIDE):
+        for d, row in enumerate(rows):
+            c = tones.get(row[(a - EDGE) % len(row)])
+            if c:
+                low = mix(c, (0, 0, 0), 0.24)
+                px[at + d][a], px[WIDE - 1 - at - d][a], px[a][at + d], px[a][WIDE - 1 - at - d] = c, low, c, low
+
+
+def corners(px, rows, tones):
+    """The top left corner's picture, turned into the other three."""
+    for cx in (0, 1):
+        for cy in (0, 1):
+            for y, row in enumerate(rows):
+                for x, k in enumerate(row):
+                    if k in tones:
+                        c = tones[k]
+                        if c != INK and cx and cy:
+                            c = mix(c, (0, 0, 0), 0.20)
+                        px[WIDE - 1 - y if cy else y][WIDE - 1 - x if cx else x] = c
+
+
+def plates(seed, count, size=TILE):
+    """Broken plates that meet again across a tile's edge: which one a point is on, and how far
+    it is from the crack beside it."""
+    r = random.Random(seed)
+    spots = [(r.random() * size, r.random() * size) for _ in range(count)]
+
+    def at(x, y):
+        def away(s):
+            dx, dy = abs(x + 0.5 - s[0]), abs(y + 0.5 - s[1])
+            return math.hypot(min(dx, size - dx), min(dy, size - dy))
+        near = sorted((away(s), i) for i, s in enumerate(spots))
+        return near[0][1], near[1][0] - near[0][0]
+    return at
+
+
+def page(base, speck, edge, steps, seed):
+    r = random.Random(seed)
+    w = 40
+    px = blank(w, w, base)
+    for y in range(w):
+        for x in range(w):
+            px[y][x] = mix(base, r.choice([speck, mix(base, (255, 255, 255), 0.6)]), r.choice([0, 0, 0, 0.05, 0.09]))
+    for i, k in enumerate(steps):
+        c = mix(base, edge, k)
+        ring(px, i, c, mix(c, (0, 0, 0), 0.12))
+    for i in range(3):
+        for j in range(3 - i):
+            for y, x in [(i, j), (i, w - 1 - j), (w - 1 - i, j), (w - 1 - i, w - 1 - j)]:
+                px[y][x] = None
+    return px
+
+
+STONE = [(17, 34, 44), (28, 54, 65), (43, 80, 90), (66, 112, 118), (108, 156, 154)]
+
+
+GREEN = [(16, 58, 58), (32, 98, 90), (62, 148, 128), (120, 202, 170), (208, 246, 220)]
+
+
+DEEP = (17, 30, 42)
+
+
+def drowned_frame():
+    r = random.Random(11)
+    w = 48
+    px = blank(w, w, DEEP)
+    # Blocks ten rows high and twenty long, each course half a block along from the last. The
+    # middle twenty pixels are what repeats.
+    for y in range(w):
+        course, down = (y - 14) // 10, (y - 14) % 10
+        for x in range(w):
+            along = (x - 14 + 10 * (course % 2)) % 20
+            tone = 0.10 * (((course % 2) * 7 + (x - 14 + 10 * (course % 2)) // 20) % 2)
+            v = -0.42 if down == 0 or along == 0 else 0.13 if down == 1 or along == 1 else tone * 0.5
+            v += r.choice([0, 0, 0, 0.05, -0.07])
+            px[y][x] = mix(DEEP, (0, 4, 10) if v < 0 else (96, 158, 160), abs(v))
+    rims = [(INK, INK), (STONE[4], STONE[1]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[2], STONE[1]), (INK, INK), ((12, 22, 32), (34, 60, 70))]
+    for i, (tl, br) in enumerate(rims):
+        ring(px, i, tl, br)
+    wave = ["..ggg.....", ".g...g....", "g..g.g....", "g..ggg...g", "gg......gg", "dggggggggd"]
+    for a in range(10, w - 10):
+        for d, row in enumerate(wave):
+            c = {"g": GREEN[3], "d": GREEN[2]}.get(row[(a - 14) % 10])
+            if c:
+                low = mix(c, GREEN[1], 0.45)
+                px[2 + d][a], px[w - 3 - d][a], px[a][2 + d], px[a][w - 3 - d] = c, low, c, low
+    for cx in (0, 1):
+        for cy in (0, 1):
+            for y in range(13):
+                for x in range(13):
+                    d, a = math.hypot(x + 1, y + 1), math.degrees(math.atan2(y + 1, x + 1))
+                    if d > 13.2:
+                        continue
+                    X, Y = (w - 1 - x if cx else x), (w - 1 - y if cy else y)
+                    rib = (a / 15.0) % 1.0
+                    if d > 12.2 or x == 0 or y == 0:
+                        c = INK
+                    elif d > 11.0:
+                        c = GREEN[4] if not (cx or cy) else GREEN[3]
+                    elif d < 4.4:
+                        c = GREEN[3] if d < 3.2 else GREEN[1]
+                    else:
+                        c = GREEN[1] if rib < 0.34 else GREEN[3] if rib < 0.7 else GREEN[2]
+                    if cx and cy and c not in (INK,):
+                        c = mix(c, GREEN[0], 0.30)
+                    px[Y][X] = c
+    return px
+
+
+def drowned_paper():
+    r = random.Random(12)
+    w, base = 40, (198, 218, 200)
+    px = blank(w, w, base)
+    for y in range(w):
+        for x in range(w):
+            px[y][x] = mix(base, r.choice([(112, 150, 138), (238, 248, 232)]), r.choice([0, 0, 0, 0.05, 0.09]))
+    for i, k in enumerate([0.66, 0.36, 0.22, 0.12, 0.06]):
+        c = mix(base, (44, 104, 104), k)
+        ring(px, i, c, mix(c, (24, 66, 74), 0.18))
+    for i in range(3):
+        for j in range(3 - i):
+            for y, x in [(i, j), (i, w - 1 - j), (w - 1 - i, j), (w - 1 - i, w - 1 - j)]:
+                px[y][x] = None
+    return px
+
+
+BRONZE = (74, 164, 142)
+
+
+drowned_attack = order((255, 87, 71), [
+    "ee..ee......",
+    "edd..ed.....",
+    ".ddd..dd....",
+    "...dd..dc...",
+    "e...ddddc...",
+    "ed...ddc....",
+    ".dd.ddhg....",
+    "..dddchhg...",
+    "...ccc.ghg..",
+    "........ghg.",
+    ".........ghg",
+    "..........gf",
+], BRONZE)
+
+
+drowned_skill = order((107, 158, 255), [
+    "....eeeee....",
+    "..eeddddddc..",
+    ".edd.....dcc.",
+    ".ed..eee..cc.",
+    "ed..eddddc.cb",
+    "ed.ed...dc.cb",
+    "ed.ed.ed.c.cb",
+    "ed.ddc..cc.cb",
+    ".dc.dccccb.b.",
+    ".ddc.....bb..",
+    "..ddcccccb...",
+    "....ccbbb....",
+])
+
+
+drowned_item = order((82, 235, 133), [
+    "...hhhhgf...",
+    "....hggf....",
+    "..hh.hg.gg..",
+    ".h..hhgf..f.",
+    ".h.hhdcgf.f.",
+    "..hhedccgf..",
+    "..heeddccf..",
+    "..heddccbf..",
+    "...heddcf...",
+    "...hedccf...",
+    "....hdcf....",
+    ".....hf.....",
+    "....hhgf....",
+], BRONZE)
+
+
+drowned_defend = order((184, 209, 242), [
+    "...edcdc..",
+    ".edcedcdb.",
+    "edccedccdb",
+    "edccedccdb",
+    "edccedccdb",
+    "eedcedcdbb",
+    ".edcedcdb.",
+    "..edcdcb..",
+    "...edcb...",
+    ".hhhhhggf.",
+    "..hgggff..",
+], BRONZE)
+
+
+drowned_flee = order((255, 184, 77), [
+    ".....ee....",
+    "....eedd...",
+    "e..eeedddd.",
+    "dd.eddddade",
+    ".dddddddddd",
+    ".dcdddcddc.",
+    "dc.cccccc..",
+    "c...ccc....",
+    ".....cc....",
+])
+
+
+DROWNED_SKINS = {
+    "frame": drowned_frame,
+    "plate": lambda: boxed(12, (14, 26, 36), [((7, 14, 22), (40, 68, 76)), ((11, 21, 30), (22, 38, 48))], 0.04, 2),
+    "button": lambda: boxed(14, STONE[1], [(INK, INK), (STONE[3], STONE[0]), (STONE[2], STONE[1])], 0.05, 3),
+    "button_on": lambda: boxed(14, (28, 104, 102), [(GREEN[4], GREEN[3]), (INK, INK), (GREEN[2], (16, 66, 70))], 0.05, 3),
+    "slot": lambda: boxed(14, (12, 23, 32), [(INK, INK), (STONE[3], STONE[2]), (STONE[1], STONE[1]), ((5, 10, 16), (28, 48, 56))], 0.05, 5),
+    "slot_on": lambda: boxed(14, (24, 78, 82), [(GREEN[4], GREEN[4]), (GREEN[3], GREEN[2]), (INK, INK), ((14, 52, 58), (48, 118, 114))], 0.05, 5),
+    "paper": drowned_paper,
+    "tag": lambda: boxed(8, (196, 226, 206), [((36, 82, 82), (36, 82, 82)), ((230, 248, 234), (146, 188, 172))]),
+    "sign": lambda: boxed(20, STONE[1], [(INK, INK), (GREEN[3], GREEN[1]), (INK, INK), (STONE[3], STONE[0]), (STONE[2], STONE[1])], 0.06, 7, 2),
+}
+
+
+MOSSY = [(30, 37, 32), (47, 57, 48), (72, 86, 70), (108, 124, 98), (156, 170, 134)]
+IVY = [(28, 48, 26), (54, 88, 40), (94, 138, 58), (150, 188, 88), (226, 238, 162)]
+
+
+def ruin_frame():
+    at = plates(21, 7)
+    moss = plates(5, 5)
+
+    def tone(x, y):
+        which, gap = at(x, y)
+        return -0.5 if gap < 1.0 else 0.16 if gap < 2.0 else 0.05 * (which % 3)
+    px = boards((25, 33, 28), (108, 128, 92), tone, 23)
+    for y in range(WIDE):
+        for x in range(WIDE):
+            a, b = (x - EDGE) % TILE, (y - EDGE) % TILE
+            if moss(a, b)[0] == 0 and at(a, b)[1] < 2.6:
+                px[y][x] = mix(px[y][x], IVY[1], 0.34)
+    for i, (tl, br) in enumerate([(INK, INK), (MOSSY[4], MOSSY[1]), *[(MOSSY[1], MOSSY[1])] * 6, (MOSSY[3], MOSSY[0]), (INK, INK), ((15, 20, 17), (50, 62, 48))]):
+        ring(px, i, tl, br)
+    band(px, 2, [
+        "...ll..........lk...",
+        "..lkkd...l....lkkd..",
+        "v..kdvv..kl...kddv..",
+        "vv..vv.vv.kd.vvd..vv",
+        ".vvvv...vvvvvv.kl..v",
+        "...d......kd...ld...",
+    ], {"v": IVY[1], "d": IVY[1], "k": IVY[2], "l": IVY[3]})
+    corners(px, [
+        "..IIII.......",
+        ".IlkkdII.....",
+        "IlkkdIlkI....",
+        "IkkdIlkkdII..",
+        "IkdIwwIkdlkI.",
+        "IdIwwpwwIkkdI",
+        ".IlIwppwIkdI.",
+        ".IkkIwwIldI..",
+        "..IkdIIlkdI..",
+        "..IlkddkdI...",
+        "...IkkdII....",
+        "....IdI......",
+        ".....I.......",
+    ], {"I": INK, "d": IVY[1], "k": IVY[2], "l": IVY[3], "w": (240, 226, 206), "p": (222, 164, 72)})
+    return px
+
+
+RUIN = {
+    "skins": skins(ruin_frame, lambda: page((216, 216, 178), (142, 154, 100), (74, 96, 46), [0.66, 0.34, 0.2, 0.1], 24), MOSSY, IVY, (74, 106, 44), (25, 33, 28), (222, 226, 178), (66, 88, 42)),
+    "sample": lambda: sample((MOSSY[0], MOSSY[1]), IVY[2], IVY[4], (122, 88, 56), lambda d, a: (a + abs(d - 3)) % 5 == 0),
+    "icons": {
+        # A briar for a blade.
+        "attack": order((255, 87, 71), [
+            "ee..........",
+            "edd.b.......",
+            ".eddb.......",
+            "..eddc......",
+            ".bbcddc.....",
+            "....cddcb...",
+            "....b.cdco..",
+            ".......cnoo.",
+            "......onmij.",
+            ".......o.jij",
+            "..........ji",
+            "...........i",
+        ]),
+        # A blue moth.
+        "skill": order((107, 158, 255), [
+            "...e.....d...",
+            "....e...d....",
+            ".ee..b.b..dd.",
+            "edddeb.bedddc",
+            "edwddbbbddwdc",
+            "eddddbabddddc",
+            ".edddbabdddc.",
+            "..ecdbabdcc..",
+            ".edddbabdddc.",
+            ".edwd.b.dwdc.",
+            "...e.....d...",
+        ]),
+        # An acorn.
+        "item": order((97, 242, 133), [
+            ".....jj...",
+            "....ji....",
+            "..llllkk..",
+            ".lklklkkj.",
+            "llklklkkkj",
+            "kkkkkkkjjj",
+            ".eedddccb.",
+            ".eedddccb.",
+            ".edddcccb.",
+            "..eddccb..",
+            "...ddcb...",
+            "....cb....",
+        ]),
+        # A round of broken stone with moss in the crack.
+        "defend": order((184, 209, 242), [
+            "..eeeedd..",
+            ".edddddcc.",
+            "eddddbdccb",
+            "edddnoddcb",
+            "eddbnddccb",
+            "eddcnoddcb",
+            "edddbndccb",
+            "ddccnobccb",
+            ".dcccbccb.",
+            "..cccbbb..",
+        ]),
+        # A finch.
+        "flee": order((255, 184, 77), [
+            "ee.........",
+            "edee.......",
+            ".eddde..ee.",
+            "..edddeeade",
+            "..cddddddhh",
+            "...cdddddd.",
+            "d..ccddddc.",
+            "dddccccdc..",
+            ".cc..ccc...",
+        ]),
+    },
+}
+
+
+SAND = [(58, 42, 30), (84, 62, 42), (122, 92, 60), (168, 130, 84), (214, 176, 120)]
+GILT = [(92, 58, 22), (146, 96, 34), (206, 148, 52), (244, 198, 92), (255, 240, 176)]
+LAPIS = [(18, 34, 78), (30, 58, 122), (54, 96, 170)]
+
+
+def tomb_frame():
+    glyphs = ["##.#", "#..#", ".##.", "...."], [".#..", "####", ".#..", ".#.."], ["#.#.", ".#.#", "#.#.", "...."], [".##.", "#..#", ".##.", ".#.."]
+
+    def tone(x, y):
+        # Two courses, one plain and one cut with signs.
+        if y in (0, 10) or (x == 0 if y < 10 else x == 10):
+            return -0.46
+        if y in (1, 11):
+            return 0.12
+        if 13 <= y <= 16 and glyphs[x // 5][y - 13][min(3, x % 5)] == "#" and x % 5 < 4:
+            return -0.34
+        return 0.05 if y < 10 else 0.0
+    px = boards((41, 30, 23), (178, 132, 84), tone, 31)
+    for i, (tl, br) in enumerate([(INK, INK), (GILT[3], GILT[1]), *[(SAND[1], SAND[1])] * 6, (GILT[2], GILT[0]), (INK, INK), ((26, 18, 14), (74, 54, 38))]):
+        ring(px, i, tl, br)
+    band(px, 2, [
+        "ggggggggggggggggggdg",
+        "bBBbdrRrdbBBbd.s..dg",
+        "bBBbdrRrdbBBbdsss.dg",
+        "bBbbdrrrdbBbbd.s..dg",
+        "bbbbdrrrdbbbbd.s..dg",
+        "dddddddddddddddddddd",
+    ], {"g": GILT[2], "d": GILT[0], "b": LAPIS[0], "B": LAPIS[1], "r": (112, 38, 26), "R": (176, 70, 44), "s": SAND[3]})
+    corners(px, [
+        "IIIIIIIIIIII..",
+        "ILLLLLLLLLLI..",
+        "ILyyyIbbIggI..",
+        "ILyLyyIBBIgI..",
+        "ILyyyyIBBIgI..",
+        "ILIyyyIBbIgI..",
+        "ILbIIIIbIggI..",
+        "ILbBBBbIggI...",
+        "ILIbbbIggI....",
+        "ILgIIIggI.....",
+        "ILgggggI......",
+        "IIIIIII.......",
+    ], {"I": INK, "L": GILT[4], "y": GILT[3], "g": GILT[2], "b": LAPIS[1], "B": LAPIS[2]})
+    return px
+
+
+TOMB = {
+    "skins": skins(tomb_frame, lambda: page((232, 206, 150), (166, 124, 66), (128, 82, 34), [0.7, 0.2, 0.46, 0.12, 0.06], 32), SAND, GILT, (142, 92, 30), (41, 30, 23), (244, 218, 150), (104, 64, 26)),
+    "sample": lambda: sample((SAND[0], SAND[1]), GILT[2], GILT[4], GILT[2], lambda d, a: (a % 4 if a % 4 < 3 else 1) + 2 == d),
+    "icons": {
+        # A khopesh.
+        "attack": order((255, 87, 71), [
+            ".eeee.......",
+            "eddddde.....",
+            "ed..cddd....",
+            ".....cdd....",
+            ".....cdd....",
+            "....cddc....",
+            "....cdcgh...",
+            ".....chhhg..",
+            "......ghgij.",
+            ".......gfjij",
+            "..........jh",
+            "..........hg",
+        ]),
+        # The eye that watches over the dead.
+        "skill": order((107, 158, 255), [
+            "...eeeed....",
+            ".eedddddcc..",
+            "ed..eed...c.",
+            "..eewwwdc...",
+            ".eewbbwwdcc.",
+            "eewwbawwvdcb",
+            ".ddwbbwwdcb.",
+            "...ddddcb...",
+            "....d..c....",
+            "....d...cc..",
+            "..ddc.......",
+        ]),
+        # A jar for what the dead will want.
+        "item": order((97, 242, 133), [
+            "..e....c..",
+            "..ed..dc..",
+            "..edddcc..",
+            "..eaddac..",
+            "..hhhggf..",
+            ".eedddccb.",
+            "eedddccccb",
+            "ehhhhgggfb",
+            "eedddccccb",
+            ".edddcccb.",
+            ".edddcccb.",
+            "..hhhggf..",
+        ]),
+        # A scarab.
+        "defend": order((184, 209, 242), [
+            "b...hg...b",
+            ".b.hhgf.b.",
+            "..heeddf..",
+            "beddecdcbb",
+            ".eddecdcb.",
+            "beddecdcbb",
+            ".eddecdcb.",
+            "b.ddecdc.b",
+            "..ddecdb..",
+            "...decb...",
+        ]),
+        # A winged sandal.
+        "flee": order((255, 184, 77), [
+            "eee........",
+            ".eddde.....",
+            "ee.cddde...",
+            ".eddcdddc..",
+            "...dddcdd..",
+            ".ee..ccd.ij",
+            "..dddcc.jij",
+            ".....cijij.",
+            "..jjjjijii.",
+            ".iiiiiiiii.",
+        ]),
+    },
+}
+
+
+ICE = [(28, 46, 78), (44, 70, 108), (74, 112, 154), (124, 170, 206), (190, 226, 244)]
+RIME = [(76, 104, 134), (128, 160, 186), (176, 206, 224), (218, 238, 246), (252, 255, 255)]
+
+
+def ice_frame():
+    at = plates(41, 6)
+
+    def tone(x, y):
+        which, gap = at(x, y)
+        return 0.17 if gap < 0.7 else -0.08 if gap < 1.6 else [0.0, 0.05, -0.12, 0.03, 0.08, -0.06][which]
+    px = boards((22, 34, 58), (134, 184, 222), tone, 42)
+    for i, (tl, br) in enumerate([(INK, INK), (RIME[4], RIME[1]), *[(ICE[1], ICE[1])] * 6, (ICE[3], ICE[0]), (INK, INK), ((14, 22, 40), (46, 70, 104))]):
+        ring(px, i, tl, br)
+    band(px, 2, [
+        "wwwwwwwwwwwwwwwwwwww",
+        "wrrwwwwrwwwwrrwwwrww",
+        "r.irrrw..rwri.rrw.rw",
+        "..i.irr...ri...ir..r",
+        "....i.r...i.....i...",
+        "......i.............",
+    ], {"w": RIME[4], "r": RIME[3], "i": ICE[3]})
+    corners(px, [
+        "IIIIIIIIIIIII",
+        "IwwwwwwwwwwwI",
+        "IwbbbbwbbbbrI",
+        "IwbwbbwbbwbrI",
+        "IwbbwbwbwbbrI",
+        "IwbbbwwwbbbrI",
+        "IwwwwwiwwwwrI",
+        "IwbbbwwwbbbrI",
+        "IwbbwbwbwbbrI",
+        "IwbwbbwbbwbrI",
+        "IwbbbbwbbbbrI",
+        "IwrrrrrrrrrrI",
+        "IIIIIIIIIIIII",
+    ], {"I": INK, "w": RIME[4], "r": RIME[2], "i": ICE[3], "b": ICE[2]})
+    return px
+
+
+COLD = {
+    "skins": skins(ice_frame, lambda: page((216, 230, 238), (150, 182, 206), (76, 118, 160), [0.62, 0.3, 0.18, 0.08], 43), ICE, RIME, (56, 112, 164), (22, 34, 58), (220, 236, 244), (56, 92, 132)),
+    "sample": lambda: sample((ICE[0], ICE[1]), RIME[2], RIME[4], RIME[2], lambda d, a: (a + d) % 7 == 0 or (a - d) % 7 == 0),
+    "icons": {
+        # A shard with a grip bound to it.
+        "attack": order((255, 87, 71), [
+            "e...........",
+            "eed.........",
+            ".eedd.......",
+            ".edddc......",
+            "..eddcc..h..",
+            "...eddcchg..",
+            "....edcchf..",
+            ".....cchhg..",
+            "....hhhggji.",
+            "...hg.ffijji",
+            ".........iji",
+            "..........i.",
+        ], (188, 208, 224)),
+        # A snowflake.
+        "skill": order((107, 158, 255), [
+            "......e......",
+            "....e.e.d....",
+            ".ee..eed..dd.",
+            ".eed..d..ddd.",
+            "..eed.d.ddc..",
+            ".e..ddwdd..c.",
+            "eeeeewwwccccb",
+            ".d..ddwcc..b.",
+            "..ddc.c.ccb..",
+            ".ddc..c..ccb.",
+            ".dd..ccb..bb.",
+            "....c.c.b....",
+            "......b......",
+        ]),
+        # A fir under snow.
+        "item": order((97, 242, 133), [
+            "....w.....",
+            "...wwv....",
+            "...edc....",
+            "..wwddc...",
+            "..edddcc..",
+            "...edcc...",
+            ".wwwddcvv.",
+            ".eedddccb.",
+            "..edddcc..",
+            "wwwddddcvv",
+            "eeddddcccb",
+            "....ij....",
+            "....ij....",
+        ]),
+        # A shield cut from one block.
+        "defend": order((184, 209, 242), [
+            "eeeeeddddc",
+            "eeedddcccb",
+            "eeedddcccb",
+            "eedewdcbcb",
+            "eedwwdcbcb",
+            "ededdccbbb",
+            "eddddccccb",
+            ".ddcdcbcb.",
+            ".dcccbbcb.",
+            "..dccbbb..",
+            "...dcbb...",
+            "....cb....",
+        ]),
+        # A hare.
+        "flee": order((255, 184, 77), [
+            ".....ee.e..",
+            "......ed.d.",
+            ".......eddd",
+            "..eeeeeddad",
+            "eeddddddddc",
+            "edddddddcc.",
+            ".cdddcddc..",
+            "ccc..c..cc.",
+            "c...cc...cc",
+        ]),
+    },
+}
+
+
+BASALT = [(30, 24, 29), (48, 39, 45), (72, 60, 66), (104, 88, 92), (150, 130, 128)]
+EMBER = [(96, 24, 14), (168, 48, 18), (232, 96, 26), (255, 166, 58), (255, 236, 160)]
+
+
+def lava_frame():
+    at = plates(54, 5)
+
+    def tone(x, y):
+        which, gap = at(x, y)
+        return -0.7 if gap < 1.0 else 0.14 if gap < 2.0 else 0.05 * (which % 3) - 0.04
+    px = boards((30, 23, 28), (124, 100, 104), tone, 52)
+    for y in range(WIDE):
+        for x in range(WIDE):
+            a, b = (x - EDGE) % TILE, (y - EDGE) % TILE
+            if at(a, b)[1] < 0.8 and (a * 7 + b * 3) % 20 < 7:
+                px[y][x] = mix(EMBER[0], EMBER[1], 0.4)
+    for i, (tl, br) in enumerate([(INK, INK), (BASALT[4], BASALT[1]), *[(BASALT[1], BASALT[1])] * 6, (BASALT[3], BASALT[0]), (INK, INK), ((18, 12, 16), (58, 44, 48))]):
+        ring(px, i, tl, br)
+    band(px, 2, [
+        "kkkoskkkkkkoskkkkkos",
+        "kssossssskossssskoss",
+        "ssoesssssoesssssoess",
+        "seeossssseossssseoss",
+        "yossoeessyossoessyos",
+        "oddddoeeyoddddoeyodd",
+    ], {"k": BASALT[3], "s": BASALT[2], "d": BASALT[0], "o": EMBER[1], "e": EMBER[2], "y": EMBER[3]})
+    corners(px, [
+        "IIIIIIIIIIIII.",
+        "IkkkkkkkkkkkI.",
+        "IkssssssssdI..",
+        "IksIIIIIsdI...",
+        "IksIeyyeIsI...",
+        "IksIywweIdI...",
+        "IksIywyeIsI...",
+        "IksIeeeoIdI...",
+        "IksdIIIIsdI...",
+        "IksdsdsdsI....",
+        "IkdIIdIIdI....",
+        "IkI..I..I.....",
+        "II............",
+    ], {"I": INK, "k": BASALT[4], "s": BASALT[2], "d": BASALT[1], "o": EMBER[1], "e": EMBER[2], "y": EMBER[3], "w": EMBER[4]})
+    return px
+
+
+FORGE = {
+    "skins": skins(lava_frame, lambda: page((226, 200, 176), (150, 106, 84), (86, 34, 24), [0.86, 0.5, 0.26, 0.12], 53), BASALT, EMBER, (146, 50, 20), (30, 23, 28), (246, 210, 168), (92, 36, 24)),
+    "sample": lambda: sample((BASALT[0], BASALT[1]), EMBER[2], EMBER[4], (92, 78, 84), lambda d, a: (a + (d // 2) * 3) % 8 < 1 or d == 4 and a % 8 < 5),
+    "icons": {
+        # An axe out of the fire.
+        "attack": order((255, 87, 71), [
+            "...ee.......",
+            "..eddd......",
+            ".eddddc.....",
+            "eedddcji....",
+            "eddddcij....",
+            "eddcccjij...",
+            ".dcci.cjij..",
+            "...j...cjij.",
+            "........cjij",
+            ".........cji",
+            "..........gg",
+            "...........f",
+        ]),
+        # The hottest flame there is.
+        "skill": order((107, 158, 255), [
+            ".....e......",
+            ".....ee.....",
+            "..e..ede....",
+            "..ed.edd..d.",
+            ".eed.eddd.d.",
+            ".eddddwddddc",
+            "eedddwwwdddc",
+            "eddwdwwwwdcc",
+            ".ddwwwwwwdc.",
+            ".ddcwwwwccb.",
+            "..dccwwcc...",
+            "....ccbb....",
+        ]),
+        # A stone with green in its heart.
+        "item": order((97, 242, 133), [
+            "...ooonn...",
+            ".oonnnnnnm.",
+            "onnddcdnnnm",
+            "onedddedcnm",
+            "onddweddcnm",
+            "oneddeddbnm",
+            "onddcddcbmm",
+            "nnncdcbbnmm",
+            ".nnmbbbnmm.",
+            "...mmmmm...",
+        ], GILT[2], (112, 98, 106)),
+        # A plate of glass from the fire, still burning inside.
+        "defend": order((184, 209, 242), [
+            "e........c",
+            "ee.eddc.cc",
+            "eeedddcccb",
+            "edddoodccb",
+            "eddoooncbb",
+            "edcoonncbb",
+            ".dcdnndcb.",
+            ".ddcddccb.",
+            "..dccccb..",
+            "...dccb...",
+            "....cb....",
+        ], GILT[2], (255, 140, 52)),
+        # A spark that got away.
+        "flee": order((255, 184, 77), [
+            "e..e.......",
+            ".d..dd.....",
+            "..d..cdd...",
+            "e..cdddddc.",
+            ".dd.ddeeedc",
+            "...cddeeedd",
+            ".e.cdeeewdd",
+            "..dccddeedc",
+            "....ccdddc.",
+            "......ccc..",
+        ]),
+    },
+}
+
+
+LOOKS = {
+    "drowned_temple": {
+        "skins": DROWNED_SKINS,
+        "sample": lambda: sample((STONE[0], STONE[1]), GREEN[2], GREEN[4], GREEN[2], lambda d, a: (d + 1 + a // 3) % 2),
+        "icons": {"attack": drowned_attack, "skill": drowned_skill, "item": drowned_item, "defend": drowned_defend, "flee": drowned_flee},
+    },
+    "overgrown_ruin": RUIN,
+    "buried_tomb": TOMB,
+    "ice_cave": COLD,
+    "lava_cave": FORGE,
+}

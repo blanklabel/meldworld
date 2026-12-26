@@ -7,6 +7,7 @@ use bevy::ui_widgets::Button;
 use meld_client::glass::{self, Skin};
 use meld_client::net::ClientCmd;
 use meld_proto::styles::{owns, style, Part, StyleDef, Wearing, FIRST, STYLES};
+use meld_proto::unlocks::{unlock, Trigger};
 
 use crate::menu::{MainMenu, MenuSection};
 use crate::{NetRes, UnlocksRes};
@@ -61,44 +62,79 @@ pub(crate) fn look_keys(keys: &ButtonInput<KeyCode>, menu: &MainMenu, worn: &War
     Some(Wear(part, mine[(at + by).rem_euclid(mine.len() as i32) as usize]))
 }
 
-pub(crate) fn look_column(col: &mut ChildSpawnerCommands, worn: &Wardrobe, owned: &[String], cursor: Option<usize>) {
-    for (row, part) in Part::ALL.into_iter().enumerate() {
-        let on = cursor == Some(row);
-        col.spawn(glass::inset(on)).with_children(|cell| {
-            cell.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(12.0), ..default() }).with_children(|line| {
-                line.spawn((
-                    Node { width: Val::Px(130.0), flex_shrink: 0.0, ..default() },
-                    glass::text(part.label(), 18.0, if on { glass::TITLE } else { glass::TEXT }),
-                ));
-                for (i, s) in STYLES.iter().enumerate() {
-                    let mine = owns(owned, s);
-                    let wearing = worn.0.on(part) == s.key;
-                    line.spawn((Button, Wear(part, s), glass::chip_sized(wearing, Val::Px(300.0)))).with_children(|tile| {
-                        tile.spawn(Node { width: Val::Px(104.0), height: Val::Px(64.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() })
-                            .with_children(|p| sample(p, part, i));
-                        tile.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_basis: Val::Px(0.0), row_gap: Val::Px(2.0), ..default() }).with_children(|t| {
-                            let ink = if !mine { glass::DIM } else if wearing { glass::TITLE } else { glass::TEXT };
-                            t.spawn(glass::text(s.name, 16.0, ink));
-                            if wearing {
-                                t.spawn(glass::text("On", 14.0, glass::TEXT));
-                            } else if !mine {
-                                t.spawn(glass::text("Not yet yours", 14.0, glass::DIM));
-                            }
-                        });
-                        if !mine {
-                            crate::icons::spawn_icon(tile, None, "ui_lock", 24.0);
-                        }
+/// The page: the four parts down the left, and every look there is for the one in hand.
+pub(crate) fn look_column(col: &mut ChildSpawnerCommands, worn: &Wardrobe, owned: &[String], at: usize, in_hand: bool) {
+    let part = Part::ALL[at.min(ROWS - 1)];
+    col.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|page| {
+        page.spawn(Node { width: Val::Px(214.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() })
+            .with_children(|list| {
+                for (row, p) in Part::ALL.into_iter().enumerate() {
+                    let open = p == part;
+                    list.spawn((Button, PartRow(row), glass::row_chip(open))).with_children(|r| {
+                        picture(r, |r| sample(r, p, worn.nth(p)));
+                        r.spawn(Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() })
+                            .with_child(glass::text(p.label(), 16.0, if open && in_hand { glass::TITLE } else { glass::TEXT }));
                     });
                 }
             });
+        page.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(8.0),
+            row_gap: Val::Px(8.0),
+            align_items: AlignItems::Stretch,
+            ..default()
+        })
+        .with_children(|grid| {
+            for (i, s) in STYLES.iter().enumerate() {
+                let wearing = worn.0.on(part) == s.key;
+                let words = |t: &mut ChildSpawnerCommands, ink: Color, under: &str| {
+                    picture(t, |t| sample(t, part, i));
+                    t.spawn(glass::text(s.name, 16.0, ink));
+                    t.spawn(glass::text(under, 14.0, if wearing { glass::TEXT } else { glass::DIM }));
+                };
+                if owns(owned, s) {
+                    grid.spawn((Button, Wear(part, s), glass::tile(wearing, TILE_W)))
+                        .with_children(|t| words(t, if wearing { glass::TITLE } else { glass::TEXT }, if wearing { "On" } else { "" }));
+                } else {
+                    grid.spawn(glass::tile_shut(TILE_W)).with_children(|t| {
+                        words(t, glass::DIM, how(s));
+                        t.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(6.0), top: Val::Px(6.0), ..default() })
+                            .with_children(|l| crate::icons::spawn_icon(l, None, "ui_lock", 24.0));
+                    });
+                }
+            }
         });
+    });
+    col.spawn(glass::text("up / down for the part, left / right for its look, [Backspace] back. Kept with your account.", 14.0, glass::DIM));
+}
+
+const TILE_W: f32 = 164.0;
+
+/// Which part of the page's list this is.
+#[derive(Component)]
+pub(crate) struct PartRow(usize);
+
+/// How a look is earned, in the few words a tile has room for.
+fn how(s: &StyleDef) -> &'static str {
+    match s.unlock.and_then(unlock).map(|u| u.trigger) {
+        Some(Trigger::BossBeatenIn { .. }) => "Beat a boss there",
+        Some(Trigger::FloorBeatenIn { .. }) => "Beat that floor",
+        _ => "",
     }
-    for s in STYLES.iter().filter(|s| !owns(owned, s)) {
-        if let Some(u) = s.unlock.and_then(meld_proto::unlocks::unlock) {
-            col.spawn(glass::text(format!("{}: {}", s.name, u.trigger_text), 16.0, glass::TEXT));
-        }
-    }
-    col.spawn(glass::text("left / right to change it, [Backspace] back. Kept with your account.", 14.0, glass::DIM));
+}
+
+fn picture(at: &mut ChildSpawnerCommands, draw: impl FnOnce(&mut ChildSpawnerCommands)) {
+    at.spawn(Node {
+        width: Val::Px(104.0),
+        height: Val::Px(66.0),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        flex_shrink: 0.0,
+        ..default()
+    })
+    .with_children(draw);
 }
 
 /// `part` as `style` draws it.
@@ -126,6 +162,13 @@ fn sample(at: &mut ChildSpawnerCommands, part: Part, style: usize) {
     }
 }
 
+fn part_click(pressed: Query<&PartRow, Added<Pressed>>, mut menu: ResMut<MainMenu>) {
+    for row in &pressed {
+        menu.in_nav = false;
+        menu.cursor = row.0;
+    }
+}
+
 fn look_click(pressed: Query<&Wear, Added<Pressed>>, mut worn: ResMut<Wardrobe>, unlocks: Res<UnlocksRes>, net: NonSend<NetRes>) {
     for w in &pressed {
         w.make(&mut worn, &unlocks.owned, &net);
@@ -144,7 +187,7 @@ pub(crate) struct WardrobePlugin;
 
 impl Plugin for WardrobePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Wardrobe>().add_systems(Update, (look_click, dress_the_menus).chain());
+        app.init_resource::<Wardrobe>().add_systems(Update, (part_click, look_click, dress_the_menus).chain());
     }
 }
 
@@ -168,7 +211,8 @@ mod tests {
             assert_eq!(press(KeyCode::ArrowDown, i, &worn, &all), None, "up and down are the menu's");
         }
         worn.0.wear(Part::Menu, STYLES[1].key, &all);
-        assert_eq!(press(KeyCode::ArrowRight, 0, &worn, &all), Some(Wear(Part::Menu, &STYLES[0])));
+        assert_eq!(press(KeyCode::ArrowLeft, 0, &worn, &all), Some(Wear(Part::Menu, &STYLES[0])));
+        assert_eq!(press(KeyCode::ArrowRight, 0, &worn, &all[..1]), Some(Wear(Part::Menu, &STYLES[0])), "round past the last");
     }
 
     #[test]
@@ -181,16 +225,23 @@ mod tests {
         }
     }
 
-    /// The shaders know a style by its number.
     #[test]
-    fn the_shaders_draw_the_drowned_temple_second() {
-        assert_eq!(STYLES[1].key, "drowned_temple");
-        for src in [
-            include_str!("../assets/shaders/command_wheel.wesl"),
-            include_str!("../assets/shaders/feet_ring.wesl"),
-            include_str!("../assets/shaders/resource_ring.wesl"),
-        ] {
-            assert!(src.contains("let drowned = "));
+    fn a_look_not_yet_earned_says_how_on_its_tile() {
+        for s in STYLES {
+            assert_eq!(how(s).is_empty(), s.unlock.is_none(), "{}", s.key);
         }
+    }
+
+    /// The shaders know a style by its number, and draw one they have no name for as the last.
+    #[test]
+    fn the_shaders_number_the_styles_as_they_are_listed() {
+        let src = include_str!("../assets/shaders/ring_styles.wesl");
+        let named: Vec<(String, usize)> = src
+            .lines()
+            .filter_map(|l| l.strip_prefix("const ")?.split_once(": i32 = "))
+            .map(|(name, n)| (name.to_lowercase(), n.trim_end_matches(';').parse().unwrap()))
+            .collect();
+        let listed: Vec<(String, usize)> = STYLES.iter().enumerate().skip(1).map(|(i, s)| (s.key.to_string(), i)).collect();
+        assert_eq!(named, listed);
     }
 }

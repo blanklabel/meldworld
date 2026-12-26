@@ -16,6 +16,7 @@
 
 import bevy_pbr::render::{forward_io::VertexOutput, mesh_functions::get_world_from_local};
 import super::ring_texel::{hash, INK, TAU, TEXELS_PER_UNIT};
+import super::ring_styles::{board, made};
 
 struct WheelParams {
     // x = how many wedges, y = which one the cursor is on (its index, -1 for none),
@@ -52,12 +53,6 @@ const TIMBER_DARK: vec3<f32> = vec3<f32>(0.030, 0.015, 0.013);
 const BRASS_DIM: vec3<f32> = vec3<f32>(0.300, 0.140, 0.036);
 const BRASS: vec3<f32> = vec3<f32>(0.700, 0.400, 0.110);
 const BRASS_LIT: vec3<f32> = vec3<f32>(1.050, 0.760, 0.350);
-// The Drowned Temple's wet stone and green bronze, from the same script.
-const STONE: vec3<f32> = vec3<f32>(0.018, 0.056, 0.080);
-const STONE_DARK: vec3<f32> = vec3<f32>(0.004, 0.012, 0.022);
-const BRONZE_DIM: vec3<f32> = vec3<f32>(0.018, 0.140, 0.115);
-const BRONZE: vec3<f32> = vec3<f32>(0.075, 0.420, 0.300);
-const BRONZE_LIT: vec3<f32> = vec3<f32>(0.560, 1.000, 0.720);
 // The band the wedges occupy, as a fraction of the mesh radius. Thick, because a wedge has to
 // hold an icon over a word — a thin one is a pie chart with writing on it.
 // ⚠️ `battle_radial::W_IN`/`W_OUT` mirror these; a test reads them back out of this file.
@@ -66,31 +61,6 @@ const W_OUT: f32 = 0.97;
 // Half the gap between two wedges, in turns. It is what makes them read as separate choices
 // rather than as one ring with text on it.
 const GAP: f32 = 0.006;
-
-// Courses of blocks seven texels high, each laid half a block along from the last, with the light
-// that water throws wandering over them. `turn` times a radius is texels round the wheel.
-fn wet_stone(turn: f32, row: f32, t: f32) -> vec3<f32> {
-    let course = floor(row / 7.0);
-    let down = row - course * 7.0;
-    let round = floor(turn * (W_IN + (course * 7.0 + 3.5) / 74.0) / 1.0) + course * 8.0;
-    let block = floor(round / 16.0);
-    let along = round - block * 16.0;
-    if (down < 0.5 || along < 0.5) {
-        return STONE_DARK;
-    }
-    var tone = 0.74 + 0.34 * floor(hash(vec2<f32>(block, course)) * 3.0) * 0.5;
-    if (down < 1.5 || along < 1.5) {
-        tone = tone * 1.55;
-    }
-    tone = tone * (0.90 + 0.16 * floor(hash(vec2<f32>(round, row)) * 2.0));
-    let tick = floor(t * 6.0) / 6.0;
-    let ripple = sin(round * 0.21 + tick * 0.7 + 1.7 * sin(row * 0.30 + tick * 0.5))
-        + sin(round * 0.13 - tick * 0.5 + row * 0.41);
-    if (abs(ripple) < 0.16) {
-        return STONE * tone + vec3<f32>(0.020, 0.090, 0.090);
-    }
-    return STONE * tone;
-}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -133,14 +103,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Lit from the upper left, as every other made thing here is.
     let toward = -p.x * 0.7 - p.y * 0.7;
 
-    let drowned = wheel.state.z > 0.5;
+    let style = i32(wheel.state.z + 0.5);
+    let look = made(style);
     if (inset < 1.0) {
         return vec4<f32>(INK, wheel.tint.a);
     }
     if (inset < 2.0) {
-        if (drowned) {
-            let shine = select(BRONZE_DIM, BRONZE, toward > 0.0);
-            return vec4<f32>(select(shine, BRONZE_LIT, lit), wheel.tint.a);
+        if (style > 0) {
+            let shine = select(look.dim, look.trim, toward > 0.0);
+            return vec4<f32>(select(shine, look.lit, lit), wheel.tint.a);
         }
         let shine = select(BRASS_DIM, BRASS, toward > 0.0);
         return vec4<f32>(select(shine, BRASS_LIT, lit), wheel.tint.a);
@@ -152,15 +123,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let row = floor((r - W_IN) * grid);
     let plank = floor(row / 7.0);
     let streak = hash(vec2<f32>(floor(a * TAU * W_OUT * grid / 5.0 + row * 1.7), row));
-    var board = select(TIMBER, TIMBER_DARK, row - plank * 7.0 < 0.5);
-    board = board * (0.80 + 0.20 * floor(streak * 3.0));
-    if (drowned) {
-        board = wet_stone(a * TAU * grid, row, t);
+    var face = select(TIMBER, TIMBER_DARK, row - plank * 7.0 < 0.5);
+    face = face * (0.80 + 0.20 * floor(streak * 3.0));
+    if (style > 0) {
+        face = board(style, a * TAU * grid, row, W_IN, t);
     }
     if (chosen) {
-        board = mix(board, hue * 0.50, 0.80) * pulse;
+        face = mix(face, hue * 0.50, 0.80) * pulse;
     } else if (hovered) {
-        board = mix(board, hue * 0.42, 0.65);
+        face = mix(face, hue * 0.42, 0.65);
     }
-    return vec4<f32>(board, 0.96 * wheel.tint.a);
+    return vec4<f32>(face, 0.96 * wheel.tint.a);
 }

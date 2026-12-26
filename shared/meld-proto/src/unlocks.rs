@@ -85,6 +85,9 @@ pub enum Trigger {
     NodeExhausted,
     /// A boss is beaten on a delve floor built as `look` (`crate::looks`).
     BossBeatenIn { look: &'static str },
+    /// A delve floor built as `look` is beaten: its goal met and its way on taken. For the
+    /// looks no boss lives in.
+    FloorBeatenIn { look: &'static str },
 }
 
 /// One earnable thing.
@@ -281,6 +284,46 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  under Look in the menu.",
         requires: None,
     },
+    UnlockDef {
+        key: "style_overgrown_ruin",
+        name: "Overgrown Ruin look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeatenIn { look: "overgrown_ruin" },
+        trigger_text: "Beat a boss on an Overgrown Ruin floor.",
+        banner: "Mossy stone and ivy for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_buried_tomb",
+        name: "Buried Tomb look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::FloorBeatenIn { look: "buried_tomb" },
+        trigger_text: "Beat a Buried Tomb floor and take the way on.",
+        banner: "Carved sandstone and gold for your menus, wheel, rings and icons. Put it \
+                 on under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_ice_cave",
+        name: "Ice Cave look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::FloorBeatenIn { look: "ice_cave" },
+        trigger_text: "Beat an Ice Cave floor and take the way on.",
+        banner: "Clear ice and hoarfrost for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_lava_cave",
+        name: "Lava Cave look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeatenIn { look: "lava_cave" },
+        trigger_text: "Beat a boss on a Lava Cave floor.",
+        banner: "Black crust and live embers for your menus, wheel, rings and icons. Put it \
+                 on under Look in the menu.",
+        requires: None,
+    },
 ];
 
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
@@ -424,6 +467,7 @@ pub enum Milestone {
     GearForged,
     NodeExhausted,
     BossBeatenIn { look: &'static str },
+    FloorBeatenIn { look: &'static str },
     /// A new deepest tile, and how many fights the run had taken by then. Both travel
     /// together so the Pacifist can be judged on the spot — asking "was it untouched?"
     /// later would need a history the run does not keep.
@@ -451,6 +495,7 @@ pub fn granted_by(milestone: Milestone, owned: &[String]) -> Vec<&'static Unlock
             (Trigger::GearForged, Milestone::GearForged) => true,
             (Trigger::NodeExhausted, Milestone::NodeExhausted) => true,
             (Trigger::BossBeatenIn { look }, Milestone::BossBeatenIn { look: at }) => look == at,
+            (Trigger::FloorBeatenIn { look }, Milestone::FloorBeatenIn { look: at }) => look == at,
             (
                 Trigger::PacifistDepth { distance },
                 Milestone::ReachedUntouched { distance: got, fights },
@@ -629,14 +674,17 @@ mod tests {
     #[test]
     fn a_look_is_earned_where_it_is_found() {
         for u in UNLOCKS {
-            if let Trigger::BossBeatenIn { look } = u.trigger {
+            if let Trigger::BossBeatenIn { look } | Trigger::FloorBeatenIn { look } = u.trigger {
                 let place = crate::looks::look(look).expect("a real look");
                 assert!(u.trigger_text.contains(place.name), "{} does not say where", u.key);
             }
         }
         let beat = |look| keys(granted_by(Milestone::BossBeatenIn { look }, &[]));
         assert_eq!(beat("drowned_temple"), vec!["style_drowned_temple"]);
-        assert!(beat("ice_cave").is_empty());
+        assert!(beat("ice_cave").is_empty(), "no boss lives there");
+        let past = |look| keys(granted_by(Milestone::FloorBeatenIn { look }, &[]));
+        assert_eq!(past("ice_cave"), vec!["style_ice_cave"]);
+        assert!(past("drowned_temple").is_empty(), "its boss has to fall");
     }
 
     #[test]

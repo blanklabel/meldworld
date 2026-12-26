@@ -14,6 +14,7 @@ import bevy_pbr::{
     render::mesh_view_bindings::view,
 };
 import super::ring_texel::{texel_of, ramp, hash, INK, TAU};
+import super::ring_styles::{burn, made, unit, DROWNED_TEMPLE};
 
 struct ResourceParams {
     // x = filled fraction 0..1, y = how many WHOLE UNITS the resource is counted in
@@ -65,7 +66,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(INK, KEEP);
     }
 
-    let drowned = res.pulse.z > 0.5;
+    let style = i32(res.pulse.z + 0.5);
     let hue = res.tint.rgb;
     let full = fill > 0.999;
     let held = span < fill;
@@ -81,17 +82,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (!held) {
             return vec4<f32>(ramp(hue * 0.16 + vec3<f32>(0.03), tone - 0.4 + spend), KEEP);
         }
-        if (drowned) {
-            // Pearls: rounded off at both ends, lit on the shoulder toward the light.
+        if (style > 0) {
             // The first one crosses the near point, so only its far end is an end.
             let end = select(from_end, 1.0 / units - span, span < 0.5 / units) / one;
-            if (end < 1.75 && (x.row < 1.5 || x.row > 2.5)) {
+            let u = unit(style, end, x.row, x.col, t);
+            if (u.y > 0.5 && u.y < 1.5) {
                 return vec4<f32>(INK, KEEP);
             }
-            let shoulder = select(0.0, 1.6, end > 1.75 && end < 3.6 && x.row < 2.5);
+            if (u.y > 1.5) {
+                return vec4<f32>(ramp(made(style).trim, tone + 1.0), KEEP);
+            }
             let roll = select(0.0, 1.2, fract(x.u * 2.0 - t * 0.16) < 0.06);
-            let pearl = mix(hue, vec3<f32>(0.80, 0.86, 1.00), 0.35);
-            return vec4<f32>(ramp(pearl, tone + 0.4 + shoulder + roll + gain) * 1.15, KEEP);
+            let skin = select(hue, mix(hue, vec3<f32>(0.80, 0.86, 1.00), 0.35), style == DROWNED_TEMPLE);
+            return vec4<f32>(ramp(skin, tone + u.x + roll + gain) * 1.15, KEEP);
         }
         // A cut stone: bright face, darker toward its ends, a glint that crosses it.
         let bevel = select(0.0, -1.0, from_end < one * 2.0 && span > one * 2.5);
@@ -105,18 +108,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let ash = ramp(vec3<f32>(0.11, 0.09, 0.12), tone - 0.4);
         return vec4<f32>(mix(ash, vec3<f32>(0.8, 0.12, 0.02), floor(spend * 4.0) / 4.0 * 0.7), KEEP);
     }
-    if (drowned) {
-        // The same fire as a running sea: crests that roll toward the end of the pool, quicker
-        // and brighter the more there is.
+    if (style > 0) {
+        // The same fire in the style's own shapes, quicker and brighter the more there is.
         let run = floor(t * (6.0 + 10.0 * fill));
-        let away = select(x.col, COLS - x.col, rel > 0.5) - run;
-        let k = away - floor(away / 9.0) * 9.0;
-        let curl = x.row - 1.0;
-        let foam = k + curl * 1.4;
+        let heat = burn(style, select(x.col, COLS - x.col, rel > 0.5) - run, x.row - 1.0, t);
         var c = vec3<f32>(0.40, 0.030, 0.020);
-        if (foam > 3.0) { c = vec3<f32>(0.90, 0.110, 0.020); }
-        if (foam > 5.6) { c = vec3<f32>(hue.r * 1.35, hue.g * 1.1, hue.b); }
-        if (foam > 7.6 && foam < 9.4) { c = vec3<f32>(2.0, 1.35, 0.55); }
+        if (heat > 0.5) { c = vec3<f32>(0.90, 0.110, 0.020); }
+        if (heat > 1.5) { c = vec3<f32>(hue.r * 1.35, hue.g * 1.1, hue.b); }
+        if (heat > 2.5) { c = vec3<f32>(2.0, 1.35, 0.55); }
         return vec4<f32>(c * (0.75 + 0.45 * fill + gain * 0.4), KEEP);
     }
     // FURY. Tongues that hold still for a few frames at a time, as drawn fire does.

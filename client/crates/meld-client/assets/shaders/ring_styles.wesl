@@ -1,0 +1,343 @@
+// How each earned style makes the order wheel and the battle rings. A style is known by its place
+// in `meld_proto::styles::STYLES`; 0 is the first one, timber and brass, drawn by each shader
+// itself. Every pattern here moves tones about and leaves the colour that says something alone.
+
+import super::ring_texel::{hash, TAU};
+
+const DROWNED_TEMPLE: i32 = 1;
+const OVERGROWN_RUIN: i32 = 2;
+const BURIED_TOMB: i32 = 3;
+const ICE_CAVE: i32 = 4;
+const LAVA_CAVE: i32 = 5;
+
+struct Made {
+    // The wheel's edge: in shadow, in light, and round the wedge that is lit.
+    dim: vec3<f32>,
+    trim: vec3<f32>,
+    lit: vec3<f32>,
+    // A ring's inner rim, and its channel where the pool has gone.
+    rim: vec3<f32>,
+    hollow: vec3<f32>,
+};
+
+fn made(style: i32) -> Made {
+    if (style == DROWNED_TEMPLE) {
+        return Made(vec3<f32>(0.018, 0.140, 0.115), vec3<f32>(0.075, 0.420, 0.300), vec3<f32>(0.560, 1.000, 0.720),
+            vec3<f32>(0.130, 0.640, 0.460), vec3<f32>(0.030, 0.120, 0.190));
+    }
+    if (style == OVERGROWN_RUIN) {
+        return Made(vec3<f32>(0.034, 0.090, 0.018), vec3<f32>(0.125, 0.290, 0.042), vec3<f32>(0.780, 1.000, 0.340),
+            vec3<f32>(0.270, 0.140, 0.055), vec3<f32>(0.110, 0.090, 0.050));
+    }
+    if (style == BURIED_TOMB) {
+        return Made(vec3<f32>(0.260, 0.120, 0.018), vec3<f32>(0.700, 0.380, 0.060), vec3<f32>(1.250, 0.950, 0.360),
+            vec3<f32>(0.660, 0.370, 0.070), vec3<f32>(0.170, 0.110, 0.055));
+    }
+    if (style == ICE_CAVE) {
+        return Made(vec3<f32>(0.120, 0.230, 0.350), vec3<f32>(0.440, 0.640, 0.780), vec3<f32>(1.050, 1.200, 1.300),
+            vec3<f32>(0.560, 0.680, 0.760), vec3<f32>(0.090, 0.150, 0.270));
+    }
+    return Made(vec3<f32>(0.160, 0.032, 0.012), vec3<f32>(0.820, 0.135, 0.014), vec3<f32>(1.600, 0.720, 0.140),
+        vec3<f32>(0.170, 0.125, 0.145), vec3<f32>(0.120, 0.065, 0.065));
+}
+
+// ---------------------------------------------------------------- the wheel --
+
+// Broken plates about `size` texels across: a number of its own for the one `p` is on, and how
+// far it is from the crack.
+fn plates(p: vec2<f32>, size: f32) -> vec2<f32> {
+    let q = p / size;
+    let home = floor(q);
+    var best = 9.0;
+    var next = 9.0;
+    var id = 0.0;
+    for (var i = -1; i <= 1; i = i + 1) {
+        for (var j = -1; j <= 1; j = j + 1) {
+            let c = home + vec2<f32>(f32(i), f32(j));
+            let d = length(c + vec2<f32>(hash(c), hash(c + 17.3)) - q);
+            if (d < best) {
+                next = best;
+                best = d;
+                id = hash(c + 5.1);
+            } else if (d < next) {
+                next = d;
+            }
+        }
+    }
+    return vec2<f32>(id, (next - best) * size);
+}
+
+const STONE: vec3<f32> = vec3<f32>(0.018, 0.056, 0.080);
+
+// Courses of blocks seven texels high, each laid half a block along from the last, with the light
+// that water throws wandering over them.
+fn wet_stone(turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
+    let course = floor(row / 7.0);
+    let down = row - course * 7.0;
+    let round = floor(turn * (inner + (course * 7.0 + 3.5) / 74.0)) + course * 8.0;
+    let block = floor(round / 16.0);
+    let along = round - block * 16.0;
+    if (down < 0.5 || along < 0.5) {
+        return vec3<f32>(0.004, 0.012, 0.022);
+    }
+    var tone = 0.74 + 0.34 * floor(hash(vec2<f32>(block, course)) * 3.0) * 0.5;
+    if (down < 1.5 || along < 1.5) {
+        tone = tone * 1.55;
+    }
+    tone = tone * (0.90 + 0.16 * floor(hash(vec2<f32>(round, row)) * 2.0));
+    let tick = floor(t * 6.0) / 6.0;
+    let ripple = sin(round * 0.21 + tick * 0.7 + 1.7 * sin(row * 0.30 + tick * 0.5))
+        + sin(round * 0.13 - tick * 0.5 + row * 0.41);
+    if (abs(ripple) < 0.16) {
+        return STONE * tone + vec3<f32>(0.020, 0.090, 0.090);
+    }
+    return STONE * tone;
+}
+
+// Flagstones with moss over some of them and ivy grown along the cracks.
+fn mossy_stone(p: vec2<f32>) -> vec3<f32> {
+    let s = plates(p, 8.0);
+    let grain = hash(p);
+    let moss = sin(p.x * 0.17 + 1.3 * sin(p.y * 0.4)) + sin(p.y * 0.33 - p.x * 0.09);
+    if (s.y < 1.0) {
+        return select(vec3<f32>(0.006, 0.010, 0.006), vec3<f32>(0.060, 0.150, 0.020), moss > 0.1 && grain > 0.45);
+    }
+    var c = vec3<f32>(0.036, 0.050, 0.036) * (0.80 + 0.30 * floor(s.x * 3.0));
+    if (s.y < 2.0) {
+        c = c * 1.45;
+    }
+    if (moss > 0.75) {
+        c = mix(c, vec3<f32>(0.040, 0.100, 0.014), 0.75) * (0.8 + 0.5 * floor(grain * 2.0));
+    }
+    return c * (0.92 + 0.14 * floor(grain * 2.0));
+}
+
+// Sandstone cut with signs, each the same on its left as on its right, and now and then a light
+// that finds the gold left in them.
+fn carved_stone(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let course = floor(p.y / 8.0);
+    let down = p.y - course * 8.0;
+    let along = p.x + course * 3.0;
+    let sign_at = floor(along / 7.0);
+    let k = along - sign_at * 7.0;
+    if (down < 0.5) {
+        return vec3<f32>(0.030, 0.017, 0.009);
+    }
+    var c = vec3<f32>(0.150, 0.092, 0.044) * (0.88 + 0.16 * floor(hash(p) * 2.0));
+    if (down < 1.5) {
+        return c * 1.35;
+    }
+    let cut = k < 4.5 && down > 1.5 && down < 6.5
+        && hash(vec2<f32>(sign_at * 3.0 + abs(k - 2.0), down + course * 11.0)) > 0.46;
+    if (cut) {
+        let sweep = fract(p.x * 0.006 - floor(t * 10.0) * 0.012);
+        return select(c * 0.34, vec3<f32>(0.900, 0.560, 0.130), sweep < 0.05);
+    }
+    return c;
+}
+
+// Clear ice over dark water: big facets, white cracks and a glint here and there.
+fn clear_ice(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let s = plates(p, 11.0);
+    if (s.y < 0.8) {
+        return vec3<f32>(0.130, 0.250, 0.400);
+    }
+    let slope = fract((p.x + p.y * 0.6) * 0.11 + s.x);
+    var c = vec3<f32>(0.022, 0.058, 0.140) * (0.72 + 0.26 * floor(s.x * 4.0)) * select(1.0, 1.5, slope < 0.22);
+    let star = hash(p + 3.0);
+    if (star > 0.988 && fract(star * 91.0 + t * 0.35) < 0.18) {
+        c = vec3<f32>(0.800, 0.950, 1.100);
+    }
+    return c;
+}
+
+// A crust that has just gone dark, and what still moves in its cracks.
+fn cooled_crust(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let s = plates(p, 9.0);
+    if (s.y < 1.1) {
+        let flow = sin(p.x * 0.16 - floor(t * 8.0) * 0.11 + 1.4 * sin(p.y * 0.5));
+        if (flow > 0.55) { return vec3<f32>(1.300, 0.420, 0.050); }
+        if (flow > -0.35) { return vec3<f32>(0.620, 0.090, 0.012); }
+        return vec3<f32>(0.190, 0.022, 0.010);
+    }
+    let c = vec3<f32>(0.034, 0.023, 0.029) * (0.75 + 0.28 * floor(s.x * 3.0)) * (0.9 + 0.2 * floor(hash(p) * 2.0));
+    return select(c, c * 1.7, s.y < 2.2);
+}
+
+// The board of a wedge. `turn` times a radius is texels round the wheel, `row` texels out from
+// `inner`, its near wall.
+fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
+    if (style == DROWNED_TEMPLE) {
+        return wet_stone(turn, row, inner, t);
+    }
+    let p = vec2<f32>(floor(turn * (inner + 0.2)), row);
+    if (style == OVERGROWN_RUIN) { return mossy_stone(p); }
+    if (style == BURIED_TOMB) { return carved_stone(p, t); }
+    if (style == ICE_CAVE) { return clear_ice(p, t); }
+    return cooled_crust(p, t);
+}
+
+// ---------------------------------------------------------------- the rings --
+
+// `n` counted off in `size`s.
+fn step_of(n: f32, size: f32) -> f32 {
+    return n - floor(n / size) * size;
+}
+
+// What a style draws over the pool, in tones. `row` is counted from the rim: five of them.
+fn over_pool(style: i32, col: f32, row: f32, t: f32) -> f32 {
+    if (style == DROWNED_TEMPLE) {
+        // Fish scales, and a glint that swims round them.
+        let line = floor((row + 1.0) / 2.0);
+        let along = col + line * 3.0;
+        let k = step_of(along, 6.0);
+        let low = row + 1.0 - line * 2.0 > 0.5;
+        if ((!low && k < 0.5) || (low && (abs(k - 1.0) < 0.5 || k > 4.5))) {
+            return -1.15;
+        }
+        let swim = fract(floor(along / 6.0) * 0.077 - floor(t * 8.0) / 8.0 * 0.16 + line * 0.05);
+        return select(0.0, 1.1, swim < 0.06);
+    }
+    if (style == OVERGROWN_RUIN) {
+        // A laurel: leaves in pairs off one stem, stirring as a wind goes round.
+        let from_stem = abs(row - 2.0);
+        if (from_stem < 0.5) {
+            return -1.7;
+        }
+        let k = step_of(col + from_stem * 2.0, 6.0);
+        let wind = select(0.0, 1.0, fract(col / 156.0 - floor(t * 7.0) * 0.022) < 0.10);
+        return select(select(0.1, 1.2, k > 3.5), -1.9, k < 1.5) + wind;
+    }
+    if (style == BURIED_TOMB) {
+        // The sign for water, over and over, with a bar every so often as on a painted collar.
+        let bar = step_of(col, 26.0);
+        if (bar < 0.5 || bar > 24.5) {
+            return -2.0;
+        }
+        let k = step_of(col, 4.0);
+        let line = 1.0 + select(k, 4.0 - k, k > 2.5);
+        return select(0.4, -1.9, abs(row - line) < 0.5);
+    }
+    if (style == ICE_CAVE) {
+        // Cut facets, point up and point down by turns.
+        let k = step_of(col, 10.0);
+        let up = abs(k - 4.5) * 0.9 < row + 0.3;
+        let edge = abs(abs(k - 4.5) * 0.9 - row) < 0.55;
+        let which = floor(col / 10.0) * 2.0 + select(0.0, 1.0, up);
+        let shine = select(0.0, 1.2, fract(hash(vec2<f32>(which, 2.0)) + floor(t * 5.0) * 0.03) < 0.05);
+        return select((hash(vec2<f32>(which, 7.0)) - 0.62) * 2.8, 1.5, edge) + shine;
+    }
+    // Plates of crust riding on it, bright where they part.
+    let s = plates(vec2<f32>(col + floor(row * 0.5), row * 1.3), 6.5);
+    return select(-1.5 + 0.6 * floor(s.x * 2.0), 1.6 + 0.5 * sin(t * 2.0 + col * 0.2), s.y < 0.9);
+}
+
+// How the rims are worked, in tones.
+fn lip(style: i32, col: f32) -> f32 {
+    if (style == DROWNED_TEMPLE) {
+        // A shell's lip: bright on each curve and dark between two.
+        let k = step_of(col, 6.0);
+        return select(select(0.0, 1.0, k > 1.5 && k < 4.5), -2.0, k < 0.5);
+    }
+    if (style == OVERGROWN_RUIN) {
+        return (hash(vec2<f32>(floor(col / 3.0), 4.0)) - 0.6) * 1.8;
+    }
+    if (style == BURIED_TOMB) {
+        return select(0.4, -1.4, step_of(col, 6.0) < 0.5);
+    }
+    if (style == ICE_CAVE) {
+        let k = step_of(col, 4.0);
+        return select(select(0.0, 1.4, k < 1.5), -1.0, k > 2.5);
+    }
+    return select(0.0, -1.6, step_of(col, 12.0) < 0.5);
+}
+
+// Whether the inner rim reaches a texel further in here, over the pool.
+fn overhangs(style: i32, col: f32) -> bool {
+    if (style == OVERGROWN_RUIN) { return sprig(col) < 4.5; }
+    if (style == BURIED_TOMB) { return step_of(col, 12.0) > 0.5; }
+    if (style == ICE_CAVE) { return step_of(col, 5.0) < 1.5 || step_of(col, 13.0) < 3.5; }
+    if (style == LAVA_CAVE) { return abs(step_of(col, 12.0) - 6.0) < 2.5; }
+    return false;
+}
+
+// Texels along the leaf nearest `col`, or past it.
+fn sprig(col: f32) -> f32 {
+    return step_of(col + floor(hash(vec2<f32>(floor(col / 13.0), 9.0)) * 4.0), 13.0);
+}
+
+// What is set into the inner rim: a colour, and 1 where there is one.
+fn inlay(style: i32, col: f32, t: f32) -> vec4<f32> {
+    if (style == OVERGROWN_RUIN) {
+        let k = sprig(col);
+        if (k < 4.5) {
+            return vec4<f32>(select(vec3<f32>(0.110, 0.240, 0.020), vec3<f32>(0.720, 0.900, 0.160), k < 2.5), 1.0);
+        }
+    }
+    if (style == BURIED_TOMB) {
+        let k = step_of(col, 12.0);
+        if (k > 0.5 && k < 5.5) {
+            // Onyx: red would read as health lost, and blue as a Barrier.
+            return vec4<f32>(select(vec3<f32>(0.022, 0.016, 0.030), vec3<f32>(0.110, 0.085, 0.140), k < 2.5), 1.0);
+        }
+    }
+    if (style == LAVA_CAVE && abs(step_of(col, 12.0) - 6.0) < 1.5) {
+        let heat = 0.75 + 0.35 * sin(floor(t * 6.0) * 0.5 + col * 0.9);
+        return vec4<f32>(vec3<f32>(1.350, 0.360, 0.040) * heat, 1.0);
+    }
+    return vec4<f32>(0.0);
+}
+
+// ------------------------------------------------------------ what is banked --
+
+// One held unit. x = tones to add, y = 1 where it is cut away, 2 where it is the style's metal.
+// `end` is texels to its nearer end, `row` 1..3 across it.
+fn unit(style: i32, end: f32, row: f32, col: f32, t: f32) -> vec2<f32> {
+    let outside = row < 1.5 || row > 2.5;
+    if (style == DROWNED_TEMPLE) {
+        // A pearl, lit on the shoulder toward the light.
+        return vec2<f32>(0.4 + select(0.0, 1.6, end > 1.75 && end < 3.6 && row < 2.5), select(0.0, 1.0, end < 1.75 && outside));
+    }
+    if (style == OVERGROWN_RUIN) {
+        // A bud, pointed at both ends, with a seam.
+        return vec2<f32>(select(1.0, -0.7, !outside && end > 1.75), select(0.0, 1.0, end < 2.75 && outside));
+    }
+    if (style == BURIED_TOMB) {
+        // A bead capped in gold.
+        return vec2<f32>(0.8 + select(0.0, 1.0, row < 1.5), select(0.0, 2.0, end < 1.75));
+    }
+    if (style == ICE_CAVE) {
+        // A crystal, split along its slope into light and dark.
+        return vec2<f32>(select(0.0, 2.2, step_of(col + row * 2.0, 6.0) < 2.5), select(0.0, 1.0, end < 1.75 && row > 2.5));
+    }
+    // A coal: crusted over, bright down the middle, breathing.
+    return vec2<f32>(select(1.6 + 0.7 * sin(t * 2.4 + col * 0.3), -0.7, outside || end < 1.75), 0.0);
+}
+
+// A smooth quantity: how hot this texel burns, 0..3. `away` is texels from the near point less
+// how far the pattern has run, `row` 0..2 across.
+fn burn(style: i32, away: f32, row: f32, t: f32) -> f32 {
+    if (style == DROWNED_TEMPLE) {
+        // A running sea: crests that roll toward the end of the pool.
+        let foam = step_of(away, 9.0) + row * 1.4;
+        return select(select(select(0.0, 1.0, foam > 3.0), 2.0, foam > 5.6), 3.0, foam > 7.6 && foam < 9.4);
+    }
+    if (style == OVERGROWN_RUIN) {
+        // Leaves blown along it.
+        let k = step_of(away + row * 2.0, 7.0);
+        return select(select(1.0, 2.0, k > 1.5), 3.0, k > 4.5) * select(1.0, 0.0, k < 0.5);
+    }
+    if (style == BURIED_TOMB) {
+        // Arrowheads, one after another.
+        let k = step_of(away + abs(row - 1.0) * 2.0, 7.0);
+        return select(select(select(0.0, 1.0, k > 1.5), 2.0, k > 3.5), 3.0, k > 5.5);
+    }
+    if (style == ICE_CAVE) {
+        // Splinters that catch the light in turn.
+        let shard = floor((away + row * 1.5) / 3.0);
+        return floor(hash(vec2<f32>(shard, floor(row * 0.6))) * 2.2) + select(0.0, 1.0, step_of(away + row * 1.5, 3.0) < 1.0);
+    }
+    // Slow bubbles.
+    let s = plates(vec2<f32>(away * 0.8, row * 1.4 + floor(t * 3.0) * 0.4), 5.0);
+    return select(select(2.0, 1.0, s.y < 1.6), 3.0, s.y > 3.4) * select(1.0, 0.0, s.y < 0.6);
+}

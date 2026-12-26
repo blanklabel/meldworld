@@ -150,17 +150,26 @@ fn styled(style: usize, n: u128) -> Uuid {
 }
 
 macro_rules! pictures {
-    ($at:literal, $sample:literal) => {
+    ($style:literal) => {
+        ($style, pictures!(concat!($style, "/"), $style))
+    };
+    ($at:expr, $sample:literal) => {
         pictures!($at, $sample; "frame", "plate", "button", "button_on", "slot", "slot_on", "paper", "tag", "sign")
     };
-    ($at:literal, $sample:literal; $($name:literal),*) => {
+    ($at:expr, $sample:literal; $($name:literal),*) => {
         [$(include_bytes!(concat!("../assets/ui/", $at, $name, ".png")),)* include_bytes!(concat!("../assets/ui/", $sample, "/sample.png"))]
     };
 }
 
 /// Every style's pictures, in `meld_proto::styles::STYLES`' order.
-const STYLE_ART: [(&str, [&[u8]; 10]); STYLES.len()] =
-    [("timber", pictures!("", "timber")), ("drowned_temple", pictures!("drowned_temple/", "drowned_temple"))];
+const STYLE_ART: [(&str, [&[u8]; 10]); STYLES.len()] = [
+    ("timber", pictures!("", "timber")),
+    pictures!("drowned_temple"),
+    pictures!("overgrown_ruin"),
+    pictures!("buried_tomb"),
+    pictures!("ice_cave"),
+    pictures!("lava_cave"),
+];
 
 /// A small picture of a style's battle ring, or of its order wheel.
 pub fn style_sample(style: usize, ring: bool, side: f32) -> impl Bundle {
@@ -464,7 +473,16 @@ pub fn row_chip(on: bool) -> impl Bundle {
 }
 
 pub fn tile(on: bool, width: f32) -> impl Bundle {
-    let node = Node {
+    pressable(tile_node(width), if on { Skin::SlotOn } else { Skin::Slot }, false)
+}
+
+/// A tile for a thing that cannot be picked: it does not light under the cursor.
+pub fn tile_shut(width: f32) -> impl Bundle {
+    (tile_node(width), Skin::Plate.node())
+}
+
+fn tile_node(width: f32) -> Node {
+    Node {
         width: Val::Px(width),
         flex_direction: FlexDirection::Column,
         align_items: AlignItems::Center,
@@ -472,8 +490,7 @@ pub fn tile(on: bool, width: f32) -> impl Bundle {
         padding: UiRect::axes(Val::Px(8.0), Val::Px(10.0)),
         flex_shrink: 0.0,
         ..default()
-    };
-    pressable(node, if on { Skin::SlotOn } else { Skin::Slot }, false)
+    }
 }
 
 pub fn notice(on: bool, width: f32) -> impl Bundle {
