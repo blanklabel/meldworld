@@ -238,6 +238,9 @@ pub mod movement {
         /// their line, the first one still living.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub player_name: Option<String>,
+        /// The flag of their guild.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub player_flag: Option<crate::flags::Flag>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub player_class: Option<String>,
     }
@@ -2314,6 +2317,7 @@ pub mod guild {
         pub id: Id,
         pub name: String,
         pub tag: String,
+        pub flag: crate::flags::Flag,
         pub motto: String,
         pub joining: Joining,
         /// The rank of whoever this is sent to.
@@ -2405,6 +2409,8 @@ pub mod chat {
         /// The tag of the speaker's guild.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub tag: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub flag: Option<crate::flags::Flag>,
         pub ts: u64,
     }
     impl Message for Line {
@@ -2933,6 +2939,7 @@ mod tests {
             encounter_class: Some("elite".into()),
             aggression: Some("aggressive".into()),
             player_name: None,
+            player_flag: None,
             player_class: None,
         };
         let s = serde_json::to_string(&full).unwrap();

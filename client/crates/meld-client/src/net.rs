@@ -301,6 +301,7 @@ pub struct EntityView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Traveller {
     pub name: String,
+    pub flag: Option<meld_proto::flags::Flag>,
     pub class: String,
 }
 
@@ -2938,11 +2939,12 @@ impl Inner {
                 let battling = matches!(kind, EntityKind::Player)
                     && e.avatar_state.as_deref() == Some("in_battle");
                 let is_mob = matches!(kind, EntityKind::Monster);
+                let flag = e.player_flag;
                 let player = e
                     .player_name
                     .zip(e.player_class)
                     .filter(|_| matches!(kind, EntityKind::Player))
-                    .map(|(name, class)| Traveller { name, class });
+                    .map(|(name, class)| Traveller { name, flag, class });
                 EntityView {
                     id: e.entity_id,
                     x: e.position.x,
@@ -5020,11 +5022,12 @@ mod run_loot_tests {
 
     #[test]
     fn a_players_name_and_class_come_off_their_row_and_no_one_elses() {
+        let ember = meld_proto::flags::Flag::of(3);
         let net = start("http://127.0.0.1:1".into());
         let mut inner = net.0.borrow_mut();
         let row = |id: &str, state: &str| {
             json!({ "entity_id": id, "position": { "x": 1.0, "y": 2.0 }, "velocity": { "x": 0.0, "y": 0.0 },
-                    "avatar_state": state, "player_name": "Ember", "player_class": "phoenix_guard" })
+                    "avatar_state": state, "player_name": "Ember", "player_flag": ember, "player_class": "phoenix_guard" })
         };
         inner.handle_text(&envelope(
             "world.snapshot",
@@ -5032,7 +5035,7 @@ mod run_loot_tests {
         ));
         let Some(ServerMsg::Snapshot { entities, .. }) = inner.out.back() else { panic!("no snapshot") };
         assert!(entities[0].battling);
-        assert_eq!(entities[0].player, Some(Traveller { name: "Ember".into(), class: "phoenix_guard".into() }));
+        assert_eq!(entities[0].player, Some(Traveller { name: "Ember".into(), flag: Some(ember), class: "phoenix_guard".into() }));
         assert_eq!(entities[1].player, None);
     }
 

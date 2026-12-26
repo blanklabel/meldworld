@@ -4,6 +4,7 @@
 
 use super::*;
 use meld_db::guilds::Guild;
+use meld_proto::flags::Flag;
 use meld_proto::realtime::guild as wg;
 
 /// A guild somebody online is in.
@@ -80,10 +81,21 @@ impl GameState {
         self.sessions.iter().filter(|(_, s)| s.guild == Some(id)).map(|(p, _)| p.clone()).collect()
     }
 
-    /// The tag a player wears beside their name.
-    pub(super) fn guild_tag(&self, player_id: &str) -> Option<String> {
+    /// The tag and the flag a player wears beside their name.
+    pub(super) fn guild_marks(&self, player_id: &str) -> Option<(String, Flag)> {
         let id = self.sessions.get(player_id)?.guild?;
-        self.guilds.get(&id).map(|k| k.guild.tag.clone())
+        self.guilds.get(&id).map(|k| (k.guild.tag.clone(), k.guild.flag))
+    }
+
+    /// Let every world know whose flag each of its players walks under.
+    pub(super) fn hand_out_flags(&mut self) {
+        for (pid, s) in &self.sessions {
+            let Some(w) = s.world.as_ref().and_then(|w| self.worlds.get_mut(w)) else { continue };
+            match s.guild.and_then(|id| self.guilds.get(&id)) {
+                Some(k) => drop(w.flags.insert(pid.clone(), k.guild.flag)),
+                None => drop(w.flags.remove(pid)),
+            }
+        }
     }
 
     fn guild_state(&self, player_id: &str) -> Option<Outgoing> {
@@ -95,6 +107,7 @@ impl GameState {
                 id: g.id.to_string(),
                 name: g.name.clone(),
                 tag: g.tag.clone(),
+                flag: g.flag,
                 motto: g.motto.clone(),
                 joining: g.joining,
                 rank,
@@ -205,6 +218,16 @@ mod tests {
         both.sort();
         assert_eq!(heard, both);
         assert_eq!(serde_json::from_str::<Value>(out[0].payload.get()).unwrap()["tag"], "ASH");
+        let flies = |o: &Outgoing| serde_json::from_str::<Value>(o.payload.get()).unwrap()["flag"].clone();
+        assert_eq!(flies(&out[0]), Flag::of(ash.as_u128()).code(), "a new guild has a flag");
+        does(&mut g, &anna, ash, Act::Flag { flag: Flag::of(5) }).await;
+        for p in [&mut anna, &mut bert] {
+            assert_eq!(p.told().unwrap()["guild"]["flag"], Flag::of(5).code());
+        }
+        let out = say(&mut g, &anna, "chat.say", json!({ "text": "hi", "channel": "world" }));
+        assert_eq!(flies(&out[0]), Flag::of(5).code());
+        let out = say(&mut g, &cleo, "chat.say", json!({ "text": "hi", "channel": "world" }));
+        assert!(flies(&out[0]).is_null());
         let out = say(&mut g, &cleo, "chat.say", json!({ "text": "hi", "channel": "guild" }));
         assert_eq!(out[0].msg_type, "chat.refused");
 

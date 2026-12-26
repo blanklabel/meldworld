@@ -10,6 +10,7 @@ use bevy::ui_widgets::Button;
 
 use meld_client::glass;
 use meld_client::net::{GuildEvent, Place};
+use meld_proto::flags::{Flag, Part};
 use meld_proto::guilds::{
     is_valid_name, is_valid_tag, tidy_name, Act, Joining, Listing, Rank, Registry, Right, Way, LEDGER_PAGE, MOTTO_MAX, NAME_MAX, TAG_MAX,
 };
@@ -17,6 +18,7 @@ use meld_proto::limits::USERNAME_MAX;
 use meld_proto::realtime::guild::{Member, Pending, View};
 
 use crate::counter_panel::{heading, plaque, stage};
+use crate::guild_flags::flag;
 use crate::guild_stores::{self, Shelves, What};
 use crate::icons::{spawn_icon, Art};
 use crate::world_render::WorldAssets;
@@ -32,6 +34,7 @@ pub(crate) enum Page {
     Ledger,
     Guilds,
     Found,
+    Flag,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -65,12 +68,14 @@ pub(crate) struct GuildHouse {
     /// The server has said once where this player stands, so what it says next is news.
     heard: bool,
     stores: Shelves,
+    /// The flag being made, on its page.
+    sewn: Option<Flag>,
 }
 
 impl GuildHouse {
     fn page(&self) -> Page {
         match (self.page, &self.mine) {
-            (Page::Mine | Page::Stores | Page::Ledger, None) => Page::Guilds,
+            (Page::Mine | Page::Stores | Page::Ledger | Page::Flag, None) => Page::Guilds,
             (Page::Found, Some(_)) => Page::Mine,
             (p, _) => p,
         }
@@ -80,6 +85,7 @@ impl GuildHouse {
         self.page = page;
         self.picked = None;
         self.sure = None;
+        self.sewn = None;
         self.said.clear();
         self.field = (page == Page::Found).then_some(Field::Name);
         self.edition += 1;
@@ -200,6 +206,8 @@ pub(crate) enum Press {
     Count(i64),
     Move,
     Older,
+    Sew(Flag),
+    Fly,
     Close,
 }
 
@@ -294,6 +302,16 @@ fn press(house: &mut GuildHouse, city: &mut CityUi, net: &NetRes, inv: &Inventor
                 house.said.clear();
                 house.stores.picked = None;
                 net.0.move_guild_goods(id, order);
+            }
+        }
+        Press::Sew(flag) => {
+            house.said.clear();
+            house.sewn = Some(flag);
+        }
+        Press::Fly => {
+            if let (Some(id), Some(flag)) = (mine, house.sewn) {
+                house.turn(Page::Mine);
+                net.0.act_on_guild(id, Act::Flag { flag });
             }
         }
         Press::Older => {
@@ -467,6 +485,7 @@ fn draw(
                         (Page::Mine, Some(g)) => roll(main, g, &house, &session.username),
                         (Page::Stores, _) => guild_stores::shelves(main, &house.stores, &inv, wa),
                         (Page::Ledger, _) => guild_stores::ledger(main, &house.stores, now()),
+                        (Page::Flag, Some(g)) => loom(main, house.sewn.unwrap_or(g.flag)),
                         (Page::Found, _) => charter(main, &house),
                         _ => registry(main, &house),
                     }
@@ -476,6 +495,7 @@ fn draw(
                         (Page::Mine, Some(g)) => affairs(hand, g, &house, &session.username),
                         (Page::Stores, Some(g)) => guild_stores::in_hand(hand, &house.stores, g.rank, &inv, wa),
                         (Page::Ledger, _) => guild_stores::rules(hand),
+                        (Page::Flag, Some(g)) => hung(hand, g, house.sewn),
                         (Page::Found, _) => terms(hand, &house, inv.chits),
                         _ => one_guild(hand, &house),
                     }
@@ -537,6 +557,7 @@ fn registry(main: &mut ChildSpawnerCommands, house: &GuildHouse) {
     for g in rows {
         let on = house.picked.as_ref() == Some(&g.id);
         main.spawn((Button, Press::Pick(g.id.clone()), glass::row_chip(on))).with_children(|r| {
+            r.spawn(flag(g.flag, 1.0));
             r.spawn(glass::tag()).with_child(glass::text(g.tag.clone(), 14.0, glass::INK));
             r.spawn(glass::text(g.name.clone(), 18.0, if on { glass::TITLE } else { glass::TEXT }));
             grow(r);
@@ -558,7 +579,7 @@ fn one_guild(hand: &mut ChildSpawnerCommands, house: &GuildHouse) {
         hand.spawn(glass::text(word, 14.0, glass::DIM));
         return;
     };
-    title(hand, &g.name, &g.tag);
+    title(hand, &g.name, &g.tag, g.flag);
     motto(hand, &g.motto);
     fact(hand, "Leader", &g.leader);
     fact(hand, "Members", &format!("{} of {}", g.members, reg.max_members));
@@ -674,7 +695,10 @@ fn affairs(hand: &mut ChildSpawnerCommands, g: &View, house: &GuildHouse, me: &s
         }
         return;
     }
-    title(hand, &g.name, &g.tag);
+    title(hand, &g.name, &g.tag, g.flag);
+    if g.rank.may(Right::Flag) {
+        hand.spawn((Button, Press::Page(Page::Flag), glass::row_chip(false))).with_child(glass::text("Change the flag", 14.0, glass::TEXT));
+    }
     if house.field == Some(Field::Motto) {
         field(hand, house, Field::Motto, "");
         hand.spawn(glass::text("[Enter] keep it    [Esc] never mind", 14.0, glass::DIM));
@@ -709,8 +733,37 @@ fn affairs(hand: &mut ChildSpawnerCommands, g: &View, house: &GuildHouse, me: &s
     }
 }
 
-fn title(hand: &mut ChildSpawnerCommands, name: &str, tag: &str) {
+/// Every choice there is, each shown as the whole flag it would make.
+fn loom(main: &mut ChildSpawnerCommands, now: Flag) {
+    for part in Part::ALL {
+        heading(main, &format!("{}: {}", part.title(), part.choices()[now.part(part)]), None, None);
+        main.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), flex_shrink: 0.0, ..default() })
+            .with_children(|line| {
+                for i in 0..part.choices().len() {
+                    let made = now.with(part, i);
+                    line.spawn((Button, Press::Sew(made), glass::tile(i == now.part(part), 52.0))).with_child(flag(made, 2.0));
+                }
+            });
+    }
+}
+
+fn hung(hand: &mut ChildSpawnerCommands, g: &View, sewn: Option<Flag>) {
+    let now = sewn.unwrap_or(g.flag);
+    let centre = Node { width: Val::Percent(100.0), justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() };
+    hand.spawn(centre).with_child(flag(now, 8.0));
+    hand.spawn(glass::text("It flies over your members on a run, and beside what they say.", 14.0, glass::DIM));
+    grow(hand);
+    let any = Flag::of(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    hand.spawn((Button, Press::Sew(any), glass::row_chip(false))).with_child(glass::text("Surprise me", 14.0, glass::TEXT));
+    hand.spawn((Button, Press::Page(Page::Mine), glass::row_chip(false))).with_child(glass::text("Keep the old one", 14.0, glass::TEXT));
+    let new = now != g.flag;
+    hand.spawn((Button, Press::Fly, glass::row_chip(new)))
+        .with_child(glass::text("Fly this flag", 18.0, if new { glass::TITLE } else { glass::DIM }));
+}
+
+fn title(hand: &mut ChildSpawnerCommands, name: &str, tag: &str, flies: Flag) {
     hand.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), flex_wrap: FlexWrap::Wrap, flex_shrink: 0.0, ..default() }).with_children(|r| {
+        r.spawn(flag(flies, 3.0));
         r.spawn(glass::tag()).with_child(glass::text(tag, 18.0, glass::INK));
         r.spawn(glass::text(name, 20.0, glass::TITLE));
     });
@@ -818,6 +871,7 @@ mod tests {
             id: "g".into(),
             name: "Ash".into(),
             tag: "ASH".into(),
+            flag: Flag::of(1),
             motto: String::new(),
             joining,
             members: 1,

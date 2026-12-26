@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::flags::Flag;
+
 pub const NAME_MIN: usize = 3;
 pub const NAME_MAX: usize = 24;
 pub const TAG_MIN: usize = 2;
@@ -28,6 +30,7 @@ pub enum Right {
     /// Put out, promote or demote whoever ranks below.
     Manage,
     Motto,
+    Flag,
     /// Leave things in the guild's storage.
     Put,
     /// Take them out, up to a rank's share of a day.
@@ -42,7 +45,7 @@ impl Rank {
     pub fn may(self, right: Right) -> bool {
         let lowest = match right {
             Right::Own => Rank::Leader,
-            Right::Admit | Right::Manage | Right::Motto => Rank::Officer,
+            Right::Admit | Right::Manage | Right::Motto | Right::Flag => Rank::Officer,
             Right::Invite | Right::Take => Rank::Member,
             Right::Put => Rank::Recruit,
         };
@@ -142,6 +145,7 @@ pub enum Act {
     SetRank { username: String, rank: Rank },
     HandOver { username: String },
     Motto { text: String },
+    Flag { flag: Flag },
     Joining { how: Joining },
     Disband,
 }
@@ -152,6 +156,7 @@ pub struct Listing {
     pub id: String,
     pub name: String,
     pub tag: String,
+    pub flag: Flag,
     pub motto: String,
     pub joining: Joining,
     pub members: usize,

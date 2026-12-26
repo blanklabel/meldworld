@@ -218,7 +218,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `run.equip_loot` | Equip/unequip this run's not-yet-banked loot gear | — *undocumented* |
 | S2C | `run.gear` | Snapshot of the caller's current run-loot gear | — *undocumented* |
 | C2S | `chat.say` | Say `text` on a `channel`: `party` (the default: the same delve, or town), `group`, `guild`, `world`, or `whisper` with the name in `to` | [chat.md](../behaviors/chat.md) |
-| S2C | `chat.line` | Somebody said something (echoed to the sender too); a whisper carries `to`, and `tag` is the speaker's guild's | [chat.md](../behaviors/chat.md) |
+| S2C | `chat.line` | Somebody said something (echoed to the sender too); a whisper carries `to`, and `tag` and `flag` are the speaker's guild's | [chat.md](../behaviors/chat.md) |
 | S2C | `chat.refused` | Why the caller's line was not sent, in `why` | [chat.md](../behaviors/chat.md) |
 | C2S | `chat.block` | Stop hearing `username` (`blocked: true`), or hear them again | [chat.md](../behaviors/chat.md) |
 | S2C | `chat.blocked` | The `names` the caller has blocked: on connect and on every change | [chat.md](../behaviors/chat.md) |

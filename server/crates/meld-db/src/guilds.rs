@@ -4,6 +4,7 @@
 //! runs it and writes the result back as one step, so the two cannot come to differ on a rule.
 
 use chrono::{DateTime, Utc};
+use meld_proto::flags::Flag;
 use meld_proto::guilds::{is_valid_name, is_valid_tag, tidy_name, Act, Joining, Listing, Rank, Right, MOTTO_MAX};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -34,6 +35,7 @@ pub struct Guild {
     pub id: Uuid,
     pub name: String,
     pub tag: String,
+    pub flag: Flag,
     pub motto: String,
     pub joining: Joining,
     pub members: Vec<Member>,
@@ -194,6 +196,10 @@ impl Guild {
                 need(Right::Motto)?;
                 self.motto = text.trim().chars().filter(|c| !c.is_control()).take(MOTTO_MAX).collect();
             }
+            Act::Flag { flag } => {
+                need(Right::Flag)?;
+                self.flag = *flag;
+            }
             Act::Joining { how } => {
                 need(Right::Own)?;
                 self.joining = *how;
@@ -211,6 +217,7 @@ impl Guild {
             id: self.id.to_string(),
             name: self.name.clone(),
             tag: self.tag.clone(),
+            flag: self.flag,
             motto: self.motto.clone(),
             joining: self.joining,
             members: self.members.len(),
@@ -238,6 +245,7 @@ impl Db {
                 joining    TEXT NOT NULL,
                 founded_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )",
+            "ALTER TABLE guilds ADD COLUMN IF NOT EXISTS flag TEXT NOT NULL DEFAULT ''",
             "CREATE UNIQUE INDEX IF NOT EXISTS guilds_name ON guilds (lower(name))",
             "CREATE UNIQUE INDEX IF NOT EXISTS guilds_tag ON guilds (lower(tag))",
             // One guild to a player is this key and nothing else, so two joins at once cannot both land.
@@ -274,10 +282,12 @@ impl Db {
         }
         let now = Utc::now();
         let (id, username) = by;
+        let new = Uuid::now_v7();
         let guild = Guild {
-            id: Uuid::now_v7(),
+            id: new,
             name,
             tag: tag.into(),
+            flag: Flag::of(new.as_u128()),
             motto: String::new(),
             joining: Joining::default(),
             members: vec![Member { player_id: id, username: username.into(), rank: Rank::Leader, joined_at: now }],
@@ -352,10 +362,11 @@ impl Db {
                 let was = g.clone();
                 let lives = g.act(by, act, found, most, now).map_err(DbError::Refused)?;
                 if lives {
-                    sqlx::query("UPDATE guilds SET motto = $2, joining = $3 WHERE guild_id = $1")
+                    sqlx::query("UPDATE guilds SET motto = $2, joining = $3, flag = $4 WHERE guild_id = $1")
                         .bind(g.id)
                         .bind(&g.motto)
                         .bind(g.joining.key())
+                        .bind(g.flag.code())
                         .execute(&mut *tx)
                         .await?;
                     write_people(&mut tx, &g).await?;
@@ -440,7 +451,7 @@ impl Db {
         match &self.backend {
             Backend::Pg(pool) => {
                 let rows = sqlx::query(
-                    "SELECT g.guild_id, g.name, g.tag, g.motto, g.joining, count(*) AS members,
+                    "SELECT g.guild_id, g.name, g.tag, g.flag, g.motto, g.joining, count(*) AS members,
                             max(p.username) FILTER (WHERE m.rank = 'leader') AS leader
                      FROM guilds g
                      JOIN guild_members m USING (guild_id)
@@ -458,6 +469,7 @@ impl Db {
                         id: r.get::<Uuid, _>("guild_id").to_string(),
                         name: r.get("name"),
                         tag: r.get("tag"),
+                        flag: kept_flag(r.get("guild_id"), r.get("flag")),
                         motto: r.get("motto"),
                         joining: Joining::from_key(r.get("joining")).unwrap_or_default(),
                         members: r.get::<i64, _>("members") as usize,
@@ -500,6 +512,10 @@ impl Db {
 const HOLDS: &str = "Empty the guild's storage first.";
 const ELSEWHERE: &str = "They have joined another guild.";
 
+fn kept_flag(guild: Uuid, code: &str) -> Flag {
+    Flag::from_code(code).unwrap_or_else(|| Flag::of(guild.as_u128()))
+}
+
 fn own_ask(g: &Guild, player: Uuid) -> Option<(Guild, Ask)> {
     g.asks.iter().find(|a| a.player_id == player).map(|a| (g.clone(), a.clone()))
 }
@@ -514,9 +530,9 @@ fn acted(was: Guild, g: Guild, lives: bool) -> Acted {
 
 pub(super) async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Option<Guild>, DbError> {
     let q = if lock {
-        "SELECT name, tag, motto, joining FROM guilds WHERE guild_id = $1 FOR UPDATE"
+        "SELECT name, tag, flag, motto, joining FROM guilds WHERE guild_id = $1 FOR UPDATE"
     } else {
-        "SELECT name, tag, motto, joining FROM guilds WHERE guild_id = $1"
+        "SELECT name, tag, flag, motto, joining FROM guilds WHERE guild_id = $1"
     };
     let Some(row) = sqlx::query(q).bind(id).fetch_optional(&mut *db).await? else { return Ok(None) };
     let members = sqlx::query(
@@ -537,6 +553,7 @@ pub(super) async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> R
         id,
         name: row.get("name"),
         tag: row.get("tag"),
+        flag: kept_flag(id, row.get("flag")),
         motto: row.get("motto"),
         joining: Joining::from_key(row.get("joining")).unwrap_or_default(),
         members: members
@@ -721,6 +738,7 @@ mod tests {
         assert_eq!(t.ranks(g).await[..2], [(name("anna"), Rank::Officer), (name("bert"), Rank::Leader)]);
         t.does("bert", g, Act::Remove { username: name("anna") }).await.unwrap();
         assert!(t.does("anna", g, Act::Motto { text: name("mine") }).await.is_err());
+        assert!(t.does("anna", g, Act::Flag { flag: Flag::of(3) }).await.is_err());
     }
 
     #[tokio::test]

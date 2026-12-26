@@ -3298,7 +3298,7 @@ pub(crate) fn update_mob_nameplates(
                 ent.mob_level,
                 bar,
                 &ent.sensed,
-                ent.player.as_ref().map(|p| (&p.name, ent.battling)),
+                ent.player.as_ref().map(|p| (&p.name, p.flag, ent.battling)),
             ));
             wanted.push(Want { id: we.0.as_str(), at: s, key, ent, marker, marker_col });
         }
@@ -3308,7 +3308,8 @@ pub(crate) fn update_mob_nameplates(
     let mut names: Vec<(Vec2, f32)> = Vec::new();
     for w in &mut wanted {
         if let Some(who) = &w.ent.player {
-            let wide = who.name.chars().count() as f32 * 8.0 + 12.0;
+            let flag = if who.flag.is_some() { 21.0 } else { 0.0 };
+            let wide = who.name.chars().count() as f32 * 8.0 + 12.0 + flag;
             w.at = clear_of(&names, w.at, wide);
             names.push((w.at, wide));
         }
@@ -3416,15 +3417,26 @@ pub(crate) fn update_mob_nameplates(
                 }
                 if let Some(who) = &ent.player {
                     c.spawn((
-                        Node { padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)), flex_shrink: 0.0, ..default() },
+                        Node {
+                            padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(4.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
                         BackgroundColor(glass::SCRIM),
                     ))
-                    .with_child((
-                        Text::new(who.name.clone()),
-                        TextFont { font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(COMPANION),
-                        TextLayout::no_wrap(),
-                    ));
+                    .with_children(|r| {
+                        if let Some(flag) = who.flag {
+                            r.spawn(crate::guild_flags::flag(flag, 1.0));
+                        }
+                        r.spawn((
+                            Text::new(who.name.clone()),
+                            TextFont { font_size: FontSize::Px(14.0), ..default() },
+                            TextColor(COMPANION),
+                            TextLayout::no_wrap(),
+                        ));
+                    });
                 }
                 if intel >= 1 && matches!(ent.kind, EntityKind::Monster) {
                     let lvl = ent.mob_level.unwrap_or(0);
@@ -4364,7 +4376,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_partner_wears_their_name_and_you_do_not_wear_yours() {
-        let who = meld_client::net::Traveller { name: "Ember".into(), class: "psyker".into() };
+        let who = meld_client::net::Traveller { name: "Ember".into(), flag: None, class: "psyker".into() };
         let mut world = Overworld::default();
         let named = OwEntity { player: Some(who), ..ent(EntityKind::Player, 0.0, 0.0) };
         world.entities.insert("me".into(), named.clone());

@@ -82,12 +82,14 @@ impl GameState {
             self.sessions.get(p).is_some_and(|s| p == player_id || !s.chat.blocked.contains(&username))
         };
         let room: Vec<&str> = room.iter().filter(|p| hears(p)).map(String::as_str).collect();
+        let (tag, flag) = self.guild_marks(player_id).unzip();
         broadcast(
             room,
             &wc::Line {
                 player_id: player_id.to_string(),
                 username: username.clone(),
-                tag: self.guild_tag(player_id),
+                tag,
+                flag,
                 text,
                 channel: req.channel,
                 to,
