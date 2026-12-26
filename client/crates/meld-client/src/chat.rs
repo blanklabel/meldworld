@@ -18,8 +18,14 @@ use crate::{LobbyData, NetRes, Screen, Session};
 /// How long a line stays on screen with the box closed, and how many do.
 const LINGER_SECS: f64 = 14.0;
 const LINGERING: usize = 5;
+/// In a fight they stand beside the button, where the first hero's orders are not.
+const LINGERING_IN_A_FIGHT: usize = 2;
+/// Past the party's panel, which has the corner on a floor.
+const BESIDE_THE_PARTY: f32 = 276.0;
 const KEPT: usize = 200;
-const WIDTH: f32 = 460.0;
+/// Low enough that the open box stops short of the town's menu above it.
+const LIST_HIGH: f32 = 112.0;
+const WIDTH: f32 = 384.0;
 
 const WHISPER: Color = Color::srgb(0.87, 0.68, 0.98);
 
@@ -370,10 +376,12 @@ fn draw(
 ) {
     let shown = matches!(screen.get(), Screen::City | Screen::Lobby | Screen::Overworld | Screen::Battle);
     let now = time.elapsed_secs_f64();
-    let fresh = chat.lines.iter().rev().take(LINGERING).take_while(|s| now - s.at < LINGER_SECS).count();
+    let fighting = *screen.get() == Screen::Battle;
+    let most = if fighting { LINGERING_IN_A_FIGHT } else { LINGERING };
+    let fresh = chat.lines.iter().rev().take(most).take_while(|s| now - s.at < LINGER_SECS).count();
     let channel = chat.channel(lobby.in_lobby);
     let key = glass::redraw_key(&(
-        (shown, chat.open, chat.edition, chat.unread),
+        (screen.get(), chat.open, chat.edition, chat.unread),
         if chat.open { 0 } else { fresh },
         (lobby.in_lobby, session.entered),
     ));
@@ -385,7 +393,7 @@ fn draw(
     }
     let node = Node {
         position_type: PositionType::Absolute,
-        left: Val::Px(12.0),
+        left: Val::Px(if *screen.get() == Screen::Overworld { BESIDE_THE_PARTY } else { 12.0 }),
         bottom: Val::Px(12.0),
         width: Val::Px(WIDTH),
         flex_direction: FlexDirection::Column,
@@ -398,14 +406,7 @@ fn draw(
         return;
     }
     if !chat.open {
-        commands.spawn((ChatRoot(key), GlobalZIndex(45), node)).with_children(|p| {
-            for said in chat.lines.iter().skip(chat.lines.len() - fresh) {
-                p.spawn((
-                    Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)), column_gap: Val::Px(6.0), ..default() },
-                    BackgroundColor(glass::GLASS_THIN),
-                ))
-                .with_children(|r| words(r, said, &session.player_id));
-            }
+        let button = |p: &mut ChildSpawnerCommands| {
             p.spawn((Button, ChatAct::Open, glass::chip_sized(chat.unread > 0, Val::Px(0.0)))).with_children(|b| {
                 let (label, tint) = match chat.unread {
                     0 => ("Chat  /".to_string(), glass::DIM),
@@ -413,7 +414,33 @@ fn draw(
                 };
                 b.spawn(glass::text(label, 14.0, tint));
             });
-        });
+        };
+        let said = |p: &mut ChildSpawnerCommands| {
+            for said in chat.lines.iter().skip(chat.lines.len() - fresh) {
+                p.spawn((
+                    Node {
+                        width: Val::Px(WIDTH),
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                        column_gap: Val::Px(6.0),
+                        ..default()
+                    },
+                    BackgroundColor(glass::GLASS_THIN),
+                ))
+                .with_children(|r| words(r, said, &session.player_id));
+            }
+        };
+        if fighting {
+            let row = Node { flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, width: Val::Auto, ..node };
+            commands.spawn((ChatRoot(key), GlobalZIndex(45), row)).with_children(|p| {
+                button(p);
+                p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }).with_children(said);
+            });
+        } else {
+            commands.spawn((ChatRoot(key), GlobalZIndex(45), node)).with_children(|p| {
+                said(p);
+                button(p);
+            });
+        }
         return;
     }
     let open = Node { padding: UiRect::all(Val::Px(14.0)), ..node };
@@ -421,7 +448,7 @@ fn draw(
         p.spawn((
             Node {
                 width: Val::Percent(100.0),
-                height: Val::Px(170.0),
+                height: Val::Px(LIST_HIGH),
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::scroll_y(),
                 ..default()
@@ -476,7 +503,7 @@ fn draw(
             r.spawn((Button, ChatAct::Send, glass::chip_sized(true, Val::Px(0.0))))
                 .with_child(glass::text("Send", 14.0, glass::TITLE));
         });
-        p.spawn(glass::text("[Enter] send   [Tab] who hears   [Esc] close   /? more", 14.0, glass::DIM));
+        p.spawn(glass::text("[Enter] send  [Tab] who hears  [Esc] close  /? more", 14.0, glass::DIM));
     });
 }
 
@@ -487,7 +514,7 @@ fn words(r: &mut ChildSpawnerCommands, said: &Said, me: &str) {
     }
     let tint = if said.line.is_some() { glass::TEXT } else { glass::DIM };
     r.spawn((
-        Node { flex_shrink: 1.0, min_width: Val::Px(0.0), ..default() },
+        Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), min_width: Val::Px(0.0), ..default() },
         TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter, ..default() },
         glass::text(said.text.clone(), 14.0, tint),
     ));
@@ -569,6 +596,7 @@ mod tests {
         app.add_message::<KeyboardInput>()
             .add_message::<KeyboardFocusLost>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<Key>>()
             .init_resource::<Chat>()
             .init_resource::<LobbyData>()
             .init_resource::<Time>()
