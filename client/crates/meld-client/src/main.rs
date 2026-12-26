@@ -91,6 +91,8 @@ mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
 mod trapped_room;
 mod trees; // the trees of Last City, in the same grain as its buildings
+mod contraptions;
+mod wild_trees; // and those of the Shifting Lands, light enough for a forest
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
 mod turn_preview; // what the blow being aimed, and the ones being wound up, will do to it
@@ -365,7 +367,7 @@ fn main() {
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
         .add_plugins(offscreen::Offscreen)
-        .add_plugins(hands::Hands)
+        .add_plugins((hands::Hands, contraptions::plugin))
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
         // every click meant for a button on another layer. With markers on, only what is
@@ -530,7 +532,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -773,7 +775,7 @@ fn main() {
                 (action_hud_tap, action_hud_boon_tap, action_hud_watch_tap),
                 // Paired: the reconciler spawns billboards on a fallback height and the
                 // second system re-grounds each on its own art once loaded.
-                (sync_overworld_sprites, overworld::ground_billboards_on_their_art),
+                (sync_overworld_sprites, overworld::ground_billboards_on_their_art, wild_trees::plant.after(sync_overworld_sprites), wild_trees::live),
                 // Dotted trail overlays retired — the terrain itself will convey routes
                 // once the continuous heightmap lands (natural valleys/ridges, DQ3-style).
                 // (draw_path_trail, draw_web_trail)
@@ -919,7 +921,7 @@ fn main() {
                     menu::equip_best_click,
                 ),
                 build_world_walls,
-                (sync_chests, refresh_traps),
+                sync_chests,
                 // Grouped: Bevy's system tuples cap at 20 elements.
                 (pulse_collectibles, glow_practice_nodes, update_reach_halo),
                 // Overworld class perks ("party sense").

@@ -1739,6 +1739,16 @@ fn rigged_ground(
     .collect()
 }
 
+/// Whether an armed trap gives no sign of itself, so that only a Shifter knows it is there (DG-81).
+fn trap_hides(d: &meld_dungeon_run::DungeonInstance, floor: usize, id: &str, balance: &Balance) -> bool {
+    let w = &balance.worldgen;
+    let deep = d.def().grids[floor].levels.is_some_and(|l| l[1] >= w.delve_trap_hidden_from_level);
+    d.def().delve
+        && deep
+        && d.trap_hides(id, w.delve_trap_hidden_chance)
+        && !rigged_ground(d, floor, balance).iter().any(|r| r.0 == id)
+}
+
 fn effects_on_wire(effects: &[meld_battle::ResolvedEffect]) -> Vec<wb::Effect> {
     effects
         .iter()
@@ -2972,6 +2982,22 @@ fn weak_marker(kind: &str) -> String {
     weak.sort_by(|a, b| b.1.total_cmp(&a.1));
     let names: Vec<String> = weak.iter().map(|(t, _)| format!("{t:?}").to_lowercase()).collect();
     format!(":weak:{}", names.join(","))
+}
+
+/// How a piece of a puzzle rides the snapshot (DG-80), and whether it is at work. A key that
+/// has been picked up is not there to be seen. What stops a body is its own entity.
+fn device_tag(kind: &ObjectKind, active: bool, open: bool) -> Option<String> {
+    let (key, on) = match kind {
+        ObjectKind::Lever => ("lever", active),
+        ObjectKind::Plate { .. } => ("plate", active),
+        ObjectKind::Key if !active => ("key", false),
+        ObjectKind::Pedestal { .. } => ("pedestal", active),
+        ObjectKind::Door { .. } => ("door", open),
+        ObjectKind::Gate { .. } => ("gate", open),
+        ObjectKind::Mover { .. } => ("mover", open),
+        _ => return None,
+    };
+    Some(format!("device:{key}:{}", u8::from(on)))
 }
 
 fn dungeon_prop(entity_id: String, position: Position, tag: &str) -> wm::SnapshotEntity {
@@ -5204,6 +5230,9 @@ impl WorldActor {
                             continue;
                         }
                         let Some(id) = &cell.object else { continue };
+                        if let Some(tag) = def.objects.get(id).and_then(|k| device_tag(k, d.is_active(id), d.is_open(id))) {
+                            entities.push(dungeon_prop(format!("ddevice-{id}-{x}-{y}"), pos, &tag));
+                        }
                         match def.objects.get(id) {
                             Some(k) if k.is_barrier() && !d.is_open(id) => {
                                 entities.push(dungeon_prop(format!("ddoor-{id}"), pos, "obstacle:dungeon_door:0.5"));
@@ -5349,8 +5378,11 @@ impl WorldActor {
                                 if seen(x, y) && d.trap_state(id) == Some(meld_dungeon_run::TrapState::Armed) =>
                             {
                                 let within = |r: f64| sensed_from.is_some_and(|from| from.distance_to(&pos) <= r);
+                                let hides = trap_hides(d, floor, id, &self.balance);
                                 let tag = if d.trap_found(id) || (trap_radius > 0.0 && within(trap_radius)) {
-                                    format!("trap:{kind}")
+                                    format!("trap:{kind}{}", if hides { ":hidden" } else { "" })
+                                } else if hides {
+                                    continue;
                                 } else if within(self.balance.worldgen.dungeon_trap_notice_tiles) {
                                     format!("trap:{kind}:faint")
                                 } else {
@@ -20631,7 +20663,11 @@ mod delve_tests {
         let biome = def.floor_biome(floor);
         let pct = i64::from(grid.xp_percent.unwrap_or(100));
         let boss = |id: &str| matches!(def.objects.get(id), Some(ObjectKind::Boss { .. }));
-        let here = def.placements.iter().filter(|p| p.floor == floor).enumerate();
+        // Of the fights alone: a chest or a trap drawn on the floor must not change which are beaten.
+        let fight = |p: &&meld_dungeon_content::Placement| {
+            matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. } | ObjectKind::Boss { .. }))
+        };
+        let here = def.placements.iter().filter(|p| p.floor == floor).filter(fight).enumerate();
         for (_, p) in here.filter(|(i, p)| i % 10 < in_ten || boss(&p.id)) {
             let foes: Vec<meld_world::MonsterSpawn> = match def.objects.get(&p.id) {
                 Some(ObjectKind::Spawn { count }) => (0..*count as usize)
@@ -20826,6 +20862,118 @@ mod delve_tests {
         assert_eq!(tag_from(&[CharacterClass::Explorer], 4), None, "not sent, not merely undrawn");
         let read = tag_from(&[CharacterClass::Shifter], 4).expect("read");
         assert!(!read.ends_with(":faint"), "{read}");
+    }
+
+    #[test]
+    fn a_hidden_trap_is_sent_to_a_shifter_and_to_nobody_else_until_it_is_found() {
+        let (mut w, key) = descend_into("underfold");
+        let floors = w.dungeons[&key].def().grids.len();
+        let traps: Vec<(String, usize, usize, usize)> = {
+            let d = &w.dungeons[&key];
+            let on = |f: usize| d.def().traps_on(f).filter(|p| d.is_present(&p.id)).map(move |p| (p.id.clone(), f, p.x, p.y));
+            (0..floors).flat_map(on).collect()
+        };
+        let (hidden, plain): (Vec<_>, Vec<_>) =
+            traps.into_iter().partition(|(id, f, ..)| trap_hides(&w.dungeons[&key], *f, id, &w.balance));
+        assert!(!hidden.is_empty() && hidden.len() < plain.len(), "{} hidden, {} not", hidden.len(), plain.len());
+        let from = w.balance.worldgen.delve_trap_hidden_from_level;
+        for (id, f, ..) in &hidden {
+            let d = &w.dungeons[&key];
+            assert!(d.def().grids[*f].levels.expect("levels")[1] >= from, "{id} hides on floor {f}");
+            assert!(rigged_ground(d, *f, &w.balance).iter().all(|r| r.0 != *id), "{id} hides, and its ground shows");
+        }
+        let tag = |w: &mut WorldActor, class: CharacterClass, (id, f, x, y): &(String, usize, usize, usize)| {
+            w.party_classes.insert("p1".into(), vec![class]);
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", *f, meld_dungeon_run::cell_center(x - 1, *y));
+            w.location.insert("p1".into(), Location::InDungeon { key, floor: *f });
+            let snap: wm::Snapshot =
+                serde_json::from_str(w.dungeon_snapshot("p1", key, *f, 0).payload.get()).expect("snapshot");
+            snap.entities.into_iter().find(|e| e.entity_id == format!("dtrap-{id}")).and_then(|e| e.avatar_state)
+        };
+        for t in &hidden {
+            assert_eq!(tag(&mut w, CharacterClass::Explorer, t), None, "{t:?} is given away");
+            let read = tag(&mut w, CharacterClass::Shifter, t).expect("read by a Shifter");
+            assert!(read.ends_with(":hidden"), "{read}");
+        }
+        let (_, f, x, y) = hidden[0];
+        w.dungeons.get_mut(&key).unwrap().spring_trap(f, meld_dungeon_run::cell_center(x, y)).expect("it still goes off");
+        let known = tag(&mut w, CharacterClass::Explorer, &hidden[0]).expect("everyone knows now");
+        assert!(!known.contains("hidden") && !known.contains("faint"), "{known}");
+    }
+
+    #[test]
+    fn the_first_delve_hides_no_trap() {
+        let (mut w, key) = descend_into("sunken_garden");
+        let mut always = (*w.balance).clone();
+        always.worldgen.delve_trap_hidden_chance = 1.0;
+        w.balance = Arc::new(always);
+        let d = &w.dungeons[&key];
+        for f in 0..d.def().grids.len() {
+            assert!(d.def().traps_on(f).all(|p| !trap_hides(d, f, &p.id, &w.balance)), "floor {f}");
+        }
+    }
+
+    #[test]
+    fn every_piece_of_a_puzzle_is_sent_and_says_whether_it_is_at_work() {
+        let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
+        std::mem::forget(rx);
+        w.run.add_party(vec![("p1".into(), "p1".into(), CharacterClass::Explorer, "r1".into())]);
+        w.arena.add_avatar("p1".into(), 5.0);
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Explorer]);
+        w.hero_hp.insert("p1".into(), vec![9999]);
+        let position = w.arena.avatar("p1").expect("there").position;
+        w.entrances.push(DungeonEntrance { entity_id: "way".into(), dungeon: "sunken_vault", position });
+        let at = w.entrances.len() - 1;
+        let _ = w.descend("p1", at, None);
+        let (key, _) = w.dungeon_of("p1").expect("inside");
+        let sent = |w: &WorldActor| -> HashMap<String, String> {
+            let floors = w.dungeons[&key].def().grids.len();
+            (0..floors)
+                .flat_map(|f| {
+                    let snap: wm::Snapshot =
+                        serde_json::from_str(w.dungeon_snapshot("p1", key, f, 0).payload.get()).expect("snapshot");
+                    snap.entities
+                })
+                .filter_map(|e| Some((e.entity_id, e.avatar_state?)))
+                .collect()
+        };
+        let piece = |all: &HashMap<String, String>, id: &str| {
+            all.iter().find(|(k, _)| k.starts_with(&format!("ddevice-{id}-"))).map(|(_, tag)| tag.clone())
+        };
+        let before = sent(&w);
+        let def = w.dungeons[&key].def().clone();
+        let mut thrown = Vec::new();
+        for (id, kind) in &def.objects {
+            let want = match kind {
+                ObjectKind::Lever => "lever",
+                ObjectKind::Plate { .. } => "plate",
+                ObjectKind::Key => "key",
+                ObjectKind::Door { .. } => "door",
+                ObjectKind::Gate { .. } => "gate",
+                ObjectKind::Mover { .. } => "mover",
+                _ => continue,
+            };
+            assert_eq!(piece(&before, id), Some(format!("device:{want}:0")), "{id}");
+            assert_eq!(before.contains_key(&format!("ddoor-{id}")), kind.is_barrier(), "{id}");
+            if *kind == ObjectKind::Lever {
+                thrown.push(id.clone());
+            }
+        }
+        let d = w.dungeons.get_mut(&key).expect("still there");
+        let keys: Vec<String> = def.objects.iter().filter(|(_, k)| **k == ObjectKind::Key).map(|(id, _)| id.clone()).collect();
+        let opened: Vec<String> = keys.iter().chain(&thrown).flat_map(|id| d.activate(id)).collect();
+        let after = sent(&w);
+        for id in &thrown {
+            assert_eq!(piece(&after, id).as_deref(), Some("device:lever:1"));
+        }
+        assert!(!opened.is_empty(), "nothing opened");
+        for id in &opened {
+            assert!(piece(&after, id).is_some_and(|t| t.ends_with(":1")), "{id} is open and drawn shut");
+            assert!(!after.contains_key(&format!("ddoor-{id}")), "{id} is open and still in the way");
+        }
+        for id in &keys {
+            assert_eq!(piece(&after, id), None, "{id} has been picked up");
+        }
     }
 
     #[test]

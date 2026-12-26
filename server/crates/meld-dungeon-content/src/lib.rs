@@ -603,7 +603,7 @@ mod drawn_delve_tests {
         for seed in 0..200 {
             let d = draw(underfold(), seed, &RULES);
             let traps: Vec<usize> = depths(&d).into_iter().map(|f| on(&d, f)).collect();
-            assert_eq!(traps, (4..=13).collect::<Vec<_>>(), "seed {seed}");
+            assert_eq!(traps, std::iter::once(4).chain(7..=15).collect::<Vec<_>>(), "seed {seed}");
         }
         let garden = by_name("sunken_garden").unwrap();
         assert_eq!(depths(garden).into_iter().map(|f| on(garden, f)).collect::<Vec<_>>(), [0, 2, 3, 2]);

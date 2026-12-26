@@ -11,13 +11,13 @@ use crate::delve_air::roll;
 use crate::world_render::{city_ground_height, load_tiled};
 
 const ACROSS: usize = 4;
-const DOWN: usize = 3;
+const DOWN: usize = 8;
 /// How much of the world one tile covers.
-const TILE: f32 = 1.45;
+pub(crate) const TILE: f32 = 1.45;
 
 /// In the order `make_tree_tiles.py` draws them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tile {
+pub(crate) enum Tile {
     Red,
     Gold,
     Green,
@@ -29,6 +29,26 @@ enum Tile {
     RedLitter,
     GoldLitter,
     Falling,
+    Oak,
+    OakMass,
+    Spring,
+    SpringMass,
+    Amber,
+    AmberMass,
+    Olive,
+    OliveMass,
+    Needles,
+    NeedleMass,
+    Snowy,
+    SnowMass,
+    Willow,
+    Moss,
+    Dead,
+    Cactus,
+    Bloom,
+    Rose,
+    RoseMass,
+    WillowLeaf,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,17 +92,23 @@ const GROVE: &[(f32, f32, Kind, f32)] = &[
 ];
 
 #[derive(Default)]
-struct Shape {
-    pos: Vec<[f32; 3]>,
-    nor: Vec<[f32; 3]>,
+pub(crate) struct Shape {
+    pub(crate) pos: Vec<[f32; 3]>,
+    pub(crate) nor: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     col: Vec<[f32; 4]>,
-    idx: Vec<u32>,
+    pub(crate) idx: Vec<u32>,
+    pub(crate) plain: bool,
 }
 
 impl Shape {
+    /// One whose wood is cut with as few faces as it can be.
+    pub(crate) fn plain() -> Self {
+        Self { plain: true, ..default() }
+    }
+
     /// `p` goes round from the lower left. `part` is `[left, top, right, bottom]` of the tile.
-    fn quad(&mut self, p: [Vec3; 4], n: [Vec3; 4], tile: Tile, part: [f32; 4], light: [f32; 4]) {
+    pub(crate) fn quad(&mut self, p: [Vec3; 4], n: [Vec3; 4], tile: Tile, part: [f32; 4], light: [f32; 4]) {
         let (c, r) = (tile as usize % ACROSS, tile as usize / ACROSS);
         let inside = |v: f32| v.clamp(0.002, 0.998);
         let u = |v: f32| (c as f32 + inside(v)) / ACROSS as f32;
@@ -97,7 +123,8 @@ impl Shape {
     }
 
     /// Round wood through these points, as thick as each says.
-    fn limb(&mut self, way: &[(Vec3, f32)], sides: usize, tile: Tile, light: impl Fn(f32) -> f32) {
+    pub(crate) fn limb(&mut self, way: &[(Vec3, f32)], sides: usize, tile: Tile, light: impl Fn(f32) -> f32) {
+        let sides = if self.plain { sides.div_ceil(2).max(3) } else { sides };
         let ring = |i: usize| {
             let (at, r) = way[i];
             let along = (way[(i + 1).min(way.len() - 1)].0 - way[i.saturating_sub(1)].0).normalize_or(Vec3::Y);
@@ -125,16 +152,15 @@ impl Shape {
     }
 
     /// The dark middle of a clump, which stops the light coming through it.
-    fn core(&mut self, c: &Clump, tile: Tile, light: impl Fn(Vec3) -> f32) {
-        const ROUND: usize = 9;
-        const HIGH: usize = 6;
+    fn core(&mut self, c: &Clump, (round, high): (usize, usize), tile: Tile, light: impl Fn(Vec3) -> f32) {
         let at = |i: usize, j: usize| {
-            let (a, b) = (i as f32 / ROUND as f32 * TAU, (j as f32 / HIGH as f32 - 0.5) * TAU * 0.5);
+            let (a, b) = (i as f32 / round as f32 * TAU, (j as f32 / high as f32 - 0.5) * TAU * 0.5);
             Vec3::new(a.sin() * b.cos(), b.sin(), a.cos() * b.cos())
         };
-        let (wide, tall) = (c.r * TAU / ROUND as f32 / TILE, c.r * 0.5 * TAU / HIGH as f32 / TILE);
-        for i in 0..ROUND {
-            for j in 0..HIGH {
+        let wide = (c.r * TAU / round as f32 / TILE).min(1.0);
+        let tall = (c.size().y * 0.5 * TAU / high as f32 / TILE).min(1.0);
+        for i in 0..round {
+            for j in 0..high {
                 let n = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
                 let p = n.map(|n| c.at + n * c.size() * 0.80);
                 let (u, v) = (window(i as f32 * wide, wide), window(j as f32 * tall, tall));
@@ -143,7 +169,7 @@ impl Shape {
         }
     }
 
-    fn mesh(self) -> Mesh {
+    pub(crate) fn mesh(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
@@ -154,21 +180,23 @@ impl Shape {
 }
 
 /// Where a piece `long` of a tile starts, `gone` along it, so that it stays in the tile.
-fn window(gone: f32, long: f32) -> f32 {
+pub(crate) fn window(gone: f32, long: f32) -> f32 {
     let from = gone.fract();
     if from + long > 1.0 { (1.0 - long).max(0.0) * from } else { from }
 }
 
 /// One rounded mass of leaves.
 #[derive(Clone, Copy, Debug)]
-struct Clump {
-    at: Vec3,
-    r: f32,
+pub(crate) struct Clump {
+    pub(crate) at: Vec3,
+    pub(crate) r: f32,
+    /// How high it is for its width.
+    pub(crate) tall: f32,
 }
 
 impl Clump {
     fn size(&self) -> Vec3 {
-        Vec3::new(self.r, self.r * 0.80, self.r)
+        Vec3::new(self.r, self.r * self.tall, self.r)
     }
 
     /// How far out from the middle, 1 being its edge.
@@ -226,7 +254,7 @@ fn grow(kind: Kind, h: f32, seed: u32) -> Grown {
                     let k = clumps.len() as u32;
                     let a = turn + twist + (i as f32 + 0.35 * (r(40 + k) - 0.5)) / n as f32 * TAU;
                     let at = lean + round(a, h * far * (0.9 + 0.25 * r(50 + k)), h * (y + 0.05 * (r(60 + k) - 0.5)));
-                    clumps.push(Clump { at, r: h * size * (0.9 + 0.2 * r(70 + k)) });
+                    clumps.push(Clump { at, r: h * size * (0.9 + 0.2 * r(70 + k)), tall: 0.8 });
                     let mid = fork.lerp(at, 0.55) - v(0.0, h * 0.035, 0.0);
                     wood.limb(&[(fork - v(0.0, 0.1, 0.0), thick * 0.6), (mid, thick * 0.42), (at, thick * 0.2)], 5, bark, light);
                 }
@@ -250,7 +278,7 @@ fn grow(kind: Kind, h: f32, seed: u32) -> Grown {
                     let t = 0.42 + 0.56 * i as f32 / (n - 1) as f32;
                     let side = round(turn + k as f32 * 2.4, h * 0.10 * (1.1 - t * 0.7), 0.0);
                     let full = 0.115 * (1.0 - ((t - 0.62) * 1.3).powi(2));
-                    let c = Clump { at: at(t) + side, r: h * full * (0.92 + 0.2 * r(70 + k)) };
+                    let c = Clump { at: at(t) + side, r: h * full * (0.92 + 0.2 * r(70 + k)), tall: 0.8 };
                     wood.limb(&[(at(t - 0.12), thick * 0.45), (c.at, thick * 0.2)], 4, bark, light);
                     clumps.push(c);
                 }
@@ -261,19 +289,41 @@ fn grow(kind: Kind, h: f32, seed: u32) -> Grown {
                 let a = turn + i as f32 / 3.0 * TAU;
                 let far = if i == 3 { 0.0 } else { h * 0.42 };
                 let size = h * (0.42 + 0.12 * r(70 + i));
-                clumps.push(Clump { at: round(a, far, size * if i == 3 { 0.85 } else { 0.6 }), r: size });
+                clumps.push(Clump { at: round(a, far, size * if i == 3 { 0.85 } else { 0.6 }), r: size, tall: 0.8 });
             }
         }
     }
 
+    let mut leaves: [Shape; HALVES] = default();
+    dress(&mut leaves, &clumps, (leaf, mass), seed, TOWN_LEAVES);
+    Grown { wood, leaves, clumps }
+}
+
+/// How finely leaves are made.
+#[derive(Clone, Copy)]
+pub(crate) struct Fine {
+    /// Faces round a clump's dark middle, and up it.
+    pub(crate) core: (usize, usize),
+    /// Sprays on a clump, and how many more for each unit of its radius squared.
+    pub(crate) least: f32,
+    pub(crate) more: f32,
+    /// How big a spray is, for when there are fewer of them.
+    pub(crate) size: f32,
+}
+
+const TOWN_LEAVES: Fine = Fine { core: (9, 6), least: 16.0, more: 14.0, size: 1.0 };
+
+/// Put leaves on every clump, sharing the clumps out between the shapes.
+pub(crate) fn dress<const N: usize>(into: &mut [Shape; N], clumps: &[Clump], (leaf, mass): (Tile, Tile), seed: u32, fine: Fine) {
+    let r = |i: u32| roll(seed, i);
+    let round = |a: f32, far: f32, y: f32| Vec3::new(a.sin() * far, y, a.cos() * far);
     let middle = clumps.iter().map(|c| c.at).sum::<Vec3>() / clumps.len() as f32;
     let (low, top) = clumps.iter().fold((f32::MAX, 0.0_f32), |(l, t), c| (l.min(c.at.y - c.r), t.max(c.at.y + c.r)));
     let glow = |p: Vec3| 0.42 + 0.72 * ((p.y - low) / (top - low)).clamp(0.0, 1.0);
-    let mut leaves: [Shape; HALVES] = default();
     for (i, c) in clumps.iter().enumerate() {
-        let shape = &mut leaves[i % HALVES];
-        shape.core(c, mass, glow);
-        let n = (16.0 + 14.0 * c.r * c.r).round() as u32;
+        let shape = &mut into[i % N];
+        shape.core(c, fine.core, mass, glow);
+        let n = (fine.least + fine.more * c.r * c.r).round() as u32;
         for k in 0..n {
             let q = i as u32 * 97 + k * 5 + 200;
             let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
@@ -291,7 +341,7 @@ fn grow(kind: Kind, h: f32, seed: u32) -> Grown {
             .normalize_or(Vec3::Z);
             let up = (Vec3::Y - face * face.y).try_normalize().unwrap_or(Vec3::NEG_Z);
             let tilt = Quat::from_axis_angle(face, (r(q + 2) - 0.5) * 0.7);
-            let half = TILE * 0.5 * (0.80 + 0.25 * r(q + 3)) * (c.r / 0.75).clamp(0.6, 1.0);
+            let half = fine.size * TILE * 0.5 * (0.80 + 0.25 * r(q + 3)) * (c.r / 0.75).clamp(0.6, 1.0);
             let (up, right) = (tilt * up * half, tilt * up.cross(face) * half);
             let p = [at - right - up, at + right - up, at + right + up, at - right + up];
             let n = p.map(|p| (p - c.at).normalize_or(out) + (p - middle).normalize_or(out) * 0.8 + Vec3::Y * 0.6);
@@ -299,7 +349,6 @@ fn grow(kind: Kind, h: f32, seed: u32) -> Grown {
             shape.quad(p, n, leaf, part, p.map(glow));
         }
     }
-    Grown { wood, leaves, clumps }
 }
 
 /// Fallen leaves round the foot of a tree, over whatever ground is there.
@@ -444,7 +493,7 @@ impl Shape {
 }
 
 /// Whether leaves at `root` are between somebody's `chest` and the camera at `eye`.
-fn hides(clumps: &[Clump], root: Vec3, chest: Vec3, eye: Vec3) -> bool {
+pub(crate) fn hides(clumps: &[Clump], root: Vec3, chest: Vec3, eye: Vec3) -> bool {
     clumps.iter().any(|c| {
         let mid = root + c.at;
         let way = eye - chest;
@@ -498,9 +547,12 @@ pub(crate) fn live(
 mod tests {
     use super::*;
 
-    const TILES: [Tile; 11] = [
+    const TILES: [Tile; 31] = [
         Tile::Red, Tile::Gold, Tile::Green, Tile::Bark, Tile::RedMass, Tile::GoldMass, Tile::GreenMass, Tile::Birch,
-        Tile::RedLitter, Tile::GoldLitter, Tile::Falling,
+        Tile::RedLitter, Tile::GoldLitter, Tile::Falling, Tile::Oak, Tile::OakMass, Tile::Spring, Tile::SpringMass,
+        Tile::Amber, Tile::AmberMass, Tile::Olive, Tile::OliveMass, Tile::Needles, Tile::NeedleMass, Tile::Snowy,
+        Tile::SnowMass, Tile::Willow, Tile::Moss, Tile::Dead, Tile::Cactus, Tile::Bloom,
+        Tile::Rose, Tile::RoseMass, Tile::WillowLeaf,
     ];
 
     fn grown() -> impl Iterator<Item = (Kind, f32, Grown)> {

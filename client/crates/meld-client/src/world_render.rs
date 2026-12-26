@@ -2294,16 +2294,8 @@ pub(crate) fn sway_amp(kind: &str) -> Option<f32> {
     // toss (~15). Stylised rather than physical — this is a diorama seen from a distance,
     // and a botanically-correct two-degree sway is indistinguishable from a still frame.
     match kind {
-        "tree" => Some(0.17),
-        // A bare autumn canopy has less to catch the wind than a full one; a snow-laden
-        // conifer is weighed down and barely moves. Same wind, different mass.
-        "amber_tree" => Some(0.14),
-        "mire_tree" => Some(0.10),
-        "snow_tree" => Some(0.05),
+        // Trees lean in `wild_trees::live`.
         "fungal_wall" => Some(0.15),
-        // A cactus is a water tank on a stalk. It moves, barely, and that contrast is worth
-        // keeping — a desert where nothing stirs reads as a painting.
-        "cactus" => Some(0.05),
         _ => None,
     }
 }
@@ -3224,23 +3216,12 @@ pub(crate) fn title_case(s: &str) -> String {
 /// A const rather than a literal inside `setup`, because the menus reach for the same
 /// sprites (`icons`) and a name that only exists at the call site cannot be checked — a
 /// menu asking for art nobody loads draws a hole where the icon should be.
-pub(crate) const PROP_KEYS: [&str; 93] = [
-    "obstacle_tree", "obstacle_tree_pine", "obstacle_tree_birch", "obstacle_tree_dead",
-    "obstacle_tree_willow", "obstacle_tree_bushy",
+pub(crate) const PROP_KEYS: [&str; 51] = [
+    "obstacle_tree",
     "obstacle_boulder", "obstacle_pond", "obstacle_dune",
-    "obstacle_rock_spire", "obstacle_cactus", "obstacle_cliff", "obstacle_lava",
+    "obstacle_rock_spire", "obstacle_cliff", "obstacle_lava",
     "obstacle_cinder_rock", "obstacle_ice_spire", "obstacle_frozen_pond",
     "obstacle_snow_drift", "obstacle_bog_pool", "obstacle_mire_root", "obstacle_fungal_wall",
-    // A WOOD IS THE BIOME IT GROWS IN. One `tree` kind drawn from one pool put the same
-    // five trees in a swamp, a tundra and an autumn wood — so the thing you walk through,
-    // which is most of what a biome LOOKS like, was the one part that never changed.
-    // Each of these is its own obstacle kind with its own pool of four.
-    "obstacle_amber_tree_1", "obstacle_amber_tree_2", "obstacle_amber_tree_3",
-    "obstacle_amber_tree_4",
-    "obstacle_mire_tree_1", "obstacle_mire_tree_2", "obstacle_mire_tree_3",
-    "obstacle_mire_tree_4",
-    "obstacle_snow_tree_1", "obstacle_snow_tree_2", "obstacle_snow_tree_3",
-    "obstacle_snow_tree_4",
     // The boulder had exactly one rock. Four now, so a scree slope stops being one stone
     // stamped forty times.
     "obstacle_boulder_1", "obstacle_boulder_2", "obstacle_boulder_3", "obstacle_boulder_4",
@@ -3261,18 +3242,6 @@ pub(crate) const PROP_KEYS: [&str; 93] = [
     // client drew every chest as the common one, so the blue art already in this list
     // was never once shown and the tier meant nothing to look at.
     "item_chest_red",
-    // Dungeon traps, FOUR SPRITES PER KIND. A trap rides the wire as `trap:<kind>` and
-    // used to draw as the target marker tinted red for every kind alike — so the one
-    // thing the warning could have told you, which is what you are about to step on, was
-    // the one thing it did not. Variants for the same reason creatures have them: a
-    // corridor of identical thorn traps reads as copy-paste, and the pick is by entity
-    // id so a given trap looks the same every time you walk past it.
-    "trap_thorns_0", "trap_thorns_1", "trap_thorns_2", "trap_thorns_3",
-    "trap_dart_0", "trap_dart_1", "trap_dart_2", "trap_dart_3",
-    "trap_snare_0", "trap_snare_1", "trap_snare_2", "trap_snare_3",
-    "trap_rune_0", "trap_rune_1", "trap_rune_2", "trap_rune_3",
-    "trap_acid_0", "trap_acid_1", "trap_acid_2", "trap_acid_3",
-    "trap_pit_0", "trap_pit_1", "trap_pit_2", "trap_pit_3",
 ];
 
 /// Biome theme name → ground-texture / ring index (matches `BIOMES` order in
@@ -4337,8 +4306,8 @@ pub(crate) fn delve_floor_and_shadows(
 
 /// DG-6b: build or tear down the dungeon enclosure when the scene changes. On
 /// descent it rings the play area `[0,width] × [0,height]` with a DEEP, DENSE belt
-/// of biome props — for `forest`, a wall of the SAME PixelLab tree sprites the
-/// overworld uses, tall and several rows deep so the angled camera can't see past
+/// of biome props — for `forest`, a wall of the SAME trees the overworld uses,
+/// tall and several rows deep so the angled camera can't see past
 /// it to the open world — and hides stray overworld terraces; on exit it despawns
 /// the belt and restores them. Collision-free: the authoritative blocking line is
 /// the server's dungeon perimeter walls (§ WG-1/DG-6b, `docs/behaviors/dungeons.md`).
@@ -4405,7 +4374,8 @@ pub(crate) fn manage_dungeon_scene(
                 // Thin the FAR field (its tall canopies overlap, so gaps don't show) to
                 // keep the billboard count sane while still filling the frame: full
                 // density at the rim ramping to ~45% at the edge.
-                let dens = 1.0 - t * 0.62;
+                // A tree fills the ground a few of the boulders do.
+                let dens = (1.0 - t * 0.62) * if matches!(bi, 0 | 5) { 0.4 } else { 1.0 };
                 if (hash_pick(&format!("dk{i}"), 100) as f32) < dens * 100.0 {
                     spawn_enclosure_prop(&mut commands, &wa, &mut mats, bi, fx + jx, fy + jy, i, t);
                 }
@@ -4419,8 +4389,8 @@ pub(crate) fn manage_dungeon_scene(
 
 /// One dungeon-enclosure prop, tagged [`DungeonDecor`]. `t` is the normalised
 /// distance from the clearing rim (0) to the far edge (1); prop height ramps with it
-/// — a low shrub rim you can see the hero over, rising to towering forest far out.
-/// The WOODED biomes (forest 0, amber_wood 5) use the world's tree sprites; the rest use
+/// — low at the rim, rising to towering forest far out.
+/// The WOODED biomes (forest 0, amber_wood 5) use the world's trees; the rest use
 /// tinted boulders.
 fn spawn_enclosure_prop(
     commands: &mut Commands,
@@ -4433,55 +4403,21 @@ fn spawn_enclosure_prop(
     t: f32,
 ) {
     let id = format!("denc-{idx}");
-    // Height ramps rim→far: ~1.6 (waist-high shrub) up to ~9 (canopy), with per-prop
-    // jitter so the treeline is layered, not a smooth wall.
-    let vf = 0.85 + (hash_pick(&id, 100) as f32 / 100.0) * 0.3;
-    let height = ((1.6 + t * 7.4) * vf).clamp(1.4, 9.5);
     // A WOOD IS RINGED BY TREES, and `amber_wood` is a wood. The tree belt used to be
     // `bi == 0` alone, so every other biome fell through to the boulder ridge — which was
     // fine while no amber-wood section could host a dungeon (its pool was empty), and
     // wrong the moment one did: `forest_temple` would stand in a grey rock ring in the
     // middle of a golden wood.
     if bi == 0 || bi == 5 {
-        // Near the rim, prefer the bushier sprites (reads as undergrowth); farther out,
-        // the full tree pool (a tall canopy).
-        const TREES: [&str; 5] = [
-            // No `obstacle_tree` — the rune tree is reserved as a deliberate landmark
-            // rather than one-in-six of a backdrop wood. See the overworld pool.
-            "obstacle_tree_pine", "obstacle_tree_birch",
-            "obstacle_tree_dead", "obstacle_tree_willow", "obstacle_tree_bushy",
-        ];
-        const SHRUBS: [&str; 2] = ["obstacle_tree_bushy", "obstacle_tree_willow"];
-        let keys: &[&str] = if t < 0.18 { &SHRUBS } else { &TREES };
-        let pool: Vec<Handle<Image>> = keys
-            .iter()
-            .filter_map(|k| wa.prop_sprites.get(*k).cloned())
-            .collect();
-        if !pool.is_empty() {
-            let tex = pool[hash_pick(&id, pool.len())].clone();
-            // The same trees, turned. Amber wood shares the forest's sprite set and is
-            // separated from it by colour, exactly as the overworld separates them.
-            let tint = if bi == 5 { Color::srgb(1.0, 0.78, 0.46) } else { Color::WHITE };
-            let mat = mats.add(hd2d::sprite_material(tint, tex));
-            commands
-                .spawn((
-                    DungeonDecor,
-                    Transform::from_translation(crate::overworld::world_pos(x, y, 0.0)),
-                    Visibility::default(),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Mesh3d(wa.sprite_quad.clone()),
-                        MeshMaterial3d(mat),
-                        Transform::from_xyz(0.0, height * 0.5, 0.0)
-                            .with_scale(Vec3::splat(height / 2.2)),
-                        hd2d::Billboard,
-                    ));
-                });
-            return;
-        }
+        commands.spawn((
+            DungeonDecor,
+            crate::wild_trees::backdrop(bi == 5, &id, t),
+            Transform::from_translation(crate::overworld::world_pos(x, y, 0.0)),
+            Visibility::default(),
+        ));
+        return;
     }
-    // Non-forest (or tree sprites missing) → a rugged biome-tinted boulder ridge, also
+    // Anywhere else a rugged biome-tinted boulder ridge, also
     // ramping taller with distance.
     let s = (1.4 + t * 3.2) + (hash_pick(&id, 24) as f32) * 0.04;
     let col = match bi {
@@ -4489,7 +4425,6 @@ fn spawn_enclosure_prop(
         2 => Color::srgb(0.30, 0.26, 0.28), // ashfall basalt
         3 => Color::srgb(0.80, 0.85, 0.92), // tundra ice-rock
         4 => Color::srgb(0.28, 0.34, 0.28), // mire mossy stone
-        5 => Color::srgb(0.55, 0.40, 0.24), // amber wood (only if its tree sprites are absent)
         _ => Color::srgb(0.48, 0.48, 0.54),
     };
     let mat = mats.add(StandardMaterial { base_color: col, perceptual_roughness: 1.0, ..default() });
@@ -5896,26 +5831,18 @@ mod node_art_tests {
     ///
     /// Held against `meld_proto::obstacles::KINDS` rather than a list here, because the two
     /// sides cannot see each other: the server picks the kinds, this draws them, and the
-    /// registry is the only place both read. A wooded kind needs a whole POOL — one missing
-    /// variant is a tree that silently never appears in the rotation.
+    /// registry is the only place both read. Trees and cacti are grown instead (`wild_trees`).
     #[test]
     fn every_obstacle_kind_has_art() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/props");
         for kind in meld_proto::obstacles::KINDS {
-            if let Some(pool) = crate::overworld::tree_pool(kind) {
-                assert!(!pool.is_empty(), "{kind} is wooded but its pool is empty");
-                for k in pool {
-                    assert!(dir.join(format!("{k}.png")).is_file(), "{kind}: {k}.png missing");
-                }
-            } else {
-                assert!(
-                    dir.join(format!("obstacle_{kind}.png")).is_file(),
-                    "{kind} has no obstacle_{kind}.png — it would spawn nothing"
-                );
+            if crate::wild_trees::seedling(kind, "forest", "o-1", 1.5).is_some() {
+                continue;
             }
-        }
-        for kind in meld_proto::obstacles::WOODED {
-            assert!(crate::overworld::tree_pool(kind).is_some(), "{kind} is wooded but has no pool");
+            assert!(
+                dir.join(format!("obstacle_{kind}.png")).is_file(),
+                "{kind} has no obstacle_{kind}.png — it would spawn nothing"
+            );
         }
     }
 
@@ -6051,25 +5978,14 @@ mod weather_tests {
     }
 
     /// The amplitude table is multiplied by [`gust_response`], so neither number is the angle
-    /// on its own — which is exactly how a tree shipped leaning one and a half degrees while
-    /// its table entry looked reasonable. Assert the DEGREES, so what the comments promise is
-    /// what the wind does.
+    /// on its own. Assert the DEGREES.
     #[test]
-    fn a_tree_leans_the_degrees_the_table_claims() {
-        let tree = sway_amp("tree").expect("a tree sways");
-        let fair = (tree * gust_response(wind_and_rain_targets(0, false).0)).to_degrees();
-        let storm = (tree * gust_response(wind_and_rain_targets(2, true).0)).to_degrees();
-        assert!(
-            (3.5..4.5).contains(&fair),
-            "fair weather should stir a tree about 4 degrees, got {fair:.1}"
-        );
-        assert!(
-            (14.0..16.0).contains(&storm),
-            "a super storm should toss a tree about 15 degrees, got {storm:.1}"
-        );
-        // And a cactus is a water tank on a stalk: it moves, barely.
-        let cactus = sway_amp("cactus").expect("a cactus sways");
-        assert!(cactus * 3.0 < tree, "a cactus should stay far stiffer than a tree");
+    fn what_sways_leans_the_degrees_the_table_claims() {
+        let cap = sway_amp("fungal_wall").expect("it sways");
+        let fair = (cap * gust_response(wind_and_rain_targets(0, false).0)).to_degrees();
+        let storm = (cap * gust_response(wind_and_rain_targets(2, true).0)).to_degrees();
+        assert!((3.0..4.5).contains(&fair), "fair weather should stir it a little, got {fair:.1}");
+        assert!((12.0..16.0).contains(&storm), "a super storm should toss it, got {storm:.1}");
         assert!(sway_amp("boulder").is_none(), "rock is rigid");
     }
 
@@ -6104,18 +6020,8 @@ mod weather_tests {
     /// `Sway` insertion sat on the model path nothing reached.
     #[test]
     fn every_swaying_kind_draws_as_a_sprite() {
-        for (kind, sprite) in [
-            ("tree", "obstacle_tree_pine"),
-            ("cactus", "obstacle_cactus"),
-            ("fungal_wall", "obstacle_fungal_wall"),
-        ] {
-            assert!(sway_amp(kind).is_some(), "{kind} should sway");
-            assert!(
-                PROP_KEYS.contains(&sprite),
-                "`{kind}` sways, so it must draw as a sprite — `{sprite}` is missing from \
-                 PROP_KEYS, which drops it onto the 3D-model path where nothing sways"
-            );
-        }
+        assert!(sway_amp("fungal_wall").is_some());
+        assert!(PROP_KEYS.contains(&"obstacle_fungal_wall"), "without a sprite it takes the 3D-model path, where nothing sways");
     }
 
     /// Both wind leans compose onto the yaw rather than assigning over it, and both are

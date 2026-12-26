@@ -1427,7 +1427,9 @@ name already in use rather than silently eating the other saved party.
 district out of them, so the whole place is one draw and at the sprites' own grain. A new building
 is a function there, not a model. The trees are
 [`trees.rs`](client/crates/meld-client/src/trees.rs), made the same way from `make_tree_tiles.py`,
-and thin out when the player is behind one. `plan` also says where a body cannot stand
+and thin out when the player is behind one. The Shifting Lands' trees and cacti are
+[`wild_trees.rs`](client/crates/meld-client/src/wild_trees.rs): a few shapes and four materials for
+all of them, so never give one a material of its own. `plan` also says where a body cannot stand
 (`Town::blocks`), and its tests hold what is easy to break by moving something: every district can
 be walked to, nobody stands in a wall, and travelling never leaves you behind a building as the
 camera sees it. Street lights cast no shadows: four that did made the town unplayable. It is
@@ -1925,6 +1927,9 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   fight happens on that floor.
 - **`MELD_FOUND=<tier>`** starts a dive with a found piece for every slot of every hero, worn by
   nobody, so putting loot on can be tried.
+- **Traps and puzzle pieces are [`contraptions.rs`](client/crates/meld-client/src/contraptions.rs)**,
+  cut from the floor's own stone and joined to the nearest wall. `trap:<kind>:hidden` is one only a
+  Shifter is sent (DG-81): run with a Shifter in `MELD_PARTY` to see it, without one to be hit by it. `MELD_PIECES=1` lays every one of them out round the player.
 - **`MELD_RIGGED=1`** makes every delve trap that can rig its room do it (DG-59);
   `MELD_RIGGED=<room>` makes each of them that room. `MELD_ROOM=<room>` with
   `MELD_ARENA=<theme>` holds the battle mockup in it, striking every three seconds;
