@@ -787,6 +787,46 @@ fn dev_potions() -> Option<i32> {
     std::env::var("MELD_POTIONS").ok().and_then(|v| v.trim().parse::<i32>().ok()).filter(|n| *n > 0)
 }
 
+/// A rolled piece as this dive's loot, on nobody yet.
+fn unworn(g: meld_world::GearDrop) -> LootGear {
+    LootGear {
+        gear_id: new_id(),
+        name: g.name,
+        rarity: g.rarity,
+        slot: g.slot,
+        class_key: g.class_key,
+        insurance: g.insurance,
+        tier: g.tier,
+        atk_bonus: g.atk_bonus,
+        def_bonus: g.def_bonus,
+        spd_bonus: g.spd_bonus,
+        base_max_durability: g.max_durability,
+        max_durability: g.max_durability,
+        equipped_hero_slot: None,
+        damage_modifiers: g.damage_modifiers,
+        family: g.family,
+        armor_weight: g.armor_weight,
+        affixes: g.affixes,
+        unique_key: g.unique_key,
+        set_key: g.set_key,
+    }
+}
+
+/// `MELD_FOUND=<tier>` (testing only): start a dive with one found piece for every slot of
+/// every hero, on nobody, so putting loot on can be tried without first finding any.
+fn dev_found(balance: &Balance, classes: &[CharacterClass]) -> Vec<LootGear> {
+    let Some(tier) = std::env::var("MELD_FOUND").ok().and_then(|v| v.trim().parse::<i32>().ok()) else {
+        return Vec::new();
+    };
+    let slots = meld_proto::equipment::SLOTS;
+    classes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, c)| slots.iter().enumerate().map(move |(j, s)| (meld_run::class_key(*c), *s, (i * 10 + j) as u64)))
+        .map(|(class, slot, seed)| unworn(meld_world::rolled_gear(balance, tier, "rare", 0.0, slot, class, "forest", seed)))
+        .collect()
+}
+
 /// `MELD_TOWN_PORTALS` — DEV/QA, the same idea for the way home. Kit is BOUGHT now
 /// (`[runs] starting_town_portals` is 0), so a harness that wants to exercise the portal
 /// path has to be handed one rather than walking the shop first — the same reason
@@ -8774,6 +8814,7 @@ impl GameState {
             // dealt into the pouches before any fight happens.
             if let Some(r) = inst.run.run_mut(pid) {
                 r.pouches = vec![Vec::new(); comp.len()];
+                r.looted_gear.extend(dev_found(&inst.balance, &comp));
             }
             inst.party_classes.insert(pid.clone(), comp);
             inst.hero_hp.insert(pid.clone(), hp);
@@ -9675,27 +9716,7 @@ impl WorldActor {
                 "ashfall",
                 seed,
             );
-            run.looted_gear.push(LootGear {
-                gear_id: new_id(),
-                name: g.name.clone(),
-                rarity: g.rarity.clone(),
-                slot: g.slot.clone(),
-                class_key: g.class_key.clone(),
-                insurance: g.insurance,
-                tier: g.tier,
-                atk_bonus: g.atk_bonus,
-                def_bonus: g.def_bonus,
-                spd_bonus: g.spd_bonus,
-                base_max_durability: g.max_durability,
-                max_durability: g.max_durability,
-                equipped_hero_slot: None,
-                damage_modifiers: g.damage_modifiers.clone(),
-                family: g.family.clone(),
-                armor_weight: g.armor_weight.clone(),
-                affixes: g.affixes.clone(),
-                unique_key: g.unique_key.clone(),
-                set_key: g.set_key.clone(),
-            });
+            run.looted_gear.push(unworn(g));
         }
         let clear_ms = (now_ms() as i64 - started as i64).max(0);
         let stamp = wr::VanguardStamp {

@@ -2143,7 +2143,7 @@ pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, selling: bool) -> 
         let key = if i < GEAR_ROWS { (ITEM_ROWS + i + 1).to_string() } else { String::new() };
         let mut row = CounterRow::new(key, g.name.clone())
             .tile()
-            .item(shop_gear_kind(g))
+            .item(crate::icons::held_kind(&g.slot, &g.class_key))
             .under(shelf)
             // One piece at a time: a second copy of the same plain item is not a decision.
             .priced(g.price_chits, 1)
@@ -2152,24 +2152,6 @@ pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, selling: bool) -> 
         v.rows.push(priced(row, g.price_chits));
     }
     v
-}
-
-/// A shelf piece says its slot and class and not its make, so it wears what that class holds.
-fn shop_gear_kind(g: &meld_client::net::GearShopLine) -> String {
-    let class = g.class_key.as_str();
-    let held = match (g.slot.as_str(), class) {
-        ("main_hand", "hunter") => "bow",
-        ("main_hand", "psyker") => "globe",
-        ("main_hand", "resonant" | "keeper") => "staff",
-        ("main_hand", "shifter") => "dagger",
-        ("main_hand", "rift_knight") => "spear",
-        ("main_hand", "iron_hull") => "gauntlet",
-        ("main_hand", "smithwright") => "hammer",
-        ("off_hand", "shifter") => "parry_blade",
-        ("chest", "psyker" | "resonant" | "keeper" | "iron_hull") => "robe",
-        (slot, _) => slot,
-    };
-    held.to_string()
 }
 
 fn in_the_vault(inv: &InventoryData, kind: &str) -> String {
@@ -2602,7 +2584,7 @@ fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, ac
         // grades the blows. The HTTP endpoints stay for API callers.
         "repair" => match bench_gear(craft, inv) {
             Some(g) => {
-                craft.last = format!("heating {}...", g.name);
+                craft.last = format!("heating {}...", crate::icons::piece(g, inv.wearer(g)).0);
                 net.0.send(ClientCmd::SmithRequest {
                     entity_id: String::new(),
                     gear_id: g.gear_id.clone(),
@@ -2614,7 +2596,7 @@ fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, ac
             None => craft.last = "nothing on the bench".to_string(),
         },
         "reroll" => {
-            let piece = bench_gear(craft, inv).map(|g| (g.gear_id.clone(), g.name.clone()));
+            let piece = bench_gear(craft, inv).map(|g| (g.gear_id.clone(), crate::icons::piece(g, inv.wearer(g)).0));
             match (piece, best_stock(inv, meld_proto::materials::MaterialClass::Refined)) {
                 (Some((gear_id, name)), Some(material)) => {
                     craft.last = format!("heating {name}...");
@@ -2729,8 +2711,9 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
         return v;
     };
     let tier = meld_proto::enums::Insurance::from_wire(&g.insurance).map(|i| i.label()).unwrap_or("?");
-    let mut piece = CounterRow::new("left/right", format!("{}, {tier}", g.name))
-        .item(crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight))
+    let (name, kind) = crate::icons::piece(g, inv.wearer(g));
+    let mut piece = CounterRow::new("left/right", format!("{name}, {tier}"))
+        .item(kind)
         .under(bench)
         .tagged("change")
         .flipping("bench_next");
@@ -2794,8 +2777,9 @@ pub(crate) fn bench_services(g: &GearLine) -> (bool, bool) {
 /// detail column shows between the pick and the Confirm.
 fn repair_side(v: &mut CounterView, inv: &InventoryData) {
     for (i, g) in repairable_gear(inv).iter().enumerate() {
-        let mut row = CounterRow::new("", g.name.clone())
-            .item(crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight))
+        let (name, kind) = crate::icons::piece(g, inv.wearer(g));
+        let mut row = CounterRow::new("", name)
+            .item(kind)
             .cursor(i == 0)
             .tagged(match g.max_durability {
                 ..=0 => "BROKEN".to_string(),
@@ -5129,7 +5113,7 @@ fn commit_counter_pick(
         if craft.repair_tab {
             if let Some(g) = repairable_gear(inv).get(idx) {
                 if g.base_max_durability > g.max_durability {
-                    craft.last = format!("heating {}...", g.name);
+                    craft.last = format!("heating {}...", crate::icons::piece(g, inv.wearer(g)).0);
                     net.0.send(ClientCmd::SmithRequest {
                         entity_id: String::new(),
                         gear_id: g.gear_id.clone(),
