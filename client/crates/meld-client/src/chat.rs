@@ -211,11 +211,22 @@ fn obey(chat: &mut Chat, order: Order, net: &NetRes, at: f64) {
     }
 }
 
-fn hear(net: NonSend<NetRes>, time: Res<Time>, session: Res<Session>, mut chat: ResMut<Chat>) {
+/// `Session::entered` will not do: a group's run starts without setting it.
+fn in_town(screen: &Screen) -> bool {
+    matches!(screen, Screen::City | Screen::Lobby)
+}
+
+fn hear(
+    net: NonSend<NetRes>,
+    time: Res<Time>,
+    session: Res<Session>,
+    screen: Res<State<Screen>>,
+    mut chat: ResMut<Chat>,
+) {
     let at = time.elapsed_secs_f64();
     while let Some(ev) = net.0.try_chat() {
         match ev {
-            ChatEvent::Line(line) => chat.hear(line, &session.player_id, !session.entered, at),
+            ChatEvent::Line(line) => chat.hear(line, &session.player_id, in_town(screen.get()), at),
             ChatEvent::Refused(why) => chat.note(why, at),
             ChatEvent::Blocked { names, news } => {
                 if news {
@@ -383,7 +394,7 @@ fn draw(
     let key = glass::redraw_key(&(
         (screen.get(), chat.open, chat.edition, chat.unread),
         if chat.open { 0 } else { fresh },
-        (lobby.in_lobby, session.entered),
+        lobby.in_lobby,
     ));
     if drawn.single().is_ok_and(|(_, was)| was.0 == key) {
         return;
@@ -467,7 +478,12 @@ fn draw(
                 if let Some(l) = theirs {
                     row.insert((Button, ChatAct::Choose(l.username.clone())));
                 }
-                row.entry::<Node>().and_modify(|mut n| n.align_items = AlignItems::FlexStart);
+                row.entry::<Node>().and_modify(|mut n| {
+                    n.align_items = AlignItems::FlexStart;
+                    // A wrapped line also reports its height at one letter wide, and the list
+                    // would scroll past its own end into nothing.
+                    n.overflow = Overflow::clip();
+                });
                 row.with_children(|r| words(r, said, &session.player_id));
             }
         });
@@ -484,7 +500,7 @@ fn draw(
         p.spawn(chips()).with_children(|r| {
             for room in chat.rooms(lobby.in_lobby) {
                 r.spawn((Button, ChatAct::Room(room), glass::chip_sized(room == channel, Val::Px(0.0))))
-                    .with_child(glass::text(chat.room_name(room, !session.entered), 14.0, ink(room)));
+                    .with_child(glass::text(chat.room_name(room, in_town(screen.get())), 14.0, ink(room)));
             }
         });
         p.spawn(Node { width: Val::Percent(100.0), ..chips() }).with_children(|r| {
