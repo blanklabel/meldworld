@@ -5,6 +5,7 @@ Chat carries no authority: nothing in the game reads a line.
 
 - **Who hears it.** A line goes to one of:
   - **Group**: the sender's co-op group, wherever its members are.
+  - **Guild**: the sender's [guild](guilds.md), wherever its members are.
   - **Nearby** (`party` on the wire): everybody in the same delve, or everybody in town.
   - **Everyone**: every player who is online.
   - **Whisper**: one online player, by name. Both ends see whom it was for.

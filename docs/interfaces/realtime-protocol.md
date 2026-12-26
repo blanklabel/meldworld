@@ -35,7 +35,7 @@ Every message in both directions uses this envelope (CANON.md §I):
 
 | Field | Type | Required | Nullable | Default | Description |
 |-------|------|----------|----------|---------|-------------|
-| type | string (pattern: `^[a-z]+\.[a-z_]+$`) | Yes | No | — | Message name, `<domain>.<verb_phrase>`. Domains in use: `session`, `movement`, `world`, `battle`, `run`, `chat`, `onboarding`, `lobby`. (`social` is specified here but not implemented — see Message Summary.) |
+| type | string (pattern: `^[a-z]+\.[a-z_]+$`) | Yes | No | — | Message name, `<domain>.<verb_phrase>`. Domains in use: `session`, `movement`, `world`, `battle`, `run`, `chat`, `onboarding`, `lobby`, `guild`. (`social` is specified here but not implemented — see Message Summary.) |
 | seq | integer (int64, u32 range, ≥ 1) | Yes | No | — | Per-session monotonic sequence number. Client and server each maintain their own independent counter, starting at 1 after a fresh (non-resume) authenticate. |
 | ts | integer (int64, u64) | Yes | No | — | Sender wall-clock time, Unix milliseconds UTC (CANON.md §I: `u64` unix millis on the realtime protocol). |
 | payload | object | Yes | No | — | Message-specific body. May be `{}` but must be present. Shape is defined per message in the detail files. |
@@ -145,7 +145,7 @@ Shared object shapes referenced by the detail files.
 > messages that have no prose spec yet; read the doc comments in `realtime.rs` for their payloads.
 >
 > Domains on the wire are `session`, `movement`, `world`, `battle`, `run`, `chat`, `onboarding`,
-> `lobby`. The `social` domain is spec-only — nothing implements it, and the async-drop features it
+> `lobby`, `guild`. The `social` domain is spec-only — nothing implements it, and the async-drop features it
 > carries live in [`../behaviors/async-interaction.md`](../behaviors/async-interaction.md).
 
 ### Shipped (65 messages)
@@ -215,11 +215,12 @@ Shared object shapes referenced by the detail files.
 | C2S | `run.move_item` | Move items between the shared bag and a hero's pouch | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.equip_loot` | Equip/unequip this run's not-yet-banked loot gear | — *undocumented* |
 | S2C | `run.gear` | Snapshot of the caller's current run-loot gear | — *undocumented* |
-| C2S | `chat.say` | Say `text` on a `channel`: `party` (the default: the same delve, or town), `group`, `world`, or `whisper` with the name in `to` | [chat.md](../behaviors/chat.md) |
-| S2C | `chat.line` | Somebody said something (echoed to the sender too); a whisper carries `to` | [chat.md](../behaviors/chat.md) |
+| C2S | `chat.say` | Say `text` on a `channel`: `party` (the default: the same delve, or town), `group`, `guild`, `world`, or `whisper` with the name in `to` | [chat.md](../behaviors/chat.md) |
+| S2C | `chat.line` | Somebody said something (echoed to the sender too); a whisper carries `to`, and `tag` is the speaker's guild's | [chat.md](../behaviors/chat.md) |
 | S2C | `chat.refused` | Why the caller's line was not sent, in `why` | [chat.md](../behaviors/chat.md) |
 | C2S | `chat.block` | Stop hearing `username` (`blocked: true`), or hear them again | [chat.md](../behaviors/chat.md) |
 | S2C | `chat.blocked` | The `names` the caller has blocked: on connect and on every change | [chat.md](../behaviors/chat.md) |
+| S2C | `guild.state` | The caller's `guild` (absent without one) with its members and where each is, and the `asks` between the caller and other guilds: on connect and on every change. Guilds are changed [over HTTP](http-api/guilds.md) | [guilds.md](../behaviors/guilds.md) |
 | C2S | `onboarding.town_seen` | Caller dismissed the town welcome tour | — *undocumented* |
 | C2S | `onboarding.run_seen` | Caller dismissed the first-dive briefing | — *undocumented* |
 | C2S | `onboarding.lesson_learned` | One of the first delve's lessons (`onboarding::LESSONS`) is learned; an unknown key is dropped | — *undocumented* |

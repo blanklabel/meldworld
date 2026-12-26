@@ -160,6 +160,9 @@ Ephemeral concerns are documented in the realtime protocol spec, not here. Hando
 | POST | `/v1/hunts/{key}/claim` | yes | Take the reward for a finished hunt | [hunts.md](http-api/hunts.md) |
 | GET | `/v1/leaderboards/vanguard` | yes | Vanguard Board (current or archived season) | [leaderboards.md](http-api/leaderboards.md) |
 | GET | `/v1/leaderboards/vanguard/me` | yes | My best Vanguard ranking | [leaderboards.md](http-api/leaderboards.md) |
+| GET | `/v1/guilds` | yes | Every guild, and what founding one costs | [guilds.md](http-api/guilds.md) |
+| POST | `/v1/guilds` | yes | Found a guild | [guilds.md](http-api/guilds.md) |
+| POST | `/v1/guilds/{id}/act` | yes | Join, leave, invite, promote and the rest | [guilds.md](http-api/guilds.md) |
 | GET | `/v1/seasons` | **no** | List seasons | [leaderboards.md](http-api/leaderboards.md) |
 | GET | `/v1/seasons/{season_id}` | **no** | Season info | [leaderboards.md](http-api/leaderboards.md) |
 
