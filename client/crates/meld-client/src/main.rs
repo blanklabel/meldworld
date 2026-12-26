@@ -101,6 +101,7 @@ mod turn_order; // the charging line across the top of a fight: who goes next, b
 mod turn_preview; // what the blow being aimed, and the ones being wound up, will do to it
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
+mod wardrobe; // how the player's own interface looks, and the menu's Look page
 mod warm; // a delve's pipelines, built at launch instead of on first sight
 mod wild; // the rocks, roots, grass and flowers of the open world
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
@@ -1320,6 +1321,7 @@ fn main() {
         // panel edge with no way to reach the rest. See `glass::scroll_hovered`.
         .add_systems(Update, glass::scroll_hovered)
         .add_plugins(sound::SoundPlugin)
+        .add_plugins(wardrobe::WardrobePlugin)
         .add_plugins(announce_plugin)
         .add_systems(Last, perf::log_frames.run_if(fps_on))
         .run();
@@ -1948,6 +1950,7 @@ struct Announce<'w> {
     tutorial: ResMut<'w, Tutorial>,
     tutorial_run: ResMut<'w, TutorialRun>,
     coach: ResMut<'w, delve_coach::DelveCoach>,
+    wardrobe: ResMut<'w, wardrobe::Wardrobe>,
 }
 
 /// Per-account onboarding popups: the town welcome tour and the first-dive

@@ -1405,6 +1405,15 @@ The world's own sprite is used where there is one; the item sheet covers everyth
 item needs a cell in `make_menu_art.py`, and a test fails until it has one. Keep words to a name, a
 number and one short sentence: the picture says what it is.
 
+**THE MENUS, WHEEL, RINGS AND ORDER ICONS EACH WEAR A STYLE** (`UX-33`, `meld_proto::styles`),
+earned as an unlock, kept on the account, and picked on the menu's **Look** page
+([`wardrobe.rs`](client/crates/meld-client/src/wardrobe.rs)). A style only changes how things look:
+red strikes, blue is a skill, green mends and health's own colours stay the same in all of them, and
+only the player's own heroes wear it. A new one is a row in `STYLES` with its unlock, a folder of
+frames and five order icons from `make_menu_art.py`, a line in `glass::STYLE_ART`, and a branch in
+the three ring and wheel shaders, which know a style by its place in `STYLES`. `MELD_STYLE=<style>`
+puts it on without a server; `MELD_PURSE` earns them all.
+
 **A SAVED PARTY IS ONLY AS REAL AS ITS EDGES** (`PT-4`). The Drill Yard's named
 compositions (save / load / delete / rename, per account, with the gear each was wearing)
 had been shipped for a while and still read as absent, because four small things each broke

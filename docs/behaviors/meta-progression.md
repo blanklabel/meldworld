@@ -94,6 +94,22 @@ Character classes beyond the default `explorer` are permanent account unlocks ob
 
 ---
 
+## Looks
+
+How a player's own interface looks: the menus, the order wheel, the rings at their heroes' feet and
+the wheel's icons (`meld_proto::styles`).
+
+- Each of the four is chosen apart, on the **Look** page of the player menu, and changes at once.
+- A look is an account unlock: earned once, never lost, and it gives no power. The Drowned Temple's
+  is earned by beating a boss on a delve floor built as a Drowned Temple.
+- The Look page lists looks not yet earned and says how to earn them. It is the one menu page that does.
+- The choice is kept on the account. The server refuses one that has not been earned.
+- Nobody else sees it: each player's client draws it, on their own heroes only.
+- Colours that carry a meaning are the same in every look: red strikes, blue is a skill, green
+  mends, and a pool of health is green, then yellow, then orange.
+
+---
+
 ## Training Ground (Build Templates)
 
 A UI subscreen available in Outer Hubs that lets players pre-allocate the large block of combat skill points granted by a high base run level, using saved "Build Templates", instead of clicking through hundreds of level-ups at maze entry.
