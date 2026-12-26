@@ -98,6 +98,7 @@ mod turn_preview; // what the blow being aimed, and the ones being wound up, wil
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
 mod warm; // a delve's pipelines, built at launch instead of on first sight
+mod wild; // the rocks, roots, grass and flowers of the open world
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
 mod weather_fx; // rain, snow, ashfall and fireflies as GPU particles sized to the view
 mod world_fx; // the world's own big moments as particles: the Shift's debris
@@ -542,7 +543,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), world_render::raise_outdoors, ambient::setup_ambient, music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), world_render::raise_outdoors, (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -565,7 +566,8 @@ fn main() {
                 world_render::anchor_sky_dome,
                 (
                     drift_clouds,
-                    tile_ground_detail,
+                    wild::cover_the_ground,
+                    wild::raise,
                     drive_ashfall,
                     anchor_backdrop,
                     anchor_sky_fx,
@@ -874,9 +876,9 @@ fn main() {
             Update,
             (
                 world_render::clear_outdoors.run_if(not(world_render::above_ground)),
-                (world_render::raise_outdoors, ambient::setup_ambient, minimap::lay_tiles)
+                (world_render::raise_outdoors, wild::sow, ambient::setup_ambient, minimap::lay_tiles)
                     .run_if(world_render::outdoors_missing)
-                    .before(tile_ground_detail),
+                    .before(wild::cover_the_ground),
             ),
         )
         .add_systems(

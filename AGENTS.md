@@ -1433,6 +1433,16 @@ be walked to, nobody stands in a wall, and travelling never leaves you behind a 
 camera sees it. Street lights cast no shadows: four that did made the town unplayable. It is
 always the last of the light there (`world_render::TOWN_HOUR`).
 
+**The open world is drawn the same way** (`DG-78`, [`wild.rs`](client/crates/meld-client/src/wild.rs)).
+`make_wild_ground.py` draws each biome's ground, cliffs and map colour, and the bridges;
+`make_wild_tiles.py` draws what its rocks and plants are cut from. A tile is one world unit (32
+pixels) in both, so nothing is stretched. Rocks are shapes built per biome and obstacle kind
+(`wild::build`): a new one is a function there, and a test holds it to about the width it blocks.
+Grass, flowers and rubble (`wild::floor`, `wild::bends`) come from the biome under each square, never
+grow where a fight is being fought, and cast no shadows. Trees are not in it.
+`MELD_WORLD_FEEL="hour=0.4"` holds a dive at an hour in fair weather; `sky_t` cannot, because the
+server's clock sets the sky.
+
 **Town has ONE menu, and it is a line for each thing.** The list of districts, what you have
 banked, and the few things that need no walk (Delve, Gear, Co-op, Exit) are one slim panel in the
 corner. Click a district or press its number to go there; the one you are in reads as selected.

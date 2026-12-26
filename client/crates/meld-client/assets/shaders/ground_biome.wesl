@@ -151,9 +151,6 @@ struct BiomeParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var t_mire: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var samp: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> params: BiomeParams;
-@group(constants::MATERIAL_BIND_GROUP) @binding(107) var t_water_clear: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(108) var t_water_bog: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(109) var t_water_ice: texture_2d<f32>;
 // Side-view rock for the steep parts of the same plane. See `cliff_color`.
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var t_cliff_forest: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var t_cliff_desert: texture_2d<f32>;
@@ -171,8 +168,7 @@ struct BiomeParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(123) var t_cliff_nestiphian_cradle: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(124) var t_cliff_hearth_plains: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(125) var t_cliff_seraphic_oubliette: texture_2d<f32>;
-// A bridge's deck (worn flagstone) and its parapets (a rampart wall) — both ground textures
-// the tiling work already shipped, so a bridge needs no art of its own.
+// A bridge's deck, and the cut stone of its parapets.
 @group(constants::MATERIAL_BIND_GROUP) @binding(126) var t_bridge_deck: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(127) var t_bridge_parapet: texture_2d<f32>;
 
@@ -230,12 +226,6 @@ fn sky_reflect_of(bi: i32) -> f32 {
     if (bi == 2) { return 0.55; }   // ashfall — slick, but under an ash haze
     if (bi == 3) { return 0.80; }   // tundra — ice does mirror, but it is not water
     return 1.0;                     // open sea and woodland lakes
-}
-
-fn water_color(bi: i32, uv: vec2<f32>) -> vec4<f32> {
-    if (bi == 3) { return textureSample(t_water_ice, samp, uv); }   // tundra
-    if (bi == 4) { return textureSample(t_water_bog, samp, uv); }   // mire
-    return textureSample(t_water_clear, samp, uv);
 }
 
 // Half-width of the land on the western spit at `d` units west of the hub. MUST match
@@ -680,20 +670,18 @@ fn frozen_of(bi: i32) -> f32 {
 // and tundra coasts, where a soft sandy beach would look imported. The tile's own
 // luminance is kept as texture (`uv` is still sampled) so the strand has grain and is not
 // a flat wash.
-fn shore_color(bi: i32, uv: vec2<f32>) -> vec4<f32> {
-    let g = biome_color(bi, uv);
-    // Luminance only — the strand takes the ground's TEXTURE and its own hue.
-    let lum = clamp(dot(g.rgb, vec3<f32>(0.299, 0.587, 0.114)) * 1.15, 0.25, 1.0);
-    if (bi == 2 || bi == 3) {
-        // Ashfall + tundra: bare rock, faintly cool, no yellow at all.
-        return vec4<f32>(vec3<f32>(0.52, 0.54, 0.58) * lum, g.a);
-    }
-    if (bi == 4) {
-        // The mire: silt, not a beach — darker and greener than sand.
-        return vec4<f32>(vec3<f32>(0.44, 0.42, 0.30) * lum, g.a);
-    }
-    // Grass and dune coasts: pale sand.
-    return vec4<f32>(vec3<f32>(0.84, 0.76, 0.56) * lum, g.a);
+fn shore_color(bi: i32, l: Lie) -> vec4<f32> {
+    var sand = l;
+    sand.row = 1.0;
+    sand.lip = 1.0;
+    let g = laid(t_desert, sand).rgb;
+    let lum = dot(g, vec3<f32>(0.299, 0.587, 0.114));
+    // Bare rock and grey silt, with no yellow in it.
+    if (bi == 2) { return vec4<f32>(vec3<f32>(0.25, 0.24, 0.26) * lum, 1.0); }
+    if (bi == 3) { return vec4<f32>(vec3<f32>(0.62, 0.65, 0.72) * lum, 1.0); }
+    // The mire has no beach, only mud.
+    if (bi == 4) { return vec4<f32>(vec3<f32>(0.34, 0.31, 0.20) * lum, 1.0); }
+    return vec4<f32>(g * vec3<f32>(1.0, 0.98, 0.94), 1.0);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -911,43 +899,32 @@ fn macro_tone(world_xz: vec2<f32>) -> f32 {
 // near-vertical face was sampling a TOP-DOWN texture stretched down its entire length:
 // the grass smeared, the strata impossible.
 //
-// Triplanar fixes it without a single new triangle. Project along each axis, weight by
-// the surface normal, and a face is always textured along an axis it actually faces:
-//
-//   - a flat surface is nearly all Y-weight  -> the ground tile, exactly as before
-//   - a steep surface is nearly all X/Z      -> the cliff tile, at true scale, no stretch
+// So a steep face is painted from the side it faces most, with its biome's rock.
 //
 // The vertical projections use world Y as one coordinate, so rock is the same size on a
 // two-unit step and a sixty-unit sea cliff. Nothing about the mesh changes; this is only
 // where the colour is READ.
 
-// The biome's side-view rock. Sampled through `ground_sample` like the ground is, because
-// these tiles are NOT seamless — they are the least-mismatched of a batch of independent
-// variations — and the same dual-scale mix that hides the ground's grid also softens a
-// cliff's wrap.
-fn cliff_tex(bi: i32, uv: vec2<f32>) -> vec4<f32> {
-    if (bi <= 0) { return ground_sample(t_cliff_forest, uv); }
-    if (bi == 1) { return ground_sample(t_cliff_desert, uv); }
-    if (bi == 2) { return ground_sample(t_cliff_ashfall, uv); }
-    if (bi == 3) { return ground_sample(t_cliff_tundra, uv); }
-    if (bi == 4) { return ground_sample(t_cliff_mire, uv); }
-    if (bi == 5) { return ground_sample(t_cliff_amber_wood, uv); }
-    if (bi == 6) { return ground_sample(t_cliff_seized_engine, uv); }
-    if (bi == 7) { return ground_sample(t_cliff_nestiphian_cradle, uv); }
-    if (bi == 8) { return ground_sample(t_cliff_hearth_plains, uv); }
-    return ground_sample(t_cliff_seraphic_oubliette, uv);
+const BRIDGE: i32 = 100;
+
+fn cliff_tex(bi: i32, l: Lie) -> vec4<f32> {
+    if (bi == BRIDGE) { return laid(t_bridge_parapet, l); }
+    if (bi <= 0) { return laid(t_cliff_forest, l); }
+    if (bi == 1) { return laid(t_cliff_desert, l); }
+    if (bi == 2) { return laid(t_cliff_ashfall, l); }
+    if (bi == 3) { return laid(t_cliff_tundra, l); }
+    if (bi == 4) { return laid(t_cliff_mire, l); }
+    if (bi == 5) { return laid(t_cliff_amber_wood, l); }
+    if (bi == 6) { return laid(t_cliff_seized_engine, l); }
+    if (bi == 7) { return laid(t_cliff_nestiphian_cradle, l); }
+    if (bi == 8) { return laid(t_cliff_hearth_plains, l); }
+    return laid(t_cliff_seraphic_oubliette, l);
 }
 
-// Rock projected from the two SIDE axes and mixed by which one the face points along, so
-// there is no seam where a cliff turns a corner.
-fn cliff_color(bi: i32, wp: vec3<f32>, n: vec3<f32>, scale: f32) -> vec4<f32> {
-    let ax = abs(n);
-    // Guard the divide: a normal with no horizontal component never reaches here, but a
-    // NaN would spread across the whole surface if one ever did.
-    let wsum = max(ax.x + ax.z, 0.0001);
-    let zx = cliff_tex(bi, vec2<f32>(wp.x, -wp.y) * scale);
-    let xz = cliff_tex(bi, vec2<f32>(wp.z, -wp.y) * scale);
-    return zx * (ax.z / wsum) + xz * (ax.x / wsum);
+// Seen from whichever side it faces most.
+fn cliff_color(bi: i32, wp: vec3<f32>, n: vec3<f32>, wide: f32) -> vec4<f32> {
+    let along = select(wp.z, wp.x, abs(n.z) > abs(n.x));
+    return cliff_tex(bi, lie_of(vec2<f32>(along, -wp.y), wide));
 }
 
 // How much of this fragment is CLIFF rather than ground, from the surface normal.
@@ -958,55 +935,79 @@ fn cliff_weight(n: vec3<f32>) -> f32 {
     return smoothstep(0.72, 0.42, n.y);
 }
 
-fn biome_color(bi: i32, uv: vec2<f32>) -> vec4<f32> {
-    // UNDERGROUND IS A FLOOR, not the outdoors dimmed. Checked here, in the one place
-    // every ground sample already passes through, so the shore/cliff/water paths inherit
-    // it without each remembering to ask. The theme lighting a dungeon already applies
-    // does the per-biome colouring, which is why one flagstone serves all five.
-    if (params.dungeon != 0u) {
-        return ground_sample(t_dungeon_floor, uv);
+// ---------------------------------------------------------------------------------------
+// THE LIE OF THE LAND
+//
+// A biome's picture is four materials, a row each, and four squares of each that join up on
+// every side (`scripts/make_wild_ground.py`). One texel is one pixel of the sprites. Which
+// material lies here is noise, cut at a texel rather than faded, with a dark lip under
+// whatever lies on top. A clear texel shines.
+
+const GRAIN: f32 = 32.0;
+
+struct Lie { cell: vec2<f32>, texel: vec2<f32>, row: f32, lip: f32, far: f32 }
+
+fn lumps(p: vec2<f32>) -> f32 {
+    return vnoise(p) * 0.62 + vnoise(p * 2.9 + 5.7) * 0.38;
+}
+
+fn row_at(p: vec2<f32>) -> f32 {
+    let q = p + (vec2<f32>(vnoise(p * 1.7 + 3.0), vnoise(p * 1.7 + 41.0)) - 0.5) * 1.6
+        + (vec2<f32>(vnoise(p * 7.0 + 13.0), vnoise(p * 7.0 + 71.0)) - 0.5) * 0.55;
+    if (lumps(q * 0.110 + 90.0) > 0.735) { return 3.0; }
+    if (lumps(q * 0.085 + 30.0) > 0.655) { return 2.0; }
+    if (lumps(q * 0.060 + 60.0) > 0.520) { return 1.0; }
+    return 0.0;
+}
+
+// `at` is in world units, on whichever plane is being painted. `wide` is how many texels a
+// pixel of the screen covers.
+fn lie_of(at: vec2<f32>, wide: f32) -> Lie {
+    let texel = floor(at * GRAIN);
+    let p = (texel + 0.5) / GRAIN;
+    var l: Lie;
+    l.cell = floor(texel / ATLAS_CELL);
+    l.texel = texel - l.cell * ATLAS_CELL;
+    l.row = row_at(p);
+    l.far = smoothstep(1.2, 4.5, wide);
+    l.lip = 1.0;
+    if (l.far < 1.0) {
+        let up = row_at(p + vec2<f32>(0.0, -3.0 / GRAIN));
+        let near = row_at(p + vec2<f32>(0.0, -1.0 / GRAIN));
+        if (up > l.row) { l.lip = 0.78; }
+        if (near > l.row) { l.lip = 0.60; }
     }
-    // One place, so no biome can be left reading as wallpaper because its arm was missed.
-    if (bi <= 0) {
-        return ground_sample(t_forest, uv);
-    }
-    if (bi == 1) {
-        return ground_sample(t_desert, uv);
-    }
-    if (bi == 2) {
-        let ash = ground_sample(t_ashfall, uv);
-        let ember = (1.0 - ash.r) * 0.5; // darkest cracks glow hottest
-        return vec4<f32>(ash.rgb * vec3<f32>(0.95, 0.24, 0.18) + vec3<f32>(ember, ember * 0.18, 0.02), ash.a);
-    }
-    if (bi == 3) {
-        return ground_sample(t_tundra, uv) * vec4<f32>(0.72, 0.86, 1.15, 1.0);
-    }
-    // The mire's sour green, left as AUTHORED. This was briefly raised to (1.0, 1.35, 0.85)
-    // to compensate for the swamp reading as permanent dusk — but the dusk was the GROUND
-    // SHADOWING ITSELF (see `NotShadowCaster` on `WorldGround`), not the tint. Lifting a
-    // tint to pay for a lighting bug is how a biome ends up looking like a sunny meadow the
-    // moment the real bug is fixed.
-    if (bi == 4) {
-        return ground_sample(t_mire, uv) * vec4<f32>(0.75, 0.95, 0.7, 1.0);
-    }
-    if (bi == 5) {
-        return ground_sample(t_amber_wood, uv);
-    }
-    if (bi == 6) {
-        return ground_sample(t_seized_engine, uv);
-    }
-    if (bi == 7) {
-        return ground_sample(t_nestiphian_cradle, uv);
-    }
-    if (bi == 8) {
-        return ground_sample(t_hearth_plains, uv);
-    }
-    // ⚠️ TINT THE OUBLIETTE DOWN, NOT UP. Its art is already near-white ceramic, so the
-    // "casts no shadows" idea — which I first wrote as a brightening multiply — blew the
-    // whole biome out against the sky's own white fog and lost the eyes and the gold
-    // entirely. Pulling it down and slightly blue keeps it cold and legible, and the
-    // shadowless feel has to come from the lighting rather than from the albedo.
-    return ground_sample(t_seraphic_oubliette, uv) * vec4<f32>(0.82, 0.83, 0.90, 1.0);
+    return l;
+}
+
+fn laid(t: texture_2d<f32>, l: Lie) -> vec4<f32> {
+    let h = rg_hash32(u32(i32(l.cell.x) * 7349 + i32(l.cell.y) * 9151 + i32(l.row) * 31));
+    let at = vec2<f32>(f32(h % 4u), l.row) * ATLAS_STRIDE + ATLAS_PAD + l.texel;
+    var c = textureLoad(t, vec2<i32>(at), 0);
+    let all = textureLoad(t, vec2<i32>(0, i32(l.row * ATLAS_STRIDE)), 0).rgb;
+    c = vec4<f32>(mix(c.rgb, all, l.far * 0.85), mix(c.a, 1.0, l.far * 0.5));
+    return vec4<f32>(c.rgb * mix(l.lip, 1.0, l.far), c.a);
+}
+
+fn biome_color(bi: i32, l: Lie) -> vec4<f32> {
+    if (bi <= 0) { return laid(t_forest, l); }
+    if (bi == 1) { return laid(t_desert, l); }
+    if (bi == 2) { return laid(t_ashfall, l); }
+    if (bi == 3) { return laid(t_tundra, l); }
+    if (bi == 4) { return laid(t_mire, l); }
+    if (bi == 5) { return laid(t_amber_wood, l); }
+    if (bi == 6) { return laid(t_seized_engine, l); }
+    if (bi == 7) { return laid(t_nestiphian_cradle, l); }
+    if (bi == 8) { return laid(t_hearth_plains, l); }
+    return laid(t_seraphic_oubliette, l);
+}
+
+// Light on moving water: a net of lines that never sits still.
+fn net(p: vec2<f32>, t: f32) -> f32 {
+    let q = p * 0.55 + vec2<f32>(sin(p.y * 0.9 + t * 0.7), cos(p.x * 0.8 - t * 0.6)) * 0.22;
+    let a = abs(vnoise(q + vec2<f32>(t * 0.11, 0.0)) - 0.5);
+    let b = abs(vnoise(q * 1.7 + vec2<f32>(9.0, -t * 0.13)) - 0.5);
+    return 1.0 - min(1.0, (a + b * 0.7) * 5.5);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1222,21 +1223,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The answer moved with the seed, with `MELD_BIOME`, and with every Shift: the lawn
     // went to ash and the bay drew with the mire's bog tile or the tundra's ice, which does
     // not even swell. The city's own scene flag decides it now, not the absence of a world.
-    if (params.region.y <= 0.0 || params.city.w > 0.0) {
+    let wide = length(fwidth(in.world_position.xyz)) * GRAIN * 0.8;
+    let lie = lie_of(in.world_position.xz, wide);
+    if (params.dungeon != 0u) {
+        blended = ground_sample(t_dungeon_floor, uv);
+    } else if (params.region.y <= 0.0 || params.city.w > 0.0) {
         // No world (menus), or the City: plain forest floor and open blue sea.
-        blended = biome_color(0, uv);
+        blended = biome_color(0, lie);
     } else {
         here_biome = rg_tex_of(rg_biome_at(in.world_position.xz));
-        blended = biome_color(here_biome, uv);
-        // Fade toward whatever is across the nearest cell boundary. Weight peaks at HALF on
-        // the boundary itself, so both cells reach the same colour there and the edge is a
-        // gradient from either side rather than a seam — which the old asymmetric
-        // fade-to-prev-then-to-next could only manage in one dimension.
+        // One biome gives way to the next in tongues and islands, and both sides have to
+        // agree which is which: the noise is read upside down from the higher side.
         let e = rg_edge(in.world_position.xz);
-        if (e.y >= 0.0) {
-            let w = 0.5 * (1.0 - smoothstep(0.0, max(params.region_blend, 0.001), e.x));
-            blended = mix(blended, biome_color(rg_tex_of(i32(e.y)), uv), w);
+        let next = rg_tex_of(i32(e.y));
+        if (params.region_force < 0 && e.y >= 0.0 && next != here_biome) {
+            let w = 0.5 * (1.0 - smoothstep(0.0, max(params.region_blend, 0.001) * 0.6, e.x));
+            let p = (floor(in.world_position.xz * GRAIN) + 0.5) / GRAIN;
+            let n = clamp((vnoise(p * 0.23) * 0.60 + vnoise(p * 1.1) * 0.28 + vnoise(p * 6.0) * 0.12 - 0.5) * 1.5 + 0.5, 0.0, 1.0);
+            if (select(1.0 - n, n, here_biome < next) < w) {
+                here_biome = next;
+            }
         }
+        blended = biome_color(here_biome, lie);
     }
 
     // THE SEA. Painted over whatever biome the ring says, because the coast is a fact
@@ -1272,17 +1280,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // CLIFFS, before the shore and the water get their say — rock belongs under the
     // strand and under the waterline, not painted over them. A steep face takes its
     // biome's side-view rock, projected from whichever horizontal axis it points along.
-    blended = mix(
-        blended,
-        cliff_color(here_biome, in.world_position.xyz, normalize(in.world_normal), params.uv_scale),
-        cliff_weight(normalize(in.world_normal)),
-    );
+    let steep = cliff_weight(normalize(in.world_normal));
+    if (params.dungeon == 0u && steep > 0.35 + 0.3 * vnoise(in.world_position.xz * 5.0 + in.world_position.y * 3.0)) {
+        blended = cliff_color(here_biome, in.world_position.xyz, normalize(in.world_normal), wide);
+    }
 
     // THE BRIDGE, painted before the shore and the water get their say only in the sense that
-    // it wins outright: a span is a built thing standing over both. Deck at a fixed scale so
-    // the flagstones read as flagstones rather than stretching with the biome's uv.
+    // it wins outright: a span is a built thing standing over both.
     let span_paint = bridge_at(in.world_position.xz);
-    blended = mix(blended, shore_color(here_biome, uv), smoothstep(-14.0, -1.0, sea));
+    let snapped = (floor(in.world_position.xz * GRAIN) + 0.5) / GRAIN;
+    let ragged = vnoise(snapped * 0.5) * 3.4 + vnoise(snapped * 2.3) * 1.2 + vnoise(snapped * 9.0) * 0.4;
+    let strand = select(0.0, 1.0, sea > -7.5 + ragged);
+    if (strand > 0.0) {
+        blended = shore_color(here_biome, lie);
+        // Wet where the last wave reached.
+        blended = vec4<f32>(blended.rgb * select(1.0, 0.72, sea > -3.4 + ragged * 0.5), 1.0);
+    }
+    var shine = blended.rgb * max(0.0, 1.0 - blended.a) * (1.0 - strand);
+    blended.a = 1.0;
     if (sea > -0.5) {
         // The real water TILE, not a flat colour — the same art the city's sea and every
         // pond in the game uses. It was two hardcoded RGB constants at first, which meant
@@ -1294,7 +1309,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // that mattered; a moving surface wants a `time` binding and is its own change.
         let t = params.sea_anim.x;
         let wxz2 = in.world_position.xz;
-        let wuv = wxz2 * params.uv_scale * 0.5;
 
         // How much of a sea this fragment is: shallows keep the tile and the bed, open
         // water becomes surface. Everything below fades in on this, so the shoreline is a
@@ -1309,7 +1323,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // BED seen through water now rather than the surface itself, so it darkens with
         // depth and the surface terms below sit on top.
         let drift = (1.0 - frozen_of(here_biome)) * t;
-        var water = water_color(here_biome, wuv + vec2<f32>(drift * 0.004, drift * 0.006));
         // Open water is BLUE-GREEN, not grey. Multiplying the bed's tile toward a neutral
         // slate is what made the sea read as wet concrete: the tile carries its own hue and
         // a desaturated multiplier drags everything toward it. Keeping green well above red
@@ -1320,8 +1333,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             fresh_tint_of(here_biome, fresh_wv.y),
             is_fresh,
         );
-        let deep_tint = mix(vec3<f32>(1.0, 1.0, 1.0), body_tint, openness);
-        water = vec4<f32>(water.rgb * deep_tint, 1.0);
+        // Depth goes down in steps, each with a ragged edge, over the bed it hides.
+        let steps = clamp(floor(openness * 6.0 + vnoise(snapped * 1.9 + drift * 0.15) * 1.2) / 6.0, 0.0, 1.0);
+        var bed = lie;
+        bed.row = select(1.0, 2.0, frozen_of(here_biome) > 0.5);
+        bed.lip = 1.0;
+        let under = biome_color(here_biome, bed).rgb;
+        var water = vec4<f32>(mix(under * (0.30 + body_tint), body_tint * 0.62, 0.30 + 0.62 * steps), 1.0);
+        if (frozen_of(here_biome) > 0.5) {
+            water = vec4<f32>(under * mix(1.0, 0.72, steps), 1.0);
+        } else {
+            let light = net(snapped, drift);
+            water = vec4<f32>(water.rgb + (body_tint * 0.55 + 0.05) * (step(0.62, light) * 0.5 + step(0.84, light) * 0.6), 1.0);
+        }
 
         // The surface: a wave normal, steeper out in open water than in the shallows where
         // the bed drags. Ripples are per-pixel, so their size does not depend on how the
@@ -1389,10 +1413,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
         // Foam where the waves break on the shore: the waterline, modulated by the wave
         // field so it moves with the swell instead of ringing the coast at a fixed radius.
-        let swell = wave_height(wxz2 * 1.7, t * 1.3) * 0.5;
-        let surf = 1.0 - smoothstep(0.0, 3.2, abs(sea - swell));
-        let wet = mix(water, vec4<f32>(0.86, 0.93, 0.96, 1.0), surf * 0.55);
-        blended = mix(blended, wet, clamp(smoothstep(-0.5, 2.5, sea), 0.0, 1.0));
+        let lap = sea + 0.35 * sin(t * 0.9 + snapped.x * 0.21 + snapped.y * 0.17) + (vnoise(snapped * 1.3) - 0.5) * 1.6
+            + (vnoise(snapped * 6.0) - 0.5) * 0.5;
+        if (lap > 0.0) {
+            // A line of foam where it meets the land, and a broken one behind it.
+            let foam = lap < 0.22 || (lap > 0.9 && lap < 1.12 && vnoise(snapped * 0.8 + t * 0.05) > 0.5);
+            blended = select(water, vec4<f32>(mix(water.rgb, vec3<f32>(0.72, 0.82, 0.84), 0.55 * (1.0 - frozen * 0.6)), 1.0), foam);
+        }
     }
 
     // The tell. The ground inside the doomed ring burns, brightest at the two edges so
@@ -1418,15 +1445,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // ⚠️ THE SPAN WINS OUTRIGHT, and it is applied LAST for that reason: a bridge is a built
     // thing standing over the water, so neither the shore blend nor the sea tint may show
-    // through it. Sampled at a fixed scale rather than the biome's `uv_scale`, so flagstones
-    // read as flagstones instead of stretching with whatever ground they cross.
+    // through it.
     if (span_paint.w > 0.02) {
-        let deck_uv = in.world_position.xz * 0.34;
-        let deck = ground_sample(t_bridge_deck, deck_uv);
-        let rail = ground_sample(t_bridge_parapet, deck_uv);
-        blended = mix(deck, rail, span_paint.z);
+        blended = laid(t_bridge_deck, lie);
+        if (abs(in.world_normal.y) < 0.62) {
+            blended = cliff_color(BRIDGE, in.world_position.xyz, normalize(in.world_normal), wide);
+        } else if (span_paint.z > 0.5) {
+            // Along the top of the parapet, big cut stones only.
+            var cap = lie;
+            cap.row = 0.0;
+            cap.lip = 1.08;
+            blended = laid(t_bridge_parapet, cap);
+        }
+        shine = vec3<f32>(0.0);
     }
     pbr_input.material.base_color = pbr_input.material.base_color * blended;
+    pbr_input.material.emissive = vec4<f32>(shine * 2.2, pbr_input.material.emissive.a);
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);

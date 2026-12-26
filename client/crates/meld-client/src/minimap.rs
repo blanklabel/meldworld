@@ -72,41 +72,27 @@ const TARGET_H: u32 = 288;
 
 // Tile indices into the `TilemapTexture::Vector` built by `setup`. Order is the only
 // contract between the two, so they are named rather than written as bare numbers.
-const T_FOREST: u32 = 0;
-const T_DESERT: u32 = 1;
-const T_ASHFALL: u32 = 2;
-const T_TUNDRA: u32 = 3;
-const T_MIRE: u32 = 4;
-const T_WATER: u32 = 5;
-const T_WATER_BOG: u32 = 6;
-const T_WATER_ICE: u32 = 7;
+const T_WATER: u32 = GROUNDS.len() as u32;
+const T_WATER_BOG: u32 = T_WATER + 1;
+const T_WATER_ICE: u32 = T_WATER + 2;
+const GROUNDS: [&str; 10] = crate::wild::BIOMES;
 
 /// The tile files, in index order. `TilemapTexture::Vector` requires every image to be
 /// exactly [`TILE`] — these are all 64x64. A mismatch is a startup panic naming both
 /// sizes rather than something subtle, which is the failure mode we want (and the one
 /// that caught `TILE` being set to a made-up layout unit).
-const TILE_FILES: [&str; 8] = [
-    "ground/tile_forest.png",
-    "ground/tile_desert.png",
-    "ground/tile_ashfall.png",
-    "ground/tile_tundra.png",
-    "ground/tile_mire.png",
-    "ground/water_clear.png",
-    "ground/water_bog.png",
-    "ground/water_ice.png",
-];
+fn tile_files() -> impl Iterator<Item = String> {
+    GROUNDS
+        .iter()
+        .map(|b| format!("ground/chart_{b}.png"))
+        .chain(["clear", "bog", "ice"].map(|w| format!("ground/water_{w}.png")))
+}
 
 /// The ground tile a biome reads with. Unknown biomes fall to forest rather than to a
 /// blank, because a new biome showing as grass is a wrong map and a new biome showing as
 /// a hole is a *broken* one.
 fn ground_tile(biome: &str) -> u32 {
-    match biome {
-        "desert" => T_DESERT,
-        "ashfall" => T_ASHFALL,
-        "tundra" => T_TUNDRA,
-        "mire" => T_MIRE,
-        _ => T_FOREST,
-    }
+    GROUNDS.iter().position(|b| *b == biome).unwrap_or(0) as u32
 }
 
 /// The water tile a biome's water reads with — the mire's water is bog, the tundra's is
@@ -216,7 +202,7 @@ pub(crate) fn lay_tiles(
     // 140px panel asking for the same file. Repeat costs the tilemap nothing: its UVs
     // never leave 0..1.
     let texture =
-        TilemapTexture::Vector(TILE_FILES.iter().map(|f| crate::world_render::load_tiled(&assets, f)).collect());
+        TilemapTexture::Vector(tile_files().map(|f| crate::world_render::load_tiled(&assets, &f)).collect());
     commands.entity(grid).insert((
         TilemapBundle {
             grid_size: tile_size.into(),
@@ -507,8 +493,8 @@ mod tests {
     #[test]
     fn every_biome_has_a_ground_and_a_water_tile() {
         for b in ["forest", "field", "desert", "ashfall", "tundra", "mire"] {
-            assert!((ground_tile(b) as usize) < TILE_FILES.len(), "{b} ground");
-            assert!((water_tile(b) as usize) < TILE_FILES.len(), "{b} water");
+            assert!((ground_tile(b) as usize) < tile_files().count(), "{b} ground");
+            assert!((water_tile(b) as usize) < tile_files().count(), "{b} water");
         }
     }
 
@@ -662,17 +648,17 @@ mod tests {
         );
     }
 
-    // The index constants and the file list are one contract; a file inserted without
-    // renumbering the constants would repaint the whole world as the wrong ground.
     #[test]
     fn tile_indices_match_their_files() {
-        assert_eq!(TILE_FILES[T_FOREST as usize], "ground/tile_forest.png");
-        assert_eq!(TILE_FILES[T_DESERT as usize], "ground/tile_desert.png");
-        assert_eq!(TILE_FILES[T_ASHFALL as usize], "ground/tile_ashfall.png");
-        assert_eq!(TILE_FILES[T_TUNDRA as usize], "ground/tile_tundra.png");
-        assert_eq!(TILE_FILES[T_MIRE as usize], "ground/tile_mire.png");
-        assert_eq!(TILE_FILES[T_WATER as usize], "ground/water_clear.png");
-        assert_eq!(TILE_FILES[T_WATER_BOG as usize], "ground/water_bog.png");
-        assert_eq!(TILE_FILES[T_WATER_ICE as usize], "ground/water_ice.png");
+        let files: Vec<String> = tile_files().collect();
+        for b in GROUNDS {
+            assert_eq!(files[ground_tile(b) as usize], format!("ground/chart_{b}.png"));
+        }
+        assert_eq!(files[T_WATER as usize], "ground/water_clear.png");
+        assert_eq!(files[T_WATER_BOG as usize], "ground/water_bog.png");
+        assert_eq!(files[T_WATER_ICE as usize], "ground/water_ice.png");
+        for f in files {
+            assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(&f).is_file(), "{f}");
+        }
     }
 }
