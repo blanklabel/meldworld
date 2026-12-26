@@ -125,6 +125,7 @@ pub enum ClientCmd {
     LobbyInvite { username: String },
     LobbyDecline { code: String },
     LobbyKick { player_id: String },
+    LobbyLead { player_id: String },
     LobbyStart,
     LobbyLeave,
     /// Dismiss the town welcome tour (finished OR skipped) — persisted per-account.
@@ -2635,6 +2636,9 @@ impl Inner {
             ClientCmd::LobbyDecline { code } => self.send_env(wl::Decline::TYPE, json!({ "code": code })),
             ClientCmd::LobbyKick { player_id } => {
                 self.send_env(wl::Kick::TYPE, json!({ "player_id": player_id }))
+            }
+            ClientCmd::LobbyLead { player_id } => {
+                self.send_env(wl::Lead::TYPE, json!({ "player_id": player_id }))
             }
             ClientCmd::LobbyStart => self.send_env(wl::Start::TYPE, json!({})),
             ClientCmd::LobbyLeave => self.send_env(wl::Leave::TYPE, json!({})),

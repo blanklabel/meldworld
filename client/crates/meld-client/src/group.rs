@@ -8,7 +8,7 @@ use bevy::ui::Pressed;
 use bevy::ui_widgets::Button;
 
 use meld_client::glass;
-use meld_client::net::{ClientCmd, GroupMember, Place};
+use meld_client::net::{ClientCmd, GroupMember, Invitation, Place};
 
 use crate::city::panel_open;
 use crate::{CityRoot, CityUi, HeroRename, LobbyData, NetRes, Overlay, Screen, Session, Tutorial};
@@ -66,6 +66,20 @@ pub(crate) enum GroupCardAct {
     Decline,
 }
 
+fn spawn_answers(r: &mut ChildSpawnerCommands, yes: &str, no: &str) {
+    for (act, words) in [(GroupCardAct::Join, yes), (GroupCardAct::Decline, no)] {
+        r.spawn((Button, act, glass::chip(act == GroupCardAct::Join)))
+            .with_child(glass::text(words, 14.0, glass::TITLE));
+    }
+}
+
+/// The invitation as a line of the Co-op screen, where letters go into the code box and so
+/// cannot answer it.
+pub(crate) fn spawn_invitation(r: &mut ChildSpawnerCommands, i: &Invitation) {
+    r.spawn(glass::text(format!("{} wants you in their group", i.from), 18.0, glass::TITLE));
+    spawn_answers(r, "Join", "No");
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_group_card(
     mut commands: Commands,
@@ -114,12 +128,8 @@ pub(crate) fn render_group_card(
                 if !others.is_empty() {
                     c.spawn(glass::text(format!("With {}", others.join(", ")), 14.0, glass::TEXT));
                 }
-                c.spawn(Node { column_gap: Val::Px(8.0), ..default() }).with_children(|r| {
-                    for (act, words) in [(GroupCardAct::Join, "Join  [Y]"), (GroupCardAct::Decline, "No  [N]")] {
-                        r.spawn((Button, act, glass::chip(act == GroupCardAct::Join)))
-                            .with_child(glass::text(words, 14.0, glass::TITLE));
-                    }
-                });
+                c.spawn(Node { column_gap: Val::Px(8.0), ..default() })
+                    .with_children(|r| spawn_answers(r, "Join  [Y]", "No  [N]"));
             } else if lobby.in_lobby {
                 c.spawn((Button, GroupCardAct::Open, glass::slim_row(false))).with_children(|r| {
                     r.spawn(glass::text("Your group", 18.0, glass::TITLE));
@@ -157,7 +167,7 @@ fn act(what: GroupCardAct, net: &NetRes, session: &Session, lobby: &mut LobbyDat
     let code = lobby.invitations.remove(0).code;
     if what == GroupCardAct::Join {
         net.0.send(ClientCmd::LobbyJoin { code, party: session.party.clone() });
-        next.set(Screen::Lobby);
+        next.set_if_different(Screen::Lobby);
     } else {
         net.0.send(ClientCmd::LobbyDecline { code });
     }

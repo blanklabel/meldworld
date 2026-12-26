@@ -227,6 +227,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `lobby.leave` | Leave the current group | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.invite` | Ask an online player into the caller's group, by `username`; accepted with `lobby.join` | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.decline` | Turn down the invitation to the group `code` | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
+| C2S | `lobby.lead` | Host only: hand the group to `player_id`, who has to be online | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.kick` | Host only: put `player_id` out of the group | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.start` | Host only: launch the dive | — *undocumented* |
 | S2C | `lobby.state` | The group, sent to every member on any change; each member has a `place` (`town`, `run`, `offline`), and `invited` names who has been asked | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |

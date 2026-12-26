@@ -1128,6 +1128,10 @@ pub(crate) struct LobbyWorld(u64);
 #[derive(Component)]
 pub(crate) struct LobbyKick(String);
 
+/// Hand this player the group.
+#[derive(Component)]
+pub(crate) struct LobbyLead(String);
+
 /// The invite line: the box to type a name in, or (`true`) the button that sends it.
 #[derive(Component)]
 pub(crate) struct LobbyInvite(bool);
@@ -1194,6 +1198,10 @@ pub(crate) fn render_lobby(
                     let (word, ink) = crate::group::standing(m);
                     r.spawn(glass::text(word, 14.0, ink));
                     if host_is_me && !me {
+                        if m.place != net::Place::Offline {
+                            r.spawn((Button, LobbyLead(m.id.clone()), glass::chip_sized(false, Val::Px(0.0))))
+                                .with_child(glass::text("Make leader", 14.0, glass::TEXT));
+                        }
                         r.spawn((Button, LobbyKick(m.id.clone()), glass::chip_sized_warn(false, Val::Px(0.0))))
                             .with_child(glass::text("Remove", 14.0, glass::TEXT));
                     }
@@ -1242,6 +1250,9 @@ pub(crate) fn render_lobby(
             }
             refusal(p);
             return;
+        }
+        if let Some(i) = lobby.invitations.first() {
+            p.spawn(line()).with_children(|r| crate::group::spawn_invitation(r, i));
         }
         // Two boxes because they are opposite actions: a code joins somebody else's group,
         // a world names where your own is going.
@@ -1299,7 +1310,8 @@ pub(crate) fn render_lobby(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lobby_buttons(
     q: Query<&LobbyButton, Added<Pressed>>,
-    (fields, kicks): (Query<&LobbyField, Added<Pressed>>, Query<&LobbyKick, Added<Pressed>>),
+    fields: Query<&LobbyField, Added<Pressed>>,
+    (kicks, leads): (Query<&LobbyKick, Added<Pressed>>, Query<&LobbyLead, Added<Pressed>>),
     invites: Query<&LobbyInvite, Added<Pressed>>,
     picked: Query<&LobbyWorld, Added<Pressed>>,
     net: NonSend<NetRes>,
@@ -1313,6 +1325,9 @@ pub(crate) fn lobby_buttons(
     }
     for k in &kicks {
         net.0.send(ClientCmd::LobbyKick { player_id: k.0.clone() });
+    }
+    for l in &leads {
+        net.0.send(ClientCmd::LobbyLead { player_id: l.0.clone() });
     }
     for send in &invites {
         if send.0 {
