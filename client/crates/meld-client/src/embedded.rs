@@ -55,3 +55,13 @@ pub fn boot() {
     eprintln!("▶ MELDWORLD running self-contained at {base} (in-memory, ephemeral)");
     std::env::set_var("MELD_SERVER", base);
 }
+
+/// Be the player's agent's tools instead of the game (`AX-8`), so the one file somebody
+/// downloads is all their agent needs to join them.
+pub fn serve_agent() {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("build the agent runtime")
+        .block_on(meld_mcp::serve());
+}

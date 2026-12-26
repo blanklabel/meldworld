@@ -527,7 +527,7 @@ pub(crate) fn spawn_hero_actor(
                     rings,
                     digits,
                     c,
-                    crate::battle_rings::ring_color(c, battle.your_ids.contains(&c.id)),
+                    crate::battle_rings::ring_color(c, battle.ours(&c.id)),
                 );
                 // …and, for a body that BANKS something, a second hoop inside the first.
                 // ⚠️ Spawned through `resource_of` rather than off a class name, so the arena
@@ -903,7 +903,7 @@ pub(crate) fn sync_battle_actors(
     for c in battle.combatants.iter().filter(|c| in_the_arena(c, &dissolving)) {
         if !c.is_player {
             enemies.push(c);
-        } else if battle.your_ids.contains(&c.id) {
+        } else if battle.ours(&c.id) {
             mine.push(c);
         } else {
             let owner = c.player_id.clone().unwrap_or_else(|| c.id.clone());
@@ -3201,9 +3201,10 @@ pub(crate) struct WatchBanner;
 pub(crate) fn watch_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     battle: Res<BattleData>,
+    watching: Res<crate::spectate::Watching>,
     net: NonSend<crate::NetRes>,
 ) {
-    if !battle.spectating {
+    if !battle.spectating || watching.name.is_some() {
         return;
     }
     if keys.just_pressed(KeyCode::KeyV) || keys.just_pressed(KeyCode::Escape) {
@@ -3221,15 +3222,17 @@ pub(crate) fn watch_keyboard(
 pub(crate) fn render_watch_banner(
     mut commands: Commands,
     battle: Res<BattleData>,
+    watching: Res<crate::spectate::Watching>,
     existing: Query<Entity, With<WatchBanner>>,
 ) {
-    if !battle.is_changed() && (existing.is_empty() == !battle.spectating) {
+    let theirs = battle.spectating && watching.name.is_none();
+    if !battle.is_changed() && (existing.is_empty() == !theirs) {
         return; // drawn state already matches — see `render_enemy_panel`
     }
     for e in &existing {
         commands.entity(e).despawn();
     }
-    if !battle.spectating {
+    if !theirs {
         return;
     }
     commands
@@ -3377,7 +3380,7 @@ pub(crate) fn render_ring_labels(
                 // health bar whose number is the faintest thing on it.
                 let fs = (px_per_rad * 0.205).clamp(11.0, 26.0);
                 let is_target = focus.as_deref() == Some(c.id.as_str());
-                let mine = battle.your_ids.contains(&c.id);
+                let mine = battle.ours(&c.id);
                 let commanding_name = battle.hero_label(&c.id);
                 // WHOSE BODY THIS IS, INSIDE THE CIRCLE — **ONLY WHILE IT IS THE ONE BEING
                 // POINTED AT.** The ring's interior belongs to exactly one fighter and sits
@@ -4536,6 +4539,7 @@ mod watch_banner_tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.init_resource::<BattleData>();
+        app.init_resource::<crate::spectate::Watching>();
         app.add_systems(Update, render_watch_banner);
 
         // In a fight of our own: nothing. The banner must not appear over a real battle.
@@ -4554,6 +4558,12 @@ mod watch_banner_tests {
         app.update();
         let mut q = app.world_mut().query_filtered::<Entity, With<WatchBanner>>();
         assert_eq!(q.iter(app.world()).count(), 0, "the banner outlived the feed");
+
+        app.world_mut().resource_mut::<crate::spectate::Watching>().name = Some("Ember".to_string());
+        app.world_mut().resource_mut::<BattleData>().spectating = true;
+        app.update();
+        let mut q = app.world_mut().query_filtered::<Entity, With<WatchBanner>>();
+        assert_eq!(q.iter(app.world()).count(), 0, "told twice");
     }
 
     /// A watcher owns no combatant, so the whole command surface has to fall silent on its

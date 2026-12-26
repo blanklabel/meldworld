@@ -183,6 +183,9 @@ fn main() {
                 | ServerMsg::LobbyUninvited { .. }
                 | ServerMsg::LobbyDeclined { .. }
                 | ServerMsg::LobbyClosed { .. }
+                | ServerMsg::Watching { .. }
+                | ServerMsg::WatchingEnded { .. }
+                | ServerMsg::ChatLine { .. }
                 | ServerMsg::Grew { .. }
                 | ServerMsg::RunEnded { .. } => {}
             }

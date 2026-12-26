@@ -1002,11 +1002,11 @@ pub(crate) fn rebuild_auto_chip(
     auto: Res<AutoBattle>,
     report: Res<LootReport>,
     levelup: Res<LevelUpQueue>,
+    battle: Res<BattleData>,
     existing: Query<Entity, With<AutoChipRoot>>,
     mut last: Local<Option<bool>>,
 ) {
-    // Down while a results card is up, with the rest of the fight's controls.
-    let want = (!crate::battle::results_showing(&report, &levelup)).then_some(auto.0);
+    let want = (!battle.spectating && !crate::battle::results_showing(&report, &levelup)).then_some(auto.0);
     if want == *last && want.is_some() == !existing.is_empty() {
         return;
     }

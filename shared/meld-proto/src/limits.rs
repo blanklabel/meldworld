@@ -10,6 +10,9 @@ pub const PASSWORD_MAX: usize = 128;
 /// Party size (limits.md, CANON.md D13).
 pub const PARTY_MAX: usize = 4;
 
+/// How many may sit in a lobby just to watch (`AX-8`), on top of the players.
+pub const LOBBY_WATCHERS_MAX: usize = 4;
+
 /// Returns `true` when `name` satisfies the username contract.
 pub fn is_valid_username(name: &str) -> bool {
     let len = name.chars().count();
