@@ -3815,11 +3815,8 @@ pub(crate) fn spawn_billboard_entity(
         .id()
 }
 
-/// Spawn a terrain obstacle sized to its world radius. Vegetation and rock kinds are
-/// **real 3D models** (Kenney Nature Kit, CC0) — one of several variants picked by id
-/// hash and rotated for variety, so the world reads as dimensional HD-2D geometry
-/// rather than flat cut-outs. Water kinds stay flat pools; anything unmapped falls
-/// back to the lit boulder mesh.
+/// Put down a terrain obstacle. Rocks are raised by `wild`, trees by `wild_trees`, and water
+/// lies in a pool of its own.
 pub(crate) fn spawn_obstacle(
     commands: &mut Commands,
     mats: &mut Assets<StandardMaterial>,

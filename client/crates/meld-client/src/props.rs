@@ -232,7 +232,7 @@ fn node(kind: &str, seed: u32) -> Option<Shape> {
                     s.cuboid(v(x, 0.0, 0.0), v(0.08, 0.46, 0.08), POST, [0.6, 1.1]);
                 }
             });
-            lay(s, v(0.1, 0.015, 0.75), 0.42, CHIPS);
+            lay(s, v(0.1, 0.015, 0.68), 0.42, CHIPS);
         }
         "bog_root_timber" => {
             s.at(put(Vec3::ZERO, yaw(turn)), |s| {

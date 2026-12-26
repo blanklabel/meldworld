@@ -1441,6 +1441,11 @@ pixels) in both, so nothing is stretched. Rocks are shapes built per biome and o
 (`wild::build`): a new one is a function there, and a test holds it to about the width it blocks.
 Grass, flowers and rubble (`wild::floor`, `wild::bends`) come from the biome under each square, never
 grow where a fight is being fought, and cast no shadows. Trees are not in it.
+What is there to be used (what can be gathered, chests, dropped loot, benches, player buildings) is
+[`props.rs`](client/crates/meld-client/src/props.rs) (`DG-83`), cut from `make_prop_tiles.py`'s
+sheet; `MELD_PROPS=1` lays one of each out round the player. A new material or structure needs a
+shape there, and a test fails until it has one. The gate home is the town's own (`town::outer_gate`).
+There are no 3D model files.
 `MELD_WORLD_FEEL="hour=0.4"` holds a dive at an hour in fair weather; `sky_t` cannot, because the
 server's clock sets the sky.
 
@@ -1880,11 +1885,6 @@ a continuous pulse gets quantised so its writes land a few times a second. **And
 shadow map per scene**: a shadowed point light is six scene passes a frame, so `illuminate_players`
 lets only the strongest lit lamp cast — a night fight with six lamps ran 37 views a frame and
 18.6 ms of render thread, 3.0 ms with one caster.
-
-**A GLB INSTANCE KEEPS ITS MODEL FOR LIFE.** Reassigning a `WorldAssetRoot` despawns and
-re-instantiates the hierarchy. The ground-detail pool used to do that per cell crossing, a
-whole row of the window at a time — the "p90 425 ms, worst 3,732 ms" hitches. Deal cells to
-parked instances of the right model instead (`tile_ground_detail`).
 
 **`terrain_height` MUST NOT ALLOCATE.** It runs per entity that moved, per detail cell, per
 grass blade, and per minimap tile; every landform table behind it is an `Arc<Vec<_>>`

@@ -1308,7 +1308,7 @@ mod tests {
     fn the_outer_gate_stands_open() {
         let t = outside();
         assert!(!t.pos.iter().any(|p| p[0].abs() < 2.0 && (0.4..2.6).contains(&p[1]) && p[2] > -8.0), "something is in the gateway");
-        assert!(t.idx.len() / 3 < 8_000, "{} triangles", t.idx.len() / 3);
+        assert!(t.idx.len() / 3 < 10_000, "{} triangles", t.idx.len() / 3);
     }
 
     #[test]

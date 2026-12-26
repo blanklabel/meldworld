@@ -927,9 +927,7 @@ pub(crate) struct WorldAssets {
     /// **Filled ON FIRST SIGHTING, not at startup** — see [`Self::boss_frames`].
     boss_chars: RwLock<HashMap<String, CharacterFrames>>,
     /// Bespoke HD-2D pixel-art billboards (PixelLab) for world props, keyed by full
-    /// prop key: `obstacle_<kind>`, `resource_<kind>`, `connector_<kind>`,
-    /// `item_<name>`, `marker_<name>`. Preferred over the primitives
-    /// where present, so the world matches the hand-drawn sprite style.
+    /// prop key: `obstacle_<kind>`, `resource_<kind>`. The menus use them as icons.
     pub(crate) prop_sprites: HashMap<String, Handle<Image>>,
     pub(crate) sprite_quad: Handle<Mesh>,
     /// Cropped billboard showing only head→torso — the back-row "bust" (see
@@ -1255,9 +1253,6 @@ pub(crate) fn setup(
         Transform::default(),
     ));
 
-    // Shared assets. HD-2D split: 2D pixel sprites for the actors (heroes + monster
-    // billboards, from DCSS/RLTiles — public domain), real 3D models for the world
-    // (obstacles + harvest nodes, from Kenney Nature Kit — CC0). See assets/ATTRIBUTIONS.md.
     let ld = |p: &str| assets.load::<Image>(p.to_string());
     // Creature content id → billboard (biome-appropriate). Kinds come from
     // `meld-world::creatures_for_biome`.
@@ -1642,7 +1637,7 @@ pub(crate) fn raise_outdoors(
             // captures that were really just standing in this.
             //
             // `no_billboard_shadows` does not catch them: that only marks `Billboard`
-            // entities, and these are glTF meshes. Anything spawned huge and far out needs
+            // entities, and these are meshes. Anything spawned huge and far out needs
             // this by hand.
             NotShadowCaster,
             Mesh3d(peaks[i % peaks.len()].clone()),

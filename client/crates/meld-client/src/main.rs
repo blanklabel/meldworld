@@ -131,8 +131,7 @@ const MOVE_INTENT_HZ: f32 = 20.0;
 /// server opens many files at once loading the ~84 MB of art; a process launched
 /// with a low soft `RLIMIT_NOFILE` (256 on a GUI/launchd-started macOS app) runs
 /// out of descriptors and loads fail with "Too many open files (os error 24)" —
-/// which silently drops sprite atlases and GLB models (missing creatures, a
-/// wrecked/absent castle, ground decals). Harmless no-op when the limit is already
+/// which silently drops sprites (missing creatures, bare ground). Harmless no-op when the limit is already
 /// high.
 fn raise_open_file_limit() {
     let _ = rlimit::increase_nofile_limit(u64::MAX);
@@ -605,8 +604,7 @@ fn main() {
             )
                 .run_if(in_state(Screen::Join)),
         )
-        // City — The Last City (persistent hub): a walkable HD-2D plaza built from Kenney
-        // CC0 kits, reusing the overworld camera/avatar/animation machinery.
+        // City — The Last City (persistent hub): a walkable HD-2D plaza, reusing the overworld camera/avatar/animation machinery.
         // Each state ENTRY purges the actor kinds that don't belong to it, so a sprite
         // can never stick across a transition: `WorldEntity` lives only in Overworld,
         // `BattleActor` only in Battle, `CityScene` only in City. (OnExit handlers do
@@ -1774,8 +1772,7 @@ struct WorldWeb {
 }
 
 /// One elevation level of a terrace lifts the ground (and anything standing on it)
-/// by this many world units — roughly one Kenney cliff-block tall, so a terrace
-/// edge is dressed with a single row of `cliff_rock` models (see `spawn_terrace_cliffs`).
+/// by this many world units.
 const STEP_HEIGHT: f32 = 2.0;
 
 // (CLIFF_EDGE_SCALE/CLIFF_YAW_OFFSET removed — terrace edges are now HD-2D cliff
