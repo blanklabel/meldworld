@@ -12,6 +12,7 @@ impl GameState {
             username: self.sessions.get(player_id).map(|s| s.username.clone()).unwrap_or_default(),
             party,
             ready: false,
+            watching: false,
             shown: self.place_of(player_id),
         }
     }
@@ -25,7 +26,7 @@ impl GameState {
     }
 
     /// Which delve the group goes down next, so that what it is shown is where it lands: the
-    /// first one while anybody in it has not finished that (DG-21, the rule `form_run` holds
+    /// first one while anybody playing in it has not finished that (DG-21, the rule `form_run` holds
     /// every dive to), else the one its host named, else the one the host is steered to.
     pub(super) fn group_delve(&self, lobby: &Lobby) -> Option<String> {
         use meld_proto::delves;
@@ -33,7 +34,8 @@ impl GameState {
             return lobby.delve.clone();
         }
         let owned = |p: &str| self.sessions.get(p)?.unlocks.as_deref();
-        if lobby.members.iter().filter_map(|m| owned(&m.player_id)).any(|o| !delves::first_delve_done(o)) {
+        let playing = lobby.members.iter().filter(|m| !m.watching);
+        if playing.filter_map(|m| owned(&m.player_id)).any(|o| !delves::first_delve_done(o)) {
             return Some(delves::FIRST.to_string());
         }
         lobby.delve.clone().or_else(|| Some(delves::steer(owned(&lobby.host)?).to_string()))
@@ -69,7 +71,7 @@ impl GameState {
         let Some(lobby) = self.lobbies.get_mut(&code) else {
             return refuse(ErrorCode::NotFound, "There is no group with that code.");
         };
-        if lobby.members.len() >= meld_proto::limits::PARTY_MAX {
+        if lobby.is_full(false) {
             return refuse(ErrorCode::InvalidState, "Your group is full.");
         }
         if lobby.invited.iter().any(|(id, _)| *id == target) {
@@ -188,6 +190,7 @@ impl GameState {
             lobby.members.retain(|m| m.player_id != player_id);
         }
         let mut out = self.regroup(&code);
+        out.extend(self.run_watchers.stop(player_id, "stopped"));
         if self.sessions.contains_key(player_id) {
             out.push(out_msg(player_id, &wl::Closed { kicked }));
         }
@@ -226,7 +229,7 @@ impl GameState {
         let Some(lobby) = self.lobbies.get_mut(code) else { return out };
         lobby.invited.retain(|(id, _)| id != player_id);
         lobby.declined.remove(player_id);
-        if lobby.members.len() >= meld_proto::limits::PARTY_MAX {
+        if lobby.is_full(false) {
             let lapsed = std::mem::take(&mut lobby.invited);
             out.extend(self.withdraw(&lapsed, code));
         }
@@ -282,10 +285,8 @@ impl GameState {
     /// everybody readies up afresh next time, and the place named for this run is spent:
     /// the same seed again would be the same delve again.
     pub(super) fn group_set_out(&mut self, code: &str) -> Vec<Outgoing> {
-        let Some(host) = self.lobbies.get(code).map(|l| l.host.clone()) else {
-            return Vec::new();
-        };
-        if !self.in_instance(&host) {
+        let Some(lobby) = self.lobbies.get(code) else { return Vec::new() };
+        if !lobby.members.iter().any(|m| self.in_instance(&m.player_id)) {
             return Vec::new();
         }
         if let Some(lobby) = self.lobbies.get_mut(code) {

@@ -88,9 +88,10 @@ mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
-mod group;
+mod group; // the co-op group between dives: its card in town, invitations
+mod guild_house;
 mod guild_stores;
-mod guild_house; // the co-op group between dives: its card in town, invitations
+mod spectate;
 mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
@@ -295,6 +296,11 @@ impl Plugin for ClusterCapacity {
 }
 
 fn main() {
+    // Before anything can print: an agent reads this process's stdout as its tools.
+    #[cfg(feature = "embedded-server")]
+    if std::env::args().any(|a| a == spectate::AGENT_ARG) {
+        return meld_client::embedded::serve_agent();
+    }
     raise_open_file_limit();
     // Self-contained build: boot the server in-process (in-memory DB, embedded
     // balance) and set MELD_SERVER before we read it below. No-op in normal builds.
@@ -508,6 +514,8 @@ fn main() {
         .init_resource::<BountyData>()
         .init_resource::<ShopData>()
         .init_resource::<Notice>()
+        .init_resource::<spectate::Watching>()
+        .add_systems(Update, (spectate::look_away, spectate::render_watching))
         .init_resource::<CraftData>()
         .init_resource::<ShopSelling>()
         .init_resource::<CounterPick>()
@@ -1570,11 +1578,12 @@ struct OwEntity {
     /// ordinary, so the plate is only ever drawn where it is a warning.
     expects_parties: u8,
     sensed: net::Sensed,
+    player: Option<net::Traveller>,
 }
 
 impl OwEntity {
     fn player(x: f32, y: f32) -> Self {
-        Self { x, y, kind: EntityKind::Player, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, sensed: Default::default() }
+        Self { x, y, kind: EntityKind::Player, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, sensed: Default::default(), player: None }
     }
     fn monster(x: f32, y: f32, name: &str, faction: &str) -> Self {
         Self {
@@ -1600,10 +1609,11 @@ impl OwEntity {
             boss: None,
             bodies_required: 1,
             sensed: Default::default(),
+            player: None,
         }
     }
     fn portal(x: f32, y: f32) -> Self {
-        Self { x, y, kind: EntityKind::Portal, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, sensed: Default::default() }
+        Self { x, y, kind: EntityKind::Portal, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, sensed: Default::default(), player: None }
     }
 }
 
@@ -1955,6 +1965,7 @@ struct Announce<'w> {
     tutorial_run: ResMut<'w, TutorialRun>,
     coach: ResMut<'w, delve_coach::DelveCoach>,
     wardrobe: ResMut<'w, wardrobe::Wardrobe>,
+    watching: ResMut<'w, spectate::Watching>,
 }
 
 /// Per-account onboarding popups: the town welcome tour and the first-dive
@@ -2069,6 +2080,9 @@ struct BattleData {
     battle_id: String,
     /// Combatant ids this player controls, in party order (Hero 1..N).
     your_ids: Vec<String>,
+    /// The heroes of the player whose run is being watched: they stand and read as ours do,
+    /// and nobody here commands them (`AX-8`).
+    watched_ids: Vec<String>,
     monster_combatant: Option<String>,
     combatants: Vec<CombatantView>,
     /// Heroes whose ATB gauge is full and who therefore own a turn right now.
@@ -2169,6 +2183,10 @@ impl BattleData {
     fn boss(&self) -> Option<&str> {
         let foes = self.combatants.iter().filter(|c| !c.is_player);
         foes.flat_map(|c| &c.statuses).find_map(|s| s.strip_prefix("boss:"))
+    }
+
+    fn ours(&self, id: &String) -> bool {
+        self.your_ids.contains(id) || self.watched_ids.contains(id)
     }
 
     /// The hero's (persistent) name, falling back to its party-order label.

@@ -7,6 +7,7 @@ pub mod config;
 pub mod game;
 pub mod gateway;
 pub mod prof;
+mod watch;
 
 use axum::routing::get;
 use axum::Router;

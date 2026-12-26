@@ -850,7 +850,9 @@ pub(crate) fn lobby_ui(
             // you are. Typing/joining by CODE stays on the keyboard (text entry).
             p.spawn(Node {
                 flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
                 column_gap: Val::Px(12.0),
+                row_gap: Val::Px(8.0),
                 margin: UiRect::top(Val::Px(8.0)),
                 ..default()
             })
@@ -858,6 +860,8 @@ pub(crate) fn lobby_ui(
                 for (act, label) in [
                     (LobbyAct::Create, "Start a group"),
                     (LobbyAct::Ready, "Ready"),
+                    (LobbyAct::Watch, "Just watch"),
+                    (LobbyAct::InviteAgent, "Invite your agent"),
                     (LobbyAct::Start, "Start"),
                     (LobbyAct::Leave, "Leave group"),
                     (LobbyAct::Back, "Back to town"),
@@ -875,6 +879,8 @@ pub(crate) enum LobbyAct {
     Create,
     Join,
     Ready,
+    Watch,
+    InviteAgent,
     Start,
     Leave,
     /// Out of the screen. The group, if there is one, stays.
@@ -911,6 +917,7 @@ pub(crate) fn key_to_code_char(key: KeyCode) -> Option<char> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lobby_input(
     keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
     net: NonSend<NetRes>,
     session: Res<Session>,
     mut lobby: ResMut<LobbyData>,
@@ -1045,7 +1052,14 @@ pub(crate) fn lobby_input(
         lobby.naming = true;
         return;
     }
-    if keys.just_pressed(KeyCode::KeyR) {
+    let watching = lobby.watching(&session.player_id);
+    if keys.just_pressed(KeyCode::KeyW) {
+        net.0.send(ClientCmd::LobbyWatch { watching: !watching });
+    }
+    if keys.just_pressed(KeyCode::KeyA) {
+        lobby.invite_agent(watching, time.elapsed_secs_f64());
+    }
+    if keys.just_pressed(KeyCode::KeyR) && !watching {
         let want = !lobby.my_ready;
         lobby.my_ready = want;
         net.0.send(ClientCmd::LobbyReady { ready: want, party: Some(session.party.clone()) });
@@ -1098,10 +1112,11 @@ fn leave_lobby_state(lobby: &mut LobbyData, next: &mut NextState<Screen>) {
 /// pulled out of the render loop so `a_player_can_always_leave_the_lobby_screen` can hold
 /// it: the rule was a one-line arm inside a `for` over `Node`s, where nothing could reach
 /// it, and it had already been wrong once.
-pub(crate) fn lobby_button_visible(act: LobbyAct, in_lobby: bool, host_is_me: bool) -> bool {
+pub(crate) fn lobby_button_visible(act: LobbyAct, in_lobby: bool, host_is_me: bool, watching: bool) -> bool {
     match act {
         LobbyAct::Create | LobbyAct::Join => !in_lobby,
-        LobbyAct::Ready | LobbyAct::Leave => in_lobby,
+        LobbyAct::Ready => in_lobby && !watching,
+        LobbyAct::Watch | LobbyAct::InviteAgent | LobbyAct::Leave => in_lobby,
         LobbyAct::Back => true,
         LobbyAct::Start => in_lobby && host_is_me,
     }
@@ -1138,27 +1153,37 @@ pub(crate) struct LobbyInvite(bool);
 
 pub(crate) fn render_lobby(
     mut commands: Commands,
+    time: Res<Time>,
     lobby: Res<LobbyData>,
     worlds: Res<WorldListData>,
     session: Res<Session>,
     unlocks: Res<crate::UnlocksRes>,
     body: Query<(Entity, Option<&Children>), With<LobbyBody>>,
     mut btns: Query<(&LobbyButton, &mut Node, &Children)>,
-    mut inks: Query<&mut TextColor>,
+    mut inks: Query<(&mut Text, &mut TextColor)>,
 ) {
     let host_is_me = lobby.host == session.player_id;
     let waiting = lobby.waiting_on();
     let everyone = waiting.is_none();
+    let watching = lobby.watching(&session.player_id);
     for (btn, mut node, label) in &mut btns {
         if btn.0 == LobbyAct::Start {
             let ink = if everyone { glass::TITLE } else { glass::DIM };
             for word in label {
-                if let Ok(mut c) = inks.get_mut(*word) {
+                if let Ok((_, mut c)) = inks.get_mut(*word) {
                     c.set_if_neq(TextColor(ink));
                 }
             }
         }
-        let show = if lobby_button_visible(btn.0, lobby.in_lobby, host_is_me) { Display::Flex } else { Display::None };
+        if btn.0 == LobbyAct::Watch {
+            let want = if watching { "Play instead" } else { "Just watch" };
+            for word in label {
+                if let Ok((mut t, _)) = inks.get_mut(*word) {
+                    t.set_if_neq(Text::new(want));
+                }
+            }
+        }
+        let show = if lobby_button_visible(btn.0, lobby.in_lobby, host_is_me, watching) { Display::Flex } else { Display::None };
         if node.display != show {
             node.display = show;
         }
@@ -1240,12 +1265,12 @@ pub(crate) fn render_lobby(
             }
             let next = match (lobby.naming, host_is_me, waiting) {
                 (true, ..) => "[Enter] ask    [Esc] cancel".to_string(),
-                (_, true, None) => "[Enter] start    [I] invite    [Esc] back to town".to_string(),
-                (_, true, Some(why)) => format!("[R] ready    [I] invite    [Esc] back to town    {why}"),
-                (_, false, _) => "[R] ready    [I] invite    [Esc] back to town    The leader starts it.".to_string(),
+                (_, true, None) => "[Enter] start    [I] invite    [A] invite your agent    [W] watch or play    [Esc] back".to_string(),
+                (_, true, Some(why)) => format!("[R] ready    [I] invite    [A] invite your agent    [W] watch or play    [Esc] back\n{why}"),
+                (_, false, _) => "[R] ready    [I] invite    [A] invite your agent    [W] watch or play    [Esc] back\nThe leader starts it.".to_string(),
             };
             p.spawn(glass::text(next, 14.0, glass::DIM));
-            if let Some((news, _)) = &lobby.news {
+            if let Some(news) = lobby.fresh_news(time.elapsed_secs_f64()) {
                 p.spawn(glass::text(news.clone(), 18.0, glass::TEXT));
             }
             refusal(p);
@@ -1309,6 +1334,7 @@ pub(crate) fn render_lobby(
 /// entry, which stays on the keyboard).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lobby_buttons(
+    time: Res<Time>,
     q: Query<&LobbyButton, Added<Pressed>>,
     fields: Query<&LobbyField, Added<Pressed>>,
     (kicks, leads): (Query<&LobbyKick, Added<Pressed>>, Query<&LobbyLead, Added<Pressed>>),
@@ -1359,6 +1385,14 @@ pub(crate) fn lobby_buttons(
                 let want = !lobby.my_ready;
                 lobby.my_ready = want;
                 net.0.send(ClientCmd::LobbyReady { ready: want, party: Some(session.party.clone()) });
+            }
+            LobbyAct::Watch => {
+                let watching = !lobby.watching(&session.player_id);
+                net.0.send(ClientCmd::LobbyWatch { watching });
+            }
+            LobbyAct::InviteAgent => {
+                let watching = lobby.watching(&session.player_id);
+                lobby.invite_agent(watching, time.elapsed_secs_f64());
             }
             LobbyAct::Start => {
                 if lobby.host == session.player_id {
@@ -1641,7 +1675,7 @@ mod tests {
         for in_lobby in [false, true] {
             for host_is_me in [false, true] {
                 assert!(
-                    lobby_button_visible(LobbyAct::Back, in_lobby, host_is_me),
+                    lobby_button_visible(LobbyAct::Back, in_lobby, host_is_me, false),
                     "no way out at in_lobby={in_lobby} host={host_is_me}"
                 );
             }
@@ -1651,16 +1685,18 @@ mod tests {
     /// The rest of the rule, so widening Leave did not quietly widen everything.
     #[test]
     fn the_other_lobby_buttons_still_follow_the_state() {
-        assert!(lobby_button_visible(LobbyAct::Create, false, false));
-        assert!(!lobby_button_visible(LobbyAct::Create, true, false));
-        assert!(!lobby_button_visible(LobbyAct::Ready, false, false));
-        assert!(lobby_button_visible(LobbyAct::Ready, true, false));
-        assert!(lobby_button_visible(LobbyAct::Leave, true, false));
-        assert!(!lobby_button_visible(LobbyAct::Leave, false, false));
+        assert!(lobby_button_visible(LobbyAct::Create, false, false, false));
+        assert!(!lobby_button_visible(LobbyAct::Create, true, false, false));
+        assert!(!lobby_button_visible(LobbyAct::Ready, false, false, false));
+        assert!(lobby_button_visible(LobbyAct::Ready, true, false, false));
+        assert!(!lobby_button_visible(LobbyAct::Ready, true, false, true));
+        assert!(lobby_button_visible(LobbyAct::Watch, true, false, true));
+        assert!(lobby_button_visible(LobbyAct::Leave, true, false, false));
+        assert!(!lobby_button_visible(LobbyAct::Leave, false, false, false));
         // Start is the host's alone, and only once there is a lobby to start.
-        assert!(lobby_button_visible(LobbyAct::Start, true, true));
-        assert!(!lobby_button_visible(LobbyAct::Start, true, false));
-        assert!(!lobby_button_visible(LobbyAct::Start, false, true));
+        assert!(lobby_button_visible(LobbyAct::Start, true, true, false));
+        assert!(!lobby_button_visible(LobbyAct::Start, true, false, false));
+        assert!(!lobby_button_visible(LobbyAct::Start, false, true, false));
     }
 
     /// **LEAVING FORGETS YOU WERE READY.** `my_ready` survived both exits, so the next

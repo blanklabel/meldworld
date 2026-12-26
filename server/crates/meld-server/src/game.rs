@@ -1088,10 +1088,11 @@ struct Session {
 /// [`dispatch`] embeds the same bytes verbatim into each session's envelope —
 /// instead of the old path, which serialized the whole body once per recipient
 /// *and* again when stringifying the envelope (2×N full serializations/tick).
-struct Outgoing {
-    player_id: String,
-    msg_type: &'static str,
-    payload: Arc<serde_json::value::RawValue>,
+#[derive(Clone)]
+pub(crate) struct Outgoing {
+    pub(crate) player_id: String,
+    pub(crate) msg_type: &'static str,
+    pub(crate) payload: Arc<serde_json::value::RawValue>,
 }
 
 /// Serialize a message body to shared raw JSON exactly once.
@@ -1470,6 +1471,8 @@ fn snapshot_stamp(e: &wm::SnapshotEntity) -> u64 {
     e.max_hp.hash(&mut h);
     e.encounter_class.hash(&mut h);
     e.aggression.hash(&mut h);
+    e.player_name.hash(&mut h);
+    e.player_class.hash(&mut h);
     h.finish()
 }
 
@@ -1510,7 +1513,7 @@ fn look_on_wire(def: &meld_dungeon_content::DungeonDef, grid: usize, seed: u64) 
     meld_proto::looks::look_after(biomes, seed).map_or("", |l| l.key)
 }
 
-fn out_msg<M: Message>(player_id: &str, m: &M) -> Outgoing {
+pub(crate) fn out_msg<M: Message>(player_id: &str, m: &M) -> Outgoing {
     Outgoing {
         player_id: player_id.to_string(),
         msg_type: M::TYPE,
@@ -3097,6 +3100,20 @@ impl WorldActor {
             .find(|r| r.player_id == player_id)
             .map(|r| r.party_id)
     }
+
+    fn name_of(&self, player_id: &str) -> Option<String> {
+        self.run.runs.iter().find(|r| r.player_id == player_id).map(|r| r.username.clone())
+    }
+
+    /// The class a player is seen as on the map: the first of their heroes still living,
+    /// which is who walks at the front of their own line.
+    fn walks_as(&self, player_id: &str) -> Option<String> {
+        let classes = self.party_classes.get(player_id)?;
+        let hp = self.hero_hp.get(player_id);
+        let lives = |slot: usize| hp.and_then(|h| h.get(slot)).is_none_or(|&hp| hp > 0);
+        let front = (0..classes.len()).find(|&slot| lives(slot)).unwrap_or(0);
+        classes.get(front).map(|&c| meld_run::class_key(c).to_string())
+    }
     /// The battle a party is currently in, if any.
     fn battle_of_party(&self, party_id: u32) -> Option<&BattleSlot> {
         self.battles.iter().find(|b| b.parties.contains(&party_id))
@@ -3477,6 +3494,8 @@ impl WorldActor {
                 velocity: wm::Velocity { x: 0.0, y: 0.0 },
                 avatar_state: Some(a.state.clone()),
                 level: Some(a.elevation),
+                player_name: self.name_of(&a.player_id),
+                player_class: self.walks_as(&a.player_id),
                 ..Default::default()
             })
             .collect();
@@ -3571,6 +3590,7 @@ impl WorldActor {
                 max_hp: Some(m.max_hp),
                 encounter_class: Some(m.encounter_class.clone()),
                 aggression: Some(m.aggression.clone()),
+                ..Default::default()
             });
         }
         // The single deep extraction portal (extraction is otherwise the Town
@@ -5360,6 +5380,8 @@ impl WorldActor {
                     velocity: wm::Velocity { x: 0.0, y: 0.0 },
                     avatar_state: Some(if self.battle_of_player(opid).is_some() { "in_battle" } else { "active" }.to_string()),
                     level: Some(0),
+                    player_name: self.name_of(opid),
+                    player_class: self.walks_as(opid),
                     ..Default::default()
                 });
             }
@@ -6765,6 +6787,7 @@ struct LobbyMember {
     ready: bool,
     /// Where the group was last told this member is, so a move is announced once.
     shown: wl::Place,
+    watching: bool,
 }
 
 /// **One request to start a dive.** Bundled rather than eight loose arguments, which is
@@ -6926,6 +6949,13 @@ struct Lobby {
     declined: HashSet<String>,
 }
 
+impl Lobby {
+    fn is_full(&self, watching: bool) -> bool {
+        let cap = if watching { meld_proto::limits::LOBBY_WATCHERS_MAX } else { meld_proto::limits::PARTY_MAX };
+        self.members.iter().filter(|m| m.watching == watching).count() >= cap
+    }
+}
+
 struct GameState {
     /// Hauls out of the fight nobody can win, waiting to be banked.
     sent_home: Vec<Banked>,
@@ -6980,6 +7010,7 @@ struct GameState {
     lobbies: HashMap<String, Lobby>,
     /// player_id -> the lobby code they're in.
     player_lobby: HashMap<String, String>,
+    run_watchers: crate::watch::RunWatchers,
     /// Players whose gear bonus needs (re)loading from the DB (post-connect).
     /// Loads feed session state back, so they stay on the loop (they only await
     /// Postgres when a player actually connects — infrequent, not per-tick).
@@ -7040,6 +7071,7 @@ impl GameState {
             seated: HashMap::new(),
             lobbies: HashMap::new(),
             player_lobby: HashMap::new(),
+            run_watchers: Default::default(),
             pending_gear_load: Vec::new(),
             pending_skill_load: Vec::new(),
             pending_bounty_load: Vec::new(),
@@ -7351,6 +7383,7 @@ impl GameState {
                     }
                     self.apply_world_effects(effects);
                     self.dispatch(out);
+                    self.end_finished_watches();
                 }
             }
             // Async DB side-effects that feed session/run state back run after
@@ -7455,7 +7488,7 @@ impl GameState {
         }
         let ts = now_ms();
         let mut slow: Vec<String> = Vec::new();
-        for o in out {
+        for o in self.run_watchers.copy_to_watchers(out) {
             if let Some(s) = self.sessions.get_mut(&o.player_id) {
                 // Build the envelope by embedding the already-serialized payload
                 // bytes verbatim — `msg_type` is a static wire literal (no escaping
@@ -7483,6 +7516,15 @@ impl GameState {
             tracing::warn!("dropping slow client {pid}: outbound buffer full");
             self.sessions.remove(&pid);
         }
+    }
+
+    /// Once a tick and never inside [`dispatch`](Self::dispatch): leaving a world sends
+    /// messages while the player is half out of it, before their result has gone.
+    fn end_finished_watches(&mut self) {
+        let over = self.run_watchers.close_finished(|pid| {
+            self.sessions.get(pid).map(|s| s.world.is_some())
+        });
+        self.dispatch(over);
     }
 
     // --- event handling -----------------------------------------------------
@@ -7565,6 +7607,7 @@ impl GameState {
                     let _ = self.db_writes.send(DbWrite::BurnEphemeral(player_id.clone()));
                 }
                 self.remove_from_instance(&player_id);
+                self.run_watchers.forget(&player_id);
                 self.sessions.remove(&player_id);
                 self.order.retain(|p| p != &player_id);
                 self.pending_gear_load.retain(|p| p != &player_id);
@@ -7582,6 +7625,12 @@ impl GameState {
                 if raw.msg_type == wr::EnterMaze::TYPE {
                     self.flush_pending_materials(&player_id).await;
                     self.ensure_starter_gear_for(&player_id).await;
+                }
+                if raw.msg_type == wl::Start::TYPE {
+                    for pid in self.lobby_players(&player_id) {
+                        self.flush_pending_materials(&pid).await;
+                        self.ensure_starter_gear_for(&pid).await;
+                    }
                 }
                 self.handle_client(&player_id, raw)
             }
@@ -7850,6 +7899,7 @@ impl GameState {
             wl::Create::TYPE => self.handle_lobby_create(player_id, raw),
             wl::Join::TYPE => self.handle_lobby_join(player_id, raw),
             wl::Ready::TYPE => self.handle_lobby_ready(player_id, raw),
+            wl::Watch::TYPE => self.handle_lobby_watch(player_id, raw),
             wl::Leave::TYPE => self.handle_lobby_leave(player_id, raw.seq),
             wl::Start::TYPE => self.handle_lobby_start(player_id, raw.seq),
             wl::Invite::TYPE => self.handle_lobby_invite(player_id, raw),
@@ -8044,6 +8094,9 @@ impl GameState {
                 };
                 self.apply_world_effects(eff);
                 out
+            }
+            wr::StopWatching::TYPE if self.run_watchers.is_watching(player_id) => {
+                self.run_watchers.stop(player_id, "stopped").into_iter().collect()
             }
             wr::StopWatching::TYPE => {
                 let (out, eff) = match self.world_of_mut(player_id) {
@@ -8617,10 +8670,11 @@ impl GameState {
             //
             // See `emit_now` for why these reach the socket at all: this call blocks the
             // loop for seconds, so its lines cannot travel as ordinary `Outgoing`.
+            let audience = self.run_watchers.with_watchers(&party_ids);
             let sessions = &mut self.sessions;
             let mut say = |msg: wr::Generating| {
                 if let Ok(p) = serde_json::to_string(&msg) {
-                    emit_now(sessions, &party_ids, wr::Generating::TYPE, &p);
+                    emit_now(sessions, &audience, wr::Generating::TYPE, &p);
                 }
             };
             let arena = match &restored {
@@ -9377,6 +9431,16 @@ impl GameState {
 
     // --- co-op lobby --------------------------------------------------------
 
+    /// Everyone who would dive if `host` started their lobby now.
+    fn lobby_players(&self, host: &str) -> Vec<String> {
+        self.player_lobby
+            .get(host)
+            .and_then(|code| self.lobbies.get(code))
+            .filter(|l| l.host == host)
+            .map(|l| l.members.iter().filter(|m| !m.watching).map(|m| m.player_id.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// Broadcast a lobby's authoritative state to all its members.
     fn broadcast_lobby(&self, code: &str) -> Vec<Outgoing> {
         let Some(lobby) = self.lobbies.get(code) else {
@@ -9391,6 +9455,7 @@ impl GameState {
                 party: m.party.clone(),
                 ready: m.ready,
                 place: self.place_of(&m.player_id),
+                watching: m.watching,
             })
             .collect();
         let msg = wl::State {
@@ -9410,10 +9475,11 @@ impl GameState {
             .collect()
     }
 
-    /// A member's party choice, normalized to party size (or the default mix).
-    fn lobby_party(&self, party: Option<Vec<CharacterClass>>) -> Vec<CharacterClass> {
+    /// A member's party choice, normalized to party size (or the default mix) and held to
+    /// what their account has earned, the way a solo dive's is.
+    fn lobby_party(&self, player_id: &str, party: Option<Vec<CharacterClass>>) -> Vec<CharacterClass> {
         let size = self.balance.battle.party_size_per_player.max(1);
-        match party {
+        let party = match party {
             Some(mut p) if !p.is_empty() => {
                 p.truncate(size);
                 while p.len() < size {
@@ -9422,6 +9488,10 @@ impl GameState {
                 p
             }
             _ => party_composition(CharacterClass::Explorer, size),
+        };
+        match self.sessions.get(player_id).and_then(|s| s.unlocks.as_deref()) {
+            Some(owned) if !testing_delve() => clamp_party_to_unlocks(party, owned),
+            _ => party,
         }
     }
 
@@ -9440,7 +9510,7 @@ impl GameState {
         let seed = req.as_ref().and_then(|c| c.seed);
         let dungeon_mode = req.as_ref().is_some_and(|c| c.dungeon_mode);
         let delve = req.as_ref().and_then(|c| c.delve.clone());
-        let party = self.lobby_party(req.and_then(|c| c.party));
+        let party = self.lobby_party(player_id, req.and_then(|c| c.party));
         // A short, unique join code.
         let mut code = new_lobby_code();
         while self.lobbies.contains_key(&code) {
@@ -9483,7 +9553,7 @@ impl GameState {
             }
         };
         let code = req.code.trim().to_uppercase();
-        let member = self.new_member(player_id, self.lobby_party(req.party));
+        let member = self.new_member(player_id, self.lobby_party(player_id, req.party));
         let Some(lobby) = self.lobbies.get_mut(&code) else {
             return vec![error(player_id, ErrorCode::NotFound, "There is no group with that code.", Some(seq))];
         };
@@ -9495,12 +9565,36 @@ impl GameState {
                 Some(seq),
             )];
         }
-        if lobby.members.len() >= meld_proto::limits::PARTY_MAX {
+        if lobby.is_full(false) {
             return vec![error(player_id, ErrorCode::InvalidState, "That group is full.", Some(seq))];
         }
         lobby.members.push(member);
         self.player_lobby.insert(player_id.to_string(), code.clone());
         let mut out = self.settle_invites(&code, player_id);
+        out.extend(self.broadcast_lobby(&code));
+        out
+    }
+
+    fn handle_lobby_watch(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
+        let seq = Some(raw.seq);
+        let Ok(wl::Watch { watching }) = serde_json::from_value(raw.payload) else {
+            return vec![error(player_id, ErrorCode::ValidationError, "bad watch", seq)];
+        };
+        let Some(code) = self.player_lobby.get(player_id).cloned() else {
+            return vec![error(player_id, ErrorCode::InvalidState, "You're not in a group.", seq)];
+        };
+        if let Some(lobby) = self.lobbies.get_mut(&code) {
+            let full = lobby.is_full(watching);
+            if let Some(m) = lobby.members.iter_mut().find(|m| m.player_id == player_id && m.watching != watching) {
+                if full {
+                    let why = if watching { "Enough people are watching." } else { "Every place is taken." };
+                    return vec![error(player_id, ErrorCode::InvalidState, why, seq)];
+                }
+                m.watching = watching;
+                m.ready = false;
+            }
+        }
+        let mut out = if watching { Vec::new() } else { self.settle_invites(&code, player_id) };
         out.extend(self.broadcast_lobby(&code));
         out
     }
@@ -9514,10 +9608,10 @@ impl GameState {
         if ready && self.in_instance(player_id) {
             return vec![error(player_id, ErrorCode::InvalidState, "Finish your run first.", Some(raw.seq))];
         }
-        let party = req.and_then(|r| r.party).map(|p| self.lobby_party(Some(p)));
+        let party = req.and_then(|r| r.party).map(|p| self.lobby_party(player_id, Some(p)));
         if let Some(lobby) = self.lobbies.get_mut(&code) {
             if let Some(m) = lobby.members.iter_mut().find(|m| m.player_id == player_id) {
-                m.ready = ready;
+                m.ready = ready && !m.watching;
                 if let Some(party) = party {
                     m.party = party;
                 }
@@ -9604,7 +9698,12 @@ impl GameState {
         // Somebody who is offline is left behind rather than waited for: their seat is
         // theirs when they come back, and the leader can free it.
         let online = |m: &&LobbyMember| self.sessions.contains_key(&m.player_id);
-        if !lobby.members.iter().filter(online).all(|m| m.ready) {
+        let (watching, playing): (Vec<&LobbyMember>, Vec<&LobbyMember>) =
+            lobby.members.iter().filter(online).partition(|m| m.watching);
+        if playing.is_empty() {
+            return vec![error(player_id, ErrorCode::InvalidState, "Someone has to play.", Some(seq))];
+        }
+        if !playing.iter().all(|m| m.ready) {
             return vec![error(
                 player_id,
                 ErrorCode::InvalidState,
@@ -9612,12 +9711,11 @@ impl GameState {
                 Some(seq),
             )];
         }
-        let members: Vec<(String, Vec<CharacterClass>)> = lobby
-            .members
+        let members: Vec<(String, Vec<CharacterClass>)> = playing
             .iter()
-            .filter(online)
-            .map(|m| (m.player_id.clone(), m.party.clone()))
+            .map(|m| (m.player_id.clone(), self.lobby_party(&m.player_id, Some(m.party.clone()))))
             .collect();
+        let watchers: Vec<String> = watching.iter().map(|m| m.player_id.clone()).collect();
         for (pid, party) in &members {
             if let Some(s) = self.sessions.get_mut(pid) {
                 s.character_class = party.first().copied().unwrap_or(CharacterClass::Explorer);
@@ -9628,21 +9726,27 @@ impl GameState {
         let dungeon_mode = lobby.dungeon_mode;
         let delve = self.group_delve(lobby);
         let ids: Vec<String> = members.into_iter().map(|(pid, _)| pid).collect();
+        let lead = if watchers.iter().any(|w| w == player_id) { ids[0].clone() } else { player_id.to_string() };
+        let lead_name = self.sessions.get(&lead).map(|s| s.username.clone()).unwrap_or_default();
+        // Somebody may still be shown the run of a player who has left the group.
+        let mut out: Vec<Outgoing> =
+            ids.iter().chain(&watchers).filter_map(|p| self.run_watchers.stop(p, "stopped")).collect();
+        out.extend(watchers.iter().map(|w| self.run_watchers.start(w, &lead, &lead_name)));
         // Co-op dives are always the normal randomized run (the tutorial is a solo,
         // first-load onboarding — never the shared lobby path).
         // A co-op dive departs from the INITIATOR's deepest hub — the lobby leader is the
         // one whose record the run is scoped to, and `form_run` clamps it anyway.
-        let mut out = self.form_run(Dive {
+        out.extend(self.form_run(Dive {
+            client_seq: (lead == player_id).then_some(seq),
             party: ids,
-            initiator: player_id.to_string(),
-            client_seq: Some(seq),
+            initiator: lead,
             tutorial: false,
             hub: None,
             seed,
             admitting: false,
             dungeon_mode,
             delve,
-        });
+        }));
         out.extend(self.group_set_out(&code));
         out
     }
@@ -18822,6 +18926,200 @@ mod sharding_tests {
         let w = &g.worlds["777"];
         assert!(w.run.runs.iter().any(|r| r.player_id == ids[0]));
         assert!(w.run.runs.iter().any(|r| r.player_id == ids[1]));
+    }
+
+    fn ask(seq: u32, msg_type: &str, payload: serde_json::Value) -> RawEnvelope {
+        RawEnvelope { msg_type: msg_type.to_string(), seq, ts: 0, payload }
+    }
+
+    fn a_lobby(g: &mut GameState, ids: &[String], party: serde_json::Value) {
+        g.handle_client(&ids[0], ask(1, wl::Create::TYPE, serde_json::json!({ "dungeon_mode": true, "party": party })));
+        let code = g.player_lobby[&ids[0]].clone();
+        for pid in &ids[1..] {
+            g.handle_client(pid, ask(1, wl::Join::TYPE, serde_json::json!({ "code": code, "party": party })));
+        }
+    }
+
+    fn types(rx: &mut mpsc::Receiver<String>) -> Vec<(String, serde_json::Value)> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap())
+            .map(|v| (v["type"].as_str().unwrap().to_string(), v["payload"].clone()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_lobby_only_brings_the_heroes_an_account_has_earned() {
+        let (mut g, _rx, ids) = router(2).await;
+        for pid in &ids {
+            g.sessions.get_mut(pid).unwrap().unlocks = Some(Vec::new());
+        }
+        a_lobby(&mut g, &ids, serde_json::json!(["psyker", "resonant"]));
+        for pid in &ids {
+            g.handle_client(pid, ask(2, wl::Ready::TYPE, serde_json::json!({ "ready": true })));
+        }
+        g.handle_client(&ids[0], ask(3, wl::Start::TYPE, serde_json::json!({})));
+        for pid in &ids {
+            assert_eq!(g.world_of(pid).unwrap().party_classes[pid], vec![CharacterClass::Explorer]);
+        }
+    }
+
+    /// AX-8: a watcher brings no heroes, holds nobody up, and sees the run as the player
+    /// does until it is over.
+    #[tokio::test]
+    async fn partners_see_each_others_name_and_leading_class() {
+        let (mut g, _rx, ids) = router(2).await;
+        a_lobby(&mut g, &ids, serde_json::json!(["explorer"]));
+        for pid in &ids {
+            g.handle_client(pid, ask(2, wl::Ready::TYPE, serde_json::json!({ "ready": true })));
+        }
+        g.handle_client(&ids[0], ask(3, wl::Start::TYPE, serde_json::json!({})));
+        let w = g.world_of_mut(&ids[1]).unwrap();
+        w.party_classes.insert(ids[1].clone(), vec![CharacterClass::PhoenixGuard, CharacterClass::Psyker]);
+        w.hero_hp.insert(ids[1].clone(), vec![50, 30]);
+        let (key, floor) = w.dungeon_of(&ids[0]).expect("a dungeon-mode lobby starts in its delve");
+        let partner = |w: &WorldActor| {
+            let row = w.dungeon_view(&ids[0], key, floor, 0).entities.into_iter().find(|e| e.entity_id == ids[1]).unwrap();
+            assert_eq!(row.avatar_state.as_deref(), Some("active"), "bots and tools read this whole");
+            row
+        };
+        let before = partner(w);
+        assert_eq!((before.player_name.as_deref(), before.player_class.as_deref()), (Some("p1"), Some("phoenix_guard")));
+        w.hero_hp.insert(ids[1].clone(), vec![0, 30]);
+        let after = partner(w);
+        assert_eq!(after.player_class.as_deref(), Some("psyker"), "a fallen leader still walks in front");
+        assert_ne!(snapshot_stamp(&before), snapshot_stamp(&after), "a delta would never say so");
+
+        // The open world's rows are built apart from a delve's.
+        for pid in &ids {
+            w.location.remove(pid);
+        }
+        let out = w.snapshot_msgs();
+        let world = out.iter().find(|m| m.player_id == ids[0] && m.msg_type == wm::Snapshot::TYPE).unwrap();
+        let rows = serde_json::to_value(&world.payload).unwrap();
+        let row = rows["entities"].as_array().unwrap().iter().find(|e| e["entity_id"] == ids[1].as_str()).unwrap().clone();
+        assert_eq!((row["player_name"].as_str(), row["player_class"].as_str()), (Some("p1"), Some("psyker")));
+    }
+
+    #[tokio::test]
+    async fn a_lobby_member_can_watch_the_whole_run() {
+        let (mut g, mut rx, ids) = router(2).await;
+        a_lobby(&mut g, &ids, serde_json::json!(["explorer"]));
+        let out = g.handle_client(&ids[0], ask(2, wl::Start::TYPE, serde_json::json!({})));
+        assert_eq!(out[0].msg_type, ws::Error::TYPE, "nobody was ready");
+        g.handle_client(&ids[0], ask(3, wl::Watch::TYPE, serde_json::json!({ "watching": true })));
+        g.handle_client(&ids[1], ask(2, wl::Ready::TYPE, serde_json::json!({ "ready": true })));
+
+        let out = g.handle_client(&ids[0], ask(4, wl::Start::TYPE, serde_json::json!({})));
+        g.dispatch(out);
+        assert!(!g.in_instance(&ids[0]), "the watcher was put in the run");
+        assert!(g.in_instance(&ids[1]));
+        let seen = types(&mut rx[0]);
+        assert_eq!(seen.iter().find(|(t, _)| t == wr::Watching::TYPE).unwrap().1["player_id"], ids[1].as_str());
+        let begins = |v: &[(String, serde_json::Value)]| v.iter().filter(|(t, _)| t == wr::Started::TYPE).count();
+        assert_eq!(begins(&seen), 1, "{:?}", seen.iter().map(|(t, _)| t).collect::<Vec<_>>());
+        assert_eq!(begins(&types(&mut rx[1])), 1);
+
+        let said = g.handle_client(&ids[1], ask(3, "chat.say", serde_json::json!({ "text": "this way" })));
+        g.dispatch(said);
+        assert!(types(&mut rx[0]).iter().any(|(t, l)| t == "chat.line" && l["text"] == "this way"));
+
+        let snaps = g.world_of_mut(&ids[1]).unwrap().snapshot_msgs();
+        g.dispatch(snaps);
+        assert!(types(&mut rx[0]).iter().any(|(t, _)| t == wm::Snapshot::TYPE), "the watcher sees no world");
+
+        g.end_finished_watches();
+        g.release_from_run(&ids[1]);
+        g.dispatch(vec![Outgoing { msg_type: wr::MemberResult::TYPE, ..out_msg(&ids[1], &wl::Closed { kicked: false }) }]);
+        g.end_finished_watches();
+        let last = types(&mut rx[0]);
+        assert_eq!(last.last().unwrap().0, wr::WatchingEnded::TYPE);
+        assert_eq!(last.last().unwrap().1["reason"], "finished");
+        assert!(last.iter().any(|(t, _)| t == wr::MemberResult::TYPE), "the watcher never learned how it ended");
+    }
+
+    #[tokio::test]
+    async fn a_watcher_is_told_when_the_player_drops_and_can_leave_early() {
+        let (mut g, mut rx, ids) = router(3).await;
+        a_lobby(&mut g, &ids, serde_json::json!(["explorer"]));
+        for pid in &ids[1..] {
+            g.handle_client(pid, ask(2, wl::Watch::TYPE, serde_json::json!({ "watching": true })));
+        }
+        g.handle_client(&ids[0], ask(2, wl::Ready::TYPE, serde_json::json!({ "ready": true })));
+        let out = g.handle_client(&ids[0], ask(3, wl::Start::TYPE, serde_json::json!({})));
+        g.dispatch(out);
+        let out = g.handle_client(&ids[1], ask(3, wr::StopWatching::TYPE, serde_json::json!({})));
+        g.dispatch(out);
+        assert_eq!(types(&mut rx[1]).last().unwrap().1["reason"], "stopped");
+
+        let out = g.handle_event(ServerEvent::Disconnected { player_id: ids[0].clone() }).await;
+        g.dispatch(out);
+        g.end_finished_watches();
+        assert_eq!(types(&mut rx[2]).last().unwrap().1["reason"], "left");
+        let after = types(&mut rx[1]);
+        assert!(after.iter().all(|(t, _)| t.starts_with("lobby.")), "still being shown the run: {after:?}");
+    }
+
+    #[tokio::test]
+    async fn a_watcher_keeps_their_seat_and_can_watch_the_next_run_too() {
+        let (mut g, mut rx, ids) = router(2).await;
+        a_lobby(&mut g, &ids, serde_json::json!(["explorer"]));
+        g.handle_client(&ids[0], ask(2, wl::Watch::TYPE, serde_json::json!({ "watching": true })));
+        for run in 0..2 {
+            let seq = 3 + run * 2;
+            g.handle_client(&ids[1], ask(seq, wl::Ready::TYPE, serde_json::json!({ "ready": true })));
+            let out = g.handle_client(&ids[0], ask(seq, wl::Start::TYPE, serde_json::json!({})));
+            g.dispatch(out);
+            assert!(g.in_instance(&ids[1]), "run {run} did not start");
+            let lobby = &g.lobbies[&g.player_lobby[&ids[0]]];
+            assert!(lobby.members.iter().all(|m| !m.ready), "everybody readies up afresh");
+            assert!(types(&mut rx[0]).iter().any(|(t, _)| t == wr::Watching::TYPE));
+            g.end_finished_watches();
+            g.release_from_run(&ids[1]);
+            g.end_finished_watches();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_watcher_takes_no_players_seat_and_does_not_choose_the_delve() {
+        let (mut g, _rx, ids) = router(5).await;
+        a_lobby(&mut g, &ids[..4], serde_json::json!(["explorer"]));
+        let code = g.player_lobby[&ids[0]].clone();
+        let join = |seq| ask(seq, wl::Join::TYPE, serde_json::json!({ "code": code }));
+        assert_eq!(g.handle_client(&ids[4], join(1))[0].msg_type, ws::Error::TYPE, "a fifth player got in");
+        g.handle_client(&ids[3], ask(2, wl::Watch::TYPE, serde_json::json!({ "watching": true })));
+        g.handle_client(&ids[4], join(2));
+        assert_eq!(g.lobbies[&code].members.len(), 5);
+
+        let done: Vec<String> = meld_proto::delves::FIRST_DELVE_EARNS.iter().map(|k| k.to_string()).collect();
+        for pid in &ids {
+            g.sessions.get_mut(pid).unwrap().unlocks = Some(done.clone());
+        }
+        g.sessions.get_mut(&ids[3]).unwrap().unlocks = Some(Vec::new());
+        assert_ne!(g.group_delve(&g.lobbies[&code]).as_deref(), Some(meld_proto::delves::FIRST));
+    }
+
+    #[tokio::test]
+    async fn a_watcher_put_out_of_the_group_stops_seeing_its_run() {
+        let (mut g, mut rx, ids) = router(2).await;
+        a_lobby(&mut g, &ids, serde_json::json!(["explorer"]));
+        g.handle_client(&ids[1], ask(2, wl::Watch::TYPE, serde_json::json!({ "watching": true })));
+        g.handle_client(&ids[0], ask(2, wl::Ready::TYPE, serde_json::json!({ "ready": true })));
+        let out = g.handle_client(&ids[0], ask(3, wl::Start::TYPE, serde_json::json!({})));
+        g.dispatch(out);
+        let out = g.handle_client(&ids[0], ask(4, wl::Kick::TYPE, serde_json::json!({ "player_id": ids[1] })));
+        g.dispatch(out);
+        assert!(types(&mut rx[1]).iter().any(|(t, _)| t == wr::WatchingEnded::TYPE));
+        assert!(!g.run_watchers.is_watching(&ids[1]) && g.in_instance(&ids[0]));
+    }
+
+    #[tokio::test]
+    async fn a_lobby_of_watchers_has_nobody_to_watch() {
+        let (mut g, _rx, ids) = router(1).await;
+        a_lobby(&mut g, &ids, serde_json::json!(["explorer"]));
+        g.handle_client(&ids[0], ask(2, wl::Watch::TYPE, serde_json::json!({ "watching": true })));
+        let out = g.handle_client(&ids[0], ask(3, wl::Start::TYPE, serde_json::json!({})));
+        assert_eq!(out[0].msg_type, ws::Error::TYPE);
+        assert!(g.lobbies.len() == 1 && !g.in_instance(&ids[0]));
     }
 
     /// DG-12: a co-op lobby created for dungeon mode takes its whole group down ONE delve

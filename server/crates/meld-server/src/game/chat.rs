@@ -97,8 +97,9 @@ impl GameState {
     }
 
     /// The people a player is among: everybody in town, or in the same delve of the same
-    /// world, or out in the open in it.
+    /// world, or out in the open in it. Somebody watching a run is where the player they watch is.
     fn whereabouts(&self, player_id: &str) -> (Option<&str>, Option<u64>) {
+        let player_id = self.run_watchers.watched_by(player_id).unwrap_or(player_id);
         let world = self.sessions.get(player_id).and_then(|s| s.world.as_deref());
         (world, self.world_of(player_id).and_then(|w| w.dungeon_of(player_id)).map(|(key, _)| key))
     }
@@ -203,6 +204,18 @@ mod tests {
         assert_eq!(heard(&mut g, &ids[0], json!({ "text": "hi" })), ids[..2]);
         assert_eq!(heard(&mut g, &ids[2], json!({ "text": "hi" })), ids[2..3]);
         assert_eq!(heard(&mut g, &ids[3], json!({ "text": "hi" })), ids[3..]);
+    }
+
+    #[tokio::test]
+    async fn somebody_watching_a_run_talks_with_the_people_in_it() {
+        let (mut g, _rx, ids) = router(3).await;
+        g.dive_as(vec![ids[0].clone()], &ids[0], false, Some(41));
+        let _ = g.run_watchers.start(&ids[1], &ids[0], "p0");
+        assert_eq!(heard(&mut g, &ids[0], json!({ "text": "hi" })), ids[..2]);
+        assert_eq!(heard(&mut g, &ids[1], json!({ "text": "hi" })), ids[..2]);
+        assert_eq!(heard(&mut g, &ids[2], json!({ "text": "hi" })), ids[2..]);
+        g.sessions.get_mut(&ids[1]).unwrap().chat.blocked.push("p0".into());
+        assert_eq!(heard(&mut g, &ids[0], json!({ "text": "hi" })), ids[..1]);
     }
 
     #[tokio::test]
