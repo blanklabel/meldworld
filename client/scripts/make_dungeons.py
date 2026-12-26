@@ -524,27 +524,28 @@ THEMES = [forest, desert, ashfall, tundra, mire, amber_wood, seized_engine, nest
 
 
 def make(job):
-    name, wav = job
-    x = globals()[name]()
+    play, kind, wav = job
+    name = f"{kind}_{play.__name__}"
+    x = play()
     if wav:
-        write(os.path.join(wav, f"dungeon_{name}.wav"), x)
+        write(os.path.join(wav, f"{name}.wav"), x)
         return f"{name}: {x.shape[1] / RATE:.2f}s"
     data = vorbis.encode(x, RATE, block=2048, quality=0.6, loop=True)
-    with open(os.path.join(os.path.dirname(SFX), f"music/dungeon_{name}.ogg"), "wb") as f:
+    with open(os.path.join(os.path.dirname(SFX), f"music/{name}.ogg"), "wb") as f:
         f.write(data)
     return f"{name}: {x.shape[1] / RATE:.2f}s, {len(data) // 1024} KB"
 
 
-def main():
+def main(themes, kind):
     args = sys.argv[1:]
     wav = args.pop(args.index("--wav") + 1) if "--wav" in args else None
     if wav:
         os.makedirs(wav, exist_ok=True)
-    names = [a for a in args if a != "--wav"] or [t.__name__ for t in THEMES]
+    names = [a for a in args if a != "--wav"]
     with ProcessPoolExecutor(5) as pool:
-        for line in pool.map(make, [(n, wav) for n in names]):
+        for line in pool.map(make, [(t, kind, wav) for t in themes if not names or t.__name__ in names]):
             print(line, flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    main(THEMES, "dungeon")
