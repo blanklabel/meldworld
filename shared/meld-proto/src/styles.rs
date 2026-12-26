@@ -39,6 +39,10 @@ pub const FIRST: &str = "timber";
 pub const STYLES: &[StyleDef] = &[
     StyleDef { key: FIRST, name: "Timber and Brass", unlock: None },
     StyleDef { key: "drowned_temple", name: "Drowned Temple", unlock: Some("style_drowned_temple") },
+    StyleDef { key: "overgrown_ruin", name: "Overgrown Ruin", unlock: Some("style_overgrown_ruin") },
+    StyleDef { key: "buried_tomb", name: "Buried Tomb", unlock: Some("style_buried_tomb") },
+    StyleDef { key: "ice_cave", name: "Ice Cave", unlock: Some("style_ice_cave") },
+    StyleDef { key: "lava_cave", name: "Lava Cave", unlock: Some("style_lava_cave") },
 ];
 
 pub fn style(key: &str) -> Option<&'static StyleDef> {

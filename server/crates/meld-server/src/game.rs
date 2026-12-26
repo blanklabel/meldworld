@@ -5106,10 +5106,14 @@ impl WorldActor {
         d.boss.is_some() && self.dungeons.get(&d.key).is_some_and(|dj| dj.def().last_stand(d.floor))
     }
 
-    /// AD-6: put floor `floor` of delve `key`, just finished by `pid`, up for the boards.
-    /// It stands from here on, whatever becomes of the run.
+    /// AD-6: put floor `floor` of delve `key`, just finished by `pid`, up for the boards, and
+    /// earn them its look (UX-34). It stands from here on, whatever becomes of the run.
     fn post_delve_floor(&mut self, pid: &str, key: u64, floor: usize) {
         let Some(d) = self.dungeons.get(&key) else { return };
+        self.pending_effects.push(WorldEffect::Milestone {
+            player_id: pid.to_string(),
+            milestone: meld_proto::unlocks::Milestone::FloorBeatenIn { look: look_on_wire(d.def(), floor, d.descent_seed) },
+        });
         if !meld_proto::delves::DELVES.iter().any(|delve| delve.key == d.name()) {
             return;
         }
@@ -22292,6 +22296,10 @@ mod delve_tests {
                     let mut floors = bosses.map(|p| p.floor);
                     floors.any(|f| (0..64).any(|seed| look_on_wire(d, f, seed) == look))
                 }),
+                Trigger::FloorBeatenIn { look } => defs.iter().any(|d| {
+                    let mut floors = (0..d.grids.len()).filter(|f| d.last_level(*f) == *f && d.way_on(*f).next().is_some());
+                    floors.any(|f| (0..64).any(|seed| look_on_wire(d, f, seed) == look))
+                }),
             };
             assert!(earned, "{} cannot be earned in dungeon mode", u.key);
         }
@@ -22681,6 +22689,33 @@ grid = """
         let _ = w.exit_dungeon("p1", key);
         let banked = w.harvest_extractions(now_ms()).pop().expect("banked");
         assert_eq!(banked.delve_facts, vec![HuntFact::DelveExtracted(mark(0, 0))]);
+    }
+
+    /// UX-34: beating a floor earns the look it is built as, once, and walking back out of the
+    /// door in earns none.
+    #[test]
+    fn beating_a_floor_earns_its_look() {
+        use meld_proto::unlocks::Milestone::FloorBeatenIn;
+        let looks = |w: &mut WorldActor| -> Vec<&'static str> {
+            let effects = std::mem::take(&mut w.pending_effects);
+            effects
+                .into_iter()
+                .filter_map(|e| match e {
+                    WorldEffect::Milestone { milestone: FloorBeatenIn { look }, .. } => Some(look),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (mut w, key) = inside_two("");
+        let stair = stair_down(&w, key, 0);
+        step_onto(&mut w, "p1", key, 0, stair);
+        let earned = looks(&mut w);
+        assert!(earned.len() == 1 && ["overgrown_ruin", "drowned_temple"].contains(&earned[0]), "{earned:?}");
+        step_onto(&mut w, "p1", key, 0, stair);
+        assert!(looks(&mut w).is_empty());
+        let (mut w, key) = inside_two("");
+        let _ = w.exit_dungeon("p1", key);
+        assert!(looks(&mut w).is_empty());
     }
 
     /// Each co-op player is credited for the floors they walked past and the home they

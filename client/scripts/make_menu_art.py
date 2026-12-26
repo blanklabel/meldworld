@@ -6,56 +6,26 @@
 Writes `assets/ui/<skin>.png` (nine-slice frames, `glass::Skin`), `assets/ui/items.png` (a sheet of
 24-pixel pictures) and `assets/ui/items.txt` (whose picture each cell is, in order). A style a
 player can earn (`meld_proto::styles`) has its own frames in `assets/ui/<style>/`, and every style
-has `sample.png`: its wheel and its rings, small, for the menu's Look page.
+has `sample.png`: its wheel and its rings, small, for the menu's Look page. Those styles are in
+`menu_looks.py`.
 """
 import math
 import pathlib
 import random
-import struct
-import zlib
+import sys
+
+sys.dont_write_bytecode = True
+from menu_looks import LOOKS
+from menu_paint import BONE, CORK, GLASS, GOLD, HAFT, HIDE, INK, LEAF, N, STEEL, Pic, blank, boxed, mix, order, ramp, ring, sample, save
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "crates/meld-client/assets/ui"
-N, ACROSS = 24, 12
-
-
-def save(path, rows):
-    raw = bytearray()
-    for row in rows:
-        raw.append(0)
-        for c in row:
-            raw += bytes([*c, 255][:4]) if c else b"\0\0\0\0"
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-    head = struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 6, 0, 0, 0)
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
-
-
-def mix(a, b, t):
-    return tuple(max(0, min(255, round(x + (y - x) * t))) for x, y in zip(a, b))
-
-
-def ramp(c):
-    """Five tones: shadows lean violet and lights lean yellow, like the sprites."""
-    return [mix(c, (24, 12, 34), 0.72), mix(c, (34, 18, 44), 0.42), c, mix(c, (255, 236, 190), 0.34), mix(c, (255, 250, 228), 0.70)]
+ACROSS = 12
 
 
 # ------------------------------------------------------------------ frames --
-INK = (20, 13, 18)
 WOOD = [(48, 31, 28), (74, 49, 37), (100, 68, 46), (128, 90, 58), (158, 116, 74)]
 BRASS = [(74, 48, 28), (124, 84, 40), (176, 128, 60), (222, 176, 96), (252, 226, 158)]
 DARK = (37, 27, 33)
-
-
-def blank(w, h, c=None):
-    return [[c] * w for _ in range(h)]
-
-
-def ring(px, i, tl, br):
-    w, h = len(px[0]), len(px)
-    for x in range(i, w - i):
-        px[i][x], px[h - 1 - i][x] = tl, br
-    for y in range(i + 1, h - 1 - i):
-        px[y][i], px[y][w - 1 - i] = tl, br
 
 
 def frame():
@@ -88,22 +58,6 @@ def frame():
                 px[Y][X] = INK if edge else lit
         X, Y = (w - 1 - 4 if cx else 3), (w - 1 - 4 if cy else 3)
         px[Y][X], px[Y][X + 1], px[Y + 1][X], px[Y + 1][X + 1] = BRASS[4], BRASS[3], BRASS[3], BRASS[0]
-    return px
-
-
-def boxed(w, fill, rings, noise=0.0, seed=1, cut=1):
-    r = random.Random(seed)
-    px = blank(w, w, fill)
-    if noise:
-        for y in range(w):
-            for x in range(w):
-                px[y][x] = mix(fill, r.choice([(0, 0, 0), (255, 236, 200)]), r.random() * noise)
-    for i, (tl, br) in enumerate(rings):
-        ring(px, i, tl, br)
-    for i in range(cut):
-        for j in range(cut - i):
-            for y, x in [(i, j), (i, w - 1 - j), (w - 1 - i, j), (w - 1 - i, w - 1 - j)]:
-                px[y][x] = None
     return px
 
 
@@ -141,186 +95,7 @@ SKINS = {
 }
 
 
-STONE = [(17, 34, 44), (28, 54, 65), (43, 80, 90), (66, 112, 118), (108, 156, 154)]
-GREEN = [(16, 58, 58), (32, 98, 90), (62, 148, 128), (120, 202, 170), (208, 246, 220)]
-DEEP = (17, 30, 42)
-
-
-def drowned_frame():
-    r = random.Random(11)
-    w = 48
-    px = blank(w, w, DEEP)
-    # Blocks ten rows high and twenty long, each course half a block along from the last. The
-    # middle twenty pixels are what repeats.
-    for y in range(w):
-        course, down = (y - 14) // 10, (y - 14) % 10
-        for x in range(w):
-            along = (x - 14 + 10 * (course % 2)) % 20
-            tone = 0.10 * (((course % 2) * 7 + (x - 14 + 10 * (course % 2)) // 20) % 2)
-            v = -0.42 if down == 0 or along == 0 else 0.13 if down == 1 or along == 1 else tone * 0.5
-            v += r.choice([0, 0, 0, 0.05, -0.07])
-            px[y][x] = mix(DEEP, (0, 4, 10) if v < 0 else (96, 158, 160), abs(v))
-    rims = [(INK, INK), (STONE[4], STONE[1]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[0], STONE[0]), (STONE[2], STONE[1]), (INK, INK), ((12, 22, 32), (34, 60, 70))]
-    for i, (tl, br) in enumerate(rims):
-        ring(px, i, tl, br)
-    wave = ["..ggg.....", ".g...g....", "g..g.g....", "g..ggg...g", "gg......gg", "dggggggggd"]
-    for a in range(10, w - 10):
-        for d, row in enumerate(wave):
-            c = {"g": GREEN[3], "d": GREEN[2]}.get(row[(a - 14) % 10])
-            if c:
-                low = mix(c, GREEN[1], 0.45)
-                px[2 + d][a], px[w - 3 - d][a], px[a][2 + d], px[a][w - 3 - d] = c, low, c, low
-    for cx in (0, 1):
-        for cy in (0, 1):
-            for y in range(13):
-                for x in range(13):
-                    d, a = math.hypot(x + 1, y + 1), math.degrees(math.atan2(y + 1, x + 1))
-                    if d > 13.2:
-                        continue
-                    X, Y = (w - 1 - x if cx else x), (w - 1 - y if cy else y)
-                    rib = (a / 15.0) % 1.0
-                    if d > 12.2 or x == 0 or y == 0:
-                        c = INK
-                    elif d > 11.0:
-                        c = GREEN[4] if not (cx or cy) else GREEN[3]
-                    elif d < 4.4:
-                        c = GREEN[3] if d < 3.2 else GREEN[1]
-                    else:
-                        c = GREEN[1] if rib < 0.34 else GREEN[3] if rib < 0.7 else GREEN[2]
-                    if cx and cy and c not in (INK,):
-                        c = mix(c, GREEN[0], 0.30)
-                    px[Y][X] = c
-    return px
-
-
-def drowned_paper():
-    r = random.Random(12)
-    w, base = 40, (198, 218, 200)
-    px = blank(w, w, base)
-    for y in range(w):
-        for x in range(w):
-            px[y][x] = mix(base, r.choice([(112, 150, 138), (238, 248, 232)]), r.choice([0, 0, 0, 0.05, 0.09]))
-    for i, k in enumerate([0.66, 0.36, 0.22, 0.12, 0.06]):
-        c = mix(base, (44, 104, 104), k)
-        ring(px, i, c, mix(c, (24, 66, 74), 0.18))
-    for i in range(3):
-        for j in range(3 - i):
-            for y, x in [(i, j), (i, w - 1 - j), (w - 1 - i, j), (w - 1 - i, w - 1 - j)]:
-                px[y][x] = None
-    return px
-
-
-STYLES = {
-    "drowned_temple": {
-        "frame": drowned_frame,
-        "plate": lambda: boxed(12, (14, 26, 36), [((7, 14, 22), (40, 68, 76)), ((11, 21, 30), (22, 38, 48))], 0.04, 2),
-        "button": lambda: boxed(14, STONE[1], [(INK, INK), (STONE[3], STONE[0]), (STONE[2], STONE[1])], 0.05, 3),
-        "button_on": lambda: boxed(14, (28, 104, 102), [(GREEN[4], GREEN[3]), (INK, INK), (GREEN[2], (16, 66, 70))], 0.05, 3),
-        "slot": lambda: boxed(14, (12, 23, 32), [(INK, INK), (STONE[3], STONE[2]), (STONE[1], STONE[1]), ((5, 10, 16), (28, 48, 56))], 0.05, 5),
-        "slot_on": lambda: boxed(14, (24, 78, 82), [(GREEN[4], GREEN[4]), (GREEN[3], GREEN[2]), (INK, INK), ((14, 52, 58), (48, 118, 114))], 0.05, 5),
-        "paper": drowned_paper,
-        "tag": lambda: boxed(8, (196, 226, 206), [((36, 82, 82), (36, 82, 82)), ((230, 248, 234), (146, 188, 172))]),
-        "sign": lambda: boxed(20, STONE[1], [(INK, INK), (GREEN[3], GREEN[1]), (INK, INK), (STONE[3], STONE[0]), (STONE[2], STONE[1])], 0.06, 7, 2),
-    },
-}
-
-
-def sample(board, trim, lit, vessel, scaled):
-    """A style's wheel and its ring, as its shaders draw them, from straight above."""
-    r = random.Random(3)
-    out = blank(80, 40)
-    hues = {2: (150, 52, 48)}
-    for y in range(40):
-        for x in range(40):
-            u, v = x - 19.5, y - 19.5
-            d, turn = math.hypot(u, v), (math.atan2(u, v) / math.tau + 1 + 1 / 12) % 1 * 6
-            slot, edge = int(turn), min(turn % 1, 1 - turn % 1) / 6 * math.tau * d
-            if 10 <= d < 19.5 and slot != 3 and edge > 0.7:
-                near = min(d - 10, 19.5 - d, edge - 0.7)
-                face = hues.get(slot, board[1] if int(d) % 4 else board[0])
-                out[y][x] = INK if near < 1 else (lit if slot in hues else trim) if near < 2 else mix(face, (0, 0, 0), r.random() * 0.16)
-            if 11 <= d < 18.5:
-                near, away = min(d - 11, 18.5 - d), abs(math.atan2(u, v)) / math.pi
-                pool = (52, 196, 96) if away < 0.66 else (28, 30, 44)
-                if scaled and near >= 2 and (int(d) + int(math.atan2(u, v) * 14 / 3 + 40)) % 2:
-                    pool = mix(pool, (0, 0, 0), 0.22)
-                light = 0.26 if u + v < -8 else 0
-                out[y][40 + x] = INK if near < 1 else mix(vessel, (255, 255, 255), light) if near < 2 else mix(pool, (255, 255, 255), light)
-    return out
-
-
-SAMPLES = {
-    "timber": lambda: sample((WOOD[0], WOOD[1]), BRASS[2], BRASS[4], (104, 100, 116), False),
-    "drowned_temple": lambda: sample((STONE[0], STONE[1]), GREEN[2], GREEN[4], GREEN[2], True),
-}
-
-
 # ------------------------------------------------------------------- items --
-class Pic:
-    def __init__(self):
-        self.px = blank(N, N)
-
-    def dot(self, x, y, c):
-        x, y = int(math.floor(x)), int(math.floor(y))
-        if 0 <= x < N and 0 <= y < N:
-            self.px[y][x] = c
-
-    def poly(self, pts, c, hard=0.0):
-        """A filled outline, lit from the top left."""
-        t = ramp(c) if isinstance(c, tuple) else c
-        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-        for y in range(N):
-            for x in range(N):
-                a, b, inside = x + 0.5, y + 0.5, False
-                for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
-                    if (ay > b) != (by > b) and a < (bx - ax) * (b - ay) / (by - ay) + ax:
-                        inside = not inside
-                if inside:
-                    k = ((a - x0) / max(1, x1 - x0) + (b - y0) / max(1, y1 - y0)) / 2 + hard
-                    self.px[y][x] = t[3] if k < 0.30 else t[2] if k < 0.68 else t[1]
-
-    def ball(self, cx, cy, rx, ry, c, shine=True):
-        t = ramp(c) if isinstance(c, tuple) else c
-        for y in range(N):
-            for x in range(N):
-                u, v = (x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry
-                if u * u + v * v <= 1:
-                    k = u * 0.55 + v * 0.75
-                    self.px[y][x] = t[1] if k > 0.42 else t[2] if k > -0.34 else t[3]
-        if shine:
-            self.dot(cx - rx * 0.4, cy - ry * 0.45, t[4])
-            self.dot(cx - rx * 0.4 + 1, cy - ry * 0.45, t[4])
-
-    def line(self, x0, y0, x1, y1, w, c):
-        n = math.hypot(x1 - x0, y1 - y0) or 1
-        dx, dy = (y1 - y0) / n * w / 2, -(x1 - x0) / n * w / 2
-        self.poly([(x0 + dx, y0 + dy), (x1 + dx, y1 + dy), (x1 - dx, y1 - dy), (x0 - dx, y0 - dy)], c)
-
-    def loop(self, cx, cy, r, w, c, a0=0, a1=360):
-        t = ramp(c)
-        for i in range(a0, a1, 4):
-            for k in range(int(w * 2)):
-                a, q = math.radians(i), r - k / 2
-                s = math.cos(a) * 0.5 + math.sin(a) * 0.8
-                self.dot(cx + math.cos(a) * q, cy + math.sin(a) * q, t[3] if s < -0.35 else t[1] if s > 0.45 else t[2])
-
-    def done(self):
-        out = [row[:] for row in self.px]
-        for y in range(N):
-            for x in range(N):
-                if self.px[y][x]:
-                    continue
-                near = [self.px[b][a] for a, b in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] if 0 <= a < N and 0 <= b < N and self.px[b][a]]
-                if near:
-                    out[y][x] = mix(near[0], (14, 8, 16), 0.82)
-        return out
-
-
-STEEL, HAFT, GOLD, HIDE, BONE = (150, 162, 184), (122, 80, 50), (222, 170, 72), (140, 92, 58), (222, 206, 170)
-GLASS, CORK, LEAF = (170, 206, 214), (158, 112, 70), (92, 156, 76)
-
-
 def flask(c):
     def d(p):
         p.poly([(10, 4), (14, 4), (14, 10), (10, 10)], GLASS)
@@ -736,21 +511,6 @@ def tick(p):
     p.line(10, 19, 21, 4, 3.4, (104, 196, 92))
 
 
-# The order wheel's five. Small on purpose: at three pixels a texel they are the wheel's own
-# grain. a..e are the order's colour dark to light (`battle_radial`'s `INTENT_*`).
-def order(c, rows, metal=GOLD):
-    tones = dict(zip("abcde", ramp(c))) | dict(zip("fgh", ramp(metal)[1:4])) | dict(zip("ij", ramp(HAFT)[1:3]))
-    tones |= dict(zip("kl", ramp(CORK)[2:4])) | dict(zip("uvw", (mix(GLASS, (20, 16, 30), 0.72), *ramp(GLASS)[2:4])))
-
-    def d(p):
-        x0, y0 = (N - max(map(len, rows))) // 2, (N - len(rows)) // 2
-        for y, row in enumerate(rows):
-            for x, t in enumerate(row):
-                if t != ".":
-                    p.dot(x0 + x, y0 + y, tones[t])
-    return d
-
-
 # Laid along its wedge, which runs down to the right.
 order_attack = order((255, 87, 71), [
     "eee.........",
@@ -824,75 +584,6 @@ order_flee = order((255, 184, 77), [
 ])
 
 
-BRONZE = (74, 164, 142)
-drowned_attack = order((255, 87, 71), [
-    "ee..ee......",
-    "edd..ed.....",
-    ".ddd..dd....",
-    "...dd..dc...",
-    "e...ddddc...",
-    "ed...ddc....",
-    ".dd.ddhg....",
-    "..dddchhg...",
-    "...ccc.ghg..",
-    "........ghg.",
-    ".........ghg",
-    "..........gf",
-], BRONZE)
-drowned_skill = order((107, 158, 255), [
-    "....eeeee....",
-    "..eeddddddc..",
-    ".edd.....dcc.",
-    ".ed..eee..cc.",
-    "ed..eddddc.cb",
-    "ed.ed...dc.cb",
-    "ed.ed.ed.c.cb",
-    "ed.ddc..cc.cb",
-    ".dc.dccccb.b.",
-    ".ddc.....bb..",
-    "..ddcccccb...",
-    "....ccbbb....",
-])
-drowned_item = order((82, 235, 133), [
-    "...hhhhgf...",
-    "....hggf....",
-    "..hh.hg.gg..",
-    ".h..hhgf..f.",
-    ".h.hhdcgf.f.",
-    "..hhedccgf..",
-    "..heeddccf..",
-    "..heddccbf..",
-    "...heddcf...",
-    "...hedccf...",
-    "....hdcf....",
-    ".....hf.....",
-    "....hhgf....",
-], BRONZE)
-drowned_defend = order((184, 209, 242), [
-    "...edcdc..",
-    ".edcedcdb.",
-    "edccedccdb",
-    "edccedccdb",
-    "edccedccdb",
-    "eedcedcdbb",
-    ".edcedcdb.",
-    "..edcdcb..",
-    "...edcb...",
-    ".hhhhhggf.",
-    "..hgggff..",
-], BRONZE)
-drowned_flee = order((255, 184, 77), [
-    ".....ee....",
-    "....eedd...",
-    "e..eeedddd.",
-    "dd.eddddade",
-    ".dddddddddd",
-    ".dcdddcddc.",
-    "dc.cccccc..",
-    "c...ccc....",
-    ".....cc....",
-])
-
 ITEMS = {
     "chits": coin, "town_portal": scroll, "inn_rest": inn, "insight_mote": book,
     "bloom_salve": jar((206, 88, 104)), "ichor_salve": jar((106, 142, 62)), "waking_salt": pile((232, 236, 244)),
@@ -917,8 +608,7 @@ ITEMS = {
     "ui_crown": crown, "ui_stairs": stairs, "ui_portal": portal, "ui_clock": glasspic, "ui_done": tick,
     "order_attack": order_attack, "order_skill": order_skill, "order_item": order_item, "order_defend": order_defend,
     "order_flee": order_flee,
-    "drowned_temple_attack": drowned_attack, "drowned_temple_skill": drowned_skill, "drowned_temple_item": drowned_item,
-    "drowned_temple_defend": drowned_defend, "drowned_temple_flee": drowned_flee,
+    **{f"{style}_{verb}": draw for style, look in LOOKS.items() for verb, draw in look["icons"].items()},
 }
 
 
@@ -926,13 +616,13 @@ def main():
     OUT.mkdir(exist_ok=True)
     for name, draw in SKINS.items():
         save(OUT / f"{name}.png", draw())
-    for style, skins in STYLES.items():
+    (OUT / "timber").mkdir(exist_ok=True)
+    save(OUT / "timber/sample.png", sample((WOOD[0], WOOD[1]), BRASS[2], BRASS[4], (104, 100, 116)))
+    for style, look in LOOKS.items():
         (OUT / style).mkdir(exist_ok=True)
-        for name, draw in skins.items():
+        for name, draw in look["skins"].items():
             save(OUT / style / f"{name}.png", draw())
-    for style, draw in SAMPLES.items():
-        (OUT / style).mkdir(exist_ok=True)
-        save(OUT / style / "sample.png", draw())
+        save(OUT / style / "sample.png", look["sample"]())
     down = -(-len(ITEMS) // ACROSS)
     sheet = blank(ACROSS * N, down * N)
     for i, draw in enumerate(ITEMS.values()):

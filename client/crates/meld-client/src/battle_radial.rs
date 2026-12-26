@@ -1174,7 +1174,7 @@ mod tests {
                                     Vec2::new(at(feet.y + up).xz().length() - RING_MAJOR, up).length() < RING_MINOR
                                 });
                                 if r < r_in + rim || r > r_out - rim || side < rim || behind_ring {
-                                    *out.entry(format!("{} parties={parties} high={high} x={x} z={z}", names[i])).or_insert(0) += 1;
+                                    *out.entry(format!("{} at {px} parties={parties} high={high} x={x} z={z}", names[i])).or_insert(0) += 1;
                                 }
                             }
                         }

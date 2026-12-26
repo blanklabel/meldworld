@@ -837,8 +837,7 @@ pub(crate) fn render_main_menu(
                             quest_column(col, &reads.7, bounties, place, wa);
                         }
                         MenuSection::Look => {
-                            let cursor = (depth == 1).then_some(menu.cursor);
-                            crate::wardrobe::look_column(col, &reads.9, &unlocks.owned, cursor);
+                            crate::wardrobe::look_column(col, &reads.9, &unlocks.owned, menu.cursor, depth == 1);
                         }
                         MenuSection::Sound => {
                             let cursor = (depth == 1).then_some(menu.cursor);
