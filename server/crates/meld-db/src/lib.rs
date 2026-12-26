@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+pub mod guild_stores;
 pub mod guilds;
 mod social;
 
@@ -585,7 +586,8 @@ impl Db {
         .execute(pool)
         .await?;
         self.migrate_social().await?;
-        self.migrate_guilds().await
+        self.migrate_guilds().await?;
+        self.migrate_guild_stores().await
     }
 
     /// Post a run's deepest distance to the Vanguard Board for `season`.
@@ -4444,6 +4446,7 @@ struct Mem {
     loadouts: HashMap<(Uuid, String), Loadout>,
     chat_blocks: HashMap<Uuid, BTreeSet<String>>,
     guilds: HashMap<Uuid, guilds::Guild>,
+    guild_ledger: Vec<guild_stores::Line>,
 }
 
 struct MemBounty {

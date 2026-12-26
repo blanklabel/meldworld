@@ -142,19 +142,6 @@ pub struct Guild {
     pub member_items_per_day: i64,
 }
 
-impl Guild {
-    /// What `rank` may take out of storage in a day; `None` for no limit.
-    pub fn share(&self, rank: meld_proto::guilds::Rank) -> Option<meld_proto::guilds::Share> {
-        use meld_proto::guilds::{Rank, Share};
-        match rank {
-            Rank::Leader => None,
-            Rank::Officer => Some(Share { chits: self.officer_chits_per_day, items: self.officer_items_per_day }),
-            Rank::Member => Some(Share { chits: self.member_chits_per_day, items: self.member_items_per_day }),
-            Rank::Recruit => Some(Share::default()),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub heartbeat_interval_ms: i32,

@@ -1,15 +1,16 @@
 //! `/v1/guilds`: SOC-2. The rules are `meld_db::guilds`; this says who is asking and leaves word
 //! for the running game of everybody it touched.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use meld_db::guild_stores::Limits;
 use meld_db::DbError;
-use meld_proto::guilds::{Act, Found, Registry};
+use meld_proto::guilds::{Act, Found, Move, Rank, Registry, Share, Stores};
 use uuid::Uuid;
 
-use super::{authenticate, ApiReject, ApiState};
+use super::{authenticate, gear_view, ApiReject, ApiState};
 
 fn reject(e: DbError) -> ApiReject {
     match e {
@@ -55,4 +56,64 @@ pub(super) async fn act(
         st.guild_dirty.mark(p);
     }
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+impl ApiState {
+    /// What a rank may take out of a guild's storage in a day; `None` for no limit.
+    fn guild_share(&self, rank: Rank) -> Option<Share> {
+        let tune = &self.balance.guild;
+        match rank {
+            Rank::Leader => None,
+            Rank::Officer => Some(Share { chits: tune.officer_chits_per_day, items: tune.officer_items_per_day }),
+            Rank::Member => Some(Share { chits: tune.member_chits_per_day, items: tune.member_items_per_day }),
+            Rank::Recruit => Some(Share::default()),
+        }
+    }
+}
+
+pub(super) async fn stores(
+    State(st): State<ApiState>,
+    headers: HeaderMap,
+    Path(guild): Path<Uuid>,
+) -> Result<Response, ApiReject> {
+    let me = authenticate(&st, &headers)?;
+    let limits = Limits { places: st.balance.guild.storage_places, share: &|r| st.guild_share(r) };
+    let held = st.db.guild_stores(me, guild, &limits).await.map_err(reject)?;
+    let log = st.db.guild_ledger(me, guild, None).await.map_err(reject)?;
+    Ok(Json(Stores {
+        chits: held.chits,
+        items: held.items,
+        gear: held.gear.into_iter().map(|g| gear_view(&st, g)).collect(),
+        places: limits.places,
+        left: held.left,
+        log,
+    })
+    .into_response())
+}
+
+pub(super) async fn move_goods(
+    State(st): State<ApiState>,
+    headers: HeaderMap,
+    Path(guild): Path<Uuid>,
+    Json(what): Json<Move>,
+) -> Result<Response, ApiReject> {
+    let (id, name) = caller(&st, &headers).await?;
+    let limits = Limits { places: st.balance.guild.storage_places, share: &|r| st.guild_share(r) };
+    st.db.move_goods((id, &name), guild, &what, &limits).await.map_err(reject)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct Older {
+    before: Option<Uuid>,
+}
+
+pub(super) async fn ledger(
+    State(st): State<ApiState>,
+    headers: HeaderMap,
+    Path(guild): Path<Uuid>,
+    Query(q): Query<Older>,
+) -> Result<Response, ApiReject> {
+    let me = authenticate(&st, &headers)?;
+    Ok(Json(st.db.guild_ledger(me, guild, q.before).await.map_err(reject)?).into_response())
 }
