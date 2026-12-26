@@ -13,7 +13,7 @@ use meld_client::glass;
 use meld_client::net::{ChatEvent, ClientCmd};
 use meld_proto::realtime::chat::{Channel, Line, TEXT_MAX};
 
-use crate::{LobbyData, NetRes, Screen, Session};
+use crate::{LobbyData, NetRes, Screen};
 
 /// How long a line stays on screen with the box closed, and how many do.
 const LINGER_SECS: f64 = 14.0;
@@ -237,14 +237,13 @@ fn in_town(screen: &Screen) -> bool {
 fn hear(
     net: NonSend<NetRes>,
     time: Res<Time>,
-    session: Res<Session>,
     screen: Res<State<Screen>>,
     mut chat: ResMut<Chat>,
 ) {
     let at = time.elapsed_secs_f64();
     while let Some(ev) = net.0.try_chat() {
         match ev {
-            ChatEvent::Line(line) => chat.hear(line, &session.player_id, in_town(screen.get()), at),
+            ChatEvent::Line(line) => chat.hear(line, &net.0.account_id(), in_town(screen.get()), at),
             ChatEvent::Refused(why) => chat.note(why, at),
             ChatEvent::Blocked { names, news } => {
                 if news {
@@ -398,7 +397,7 @@ fn draw(
     mut commands: Commands,
     chat: Res<Chat>,
     lobby: Res<LobbyData>,
-    session: Res<Session>,
+    net: NonSend<NetRes>,
     screen: Res<State<Screen>>,
     time: Res<Time>,
     drawn: Query<(Entity, &ChatRoot)>,
@@ -420,6 +419,7 @@ fn draw(
     for (e, _) in &drawn {
         commands.entity(e).despawn();
     }
+    let me = net.0.account_id();
     let node = Node {
         position_type: PositionType::Absolute,
         left: Val::Px(if *screen.get() == Screen::Overworld { BESIDE_THE_PARTY } else { 12.0 }),
@@ -455,7 +455,7 @@ fn draw(
                     },
                     BackgroundColor(glass::GLASS_THIN),
                 ))
-                .with_children(|r| words(r, said, &session.player_id));
+                .with_children(|r| words(r, said, &me));
             }
         };
         if fighting {
@@ -490,7 +490,7 @@ fn draw(
                 list.spawn(glass::text("Nobody has said anything yet.", 14.0, glass::DIM));
             }
             for said in &chat.lines {
-                let theirs = said.line.as_ref().filter(|l| l.player_id != session.player_id);
+                let theirs = said.line.as_ref().filter(|l| l.player_id != me);
                 let lit = theirs.is_some_and(|l| chat.chosen.as_ref() == Some(&l.username));
                 let mut row = list.spawn(glass::slim_row(lit));
                 if let Some(l) = theirs {
@@ -502,7 +502,7 @@ fn draw(
                     // would scroll past its own end into nothing.
                     n.overflow = Overflow::clip();
                 });
-                row.with_children(|r| words(r, said, &session.player_id));
+                row.with_children(|r| words(r, said, &me));
             }
         });
         let chips = || Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() };

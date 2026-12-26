@@ -9,7 +9,7 @@ type Who = (Uuid, String);
 
 async fn player(db: &Db, tag: &str) -> Who {
     let name = format!("{tag}_{}", &Uuid::new_v4().simple().to_string()[..8]);
-    (db.register(&name, "correct-horse-battery").await.unwrap().player_id, name)
+    (db.register(&name, &Uuid::new_v4().to_string()).await.unwrap().player_id, name)
 }
 
 fn by(p: &Who) -> (Uuid, &str) {

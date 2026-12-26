@@ -128,6 +128,7 @@ pub enum ClientCmd {
     LobbyLead { player_id: String },
     ChatSay { channel: wc::Channel, to: Option<String>, text: String },
     ChatBlock { username: String, blocked: bool },
+    LobbyWatch { watching: bool },
     LobbyStart,
     LobbyLeave,
     /// Dismiss the town welcome tour (finished OR skipped) — persisted per-account.
@@ -294,6 +295,13 @@ pub struct EntityView {
     /// to ignore, and then the raid ones stop working.
     pub expects_parties: u8,
     pub sensed: Sensed,
+    pub player: Option<Traveller>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Traveller {
+    pub name: String,
+    pub class: String,
 }
 
 /// What a class perk reads off an entity in a delve, beyond what anyone can see (CL-4).
@@ -755,6 +763,7 @@ pub struct GroupMember {
     pub id: String,
     pub name: String,
     pub ready: bool,
+    pub watching: bool,
     pub place: Place,
 }
 
@@ -1122,6 +1131,11 @@ pub enum ServerMsg {
         skills: Vec<SkillLine>,
         classes: Vec<String>,
     },
+    /// From here until `WatchingEnded`, the run on screen is this player's (`AX-8`).
+    Watching { player_id: String, username: String },
+    /// Back to being `player_id`. `why` is how the watched run ended, or the server's reason
+    /// for closing the feed when it had not.
+    WatchingEnded { player_id: String, why: String },
     /// The co-op group the caller is in (SOC-1).
     LobbyState {
         code: String,
@@ -1170,6 +1184,9 @@ struct Inner {
     guild: (mpsc::Sender<GuildEvent>, mpsc::Receiver<GuildEvent>),
     /// The blocked list has come once on this connection, so the next is a change to it.
     blocks_known: bool,
+    /// Our own id while `player_id` is that of the player we are watching.
+    own_id: Option<String>,
+    watched_outcome: Option<String>,
     phase: Phase,
     ws_tx: Option<WsSender>,
     ws_rx: Option<WsReceiver>,
@@ -1248,6 +1265,8 @@ pub fn start(base: String) -> Net {
             dressed_rx: None,
             vault_rx: None,
         ticket: String::new(),
+        own_id: None,
+        watched_outcome: None,
         player_id: String::new(),
         session_token: String::new(),
         seq: 1,
@@ -1467,6 +1486,12 @@ impl Net {
         self.0.borrow().guild_post(&format!("/v1/guilds/{guild}/act"), &act);
     }
 
+    /// Whose account this is, also while watching somebody else's run.
+    pub fn account_id(&self) -> String {
+        let inner = self.0.borrow();
+        inner.own_id.as_ref().unwrap_or(&inner.player_id).clone()
+    }
+
     pub fn try_chat(&self) -> Option<ChatEvent> {
         self.0.borrow_mut().chat.pop_front()
     }
@@ -1488,6 +1513,9 @@ impl Inner {
                     self.phase = Phase::Http;
                 }
                 ClientCmd::Connect { .. } => {} // already connecting/connected
+                other
+                    if self.own_id.is_some()
+                        && !matches!(other, ClientCmd::StopWatching | ClientCmd::ChatSay { .. } | ClientCmd::ChatBlock { .. }) => {}
                 other if self.phase == Phase::Ready => self.send_cmd(other),
                 _ => { /* not connected yet — drop movement/attack */ }
             }
@@ -2722,6 +2750,9 @@ impl Inner {
             ClientCmd::ChatBlock { username, blocked } => {
                 self.send_env(wc::Block::TYPE, json!({ "username": username, "blocked": blocked }))
             }
+            ClientCmd::LobbyWatch { watching } => {
+                self.send_env(wl::Watch::TYPE, json!({ "watching": watching }))
+            }
             ClientCmd::LobbyStart => self.send_env(wl::Start::TYPE, json!({})),
             ClientCmd::LobbyLeave => self.send_env(wl::Leave::TYPE, json!({})),
             ClientCmd::OnboardingTownSeen => self.send_env(wo::TownSeen::TYPE, json!({})),
@@ -2869,6 +2900,11 @@ impl Inner {
                 let battling = matches!(kind, EntityKind::Player)
                     && e.avatar_state.as_deref() == Some("in_battle");
                 let is_mob = matches!(kind, EntityKind::Monster);
+                let player = e
+                    .player_name
+                    .zip(e.player_class)
+                    .filter(|_| matches!(kind, EntityKind::Player))
+                    .map(|(name, class)| Traveller { name, class });
                 EntityView {
                     id: e.entity_id,
                     x: e.position.x,
@@ -2893,6 +2929,7 @@ impl Inner {
                     clashing,
                     bodies_required,
                     sensed,
+                    player,
                 }
             })
             .collect();
@@ -3596,6 +3633,7 @@ impl Inner {
                                     id: m["player_id"].as_str().unwrap_or("").to_string(),
                                     name: m["username"].as_str().unwrap_or("").to_string(),
                                     ready: m["ready"].as_bool().unwrap_or(false),
+                                    watching: m["watching"].as_bool().unwrap_or(false),
                                     place: serde_json::from_value(m["place"].clone()).unwrap_or_default(),
                                 }
                             })
@@ -3660,6 +3698,26 @@ impl Inner {
                 if let Ok(d) = serde_json::from_value::<wl::Declined>(raw.payload) {
                     self.out.push_back(ServerMsg::LobbyDeclined { username: d.username });
                 }
+            }
+            "run.watching" => {
+                let player_id = raw.payload["player_id"].as_str().unwrap_or("").to_string();
+                let username = raw.payload["username"].as_str().unwrap_or("").to_string();
+                let me = std::mem::replace(&mut self.player_id, player_id.clone());
+                self.own_id.get_or_insert(me);
+                self.watched_outcome = None;
+                self.out.push_back(ServerMsg::Watching { player_id, username });
+            }
+            "run.watching_ended" => {
+                if let Some(me) = self.own_id.take() {
+                    self.player_id = me;
+                }
+                self.out.push_back(ServerMsg::WatchingEnded {
+                    player_id: self.player_id.clone(),
+                    why: self
+                        .watched_outcome
+                        .take()
+                        .unwrap_or_else(|| raw.payload["reason"].as_str().unwrap_or("").to_string()),
+                });
             }
             "world.snapshot" => {
                 if let Ok(s) = serde_json::from_value::<wm::Snapshot>(raw.payload) {
@@ -3902,7 +3960,10 @@ impl Inner {
             "run.member_result" => {
                 if let Ok(m) = serde_json::from_value::<wr::MemberResult>(raw.payload) {
                     // Only our own copy carries `banked`; others are notifications.
-                    if m.player_id == self.player_id {
+                    if m.player_id == self.player_id && self.own_id.is_some() {
+                        self.watched_outcome =
+                            serde_json::to_value(m.result).ok().and_then(|v| v.as_str().map(String::from));
+                    } else if m.player_id == self.player_id {
                         let result = serde_json::to_value(m.result)
                             .ok()
                             .and_then(|v| v.as_str().map(String::from))
@@ -4890,6 +4951,24 @@ mod run_loot_tests {
                 .any(|m| matches!(m, ServerMsg::RunGear { gear } if gear.is_empty())),
             "the UI holds its own copy, so the emptying has to reach it too"
         );
+    }
+
+    #[test]
+    fn a_players_name_and_class_come_off_their_row_and_no_one_elses() {
+        let net = start("http://127.0.0.1:1".into());
+        let mut inner = net.0.borrow_mut();
+        let row = |id: &str, state: &str| {
+            json!({ "entity_id": id, "position": { "x": 1.0, "y": 2.0 }, "velocity": { "x": 0.0, "y": 0.0 },
+                    "avatar_state": state, "player_name": "Ember", "player_class": "phoenix_guard" })
+        };
+        inner.handle_text(&envelope(
+            "world.snapshot",
+            json!({ "server_tick": 1, "last_input_seq": 0, "entities": [row("p2", "in_battle"), row("m", "mob:boar:beast")] }),
+        ));
+        let Some(ServerMsg::Snapshot { entities, .. }) = inner.out.back() else { panic!("no snapshot") };
+        assert!(entities[0].battling);
+        assert_eq!(entities[0].player, Some(Traveller { name: "Ember".into(), class: "phoenix_guard".into() }));
+        assert_eq!(entities[1].player, None);
     }
 
     /// Somebody ELSE finishing their run says nothing about yours: `run.member_result` is

@@ -1707,8 +1707,9 @@ pub(crate) fn emit_move(
     time: Res<Time>,
     mut clock: ResMut<MoveClock>,
     mut predict: ResMut<Predict>,
+    watching: Res<crate::spectate::Watching>,
 ) {
-    if steer.0 == Vec2::ZERO {
+    if steer.0 == Vec2::ZERO || watching.name.is_some() {
         clock.acc = 0.0;
         // ⚠️ **DO NOT CLEAR THE HISTORY HERE — releasing the key is not a cancellation.**
         // The first cut did, carrying over a guard that belonged to the mechanism this
@@ -2177,9 +2178,8 @@ pub(crate) fn sync_overworld_sprites(
         }
         match e.kind {
             EntityKind::Player => {
-                // We only know the local player's lead class (from their party);
-                // remote avatars fall back to the Explorer.
-                let lead = session.party.first().map(|s| s.as_str()).unwrap_or("explorer");
+                let class = e.player.as_ref().map(|p| p.class.as_str());
+                let lead = class.or(session.party.first().map(String::as_str)).unwrap_or("explorer");
                 spawn_player_avatar(
                     &mut commands,
                     &mut mats,
@@ -3188,7 +3188,7 @@ pub(crate) fn update_mob_nameplates(
 ) {
     let intel = perks.0.hunter_intel;
     let threat = perks.0.hunter_threat;
-    if !nameplates_wanted(intel, threat, &world) {
+    if !nameplates_wanted(intel, threat, &world, &session.player_id) {
         for (e, _, _) in &plates {
             commands.entity(e).despawn();
         }
@@ -3219,7 +3219,7 @@ pub(crate) fn update_mob_nameplates(
             let Some(ent) = world.entities.get(&we.0) else {
                 continue;
             };
-            if !matches!(ent.kind, EntityKind::Monster) {
+            if !matches!(ent.kind, EntityKind::Monster) && !is_companion(&we.0, ent, &session.player_id) {
                 continue;
             }
             // ⚠️ **DO NOT LABEL WHAT THE FOG HIDES.** Being in front of the camera and
@@ -3243,7 +3243,7 @@ pub(crate) fn update_mob_nameplates(
                 }
             }
             // Project a point above the mob's head to the screen.
-            let head = gtf.translation() + Vec3::Y * 2.6;
+            let head = gtf.translation() + Vec3::Y * if ent.player.is_some() { HERO_HEAD } else { 2.6 };
             // ⚠️ BEHIND THE CAMERA STILL PROJECTS. `world_to_viewport` returns `Ok` for a
             // point behind the viewer, with coordinates that land wherever the perspective
             // divide throws them — which is how a boss forty units behind the party ends up
@@ -3298,8 +3298,19 @@ pub(crate) fn update_mob_nameplates(
                 ent.mob_level,
                 bar,
                 &ent.sensed,
+                ent.player.as_ref().map(|p| (&p.name, ent.battling)),
             ));
             wanted.push(Want { id: we.0.as_str(), at: s, key, ent, marker, marker_col });
+        }
+    }
+    // Partners walk together, so their names would land on one another.
+    wanted.sort_by(|a, b| a.id.cmp(b.id));
+    let mut names: Vec<(Vec2, f32)> = Vec::new();
+    for w in &mut wanted {
+        if let Some(who) = &w.ent.player {
+            let wide = who.name.chars().count() as f32 * 8.0 + 12.0;
+            w.at = clear_of(&names, w.at, wide);
+            names.push((w.at, wide));
         }
     }
     let mut kept: HashSet<&str> = HashSet::new();
@@ -3389,7 +3400,7 @@ pub(crate) fn update_mob_nameplates(
                 // The same crossed-swords a fighting player wears, because it is the same
                 // fact: this thing is in a fight. Whether to wait it out and take what
                 // falls is the decision, and it cannot be made from an unmarked creature.
-                if ent.clashing {
+                if ent.clashing || ent.battling {
                     c.spawn((
                         Text::new("\u{f0817}"),
                         TextFont { font_size: FontSize::Px(14.0), ..default() },
@@ -3403,7 +3414,19 @@ pub(crate) fn update_mob_nameplates(
                         TextColor(marker_col),
                     ));
                 }
-                if intel >= 1 {
+                if let Some(who) = &ent.player {
+                    c.spawn((
+                        Node { padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)), flex_shrink: 0.0, ..default() },
+                        BackgroundColor(glass::SCRIM),
+                    ))
+                    .with_child((
+                        Text::new(who.name.clone()),
+                        TextFont { font_size: FontSize::Px(14.0), ..default() },
+                        TextColor(COMPANION),
+                        TextLayout::no_wrap(),
+                    ));
+                }
+                if intel >= 1 && matches!(ent.kind, EntityKind::Monster) {
                     let lvl = ent.mob_level.unwrap_or(0);
                     c.spawn((
                         Text::new(format!("Lv {lvl}")),
@@ -3500,13 +3523,31 @@ pub(crate) fn plate_is_close_enough_to_see(away: f32, fog_on: bool, fog_end: f32
 /// happening in front of you (`clash`, `CR-2`), and which named boss a creature IS
 /// (`boss`, FS-4). Only the first pair may be gated on a perk. Getting that wrong is silent: an ungeared party would see a brawl go on beside
 /// them with nothing on screen to say so, and never learn that waiting it out leaves loot.
-pub(crate) fn nameplates_wanted(intel: u8, threat: u8, world: &Overworld) -> bool {
+pub(crate) fn nameplates_wanted(intel: u8, threat: u8, world: &Overworld, me: &str) -> bool {
     intel > 0
         || threat > 0
-        || world
-            .entities
-            .values()
-            .any(|e| e.quarry || e.held || e.clashing || wounded(e) || named_boss(e))
+        || world.entities.iter().any(|(id, e)| {
+            e.quarry || e.held || e.clashing || wounded(e) || named_boss(e) || is_companion(id, e, me)
+        })
+}
+
+const COMPANION: Color = Color::srgb(0.75, 0.88, 1.0);
+const HERO_HEAD: f32 = 2.0;
+const NAME_ROW: f32 = 22.0;
+
+/// `at`, moved up until a name `wide` across covers none of `names`.
+fn clear_of(names: &[(Vec2, f32)], mut at: Vec2, wide: f32) -> Vec2 {
+    let covers = |at: Vec2| {
+        names.iter().filter(|(n, w)| (n.x - at.x).abs() < (w + wide) * 0.5 && (n.y - at.y).abs() < NAME_ROW).map(|(n, _)| n.y).reduce(f32::min)
+    };
+    while let Some(top) = covers(at) {
+        at.y = top - NAME_ROW;
+    }
+    at
+}
+
+fn is_companion(id: &str, e: &OwEntity, me: &str) -> bool {
+    e.player.is_some() && id != me
 }
 
 /// Is this creature a NAMED boss (FS-4) the plate can title?
@@ -4306,7 +4347,30 @@ pub(crate) mod tests {
             bodies_required: 1,
             expects_parties: 0,
             sensed: Default::default(),
+            player: None,
         }
+    }
+
+    #[test]
+    fn names_that_would_cover_each_other_are_stacked() {
+        let mut names: Vec<(Vec2, f32)> = Vec::new();
+        for x in [100.0, 110.0, 90.0, 400.0] {
+            let at = clear_of(&names, Vec2::new(x, 200.0), 60.0);
+            names.push((at, 60.0));
+        }
+        let rows: Vec<f32> = names.iter().map(|(at, _)| at.y).collect();
+        assert_eq!(rows, [200.0, 200.0 - NAME_ROW, 200.0 - 2.0 * NAME_ROW, 200.0]);
+    }
+
+    #[test]
+    fn a_partner_wears_their_name_and_you_do_not_wear_yours() {
+        let who = meld_client::net::Traveller { name: "Ember".into(), class: "psyker".into() };
+        let mut world = Overworld::default();
+        let named = OwEntity { player: Some(who), ..ent(EntityKind::Player, 0.0, 0.0) };
+        world.entities.insert("me".into(), named.clone());
+        assert!(!nameplates_wanted(0, 0, &world, "me"));
+        world.entities.insert("them".into(), named);
+        assert!(nameplates_wanted(0, 0, &world, "me"), "a partner goes unnamed without a Hunter");
     }
 
     /// A CLASH, a QUARRY and a PIN are events the world is reporting, not intel a perk
@@ -4318,10 +4382,10 @@ pub(crate) mod tests {
         let mut world = Overworld::default();
         let plain = ent(EntityKind::Monster, 1.0, 0.0);
         world.entities.insert("boar".into(), plain);
-        assert!(!nameplates_wanted(0, 0, &world), "an ordinary creature drew a plate");
+        assert!(!nameplates_wanted(0, 0, &world, "me"), "an ordinary creature drew a plate");
         // The Hunter's own readouts still turn it on, as before.
-        assert!(nameplates_wanted(1, 0, &world));
-        assert!(nameplates_wanted(0, 1, &world));
+        assert!(nameplates_wanted(1, 0, &world, "me"));
+        assert!(nameplates_wanted(0, 1, &world, "me"));
 
         for mark in ["clash", "quarry", "held", "wound", "boss"] {
             let mut world = Overworld::default();
@@ -4342,7 +4406,7 @@ pub(crate) mod tests {
             }
             world.entities.insert("boar".into(), e);
             assert!(
-                nameplates_wanted(0, 0, &world),
+                nameplates_wanted(0, 0, &world, "me"),
                 "`{mark}` was swallowed by the perk early-out"
             );
         }
@@ -4755,6 +4819,7 @@ mod explored_map_tests {
             bodies_required: 1,
             expects_parties: 0,
             sensed: Default::default(),
+            player: None,
         }
     }
 
@@ -5188,6 +5253,7 @@ mod station_tests {
             bodies_required: 1,
             expects_parties: 0,
             sensed: Default::default(),
+            player: None,
         };
         world.entities.insert("me".into(), me.clone());
         me.kind = EntityKind::Station;

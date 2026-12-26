@@ -198,8 +198,10 @@ pub(crate) fn pump_net(
             }
             ServerMsg::LevelUp { new_run_level, heroes, .. } => {
                 // Enqueue each leveled hero for the old-school stat screen.
-                announce.levelup.run_level = new_run_level;
-                announce.levelup.pending.extend(heroes);
+                if announce.watching.name.is_none() {
+                    announce.levelup.run_level = new_run_level;
+                    announce.levelup.pending.extend(heroes);
+                }
             }
             ServerMsg::WorldPath { points } => {
                 world_path.points = points.iter().map(|(x, y)| (*x as f32, *y as f32)).collect();
@@ -377,7 +379,7 @@ pub(crate) fn pump_net(
                 // server hasn't ruled yet at that point. Optimistic ack: mark it
                 // seen and send the C2S now rather than waiting on dismiss, so a
                 // disconnect mid-briefing doesn't re-show it every reconnect.
-                if announce.tutorial.loaded && !announce.tutorial.run_seen {
+                if announce.tutorial.loaded && !announce.tutorial.run_seen && announce.watching.name.is_none() {
                     announce.tutorial.run_seen = true;
                     net.0.send(ClientCmd::OnboardingRunSeen);
                     announce.tutorial.show_run_popup = true;
@@ -438,6 +440,24 @@ pub(crate) fn pump_net(
                     lobby.news = Some((said, clock.elapsed_secs_f64()));
                 }
             }
+            ServerMsg::Watching { player_id, username } => {
+                announce.watching.name = Some(username);
+                announce.watching.my_heroes = std::mem::take(&mut roster.heroes);
+                session.player_id = player_id;
+            }
+            ServerMsg::WatchingEnded { player_id, why } => {
+                session.player_id = player_id;
+                notice.say(announce.watching.farewell(&why), clock.elapsed_secs_f64());
+                announce.watching.name = None;
+                roster.heroes = std::mem::take(&mut announce.watching.my_heroes);
+                *backpack = RunBackpack::default();
+                run_gear.gear.clear();
+                dungeon_scene.leave_delve();
+                session.channeling = false;
+                battle.spectating = false;
+                battle.combatants.clear();
+                next.set(Screen::City);
+            }
             ServerMsg::Snapshot { entities, last_input_seq, delta, removed, fog } => {
                 world.last_input_seq = last_input_seq;
                 world.fog = fog;
@@ -476,6 +496,7 @@ pub(crate) fn pump_net(
                             boss: e.boss,
                             bodies_required: e.bodies_required,
                             sensed: e.sensed,
+                            player: e.player,
                         },
                     );
                 }
@@ -500,6 +521,11 @@ pub(crate) fn pump_net(
                 battle.room_struck.clear();
                 battle.battle_id = battle_id;
                 battle.your_ids = your_combatant_ids;
+                battle.watched_ids = combatants
+                    .iter()
+                    .filter(|c| announce.watching.name.is_some() && c.player_id.as_ref() == Some(&session.player_id))
+                    .map(|c| c.id.clone())
+                    .collect();
                 battle.monster_combatant = monster_combatant;
                 battle.combatants = combatants;
                 battle.ready.clear();

@@ -1705,6 +1705,11 @@ previous time.
 cargo build -p meld-mcp     # `.mcp.json` points at target/debug/meld-mcp
 ```
 
+**It also plays beside people** (`AX-8`, [`agent-companions.md`](docs/behaviors/agent-companions.md)):
+`join_game` signs in to a running server and joins a lobby by code, and `orders` (follow,
+explore, hold) are carried out in real time by `mcp/src/companion.rs`. The game's own file run
+with `--agent` is the same tools. `playtest.rs` puts two agents on one live server.
+
 **A LOG YOU CANNOT ATTRIBUTE IS A LOG YOU CANNOT MEASURE FROM.** Two creatures of the same
 kind share a name, so `thornback_boar -251` could be either boar — which, in a pack fight,
 makes the battle log unreadable exactly where packs are the thing being measured. Duplicated
