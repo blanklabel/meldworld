@@ -9,12 +9,12 @@ use std::collections::{HashSet, VecDeque};
 
 use meld_client::glass;
 use bevy::input::mouse::{MouseMotion, MouseWheel};
-use bevy::gltf::GltfAssetLabel;
 
 use meld_client::hd2d::{self, CharSprite};
 use meld_client::net::{ClientCmd, EntityKind};
 
 use crate::contraptions::Contraption;
+use crate::props::Prop;
 
 use super::*;
 
@@ -549,6 +549,14 @@ pub(crate) fn touch_action_buttons(
 /// (avatar/mobs) re-apply it per frame in the interp/camera systems.
 pub(crate) fn world_pos(x: f32, y: f32, height: f32) -> Vec3 {
     Vec3::new(x, height + crate::world_render::drawn_height(x, y), y)
+}
+
+/// How to lie along the ground at `(x, z)`, taken `d` to each side. A ring laid level is half
+/// buried on a hillside.
+fn along_ground(x: f32, z: f32, d: f32) -> Quat {
+    let high = crate::world_render::drawn_height;
+    let up = Vec3::new(high(x - d, z) - high(x + d, z), 2.0 * d, high(x, z - d) - high(x, z + d));
+    Quat::from_rotation_arc(Vec3::Y, up.normalize_or(Vec3::Y))
 }
 
 /// Exponential rate the rendered overworld positions chase the 20 Hz server
@@ -2276,64 +2284,13 @@ pub(crate) fn sync_overworld_sprites(
                 }
             }
             EntityKind::Resource => {
-                // A real 3D harvest-node model that draws the eye by slowly pulsing
-                // its own emissive glow (`pulse_collectibles`) — no ground disc.
                 let kind = e.name.as_deref().unwrap_or("");
-                // Prefer the bespoke HD-2D harvest-node billboard (PixelLab); fall back
-                // to the 3D model for any unmapped kind.
-                if let Some(tex) = wa.prop_sprites.get(&format!("resource_{kind}")) {
-                    let mat = mats.add(hd2d::sprite_material(Color::WHITE, tex.clone()));
-                    commands
-                        .spawn((
-                            WorldEntity(id.clone()),
-                            Collectible,
-                            Transform::from_translation(world_pos(e.x, e.y, 0.0)),
-                            Visibility::default(),
-                        ))
-                        .with_children(|p| {
-                            p.spawn((
-                                Mesh3d(wa.sprite_quad.clone()),
-                                MeshMaterial3d(mat),
-                                Transform::from_xyz(0.0, 0.85, 0.0).with_scale(Vec3::splat(1.7 / 2.2)),
-                                hd2d::Billboard,
-                            ));
-                        });
-                } else if let Some((scene, scale)) = wa.resource_scenes.get(kind) {
-                    let yaw = (hash_pick(id, 360) as f32).to_radians();
-                    commands.spawn((
-                        WorldEntity(id.clone()),
-                        Collectible,
-                        WorldAssetRoot(scene.clone()),
-                        Transform::from_translation(world_pos(e.x, e.y, 0.0))
-                            .with_scale(Vec3::splat(*scale))
-                            .with_rotation(Quat::from_rotation_y(yaw)),
-                    ));
-                }
+                let at = Transform::from_translation(world_pos(e.x, e.y, 0.0));
+                commands.spawn((WorldEntity(id.clone()), Prop::node(kind, id), at, Visibility::default()));
             }
             EntityKind::Loot => {
-                // A dropped skirmish trophy — an HD-2D gold-pile pickup billboard
-                // (PixelLab) until a player walks over it.
-                let tex = wa
-                    .prop_sprites
-                    .get("item_gold_pile")
-                    .cloned()
-                    .unwrap_or_default();
-                let mat = mats.add(hd2d::sprite_material(Color::WHITE, tex));
-                commands
-                    .spawn((
-                        WorldEntity(id.clone()),
-                        Collectible,
-                        Transform::from_translation(world_pos(e.x, e.y, 0.0)),
-                        Visibility::default(),
-                    ))
-                    .with_children(|p| {
-                        p.spawn((
-                            Mesh3d(wa.sprite_quad.clone()),
-                            MeshMaterial3d(mat),
-                            Transform::from_xyz(0.0, 0.5, 0.0).with_scale(Vec3::splat(1.0 / 2.2)),
-                            hd2d::Billboard,
-                        ));
-                    });
+                let at = Transform::from_translation(world_pos(e.x, e.y, 0.0));
+                commands.spawn((WorldEntity(id.clone()), Prop::loot(id), at, Visibility::default()));
             }
             EntityKind::Obstacle => {
                 match e.name.as_deref() {
@@ -2362,83 +2319,14 @@ pub(crate) fn sync_overworld_sprites(
             EntityKind::Chest => {}
             EntityKind::Rigged => {}
             EntityKind::Station => {
-                // A field forge someone raised. Warm-lit with the portal's ground ring,
-                // because it has to read as "a thing that is HERE now" against terrain
-                // the player has already walked past.
-                let root = spawn_billboard_entity(
-                    &mut commands,
-                    &mut mats,
-                    &wa,
-                    id,
-                    e,
-                    wa.portal_sprite.clone(),
-                    1.8,
-                    Color::srgb(1.5, 1.0, 0.55),
-                    0.25,
-                );
-                add_ground_ring(&mut commands, &wa, root);
+                let kind = e.name.clone().unwrap_or_default();
+                let at = Transform::from_translation(world_pos(e.x, e.y, 0.0));
+                commands.spawn((WorldEntity(id.clone()), Prop::Bench(kind), at, Visibility::default()));
             }
             EntityKind::Structure => {
-                // A player-built structure, out of the same Kenney kit Last City is built
-                // from: a timber palisade for a wall, a standing stone for an anchor.
-                //
-                // ⚠️ IT USED TO BE A TINTED PORTAL ARCH — the identical billboard a dungeon
-                // exit uses. So the entire player-building pillar drew as "there is a portal
-                // here", and a wall and an anchor were the same picture in two shades of
-                // blue. A building is GEOMETRY rather than a billboard on purpose: you walk
-                // around it and it has to occlude and cast shadow from any angle, and a
-                // billboard's shading normals swing with the camera (fixed earlier, but a
-                // flat quad would still read as paper when you orbit).
-                let going_up = e.opened;
-                let function = e.name.as_deref().unwrap_or("wall");
-                let root = commands
-                    .spawn((
-                        WorldEntity(id.clone()),
-                        Transform::from_translation(world_pos(e.x, e.y, 0.0)),
-                        Visibility::default(),
-                    ))
-                    .id();
-                match wa.structure_parts.get(function) {
-                    Some(parts) => {
-                        for (scene, off, yaw, scale) in parts {
-                            // While it is still going up it stands PART WAY out of the
-                            // ground, rather than being drawn dimmer: a half-built wall is
-                            // legible as half-built from any distance, and sinking it avoids
-                            // reaching into a GLB's materials to tint them.
-                            let grow = if going_up { 0.45 } else { 1.0 };
-                            let child = commands
-                                .spawn((
-                                    WorldAssetRoot(scene.clone()),
-                                    Transform::from_translation(Vec3::new(
-                                        off.x,
-                                        off.y - (1.0 - grow) * 1.6,
-                                        off.z,
-                                    ))
-                                    .with_scale(Vec3::splat(scale * grow))
-                                    .with_rotation(Quat::from_rotation_y(yaw.to_radians())),
-                                ))
-                                .id();
-                            commands.entity(root).add_child(child);
-                        }
-                    }
-                    // A function with no art is a bug, not a case to design around — but it
-                    // must still be visible enough to walk up to and demolish.
-                    None => {
-                        let child = commands
-                            .spawn((
-                                Mesh3d(wa.sprite_quad.clone()),
-                                MeshMaterial3d(mats.add(hd2d::sprite_material(
-                                    Color::srgb(1.0, 0.2, 0.8),
-                                    wa.portal_sprite.clone(),
-                                ))),
-                                Transform::from_xyz(0.0, 1.2, 0.0),
-                                hd2d::Billboard,
-                            ))
-                            .id();
-                        commands.entity(root).add_child(child);
-                    }
-                }
-                add_ground_ring(&mut commands, &wa, root);
+                let function = e.name.clone().unwrap_or_default();
+                let at = Transform::from_translation(world_pos(e.x, e.y, 0.0));
+                commands.spawn((WorldEntity(id.clone()), Prop::Building(function, e.opened), at, Visibility::default()));
             }
             EntityKind::Vendor => {
                 let tex = wa
@@ -2509,15 +2397,6 @@ pub(crate) fn glow_practice_nodes(
                 )
             })
             .clone();
-        // Laid along the slope it sits on, or the uphill half of the ring is in the ground.
-        let ground = crate::world_render::drawn_height;
-        let (x, z, d) = (at.translation.x, at.translation.z, 0.8);
-        let up = Vec3::new(
-            ground(x - d, z) - ground(x + d, z),
-            2.0 * d,
-            ground(x, z - d) - ground(x, z + d),
-        )
-        .normalize_or(Vec3::Y);
         // A node that is a 3D model is scaled at its root; the glow is not part of it.
         let unscale = 1.0 / at.scale.x.max(0.001);
         commands.entity(root).with_children(|p| {
@@ -2526,7 +2405,7 @@ pub(crate) fn glow_practice_nodes(
                 Mesh3d(mesh),
                 MeshMaterial3d(mat),
                 Transform::from_xyz(0.0, 0.15 * unscale, 0.0)
-                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, up))
+                    .with_rotation(along_ground(at.translation.x, at.translation.z, 0.8))
                     .with_scale(Vec3::splat(unscale)),
             ));
             p.spawn((
@@ -2553,234 +2432,57 @@ pub(crate) fn glow_practice_nodes(
     }
 }
 
-/// Slowly pulse the emissive glow of every [`Collectible`] (harvest node + ground
-/// loot) so pickups draw the eye without a flat disc on the ground that z-fights the
-/// grass. Drives the item's own material(s): a GLB harvest node keeps its meshes in a
-/// child scene (walk descendants), while a loot nub carries the material directly.
-pub(crate) fn pulse_collectibles(
-    time: Res<Time>,
-    roots: Query<Entity, With<Collectible>>,
-    child_q: Query<&Children>,
-    mat_of: Query<&MeshMaterial3d<StandardMaterial>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-) {
-    // ~2.5 s breathe; `strength` scales each material's own colour into its emissive,
-    // so a blue gem glows blue and a gold trophy glows gold.
-    //
-    // Only for UNTEXTURED materials — the 3D harvest models. Emissive is added flat across a
-    // surface, ignoring its texture, so on a textured billboard ANY meaningful value paints
-    // the whole quad one colour: the pulse did not glow the sprite, it erased it, and every
-    // node was the same white blob whatever the art said. Turning the number down (my first
-    // attempt) could not fix that, because the mechanism was wrong rather than the magnitude.
-    //
-    // The billboards therefore do not breathe. They do not need to: the node art is
-    // distinctive, the Explorer's minimap dots point them out, and being able to tell bog
-    // myrrh from peat iron matters more than a glow.
-    const GLOW_FLOOR: f32 = 0.125;
-    const GLOW_SWING: f32 = 0.55;
-    // Quantised, and written only when the step changes: a material written every frame is
-    // a bind group rebuilt every frame on the render thread, per part of every node in view.
-    // At 0.4 Hz these steps land ~18 times a second per material instead of 60, and a 3.5%
-    // brightness step on a slow breathe is not visible.
-    const GLOW_STEP: f32 = 0.025;
-    let phase = (time.elapsed_secs() * std::f32::consts::TAU * 0.4).sin() * 0.5 + 0.5;
-    let strength = ((GLOW_FLOOR + GLOW_SWING * phase) / GLOW_STEP).round() * GLOW_STEP;
-    for root in &roots {
-        for e in std::iter::once(root).chain(child_q.iter_descendants::<Children>(root)) {
-            let Ok(mm) = mat_of.get(e) else { continue };
-            let Some(cur) = mats.get(&mm.0) else {
-                continue;
-            };
-            let want = if cur.base_color_texture.is_some() {
-                // A sprite shows itself. Make sure nothing is washing it out.
-                LinearRgba::BLACK
-            } else {
-                let c = cur.base_color.to_linear();
-                LinearRgba::rgb(c.red * strength, c.green * strength, c.blue * strength)
-            };
-            if cur.emissive != want {
-                if let Some(mut m) = mats.get_mut(&mm.0) {
-                    m.emissive = want;
-                }
-            }
-        }
-    }
-}
-
-/// Build the map's framing, STREAMING with the endless world (#29): as each
-/// terrain section arrives it hugs that section's ±lateral edges with the biome
-/// border (treeline / boulder ridge / water), so "you can't leave the corridor"
-/// holds for the whole run — not just the starting chunk. The west end-cap
-/// (behind the hub) and the initial biome-seam gates are built once when the
-/// run's bounds arrive. No east cap — the world streams on forever.
+/// The gate of Last City, on the line that takes you home. It is despawned on leaving the
+/// overworld, for a fight too, so it is put back whenever it is gone: a way out nobody can see is
+/// one walked through by accident.
 pub(crate) fn build_world_walls(
     mut commands: Commands,
     frame: Res<WorldFrame>,
     terrain: Res<Terrain>,
-    wa: Option<Res<WorldAssets>>,
     assets: Res<AssetServer>,
     existing: Query<Entity, With<WorldWall>>,
-    _mats: ResMut<Assets<StandardMaterial>>,
-    mut walled: Local<std::collections::HashSet<u32>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
-    let Some(_wa) = wa else { return };
-    if !frame.have {
-        return;
-    }
-    // A fresh run (new bounds) wipes the old framing + per-section tracking.
-    let new_run = frame.is_changed();
-    // WorldWall entities are despawned on OnExit(Overworld) — e.g. every time you
-    // enter a battle. On return `new_run` is false and `walled` still marks every
-    // section done, so WITHOUT this nothing would rebuild — including the Last City
-    // gate, leaving an INVISIBLE return border you extract through by accident. So
-    // also rebuild when the walls are gone but terrain exists (mirrors the path trail).
     let wiped = existing.is_empty() && !terrain.sections.is_empty();
-    let rebuild = new_run || wiped;
-    if rebuild {
-        for e in &existing {
-            commands.entity(e).despawn();
-        }
-        walled.clear();
-    }
-    // Sections still needing edge walls (grows as the world streams east).
-    let mut todo: Vec<u32> = terrain
-        .sections
-        .keys()
-        .copied()
-        .filter(|i| !walled.contains(i))
-        .collect();
-    if !rebuild && todo.is_empty() {
+    if !frame.have || !(frame.is_changed() || wiped) {
         return;
     }
-    todo.sort_unstable();
-
-    // Biome-seam gates (a ridge across the corridor with one gap you funnel through,
-    // flanked by standing-stone posts) + the Last City gate. Rebuilt whenever the
-    // framing is (re)built — including on return from a battle — so the city is always
-    // visible before its return border (never an invisible extraction trap).
-    if rebuild {
-        // Biome boundaries no longer WALL the world with a line of props + one gap — that
-        // full-width barrier (a line of trees in a forest, funnelling you through a single
-        // slit) was the "corridor". Biomes now just cross-fade on the ground (the shader)
-        // and a Gatekeeper still stands near the boundary as a milestone fight you can
-        // choose to round. `frame.seams` is left in the wire for that boss + the biome
-        // marker; nothing walls it.
-
-        // Last City's WALL + GATE + skyline, built from real Kenney castle models
-        // (Pirate Kit, CC0) rather than scaled boxes. A stone rampart runs across the
-        // western return border with a central gatehouse; behind it, towers + rooftops
-        // read as the city itself — mostly glimpsed THROUGH the open gate as you
-        // approach. Crossing west of `west_return_border` returns you; the gate marks
-        // the line. The seeded terrain is no longer flat at y=0, so the whole city is set
-        // on ONE terrain height (at the gate) — grounded so it never floats in the sky,
-        // and rigid (a single base so the wall/towers don't step across the rolling ground).
-        let wx = frame.west_return_border;
-        let arc_deg = frame.radial_arc_degrees;
-        let city_base_y = crate::world_render::terrain_height(wx, 0.0);
-        let prop = |commands: &mut Commands, path: &str, x: f32, z: f32, yaw: f32, scale: f32| {
-            commands.spawn((
-                WorldWall,
-                WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{path}.glb")))),
-                Transform::from_xyz(x, city_base_y, z)
-                    .with_rotation(Quat::from_rotation_y(yaw.to_radians()))
-                    .with_scale(Vec3::splat(scale)),
-            ));
-        };
-        // castle-wall renders ~2 units wide at scale 1 → ~7 wide at scale 3.5.
-        const WALL_SCALE: f32 = 3.5;
-        const SEG_W: f32 = 6.5;
-        // A STRAIGHT rampart facing the hub with a central gateway you walk THROUGH —
-        // so the doorway is legible head-on. `wall_half` bounds how far ±z the wall
-        // runs: MODERATE in the radial fan (a clear gate that neither spans the whole
-        // field like the old ±44 wall nor wraps around the approach like the wedge-arc
-        // did — and stays off the fan's creatures, which top out well outside it), and
-        // full in a flat corridor. The gate sits due-west on the return line; the
-        // skyline is set straight back so it's glimpsed through the open door.
-        // ⚠️ AND BOUNDED BY THE GROUND IT STANDS ON, WHICH IT WAS NOT. The rampart ran a
-        // flat ±14 while the crossing it straddles is `APPROACH_HALF_WIDTH` (9) — so its
-        // outermost segment and both end towers stood IN THE SEA. The gate is a gate on a
-        // bridge: there is room for a gatehouse across the deck and not for a curtain wall,
-        // and saying so is better than building one out over the water. `- 1.5` keeps the
-        // stonework inside the parapets rather than on them.
-        let deck_half = if arc_deg > 0.0 {
-            meld_proto::coast::APPROACH_HALF_WIDTH
-        } else {
-            f32::INFINITY
-        };
-        let wall_half: f32 =
-            if arc_deg > 0.0 { 14.0_f32.min(deck_half - 1.5).max(0.0) } else { 44.0 };
-        let behind = if wx < 0.0 { -1.0_f32 } else { 1.0 };
-        let wall_yaw = 90.0_f32; // segments run north–south along world z
-        let gate_yaw = if wx < 0.0 { 90.0_f32 } else { 270.0 }; // gatehouse faces the player
-        const GATE_HALF: f32 = 7.0; // half-width of the central gateway
-        let mut z = -wall_half;
-        while z <= wall_half {
-            if z.abs() > GATE_HALF {
-                prop(&mut commands, "pirate/castle-wall", wx, z, wall_yaw, WALL_SCALE);
-            }
-            z += SEG_W;
-        }
-        // Gatehouse dead-centre (the doorway) + two flanking towers with pennants. The
-        // gatehouse always goes up — it IS the way in from town — but everything beside it is
-        // conditional on there being dry ground under it.
-        prop(&mut commands, "pirate/castle-gate", wx, 0.0, gate_yaw, WALL_SCALE);
-        for tz in [-(GATE_HALF + 1.0), GATE_HALF + 1.0] {
-            if tz.abs() <= wall_half {
-                prop(&mut commands, "pirate/tower-complete-large", wx, tz, gate_yaw, 3.5);
-                prop(&mut commands, "pirate/flag-high", wx, tz, gate_yaw, 3.5);
-            }
-        }
-        // A tower capping each end of the rampart — only where there IS a rampart.
-        if wall_half > GATE_HALF + 2.0 {
-            for tz in [-wall_half + 2.0, wall_half - 2.0] {
-                prop(&mut commands, "pirate/tower-complete-small", wx, tz, gate_yaw, 3.0);
-            }
-        }
-        // City skyline set straight back behind the gate — seen through the doorway.
-        let city: &[(&str, f32, f32, f32, f32)] = &[
-            ("pirate/tower-complete-large", 10.0, 0.0, 0.0, 4.0),
-            ("pirate/tower-complete-small", 9.0, -6.0, 0.0, 3.0),
-            ("pirate/tower-complete-small", 9.0, 6.0, 0.0, 3.0),
-            ("pirate/tower-watch", 16.0, -5.0, 0.0, 3.5),
-            ("pirate/tower-watch", 16.0, 5.0, 0.0, 3.5),
-            ("pirate/tower-complete-large", 21.0, 1.0, 0.0, 4.5),
-        ];
-        for (path, back, cz, yaw, scale) in city {
-            prop(&mut commands, path, wx + behind * back, *cz, *yaw, *scale);
-        }
+    for e in &existing {
+        commands.entity(e).despawn();
     }
-
-    // Per-section EDGE WALLS removed. These ran a 5-7 rank thick band of props down both
-    // lateral sides of every section ("thick enough to fully occlude the distance") — near
-    // the hub, where the radial fan is narrow, those bands crowded right up to the player
-    // and enclosed the start in a walled channel: THE corridor. The play area is bounded by
-    // a soft clamp at ±lateral; it doesn't need a prop wall drawing that boundary. The world
-    // now opens to the horizon (distant backdrop skyline + fog give the depth the wall used
-    // to fake). `spawn_wall_prop` stays for the (retired) seam gates / any future use.
-    for sidx in todo {
-        walled.insert(sidx);
-    }
+    let x = frame.west_return_border;
+    let turn = Quat::from_rotation_y(if x < 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 });
+    let at = Transform::from_xyz(x, crate::world_render::terrain_height(x, 0.0), 0.0).with_rotation(turn);
+    let gate = crate::town::outer_gate(&assets, &mut meshes, &mut mats);
+    commands.spawn((WorldWall, Mesh3d(gate.mesh), MeshMaterial3d(gate.stone), at)).with_children(|p| {
+        for g in gate.glows {
+            p.spawn((PointLight { color: g.color, intensity: g.power * crate::town::GLOW, range: g.range, shadow_maps_enabled: false, ..default() }, Transform::from_translation(g.at)));
+        }
+    });
 }
 
 /// Reconcile treasure-chest visuals from the snapshot: spawn a chest when it
 /// first appears, re-spawn it (opened look) when it's opened, and despawn it if
 /// it leaves the world. Chests are few and static, so this owns them directly
-/// rather than the smoothed sprite path.
+/// rather than the smoothed sprite path. One can be sent before the ground it stands on, so a
+/// chest is set down again whenever that ground changes.
 pub(crate) fn sync_chests(
     mut commands: Commands,
     world: Res<Overworld>,
-    existing: Query<(Entity, &ChestEntity)>,
-    _meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    wa: Res<WorldAssets>,
+    mut existing: Query<(Entity, &ChestEntity, &mut Transform)>,
 ) {
     let _t = crate::world_render::Spike::new("sync_chests");
     use std::collections::HashSet;
     let mut present: HashSet<String> = HashSet::new();
-    for (entity, ce) in &existing {
+    let stand = |e: &OwEntity| world_pos(e.x, e.y, e.level as f32 * STEP_HEIGHT);
+    for (entity, ce, mut at) in &mut existing {
         match world.entities.get(&ce.id) {
             Some(e) if e.kind == EntityKind::Chest && e.opened == ce.opened => {
                 present.insert(ce.id.clone()); // up to date, keep
+                if at.translation != stand(e) {
+                    at.translation = stand(e);
+                }
             }
             _ => commands.entity(entity).despawn(), // gone or opened-state changed → rebuild
         }
@@ -2789,42 +2491,13 @@ pub(crate) fn sync_chests(
         if e.kind != EntityKind::Chest || present.contains(id) {
             continue;
         }
-        // A little wooden chest built from a few parts: body + banded domed lid +
-        // gold trim + latch. Closed → gold trim glows to catch the eye; opened →
-        // the lid is thrown back and the glow dies.
-        let opened = e.opened;
-        // Bespoke HD-2D chest billboard (PixelLab): closed vs. overflowing-open art,
-        // and CLOSED ART VARIES BY TIER. `chest:<tier>` has ridden the wire since chests
-        // existed and every one of them drew as the common brown box — so the blue art
-        // shipped in `PROP_KEYS` was never once rendered, and a deep chest looked exactly
-        // like the one on the on-ramp. The tier is the whole promise of walking further.
-        let key = if opened {
-            "item_chest_open"
-        } else {
-            chest_art(e.chest_tier)
-        };
-        let tex = wa.prop_sprites.get(key).cloned().unwrap_or_default();
-        // A red chest is the best loot in the game and is drawn to say so — its size is
-        // the only thing that reads from across a room, before any tooltip or colour.
-        let chest_h = if !opened && key == "item_chest_red" { 2.6 } else { 1.5 };
-        let mat = mats.add(hd2d::sprite_material(Color::WHITE, tex));
         commands
             .spawn((
-                ChestEntity { id: id.clone(), opened },
-                // Lift onto its terrace so a treasure-atop-a-climb chest sits on the
-                // plateau, not buried in the cliff below it.
-                Transform::from_translation(world_pos(e.x, e.y, e.level as f32 * STEP_HEIGHT)),
+                ChestEntity { id: id.clone(), opened: e.opened },
+                Prop::Chest(e.chest_tier, e.opened),
+                Transform::from_translation(stand(e)),
                 Visibility::default(),
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    Mesh3d(wa.sprite_quad.clone()),
-                    MeshMaterial3d(mat),
-                    Transform::from_xyz(0.0, chest_h * 0.47, 0.0)
-                        .with_scale(Vec3::splat(chest_h / 2.2)),
-                    hd2d::Billboard,
-                ));
-            });
+            ));
     }
 }
 
@@ -3949,31 +3622,7 @@ pub(crate) fn update_minimap_distance(
     }
 }
 
-/// Deterministically pick an index in `0..n` from an entity id (FNV-1a). Lets a
-/// grove of identical-kind obstacles show varied art without any per-entity state.
-/// Which chest art a tier gets. `tier(d) = floor(d/100)`, and `red_chest_floor_distance`
-/// (d=300, CANON §B: no gear drops shallower) is where the gear game starts — so the RED
-/// chest marks the band that can hold real gear, and the blue one the shallow-but-not-
-/// starter middle. Every chest drew as the common brown box before this, which meant the
-/// blue art already in `PROP_KEYS` had never once been shown and depth looked identical
-/// from the on-ramp to the frontier.
-pub(crate) fn chest_art(tier: i32) -> &'static str {
-    // ⚠️ **THE LID IS THE CONTENTS.** `chest:<tier>` carries `Insurance::chest_tier()`, so
-    // these are not depth bands — a blue chest holds an INSURED piece and a red one an
-    // EPHEMERAL piece, which is what `Insurance`'s own variants are named after. Matched
-    // against the shared mapping rather than against hand-written numbers: painting from
-    // one rule while the loot rolled from another is how every shallow chest came out blue
-    // holding nothing insured at all.
-    use meld_proto::enums::Insurance;
-    if tier >= Insurance::Ephemeral.chest_tier() {
-        "item_chest_red"
-    } else if tier >= Insurance::Insured.chest_tier() {
-        "item_chest_rare"
-    } else {
-        "item_chest_common"
-    }
-}
-
+/// Pick one of `n` from an entity's id, the same one every time.
 pub(crate) fn hash_pick(id: &str, n: usize) -> usize {
     if n == 0 {
         return 0;
@@ -4168,30 +3817,8 @@ pub(crate) fn spawn_billboard_entity(
         .id()
 }
 
-/// Lay a flat, faintly emissive disc on the ground under an already-spawned world
-/// entity, so a way out reads as a glowing marker from across the floor rather than
-/// only at arm's length.
-///
-/// It goes on as a CHILD deliberately. Spawned as a second root carrying the same
-/// [`WorldEntity`] id, `sync_entities`' one-sprite-per-id guard would despawn one of
-/// the pair on the very next frame — arbitrarily the arch or the ring — so a portal
-/// rendered as half of itself, and a portal reduced to its flat ground disc is a
-/// portal a player walks straight past.
-fn add_ground_ring(commands: &mut Commands, wa: &WorldAssets, root: Entity) {
-    commands.entity(root).with_children(|p| {
-        p.spawn((
-            Mesh3d(wa.portal_mesh.clone()),
-            MeshMaterial3d(wa.portal_mat.clone()),
-            Transform::from_xyz(0.0, 0.08, 0.0),
-        ));
-    });
-}
-
-/// Spawn a terrain obstacle sized to its world radius. Vegetation and rock kinds are
-/// **real 3D models** (Kenney Nature Kit, CC0) — one of several variants picked by id
-/// hash and rotated for variety, so the world reads as dimensional HD-2D geometry
-/// rather than flat cut-outs. Water kinds stay flat pools; anything unmapped falls
-/// back to the lit boulder mesh.
+/// Put down a terrain obstacle. Rocks are raised by `wild`, trees by `wild_trees`, and water
+/// lies in a pool of its own.
 pub(crate) fn spawn_obstacle(
     commands: &mut Commands,
     mats: &mut Assets<StandardMaterial>,
@@ -6219,7 +5846,7 @@ pub(crate) fn update_reach_halo(
     mut mats: ResMut<Assets<StandardMaterial>>,
     (mut images, mut ring): (ResMut<Assets<Image>>, Local<Option<Handle<Image>>>),
     wa: Option<Res<WorldAssets>>,
-    targets: Query<(Entity, &WorldEntity, Option<&Children>, Has<Contraption>)>,
+    targets: Query<(Entity, &WorldEntity, Option<&Children>, Has<Contraption>, Has<Prop>)>,
     sprite_of: Query<(&MeshMaterial3d<StandardMaterial>, &Transform, Option<&GroundOnArt>), (With<hd2d::Billboard>, Without<ReachHalo>)>,
     mut halos: Query<
         (
@@ -6251,7 +5878,7 @@ pub(crate) fn update_reach_halo(
         return;
     };
     let Some(wa) = wa else { return };
-    let Some((root, _, kids, solid)) = targets.iter().find(|(_, we, ..)| we.0 == id) else {
+    let Some((root, _, kids, trap, prop)) = targets.iter().find(|(_, we, ..)| we.0 == id) else {
         for (e, _, _, _) in &halos {
             commands.entity(e).despawn();
         }
@@ -6296,6 +5923,7 @@ pub(crate) fn update_reach_halo(
             ..default()
         })
     };
+    let solid = trap || prop;
     let round = solid.then(|| ring.get_or_insert_with(|| images.add(reach_ring())).clone());
     let pool = glow(&mut mats, round);
     const NODE_HEIGHT: f32 = 1.7;
@@ -6309,6 +5937,7 @@ pub(crate) fn update_reach_halo(
         });
     let (height, centre) = lit.as_ref().and_then(|(_, at)| *at).unwrap_or((NODE_HEIGHT, 0.85));
     let spread = 1.5 * (height / NODE_HEIGHT).min(1.0);
+    let lie = world.entities.get(&id).filter(|_| solid).map_or(Quat::IDENTITY, |e| along_ground(e.x, e.y, 0.8));
     let rim = lit.map(|(tex, _)| glow(&mut mats, Some(tex)));
     commands.entity(root).with_children(|p| {
         // The ground pool, and the light it stands for. Laid flat and just clear of the
@@ -6318,8 +5947,8 @@ pub(crate) fn update_reach_halo(
             Mesh3d(wa.shadow_mesh.clone()),
             MeshMaterial3d(pool),
             // Under something solid, which lies too low for it to be over.
-            Transform::from_xyz(0.0, if solid { 0.008 } else { 0.06 }, 0.0)
-                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+            Transform::from_xyz(0.0, if solid { 0.04 } else { 0.06 }, 0.0)
+                .with_rotation(lie * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
                 .with_scale(Vec3::splat(spread)),
             PointLight {
                 color: Color::srgb(1.0, 0.86, 0.45),
