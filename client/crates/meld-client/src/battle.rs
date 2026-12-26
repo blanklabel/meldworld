@@ -2968,6 +2968,14 @@ const BATTLE_INTRO_SEQUENCE: [BattleIntroStep; 9] = [
     BattleIntroStep::Auto,
 ];
 
+impl BattleIntroStep {
+    /// The orders are explained on the wheel, which is only up on a hero's own turn, so the
+    /// fight runs from the health rings until one comes round.
+    pub(crate) fn can_be_shown(self, battle: &BattleData) -> bool {
+        matches!(self, Self::TurnBar | Self::Rings) || battle.active.is_some()
+    }
+}
+
 fn battle_intro_text(step: BattleIntroStep) -> &'static str {
     match step {
         BattleIntroStep::TurnBar => {
@@ -3008,9 +3016,10 @@ fn battle_intro_text(step: BattleIntroStep) -> &'static str {
 pub(crate) fn battle_intro_card(
     mut commands: Commands,
     tutorial_run: Res<TutorialRun>,
+    battle: Res<BattleData>,
     root_q: Query<Entity, With<BattleIntroRoot>>,
 ) {
-    let Some(step) = tutorial_run.battle_intro else {
+    let Some(step) = tutorial_run.battle_intro.filter(|s| s.can_be_shown(&battle)) else {
         for e in &root_q {
             commands.entity(e).despawn();
         }
@@ -3031,10 +3040,10 @@ pub(crate) fn battle_intro_card(
                 // card explains the command menu and would otherwise sit on top of the one
                 // readout that says why the menu just appeared.
                 top: Val::Px(112.0),
-                left: Val::Px(0.0),
+                // At the side: the middle is the foe it is about.
+                left: Val::Px(24.0),
                 right: Val::Px(0.0),
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
                 ..default()
             },
         ))
@@ -3097,9 +3106,10 @@ pub(crate) fn battle_intro_buttons(
 /// Escape skips straight to normal battle input.
 pub(crate) fn battle_intro_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
+    battle: Res<BattleData>,
     mut tutorial_run: ResMut<TutorialRun>,
 ) {
-    if tutorial_run.battle_intro.is_none() {
+    if !tutorial_run.battle_intro.is_some_and(|s| s.can_be_shown(&battle)) {
         return;
     }
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {

@@ -362,6 +362,8 @@ pub(crate) fn coach_the_delve(
             ..default()
         };
         look_around(&world, me, &mut sight);
+        // A run starts on a way out: how to walk comes before how to leave.
+        sight.exit &= coach.learned.contains(&Lesson::Walk);
         coach.next(&sight, time.delta_secs()).map(|l| sight.say(l))
     });
     if *shown == line && root_q.is_empty() == line.is_none() {
@@ -414,11 +416,12 @@ pub(crate) fn hold_the_fight_while_reading(
     net: NonSend<NetRes>,
     tutorial: Res<Tutorial>,
     tutorial_run: Res<TutorialRun>,
+    battle: Res<BattleData>,
     screen: Res<State<Screen>>,
     mut held: Local<Option<Screen>>,
 ) {
     let briefed = tutorial.show_run_popup && matches!(screen.get(), Screen::Overworld | Screen::Battle);
-    let reading = (briefed || tutorial_run.battle_intro.is_some()) && !crate::flags::autoplay_flag();
+    let reading = (briefed || tutorial_run.battle_intro.is_some_and(|s| s.can_be_shown(&battle))) && !crate::flags::autoplay_flag();
     // Said again when a fight opens over the briefing: a step had already ended the first.
     let now = reading.then(|| screen.get().clone());
     if now != *held {
@@ -585,22 +588,20 @@ pub(crate) struct StairStayBtn;
 fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32) -> Vec<String> {
     if ask.last_stand {
         return vec![
-            "One thing waits down there. Nobody has ever beaten it, and there is no way back up.".into(),
+            "Nobody has ever beaten what waits there, and there is no way back up.".into(),
             "You will fall. Everything you carry goes home with you.".into(),
         ];
     }
     let (low, high) = ask.levels;
-    let mut lines = vec![format!(
-        "The monsters down there are level {low} to {high}, and they hit harder than the ones up here."
-    )];
+    let mut lines = vec![format!("Monsters there are level {low} to {high}.")];
     if ask.boss {
-        lines.push("A boss holds that floor.".into());
+        lines.push("A boss holds it.".into());
     }
     if let Some(best) = heroes.iter().map(|h| h.level).max() {
         lines.push(if (best as u32) < low {
-            format!("Your strongest hero is only level {best}. Fight more up here first if you can.")
+            format!("Your best hero is only level {best}. Fight more up here first.")
         } else {
-            format!("Your strongest hero is level {best}.")
+            format!("Your best hero is level {best}.")
         });
     }
     if let Some(h) = hurt_hero(heroes) {
@@ -662,7 +663,6 @@ pub(crate) fn stair_ask_card(
                     for line in lines {
                         p.spawn(glass::text(line, 15.0, glass::TEXT));
                     }
-                    p.spawn(glass::text("Are you sure you want to go down?", 16.0, glass::TITLE));
                     p.spawn(Node {
                         justify_content: JustifyContent::FlexEnd,
                         column_gap: Val::Px(12.0),
@@ -726,6 +726,15 @@ mod tests {
         assert_eq!(coach.next(&chest, READ_SECS * 10.0), Some(Lesson::Chest));
         assert_eq!(coach.next(&Sight::default(), 0.1), None, "nothing in sight, nothing to say");
         assert_eq!(coach.next(&chest, 0.1), Some(Lesson::Chest), "and it was never learned");
+    }
+
+    #[test]
+    fn the_orders_are_explained_only_while_their_wheel_is_up() {
+        let mut battle = BattleData::default();
+        assert!(BattleIntroStep::TurnBar.can_be_shown(&battle) && BattleIntroStep::Rings.can_be_shown(&battle));
+        assert!(!BattleIntroStep::Attack.can_be_shown(&battle), "nobody is being asked for an order");
+        battle.active = Some("h1".into());
+        assert!(BattleIntroStep::Attack.can_be_shown(&battle));
     }
 
     #[test]

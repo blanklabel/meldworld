@@ -2113,8 +2113,8 @@ struct WorldActor {
     delta_players: HashSet<String>,
     /// Players asked before a stair down in the first delve takes them (`run.stair_mode`).
     stair_askers: HashSet<String>,
-    /// Those asked about the stair they are still standing on, so it is asked once.
-    stair_asked: HashSet<String>,
+    /// Those asked about the stair they are still standing on, so it is asked once, and when.
+    stair_asked: HashMap<String, u64>,
     /// Players reading the battle explainer, and when their fight stops waiting for them.
     reading_until: HashMap<String, u64>,
     snap_baseline: HashMap<String, SnapBaseline>,
@@ -4590,7 +4590,12 @@ impl WorldActor {
         if !broke.is_empty() {
             return broke;
         }
-        self.dungeon_walk(pid, key, floor, (intent.move_dir.x, intent.move_dir.y), false)
+        // The steps already on their way when the question went out must not carry the player
+        // off the stair: a yes said there would go nowhere.
+        const SETTLE_MS: u64 = 500;
+        let held = self.stair_asked.get(pid).is_some_and(|at| now_ms() < at + SETTLE_MS);
+        let dir = if held { (0.0, 0.0) } else { (intent.move_dir.x, intent.move_dir.y) };
+        self.dungeon_walk(pid, key, floor, dir, false)
     }
 
     /// `run.take_stair`: the yes to a `world.stair_ask`. Goes nowhere unless the player still
@@ -4599,7 +4604,7 @@ impl WorldActor {
         let Some((key, floor)) = self.dungeon_of(pid) else {
             return Vec::new();
         };
-        if self.battle_of_player(pid).is_some() || !self.stair_asked.contains(pid) {
+        if self.battle_of_player(pid).is_some() || !self.stair_asked.contains_key(pid) {
             return Vec::new();
         }
         self.dungeon_walk(pid, key, floor, (0.0, 0.0), true)
@@ -4648,7 +4653,8 @@ impl WorldActor {
         }
         match ask_about {
             Some(next) => {
-                if self.stair_asked.insert(pid.to_string()) {
+                if !self.stair_asked.contains_key(pid) {
+                    self.stair_asked.insert(pid.to_string(), now_ms());
                     return vec![out_msg(pid, &stair_ask(self.dungeons[&key].def(), next))];
                 }
             }
@@ -8535,7 +8541,7 @@ impl GameState {
                 prof: crate::prof::Prof::from_env(),
                 delta_players: HashSet::new(),
                 stair_askers: HashSet::new(),
-                stair_asked: HashSet::new(),
+                stair_asked: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -17025,7 +17031,7 @@ mod shifting_lands_tests {
                 prof: crate::prof::Prof::from_env(),
                 delta_players: HashSet::new(),
                 stair_askers: HashSet::new(),
-                stair_asked: HashSet::new(),
+                stair_asked: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -21915,6 +21921,27 @@ grid = """
         let stair = stair_down(&w, key, 0);
         assert_eq!(asked(&walk(&mut w, key, stair)), 0);
         assert_eq!(w.dungeon_of("p1").unwrap().1, 1);
+    }
+
+    #[test]
+    fn steps_already_sent_do_not_carry_a_player_off_the_stair_they_are_asked_about() {
+        let (mut w, key) = descend_into("sunken_garden");
+        w.battle_immune_until.insert("p1".into(), u64::MAX);
+        let stair = stair_down(&w, key, 0);
+        w.set_ask_at_stairs("p1", true);
+        let at = meld_dungeon_run::cell_center(stair.0, stair.1);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, at);
+        let walk = |w: &mut WorldActor| {
+            for seq in 1..20 {
+                let step = wm::MoveIntent { input_seq: seq, move_dir: wm::MoveDir { x: -1.0, y: 0.0 }, client_pos: at };
+                let _ = w.dungeon_move("p1", &step);
+            }
+        };
+        walk(&mut w);
+        assert!(w.stair_asked.contains_key("p1"), "still on it");
+        w.stair_asked.insert("p1".into(), 0);
+        walk(&mut w);
+        assert!(!w.stair_asked.contains_key("p1"), "and free to walk off after that");
     }
 
     #[test]
