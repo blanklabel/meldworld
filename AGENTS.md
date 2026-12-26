@@ -1424,7 +1424,9 @@ name already in use rather than silently eating the other saved party.
 **The town is one mesh made of one picture** (`DG-66`, [`town.rs`](client/crates/meld-client/src/town.rs)).
 `client/scripts/make_town_tiles.py` draws the tiles and `town::plan` lays every street, house and
 district out of them, so the whole place is one draw and at the sprites' own grain. A new building
-is a function there, not a model. `plan` also says where a body cannot stand
+is a function there, not a model. The trees are
+[`trees.rs`](client/crates/meld-client/src/trees.rs), made the same way from `make_tree_tiles.py`,
+and thin out when the player is behind one. `plan` also says where a body cannot stand
 (`Town::blocks`), and its tests hold what is easy to break by moving something: every district can
 be walked to, nobody stands in a wall, and travelling never leaves you behind a building as the
 camera sees it. Street lights cast no shadows: four that did made the town unplayable. It is

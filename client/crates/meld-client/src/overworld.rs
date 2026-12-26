@@ -2755,7 +2755,7 @@ pub(crate) fn build_world_walls(
             z += SEG_W;
         }
         // Gatehouse dead-centre (the doorway) + two flanking towers with pennants. The
-        // gatehouse always goes up — it IS the Threshold — but everything beside it is
+        // gatehouse always goes up — it IS the way in from town — but everything beside it is
         // conditional on there being dry ground under it.
         prop(&mut commands, "pirate/castle-gate", wx, 0.0, gate_yaw, WALL_SCALE);
         for tz in [-(GATE_HALF + 1.0), GATE_HALF + 1.0] {
