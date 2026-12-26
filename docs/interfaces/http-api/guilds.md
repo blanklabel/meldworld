@@ -8,6 +8,9 @@ A refusal is `409 conflict` with the reason in `error.message`, in words for the
 | GET | `/v1/guilds` | | `guilds` (id, name, tag, motto, joining, members, leader; the largest first, at most 100), `founding_cost`, `max_members` |
 | POST | `/v1/guilds` | `name`, `tag` | `201` with the new `id` |
 | POST | `/v1/guilds/:id/act` | an act, below | `204` |
+| GET | `/v1/guilds/:id/vault` | | what the guild holds, below; members only |
+| POST | `/v1/guilds/:id/vault` | a move, below | `204` |
+| GET | `/v1/guilds/:id/vault/ledger` | `?before=` a line's `id` | up to 50 lines, the newest first; members only |
 
 An act is one object, told apart by `do`:
 
@@ -25,3 +28,20 @@ An act is one object, told apart by `do`:
 | `disband` | | leader |
 
 Everybody an act touches who is online is sent `guild.state`.
+
+## Storage
+
+`GET .../vault` answers `chits`, `items` (`[kind, count]` pairs), `gear` (as `GET /v1/vault/gear`
+gives it), `places` (how many there are in all), `left` (`chits` and `items` the caller may still
+take today; absent for a leader) and `log` (the ledger's newest lines).
+
+A move is `way` (`put` or `take`) and the goods, told apart by `what`:
+
+| `what` | With |
+|---|---|
+| `chits` | `amount` |
+| `item` | `kind`, `amount` |
+| `gear` | `id` |
+
+A line of the ledger is `id`, `who`, `way`, `kind` (`chits`, `gear` or an item's kind),
+`name` (a piece of gear only), `amount`, `chits_after` and `at` (milliseconds).

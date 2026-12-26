@@ -89,6 +89,7 @@ mod soft_focus; // DG-61: the far and near edges of the picture go soft undergro
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
 mod group;
+mod guild_stores;
 mod guild_house; // the co-op group between dives: its card in town, invitations
 mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for

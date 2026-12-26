@@ -770,6 +770,22 @@ pub enum GuildEvent {
     Standing(wg::State),
     Registry(meld_proto::guilds::Registry),
     Refused(String),
+    Stores(GuildHeld),
+    /// Older lines of the ledger, newest first.
+    Older(Vec<meld_proto::guilds::Entry>),
+    /// Something went in or came out, so the player's own Vault wants reading again.
+    Moved,
+}
+
+/// What a guild holds (`meld_proto::guilds::Stores`), its gear as this client draws gear.
+#[derive(Clone, Default)]
+pub struct GuildHeld {
+    pub chits: i64,
+    pub items: Vec<(String, i32)>,
+    pub gear: Vec<GearLine>,
+    pub places: usize,
+    pub left: Option<meld_proto::guilds::Share>,
+    pub log: Vec<meld_proto::guilds::Entry>,
 }
 
 pub enum ChatEvent {
@@ -1467,6 +1483,22 @@ impl Net {
         self.0.borrow().guild_post(&format!("/v1/guilds/{guild}/act"), &act);
     }
 
+    pub fn fetch_guild_stores(&self, guild: &str, before: Option<String>) {
+        let me = self.0.borrow();
+        if !me.session_token.is_empty() {
+            spawn_stores_fetch(&me.base, &me.session_token, guild, before, me.guild.0.clone());
+        }
+    }
+
+    pub fn move_guild_goods(&self, guild: String, what: meld_proto::guilds::Move) {
+        let me = self.0.borrow();
+        let (base, token, tx) = (me.base.clone(), me.session_token.clone(), me.guild.0.clone());
+        me.guild_send(&format!("/v1/guilds/{guild}/vault"), &what, move || {
+            let _ = tx.send(GuildEvent::Moved);
+            spawn_stores_fetch(&base, &token, &guild, None, tx);
+        });
+    }
+
     pub fn try_chat(&self) -> Option<ChatEvent> {
         self.0.borrow_mut().chat.pop_front()
     }
@@ -1765,19 +1797,25 @@ impl Inner {
 
     /// Who is in what comes back as `guild.state`; only the register is read again.
     fn guild_post(&self, path: &str, body: &impl serde::Serialize) {
+        let (base, token, tx) = (self.base.clone(), self.session_token.clone(), self.guild.0.clone());
+        self.guild_send(path, body, move || spawn_guilds_fetch(base, token, tx));
+    }
+
+    /// `after` runs once the server has answered, whatever it said.
+    fn guild_send(&self, path: &str, body: &impl serde::Serialize, after: impl FnOnce() + Send + 'static) {
         if self.session_token.is_empty() {
             return;
         }
-        let (base, token, tx) = (self.base.clone(), self.session_token.clone(), self.guild.0.clone());
-        let mut req = ehttp::Request::post(format!("{base}{path}"), serde_json::to_vec(body).unwrap_or_default());
-        req.headers.insert("Authorization", format!("Bearer {token}"));
+        let tx = self.guild.0.clone();
+        let mut req = ehttp::Request::post(format!("{}{path}", self.base), serde_json::to_vec(body).unwrap_or_default());
+        req.headers.insert("Authorization", format!("Bearer {}", self.session_token));
         req.headers.insert("Content-Type", "application/json");
         ehttp::fetch(req, move |res| {
             if !res.as_ref().is_ok_and(|r| r.ok) {
                 let why = reply_json(&res).and_then(|v| v["error"]["message"].as_str().map(str::to_string));
                 let _ = tx.send(GuildEvent::Refused(why.unwrap_or_else(|| "The Charterhouse did not answer.".into())));
             }
-            spawn_guilds_fetch(base, token, tx);
+            after();
         });
     }
 
@@ -4424,33 +4462,60 @@ fn spawn_inventory_fetch(base: String, token: String, tx: mpsc::Sender<InvPayloa
                     if let Some(arr) = v["data"].as_array() {
                         gear = arr
                             .iter()
-                            .map(|g| GearLine {
-                                gear_id: g["gear_id"].as_str().unwrap_or("").to_string(),
-                                name: g["name"].as_str().unwrap_or("?").to_string(),
-                                slot: g["slot"].as_str().unwrap_or("").to_string(),
-                                class_key: g["class_key"].as_str().unwrap_or("").to_string(),
-                                insurance: g["insurance"].as_str().unwrap_or("insured").to_string(),
-                                family: g["family"].as_str().unwrap_or("").to_string(),
-                                armor_weight: g["armor_weight"].as_str().unwrap_or("").to_string(),
-                                affixes: serde_json::from_value(g["affixes"].clone()).unwrap_or_default(),
-                                unique_key: g["unique_key"].as_str().unwrap_or("").to_string(),
-                                set_key: g["set_key"].as_str().unwrap_or("").to_string(),
-                                tier: g["tier"].as_i64().unwrap_or(0) as i32,
-                                equipped_hero_slot: g["equipped_hero_slot"].as_i64().map(|s| s as usize),
-                                max_durability: g["max_durability"].as_i64().unwrap_or(0) as i32,
-                                base_max_durability: g["base_max_durability"].as_i64().unwrap_or(0)
-                                    as i32,
-                                atk_bonus: g["atk_bonus"].as_i64().unwrap_or(0) as i32,
-                                def_bonus: g["def_bonus"].as_i64().unwrap_or(0) as i32,
-                                spd_bonus: g["spd_bonus"].as_i64().unwrap_or(0) as i32,
-                                reroll_cost: g["reroll_cost"].as_i64().unwrap_or(0) as i32,
-                            })
+                            .map(gear_line)
                             .collect();
                     }
                 }
             }
             let _ = tx.send((chits, materials, gear, pending));
         });
+    });
+}
+
+fn gear_line(g: &Value) -> GearLine {
+    GearLine {
+        gear_id: g["gear_id"].as_str().unwrap_or("").to_string(),
+        name: g["name"].as_str().unwrap_or("?").to_string(),
+        slot: g["slot"].as_str().unwrap_or("").to_string(),
+        class_key: g["class_key"].as_str().unwrap_or("").to_string(),
+        insurance: g["insurance"].as_str().unwrap_or("insured").to_string(),
+        family: g["family"].as_str().unwrap_or("").to_string(),
+        armor_weight: g["armor_weight"].as_str().unwrap_or("").to_string(),
+        affixes: serde_json::from_value(g["affixes"].clone()).unwrap_or_default(),
+        unique_key: g["unique_key"].as_str().unwrap_or("").to_string(),
+        set_key: g["set_key"].as_str().unwrap_or("").to_string(),
+        tier: g["tier"].as_i64().unwrap_or(0) as i32,
+        equipped_hero_slot: g["equipped_hero_slot"].as_i64().map(|s| s as usize),
+        max_durability: g["max_durability"].as_i64().unwrap_or(0) as i32,
+        base_max_durability: g["base_max_durability"].as_i64().unwrap_or(0) as i32,
+        atk_bonus: g["atk_bonus"].as_i64().unwrap_or(0) as i32,
+        def_bonus: g["def_bonus"].as_i64().unwrap_or(0) as i32,
+        spd_bonus: g["spd_bonus"].as_i64().unwrap_or(0) as i32,
+        reroll_cost: g["reroll_cost"].as_i64().unwrap_or(0) as i32,
+    }
+}
+
+/// A guild's storage (SOC-2), or older lines of its ledger when `before` names one.
+fn spawn_stores_fetch(base: &str, token: &str, guild: &str, before: Option<String>, tx: mpsc::Sender<GuildEvent>) {
+    let path = match &before {
+        Some(id) => format!("vault/ledger?before={id}"),
+        None => "vault".into(),
+    };
+    let mut req = ehttp::Request::get(format!("{base}/v1/guilds/{guild}/{path}"));
+    req.headers.insert("Authorization", format!("Bearer {token}"));
+    ehttp::fetch(req, move |res| {
+        let Some(v) = res.as_ref().is_ok_and(|r| r.ok).then(|| reply_json(&res)).flatten() else { return };
+        if before.is_some() {
+            if let Ok(lines) = serde_json::from_value(v) {
+                let _ = tx.send(GuildEvent::Older(lines));
+            }
+            return;
+        }
+        let gear = v["gear"].as_array().into_iter().flatten().map(gear_line).collect();
+        if let Ok(s) = serde_json::from_value::<meld_proto::guilds::Stores>(v) {
+            let held = GuildHeld { chits: s.chits, items: s.items, gear, places: s.places, left: s.left, log: s.log };
+            let _ = tx.send(GuildEvent::Stores(held));
+        }
     });
 }
 

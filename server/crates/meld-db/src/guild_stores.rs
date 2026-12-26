@@ -5,15 +5,12 @@
 //! cannot find it. In memory the guild is the owner.
 
 use chrono::{DateTime, Utc};
-use meld_proto::guilds::{Entry, Goods, Move, Rank, Right, Share, Way};
+use meld_proto::guilds::{Entry, Goods, Move, Rank, Right, Share, Way, LEDGER_PAGE};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::guilds::{read_guild, refuse};
 use super::{row_to_gear, Backend, Db, DbError, GearRow, Mem};
-
-/// Lines of the ledger read at once.
-const PAGE: i64 = 50;
 
 /// How much a guild may hold, and what each rank may take from it in a day.
 pub struct Limits<'a> {
@@ -337,7 +334,7 @@ impl Db {
                 )
                 .bind(guild)
                 .bind(before)
-                .bind(PAGE)
+                .bind(LEDGER_PAGE as i64)
                 .fetch_all(pool)
                 .await?;
                 Ok(rows
@@ -359,7 +356,7 @@ impl Db {
                 let m = m.lock().unwrap();
                 let mine = m.guild_ledger.iter().rev().filter(|l| l.guild == guild).map(|l| &l.entry);
                 let older = mine.filter(|e| before.as_ref().is_none_or(|b| e.id < *b));
-                Ok(older.take(PAGE as usize).cloned().collect())
+                Ok(older.take(LEDGER_PAGE).cloned().collect())
             }
         }
     }

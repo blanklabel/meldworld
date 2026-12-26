@@ -7,6 +7,8 @@ pub const NAME_MAX: usize = 24;
 pub const TAG_MIN: usize = 2;
 pub const TAG_MAX: usize = 5;
 pub const MOTTO_MAX: usize = 140;
+/// Lines of a guild's ledger read at once.
+pub const LEDGER_PAGE: usize = 50;
 
 /// Highest first, so `a < b` reads "a outranks b".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

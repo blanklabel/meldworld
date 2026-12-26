@@ -11,12 +11,13 @@ use bevy::ui_widgets::Button;
 use meld_client::glass;
 use meld_client::net::{GuildEvent, Place};
 use meld_proto::guilds::{
-    is_valid_name, is_valid_tag, tidy_name, Act, Joining, Listing, Rank, Registry, Right, MOTTO_MAX, NAME_MAX, TAG_MAX,
+    is_valid_name, is_valid_tag, tidy_name, Act, Joining, Listing, Rank, Registry, Right, Way, LEDGER_PAGE, MOTTO_MAX, NAME_MAX, TAG_MAX,
 };
 use meld_proto::limits::USERNAME_MAX;
 use meld_proto::realtime::guild::{Member, Pending, View};
 
 use crate::counter_panel::{heading, plaque, stage};
+use crate::guild_stores::{self, Shelves, What};
 use crate::icons::{spawn_icon, Art};
 use crate::world_render::WorldAssets;
 use crate::{CityRoot, CityUi, InventoryData, NetRes, Session};
@@ -24,15 +25,17 @@ use crate::{CityRoot, CityUi, InventoryData, NetRes, Session};
 const KEEPER: &str = "npc_soldier_captain";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-enum Page {
+pub(crate) enum Page {
     #[default]
     Mine,
+    Stores,
+    Ledger,
     Guilds,
     Found,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Field {
+pub(crate) enum Field {
     Name,
     Tag,
     Invite,
@@ -61,12 +64,13 @@ pub(crate) struct GuildHouse {
     down: HashSet<KeyCode>,
     /// The server has said once where this player stands, so what it says next is news.
     heard: bool,
+    stores: Shelves,
 }
 
 impl GuildHouse {
     fn page(&self) -> Page {
         match (self.page, &self.mine) {
-            (Page::Mine, None) => Page::Guilds,
+            (Page::Mine | Page::Stores | Page::Ledger, None) => Page::Guilds,
             (Page::Found, Some(_)) => Page::Mine,
             (p, _) => p,
         }
@@ -129,7 +133,6 @@ impl GuildHouse {
         }
     }
 
-    /// Why a guild cannot be founded with what is typed.
     /// Why a guild cannot be started yet.
     fn lacks(&self, chits: i64) -> Option<String> {
         let cost = self.registry.as_ref().map_or(0, |r| r.founding_cost);
@@ -185,7 +188,7 @@ fn wants_care(act: &Act, member: bool) -> bool {
 }
 
 #[derive(Component, Clone)]
-enum Press {
+pub(crate) enum Press {
     Page(Page),
     Pick(String),
     Write(Field),
@@ -193,6 +196,10 @@ enum Press {
     Invite,
     Motto,
     Found,
+    Lift(Way, What),
+    Count(i64),
+    Move,
+    Older,
     Close,
 }
 
@@ -228,6 +235,7 @@ fn hear(net: NonSend<NetRes>, city: Res<CityUi>, mut house: ResMut<GuildHouse>, 
                 house.mine = s.guild;
                 house.asks = s.asks;
                 if joined || left {
+                    house.stores = Shelves::default();
                     house.turn(Page::Mine);
                     if city.guild_open {
                         net.0.fetch_guilds();
@@ -238,6 +246,17 @@ fn hear(net: NonSend<NetRes>, city: Res<CityUi>, mut house: ResMut<GuildHouse>, 
             }
             GuildEvent::Registry(r) => house.registry = Some(r),
             GuildEvent::Refused(why) => house.said = why,
+            GuildEvent::Stores(held) => {
+                house.stores.whole = held.log.len() < LEDGER_PAGE;
+                house.stores.held = Some(held);
+            }
+            GuildEvent::Older(lines) => {
+                house.stores.whole = lines.len() < LEDGER_PAGE;
+                if let Some(held) = &mut house.stores.held {
+                    held.log.extend(lines);
+                }
+            }
+            GuildEvent::Moved => net.0.fetch_inventory(),
         }
     }
 }
@@ -254,12 +273,35 @@ fn open_and_shut(city: Res<CityUi>, net: NonSend<NetRes>, mut house: ResMut<Guil
     house.field = house.field.filter(|_| city.guild_open);
 }
 
-fn press(house: &mut GuildHouse, city: &mut CityUi, net: &NetRes, chits: i64, what: Press) {
+fn press(house: &mut GuildHouse, city: &mut CityUi, net: &NetRes, inv: &InventoryData, what: Press) {
     house.edition += 1;
     let was_sure = house.sure.take();
     let mine = house.mine.as_ref().map(|g| g.id.clone());
     match what {
-        Press::Page(p) => house.turn(p),
+        Press::Page(p) => {
+            house.turn(p);
+            if let (Page::Stores | Page::Ledger, Some(id)) = (p, mine) {
+                net.0.fetch_guild_stores(&id, None);
+            }
+        }
+        Press::Lift(way, what) => {
+            house.said.clear();
+            house.stores.pick(way, what);
+        }
+        Press::Count(by) => house.stores.step(by, inv),
+        Press::Move => {
+            if let (Some(id), Some(order)) = (mine, house.stores.order(inv)) {
+                house.said.clear();
+                house.stores.picked = None;
+                net.0.move_guild_goods(id, order);
+            }
+        }
+        Press::Older => {
+            let last = house.stores.held.as_ref().and_then(|h| h.log.last()).map(|e| e.id.clone());
+            if let (Some(id), Some(last)) = (mine, last) {
+                net.0.fetch_guild_stores(&id, Some(last));
+            }
+        }
         Press::Pick(who) => {
             house.picked = (house.picked.as_ref() != Some(&who)).then_some(who);
             house.field = None;
@@ -296,7 +338,7 @@ fn press(house: &mut GuildHouse, city: &mut CityUi, net: &NetRes, chits: i64, wh
             }
         }
         Press::Found => {
-            if house.lacks(chits).is_none() {
+            if house.lacks(inv.chits).is_none() {
                 house.said.clear();
                 net.0.found_guild(tidy_name(&house.name), house.tag.clone());
             }
@@ -313,7 +355,7 @@ fn click(
     mut city: ResMut<CityUi>,
 ) {
     for what in &pressed {
-        press(&mut house, &mut city, &net, inv.chits, what.clone());
+        press(&mut house, &mut city, &net, &inv, what.clone());
     }
 }
 
@@ -365,7 +407,7 @@ fn take_the_keyboard(
                     Field::Motto => Press::Motto,
                     Field::Name | Field::Tag => Press::Found,
                 };
-                press(&mut house, &mut city, &net, inv.chits, what);
+                press(&mut house, &mut city, &net, &inv, what);
             }
             (Key::Tab, Some(_)) => {
                 house.field = house.next_field();
@@ -400,7 +442,8 @@ fn draw(
     mut was_on: Local<Option<Page>>,
 ) {
     let open = city.guild_open && !session.entered;
-    let key = glass::redraw_key(&(house.edition, inv.chits, inv.loaded, wa.is_some(), house.lacks(inv.chits)));
+    let gear: Vec<_> = inv.gear.iter().map(|g| (&g.gear_id, g.equipped_hero_slot)).collect();
+    let key = glass::redraw_key(&(house.edition, inv.chits, &inv.materials, gear, inv.loaded, wa.is_some(), house.lacks(inv.chits)));
     match drawn.single() {
         Ok((_, was)) if open && was.0 == key => return,
         Err(_) if !open => return,
@@ -422,6 +465,8 @@ fn draw(
                 window.spawn((glass::column(glass::COL_MAIN), HouseList, scrolled)).with_children(|main| {
                     match (page, &house.mine) {
                         (Page::Mine, Some(g)) => roll(main, g, &house, &session.username),
+                        (Page::Stores, _) => guild_stores::shelves(main, &house.stores, &inv, wa),
+                        (Page::Ledger, _) => guild_stores::ledger(main, &house.stores, now()),
                         (Page::Found, _) => charter(main, &house),
                         _ => registry(main, &house),
                     }
@@ -429,6 +474,8 @@ fn draw(
                 window.spawn(glass::column(glass::COL_DETAIL)).with_children(|hand| {
                     match (page, &house.mine) {
                         (Page::Mine, Some(g)) => affairs(hand, g, &house, &session.username),
+                        (Page::Stores, Some(g)) => guild_stores::in_hand(hand, &house.stores, g.rank, &inv, wa),
+                        (Page::Ledger, _) => guild_stores::rules(hand),
                         (Page::Found, _) => terms(hand, &house, inv.chits),
                         _ => one_guild(hand, &house),
                     }
@@ -439,6 +486,10 @@ fn draw(
             });
         });
     });
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 fn door(side: &mut ChildSpawnerCommands, house: &GuildHouse, page: Page, inv: &InventoryData, wa: Option<&WorldAssets>) {
@@ -453,7 +504,7 @@ fn door(side: &mut ChildSpawnerCommands, house: &GuildHouse, page: Page, inv: &I
         });
     });
     let pages: &[(Page, &str)] = match house.mine {
-        Some(_) => &[(Page::Mine, "My guild"), (Page::Guilds, "All guilds")],
+        Some(_) => &[(Page::Mine, "My guild"), (Page::Stores, "Storage"), (Page::Ledger, "Ledger"), (Page::Guilds, "All guilds")],
         None => &[(Page::Guilds, "All guilds"), (Page::Found, "Start one")],
     };
     for (to, name) in pages {
@@ -468,7 +519,7 @@ fn door(side: &mut ChildSpawnerCommands, house: &GuildHouse, page: Page, inv: &I
     });
 }
 
-fn grow(r: &mut ChildSpawnerCommands) {
+pub(crate) fn grow(r: &mut ChildSpawnerCommands) {
     r.spawn(Node { flex_grow: 1.0, ..default() });
 }
 
@@ -671,7 +722,7 @@ fn motto(hand: &mut ChildSpawnerCommands, words: &str) {
     }
 }
 
-fn fact(hand: &mut ChildSpawnerCommands, what: &str, is: &str) {
+pub(crate) fn fact(hand: &mut ChildSpawnerCommands, what: &str, is: &str) {
     hand.spawn(Node { width: Val::Percent(100.0), flex_shrink: 0.0, ..default() }).with_children(|r| {
         r.spawn(glass::text(what, 14.0, glass::DIM));
         grow(r);
