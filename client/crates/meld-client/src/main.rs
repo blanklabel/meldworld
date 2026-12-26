@@ -677,12 +677,11 @@ fn main() {
         .add_systems(Update, city::stroll_city_folk.run_if(in_state(Screen::City)))
         .add_systems(
             Update,
-            (group::render_group_card, group::answer_an_invitation, group::group_card_click)
-                .run_if(in_state(Screen::City)),
+            (group::render_group_card, group::answer_an_invitation).run_if(in_state(Screen::City)),
         )
         .add_systems(
             Update,
-            group::bring_who_was_mustered
+            (group::bring_who_was_mustered, group::group_card_click)
                 .run_if(|at: Res<State<Screen>>| matches!(at.get(), Screen::City | Screen::Lobby)),
         )
         .add_systems(
@@ -2161,8 +2160,10 @@ fn order_side(kind: QueuedKind) -> Option<Side> {
 }
 
 impl BattleData {
-    fn had_a_boss(&self) -> bool {
-        self.combatants.iter().any(|c| !c.is_player && c.statuses.iter().any(|s| s.starts_with("boss:")))
+    /// The first named boss this fight brought, standing or down.
+    fn boss(&self) -> Option<&str> {
+        let foes = self.combatants.iter().filter(|c| !c.is_player);
+        foes.flat_map(|c| &c.statuses).find_map(|s| s.strip_prefix("boss:"))
     }
 
     /// The hero's (persistent) name, falling back to its party-order label.

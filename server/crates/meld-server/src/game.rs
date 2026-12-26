@@ -2022,15 +2022,21 @@ struct DungeonBattle {
     /// What a hunt counts when this fight is won, `(monster_kind, encounter_class)` per
     /// body, for the same reason.
     felled: Vec<(String, String)>,
-    grows: Option<BossGrowth>,
+    grows: Option<CoopGrowth>,
 }
 
-/// Extra HP per player after the first, once each.
+/// How a delve fight grows as players join it, once for each of them.
 #[derive(Clone)]
-struct BossGrowth {
-    boss: String,
-    share: i32,
+struct CoopGrowth {
     counted: HashSet<String>,
+    by: GrowBy,
+}
+
+#[derive(Clone)]
+enum GrowBy {
+    Health { boss: String, share: i32 },
+    /// More of the pack's own monsters; `met` have come so far.
+    Bodies { pack: String, met: usize },
 }
 
 /// What beating a dungeon's boss counts as towards an unlock (DG-23).
@@ -6316,6 +6322,63 @@ impl WorldActor {
         (enemies, Some(pay))
     }
 
+    /// The pack `id` as a fight, for sizing what more of it joins one under way.
+    fn pack_as_fight<'a>(d: &'a DungeonInstance, id: &'a str, floor: usize) -> Option<DungeonFight<'a>> {
+        let Some(ObjectKind::Spawn { count }) = d.def().objects.get(id) else { return None };
+        Some(DungeonFight {
+            cleared_id: id,
+            boss_kind: None,
+            count: *count,
+            biome: d.def().floor_biome(floor),
+            eff_dist: d.effective_distance(floor),
+            floor,
+            opening: meld_battle::Opening::Rolled,
+        })
+    }
+
+    /// DG-43: the pack a delve fight began with sends one more of its own for each player
+    /// who joins. Each player has a battle party of their own and walks in after the fight
+    /// has started, so sizing the pack only as it starts never saw more than one of them.
+    fn pack_meets_joiners(&mut self, battle_id: &str, joiners: &[String]) -> Vec<meld_proto::common::Combatant> {
+        let Some(slot) = self.battle_by_id_mut(battle_id) else { return Vec::new() };
+        let Some(db) = slot.dungeon.as_mut() else { return Vec::new() };
+        let (key, floor) = (db.key, db.floor);
+        let Some(CoopGrowth { counted, by: GrowBy::Bodies { pack, met } }) = db.grows.as_mut() else {
+            return Vec::new();
+        };
+        let before = counted.len();
+        counted.extend(joiners.iter().cloned());
+        let (players, pack, met) = (counted.len(), pack.clone(), *met);
+        if players == before {
+            return Vec::new();
+        }
+        let next_group = slot.battle.next_group_id();
+        let fight = self.dungeons.get(&key).and_then(|d| Self::pack_as_fight(d, &pack, floor));
+        let (Some(fight), Some(pid)) = (fight, joiners.first()) else { return Vec::new() };
+        let (spawns, _) = self.muster_pack(pid, key, &fight, players, now_ms());
+        let members: Vec<meld_run::EnemyMember> = spawns.iter().map(|m| (m, new_id())).collect();
+        // Built as a whole pack, so a newcomer stands in the group its own kind already has.
+        let mut fighters = meld_run::enemy_fighters(&members, &self.balance, 0);
+        let mut more = fighters.split_off(met.min(fighters.len()));
+        let known: HashSet<Option<u32>> = fighters.iter().map(|f| f.group_id).collect();
+        for f in &mut more {
+            if !known.contains(&f.group_id) {
+                f.group_id = f.group_id.map(|g| g + next_group);
+            }
+        }
+        let Some(slot) = self.battle_by_id_mut(battle_id) else { return Vec::new() };
+        for o in slot.opened.values_mut() {
+            o.foes += more.len();
+        }
+        if let Some(db) = slot.dungeon.as_mut() {
+            db.felled.extend(spawns.iter().skip(met).map(|m| (m.monster_kind.clone(), m.encounter_class.clone())));
+            if let Some(CoopGrowth { by: GrowBy::Bodies { met, .. }, .. }) = db.grows.as_mut() {
+                *met = spawns.len();
+            }
+        }
+        slot.battle.join(more)
+    }
+
     /// DG-57: another pack reaches a party that is already fighting. It comes in on a side
     /// of its own, or waits where it is while the fight has no room for it.
     fn pack_piles_in(&mut self, pid: &str, battle_id: &str, id: &str) -> Vec<Outgoing> {
@@ -6327,16 +6390,7 @@ impl WorldActor {
         let (standing, players) = (slot.battle.creatures_standing(), slot.player_combatants.len());
         let group = slot.battle.next_group_id();
         let Some(d) = self.dungeons.get(&key) else { return Vec::new() };
-        let Some(ObjectKind::Spawn { count }) = d.def().objects.get(id) else { return Vec::new() };
-        let fight = DungeonFight {
-            cleared_id: id,
-            boss_kind: None,
-            count: *count,
-            biome: d.def().floor_biome(floor),
-            eff_dist: d.effective_distance(floor),
-            floor,
-            opening: meld_battle::Opening::Rolled,
-        };
+        let Some(fight) = Self::pack_as_fight(d, id, floor) else { return Vec::new() };
         let (mut spawns, pay) = self.muster_pack(pid, key, &fight, players, now_ms());
         for m in &mut spawns {
             m.atk = (m.atk * self.balance.worldgen.delve_pile_in_attack_percent / 100).max(1);
@@ -6474,7 +6528,14 @@ impl WorldActor {
         // `room_clear` are the same mechanism seen from two sides.
         let mut grows = None;
         let (enemies, pay) = match boss_kind {
-            None => inst.muster_pack(pid, key, &fight, party_players.len(), seed),
+            None => {
+                let (pack, pay) = inst.muster_pack(pid, key, &fight, party_players.len(), seed);
+                if in_delve {
+                    let by = GrowBy::Bodies { pack: cleared_id.to_string(), met: pack.len() };
+                    grows = Some(CoopGrowth { counted: party_players.iter().cloned().collect(), by });
+                }
+                (pack, pay)
+            }
             Some(kind) => {
                 let mut m = match &mark {
                     Some((id, spec)) => meld_world::MonsterSpawn::bounty_mark_at(
@@ -6501,7 +6562,7 @@ impl WorldActor {
                     m.max_hp += share * party_players.len().saturating_sub(1) as i32;
                     m.hp = m.max_hp;
                     let counted = party_players.iter().cloned().collect();
-                    grows = Some(BossGrowth { boss: boss_cid.clone(), share, counted });
+                    grows = Some(CoopGrowth { counted, by: GrowBy::Health { boss: boss_cid.clone(), share } });
                 }
                 let pay = in_delve.then(|| DelvePay {
                     xp: m.xp_reward * i64::from(inst.floor_xp_percent(key, floor)) / 100,
@@ -7812,6 +7873,7 @@ impl GameState {
             wl::Invite::TYPE => self.handle_lobby_invite(player_id, raw),
             wl::Decline::TYPE => self.handle_lobby_decline(player_id, raw),
             wl::Kick::TYPE => self.handle_lobby_kick(player_id, raw),
+            wl::Lead::TYPE => self.handle_lobby_lead(player_id, raw),
             wo::TownSeen::TYPE => self.handle_onboarding_town_seen(player_id, raw.seq),
             wo::RunSeen::TYPE => self.handle_onboarding_run_seen(player_id, raw.seq),
             wo::LessonLearned::TYPE => self.handle_lesson_learned(player_id, raw),
@@ -10842,6 +10904,7 @@ impl WorldActor {
             }
         }
 
+        let more_of_the_pack = self.pack_meets_joiners(battle_id, &joiners);
         let names = self.hero_names.clone();
         // Apply to the target battle slot, then extract what messaging needs.
         let (encounter_class, mut allies, enemies, joined_pc, grown_enemies) = {
@@ -10852,8 +10915,9 @@ impl WorldActor {
                 .as_mut()
                 .and_then(|d| d.grows.as_mut())
                 .and_then(|g| {
+                    let GrowBy::Health { boss, share } = &g.by else { return None };
                     let new = joiners.iter().filter(|p| g.counted.insert((*p).clone())).count();
-                    slot.battle.grow(&g.boss, g.share * new as i32)
+                    slot.battle.grow(boss, share * new as i32)
                 })
                 .into_iter()
                 .collect();
@@ -10933,6 +10997,15 @@ impl WorldActor {
                     grown_enemies: grown_enemies.clone(),
                 },
             ));
+        }
+        if let Some(first) = more_of_the_pack.first() {
+            let msg = wb::Reinforcements {
+                battle_id: battle_id.clone(),
+                called_by: first.combatant_id.clone(),
+                joining_enemies: more_of_the_pack.clone(),
+                another_pack: false,
+            };
+            out.extend(broadcast(existing.iter().map(String::as_str), &msg));
         }
         out
     }
@@ -20178,20 +20251,58 @@ mod delve_tests {
     }
 
     #[test]
-    fn a_pack_joined_late_grows_nothing() {
+    fn a_pack_sends_one_more_for_each_player_who_joins_and_pays_no_more() {
+        let (mut w, key) = descend();
+        let [p2, p3] = ["p2", "p3"].map(|p| {
+            w.party_classes.insert(p.into(), vec![CharacterClass::Explorer]);
+            w.hero_hp.insert(p.into(), vec![9999]);
+            w.run.add_party(vec![(p.into(), p.into(), CharacterClass::Explorer, p.into())])
+        });
+        let (x, y) = pack_on(&w, key, 0);
+        walk_up_to(&mut w, key, 0, x, y);
+        let id = w.battles[0].battle_id.clone();
+        let foes = |w: &WorldActor| w.battles[0].battle.wire_combatants().1;
+        let pays = |w: &WorldActor| {
+            let db = w.battles[0].dungeon.as_ref().unwrap();
+            let pay = db.pay.unwrap();
+            ((pay.xp, pay.count, pay.level, pay.distance), db.felled.len())
+        };
+        let (alone, (pay, felled)) = (foes(&w), pays(&w));
+
+        let told = w.join_battle("p2", p2, &id);
+        let now = foes(&w);
+        assert_eq!(now.len(), alone.len() + 1, "two players face one more than one does");
+        let as_they_were = now.iter().take(alone.len()).map(|c| (&c.combatant_id, c.max_hp));
+        assert!(as_they_were.eq(alone.iter().map(|c| (&c.combatant_id, c.max_hp))), "a monster already there changed");
+        let to = |who: &str, kind: &str| {
+            let m = told.iter().find(|o| o.player_id == who && o.msg_type == kind).expect("told");
+            serde_json::from_str::<serde_json::Value>(m.payload.get()).unwrap()
+        };
+        let came = to("p1", wb::Reinforcements::TYPE);
+        assert_eq!(came["joining_enemies"].as_array().unwrap().len(), 1);
+        assert_eq!(came["joining_enemies"][0]["combatant_id"], now[alone.len()].combatant_id);
+        assert_eq!(to("p2", wb::Started::TYPE)["enemies"].as_array().unwrap().len(), now.len());
+
+        w.join_battle("p2", p2, &id);
+        assert_eq!(foes(&w).len(), now.len(), "the same player counted twice");
+        w.join_battle("p3", p3, &id);
+        assert_eq!(foes(&w).len(), alone.len() + 2);
+        assert_eq!(pays(&w), (pay, felled + 2), "a harder fight, not a richer one");
+    }
+
+    #[test]
+    fn a_pack_joined_late_never_outgrows_the_cap() {
         let (mut w, key) = descend();
         w.party_classes.insert("p2".into(), vec![CharacterClass::Explorer]);
         w.hero_hp.insert("p2".into(), vec![9999]);
         let party = w.run.add_party(vec![("p2".into(), "p2".into(), CharacterClass::Explorer, "r2".into())]);
+        Arc::make_mut(&mut w.balance).worldgen.delve_coop_max_foes = 1;
         let (x, y) = pack_on(&w, key, 0);
         walk_up_to(&mut w, key, 0, x, y);
         let id = w.battles[0].battle_id.clone();
-        let foes = |w: &WorldActor| -> Vec<i32> {
-            w.battles[0].battle.wire_combatants().1.iter().map(|c| c.max_hp).collect()
-        };
-        let before = foes(&w);
+        let before = w.battles[0].battle.wire_combatants().1.len();
         w.join_battle("p2", party, &id);
-        assert_eq!(foes(&w), before);
+        assert_eq!(w.battles[0].battle.wire_combatants().1.len(), before);
     }
 
     /// p1 fighting one pack of the first floor, with another two cells away.

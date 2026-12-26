@@ -1666,6 +1666,18 @@ pub(crate) fn battle_zoom_input(
     }
 }
 
+fn battle_view(dist: f32, aim: f32) -> Transform {
+    Transform::from_translation(Vec3::new(0.0, 9.4, 12.1) * dist).looking_at(Vec3::new(0.0, 0.9, aim), Vec3::Y)
+}
+
+/// Where the camera and both rows of heroes stand for a fight of `parties`; none is a party
+/// surrounded.
+#[cfg(test)]
+pub(crate) fn framing(parties: usize) -> (Transform, [f32; 2]) {
+    let s = if parties == 0 { SURROUNDED } else { stage_for(parties) };
+    (battle_view(s.camera, s.aim), [s.south, s.south + s.behind])
+}
+
 pub(crate) fn battle_camera(
     look: Res<hd2d::Look>,
     battle: Res<BattleData>,
@@ -1704,8 +1716,7 @@ pub(crate) fn battle_camera(
         // hero, and impossible once a wheel is, since a ground ring centred on a body has a
         // FRONT and the front had nowhere to go. Aiming nearer the party lifts the whole
         // formation; the extra height and distance keep the creature line in frame.
-        *t = Transform::from_translation(Vec3::new(0.0, 9.4, 12.1) * dist)
-            .looking_at(Vec3::new(0.0, 0.9, at.y), Vec3::Y);
+        *t = battle_view(dist, at.y);
         // A HEAVY BLOW MOVES THE WHOLE FRAME. Applied AFTER `looking_at` and to the
         // translation only, so the camera is displaced rather than re-aimed — rotating it
         // swings the whole arena and reads as the world moving, not as an impact.
@@ -2791,9 +2802,7 @@ pub(crate) fn rebuild_command_menu(
                     })
                     .with_children(|h| {
                         h.spawn((
-                            // Nerd Font (mdi) sword glyph, not a bare unicode symbol
-                            // (the default face would tofu that) — see UiFont.
-                            Text::new(format!("\u{f04e5} {commanding}")), // sword
+                            Text::new(commanding),
                             TextFont { font_size: FontSize::Px(15.0), ..default() },
                             TextColor(gold),
                         ));

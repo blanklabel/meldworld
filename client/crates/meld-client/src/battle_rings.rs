@@ -772,6 +772,14 @@ impl Material for ResourceRing {
     fn fragment_shader() -> ShaderRef {
         "shaders/resource_ring.wesl".into()
     }
+    /// The back half is cut away in the shader, which the stock prepass knows nothing of: it would
+    /// hold that depth and leave a black band where the floor should show.
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Opaque
     }
@@ -1187,6 +1195,27 @@ mod tests {
         assert!(resource_shown(Some(&alive)).is_some());
         assert!(resource_shown(Some(&dead)).is_none(), "a corpse kept its resource ring");
         assert!(resource_shown(None).is_none(), "a body the fight has forgotten kept its ring");
+    }
+
+    /// The shaders find their own texels from the tube's radius, and cut them at the sprites' size.
+    #[test]
+    fn the_ring_shaders_know_how_big_their_rings_are() {
+        let read = |src: &str, name: &str| -> f32 {
+            let line = src.lines().find(|l| l.starts_with(&format!("const {name}: f32"))).expect(name);
+            line.split('=').nth(1).unwrap().trim().trim_end_matches(';').parse().unwrap()
+        };
+        let texel = include_str!("../assets/shaders/ring_texel.wesl");
+        let per_unit = read(texel, "TEXELS_PER_UNIT");
+        for (src, major, minor) in [
+            (include_str!("../assets/shaders/feet_ring.wesl"), RING_MAJOR, RING_MINOR),
+            (include_str!("../assets/shaders/resource_ring.wesl"), RES_MAJOR, RES_MINOR),
+        ] {
+            assert_eq!(read(src, "MAJOR"), major);
+            let round = read(src, "COLS") / (std::f32::consts::TAU * major);
+            let across = read(src, "ROWS") / (2.0 * minor);
+            assert!((round / per_unit - 1.0).abs() < 0.1, "{round} texels a unit round the ring");
+            assert!((across / per_unit - 1.0).abs() < 0.1, "{across} texels a unit across it");
+        }
     }
 
     /// **THE SHADER READS THE FIELDS IN THE ORDER THE RUST WRITES THEM.** `AsBindGroup` packs
