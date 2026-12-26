@@ -177,6 +177,7 @@ pub(crate) fn tutorial_predive_buttons(
                 session.entered = true;
                 session.coop = false;
                 // The guided dive builds a world too — same screen, same reason.
+                session.delve = None;
                 next.set(Screen::Descending);
                 net.0.send(ClientCmd::EnterMaze {
                     party: predive.picks.iter().map(|s| s.to_string()).collect(),

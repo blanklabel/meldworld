@@ -290,7 +290,7 @@ pub(crate) fn pump_net(
             ServerMsg::Connected { player_id } => {
                 session.player_id = player_id;
                 // Post-auth home is the hub city (The Last City). From there the player
-                // steps through The Threshold to dive (solo or co-op). This is what
+                // steps through the gate to dive (solo or co-op). This is what
                 // makes the city the always-there base of the extract-or-die loop.
                 session.status = "arrived in The Last City".to_string();
                 if *state.get() == Screen::Join {
@@ -355,7 +355,7 @@ pub(crate) fn pump_net(
                 // A new dive is a blank map: the previous run's walk belonged to a
                 // world that no longer exists (instances are discarded on close).
                 explored.forget();
-                // The dive can start from the City (solo, via The Threshold) or
+                // The dive can start from the City (solo, via the gate) or
                 // the Lobby (co-op).
                 lobby.in_lobby = false;
                 // …or from `Descending`, the screen that covers the wait while the server
