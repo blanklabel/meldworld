@@ -1007,11 +1007,13 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
         }
         "run.channel_interrupted" => s.note("channel interrupted"),
         "chat.line" => {
-            let line = format!(
-                "<{}> {}",
-                p["username"].as_str().unwrap_or("?"),
-                p["text"].as_str().unwrap_or("")
-            );
+            let who = p["username"].as_str().unwrap_or("?");
+            let text = p["text"].as_str().unwrap_or("");
+            let line = match (p["channel"].as_str(), p["to"].as_str()) {
+                (Some("whisper"), Some(to)) => format!("<{who} to {to}> {text}"),
+                (Some(room @ ("group" | "guild")), _) => format!("<{who}, {room}> {text}"),
+                _ => format!("<{who}> {text}"),
+            };
             // Kept apart from the event log as well as in it: everything else in that log
             // is the world reporting itself, and a person talking to you must not scroll
             // past inside a wall of damage numbers.
@@ -1022,6 +1024,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                 s.tell(line);
             }
         }
+        "chat.refused" => s.note(format!("not said: {}", p["why"].as_str().unwrap_or("?"))),
         "run.world_end_felled" => {
             let omen = p["omen"].as_str().unwrap_or("").to_string();
             let ms = p["clear_ms"].as_i64().unwrap_or(0);

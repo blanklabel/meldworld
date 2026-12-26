@@ -17,7 +17,7 @@ use std::sync::mpsc;
 use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use meld_proto::common::Combatant;
 use meld_proto::realtime::{
-    battle as wb, lobby as wl, movement as wm, onboarding as wo, run as wr, session as ws,
+    battle as wb, chat as wc, guild as wg, lobby as wl, movement as wm, onboarding as wo, run as wr, session as ws,
     world as ww, Message as _,
 };
 use meld_proto::RawEnvelope;
@@ -126,6 +126,8 @@ pub enum ClientCmd {
     LobbyDecline { code: String },
     LobbyKick { player_id: String },
     LobbyLead { player_id: String },
+    ChatSay { channel: wc::Channel, to: Option<String>, text: String },
+    ChatBlock { username: String, blocked: bool },
     LobbyWatch { watching: bool },
     LobbyStart,
     LobbyLeave,
@@ -773,6 +775,19 @@ pub struct Invitation {
     pub members: Vec<String>,
 }
 
+pub enum GuildEvent {
+    Standing(wg::State),
+    Registry(meld_proto::guilds::Registry),
+    Refused(String),
+}
+
+pub enum ChatEvent {
+    Line(wc::Line),
+    Refused(String),
+    /// Everybody this player has blocked. `news` when they have just changed it.
+    Blocked { names: Vec<String>, news: bool },
+}
+
 /// Events emitted from the network layer up to Bevy.
 pub enum ServerMsg {
     Connected { player_id: String },
@@ -1121,7 +1136,6 @@ pub enum ServerMsg {
     /// Back to being `player_id`. `why` is how the watched run ended, or the server's reason
     /// for closing the feed when it had not.
     WatchingEnded { player_id: String, why: String },
-    ChatLine { player_id: String, username: String, text: String },
     /// The co-op group the caller is in (SOC-1).
     LobbyState {
         code: String,
@@ -1164,6 +1178,12 @@ type LoginResult = Result<(String, String, String), String>;
 
 struct Inner {
     base: String,
+    /// What has been said, apart from `out` because only the chat box reads it.
+    chat: VecDeque<ChatEvent>,
+    /// Guild news from the socket and from web requests alike.
+    guild: (mpsc::Sender<GuildEvent>, mpsc::Receiver<GuildEvent>),
+    /// The blocked list has come once on this connection, so the next is a change to it.
+    blocks_known: bool,
     /// Our own id while `player_id` is that of the player we are watching.
     own_id: Option<String>,
     watched_outcome: Option<String>,
@@ -1221,6 +1241,9 @@ pub struct Net(Rc<RefCell<Inner>>);
 pub fn start(base: String) -> Net {
     Net(Rc::new(RefCell::new(Inner {
         base,
+        chat: VecDeque::new(),
+        guild: mpsc::channel(),
+        blocks_known: false,
         phase: Phase::Idle,
         ws_tx: None,
         ws_rx: None,
@@ -1447,6 +1470,32 @@ impl Net {
         self.0.borrow_mut().step();
     }
 
+    pub fn try_guild(&self) -> Option<GuildEvent> {
+        self.0.borrow().guild.1.try_recv().ok()
+    }
+
+    pub fn fetch_guilds(&self) {
+        self.0.borrow().fetch_guilds();
+    }
+
+    pub fn found_guild(&self, name: String, tag: String) {
+        self.0.borrow().guild_post("/v1/guilds", &meld_proto::guilds::Found { name, tag });
+    }
+
+    pub fn act_on_guild(&self, guild: String, act: meld_proto::guilds::Act) {
+        self.0.borrow().guild_post(&format!("/v1/guilds/{guild}/act"), &act);
+    }
+
+    /// Whose account this is, also while watching somebody else's run.
+    pub fn account_id(&self) -> String {
+        let inner = self.0.borrow();
+        inner.own_id.as_ref().unwrap_or(&inner.player_id).clone()
+    }
+
+    pub fn try_chat(&self) -> Option<ChatEvent> {
+        self.0.borrow_mut().chat.pop_front()
+    }
+
     /// Pop the next server event, if any.
     pub fn try_recv(&self) -> Option<ServerMsg> {
         self.0.borrow_mut().out.pop_front()
@@ -1464,7 +1513,9 @@ impl Inner {
                     self.phase = Phase::Http;
                 }
                 ClientCmd::Connect { .. } => {} // already connecting/connected
-                other if self.own_id.is_some() && !matches!(other, ClientCmd::StopWatching) => {}
+                other
+                    if self.own_id.is_some()
+                        && !matches!(other, ClientCmd::StopWatching | ClientCmd::ChatSay { .. } | ClientCmd::ChatBlock { .. }) => {}
                 other if self.phase == Phase::Ready => self.send_cmd(other),
                 _ => { /* not connected yet — drop movement/attack */ }
             }
@@ -1731,6 +1782,30 @@ impl Inner {
                 }
             }
             let _ = tx.send((names, classes));
+        });
+    }
+
+    fn fetch_guilds(&self) {
+        if !self.session_token.is_empty() {
+            spawn_guilds_fetch(self.base.clone(), self.session_token.clone(), self.guild.0.clone());
+        }
+    }
+
+    /// Who is in what comes back as `guild.state`; only the register is read again.
+    fn guild_post(&self, path: &str, body: &impl serde::Serialize) {
+        if self.session_token.is_empty() {
+            return;
+        }
+        let (base, token, tx) = (self.base.clone(), self.session_token.clone(), self.guild.0.clone());
+        let mut req = ehttp::Request::post(format!("{base}{path}"), serde_json::to_vec(body).unwrap_or_default());
+        req.headers.insert("Authorization", format!("Bearer {token}"));
+        req.headers.insert("Content-Type", "application/json");
+        ehttp::fetch(req, move |res| {
+            if !res.as_ref().is_ok_and(|r| r.ok) {
+                let why = reply_json(&res).and_then(|v| v["error"]["message"].as_str().map(str::to_string));
+                let _ = tx.send(GuildEvent::Refused(why.unwrap_or_else(|| "The Charterhouse did not answer.".into())));
+            }
+            spawn_guilds_fetch(base, token, tx);
         });
     }
 
@@ -2669,6 +2744,12 @@ impl Inner {
             ClientCmd::LobbyLead { player_id } => {
                 self.send_env(wl::Lead::TYPE, json!({ "player_id": player_id }))
             }
+            ClientCmd::ChatSay { channel, to, text } => {
+                self.send_env(wc::Say::TYPE, json!({ "channel": channel, "to": to, "text": text }))
+            }
+            ClientCmd::ChatBlock { username, blocked } => {
+                self.send_env(wc::Block::TYPE, json!({ "username": username, "blocked": blocked }))
+            }
             ClientCmd::LobbyWatch { watching } => {
                 self.send_env(wl::Watch::TYPE, json!({ "watching": watching }))
             }
@@ -2919,6 +3000,7 @@ impl Inner {
         };
         match raw.msg_type.as_str() {
             "session.authenticated" => {
+                self.blocks_known = false;
                 self.phase = Phase::Ready;
                 // Ask for delta snapshots: the full ones re-sent every static prop in a
                 // 128-unit disc ten times a second (tens of kilobytes a tick), and this
@@ -3577,6 +3659,27 @@ impl Inner {
             "lobby.closed" => self.out.push_back(ServerMsg::LobbyClosed {
                 kicked: raw.payload["kicked"].as_bool().unwrap_or(false),
             }),
+            "guild.state" => {
+                if let Ok(s) = serde_json::from_value::<wg::State>(raw.payload) {
+                    let _ = self.guild.0.send(GuildEvent::Standing(s));
+                }
+            }
+            "chat.line" => {
+                if let Ok(line) = serde_json::from_value::<wc::Line>(raw.payload) {
+                    self.chat.push_back(ChatEvent::Line(line));
+                }
+            }
+            "chat.refused" => {
+                if let Ok(r) = serde_json::from_value::<wc::Refused>(raw.payload) {
+                    self.chat.push_back(ChatEvent::Refused(r.why));
+                }
+            }
+            "chat.blocked" => {
+                if let Ok(b) = serde_json::from_value::<wc::Blocked>(raw.payload) {
+                    let news = std::mem::replace(&mut self.blocks_known, true);
+                    self.chat.push_back(ChatEvent::Blocked { names: b.names, news });
+                }
+            }
             "lobby.invited" => {
                 if let Ok(i) = serde_json::from_value::<wl::Invited>(raw.payload) {
                     self.out.push_back(ServerMsg::LobbyInvited(Invitation {
@@ -3614,14 +3717,6 @@ impl Inner {
                         .watched_outcome
                         .take()
                         .unwrap_or_else(|| raw.payload["reason"].as_str().unwrap_or("").to_string()),
-                });
-            }
-            "chat.line" => {
-                let text = |k: &str| raw.payload[k].as_str().unwrap_or("").to_string();
-                self.out.push_back(ServerMsg::ChatLine {
-                    player_id: text("player_id"),
-                    username: text("username"),
-                    text: text("text"),
                 });
             }
             "world.snapshot" => {
@@ -4266,6 +4361,16 @@ pub fn repair_line(v: &Value) -> String {
         v["restored"].as_i64().unwrap_or(0),
         v["spent_chits"].as_i64().unwrap_or(0)
     )
+}
+
+fn spawn_guilds_fetch(base: String, token: String, tx: mpsc::Sender<GuildEvent>) {
+    let mut req = ehttp::Request::get(format!("{base}/v1/guilds"));
+    req.headers.insert("Authorization", format!("Bearer {token}"));
+    ehttp::fetch(req, move |res| {
+        if let Some(r) = reply_json(&res).and_then(|v| serde_json::from_value(v).ok()) {
+            let _ = tx.send(GuildEvent::Registry(r));
+        }
+    });
 }
 
 fn reply_json(res: &Result<ehttp::Response, String>) -> Option<Value> {

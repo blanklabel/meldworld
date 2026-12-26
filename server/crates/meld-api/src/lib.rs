@@ -6,6 +6,7 @@
 //! (60 s). Both live here so the gateway (which depends on this crate) validates
 //! against the same state.
 
+mod guilds;
 pub mod tokens;
 
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use meld_proto::limits;
 use meld_proto::materials as mat;
 use uuid::Uuid;
 
-pub use tokens::{GearDirty, Sessions, Tickets, WorldBoard};
+pub use tokens::{Dirty, Sessions, Tickets, WorldBoard};
 
 /// Shared HTTP state. Cheap to clone (pool handle + Arc stores).
 #[derive(Clone)]
@@ -45,7 +46,9 @@ pub struct ApiState {
     pub worlds: WorldBoard,
     /// Where a Vault equip leaves word that a player's gear moved, so a dive already in
     /// progress picks it up on the next tick instead of on the next dive.
-    pub gear_dirty: GearDirty,
+    pub gear_dirty: Dirty,
+    /// The same, for everybody a change to a guild touched (SOC-2).
+    pub guild_dirty: Dirty,
 }
 
 pub fn router(state: ApiState) -> Router {
@@ -86,6 +89,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/bounties", get(bounty_board))
         .route("/v1/bounties/:bounty_id/claim", post(claim_bounty))
         .route("/v1/worlds", get(world_list))
+        .route("/v1/guilds", get(guilds::registry).post(guilds::found))
+        .route("/v1/guilds/:guild/act", post(guilds::act))
         // ⚠️ `:seed`, not `{seed}` — this is axum 0.7, where the braces form is not a
         // path parameter at all and the route silently 404s with an empty body.
         .route("/v1/leaderboards/world/:seed", get(world_board))

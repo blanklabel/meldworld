@@ -185,7 +185,6 @@ fn main() {
                 | ServerMsg::LobbyClosed { .. }
                 | ServerMsg::Watching { .. }
                 | ServerMsg::WatchingEnded { .. }
-                | ServerMsg::ChatLine { .. }
                 | ServerMsg::Grew { .. }
                 | ServerMsg::RunEnded { .. } => {}
             }

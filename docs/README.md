@@ -20,7 +20,8 @@ is the human table of contents.
 ## Spec — how it must behave
 
 - [`behaviors/`](behaviors/) — observable behavior: [world generation](behaviors/world-generation.md),
-  [verticality](behaviors/verticality.md), [dungeons](behaviors/dungeons.md),
+  [verticality](behaviors/verticality.md), [dungeons](behaviors/dungeons.md), [chat](behaviors/chat.md),
+  [guilds](behaviors/guilds.md),
   [run lifecycle](behaviors/run-lifecycle.md), [combat/ATB](behaviors/combat-atb.md),
 - [`behaviors/conditions.md`](behaviors/conditions.md) — every affliction and boon, what it does in battle and on the road, and what lifts it.
   [economy](behaviors/economy.md), [meta-progression](behaviors/meta-progression.md),

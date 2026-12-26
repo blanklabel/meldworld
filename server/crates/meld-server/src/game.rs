@@ -33,7 +33,9 @@ use meld_world::{Arena, Area};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod chat;
 mod groups;
+mod guilds;
 
 /// What one player forfeits when the party flees a fight: rolled per stack, so the
 /// mutable borrow of the runs ends before the messages go out.
@@ -274,6 +276,8 @@ enum DbWrite {
     TutorialRunSeen(String),
     /// Mark that a player has learned one of the first delve's lessons.
     LessonLearned(String, String),
+    /// (player, the name they blocked, or `false` to hear them again).
+    ChatBlock(String, String, bool),
     /// What a player's interface wears now: (player, `styles::Wearing` as JSON).
     Wearing(String, String),
     /// Credit progress toward one posted hunt: (player, hunt key, delta, target).
@@ -410,6 +414,13 @@ async fn run_db_writer(db: Db, balance: Arc<Balance>, mut rx: mpsc::UnboundedRec
                     }
                 }
             }
+            DbWrite::ChatBlock(pid, name, blocked) => {
+                if let Ok(uid) = Uuid::parse_str(&pid) {
+                    if let Err(e) = db.set_chat_block(uid, &name, blocked).await {
+                        tracing::error!("chat block persist failed for {pid}: {e}");
+                    }
+                }
+            }
             DbWrite::LessonLearned(pid, lesson) => {
                 if let Ok(uid) = Uuid::parse_str(&pid) {
                     if let Err(e) = db.add_lesson_learned(uid, &lesson).await {
@@ -520,13 +531,14 @@ pub fn spawn(
     balance: Arc<Balance>,
     db: Db,
     worlds: meld_api::WorldBoard,
-    gear_dirty: meld_api::GearDirty,
+    gear_dirty: meld_api::Dirty,
+    guild_dirty: meld_api::Dirty,
 ) -> GameHandle {
     let (tx, rx) = mpsc::channel(1024);
     let (db_tx, db_rx) = mpsc::unbounded_channel::<DbWrite>();
     tokio::spawn(run_db_writer(db.clone(), balance.clone(), db_rx));
     tokio::spawn(async move {
-        GameState::new(balance, db, db_tx, worlds, gear_dirty).run(rx).await;
+        GameState::new(balance, db, db_tx, worlds, gear_dirty, guild_dirty).run(rx).await;
     });
     GameHandle { tx }
 }
@@ -1063,6 +1075,9 @@ struct Session {
     /// This session wants to be asked before a stair down (`run.stair_mode`). Copied onto
     /// the world the same way.
     ask_at_stairs: bool,
+    chat: chat::ChatState,
+    guild: Option<Uuid>,
+    guild_asks: Vec<meld_proto::realtime::guild::Pending>,
 }
 
 /// One outbound message queued for a player, before seq assignment.
@@ -7021,6 +7036,9 @@ struct GameState {
     next_job: u64,
     /// Players whose persistent hero names should be loaded from Postgres.
     pending_hero_load: Vec<String>,
+    /// The guilds somebody online is in (SOC-2), and the players to read theirs again for.
+    guilds: HashMap<Uuid, guilds::Known>,
+    pending_guild_load: Vec<String>,
     /// Fire-and-forget persistence sink, drained by [`run_db_writer`] off the loop.
     db_writes: mpsc::UnboundedSender<DbWrite>,
     /// SC-9 — where this loop publishes who is in which world, for `GET /v1/worlds` to
@@ -7032,7 +7050,8 @@ struct GameState {
     /// a web request to read, this is a web request leaving a note for this loop to
     /// collect. Drained into `pending_gear_load` each tick, so a Vault equip reaches a dive
     /// already under way through exactly the same reload a fresh connection uses.
-    gear_dirty: meld_api::GearDirty,
+    gear_dirty: meld_api::Dirty,
+    guild_dirty: meld_api::Dirty,
 }
 
 impl GameState {
@@ -7041,7 +7060,8 @@ impl GameState {
         db: Db,
         db_writes: mpsc::UnboundedSender<DbWrite>,
         board: meld_api::WorldBoard,
-        gear_dirty: meld_api::GearDirty,
+        gear_dirty: meld_api::Dirty,
+    guild_dirty: meld_api::Dirty,
     ) -> Self {
         GameState {
             sent_home: Vec::new(),
@@ -7066,6 +7086,9 @@ impl GameState {
             db_writes,
             board,
             gear_dirty,
+            guild_dirty,
+            guilds: HashMap::new(),
+            pending_guild_load: Vec::new(),
         }
     }
 
@@ -7382,6 +7405,9 @@ impl GameState {
             self.flush_skill_loads().await;
             self.flush_smith_jobs().await;
             self.flush_hero_loads().await;
+            // After the names a player has blocked, which decide whose invitations they see.
+            self.pending_guild_load.extend(self.guild_dirty.drain());
+            self.flush_guild_loads().await;
             self.flush_bounty_loads().await;
             let banked = self.complete_extractions().await;
             self.dispatch(banked);
@@ -7396,6 +7422,8 @@ impl GameState {
             // announced to their group in it.
             let moved = self.announce_group_moves();
             self.dispatch(moved);
+            let told = self.announce_guilds();
+            self.dispatch(told);
             self.hibernate_worlds();
             // Cheap (one small row per live world) and it has to be after the tick, or a
             // world stood up this pass is invisible to the browser until the next one.
@@ -7541,6 +7569,9 @@ impl GameState {
                         hunts: None,
                         snap_delta: false,
                         ask_at_stairs: false,
+                        chat: Default::default(),
+                        guild: None,
+                        guild_asks: Vec::new(),
                     },
                 );
                 self.order.push(player_id.clone());
@@ -7549,6 +7580,7 @@ impl GameState {
                 // level, so it is needed from the moment they connect, not just on a dive.
                 self.pending_skill_load.push(player_id.clone());
                 self.pending_hero_load.push(player_id.clone());
+                self.pending_guild_load.push(player_id.clone());
                 self.group_of_a_returning_player(&player_id)
             }
             ServerEvent::Disconnected { player_id } => {
@@ -7835,74 +7867,6 @@ impl GameState {
         }
     }
 
-    /// Say something to the other people on the server.
-    ///
-    /// Router-level, not world-level, and that is the point: chat has to work in town, in
-    /// a lobby and mid-dive alike, and only the Router can see all three. A world-scoped
-    /// handler would have silently swallowed every line said by anyone not currently in a
-    /// maze — which is most people, most of the time.
-    ///
-    /// The sender's name and the timestamp are stamped HERE. A client that supplied either
-    /// is a client that can impersonate, and a chat line is the one message whose whole
-    /// value is that you can trust who it came from.
-    fn handle_say(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
-        let req: wc::Say = match serde_json::from_value(raw.payload) {
-            Ok(v) => v,
-            Err(_) => {
-                return vec![error(
-                    player_id,
-                    ErrorCode::ValidationError,
-                    "bad chat.say",
-                    Some(raw.seq),
-                )]
-            }
-        };
-        let text: String = req.text.trim().chars().take(wc::TEXT_MAX).collect();
-        if text.is_empty() {
-            return vec![error(
-                player_id,
-                ErrorCode::ValidationError,
-                "nothing to say",
-                Some(raw.seq),
-            )];
-        }
-        let Some(me) = self.sessions.get(player_id) else {
-            return Vec::new();
-        };
-        // Somebody watching a run hears, and is heard, where the player they watch is.
-        let place = |pid: &str| {
-            let at = self.run_watchers.watched_by(pid).unwrap_or(pid);
-            self.sessions.get(at).and_then(|s| s.world.clone())
-        };
-        let (username, mine) = (me.username.clone(), place(player_id));
-        // `Party` is "the people you are actually among": everyone in YOUR world if you
-        // are in one, everyone still in town if you are not. It compared
-        // `in_instance == in_instance` — "are we both in some run" — which was the honest
-        // scope while there was exactly one world and leaks the moment there are two:
-        // parties in different seeds would have heard each other. `Channel::World` stays
-        // server-global on purpose; it is the general channel, not "this world".
-        // LC-1's ward sharding is what narrows `Party` to proximity later.
-        let room: Vec<&str> = self
-            .sessions
-            .keys()
-            .filter(|pid| match req.channel {
-                wc::Channel::World => true,
-                wc::Channel::Party => place(pid) == mine,
-            })
-            .map(String::as_str)
-            .collect();
-        broadcast(
-            room,
-            &wc::Line {
-                player_id: player_id.to_string(),
-                username,
-                text,
-                channel: req.channel,
-                ts: now_ms(),
-            },
-        )
-    }
-
     fn handle_client(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
         // Per-session monotonic seq check (realtime-protocol.md §Sequencing).
         {
@@ -8056,6 +8020,7 @@ impl GameState {
                 out
             }
             wc::Say::TYPE => self.handle_say(player_id, raw),
+            wc::Block::TYPE => self.handle_chat_block(player_id, raw),
             wr::CancelHarvest::TYPE => {
                 let (out, eff) = match self.world_of_mut(player_id) {
                     Some(w) => w.handle_cancel_harvest(player_id, raw),
@@ -12161,6 +12126,7 @@ impl GameState {
                     self.dispatch(vec![out_msg(&pid, &inventory), out_msg(&pid, &worn)]);
                 }
                 self.load_hunt_board(&pid).await;
+                self.load_chat_blocks(&pid, uid).await;
             }
         }
     }
@@ -18883,7 +18849,7 @@ mod sharding_tests {
         // `Db` is only touched by the async flush paths; nothing here reaches Postgres.
         let db = Db::connect("memory://sharding", 4).await.unwrap();
         let mut g =
-            GameState::new(balance(), db, tx, meld_api::WorldBoard::new(), meld_api::GearDirty::new());
+            GameState::new(balance(), db, tx, meld_api::WorldBoard::new(), meld_api::Dirty::new(), meld_api::Dirty::new());
         let (mut rxs, mut ids) = (Vec::new(), Vec::new());
         for i in 0..n {
             let pid = format!("p{i}");
@@ -18914,6 +18880,9 @@ mod sharding_tests {
                     hunts: None,
                     snap_delta: false,
                     ask_at_stairs: false,
+                    chat: Default::default(),
+                    guild: None,
+                    guild_asks: Vec::new(),
                 },
             );
             g.order.push(pid.clone());
@@ -20008,35 +19977,6 @@ mod sharding_tests {
             "a tutorial corridor dies with its diver — persisting it hands the next player \
              a world someone has already walked"
         );
-    }
-
-    /// `chat.say`'s party channel is "the people you are actually among". It compared
-    /// `in_instance == in_instance` — *are we both in some run* — which was the honest
-    /// scope while there was one world and leaks the moment there are two.
-    #[tokio::test]
-    async fn party_chat_does_not_cross_worlds() {
-        let (mut g, _rx, ids) = router(3).await;
-        g.dive_as(vec![ids[0].clone()], &ids[0], false, Some(41));
-        g.dive_as(vec![ids[1].clone()], &ids[1], false, Some(42));
-        // ids[2] never dives: they are in town.
-
-        let say = |channel: &str, seq: u32| RawEnvelope {
-            msg_type: "chat.say".to_string(),
-            seq,
-            ts: 0,
-            payload: serde_json::json!({ "text": "hello", "channel": channel }),
-        };
-        let heard: Vec<String> =
-            g.handle_say(&ids[0], say("party", 10)).into_iter().map(|o| o.player_id).collect();
-        assert!(heard.contains(&ids[0]), "you hear yourself");
-        assert!(!heard.contains(&ids[1]), "a diver in another world overheard the party channel");
-        assert!(!heard.contains(&ids[2]), "someone in town overheard a party in the field");
-
-        // …and the world channel is still everyone: it is the general channel, not
-        // "this world", and narrowing it here would be a different feature.
-        let heard: Vec<String> =
-            g.handle_say(&ids[0], say("world", 11)).into_iter().map(|o| o.player_id).collect();
-        assert_eq!(heard.len(), 3, "the world channel is server-global");
     }
 }
 

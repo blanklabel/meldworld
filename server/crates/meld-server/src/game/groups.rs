@@ -65,6 +65,9 @@ impl GameState {
             None => {}
         }
         let from = self.sessions.get(player_id).map(|s| s.username.clone()).unwrap_or_default();
+        if self.has_blocked(&target, &from) {
+            return refuse(ErrorCode::InvalidState, &format!("{name} can't be asked right now."));
+        }
         let Some(lobby) = self.lobbies.get_mut(&code) else {
             return refuse(ErrorCode::NotFound, "There is no group with that code.");
         };
@@ -97,7 +100,7 @@ impl GameState {
 
     /// Who is online under this name. Two names may differ by case alone, so the
     /// exact one wins and a near one counts only when there is a single player it could mean.
-    fn online_called(&self, name: &str) -> Option<(String, String)> {
+    pub(super) fn online_called(&self, name: &str) -> Option<(String, String)> {
         let found = |(id, s): (&String, &Session)| (id.clone(), s.username.clone());
         if let Some(exact) = self.sessions.iter().find(|(_, s)| s.username == name) {
             return Some(found(exact));

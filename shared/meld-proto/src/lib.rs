@@ -29,6 +29,7 @@ pub mod enums;
 pub mod envelope;
 pub mod equipment;
 pub mod factions;
+pub mod guilds;
 pub mod http;
 pub mod hubs;
 pub mod hunts;
