@@ -287,6 +287,19 @@ CANON D27. **The Underfold** replaces the Long Stair's name (content key `underf
 - **Beating a floor pays** (DG-36, owner decision 2026-12-21). The first time a party goes down from a floor's last level, every standing hero banks `delve_floor_clear_levels` of their next level (a fallen hero banks nothing, as in a fight). On an **escape** floor the payout scales with the clock left: `delve_floor_clear_escape_floor` of it for a party that made the way on as the clock ran out, rising to all of it for one that left at once, so the faster a party is out, the more the floor pays. Shop floors pay nothing. Server-side: `DungeonInstance::clears_floor`, `WorldActor::pay_floor_clear`.
 - **The Sunken Garden is not drawn.** Its floors and goals stay authored, because its floor-3 `reach_level` is how a new account earns party slot 2.
 
+### The Still Point: four floors under the tenth
+
+CANON D28.
+
+- **The tenth floor has two ways on once its boss is down**: the exit it always had, and a stair to `still_point`. The run goes on as it was: levels, gear, pouches, wounds, chits and loot, all still at risk. There is no entrance in town and nothing else opens it, and the stair is shut by the server like any boss floor's (`beat_boss`). The stair asks first, as every stair down in a delve does.
+- **How it is joined.** `underfold` names it with `below = "still_point"`. When a run draws its floors, `still_point`'s are laid under the last one, undrawn and in their authored order. Finishing the Underfold still means its own tenth floor (`finishing_floor`), and what the boards and the hunts read as the Underfold's last floor has not moved.
+- **Floors**, 11 to 14: Termina's track yard, Nestiph's round chambers, Slake's dining halls, a shop with its inn, and Ometus's broken rings. Each is a few hard packs, then the boss, then an exit and a stair down. The last has no stair. A floor says what it is built as with `look`, which outranks the look its biome would draw.
+- **Four players at most**, and packs and bosses grow for each as they do above.
+- **Each boss is kept.** Every player whose party was in the fight gets the boss's own title (`Trigger::BossBeaten`, `title_termina` and so on), and an **insured legendary** piece for one of their heroes (`[encounters] major_boss_reward_tier`, one tier more for each boss). To hang something else on having beaten one, give an unlock `Trigger::BossBeaten { boss }`; to ask whether an account has, ask whether it owns the unlock.
+- **Ometus's fall ends the run** for everyone in the fight, wherever they stand: the floor counts as finished, the haul is banked, and `run.member_result` carries `beat_the_game`. Anyone on the floor who was not in the fight leaves by the exit, and has not beaten the game. The client reads the last fight's cards first and then shows the ending in place of the run summary.
+- **A board of its own.** Finishing the last floor also posts the whole run, from floor 1, to the `still_point` delve board, so its fastest clear is the fastest time the game was beaten this season.
+- **To look at it:** `MELD_DELVE=underfold MELD_DELVE_FLOOR=d11` (to `d14`), with `:boss` to start beside the boss, `MELD_BATTLE=1 MELD_WORDS=<boss>[2-4]` for its moves, and `MELD_SCREEN=ending` for the ending.
+
 Building order, one PR each: this design; the rename; seeded floor order and goals (escape and reach a level); the survive goal; shop floors; depth-gated bosses (built, DG-34); multi-level floors (built, DG-35).
 
 

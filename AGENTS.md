@@ -2484,6 +2484,12 @@ circle.
 its own art gone pale, goes up as the stone comes up where it stood. A hero can be raised, so
 something has to hold its place, and raising it takes the stone away.
 
+**BEATING OMETUS BEATS THE GAME** (`DG-84`, CANON D28). Under the Underfold's tenth floor the same
+run can go on down The Still Point: Termina, Nestiph, Slake, Ometus, with a way home after each.
+`bosses::MAJOR` is the order, `Trigger::BossBeaten { boss }` is how anything asks who beat which,
+and `ending.rs` is what the client shows. Tune those floors by playing them (`delve_sim`), since a
+party gets there hurt and at whatever level ten floors left it.
+
 **A WIND-UP CAN BE STOPPED, AND A CREATURE ABOUT TO ACT CAN BE SENT BACK** (`DG-67`,
 `combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1
 (`abilities::heavy_windup`) and says who it is for. A knock, a crit or enough damage stops it;

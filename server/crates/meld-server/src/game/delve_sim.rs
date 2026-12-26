@@ -595,7 +595,8 @@ impl<'a> Sim<'a> {
     fn after_fight(&mut self) {
         let (since, hp_then, boss, turns_then) = self.fighting.take().expect("a fight");
         let secs = (self.w.tick_count - since) as f64 * self.tick_ms as f64 / 1000.0;
-        let alive = self.w.location.contains_key(PID);
+        // The last boss's fall takes the winners straight home.
+        let alive = self.w.location.contains_key(PID) || self.w.extraction.contains_key(PID);
         let hp = if alive { self.hp_share() } else { 0.0 };
         self.report.fights.push((hp, secs, self.report.turns - turns_then));
         self.move_now = None;

@@ -77,6 +77,14 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **miredrowned** | `Guards`: one Defend a hero | Acts | | 18% to all |
 | **ashenleviathan** | `Bare`: strike the one bare scale of three | Channel | yes | 18% to all |
 | **ashenleviathan**, Injured | `Breath`: strike, then all guard | Channel | | 18% to each, 6% if guarding |
+| **termina** | `Signals`: whoever is lit guards, one after another | Channel | yes | 18% to all |
+| **termina**, Injured | `Body`: break the Cogwright, who fights | Channel | yes | She heals 8% |
+| **nestiph** | `Pods`: have all three cut at once | Acts | yes | 18% to all |
+| **nestiph**, Injured | `Wake`: a friend's blow on the hero the spores took | Acts | yes | She heals 8% |
+| **slake** | `Feed`: one blow a hero and no more, with a guard, then leave him be | Channel | yes | Too few: 18% to all. Too many: he heals |
+| **slake**, Injured | `Marked`: the named hero Defends | Acts | yes | 30% to that hero, 10% if guarding |
+| **ometus** | `Echo`: no hero does the same thing twice running | Acts | | 12% to all for each time one did, to 35% |
+| **ometus**, Injured | `Signals`, `Pods` and `Feed` in turn, in four fifths of the time | mixed | yes | as theirs |
 
 Costs are the first miss of a fight.
 
@@ -112,6 +120,20 @@ leviathan itself is shelled.
 
 **Its breath** draws in for nine seconds, wanting one blow a hero, and is then held for nine. When it
 comes out, every hero able to act must be standing in a guard. Missed, a hero in one still pays only 6%.
+
+**Termina's signals** light one hero at a time, and only that hero's guard passes the light on. A
+guard from anybody else sets the line back to the first lamp.
+
+**Nestiph's pods** come up again eleven seconds after they are cut, so three cut one at a time are
+never all down. A party smaller than three gets longer.
+
+**Slake** wants exactly one blow a hero, and never fewer than two. Then he has to be left alone for
+seven seconds, and everyone who takes a turn while the table is laid must have guarded in one of
+them. That last rule is what auto-battle cannot do by luck.
+
+**Ometus's moment** reads each hero against their own last turn: a second attack running, a second
+guard, a second use of the same skill all count against them. After a hero's first turn, one of any two must
+be a guard.
 
 **The briarlord is shelled while he points**, because otherwise the named hero could stall on
 their Defend while everyone else hit an idle boss.
@@ -186,6 +208,13 @@ No new messages. Tokens ride `statuses`:
   | Miredrowned | Water climbs the screen | It goes under |
   | Ashenleviathan | Scales cover the picture, and fall with each blow | |
   | Ashenleviathan's breath | The picture is dragged to its mouth, far out of focus; held, it stands sharp and hot | A blast of heat |
+  | Termina's signals | Night, and a head lamp getting nearer | It comes through |
+  | Termina's Cogwright | Brass wheels bite in from two corners, slower as she is hurt | They spin up |
+  | Nestiph's pods | Green, and breathing | It bursts |
+  | Nestiph's spores | Out of focus, with spores falling | |
+  | Slake's table | Drapes down both sides, drawn in as he waits | |
+  | Slake's chair | Dark but for the one it is for | |
+  | Ometus's moment | Nearly grey, and doubled by a moment ago | |
 
   - It changes the scene and never the state of the fight. It is drawn after the solid things and
     before the see-through ones, so the words, target gems, orders and HP digits stay sharp. Rings are
@@ -201,6 +230,7 @@ No new messages. Tokens ride `statuses`:
   hot.
 - **A blow can be aimed at the taken hero** by any order aimed at an enemy: with the keys, by its gem or by
   clicking them. They come after the enemies, so the cursor starts where it always did.
+- **Ometus wears the others' looks** for the moves he takes from them.
 - **Bodies** are a headstone that rises and breaks, shades in the hound's own outline, and three scale
   plates, the bare one open on glowing hide.
 - **A grudge** burns in the ring at the boss's feet, hotter with each miss and cooler with each answer.
