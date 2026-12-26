@@ -71,7 +71,7 @@ mod delve_fog; // fog of war over a delve floor: black, remembered, in sight
 mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
 mod minimap; // the corner map's GROUND: a bevy_ecs_tilemap grid rendered to a texture
 mod mocks; // offline screenshot/demo seeds
-mod music; // one looping background track per screen (assets/music/*.mp3)
+mod music; // one looping background track per screen (assets/music/*.ogg)
 mod sound; // what makes a sound and which one: the server's news, the menus, the walk
 mod volume; // music / effects / interface volumes, the menu's Sound column
 mod netglue; // server messages → state, demo driver, despawn + font install

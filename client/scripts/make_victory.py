@@ -308,7 +308,7 @@ def main():
         if sys.argv[1:]:
             write(os.path.join(sys.argv[1], f"{name}.wav"), x)
             continue
-        data = vorbis.encode(x, RATE, block=2048, quality=0.8)
+        data = vorbis.encode(x, RATE, block=2048, quality=0.8, loop=True)
         with open(os.path.join(os.path.dirname(SFX), f"music/{name}.ogg"), "wb") as f:
             f.write(data)
         print(f"{name}: {x.shape[1] / RATE:.1f}s, {len(data) // 1024} KB")
