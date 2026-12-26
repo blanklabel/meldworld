@@ -156,6 +156,9 @@ town_portal_drop_chance = 0.2
 # [TUNABLE]
 starting_salves = 0
 starting_elixirs = 0
+# The exception: salves given to a player who has not finished the first delve, on each run
+# down it. A new account has nothing to buy them with, and the first delve teaches healing.
+first_delve_salves = 5
 
 # How the four attributes (Str/Mnd/Dex/Wll) turn into combat stats. A hero's
 # attribute = its class base + per-level gain * (level-1); the derived stat is the
@@ -738,6 +741,10 @@ explorer_read_ground_drain = 0.1
 explorer_misdirection_miss = 0.3      # added to the defender's dodge while the attacker is dazzled
 explorer_misdirection_flee_bonus = 0.25   # added to flee chance while any foe is dazzled
 explorer_misdirection_ticks = 60      # ~6s at the 100ms tick
+# A boss nobody can beat fights at its own strength for the first of these, then its blows
+# double every one of the second: a healer's party would otherwise stand for an hour. [TUNABLE]
+unbeatable_patience_ms = 90000
+unbeatable_doubles_ms = 30000
 # Stable Ground (Pioneer): party-wide Barrier, per ally's own max HP. NOT an Anchor.
 explorer_stable_ground_fraction = 0.12
 # Safe Passage (Discoverer, L13): party-wide Regen, flat HP per turn.
@@ -1889,6 +1896,9 @@ delve_lantern_sight_mult = 0.5
 delve_coop_foes_per_player = 1
 delve_coop_max_foes = 8
 delve_coop_boss_hp_per_player = 1.0
+# A boss authored `unbeatable` (the Sunken Garden's last) stands this many levels over its
+# floor. It cannot be killed at any number; this decides how long a party lasts. [TUNABLE]
+delve_unbeatable_levels_over = 20
 # What each UNIT of the Explorer's lantern is worth down here, in cells: one unit is the
 # base lantern (`explorer_glow_base`), so a level-1 Explorer adds this much and it climbs
 # with level. It was read per POINT of the light's intensity (180,000 of them), which let

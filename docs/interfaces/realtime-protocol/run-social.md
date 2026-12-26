@@ -124,6 +124,28 @@ Descend into a hand-designed dungeon whose entrance the avatar is standing next 
 
 ---
 
+### `run.stair_mode` (C2S)
+
+Ask to be asked before a delve's stairs down to a harder floor.
+
+**Direction:** C2S. The Bevy client sends `{"ask": true}` once connected, except under autoplay; the QA bots and the MCP harness never send it, and a stair takes them on contact.
+
+| Field | Type | Required | Nullable | Default | Description |
+|-------|------|----------|----------|---------|-------------|
+| ask | boolean | Yes | No | — | `true` to be sent `world.stair_ask` and held on the stair; `false` to be taken on contact. |
+
+**Results in** — no ack.
+
+---
+
+### `run.take_stair` (C2S)
+
+The yes to a `world.stair_ask`: take the stair the player stands on. Empty payload.
+
+**Results in** — the move down, as walking onto the stair would do. Nothing at all if the player has stepped off it, was never asked, or is in a fight.
+
+---
+
 ### `run.disarm_trap` (C2S)
 
 Try to disarm a dungeon trap in reach (DG-4). A Dex check, using the nimblest hero still standing, that a living **Shifter** in the party makes far likelier; **failure springs the trap**, so it is a gamble against routing around the cell.
@@ -770,7 +792,7 @@ A party member's run reached its terminal state: `extracted`, `died`, or `abando
 | player_id | string (uuid) | Yes | No | — | Whose run ended. |
 | result | string (enum: `extracted`, `died`, `abandoned`) | Yes | No | — | Terminal outcome. |
 | max_distance_reached | integer (int32, ≥ 0) | Yes | No | — | The member's deepest `floor` distance this run — the Vanguard Board input (CANON.md D3; board itself is HTTP-owned). |
-| banked | array of ItemStack | Yes | Yes | — | `extracted` only, own copy only: the backpack contents banked into the Vault (red-chest gear becomes owned Vault gear, still `red` tier). `null` otherwise. **Handoff:** the banking itself is a server-side persistent mutation; the Vault's new state is read via the HTTP API. |
+| banked | array of ItemStack | Yes | Yes | — | `extracted`, or `died` in the first delve's last fight, which nobody can win and which sends the haul home; own copy only: the backpack contents banked into the Vault (red-chest gear becomes owned Vault gear, still `red` tier). `null` otherwise. **Handoff:** the banking itself is a server-side persistent mutation; the Vault's new state is read via the HTTP API. |
 | lost | array of ItemStack | Yes | Yes | — | `died`/`abandoned`, own copy only: the deleted backpack contents. `null` otherwise. |
 | durability_loss_applied | boolean | Yes | No | — | Whether this run cost blue-chest gear any max durability. **Not a synonym for `died`:** the tax is charged per **hero fall** (CANON.md D6/§B, GR-2), so it is `true` on an `extracted` or `abandoned` run in which a hero went down and was carried home, and `false` on a `died` run only in the impossible case that nothing was equipped. Applied server-side, visible via HTTP. |
 

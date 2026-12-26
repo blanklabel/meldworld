@@ -281,6 +281,8 @@ struct RawBoss {
     hp_percent: Option<u32>,
     #[serde(default)]
     wasting: bool,
+    #[serde(default)]
+    unbeatable: bool,
 }
 
 #[derive(Deserialize)]
@@ -407,6 +409,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                 on_enter_spawn: b.on_enter_spawn,
                 hp_percent: b.hp_percent,
                 wasting: b.wasting,
+                unbeatable: b.unbeatable,
             },
         );
     }

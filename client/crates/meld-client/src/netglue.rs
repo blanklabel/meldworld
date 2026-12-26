@@ -176,7 +176,8 @@ pub(crate) fn pump_net(
                 }
             }
             ServerMsg::Perks { perks: p } => perks.0 = p,
-            ServerMsg::OnboardingStatus { town_seen, run_seen } => {
+            ServerMsg::OnboardingStatus { town_seen, run_seen, lessons } => {
+                *announce.coach = crate::delve_coach::DelveCoach::recalling(&lessons);
                 announce.tutorial.loaded = true;
                 announce.tutorial.town_seen = town_seen;
                 announce.tutorial.run_seen = run_seen;
@@ -264,6 +265,9 @@ pub(crate) fn pump_net(
                 dungeon_scene.delve = delve;
                 dungeon_scene.place = place;
                 dungeon_scene.dirty |= changed;
+                if changed {
+                    dungeon_scene.stair_ask = None;
+                }
             }
             ServerMsg::FloorGoal(g) => {
                 let any = g.boss_beaten.is_some()
@@ -278,6 +282,7 @@ pub(crate) fn pump_net(
                 dungeon_scene.goal = any.then(|| crate::flags::goal_flag().unwrap_or(g));
             }
             ServerMsg::DelveShop(s) => dungeon_scene.shop = Some(s),
+            ServerMsg::StairAsk(a) => dungeon_scene.stair_ask = Some(a),
             ServerMsg::WorldFrame { x_min, x_max, lateral, west_return_border, radial_arc_degrees, seams } => {
                 world_frame.have = true;
                 world_frame.x_min = x_min as f32;
@@ -293,6 +298,7 @@ pub(crate) fn pump_net(
                 // steps through the gate to dive (solo or co-op). This is what
                 // makes the city the always-there base of the extract-or-die loop.
                 session.status = "arrived in The Last City".to_string();
+                net.0.send(ClientCmd::StairMode { ask: crate::delve_coach::someone_to_teach() });
                 if *state.get() == Screen::Join {
                     next.set(Screen::City);
                 }
@@ -859,6 +865,7 @@ pub(crate) fn pump_net(
                         rgb: crate::world_fx::payout_rgb(meld_client::net::Payout::Chest),
                     });
                 }
+                announce.coach.learn(crate::delve_coach::Lesson::Chest);
                 report.raise("TREASURE!", None, chits, items, gear);
                 // Order-independent: a curious player can open the chest before
                 // harvesting (nothing blocks it, and a chest can't be reopened to
@@ -983,6 +990,7 @@ pub(crate) fn pump_net(
             }
             ServerMsg::TrapSprung { kind, hp_lost } => pops.stung(&kind, hp_lost),
             ServerMsg::Harvested { kind, qty } => {
+                announce.coach.learn(crate::delve_coach::Lesson::Gather);
                 pops.banked(&kind, qty);
                 if let Some((from, toward)) = payout_path(&world, &session) {
                     world_fx.payouts.push(crate::world_fx::PayoutBurst {

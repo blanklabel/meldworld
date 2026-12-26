@@ -132,6 +132,8 @@ struct Cell {
     fights: Option<u32>,
     /// Stop on leaving this depth.
     stop_after: Option<usize>,
+    /// Bloom Salves in the bag to begin with.
+    salves: i32,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -1720,7 +1722,8 @@ async fn sample(cell: &Cell, balance: &Arc<Balance>, arena: &Arena, n: usize) ->
                 _ if cell.drop.is_none() && *gear == Gear::None => Account::new(cell).await.worn().await,
                 _ => bare,
             };
-            vec![tag(one(worn, Vec::new(), &cell.player, seed()).0.report, 0)]
+            let carried = (cell.salves > 0).then(|| ("bloom_salve".to_string(), cell.salves));
+            vec![tag(one(worn, carried.into_iter().collect(), &cell.player, seed()).0.report, 0)]
         }
     }
 }
@@ -1830,6 +1833,38 @@ fn left_by(boss: &str, depth: usize, moves: Moves) -> f64 {
     let fights: Vec<BossFight> = played(&cell).into_iter().flat_map(|r| r.bosses).collect();
     assert_eq!(fights.len(), cell.runs, "{boss} was not met");
     fights.iter().map(|f| f.hp_out).sum::<f64>() / fights.len() as f64
+}
+
+/// A lone hero, or a full party in epics, at one of the Sunken Garden's bosses.
+fn garden_boss(depth: usize, level: i32, moves: Moves, party: &[&str], gear: Gear) -> Vec<Report> {
+    let reports = played(&Cell {
+        name: "garden".into(),
+        delve: "sunken_garden".into(),
+        party: party.iter().map(|c| c.to_string()).collect(),
+        player: Player { moves, ..Player::default() },
+        gear,
+        runs: 10,
+        drop: Some(format!("d{depth}:boss")),
+        level: Some(level),
+        fights: Some(1),
+        salves: 3,
+        ..Cell::default()
+    });
+    assert!(reports.iter().all(|r| r.bosses.len() == 1), "the boss was not met");
+    reports
+}
+
+/// Nobody wins the garden's last fight, and nobody is kept in it for long.
+#[test]
+fn the_garden_s_last_fight_ends_every_party_soon_enough() {
+    let four = ["explorer", "hunter", "resonant", "phoenix_guard"];
+    for (party, level, gear) in [(&four[..1], 20, Gear::None), (&four[..], 30, Gear::Tier(6))] {
+        for r in garden_boss(7, level, Moves::Learns, party, gear) {
+            let f = &r.bosses[0];
+            assert!(!f.won && r.end == "died");
+            assert!((30.0..480.0).contains(&f.secs), "{} heroes stood {:.0}s", party.len(), f.secs);
+        }
+    }
 }
 
 /// AD-8: what a boss's move asks has to be worth doing.

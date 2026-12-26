@@ -2956,23 +2956,32 @@ pub(crate) struct BattleIntroNextBtn;
 #[derive(Component)]
 pub(crate) struct BattleIntroSkipBtn;
 
-const BATTLE_INTRO_SEQUENCE: [BattleIntroStep; 8] = [
+const BATTLE_INTRO_SEQUENCE: [BattleIntroStep; 9] = [
     BattleIntroStep::TurnBar,
     BattleIntroStep::Rings,
     BattleIntroStep::Attack,
     BattleIntroStep::Defend,
+    BattleIntroStep::Item,
     BattleIntroStep::Skill,
     BattleIntroStep::Flee,
     BattleIntroStep::Aim,
     BattleIntroStep::Auto,
 ];
 
+impl BattleIntroStep {
+    /// The orders are explained on the wheel, which is only up on a hero's own turn, so the
+    /// fight runs from the health rings until one comes round.
+    pub(crate) fn can_be_shown(self, battle: &BattleData) -> bool {
+        matches!(self, Self::TurnBar | Self::Rings) || battle.active.is_some()
+    }
+}
+
 fn battle_intro_text(step: BattleIntroStep) -> &'static str {
     match step {
         BattleIntroStep::TurnBar => {
             "The bar across the top is who acts next. Icons slide right as they charge (foes \
-             above the line, your party below) and act when they reach GO. The fight does not \
-             wait for you."
+             above the line, your party below) and act when they reach GO. This fight waits \
+             while you read; no other one will."
         }
         BattleIntroStep::Rings => {
             "The ring at each fighter's feet is its health: green is what is left, red is what \
@@ -2984,6 +2993,10 @@ fn battle_intro_text(step: BattleIntroStep) -> &'static str {
         }
         BattleIntroStep::Defend => {
             "Defend — braces: halves the next hit, and your next turn comes round sooner."
+        }
+        BattleIntroStep::Item => {
+            "Item — drinks or throws something this hero carries. A Bloom Salve heals. What is \
+             gone is gone, so save them for when you need them."
         }
         BattleIntroStep::Skill => "Skill — spends your class's own resource for a stronger move.",
         BattleIntroStep::Flee => "Flee — pulls your whole party out of the fight together.",
@@ -3003,9 +3016,10 @@ fn battle_intro_text(step: BattleIntroStep) -> &'static str {
 pub(crate) fn battle_intro_card(
     mut commands: Commands,
     tutorial_run: Res<TutorialRun>,
+    battle: Res<BattleData>,
     root_q: Query<Entity, With<BattleIntroRoot>>,
 ) {
-    let Some(step) = tutorial_run.battle_intro else {
+    let Some(step) = tutorial_run.battle_intro.filter(|s| s.can_be_shown(&battle)) else {
         for e in &root_q {
             commands.entity(e).despawn();
         }
@@ -3026,10 +3040,10 @@ pub(crate) fn battle_intro_card(
                 // card explains the command menu and would otherwise sit on top of the one
                 // readout that says why the menu just appeared.
                 top: Val::Px(112.0),
-                left: Val::Px(0.0),
+                // At the side: the middle is the foe it is about.
+                left: Val::Px(24.0),
                 right: Val::Px(0.0),
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
                 ..default()
             },
         ))
@@ -3037,7 +3051,7 @@ pub(crate) fn battle_intro_card(
             root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(420.0)))
                 .with_children(|p| {
                     p.spawn(glass::text(
-                        format!("Guided Dive   {} / {}", at + 1, BATTLE_INTRO_SEQUENCE.len()),
+                        format!("Your First Fight   {} / {}", at + 1, BATTLE_INTRO_SEQUENCE.len()),
                         12.0,
                         glass::DIM,
                     ));
@@ -3092,9 +3106,10 @@ pub(crate) fn battle_intro_buttons(
 /// Escape skips straight to normal battle input.
 pub(crate) fn battle_intro_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
+    battle: Res<BattleData>,
     mut tutorial_run: ResMut<TutorialRun>,
 ) {
-    if tutorial_run.battle_intro.is_none() {
+    if !tutorial_run.battle_intro.is_some_and(|s| s.can_be_shown(&battle)) {
         return;
     }
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {

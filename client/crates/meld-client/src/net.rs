@@ -79,6 +79,12 @@ pub enum ClientCmd {
     RepairStructure { entity_id: String },
     /// DG-4 — try to defuse a dungeon trap in reach. Failure springs it.
     DisarmTrap { entity_id: String },
+    /// Whether to be asked before a stair down in the first delve.
+    StairMode { ask: bool },
+    /// The battle explainer is up, so the fight should wait, or it is not any more.
+    HoldFight { hold: bool },
+    /// The yes to `ServerMsg::StairAsk`.
+    TakeStair,
     /// Ask a delve shop's vendor what it sells, or buy `quantity` of `item_kind` (DG-33).
     Shop { entity_id: String, item_kind: Option<String>, quantity: i32 },
     DemolishStructure { entity_id: String },
@@ -120,6 +126,8 @@ pub enum ClientCmd {
     OnboardingTownSeen,
     /// Dismiss the first-dive briefing — persisted per-account.
     OnboardingRunSeen,
+    /// One of the first delve's lessons is learned — persisted per-account.
+    LessonLearned { lesson: &'static str },
 }
 
 /// A render-ready combatant view for the battle screen.
@@ -785,7 +793,7 @@ pub enum ServerMsg {
     /// welcome tour, the first-dive briefing). Sent once, post-connect-load —
     /// race-free w.r.t. a returning player's saved state (never rides the
     /// immediate `Connected` message, which fires before the load can land).
-    OnboardingStatus { town_seen: bool, run_seen: bool },
+    OnboardingStatus { town_seen: bool, run_seen: bool, lessons: Vec<String> },
     /// CL-1: what the account owns, plus anything just earned to announce.
     Unlocked {
         newly: Vec<UnlockLine>,
@@ -816,6 +824,7 @@ pub enum ServerMsg {
     DungeonScene { active: bool, theme: String, look: String, floor: u32, width: u32, height: u32, delve: bool, place: (u32, u32, u32) },
     /// DG-13: the delve floor's goals and how far along they are.
     FloorGoal(ww::FloorGoal),
+    StairAsk(ww::StairAsk),
     DelveShop(wr::ShopStock),
     /// Walkable bounds + biome seams — the client frames the map with cliffs/water
     /// walls + gated chokepoints.
@@ -945,7 +954,7 @@ pub enum ServerMsg {
     /// An extraction channel began / broke.
     ChannelStarted { completes_at: u64, fill_ms: u64, method: String },
     ChannelInterrupted,
-    /// This player's run ended (extracted / died / abandoned), with the count of
+    /// This player's run ended (extracted / died / last_stand / abandoned), with the count of
     /// items + gear banked and the chits banked (extract) or lost (death).
     RunEnded {
         result: String,
@@ -2539,6 +2548,9 @@ impl Inner {
             ClientCmd::RepairStructure { entity_id } => {
                 self.send_env(wr::RepairStructure::TYPE, json!({ "entity_id": entity_id }))
             }
+            ClientCmd::StairMode { ask } => self.send_env(wr::StairMode::TYPE, json!({ "ask": ask })),
+            ClientCmd::HoldFight { hold } => self.send_env(wb::Hold::TYPE, json!({ "hold": hold })),
+            ClientCmd::TakeStair => self.send_env(wr::TakeStair::TYPE, json!({})),
             ClientCmd::DisarmTrap { entity_id } => {
                 self.send_env(wr::DisarmTrap::TYPE, json!({ "entity_id": entity_id }))
             }
@@ -2593,6 +2605,9 @@ impl Inner {
             ClientCmd::LobbyLeave => self.send_env(wl::Leave::TYPE, json!({})),
             ClientCmd::OnboardingTownSeen => self.send_env(wo::TownSeen::TYPE, json!({})),
             ClientCmd::OnboardingRunSeen => self.send_env(wo::RunSeen::TYPE, json!({})),
+            ClientCmd::LessonLearned { lesson } => {
+                self.send_env(wo::LessonLearned::TYPE, json!({ "lesson": lesson }))
+            }
             ClientCmd::Connect { .. } => {}
         }
     }
@@ -3399,6 +3414,7 @@ impl Inner {
                 self.out.push_back(ServerMsg::OnboardingStatus {
                     town_seen: raw.payload["town_seen"].as_bool().unwrap_or(false),
                     run_seen: raw.payload["run_seen"].as_bool().unwrap_or(false),
+                    lessons: serde_json::from_value(raw.payload["lessons"].clone()).unwrap_or_default(),
                 });
             }
             "run.level_up" => {
@@ -3489,6 +3505,11 @@ impl Inner {
             "world.floor_goal" => {
                 if let Ok(g) = serde_json::from_value::<ww::FloorGoal>(raw.payload) {
                     self.out.push_back(ServerMsg::FloorGoal(g));
+                }
+            }
+            "world.stair_ask" => {
+                if let Ok(a) = serde_json::from_value::<ww::StairAsk>(raw.payload) {
+                    self.out.push_back(ServerMsg::StairAsk(a));
                 }
             }
             "run.shop_stock" => {
@@ -3703,6 +3724,8 @@ impl Inner {
                             .ok()
                             .and_then(|v| v.as_str().map(String::from))
                             .unwrap_or_default();
+                        // Banked and fallen: the fight nobody can win sent the haul home.
+                        let result = if result == "died" && m.banked.is_some() { "last_stand".into() } else { result };
                         let items = m.banked.unwrap_or_default();
                         let banked = items.len();
                         let haul: Vec<(String, i32)> = m

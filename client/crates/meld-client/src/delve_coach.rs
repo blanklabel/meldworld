@@ -1,0 +1,812 @@
+//! The first delve's coaching: what each thing down there is and how to use it, said the
+//! first time it is met, and the question asked at its stairs down.
+//!
+//! Only for an account that has not finished the first delve
+//! (`meld_proto::delves::first_delve_done`), which the server sends nowhere else. A lesson
+//! is said once per account: an action until it is done, a warning until it has been up long
+//! enough to read. The stairs are asked about in every delve (`world.stair_ask`).
+
+use bevy::ui::Pressed;
+
+use super::*;
+
+use crate::goal_hud::{salves_held, who_drinks};
+use crate::tutorial::COACHING_Z;
+use meld_client::net::HeroLine;
+use meld_proto::realtime::world::StairAsk;
+
+/// Under the goal line, which stands at `goal_hud::GOAL_TOP`.
+const CAPTION_TOP: f32 = 88.0;
+/// How near a thing must be for its lesson, in tiles. A creature's comes from farther off:
+/// it is the one that moves.
+const NEAR: f32 = 6.0;
+const NEAR_CREATURE: f32 = 9.0;
+/// How long a warning, which nothing the player does can finish, stays up.
+const READ_SECS: f32 = 12.0;
+/// How far a player walks before they have plainly found the keys.
+const WALKED: f32 = 5.0;
+/// A hero under this share of their health is told how to mend it.
+const HURT: f32 = 0.6;
+
+/// In the order they are said when several apply: what can kill the party first.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Lesson {
+    Heal,
+    Wound,
+    Boss,
+    Creature,
+    Room,
+    Trap,
+    Equip,
+    Chest,
+    Gather,
+    Exit,
+    Stair,
+    Goal,
+    Walk,
+    /// The explainer over the first fight, and the cards after the first trip home, the
+    /// first defeat and the last stand. Never captions, so `Sight` never offers them.
+    Fight,
+    Homecoming,
+    Defeat,
+    LastStand,
+}
+
+impl Lesson {
+    const ALL: [Lesson; 17] = [
+        Lesson::Heal,
+        Lesson::Wound,
+        Lesson::Boss,
+        Lesson::Creature,
+        Lesson::Room,
+        Lesson::Trap,
+        Lesson::Equip,
+        Lesson::Chest,
+        Lesson::Gather,
+        Lesson::Exit,
+        Lesson::Stair,
+        Lesson::Goal,
+        Lesson::Walk,
+        Lesson::Fight,
+        Lesson::Homecoming,
+        Lesson::Defeat,
+        Lesson::LastStand,
+    ];
+
+    /// Its name on the account (`onboarding::LESSONS`).
+    fn key(self) -> &'static str {
+        match self {
+            Lesson::Heal => "heal",
+            Lesson::Wound => "wound",
+            Lesson::Boss => "boss",
+            Lesson::Creature => "creature",
+            Lesson::Room => "room",
+            Lesson::Trap => "trap",
+            Lesson::Equip => "equip",
+            Lesson::Chest => "chest",
+            Lesson::Gather => "gather",
+            Lesson::Exit => "exit",
+            Lesson::Stair => "stair",
+            Lesson::Goal => "goal",
+            Lesson::Walk => "walk",
+            Lesson::Fight => "fight",
+            Lesson::Homecoming => "homecoming",
+            Lesson::Defeat => "defeat",
+            Lesson::LastStand => "last_stand",
+        }
+    }
+
+    /// Learned by reading it rather than by doing it.
+    fn read_only(self) -> bool {
+        matches!(
+            self,
+            Lesson::Wound
+                | Lesson::Boss
+                | Lesson::Creature
+                | Lesson::Room
+                | Lesson::Trap
+                | Lesson::Exit
+                | Lesson::Stair
+                | Lesson::Goal
+        )
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct DelveCoach {
+    learned: HashSet<Lesson>,
+    /// Learned here and not yet told to the server.
+    unsaved: Vec<Lesson>,
+    showing: Option<Lesson>,
+    shown_for: f32,
+    walked: f32,
+    was_at: Option<Vec2>,
+    /// The fight under way is the one being explained.
+    explaining: bool,
+    /// What the account owned when this run began to be taught; `None` when it is not.
+    owned_before: Option<Vec<String>>,
+    /// Salves the party held when last looked, to see one drunk.
+    salves: i32,
+}
+
+impl DelveCoach {
+    pub(crate) fn learn(&mut self, lesson: Lesson) {
+        if self.learned.insert(lesson) {
+            self.unsaved.push(lesson);
+        }
+    }
+
+    /// Starting from what the account has already learned.
+    pub(crate) fn recalling(keys: &[String]) -> Self {
+        let learned = Lesson::ALL.into_iter().filter(|l| keys.iter().any(|k| k == l.key())).collect();
+        Self { learned, ..default() }
+    }
+
+    /// The lesson to show now, `dt` seconds after the last look.
+    fn next(&mut self, sight: &Sight, dt: f32) -> Option<Lesson> {
+        if let Some(l) = self.showing.filter(|l| l.read_only() && sight.applies(*l)) {
+            self.shown_for += dt;
+            if self.shown_for >= READ_SECS {
+                self.learn(l);
+            }
+        }
+        let next = Lesson::ALL.into_iter().find(|l| !self.learned.contains(l) && sight.applies(*l));
+        if next != self.showing {
+            self.showing = next;
+            self.shown_for = 0.0;
+        }
+        next
+    }
+}
+
+/// What the party can see and what state it is in, as far as a lesson cares.
+#[derive(Default)]
+pub(crate) struct Sight {
+    /// A hero worth healing, when there is a salve in the bag to heal them with.
+    hurt: Option<String>,
+    /// A found piece better than what is worn, and who it is for.
+    upgrade: Option<(String, String)>,
+    creature: bool,
+    boss: bool,
+    /// The boss whose wound only another hero can close.
+    wasting: bool,
+    chest: bool,
+    node: bool,
+    /// The rigged room (`meld_proto::rooms`) whose ground is close.
+    room: Option<&'static meld_proto::rooms::RoomDef>,
+    trap: bool,
+    stair: bool,
+    exit: bool,
+    way_on_shut: bool,
+}
+
+impl Sight {
+    fn applies(&self, lesson: Lesson) -> bool {
+        match lesson {
+            Lesson::Heal => self.hurt.is_some(),
+            Lesson::Wound => self.boss && self.wasting,
+            Lesson::Boss => self.boss,
+            Lesson::Creature => self.creature,
+            Lesson::Room => self.room.is_some(),
+            Lesson::Trap => self.trap,
+            Lesson::Equip => self.upgrade.is_some(),
+            Lesson::Chest => self.chest,
+            Lesson::Gather => self.node,
+            Lesson::Exit => self.exit,
+            Lesson::Stair => self.stair,
+            Lesson::Goal => self.way_on_shut,
+            Lesson::Walk => true,
+            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => false,
+        }
+    }
+
+    fn say(&self, lesson: Lesson) -> String {
+        match lesson {
+            Lesson::Walk => "Walk with W A S D or the arrow keys. The dark is ground nobody has \
+                             seen yet: explore it. Press [C] at any time for your menu."
+                .into(),
+            Lesson::Creature => "A creature. It chases you once it sees you, and touching it \
+                                 starts the fight. Come at its back and you strike first; let \
+                                 it catch yours and it does."
+                .into(),
+            Lesson::Chest => "A chest. Stand next to it and press [E] to open it.".into(),
+            Lesson::Gather => "Something to gather. Stand next to it, press [E], then keep still \
+                               until it is done: walking stops it. Materials are for crafting in \
+                               town."
+                .into(),
+            Lesson::Room => {
+                let (name, warning) = self.room.map(|r| (r.name, r.warning)).unwrap_or_default();
+                format!(
+                    "The marked ground ahead is a trapped room: {name}. {warning} That only happens \
+                     in a fight on that ground, so lead creatures off it first: they follow you."
+                )
+            }
+            Lesson::Trap => "A trap. Walk around it, or stand next to it and press [E] to disarm \
+                             it. A failed try sets it off."
+                .into(),
+            Lesson::Equip => {
+                let (item, hero) = self.upgrade.clone().unwrap_or_default();
+                format!(
+                    "{item} is better than what {hero} has on. Press [C], choose Party, then \
+                     {hero}'s Equipment, and put it on. Gear is what keeps you alive deeper down."
+                )
+            }
+            Lesson::Heal => {
+                let who = self.hurt.clone().unwrap_or_default();
+                format!(
+                    "{who} is hurt, and wounds do not close on their own. Press [H] to drink a \
+                     Bloom Salve. In a fight, use Item instead."
+                )
+            }
+            Lesson::Boss => "A boss. Going near it starts the fight, so heal first. When it \
+                             prepares a big move the screen warns you: Defend before it lands."
+                .into(),
+            Lesson::Wound => "This boss's bite keeps bleeding until ANOTHER hero heals it. Alone \
+                              you will probably fall here, and that is no waste: a first defeat \
+                              earns you the Resonant, a healer."
+                .into(),
+            Lesson::Exit => "A way home. Step onto it to leave with everything you carry. If you \
+                             fall down here instead, you lose what this run found."
+                .into(),
+            Lesson::Stair => "The stairs down. Each floor is harder than the last, so step on \
+                              only when you are healed. You will be asked first."
+                .into(),
+            Lesson::Goal => "This floor's way on is shut. Under the map, top right, is what opens it."
+                .into(),
+            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => String::new(),
+        }
+    }
+}
+
+/// Whether this account is being taught: down a delve, and the first one not yet finished.
+pub(crate) fn coaching(dungeon: &world_render::DungeonSceneRes, unlocks: &UnlocksRes) -> bool {
+    dungeon.active
+        && dungeon.delve
+        && unlocks.loaded
+        && !meld_proto::delves::first_delve_done(&unlocks.owned)
+        && someone_to_teach()
+}
+
+/// An unattended run has nobody to read a lesson or answer a question.
+pub(crate) fn someone_to_teach() -> bool {
+    !crate::flags::autoplay_flag() || crate::flags::coach_flag()
+}
+
+fn hurt_hero(heroes: &[HeroLine]) -> Option<&HeroLine> {
+    heroes
+        .iter()
+        .filter(|h| h.hp > 0 && (h.hp as f32) < h.max_hp as f32 * HURT)
+        .min_by(|a, b| (a.hp as f32 / a.max_hp as f32).total_cmp(&(b.hp as f32 / b.max_hp as f32)))
+}
+
+fn look_around(world: &Overworld, me: &OwEntity, sight: &mut Sight) {
+    for (id, e) in &world.entities {
+        let far = Vec2::new(e.x - me.x, e.y - me.y).length();
+        let near = far <= NEAR;
+        match e.kind {
+            EntityKind::Monster if far <= NEAR_CREATURE => {
+                if e.boss.is_some() {
+                    sight.boss = true;
+                } else {
+                    sight.creature = true;
+                }
+            }
+            EntityKind::Chest if near && !e.opened => sight.chest = true,
+            EntityKind::Resource if near => sight.node = true,
+            EntityKind::Rigged if far <= e.radius + 1.0 => {
+                sight.room = e.name.as_deref().and_then(meld_proto::rooms::room);
+            }
+            EntityKind::Trap if near => sight.trap = true,
+            EntityKind::Stair if near => sight.stair = true,
+            EntityKind::Portal if near && crate::overworld::is_walked_out_of(id) => sight.exit = true,
+            _ => {}
+        }
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct CoachRoot;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn coach_the_delve(
+    mut commands: Commands,
+    time: Res<Time>,
+    world: Res<Overworld>,
+    session: Res<Session>,
+    dungeon: Res<world_render::DungeonSceneRes>,
+    unlocks: Res<UnlocksRes>,
+    tutorial: Res<Tutorial>,
+    roster: Res<PartyRoster>,
+    backpack: Res<RunBackpack>,
+    found: Res<RunGearData>,
+    vault: Res<InventoryData>,
+    report: Res<LootReport>,
+    levelup: Res<LevelUpQueue>,
+    mut coach: ResMut<DelveCoach>,
+    root_q: Query<Entity, With<CoachRoot>>,
+    mut shown: Local<Option<String>>,
+) {
+    let me = world.entities.get(&session.player_id);
+    // Each of these has the player's attention, and most stand where a lesson would.
+    let quiet = tutorial.show_run_popup
+        || dungeon.stair_ask.is_some()
+        || crate::battle::results_showing(&report, &levelup);
+    let taught = coaching(&dungeon, &unlocks);
+    if taught && coach.owned_before.is_none() {
+        coach.owned_before = Some(unlocks.owned.clone());
+    }
+    let line = me.filter(|_| taught && !quiet).and_then(|me| {
+        let at = Vec2::new(me.x, me.y);
+        // A stair or a fight moves the party too: only a step counts as walking.
+        coach.walked += coach.was_at.map_or(0.0, |was| was.distance(at)).min(1.0);
+        coach.was_at = Some(at);
+        if coach.walked >= WALKED {
+            coach.learn(Lesson::Walk);
+        }
+        let salves = salves_held(&backpack);
+        if salves < coach.salves {
+            coach.learn(Lesson::Heal);
+        }
+        coach.salves = salves;
+        if found.gear.iter().any(|g| g.equipped_hero_slot.is_some()) {
+            coach.learn(Lesson::Equip);
+        }
+        let goal = dungeon.goal.as_ref();
+        let mut sight = Sight {
+            hurt: hurt_hero(&roster.heroes)
+                .filter(|_| who_drinks(&roster.heroes, &backpack).is_some())
+                .map(|h| h.name.clone()),
+            upgrade: crate::goal_hud::unworn_upgrade(&roster.heroes, &found.gear, &vault.gear),
+            wasting: dungeon.floor + 1 == meld_proto::delves::FIRST_WASTING_FLOOR,
+            way_on_shut: goal.is_some_and(|g| !g.way_on_open),
+            ..default()
+        };
+        look_around(&world, me, &mut sight);
+        // A run starts on a way out: how to walk comes before how to leave.
+        sight.exit &= coach.learned.contains(&Lesson::Walk);
+        coach.next(&sight, time.delta_secs()).map(|l| sight.say(l))
+    });
+    if *shown == line && root_q.is_empty() == line.is_none() {
+        return;
+    }
+    for e in &root_q {
+        commands.entity(e).despawn();
+    }
+    shown.clone_from(&line);
+    let Some(line) = line else { return };
+    commands
+        .spawn((
+            CoachRoot,
+            GlobalZIndex(COACHING_Z),
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(CAPTION_TOP),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(460.0)))
+                .with_children(|p| {
+                    p.spawn(glass::text(line, 16.0, glass::TEXT));
+                });
+        });
+}
+
+/// The first fight of a coached delve plays the battle explainer.
+pub(crate) fn explain_the_first_fight(
+    dungeon: Res<world_render::DungeonSceneRes>,
+    unlocks: Res<UnlocksRes>,
+    mut coach: ResMut<DelveCoach>,
+    mut tutorial_run: ResMut<TutorialRun>,
+) {
+    if coaching(&dungeon, &unlocks) && !coach.learned.contains(&Lesson::Fight) {
+        coach.explaining = true;
+        coach.learn(Lesson::Creature);
+        tutorial_run.battle_intro = Some(BattleIntroStep::TurnBar);
+    }
+}
+
+/// The first fight waits while its explainer is read: nine cards are a long time to be hit
+/// for. Nobody reads an unattended run's, which would never go on.
+pub(crate) fn hold_the_fight_while_reading(
+    net: NonSend<NetRes>,
+    tutorial: Res<Tutorial>,
+    tutorial_run: Res<TutorialRun>,
+    battle: Res<BattleData>,
+    screen: Res<State<Screen>>,
+    mut held: Local<Option<Screen>>,
+) {
+    let briefed = tutorial.show_run_popup && matches!(screen.get(), Screen::Overworld | Screen::Battle);
+    let reading = (briefed || tutorial_run.battle_intro.is_some_and(|s| s.can_be_shown(&battle))) && !crate::flags::autoplay_flag();
+    // Said again when a fight opens over the briefing: a step had already ended the first.
+    let now = reading.then(|| screen.get().clone());
+    if now != *held {
+        *held = now;
+        net.0.send(ClientCmd::HoldFight { hold: reading });
+    }
+}
+
+/// A fight that ends under the explainer takes it down: left set, it would swallow the next
+/// fight's orders.
+pub(crate) fn put_the_explainer_away(
+    mut coach: ResMut<DelveCoach>,
+    mut tutorial_run: ResMut<TutorialRun>,
+) {
+    tutorial_run.battle_intro = None;
+    if std::mem::take(&mut coach.explaining) {
+        coach.learn(Lesson::Fight);
+    }
+}
+
+/// Keep what was just learned on the account, so a restart does not teach it again.
+pub(crate) fn save_the_lessons(net: NonSend<NetRes>, mut coach: ResMut<DelveCoach>) {
+    if coach.unsaved.is_empty() {
+        return;
+    }
+    for lesson in std::mem::take(&mut coach.unsaved) {
+        net.0.send(ClientCmd::LessonLearned { lesson: lesson.key() });
+    }
+}
+
+// ---------------------------------------------------------------- the way back --
+
+/// Where the run summary leaves room for [`what_next_card`].
+#[derive(Component)]
+pub(crate) struct WhatNextSlot;
+
+fn lesson_of(outcome: &str) -> Option<Lesson> {
+    match outcome {
+        "extracted" => Some(Lesson::Homecoming),
+        "last_stand" => Some(Lesson::LastStand),
+        "defeat" | "died" => Some(Lesson::Defeat),
+        _ => None,
+    }
+}
+
+/// The town's number key for `label`.
+fn town_key(label: &str) -> usize {
+    crate::city::CITY_DISTRICTS.iter().position(|d| d.label == label).map_or(0, |i| i + 1)
+}
+
+/// What the run left the account with, then what to do about it.
+fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usize) -> (Vec<String>, Vec<String>) {
+    use meld_proto::unlocks::{unlock, Trigger, UnlockKind};
+    let home = lesson != Lesson::Defeat;
+    let owned = &unlocks.owned;
+    let is_class = |k: &&String| unlock(k).is_some_and(|u| matches!(u.kind, UnlockKind::Class(_)));
+    let mut earned: Vec<String> = owned
+        .iter()
+        .filter(|k| !before.contains(k))
+        .filter_map(|k| unlock(k))
+        .map(|u| match u.kind {
+            UnlockKind::Class(_) => format!("A new hero: the {}.", u.name),
+            _ => format!("{}.", u.name),
+        })
+        .collect();
+    if home {
+        earned.push("Everything you carried is in your storage chest.".into());
+    } else if earned.is_empty() {
+        earned.push("What this run found is lost. What you have unlocked is always yours.".into());
+    }
+
+    let mut next = Vec::new();
+    let heroes = owned.iter().filter(is_class).count();
+    let yard = town_key("The Drill Yard");
+    if unlocks.party_slots > 1 && heroes > 1 {
+        next.push(format!("Go to the Drill Yard [{yard}] and add another hero to your party."));
+    } else if unlocks.party_slots > 1 {
+        next.push("You have room for a second hero. Get home by a way out to earn the Hunter.".into());
+    } else if let Some(Trigger::HeroesAtLevel { level, .. }) = unlock("party_slot_2").map(|u| u.trigger) {
+        next.push(format!("Reach level {level} in one run to earn room for a second hero."));
+    }
+    if home && gear > 0 {
+        next.push("Press [G] in town and put on the best of what you found.".into());
+    }
+    if meld_proto::delves::first_delve_done(owned) {
+        next.push(format!("The Underfold [{}] is open to you now: ten floors, and harder.", town_key("The Underfold")));
+    } else {
+        next.push(format!(
+            "Go back down the Sunken Garden [{}]. Every run starts at level 1, with fresh Bloom Salves.",
+            town_key("The Sunken Garden")
+        ));
+    }
+    (earned, next)
+}
+
+/// After the first trip home and the first defeat, the run summary says what they earned.
+/// Redrawn when an unlock lands: the server settles those after the run has ended.
+pub(crate) fn what_next_card(
+    mut commands: Commands,
+    end: Res<EndInfo>,
+    unlocks: Res<UnlocksRes>,
+    coach: Res<DelveCoach>,
+    slot_q: Query<(Entity, Has<Children>), With<WhatNextSlot>>,
+    mut shown: Local<Vec<String>>,
+) {
+    let Ok((slot, drawn)) = slot_q.single() else { return };
+    let Some(lesson) = lesson_of(&end.outcome).filter(|l| !coach.learned.contains(l)) else { return };
+    let Some(before) = coach.owned_before.as_ref() else { return };
+    // The banner stands where this does, and says its own piece first.
+    if unlocks.current.is_some() || !unlocks.pending.is_empty() {
+        commands.entity(slot).despawn_related::<Children>();
+        return;
+    }
+    let (earned, next) = what_next(lesson, before, &unlocks, end.gear);
+    let all: Vec<String> = earned.iter().chain(&next).cloned().collect();
+    if drawn && *shown == all {
+        return;
+    }
+    *shown = all;
+    commands.entity(slot).despawn_related::<Children>().with_children(|slot| {
+        slot.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(8.0),
+            width: Val::Px(560.0),
+            max_width: Val::Vw(90.0),
+            ..default()
+        })
+        .with_children(|p| {
+            for (title, lines) in [("What you earned", earned), ("What to do next", next)] {
+                p.spawn(glass::text(title, 18.0, glass::TITLE));
+                for line in lines {
+                    p.spawn(glass::text(line, 15.0, glass::TEXT));
+                }
+            }
+        });
+    });
+}
+
+/// A party that falls with the question up is no longer on that stair: left set, it would hold
+/// the next run still at its start.
+pub(crate) fn forget_the_stair(mut dungeon: ResMut<world_render::DungeonSceneRes>) {
+    dungeon.stair_ask = None;
+}
+
+/// Leaving the summary is having read it.
+pub(crate) fn put_the_summary_away(end: Res<EndInfo>, mut coach: ResMut<DelveCoach>) {
+    if coach.owned_before.take().is_some() {
+        if let Some(lesson) = lesson_of(&end.outcome) {
+            coach.learn(lesson);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the stairs --
+
+#[derive(Component)]
+pub(crate) struct StairAskRoot;
+#[derive(Component)]
+pub(crate) struct StairGoBtn;
+#[derive(Component)]
+pub(crate) struct StairStayBtn;
+
+/// What the card says under its question.
+fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32) -> Vec<String> {
+    if ask.last_stand {
+        return vec![
+            "Nobody has ever beaten what waits there, and there is no way back up.".into(),
+            "You will fall. Everything you carry goes home with you.".into(),
+        ];
+    }
+    let (low, high) = ask.levels;
+    let mut lines = vec![format!("Monsters there are level {low} to {high}.")];
+    if ask.boss {
+        lines.push("A boss holds it.".into());
+    }
+    if let Some(best) = heroes.iter().map(|h| h.level).max() {
+        lines.push(if (best as u32) < low {
+            format!("Your best hero is only level {best}. Fight more up here first.")
+        } else {
+            format!("Your best hero is level {best}.")
+        });
+    }
+    if let Some(h) = hurt_hero(heroes) {
+        let how = if salves > 0 { "Press [H] to heal" } else { "Heal" };
+        lines.push(format!("{} has {} of {} health left. {how} before you go.", h.name, h.hp, h.max_hp));
+    }
+    lines.push(match salves {
+        0 => "You have no Bloom Salves left.".into(),
+        1 => "You have 1 Bloom Salve left.".into(),
+        n => format!("You have {n} Bloom Salves left."),
+    });
+    lines
+}
+
+/// The question at a stair down. The party stands still while it is up
+/// (`overworld::gather_steer`), and a fight that finds it there comes first.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stair_ask_card(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    net: NonSend<NetRes>,
+    roster: Res<PartyRoster>,
+    backpack: Res<RunBackpack>,
+    mut dungeon: ResMut<world_render::DungeonSceneRes>,
+    go_q: Query<(), (With<StairGoBtn>, Added<Pressed>)>,
+    stay_q: Query<(), (With<StairStayBtn>, Added<Pressed>)>,
+    root_q: Query<Entity, With<StairAskRoot>>,
+    mut shown: Local<Vec<String>>,
+) {
+    let go = keys.just_pressed(KeyCode::Enter) || !go_q.is_empty();
+    let stay = keys.just_pressed(KeyCode::Escape) || !stay_q.is_empty();
+    if dungeon.stair_ask.is_some() && !root_q.is_empty() && (go || stay) {
+        if go && !stay {
+            net.0.send(ClientCmd::TakeStair);
+        }
+        dungeon.stair_ask = None;
+    }
+    let Some(ask) = dungeon.stair_ask.as_ref() else {
+        for e in &root_q {
+            commands.entity(e).despawn();
+        }
+        return;
+    };
+    let lines = stair_lines(ask, &roster.heroes, salves_held(&backpack));
+    if !root_q.is_empty() && *shown == lines {
+        return;
+    }
+    for e in &root_q {
+        commands.entity(e).despawn();
+    }
+    shown.clone_from(&lines);
+    commands
+        .spawn((StairAskRoot, GlobalZIndex(1000), glass::scrim()))
+        .with_children(|root| {
+            root.spawn(glass::panel_capped(Val::Percent(90.0), Val::Px(460.0)))
+                .with_children(|p| {
+                    p.spawn(glass::text(format!("Go down to floor {}?", ask.number), 22.0, glass::TITLE));
+                    p.spawn(glass::divider());
+                    for line in lines {
+                        p.spawn(glass::text(line, 15.0, glass::TEXT));
+                    }
+                    p.spawn(Node {
+                        justify_content: JustifyContent::FlexEnd,
+                        column_gap: Val::Px(12.0),
+                        margin: UiRect::top(Val::Px(8.0)),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        row.spawn((Button, StairStayBtn, glass::chip(false))).with_children(|b| {
+                            b.spawn(glass::text("Not yet [Esc]", 15.0, glass::TEXT));
+                        });
+                        row.spawn((Button, StairGoBtn, glass::chip(true))).with_children(|b| {
+                            b.spawn(glass::text("Go down [Enter]", 15.0, glass::TITLE));
+                        });
+                    });
+                });
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hero(level: i32, hp: i32) -> HeroLine {
+        HeroLine {
+            name: "Ada".into(),
+            class_key: "explorer".into(),
+            level,
+            str_: 1,
+            mnd: 1,
+            dex: 1,
+            wll: 1,
+            max_hp: 100,
+            hp,
+            xp: 0,
+            xp_to_next: 10,
+            back_row: false,
+            afflictions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn what_can_kill_you_is_said_before_what_can_wait() {
+        let mut coach = DelveCoach::default();
+        let sight = Sight { chest: true, creature: true, ..default() };
+        assert_eq!(coach.next(&sight, 0.1), Some(Lesson::Creature));
+        coach.learn(Lesson::Creature);
+        assert_eq!(coach.next(&sight, 0.1), Some(Lesson::Chest));
+        coach.learn(Lesson::Chest);
+        assert_eq!(coach.next(&sight, 0.1), Some(Lesson::Walk));
+    }
+
+    #[test]
+    fn a_warning_goes_once_read_and_an_action_waits_to_be_done() {
+        let mut coach = DelveCoach::default();
+        coach.learn(Lesson::Walk);
+        let trap = Sight { trap: true, ..default() };
+        assert_eq!(coach.next(&trap, 0.1), Some(Lesson::Trap));
+        assert_eq!(coach.next(&trap, READ_SECS), None);
+        let chest = Sight { chest: true, ..default() };
+        assert_eq!(coach.next(&chest, 0.1), Some(Lesson::Chest));
+        assert_eq!(coach.next(&chest, READ_SECS * 10.0), Some(Lesson::Chest));
+        assert_eq!(coach.next(&Sight::default(), 0.1), None, "nothing in sight, nothing to say");
+        assert_eq!(coach.next(&chest, 0.1), Some(Lesson::Chest), "and it was never learned");
+    }
+
+    #[test]
+    fn the_orders_are_explained_only_while_their_wheel_is_up() {
+        let mut battle = BattleData::default();
+        assert!(BattleIntroStep::TurnBar.can_be_shown(&battle) && BattleIntroStep::Rings.can_be_shown(&battle));
+        assert!(!BattleIntroStep::Attack.can_be_shown(&battle), "nobody is being asked for an order");
+        battle.active = Some("h1".into());
+        assert!(BattleIntroStep::Attack.can_be_shown(&battle));
+    }
+
+    #[test]
+    fn every_lesson_is_one_the_account_can_keep() {
+        let keys: Vec<&str> = Lesson::ALL.iter().map(|l| l.key()).collect();
+        assert_eq!(keys, meld_proto::realtime::onboarding::LESSONS);
+    }
+
+    #[test]
+    fn a_lesson_the_account_knows_is_not_said_again_nor_saved_again() {
+        let mut coach = DelveCoach::recalling(&["chest".into(), "walk".into(), "no_such".into()]);
+        let chest = Sight { chest: true, ..default() };
+        assert_eq!(coach.next(&chest, 0.1), None);
+        coach.learn(Lesson::Chest);
+        assert!(coach.unsaved.is_empty());
+        coach.learn(Lesson::Trap);
+        coach.learn(Lesson::Trap);
+        assert_eq!(coach.unsaved, vec![Lesson::Trap]);
+    }
+
+    #[test]
+    fn the_way_back_says_what_was_earned_and_only_what_can_be_done() {
+        let own = |keys: &[&str]| UnlocksRes {
+            loaded: true,
+            owned: keys.iter().map(|k| k.to_string()).collect(),
+            party_slots: 1 + keys.contains(&"party_slot_2") as i32,
+            ..default()
+        };
+        let before = vec!["class_explorer".to_string()];
+        let say = |lesson, unlocks: &UnlocksRes, gear| {
+            let (earned, next) = what_next(lesson, &before, unlocks, gear);
+            (earned.join(" "), next.join(" "))
+        };
+
+        let (earned, next) = say(Lesson::Defeat, &own(&["class_explorer"]), 0);
+        assert!(earned.contains("lost") && next.contains("level 10") && next.contains("Sunken Garden [9]"));
+        let (earned, next) = say(Lesson::Defeat, &own(&["class_explorer", "class_resonant"]), 0);
+        assert!(earned.contains("the Resonant") && !next.contains("Drill Yard"), "no room for it: {next}");
+        let (_, next) = say(Lesson::Homecoming, &own(&["class_explorer", "class_hunter"]), 2);
+        assert!(next.contains("Sunken Garden [9]"), "the garden is not finished: {next}");
+        let some = own(&["class_explorer", "class_hunter", "party_slot_2"]);
+        let (earned, next) = say(Lesson::Homecoming, &some, 2);
+        assert!(earned.contains("the Hunter") && earned.contains("Second party slot"), "{earned}");
+        assert!(next.contains("Underfold [8]"), "{next}");
+        let done = own(&["class_explorer", "class_hunter", "class_resonant", "party_slot_2"]);
+        let (earned, next) = say(Lesson::LastStand, &done, 2);
+        assert!(earned.contains("the Resonant") && earned.contains("storage chest"), "{earned}");
+        assert!(next.contains("Drill Yard") && next.contains("[G]") && next.contains("Underfold [8]"), "{next}");
+    }
+
+    #[test]
+    fn only_an_account_still_on_the_first_delve_is_coached() {
+        let delve = world_render::DungeonSceneRes { active: true, delve: true, ..default() };
+        let mut unlocks = UnlocksRes { loaded: true, owned: vec!["class_explorer".into()], ..default() };
+        assert!(coaching(&delve, &unlocks));
+        assert!(!coaching(&world_render::DungeonSceneRes::default(), &unlocks), "not in town");
+        unlocks.owned.extend(meld_proto::delves::FIRST_DELVE_EARNS.iter().map(|k| k.to_string()));
+        assert!(!coaching(&delve, &unlocks));
+        assert!(!coaching(&delve, &UnlocksRes::default()), "not before the server has answered");
+    }
+
+    #[test]
+    fn the_stair_says_what_is_down_there_and_what_shape_the_party_is_in() {
+        let last = StairAsk { number: 7, levels: (20, 20), boss: true, last_stand: true };
+        let said = stair_lines(&last, &[hero(20, 100)], 1).join(" ");
+        assert!(said.contains("Nobody has ever beaten") && said.contains("goes home with you"), "{said}");
+        let ask = StairAsk { number: 2, levels: (2, 5), boss: true, last_stand: false };
+        let said = stair_lines(&ask, &[hero(1, 30)], 1).join(" ");
+        for want in ["level 2 to 5", "A boss", "only level 1", "30 of 100", "1 Bloom Salve left"] {
+            assert!(said.contains(want), "{want}: {said}");
+        }
+        let ready = stair_lines(&ask, &[hero(4, 100)], 3).join(" ");
+        assert!(!ready.contains("only") && !ready.contains("Heal"), "{ready}");
+    }
+}

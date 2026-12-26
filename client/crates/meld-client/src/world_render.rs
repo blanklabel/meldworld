@@ -4240,6 +4240,8 @@ pub(crate) struct DungeonSceneRes {
     /// A delve shop's counter while it is open (DG-33): what it sells and the chits the
     /// party carries. Closed by walking away, by Esc, or by leaving the floor.
     pub(crate) shop: Option<meld_proto::realtime::run::ShopStock>,
+    /// The stair down the party stands on and has not answered for (`delve_coach`).
+    pub(crate) stair_ask: Option<meld_proto::realtime::world::StairAsk>,
 }
 
 impl DungeonSceneRes {
