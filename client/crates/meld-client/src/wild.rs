@@ -789,6 +789,7 @@ mod tests {
 
     #[test]
     fn the_ground_is_covered_and_covered_again_after_a_delve() {
+        let _scene = crate::world_render::ground_uniform_tests::scene_lock();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()

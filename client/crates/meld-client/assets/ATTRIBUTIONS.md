@@ -3,34 +3,10 @@
 The overworld follows the **HD-2D** split: 2D pixel sprites for the actors, real 3D
 geometry for the world.
 
-## `models/nature/` — 3D world props & harvest nodes  (CC0)
+## `fx/*_tiles.png`, `fx/wild/`, `fx/delve/`, `fx/contraptions.png`, `fx/props.png`, `ground/atlas/`  (our own)
 
-Low-poly 3D models from **Kenney's Nature Kit**, licensed **CC0 (public domain)** —
-free for commercial use, attribution not required (`License.txt` in the pack). Used
-for every terrain obstacle (trees, rocks, cliffs, cactus, stumps, mushrooms, …) and
-harvest node, so the world is built from lit, shadow-casting geometry instead of flat
-billboards.
-
-- Source: https://kenney.nl/assets/nature-kit
-- License: Creative Commons Zero (CC0)
-- Format: glTF (`.glb`); each model's spawn scale is baked from its bounding box.
-
-## `models/fantasy-town/`, `models/graveyard/`, `models/pirate/`  (CC0)
-
-Low-poly 3D kits from **Kenney**, all licensed **CC0 (public domain)** — free for
-commercial use, attribution not required. They build world mode's walls, gates and
-structures, and the headstones of fallen heroes. The Last City was made of them until
-`DG-66`; it is made of `fx/town_tiles.png` now, drawn by `client/scripts/make_town_tiles.py`.
-
-- **Fantasy Town Kit** — https://kenney.nl/assets/fantasy-town-kit — modular
-  walls and roofs.
-- **Graveyard Kit** — https://kenney.nl/assets/graveyard-kit — gravestones.
-- **Pirate Kit** — https://kenney.nl/assets/pirate-kit — castle walls,
-  gates and towers.
-- License: Creative Commons Zero (CC0).
-- Format: glTF (`.glb`); each kit's shared `Textures/colormap.png` is kept beside
-  its models (the GLBs reference it by relative path). Spawn scales are eyeballed
-  per model in `CITY_PROPS` (client `main.rs`).
+What the world, the town, the delves and everything standing in them are cut from, drawn by the
+`client/scripts/make_*.py` scripts.
 
 ## `monsters/` — creature billboards  (public domain)
 
@@ -67,11 +43,7 @@ generation prompt is recorded in each folder's `metadata.json`. Not third-party 
 ## `props/` — world prop & item billboards  (AI-generated, PixelLab)
 
 AI-generated for MELDWORLD with **PixelLab**: 8-directional pixel-art objects,
-billboarded in the HD-2D overworld. Covers per-biome obstacles (`obstacle_*`),
-harvestable nodes (`resource_*`), connectors (`connector_ladder/rope/ramp`),
-loot/chests (`item_*`), and the battle target-select marker (`marker_target_marker`).
-These replace the Kenney 3D props for these entities so the world matches the
-hand-drawn sprite style.
+pictures of per-biome obstacles (`obstacle_*`) and gathered materials (`resource_*`).
 
 ## `ground/tile_*.png` — per-biome ground tiles  (AI-generated, PixelLab)
 

@@ -651,9 +651,9 @@ impl Town {
         self.blocks.push([EDGE - 0.2, 99.0, NORTH, 99.0]);
     }
 
-    fn threshold(&mut self) {
+    /// `half` the gate's width, with its bars down or up.
+    fn threshold(&mut self, half: f32, shut: bool) {
         let v = Vec3::new;
-        let half = GATE_HALF;
         let open = 3.0;
         for s in [-1.0_f32, 1.0] {
             let (a, b) = (s * open, s * half);
@@ -673,8 +673,32 @@ impl Town {
             self.glow(v(s * (open - 0.6), 1.6, 1.3), AMBER, 0.9, 10.0);
         }
         self.slab(v(-open, 4.0, -1.4), v(open, 5.4, -0.1), StoneBig, Coping, 0.9);
-        self.face(v(-open, -0.4, -0.7), RIGHT, UP, open * 2.0, 1.0, |_| 4.4, flat, |_, _| Grille);
-        self.face(v(open, -0.4, -0.72), Vec3::NEG_X, UP, open * 2.0, 1.0, |_| 4.4, flat, |_, _| Grille);
+        // Drawn up, they hang below the arch.
+        let (foot, long) = if shut { (-0.4, 4.4) } else { (3.0, 1.0) };
+        self.face(v(-open, foot, -0.7), RIGHT, UP, open * 2.0, 1.0, |_| long, flat, |_, _| Grille);
+        self.face(v(open, foot, -0.72), Vec3::NEG_X, UP, open * 2.0, 1.0, |_| long, flat, |_, _| Grille);
+    }
+
+    /// What is seen of the town over its own gate: roofs, and the towers behind them.
+    fn skyline(&mut self) {
+        let v = Vec3::new;
+        for (x, z, w, d, floors, roof, seed) in [
+            (-5.4, -9.0, 4.6, 4.0, 2, Slate, 3),
+            (5.2, -10.0, 4.8, 4.2, 2, Clay, 8),
+            (-7.0, -17.0, 5.2, 4.4, 3, Clay, 14),
+            (6.6, -18.0, 5.0, 4.4, 3, SlateMoss, 21),
+        ] {
+            let was = self.here;
+            self.here = was * Transform::from_xyz(x, 0.0, z);
+            self.house(&House { w, d, floors, roof, along: seed % 2 == 0, rise: 2.2, door: Some(0.0), shop: false, chimney: true, seed });
+            self.here = was;
+        }
+        for (x, z, half, high, rise) in [(0.0, -23.0, 2.1, 12.5, 5.0), (-4.4, -27.0, 1.5, 9.5, 3.6), (4.8, -28.0, 1.6, 10.6, 3.8)] {
+            self.slab(v(x - half, -6.0, z - half), v(x + half, high, z + half), StoneBig, Coping, 1.0);
+            self.slab(v(x - half - 0.25, high - 1.2, z - half - 0.25), v(x + half + 0.25, high, z + half + 0.25), Stone, Coping, 0.95);
+            self.spire(Vec2::new(x - half, z - half), Vec2::new(x + half, z + half), high, rise, Verdigris, 0.35);
+            self.face(v(x - 0.5, high - 3.4, z + half + 0.03), RIGHT, UP, 1.0, 1.0, |_| 1.0, flat, |_, _| WindowStone);
+        }
     }
 
     fn strongroom(&mut self) {
@@ -950,7 +974,7 @@ pub(crate) fn plan() -> Town {
     t.quay();
     t.homes();
     t.placed(0.0, 0.0, 0.0, Town::wound);
-    t.placed(0.0, crate::city::WORLD_GATE_Z + 0.4, 0.0, Town::threshold);
+    t.placed(0.0, crate::city::WORLD_GATE_Z + 0.4, 0.0, |t| t.threshold(GATE_HALF, true));
     t.placed(-15.4, -13.4, 0.0, Town::strongroom);
     t.placed(-7.6, -16.6, 0.0, Town::wall_of_names);
     t.placed(7.6, -16.6, 0.0, Town::notice_board);
@@ -1005,7 +1029,7 @@ pub(crate) struct Smoke {
 #[derive(Resource, Default)]
 pub(crate) struct Streets(pub(crate) Town);
 
-const GLOW: f32 = 420_000.0;
+pub(crate) const GLOW: f32 = 420_000.0;
 /// How brightly lit glass burns.
 const LIT: f32 = 2.6;
 const PUFFS: u32 = 6;
@@ -1033,16 +1057,7 @@ pub(crate) fn raise(
     };
     let (mesh, stone) = made
         .get_or_insert_with(|| {
-            let look = StandardMaterial {
-                base_color_texture: Some(load_tiled(&assets, "fx/town_tiles.png")),
-                emissive: LinearRgba::rgb(LIT, LIT, LIT),
-                emissive_texture: Some(load_tiled(&assets, "fx/town_glow.png")),
-                alpha_mode: AlphaMode::Mask(0.5),
-                perceptual_roughness: 1.0,
-                reflectance: 0.15,
-                ..default()
-            };
-            (meshes.add(mesh_of(town)), mats.add(look))
+            (meshes.add(mesh_of(town)), mats.add(stone(&assets)))
         })
         .clone();
     commands.spawn((crate::CityScene, Mesh3d(mesh), MeshMaterial3d(stone), Transform::default()));
@@ -1091,6 +1106,38 @@ pub(crate) fn raise(
     if let Some(t) = fresh {
         commands.insert_resource(Streets(t));
     }
+}
+
+/// The town's one material.
+fn stone(assets: &AssetServer) -> StandardMaterial {
+    StandardMaterial {
+        base_color_texture: Some(load_tiled(assets, "fx/town_tiles.png")),
+        emissive: LinearRgba::rgb(LIT, LIT, LIT),
+        emissive_texture: Some(load_tiled(assets, "fx/town_glow.png")),
+        alpha_mode: AlphaMode::Mask(0.5),
+        perceptual_roughness: 1.0,
+        reflectance: 0.15,
+        ..default()
+    }
+}
+
+/// The gate as the Shifting Lands see it, with its front toward +Z.
+pub(crate) struct OuterGate {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) stone: Handle<StandardMaterial>,
+    pub(crate) glows: Vec<Glow>,
+}
+
+fn outside() -> Town {
+    let mut t = Town::new();
+    t.threshold(meld_proto::coast::APPROACH_HALF_WIDTH, false);
+    t.skyline();
+    t
+}
+
+pub(crate) fn outer_gate(assets: &AssetServer, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) -> OuterGate {
+    let t = outside();
+    OuterGate { mesh: meshes.add(mesh_of(&t)), stone: mats.add(stone(assets)), glows: t.glows }
 }
 
 /// Whose motes and flames the town has.
@@ -1280,6 +1327,14 @@ mod tests {
             let middle = p[0].abs() < 12.0;
             assert!(!(middle && p[2] > 14.0 && p[1] > 3.4), "{p:?} is in the way");
         }
+    }
+
+    /// Whoever comes home walks through it, so nothing may stand in the way.
+    #[test]
+    fn the_outer_gate_stands_open() {
+        let t = outside();
+        assert!(!t.pos.iter().any(|p| p[0].abs() < 2.0 && (0.4..2.6).contains(&p[1]) && p[2] > -8.0), "something is in the gateway");
+        assert!(t.idx.len() / 3 < 10_000, "{} triangles", t.idx.len() / 3);
     }
 
     #[test]

@@ -15,9 +15,7 @@ use super::*;
 
 // ----------------------------------------------------------------- city ----
 // The Last City — the persistent hub city: a walkable HD-2D plaza (CANON D16). You walk
-// your avatar between districts built from Kenney CC0 kits (fantasy-town / graveyard
-// / pirate — see assets/ATTRIBUTIONS.md) and interact with the one you're standing
-// in. M0 wires The Shifting Lands (dive) + The Vault-Deep (live `GET /v1/vault`); the
+// your avatar between districts (`town`) and interact with the one you're standing in. M0 wires The Shifting Lands (dive) + The Vault-Deep (live `GET /v1/vault`); the
 // rest are placed but not yet functional. This closes the extract-or-die loop —
 // you always come home here. See docs/proposals/last-city.md.
 
