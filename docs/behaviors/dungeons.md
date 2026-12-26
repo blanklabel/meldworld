@@ -231,7 +231,7 @@ The game ships first as **dungeon mode**: a run is an expedition down a delve's 
   - The Underfold's mouth does not open, and says why. A co-op lobby is always a dungeon-mode lobby while world mode is locked, and takes its whole group down one delve together. Exactly the group goes in: a dungeon-mode run sets out from a shared world's hub, and nobody else standing there is swept along.
 - **Every hero starts the run at level 1** and levels inside it (D22). Levels do not carry from one run to the next.
 - **A way home is an extraction.** Stepping onto any way out of a delve, an authored exit or the entrance on the first floor, returns the party to the Last City and banks the backpack, exactly as any extraction does.
-- **A party wipe ends the run** and the backpack is lost, as any death (D6).
+- **A party wipe ends the run** and the backpack is lost, as any death (D6). The one exception is the last floor of the Sunken Garden (D26; *Floor 7*, above).
 - **World mode's entrance is in town too, shown and locked.** **The Shifting Lands**, the barred archway to the north ("world mode: not open yet"), names what it leads to and says it is not open yet; pressing `[E]` on it does nothing but say so and point at The Underfold. Nothing in town starts a world-mode run: not the Shifting Lands gate, not `[ENTER]`, not a co-op lobby, and not `[T]`, since the guided practice dive is a world-mode run and is locked with it. World mode stays reachable for development: `MELD_AUTOPLAY` still dives into the world, and the server still accepts a world dive (`qa/` and `mcp/` drive it).
 
 ### Floor goals
