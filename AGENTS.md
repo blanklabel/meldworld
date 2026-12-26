@@ -1455,6 +1455,9 @@ What is there to be used (what can be gathered, chests, dropped loot, benches, p
 sheet; `MELD_PROPS=1` lays one of each out round the player. A new material or structure needs a
 shape there, and a test fails until it has one. The gate home is the town's own (`town::outer_gate`).
 There are no 3D model files.
+Anything solid that is put down outdoors carries a [`Settled`](client/crates/meld-client/src/settle.rs)
+(`DG-85`), which leans it with the hill and lets it down until no edge of it hangs in the air. A
+child that has to lie on the ground under it goes at `flat_under`.
 `MELD_WORLD_FEEL="hour=0.4"` holds a dive at an hour in fair weather; `sky_t` cannot, because the
 server's clock sets the sky.
 
@@ -1821,6 +1824,13 @@ arena, pixel-art sprites included — which is the one thing this renderer must 
 `Look::aperture = 0` (off) now, and any positive f-stop turns it on. The rule these four share:
 **a feature nobody could see was never tuned**, so switching one on is a LOOK CHANGE and belongs
 in its own pass rather than riding in on an unrelated one.
+
+⚠️ **THE COST OF A FRAME IS ITS PIXELS** (`DG-85`, [`world_view.rs`](client/crates/meld-client/src/world_view.rs)).
+On a Retina screen the world is drawn at 1440 lines and enlarged, and the menus at the screen's own
+size by a camera of their own, so never look for the UI's camera with `Camera3d`. `MELD_LINES=<n>`
+sets the lines, 0 for the screen's own. `MELD_FPS=1` prints `game only` beside each frame time: the
+part that is the game's own work and not drawing. Compare whole runs of 15 seconds or more, taken in
+turns; swapping something in and out several times a second does not show what the GPU pays for it.
 
 ⚠️ **And `MELD_WIN` was INERT for as long as it existed**, which is the third time this repo
 has tuned through a broken instrument (`MELD_GEAR_TIER`, the MCP backpack). `mode` was

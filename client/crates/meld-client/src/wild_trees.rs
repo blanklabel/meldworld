@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 use crate::delve_air::roll;
 use crate::overworld::hash_pick;
+use crate::settle::Settled;
 use crate::trees::{dress, hides, window, Clump, Fine, Shape, Tile, TILE};
 use crate::world_render::{gust_response, load_tiled, Sky};
 
@@ -471,11 +472,16 @@ pub(crate) struct WildTree {
     far: bool,
 }
 
-pub(crate) fn plant(mut commands: Commands, nursery: Res<Nursery>, mut new: Query<(Entity, &Seedling, &mut Transform)>) {
-    for (e, s, mut tf) in &mut new {
+pub(crate) fn plant(mut commands: Commands, nursery: Res<Nursery>, mut new: Query<(Entity, &Seedling, &mut Transform, Has<crate::WorldEntity>)>) {
+    for (e, s, mut tf, in_the_world) in &mut new {
         let (variant, scale) = nursery.pick(s.species, s.high);
         let turn = Quat::from_rotation_y(s.turn);
         (tf.rotation, tf.scale) = (turn, Vec3::splat(scale));
+        let settled = Settled { turn, wide: s.high * 0.07, lean: 0.0, deep: 0.1 };
+        if in_the_world {
+            settled.set(&mut tf);
+            commands.entity(e).insert(settled);
+        }
         commands.entity(e).remove::<Seedling>().insert((
             WildTree { species: s.species, variant, turn, phase: s.phase, thin: 0, far: true },
             Mesh3d(nursery.grown[s.species as usize][variant].mesh[1].clone()),

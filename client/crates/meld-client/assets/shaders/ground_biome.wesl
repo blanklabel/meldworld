@@ -1446,7 +1446,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // ⚠️ THE SPAN WINS OUTRIGHT, and it is applied LAST for that reason: a bridge is a built
     // thing standing over the water, so neither the shore blend nor the sea tint may show
     // through it.
-    if (span_paint.w > 0.02) {
+    // Ashore it gives out a stone at a time, not along a line.
+    let gone = select(0.0, vnoise(floor(in.world_position.xz * 2.0) * 0.83) * 0.9, sea < -3.0);
+    if (span_paint.w > 0.02 + gone) {
         blended = laid(t_bridge_deck, lie);
         if (abs(in.world_normal.y) < 0.62) {
             blended = cliff_color(BRIDGE, in.world_position.xyz, normalize(in.world_normal), wide);

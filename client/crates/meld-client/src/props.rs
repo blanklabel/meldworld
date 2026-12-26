@@ -11,6 +11,7 @@ use meld_proto::enums::Insurance;
 use crate::delve_air::roll;
 use crate::delve_build::{tile, Shape, Tile};
 use crate::overworld::hash_pick;
+use crate::settle::Settled;
 use crate::world_render::load_tiled;
 
 const fn t(i: usize) -> Tile {
@@ -606,6 +607,16 @@ impl Prop {
         }
     }
 
+    fn settled(&self) -> Settled {
+        let (wide, lean) = match self {
+            Self::Node(..) => (0.45, 0.7),
+            Self::Chest(..) | Self::Loot(_) => (0.45, 1.0),
+            Self::Bench(_) => (0.9, 0.5),
+            Self::Building(..) => (1.0, 0.0),
+        };
+        Settled { turn: Quat::IDENTITY, wide, lean, deep: 0.0 }
+    }
+
     /// What light it throws: where from, its color, and how strong.
     fn light(&self) -> Option<(Vec3, Color, f32)> {
         let warm = Color::srgb(1.0, 0.62, 0.28);
@@ -699,9 +710,9 @@ fn raise(
     mut stock: ResMut<Stock>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    new: Query<(Entity, &Prop), Changed<Prop>>,
+    mut new: Query<(Entity, &Prop, &mut Transform), Changed<Prop>>,
 ) {
-    for (e, prop) in &new {
+    for (e, prop, mut at) in &mut new {
         let skin = stock
             .skin
             .get_or_insert_with(|| {
@@ -719,7 +730,9 @@ fn raise(
             })
             .clone();
         let mesh = stock.made.entry(prop.clone()).or_insert_with(|| meshes.add(prop.make().mesh())).clone();
-        commands.entity(e).insert((Mesh3d(mesh), MeshMaterial3d(skin)));
+        let settled = prop.settled();
+        settled.set(&mut at);
+        commands.entity(e).insert((settled, Mesh3d(mesh), MeshMaterial3d(skin)));
         if let Some((at, color, intensity)) = prop.light() {
             commands.entity(e).with_children(|p| {
                 p.spawn((PointLight { color, intensity, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at)));
