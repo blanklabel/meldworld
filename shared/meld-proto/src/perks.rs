@@ -85,7 +85,7 @@ pub const PERKS: &[PerkDef] = &[
         class: "shifter",
         name: "Trap Sense",
         venue: Venue::Delve,
-        text: "reveals armed traps nearby before anyone steps on one",
+        text: "reveals armed traps nearby, even the hidden ones nobody else can see",
     },
     PerkDef {
         key: "shifter_way_sense",

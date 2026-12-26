@@ -269,7 +269,7 @@ pub(crate) fn lie(
             .filter(|e| scene.active && scene.delve && e.kind == EntityKind::Rigged)
             .filter_map(|e| Some((Vec2::new(e.x, e.y), e.radius, meld_proto::rooms::room(e.name.as_deref()?)?.key)))
             .collect();
-        let solid: HashSet<IVec2> = walls.iter().filter(|w| !w.door).map(|w| w.cell).collect();
+        let solid: HashSet<IVec2> = walls.iter().map(|w| w.cell).collect();
         let cells = whose_ground(&grounds, |c| {
             c.x >= 0 && c.y >= 0 && fog.sight(c.x as u32, c.y as u32) > 0 && !solid.contains(&c)
         });

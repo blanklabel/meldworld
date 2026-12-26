@@ -121,6 +121,8 @@ const DRAW_OF_OBJECT: u64 = 0;
 const DRAW_OF_LOOT: u64 = u64::MAX;
 /// The stream that says whether a trap has rigged the room round it (DG-59).
 const DRAW_OF_RIGGING: u64 = u64::MAX - 1;
+/// Whether a trap gives no sign of itself.
+const DRAW_OF_HIDING: u64 = u64::MAX - 2;
 
 /// A stable draw from a copy's seed, an object id and the stream of draws wanted.
 fn mix(seed: u64, id: &str, stream: u64) -> u64 {
@@ -1719,6 +1721,12 @@ impl DungeonInstance {
     /// only ever revealed by a Runner's trap-sense.
     pub fn trap_found(&self, id: &str) -> bool {
         self.found_traps.contains(id)
+    }
+
+    /// Whether trap `id` gives no sign of itself (DG-81), the same answer all descent. Once the
+    /// group has found it there is nothing left to hide.
+    pub fn trap_hides(&self, id: &str, chance: f64) -> bool {
+        !self.trap_found(id) && ((mix(self.seed, id, DRAW_OF_HIDING) >> 11) as f64 / (1u64 << 53) as f64) < chance
     }
 
     /// Attempt to disarm the trap on `(floor, pos)` — the `run.interact` path. A Dex

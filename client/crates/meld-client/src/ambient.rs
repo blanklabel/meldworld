@@ -159,7 +159,7 @@ pub(crate) fn update_ambient_scatter(
         tf.translation = Vec3::new(wx, crate::world_render::terrain_height(wx, wz), wz);
         tf.scale = Vec3::splat(scale);
         // Grass leans on the wind, like everything else that grows — the trees have tossed on
-        // `sky.wind` since `animate_sway` shipped while the grass beneath them stood perfectly
+        // `sky.wind` for a long time while the grass beneath them stood perfectly
         // still, and the eye takes wind from the SMALL stuff first: a gale you can only see in
         // the canopy is a gale nobody believes. The lean itself is applied above, every frame;
         // this only records the blade's offset so neighbours never sway in lockstep.

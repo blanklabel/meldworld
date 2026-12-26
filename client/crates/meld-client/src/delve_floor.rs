@@ -289,7 +289,7 @@ fn lay(
             }
         }
     }
-    for w in walls.iter().filter(|w| !w.door) {
+    for w in &walls {
         fresh |= laid.walls.insert(w.cell) && map.add(w.cell);
     }
     if fresh {

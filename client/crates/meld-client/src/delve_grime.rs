@@ -298,7 +298,7 @@ pub(crate) fn litter(
     if floors.is_empty() && hung.is_empty() {
         swept.done.clear();
     }
-    let blocks: HashMap<IVec2, (Entity, bool)> = walls.iter().map(|(e, w)| (w.cell, (e, w.door))).collect();
+    let blocks: HashMap<IVec2, Entity> = walls.iter().map(|(e, w)| (w.cell, e)).collect();
     let solid = |c: IVec2| blocks.contains_key(&c);
     let known = |c: IVec2| c.x >= 0 && c.y >= 0 && fog.sight(c.x as u32, c.y as u32) > 0;
     let open = |c: IVec2| known(c) && !solid(c);
@@ -315,7 +315,7 @@ pub(crate) fn litter(
             commands.spawn((FloorGrime, kit.lay(stuff, seed, mid + Vec3::Y * 0.03)));
         }
         for wall in around {
-            let Some(&(entity, false)) = blocks.get(&(cell + wall)) else { continue };
+            let Some(&entity) = blocks.get(&(cell + wall)) else { continue };
             let seed = key(cell, scene.floor, 50 + (wall.x + 1) as u32 * 3 + (wall.y + 1) as u32);
             let out = -wall;
             let hang_on = || Hung { cell, wall: Some(entity) };
