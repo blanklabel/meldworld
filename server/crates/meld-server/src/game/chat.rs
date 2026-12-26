@@ -60,6 +60,12 @@ impl GameState {
                 };
                 lobby.members.iter().map(|m| m.player_id.clone()).collect()
             }
+            wc::Channel::Guild => {
+                let Some(id) = self.sessions.get(player_id).and_then(|s| s.guild) else {
+                    return refuse("You're not in a guild.".into());
+                };
+                self.online_in(id)
+            }
             wc::Channel::Whisper => {
                 let asked = req.to.as_deref().unwrap_or_default().trim();
                 let Some((target, name)) = self.online_called(asked) else {
@@ -81,6 +87,7 @@ impl GameState {
             &wc::Line {
                 player_id: player_id.to_string(),
                 username: username.clone(),
+                tag: self.guild_tag(player_id),
                 text,
                 channel: req.channel,
                 to,
@@ -125,6 +132,7 @@ impl GameState {
                 me.chat.blocked.push(name.clone());
             }
             let _ = self.db_writes.send(DbWrite::ChatBlock(player_id.to_string(), name, req.blocked));
+            self.pending_guild_load.push(player_id.to_string());
         }
         self.sessions.get(player_id).map(|s| blocked_msg(player_id, s)).into_iter().collect()
     }

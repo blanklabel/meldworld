@@ -10,7 +10,7 @@ pub mod prof;
 
 use axum::routing::get;
 use axum::Router;
-use meld_api::{ApiState, GearDirty, Sessions, Tickets, WorldBoard};
+use meld_api::{ApiState, Dirty, Sessions, Tickets, WorldBoard};
 use meld_db::Db;
 use tower_http::cors::CorsLayer;
 
@@ -47,7 +47,8 @@ pub async fn build(config: &Config) -> Result<Built, String> {
     // …and the note HTTP leaves for the loop when a Vault equip moves what a hero is
     // wearing. The opposite direction to `worlds` above, built here for the same reason:
     // one handle has to reach both the API state and the game loop.
-    let gear_dirty = GearDirty::new();
+    let gear_dirty = Dirty::new();
+    let guild_dirty = Dirty::new();
 
     // HTTP API (auth, players/me, healthz).
     let api = meld_api::router(ApiState {
@@ -66,10 +67,11 @@ pub async fn build(config: &Config) -> Result<Built, String> {
             .collect(),
         worlds: worlds.clone(),
         gear_dirty: gear_dirty.clone(),
+        guild_dirty: guild_dirty.clone(),
     });
 
     // Realtime gateway.
-    let game = game::spawn(balance.clone(), db.clone(), worlds, gear_dirty);
+    let game = game::spawn(balance.clone(), db.clone(), worlds, gear_dirty, guild_dirty);
     let gateway_state = gateway::GatewayState {
         db: db.clone(),
         tickets,

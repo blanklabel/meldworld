@@ -19,6 +19,7 @@ pub enum BalanceError {
 pub struct Balance {
     pub session: Session,
     pub chat: Chat,
+    pub guild: Guild,
     pub auth: Auth,
     pub world: World,
     pub runs: Runs,
@@ -128,6 +129,12 @@ pub struct Chat {
     pub lines_per_window: usize,
     pub window_ms: u64,
     pub max_blocked: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Guild {
+    pub founding_cost: i64,
+    pub max_members: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]

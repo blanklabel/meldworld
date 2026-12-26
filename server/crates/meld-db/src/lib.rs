@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+pub mod guilds;
 mod social;
 
 /// One saved party composition (PT-2): classes by slot, plus the gear that was worn.
@@ -69,6 +70,9 @@ pub enum DbError {
     Sqlx(#[from] sqlx::Error),
     #[error("username already taken")]
     Conflict,
+    /// The rules say no, in words for the player.
+    #[error("{0}")]
+    Refused(String),
     #[error("password hashing error: {0}")]
     Bcrypt(#[from] bcrypt::BcryptError),
 }
@@ -576,7 +580,8 @@ impl Db {
         )
         .execute(pool)
         .await?;
-        self.migrate_social().await
+        self.migrate_social().await?;
+        self.migrate_guilds().await
     }
 
     /// Post a run's deepest distance to the Vanguard Board for `season`.
@@ -4399,6 +4404,7 @@ struct Mem {
     /// party_loadouts.classes, keyed by (player_id, name).
     loadouts: HashMap<(Uuid, String), Loadout>,
     chat_blocks: HashMap<Uuid, BTreeSet<String>>,
+    guilds: HashMap<Uuid, guilds::Guild>,
 }
 
 struct MemBounty {

@@ -15,6 +15,10 @@ lines_per_window = 8             # what one player may say, whispers and blocks 
 window_ms = 10000                # in any stretch this long
 max_blocked = 200                # names one account may block
 
+[guild]                          # SOC-2
+founding_cost = 5000             # chits, from the founder's Vault
+max_members = 50                 # and as many again on the way in
+
 [auth]
 bcrypt_cost = 12                 # CANON D17
 session_token_ttl_secs = 86400   # 24h

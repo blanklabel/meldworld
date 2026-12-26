@@ -1,0 +1,600 @@
+//! SOC-2: guilds, their members, and who has been invited or has asked.
+//!
+//! The rules are [`Guild::act`], which knows nothing about storage: each backend reads a guild,
+//! runs it and writes the result back as one step, so the two cannot come to differ on a rule.
+
+use chrono::{DateTime, Utc};
+use meld_proto::guilds::{is_valid_name, is_valid_tag, tidy_name, Act, Joining, Listing, Rank, Right, MOTTO_MAX};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::{Backend, Db, DbError};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Member {
+    pub player_id: Uuid,
+    pub username: String,
+    pub rank: Rank,
+    pub joined_at: DateTime<Utc>,
+}
+
+/// Somebody on the way in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ask {
+    pub player_id: Uuid,
+    pub username: String,
+    /// Who invited them; `None` when they asked themself.
+    pub invited_by: Option<String>,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Guild {
+    pub id: Uuid,
+    pub name: String,
+    pub tag: String,
+    pub motto: String,
+    pub joining: Joining,
+    pub members: Vec<Member>,
+    pub asks: Vec<Ask>,
+}
+
+/// What a guild act came to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Acted {
+    /// `None` when there is no guild left.
+    pub guild: Option<Guild>,
+    /// Everybody whose own screen it changes, members or not.
+    pub touched: Vec<Uuid>,
+}
+
+type Refused = String;
+
+fn no<T>(why: impl Into<String>) -> Result<T, Refused> {
+    Err(why.into())
+}
+
+const TAKEN: &str = "You are in a guild already.";
+
+impl Guild {
+    fn member(&self, id: Uuid) -> Option<&Member> {
+        self.members.iter().find(|m| m.player_id == id)
+    }
+
+    fn everybody(&self) -> Vec<Uuid> {
+        self.members.iter().map(|m| m.player_id).chain(self.asks.iter().map(|a| a.player_id)).collect()
+    }
+
+    fn admit(&mut self, id: Uuid, username: &str, most: usize, now: DateTime<Utc>) -> Result<(), Refused> {
+        if self.members.len() >= most {
+            return no(format!("{} is full.", self.name));
+        }
+        self.asks.retain(|a| a.player_id != id);
+        self.members.push(Member { player_id: id, username: username.into(), rank: Rank::Recruit, joined_at: now });
+        Ok(())
+    }
+
+    /// Do `act` as `by`. `found` is the player an invitation names, if there is one.
+    /// `Ok(false)` means the guild is over.
+    fn act(
+        &mut self,
+        by: (Uuid, &str),
+        act: &Act,
+        found: Option<(Uuid, String)>,
+        most: usize,
+        now: DateTime<Utc>,
+    ) -> Result<bool, Refused> {
+        let (me, my_name) = by;
+        let mine = self.member(me).map(|m| m.rank);
+        let ask = self.asks.iter().position(|a| a.player_id == me);
+        match act {
+            Act::Join => {
+                if mine.is_some() {
+                    return no(TAKEN);
+                }
+                let invited = ask.is_some_and(|i| self.asks[i].invited_by.is_some());
+                match self.joining {
+                    _ if invited => self.admit(me, my_name, most, now)?,
+                    Joining::Open => self.admit(me, my_name, most, now)?,
+                    Joining::Closed => return no(format!("{} takes people by invitation.", self.name)),
+                    Joining::Ask if ask.is_some() => return no("You have asked already."),
+                    Joining::Ask => {
+                        self.asks.push(Ask { player_id: me, username: my_name.into(), invited_by: None, at: now })
+                    }
+                }
+                return Ok(true);
+            }
+            Act::Leave => {
+                match (mine, ask) {
+                    (Some(Rank::Leader), _) if self.members.len() > 1 => {
+                        return no("Hand the guild to somebody first, or end it.")
+                    }
+                    (Some(_), _) => self.members.retain(|m| m.player_id != me),
+                    (None, Some(i)) => drop(self.asks.remove(i)),
+                    (None, None) => return no("You are not in that guild."),
+                }
+                return Ok(!self.members.is_empty());
+            }
+            _ => {}
+        }
+
+        let Some(mine) = mine else { return no("You are not in that guild.") };
+        let need = |right: Right| if mine.may(right) { Ok(()) } else { no("Your rank can't do that.") };
+        let named = |username: &str| self.members.iter().position(|m| m.username.eq_ignore_ascii_case(username));
+        let asking = |username: &str| self.asks.iter().position(|a| a.username.eq_ignore_ascii_case(username));
+        let below = |i: usize| match self.members[i].rank > mine {
+            true => Ok(()),
+            false => no(format!("{} does not rank below you.", self.members[i].username)),
+        };
+        match act {
+            Act::Join | Act::Leave => {}
+            Act::Invite { username } => {
+                need(Right::Invite)?;
+                let Some((id, name)) = found else { return no(format!("There is nobody called {username}.")) };
+                if self.member(id).is_some() {
+                    return no(format!("{name} is in the guild already."));
+                }
+                match self.asks.iter().position(|a| a.player_id == id) {
+                    Some(i) if self.asks[i].invited_by.is_some() => {
+                        return no(format!("{name} has been invited already."))
+                    }
+                    Some(_) if mine.may(Right::Admit) => self.admit(id, &name, most, now)?,
+                    Some(_) => return no(format!("{name} has asked to join. An officer can say yes.")),
+                    None if self.asks.len() >= most => return no("Too many people are waiting to join already."),
+                    None => {
+                        self.asks.push(Ask { player_id: id, username: name, invited_by: Some(my_name.into()), at: now })
+                    }
+                }
+            }
+            Act::Admit { username } => {
+                need(Right::Admit)?;
+                match asking(username) {
+                    Some(i) if self.asks[i].invited_by.is_none() => {
+                        let a = self.asks[i].clone();
+                        self.admit(a.player_id, &a.username, most, now)?;
+                    }
+                    _ => return no(format!("{username} has not asked to join.")),
+                }
+            }
+            Act::Remove { username } => {
+                need(Right::Manage)?;
+                if let Some(i) = named(username) {
+                    below(i)?;
+                    self.members.remove(i);
+                } else if let Some(i) = asking(username) {
+                    self.asks.remove(i);
+                } else {
+                    return no(format!("{username} is not in the guild."));
+                }
+            }
+            Act::SetRank { username, rank } => {
+                need(Right::Manage)?;
+                let Some(i) = named(username) else { return no(format!("{username} is not in the guild.")) };
+                below(i)?;
+                if *rank <= mine {
+                    return no("You can only give ranks below your own.");
+                }
+                self.members[i].rank = *rank;
+            }
+            Act::HandOver { username } => {
+                need(Right::Own)?;
+                let Some(i) = named(username) else { return no(format!("{username} is not in the guild.")) };
+                if self.members[i].player_id == me {
+                    return no("You lead it already.");
+                }
+                for m in &mut self.members {
+                    if m.player_id == me {
+                        m.rank = Rank::Officer;
+                    }
+                }
+                self.members[i].rank = Rank::Leader;
+            }
+            Act::Motto { text } => {
+                need(Right::Motto)?;
+                self.motto = text.trim().chars().filter(|c| !c.is_control()).take(MOTTO_MAX).collect();
+            }
+            Act::Joining { how } => {
+                need(Right::Own)?;
+                self.joining = *how;
+            }
+            Act::Disband => {
+                need(Right::Own)?;
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn listing(&self) -> Listing {
+        Listing {
+            id: self.id.to_string(),
+            name: self.name.clone(),
+            tag: self.tag.clone(),
+            motto: self.motto.clone(),
+            joining: self.joining,
+            members: self.members.len(),
+            leader: self.members.iter().find(|m| m.rank == Rank::Leader).map(|m| m.username.clone()).unwrap_or_default(),
+        }
+    }
+}
+
+fn refuse(why: impl Into<String>) -> DbError {
+    DbError::Refused(why.into())
+}
+
+/// Most guilds the registry reads out at once.
+const LISTED: usize = 100;
+
+impl Db {
+    pub(super) async fn migrate_guilds(&self) -> Result<(), DbError> {
+        let Backend::Pg(pool) = &self.backend else { return Ok(()) };
+        for q in [
+            "CREATE TABLE IF NOT EXISTS guilds (
+                guild_id   UUID PRIMARY KEY,
+                name       TEXT NOT NULL,
+                tag        TEXT NOT NULL,
+                motto      TEXT NOT NULL DEFAULT '',
+                joining    TEXT NOT NULL,
+                founded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )",
+            "CREATE UNIQUE INDEX IF NOT EXISTS guilds_name ON guilds (lower(name))",
+            "CREATE UNIQUE INDEX IF NOT EXISTS guilds_tag ON guilds (lower(tag))",
+            // One guild to a player is this key and nothing else, so two joins at once cannot both land.
+            "CREATE TABLE IF NOT EXISTS guild_members (
+                player_id UUID PRIMARY KEY REFERENCES players(player_id),
+                guild_id  UUID NOT NULL REFERENCES guilds(guild_id) ON DELETE CASCADE,
+                rank      TEXT NOT NULL,
+                joined_at TIMESTAMPTZ NOT NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS guild_members_guild ON guild_members (guild_id)",
+            "CREATE TABLE IF NOT EXISTS guild_asks (
+                guild_id   UUID NOT NULL REFERENCES guilds(guild_id) ON DELETE CASCADE,
+                player_id  UUID NOT NULL REFERENCES players(player_id),
+                invited_by TEXT,
+                asked_at   TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY (guild_id, player_id)
+            )",
+            "CREATE INDEX IF NOT EXISTS guild_asks_player ON guild_asks (player_id)",
+        ] {
+            sqlx::query(q).execute(pool).await?;
+        }
+        Ok(())
+    }
+
+    /// Found a guild led by `by`, for `cost` chits. The name, the tag and the money go together
+    /// or not at all.
+    pub async fn found_guild(&self, by: (Uuid, &str), name: &str, tag: &str, cost: i64) -> Result<Guild, DbError> {
+        let name = tidy_name(name);
+        if !is_valid_name(&name) {
+            return Err(refuse("A guild's name is 3 to 24 letters, digits and spaces."));
+        }
+        if !is_valid_tag(tag) {
+            return Err(refuse("A guild's tag is 2 to 5 letters and digits."));
+        }
+        let now = Utc::now();
+        let (id, username) = by;
+        let guild = Guild {
+            id: Uuid::now_v7(),
+            name,
+            tag: tag.into(),
+            motto: String::new(),
+            joining: Joining::default(),
+            members: vec![Member { player_id: id, username: username.into(), rank: Rank::Leader, joined_at: now }],
+            asks: Vec::new(),
+        };
+        let poor = || refuse(format!("Founding a guild costs {cost} chits."));
+        let name_taken = || refuse(format!("There is a guild called {} already.", guild.name));
+        let tag_taken = || refuse(format!("The tag {} is taken.", guild.tag));
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let mut tx = pool.begin().await?;
+                let made = sqlx::query("INSERT INTO guilds (guild_id, name, tag, joining) VALUES ($1, $2, $3, $4)")
+                    .bind(guild.id)
+                    .bind(&guild.name)
+                    .bind(&guild.tag)
+                    .bind(guild.joining.key())
+                    .execute(&mut *tx)
+                    .await;
+                match made {
+                    Err(sqlx::Error::Database(e)) if e.constraint() == Some("guilds_name") => return Err(name_taken()),
+                    Err(sqlx::Error::Database(e)) if e.constraint() == Some("guilds_tag") => return Err(tag_taken()),
+                    made => made?,
+                };
+                write_people(&mut tx, &guild).await?;
+                let paid = sqlx::query("UPDATE vaults SET chits = chits - $2 WHERE player_id = $1 AND chits >= $2")
+                    .bind(id)
+                    .bind(cost)
+                    .execute(&mut *tx)
+                    .await?;
+                if cost > 0 && paid.rows_affected() == 0 {
+                    return Err(poor());
+                }
+                forget_asks(&mut tx, id, None).await?;
+                tx.commit().await?;
+            }
+            Backend::Mem(m) => {
+                let mut m = m.lock().unwrap();
+                if m.guilds.values().any(|g| g.member(id).is_some()) {
+                    return Err(refuse(TAKEN));
+                }
+                if m.guilds.values().any(|g| g.name.eq_ignore_ascii_case(&guild.name)) {
+                    return Err(name_taken());
+                }
+                if m.guilds.values().any(|g| g.tag.eq_ignore_ascii_case(&guild.tag)) {
+                    return Err(tag_taken());
+                }
+                let purse = m.chits.entry(id).or_insert(0);
+                if *purse < cost {
+                    return Err(poor());
+                }
+                *purse -= cost;
+                for g in m.guilds.values_mut() {
+                    g.asks.retain(|a| a.player_id != id);
+                }
+                m.guilds.insert(guild.id, guild.clone());
+            }
+        }
+        Ok(guild)
+    }
+
+    pub async fn act_on_guild(&self, by: (Uuid, &str), guild: Uuid, act: &Act, most: usize) -> Result<Acted, DbError> {
+        let found = match act {
+            Act::Invite { username } => self.player_called(username).await?,
+            _ => None,
+        };
+        let gone = || refuse("That guild is no more.");
+        let now = Utc::now();
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let mut tx = pool.begin().await?;
+                let mut g = read_guild(&mut tx, guild, true).await?.ok_or_else(gone)?;
+                let was = g.clone();
+                let lives = g.act(by, act, found, most, now).map_err(DbError::Refused)?;
+                if lives {
+                    sqlx::query("UPDATE guilds SET motto = $2, joining = $3 WHERE guild_id = $1")
+                        .bind(g.id)
+                        .bind(&g.motto)
+                        .bind(g.joining.key())
+                        .execute(&mut *tx)
+                        .await?;
+                    write_people(&mut tx, &g).await?;
+                    for m in g.members.iter().filter(|m| was.member(m.player_id).is_none()) {
+                        forget_asks(&mut tx, m.player_id, Some(g.id)).await?;
+                    }
+                } else {
+                    sqlx::query("DELETE FROM guilds WHERE guild_id = $1").bind(g.id).execute(&mut *tx).await?;
+                }
+                tx.commit().await?;
+                Ok(acted(was, g, lives))
+            }
+            Backend::Mem(m) => {
+                let mut m = m.lock().unwrap();
+                let was = m.guilds.get(&guild).cloned().ok_or_else(gone)?;
+                let mut g = was.clone();
+                let lives = g.act(by, act, found, most, now).map_err(DbError::Refused)?;
+                let new: Vec<Uuid> =
+                    g.members.iter().map(|p| p.player_id).filter(|p| was.member(*p).is_none()).collect();
+                let elsewhere = |p: &Uuid| m.guilds.values().any(|o| o.id != guild && o.member(*p).is_some());
+                if new.iter().any(elsewhere) {
+                    return Err(refuse(ELSEWHERE));
+                }
+                for o in m.guilds.values_mut() {
+                    o.asks.retain(|a| !new.contains(&a.player_id));
+                }
+                if lives {
+                    m.guilds.insert(guild, g.clone());
+                } else {
+                    m.guilds.remove(&guild);
+                }
+                Ok(acted(was, g, lives))
+            }
+        }
+    }
+
+    pub async fn guild(&self, id: Uuid) -> Result<Option<Guild>, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => read_guild(&mut *pool.acquire().await?, id, false).await,
+            Backend::Mem(m) => Ok(m.lock().unwrap().guilds.get(&id).cloned()),
+        }
+    }
+
+    /// The guild a player is in, and the ones they have been invited to or have asked to join.
+    pub async fn guilds_of(&self, player: Uuid) -> Result<(Option<Uuid>, Vec<(Guild, Ask)>), DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let mine = sqlx::query_scalar("SELECT guild_id FROM guild_members WHERE player_id = $1")
+                    .bind(player)
+                    .fetch_optional(pool)
+                    .await?;
+                let ids: Vec<Uuid> =
+                    sqlx::query_scalar("SELECT guild_id FROM guild_asks WHERE player_id = $1 ORDER BY asked_at")
+                        .bind(player)
+                        .fetch_all(pool)
+                        .await?;
+                let mut asks = Vec::new();
+                for id in ids {
+                    let g = read_guild(&mut *pool.acquire().await?, id, false).await?;
+                    asks.extend(g.and_then(|g| own_ask(&g, player)));
+                }
+                Ok((mine, asks))
+            }
+            Backend::Mem(m) => {
+                let m = m.lock().unwrap();
+                let mine = m.guilds.values().find(|g| g.member(player).is_some()).map(|g| g.id);
+                let mut asks: Vec<_> = m.guilds.values().filter_map(|g| own_ask(g, player)).collect();
+                asks.sort_by_key(|(_, a)| a.at);
+                Ok((mine, asks))
+            }
+        }
+    }
+
+    /// The registry, the biggest first.
+    pub async fn list_guilds(&self) -> Result<Vec<Listing>, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let rows = sqlx::query(
+                    "SELECT g.guild_id, g.name, g.tag, g.motto, g.joining, count(*) AS members,
+                            max(p.username) FILTER (WHERE m.rank = 'leader') AS leader
+                     FROM guilds g
+                     JOIN guild_members m USING (guild_id)
+                     JOIN players p ON p.player_id = m.player_id
+                     GROUP BY g.guild_id
+                     ORDER BY members DESC, lower(g.name)
+                     LIMIT $1",
+                )
+                .bind(LISTED as i64)
+                .fetch_all(pool)
+                .await?;
+                Ok(rows
+                    .iter()
+                    .map(|r| Listing {
+                        id: r.get::<Uuid, _>("guild_id").to_string(),
+                        name: r.get("name"),
+                        tag: r.get("tag"),
+                        motto: r.get("motto"),
+                        joining: Joining::from_key(r.get("joining")).unwrap_or_default(),
+                        members: r.get::<i64, _>("members") as usize,
+                        leader: r.get::<Option<String>, _>("leader").unwrap_or_default(),
+                    })
+                    .collect())
+            }
+            Backend::Mem(m) => {
+                let mut all: Vec<Listing> = m.lock().unwrap().guilds.values().map(Guild::listing).collect();
+                all.sort_by_key(|l| (std::cmp::Reverse(l.members), l.name.to_lowercase()));
+                all.truncate(LISTED);
+                Ok(all)
+            }
+        }
+    }
+
+    /// Whoever goes by `username`: exactly, or whatever its case if only one does.
+    async fn player_called(&self, username: &str) -> Result<Option<(Uuid, String)>, DbError> {
+        let all: Vec<(Uuid, String)> = match &self.backend {
+            Backend::Pg(pool) => {
+                sqlx::query_as("SELECT player_id, username FROM players WHERE lower(username) = lower($1)")
+                    .bind(username)
+                    .fetch_all(pool)
+                    .await?
+            }
+            Backend::Mem(m) => m
+                .lock()
+                .unwrap()
+                .players
+                .iter()
+                .filter(|(_, p)| p.username.eq_ignore_ascii_case(username))
+                .map(|(id, p)| (*id, p.username.clone()))
+                .collect(),
+        };
+        let exact = all.iter().find(|(_, n)| n == username).cloned();
+        Ok(exact.or_else(|| (all.len() == 1).then(|| all[0].clone())))
+    }
+}
+
+const ELSEWHERE: &str = "They have joined another guild.";
+
+fn own_ask(g: &Guild, player: Uuid) -> Option<(Guild, Ask)> {
+    g.asks.iter().find(|a| a.player_id == player).map(|a| (g.clone(), a.clone()))
+}
+
+fn acted(was: Guild, g: Guild, lives: bool) -> Acted {
+    let mut touched = was.everybody();
+    touched.extend(g.everybody());
+    touched.sort();
+    touched.dedup();
+    Acted { guild: lives.then_some(g), touched }
+}
+
+async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Option<Guild>, DbError> {
+    let q = if lock {
+        "SELECT name, tag, motto, joining FROM guilds WHERE guild_id = $1 FOR UPDATE"
+    } else {
+        "SELECT name, tag, motto, joining FROM guilds WHERE guild_id = $1"
+    };
+    let Some(row) = sqlx::query(q).bind(id).fetch_optional(&mut *db).await? else { return Ok(None) };
+    let members = sqlx::query(
+        "SELECT m.player_id, p.username, m.rank, m.joined_at FROM guild_members m
+         JOIN players p USING (player_id) WHERE m.guild_id = $1 ORDER BY m.joined_at, p.username",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    let asks = sqlx::query(
+        "SELECT a.player_id, p.username, a.invited_by, a.asked_at FROM guild_asks a
+         JOIN players p USING (player_id) WHERE a.guild_id = $1 ORDER BY a.asked_at, p.username",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(Some(Guild {
+        id,
+        name: row.get("name"),
+        tag: row.get("tag"),
+        motto: row.get("motto"),
+        joining: Joining::from_key(row.get("joining")).unwrap_or_default(),
+        members: members
+            .iter()
+            .map(|r| Member {
+                player_id: r.get("player_id"),
+                username: r.get("username"),
+                rank: Rank::from_key(r.get("rank")).unwrap_or(Rank::Recruit),
+                joined_at: r.get("joined_at"),
+            })
+            .collect(),
+        asks: asks
+            .iter()
+            .map(|r| Ask {
+                player_id: r.get("player_id"),
+                username: r.get("username"),
+                invited_by: r.get("invited_by"),
+                at: r.get("asked_at"),
+            })
+            .collect(),
+    }))
+}
+
+/// Make the stored members and asks the ones `g` has.
+async fn write_people(db: &mut PgConnection, g: &Guild) -> Result<(), DbError> {
+    let ids: Vec<Uuid> = g.members.iter().map(|m| m.player_id).collect();
+    sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND player_id <> ALL($2)")
+        .bind(g.id)
+        .bind(&ids)
+        .execute(&mut *db)
+        .await?;
+    for m in &g.members {
+        let kept = sqlx::query(
+            "INSERT INTO guild_members (player_id, guild_id, rank, joined_at) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (player_id) DO UPDATE SET rank = EXCLUDED.rank
+             WHERE guild_members.guild_id = EXCLUDED.guild_id",
+        )
+        .bind(m.player_id)
+        .bind(g.id)
+        .bind(m.rank.key())
+        .bind(m.joined_at)
+        .execute(&mut *db)
+        .await?;
+        if kept.rows_affected() == 0 {
+            return Err(refuse(if g.members.len() == 1 { TAKEN } else { ELSEWHERE }));
+        }
+    }
+    sqlx::query("DELETE FROM guild_asks WHERE guild_id = $1").bind(g.id).execute(&mut *db).await?;
+    for a in &g.asks {
+        sqlx::query("INSERT INTO guild_asks (guild_id, player_id, invited_by, asked_at) VALUES ($1, $2, $3, $4)")
+            .bind(g.id)
+            .bind(a.player_id)
+            .bind(&a.invited_by)
+            .bind(a.at)
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Whoever is in a guild is not on the way into another.
+async fn forget_asks(db: &mut PgConnection, player: Uuid, but: Option<Uuid>) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM guild_asks WHERE player_id = $1 AND guild_id IS DISTINCT FROM $2")
+        .bind(player)
+        .bind(but)
+        .execute(db)
+        .await?;
+    Ok(())
+}
