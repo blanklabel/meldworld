@@ -676,12 +676,11 @@ fn main() {
         .add_systems(Update, city::stroll_city_folk.run_if(in_state(Screen::City)))
         .add_systems(
             Update,
-            (group::render_group_card, group::answer_an_invitation, group::group_card_click)
-                .run_if(in_state(Screen::City)),
+            (group::render_group_card, group::answer_an_invitation).run_if(in_state(Screen::City)),
         )
         .add_systems(
             Update,
-            group::bring_who_was_mustered
+            (group::bring_who_was_mustered, group::group_card_click)
                 .run_if(|at: Res<State<Screen>>| matches!(at.get(), Screen::City | Screen::Lobby)),
         )
         .add_systems(

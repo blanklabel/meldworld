@@ -1,7 +1,7 @@
 # Co-op Groups & Guilds — design + server plan
 
-> **Status: Part A Phase 1 is built (`SOC-1`), without group chat or handing the lead over
-> by hand; it extends `lobby.*` rather than adding `group.*`. How it behaves is in
+> **Status: Part A Phase 1 is built (`SOC-1`), without group chat;
+> it extends `lobby.*` rather than adding `group.*`. How it behaves is in
 > [`behaviors/dungeons.md`](../behaviors/dungeons.md), "Co-op groups". Guilds and raid groups
 > are still PROPOSED.** This is the design doc the
 > ROADMAP epic **SOC** (`SOC-1` co-op groups, `SOC-2` guilds) and **MON-2** point

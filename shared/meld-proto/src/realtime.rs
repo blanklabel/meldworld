@@ -2463,6 +2463,15 @@ pub mod lobby {
         const TYPE: &'static str = "lobby.kick";
     }
 
+    /// C2S — host only: hand the group to another member, who has to be online.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Lead {
+        pub player_id: Id,
+    }
+    impl Message for Lead {
+        const TYPE: &'static str = "lobby.lead";
+    }
+
     /// C2S — leave the current lobby.
     #[derive(Debug, Clone, Default, Serialize, Deserialize)]
     pub struct Leave {}

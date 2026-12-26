@@ -147,6 +147,31 @@ impl GameState {
         self.put_out(&req.player_id, true)
     }
 
+    pub(super) fn handle_lobby_lead(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
+        let seq = Some(raw.seq);
+        let refuse = |code: ErrorCode, why: &str| vec![error(player_id, code, why, seq)];
+        let Ok(req) = serde_json::from_value::<wl::Lead>(raw.payload) else {
+            return refuse(ErrorCode::ValidationError, "bad lead");
+        };
+        let Some(code) = self.player_lobby.get(player_id).cloned() else {
+            return refuse(ErrorCode::InvalidState, "You're not in a group.");
+        };
+        let Some(lobby) = self.lobbies.get_mut(&code) else {
+            return refuse(ErrorCode::NotFound, "There is no group with that code.");
+        };
+        if lobby.host != player_id {
+            return refuse(ErrorCode::Forbidden, "Only the leader can do that.");
+        }
+        let Some(heir) = lobby.members.iter().find(|m| m.player_id == req.player_id) else {
+            return refuse(ErrorCode::NotFound, "They're not in your group.");
+        };
+        if !self.sessions.contains_key(&heir.player_id) {
+            return refuse(ErrorCode::InvalidState, &format!("{} is offline.", heir.username));
+        }
+        lobby.host = req.player_id;
+        self.broadcast_lobby(&code)
+    }
+
     /// Remove a player from whatever group they're in.
     pub(super) fn leave_lobby(&mut self, player_id: &str) -> Vec<Outgoing> {
         self.put_out(player_id, false)
@@ -334,6 +359,23 @@ mod tests {
         for p in who {
             send(g, p, "lobby.ready", json!({ "ready": true }));
         }
+    }
+
+    #[tokio::test]
+    async fn the_leader_can_hand_the_group_to_somebody_who_is_there() {
+        let (mut g, _rx, ids) = router(3).await;
+        let code = group(&mut g, &ids, 3);
+        let give = |to: &str| json!({ "player_id": to });
+        let out = send(&mut g, &ids[1], "lobby.lead", give(&ids[1]));
+        assert_eq!(refusal(&out, &ids[1]), "Only the leader can do that.");
+        g.handle_event(ServerEvent::Disconnected { player_id: ids[2].clone() }).await;
+        send(&mut g, &ids[0], "lobby.lead", give(&ids[2]));
+        assert_eq!(g.lobbies[&code].host, ids[0], "handed to somebody offline");
+
+        let out = send(&mut g, &ids[0], "lobby.lead", give(&ids[1]));
+        assert_eq!(told(&out, &ids[1], "lobby.state")[0]["host_player_id"], ids[1]);
+        let out = send(&mut g, &ids[0], "lobby.start", json!({}));
+        assert_eq!(refusal(&out, &ids[0]), "Only the leader can start.");
     }
 
     #[tokio::test]
