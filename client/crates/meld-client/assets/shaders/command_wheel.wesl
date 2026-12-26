@@ -14,7 +14,8 @@
 // ⚠️ **AND IT IS A DISC MESH.** The annulus, the wedges and the gaps between them are all cut
 // in the fragment stage, so the count can change with the page without rebuilding geometry.
 
-import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::{forward_io::VertexOutput, mesh_functions::get_world_from_local};
+import super::ring_texel::{hash, INK, TAU, TEXELS_PER_UNIT};
 
 struct WheelParams {
     // x = how many wedges, y = which one the cursor is on (its index, -1 for none),
@@ -42,7 +43,14 @@ struct WheelParams {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> wheel: WheelParams;
 
-const TAU: f32 = 6.2831853;
+// `battle_radial::MESH_RADIUS`, mirrored; a test holds them together.
+const MESH_RADIUS: f32 = 0.7;
+// The menus' timber and brass (`make_menu_art.py`).
+const TIMBER: vec3<f32> = vec3<f32>(0.080, 0.040, 0.026);
+const TIMBER_DARK: vec3<f32> = vec3<f32>(0.030, 0.015, 0.013);
+const BRASS_DIM: vec3<f32> = vec3<f32>(0.300, 0.140, 0.036);
+const BRASS: vec3<f32> = vec3<f32>(0.700, 0.400, 0.110);
+const BRASS_LIT: vec3<f32> = vec3<f32>(1.050, 0.760, 0.350);
 // The band the wedges occupy, as a fraction of the mesh radius. Thick, because a wedge has to
 // hold an icon over a word — a thin one is a pie chart with writing on it.
 // ⚠️ `battle_radial::W_IN`/`W_OUT` mirror these; a test reads them back out of this file.
@@ -59,69 +67,60 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = wheel.params.z;
     let bearing = wheel.params.w;
 
+    // Texels a wheel's radius is worth. They are cut in rings and spokes, as the hoops inside it
+    // are: a square grid breaks a curved line one texel wide into dashes.
+    let grid = length(get_world_from_local(in.instance_index)[0].xyz) * MESH_RADIUS * TEXELS_PER_UNIT;
     let p = (in.uv - vec2<f32>(0.5, 0.5)) * 2.0;
     let r = length(p);
     if (r < W_IN || r > W_OUT) {
         discard;
     }
-    // Measured from the FRONT — the arc nearest the camera — so wedge 0 is the one the eye
-    // lands on and the layout never depends on where the body happens to be standing.
+    // Measured from the arc nearest the camera, wherever the body is standing.
     let a = fract(atan2(p.x, p.y) / TAU + 1.0 - bearing);
-
-    // Which sector this pixel is in, and how far across it.
     let slot = floor(a * count);
-    // ⚠️ **SECTOR 0 IS A HOLE, ON PURPOSE, AND IT FACES THE ENEMY.** The ring carries one more
-    // sector than it has verbs and the spare one is centred on the FAR arc, so nothing stands
-    // between the hero and the creatures it is being pointed at. Putting it on the near arc
-    // instead — the first cut — spends the widest, closest part of the wheel on nothing and
-    // leaves the buttons stacked over the half you are looking through to read the fight.
+    // Sector 0 is a hole on purpose, on the far arc: nothing stands between the hero and what
+    // it is being pointed at.
     if (slot < 0.5) {
         discard;
     }
     let across = fract(a * count);
-    // The gap, cut from both ends of every wedge.
     let edge = min(across, 1.0 - across);
     if (edge < GAP * count) {
         discard;
     }
-    let cut = smoothstep(GAP * count, GAP * count + 0.02, edge);
 
-    // Across the band: the wedge is darkest at its walls and open in the middle, so it reads
-    // as a pressed plate rather than as a flat sector of a pie.
-    let u = (r - W_IN) / (W_OUT - W_IN);
-    let dish = 1.0 - smoothstep(0.35, 1.0, abs(u - 0.5) * 2.0);
-
+    // Texels in from the nearest side of this wedge.
+    let side = (edge / count - GAP) * TAU * r * grid;
+    let inset = floor(min(min(r - W_IN, W_OUT - r) * grid, side));
     let chosen = abs(slot - cursor) < 0.5;
     let hovered = abs(slot - wheel.state.x) < 0.5;
-    // The one under the cursor lifts toward the acting side's own colour and breathes, so
-    // "this is what Enter presses" needs no second marker.
-    let pulse = 0.78 + 0.22 * sin(t * 3.4);
-    // ⚠️ **SOLID ENOUGH TO SIT A WORD ON.** The label has no plate of its own any more — the
-    // wedge is its plate — so this fill is what the text is read against, over grass, a
-    // sprite and a health ring at once.
-    var col = vec3<f32>(0.04, 0.05, 0.09);
-    var alpha = 0.90 * cut * (0.72 + 0.28 * dish);
-    // **THE WEDGE LIGHTS IN ITS OWN VERB'S COLOUR.** Not one highlight for everything: what
-    // you are about to do has a colour, and it is the same colour the body you are about to do
-    // it to will wear.
     let hue = wheel.hues[i32(slot)].rgb;
-    // ⚠️ **LIT, NOT FLOODED.** A wedge taken all the way to its hue is a solid red plate with a
-    // word lost on it. Two thirds of the way keeps the verb's colour unmistakable and keeps the
-    // label the brightest thing on its own tile.
-    if (chosen) {
-        col = mix(col, hue * 0.62, (0.62 + 0.30 * dish) * pulse);
-        alpha = max(alpha, 0.90 * cut);
-    } else if (hovered) {
-        col = mix(col, hue * 0.50, (0.60 + 0.28 * dish));
-        alpha = max(alpha, 0.88 * cut);
+    let lit = chosen || hovered;
+    // The one Enter would press breathes, in three steps rather than a fade.
+    let pulse = select(1.0, 0.86 + 0.14 * floor(1.5 + 1.5 * sin(t * 3.4)) * 0.5, chosen);
+    // Lit from the upper left, as every other made thing here is.
+    let toward = -p.x * 0.7 - p.y * 0.7;
+
+    if (inset < 1.0) {
+        return vec4<f32>(INK, wheel.tint.a);
     }
-
-    // A rim on both walls of the band, brighter on the chosen wedge — the same trick the glass
-    // panels use to say "this is an object" rather than "this is a stain".
-    let rim = 1.0 - smoothstep(0.0, 0.16, min(u, 1.0 - u));
-    let rim_col = select(vec3<f32>(0.42, 0.48, 0.62), hue, chosen || hovered);
-    col = mix(col, rim_col, rim * 0.8 * cut);
-    alpha = max(alpha, rim * cut * select(0.55, 0.9, chosen));
-
-    return vec4<f32>(col, alpha * wheel.tint.a);
+    if (inset < 2.0) {
+        let shine = select(BRASS_DIM, BRASS, toward > 0.0);
+        return vec4<f32>(select(shine, BRASS_LIT, lit), wheel.tint.a);
+    }
+    if (inset < 3.0) {
+        return vec4<f32>(INK, 0.96 * wheel.tint.a);
+    }
+    // The board: planks running round the wheel, one tone apart, with a little grain.
+    let row = floor((r - W_IN) * grid);
+    let plank = floor(row / 7.0);
+    let streak = hash(vec2<f32>(floor(a * TAU * W_OUT * grid / 5.0 + row * 1.7), row));
+    var board = select(TIMBER, TIMBER_DARK, row - plank * 7.0 < 0.5);
+    board = board * (0.80 + 0.20 * floor(streak * 3.0));
+    if (chosen) {
+        board = mix(board, hue * 0.50, 0.80) * pulse;
+    } else if (hovered) {
+        board = mix(board, hue * 0.42, 0.65);
+    }
+    return vec4<f32>(board, 0.96 * wheel.tint.a);
 }

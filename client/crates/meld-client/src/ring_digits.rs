@@ -56,29 +56,14 @@ pub(crate) const CHARS: &str = "0123456789/-";
 /// spawning into the world on the frame a number grows a digit is a hitch on a hit.
 pub(crate) const MAX_GLYPHS: usize = 14;
 
-/// The world size of one glyph quad. The atlas leaves a wide transparent margin inside each
-/// cell, so the ink is about four fifths of this — a glyph roughly 0.21 across a tube 0.27
-/// thick, filling the crown without running over either rim.
-///
-/// ⚠️ **AND THE QUAD MAY NOT BE WIDER THAN THE TUBE, WHICH IS NOT THE SAME AS THE GLYPH
-/// FITTING.** At 0.34 the ink fitted comfortably and the numbers still came out with their
-/// edges eaten: the parts of the QUAD hanging past the tube find the ground half a unit below
-/// instead, and a forward decal shifts its UVs by exactly that gap — so the overhang samples
-/// some far-off part of the cell and prints it back over the glyph. The quad has to land on
-/// the tube along its whole width; the ink is then made to fill more of the cell rather than
-/// the quad being made bigger, which is why the atlas bakes at 92px and not 74.
-///
-/// ⚠️ **THE MARGIN IS DOING MORE WORK THAN THE DOCS ASK FOR.** Bevy wants padding because a
-/// decal seen at a steep angle smears its edge texels. Here it also covers a gap in the
-/// pipeline: this camera runs Order-Independent Transparency, and under OIT `pbr.wesl` hands
-/// the fragment to `oit_draw` and DISCARDS it before the decal's own edge-fade alpha is
-/// applied — so the fade that normally stops a decal printing on distant geometry never runs
-/// at all. What keeps these digits on the tube rather than smeared down the ground beside it
-/// is that a fragment which misses the tube lands in transparent margin.
-const CELL: f32 = 0.185;
-/// World arc length between glyph centres. Narrower than `CELL`, because the cell is mostly
-/// margin: spaced by the cell the digits read as a number with gaps punched through it.
-const ADVANCE: f32 = 0.105;
+/// Texels along one side of a baked glyph: seven rows of ink with an outline round them.
+const CELL_TEXELS: f32 = 9.0;
+/// The world size of one glyph quad. It must stay narrower than the tube, or its edges print on
+/// the ground behind.
+const CELL: f32 = 0.21;
+/// World arc length between glyph centres: five texels of ink and one of gap, so neighbours share
+/// an outline.
+const ADVANCE: f32 = CELL / CELL_TEXELS * 6.0;
 /// How far clear of the tube's surface the quads stand.
 ///
 /// ⚠️ **IT USED TO HAVE TO BE TINY, AND FACING THE QUADS AT THE CAMERA BOUGHT THAT BACK.** A
@@ -116,6 +101,7 @@ const _: () =
 // …and the glyphs must not be spaced wider than their own cells, or the number reads as
 // separate digits rather than as one figure.
 const _: () = assert!(ADVANCE < CELL);
+const _: () = assert!(CELL < battle_rings::RING_MINOR * 2.0);
 
 /// One glyph quad, and which body and position in the label it belongs to.
 #[derive(Component)]
@@ -405,6 +391,7 @@ mod tests {
             .expect("the baker no longer declares CHARS");
         let baked = line.split('"').nth(1).expect("CHARS is not a plain string literal");
         assert_eq!(baked, CHARS, "the atlas is baked from a different set than the ring reads");
+        assert!(script.contains(&format!("CELL = {CELL_TEXELS}\n")), "a glyph is baked at another size");
     }
 
     /// Every character a label can contain has to be IN the atlas, or a number silently loses

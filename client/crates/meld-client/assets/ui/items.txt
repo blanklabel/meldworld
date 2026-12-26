@@ -82,3 +82,8 @@ ui_stairs
 ui_portal
 ui_clock
 ui_done
+order_attack
+order_skill
+order_item
+order_defend
+order_flee

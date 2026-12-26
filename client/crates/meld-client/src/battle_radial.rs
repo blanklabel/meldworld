@@ -242,20 +242,13 @@ const TILE_INSET: f32 = 0.88;
 /// own wedge — reported from play as the action items being off centre. The near wedge's
 /// crowding against the HP digits is answered by the digits' own radius, not by shoving the
 /// menu around.
-/// **THE ICON IS A FIXED SIZE, AND THAT IS THE POINT.**
+/// The icon's square: the item sheet's 24-pixel cell at three pixels a texel, which is the grain
+/// the wheel under it is drawn in at the battle camera's distance.
 ///
-/// ⚠️ **IT USED TO BE FITTED TO ITS SECTOR EVERY FRAME AND THAT WAS THE BUG.** Reported from
-/// play: *"when I scale out or scale in with the camera, the text moves."* The first answer was
-/// to make the glyph track the projection exactly — which does stop it drifting relative to its
-/// wedge, and leaves it growing and shrinking under the player's hand as the camera breathes.
-/// Neither is what a BUTTON does. A control holds still: same size, same place, whatever the
-/// camera is doing. So the size is a constant and the position is the sector's own centre, and
-/// the only thing the zoom moves is the wheel underneath it.
-///
-/// ⚠️ The trade is real and bounded: zoom far enough out and fixed-size icons crowd a shrinking
-/// wheel. The battle camera auto-fits to the party rather than being free, so that range is
-/// small — if a future camera opens it up, this is the constant that has to become a clamp.
-const GLYPH_PX: f32 = 33.0;
+/// ⚠️ **FIXED, WHATEVER THE CAMERA DOES.** Fitted to its wedge every frame it grew and shrank
+/// under the player's hand (*"when I scale out or scale in with the camera, the text moves"*).
+/// A button holds still. A camera that could zoom far out would need a clamp here.
+const ICON_PX: f32 = 72.0;
 
 const LABEL_RISE: f32 = 0.0;
 /// The caption block (who is being commanded, and what the cursor's wedge does) sits above the
@@ -279,9 +272,8 @@ pub(crate) struct Slot {
     /// another on the arena. Red strikes, blue is a skill, green mends, steel guards, amber
     /// leaves.
     pub(crate) hue: Color,
-    /// The mdi glyph, set ABOVE the word — the reference art stacks them, and a wedge is
-    /// taller than it is wide at this radius, so the shape wants the icon on its own line.
-    pub(crate) glyph: &'static str,
+    /// Its picture on the item sheet, drawn in `hue` by `make_menu_art.py`.
+    pub(crate) icon: &'static str,
     /// Upper case, as the art has it: these are five short commands rather than prose, and
     /// caps is what makes them read as the labels ON a control rather than as text near one.
     pub(crate) word: &'static str,
@@ -290,14 +282,6 @@ pub(crate) struct Slot {
     /// initial makes that caption a lie, and the test is what says so.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) key: &'static str,
-    /// The font's OWN name for `glyph`. ⚠️ **A codepoint with nothing checking it is how this
-    /// repo drew a keyboard where a chest plate should have been** (`icons.rs`): this face's
-    /// Material Design block is shifted from the upstream table, so a hand-copied codepoint
-    /// lands on a neighbour and renders perfectly as the wrong picture. These five were exactly
-    /// that — five hand-copied codepoints with no test on them — while every icon in `icons.rs`
-    /// had been held to its name since the keyboard.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) icon: &'static str,
 }
 
 /// The five verbs around the wheel, **laid out on the battlefield rather than on a list**.
@@ -309,20 +293,16 @@ pub(crate) struct Slot {
 /// since both are things you do to yourself and neither has a direction. A player who has
 /// understood the arena has already understood the menu.
 pub(crate) const SLOTS: [Slot; 5] = [
-    // mdi glyphs (see UiFont): auto-fix=Skill, flask=Item, run-fast=Flee, shield=Defend,
-    // sword=Attack. Array order IS the order round the ring, clockwise from the GAP — and the
+    // Array order IS the order round the ring, clockwise from the GAP — and the
     // gap is on the FAR arc, so slot 0 is the sector just clockwise of the enemy-facing hole
     // and slot 2 lands dead south. Read it as a clock with the enemies at twelve: Skill and
     // Attack either side of twelve, Item and Defend at nine and three, Flee at six.
-    Slot { index: 3, glyph: "\u{f0068}", icon: "md-auto_fix", word: "SKILL", key: "S", hue: INTENT_SKILL },
-    Slot { index: 2, glyph: "\u{f0093}", icon: "md-flask", word: "ITEM", key: "I", hue: INTENT_MEND },
-    // ⚠️ U+F070E is `md-run`, NOT `md-run_fast` — this drew a plain walker while the comment
-    // above claimed the sprinter, and nothing checked it until the test below existed. The
-    // verified codepoint is the one `icons.rs::nf::RUN_FAST` already carries.
-    Slot { index: 4, glyph: "\u{f046e}", icon: "md-run_fast", word: "FLEE", key: "F", hue: INTENT_FLEE },
-    // ⚠️ A HALVED shield, asked for by name — `fa-shield_halved`, not `fa-shield`.
-    Slot { index: 1, glyph: "\u{ED25}", icon: "fa-shield_halved", word: "DEFEND", key: "D", hue: INTENT_GUARD },
-    Slot { index: 0, glyph: "\u{f04e5}", icon: "md-sword", word: "ATTACK", key: "A", hue: INTENT_STRIKE },
+    Slot { index: 3, icon: "order_skill", word: "SKILL", key: "S", hue: INTENT_SKILL },
+    Slot { index: 2, icon: "order_item", word: "ITEM", key: "I", hue: INTENT_MEND },
+    Slot { index: 4, icon: "order_flee", word: "FLEE", key: "F", hue: INTENT_FLEE },
+    // A HALVED shield, asked for by name.
+    Slot { index: 1, icon: "order_defend", word: "DEFEND", key: "D", hue: INTENT_GUARD },
+    Slot { index: 0, icon: "order_attack", word: "ATTACK", key: "A", hue: INTENT_STRIKE },
 ];
 
 /// **THE COLOUR OF AN INTENT.** Shared by the wheel's wedges and — once it lands — the glow on
@@ -549,6 +529,14 @@ pub(crate) fn rebuild_radial_menu(
     .unwrap_or_default();
 
     let gold = Color::srgb(1.0, 0.85, 0.45);
+    let explained = match tutorial_run.battle_intro {
+        Some(BattleIntroStep::Attack) => Some(0),
+        Some(BattleIntroStep::Defend) => Some(1),
+        Some(BattleIntroStep::Item) => Some(2),
+        Some(BattleIntroStep::Skill) => Some(3),
+        Some(BattleIntroStep::Flee) => Some(4),
+        _ => None,
+    };
 
     commands
         .spawn((
@@ -566,33 +554,12 @@ pub(crate) fn rebuild_radial_menu(
         ))
         .with_children(|root| {
             for (n, slot) in SLOTS.iter().enumerate() {
-                // ⚠️ **THE ICON CARRIES THE COLOUR; THE WORD STAYS LEGIBLE.** Colouring the
-                // word too put red text on a red wedge the moment that wedge lit — the same
-                // gold-on-gold mistake as the old selected chip, where the one label the player
-                // is about to press is the hardest to read. The wedge is the colour; the glyph
-                // repeats it at a size where contrast does not matter; the word is white on
-                // both a dark wedge and a lit one.
-                let text = Color::srgb(0.96, 0.97, 1.0);
-                let step = match slot.index {
-                    0 => Some(BattleIntroStep::Attack),
-                    1 => Some(BattleIntroStep::Defend),
-                    2 => Some(BattleIntroStep::Item),
-                    3 => Some(BattleIntroStep::Skill),
-                    4 => Some(BattleIntroStep::Flee),
-                    _ => None,
+                // While the guided dive explains one verb, the others stand back from it.
+                let shown = if explained.is_some_and(|on| on != slot.index) {
+                    Color::srgb(0.42, 0.40, 0.42)
+                } else {
+                    Color::WHITE
                 };
-                let edge = glass::EDGE_SOFT;
-                // The guided dive's paced explainer brightens whichever verb it is describing.
-                // It lit the chip's BORDER before; with the wedge carrying the face, the only
-                // thing left that belongs to one verb is its own word.
-                // The guided dive's explainer brightens whichever verb it is describing — and
-                // the icon is the only thing on a wedge that belongs to one verb now, so the
-                // highlight lands there rather than on a word that no longer exists.
-                let icon_col = step
-                    .filter(|s| tutorial_run.battle_intro == Some(*s))
-                    .map(|_| glass::ACTIVE_EDGE)
-                    .unwrap_or(slot.hue);
-                let _ = (edge, text);
                 root.spawn((
                     Button,
                     RadialChip,
@@ -631,22 +598,7 @@ pub(crate) fn rebuild_radial_menu(
                     // the STACK, which puts the icon itself above the middle of its wedge.
                     // The verb's name and its key are said in the caption, once, where there
                     // is room for them.
-                    chip.spawn((
-                        Text::new(slot.glyph),
-                        TextFont { font_size: FontSize::Px(GLYPH_PX), ..default() },
-                        // **THE ICON WEARS ITS VERB'S COLOUR** — the same `INTENT_*` the wedge
-                        // lights in and the targeting gem burns in, so the three say one thing.
-                        // It went white for one build while the words were being removed and
-                        // was asked for back immediately, which is the answer to whether the
-                        // colour was carrying anything: it was.
-                        TextColor(icon_col),
-                        // The face beneath is dark, but it is dark GROUND in perspective with
-                        // grass, a sprite and a health ring showing through the gaps.
-                        TextShadow {
-                            offset: Vec2::splat(2.0),
-                            color: Color::srgba(0.0, 0.0, 0.0, 0.85),
-                        },
-                    ));
+                    crate::icons::spawn_tinted(chip, slot.icon, ICON_PX, shown);
                 });
             }
 
@@ -673,9 +625,7 @@ pub(crate) fn rebuild_radial_menu(
             ))
             .with_children(|cap| {
                 cap.spawn((
-                    // Nerd Font (mdi) sword glyph, not a bare unicode symbol — the default
-                    // face would tofu it (see UiFont).
-                    Text::new(format!("\u{f04e5} {commanding}")),
+                    Text::new(commanding),
                     TextFont { font_size: FontSize::Px(15.0), ..default() },
                     TextColor(gold),
                 ));
@@ -1137,31 +1087,10 @@ mod tests {
         }
     }
 
-    /// **EVERY WEDGE'S ICON IS THE GLYPH IT CLAIMS TO BE.**
-    ///
-    /// ⚠️ The wheel's five codepoints were hand-copied and nothing checked them, which is the
-    /// exact gap `icons.rs` closed for every other icon in the game after `md-tshirt_crew` drew
-    /// a KEYBOARD — present in the font, rendered happily, and the wrong picture. This face's
-    /// Material Design block is shifted from the upstream table, so "is it in the font" is not
-    /// the question; the face knows its own glyph names, so ask it.
     #[test]
-    fn every_wedge_icon_is_the_glyph_it_claims_to_be() {
-        let face = ttf_parser::Face::parse(crate::netglue::UI_FONT_BYTES, 0)
-            .expect("the bundled UI font parses");
+    fn every_wedge_has_a_picture() {
         for slot in SLOTS {
-            let ch = slot.glyph.chars().next().expect("a glyph is at least one char");
-            let gid = face.glyph_index(ch).unwrap_or_else(|| {
-                panic!("{} (U+{:X}) is not in the font at all", slot.icon, ch as u32)
-            });
-            assert_eq!(
-                face.glyph_name(gid),
-                Some(slot.icon),
-                "{}'s icon U+{:X} is {:?}, not {} — the codepoint is off",
-                slot.word,
-                ch as u32,
-                face.glyph_name(gid),
-                slot.icon,
-            );
+            assert!(crate::icons::has_cell(slot.icon), "{} has no {} on the sheet", slot.word, slot.icon);
         }
     }
 
@@ -1179,7 +1108,6 @@ mod tests {
         // read as labels ON a control rather than as words near one.
         for s in &SLOTS {
             assert_eq!(s.word, s.word.to_uppercase(), "{} is not a label", s.word);
-            assert!(!s.glyph.is_empty(), "{} lost its icon", s.word);
         }
     }
 
@@ -1199,6 +1127,7 @@ mod tests {
         };
         assert_eq!(read("W_IN"), W_IN, "the inner wall moved in the shader only");
         assert_eq!(read("W_OUT"), W_OUT, "the outer wall moved in the shader only");
+        assert_eq!(read("MESH_RADIUS"), MESH_RADIUS, "the wheel's texels are the wrong size");
         let mid = label_radius(WHEEL_SCALE) / (MESH_RADIUS * WHEEL_SCALE);
         assert!(mid > W_IN && mid < W_OUT, "the labels stand off the band: {mid}");
     }

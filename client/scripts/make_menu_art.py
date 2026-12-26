@@ -613,6 +613,97 @@ def tick(p):
     p.line(10, 19, 21, 4, 3.4, (104, 196, 92))
 
 
+# The order wheel's five. Small on purpose: at three pixels a texel they are the wheel's own
+# grain. a..e are the order's colour dark to light (`battle_radial`'s `INTENT_*`).
+def order(c, rows):
+    tones = dict(zip("abcde", ramp(c))) | dict(zip("fgh", ramp(GOLD)[1:4])) | dict(zip("ij", ramp(HAFT)[1:3]))
+    tones |= dict(zip("kl", ramp(CORK)[2:4])) | dict(zip("uvw", (mix(GLASS, (20, 16, 30), 0.72), *ramp(GLASS)[2:4])))
+
+    def d(p):
+        x0, y0 = (N - max(map(len, rows))) // 2, (N - len(rows)) // 2
+        for y, row in enumerate(rows):
+            for x, t in enumerate(row):
+                if t != ".":
+                    p.dot(x0 + x, y0 + y, tones[t])
+    return d
+
+
+order_attack = order((255, 87, 71), [
+    ".........eee",
+    "........eedc",
+    ".......eeddc",
+    "......eeddc.",
+    ".....eeddc..",
+    ".hh.eeddc...",
+    ".ghheddc....",
+    "..ghhdc.....",
+    "..jghhg.....",
+    ".jji.fg.....",
+    "gji.........",
+    "gg..........",
+])
+order_skill = order((107, 158, 255), [
+    "......e.......",
+    "......e....e..",
+    ".....eed..eee.",
+    ".....eed...e..",
+    "....eeddc.....",
+    "..eeeeeddcc...",
+    "eeeeeeeeddddcc",
+    "..ddddedccc...",
+    "....ddccb.....",
+    ".e...dcb......",
+    "eee..dcb......",
+    ".e....c.......",
+    "......b.......",
+    "..............",
+])
+order_item = order((97, 242, 133), [
+    "....llkkk....",
+    "....lkkkk....",
+    ".....wuv.....",
+    ".....wuv.....",
+    "....wuuuv....",
+    "...wuuuuuv...",
+    "..weeeeeeev..",
+    ".wddddddccbv.",
+    ".wdedddcccbv.",
+    ".wdeddccccbv.",
+    ".wdddcccbbbv.",
+    "..wccccbbbv..",
+    "...vvvvvvv...",
+])
+order_defend = order((184, 209, 242), [
+    "hhhhhhgggggg",
+    "heeeeebbbbbf",
+    "heddddaabbbf",
+    "heddddaabbbf",
+    "heddddaabbbf",
+    "heddddaabbbf",
+    "heddddaabbbf",
+    "hhdddcaabbff",
+    ".hdddcaabbf.",
+    ".hhddcaabff.",
+    "..hhdcaaff..",
+    "...hhcaff...",
+    "....hhff....",
+])
+order_flee = order((255, 184, 77), [
+    ".........eed.",
+    ".........edd.",
+    "cc..eeddd.c..",
+    "...ee.eddd...",
+    "...e.eedd.dd.",
+    "cccc.edd...d.",
+    ".....edd.....",
+    "....eeddd....",
+    "cc..ed..dd...",
+    "...ed....d...",
+    "eedd.....dd..",
+    "e.........d..",
+])
+
+
 ITEMS = {
     "chits": coin, "town_portal": scroll, "inn_rest": inn, "insight_mote": book,
     "bloom_salve": jar((206, 88, 104)), "ichor_salve": jar((106, 142, 62)), "waking_salt": pile((232, 236, 244)),
@@ -635,6 +726,8 @@ ITEMS = {
     "main_hand": sword, "off_hand": shield, "head": helm, "chest": plate, "robe": robe, "legs": boots, "accessory": ringpic,
     "ui_bag": bag, "ui_party": party, "ui_map": chart, "ui_guide": book, "ui_sound": horn, "ui_lock": lock, "ui_skull": skull,
     "ui_crown": crown, "ui_stairs": stairs, "ui_portal": portal, "ui_clock": glasspic, "ui_done": tick,
+    "order_attack": order_attack, "order_skill": order_skill, "order_item": order_item, "order_defend": order_defend,
+    "order_flee": order_flee,
 }
 
 

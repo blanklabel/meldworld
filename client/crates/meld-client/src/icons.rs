@@ -156,6 +156,16 @@ pub(crate) fn spawn_icon(
     row.spawn(glass::item_picture(at, px));
 }
 
+/// A picture off the sheet, darkened or coloured.
+pub(crate) fn spawn_tinted(row: &mut ChildSpawnerCommands, kind: &str, px: f32, color: Color) {
+    row.spawn(glass::item_tinted(cell(kind).unwrap_or_default(), px, color));
+}
+
+#[cfg(test)]
+pub(crate) fn has_cell(kind: &str) -> bool {
+    cell(kind).is_some()
+}
+
 /// The outline of what could go here.
 pub(crate) fn spawn_ghost(row: &mut ChildSpawnerCommands, kind: &str, px: f32) {
     row.spawn(glass::item_shadow(cell(kind).unwrap_or_default(), px));

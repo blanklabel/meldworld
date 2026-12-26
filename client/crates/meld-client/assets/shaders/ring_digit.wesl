@@ -1,4 +1,4 @@
-// ONE GLYPH OF A COMBATANT'S HP, PROJECTED ONTO ITS OWN GLASS TUBE.
+// ONE GLYPH OF A COMBATANT'S HP, PROJECTED ONTO ITS OWN RING.
 //
 // A quad hovering just off the health ring, painting one character onto whatever surface is
 // behind it. The projection is ORTHOGRAPHIC ALONG THE QUAD'S OWN NORMAL: for each fragment we
@@ -71,7 +71,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (c.a < 0.004) {
         discard;
     }
-    return c;
+    // Lifted, or the tone curve greys the one thing on the ring that has to be read.
+    return vec4<f32>(c.rgb * 1.4, c.a);
     }
     @else {
     // No prepass on this camera: there is no surface to print on, so print nothing. Silent

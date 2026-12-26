@@ -2791,9 +2791,7 @@ pub(crate) fn rebuild_command_menu(
                     })
                     .with_children(|h| {
                         h.spawn((
-                            // Nerd Font (mdi) sword glyph, not a bare unicode symbol
-                            // (the default face would tofu that) — see UiFont.
-                            Text::new(format!("\u{f04e5} {commanding}")), // sword
+                            Text::new(commanding),
                             TextFont { font_size: FontSize::Px(15.0), ..default() },
                             TextColor(gold),
                         ));
