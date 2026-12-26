@@ -13,7 +13,7 @@ use meld_client::net::GearLine;
 /// Whose picture each cell of the sheet is, in order. Written by the script that draws it.
 const SHEET: &str = include_str!("../assets/ui/items.txt");
 const SHEET_ACROSS: usize = 12;
-const CELL: f32 = 24.0;
+pub(crate) const CELL: f32 = 24.0;
 
 fn cell(kind: &str) -> Option<Rect> {
     let kind = if kind == meld_proto::realtime::run::INN_REST { "inn_rest" } else { kind };
@@ -157,13 +157,29 @@ pub(crate) fn spawn_icon(
 }
 
 /// A picture off the sheet, darkened or coloured.
-pub(crate) fn spawn_tinted(row: &mut ChildSpawnerCommands, kind: &str, px: f32, color: Color) {
-    row.spawn(glass::item_tinted(cell(kind).unwrap_or_default(), px, color));
+pub(crate) fn tinted(kind: &str, px: f32, color: Color) -> impl Bundle {
+    glass::item_tinted(cell(kind).unwrap_or_default(), px, color)
 }
 
+/// Every pixel `kind`'s picture fills, measured from the middle of its cell.
 #[cfg(test)]
-pub(crate) fn has_cell(kind: &str) -> bool {
-    cell(kind).is_some()
+pub(crate) fn filled(kind: &str) -> Vec<Vec2> {
+    let sheet = Image::from_buffer(
+        include_bytes!("../assets/ui/items.png"),
+        bevy::image::ImageType::Extension("png"),
+        default(),
+        true,
+        default(),
+        default(),
+    )
+    .unwrap();
+    let at = cell(kind).unwrap_or_else(|| panic!("{kind} is not on the sheet")).min;
+    let side = CELL as usize;
+    (0..side * side)
+        .map(|i| Vec2::new((i % side) as f32, (i / side) as f32))
+        .filter(|p| sheet.get_color_at((at.x + p.x) as u32, (at.y + p.y) as u32).unwrap().alpha() > 0.0)
+        .map(|p| p + 0.5 - CELL * 0.5)
+        .collect()
 }
 
 /// The outline of what could go here.

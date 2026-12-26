@@ -242,13 +242,25 @@ const TILE_INSET: f32 = 0.88;
 /// own wedge — reported from play as the action items being off centre. The near wedge's
 /// crowding against the HP digits is answered by the digits' own radius, not by shoving the
 /// menu around.
-/// The icon's square: the item sheet's 24-pixel cell at three pixels a texel, which is the grain
-/// the wheel under it is drawn in at the battle camera's distance.
+/// The most screen points one pixel of an icon may take.
+const ICON_TEXEL: f32 = 3.0;
+
+#[derive(Component)]
+pub(crate) struct WheelIcon;
+
+/// How big to draw one pixel of an icon: the wheel's own pixel, rounded down to whole pixels of
+/// the screen so none comes out wider than its neighbour.
 ///
-/// ⚠️ **FIXED, WHATEVER THE CAMERA DOES.** Fitted to its wedge every frame it grew and shrank
-/// under the player's hand (*"when I scale out or scale in with the camera, the text moves"*).
-/// A button holds still. A camera that could zoom far out would need a clamp here.
-const ICON_PX: f32 = 72.0;
+/// ⚠️ **IT STEPS, IT DOES NOT SLIDE.** An icon that followed the camera exactly grew and shrank
+/// under the player's hand (*"when I scale out or scale in with the camera, the text moves"*),
+/// and one that never changed hung over its wedge in a small window or a big fight.
+fn icon_texel(feet: Vec3, across: Vec3, dpi: f32, project: impl Fn(Vec3) -> Option<Vec2>) -> Option<f32> {
+    let unit = project(feet + across * 0.5)?.distance(project(feet - across * 0.5)?);
+    Some(((unit / TEXELS_PER_UNIT).min(ICON_TEXEL) * dpi + 0.01).floor().max(1.0) / dpi)
+}
+
+/// `ring_texel.wesl`'s.
+const TEXELS_PER_UNIT: f32 = 32.0;
 
 const LABEL_RISE: f32 = 0.0;
 /// The caption block (who is being commanded, and what the cursor's wedge does) sits above the
@@ -598,7 +610,7 @@ pub(crate) fn rebuild_radial_menu(
                     // the STACK, which puts the icon itself above the middle of its wedge.
                     // The verb's name and its key are said in the caption, once, where there
                     // is room for them.
-                    crate::icons::spawn_tinted(chip, slot.icon, ICON_PX, shown);
+                    chip.spawn((WheelIcon, crate::icons::tinted(slot.icon, crate::icons::CELL * ICON_TEXEL, shown)));
                 });
             }
 
@@ -842,6 +854,7 @@ pub(crate) fn follow_radial_menu(
         Without<WheelCaption>,
     >,
     mut caption: Query<(&mut Node, &ComputedNode), With<WheelCaption>>,
+    mut icons: Query<&mut Node, (With<WheelIcon>, Without<WheelLabel>, Without<WheelCaption>)>,
 ) {
     let Some(active) = battle.active.as_deref() else { return };
     let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
@@ -861,6 +874,17 @@ pub(crate) fn follow_radial_menu(
     let scale = wheel.single().map(|w| open_scale(w.open)).unwrap_or(WHEEL_SCALE);
     let (r_in, r_out) = band_radii(scale);
     let lr = label_radius(scale);
+
+    let dpi = window.single().map(|w| w.scale_factor()).unwrap_or(1.0);
+    if let Some(texel) = icon_texel(feet, front.cross(Vec3::Y), dpi, project) {
+        let side = Val::Px(texel * crate::icons::CELL);
+        for mut node in &mut icons {
+            if node.width != side {
+                node.width = side;
+                node.height = side;
+            }
+        }
+    }
 
     for (label, mut node, mut tf, mut vis) in &mut labels {
         let turns = slot_turns(label.wedge);
@@ -1087,11 +1111,62 @@ mod tests {
         }
     }
 
+    /// Reported from play: the sword did not fit on the wheel. Every pixel of every icon has to
+    /// land inside its wedge's brass and clear of the health ring standing in front of it, for
+    /// every hero, in every size of fight and window.
     #[test]
-    fn every_wedge_has_a_picture() {
-        for slot in SLOTS {
-            assert!(crate::icons::has_cell(slot.icon), "{} has no {} on the sheet", slot.word, slot.icon);
+    fn every_icon_fits_its_wedge() {
+        use crate::battle_rings::{RING_LIFT, RING_MAJOR, RING_MINOR};
+        use bevy::camera::CameraProjection;
+        let lens = PerspectiveProjection {
+            fov: crate::hd2d::Look::default().fov.to_radians(),
+            aspect_ratio: 16.0 / 9.0,
+            ..default()
+        };
+        let icons: Vec<Vec<Vec2>> = SLOTS.iter().map(|s| crate::icons::filled(s.icon)).collect();
+        let (r_in, r_out) = band_radii(WHEEL_SCALE);
+        let rim = 2.0 / TEXELS_PER_UNIT;
+        let mut out = std::collections::BTreeMap::new();
+        for (high, dpi) in [(720.0, 1.0), (900.0, 2.0), (1080.0, 1.0), (1440.0, 1.0)] {
+            let size = Vec2::new(high * 16.0 / 9.0, high);
+            for parties in 0..=4 {
+                let (cam, rows) = crate::battle::framing(parties);
+                let clip = lens.get_clip_from_view() * cam.to_matrix().inverse();
+                let project = |p: Vec3| {
+                    let n = clip.project_point3(p);
+                    Some(Vec2::new(n.x + 1.0, 1.0 - n.y) * 0.5 * size)
+                };
+                for z in rows {
+                    for x in [-4.05, -2.7, -1.35, 0.0, 1.35, 2.7, 4.05] {
+                        let feet = Vec3::new(x, RING_LIFT, z);
+                        let front = (cam.translation - feet).with_y(0.0).normalize();
+                        let texel = icon_texel(feet, front.cross(Vec3::Y), dpi, project).unwrap();
+                        for (n, icon) in icons.iter().enumerate() {
+                            let mid = sector_centre(feet, front, slot_turns(n), WHEEL_SCALE, project).unwrap();
+                            for px in icon {
+                                let ndc = (mid + *px * texel) / size * 2.0 - 1.0;
+                                let far = clip.inverse().project_point3(Vec3::new(ndc.x, -ndc.y, 0.5));
+                                let ray = (far - cam.translation).normalize();
+                                let at = |y: f32| cam.translation + ray * ((y - cam.translation.y) / ray.y) - feet;
+                                let p = at(feet.y + WHEEL_LIFT);
+                                let r = p.xz().length();
+                                let mid_of = wheel_point(Vec3::ZERO, front, slot_turns(n), 1.0, 1.0);
+                                let off = p.with_y(0.0).angle_between(mid_of);
+                                let side = (half_wedge() * std::f32::consts::TAU - off) * r;
+                                let behind_ring = (0..=8).any(|i| {
+                                    let up = RING_MINOR * i as f32 / 8.0;
+                                    Vec2::new(at(feet.y + up).xz().length() - RING_MAJOR, up).length() < RING_MINOR
+                                });
+                                if r < r_in + rim || r > r_out - rim || side < rim || behind_ring {
+                                    *out.entry(format!("{} parties={parties} high={high} x={x} z={z}", SLOTS[n].word)).or_insert(0) += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+        assert!(out.is_empty(), "{} cases hang over: {out:#?}", out.len());
     }
 
     /// **A CHIP FIRES THE INDEX IT CARRIES.** `menu_click` looks up `menu_entries`' Root list

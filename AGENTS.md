@@ -1184,11 +1184,12 @@ the narrow ones — DEFEND ran over the hero standing beside the wheel, and each
 it fit was a smaller word in a shape that was still wrong. An icon is one glyph: it fits any
 sector at any zoom by construction. What the highlighted verb IS is said once, in full, in the
 CAPTION above the wheel, where there is room for a sentence.
-⚠️ **AND THE ICON IS A FIXED SIZE, IN PIXELS.** Fitted to its sector every frame, it grew and
+⚠️ **AND THE ICON STEPS IN SIZE; IT DOES NOT SLIDE.** Fitted to its sector every frame, it grew and
 shrank under the player's hand (*"when I scale out or scale in with the camera, the text
-moves"*). The five are cells on the menus' item sheet (`order_*` in `make_menu_art.py`), drawn at
-the wheel's own grain. Keep one to about 13 pixels a side: perspective squashes the far wedges,
-and a bigger picture hangs over the rim.
+moves"*). Its pixels are the wheel's own, rounded down to whole screen pixels (`icon_texel`). The
+five are cells on the menus' item sheet (`order_*` in `make_menu_art.py`). Perspective squashes the
+far wedges, so lay a long picture along its wedge; `every_icon_fits_its_wedge` fails if one hangs
+over.
 
 ⚠️ **AND THE WHEEL IS SMALL, BECAUSE A BIG ONE READS AS UNCENTRED.** A thicker band was asked
 for; the only way to get one is to shrink the hole and grow the wheel, since `W_OUT` is already
