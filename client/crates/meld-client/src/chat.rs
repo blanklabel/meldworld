@@ -25,9 +25,12 @@ const BESIDE_THE_PARTY: f32 = 276.0;
 const KEPT: usize = 200;
 /// Low enough that the open box stops short of the town's menu above it.
 const LIST_HIGH: f32 = 112.0;
+/// Clear of the town's menu, which is the taller neighbour.
+const LIST_HIGH_IN_TOWN: f32 = 80.0;
 const WIDTH: f32 = 384.0;
 
 const WHISPER: Color = Color::srgb(0.87, 0.68, 0.98);
+const GUILD: Color = Color::srgb(0.55, 0.82, 0.95);
 
 struct Said {
     /// `None` for a word from the game rather than from a player.
@@ -49,6 +52,8 @@ pub(crate) struct Chat {
     lines: VecDeque<Said>,
     unread: usize,
     blocked: Vec<String>,
+    /// Whether there is a guild to talk to.
+    pub(crate) guilded: bool,
     /// Whose line was pressed, for what can be done about them.
     chosen: Option<String>,
     /// Goes up with every change that needs the box drawn again.
@@ -67,18 +72,23 @@ enum Order {
     Note(String),
 }
 
-const HELP: &str = "/w name, /r reply, /g group, /n nearby, /e everyone, /block name, /unblock name";
+const HELP: &str = "/w name, /r reply, /g group, /o guild, /n nearby, /e everyone, /block name, /unblock name";
 
 impl Chat {
     fn channel(&self, grouped: bool) -> Channel {
         match self.channel {
             Some(Channel::Group) | None if !grouped => Channel::Party,
+            Some(Channel::Guild) if !self.guilded => if grouped { Channel::Group } else { Channel::Party },
             None => Channel::Group,
             Some(c) => c,
         }
     }
 
-    fn note(&mut self, text: impl Into<String>, at: f64) {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(crate) fn note(&mut self, text: impl Into<String>, at: f64) {
         self.push(Said { line: None, text: text.into(), in_town: true, at });
     }
 
@@ -138,6 +148,7 @@ impl Chat {
         };
         Some(match word.to_ascii_lowercase().as_str() {
             "g" | "group" => there(Channel::Group, "", rest),
+            "o" | "guild" => there(Channel::Guild, "", rest),
             "n" | "nearby" => there(Channel::Party, "", rest),
             "e" | "everyone" | "all" => there(Channel::World, "", rest),
             "r" | "reply" if self.answer.is_empty() => Order::Note("Nobody has whispered to you yet.".into()),
@@ -159,6 +170,9 @@ impl Chat {
         if grouped {
             rooms.push(Channel::Group);
         }
+        if self.guilded {
+            rooms.push(Channel::Guild);
+        }
         rooms.extend([Channel::Party, Channel::World]);
         if !self.whom.is_empty() {
             rooms.push(Channel::Whisper);
@@ -169,6 +183,7 @@ impl Chat {
     fn room_name(&self, channel: Channel, in_town: bool) -> String {
         match channel {
             Channel::Group => "Group".into(),
+            Channel::Guild => "Guild".into(),
             Channel::Party if in_town => "Town".into(),
             Channel::Party => "Delve".into(),
             Channel::World => "Everyone".into(),
@@ -180,6 +195,7 @@ impl Chat {
 fn ink(channel: Channel) -> Color {
     match channel {
         Channel::Group => glass::GOOD,
+        Channel::Guild => GUILD,
         Channel::Party => glass::TEXT,
         Channel::World => glass::EDGE,
         Channel::Whisper => WHISPER,
@@ -189,14 +205,16 @@ fn ink(channel: Channel) -> Color {
 /// Who said it and where, then what they said.
 fn heading(said: &Said, me: &str) -> (String, Color) {
     let Some(line) = &said.line else { return (String::new(), glass::DIM) };
+    let name = line.tag.as_ref().map_or_else(|| line.username.clone(), |t| format!("[{t}] {}", line.username));
     let who = match (&line.to, line.player_id == me) {
         (Some(to), true) => format!("To {to}"),
-        (Some(_), false) => format!("{} whispers", line.username),
+        (Some(_), false) => format!("{name} whispers"),
         (None, _) => match line.channel {
-            Channel::Group => format!("{}, group", line.username),
-            Channel::World => format!("{}, everyone", line.username),
-            _ if said.in_town => format!("{}, town", line.username),
-            _ => line.username.clone(),
+            Channel::Group => format!("{name}, group"),
+            Channel::Guild => format!("{name}, guild"),
+            Channel::World => format!("{name}, everyone"),
+            _ if said.in_town => format!("{name}, town"),
+            _ => name,
         },
     };
     (format!("{who}:"), ink(line.channel))
@@ -246,7 +264,7 @@ fn hear(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn take_the_keyboard(
+pub(crate) fn take_the_keyboard(
     mut pressed: MessageReader<KeyboardInput>,
     mut unfocused: MessageReader<KeyboardFocusLost>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -393,7 +411,7 @@ fn draw(
     let key = glass::redraw_key(&(
         (screen.get(), chat.open, chat.edition, chat.unread),
         if chat.open { 0 } else { fresh },
-        lobby.in_lobby,
+        (lobby.in_lobby, chat.guilded),
     ));
     if drawn.single().is_ok_and(|(_, was)| was.0 == key) {
         return;
@@ -459,7 +477,7 @@ fn draw(
         p.spawn((
             Node {
                 width: Val::Percent(100.0),
-                height: Val::Px(LIST_HIGH),
+                height: Val::Px(if *screen.get() == Screen::City { LIST_HIGH_IN_TOWN } else { LIST_HIGH }),
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::scroll_y(),
                 ..default()
@@ -559,7 +577,7 @@ mod tests {
     use super::*;
 
     fn line(from: &str, channel: Channel, text: &str) -> Line {
-        Line { player_id: from.into(), username: from.into(), text: text.into(), channel, to: None, ts: 0 }
+        Line { player_id: from.into(), username: from.into(), text: text.into(), channel, to: None, tag: None, ts: 0 }
     }
 
     #[test]
@@ -590,6 +608,11 @@ mod tests {
         c.turn_to(Channel::World, String::new());
         assert_eq!(c.channel(true), Channel::World);
         assert!(!c.rooms(false).contains(&Channel::Group));
+        c.turn_to(Channel::Guild, String::new());
+        assert_eq!((c.channel(true), c.channel(false)), (Channel::Group, Channel::Party), "no guild to talk to");
+        c.guilded = true;
+        assert_eq!(c.channel(false), Channel::Guild);
+        assert!(c.rooms(false).contains(&Channel::Guild));
     }
 
     #[test]

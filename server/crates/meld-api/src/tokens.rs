@@ -147,11 +147,11 @@ impl WorldBoard {
 /// CHANGE instead would put a second copy of the equip rules on the HTTP side, and the
 /// two would drift the way `GearBonus`'s two definitions already do.
 #[derive(Clone, Default)]
-pub struct GearDirty {
+pub struct Dirty {
     inner: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
-impl GearDirty {
+impl Dirty {
     pub fn new() -> Self {
         Self::default()
     }

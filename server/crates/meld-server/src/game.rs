@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 mod chat;
 mod groups;
+mod guilds;
 
 /// What one player forfeits when the party flees a fight: rolled per stack, so the
 /// mutable borrow of the runs ends before the messages go out.
@@ -530,13 +531,14 @@ pub fn spawn(
     balance: Arc<Balance>,
     db: Db,
     worlds: meld_api::WorldBoard,
-    gear_dirty: meld_api::GearDirty,
+    gear_dirty: meld_api::Dirty,
+    guild_dirty: meld_api::Dirty,
 ) -> GameHandle {
     let (tx, rx) = mpsc::channel(1024);
     let (db_tx, db_rx) = mpsc::unbounded_channel::<DbWrite>();
     tokio::spawn(run_db_writer(db.clone(), balance.clone(), db_rx));
     tokio::spawn(async move {
-        GameState::new(balance, db, db_tx, worlds, gear_dirty).run(rx).await;
+        GameState::new(balance, db, db_tx, worlds, gear_dirty, guild_dirty).run(rx).await;
     });
     GameHandle { tx }
 }
@@ -1074,6 +1076,8 @@ struct Session {
     /// the world the same way.
     ask_at_stairs: bool,
     chat: chat::ChatState,
+    guild: Option<Uuid>,
+    guild_asks: Vec<meld_proto::realtime::guild::Pending>,
 }
 
 /// One outbound message queued for a player, before seq assignment.
@@ -7028,6 +7032,9 @@ struct GameState {
     next_job: u64,
     /// Players whose persistent hero names should be loaded from Postgres.
     pending_hero_load: Vec<String>,
+    /// The guilds somebody online is in (SOC-2), and the players to read theirs again for.
+    guilds: HashMap<Uuid, guilds::Known>,
+    pending_guild_load: Vec<String>,
     /// Fire-and-forget persistence sink, drained by [`run_db_writer`] off the loop.
     db_writes: mpsc::UnboundedSender<DbWrite>,
     /// SC-9 — where this loop publishes who is in which world, for `GET /v1/worlds` to
@@ -7039,7 +7046,8 @@ struct GameState {
     /// a web request to read, this is a web request leaving a note for this loop to
     /// collect. Drained into `pending_gear_load` each tick, so a Vault equip reaches a dive
     /// already under way through exactly the same reload a fresh connection uses.
-    gear_dirty: meld_api::GearDirty,
+    gear_dirty: meld_api::Dirty,
+    guild_dirty: meld_api::Dirty,
 }
 
 impl GameState {
@@ -7048,7 +7056,8 @@ impl GameState {
         db: Db,
         db_writes: mpsc::UnboundedSender<DbWrite>,
         board: meld_api::WorldBoard,
-        gear_dirty: meld_api::GearDirty,
+        gear_dirty: meld_api::Dirty,
+    guild_dirty: meld_api::Dirty,
     ) -> Self {
         GameState {
             sent_home: Vec::new(),
@@ -7073,6 +7082,9 @@ impl GameState {
             db_writes,
             board,
             gear_dirty,
+            guild_dirty,
+            guilds: HashMap::new(),
+            pending_guild_load: Vec::new(),
         }
     }
 
@@ -7389,6 +7401,9 @@ impl GameState {
             self.flush_skill_loads().await;
             self.flush_smith_jobs().await;
             self.flush_hero_loads().await;
+            // After the names a player has blocked, which decide whose invitations they see.
+            self.pending_guild_load.extend(self.guild_dirty.drain());
+            self.flush_guild_loads().await;
             self.flush_bounty_loads().await;
             let banked = self.complete_extractions().await;
             self.dispatch(banked);
@@ -7403,6 +7418,8 @@ impl GameState {
             // announced to their group in it.
             let moved = self.announce_group_moves();
             self.dispatch(moved);
+            let told = self.announce_guilds();
+            self.dispatch(told);
             self.hibernate_worlds();
             // Cheap (one small row per live world) and it has to be after the tick, or a
             // world stood up this pass is invisible to the browser until the next one.
@@ -7549,6 +7566,8 @@ impl GameState {
                         snap_delta: false,
                         ask_at_stairs: false,
                         chat: Default::default(),
+                        guild: None,
+                        guild_asks: Vec::new(),
                     },
                 );
                 self.order.push(player_id.clone());
@@ -7557,6 +7576,7 @@ impl GameState {
                 // level, so it is needed from the moment they connect, not just on a dive.
                 self.pending_skill_load.push(player_id.clone());
                 self.pending_hero_load.push(player_id.clone());
+                self.pending_guild_load.push(player_id.clone());
                 self.group_of_a_returning_player(&player_id)
             }
             ServerEvent::Disconnected { player_id } => {
@@ -18825,7 +18845,7 @@ mod sharding_tests {
         // `Db` is only touched by the async flush paths; nothing here reaches Postgres.
         let db = Db::connect("memory://sharding", 4).await.unwrap();
         let mut g =
-            GameState::new(balance(), db, tx, meld_api::WorldBoard::new(), meld_api::GearDirty::new());
+            GameState::new(balance(), db, tx, meld_api::WorldBoard::new(), meld_api::Dirty::new(), meld_api::Dirty::new());
         let (mut rxs, mut ids) = (Vec::new(), Vec::new());
         for i in 0..n {
             let pid = format!("p{i}");
@@ -18857,6 +18877,8 @@ mod sharding_tests {
                     snap_delta: false,
                     ask_at_stairs: false,
                     chat: Default::default(),
+                    guild: None,
+                    guild_asks: Vec::new(),
                 },
             );
             g.order.push(pid.clone());
