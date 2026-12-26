@@ -645,6 +645,7 @@ pub struct Encounters {
     pub end_fight_slow_floor: f64,
     pub end_fight_reward_pieces: i32,
     pub end_fight_reward_tier: i32,
+    pub major_boss_reward_tier: i32,
     pub undead_rite_min_tier: i32,
     /// Distance below which a standard creature is never promoted to Elite. Without
     /// it an Elite — a named boss with `elite_hp_mult` behind it — can be the second

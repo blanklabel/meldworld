@@ -29,6 +29,13 @@ const KIND_JAW:    f32 = 8.0;
 const KIND_FOLD:   f32 = 9.0;
 const KIND_SCALE:  f32 = 10.0;
 const KIND_BREATH: f32 = 11.0;
+const KIND_SIGNAL: f32 = 12.0;
+const KIND_COG:    f32 = 13.0;
+const KIND_POD:    f32 = 14.0;
+const KIND_SPORE:  f32 = 15.0;
+const KIND_FEAST:  f32 = 16.0;
+const KIND_SEAT:   f32 = 17.0;
+const KIND_ECHO:   f32 = 18.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -213,6 +220,39 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(bright, vec3<f32>(2.5, 0.75, 0.24) * (0.8 + 0.3 * grain), v);
         s.rgb = mix(s.rgb, vec3<f32>(0.012, 0.004, 0.004), w);
         s.rim = mix(vec3<f32>(0.10, 0.02, 0.02), vec3<f32>(0.35, 0.05, 0.01), w);
+    } else if (kind == KIND_SIGNAL) {
+        s.rgb = vec3<f32>(0.80, 0.82, 0.90) * (0.84 + grain * 0.28) * (1.0 + slope * 0.6);
+        s.rgb = mix(s.rgb, vec3<f32>(2.7, 2.1, 1.2), v);
+        s.rim = mix(vec3<f32>(0.03, 0.03, 0.05), vec3<f32>(0.40, 0.16, 0.03), v);
+    } else if (kind == KIND_COG) {
+        let brass = mix(vec3<f32>(1.15, 0.78, 0.32), vec3<f32>(0.62, 0.36, 0.13), smoothstep(0.35, 0.80, in.at.y + grain * 0.25)) * (1.0 + slope * 0.8);
+        s.rgb = mix(brass, vec3<f32>(2.7, 1.8, 0.7), v);
+        s.rgb = mix(s.rgb, vec3<f32>(0.36, 0.34, 0.30) * (0.7 + grain * 0.5), w);
+        s.rim = vec3<f32>(0.09, 0.045, 0.015);
+    } else if (kind == KIND_POD) {
+        let vein = 1.0 - smoothstep(0.03, 0.09, abs(noise(p * 2.7 + in.tag.w * 4.0) - 0.5));
+        let ripe = mix(vec3<f32>(0.62, 1.05, 0.36), vec3<f32>(1.35, 0.62, 0.66), smoothstep(0.35, 0.85, in.at.y + grain * 0.2) * w);
+        s.rgb = mix(ripe, vec3<f32>(1.7, 1.9, 0.8), vein * 0.55 * w) * (1.0 + slope * 0.6);
+        s.rgb = mix(s.rgb, vec3<f32>(0.34, 0.25, 0.16) * (0.6 + grain * 0.7), v);
+        s.rim = mix(vec3<f32>(0.05, 0.10, 0.03), vec3<f32>(0.05, 0.03, 0.02), v);
+    } else if (kind == KIND_SPORE) {
+        let fur = smoothstep(0.42, 0.62, noise(p * 9.0 + in.tag.w * 9.0));
+        s.rgb = mix(vec3<f32>(0.90, 0.88, 0.86), vec3<f32>(1.75, 0.72, 1.20), v) * (0.72 + 0.42 * fur) * (1.0 + slope * 0.3);
+        s.rgb = mix(s.rgb, vec3<f32>(0.40, 0.38, 0.36), w);
+        s.rim = vec3<f32>(0.14, 0.05, 0.10);
+    } else if (kind == KIND_FEAST) {
+        s.rgb = mix(vec3<f32>(1.20, 1.02, 0.72), vec3<f32>(1.05, 0.70, 0.30), smoothstep(0.45, 0.9, in.at.y)) * (1.0 + slope * 0.7);
+        s.rgb = mix(s.rgb, vec3<f32>(1.9, 0.24, 0.16), v);
+        s.rim = vec3<f32>(0.16, 0.03, 0.03);
+    } else if (kind == KIND_SEAT) {
+        s.rgb = vec3<f32>(1.75, 1.22, 0.46) * (0.84 + grain * 0.26) * (1.0 + slope * 0.8);
+        s.rgb = mix(s.rgb, vec3<f32>(2.3, 0.34, 0.22), v);
+        s.rim = vec3<f32>(0.14, 0.01, 0.03);
+    } else if (kind == KIND_ECHO) {
+        s.rgb = mix(vec3<f32>(0.86, 0.94, 1.25), vec3<f32>(1.5, 1.12, 0.5), smoothstep(0.50, 0.95, in.at.y)) * (1.0 + slope * 0.4);
+        s.rgb = mix(s.rgb, vec3<f32>(2.3, 2.4, 2.9), v);
+        s.rgb = mix(s.rgb, vec3<f32>(1.05, 1.10, 1.25), w);
+        s.rim = vec3<f32>(0.03, 0.03, 0.10);
     } else {
         s.rgb = mix(vec3<f32>(0.94, 0.86, 0.78) * (1.0 + slope * 0.3), vec3<f32>(3.0, 1.1, 0.28), v);
         s.rgb = mix(s.rgb, vec3<f32>(0.30, 0.28, 0.30), w);
@@ -331,8 +371,10 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         return mix(vec4<f32>(f.rgb, f.a * 0.5), on, skin_a) * alpha;
     }
     if (part == PART_STRIP) {
-        // tag: y = 1 for light, z = 1 for a round stem.
-        let across = 1.0 - smoothstep(0.5 - line.y * 1.5 - 0.02, 0.5, abs(c.y));
+        // tag: y = 1 for light, z = 1 for a round stem, w = 1 for a beam with no edge.
+        let hard = 1.0 - smoothstep(0.5 - line.y * 1.5 - 0.02, 0.5, abs(c.y));
+        let soft = 1.0 - smoothstep(0.0, 0.5, abs(c.y));
+        let across = mix(hard, soft * soft, in.tag.w);
         var rgb = in.color.rgb;
         if (in.tag.z > 0.5) {
             rgb = rgb * (0.45 + 1.1 * (1.0 - in.at.y)) * (0.75 + 0.5 * noise(p * vec2<f32>(9.0, 9.0)));

@@ -65,7 +65,12 @@ Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks u
 | Conditions | `ail_venom` `ail_bind` `ail_senses` `ail_mind`, one per family | o | once per action |
 | Item used / thrown | `drink` / `throw` then its blow | o | each |
 | Creature winding up | `wind_up` | + | a boss uses its own voice instead |
-| Bosses' moves | 42 cues, `boss_words.rs` | + | end with the fight |
+| Bosses' moves | 57 cues, `boss_words.rs` | + | end with the fight |
+| Termina's signals | `signal_bell`, one iron strike and the arm dropping | + | as each lights and is passed |
+| Termina's train | `train_bed` while it comes; `train_pass` answered / `train_hit` missed | - bed, + | the bed repeats for as long as the move |
+| Nestiph's pods | `cog_wind` `cog_snap` `pod_split` `pod_wither` `spore_bloom` | + | once each |
+| Slake's feast | `goblet` as a course is served, `gulp`, `gorge` when missed | + | once each |
+| Ometus's time | `tick`; `rewind` when a moment repeats, `moment_pass` when it is let go | + | once each |
 | Adrenaline banked, gauges filling, a streak building | **silent**: every turn has one | | |
 | **Other players** | | | |
 | Joins your lobby or fight | `joined` | o | each |

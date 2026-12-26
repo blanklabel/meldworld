@@ -1165,6 +1165,7 @@ end_fight_ward_mult = 0.35        # damage of the warded family that actually la
 end_fight_slow_floor = 0.6
 end_fight_reward_pieces = 3      # insured pieces awarded for felling it
 end_fight_reward_tier = 32       # tier(3200) = 32, so the reward matches the ground it fell on
+major_boss_reward_tier = 16      # the insured legendary each of The Still Point's bosses leaves; its floors drop 13-15
 undead_rite_min_tier = 4         # never shallower than this
 # An Elite is a NAMED BOSS with elite_hp_mult behind it. Ungated, one can be the
 # second creature a level-1 party meets — measured as a guaranteed wipe, which is

@@ -18,6 +18,13 @@ const KIND_JAW: i32 = 8;
 const KIND_FOLD: i32 = 9;
 const KIND_SCALE: i32 = 10;
 const KIND_BREATH: i32 = 11;
+const KIND_SIGNAL: i32 = 12;
+const KIND_COG: i32 = 13;
+const KIND_POD: i32 = 14;
+const KIND_SPORE: i32 = 15;
+const KIND_FEAST: i32 = 16;
+const KIND_SEAT: i32 = 17;
+const KIND_ECHO: i32 = 18;
 
 // Above this an alpha means "leave this pixel alone". Every other surface writes 1.
 const KEPT: f32 = 1.05;
@@ -149,6 +156,10 @@ fn heat(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(noise(p), noise(p + 31.7)) - 0.5;
 }
 
+fn near_sq() -> f32 {
+    return scene.play.x * scene.play.x;
+}
+
 // Bodies move with this and their rings do not, so it stays small wherever bodies stand.
 fn warp(uv: vec2<f32>, kind: i32, a: f32) -> vec2<f32> {
     let t = scene.what.y;
@@ -183,6 +194,21 @@ fn warp(uv: vec2<f32>, kind: i32, a: f32) -> vec2<f32> {
             let gulp = 0.5 + 0.5 * sin(t * 3.2);
             let rim = smoothstep(0.25, 1.1, length(d));
             return uv - toward * rim * (0.05 + 0.10 * scene.play.x + 0.03 * gulp) * a;
+        }
+        case 12: {
+            // The ground under everything shakes harder the nearer it is.
+            let din = near_sq() * (1.0 + scene.play.w);
+            return uv + vec2<f32>(sin(t * 47.0 + uv.y * 3.0), cos(t * 53.0 + uv.x * 3.0)) * 0.0016 * din * a;
+        }
+        case 14: {
+            // Swells and sinks like something breathing under the picture.
+            let rim = smoothstep(0.25, 1.0, length(d));
+            return uv + toward * rim * (0.030 + 0.030 * sin(t * mix(1.8, 4.0, scene.play.x))) * (1.0 - 0.6 * scene.play.y) * a;
+        }
+        case 18: {
+            let rim = smoothstep(0.30, 1.0, length(d));
+            let turn = (floor(t / 2.6) % 2.0 * 2.0 - 1.0) * 0.012 * rim;
+            return uv + vec2<f32>(-toward.y, toward.x) * turn * a;
         }
         default: {
             return uv;
@@ -271,6 +297,14 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         c = mix(c, max(twice, c * 0.55), a);
     }
 
+    if (kind == KIND_ECHO) {
+        // What was here a moment ago, left standing beside what is.
+        let u = fract(t / 2.6);
+        let slip = (0.010 + 0.014 * near + 0.010 * progress) * smoothstep(0.0, 0.86, u) * (1.0 - smoothstep(0.86, 1.0, u));
+        let before = soft_at(at - vec2<f32>(slip, -slip * 0.35) * a, blur, 0.0, raw.rgb, grain);
+        c = mix(c, c * 0.62 + before * vec3<f32>(0.30, 0.36, 0.56), a);
+    }
+
     let was = luma(c);
     var saturation = scene.grade.w;
     if (kind == KIND_HUSH) {
@@ -357,6 +391,74 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
         case 11: {
             c = mix(c, vec3<f32>(0.022, 0.012, 0.008), dark);
+        }
+        case 12: {
+            c = mix(c, vec3<f32>(0.010, 0.010, 0.014), dark);
+            // The head lamp, low down and off to one side, sweeping in.
+            let lamp = from_point(uv, vec2<f32>(mix(-0.25, 0.10, near), 0.62));
+            let cone = exp(-abs(lamp.y + lamp.x * 0.05) * mix(16.0, 6.0, near)) * smoothstep(-0.05, 0.4, lamp.x) * exp(-max(lamp.x, 0.0) * 1.1);
+            c += vec3<f32>(0.42, 0.33, 0.19) * cone * (0.15 + 0.85 * near) * a;
+        }
+        case 13: {
+            // Two great wheels bite in from the corners, a tooth at a time.
+            let beat = t * mix(0.8, 1.5, near) * (1.0 - 0.6 * progress);
+            let tick = (floor(beat) + smoothstep(0.0, 0.25, fract(beat))) * 0.13;
+            c = mix(c, vec3<f32>(0.022, 0.013, 0.005), dark);
+            for (var k = 0; k < 2; k++) {
+                let side = f32(k) * 2.0 - 1.0;
+                let q = from_point(uv, vec2<f32>(0.5 + side * 0.56, 0.5 - side * 0.52));
+                let r = length(q);
+                let reach = 0.36 + scene.more.z;
+                let cut = fract((atan2(q.y, q.x) + side * tick) / 6.2832 * 22.0);
+                let tooth = reach + 0.045 * (smoothstep(0.18, 0.30, cut) - smoothstep(0.70, 0.82, cut));
+                let in_wheel = 1.0 - smoothstep(tooth - 0.004, tooth, r);
+                let lip = in_wheel * smoothstep(tooth - 0.022, tooth - 0.010, r);
+                let spokes = step(0.5, fract((atan2(q.y, q.x) + side * tick) / 6.2832 * 6.0));
+                let brass = vec3<f32>(0.15, 0.092, 0.034) * (0.55 + 0.45 * spokes) + vec3<f32>(0.34, 0.21, 0.07) * lip;
+                c = mix(c, brass, in_wheel * 0.94 * a);
+            }
+        }
+        case 14: {
+            let turn = atan2(d.y, d.x);
+            let vine = abs(noise(vec2<f32>(turn * 5.0, length(d) * 5.0 - t * 0.10)) - 0.5);
+            c = mix(c, vec3<f32>(0.012, 0.030, 0.008), dark);
+            c += vec3<f32>(0.07, 0.20, 0.035) * (1.0 - smoothstep(0.015, 0.06, vine)) * dark * (1.0 - 0.7 * progress) * (0.7 + 0.3 * sin(t * 2.4));
+        }
+        case 15: {
+            c = mix(c, c * 0.5 + vec3<f32>(0.060, 0.034, 0.052), dark);
+            // Three sheets of it, falling at different depths.
+            for (var k = 0; k < 3; k++) {
+                let deep = 9.0 + f32(k) * 7.0;
+                let q = vec2<f32>(uv.x * scene.what.w + sin(t * 0.5 + f32(k)) * 0.05, uv.y - t * (0.055 + 0.02 * f32(k))) * deep;
+                let id = floor(q);
+                let mote = length(fract(q) - 0.5 - (vec2<f32>(hash(id), hash(id + 4.7)) - 0.5) * 0.6);
+                let shows = step(0.55, hash(id + 9.1)) * (1.0 - smoothstep(0.05, 0.16, mote));
+                c += vec3<f32>(0.24, 0.11, 0.19) * shows * (0.4 + 0.6 * near) * (1.0 - 0.6 * progress) * a;
+            }
+        }
+        case 16: {
+            // Drapes down both sides, drawn in as he waits.
+            let side = min(uv.x, 1.0 - uv.x) * scene.what.w;
+            let hang = 0.17 + 0.10 * near + 0.018 * sin(uv.y * 5.0 + 1.0) + 0.30 * pow(max(0.5 - uv.y, 0.0), 2.0);
+            let folds = 0.55 + 0.45 * sin(side * 95.0 + sin(uv.y * 6.0) * 0.8);
+            let drape = 1.0 - smoothstep(hang - 0.004, hang + 0.004, side);
+            c = mix(c, c * vec3<f32>(0.30, 0.16, 0.14), dark);
+            let hem = smoothstep(hang - 0.020, hang - 0.012, side) * drape;
+            c = mix(c, vec3<f32>(0.120, 0.010, 0.018) * folds + vec3<f32>(0.26, 0.17, 0.05) * hem, drape * 0.96 * a);
+        }
+        case 17: {
+            c = mix(c, vec3<f32>(0.030, 0.003, 0.007), dark);
+        }
+        case 18: {
+            c = mix(c, vec3<f32>(0.006, 0.007, 0.018), dark);
+            // The rings of the place itself, which stay where they are whatever the picture does.
+            let r = length(d);
+            for (var k = 0; k < 3; k++) {
+                let at_r = 0.52 + f32(k) * 0.15;
+                let broken = step(0.30, hash(vec2<f32>(floor((atan2(d.y, d.x) + f32(k)) * 3.2), f32(k))));
+                let band = 1.0 - smoothstep(0.0022, 0.0052, abs(r - at_r));
+                c += vec3<f32>(0.30, 0.21, 0.075) * band * broken * (0.5 + 0.5 * near) * a;
+            }
         }
         default: {
             c = mix(c, c * 0.18, dark);

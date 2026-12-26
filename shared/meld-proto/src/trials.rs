@@ -345,7 +345,7 @@ pub const TRIALS: &[Trial] = &[
         quick: false,
         tell: "Signals light down the line",
         answered_text: "The points switch, and the train goes by",
-        missed_text: "The train does not stop",
+        missed_text: "The train runs straight through",
     },
     Trial {
         boss: "termina",
@@ -397,7 +397,7 @@ pub const TRIALS: &[Trial] = &[
         quick: false,
         tell: "He lays his table and opens his mouth",
         answered_text: "He sits back, content",
-        missed_text: "Not what he asked for",
+        missed_text: "He asked for something else",
     },
     Trial {
         boss: "slake",
@@ -409,7 +409,7 @@ pub const TRIALS: &[Trial] = &[
         bodies: None,
         quick: false,
         tell: "A chair is drawn out for {hero}",
-        answered_text: "{hero} will not eat",
+        answered_text: "{hero} leaves the plate full",
         missed_text: "{hero} stays for every course",
     },
     Trial {

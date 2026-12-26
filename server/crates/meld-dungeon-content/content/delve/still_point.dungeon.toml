@@ -47,7 +47,7 @@ chests = 2
 nodes = 2
 traps = 6
 xp_percent = 1200
-attack_percent = 230
+attack_percent = 125
 beat_boss = true
 grid = """
                                                                                                         
@@ -97,7 +97,7 @@ chests = 2
 nodes = 2
 traps = 4
 xp_percent = 1200
-attack_percent = 235
+attack_percent = 125
 beat_boss = true
 grid = """
                                                                                                         
@@ -153,7 +153,7 @@ chests = 2
 nodes = 2
 traps = 4
 xp_percent = 1200
-attack_percent = 240
+attack_percent = 128
 beat_boss = true
 grid = """
                                                                                                     
@@ -221,7 +221,7 @@ chests = 2
 nodes = 2
 traps = 4
 xp_percent = 1200
-attack_percent = 245
+attack_percent = 130
 beat_boss = true
 grid = """
                                                                            
@@ -304,19 +304,19 @@ grid = """
 [boss.B1]
 sprite = "termina"
 on_enter_spawn = true
-hp_percent = 30
+hp_percent = 28
 
 [boss.B2]
 sprite = "nestiph"
 on_enter_spawn = true
-hp_percent = 30
+hp_percent = 75
 
 [boss.B3]
 sprite = "slake"
 on_enter_spawn = true
-hp_percent = 30
+hp_percent = 115
 
 [boss.B4]
 sprite = "ometus"
 on_enter_spawn = true
-hp_percent = 40
+hp_percent = 170

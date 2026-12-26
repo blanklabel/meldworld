@@ -14,6 +14,8 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use meld_proto::trials::{fill, trials_of, Trial};
 
+mod major;
+
 use crate::boss_glyphs as glyphs;
 use crate::sfx::{Cue, Sfx};
 use crate::BattleData;
@@ -70,6 +72,13 @@ pub(crate) enum Kind {
     Fold,
     Scale,
     Breath,
+    Signal,
+    Cog,
+    Pod,
+    Spore,
+    Feast,
+    Seat,
+    Echo,
 }
 
 /// Numbers are the shader's `PART_*`.
@@ -265,6 +274,126 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::FireFlare),
         answered: Cue::BreathChoke,
         missed: Cue::BreathBlast,
+    },
+    Row {
+        boss: "termina",
+        row: 0,
+        kind: Kind::Signal,
+        hold: 1.0,
+        opens: Cue::SignalBell,
+        turns: Some(Cue::SignalBell),
+        bed: Some(Cue::TrainBed),
+        hit: Some(Cue::SignalBell),
+        answered: Cue::TrainPass,
+        missed: Cue::TrainHit,
+    },
+    Row {
+        boss: "termina",
+        row: 1,
+        kind: Kind::Cog,
+        hold: 1.0,
+        opens: Cue::CogWind,
+        turns: Some(Cue::CogWind),
+        bed: None,
+        hit: Some(Cue::AnvilMiss),
+        answered: Cue::CogSnap,
+        missed: Cue::CogWind,
+    },
+    Row {
+        boss: "nestiph",
+        row: 0,
+        kind: Kind::Pod,
+        hold: 1.0,
+        opens: Cue::PodSplit,
+        turns: Some(Cue::PodSplit),
+        bed: None,
+        hit: Some(Cue::PodWither),
+        answered: Cue::PodWither,
+        missed: Cue::PodSplit,
+    },
+    Row {
+        boss: "nestiph",
+        row: 1,
+        kind: Kind::Spore,
+        hold: 1.0,
+        opens: Cue::SporeBloom,
+        turns: Some(Cue::SporeBloom),
+        bed: None,
+        hit: Some(Cue::PodWither),
+        answered: Cue::PodWither,
+        missed: Cue::SporeBloom,
+    },
+    Row {
+        boss: "slake",
+        row: 0,
+        kind: Kind::Feast,
+        hold: 1.0,
+        opens: Cue::Goblet,
+        turns: Some(Cue::Goblet),
+        bed: None,
+        hit: Some(Cue::Gulp),
+        answered: Cue::Goblet,
+        missed: Cue::Gorge,
+    },
+    Row {
+        boss: "slake",
+        row: 1,
+        kind: Kind::Seat,
+        hold: 1.0,
+        opens: Cue::Goblet,
+        turns: Some(Cue::JawsStrain),
+        bed: None,
+        hit: None,
+        answered: Cue::ThornWither,
+        missed: Cue::JawsSnap,
+    },
+    Row {
+        boss: "ometus",
+        row: 0,
+        kind: Kind::Echo,
+        hold: 1.0,
+        opens: Cue::Rewind,
+        turns: Some(Cue::Tick),
+        bed: Some(Cue::Tick),
+        hit: Some(Cue::Rewind),
+        answered: Cue::MomentPass,
+        missed: Cue::Rewind,
+    },
+    Row {
+        boss: "ometus",
+        row: 1,
+        kind: Kind::Signal,
+        hold: 0.8,
+        opens: Cue::SignalBell,
+        turns: Some(Cue::SignalBell),
+        bed: Some(Cue::TrainBed),
+        hit: Some(Cue::SignalBell),
+        answered: Cue::TrainPass,
+        missed: Cue::TrainHit,
+    },
+    Row {
+        boss: "ometus",
+        row: 2,
+        kind: Kind::Pod,
+        hold: 0.8,
+        opens: Cue::PodSplit,
+        turns: Some(Cue::PodSplit),
+        bed: None,
+        hit: Some(Cue::PodWither),
+        answered: Cue::PodWither,
+        missed: Cue::PodSplit,
+    },
+    Row {
+        boss: "ometus",
+        row: 3,
+        kind: Kind::Feast,
+        hold: 0.8,
+        opens: Cue::Goblet,
+        turns: Some(Cue::Goblet),
+        bed: None,
+        hit: Some(Cue::Gulp),
+        answered: Cue::Goblet,
+        missed: Cue::Gorge,
     },
 ];
 
@@ -463,13 +592,13 @@ impl Show {
             let Some(next) = self.pieces.iter_mut().find(|p| !p.off) else { break };
             *next = Piece { off: true, at: Some(self.age) };
         }
-        // The only move whose pieces go back: the plate up longest drops first.
-        if self.row.kind == Kind::Plate && self.phase() == Phase::Open {
+        // Plates and pods go back: the one longest off first.
+        if matches!(self.row.kind, Kind::Plate | Kind::Pod) && self.phase() == Phase::Open {
             while self.bared() > off {
                 let up = self.pieces.iter_mut().filter(|p| p.off);
                 let Some(first) = up.min_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal)) else { break };
                 *first = Piece { off: false, at: Some(self.age) };
-                play(Cue::PlatesClang);
+                self.row.turns.into_iter().for_each(&mut play);
             }
         }
     }
@@ -810,6 +939,13 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Fold => fold(&scene, page),
         Kind::Scale => scales(&scene, page),
         Kind::Breath => breath(&scene, page),
+        Kind::Signal => major::signal(&scene, page),
+        Kind::Cog => major::cog(&scene, page),
+        Kind::Pod => major::pod(&scene, page),
+        Kind::Spore => major::spore(&scene, page),
+        Kind::Feast => major::feast(&scene, page),
+        Kind::Seat => major::seat(&scene, page),
+        Kind::Echo => major::echo(&scene, page),
     }
     last_words(&scene, page);
 }
@@ -2125,12 +2261,14 @@ pub(crate) fn reset_boss_words(mut words: ResMut<BossWords>) {
 pub(crate) const HEADSTONE: &str = "Headstone";
 pub(crate) const SHADE: &str = "Shade";
 pub(crate) const SCALE: &str = "Scale";
+pub(crate) const COGWRIGHT: &str = "Cogwright";
+pub(crate) const POD: &str = "Pod";
 /// Seconds; the length of the grinding cue.
 const RISE: f32 = 1.9;
 const SPRUNG: f32 = 0.7;
 
-/// `None` is an ordinary creature. Headstones and scales come from `client/scripts/make_headstone.py`
-/// and `make_scale.py`.
+/// `None` is an ordinary creature. Headstones, scales and pods come from
+/// `client/scripts/make_headstone.py`, `make_scale.py` and `make_pod.py`.
 pub(crate) fn summoned_look(
     wa: &crate::world_render::WorldAssets,
     name: &str,
@@ -2138,6 +2276,8 @@ pub(crate) fn summoned_look(
     match name {
         HEADSTONE => Some((still_frames(&wa.server, STONES[0]), Color::WHITE, 0.92)),
         SCALE => Some((still_frames(&wa.server, SHUT), Color::WHITE, 0.92)),
+        POD => Some((still_frames(&wa.server, RIPE), Color::srgb(1.35, 1.35, 1.35), 1.15)),
+        COGWRIGHT => Some((wa.boss_frames("cogwright")?, Color::WHITE, 1.1)),
         SHADE => Some((wa.boss_frames("gloamhound")?, Color::srgb(0.20, 0.12, 0.36), 0.95)),
         _ => None,
     }
@@ -2147,6 +2287,8 @@ const STONES: [&str; 4] =
     ["fx/words/headstone_0.png", "fx/words/headstone_1.png", "fx/words/headstone_2.png", "fx/words/headstone_3.png"];
 const SHUT: &str = "fx/words/scale_shut.png";
 const BARE: &str = "fx/words/scale_bare.png";
+const RIPE: &str = "fx/words/pod_ripe.png";
+const CUT: &str = "fx/words/pod_cut.png";
 
 fn still_frames(assets: &AssetServer, path: &'static str) -> crate::hd2d::CharacterFrames {
     let image: Handle<Image> = assets.load(path);
@@ -2178,7 +2320,7 @@ pub(crate) fn tend_bodies(
     >,
     mut worn: Local<HashMap<Entity, &'static str>>,
 ) {
-    let ours = |c: &&meld_client::net::CombatantView| c.name == HEADSTONE || c.name == SCALE;
+    let ours = |c: &&meld_client::net::CombatantView| [HEADSTONE, SCALE, POD].contains(&c.name.as_str());
     if !battle.combatants.iter().any(|c| ours(&c)) {
         worn.clear();
         return;
@@ -2190,14 +2332,17 @@ pub(crate) fn tend_bodies(
         if !held {
             *age += time.delta_secs();
         }
-        let u = (*age / if c.name == SCALE { SPRUNG } else { RISE }).clamp(0.0, 1.0);
+        let u = (*age / if c.name == HEADSTONE { RISE } else { SPRUNG }).clamp(0.0, 1.0);
         let up = smooth(u) + (u * PI * 7.0).sin() * 0.018 * (1.0 - u);
         let y = -2.35 * (1.0 - up);
         if tf.translation.y != y {
             tf.translation.y = y;
         }
+        let bare = c.statuses.iter().any(|s| s == meld_proto::trials::BARE_TOKEN);
         let (first, now) = if c.name == SCALE {
-            (SHUT, if c.statuses.iter().any(|s| s == meld_proto::trials::BARE_TOKEN) { BARE } else { SHUT })
+            (SHUT, if bare { BARE } else { SHUT })
+        } else if c.name == POD {
+            (RIPE, if bare { RIPE } else { CUT })
         } else {
             (STONES[0], STONES[stone_stage(c.hp, c.max_hp)])
         };
@@ -2267,8 +2412,10 @@ mod tests {
             assert!(row.row == 0 || row_of(row.boss, row.row - 1).is_some());
             assert_eq!(ROWS.iter().filter(|r| r.boss == row.boss && r.row == row.row).count(), 1);
         }
+        // The last boss borrows the others' moves, and their looks with them.
         for (i, a) in ROWS.iter().enumerate() {
-            assert!(ROWS[i + 1..].iter().all(|b| b.kind != a.kind), "{} shares its look", a.boss);
+            let shares = |b: &&Row| b.kind == a.kind && b.boss != meld_proto::bosses::LAST;
+            assert_eq!(ROWS[i + 1..].iter().find(shares).map(|b| b.boss), None, "{} shares its look", a.boss);
         }
     }
 
@@ -2376,11 +2523,11 @@ mod tests {
         assert_eq!(row_of("briarlord", 0).map(|r| r.hold), Some(3.0));
     }
 
-    /// The briar and jaws reach for a hero and the breath for the boss, by design.
+    /// The briar, jaws, spores and chair reach for a hero and the breath for the boss, by design.
     #[test]
     fn a_settled_line_keeps_clear_of_the_bar_and_the_party() {
         let stage = stage(1280.0, 800.0);
-        for row in ROWS.iter().filter(|r| !matches!(r.kind, Kind::Thorn | Kind::Jaw | Kind::Breath)) {
+        for row in ROWS.iter().filter(|r| !matches!(r.kind, Kind::Thorn | Kind::Jaw | Kind::Breath | Kind::Spore | Kind::Seat)) {
             play(row, Phase::Missed, &stage, |show, page| {
                 // A plate knocked off falls where it likes.
                 if show.age > row.hold + 0.8 && show.phase() == Phase::Open && show.bared() == 0 {
@@ -2652,7 +2799,8 @@ mod tests {
             assert!(part == None || src.contains(&format!("part == {name}")), "{name} is never painted");
         }
         assert_eq!(src.matches("const PART_").count(), parts.len());
-        assert_eq!(src.matches("const KIND_").count(), ROWS.len());
+        let kinds: std::collections::HashSet<u8> = ROWS.iter().map(|r| r.kind as u8).collect();
+        assert_eq!(src.matches("const KIND_").count(), kinds.len());
         assert_eq!((number("COLS"), number("ROWS")), (glyphs::COLS as f32, glyphs::ROWS as f32));
     }
 
