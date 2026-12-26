@@ -4433,6 +4433,15 @@ pub(crate) fn spawn_obstacle(
     // scaled by the collision radius. Water pools keep their animated shader (below),
     // where the moving surface reads better than a flat sprite.
     let is_water = meld_proto::coast::is_water_kind(name);
+    if crate::wild::stands(name) {
+        commands.spawn((
+            WorldEntity(id.to_string()),
+            crate::wild::Stands { kind: name.to_string(), r },
+            Transform::from_translation(world_pos(e.x, e.y, 0.0)),
+            Visibility::default(),
+        ));
+        return;
+    }
     if !is_water {
         // Trees draw from a variety pool (oak/pine/birch/dead/willow/bushy) picked by
         // id-hash, with an extra per-id size factor on top of the radius so a forest
@@ -4469,24 +4478,6 @@ pub(crate) fn spawn_obstacle(
                 return;
             }
         }
-        // The boulder has four rocks now; everything else still has one sprite.
-        if name == "boulder" {
-            let pool: Vec<Handle<Image>> = ["obstacle_boulder_1", "obstacle_boulder_2",
-                "obstacle_boulder_3", "obstacle_boulder_4"]
-                .iter()
-                .filter_map(|k| wa.prop_sprites.get(*k).cloned())
-                .collect();
-            if !pool.is_empty() {
-                let tex = pool[hash_pick(id, pool.len())].clone();
-                let height = (1.8 + r * 0.8).clamp(1.8, 4.5);
-                spawn_billboard_entity(
-                    commands, mats, wa, id, e, tex, height, Color::WHITE, 0.55,
-                    sway_amp(name),
-                    Some(sprite_mats),
-                );
-                return;
-            }
-        }
         if let Some(tex) = wa.prop_sprites.get(&format!("obstacle_{name}")) {
             let height = (1.8 + r * 0.8).clamp(1.8, 4.5);
             spawn_billboard_entity(
@@ -4494,32 +4485,6 @@ pub(crate) fn spawn_obstacle(
                 sway_amp(name),
                 Some(sprite_mats),
             );
-            return;
-        }
-    }
-    // 3D prop model (tree/rock/cliff/cactus/mushroom/…), variant + yaw from the id.
-    if let Some(variants) = wa.prop_scenes.get(name) {
-        if !variants.is_empty() {
-            let (scene, base) = &variants[hash_pick(id, variants.len())];
-            // Gently modulate the baked scale by the collision radius so bigger
-            // obstacles read bigger, without drifting far from the tuned size.
-            let scale = base * (0.85 + r * 0.15).clamp(0.85, 1.5);
-            let yaw = (hash_pick(id, 360) as f32).to_radians();
-            commands.spawn((
-                WorldEntity(id.to_string()),
-                WorldAssetRoot(scene.clone()),
-                Transform::from_translation(world_pos(e.x, e.y, 0.0))
-                    .with_scale(Vec3::splat(scale))
-                    .with_rotation(Quat::from_rotation_y(yaw)),
-            ));
-            // ⚠️ NO SWAY ON THE 3D-MODEL PATH, AND THAT IS WHY TREES NEVER SWAYED. Every
-            // kind `sway_amp` answers for — tree, cactus, fungal_wall — has a prop sprite in
-            // `PROP_KEYS`, and the sprite branch above returns before reaching here. So this
-            // was the ONLY place `Sway` was ever inserted, on a path nothing takes: the
-            // feature had no live entities at all. It belongs on the billboard quad, where
-            // `spawn_billboard_entity` now puts it. A swaying 3D model would need its own
-            // path, since rotating a mesh root and rotating a billboard are different
-            // problems.
             return;
         }
     }
@@ -4676,7 +4641,7 @@ pub(crate) fn faction_color(faction: &str) -> Color {
 /// Hide the field's decorative scatter when a battle opens.
 ///
 /// The grass blades ([`crate::ambient::GrassBlade`]) and ground props
-/// ([`crate::world_render::GroundDetail`]) are a persistent pool that follows the
+/// ([`crate::wild::Cover`]) are a persistent pool that follows the
 /// player and is repositioned by systems gated to `Screen::Overworld`. They are not
 /// snapshot entities, so `clear_overworld_sprites` never touched them — on entering a
 /// battle they simply froze where they stood and kept drawing, which put grass and
@@ -4684,7 +4649,7 @@ pub(crate) fn faction_color(faction: &str) -> Color {
 /// on the way back out, so hiding is all this needs to do.
 pub(crate) fn hide_field_decor(
     mut grass: Query<&mut Visibility, With<crate::ambient::GrassBlade>>,
-    mut props: Query<&mut Visibility, (With<crate::world_render::GroundDetail>, Without<crate::ambient::GrassBlade>)>,
+    mut props: Query<&mut Visibility, (With<crate::wild::Cover>, Without<crate::ambient::GrassBlade>)>,
 ) {
     for mut v in &mut grass {
         *v = Visibility::Hidden;
@@ -5149,7 +5114,7 @@ pub(crate) mod tests {
             .id();
         let prop = app
             .world_mut()
-            .spawn((crate::world_render::GroundDetail::for_test(), Visibility::Visible))
+            .spawn((crate::wild::Cover::for_test(), Visibility::Visible))
             .id();
         app.update();
         assert_eq!(

@@ -290,6 +290,9 @@ pub(crate) struct WorldFeel {
     /// creature to a white silhouette) reached a release unseen.
     /// `MELD_WORLD_FEEL="sky_t=0.0"` opens at midnight.
     pub sky_t: f32,
+    /// Holds the sky at this hour, counted as `sky_t` is, whatever the world's clock says:
+    /// for taking pictures. Below zero is off. `MELD_WORLD_FEEL="hour=0.5"`.
+    pub hour: f32,
     /// The long dry spell between storms. This is the knob that decides how often it
     /// rains: the other three phases are the storm itself and are short by design.
     pub fair_secs: f32,
@@ -325,6 +328,7 @@ impl Default for WorldFeel {
             // Mid-morning: the sun is up and climbing, so a fresh player's first
             // frame is a lit world rather than a puzzle about the brightness.
             sky_t: 0.36,
+            hour: -1.0,
             // Rain was ~8% of all weather and a storm arrived every ~4 minutes, so the
             // overworld read as permanently overcast. The dry spell is what governs the
             // rate, so it is the only one that moved.
@@ -369,6 +373,7 @@ impl WorldFeel {
                 // `advance_sky` keeps it that way, so `sky_t=1.25` is quarter past dawn
                 // rather than an error. A negative reads back from midnight.
                 "sky_t" => self.sky_t = v.rem_euclid(1.0),
+                "hour" => self.hour = v,
                 "fair_secs" => self.fair_secs = v,
                 "gust_secs" => self.gust_secs = v,
                 "storm_secs" => self.storm_secs = v,

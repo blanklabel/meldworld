@@ -29,7 +29,7 @@ Because the 3D geometry + camera supply all the depth and corners, we only need 
 tilesets or an auto-tiler.
 
 - **Floor** → a **top-down**, seamless, tiling tile. ✅ *We already have these:*
-  `assets/ground/tile_<biome>.png` (+ `sand.png`), extracted from the biome sets.
+  `assets/ground/atlas/<biome>.png`, drawn by `client/scripts/make_wild_ground.py`.
   The dungeon floor is just the overworld biome ground showing through, dimmed —
   so a desert dungeon already stands on sand with no extra work.
 - **Wall** → a **side-view / elevation**, seamless tile (a brick/stone wall seen
@@ -187,7 +187,8 @@ it is the master, and nothing loads it at runtime.
 
 ## Where it wires in code
 - Tiling textures: `world_render::load_tiled(&assets, path)` (Repeat sampler).
-- Ground tiles: `assets/ground/tile_<biome>.png` (biome-blend shader).
+- Ground and cliffs: `assets/ground/atlas/<biome>.png`, `assets/ground/cliff_<biome>.png` (biome-blend shader); the map's: `chart_<biome>.png`.
+- Rocks and plants of the open world: `assets/fx/wild/<biome>.png`, worn by the shapes in `wild.rs`.
 - Dungeon wall texture: `WorldAssets::wall_tex` → cubes in `spawn_obstacle`.
 - Prop billboards: `WorldAssets::prop_sprites` (keyed `obstacle_<kind>`, …) → `spawn_billboard_entity`.
 - Character/boss frames: `hd2d::CharacterFrames` (idle[8]/walk[8]/clips), loaded by

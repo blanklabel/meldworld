@@ -1,8 +1,7 @@
 //! Client-side ambient ground life — purely decorative, no server entities, no
 //! collision. A world-snapped scatter of grass/shrub/flower billboards grid-locked to
 //! the ground around the player (so they read as fixed to the ground, not sliding
-//! with the camera), gated to grassy biomes and thinned + size-varied by a per-cell
-//! hash. (Drifting atmosphere motes/fireflies are handled separately by
+//! with the camera), each what [`crate::wild`] says bends in the wind where it stands. (Drifting atmosphere motes/fireflies are handled separately by
 //! `world_render::drift_motes`.)
 //!
 //! Grid trick: blade `idx` covers cell `base_cell + offset(idx)`; its world position /
@@ -39,12 +38,6 @@ impl GrassBlade {
     }
 }
 
-/// Grass variant sprites, shared with the scatter update so it can re-point a blade's
-/// material at its cell's chosen variant.
-#[derive(Resource)]
-/// The three shared grass materials — see `setup_ambient` for why they are shared.
-pub(crate) struct AmbientGrass(Vec<Handle<StandardMaterial>>);
-
 fn hash(mut x: u64) -> u32 {
     x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -63,39 +56,19 @@ fn cell_hash(cx: i32, cz: i32, salt: u32) -> u32 {
 fn biome_at(x: f32, z: f32) -> &'static str {
     crate::world_render::biome_at_world(x, z)
 }
-fn grassy(biome: &str) -> bool {
-    matches!(biome, "field" | "forest" | "mire")
-}
-
-pub(crate) fn setup_ambient(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    assets: Res<AssetServer>,
-) {
-    let quad = meshes.add(hd2d::cyl_billboard_mesh(2.2, 2.2, 10, 55.0));
-    // ONE material per texture, shared by every blade wearing it, so the grass BATCHES: it
-    // used to mint a material per blade — 225 materials over three textures, which is 225
-    // draw calls for what is three. A blade changes variant by swapping its material handle
-    // (`update_ambient_scatter`), never by writing into a material of its own.
-    let grass: Vec<Handle<StandardMaterial>> =
-        ["decor_grass_tuft", "decor_grass_shrub", "decor_grass_flower"]
-            .iter()
-            .map(|k| {
-                mats.add(hd2d::sprite_material(Color::WHITE, assets.load(format!("props/{k}.png"))))
-            })
-            .collect();
-    for i in 0..N_BLADES {
+pub(crate) fn setup_ambient(mut commands: Commands, wild: Res<crate::wild::Wild>) {
+    let Some((mesh, look)) = wild.blade("forest", 0.0, 0.0) else { return };
+    for idx in 0..N_BLADES {
         commands.spawn((
-            GrassBlade { idx: i, last: None, phase: 0.0 },
-            Mesh3d(quad.clone()),
-            MeshMaterial3d(grass[i % grass.len()].clone()),
+            GrassBlade { idx, last: None, phase: 0.0 },
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(look.clone()),
+            bevy::light::NotShadowCaster,
             Transform::default(),
             Visibility::Hidden,
             hd2d::Billboard,
         ));
     }
-    commands.insert_resource(AmbientGrass(grass));
 }
 
 fn player_pos(
@@ -107,7 +80,7 @@ fn player_pos(
 
 pub(crate) fn update_ambient_scatter(
     session: Res<Session>,
-    grass: Res<AmbientGrass>,
+    wild: Res<crate::wild::Wild>,
     time: Res<Time>,
     sky: Option<Res<crate::world_render::Sky>>,
     frame: Res<crate::WorldFrame>,
@@ -117,6 +90,7 @@ pub(crate) fn update_ambient_scatter(
         &mut GrassBlade,
         &mut Transform,
         &mut Visibility,
+        &mut Mesh3d,
         &mut MeshMaterial3d<StandardMaterial>,
     )>,
     mut epoch: Local<u64>,
@@ -128,7 +102,7 @@ pub(crate) fn update_ambient_scatter(
     let stale = *epoch != now_epoch;
     *epoch = now_epoch;
     let Some(p) = player_pos(&session, &players) else {
-        for (mut blade, _, mut v, _) in &mut blades {
+        for (mut blade, _, mut v, ..) in &mut blades {
             // Forgotten, so it is placed afresh on the way back out.
             blade.last = None;
             if !matches!(*v, Visibility::Hidden) {
@@ -141,7 +115,7 @@ pub(crate) fn update_ambient_scatter(
     let wind = sky.map(|s| s.wind).unwrap_or(0.0);
     let bx = (p.x / SPACING).round() as i32;
     let bz = (p.z / SPACING).round() as i32;
-    for (mut blade, mut tf, mut vis, mut mat) in &mut blades {
+    for (mut blade, mut tf, mut vis, mut mesh, mut mat) in &mut blades {
         // ⚠️ THE LEAN RUNS EVERY FRAME, ABOVE THE CELL GUARD. Everything below only executes
         // when a blade moves to a NEW cell — which is almost never — so a sway computed down
         // there freezes each blade at whatever angle it happened to be assigned. Grass that
@@ -175,26 +149,23 @@ pub(crate) fn update_ambient_scatter(
         let wz = cell.1 as f32 * SPACING + (((h >> 8) & 0xFF) as f32 / 255.0 - 0.5) * SPACING * 0.9;
         // Grass does not grow on the sea — same predicate the ground detail uses, so the
         // two kinds of scatter cannot disagree about where the shoreline is.
-        if crate::world_render::nothing_grows_here(&frame, state.get(), wx, wz)
-            || (h % 100) < 55
-            || !grassy(biome_at(wx, wz))
-        {
+        let bare = crate::world_render::nothing_grows_here(&frame, state.get(), wx, wz);
+        let blade_here = wild.blade(biome_at(wx, wz), (h % 100) as f32 / 100.0, ((h >> 16) & 0xF) as f32 / 16.0);
+        let Some((shape, look)) = blade_here.filter(|_| !bare) else {
             *vis = Visibility::Hidden;
             continue;
-        }
-        let variant = ((h >> 16) % grass.0.len() as u32) as usize;
-        let scale = 0.85 + ((h >> 18) & 0x7F) as f32 / 127.0 * 0.8; // 0.85..1.65
-        tf.translation = Vec3::new(wx, 0.02 + crate::world_render::terrain_height(wx, wz), wz);
-        tf.scale = Vec3::splat(scale * 1.2 / 2.2);
+        };
+        let scale = 0.9 + ((h >> 18) & 0x7F) as f32 / 127.0 * 0.35;
+        tf.translation = Vec3::new(wx, crate::world_render::terrain_height(wx, wz), wz);
+        tf.scale = Vec3::splat(scale);
         // Grass leans on the wind, like everything else that grows — the trees have tossed on
         // `sky.wind` since `animate_sway` shipped while the grass beneath them stood perfectly
         // still, and the eye takes wind from the SMALL stuff first: a gale you can only see in
         // the canopy is a gale nobody believes. The lean itself is applied above, every frame;
         // this only records the blade's offset so neighbours never sway in lockstep.
         blade.phase = (h >> 24) as f32 * 0.0246;
-        if mat.0 != grass.0[variant] {
-            mat.0 = grass.0[variant].clone();
-        }
+        mesh.0 = shape.clone();
+        mat.0 = look.clone();
         *vis = Visibility::Visible;
     }
 }

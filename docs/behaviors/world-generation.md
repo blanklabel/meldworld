@@ -122,6 +122,10 @@ Difficulty is a pure function of `distance` (below); the **biome is a difficulty
 
 The **skin set** is `field`, `forest`, `desert`, `ashfall`, `tundra`, `mire`. Field and Forest are deliberately the *same* ground — shared fauna, flora, ground texture and dungeon pool — separated only by fill density (`field_obstacle_mult` vs `forest_obstacle_mult`): grassland you can see across, and a wood you cannot. That contrast is the content, so the ratio between them is held by test. A biome may also be gated outward by `[biome_gate]`, which holds a harsher theme back until the party has had room to grow; the gate never changes a biome's difficulty, only where it may be drawn.
 
+**Every biome looks like a place of its own** (DG-78). It has its own ground of four materials, its own cliffs, its own rocks for each kind of obstacle, its own plants and litter, and its own colour on the map. Where two biomes meet, the border is ragged. Rock is drawn about as wide as it blocks. What glows by day (lava, spores, amber fluid) lights itself at night. Nothing grows on a bridge, in water, on a cliff, or where a fight is being fought. All of this is drawing: it changes nothing about where anything stands.
+
+**Nothing lives in the Seraphic Oubliette**, so no Gatekeeper stands at a border inside it.
+
 | Distance band | Biome |
 |---------------|-------|
 | 0–100 | Forest |
