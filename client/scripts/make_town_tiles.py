@@ -850,12 +850,12 @@ def places():
     return at
 
 
-def save(path, rows, alpha):
+def save(path, rows, alpha, solid=lambda x, y: 255):
     raw = bytearray()
-    for row in rows:
+    for y, row in enumerate(rows):
         raw.append(0)
-        for c in row:
-            raw += bytes([*c, 255]) if c else bytes([0, 0, 0, alpha])
+        for x, c in enumerate(row):
+            raw += bytes([*c, solid(x, y)]) if c else bytes([0, 0, 0, alpha])
 
     def chunk(tag, data):
         body = tag + data

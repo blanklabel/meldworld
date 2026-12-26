@@ -440,7 +440,8 @@ as the twice-declared `GearBonus` below: a property that reaches the Vault and n
 **`equipped_hero_slot` DOES NOT SAY A PIECE IS WORN** (`DG-73`). A found piece takes the slot and
 the stored one keeps its hero while it is set aside, so the menus ask `overlays::wearing`, which
 follows the server's `without_displaced`. The starting kit is one "Novice Blade" for every class;
-`icons::piece` names and draws it as what its wearer really holds.
+`icons::piece` names and draws it as what its wearer really holds, and it fights as that too
+(`equipment::starter_weapon`, `DG-75`).
 
 **AN AFFIX POOL WITH NOTHING RARE IN IT HAS NOTHING TO CHASE.** Draws are **weighted** by
 affix class (`[affix] weight_stat` … `weight_synergy`) and taken **without replacement**.
@@ -1424,7 +1425,9 @@ name already in use rather than silently eating the other saved party.
 **The town is one mesh made of one picture** (`DG-66`, [`town.rs`](client/crates/meld-client/src/town.rs)).
 `client/scripts/make_town_tiles.py` draws the tiles and `town::plan` lays every street, house and
 district out of them, so the whole place is one draw and at the sprites' own grain. A new building
-is a function there, not a model. `plan` also says where a body cannot stand
+is a function there, not a model. The trees are
+[`trees.rs`](client/crates/meld-client/src/trees.rs), made the same way from `make_tree_tiles.py`,
+and thin out when the player is behind one. `plan` also says where a body cannot stand
 (`Town::blocks`), and its tests hold what is easy to break by moving something: every district can
 be walked to, nobody stands in a wall, and travelling never leaves you behind a building as the
 camera sees it. Street lights cast no shadows: four that did made the town unplayable. It is
@@ -1914,6 +1917,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   chest and the account, so the same account gets the same loot back.
 - **`MELD_DELVE_FLOOR=<grid|d<N>|shop>`** starts a delve on that floor; `:boss` after it starts
   beside its boss, `:trap` beside one of its traps, `:packs` between two packs on its trail.
+- **`MELD_LOOK=<look>`** draws every delve floor as that kind of place (`meld_proto::looks`, e.g.
+  `drowned_temple`), and `MELD_ARENA` takes a look as well as a biome (DG-76).
 - **`MELD_GOAL=<clock|gate|claws|blades|light>[:<seconds>]`** has every delve floor show that
   goal with that much of its clock left (drawing only), and **`MELD_GOAL_AGE=<seconds>`** holds
   it that far into coming down (DG-64). `MELD_GOAL=clock:20` is a floor falling in. With `MELD_ARENA` the mockup

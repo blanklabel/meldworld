@@ -17,14 +17,14 @@ use super::*;
 // The Last City — the persistent hub city: a walkable HD-2D plaza (CANON D16). You walk
 // your avatar between districts built from Kenney CC0 kits (fantasy-town / graveyard
 // / pirate — see assets/ATTRIBUTIONS.md) and interact with the one you're standing
-// in. M0 wires The Threshold (dive) + The Vault-Deep (live `GET /v1/vault`); the
+// in. M0 wires The Shifting Lands (dive) + The Vault-Deep (live `GET /v1/vault`); the
 // rest are placed but not yet functional. This closes the extract-or-die loop —
 // you always come home here. See docs/proposals/last-city.md.
 
 /// What interacting with a district does.
 #[derive(Clone, Copy)]
 pub(crate) enum CityAction {
-    /// The Threshold: world mode's way out, shown and locked until it ships (DG-16).
+    /// The Shifting Lands: world mode's way out, shown and locked until it ships (DG-16).
     World,
     /// The Vault-Deep: toggle the banked chits/materials/gear panel.
     Vault,
@@ -92,7 +92,7 @@ pub(crate) const WORLD_GATE_Z: f32 = -(meld_proto::coast::CITY_TIP_REACH + 1.0);
 /// avatar spawns near +z/south and the camera looks north/-z).
 pub(crate) const CITY_DISTRICTS: &[District] = &[
     District {
-        label: "The Threshold",
+        label: "The Shifting Lands",
         kind: "locked",
         purpose: "world mode: not open yet",
         x: 0.0,
@@ -448,6 +448,8 @@ pub(crate) fn city_action_buttons(
                 if !session.entered {
                     session.entered = true;
                     session.coop = false;
+                    let delve = delve_to_take(None, &unlocks.owned);
+                    session.delve = Some(delve);
                     // The world is built between here and `run.started`; cover the wait with
                     // a screen that says so. See `screens::descending_ui`.
                     next.set(Screen::Descending);
@@ -456,7 +458,7 @@ pub(crate) fn city_action_buttons(
                         tutorial: false,
                         hub: session.hub.clone(),
                         dungeon_mode: true,
-                        delve: Some(delve_to_take(None, &unlocks.owned).to_string()),
+                        delve: Some(delve.to_string()),
                     });
                 }
             }
@@ -796,6 +798,7 @@ pub(crate) fn city_input(
     if (world || delve) && !session.entered {
         session.entered = true;
         session.coop = false;
+        session.delve = (!world).then(|| delve_to_take(at_delve, &unlocks.owned));
         next.set(Screen::Descending);
         if let Some(code) = crate::flags::lobby_flag().filter(|_| world) {
             net.0.send(ClientCmd::LobbyJoin { code, party: session.party.clone() });
@@ -807,7 +810,7 @@ pub(crate) fn city_input(
             tutorial: false,
             hub: session.hub.clone(),
             dungeon_mode: !world,
-            delve: (!world).then(|| delve_to_take(at_delve, &unlocks.owned).to_string()),
+            delve: session.delve.map(str::to_string),
         });
         return;
     }
@@ -858,7 +861,7 @@ fn panel_open(city: &CityUi, overlay: &Overlay) -> bool {
     city.party_open || city.any_counter_open() || overlay.kind.is_some()
 }
 
-/// How far behind the plaza the avatar may walk: up to the Threshold's fence.
+/// How far behind the plaza the avatar may walk: up to the Shifting Lands gate.
 const CITY_WALK_REACH: f32 = -WORLD_GATE_Z - 1.0;
 
 pub(crate) fn city_move(
@@ -873,7 +876,7 @@ pub(crate) fn city_move(
 ) {
     let Ok(mut tf) = q.single_mut() else { return };
     if session.entered {
-        return; // stepping through The Threshold — stop walking
+        return; // stepping through the gate — stop walking
     }
     // WASD is also four letters of a hero's name, and the arrows walk a counter's rows.
     if panel_open(&city, &overlay) {
@@ -1127,7 +1130,7 @@ pub(crate) fn capital(said: &str) -> String {
 /// the one key that does it.
 ///
 /// The name alone is scenery to anyone who has not been told what a Drill Yard is.
-/// What the Threshold, and the old practice-dive key, say while world mode is locked.
+/// What the Shifting Lands gate, and the old practice-dive key, say while world mode is locked.
 pub(crate) const WORLD_LOCKED: &str = "World mode is not open yet. The Sunken Garden [9] and The Underfold [8] are the ways out of town.";
 
 /// The server holds the same rule (`delve_to_enter`); this only keeps the descent screen
@@ -1184,6 +1187,7 @@ pub(crate) fn send_a_new_account_down_the_first_delve(
     city.notice.clear();
     session.entered = true;
     session.coop = false;
+    session.delve = Some(meld_proto::delves::FIRST);
     next.set(Screen::Descending);
     net.0.send(ClientCmd::EnterMaze {
         party: session.party.clone(),
@@ -1391,7 +1395,7 @@ mod tests {
             assert_eq!(d.purpose, want.purpose, "and says what the registry says it is for");
             assert!(
                 WORLD_LOCKED.contains(&format!("{} [{}]", want.name, i + 1)),
-                "the Threshold's lock points at {} by its travel key",
+                "the locked gate points at {} by its travel key",
                 want.name
             );
         }

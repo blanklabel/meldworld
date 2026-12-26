@@ -105,10 +105,10 @@ pub(crate) fn piece(g: &GearLine, class: Option<&str>) -> (String, String) {
         return (name, "hammer".to_string());
     }
     let grade = ["Novice", "Chipped"].into_iter().find(|w| g.name.starts_with(w));
-    let held = match held_kind(&g.slot, class) {
-        // What a Hunter is drawn with, and what they start on: the bow is found or bought.
-        "bow" => "sword",
-        held => held,
+    let weapon = meld_proto::equipment::class_from_key(class).and_then(meld_proto::equipment::starter_weapon);
+    let held = match (g.slot.as_str(), weapon) {
+        ("main_hand", Some(w)) if class != "smithwright" => w.wire(),
+        _ => held_kind(&g.slot, class),
     };
     match grade {
         Some(grade) if g.family.is_empty() && held != g.slot => {

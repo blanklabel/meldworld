@@ -67,6 +67,8 @@ pub(crate) struct Wardrobe<'w> {
     emblems: ResMut<'w, Assets<crate::goal_entrance::GoalEmblem>>,
     words: ResMut<'w, Assets<boss_words::WordsMaterial>>,
     rifts: ResMut<'w, Assets<portal_fx::RiftMat>>,
+    floors: ResMut<'w, Assets<crate::delve_floor::FloorMat>>,
+    flows: ResMut<'w, Assets<crate::delve_floor::FlowMat>>,
     meshes: ResMut<'w, Assets<Mesh>>,
 }
 
@@ -97,9 +99,9 @@ pub(crate) fn fill(
         base_color_texture: Some(tex.clone()),
         emissive_texture: Some(tex.clone()),
         alpha_mode: AlphaMode::Mask(0.5),
-        cull_mode: None,
         ..default()
     };
+    let grime_flat = StandardMaterial { emissive_texture: None, cull_mode: None, ..grime.clone() };
     let digit = ring_digits::RingDigitDecal { glyph: tex.clone() };
     waiting.0.extend([
         worn(&wa.wall_mesh, &mut on.standard, stone),
@@ -115,8 +117,11 @@ pub(crate) fn fill(
         worn(&wa.shadow_mesh, &mut on.wheels, default()),
         worn(card, &mut on.rifts, default()),
         worn(card, &mut on.threats, default()),
+        worn(card, &mut on.floors, crate::delve_floor::warm(tex)),
+        worn(card, &mut on.flows, crate::delve_floor::flow_mat("")),
         worn(card, &mut on.standard, mote),
         worn(card, &mut on.standard, grime),
+        worn(card, &mut on.standard, grime_flat),
         worn(quad, &mut on.bursts, default()),
         worn(quad, &mut on.washes, default()),
         shown(&mut on.flames, default()),
