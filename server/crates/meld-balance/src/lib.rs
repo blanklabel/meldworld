@@ -18,6 +18,7 @@ pub enum BalanceError {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Balance {
     pub session: Session,
+    pub chat: Chat,
     pub auth: Auth,
     pub world: World,
     pub runs: Runs,
@@ -121,6 +122,13 @@ pub struct BossTrials {
 /// `glacier_maw` and a forest `sporeling` are a level-1 party's death and its lunch.
 /// Gating the harsher themes outward is what makes the shallow ring an on-ramp.
 pub type BiomeGate = std::collections::HashMap<String, i64>;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Chat {
+    pub lines_per_window: usize,
+    pub window_ms: u64,
+    pub max_blocked: usize,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {

@@ -87,6 +87,7 @@ mod hands; // `MELD_SHOT_CHANNEL`: press, type and look from a file, for testing
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
+mod chat; // the chat box
 mod group; // the co-op group between dives: its card in town, invitations
 mod spectate;
 mod screens; // Join, co-op Lobby, Ended summary
@@ -512,7 +513,7 @@ fn main() {
         .init_resource::<ShopData>()
         .init_resource::<Notice>()
         .init_resource::<spectate::Watching>()
-        .add_systems(Update, (spectate::look_away, spectate::render_watching, spectate::render_talk))
+        .add_systems(Update, (spectate::look_away, spectate::render_watching))
         .init_resource::<CraftData>()
         .init_resource::<ShopSelling>()
         .init_resource::<CounterPick>()
@@ -1329,6 +1330,7 @@ fn main() {
         // panel edge with no way to reach the rest. See `glass::scroll_hovered`.
         .add_systems(Update, glass::scroll_hovered)
         .add_plugins(sound::SoundPlugin)
+        .add_plugins(chat::plugin)
         .add_plugins(wardrobe::WardrobePlugin)
         .add_plugins(announce_plugin)
         .add_systems(Last, perf::log_frames.run_if(fps_on))

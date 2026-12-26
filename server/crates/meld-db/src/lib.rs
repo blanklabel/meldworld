@@ -17,9 +17,11 @@ use bcrypt::{hash, verify};
 use chrono::{DateTime, Utc};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::Row;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+
+mod social;
 
 /// One saved party composition (PT-2): classes by slot, plus the gear that was worn.
 #[derive(Debug, Clone, Default)]
@@ -578,7 +580,7 @@ impl Db {
         )
         .execute(pool)
         .await?;
-        Ok(())
+        self.migrate_social().await
     }
 
     /// Post a run's deepest distance to the Vanguard Board for `season`.
@@ -4435,6 +4437,7 @@ struct Mem {
     bounties: HashMap<Uuid, MemBounty>,
     /// party_loadouts.classes, keyed by (player_id, name).
     loadouts: HashMap<(Uuid, String), Loadout>,
+    chat_blocks: HashMap<Uuid, BTreeSet<String>>,
 }
 
 struct MemBounty {

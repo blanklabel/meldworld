@@ -458,11 +458,6 @@ pub(crate) fn pump_net(
                 battle.combatants.clear();
                 next.set(Screen::City);
             }
-            ServerMsg::ChatLine { player_id, username, text } => {
-                if player_id != session.player_id || announce.watching.name.is_some() {
-                    announce.watching.hear(username, text, clock.elapsed_secs_f64());
-                }
-            }
             ServerMsg::Snapshot { entities, last_input_seq, delta, removed, fog } => {
                 world.last_input_seq = last_input_seq;
                 world.fog = fog;

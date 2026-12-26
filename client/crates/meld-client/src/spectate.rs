@@ -1,5 +1,5 @@
-//! A player and their AI agent (`AX-8`): the invite that brings it into a lobby, watching
-//! somebody's whole run, and what the others in a run say.
+//! A player and their AI agent (`AX-8`): the invite that brings it into a lobby, and
+//! watching somebody's whole run.
 
 use bevy::ui::Pressed;
 
@@ -10,24 +10,13 @@ use super::*;
 /// Runs the game's file as an agent's tools instead of as the game.
 pub(crate) const AGENT_ARG: &str = "--agent";
 
-const TALK_SECS: f64 = 12.0;
-const TALK_LINES: usize = 4;
-
-/// Both notes keep to a column clear of the turn bar, however long the name.
+/// The note keeps to a column clear of the turn bar, however long the name.
 const COLUMN: f32 = 270.0;
 
 #[derive(Resource, Default)]
 pub(crate) struct Watching {
     pub(crate) name: Option<String>,
     pub(crate) my_heroes: Vec<meld_client::net::HeroLine>,
-    talk: Vec<Said>,
-}
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Said {
-    who: String,
-    text: String,
-    until: f64,
 }
 
 impl Watching {
@@ -40,12 +29,6 @@ impl Watching {
             "left" => format!("{who} left the game."),
             _ => format!("{who} came back to town."),
         }
-    }
-
-    pub(crate) fn hear(&mut self, who: String, text: String, now: f64) {
-        self.talk.push(Said { who, text, until: now + TALK_SECS });
-        let extra = self.talk.len().saturating_sub(TALK_LINES);
-        self.talk.drain(..extra);
     }
 }
 
@@ -117,9 +100,6 @@ pub(crate) struct WatchingBanner;
 #[derive(Component)]
 pub(crate) struct StopWatchingButton;
 
-#[derive(Component)]
-pub(crate) struct TalkRoot;
-
 pub(crate) fn look_away(
     keys: Res<ButtonInput<KeyCode>>,
     pressed: Query<(), (With<StopWatchingButton>, Added<Pressed>)>,
@@ -167,55 +147,6 @@ pub(crate) fn render_watching(
         });
 }
 
-pub(crate) fn render_talk(
-    mut commands: Commands,
-    time: Res<Time>,
-    screen: Res<State<Screen>>,
-    mut watching: ResMut<Watching>,
-    drawn: Query<Entity, With<TalkRoot>>,
-    mut shown: Local<(bool, Vec<Said>)>,
-) {
-    let now = time.elapsed_secs_f64();
-    if watching.talk.iter().any(|s| s.until <= now) {
-        watching.talk.retain(|s| s.until > now);
-    }
-    // The town's menu has the top corner, the heroes' health has the bottom one in a run.
-    let town = *screen.get() == Screen::City;
-    if shown.0 == town && shown.1 == watching.talk {
-        return;
-    }
-    *shown = (town, watching.talk.clone());
-    for e in &drawn {
-        commands.entity(e).despawn();
-    }
-    if shown.1.is_empty() {
-        return;
-    }
-    commands
-        .spawn((
-            TalkRoot,
-            GlobalZIndex(80),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(16.0),
-                top: if town { Val::Auto } else { Val::Px(110.0) },
-                bottom: if town { Val::Px(16.0) } else { Val::Auto },
-                max_width: Val::Px(COLUMN),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(6.0),
-                ..default()
-            },
-        ))
-        .with_children(|p| {
-            for s in &shown.1 {
-                p.spawn(glass::hud(Val::Auto)).with_children(|r| {
-                    r.spawn(glass::text(s.who.clone(), 14.0, glass::TITLE));
-                    r.spawn(glass::text(s.text.clone(), 18.0, glass::TEXT));
-                });
-            }
-        });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,15 +166,5 @@ mod tests {
         for why in ["died", "extracted", "abandoned", "left", "finished"] {
             assert!(w.farewell(why).starts_with("Ember "), "{why}: {}", w.farewell(why));
         }
-    }
-
-    #[test]
-    fn talk_keeps_only_the_last_few_lines() {
-        let mut w = Watching::default();
-        for i in 0..9 {
-            w.hear("Ember".to_string(), i.to_string(), 0.0);
-        }
-        let kept: Vec<&str> = w.talk.iter().map(|s| s.text.as_str()).collect();
-        assert_eq!(kept, ["5", "6", "7", "8"]);
     }
 }

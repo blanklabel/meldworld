@@ -33,6 +33,7 @@ use meld_world::{Arena, Area};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod chat;
 mod groups;
 
 /// What one player forfeits when the party flees a fight: rolled per stack, so the
@@ -274,6 +275,8 @@ enum DbWrite {
     TutorialRunSeen(String),
     /// Mark that a player has learned one of the first delve's lessons.
     LessonLearned(String, String),
+    /// (player, the name they blocked, or `false` to hear them again).
+    ChatBlock(String, String, bool),
     /// What a player's interface wears now: (player, `styles::Wearing` as JSON).
     Wearing(String, String),
     /// Credit progress toward one posted hunt: (player, hunt key, delta, target).
@@ -407,6 +410,13 @@ async fn run_db_writer(db: Db, balance: Arc<Balance>, mut rx: mpsc::UnboundedRec
                 if let Ok(uid) = Uuid::parse_str(&pid) {
                     if let Err(e) = db.set_tutorial_run_seen(uid).await {
                         tracing::error!("tutorial-run-seen persist failed for {pid}: {e}");
+                    }
+                }
+            }
+            DbWrite::ChatBlock(pid, name, blocked) => {
+                if let Ok(uid) = Uuid::parse_str(&pid) {
+                    if let Err(e) = db.set_chat_block(uid, &name, blocked).await {
+                        tracing::error!("chat block persist failed for {pid}: {e}");
                     }
                 }
             }
@@ -1063,6 +1073,7 @@ struct Session {
     /// This session wants to be asked before a stair down (`run.stair_mode`). Copied onto
     /// the world the same way.
     ask_at_stairs: bool,
+    chat: chat::ChatState,
 }
 
 /// One outbound message queued for a player, before seq assignment.
@@ -7537,6 +7548,7 @@ impl GameState {
                         hunts: None,
                         snap_delta: false,
                         ask_at_stairs: false,
+                        chat: Default::default(),
                     },
                 );
                 self.order.push(player_id.clone());
@@ -7831,74 +7843,6 @@ impl GameState {
         }
     }
 
-    /// Say something to the other people on the server.
-    ///
-    /// Router-level, not world-level, and that is the point: chat has to work in town, in
-    /// a lobby and mid-dive alike, and only the Router can see all three. A world-scoped
-    /// handler would have silently swallowed every line said by anyone not currently in a
-    /// maze — which is most people, most of the time.
-    ///
-    /// The sender's name and the timestamp are stamped HERE. A client that supplied either
-    /// is a client that can impersonate, and a chat line is the one message whose whole
-    /// value is that you can trust who it came from.
-    fn handle_say(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
-        let req: wc::Say = match serde_json::from_value(raw.payload) {
-            Ok(v) => v,
-            Err(_) => {
-                return vec![error(
-                    player_id,
-                    ErrorCode::ValidationError,
-                    "bad chat.say",
-                    Some(raw.seq),
-                )]
-            }
-        };
-        let text: String = req.text.trim().chars().take(wc::TEXT_MAX).collect();
-        if text.is_empty() {
-            return vec![error(
-                player_id,
-                ErrorCode::ValidationError,
-                "nothing to say",
-                Some(raw.seq),
-            )];
-        }
-        let Some(me) = self.sessions.get(player_id) else {
-            return Vec::new();
-        };
-        // Somebody watching a run hears, and is heard, where the player they watch is.
-        let place = |pid: &str| {
-            let at = self.run_watchers.watched_by(pid).unwrap_or(pid);
-            self.sessions.get(at).and_then(|s| s.world.clone())
-        };
-        let (username, mine) = (me.username.clone(), place(player_id));
-        // `Party` is "the people you are actually among": everyone in YOUR world if you
-        // are in one, everyone still in town if you are not. It compared
-        // `in_instance == in_instance` — "are we both in some run" — which was the honest
-        // scope while there was exactly one world and leaks the moment there are two:
-        // parties in different seeds would have heard each other. `Channel::World` stays
-        // server-global on purpose; it is the general channel, not "this world".
-        // LC-1's ward sharding is what narrows `Party` to proximity later.
-        let room: Vec<&str> = self
-            .sessions
-            .keys()
-            .filter(|pid| match req.channel {
-                wc::Channel::World => true,
-                wc::Channel::Party => place(pid) == mine,
-            })
-            .map(String::as_str)
-            .collect();
-        broadcast(
-            room,
-            &wc::Line {
-                player_id: player_id.to_string(),
-                username,
-                text,
-                channel: req.channel,
-                ts: now_ms(),
-            },
-        )
-    }
-
     fn handle_client(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
         // Per-session monotonic seq check (realtime-protocol.md §Sequencing).
         {
@@ -8052,6 +7996,7 @@ impl GameState {
                 out
             }
             wc::Say::TYPE => self.handle_say(player_id, raw),
+            wc::Block::TYPE => self.handle_chat_block(player_id, raw),
             wr::CancelHarvest::TYPE => {
                 let (out, eff) = match self.world_of_mut(player_id) {
                     Some(w) => w.handle_cancel_harvest(player_id, raw),
@@ -12157,6 +12102,7 @@ impl GameState {
                     self.dispatch(vec![out_msg(&pid, &inventory), out_msg(&pid, &worn)]);
                 }
                 self.load_hunt_board(&pid).await;
+                self.load_chat_blocks(&pid, uid).await;
             }
         }
     }
@@ -18910,6 +18856,7 @@ mod sharding_tests {
                     hunts: None,
                     snap_delta: false,
                     ask_at_stairs: false,
+                    chat: Default::default(),
                 },
             );
             g.order.push(pid.clone());
@@ -20004,35 +19951,6 @@ mod sharding_tests {
             "a tutorial corridor dies with its diver — persisting it hands the next player \
              a world someone has already walked"
         );
-    }
-
-    /// `chat.say`'s party channel is "the people you are actually among". It compared
-    /// `in_instance == in_instance` — *are we both in some run* — which was the honest
-    /// scope while there was one world and leaks the moment there are two.
-    #[tokio::test]
-    async fn party_chat_does_not_cross_worlds() {
-        let (mut g, _rx, ids) = router(3).await;
-        g.dive_as(vec![ids[0].clone()], &ids[0], false, Some(41));
-        g.dive_as(vec![ids[1].clone()], &ids[1], false, Some(42));
-        // ids[2] never dives: they are in town.
-
-        let say = |channel: &str, seq: u32| RawEnvelope {
-            msg_type: "chat.say".to_string(),
-            seq,
-            ts: 0,
-            payload: serde_json::json!({ "text": "hello", "channel": channel }),
-        };
-        let heard: Vec<String> =
-            g.handle_say(&ids[0], say("party", 10)).into_iter().map(|o| o.player_id).collect();
-        assert!(heard.contains(&ids[0]), "you hear yourself");
-        assert!(!heard.contains(&ids[1]), "a diver in another world overheard the party channel");
-        assert!(!heard.contains(&ids[2]), "someone in town overheard a party in the field");
-
-        // …and the world channel is still everyone: it is the general channel, not
-        // "this world", and narrowing it here would be a different feature.
-        let heard: Vec<String> =
-            g.handle_say(&ids[0], say("world", 11)).into_iter().map(|o| o.player_id).collect();
-        assert_eq!(heard.len(), 3, "the world channel is server-global");
     }
 }
 

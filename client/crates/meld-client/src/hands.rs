@@ -81,6 +81,11 @@ fn key(name: &str) -> Option<(KeyCode, Key)> {
                 '-' => Minus,
                 '=' => Equal,
                 '\'' => Quote,
+                '/' | '?' => Slash,
+                '.' => Period,
+                ',' => Comma,
+                '!' => Digit1,
+                '_' => Minus,
                 _ => return None,
             };
             (code, Key::Character(c.to_string().into()))
