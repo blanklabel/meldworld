@@ -351,10 +351,9 @@ fn node(kind: &str, seed: u32) -> Option<Shape> {
             }
         }
         "frost_lichen" => {
-            s.at(put(Vec3::ZERO, yaw(0.3 * (r(0) - 0.5))), |s| {
-                s.cuboid(Vec3::ZERO, v(0.98, 0.22, 0.66), RIME, [0.6, 1.0]);
-                s.rock(v(0.1, 0.16, 0.0), 0.34, 0.18, RIME, seed);
-            });
+            s.rock(Vec3::ZERO, 0.50, 0.24, RIME, seed);
+            s.rock(round(turn + 2.0, 0.44, 0.0), 0.24, 0.17, RIME, seed + 1);
+            s.rock(round(turn + 4.3, 0.46, 0.0), 0.19, 0.13, RIME, seed + 2);
             for i in 0..5 {
                 sprig(s, round(turn + i as f32 * 1.26, if i == 0 { 0.0 } else { 0.24 }, 0.22), if i == 0 { 0.80 } else { 0.48 + 0.12 * r(i) }, FROND, r(10 + i) * 3.0);
             }
@@ -652,8 +651,43 @@ pub(crate) fn mountain(seed: u32) -> Mesh {
     s.mesh()
 }
 
+/// How far across and how high [`volcano`] is, before it is scaled up for the horizon.
+const VOLCANO: (f32, f32) = (4.0, 7.0);
+
+/// A volcano for the horizon, its crater open and lava running down it. Its foot goes well below
+/// zero, so that ground lower than the player's never shows under it.
+pub(crate) fn volcano(seed: u32) -> Mesh {
+    let mut s = Shape::default();
+    let side = |y: f32| 0.95 + (VOLCANO.0 - 0.95) * (1.0 - y / VOLCANO.1).powf(1.6);
+    let mut rings: Vec<(f32, f32, f32)> = vec![(-1.8, 5.4, 0.7), (-0.9, 4.7, 0.75)];
+    rings.extend((0..=10).map(|i| i as f32 * 0.7).map(|y| (y, side(y), 0.8 + 0.05 * y)));
+    rings.push((VOLCANO.1 - 0.35, 0.66, 0.5));
+    s.lathe(&rings, 14, ASH, 0.09, seed * 13 + 1);
+    s.lathe(&[(VOLCANO.1 - 0.6, 0.8, 1.0), (VOLCANO.1 - 0.22, 0.72, 1.2)], 10, EMBER, 0.04, seed);
+    for i in 0..5 {
+        let (turn, down) = ((i as f32 + 0.7 * roll(seed, i)) * TAU / 5.0, 2.0 + 4.0 * roll(seed, 10 + i));
+        let path: Vec<Vec3> = (0..=6)
+            .map(|k| {
+                let y = VOLCANO.1 - down * k as f32 / 6.0;
+                round(turn + 0.22 * (roll(seed + i, 20 + k) - 0.5), side(y) - 0.04, y)
+            })
+            .collect();
+        s.tube(&path, 0.27, 0.03, 5, EMBER);
+    }
+    s.mesh()
+}
+
 pub(crate) fn far_rock(assets: &AssetServer) -> StandardMaterial {
-    StandardMaterial { base_color_texture: Some(load_tiled(assets, "fx/props.png")), perceptual_roughness: 1.0, reflectance: 0.0, ..default() }
+    StandardMaterial {
+        base_color_texture: Some(load_tiled(assets, "fx/props.png")),
+        emissive: LinearRgba::rgb(LIT, LIT, LIT),
+        emissive_texture: Some(load_tiled(assets, "fx/props_glow.png")),
+        double_sided: true,
+        cull_mode: None,
+        perceptual_roughness: 1.0,
+        reflectance: 0.0,
+        ..default()
+    }
 }
 
 /// How strongly what is lit shines.
@@ -705,8 +739,8 @@ fn all() -> Vec<Prop> {
 }
 
 /// `MELD_PROPS=1`: one of everything, laid out in rows in front of the player.
-fn show_all(mut commands: Commands, session: Res<crate::Session>, who: Query<(&crate::WorldEntity, &Transform)>, mut done: Local<bool>) {
-    let Some((_, me)) = who.iter().find(|(we, _)| we.0 == session.player_id).filter(|_| !*done) else { return };
+fn show_all(mut commands: Commands, session: Res<crate::Session>, terrain: Res<crate::Terrain>, who: Query<(&crate::WorldEntity, &Transform)>, mut done: Local<bool>) {
+    let Some((_, me)) = who.iter().find(|(we, _)| we.0 == session.player_id).filter(|_| !*done && !terrain.sections.is_empty()) else { return };
     *done = true;
     for (i, prop) in all().into_iter().enumerate() {
         let (x, z) = ((i % 8) as f32 * 2.1 - 7.35, 3.0 - (i / 8) as f32 * 2.3);

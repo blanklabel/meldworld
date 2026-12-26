@@ -551,6 +551,14 @@ pub(crate) fn world_pos(x: f32, y: f32, height: f32) -> Vec3 {
     Vec3::new(x, height + crate::world_render::drawn_height(x, y), y)
 }
 
+/// How to lie along the ground at `(x, z)`, taken `d` to each side. A ring laid level is half
+/// buried on a hillside.
+fn along_ground(x: f32, z: f32, d: f32) -> Quat {
+    let high = crate::world_render::drawn_height;
+    let up = Vec3::new(high(x - d, z) - high(x + d, z), 2.0 * d, high(x, z - d) - high(x, z + d));
+    Quat::from_rotation_arc(Vec3::Y, up.normalize_or(Vec3::Y))
+}
+
 /// Exponential rate the rendered overworld positions chase the 20 Hz server
 /// snapshots (higher = snappier + less smoothing). Kills the pixel-sprite jitter.
 pub(crate) const OW_SMOOTH_RATE: f32 = 16.0;
@@ -2389,15 +2397,6 @@ pub(crate) fn glow_practice_nodes(
                 )
             })
             .clone();
-        // Laid along the slope it sits on, or the uphill half of the ring is in the ground.
-        let ground = crate::world_render::drawn_height;
-        let (x, z, d) = (at.translation.x, at.translation.z, 0.8);
-        let up = Vec3::new(
-            ground(x - d, z) - ground(x + d, z),
-            2.0 * d,
-            ground(x, z - d) - ground(x, z + d),
-        )
-        .normalize_or(Vec3::Y);
         // A node that is a 3D model is scaled at its root; the glow is not part of it.
         let unscale = 1.0 / at.scale.x.max(0.001);
         commands.entity(root).with_children(|p| {
@@ -2406,7 +2405,7 @@ pub(crate) fn glow_practice_nodes(
                 Mesh3d(mesh),
                 MeshMaterial3d(mat),
                 Transform::from_xyz(0.0, 0.15 * unscale, 0.0)
-                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, up))
+                    .with_rotation(along_ground(at.translation.x, at.translation.z, 0.8))
                     .with_scale(Vec3::splat(unscale)),
             ));
             p.spawn((
@@ -2466,19 +2465,24 @@ pub(crate) fn build_world_walls(
 /// Reconcile treasure-chest visuals from the snapshot: spawn a chest when it
 /// first appears, re-spawn it (opened look) when it's opened, and despawn it if
 /// it leaves the world. Chests are few and static, so this owns them directly
-/// rather than the smoothed sprite path.
+/// rather than the smoothed sprite path. One can be sent before the ground it stands on, so a
+/// chest is set down again whenever that ground changes.
 pub(crate) fn sync_chests(
     mut commands: Commands,
     world: Res<Overworld>,
-    existing: Query<(Entity, &ChestEntity)>,
+    mut existing: Query<(Entity, &ChestEntity, &mut Transform)>,
 ) {
     let _t = crate::world_render::Spike::new("sync_chests");
     use std::collections::HashSet;
     let mut present: HashSet<String> = HashSet::new();
-    for (entity, ce) in &existing {
+    let stand = |e: &OwEntity| world_pos(e.x, e.y, e.level as f32 * STEP_HEIGHT);
+    for (entity, ce, mut at) in &mut existing {
         match world.entities.get(&ce.id) {
             Some(e) if e.kind == EntityKind::Chest && e.opened == ce.opened => {
                 present.insert(ce.id.clone()); // up to date, keep
+                if at.translation != stand(e) {
+                    at.translation = stand(e);
+                }
             }
             _ => commands.entity(entity).despawn(), // gone or opened-state changed → rebuild
         }
@@ -2491,9 +2495,7 @@ pub(crate) fn sync_chests(
             .spawn((
                 ChestEntity { id: id.clone(), opened: e.opened },
                 Prop::Chest(e.chest_tier, e.opened),
-                // Lift onto its terrace so a treasure-atop-a-climb chest sits on the
-                // plateau, not buried in the cliff below it.
-                Transform::from_translation(world_pos(e.x, e.y, e.level as f32 * STEP_HEIGHT)),
+                Transform::from_translation(stand(e)),
                 Visibility::default(),
             ));
     }
@@ -5935,6 +5937,7 @@ pub(crate) fn update_reach_halo(
         });
     let (height, centre) = lit.as_ref().and_then(|(_, at)| *at).unwrap_or((NODE_HEIGHT, 0.85));
     let spread = 1.5 * (height / NODE_HEIGHT).min(1.0);
+    let lie = world.entities.get(&id).filter(|_| solid).map_or(Quat::IDENTITY, |e| along_ground(e.x, e.y, 0.8));
     let rim = lit.map(|(tex, _)| glow(&mut mats, Some(tex)));
     commands.entity(root).with_children(|p| {
         // The ground pool, and the light it stands for. Laid flat and just clear of the
@@ -5944,8 +5947,8 @@ pub(crate) fn update_reach_halo(
             Mesh3d(wa.shadow_mesh.clone()),
             MeshMaterial3d(pool),
             // Under something solid, which lies too low for it to be over.
-            Transform::from_xyz(0.0, if solid { 0.008 } else { 0.06 }, 0.0)
-                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+            Transform::from_xyz(0.0, if solid { 0.04 } else { 0.06 }, 0.0)
+                .with_rotation(lie * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
                 .with_scale(Vec3::splat(spread)),
             PointLight {
                 color: Color::srgb(1.0, 0.86, 0.45),

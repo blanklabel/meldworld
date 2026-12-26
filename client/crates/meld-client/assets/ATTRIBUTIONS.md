@@ -43,11 +43,7 @@ generation prompt is recorded in each folder's `metadata.json`. Not third-party 
 ## `props/` — world prop & item billboards  (AI-generated, PixelLab)
 
 AI-generated for MELDWORLD with **PixelLab**: 8-directional pixel-art objects,
-billboarded in the HD-2D overworld. Covers per-biome obstacles (`obstacle_*`),
-harvestable nodes (`resource_*`), connectors (`connector_ladder/rope/ramp`),
-loot/chests (`item_*`), and the battle target-select marker (`marker_target_marker`).
-These replace the Kenney 3D props for these entities so the world matches the
-hand-drawn sprite style.
+pictures of per-biome obstacles (`obstacle_*`) and gathered materials (`resource_*`).
 
 ## `ground/tile_*.png` — per-biome ground tiles  (AI-generated, PixelLab)
 

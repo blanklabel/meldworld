@@ -1694,47 +1694,22 @@ pub(crate) fn raise_outdoors(
         Visibility::Hidden,
     ));
 
-
-    // ── Giant volcanoes (Ashfall biome only) ────────────────────────────────
-    // A ring of huge dark cones with glowing lava craters, looming on the horizon
-    // around the player through the ash haze — "giant volcanoes everywhere". Like
-    // the backdrop mountains, they anchor to the player (a distant skyline, not
-    // approachable geometry); `drive_ashfall` places + fades them by intensity.
-    let cone_mesh = meshes.add(Cone { radius: 26.0, height: 46.0 });
-    let crater_mesh = meshes.add(Cone { radius: 9.0, height: 8.0 });
-    let cone_mat = mats.add(StandardMaterial {
-        base_color: Color::srgb(0.16, 0.09, 0.09), // charred basalt
-        perceptual_roughness: 1.0,
-        ..default()
-    });
-    let crater_mat = mats.add(StandardMaterial {
-        base_color: Color::srgb(0.9, 0.3, 0.12),
-        emissive: LinearRgba::rgb(3.2, 0.9, 0.2), // molten glow
-        unlit: true,
-        ..default()
-    });
+    let cones: Vec<Handle<Mesh>> = (0..3).map(|i| meshes.add(crate::props::volcano(i))).collect();
     for i in 0..VOLCANO_COUNT {
         let angle = (i as f32 / VOLCANO_COUNT as f32) * std::f32::consts::TAU;
-        let dist = 130.0 + rnd() * 70.0;
-        commands
-            .spawn((
-                VolcanoProp { angle, dist },
-                Mesh3d(cone_mesh.clone()),
-                MeshMaterial3d(cone_mat.clone()),
-                Transform::from_scale(Vec3::new(1.0, 0.7 + rnd() * 0.7, 1.0)),
-                Visibility::Hidden,
-            ))
-            .with_children(|p| {
-                // The lava crater sits at the cone's apex (Cone is centred on origin,
-                // apex at +height/2).
-                p.spawn((
-                    Mesh3d(crater_mesh.clone()),
-                    MeshMaterial3d(crater_mat.clone()),
-                    Transform::from_xyz(0.0, 23.0, 0.0),
-                ));
-            });
+        let (dist, tall) = (130.0 + rnd() * 70.0, 0.7 + rnd() * 0.7);
+        commands.spawn((
+            VolcanoProp { angle, dist },
+            NotShadowCaster,
+            Mesh3d(cones[i % cones.len()].clone()),
+            MeshMaterial3d(rock.clone()),
+            Transform::from_scale(Vec3::new(1.0, tall, 1.0) * VOLCANO_SCALE).with_rotation(Quat::from_rotation_y(rnd() * std::f32::consts::TAU)),
+            Visibility::Hidden,
+        ));
     }
 }
+
+const VOLCANO_SCALE: f32 = 6.5;
 
 /// How many giant volcanoes ring the Ashfall horizon.
 pub(crate) const VOLCANO_COUNT: usize = 7;
@@ -3406,9 +3381,7 @@ pub(crate) fn drive_ashfall(
         if volcano_show {
             tf.translation.x = focus.x + vp.angle.cos() * vp.dist;
             tf.translation.z = focus.z + vp.angle.sin() * vp.dist;
-            // Base sits on the ground: Cone is centred on origin, so lift by half its
-            // (scaled) height — the y-scale is baked at spawn, read it back.
-            tf.translation.y = 46.0 * tf.scale.y * 0.5 - 2.0;
+            tf.translation.y = -2.0;
         }
     }
 }
@@ -4235,7 +4208,7 @@ pub(crate) fn boss_band_tint(band: u8) -> Color {
 }
 
 #[cfg(test)]
-mod ground_uniform_tests {
+pub(crate) mod ground_uniform_tests {
     use super::*;
     use bevy::render::render_resource::ShaderType;
 
@@ -4249,7 +4222,7 @@ mod ground_uniform_tests {
 
     /// Take [`SCENE`] even if a previous test panicked while holding it — a poisoned lock
     /// would otherwise turn one real failure into a cascade of unrelated ones.
-    fn scene_lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn scene_lock() -> std::sync::MutexGuard<'static, ()> {
         SCENE.lock().unwrap_or_else(|e| e.into_inner())
     }
 
