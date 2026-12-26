@@ -41,6 +41,8 @@ pub(crate) enum CityAction {
     /// A delve's mouth: start a dungeon-mode run down the `meld_proto::delves` key it
     /// names (DG-12, DG-21).
     Delve(&'static str),
+    /// The Charterhouse: guilds (SOC-2).
+    Guild,
 }
 
 /// What the buttons at the foot of the town's menu do. The districts above them are the rest.
@@ -172,6 +174,15 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
         radius: 4.5,
         action: CityAction::Delve(meld_proto::delves::FIRST),
     },
+    District {
+        label: "The Charterhouse",
+        kind: "guilds",
+        purpose: "start a guild, or join one",
+        x: -18.8,
+        z: 10.6,
+        radius: 3.0,
+        action: CityAction::Guild,
+    },
 ];
 
 /// Who stands where, and which way they face. `(npc key, x, z, facing degrees)`.
@@ -272,6 +283,7 @@ pub(crate) const CITY_FOLK: &[(&str, f32, f32, f32, bool)] = &[
     ("npc_quartermaster", 13.0, -11.0, 0.0, false),
     ("npc_bounty_clerk", 10.4, -14.6, 340.0, false),
     ("npc_innkeeper", 9.6, 9.4, 300.0, false),
+    ("npc_soldier_captain", -17.0, 10.0, 0.0, false),
     ("npc_soldier_spear", 3.6, -31.0, 0.0, false),
     ("npc_phoenix_guard_sentry", -3.6, -31.0, 0.0, false),
     ("npc_soldier_sword", 8.6, 12.4, 225.0, true),
@@ -1079,6 +1091,9 @@ pub(crate) fn city_interact(players: Query<&Transform, With<CityPlayer>>, mut ci
         city.hunts_open = false;
         city.bounty_tab = false;
     }
+    if city.guild_open && !near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Guild)) {
+        city.guild_open = false;
+    }
     city.near = near;
 }
 
@@ -1219,6 +1234,7 @@ pub(crate) fn district_prompt(d: &District) -> String {
         CityAction::Craft => "[E] work",
         CityAction::Vanguard | CityAction::Hunts => "[E] read",
         CityAction::Party => "[E] muster",
+        CityAction::Guild => "[E] go in",
         // **THE LAST THING YOU DO BEFORE DIVING IS CHECK YOUR KIT, so the gate says where
         // it is.** The gear screen is `[G]` from anywhere in town, which is a key
         // you have to already know — and standing at the gate about to leave is exactly the
@@ -1450,11 +1466,12 @@ mod tests {
     /// actually went wrong: one of the two helpers knowing about a flag the other does not.
     #[test]
     fn every_town_panel_can_be_closed() {
-        let panels: [(&str, fn(&mut CityUi)); 4] = [
+        let panels: [(&str, fn(&mut CityUi)); 5] = [
             ("shop", |c| c.shop_open = true),
             ("craft", |c| c.craft_open = true),
             ("board", |c| c.board_open = true),
             ("hunts", |c| c.hunts_open = true),
+            ("guild", |c| c.guild_open = true),
         ];
         for (name, open) in panels {
             let mut city = CityUi::default();
@@ -4281,7 +4298,7 @@ pub(crate) fn yard_rename_input(
 /// local so a test can hold it against `CITY_DISTRICTS` — the column advertises these keys,
 /// and a district past the end of the list would silently have none. (It already did: this
 /// started as `[1]-[6]` against seven districts.)
-pub(crate) const TRAVEL_KEYS: [KeyCode; 9] = [
+pub(crate) const TRAVEL_KEYS: [KeyCode; 10] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
     KeyCode::Digit3,
@@ -4291,6 +4308,7 @@ pub(crate) const TRAVEL_KEYS: [KeyCode; 9] = [
     KeyCode::Digit7,
     KeyCode::Digit8,
     KeyCode::Digit9,
+    KeyCode::Digit0,
 ];
 
 /// The line at the foot of the town.
@@ -4379,7 +4397,7 @@ pub(crate) fn render_travel_column(
                         b.spawn(glass::text(name, 14.0, if here { glass::TITLE } else { glass::TEXT }));
                         b.spawn(Node { flex_grow: 1.0, ..default() });
                         b.spawn(glass::text(d.kind, 14.0, glass::DIM));
-                        b.spawn(glass::text((i + 1).to_string(), 14.0, glass::DIM));
+                        b.spawn(glass::text(((i + 1) % 10).to_string(), 14.0, glass::DIM));
                     });
                 }
             });
@@ -4412,6 +4430,7 @@ fn district_mark(d: &District) -> &'static str {
         CityAction::Vanguard => "ui_crown",
         CityAction::Hunts => "ui_skull",
         CityAction::Party => "ui_party",
+        CityAction::Guild => "ui_crown",
         CityAction::Delve(_) => "ui_stairs",
     }
 }
@@ -4505,6 +4524,10 @@ pub(crate) fn toggle_district(
             city.notice.clear();
             net.0.fetch_hero_names();
             net.0.fetch_loadouts();
+        }
+        CityAction::Guild => {
+            city.guild_open = !city.guild_open;
+            city.notice.clear();
         }
         CityAction::Shop => {
             city.shop_open = !city.shop_open;

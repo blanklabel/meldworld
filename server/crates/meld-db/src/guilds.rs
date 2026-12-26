@@ -598,3 +598,147 @@ async fn forget_asks(db: &mut PgConnection, player: Uuid, but: Option<Uuid>) -> 
         .await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MOST: usize = 3;
+
+    struct Town {
+        db: Db,
+        who: Vec<(Uuid, String)>,
+    }
+
+    impl Town {
+        async fn of(names: &[&str]) -> Town {
+            let db = Db::connect("memory://guilds", 4).await.unwrap();
+            let mut who = Vec::new();
+            for n in names {
+                let id = db.register(n, &Uuid::new_v4().to_string()).await.unwrap().player_id;
+                who.push((id, n.to_string()));
+            }
+            Town { db, who }
+        }
+
+        fn by(&self, name: &str) -> (Uuid, &str) {
+            self.who.iter().find(|(_, n)| n == name).map(|(id, n)| (*id, n.as_str())).unwrap()
+        }
+
+        async fn found(&self, name: &str, guild: &str, tag: &str) -> Result<Uuid, String> {
+            self.db.found_guild(self.by(name), guild, tag, 0).await.map(|g| g.id).map_err(why)
+        }
+
+        async fn does(&self, name: &str, guild: Uuid, act: Act) -> Result<Acted, String> {
+            self.db.act_on_guild(self.by(name), guild, &act, MOST).await.map_err(why)
+        }
+
+        async fn ranks(&self, guild: Uuid) -> Vec<(String, Rank)> {
+            let g = self.db.guild(guild).await.unwrap().unwrap();
+            g.members.into_iter().map(|m| (m.username, m.rank)).collect()
+        }
+    }
+
+    fn why(e: DbError) -> String {
+        match e {
+            DbError::Refused(why) => why,
+            e => panic!("{e}"),
+        }
+    }
+
+    fn name(username: &str) -> String {
+        username.to_string()
+    }
+
+    #[tokio::test]
+    async fn founding_takes_the_money_and_the_name_together() {
+        let t = Town::of(&["anna", "bert"]).await;
+        let purse = t.db.get_vault(t.by("anna").0).await.unwrap().0;
+        let dear = t.db.found_guild(t.by("anna"), "Ash", "ASH", purse + 1).await.map_err(why);
+        assert!(dear.unwrap_err().contains("costs"));
+        assert!(t.db.list_guilds().await.unwrap().is_empty());
+        t.db.found_guild(t.by("anna"), " The  Ash ", "ASH", purse).await.unwrap();
+        assert_eq!(t.db.get_vault(t.by("anna").0).await.unwrap().0, 0);
+        assert_eq!(t.db.list_guilds().await.unwrap()[0].name, "The Ash");
+        assert!(t.found("bert", "the ash", "B1").await.unwrap_err().contains("called"));
+        assert!(t.found("bert", "Birch", "ash").await.unwrap_err().contains("tag"));
+        assert_eq!(t.found("anna", "Second", "SEC").await.unwrap_err(), TAKEN);
+        assert!(t.found("bert", "No!", "NO").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn each_way_in_lets_in_who_it_should() {
+        let t = Town::of(&["anna", "bert", "cleo", "dan"]).await;
+        let g = t.found("anna", "Ash", "ASH").await.unwrap();
+
+        t.does("bert", g, Act::Join).await.unwrap();
+        assert_eq!(t.ranks(g).await.len(), 1, "asking is not joining");
+        assert!(t.does("cleo", g, Act::Admit { username: name("bert") }).await.is_err());
+        t.does("anna", g, Act::Admit { username: name("BERT") }).await.unwrap();
+        assert_eq!(t.ranks(g).await[1], (name("bert"), Rank::Recruit));
+
+        t.does("anna", g, Act::Joining { how: Joining::Closed }).await.unwrap();
+        assert!(t.does("cleo", g, Act::Join).await.is_err());
+        assert!(t.does("bert", g, Act::Invite { username: name("cleo") }).await.is_err(), "a recruit invited");
+        t.does("anna", g, Act::Invite { username: name("cleo") }).await.unwrap();
+        assert!(t.does("anna", g, Act::Admit { username: name("cleo") }).await.is_err(), "admitted without a yes");
+        t.does("cleo", g, Act::Join).await.unwrap();
+
+        t.does("anna", g, Act::Joining { how: Joining::Open }).await.unwrap();
+        assert!(t.does("dan", g, Act::Join).await.unwrap_err().contains("full"));
+        t.does("cleo", g, Act::Leave).await.unwrap();
+        t.does("dan", g, Act::Join).await.unwrap();
+        assert!(t.does("anna", g, Act::Invite { username: name("nobody") }).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_rank_reaches_only_those_below_it() {
+        let t = Town::of(&["anna", "bert", "cleo"]).await;
+        let g = t.found("anna", "Ash", "ASH").await.unwrap();
+        t.does("anna", g, Act::Joining { how: Joining::Open }).await.unwrap();
+        for p in ["bert", "cleo"] {
+            t.does(p, g, Act::Join).await.unwrap();
+        }
+        let set = |who: &str, rank| Act::SetRank { username: name(who), rank };
+        t.does("anna", g, set("bert", Rank::Officer)).await.unwrap();
+        assert!(t.does("bert", g, set("cleo", Rank::Officer)).await.is_err(), "made an equal");
+        t.does("bert", g, set("cleo", Rank::Member)).await.unwrap();
+        for act in [set("anna", Rank::Recruit), Act::Remove { username: name("anna") }, Act::Disband, Act::HandOver { username: name("bert") }] {
+            assert!(t.does("bert", g, act.clone()).await.is_err(), "{act:?}");
+        }
+        assert!(t.does("anna", g, set("bert", Rank::Leader)).await.is_err(), "two leaders");
+        assert!(t.does("anna", g, Act::Leave).await.is_err(), "a guild with nobody to lead it");
+
+        t.does("anna", g, Act::HandOver { username: name("bert") }).await.unwrap();
+        assert_eq!(t.ranks(g).await[..2], [(name("anna"), Rank::Officer), (name("bert"), Rank::Leader)]);
+        t.does("bert", g, Act::Remove { username: name("anna") }).await.unwrap();
+        assert!(t.does("anna", g, Act::Motto { text: name("mine") }).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn joining_one_guild_answers_every_other() {
+        let t = Town::of(&["anna", "bert", "cleo"]).await;
+        let ash = t.found("anna", "Ash", "ASH").await.unwrap();
+        let birch = t.found("bert", "Birch", "BIR").await.unwrap();
+        t.does("cleo", birch, Act::Join).await.unwrap();
+        t.does("anna", ash, Act::Invite { username: name("cleo") }).await.unwrap();
+        let cleo = t.by("cleo").0;
+        assert_eq!(t.db.guilds_of(cleo).await.unwrap().1.len(), 2);
+        t.does("cleo", ash, Act::Join).await.unwrap();
+        let (mine, asks) = t.db.guilds_of(cleo).await.unwrap();
+        assert_eq!((mine, asks.len()), (Some(ash), 0));
+        assert!(t.does("bert", birch, Act::Admit { username: name("cleo") }).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_ended_guild_gives_its_name_back_and_everybody_hears() {
+        let t = Town::of(&["anna", "bert"]).await;
+        let g = t.found("anna", "Ash", "ASH").await.unwrap();
+        t.does("anna", g, Act::Invite { username: name("bert") }).await.unwrap();
+        let end = t.does("anna", g, Act::Disband).await.unwrap();
+        assert!(end.guild.is_none() && end.touched.len() == 2);
+        assert!(t.does("bert", g, Act::Join).await.is_err());
+        let g = t.found("bert", "Ash", "ASH").await.unwrap();
+        assert!(t.does("bert", g, Act::Leave).await.unwrap().guild.is_none(), "the last one out ends it");
+    }
+}

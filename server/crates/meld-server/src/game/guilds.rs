@@ -56,6 +56,8 @@ impl GameState {
     /// Tell each guild whose members have come, gone or changed, and forget the ones nobody
     /// online is in.
     pub(super) fn announce_guilds(&mut self) -> Vec<Outgoing> {
+        let in_use: HashSet<Uuid> = self.sessions.values().filter_map(|s| s.guild).collect();
+        self.guilds.retain(|id, _| in_use.contains(id));
         let mut moved: Vec<(Uuid, Vec<wl::Place>)> = Vec::new();
         for (id, k) in &self.guilds {
             let now: Vec<wl::Place> =
@@ -66,14 +68,9 @@ impl GameState {
         }
         let mut out = Vec::new();
         for (id, now) in moved {
-            let nobody = now.iter().all(|p| *p == wl::Place::Offline);
             let Some(k) = self.guilds.get_mut(&id) else { continue };
             k.shown = now;
-            if nobody {
-                self.guilds.remove(&id);
-            } else {
-                out.extend(self.online_in(id).iter().filter_map(|p| self.guild_state(p)));
-            }
+            out.extend(self.online_in(id).iter().filter_map(|p| self.guild_state(p)));
         }
         out
     }
@@ -118,5 +115,123 @@ impl GameState {
             })
         });
         Some(out_msg(player_id, &wg::State { guild, asks: s.guild_asks.clone() }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::sharding_tests::router;
+    use super::*;
+    use meld_proto::guilds::Act;
+    use serde_json::{json, Value};
+
+    struct Player {
+        id: Uuid,
+        name: &'static str,
+        rx: mpsc::Receiver<String>,
+    }
+
+    impl Player {
+        /// The last word this player had on where they stand, if there is a new one.
+        fn told(&mut self) -> Option<Value> {
+            let mut last = None;
+            while let Ok(m) = self.rx.try_recv() {
+                let v: Value = serde_json::from_str(&m).unwrap();
+                if v["type"] == "guild.state" {
+                    last = Some(v["payload"].clone());
+                }
+            }
+            last
+        }
+    }
+
+    async fn arrive(g: &mut GameState, name: &'static str) -> Player {
+        let id = g.db.register(name, &Uuid::new_v4().to_string()).await.unwrap().player_id;
+        let (out, rx) = mpsc::channel(256);
+        let ev = ServerEvent::Connected {
+            player_id: id.to_string(),
+            username: name.into(),
+            session_id: "s".into(),
+            out,
+        };
+        g.handle_event(ev).await;
+        Player { id, name, rx }
+    }
+
+    async fn pass(g: &mut GameState) {
+        g.pending_guild_load.extend(g.guild_dirty.drain());
+        g.flush_guild_loads().await;
+        let out = g.announce_guilds();
+        g.dispatch(out);
+    }
+
+    async fn does(g: &mut GameState, who: &Player, guild: Uuid, act: Act) {
+        for p in g.db.act_on_guild((who.id, who.name), guild, &act, 9).await.unwrap().touched {
+            g.guild_dirty.mark(&p);
+        }
+        pass(g).await;
+    }
+
+    fn say(g: &mut GameState, who: &Player, t: &str, payload: Value) -> Vec<Outgoing> {
+        let from = who.id.to_string();
+        let seq = g.sessions[&from].last_client_seq + 1;
+        g.handle_client(&from, RawEnvelope { msg_type: t.into(), seq, ts: 0, payload })
+    }
+
+    #[tokio::test]
+    async fn members_hear_who_joins_who_leaves_and_what_is_said() {
+        let (mut g, _rx, _) = router(0).await;
+        let mut anna = arrive(&mut g, "anna").await;
+        let mut bert = arrive(&mut g, "bert").await;
+        let mut cleo = arrive(&mut g, "cleo").await;
+        pass(&mut g).await;
+        assert!(anna.told().unwrap()["guild"].is_null());
+
+        let ash = g.db.found_guild((anna.id, "anna"), "Ash", "ASH", 0).await.unwrap().id;
+        g.guild_dirty.mark(&anna.id);
+        does(&mut g, &anna, ash, Act::Invite { username: "bert".into() }).await;
+        assert_eq!(bert.told().unwrap()["asks"][0]["invited_by"], "anna");
+        does(&mut g, &bert, ash, Act::Join).await;
+        for p in [&mut anna, &mut bert] {
+            let s = p.told().unwrap();
+            assert_eq!(s["guild"]["members"].as_array().unwrap().len(), 2, "{s}");
+            assert_eq!(s["guild"]["members"][1]["place"], "town");
+        }
+
+        let out = say(&mut g, &bert, "chat.say", json!({ "text": "hi", "channel": "guild" }));
+        let mut heard: Vec<_> = out.iter().map(|o| o.player_id.clone()).collect();
+        heard.sort();
+        let mut both = vec![anna.id.to_string(), bert.id.to_string()];
+        both.sort();
+        assert_eq!(heard, both);
+        assert_eq!(serde_json::from_str::<Value>(out[0].payload.get()).unwrap()["tag"], "ASH");
+        let out = say(&mut g, &cleo, "chat.say", json!({ "text": "hi", "channel": "guild" }));
+        assert_eq!(out[0].msg_type, "chat.refused");
+
+        cleo.told();
+        g.handle_event(ServerEvent::Disconnected { player_id: bert.id.to_string() }).await;
+        pass(&mut g).await;
+        assert_eq!(anna.told().unwrap()["guild"]["members"][1]["place"], "offline");
+        assert!(cleo.told().is_none(), "somebody outside the guild was told about it");
+        pass(&mut g).await;
+        assert!(anna.told().is_none(), "told again with nothing new");
+
+        does(&mut g, &anna, ash, Act::Disband).await;
+        assert!(anna.told().unwrap()["guild"].is_null());
+        assert!(g.guilds.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_blocked_player_cannot_invite_to_a_guild() {
+        let (mut g, _rx, _) = router(0).await;
+        let anna = arrive(&mut g, "anna").await;
+        let mut bert = arrive(&mut g, "bert").await;
+        let ash = g.db.found_guild((anna.id, "anna"), "Ash", "ASH", 0).await.unwrap().id;
+        say(&mut g, &bert, "chat.block", json!({ "username": "anna", "blocked": true }));
+        does(&mut g, &anna, ash, Act::Invite { username: "bert".into() }).await;
+        assert_eq!(bert.told().unwrap()["asks"], json!([]));
+        say(&mut g, &bert, "chat.block", json!({ "username": "anna", "blocked": false }));
+        pass(&mut g).await;
+        assert_eq!(bert.told().unwrap()["asks"][0]["name"], "Ash");
     }
 }

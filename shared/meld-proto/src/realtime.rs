@@ -2261,6 +2261,64 @@ pub mod run {
     }
 }
 
+// ------------------------------------------------------------------ guild ---
+
+/// SOC-2. A guild is changed over HTTP (`crate::guilds`); this is how its members hear of it.
+pub mod guild {
+    use super::*;
+    use crate::guilds::{Joining, Rank};
+
+    /// S2C: the player's guild and who has invited them, whenever either changes.
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    pub struct State {
+        #[serde(default)]
+        pub guild: Option<View>,
+        #[serde(default)]
+        pub asks: Vec<Pending>,
+    }
+    impl Message for State {
+        const TYPE: &'static str = "guild.state";
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct View {
+        pub id: Id,
+        pub name: String,
+        pub tag: String,
+        pub motto: String,
+        pub joining: Joining,
+        /// The rank of whoever this is sent to.
+        pub rank: Rank,
+        pub members: Vec<Member>,
+        pub asks: Vec<Asking>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct Member {
+        pub username: String,
+        pub rank: Rank,
+        pub place: super::lobby::Place,
+    }
+
+    /// Somebody on the way into the guild. `invited_by` is absent when they asked themself.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct Asking {
+        pub username: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub invited_by: Option<String>,
+    }
+
+    /// A guild the player has asked to join, or been invited to.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct Pending {
+        pub id: Id,
+        pub name: String,
+        pub tag: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub invited_by: Option<String>,
+    }
+}
+
 // ------------------------------------------------------------------- chat ---
 
 /// Saying something to the other people on the server.
@@ -2285,6 +2343,8 @@ pub mod chat {
         Group,
         /// One player, by name.
         Whisper,
+        /// The sender's guild (SOC-2), wherever its members are.
+        Guild,
     }
 
     /// C2S — say something. The server stamps who and when; a client that claimed either
@@ -2313,6 +2373,9 @@ pub mod chat {
         /// Whom a whisper was for.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub to: Option<String>,
+        /// The tag of the speaker's guild.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tag: Option<String>,
         pub ts: u64,
     }
     impl Message for Line {

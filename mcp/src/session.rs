@@ -850,7 +850,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             let text = p["text"].as_str().unwrap_or("");
             let line = match (p["channel"].as_str(), p["to"].as_str()) {
                 (Some("whisper"), Some(to)) => format!("<{who} to {to}> {text}"),
-                (Some("group"), _) => format!("<{who}, group> {text}"),
+                (Some(room @ ("group" | "guild")), _) => format!("<{who}, {room}> {text}"),
                 _ => format!("<{who}> {text}"),
             };
             // Kept apart from the event log as well as in it: everything else in that log

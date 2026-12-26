@@ -222,8 +222,8 @@ fn tool_schemas() -> Value {
                 "type": "object",
                 "properties": {
                     "text": { "type": "string", "description": "What to say (up to 400 characters)." },
-                    "channel": { "type": "string", "enum": ["party", "group", "world", "whisper"],
-                                 "description": "party = the people you are among (in the same delve, or in town with you). group = your co-op group, wherever they are. world = everyone connected. whisper = one player, named in `to`. Default party." },
+                    "channel": { "type": "string", "enum": ["party", "group", "guild", "world", "whisper"],
+                                 "description": "party = the people you are among (in the same delve, or in town with you). group = your co-op group, wherever they are. guild = your guild, likewise. world = everyone connected. whisper = one player, named in `to`. Default party." },
                     "to": { "type": "string", "description": "Who a whisper is for, by name." }
                 },
                 "required": ["text"]

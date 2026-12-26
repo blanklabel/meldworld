@@ -88,7 +88,8 @@ mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
-mod group; // the co-op group between dives: its card in town, invitations
+mod group;
+mod guild_house; // the co-op group between dives: its card in town, invitations
 mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
@@ -1322,7 +1323,7 @@ fn main() {
         // panel edge with no way to reach the rest. See `glass::scroll_hovered`.
         .add_systems(Update, glass::scroll_hovered)
         .add_plugins(sound::SoundPlugin)
-        .add_plugins(chat::plugin)
+        .add_plugins((chat::plugin, guild_house::plugin))
         .add_plugins(announce_plugin)
         .add_systems(Last, perf::log_frames.run_if(fps_on))
         .run();
@@ -2767,6 +2768,8 @@ struct CityUi {
     board_open: bool,
     /// True while the Bounty Board's hunts are open (AD-4).
     hunts_open: bool,
+    /// True while The Charterhouse is open (SOC-2).
+    guild_open: bool,
     /// Which side of the Bounty Board is facing you: the posted hunts, or the Den's own
     /// contracts. One district, two boards — the same flip the counter uses for buy/sell.
     bounty_tab: bool,
@@ -2799,13 +2802,14 @@ impl CityUi {
         self.craft_open = false;
         self.board_open = false;
         self.hunts_open = false;
+        self.guild_open = false;
         self.bounty_tab = false;
         self.notice.clear();
     }
 
     /// Whether any counter currently owns the screen.
     pub(crate) fn any_counter_open(&self) -> bool {
-        self.shop_open || self.craft_open || self.board_open || self.hunts_open
+        self.shop_open || self.craft_open || self.board_open || self.hunts_open || self.guild_open
     }
 }
 

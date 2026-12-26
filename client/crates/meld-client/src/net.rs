@@ -17,7 +17,7 @@ use std::sync::mpsc;
 use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use meld_proto::common::Combatant;
 use meld_proto::realtime::{
-    battle as wb, chat as wc, lobby as wl, movement as wm, onboarding as wo, run as wr, session as ws,
+    battle as wb, chat as wc, guild as wg, lobby as wl, movement as wm, onboarding as wo, run as wr, session as ws,
     world as ww, Message as _,
 };
 use meld_proto::RawEnvelope;
@@ -764,6 +764,12 @@ pub struct Invitation {
     pub members: Vec<String>,
 }
 
+pub enum GuildEvent {
+    Standing(wg::State),
+    Registry(meld_proto::guilds::Registry),
+    Refused(String),
+}
+
 pub enum ChatEvent {
     Line(wc::Line),
     Refused(String),
@@ -1157,6 +1163,8 @@ struct Inner {
     base: String,
     /// What has been said, apart from `out` because only the chat box reads it.
     chat: VecDeque<ChatEvent>,
+    /// Guild news from the socket and from web requests alike.
+    guild: (mpsc::Sender<GuildEvent>, mpsc::Receiver<GuildEvent>),
     /// The blocked list has come once on this connection, so the next is a change to it.
     blocks_known: bool,
     phase: Phase,
@@ -1214,6 +1222,7 @@ pub fn start(base: String) -> Net {
     Net(Rc::new(RefCell::new(Inner {
         base,
         chat: VecDeque::new(),
+        guild: mpsc::channel(),
         blocks_known: false,
         phase: Phase::Idle,
         ws_tx: None,
@@ -1437,6 +1446,22 @@ impl Net {
     /// Advance the state machine: fire queued commands, pump HTTP + WS.
     pub fn poll(&self) {
         self.0.borrow_mut().step();
+    }
+
+    pub fn try_guild(&self) -> Option<GuildEvent> {
+        self.0.borrow().guild.1.try_recv().ok()
+    }
+
+    pub fn fetch_guilds(&self) {
+        self.0.borrow().fetch_guilds();
+    }
+
+    pub fn found_guild(&self, name: String, tag: String) {
+        self.0.borrow().guild_post("/v1/guilds", &meld_proto::guilds::Found { name, tag });
+    }
+
+    pub fn act_on_guild(&self, guild: String, act: meld_proto::guilds::Act) {
+        self.0.borrow().guild_post(&format!("/v1/guilds/{guild}/act"), &act);
     }
 
     pub fn try_chat(&self) -> Option<ChatEvent> {
@@ -1726,6 +1751,30 @@ impl Inner {
                 }
             }
             let _ = tx.send((names, classes));
+        });
+    }
+
+    fn fetch_guilds(&self) {
+        if !self.session_token.is_empty() {
+            spawn_guilds_fetch(self.base.clone(), self.session_token.clone(), self.guild.0.clone());
+        }
+    }
+
+    /// Who is in what comes back as `guild.state`; only the register is read again.
+    fn guild_post(&self, path: &str, body: &impl serde::Serialize) {
+        if self.session_token.is_empty() {
+            return;
+        }
+        let (base, token, tx) = (self.base.clone(), self.session_token.clone(), self.guild.0.clone());
+        let mut req = ehttp::Request::post(format!("{base}{path}"), serde_json::to_vec(body).unwrap_or_default());
+        req.headers.insert("Authorization", format!("Bearer {token}"));
+        req.headers.insert("Content-Type", "application/json");
+        ehttp::fetch(req, move |res| {
+            if !res.as_ref().is_ok_and(|r| r.ok) {
+                let why = reply_json(&res).and_then(|v| v["error"]["message"].as_str().map(str::to_string));
+                let _ = tx.send(GuildEvent::Refused(why.unwrap_or_else(|| "The Charterhouse did not answer.".into())));
+            }
+            spawn_guilds_fetch(base, token, tx);
         });
     }
 
@@ -3561,6 +3610,11 @@ impl Inner {
             "lobby.closed" => self.out.push_back(ServerMsg::LobbyClosed {
                 kicked: raw.payload["kicked"].as_bool().unwrap_or(false),
             }),
+            "guild.state" => {
+                if let Ok(s) = serde_json::from_value::<wg::State>(raw.payload) {
+                    let _ = self.guild.0.send(GuildEvent::Standing(s));
+                }
+            }
             "chat.line" => {
                 if let Ok(line) = serde_json::from_value::<wc::Line>(raw.payload) {
                     self.chat.push_back(ChatEvent::Line(line));
@@ -4235,6 +4289,16 @@ pub fn repair_line(v: &Value) -> String {
         v["restored"].as_i64().unwrap_or(0),
         v["spent_chits"].as_i64().unwrap_or(0)
     )
+}
+
+fn spawn_guilds_fetch(base: String, token: String, tx: mpsc::Sender<GuildEvent>) {
+    let mut req = ehttp::Request::get(format!("{base}/v1/guilds"));
+    req.headers.insert("Authorization", format!("Bearer {token}"));
+    ehttp::fetch(req, move |res| {
+        if let Some(r) = reply_json(&res).and_then(|v| serde_json::from_value(v).ok()) {
+            let _ = tx.send(GuildEvent::Registry(r));
+        }
+    });
 }
 
 fn reply_json(res: &Result<ehttp::Response, String>) -> Option<Value> {

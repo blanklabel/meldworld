@@ -692,6 +692,32 @@ impl Town {
         self.block(v(-3.6, 0.0, -5.5), v(3.6, 0.0, 0.4));
     }
 
+    /// The Charterhouse: a hall with its guilds' colours either side of the door.
+    fn charterhouse(&mut self) {
+        let v = Vec3::new;
+        self.house(&House {
+            w: 5.0,
+            d: 5.0,
+            floors: 1,
+            roof: Slate,
+            along: false,
+            rise: 2.9,
+            door: Some(0.0),
+            shop: false,
+            chimney: false,
+            seed: 4127,
+        });
+        for (x, banner) in [(-1.7, BannerRed), (1.7, BannerTeal)] {
+            self.picture(v(x - 0.5, 0.75, 0.4), RIGHT, UP * 2.0, banner);
+            self.bar(v(x - 0.62, 2.78, 0.4), v(x + 0.62, 2.78, 0.4), 0.12, Brass);
+        }
+        self.picture(v(-0.9, 3.55, 0.45), RIGHT * 1.8, UP * 0.9, Laurel);
+        for x in [-0.95, 0.95] {
+            self.lantern(v(x, 1.9, 0.4), 0.3);
+        }
+        self.glow(v(0.0, 2.2, 2.0), AMBER, 1.1, 9.0);
+    }
+
     fn wall_of_names(&mut self) {
         let v = Vec3::new;
         self.slab(v(-3.4, 0.0, -1.5), v(3.4, 0.3, 0.9), Coping, Coping, 0.95);
@@ -869,7 +895,6 @@ impl Town {
             (-8.2, 5.4, 2, Slate, false),
             (-2.4, 5.4, 3, Slate, true),
             (3.4, 5.2, 2, Clay, false),
-            (9.0, 5.0, 2, Slate, true),
         ] {
             row(self, -21.4, z, 90.0, h(w, floors, roof, along, None, z < 0.0));
         }
@@ -935,6 +960,7 @@ pub(crate) fn plan() -> Town {
     t.placed(18.0, 5.6, -90.0, |t| t.stall(AwningRed, 37));
     t.placed(15.4, 3.2, 0.0, |t| t.glow(Vec3::new(0.0, 2.6, 1.6), AMBER, 1.9, 13.0));
     t.placed(-15.4, 2.0, 0.0, Town::forge);
+    t.placed(-18.8, 9.0, 0.0, Town::charterhouse);
     t.placed(-14.2, 14.6, 0.0, Town::underfold);
     t.placed(14.2, 13.0, 0.0, Town::sunken_garden);
     for (x, z, lean) in [(-5.2, 6.2, 1.0), (5.2, 6.2, -1.0), (-5.2, -5.4, 1.0), (5.2, -5.4, -1.0), (-3.4, -14.0, 1.0), (3.4, -14.0, -1.0), (-3.9, -24.5, 1.0), (3.9, -24.5, -1.0), (11.0, -8.2, 1.0)] {
