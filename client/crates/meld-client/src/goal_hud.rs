@@ -687,8 +687,8 @@ pub(crate) fn render_party_strip(
                                 ..default()
                             })
                             .with_children(|row| {
-                                for (glyph, color, _) in &ails {
-                                    row.spawn(glass::text(*glyph, 14.0, *color));
+                                for (kind, _) in &ails {
+                                    row.spawn(crate::icons::badge(kind, crate::icons::BADGE));
                                 }
                                 row.spawn(glass::text(h.condition_label(), 13.0, glass::WARN));
                             });

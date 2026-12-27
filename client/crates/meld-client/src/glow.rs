@@ -22,13 +22,15 @@ pub struct Glow {
 const FIRE: [f32; 3] = [1.0, 0.42, 0.12];
 const ARC: [f32; 3] = [0.45, 0.80, 1.0];
 
-/// By the start of the art's name, so a kind's leader and its variants share its row. A kind
+/// The first row that is the start of the art's name, so a kind's leader and its variants share its row. A kind
 /// that is not here has nothing in it that burns, and stays dark until a lamp finds it.
 pub const GLOWS: &[(&str, Glow)] = &[
+    ("cinder_imp_pack_leader", Glow { hue: (166.0, 262.0), least_sat: 0.60, least_val: 0.80, heat: 2.6, throws: Some((ARC, 60_000.0)) }),
     ("cinder_imp", Glow { hue: (5.0, 58.0), least_sat: 0.72, least_val: 0.80, heat: 2.6, throws: Some((FIRE, 60_000.0)) }),
     ("ember_wisp", Glow { hue: (5.0, 58.0), least_sat: 0.70, least_val: 0.82, heat: 3.0, throws: Some((FIRE, 80_000.0)) }),
     ("magma_golem", Glow { hue: (5.0, 50.0), least_sat: 0.60, least_val: 0.66, heat: 2.6, throws: Some((FIRE, 50_000.0)) }),
     ("tinder_wolf", Glow { hue: (8.0, 60.0), least_sat: 0.55, least_val: 0.60, heat: 3.0, throws: None }),
+    ("arc_phantom_violet", Glow { hue: (230.0, 290.0), least_sat: 0.20, least_val: 0.72, heat: 2.4, throws: Some(([0.70, 0.45, 1.0], 60_000.0)) }),
     ("arc_phantom", Glow { hue: (170.0, 225.0), least_sat: 0.20, least_val: 0.72, heat: 2.4, throws: Some((ARC, 60_000.0)) }),
     ("cog_sentry", Glow { hue: (25.0, 60.0), least_sat: 0.50, least_val: 0.60, heat: 2.2, throws: None }),
     ("rail_hound", Glow { hue: (345.0, 5.0), least_sat: 0.80, least_val: 0.60, heat: 3.0, throws: None }),

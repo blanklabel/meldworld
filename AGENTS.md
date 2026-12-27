@@ -1382,15 +1382,26 @@ normalised. Generate at `size: 96`, then `client/scripts/pad_sprites.py` to 184 
 instead is the same too-big result at double the detail, which then clashes with the
 chunkier pixels beside it. See [`docs/asset-pipeline.md`](docs/asset-pipeline.md).
 
-**A CREATURE IS TWO CHARACTERS, AND ITS WALK TURNS WHILE ITS ATTACK DOES NOT.** A pack's
-leader and its runts are the same species at 1.7x and 0.45x HP; scaling one sprite only
-ever made a bigger or smaller copy of the same animal, so `<kind>` and `<kind>_minion`
-are separate art (`CREATURE_CHARS`, falling back to the species when a runt has none).
-The WALK is drawn eight ways because the overworld shows a creature from every angle; the
-ATTACK is drawn once, facing south, because it is only ever seen in the arena and the
-arena faces the party (`hd2d::load_creature_clips`). Which one a spawn uses comes off
-`encounter_class` on the overworld and the `pack:minion` status in battle — both were
-already on the wire and neither was being drawn.
+**A KIND IS SEVERAL LOOKS, AND EACH ANIMAL KEEPS ITS OWN** (`DG-88`,
+`world_render::creature_art_key`). Every set in `assets/creatures` that starts with a kind's name is
+one of its looks. A body is dealt one by its id on the map, with a size and shade of its own
+(`individual`), and the fight is told that id (`seen:<id>`), so what you walk up to is what you
+fight. `_pack_leader` sets are for leaders, and young ones (`YOUNG`) are only ever minions. A kind
+needs two ordinary looks or more, and a test refuses the same picture twice:
+`client/scripts/make_creature_coats.py` recolors a set into another look. Sets nobody is wearing are
+let go (`CREATURE_SETS_KEPT`), because all of them together are over a gigabyte.
+
+The WALK is drawn eight ways because the overworld shows a creature from every angle; the ATTACK is
+drawn once, facing south, because the arena faces the party (`hd2d::load_creature_clips`).
+`client/scripts/redraw_sprites.py` holds the corrections made to art PixelLab got wrong.
+
+**A BODY THAT IS NOT WALKING OR STRIKING IS POSED FROM ITS ONE STANDING PICTURE** (`DG-88`,
+[`poses.rs`](client/crates/meld-client/src/poses.rs)). Breathing, flinching and slumping take whole
+rows of pixels out of it, so the feet stay put and nothing is resampled; `CharSprite::stance` says
+which. Never scale a body's quad to make it breathe: the ring, the badges and the turn bar follow it.
+A new sprite set can come with a grey ground shadow painted in, under the one the game casts:
+`client/scripts/drop_painted_shadows.py` takes it out. The conditions over a fighter's head are cells
+on the item sheet (`ail_*`), and a new one needs its own.
 
 **THE MENUS ARE TIMBER, BRASS AND PARCHMENT, AND THINGS ARE PICTURES FIRST** (`DG-71`). Every
 surface is a nine-slice picture drawn by `client/scripts/make_menu_art.py` (`glass::Skin`), and
