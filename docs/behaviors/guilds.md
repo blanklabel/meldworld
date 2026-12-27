@@ -59,6 +59,8 @@ room, and nothing that helps in a fight.
   storage.
 - **The guild's page shows what each member has earned it.** Somebody who leaves takes nothing away
   from the guild, and starts from nothing if they come back.
+- **The Vanguard Wall ranks guilds by what they earned this season**
+  ([endgame-seasons.md](endgame-seasons.md#guilds-this-season-soc-7)).
 - **Members online are told** when the guild goes up a level. All guilds are listed with the most
   renowned first.
 

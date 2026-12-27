@@ -53,6 +53,17 @@ Each delve has two boards a season, one entry per player on each:
 
 A season's rows are kept under its number. Nothing serves a past season's delve boards yet.
 
+## Guilds this season (SOC-7)
+
+The Vanguard Wall also ranks guilds, by the renown (`guilds.md`, "Levels") their members earned
+this season.
+
+- **Every guild starts a season from nothing.** Its level still counts everything it ever earned.
+- **A tie goes to whoever got there first.**
+- **What a member earned stays with the guild** when they leave.
+- **The reader's own guild is shown wherever it stands,** on the page or not.
+- **A guild that ends is off the wall,** and those below it move up.
+
 ---
 
 ## The Infinite Zone (d > 5000)

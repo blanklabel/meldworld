@@ -498,7 +498,7 @@ async fn run_db_writer(
             }
             DbWrite::Renown(pid, renown) => {
                 if let Ok(uid) = Uuid::parse_str(&pid) {
-                    match db.earn_renown(uid, renown).await {
+                    match db.earn_renown(uid, meld_db::current_season(), renown).await {
                         Ok(true) => guild_dirty.mark(&uid),
                         Ok(false) => {}
                         Err(e) => tracing::error!("guild renown failed for {pid}: {e}"),

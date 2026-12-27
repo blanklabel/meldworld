@@ -1642,6 +1642,7 @@ mod tests {
                     deepest: DelveStandings { entries, you: None },
                     fastest: DelveStandings { entries: Vec::new(), you: None },
                 }],
+                guilds: Default::default(),
             }),
             ..Default::default()
         };

@@ -95,11 +95,13 @@ pub(crate) fn draw(
 }
 
 fn keeper_side(side: &mut ChildSpawnerCommands, view: &CounterView, wa: Option<&WorldAssets>) {
+    // A long column of tabs would push Leave off the foot of a small window.
+    let face = if view.nav.len() > 6 { 72.0 } else { 120.0 };
     side.spawn((
         Node { width: Val::Percent(100.0), justify_content: JustifyContent::Center, margin: UiRect::top(Val::Px(18.0)), flex_shrink: 0.0, ..default() },
     ))
     .with_children(|p| {
-        p.spawn(glass::niche(136.0, false)).with_children(|n| Art::Npc(view.keeper).draw(n, wa, 120.0));
+        p.spawn(glass::niche(face + 16.0, false)).with_children(|n| Art::Npc(view.keeper).draw(n, wa, face));
     });
     if let Some(chits) = view.purse {
         side.spawn(Node { justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() }).with_children(|p| {

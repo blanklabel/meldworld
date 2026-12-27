@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Utc};
 use meld_proto::flags::Flag;
-use meld_proto::guilds::{is_valid_name, is_valid_tag, tidy_name, Act, Joining, Ladder, Listing, Rank, Right, MOTTO_MAX};
+use meld_proto::guilds::{Act, Joining, Ladder, Listing, MOTTO_MAX, Rank, Right, Standing, Standings, is_valid_name, is_valid_tag, tidy_name};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -272,6 +272,13 @@ impl Db {
                 PRIMARY KEY (guild_id, player_id)
             )",
             "CREATE INDEX IF NOT EXISTS guild_asks_player ON guild_asks (player_id)",
+            "CREATE TABLE IF NOT EXISTS guild_seasons (
+                season     INTEGER NOT NULL,
+                guild_id   UUID NOT NULL REFERENCES guilds(guild_id) ON DELETE CASCADE,
+                renown     BIGINT NOT NULL,
+                reached_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                PRIMARY KEY (season, guild_id)
+            )",
         ] {
             sqlx::query(q).execute(pool).await?;
         }
@@ -432,8 +439,9 @@ impl Db {
         }
     }
 
-    /// Add what `player` has earned to the guild they are in. `false` if they are in none.
-    pub async fn earn_renown(&self, player: Uuid, renown: i64) -> Result<bool, DbError> {
+    /// Add what `player` has earned to the guild they are in, for good and for `season`. `false`
+    /// if they are in none.
+    pub async fn earn_renown(&self, player: Uuid, season: i32, renown: i64) -> Result<bool, DbError> {
         match &self.backend {
             Backend::Pg(pool) => {
                 let mut tx = pool.begin().await?;
@@ -457,15 +465,27 @@ impl Db {
                 if theirs.rows_affected() == 0 {
                     return Ok(false);
                 }
+                sqlx::query(
+                    "INSERT INTO guild_seasons (season, guild_id, renown) VALUES ($1, $2, $3)
+                     ON CONFLICT (season, guild_id) DO UPDATE
+                       SET renown = guild_seasons.renown + $3, reached_at = now()",
+                )
+                .bind(season)
+                .bind(guild)
+                .bind(renown)
+                .execute(&mut *tx)
+                .await?;
                 tx.commit().await?;
                 Ok(true)
             }
             Backend::Mem(m) => {
-                let mut m = m.lock().unwrap();
+                let m = &mut *m.lock().unwrap();
                 for g in m.guilds.values_mut() {
                     if let Some(p) = g.members.iter_mut().find(|p| p.player_id == player) {
                         p.renown += renown;
                         g.renown += renown;
+                        let earned = m.guild_seasons.entry((season, g.id)).or_insert((0, Utc::now()));
+                        *earned = (earned.0 + renown, Utc::now());
                         return Ok(true);
                     }
                 }
@@ -528,22 +548,7 @@ impl Db {
                 .bind(LISTED as i64)
                 .fetch_all(pool)
                 .await?;
-                Ok(rows
-                    .iter()
-                    .map(|r| (r, ladder.at(r.get("renown"))))
-                    .map(|(r, growth)| Listing {
-                        id: r.get::<Uuid, _>("guild_id").to_string(),
-                        name: r.get("name"),
-                        tag: r.get("tag"),
-                        flag: kept_flag(r.get("guild_id"), r.get("flag")),
-                        motto: r.get("motto"),
-                        joining: Joining::from_key(r.get("joining")).unwrap_or_default(),
-                        members: r.get::<i64, _>("members") as usize,
-                        max_members: growth.max_members,
-                        level: growth.level,
-                        leader: r.get::<Option<String>, _>("leader").unwrap_or_default(),
-                    })
-                    .collect())
+                Ok(rows.iter().map(|r| listed(r, ladder)).collect())
             }
             Backend::Mem(m) => {
                 let m = m.lock().unwrap();
@@ -552,6 +557,65 @@ impl Db {
                 Ok(all.into_iter().take(LISTED).map(|g| g.listing(ladder)).collect())
             }
         }
+    }
+
+    /// A season's guilds by what their members earned in it, whoever got there first ahead on a
+    /// tie, and where the guild `player` is in stands however far down.
+    pub async fn guild_board(
+        &self,
+        season: i32,
+        limit: i64,
+        player: Option<Uuid>,
+        ladder: &Ladder,
+    ) -> Result<Standings, DbError> {
+        let all: Vec<(Standing, bool)> = match &self.backend {
+            Backend::Pg(pool) => sqlx::query(
+                "SELECT g.guild_id, g.name, g.tag, g.flag, g.motto, g.joining, g.renown, count(*) AS members,
+                        max(p.username) FILTER (WHERE m.rank = 'leader') AS leader,
+                        s.place, s.earned, coalesce(bool_or(m.player_id = $3), false) AS yours
+                 FROM (SELECT guild_id, renown AS earned,
+                              row_number() OVER (ORDER BY renown DESC, reached_at, guild_id) AS place
+                       FROM guild_seasons WHERE season = $1) s
+                 JOIN guilds g ON g.guild_id = s.guild_id
+                 JOIN guild_members m ON m.guild_id = g.guild_id
+                 JOIN players p ON p.player_id = m.player_id
+                 WHERE s.place <= $2 OR g.guild_id = (SELECT guild_id FROM guild_members WHERE player_id = $3)
+                 GROUP BY g.guild_id, s.place, s.earned
+                 ORDER BY s.place",
+            )
+            .bind(season)
+            .bind(limit)
+            .bind(player)
+            .fetch_all(pool)
+            .await?
+            .iter()
+            .map(|r| {
+                let stands = Standing { rank: r.get("place"), renown: r.get("earned"), guild: listed(r, ladder) };
+                (stands, r.get("yours"))
+            })
+            .collect(),
+            Backend::Mem(m) => {
+                let m = m.lock().unwrap();
+                let mut rows: Vec<_> = m
+                    .guild_seasons
+                    .iter()
+                    .filter(|((s, _), _)| *s == season)
+                    .filter_map(|((_, id), (earned, at))| Some((*earned, *at, m.guilds.get(id)?)))
+                    .collect();
+                rows.sort_by_key(|(earned, at, g)| (std::cmp::Reverse(*earned), *at, g.id));
+                rows.into_iter()
+                    .zip(1..)
+                    .map(|((renown, _, g), rank)| {
+                        let yours = player.is_some_and(|p| g.member(p).is_some());
+                        (Standing { rank, renown, guild: g.listing(ladder) }, yours)
+                    })
+                    .collect()
+            }
+        };
+        Ok(Standings {
+            yours: all.iter().find(|(_, yours)| *yours).map(|(s, _)| s.clone()),
+            entries: all.into_iter().map(|(s, _)| s).filter(|s| s.rank <= limit).collect(),
+        })
     }
 
     /// Whoever goes by `username`: exactly, or whatever its case if only one does.
@@ -582,6 +646,22 @@ const ELSEWHERE: &str = "They have joined another guild.";
 
 fn kept_flag(guild: Uuid, code: &str) -> Flag {
     Flag::from_code(code).unwrap_or_else(|| Flag::of(guild.as_u128()))
+}
+
+fn listed(r: &sqlx::postgres::PgRow, ladder: &Ladder) -> Listing {
+    let growth = ladder.at(r.get("renown"));
+    Listing {
+        id: r.get::<Uuid, _>("guild_id").to_string(),
+        name: r.get("name"),
+        tag: r.get("tag"),
+        flag: kept_flag(r.get("guild_id"), r.get("flag")),
+        motto: r.get("motto"),
+        joining: Joining::from_key(r.get("joining")).unwrap_or_default(),
+        members: r.get::<i64, _>("members") as usize,
+        max_members: growth.max_members,
+        level: growth.level,
+        leader: r.get::<Option<String>, _>("leader").unwrap_or_default(),
+    }
 }
 
 fn own_ask(g: &Guild, player: Uuid) -> Option<(Guild, Ask)> {

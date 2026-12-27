@@ -2982,6 +2982,8 @@ pub(crate) struct VanguardBoardData {
     pub delves: Option<meld_proto::http::DelveBoardsResponse>,
     /// Which delve board is up: `delve * 2`, plus one for fastest clear.
     pub tab: usize,
+    /// The season's guilds are up instead.
+    pub guilds: bool,
 }
 
 #[derive(Resource, Default)]
