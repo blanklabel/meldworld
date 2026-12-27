@@ -230,7 +230,7 @@ No new messages. Tokens ride `statuses`:
   | Nestiph's spores | Out of focus, with spores falling | |
   | Slake's table | Drapes down both sides, drawn in as he waits | |
   | Slake's chair | Dark but for the one it is for | |
-  | The All-Father's slimes | Warm and wet at the edges, tighter with each that is home | They close over it |
+  | The All-Father's slimes | Dim and green while they are out; violet and closing in when he calls them all | They close over it |
   | Ometus's moment | Nearly grey, and doubled by a moment ago | |
 
   - It changes the scene and never the state of the fight. It is drawn after the solid things and

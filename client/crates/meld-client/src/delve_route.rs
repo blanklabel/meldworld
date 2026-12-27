@@ -25,6 +25,8 @@ pub(crate) struct Route {
     seen: HashSet<Cell>,
     read: u64,
     heading: Option<Vec2>,
+    /// The floor the slime was met on: its crack leads down, and the one below leads back.
+    met_on: Option<u32>,
 }
 
 fn near(a: Cell, b: Cell, by: i32) -> bool {
@@ -71,7 +73,7 @@ impl Route {
         let fog = world.fog.as_ref().filter(|f| f.floor == floor)?;
         let at = (me.x.floor() as i32, me.y.floor() as i32);
         if self.floor != Some(floor) {
-            *self = Route { floor: Some(floor), read: self.read, ..default() };
+            *self = Route { floor: Some(floor), read: self.read, met_on: self.met_on, ..default() };
         }
         self.seen.extend(
             (fog.y0..fog.y0 + fog.h)
@@ -83,7 +85,6 @@ impl Route {
         let way_down = format!("dstair-{floor}-stair-{floor}");
         let (mut stairs, mut packs) = (HashSet::new(), Vec::new());
         let follow = crate::flags::follow_flag();
-        let ahead = world.entities.values().any(|e| e.boss.as_deref() == Some(HIDDEN));
         let mut stray = None;
         for (id, e) in &world.entities {
             let cell = (e.x.floor() as i32, e.y.floor() as i32);
@@ -102,7 +103,7 @@ impl Route {
                 EntityKind::Monster if follow && e.boss.as_deref() == Some(HIDDEN) => {
                     stairs.insert(cell);
                 }
-                EntityKind::Crack if follow && !ahead => {
+                EntityKind::Crack if follow && self.met_on == Some(floor) => {
                     stairs.insert(cell);
                 }
                 EntityKind::Monster => packs.push(cell),
@@ -110,6 +111,7 @@ impl Route {
             }
         }
         if let Some(cell) = stray {
+            self.met_on = Some(floor);
             // It goes nowhere while somebody is in its way.
             if near(cell, at, 2) {
                 let open = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c) && c != cell;
