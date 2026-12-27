@@ -16,6 +16,7 @@ use meld_client::hd2d::{self, CharSprite};
 use meld_client::net::{ClientCmd, CombatantView, HitEffect, Net};
 use meld_client::poses::Stance;
 
+use crate::stature::{self, ArtSpan, Reach};
 use super::*;
 
 // ---------------------------------------------------------------- battle ---
@@ -630,6 +631,8 @@ pub(crate) fn spawn_enemy_actor(
     let boss_frames = boss_key.and_then(|k| wa.boss_frames(k));
     let h = if boss_frames.is_some() { h * 1.5 } else { h };
     let summoned = crate::boss_words::summoned_look(wa, &c.name);
+    let made = (c.name == crate::boss_words::COGWRIGHT).then_some("cogwright");
+    let span = boss_key.or(made).map_or_else(ArtSpan::default, stature::span_of);
     let h = h * summoned.as_ref().map_or(1.0, |s| s.2);
     // An ordinary creature with an installed sprite set is animated here too, and a
     // pack's LEADER draws from its own art rather than being a scaled-up copy of the
@@ -660,16 +663,17 @@ pub(crate) fn spawn_enemy_actor(
     );
     let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
     let base_tint = one.map_or(base_tint, |o| o.dye(base_tint));
-    // The gem hovers just above the sprite's HEAD — `hd2d::sprite_head_y`, not `h`, because a
+    // The gem hovers just above the sprite's HEAD — `ArtSpan::head_y`, not `h`, because a
     // billboard's quad runs a quarter of its own height past the art at each end. At `h` the
     // marker over a boss floated a whole creature above the creature.
-    let marker_y = hd2d::sprite_head_y(h) + 0.35;
+    let marker_y = span.head_y(h) + 0.35;
     let mut root_cmds = commands.spawn((
         // Enemies never carry a `class:` status, and never swap sprite sets
         // mid-fight — this stays empty so the set-plus-class diff in
         // `sync_battle_actors` never mistakes an unrelated status change on the
         // SAME enemy for a reason to respawn the whole arena.
         BattleActor { id: c.id.clone(), class: String::new(), dying: false },
+        Reach::of(span, h),
         Transform::from_translation(root),
         Visibility::default(),
     ));
@@ -697,7 +701,7 @@ pub(crate) fn spawn_enemy_actor(
                 // clear of the ground. At h=2.5 that is 0.64 world units of daylight under
                 // a boar standing next to its own contact shadow.
                 //
-                // `grounded_sprite_y` is the same rule the OVERWORLD already came to, and
+                // `ArtSpan::centre` is the same rule the OVERWORLD already came to, and
                 // its own note records this exact report — "the piggy is flying through the
                 // air" — for creatures out in the world. The battle arena simply never came
                 // through it: heroes escape because `place_billboards` rewrites
@@ -705,8 +709,9 @@ pub(crate) fn spawn_enemy_actor(
                 // carries no such marker, so it keeps whatever it was spawned with. One
                 // rule, two call sites, and the second one was wrong — the same shape as
                 // the wall-collision line and the O(n^2) damage pass before it.
-                Transform::from_xyz(0.0, hd2d::grounded_sprite_y(h / hd2d::SPRITE_QUAD_HEIGHT), 0.0)
+                Transform::from_xyz(0.0, span.centre(h), 0.0)
                     .with_scale(Vec3::splat(h / hd2d::SPRITE_QUAD_HEIGHT)),
+                span,
                 hd2d::Billboard,
             ));
             if let Some(light) = crate::living_light::body_light(frames.glow, crate::living_light::phase_of(&c.id), h * 0.5) {
@@ -1166,10 +1171,10 @@ pub(crate) fn highlight_target(
 /// Pixels a gem takes up below the point it hangs from the turn bar by.
 const GEM_ROOM: f32 = 46.0;
 
-/// How high a gem hangs, and how far in front of its body: over the head, unless the turn bar
-/// is in the way.
+/// How high a gem hangs, and how far in front of its body: over the head, or before the body and
+/// clear of the face when the turn bar is in the way.
 fn hang_below(over_head: f32, clear: impl Fn(f32) -> bool) -> (f32, f32) {
-    let mut y = over_head;
+    let mut y = if clear(over_head) { over_head } else { (over_head * 0.5).max(1.2) };
     while y > 1.2 && !clear(y) {
         y -= 0.15;
     }
@@ -1673,7 +1678,7 @@ pub(crate) fn battle_zoom_input(
     }
 }
 
-fn battle_view(dist: f32, aim: f32) -> Transform {
+pub(crate) fn battle_view(dist: f32, aim: f32) -> Transform {
     Transform::from_translation(Vec3::new(0.0, 9.4, 12.1) * dist).looking_at(Vec3::new(0.0, 0.9, aim), Vec3::Y)
 }
 
@@ -1693,6 +1698,8 @@ pub(crate) fn battle_camera(
     feel: Res<BattleFeel>,
     fx: Res<crate::battle_fx::BattleFx>,
     unrest: Res<floor_fall::Unrest>,
+    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    bodies: Query<(&Transform, &Reach), Without<Camera3d>>,
     mut cam_q: Query<
         (
             &mut Transform,
@@ -1705,8 +1712,13 @@ pub(crate) fn battle_camera(
     >,
 ) {
     let stage = stage_of(&battle, bcam.caught);
-    let at = ease_framing(bcam.at, Vec2::new(stage.camera, stage.aim), time.delta_secs());
-    bcam.at = Some(at);
+    let tops: Vec<Vec3> = bodies.iter().map(|(t, r)| t.translation + Vec3::Y * r.0).collect();
+    let bar = window.single().map_or(0.0, |w| crate::turn_order::bar_bottom(&battle) / w.height().max(1.0));
+    let want = Vec2::new(stage.camera, stage.aim);
+    let want = stature::make_room(want, stage.south + stage.behind, &tops, bar, look.fov.to_radians());
+    let at = ease_framing(bcam.at, want, time.delta_secs());
+    // Until the creatures are standing there is nothing to glide from.
+    bcam.at = (!tops.is_empty()).then_some(at);
     let dist = at.x * bcam.zoom;
     if let Ok((mut t, mut proj, bloom, dof, fog)) = cam_q.single_mut() {
         // Scale the base offset outward to pull back (and up) proportionally, so more
@@ -4266,7 +4278,7 @@ mod pack_tests {
             // Its centre comes from the shared helper, in the same Transform expression.
             let near = src.lines().skip(n.saturating_sub(2)).take(3).collect::<String>();
             assert!(
-                near.contains("grounded_sprite_y"),
+                near.contains("grounded_sprite_y") || near.contains("span.centre(h)"),
                 "line {} scales a billboard to its own height without grounding it through \
                  `hd2d::grounded_sprite_y` — that is the arithmetic that had every creature \
                  floating over its own shadow:\n  {}",
@@ -4337,7 +4349,8 @@ mod pack_tests {
     fn a_gem_and_a_shout_keep_clear_of_the_turn_bar() {
         assert_eq!(hang_below(2.0, |_| true), (2.0, 0.0));
         let (y, forward) = hang_below(4.0, |y| y < 2.5);
-        assert!((2.2..2.5).contains(&y) && forward > 0.0);
+        assert!(y == 2.0 && forward > 0.0, "over its face");
+        assert!(hang_below(4.0, |y| y < 1.5).0 < 1.5);
         let size = Vec2::new(120.0, 30.0);
         let free = shout_at(Vec2::new(400.0, 300.0), size, 90.0, 900.0, &[]);
         assert_eq!(free, Vec2::new(340.0, 266.0), "over the head");

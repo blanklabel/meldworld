@@ -43,6 +43,7 @@ mod boss_glyphs; // generated: the boss words' letter widths
 mod ability_scene;
 mod boss_moves;
 mod boss_scene;
+mod stature;
 mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked
