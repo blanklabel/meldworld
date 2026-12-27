@@ -118,7 +118,8 @@ struct Cell {
     set: BTreeMap<String, String>,
     /// Levers in the delve's own file: `xp_percent@3`, `attack@9` (`attack_percent`),
     /// `levels_lo@2`, `chests@1`, `spawn@4` (each group's count times this), each by depth,
-    /// or `@*` for all. `boss_hp@rustfang` is by boss.
+    /// or `@*` for all. `boss_hp@rustfang`, `boss_attack@` and
+    /// `boss_armor@` are by boss.
     content: BTreeMap<String, f64>,
     /// Every boss already dead, to see what the curve is without them.
     no_bosses: bool,
@@ -246,11 +247,11 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
             }
             continue;
         }
-        if what == "boss_attack" {
+        if what == "boss_attack" || what == "boss_armor" {
             for o in def.objects.values_mut() {
-                if let ObjectKind::Boss { sprite, attack_percent, .. } = o {
+                if let ObjectKind::Boss { sprite, attack_percent, armor_percent, .. } = o {
                     if sprite == at {
-                        *attack_percent = Some(*by as u32);
+                        *(if what == "boss_attack" { attack_percent } else { armor_percent }) = Some(*by as u32);
                     }
                 }
             }

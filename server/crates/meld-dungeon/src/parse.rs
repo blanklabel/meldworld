@@ -286,6 +286,8 @@ struct RawBoss {
     #[serde(default)]
     attack_percent: Option<u32>,
     #[serde(default)]
+    armor_percent: Option<u32>,
+    #[serde(default)]
     wasting: bool,
     #[serde(default)]
     unbeatable: bool,
@@ -415,6 +417,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                 on_enter_spawn: b.on_enter_spawn,
                 hp_percent: b.hp_percent,
                 attack_percent: b.attack_percent,
+                armor_percent: b.armor_percent,
                 wasting: b.wasting,
                 unbeatable: b.unbeatable,
             },

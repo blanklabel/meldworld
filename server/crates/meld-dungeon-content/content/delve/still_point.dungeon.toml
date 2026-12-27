@@ -322,5 +322,6 @@ attack_percent = 130
 [boss.B4]
 sprite = "ometus"
 on_enter_spawn = true
-hp_percent = 95
-attack_percent = 200
+hp_percent = 80
+attack_percent = 220
+armor_percent = 25
