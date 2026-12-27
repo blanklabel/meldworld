@@ -1421,7 +1421,8 @@ earned as an unlock, kept on the account, and picked on the menu's **Look** page
 ([`wardrobe.rs`](client/crates/meld-client/src/wardrobe.rs)). A style only changes how things look:
 red strikes, blue is a skill, green mends and health's own colours stay the same in all of them, and
 only the player's own heroes wear it. A new one is a row in `STYLES` with its unlock, a folder of
-frames and five order icons drawn in `client/scripts/menu_looks.py`, a line in `glass::STYLE_ART`, and
+frames and five order icons drawn in `client/scripts/menu_looks.py` (a major boss's in
+`menu_boss_looks.py`), a line in `glass::STYLE_ART`, and
 its patterns in `ring_styles.wesl`, which knows a style by its place in `STYLES`. `MELD_STYLE=<style>`
 puts it on without a server; `MELD_PURSE` earns them all.
 

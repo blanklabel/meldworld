@@ -121,6 +121,7 @@ fn how(s: &StyleDef) -> &'static str {
     match s.unlock.and_then(unlock).map(|u| u.trigger) {
         Some(Trigger::BossBeatenIn { .. }) => "Beat a boss there",
         Some(Trigger::FloorBeatenIn { .. }) => "Beat that floor",
+        Some(Trigger::BossBeaten { .. }) => "Beat that boss",
         _ => "",
     }
 }

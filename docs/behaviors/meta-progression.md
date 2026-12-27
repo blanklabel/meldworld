@@ -100,10 +100,11 @@ How a player's own interface looks: the menus, the order wheel, the rings at the
 the wheel's icons (`meld_proto::styles`).
 
 - Each of the four is chosen apart, on the **Look** page of the player menu, and changes at once.
-- A look is an account unlock: earned once, never lost, and it gives no power. Each is named for a
+- A look is an account unlock: earned once, never lost, and it gives no power. Most are named for a
   kind of delve floor (`meld_proto::looks`) and is earned there: by beating a boss on a floor built
   that way, or, for the kinds no boss lives in (Buried Tomb, Ice Cave, Machine Works, Velvet Hall), by beating the floor, which
-  is meeting its goal and taking its way on.
+  is meeting its goal and taking its way on. The other four are the major bosses' own (Termina, Nestiph,
+  Slake, Ometus), and each is earned by beating that boss in the Still Point.
 - The Look page lists looks not yet earned and says how to earn them. It is the one menu page that does.
 - The choice is kept on the account. The server refuses one that has not been earned.
 - Nobody else sees it: each player's client draws it, on their own heroes only.
