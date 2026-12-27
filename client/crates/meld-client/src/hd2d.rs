@@ -802,16 +802,17 @@ pub fn load_character(
 /// `<base>/animations/<name>/<dir>/frame_NNN.png`, `frames` long). The clip named
 /// `walk` also fills the locomotion `walk` field; the rest ride [`CharacterFrames::clips`]
 /// for battle attack/special playback. This is the PixelLab layout (one folder per
-/// class, one subfolder per v3 animation clip).
+/// class, one subfolder per v3 animation clip). A clip that is not `all_round` is loaded for a
+/// hero seen from behind and is empty for every other side.
 pub fn load_character_clips(
     assets: &AssetServer,
     base: &str,
-    clips: &[(&str, usize)],
+    clips: &[(&str, usize, bool)],
 ) -> CharacterFrames {
     let idle = std::array::from_fn(|i| assets.load(format!("{base}/rotations/{}.png", DIRS[i])));
-    let load_clip = |name: &str, frames: usize| -> [Vec<Handle<Image>>; 8] {
+    let load_clip = |name: &str, frames: usize, all_round: bool| -> [Vec<Handle<Image>>; 8] {
         std::array::from_fn(|i| {
-            (0..frames)
+            (0..if all_round || DIRS[i] == "north" { frames } else { 0 })
                 .map(|f| {
                     assets.load(format!("{base}/animations/{name}/{}/frame_{f:03}.png", DIRS[i]))
                 })
@@ -820,8 +821,8 @@ pub fn load_character_clips(
     };
     let mut map = std::collections::HashMap::new();
     let mut walk: [Vec<Handle<Image>>; 8] = std::array::from_fn(|_| Vec::new());
-    for (name, frames) in clips {
-        let c = load_clip(name, *frames);
+    for (name, frames, all_round) in clips {
+        let c = load_clip(name, *frames, *all_round);
         if *name == "walk" {
             walk = c.clone();
         }

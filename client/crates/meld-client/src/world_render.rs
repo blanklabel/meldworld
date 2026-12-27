@@ -587,41 +587,34 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
 
 /// Per-class hero sprites (PixelLab v3, 8-directional): idle rotations + a `walk` clip plus
 /// battle `attack` and one clip per special ability, loaded into `CharacterFrames::clips`
-/// and played in battle via `CharSprite::action`.
-pub(crate) fn class_clips(class: &str) -> &'static [(&'static str, usize)] {
+/// and played in battle via `CharSprite::action`. One marked `false` is drawn from behind only,
+/// which is how your own party is seen; an ally standing side-on does without it.
+pub(crate) fn class_clips(class: &str) -> &'static [(&'static str, usize, bool)] {
     match class {
         "shifter" => &[
-            ("walk", 8), ("attack", 8), ("backstab", 8), ("flicker", 8), ("ransack", 8),
+            ("walk", 8, true), ("attack", 8, true), ("backstab", 8, true), ("flicker", 8, true), ("ransack", 8, true),
         ],
-        // The Explorer's own kit has no bespoke ABILITY art yet, so its abilities
-        // fall back to the attack clip; the martial animations moved with the kit to
-        // the Hunter.
-        "explorer" => &[("walk", 8), ("attack", 8)],
+        "explorer" => &[("walk", 8, true), ("attack", 8, true), ("stable_ground", 8, false)],
         "hunter" => &[
-            ("walk", 8), ("attack", 8), ("power_strike", 8), ("second_wind", 8),
-            ("snare", 8), ("frenzy", 8),
+            ("walk", 8, true), ("attack", 8, true), ("power_strike", 8, true), ("second_wind", 8, true),
+            ("snare", 8, true), ("frenzy", 8, true),
         ],
         "psyker" => &[
-            ("walk", 8), ("attack", 8), ("gravity_well", 8), ("kinetic_aegis", 8),
-            ("mind_spike", 8), ("temporal_anchor", 8),
+            ("walk", 8, true), ("attack", 8, true), ("gravity_well", 8, true), ("kinetic_aegis", 8, true),
+            ("mind_spike", 8, true), ("temporal_anchor", 8, true),
         ],
         "resonant" => &[
-            ("walk", 8), ("attack", 8), ("transfuse", 8), ("regen_boon", 8), ("ward", 8),
+            ("walk", 8, true), ("attack", 8, true), ("transfuse", 8, true), ("regen_boon", 8, true), ("ward", 8, true),
         ],
         "phoenix_guard" => &[
-            ("walk", 8), ("attack", 8), ("silvered_strike", 8), ("rite_of_rest", 8),
-            ("holy_censure", 8), ("purging_light", 8),
+            ("walk", 8, true), ("attack", 8, true), ("silvered_strike", 8, true), ("rite_of_rest", 8, true),
+            ("holy_censure", 8, true), ("purging_light", 8, true),
         ],
-        // The four newest orders have idle rotations, a walk cycle and a battle
-        // attack, and nothing else yet — their abilities fall through to the attack.
-        // Declare only what is ON DISK: a clip named here with no frames beside it is
-        // 64 asset-loader errors a launch, which is exactly what the Explorer shipped
-        // the moment it stopped being a copy of the Hunter's folder and lost the five
-        // martial clips it had been borrowing.
-        "smithwright" | "keeper" | "iron_hull" | "rift_knight" => {
-            &[("walk", 8), ("attack", 8)]
-        }
-        _ => &[("walk", 8)],
+        "smithwright" => &[("walk", 8, true), ("attack", 8, true), ("bulwark", 8, false)],
+        "keeper" => &[("walk", 8, true), ("attack", 8, true), ("bloomfield", 8, false)],
+        "iron_hull" => &[("walk", 8, true), ("attack", 8, true), ("structural_rooting", 8, false)],
+        "rift_knight" => &[("walk", 8, true), ("attack", 8, true), ("blast_gate", 8, false)],
+        _ => &[("walk", 8, true)],
     }
 }
 
@@ -5200,26 +5193,37 @@ mod creature_sprite_tests {
         }
     }
 
+    fn names_in(d: std::path::PathBuf) -> Vec<String> {
+        let files = std::fs::read_dir(d).into_iter().flatten().filter_map(|e| e.ok());
+        files.map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect()
+    }
+
     /// A clip declared short plays without its end, and one never declared is never seen.
+    fn declared_as_drawn(set: &str, clips: &[(&str, usize, bool)], one_side: &str) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(set).join("animations");
+        let mut drawn = names_in(dir.clone());
+        let mut declared: Vec<&str> = clips.iter().map(|c| c.0).collect();
+        drawn.sort();
+        declared.sort();
+        assert_eq!(declared, drawn, "{set}");
+        for (clip, frames, all_round) in clips {
+            for facing in hd2d::DIRS.iter().filter(|d| *all_round || **d == one_side) {
+                assert_eq!(names_in(dir.join(clip).join(facing)).len(), *frames, "{set} {clip} {facing}");
+            }
+        }
+    }
+
     #[test]
     fn every_boss_declares_each_clip_it_has_and_all_of_its_frames() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/bosses");
-        let within = |d: std::path::PathBuf| -> Vec<String> {
-            let files = std::fs::read_dir(d).into_iter().flatten().filter_map(|e| e.ok());
-            files.map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect()
-        };
-        for boss in within(dir.clone()) {
-            let clips = dir.join(&boss).join("animations");
-            let mut drawn = within(clips.clone());
-            let mut declared: Vec<&str> = boss_clips(&boss).iter().map(|c| c.0).collect();
-            drawn.sort();
-            declared.sort();
-            assert_eq!(declared, drawn, "{boss}");
-            for (clip, frames, all_round) in boss_clips(&boss) {
-                for facing in if *all_round { &hd2d::DIRS[..] } else { &hd2d::DIRS[..1] } {
-                    assert_eq!(within(clips.join(clip).join(facing)).len(), *frames, "{boss} {clip} {facing}");
-                }
-            }
+        for boss in names_in(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/bosses")) {
+            declared_as_drawn(&format!("bosses/{boss}"), boss_clips(&boss), "south");
+        }
+    }
+
+    #[test]
+    fn every_hero_declares_each_clip_it_has_and_all_of_its_frames() {
+        for class in crate::screens::CLASS_INFO.iter().map(|c| c.key) {
+            declared_as_drawn(&format!("characters/{class}"), class_clips(class), "north");
         }
     }
 

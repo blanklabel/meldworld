@@ -184,7 +184,7 @@ pub(crate) fn class_flag() -> Option<String> {
 }
 
 /// Pre-build the whole party (comma-separated class keys) without the builder.
-/// Native: `MELD_PARTY=explorer,psyker,resonant,explorer`.
+/// Native: `MELD_PARTY=explorer,psyker,resonant,explorer`. Also who fights in `MELD_BATTLE`.
 pub(crate) fn party_flag() -> Option<String> {
     std::env::var("MELD_PARTY").ok().filter(|s| !s.is_empty())
 }
