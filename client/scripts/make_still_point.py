@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compose the music of The Still Point's first three floors, with `make_bosses.py`'s instruments.
+"""Compose the music of The Still Point's first three floors and of The Gathering, with `make_bosses.py`'s instruments.
 
 Each opens like every other floor (5-1-2-5), and ends on the tune of the boss waiting on it, far off.
 
@@ -8,7 +8,7 @@ Writes assets/music/dungeon_<theme>.ogg.
 """
 import numpy as np
 
-from make_bosses import NESTIPH, SLAKE, TERMINA, whistle
+from make_bosses import ALLFATHER, ALLFATHER_CHORDS, NESTIPH, SLAKE, TERMINA, passed_round, whistle
 from make_dungeons import Desk, anvil, fiddle, flute, glass, glide, gust, heart, main, pad, pluck, reed, shake, skin, tick
 from make_sfx import RATE, bar, bubble, plate, thump
 from make_victory import bass, brass, chord, chord_at, choir, harmony, hertz, strings, tower_bell, voicing
@@ -155,7 +155,46 @@ def slake_floor():
     return mix.master(2.6, -16.5)
 
 
-THEMES = [termina_floor, nestiph_floor, slake_floor]
+def gathering():
+    """F minor: a long way down, and warm. Small voices hand a tune along in the dark, more of them every time, and something large hums it back."""
+    mix = Desk(84, 112, 64)
+    r = mix.r
+    plan = harmony(mix, "|".join([ALLFATHER_CHORDS] * 7), 4)
+    one, two, three, _ = ALLFATHER
+    mix.part("little", 0, 0, 0.7)
+    passed_round(mix, one, 0, 12)
+    passed_round(mix, one, 32, 12)
+    passed_round(mix, two, 48, 0, 0.8)
+    passed_round(mix, one, 64, 12)
+    passed_round(mix, three, 64, 12, 0.6)
+    passed_round(mix, one, 80, 12)
+    passed_round(mix, three, 80, 12, 0.7)
+    passed_round(mix, two, 80, 0, 0.7)
+    mix.part("him", -2, 0, 0.8)
+    mix.line(one, lambda m, s: choir(r, m, s, 0.7), 16, 0.0, up=-12)
+    mix.line(one, lambda m, s: choir(r, m, s, 0.8), 80, 0.0, up=-12)
+    mix.line(one, lambda m, s: brass(r, m, s, 0.5, 3, True), 80, 0.0, 0.5, up=-24)
+    mix.line(one, lambda m, s: choir(r, m, s, 0.6), 96, 0.2, up=-12)
+    mix.part("lull", -5, 0.2, 0.6).line(two, lambda m, s: fiddle(r, m, s, 0.6), 16, -0.3, up=-12)
+    mix.line(two, lambda m, s: flute(r, m, s, 0.6, 0.18), 64, 0.4)
+    mix.line(two, lambda m, s: fiddle(r, m, s, 0.7), 96, -0.4, up=-12)
+    mix.part("warm", -7, 0, 0.7).chords(plan, lambda m, s: pad(r, m, s, 0.7, 800), 48, 4)
+    mix.part("breath", -13, 0, 0.6)
+    for k, beat in enumerate(range(0, 112, 8)):
+        mix.put(gust(r, 3.4, 80, 380), beat, 0.4 * (-1) ** k)
+        mix.put(gust(r, 2.6, 120, 520), beat + 4.5, -0.4 * (-1) ** k, 0.7)
+    mix.part("heart", -8, 0, 0.3).drum("X..x....", 1, {"X": lambda: heart(0.9), "x": lambda: heart(0.5)})
+    mix.part("tread", -7, 0, 0.2).roots([p for p in plan if p[0] >= 32], lambda m: pluck(r, m, 1.0, 0.8, 0.4, 1.8), 41, ((0, 0), (2.5, 7)))
+    mix.part("patter", -12, 0.2, 0.3)
+    mix.drum("o..o.o..", 0.5, {"o": lambda: skin(r, 190, 0.4, 0.16, 0.2)}, 48, 64)
+    mix.drum("o.xo.oxo", 0.5, {"o": lambda: skin(r, 190, 0.5, 0.16, 0.2), "x": lambda: skin(r, 260, 0.4, 0.12, 0.3)}, 64, 96)
+    mix.part("drip", -11, 0, 0.8)
+    for _ in range(74):
+        mix.put(bubble(r, r.uniform(150, 620), r.uniform(0.06, 0.17)), r.uniform(0, 111), r.uniform(-0.9, 0.9), r.uniform(0.3, 1))
+    return mix.master(3.2, -16.8)
+
+
+THEMES = [termina_floor, nestiph_floor, slake_floor, gathering]
 
 
 if __name__ == "__main__":

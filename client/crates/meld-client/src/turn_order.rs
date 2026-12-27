@@ -569,7 +569,7 @@ pub(crate) fn cast_key(battle: &BattleData) -> u64 {
                 c.statuses
                     .iter()
                     .filter(|s| {
-                        s.starts_with("class:") || s.starts_with("boss:") || s.starts_with("pack:")
+                        ["class:", "boss:", "pack:", "form:"].iter().any(|t| s.starts_with(t))
                     })
                     .map(String::as_str)
                     .collect(),
@@ -671,7 +671,10 @@ fn icon_image(wa: &WorldAssets, c: &CombatantView) -> (Handle<Image>, bool) {
     if c.is_player {
         return (wa.class_portrait(&hero_class(c)), true);
     }
-    if let Some((frames, ..)) = crate::boss_words::summoned_look(wa, &c.name) {
+    if let Some(shape) = crate::allfather::icon(wa, c) {
+        return (shape, true);
+    }
+    if let Some((frames, ..)) = crate::boss_words::summoned_look(wa, &c.name, &c.id) {
         return (frames.idle[0].clone(), true);
     }
     if let Some(frames) = c

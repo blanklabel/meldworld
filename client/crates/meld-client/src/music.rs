@@ -36,7 +36,7 @@ pub(crate) enum Track {
 }
 
 /// Looks with music of their own, whatever biome they stand in.
-const OWN: [&str; 2] = ["drowned_temple", "still_point"];
+const OWN: [&str; 3] = ["drowned_temple", "still_point", "gathering"];
 
 /// The Still Point's floors above its own look, in order, by whose they are.
 const BELOW: [&str; 3] = ["termina_floor", "nestiph_floor", "slake_floor"];
@@ -354,6 +354,8 @@ mod tests {
             ("dungeon_termina_floor", 32_000, bars(128.0, 96.0)),
             ("dungeon_nestiph_floor", 32_000, bars(162.0, 138.0)),
             ("dungeon_slake_floor", 32_000, bars(180.0, 150.0)),
+            ("dungeon_gathering", 32_000, bars(112.0, 84.0)),
+            ("boss_allfather", 32_000, bars(320.0, 152.0)),
             ("boss_termina", 32_000, bars(192.0, 144.0)),
             ("boss_nestiph", 32_000, bars(297.0, 216.0)),
             ("boss_slake", 32_000, bars(280.0, 208.0)),

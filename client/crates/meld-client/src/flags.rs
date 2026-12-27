@@ -27,7 +27,12 @@ pub(crate) fn world_idle_flag() -> bool {
 /// With autoplay in a delve, look for the way down and take it instead of walking east —
 /// a floor change without a player. `MELD_TAKE_STAIRS`.
 pub(crate) fn take_stairs_flag() -> bool {
-    std::env::var("MELD_TAKE_STAIRS").is_ok()
+    std::env::var("MELD_TAKE_STAIRS").is_ok() || follow_flag()
+}
+
+/// With autoplay in a delve, follow the slime that is going home (DG-87). `MELD_FOLLOW`.
+pub(crate) fn follow_flag() -> bool {
+    std::env::var("MELD_FOLLOW").is_ok()
 }
 
 /// With autoplay, coach the first delve and ask at its stairs as for a new player, so both
@@ -325,8 +330,8 @@ pub(crate) fn battle_opening_flag() -> Option<String> {
     std::env::var("MELD_OPENING").ok().filter(|s| !s.is_empty())
 }
 
-/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][@<seconds>]`: loop a boss's words
-/// in the battle mockup. `2` is its second move; `@` holds one moment. A `meld-words` file in
+/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>][@<seconds>]`: loop a boss's
+/// words in the battle mockup. `2` is its second move, `+giant` its shape; `@` holds one moment. A `meld-words` file in
 /// `MELD_SHOT_CHANNEL` overrides it live.
 pub(crate) fn words_flag() -> Option<String> {
     let asked = std::env::var("MELD_SHOT_CHANNEL")

@@ -37,6 +37,8 @@ pub(crate) struct Plan {
     pub(crate) lamp: Shape,
     /// The part of a lamp that shines, where it is not a flame.
     pub(crate) bulb: Shape,
+    /// What a lamp also holds where no two are of one colour, and the light each throws.
+    pub(crate) hues: Vec<(Shape, [f32; 3])>,
     /// Where its flames burn, and how big.
     pub(crate) fires: Vec<(Vec3, f32)>,
     /// What lies on the floor by a wall.
@@ -46,6 +48,14 @@ pub(crate) struct Plan {
 /// The look a delve floor of `name` is built as: its own name, or the first of a biome's.
 pub(crate) fn resolve(name: &str) -> Option<&'static str> {
     meld_proto::looks::look(name).or_else(|| meld_proto::looks::looks_of(name).next()).map(|l| l.key)
+}
+
+/// The colours of the All-Father's little ones, in the order `make_delve_tiles.py` draws them.
+pub(crate) const HUES: [[f32; 3]; 6] =
+    [[0.46, 0.92, 0.38], [0.38, 0.62, 1.0], [0.72, 0.46, 1.0], [1.0, 0.36, 0.40], [1.0, 0.78, 0.24], [0.24, 0.92, 0.84]];
+
+pub(crate) fn gathering(name: &str) -> bool {
+    resolve(name) == Some("gathering")
 }
 
 /// Whether nothing in it may move: no flicker, and its dust hangs where it is.
@@ -84,6 +94,7 @@ fn outline(look: &str) -> (&'static [(f32, f32)], (f32, f32)) {
         "machine_works" => (&[(0.0, 0.06), (0.30, 0.06), (0.30, 0.0), (1.70, 0.0), (1.70, 0.09), (2.0, 0.09), (2.0, 0.0)], (0.0, 0.0)),
         "bone_hive" => (&[(0.0, 0.16), (0.40, 0.05), (1.00, 0.13), (1.55, 0.04), (2.0, 0.0)], (0.16, 0.24)),
         "still_point" => (&[(0.0, 0.14), (0.08, 0.14), (0.10, 0.05), (0.18, 0.05), (0.20, 0.0), (1.80, 0.0), (1.84, 0.10), (2.0, 0.0)], (0.0, 0.0)),
+        "gathering" => (&[(0.0, 0.26), (0.14, 0.24), (0.32, 0.12), (0.58, 0.04), (0.92, 0.01), (1.26, 0.07), (1.56, 0.15), (1.76, 0.13), (1.90, 0.06), (2.0, 0.0)], (0.07, 0.16)),
         "velvet_hall" => (&[(0.0, 0.10), (0.14, 0.10), (0.16, 0.05), (0.68, 0.05), (0.70, 0.10), (0.78, 0.10), (0.80, 0.0), (1.80, 0.0), (1.84, 0.09), (2.0, 0.12), (2.0, 0.0)], (0.0, 0.0)),
         _ => (&[(0.0, 0.10), (0.12, 0.10), (0.14, 0.06), (0.25, 0.06), (0.27, 0.0), (1.80, 0.0), (1.84, 0.07), (1.94, 0.07), (2.0, 0.12), (2.0, 0.0)], (0.0, 0.0)),
     }
@@ -1164,6 +1175,142 @@ fn still_point(p: &mut Plan) {
     ];
 }
 
+fn blob(s: &mut Shape, foot: Vec3, r: f32, high: f32, hue: usize) {
+    let t = small(8 + hue);
+    s.lathe_at(foot, &[(0.0, r * 0.82, 0.55), (high * 0.30, r, 0.8), (high * 0.68, r * 0.80, 1.0), (high * 0.92, r * 0.45, 1.15), (high, 0.0, 1.25)], 9, t, 0.0, 0);
+    let g = (r * 0.22).max(0.016);
+    let at = foot + v(-r * 0.34, high * 0.68, r * 0.84);
+    s.quad([at + v(-g, -g, 0.0), at + v(g, -g, 0.0), at + v(g, g, 0.0), at + v(-g, g, 0.0)], t, [0.08, 0.76, 0.14, 0.82], [1.9; 4]);
+}
+
+/// Lying on the floor, or in a basin.
+fn puddle(s: &mut Shape, at: Vec3, r: f32, hue: usize, seed: u32) {
+    s.lathe_at(at, &[(0.0, r, 0.45), (0.022, r * 0.86, 0.75), (0.03, r * 0.5, 0.9)], 10, small(8 + hue), 0.16, seed);
+}
+
+fn worn(s: &mut Shape, foot: Vec3, r: f32, high: f32, t: Tile, seed: u32) {
+    s.lathe_at(foot, &[(0.0, r * 0.78, 0.5), (high * 0.22, r, 0.7), (high * 0.62, r * 0.94, 0.95), (high * 0.90, r * 0.62, 1.1), (high, 0.0, 1.2)], 11, t, 0.05, seed);
+}
+
+fn gathering_place(p: &mut Plan) {
+    let (stone, dark, husk, gloss) = (stuff(0), stuff(1), stuff(2), stuff(3));
+    let waisted = |s: &mut Shape, t: Tile, hue: usize, seed: u32| {
+        s.lathe_at(v(0.0, 0.0, 0.12), &[(0.0, 0.40, 0.55), (0.14, 0.30, 0.75), (0.55, 0.17, 0.95), (1.05, 0.14, 1.0), (1.55, 0.19, 1.0), (1.92, 0.30, 0.95), (2.1, 0.36, 0.85)], 11, t, 0.05, seed);
+        puddle(s, v(0.04, 0.0, 0.46), 0.22, hue, seed);
+        blob(s, v(-0.20, 0.12, 0.36), 0.08, 0.10, hue);
+    };
+    p.pillars = vec![draw(|s| waisted(s, pillar(0), 5, 4)), draw(|s| waisted(s, pillar(1), 2, 19))];
+    p.features = vec![
+        solid(|s| {
+            s.lathe_at(v(0.0, 0.0, 0.28), &[(0.0, 0.30, 0.5), (0.10, 0.24, 0.7), (0.30, 0.36, 0.95), (0.40, 0.40, 1.1), (0.41, 0.31, 0.6)], 12, stone, 0.03, 3);
+            puddle(s, v(0.0, 0.38, 0.28), 0.32, 0, 5);
+            blob(s, v(0.02, 0.39, 0.28), 0.13, 0.15, 0);
+            s.lathe_at(v(0.0, 1.66, 0.06), &[(0.0, 0.05, 0.6), (0.10, 0.20, 0.8), (0.24, 0.17, 1.0), (0.30, 0.0, 1.1)], 9, dark, 0.06, 7);
+            s.tube(&[v(0.0, 1.68, 0.20), v(0.0, 1.40, 0.24), v(0.0, 1.14, 0.25)], 0.045, 0.014, 6, small(8));
+            blob(s, v(0.0, 1.02, 0.25), 0.055, 0.14, 0);
+            blob(s, v(0.0, 0.66, 0.26), 0.028, 0.08, 0);
+            puddle(s, v(0.36, 0.0, 0.46), 0.14, 0, 9);
+        }),
+        solid(|s| {
+            for (i, (x, y, r, hue)) in [(-0.34, 1.52, 0.075, 1), (0.22, 1.20, 0.090, 3), (-0.08, 0.76, 0.105, 4), (0.34, 0.42, 0.085, 2)].into_iter().enumerate() {
+                let trail = wander(v(x + (roll(i as u32, 3) - 0.5) * 0.3, 2.0, 0.06), v(x, y + r, 0.09), 0.07, 6, i as u32 + 3);
+                s.tube(&trail, 0.012, 0.030, 5, small(8 + hue));
+                worn(s, v(x, y - 0.05, 0.02), r * 0.9, 0.07, dark, i as u32);
+                blob(s, v(x, y, 0.11), r, r * 1.35, hue);
+            }
+            puddle(s, v(-0.10, 0.0, 0.34), 0.30, 5, 13);
+            blob(s, v(-0.14, 0.02, 0.34), 0.17, 0.20, 5);
+            blob(s, v(0.20, 0.02, 0.44), 0.07, 0.09, 1);
+        }),
+        solid(|s| {
+            worn(s, v(-0.16, 0.0, 0.20), 0.34, 0.50, stone, 8);
+            worn(s, v(0.28, 0.0, 0.26), 0.21, 0.30, gloss, 9);
+            worn(s, v(-0.08, 0.44, 0.16), 0.21, 0.30, stone, 10);
+            s.lathe_at(v(-0.08, 0.64, 0.16), &[(0.0, 0.215, 0.7), (0.07, 0.15, 1.0), (0.12, 0.0, 1.2)], 11, small(10), 0.08, 4);
+            for (x, y, z) in [(-0.22, 0.52, 0.36), (0.06, 0.40, 0.40)] {
+                s.tube(&[v(x * 0.6, 0.70, 0.26), v(x, 0.60, z - 0.02), v(x, y, z)], 0.030, 0.012, 5, small(10));
+                blob(s, v(x, y - 0.05, z), 0.035, 0.07, 2);
+            }
+            puddle(s, v(0.18, 0.0, 0.50), 0.18, 2, 15);
+        }),
+        Piece {
+            solid: draw(|s| {
+                s.card(v(0.0, 0.28, 0.13), Vec3::X, v(0.0, 1.72, 0.0), tall(0), [0.8, 1.0]);
+                worn(s, v(0.0, 1.88, 0.04), 0.44, 0.20, dark, 6);
+                for (x, r, hue) in [(-0.34, 0.12, 0), (0.0, 0.17, 4), (0.32, 0.10, 3)] {
+                    puddle(s, v(x, 0.0, 0.26), r * 1.6, hue, hue as u32);
+                    blob(s, v(x, 0.01, 0.24), r, r * 1.2, hue);
+                }
+            }),
+            ..default()
+        },
+        Piece {
+            solid: draw(|s| {
+                worn(s, v(-0.28, 1.14, 0.02), 0.18, 0.30, stone, 2);
+                worn(s, v(0.28, 1.14, 0.02), 0.18, 0.26, stone, 3);
+                for i in 0..7 {
+                    let a = PI * i as f32 / 6.0;
+                    worn(s, v(a.cos() * 0.44, 0.0, 0.10 + a.sin() * 0.42), 0.14, 0.17, if i % 2 == 0 { stone } else { dark }, 20 + i);
+                }
+                puddle(s, v(0.0, 0.05, 0.22), 0.34, 5, 8);
+                blob(s, v(-0.10, 0.06, 0.28), 0.09, 0.11, 5);
+            }),
+            flow: pour(0.0, 0.20, v(0.0, 1.36, 0.10), v(0.0, 0.10, 0.30)),
+            ..default()
+        },
+    ];
+    p.lamp = draw(|s| {
+        s.lathe_at(v(0.0, -0.24, 0.16), &[(0.0, 0.05, 0.5), (0.10, 0.19, 0.8), (0.19, 0.24, 1.05), (0.16, 0.18, 0.5)], 11, stone, 0.04, 3);
+    });
+    p.hues = HUES
+        .iter()
+        .enumerate()
+        .map(|(hue, light)| {
+            let heap = draw(|s| {
+                blob(s, v(0.0, -0.08, 0.17), 0.14, 0.17, hue);
+                blob(s, v(-0.14, -0.08, 0.22), 0.07, 0.09, hue);
+                blob(s, v(0.13, -0.08, 0.20), 0.08, 0.11, (hue + 1) % 6);
+                s.tube(&[v(0.05, -0.06, 0.36), v(0.06, -0.20, 0.40), v(0.05, -0.62, 0.34)], 0.032, 0.012, 5, small(8 + hue));
+                blob(s, v(0.05, -0.72, 0.34), 0.038, 0.10, hue);
+            });
+            (heap, *light)
+        })
+        .collect();
+    p.bulb = draw(|s| s.bulb(v(0.0, 0.14, 0.17), 0.026, 0.07, small(13)));
+    p.litter = vec![
+        draw(|s| {
+            puddle(s, Vec3::ZERO, 0.30, 0, 1);
+            blob(s, v(0.06, 0.01, 0.0), 0.11, 0.12, 0);
+            blob(s, v(-0.20, 0.0, 0.14), 0.045, 0.05, 0);
+        }),
+        draw(|s| {
+            puddle(s, Vec3::ZERO, 0.26, 2, 2);
+            for (x, z, r, hue) in [(-0.10, 0.02, 0.10, 2), (0.12, -0.04, 0.08, 1), (0.04, 0.16, 0.055, 3)] {
+                blob(s, v(x, 0.0, z), r, r * 1.2, hue);
+            }
+        }),
+        draw(|s| {
+            worn(s, v(-0.08, 0.0, 0.0), 0.19, 0.17, gloss, 91);
+            worn(s, v(0.20, 0.0, 0.10), 0.11, 0.11, stone, 92);
+            worn(s, v(0.04, 0.0, 0.24), 0.07, 0.07, dark, 93);
+        }),
+        draw(|s| {
+            s.lathe_at(Vec3::ZERO, &[(0.0, 0.25, 0.6), (0.035, 0.23, 0.9), (0.075, 0.15, 1.0), (0.05, 0.07, 0.7), (0.06, 0.0, 0.8)], 10, husk, 0.18, 5);
+            s.bulb(v(0.04, 0.045, 0.02), 0.035, 0.05, husk);
+        }),
+        draw(|s| {
+            puddle(s, Vec3::ZERO, 0.28, 4, 3);
+            blob(s, v(0.0, 0.01, 0.0), 0.13, 0.15, 4);
+            blob(s, v(0.22, 0.0, 0.10), 0.05, 0.06, 4);
+        }),
+        draw(|s| {
+            puddle(s, v(0.0, 0.0, 0.05), 0.24, 1, 4);
+            blob(s, v(-0.06, 0.01, 0.05), 0.09, 0.10, 1);
+            blob(s, v(0.13, 0.0, 0.0), 0.065, 0.075, 5);
+        }),
+    ];
+}
+
 pub(crate) fn plan(look: &str) -> Plan {
     let some = |high: f32, n: usize| (0..n).map(|i| wall(look, high, 1000 + i as u32 * 37)).collect();
     let mut p = Plan { tall: some(TALL, VARIANTS), low: some(LOW, VARIANTS), room: some(ROOM, VARIANTS), ..default() };
@@ -1179,6 +1326,7 @@ pub(crate) fn plan(look: &str) -> Plan {
         "bone_hive" => hive(&mut p),
         "velvet_hall" => velvet(&mut p),
         "still_point" => still_point(&mut p),
+        "gathering" => gathering_place(&mut p),
         _ => oubliette(&mut p),
     }
     p

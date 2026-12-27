@@ -42,6 +42,8 @@ pub(crate) struct DelveFloor {
     nature: Vec4,
     #[uniform(100)]
     way: Vec4,
+    #[uniform(100)]
+    home: Vec4,
     #[texture(101)]
     #[sampler(103)]
     pub(crate) tiles: Handle<Image>,
@@ -111,6 +113,7 @@ fn ground(look: &str) -> Ground {
         "velvet_hall" => g([0.36, 0.34, 0.18, 0.05, 0.03, 0.02, 0.01, 0.01], (0.0, 1.0, 0.5), [0.16, 0.005, 0.015, 0.95], [0.40, 0.02, 0.05, 0.72], none, [0.77, 0.0, 2.4, 0.3], [0.20, 0.25, 0.20, 0.0]),
         // Polished dry: the gold set in it is the shader's.
         "still_point" => g([0.34, 0.14, 0.14, 0.14, 0.12, 0.03, 0.06, 0.03], (0.0, 4.0, 0.4), [0.010, 0.014, 0.040, 0.5], [0.020, 0.030, 0.070, 0.3], none, [DRY, 0.0, 1.0, 0.0], [0.30, 0.0, 0.0, 0.0]),
+        "gathering" => g([0.38, 0.28, 0.05, 0.12, 0.05, 0.02, 0.06, 0.04], (3.0, 1.0, 0.45), [0.022, 0.10, 0.09, 0.6], [0.09, 0.24, 0.20, 0.2], none, [DRY, 0.0, 1.0, 0.6], [0.25, 0.0, 0.0, 0.0]),
         _ => g([0.34, 0.05, 0.16, 0.05, 0.28, 0.03, 0.06, 0.03], (3.0, 1.0, 0.55), [0.40, 0.42, 0.46, 0.96], [0.72, 0.74, 0.78, 0.80], [0.30, 0.30, 0.26, 0.05], [0.72, 0.0, 2.8, 0.35], [0.20, 0.8, 0.35, 0.0]),
     }
 }
@@ -141,7 +144,7 @@ pub(crate) fn warm(picture: &Handle<Image>) -> FloorMat {
 /// How raggedly one tile of a floor runs into the next: earth and rock do, laid stone does not.
 fn ragged(look: &str) -> f32 {
     match look {
-        "swamp" | "hollow_tree" | "ice_cave" | "lava_cave" | "bone_hive" => 0.7,
+        "swamp" | "hollow_tree" | "ice_cave" | "lava_cave" | "bone_hive" | "gathering" => 0.7,
         _ => 0.0,
     }
 }
@@ -149,6 +152,13 @@ fn ragged(look: &str) -> f32 {
 /// How brightly rings of gold are set into a floor.
 fn rings(look: &str) -> f32 {
     if look == "still_point" { 1.0 } else { 0.0 }
+}
+
+/// Where every trail of a floor runs to, and whether it has any: the middle of a floor, or
+/// behind the line of what is fought there.
+fn homeward(look: &str, area: Vec4, fighting: bool) -> Vec4 {
+    let to = if fighting { Vec2::new(0.0, -5.5) } else { Vec2::new(area.x + area.z * 0.5, area.y + area.w * 0.5) };
+    Vec4::new(to.x, to.y, if look == "gathering" { 1.0 } else { 0.0 }, 0.0)
 }
 
 /// How far every point of a floor is from its nearest known wall.
@@ -266,6 +276,7 @@ fn lay(
                 lie: Vec4::from(g.lie),
                 nature: Vec4::from(g.nature),
                 way: Vec4::new(ragged(&look), rings(&look), 0.0, 0.0),
+                home: homeward(&look, area, *screen.get() == Screen::Battle),
                 tiles,
                 lit,
                 walls: laid.image.clone(),

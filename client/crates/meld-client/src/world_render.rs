@@ -534,7 +534,6 @@ pub(crate) type GroundMat = ExtendedMaterial<StandardMaterial, GroundBiome>;
 /// the `boss:<key>` tags actually arriving on the wire.
 pub(crate) fn boss_keys() -> impl Iterator<Item = &'static str> {
     meld_proto::bosses::keys()
-        .chain(meld_proto::bosses::WORLD_BOSSES.iter().map(|(k, _)| *k))
         .chain(meld_proto::bosses::LIEUTENANTS.iter().map(|(k, _, _)| *k))
         .chain(DUNGEON_SPRITES.iter().copied())
 }
@@ -580,10 +579,7 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         // launch. Their idle is drawn SOUTH-ONLY (they are met head-on, in an arena,
         // and never seen from behind), hence the `false`.
         "termina" | "nestiph" | "slake" | "ometus" | "velvetmaw" | "cogwright"
-        | "vatmother" => &[("idle", 8, false)],
-        // The All-Father is an OBJECT rather than a character: eight rotations and no
-        // clips at all, because a mountain has no animation to give.
-        "allfather" => &[],
+        | "vatmother" | "allfather" => &[("idle", 8, false)],
         _ => &[("walk", 8, true), ("attack", 8, true)],
     }
 }
@@ -748,6 +744,12 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("sand_shade_gravebound", 8),
     ("sand_shade_pack_leader", 8),
     ("sand_shade_wisp", 8),
+    ("slimeling", 8),
+    ("slimeling_blue", 8),
+    ("slimeling_green", 8),
+    ("slimeling_red", 8),
+    ("slimeling_teal", 8),
+    ("slimeling_violet", 8),
     ("spore_midwife", 8),
     ("spore_midwife_pack_leader", 8),
     ("sporeling", 8),
@@ -3583,6 +3585,12 @@ impl DungeonSceneRes {
     pub(crate) fn place_name(&self) -> String {
         let look = crate::delve_looks::resolve(self.built_as()).and_then(meld_proto::looks::look);
         look.map_or_else(|| title_case(&self.theme), |l| l.name.to_string())
+    }
+
+    /// The floor beside a floor has no number of its own.
+    pub(crate) fn floor_name(&self) -> String {
+        let label = crate::goal_hud::floor_label(self.floor, self.place);
+        if self.look == meld_proto::delves::BESIDE.key { format!("Under {label}") } else { label }
     }
 
     /// A run began or ended. The server only speaks of dungeons when a player moves in or

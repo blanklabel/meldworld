@@ -210,6 +210,9 @@ pub enum EntityKind {
     Entrance,
     /// A dungeon staircase — the way to the next floor.
     Stair,
+    /// Where a slime went through the floor (DG-87). Not a [`EntityKind::Stair`]: nothing that
+    /// points at the way down may point at this.
+    Crack,
     /// A player-raised field workstation (`monster_kind` carries its kind, `level`
     /// its elevation, `bodies_required` the jobs it has left). Press [E] to work at it.
     Station,
@@ -2848,6 +2851,7 @@ impl Inner {
                 let (kind, monster_kind, faction) = match e.avatar_state.as_deref() {
                     Some("portal") => (EntityKind::Portal, None, None),
                     Some("stair") => (EntityKind::Stair, None, None),
+                    Some("crack") => (EntityKind::Crack, None, None),
                     Some("vendor") => (EntityKind::Vendor, None, None),
                     Some(s) if s.starts_with("rigged:") => {
                         let rest = &s["rigged:".len()..];

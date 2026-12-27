@@ -36,6 +36,8 @@ const KIND_SPORE:  f32 = 15.0;
 const KIND_FEAST:  f32 = 16.0;
 const KIND_SEAT:   f32 = 17.0;
 const KIND_ECHO:   f32 = 18.0;
+const KIND_CRAWL:  f32 = 19.0;
+const KIND_GATHER: f32 = 20.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -253,6 +255,11 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(s.rgb, vec3<f32>(2.3, 2.4, 2.9), v);
         s.rgb = mix(s.rgb, vec3<f32>(1.05, 1.10, 1.25), w);
         s.rim = vec3<f32>(0.03, 0.03, 0.10);
+    } else if (kind == KIND_CRAWL || kind == KIND_GATHER) {
+        let wet = smoothstep(0.30, 0.42, in.at.y) * (1.0 - smoothstep(0.42, 0.56, in.at.y));
+        s.rgb = vec3<f32>(0.98, 1.02, 0.96) * (0.94 + 0.10 * grain) + vec3<f32>(0.55) * wet;
+        s.rgb = mix(s.rgb, vec3<f32>(0.75, 2.1, 0.9), v);
+        s.rim = vec3<f32>(0.03, 0.05, 0.06);
     } else {
         s.rgb = mix(vec3<f32>(0.94, 0.86, 0.78) * (1.0 + slope * 0.3), vec3<f32>(3.0, 1.1, 0.28), v);
         s.rgb = mix(s.rgb, vec3<f32>(0.30, 0.28, 0.30), w);
