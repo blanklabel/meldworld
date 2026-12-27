@@ -252,6 +252,13 @@ fn ago(ms: i64) -> String {
 }
 
 fn did(e: &Entry) -> String {
+    if let Some(paid) = e.bounty {
+        return match (e.way, e.kind.as_str()) {
+            (Way::Take, _) => format!("set aside {} chits for a bounty", e.amount),
+            (Way::Put, "chits") => format!("got {} chits back from a bounty", e.amount),
+            (Way::Put, kind) => format!("brought {} {} for {paid} chits", e.amount, display_name(kind)),
+        };
+    }
     let word = if e.way == Way::Put { "put in" } else { "took" };
     match (&e.name, e.kind.as_str()) {
         (Some(name), _) => format!("{word} {name}"),

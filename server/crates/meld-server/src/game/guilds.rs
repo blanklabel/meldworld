@@ -5,11 +5,13 @@
 use super::*;
 use meld_db::guilds::Guild;
 use meld_proto::flags::Flag;
+use meld_proto::guilds::Bounty;
 use meld_proto::realtime::guild as wg;
 
 /// A guild somebody online is in.
 pub(super) struct Known {
     guild: Guild,
+    bounties: Vec<Bounty>,
     /// Where its members were when they were last told, in the guild's order.
     shown: Vec<wl::Place>,
 }
@@ -44,8 +46,12 @@ impl GameState {
             }
         }
         for id in guilds {
+            let bounties = self.db.guild_bounties(id).await.unwrap_or_else(|e| {
+                tracing::error!("the bounties of guild {id} could not be read: {e}");
+                Vec::new()
+            });
             match self.db.guild(id).await {
-                Ok(Some(guild)) => drop(self.guilds.insert(id, Known { guild, shown: Vec::new() })),
+                Ok(Some(guild)) => drop(self.guilds.insert(id, Known { guild, bounties, shown: Vec::new() })),
                 Ok(None) => drop(self.guilds.remove(&id)),
                 Err(e) => tracing::error!("guild {id} could not be read: {e}"),
             }
@@ -134,6 +140,7 @@ impl GameState {
                     .iter()
                     .map(|a| wg::Asking { username: a.username.clone(), invited_by: a.invited_by.clone() })
                     .collect(),
+                bounties: k.bounties.clone(),
             })
         });
         Some(out_msg(player_id, &wg::State { guild, asks: s.guild_asks.clone() }))
@@ -306,6 +313,36 @@ mod tests {
             let s = p.told().unwrap();
             assert_eq!(s["guild"]["growth"]["renown"], worth);
             assert_eq!(s["guild"]["members"][1]["renown"], worth);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bounty_is_told_to_the_whole_guild() {
+        use meld_db::guild_bounties::Terms;
+        use meld_db::guild_stores::Limits;
+        use meld_proto::guilds::{Deal, Goods, Move, Way};
+
+        let (mut g, _rx, _) = router(0).await;
+        let mut anna = arrive(&mut g, "anna").await;
+        let mut bert = arrive(&mut g, "bert").await;
+        let ash = g.db.found_guild((anna.id, "anna"), "Ash", "ASH", 0).await.unwrap().id;
+        g.guild_dirty.mark(&anna.id);
+        does(&mut g, &anna, ash, Act::Invite { username: "bert".into() }).await;
+        does(&mut g, &bert, ash, Act::Join).await;
+        assert_eq!(bert.told().unwrap()["guild"]["bounties"], json!([]));
+
+        let limits = Limits { ladder: meld_api::guild_ladder(&g.balance.guild), share: &|_| None };
+        let terms = Terms { at_once: 1, days: 1 };
+        g.db.bank_extraction(anna.id, &[], 50).await.unwrap();
+        let put = Move { way: Way::Put, goods: Goods::Chits { amount: 50 } };
+        g.db.move_goods((anna.id, "anna"), ash, &put, &limits).await.unwrap();
+        let post = Deal::Post { kind: "bloom_herb".into(), amount: 10, pay: 5 };
+        g.db.deal((anna.id, "anna"), ash, &post, &limits, &terms).await.unwrap();
+        g.guild_dirty.mark(&anna.id);
+        pass(&mut g).await;
+        for p in [&mut anna, &mut bert] {
+            let up = p.told().unwrap()["guild"]["bounties"].clone();
+            assert_eq!((&up[0]["kind"], &up[0]["amount"], &up[0]["by"]), (&json!("bloom_herb"), &json!(10), &json!("anna")));
         }
     }
 

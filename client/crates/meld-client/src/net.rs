@@ -1511,9 +1511,18 @@ impl Net {
     }
 
     pub fn move_guild_goods(&self, guild: String, what: meld_proto::guilds::Move) {
+        self.guild_goods(guild, "vault", &what);
+    }
+
+    pub fn deal_with_guild(&self, guild: String, what: meld_proto::guilds::Deal) {
+        self.guild_goods(guild, "bounties", &what);
+    }
+
+    /// Something that moves goods, so both Vaults are read again after it.
+    fn guild_goods(&self, guild: String, path: &str, what: &impl serde::Serialize) {
         let me = self.0.borrow();
         let (base, token, tx) = (me.base.clone(), me.session_token.clone(), me.guild.0.clone());
-        me.guild_send(&format!("/v1/guilds/{guild}/vault"), &what, move || {
+        me.guild_send(&format!("/v1/guilds/{guild}/{path}"), what, move || {
             let _ = tx.send(GuildEvent::Moved);
             spawn_stores_fetch(&base, &token, &guild, None, tx);
         });

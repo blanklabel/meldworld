@@ -9,6 +9,7 @@ use meld_proto::guilds::{Act, Joining, Ladder, Listing, MOTTO_MAX, Rank, Right, 
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::guild_bounties::standing;
 use super::guild_stores::weight;
 use super::{Backend, Db, DbError};
 
@@ -406,6 +407,9 @@ impl Db {
                     if weight(&mut tx, g.id).await? != (0, 0) {
                         return Err(refuse(HOLDS));
                     }
+                    if !standing(&mut tx, g.id).await?.is_empty() {
+                        return Err(refuse(OWES));
+                    }
                     sqlx::query("DELETE FROM guilds WHERE guild_id = $1").bind(g.id).execute(&mut *tx).await?;
                 }
                 tx.commit().await?;
@@ -419,6 +423,9 @@ impl Db {
                 let lives = g.act(by, act, found, most, now).map_err(DbError::Refused)?;
                 if !lives && (m.guild_places(guild) > 0 || m.chits.get(&guild).is_some_and(|c| *c > 0)) {
                     return Err(refuse(HOLDS));
+                }
+                if !lives && m.guild_bounties.iter().any(|b| b.guild == guild) {
+                    return Err(refuse(OWES));
                 }
                 let new: Vec<Uuid> =
                     g.members.iter().map(|p| p.player_id).filter(|p| was.member(*p).is_none()).collect();
@@ -642,6 +649,7 @@ impl Db {
 }
 
 const HOLDS: &str = "Empty the guild's storage first.";
+const OWES: &str = "End the guild's bounties first.";
 const ELSEWHERE: &str = "They have joined another guild.";
 
 fn kept_flag(guild: Uuid, code: &str) -> Flag {
