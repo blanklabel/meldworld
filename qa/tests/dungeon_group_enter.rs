@@ -12,7 +12,6 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
-use tokio::sync::Barrier;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -104,12 +103,7 @@ impl Bot {
     /// Path-follow toward the streamed entrance. The `leader` sends `run.enter_dungeon`
     /// once it has lingered by the entrance (so the follower catches up); the follower
     /// sends nothing. Returns `true` once THIS bot's snapshot becomes the dungeon floor.
-    async fn play(mut self, leader: bool, start: Arc<Barrier>) -> bool {
-        start.wait().await;
-        if leader {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            self.send("run.enter_maze", json!({})).await;
-        }
+    async fn play(mut self, leader: bool) -> bool {
         let mut my = (0.0f64, 0.0f64);
         let mut path: Vec<(f64, f64)> = Vec::new();
         let mut k = 1usize;
@@ -169,22 +163,41 @@ impl Bot {
     }
 }
 
+/// Form a co-op group of all of them, led by the first, and start its run.
+async fn go_down_together(bots: &mut [Bot]) {
+    let n = bots.len();
+    bots[0].send("lobby.create", json!({})).await;
+    let code = bots[0].recv_type("lobby.state").await["payload"]["code"].clone();
+    for bot in &mut bots[1..] {
+        bot.send("lobby.join", json!({ "code": code })).await;
+        bot.recv_type("lobby.state").await;
+    }
+    for bot in bots.iter_mut() {
+        bot.send("lobby.ready", json!({ "ready": true })).await;
+    }
+    loop {
+        let state = bots[0].recv_type("lobby.state").await;
+        let members = state["payload"]["members"].as_array().unwrap();
+        if members.len() == n && members.iter().all(|m| m["ready"] == json!(true)) {
+            break;
+        }
+    }
+    bots[0].send("lobby.start", json!({})).await;
+}
+
 #[tokio::test]
 async fn two_teammates_enter_a_dungeon_together() {
     std::env::set_var("MELD_BIOME", "forest");
     let addr = start_server().await;
-    let start = Arc::new(Barrier::new(2));
-    let mut handles = Vec::new();
+    let mut bots = Vec::new();
     for i in 0..2 {
-        let addr = addr.clone();
-        let start = start.clone();
-        handles.push(tokio::spawn(async move {
-            let user = format!("gbot{i}_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-            let (ticket, pid) = http_login(&addr, &user).await;
-            let bot = Bot::connect(&addr, &ticket, &pid).await;
-            bot.play(i == 0, start).await
-        }));
+        let user = format!("gbot{i}_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let (ticket, pid) = http_login(&addr, &user).await;
+        bots.push(Bot::connect(&addr, &ticket, &pid).await);
     }
+    go_down_together(&mut bots).await;
+    let handles: Vec<_> =
+        bots.into_iter().enumerate().map(|(i, b)| tokio::spawn(b.play(i == 0))).collect();
     let mut inside = 0;
     for h in handles {
         if h.await.unwrap() {

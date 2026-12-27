@@ -943,7 +943,8 @@ pub mod battle {
 pub mod run {
     use super::*;
 
-    /// C2S — start the party's run. Class selection is optional and back-compatible:
+    /// C2S — start a run for the sender alone; a group goes down together through
+    /// `lobby.start`, where each player has readied up. Class selection is optional and back-compatible:
     /// `party` is the explicit per-hero composition from the party builder; if it is
     /// absent the server falls back to `character_class` as the party lead (building
     /// a default mixed party around it), and to Explorer if both are absent.
@@ -964,11 +965,6 @@ pub mod run {
         /// error. Absent means the Center Hub.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hub: Option<String>,
-        /// Solo dive: a private instance for just the caller (no other humans).
-        /// When absent/false, legacy behavior groups all waiting players (used by
-        /// the headless bot tests); the co-op path is the `lobby.*` flow.
-        #[serde(default)]
-        pub solo: bool,
         /// Request the guided TUTORIAL world (Forest-first ordered biomes + a centred,
         /// obstacle-free area 0) for this dive. Opt-in: absent/false gives a normal
         /// randomized run, so a returning player isn't dropped into the same onboarding
@@ -2546,7 +2542,7 @@ pub mod look {
 /// A co-op group (SOC-1): up to four players who form up by code or by invitation, ready
 /// up, and go down together. It outlives the dive: `lobby.start` empties nobody out of it,
 /// so the same group is there when its members come home. Solo play skips this entirely
-/// via `run.enter_maze { solo: true }`.
+/// via `run.enter_maze`.
 pub mod lobby {
     use super::*;
 

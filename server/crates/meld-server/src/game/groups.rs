@@ -366,6 +366,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn setting_out_takes_nobody_who_did_not_ask_to_go() {
+        let (mut g, _rx, ids) = router(3).await;
+        let asks = [
+            json!({ "dungeon_mode": true }),
+            json!({ "dungeon_mode": true, "solo": false }),
+            json!({ "dungeon_mode": true, "party_ids": ids }),
+        ];
+        for (who, ask) in ids.iter().zip(asks) {
+            let out = send(&mut g, who, "run.enter_maze", ask);
+            let started = told(&out, who, "run.started");
+            assert_eq!(started[0]["members"].as_array().unwrap().len(), 1);
+            assert!(out.iter().all(|o| o.player_id == *who), "somebody else heard about it");
+            let gone = ids.iter().filter(|p| g.in_instance(p)).count();
+            assert_eq!(gone, 1 + ids.iter().position(|p| p == who).unwrap());
+        }
+    }
+
+    #[tokio::test]
     async fn the_leader_can_hand_the_group_to_somebody_who_is_there() {
         let (mut g, _rx, ids) = router(3).await;
         let code = group(&mut g, &ids, 3);

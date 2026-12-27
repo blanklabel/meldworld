@@ -247,6 +247,8 @@ pub struct DelveBoardsResponse {
     /// Whether the overworld's Vanguard Board is the one the town should show.
     pub world_mode_open: bool,
     pub delves: Vec<DelveBoards>,
+    #[serde(default)]
+    pub guilds: crate::guilds::Standings,
 }
 
 /// One row on the Hunt Board (`GET /v1/hunts`) — roadmap AD-4.

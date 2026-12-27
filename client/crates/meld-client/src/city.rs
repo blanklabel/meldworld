@@ -321,6 +321,7 @@ pub(crate) fn city_hud(
     city.board_open = crate::flags::wall_preview_flag();
     if city.board_open {
         board.tab = crate::flags::wall_preview_tab();
+        board.guilds = crate::flags::wall_preview_guilds();
         net.0.fetch_delve_boards();
     }
     city.craft_open = crate::flags::forge_preview_flag();
@@ -1253,6 +1254,7 @@ pub(crate) fn overworld_board() -> VanguardBoardData {
             season: 1,
             world_mode_open: true,
             delves: Vec::new(),
+            guilds: Default::default(),
         }),
         ..Default::default()
     }
@@ -2212,7 +2214,7 @@ fn clear_time(ms: i64) -> String {
 pub(crate) fn wall_view(board: &VanguardBoardData) -> CounterView {
     match &board.delves {
         Some(d) if d.world_mode_open => vanguard_view(board),
-        Some(d) => delve_wall_view(d, board.tab),
+        Some(d) => delve_wall_view(d, (!board.guilds).then_some(board.tab)),
         None => CounterView {
             detail: vec!["The Vanguard Wall flickers awake...".into()],
             ..the_wall()
@@ -2226,6 +2228,7 @@ fn the_wall() -> CounterView {
 
 /// The nav actions of the delve wall, in tab order.
 const DELVE_TABS: [&str; 6] = ["delve0", "delve1", "delve2", "delve3", "delve4", "delve5"];
+const GUILD_TAB: &str = "guilds";
 
 fn group_words(n: i32) -> String {
     if n > 1 {
@@ -2250,9 +2253,11 @@ fn only_whole_clears(d: &meld_proto::http::DelveBoards) -> bool {
 }
 
 /// The Wall in dungeon mode (AD-6): each delve's deepest floor and fastest clear.
-fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: usize) -> CounterView {
+/// `tab` is `None` when the season's guilds are up.
+fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: Option<usize>) -> CounterView {
     let mut v = the_wall();
-    let tab = tab % (boards.delves.len() * 2).max(1);
+    let guilds = tab.is_none();
+    let tab = tab.unwrap_or(0) % (boards.delves.len() * 2).max(1);
     let Some(delve) = boards.delves.get(tab / 2) else {
         v.detail = vec!["The Wall is dark just now. Leave and come back to read it again.".into()];
         return v;
@@ -2267,11 +2272,15 @@ fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: usize) -
             let one = only_whole_clears(d);
             let sides = ["Deepest", "Fastest"].into_iter().zip(acts).enumerate().skip(usize::from(one));
             std::iter::once(name).chain(sides.map(move |(k, (label, act))| {
-                CounterTab::tab(label, i * 2 + k == tab || one && i == tab / 2, act)
+                CounterTab::tab(label, !guilds && (i * 2 + k == tab || one && i == tab / 2), act)
             }))
         })
         .collect();
+    v.nav.push(CounterTab::tab("Guilds", guilds, GUILD_TAB));
     v.nav.push(CounterTab::legend(format!("Season {}", boards.season), false));
+    if guilds {
+        return guild_standings(v, &boards.guilds);
+    }
     let fastest = tab % 2 == 1 || only_whole_clears(delve);
     let standings = if fastest { &delve.fastest } else { &delve.deepest };
     let heading = if fastest { "Fastest clear" } else { "Deepest floor" };
@@ -2311,13 +2320,52 @@ fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: usize) -
     v
 }
 
+/// The season's guilds by the renown their members earned in it (SOC-7).
+fn guild_standings(mut v: CounterView, board: &meld_proto::guilds::Standings) -> CounterView {
+    v.detail = vec!["Guilds this season".into()];
+    if board.entries.is_empty() {
+        v.detail.push("No guild has earned renown this season. Beat a floor and get home, and yours is first.".into());
+        return v;
+    }
+    v.rows = board
+        .entries
+        .iter()
+        .take(10)
+        .map(|s| {
+            let g = &s.guild;
+            let mut says = vec![format!("Led by {}", g.leader), format!("{} of {} members", g.members, g.max_members)];
+            if !g.motto.is_empty() {
+                says.push(g.motto.clone());
+            }
+            let mut row = CounterRow::new(s.rank.to_string(), format!("{}. {}", s.rank, g.name))
+                .of(Art::Flag(g.flag))
+                .tagged(format!("{} renown", s.renown))
+                .saying(says);
+            row.sub = format!("{}, level {}", g.tag, g.level);
+            row
+        })
+        .collect();
+    v.detail.push(match &board.yours {
+        Some(s) => format!("{} is #{} with {} renown.", s.guild.name, s.rank, s.renown),
+        None => "No guild of yours is here yet. Members earn renown by beating floors and bosses and getting home.".into(),
+    });
+    v
+}
+
 fn vanguard_view(board: &VanguardBoardData) -> CounterView {
     let mut v = the_wall();
     if !board.loaded {
         v.detail = vec!["The Vanguard Wall flickers awake...".into()];
         return v;
     }
-    v.nav = vec![CounterTab::legend(format!("Season {}", board.season), true)];
+    v.nav = vec![
+        CounterTab::tab("Deepest", !board.guilds, DELVE_TABS[0]),
+        CounterTab::tab("Guilds", board.guilds, GUILD_TAB),
+        CounterTab::legend(format!("Season {}", board.season), false),
+    ];
+    if let Some(d) = board.delves.as_ref().filter(|_| board.guilds) {
+        return guild_standings(v, &d.guilds);
+    }
     if board.entries.is_empty() {
         v.detail = vec![
             "No name carved yet — the first to walk out and come back deep takes it.".into(),
@@ -2972,8 +3020,10 @@ mod shop_tests {
                 season: 1,
                 world_mode_open: true,
                 delves: Vec::new(),
+                guilds: Default::default(),
             }),
             tab: 0,
+            guilds: false,
         };
         let v = wall_view(&board);
         let d = v.rows[0].describe.join("\n");
@@ -3103,11 +3153,12 @@ mod shop_tests {
                     .chain([&meld_proto::delves::BELOW])
                     .map(|d| delve(d.key, d.name))
                     .collect(),
+                guilds: Default::default(),
             }),
             ..Default::default()
         };
         let v = wall_view(&board);
-        assert_eq!(v.nav.iter().filter(|t| t.action.is_some()).count(), 5);
+        assert_eq!(v.nav.iter().filter(|t| t.action.is_some()).count(), 6);
         for tab in [4, 5] {
             board.tab = tab;
             let v = wall_view(&board);
@@ -3123,6 +3174,34 @@ mod shop_tests {
         let v = wall_view(&board);
         assert!(v.rows.is_empty());
         assert!(v.detail.iter().any(|l| l.starts_with("Nobody has finished The Underfold")), "{:?}", v.detail);
+
+        board.guilds = true;
+        let v = wall_view(&board);
+        assert!(v.rows.is_empty());
+        assert_eq!(v.nav.iter().filter(|t| t.on).map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Guilds"]);
+        let stands = |rank: i64, name: &str| meld_proto::guilds::Standing {
+            rank,
+            renown: 500 - rank,
+            guild: meld_proto::guilds::Listing {
+                id: name.into(),
+                name: name.into(),
+                tag: "TAG".into(),
+                flag: "aaaaaa".to_string().try_into().unwrap(),
+                motto: String::new(),
+                joining: Default::default(),
+                members: 3,
+                max_members: 20,
+                level: 2,
+                leader: "mara".into(),
+            },
+        };
+        board.delves.as_mut().unwrap().guilds = meld_proto::guilds::Standings {
+            entries: vec![stands(1, "Iron Tide")],
+            yours: Some(stands(140, "Lantern Company")),
+        };
+        let v = wall_view(&board);
+        assert_eq!((v.rows[0].name.as_str(), v.rows[0].tag.as_str()), ("1. Iron Tide", "499 renown"));
+        assert!(v.detail.iter().any(|l| l == "Lantern Company is #140 with 360 renown."), "{:?}", v.detail);
     }
 
     /// The three-column convention only reads as three columns if all three have something
@@ -3190,8 +3269,8 @@ mod shop_tests {
         let hunts = HuntBoardData { loaded: true, hunts: vec![], ..Default::default() };
         let bounties = BountyData { loaded: true, ..Default::default() };
         // Every action a tab may name, and the arm of `counter_click` that answers it.
-        const HANDLED: [&str; 6] =
-            ["buy", "sell", "hunts", "bounties", "workshop", "repair_tab"];
+        const HANDLED: [&str; 8] =
+            ["buy", "sell", "hunts", "bounties", "workshop", "repair_tab", DELVE_TABS[0], GUILD_TAB];
         let mending = CraftData { loaded: true, repair_tab: true, ..Default::default() };
         for (name, v) in [
             ("shop/buy", shop_view(&shop, &inv, false)),
@@ -3214,11 +3293,6 @@ mod shop_tests {
                 }
             }
         }
-        // The Wall has nothing to turn around to, so it carries no chips at all.
-        assert!(
-            wall_view(&board).nav.iter().all(|t| t.action.is_none()),
-            "the wall has a pressable nav chip and nowhere for it to go"
-        );
         // ⚠️ **THE DEN HAD NO DOOR**: the hunts side showed no Bounties chip at all, so
         // the board's other half was reachable only by knowing `[B]`. A counter with two
         // sides names both from either side — which is why the Forge is checked from BOTH
@@ -4973,8 +5047,12 @@ fn turn_counter(
             city.bounty_tab = true;
             net.0.fetch_bounties();
         }
+        GUILD_TAB => board.guilds = true,
         tab => match DELVE_TABS.iter().position(|t| *t == tab) {
-            Some(i) => board.tab = i,
+            Some(i) => {
+                board.tab = i;
+                board.guilds = false;
+            }
             None => return,
         },
     }

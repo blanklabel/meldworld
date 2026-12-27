@@ -107,9 +107,14 @@ pub(crate) fn screen_flag() -> Option<String> {
 
 /// Light the Vanguard Wall on arrival (with `MELD_CITY`) — a stable frame for
 /// screenshotting the board without having to walk over and press [E].
-/// `MELD_WALL`; `2`-`4` open on that delve board rather than the first.
+/// `MELD_WALL`; `2`-`4` open on that delve board rather than the first,
+/// and `guilds` on the season's guilds.
 pub(crate) fn wall_preview_flag() -> bool {
     std::env::var("MELD_WALL").is_ok()
+}
+
+pub(crate) fn wall_preview_guilds() -> bool {
+    std::env::var("MELD_WALL").is_ok_and(|v| v.trim() == "guilds")
 }
 
 pub(crate) fn wall_preview_tab() -> usize {
