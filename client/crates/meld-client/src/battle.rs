@@ -1333,6 +1333,8 @@ pub(crate) fn drive_battle_facing(
 ) {
     for (ba, mut cs) in &mut q {
         let stance = match battle.view(&ba.id) {
+            // A bent copy of each of his pictures reaches the screen a frame late, and he has dozens.
+            Some(c) if crate::allfather::is_him(c) => Stance::Stand,
             Some(c) if c.hp <= 0 || is_fading(c) => Stance::Slump,
             _ if hitfx.last_hurt(&ba.id) < feel.recoil_ttl => Stance::Flinch,
             _ => Stance::Stand,
