@@ -354,6 +354,36 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  under Look in the menu.",
         requires: None,
     },
+    UnlockDef {
+        key: "style_panopticon",
+        name: "Panopticon look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeatenIn { look: "panopticon" },
+        trigger_text: "Beat a boss on a Panopticon floor.",
+        banner: "Pale stone and eyes of gold for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_machine_works",
+        name: "Machine Works look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::FloorBeatenIn { look: "machine_works" },
+        trigger_text: "Beat a Machine Works floor and take the way on.",
+        banner: "Riveted iron and lamplight for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_velvet_hall",
+        name: "Velvet Hall look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::FloorBeatenIn { look: "velvet_hall" },
+        trigger_text: "Beat a Velvet Hall floor and take the way on.",
+        banner: "Velvet, lace and pearls for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
 ];
 
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
