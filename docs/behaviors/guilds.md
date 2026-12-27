@@ -81,4 +81,23 @@ A guild owns chits, items and gear together, kept in the Charterhouse.
 - **The ledger** says who moved what and when. Every member can read all of it, and nothing in it is
   ever changed.
 - **A guild that holds anything cannot end**, whether by its leader ending it or its last member
-  leaving.
+  leaving. Nor can one with a bounty up.
+
+## Bounties
+
+A guild can pay its members for materials (`SOC-9`).
+
+- **An officer or the leader posts one**: a material, how many, and chits for each. All the chits it
+  could pay are set aside from the guild's storage at once, so it can always pay.
+- **Posting counts as taking those chits out**, against what the poster's rank may take that day.
+- **Any member can bring some or all of it**, recruits too, from their own Vault. They are paid for
+  exactly what they bring, there and then, and it goes into the guild's storage. Several members can
+  fill one between them. It is refused when storage has no place for it.
+- **It ends** when it is filled, when an officer or the leader ends it, or after `[guild] bounty_days`.
+  The chits nobody earned go back into storage. One that has run out pays nobody, and its chits go
+  back the next time anybody looks.
+- **A guild can have `[guild] bounties_at_once` up.**
+- **Members online are told** when one goes up, and members who log in are told if any are up.
+- **The ledger** has a line for the chits set aside, for each thing brought and what was paid for it,
+  and for chits given back.
+- Bringing things earns the guild no renown.

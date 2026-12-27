@@ -33,6 +33,9 @@ officer_chits_per_day = 10000
 officer_items_per_day = 50
 member_chits_per_day = 1000
 member_items_per_day = 10
+# SOC-9: posting a bounty spends the poster's chits for the day like taking them out would.
+bounties_at_once = 8               # [TUNABLE]
+bounty_days = 7                    # [TUNABLE] then what nobody earned goes back
 
 [auth]
 bcrypt_cost = 12                 # CANON D17

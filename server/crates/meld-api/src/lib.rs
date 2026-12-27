@@ -94,6 +94,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/guilds/:guild/act", post(guilds::act))
         .route("/v1/guilds/:guild/vault", get(guilds::stores).post(guilds::move_goods))
         .route("/v1/guilds/:guild/vault/ledger", get(guilds::ledger))
+        .route("/v1/guilds/:guild/bounties", post(guilds::deal))
         // ⚠️ `:seed`, not `{seed}` — this is axum 0.7, where the braces form is not a
         // path parameter at all and the route silently 404s with an empty body.
         .route("/v1/leaderboards/world/:seed", get(world_board))
