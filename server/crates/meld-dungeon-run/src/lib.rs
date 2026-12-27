@@ -731,11 +731,18 @@ impl DungeonInstance {
         let o = self.occupants.get(player)?;
         let (floor, (x, y)) = (o.floor, cell_of(o.pos)?);
         let authored = self.def.exits.iter().any(|e| (e.floor, e.x, e.y) == (floor, x, y));
-        let done = authored
-            && self.def.last_level(floor) == floor
+        (authored && self.finish_floor(player, floor)).then_some(floor)
+    }
+
+    /// `player` going home from wherever they stand, the last boss being down on `floor`.
+    pub fn clears_by_ending(&mut self, player: &str, floor: usize) -> bool {
+        self.finish_floor(player, floor)
+    }
+
+    fn finish_floor(&mut self, player: &str, floor: usize) -> bool {
+        self.def.last_level(floor) == floor
             && self.way_on_open(player, floor)
-            && self.cleared.insert((player.to_string(), floor));
-        done.then_some(floor)
+            && self.cleared.insert((player.to_string(), floor))
     }
 
     /// The deepest floor `player` has finished, from 1; 0 for none.

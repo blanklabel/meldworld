@@ -1165,6 +1165,7 @@ end_fight_ward_mult = 0.35        # damage of the warded family that actually la
 end_fight_slow_floor = 0.6
 end_fight_reward_pieces = 3      # insured pieces awarded for felling it
 end_fight_reward_tier = 32       # tier(3200) = 32, so the reward matches the ground it fell on
+major_boss_reward_tier = 16      # the insured legendary each of The Still Point's bosses leaves; its floors drop 13-15
 undead_rite_min_tier = 4         # never shallower than this
 # An Elite is a NAMED BOSS with elite_hp_mult behind it. Ungated, one can be the
 # second creature a level-1 party meets — measured as a guaranteed wipe, which is
@@ -3653,6 +3654,19 @@ scale_burn = 0.08             # to a hero who strikes a closed one
 breath_draw_ticks = 90        # Breath: strike while it draws...
 breath_hold_ticks = 90        # ...and guard by the end of this
 breath_blows_per_hero = 1
+signals_window_ticks = 240    # Signals: a guard from each hero in turn
+signals_max = 4               # lights, however many heroes
+lone_signals = 3              # ...and how many a hero alone passes
+pods_window_ticks = 240
+pod_ticks = 110               # a cut pod grows back after this, longer for fewer heroes than pods
+feed_window_ticks = 220
+feed_blows_per_hero = 1       # Feed: exactly this many...
+feed_least = 2                # ...and never one
+feed_rest_ticks = 70          # ...then nothing for this long
+echo_window_ticks = 240
+echo_hit = 0.12               # Echo: to a hero who repeats itself
+turned_hit = 0.12             # to a friend, from a hero turned against them
+quick_mult = 0.8              # of the window, for a move the last boss borrows
 shell_damage_mult = 0.5       # what a shelled boss takes of a blow
 body_hp_share = 0.06          # of the boss's max HP, shared among the bodies it calls
 body_atk_share = 0.25         # a body that acts, of the boss's attack

@@ -122,8 +122,10 @@ impl BeamKit {
             })
         };
         self.rays = mat(look.flame, 0.24, picture(images, 96, 96, ray), PAST_THE_WALL);
-        self.shaft = mat(look.sun, 0.14, picture(images, 48, 64, shaft), 0.0);
-        self.pool = mat(look.sun, 0.15, picture(images, 32, 32, |u, v| {
+        // Starlight, barely there: over the black a shaft at full strength is a searchlight.
+        let thin = if crate::delve_looks::still(theme) { 0.35 } else { 1.0 };
+        self.shaft = mat(look.sun, 0.14 * thin, picture(images, 48, 64, shaft), 0.0);
+        self.pool = mat(look.sun, 0.15 * thin, picture(images, 32, 32, |u, v| {
             let r = (Vec2::new(u, v) * 2.0 - 1.0).length().min(1.0);
             (1.0 - r * r) * (1.0 - r * r)
         }), 0.0);
@@ -180,7 +182,8 @@ fn waver(
 ) {
     let t = time.elapsed_secs();
     for (r, mut tf, mut mat) in &mut rays {
-        let (f, wide) = (flicker(t, r.phase), RAYS_WIDE * feel.light_beams);
+        let steady = kit.theme.as_deref().is_some_and(crate::delve_looks::still);
+        let (f, wide) = (if steady { 1.0 } else { flicker(t, r.phase) }, RAYS_WIDE * feel.light_beams);
         tf.scale = Vec3::new(wide * (0.4 + 0.6 * f), wide * (0.2 + 0.8 * f), 1.0);
         if mat.0 != kit.rays {
             mat.0 = kit.rays.clone();

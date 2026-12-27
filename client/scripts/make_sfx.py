@@ -603,6 +603,229 @@ def stone_settle():
     return out
 
 
+def iron(secs, f, decay):
+    return strike(secs, [(f, 1), (f * 1.004, 0.7), (f * 2.32, 0.6), (f * 3.87, 0.35), (f * 5.43, 0.15)], decay)
+
+
+@cue(-18, room=0.35)
+def signal_bell():
+    r = Rng(107)
+    out = np.zeros(int(1.3 * RATE))
+    put(out, iron(1.3, 740, 3.2) + 0.5 * band(r.noise(1.3), 1200, 4500) * hit(1.3, 0.001, 90), 0)
+    put(out, strike(0.2, [(150, 1), (265, 0.7), (610, 0.4)], 38) + band(r.noise(0.2), 200, 1800) * hit(0.2, 0.001, 70), 0.17, 0.9)
+    return out
+
+
+def chuffs(r, secs, ats, swell):
+    out = np.zeros(int(secs * RATE))
+    for k, at in enumerate(ats):
+        puff = band(r.noise(0.22), 250, 2400) * hit(0.22, 0.02, 17)
+        put(out, puff, at, swell(at) * (1.0 if k % 4 == 0 else 0.6))
+    return out
+
+
+def joints(r, secs, ats, swell):
+    out = np.zeros(int(secs * RATE))
+    for at in ats:
+        for late, g in ((0.0, 1.0), (0.085, 0.75)):
+            knock = strike(0.14, [(105, 1), (178, 0.6), (420, 0.3)], 34) + 0.5 * band(r.noise(0.14), 300, 2000) * hit(0.14, 0.001, 80)
+            put(out, knock, at + late, g * swell(at))
+    return out
+
+
+def whistle(r, pitch):
+    n = len(pitch)
+    x = sum(a * tone(pitch * k) for k, a in ((1, 1.0), (1.26, 0.8), (1.5, 0.65), (2.0, 0.25)))
+    return x + 1.6 * band(r.noise(n / RATE)[:n], 700, 2600)
+
+
+@cue(-24, room=0.12)
+def train_bed():
+    r = Rng(108)
+    secs = 2.0
+    swell = lambda at: 0.6 + 0.4 * at / secs
+    rumble = band(r.noise(secs), 45, 220) * 0.55 * (1 + 0.3 * np.sin(2 * np.pi * 7.3 * ts(secs)))
+    out = rumble + joints(r, secs, (0.04, 0.5, 0.96, 1.42), swell) + 0.6 * chuffs(r, secs, np.arange(8) * 0.24, swell)
+    return out * curve(secs, (0, 0.3), (0.12, 1), (1.75, 1), (2.0, 0.15))
+
+
+@cue(-16, room=0.3)
+def train_pass():
+    r = Rng(109)
+    secs = 2.4
+    near = curve(secs, (0, 0.5), (0.45, 1), (1.0, 0.55), (2.4, 0))
+    rush = sweep(r.noise(secs), curve(secs, (0, 700), (0.45, 2400), (2.4, 250)), 1.0) * near
+    wheels = joints(r, secs, (0.05, 0.3, 0.52, 0.74, 1.0, 1.3, 1.66), lambda at: np.interp(at, [0, 0.5, 2.0], [0.7, 1.0, 0.15]))
+    pitch = curve(secs, (0, 440), (0.4, 436), (0.75, 372), (2.4, 355))
+    toot = whistle(r, pitch) * curve(secs, (0, 0), (0.06, 0.8), (0.45, 1), (1.0, 0.45), (1.9, 0), (2.4, 0))
+    return 1.1 * rush + wheels + 0.3 * toot
+
+
+@cue(-14, room=0.3)
+def train_hit():
+    r = Rng(110)
+    out = np.zeros(int(1.5 * RATE))
+    toot = whistle(r, curve(0.34, (0, 430), (0.34, 470))) * curve(0.34, (0, 0), (0.02, 0.7), (0.32, 1), (0.34, 0))
+    put(out, toot, 0, 0.3)
+    put(out, band(r.noise(0.6), 90, 4200) * hit(0.6, 0.002, 14), 0.33, 2.2)
+    put(out, strike(0.9, [(62, 1.4), (97, 0.9), (158, 0.6)], 7), 0.33, 2.0)
+    put(out, iron(1.1, 208, 4.5), 0.33, 0.8)
+    put(out, debris(r, 0.7, 16, 500, 2200), 0.37, 0.6)
+    return out
+
+
+def click(r, f):
+    return strike(0.06, [(f, 1), (f * 1.71, 0.6), (f * 2.9, 0.25)], 120) + 0.6 * band(r.noise(0.06), 900, 4200) * hit(0.06, 0.001, 200)
+
+
+@cue(-20, room=0.15)
+def cog_wind():
+    r = Rng(111)
+    out = np.zeros(int(0.8 * RATE))
+    at = 0.0
+    for turn, clicks in enumerate((4, 5)):
+        for k in range(clicks):
+            put(out, click(r, 1150 + 60 * k + 140 * turn + r.uniform(-40, 40)), at, 0.6 + 0.08 * k)
+            at += 0.052
+        put(out, strike(0.12, [(310, 1), (520, 0.5)], 40), at, 0.7)
+        at += 0.13
+    return out
+
+
+@cue(-17, room=0.25)
+def cog_snap():
+    r = Rng(112)
+    out = np.zeros(int(1.6 * RATE))
+    put(out, band(r.noise(0.2), 500, 4500) * hit(0.2, 0.001, 55), 0, 1.6)
+    put(out, strike(0.9, [(236, 1), (389, 0.7), (641, 0.6), (1067, 0.3)], 6), 0, 1.0)
+    spin = tone(curve(1.0, (0, 620), (1.0, 70)), lambda p: np.tanh(2 * np.sin(p))) * curve(1.0, (0, 0.6), (1.0, 0))
+    put(out, band(spin, 80, 2200), 0.03, 0.35)
+    at, gap = 0.08, 0.035
+    while at < 1.45:
+        put(out, click(r, 1350 - 520 * at), at, 0.9 - 0.45 * at)
+        at += gap
+        gap *= 1.14
+    return out
+
+
+def squelch(r, secs, count):
+    out = np.zeros(int(secs * RATE))
+    for _ in range(count):
+        size = r.uniform(0.035, 0.08)
+        put(out, bubble(r, r.uniform(180, 700), size), (secs - 0.09) * r.random(), r.uniform(0.2, 1))
+    return out
+
+
+@cue(-19, room=0.15)
+def pod_split():
+    r = Rng(113)
+    out = np.zeros(int(1.2 * RATE))
+    stretch = sweep(r.noise(0.55), np.geomspace(250, 900, int(0.55 * RATE)), 0.35) * curve(0.55, (0, 0.25), (0.5, 1), (0.55, 0))
+    put(out, stretch * (1 + 0.6 * np.sin(2 * np.pi * np.cumsum(curve(0.55, (0, 14), (0.55, 34))) / RATE)), 0, 0.8)
+    put(out, squelch(r, 0.5, 14), 0.02, 0.45)
+    put(out, band(r.noise(0.3), 250, 3200) * hit(0.3, 0.003, 22), 0.52, 1.6)
+    put(out, tone(curve(0.3, (0, 190), (0.3, 60))) * hit(0.3, 0.004, 13), 0.52, 1.2)
+    put(out, squelch(r, 0.55, 22), 0.55, 0.7)
+    return out
+
+
+@cue(-20, room=0.15)
+def pod_wither():
+    r = Rng(114)
+    secs = 1.1
+    crumple = grit(r, secs, 240, 700, 4800) * curve(secs, (0, 1), (0.15, 0.8), (0.55, 0.45), (1.1, 0))
+    fold = band(r.noise(secs), 110, 600) * hit(secs, 0.01, 7)
+    put(crumple, debris(r, 0.7, 16, 500, 1500), 0.05, 0.35)
+    return crumple + 1.1 * fold
+
+
+@cue(-20, room=0.4)
+def spore_bloom():
+    r = Rng(115)
+    secs = 1.8
+    puff = sweep(r.noise(secs), curve(secs, (0, 420), (0.2, 1300), (1.8, 800)), 0.9) * curve(secs, (0, 0), (0.05, 1), (0.5, 0.35), (1.8, 0))
+    rise = 0
+    for f, g in ((466, 1.0), (494, 0.8), (698, 0.6), (932, 0.3)):
+        rise = rise + g * tone(f * curve(secs, (0, 0.92), (1.8, 1.22)) * (1 + 0.012 * np.sin(2 * np.pi * 6.7 * ts(secs) + f)))
+    shimmer = rise * (1 + 0.5 * np.sin(2 * np.pi * 11 * ts(secs))) * curve(secs, (0, 0), (0.25, 0.25), (1.1, 1), (1.8, 0))
+    return 1.3 * puff + 0.16 * shimmer
+
+
+def glass(secs, f, decay):
+    return strike(secs, [(f, 1), (f * 1.003, 0.8), (f * 2.32, 0.35), (f * 4.25, 0.12)], decay, 0.8)
+
+
+@cue(-21, room=0.4)
+def goblet():
+    r = Rng(116)
+    out = glass(1.6, 1046, 2.6)
+    put(out, band(r.noise(0.05), 1500, 4500) * hit(0.05, 0.001, 150), 0, 0.5)
+    put(out, strike(0.15, [(190, 1), (320, 0.5)], 45), 0, 0.3)
+    return out
+
+
+@cue(-17, room=0.12)
+def gulp():
+    r = Rng(117)
+    out = np.zeros(int(1.0 * RATE))
+    slurp = sweep(r.noise(0.26), np.geomspace(350, 1500, int(0.26 * RATE)), 0.4) * curve(0.26, (0, 0.3), (0.23, 1), (0.26, 0))
+    put(out, slurp, 0, 0.8)
+    throat = tone(curve(0.4, (0, 260), (0.14, 75), (0.24, 68), (0.4, 210)), lambda p: np.tanh(2.2 * np.sin(p)))
+    put(out, band(throat, 50, 900) * curve(0.4, (0, 0), (0.04, 1), (0.2, 0.7), (0.3, 1), (0.4, 0)), 0.27, 1.2)
+    put(out, bubble(r, 130, 0.16), 0.5, 0.9)
+    put(out, squelch(r, 0.2, 5), 0.29, 0.5)
+    put(out, band(r.noise(0.25), 200, 1100) * hit(0.25, 0.04, 14), 0.68, 0.35)
+    return out
+
+
+@cue(-14, room=0.35)
+def gorge():
+    r = Rng(118)
+    secs = 1.9
+    pitch = curve(1.5, (0, 82), (0.3, 128), (0.8, 96), (1.5, 52))
+    growl = tone(pitch, lambda p: np.tanh(4 * np.sin(p) + 1.4 * np.sin(p * 1.51) + np.sin(p * 0.5)))
+    throat = voice(pitch * 1.5, [(0, "oo"), (0.35, "ah"), (1.5, "oo")], r, 0.5, 2.2)
+    belch = (0.8 * band(growl, 50, 1400) + 0.5 * throat) * (1 + 0.45 * band(r.noise(1.5), 14, 40) * 6)
+    out = np.zeros(int(secs * RATE))
+    put(out, belch * curve(1.5, (0, 0), (0.07, 1), (0.9, 0.8), (1.5, 0)), 0)
+    put(out, strike(0.5, [(72, 1.2), (121, 0.8)], 10) + band(r.noise(0.5), 150, 3000) * hit(0.5, 0.001, 24), 0.95, 1.6)
+    for _ in range(9):
+        f = r.uniform(700, 1900)
+        put(out, glass(0.4, f, 12) + 0.6 * band(r.noise(0.4), 900, 4500) * hit(0.4, 0.001, 80), 0.97 + 0.5 * r.random() ** 2, r.uniform(0.15, 0.45))
+    return out
+
+
+@cue(-18, room=0.8)
+def tick():
+    r = Rng(119)
+    out = np.zeros(int(1.0 * RATE))
+    put(out, strike(0.5, [(212, 1), (347, 0.8), (583, 0.6), (1420, 0.35)], 22), 0, 1.0)
+    put(out, band(r.noise(0.1), 900, 4200) * hit(0.1, 0.001, 140), 0, 1.2)
+    put(out, strike(0.5, [(68, 1), (109, 0.5)], 11), 0, 1.1)
+    return out
+
+
+def still_bell(secs):
+    return strike(secs, [(392, 1), (393.2, 0.8), (784.5, 0.45), (941, 0.35), (1176, 0.2), (1578, 0.1)], 1.7, 0.7)
+
+
+@cue(-19, room=0.0)
+def rewind():
+    r = Rng(120)
+    secs = 1.3
+    back = still_bell(secs)[::-1].copy()
+    suck = sweep(r.noise(secs), np.geomspace(250, 3200, len(back)), 0.6) * curve(secs, (0, 0.05), (1.0, 0.25), (1.3, 1))
+    return back + 0.45 * suck
+
+
+@cue(-20, room=0.6)
+def moment_pass():
+    r = Rng(121)
+    out = still_bell(2.6)
+    put(out, band(r.noise(0.08), 700, 2800) * hit(0.08, 0.001, 90), 0, 0.3)
+    return out * curve(2.6, (0, 1), (1.6, 1), (2.6, 0))
+
+
 #
 # One small instrument carries the interface and every reward: a struck wooden bar with a
 # bright ring (`bar`), tuned to A minor / C major so the cues sit with one another. Bodies,

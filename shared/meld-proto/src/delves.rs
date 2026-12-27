@@ -29,6 +29,14 @@ pub const DELVES: &[Delve] = &[
     },
 ];
 
+/// The floors under [`DEEP`]'s last (CANON D28). In no list a player can choose from: the only
+/// way in is down from there.
+pub const BELOW: Delve = Delve {
+    key: "still_point",
+    name: "The Still Point",
+    purpose: "under the Underfold, and the end of it",
+};
+
 /// The floor of the first delve, from 1, whose boss opens a wound only another hero closes.
 pub const FIRST_WASTING_FLOOR: u32 = 4;
 
@@ -87,7 +95,8 @@ mod tests {
     }
 
     #[test]
-    fn both_named_delves_are_listed() {
+    fn both_named_delves_are_listed_and_the_one_below_is_not() {
         assert!(by_key(FIRST).is_some() && by_key(DEEP).is_some());
+        assert!(by_key(BELOW.key).is_none());
     }
 }

@@ -53,6 +53,9 @@ const BOSSES: &[(&str, i32)] = &[
     ("ashenleviathan", 100),
 ];
 
+/// The major bosses (CANON D28), each at the level it stands at.
+const MAJOR: &[(&str, i32)] = &[("termina", 105), ("nestiph", 110), ("slake", 115), ("ometus", 120)];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Play {
     Unarmed,
@@ -73,6 +76,10 @@ const LAST_MOMENT: i32 = 4;
 /// Percentage.
 fn authored_size(boss: &str) -> i64 {
     let (src, entry) = match boss {
+        _ if MAJOR.iter().any(|m| m.0 == boss) => (
+            include_str!("../../meld-dungeon-content/content/delve/still_point.dungeon.toml"),
+            format!("sprite = \"{boss}\"\non_enter_spawn = true\nhp_percent = "),
+        ),
         "briarlord" => (
             include_str!("../../meld-dungeon-content/content/delve/sunken_garden.dungeon.toml"),
             "[boss.B1]\nsprite = \"briarlord\"\non_enter_spawn = true\nhp_percent = ".to_string(),
@@ -331,8 +338,9 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
             })
         }
         (Play::Answers, Answer::StrikeTheBare) => {
-            let bare = wearing(foes, trials::BARE_TOKEN).expect("one is bare");
-            hurt_below(0.35).unwrap_or_else(|| h.blow(&bare))
+            // A cast in the air holds the verdict back a moment after the last pod falls.
+            let bare = wearing(foes, trials::BARE_TOKEN);
+            hurt_below(0.35).or(bare.map(|b| h.blow(&b))).unwrap_or(guard.clone())
         }
         (Play::Answers, Answer::StrikeTheTaken) => {
             let taken = wearing(mine, trials::MARK_TOKEN).expect("one is taken");
@@ -841,7 +849,7 @@ fn verdicts(
 fn auto_battle_does_not_answer_a_boss_s_move() {
     let b = Balance::load_default().unwrap();
     let mut asked: std::collections::HashMap<Watch, u32> = std::collections::HashMap::new();
-    for cell in BOSSES.iter().copied().chain([("briarlord", 5)]) {
+    for cell in BOSSES.iter().chain(MAJOR).copied().chain([("briarlord", 5)]) {
         for (name, classes) in every_party() {
             for (watch, right, of) in verdicts(&b, cell, &classes, Play::Auto, FEW) {
                 *asked.entry(watch).or_default() += of;
@@ -859,7 +867,7 @@ fn auto_battle_does_not_answer_a_boss_s_move() {
 fn table_of_verdicts() {
     let b = Balance::load_default().unwrap();
     let only = std::env::var("ONLY").unwrap_or_default();
-    let cells = BOSSES.iter().copied().chain([("briarlord", 5)]).filter(|c| format!("{}{}", c.0, c.1).contains(&only));
+    let cells = BOSSES.iter().chain(MAJOR).copied().chain([("briarlord", 5)]).filter(|c| format!("{}{}", c.0, c.1).contains(&only));
     let who = std::env::var("WHO").unwrap_or_default();
     for cell in cells {
         for (name, classes) in every_party().into_iter().filter(|p| p.0.contains(&who)) {

@@ -407,7 +407,7 @@ async fn delve_boards(State(st): State<ApiState>, headers: HeaderMap) -> Result<
     let season = meld_db::current_season();
     let tick_ms = st.balance.battle.tick_ms;
     let mut delves = Vec::new();
-    for delve in meld_proto::delves::DELVES {
+    for delve in meld_proto::delves::DELVES.iter().chain([&meld_proto::delves::BELOW]) {
         let mut boards = Vec::new();
         for kind in [meld_db::DelveBoard::Deepest, meld_db::DelveBoard::Fastest] {
             let entries = st

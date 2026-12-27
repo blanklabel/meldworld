@@ -34,7 +34,7 @@ pub(crate) enum Track {
 }
 
 /// Looks with music of their own, whatever biome they stand in.
-const OWN: [&str; 1] = ["drowned_temple"];
+const OWN: [&str; 2] = ["drowned_temple", "still_point"];
 
 impl Track {
     fn dungeon(theme: &str, look: &str) -> Option<Track> {
@@ -197,6 +197,7 @@ pub(crate) fn update_music(
     report: Res<LootReport>,
     levels: Res<LevelUpQueue>,
     scene: Res<DungeonSceneRes>,
+    end: Res<crate::EndInfo>,
     time: Res<Time>,
     volumes: Res<Volumes>,
     assets: Option<Res<MusicAssets>>,
@@ -212,6 +213,8 @@ pub(crate) fn update_music(
     let at = time.elapsed_secs();
     let dungeon = scene.active.then(|| Track::dungeon(&scene.theme, &scene.look)).flatten();
     let want = choose(state.get(), dungeon, Track::fight(battle.boss()), won, leaving, now.track, at - now.since);
+    let ended = *state.get() == Screen::Ended && end.outcome == crate::ending::ENDING;
+    let want = if ended { Track::Town } else { want };
     if now.track == Some(want) {
         return;
     }
@@ -339,6 +342,11 @@ mod tests {
             ("dungeon_hearth_plains", 32_000, bars(64.0, 72.0)),
             ("dungeon_seraphic_oubliette", 32_000, bars(64.0, 66.0)),
             ("dungeon_drowned_temple", 32_000, bars(72.0, 84.0)),
+            ("dungeon_still_point", 32_000, bars(80.0, 50.0)),
+            ("boss_termina", 32_000, bars(192.0, 144.0)),
+            ("boss_nestiph", 32_000, bars(297.0, 216.0)),
+            ("boss_slake", 32_000, bars(280.0, 208.0)),
+            ("boss_ometus", 32_000, bars(748.0, 252.0)),
             ("boss_gloamhound", 32_000, bars(192.0, 190.0)),
             ("boss_rustfang", 32_000, bars(96.0, 100.0)),
             ("boss_choirmother", 32_000, bars(144.0, 150.0)),

@@ -9,6 +9,10 @@
 > scale (D5), the persistent world (§W), and the biome bestiary + lore — several of
 > these bosses are **already seeded there** ([lore/shifting-lands.md](../lore/shifting-lands.md)).
 > Tracked as new epic **EW** in [`../ROADMAP.md`](../ROADMAP.md).
+>
+> **The four on the ladder are live in dungeon mode** (`DG-84`, CANON D28): they hold The Still
+> Point, under the Underfold ([`dungeons.md`](../behaviors/dungeons.md)). What is below is still a
+> proposal for the open world.
 
 ## The shape of the endgame
 

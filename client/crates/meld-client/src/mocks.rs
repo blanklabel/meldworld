@@ -721,8 +721,32 @@ pub(crate) fn mock_tally_setup(mut report: ResMut<LootReport>) {
     };
 }
 
-pub(crate) fn mock_screen_setup(mut end: ResMut<EndInfo>, mut next: ResMut<NextState<Screen>>) {
+pub(crate) fn mock_screen_setup(
+    mut end: ResMut<EndInfo>,
+    mut roster: ResMut<PartyRoster>,
+    mut next: ResMut<NextState<Screen>>,
+) {
     let Some(card) = crate::flags::screen_flag() else { return };
+    if card == crate::ending::ENDING {
+        let party = [("Kestrel", "explorer"), ("Mara", "hunter"), ("Osric", "phoenix_guard"), ("Wren", "resonant")];
+        roster.heroes = party
+            .map(|(name, class)| meld_client::net::HeroLine {
+                name: name.into(),
+                class_key: class.into(),
+                level: 120,
+                str_: 0,
+                mnd: 0,
+                dex: 0,
+                wll: 0,
+                max_hp: 1,
+                hp: 1,
+                xp: 0,
+                xp_to_next: 1,
+                back_row: false,
+                afflictions: Vec::new(),
+            })
+            .into();
+    }
     next.set(match card.as_str() {
         "lobby" => Screen::Lobby,
         "descend" => Screen::Descending,
@@ -737,6 +761,7 @@ pub(crate) fn mock_screen_setup(mut end: ResMut<EndInfo>, mut next: ResMut<NextS
         gear: 2,
         haul: Vec::new(),
         guided: false,
+        waiting: false,
         worn: if died {
             vec![("Kestrel".into(), 30, vec!["Ashfall Warblade of Fury".into()]), ("Mara".into(), 30, Vec::new())]
         } else {
@@ -1267,9 +1292,11 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     use crate::boss_words::{Kind, Phase};
     let left = if row.kind == Kind::Shade { 1.0 } else { (WORDS_WINDOW - at).max(0.0).ceil() / WORDS_WINDOW };
     // Answered by leaving them alone.
-    let restraint = matches!(row.kind, Kind::Fire | Kind::Hush);
+    let restraint = matches!(row.kind, Kind::Fire | Kind::Hush | Kind::Echo);
     let steps: &[f32] = match (row.kind, answered) {
-        (Kind::Thorn | Kind::Fold, _) => &[],
+        (Kind::Thorn | Kind::Fold | Kind::Seat, _) => &[],
+        (Kind::Signal | Kind::Feast, true) => &[3.0, 4.5, 6.0, 7.5],
+        (Kind::Pod, true) => &[4.0, 6.0, 8.0],
         (Kind::Shade, true) => &[5.0, 9.0],
         (Kind::Shade, false) => &[6.0],
         (Kind::Grave, true) => &[4.0, 6.5, 9.0],
@@ -1287,15 +1314,18 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     let left = if row.kind == Kind::Breath { ((left * WORDS_WINDOW) % turned) / turned } else { left };
     let progress = match (row.kind, answered, restraint) {
         (Kind::Shade, ..) => done / 2.0,
-        (Kind::Grave, true, _) => done / 3.0,
+        (Kind::Grave | Kind::Pod, true, _) => done / 3.0,
+        (Kind::Pod, false, _) => if (4.5..7.5).contains(&at) { 1.0 / 3.0 } else { 0.0 },
+        (Kind::Signal | Kind::Feast, ..) => done / 4.0,
         (_, true, true) => 0.0,
         // Damage share rather than a blow count.
-        (Kind::Song | Kind::Jaw, true, _) => ((at - 3.0) / 6.5).clamp(0.0, 1.0),
-        (Kind::Song | Kind::Jaw, false, _) => ((at - 3.0) / 12.5).clamp(0.0, 0.4),
+        (Kind::Song | Kind::Jaw | Kind::Cog | Kind::Spore, true, _) => ((at - 3.0) / 6.5).clamp(0.0, 1.0),
+        (Kind::Song | Kind::Jaw | Kind::Cog | Kind::Spore, false, _) => ((at - 3.0) / 12.5).clamp(0.0, 0.4),
         (Kind::Breath, ..) if at >= turned => if answered { ((at - turned - 1.0) / 3.0).clamp(0.0, 0.9) } else { 0.2 },
         _ => done / 5.0,
     };
-    let progress = (progress * 10.0 + 1e-3).floor() / 10.0;
+    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast);
+    let progress = if counted { progress } else { (progress * 10.0 + 1e-3).floor() / 10.0 };
     let verdict = if progress >= 1.0 && answered { 9.8 } else { WORDS_WINDOW };
     let phase = match (at >= verdict, answered) {
         (false, _) => Phase::Open,
@@ -1311,6 +1341,7 @@ fn guarding(kind: crate::boss_words::Kind, at: f32, answered: bool) -> &'static 
     match kind {
         Kind::Plate if at > 2.5 => &[1, 4],
         Kind::Jaw if (3.0..6.0).contains(&at) || answered && at > 7.0 => &[0],
+        Kind::Echo if at > 3.0 => if (at as i32 / 3) % 2 == 0 { &[0, 2] } else { &[1, 4] },
         Kind::Breath if at > 8.0 => if answered { &[1, 2, 3, 4] } else { &[1] },
         _ => &[],
     }
@@ -1409,7 +1440,11 @@ pub(crate) fn mock_boss_words(
         Some((a, b)) => (a, Some(b == "answered")),
         None => (rest.as_str(), None),
     };
-    let (boss, index) = name.strip_suffix('2').map_or((name, 0), |b| (b, 1));
+    let at = |d: char| d.to_digit(10).filter(|n| (2..=9).contains(n)).map(|n| n as usize - 1);
+    let (boss, index) = match name.chars().last().and_then(at) {
+        Some(row) => (&name[..name.len() - 1], row),
+        None => (name, 0),
+    };
     let Some(row) = bw::row_of(boss, index) else {
         if fresh {
             warn!("MELD_WORDS: no such move `{name}`; try one of {:?}", bw::ROWS.iter().map(|r| r.boss).collect::<Vec<_>>());
@@ -1420,6 +1455,8 @@ pub(crate) fn mock_boss_words(
     let summoned: &[(&str, &str)] = match row.kind {
         bw::Kind::Shade => &[("shade_l", bw::SHADE), ("shade_r", bw::SHADE)],
         bw::Kind::Grave => &[("stone", bw::HEADSTONE)],
+        bw::Kind::Cog => &[("stone", bw::COGWRIGHT)],
+        bw::Kind::Pod => &[("scale_l", bw::POD), ("scale_m", bw::POD), ("scale_r", bw::POD)],
         bw::Kind::Scale => &[("scale_l", bw::SCALE), ("scale_m", bw::SCALE), ("scale_r", bw::SCALE)],
         _ => &[],
     };
@@ -1462,8 +1499,16 @@ pub(crate) fn mock_boss_words(
             bodies: summoned.iter().map(|(id, _)| id.to_string()).collect(),
             bare: summoned.get((progress * 5.0) as usize * 2 % summoned.len().max(1)).filter(|_| row.kind == bw::Kind::Scale).map(|(id, _)| id.to_string()),
             guarded: guarding(row.kind, at, answered).iter().map(|k| if *k == 0 { hero.clone() } else { format!("h{k}") }).collect(),
-            holding: row.kind == bw::Kind::Breath && at >= WORDS_WINDOW * 0.5,
-            goal: 5,
+            holding: match row.kind {
+                bw::Kind::Breath => at >= WORDS_WINDOW * 0.5,
+                bw::Kind::Feast => progress >= 1.0,
+                _ => false,
+            },
+            goal: match row.kind {
+                bw::Kind::Pod => 3,
+                bw::Kind::Signal | bw::Kind::Feast => 4,
+                _ => 5,
+            },
             progress,
             left,
             phase,
@@ -1494,7 +1539,15 @@ pub(crate) fn mock_boss_words(
             }
             continue;
         }
-        let share = if row.kind == bw::Kind::Grave { 1.0 - progress } else if progress > k as f32 * 0.5 + 0.3 { 0.0 } else { 1.0 };
+        if row.kind == bw::Kind::Pod {
+            let cut = (progress * 3.0).round() as usize > k;
+            let want = if cut { vec![] } else { vec![meld_proto::trials::BARE_TOKEN.to_string()] };
+            if battle.combatants[c].statuses != want {
+                battle.combatants[c].statuses = want;
+            }
+            continue;
+        }
+        let share = if matches!(row.kind, bw::Kind::Grave | bw::Kind::Cog) { 1.0 - progress } else if progress > k as f32 * 0.5 + 0.3 { 0.0 } else { 1.0 };
         let hp = (60.0 * share) as i32;
         if battle.combatants[c].hp != hp {
             battle.combatants[c].hp = hp;

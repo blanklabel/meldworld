@@ -39,6 +39,8 @@ fn authored(name: &str) -> Option<Air> {
         "machine_works" => ([1.0, 0.80, 0.40], 5.0, 0.040, -1.30, 0.10, 1.6, 30),
         "bone_hive" => ([1.0, 0.52, 0.18], 1.9, 0.065, 0.14, 0.60, 6.0, 44),
         "velvet_hall" => ([0.90, 0.10, 0.16], 1.2, 0.075, -0.34, 0.60, 6.0, 30),
+        // Dust that was falling and stopped.
+        "still_point" => ([0.74, 0.83, 1.0], 1.0, 0.030, 0.0, 0.0, 600.0, 44),
         "panopticon" => ([1.0, 0.92, 0.60], 2.4, 0.055, 0.10, 0.25, 7.0, 50),
         _ => return None,
     };
@@ -195,9 +197,11 @@ pub(crate) fn blow<'a>(
 ) {
     let own = authored(theme).unwrap_or(DUST);
     let ember = Air { rise: 0.95, sway: 0.16, size: 0.055, life: EMBER_LIFE, ..DUST };
+    let held = crate::delve_looks::still(theme);
+    let dust = if held { Air { rise: 0.0, sway: 0.0, life: own.life, ..DUST } } else { DUST };
     for (mut m, mut tf) in motes {
         let air = match m.kind {
-            Kind::Dust => DUST,
+            Kind::Dust => dust,
             Kind::Theme => own,
             Kind::Ember => ember,
         };

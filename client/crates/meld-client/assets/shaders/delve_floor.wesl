@@ -26,7 +26,7 @@ struct DelveFloor {
     /// `(how rough, how rippled, how strong its net of light, how crusted)`. Under 0, the last is
     /// how much weed floats on it.
     nature: vec4<f32>,
-    /// `(how raggedly one tile runs into the next, 0, 0, 0)`.
+    /// `(how raggedly one tile runs into the next, how bright its rings of gold are, 0, 0)`.
     way: vec4<f32>,
 }
 
@@ -94,6 +94,27 @@ fn depth_at(p: vec2<f32>, wall: f32) -> f32 {
     return max(pool, select(-1.0, gutter, on.lie.y > 0.0));
 }
 
+/// Wide thin rings, a long way apart and here and there broken: `(gold, how lit)`.
+fn inlaid(p: vec2<f32>) -> vec2<f32> {
+    let home = floor(p / 9.0);
+    var best = vec2<f32>(0.0);
+    for (var i = 0; i < 9; i = i + 1) {
+        let c = home + vec2<f32>(f32(i % 3 - 1), f32(i / 3 - 1));
+        let d = p - (c + 0.2 + 0.6 * vec2<f32>(hash(c, on.edge.w + 70.0), hash(c, on.edge.w + 71.0))) * 9.0;
+        let r = 2.2 + 3.6 * hash(c, on.edge.w + 72.0);
+        let far = length(d);
+        let outer = abs(far - r) < 1.0 / GRAIN;
+        let inner = abs(far - r + 0.31) < 0.5 / GRAIN && hash(c, on.edge.w + 73.0) < 0.6;
+        let angle = atan2(d.y, d.x) / 6.283 + 0.5;
+        let worn = fract(angle + hash(c, on.edge.w + 74.0)) < 0.16;
+        if ((outer || inner) && !worn) {
+            let catches = max(dot(d / max(far, 0.001), vec2<f32>(-0.6, -0.8)), 0.0);
+            best = vec2<f32>(1.0, catches * catches * catches);
+        }
+    }
+    return best;
+}
+
 /// The net of light moving water throws on what is under it.
 fn net(p: vec2<f32>, t: f32) -> f32 {
     var q = p * 2.1;
@@ -146,6 +167,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let uv = tile_uv(under);
     var color = textureSampleLevel(tiles, sharp, uv, 0.0).rgb;
     var shine = textureSampleLevel(lit, sharp, uv, 0.0).rgb;
+
+    if (on.way.y > 0.0) {
+        let gold = inlaid(p);
+        if (gold.x > 0.0) {
+            color = vec3<f32>(0.23, 0.13, 0.025) * (0.8 + 0.8 * gold.y + 0.4 * hash(p * GRAIN, 12.0));
+            shine = vec3<f32>(0.09, 0.055, 0.012) * on.way.y * gold.y;
+        }
+    }
 
     // Steps, not a smear: a floor this grainy has no soft shadows of its own.
     let foot = floor(clamp(wall / 0.55, 0.0, 1.0) * 4.0 + 0.5 * hash(p * GRAIN, 8.0)) / 4.0;

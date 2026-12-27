@@ -65,7 +65,12 @@ Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks u
 | Conditions | `ail_venom` `ail_bind` `ail_senses` `ail_mind`, one per family | o | once per action |
 | Item used / thrown | `drink` / `throw` then its blow | o | each |
 | Creature winding up | `wind_up` | + | a boss uses its own voice instead |
-| Bosses' moves | 42 cues, `boss_words.rs` | + | end with the fight |
+| Bosses' moves | 57 cues, `boss_words.rs` | + | end with the fight |
+| Termina's signals | `signal_bell`, one iron strike and the arm dropping | + | as each lights and is passed |
+| Termina's train | `train_bed` while it comes; `train_pass` answered / `train_hit` missed | - bed, + | the bed repeats for as long as the move |
+| Nestiph's pods | `cog_wind` `cog_snap` `pod_split` `pod_wither` `spore_bloom` | + | once each |
+| Slake's feast | `goblet` as a course is served, `gulp`, `gorge` when missed | + | once each |
+| Ometus's time | `tick`; `rewind` when a moment repeats, `moment_pass` when it is let go | + | once each |
 | Adrenaline banked, gauges filling, a streak building | **silent**: every turn has one | | |
 | **Other players** | | | |
 | Joins your lobby or fight | `joined` | o | each |
@@ -99,6 +104,7 @@ theme.
 | Hearth-Plains | F major, 4/4, slow | a lullaby with one wrong chord |
 | Seraphic Oubliette | D minor, 4/4, slow | choir, organ, tower bells |
 | Drowned Temple, in forest or mire | F minor, 6/8, slow | flute and its echo, then a cello, over a sunken bell |
+| The Still Point | B flat, 4/4, very slow | glass over one held note; a clock that ticks three times and stops |
 
 ### Bosses
 
@@ -120,6 +126,10 @@ boss needs one: `music.rs` fails without it.
 | Miredrowned | G minor, 6/8 | an accordion, then its crew, as the water rises |
 | Ashen Leviathan | D minor, 4/4, fast | everything; it stops to breathe in before the end |
 | The Briar Lord | G minor, 4/4, fast | harpsichord and fiddles |
+| Termina | C sharp minor, 4/4, fast | brass over a train that chuffs faster and faster; signals light one by one |
+| Nestiph | E flat minor, 9/8 | glass, then her voice, then three of her; cut down and regrown three times |
+| Slake | A flat, 10/8 (3+2+2+3) | reed and fiddle at a feast that swells, then stops dead |
+| Ometus | B flat phrygian, 11/8, three minutes | choir, organ and low brass; bars play twice, and the other three's tunes come back reversed and out of time |
 
 ## Winning
 

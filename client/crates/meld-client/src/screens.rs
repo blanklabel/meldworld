@@ -1411,6 +1411,9 @@ pub(crate) fn lobby_buttons(
 // ----------------------------------------------------------------- ended ---
 
 pub(crate) fn ended_ui(mut commands: Commands, end: Res<EndInfo>, assets: Res<AssetServer>, mut bg: ResMut<LoginBg>) {
+    if end.outcome == ending::ENDING {
+        return;
+    }
     bg.load(&assets);
     // The last stand is a fall, but what was carried still went home.
     let home = matches!(end.outcome.as_str(), "victory" | "extracted" | "last_stand");
@@ -1516,10 +1519,20 @@ pub(crate) struct EndedButton(pub(crate) EndedAct);
 pub(crate) fn ended_input(
     keys: Res<ButtonInput<KeyCode>>,
     unlocks: Res<UnlocksRes>,
+    end: Res<EndInfo>,
+    clock: Res<ending::EndingClock>,
     mut session: ResMut<Session>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    if end.outcome == ending::ENDING {
+        if ending::may_leave(&clock) && keys.just_pressed(KeyCode::Enter) {
+            session.channeling = false;
+            session.status.clear();
+            next.set(Screen::City);
+        }
+        return;
+    }
     // An unlock banner over the summary takes the key.
     if unlocks.current.is_some() || !unlocks.pending.is_empty() {
         return;

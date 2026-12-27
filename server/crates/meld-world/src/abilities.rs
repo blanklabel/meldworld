@@ -519,6 +519,75 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             ability("winter_comes_to_court", "WINTER COMES TO THE COURT!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
                 vec![dmg(Magic, 1.6, Ice, AllEnemies), status("chill", 60, AllEnemies)]),
         ],
+        "termina" => vec![
+            ability("piston_fist", "Piston Fist!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.15, Blunt, SingleEnemy)]),
+            ability("third_rail", "Third Rail!", 2, 170, 10, 8, None,
+                vec![dmg(Magic, 1.2, Lightning, SingleEnemy), status("bind", 50, SingleEnemy)]),
+            ability("brimstone_vent", "Brimstone Vent!", 2, 210, 16, 14, None,
+                vec![dmg(Magic, 1.0, Infernal, AllEnemies), status("burn", 60, AllEnemies)]),
+            ability("midnight_express", "THE MIDNIGHT EXPRESS!", 1, 320, 30, 24, None,
+                vec![dmg(Attack, 1.6, Blunt, AllEnemies)]),
+            ability("overpressure", "Overpressure!", 2, 200, 0, 8, Some(Injured),
+                vec![dmg(Magic, 1.0, Fire, SingleEnemy), status("hasted", 100, SelfCast)]),
+            ability("runaway_engine", "RUNAWAY ENGINE!", 2, 330, 32, 45, Some(Injured),
+                vec![dmg(Attack, 1.6, Lightning, AllEnemies), atb(-0.25, AllEnemies)]),
+            ability("end_of_the_line", "END OF THE LINE!", 3, 400, 28, 12, Some(Extremis),
+                vec![dmg(Attack, 1.8, Infernal, AllEnemies)]),
+        ],
+        "nestiph" => vec![
+            ability("pale_hand", "Pale Hand!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.1, Shadow, SingleEnemy)]),
+            ability("grave_bloom", "Grave Bloom!", 2, 180, 12, 8, None,
+                vec![dmg(Magic, 1.1, Poison, SingleEnemy), status("numb", 60, SingleEnemy)]),
+            ability("spore_fall", "Spore Fall!", 2, 220, 0, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Magic, 0.6, Poison, AllEnemies), status("poison", 90, AllEnemies)]),
+            // The rarest, so interrupted she takes back what she has lost.
+            ability("the_dead_feed_her", "THE DEAD FEED HER!", 1, 300, 26, 20, None,
+                vec![heal(MaxHp, 0.08, SelfCast), dmg(Magic, 0.9, Shadow, AllEnemies)]),
+            ability("root_and_rise", "Root and Rise!", 2, 210, 0, AFFLICTION_MIN_LEVEL, Some(Injured),
+                vec![dmg(Magic, 1.0, Earth, SingleEnemy), status("web", 60, SingleEnemy)]),
+            ability("the_cradle_opens", "THE CRADLE OPENS!", 2, 330, 32, 45, None,
+                vec![dmg(Magic, 1.5, Poison, AllEnemies), status("chill", 60, AllEnemies)]),
+            ability("nothing_stays_buried", "NOTHING STAYS BURIED!", 3, 400, 30, 12, Some(Extremis),
+                vec![dmg(Magic, 1.7, Shadow, AllEnemies)]),
+        ],
+        "slake" => vec![
+            ability("carving_hand", "Carving Hand!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.1, Slash, SingleEnemy)]),
+            ability("the_deep_cup", "The Deep Cup!", 2, 180, 12, 14, None,
+                vec![dmg(Magic, 1.1, Poison, SingleEnemy), status("confused", 60, SingleEnemy)]),
+            ability("eight_cups", "Eight Cups!", 2, 210, 18, 14, None,
+                vec![dmg(Magic, 0.95, Infernal, AllEnemies), status("burn", 60, AllEnemies)]),
+            // The rarest, so interrupted he only grows more eager.
+            ability("another_course", "ANOTHER COURSE!", 1, 300, 22, 20, None,
+                vec![dmg(Attack, 1.2, Slash, SingleEnemy), status("hasted", 100, SelfCast)]),
+            ability("velvet_rope", "Velvet Rope!", 2, 200, 0, 8, Some(Injured),
+                vec![dmg(Attack, 1.0, Slash, SingleEnemy), status("bind", 60, SingleEnemy)]),
+            ability("the_whole_feast", "THE WHOLE FEAST!", 2, 330, 32, 45, None,
+                vec![dmg(Attack, 1.5, Blunt, AllEnemies), atb(-0.25, AllEnemies)]),
+            ability("the_bill_comes_due", "THE BILL COMES DUE!", 3, 400, 28, 12, Some(Extremis),
+                vec![dmg(Magic, 1.7, Infernal, AllEnemies)]),
+        ],
+        "ometus" => vec![
+            ability("broken_ring", "Broken Ring!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.15, Blunt, SingleEnemy)]),
+            ability("borrowed_hour", "Borrowed Hour!", 2, 180, 10, 8, None,
+                vec![dmg(Magic, 1.0, Ethereal, SingleEnemy), atb(-0.35, SingleEnemy)]),
+            ability("weeping_light", "Weeping Light!", 2, 210, 18, 14, None,
+                vec![dmg(Magic, 1.0, Celestial, AllEnemies), status("distracted", 60, AllEnemies)]),
+            // The rarest, so interrupted he simply takes the moment again.
+            ability("the_hour_repeats", "THE HOUR REPEATS!", 1, 300, 26, 20, None,
+                vec![atb(0.5, SelfCast), dmg(Magic, 1.2, Ethereal, AllEnemies)]),
+            ability("unmade_moment", "Unmade Moment!", 2, 200, 0, 8, Some(Injured),
+                vec![dmg(Magic, 1.3, Shadow, SingleEnemy), status("hasted", 80, SelfCast)]),
+            ability("chains_of_the_first_shift", "CHAINS OF THE FIRST SHIFT!", 2, 330, 32, 45, None,
+                vec![dmg(Attack, 1.5, Shadow, AllEnemies), status("bind", 60, AllEnemies)]),
+            ability("the_ground_forgets", "THE GROUND FORGETS YOU!", 2, 330, 30, 45, Some(Injured),
+                vec![dmg(Attack, 1.6, Earth, AllEnemies)]),
+            ability("the_still_point", "THE STILL POINT!", 3, 400, 32, 12, Some(Extremis),
+                vec![dmg(Magic, 1.9, Ethereal, AllEnemies)]),
+        ],
         // Unknown kinds fight with basic attacks only (still a full combatant).
         _ => vec![],
     }
@@ -542,9 +611,12 @@ pub fn wasting_bite() -> MonsterAbility {
 pub fn boss_faction(boss_kind: &str) -> Option<&'static str> {
     Some(match boss_kind {
         // The dead: a choir, a bishop, a drowned congregation, a tomb.
-        "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" => "undead",
+        "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "nestiph" => "undead",
         // The made: jaws, teeth, hounds, colossi and wardens of metal and fire.
-        "ironmaw" | "rustfang" | "gloamhound" | "weepingcolossus" | "pyrewarden" => "construct",
+        "ironmaw" | "rustfang" | "gloamhound" | "weepingcolossus" | "pyrewarden" | "termina" => {
+            "construct"
+        }
+        "slake" | "ometus" => "fiend",
         // The leviathan is neither built nor buried — it is dragon-blooded.
         "ashenleviathan" => meld_proto::factions::DRACONIC,
         // The briar court: older than the city, hostile to rot, appetite and the risen.
@@ -568,6 +640,10 @@ pub const ALL_BOSSES: &[&str] = &[
     "pyrewarden",
     "ashenleviathan",
     "briarlord",
+    "termina",
+    "nestiph",
+    "slake",
+    "ometus",
 ];
 
 pub fn all_bosses() -> &'static [&'static str] {
@@ -660,13 +736,14 @@ pub fn body_profile(body: Body) -> &'static [(DamageType, f64)] {
 pub fn creature_body(kind: &str) -> Body {
     match kind {
         "dune_colossus" | "glacier_maw" | "weepingcolossus" => Body::Rigid,
-        "magma_golem" | "ironmaw" | "rustfang" => Body::Plated,
+        "magma_golem" | "ironmaw" | "rustfang" | "termina" => Body::Plated,
         // An ooze has nothing solid to swing at; that IS its defence.
         "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze" => {
             Body::Amorphous
         }
         "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
-        | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" => {
+        | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "nestiph"
+        | "slake" => {
             Body::Soft
         }
         _ => Body::Hide,
@@ -717,6 +794,10 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         // HEALS it outright, which is the fae half of the trade: fight it on its own
         // ground with the wrong damage and you are feeding it.
         "briarlord" => vec![(Fire, 2.0), (Ice, 1.25), (Earth, -0.25), (Poison, 0.5), (Mind, 0.5)],
+        "termina" => vec![(Water, 1.5), (Ice, 1.25), (Lightning, -0.25), (Infernal, 0.5)],
+        "nestiph" => vec![(Fire, 1.75), (Celestial, 1.5), (Poison, -0.5), (Shadow, 0.5)],
+        "slake" => vec![(Celestial, 1.75), (Ice, 1.25), (Infernal, 0.0), (Mind, 0.5)],
+        "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Mind, 0.25), (Ethereal, 0.5), (Shadow, -0.25)],
         _ => vec![],
     }
 }
@@ -769,7 +850,7 @@ pub fn creature_target_profile(
         // Ambushers and skirmishers slip past the front line by trade.
         "sand_shade" | "gloamhound" | "forest_bloom_stalker" => TargetProfile::Backline,
         // Pack animals converge on one mark.
-        "thornback_boar" | "rustfang" | "ironmaw" => TargetProfile::GangUp,
+        "thornback_boar" | "rustfang" | "ironmaw" | "termina" => TargetProfile::GangUp,
         // Things that read minds go for the mind that matters.
         "choirmother" | "hollowbishop" | "sepulcher" | "briarlord" => TargetProfile::Role,
         // Big mindless bodies swing at whatever is in front of them.
@@ -824,13 +905,14 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         // It engulfs rather than bites: acid, not a point.
         "verdant_ooze" | "bog_ooze" => Poison,
         // Bosses (FS-4): a fang/claw/maw basic, flavored per identity.
-        "gloamhound" | "sepulcher" | "hollowbishop" => Shadow,
+        "gloamhound" | "sepulcher" | "hollowbishop" | "nestiph" | "ometus" => Shadow,
         "rustfang" | "ironmaw" | "weepingcolossus" => Blunt,
         "pyrewarden" | "ashenleviathan" => Fire,
+        "termina" => Lightning,
         "choirmother" => Mind,
         "miredrowned" => Poison,
         // A courtier's hands: thorn and claw, not a club.
-        "briarlord" => Slash,
+        "briarlord" | "slake" => Slash,
         // Wyrms, lurkers, stingers, serpents, sporelings: piercing fangs/stings.
         _ => Pierce,
     }

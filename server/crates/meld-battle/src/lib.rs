@@ -2142,10 +2142,14 @@ impl Battle {
                     self.check_terminal(&mut events);
                     continue;
                 }
-                let mut res = self.skipped_turn(i, "taken");
+                let mut res = match self.trial_turned(i) {
+                    Some(res) => res,
+                    None => self.skipped_turn(i, "taken"),
+                };
                 prepend_effects(&mut res, upkeep);
                 self.fighters[i].awaiting = false;
                 events.push(Event::Resolved(self.stamped(res)));
+                self.check_terminal(&mut events);
                 continue;
             }
             if is_player {

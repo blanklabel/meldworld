@@ -608,6 +608,26 @@ fn descent_seed(replay: Option<u64>, pinned: bool, world_seed: u64, key: u64, cl
 
 /// The copy of `def` that `seed` makes: its floors drawn, its run rolled and its chests
 /// seeded.
+/// A drawn delve's floors for one descent, with whatever hangs under it joined on.
+fn drawn_floors(balance: &Balance, def: &meld_dungeon_content::DungeonDef, seed: u64) -> meld_dungeon_content::DungeonDef {
+    let w = &balance.worldgen;
+    let rules = meld_dungeon_content::DrawRules {
+        tiles_per_sec: balance.world.avatar_speed_tiles_per_sec,
+        escape_walk_mult: w.delve_escape_walk_mult,
+        escape_secs_per_pack: w.delve_escape_secs_per_pack,
+        reach_level_share: w.delve_reach_level_share,
+        survive_wave_secs: w.delve_survive_wave_secs,
+        survive_wave_packs: w.delve_survive_wave_packs,
+        survive_pack_share: w.delve_survive_pack_share,
+        shop_floors: w.delve_shop_floors,
+    };
+    let drawn = meld_dungeon_content::draw(def, seed, &rules);
+    match def.below.as_deref().and_then(meld_dungeon_content::by_name) {
+        Some(below) => meld_dungeon_content::join(drawn, below),
+        None => drawn,
+    }
+}
+
 fn instantiate_dungeon(
     balance: &Balance,
     def: &meld_dungeon_content::DungeonDef,
@@ -618,17 +638,7 @@ fn instantiate_dungeon(
     let w = &balance.worldgen;
     let depth_step = w.dungeon_depth_level_step;
     let mut dungeon = if def.drawn {
-        let rules = meld_dungeon_content::DrawRules {
-            tiles_per_sec: balance.world.avatar_speed_tiles_per_sec,
-            escape_walk_mult: w.delve_escape_walk_mult,
-            escape_secs_per_pack: w.delve_escape_secs_per_pack,
-            reach_level_share: w.delve_reach_level_share,
-            survive_wave_secs: w.delve_survive_wave_secs,
-            survive_wave_packs: w.delve_survive_wave_packs,
-            survive_pack_share: w.delve_survive_pack_share,
-            shop_floors: w.delve_shop_floors,
-        };
-        DungeonInstance::from_owned(key, meld_dungeon_content::draw(def, seed, &rules), level, depth_step)
+        DungeonInstance::from_owned(key, drawn_floors(balance, def, seed), level, depth_step)
     } else {
         DungeonInstance::new(key, def, level, depth_step)
     };
@@ -861,6 +871,20 @@ fn unworn(g: meld_world::GearDrop) -> LootGear {
         unique_key: g.unique_key,
         set_key: g.set_key,
     }
+}
+
+/// What a major boss always leaves each player who fought it: something one of their heroes
+/// can wear, kept for good.
+fn major_boss_piece(balance: &Balance, boss: &str, party: &[&str], seed: u64) -> meld_world::GearDrop {
+    let nth = meld_proto::bosses::MAJOR.iter().position(|b| *b == boss).unwrap_or(0);
+    let class_key = party.get((seed % party.len().max(1) as u64) as usize).copied().unwrap_or("explorer");
+    let slots = ["main_hand", "chest", "head", "main_hand"];
+    let tier = balance.encounters.major_boss_reward_tier + nth as i32;
+    let mut piece = meld_world::rolled_gear(balance, tier, "legendary", 0.0, slots[nth], class_key, "ashfall", seed);
+    for stat in [&mut piece.atk_bonus, &mut piece.def_bonus, &mut piece.spd_bonus] {
+        *stat = (f64::from(*stat) * balance.gear_rarity.legendary_mult).round() as i32;
+    }
+    piece
 }
 
 /// `MELD_FOUND=<tier>` (testing only): start a dive with one found piece for every slot of
@@ -1140,7 +1164,7 @@ fn delve_to_enter(asked: Option<&str>, first_unfinished: bool) -> Option<String>
     let asked = if first_unfinished { Some(meld_proto::delves::FIRST) } else { asked };
     asked
         .and_then(meld_dungeon_content::by_name)
-        .filter(|d| d.delve)
+        .filter(|d| meld_proto::delves::by_key(&d.name).is_some())
         .or_else(meld_dungeon_content::gentlest_delve)
         .map(|d| d.name.clone())
 }
@@ -1526,6 +1550,10 @@ fn stair_ask(def: &meld_dungeon_content::DungeonDef, next: usize) -> ww::StairAs
 
 /// What kind of place `grid` is built as. The levels of one floor are all of a kind.
 fn look_on_wire(def: &meld_dungeon_content::DungeonDef, grid: usize, seed: u64) -> &'static str {
+    let own = def.grids.get(grid).and_then(|g| g.look.as_deref()).and_then(meld_proto::looks::look);
+    if let Some(own) = own {
+        return own.key;
+    }
     let biomes = (0..def.grids.len().min(grid + 1)).filter(|g| !def.grids[*g].continues).map(|g| def.floor_biome(g));
     meld_proto::looks::look_after(biomes, seed).map_or("", |l| l.key)
 }
@@ -2069,6 +2097,8 @@ struct DungeonBattle {
     /// What a hunt counts when this fight is won, `(monster_kind, encounter_class)` per
     /// body, for the same reason.
     felled: Vec<(String, String)>,
+    /// Which of the major bosses it is against (`meld_proto::bosses::MAJOR`).
+    major: Option<&'static str>,
     grows: Option<CoopGrowth>,
 }
 
@@ -5102,6 +5132,7 @@ impl WorldActor {
                     chits: lost_chits,
                     gear_banked: vec![],
                     durability_loss_applied: charged,
+                    beat_the_game: false,
                 },
             ));
         }
@@ -5164,12 +5195,21 @@ impl WorldActor {
                 .map(|c| c.iter().map(|&c| meld_run::class_key(c).to_string()).collect())
                 .unwrap_or_default(),
         };
+        let whole = posting.clone();
         self.pending_effects.push(WorldEffect::DelveFloor {
             player_id: pid.to_string(),
             delve: d.name().to_string(),
             posting,
             last_floor: depth == def.depth_of(def.finishing_floor()),
         });
+        if def.bottom() == Some(floor) {
+            self.pending_effects.push(WorldEffect::DelveFloor {
+                player_id: pid.to_string(),
+                delve: meld_proto::delves::BELOW.key.to_string(),
+                posting: whole,
+                last_floor: true,
+            });
+        }
     }
 
     /// What `pid` walking out of delve `key` amounts to, held until the haul is banked:
@@ -5187,6 +5227,22 @@ impl WorldActor {
             facts.push(HuntFact::DelveExtracted(mark));
         }
         facts
+    }
+
+    /// Home from the last boss's fall, haul and all: nothing is left to walk to.
+    fn beat_the_game(&mut self, pid: &str, key: u64, floor: usize) {
+        let floor = self.dungeons.get_mut(&key).and_then(|d| d.clears_by_ending(pid, floor).then_some(floor));
+        if let Some(floor) = floor {
+            self.post_delve_floor(pid, key, floor);
+        }
+        let cleared = floor.and_then(|floor| self.floor_cleared_fact(key, floor));
+        let _ = self.exit_dungeon(pid, key);
+        if let Some(facts) = self.delve_homecomings.get_mut(pid) {
+            facts.extend(cleared);
+        }
+        if let Some(home) = self.extraction.get_mut(pid) {
+            home.method = ENDING.to_string();
+        }
     }
 
     /// Leave a dungeon: drop the occupant (despawning the instance if now empty —
@@ -6567,10 +6623,12 @@ impl WorldActor {
         let boss_entity = format!("dboss-{key}-{cleared_id}");
         let delve = inst.dungeons.get(&key).filter(|d| d.def().delve);
         let in_delve = delve.is_some();
-        let (boss_hp_percent, boss_wasting, unbeatable) =
+        let (boss_hp_percent, boss_attack_percent, boss_armor_percent, boss_wasting, unbeatable) =
             match inst.dungeons.get(&key).and_then(|d| d.def().objects.get(cleared_id)) {
-                Some(ObjectKind::Boss { hp_percent, wasting, unbeatable, .. }) => (*hp_percent, *wasting, *unbeatable),
-                _ => (None, false, false),
+                Some(ObjectKind::Boss { hp_percent, attack_percent, armor_percent, wasting, unbeatable, .. }) => {
+                    (*hp_percent, *attack_percent, *armor_percent, *wasting, *unbeatable)
+                }
+                _ => (None, None, None, false, false),
             };
         // A delve states each floor's monster levels, and the boss is the top of the range.
         let boss_dist = delve
@@ -6629,6 +6687,12 @@ impl WorldActor {
                 if let Some(pct) = boss_hp_percent {
                     m.max_hp = (i64::from(m.max_hp) * i64::from(pct) / 100).max(1) as i32;
                     m.hp = m.max_hp;
+                }
+                if let Some(pct) = boss_attack_percent {
+                    m.atk = (i64::from(m.atk) * i64::from(pct) / 100).max(1) as i32;
+                }
+                if let Some(pct) = boss_armor_percent {
+                    m.def = (i64::from(m.def) * i64::from(pct) / 100) as i32;
                 }
                 if in_delve {
                     let share = f64::from(m.max_hp) * balance.worldgen.delve_coop_boss_hp_per_player;
@@ -6718,6 +6782,7 @@ impl WorldActor {
                     if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
                 }),
                 felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
+                major: boss_kind.and_then(|k| meld_proto::bosses::MAJOR.into_iter().find(|m| *m == k)),
                 grows,
             }),
         };
@@ -6771,6 +6836,9 @@ impl WorldActor {
                     if self.dungeon_of(pid).is_some() {
                         if let Some(a) = self.arena.avatar_mut(pid) {
                             a.state = "in_dungeon".to_string();
+                        }
+                        if d.major == Some(meld_proto::bosses::LAST) {
+                            self.beat_the_game(pid, d.key, d.floor);
                         }
                     }
                 }
@@ -6901,6 +6969,9 @@ struct QueuedGroup {
     seed: u64,
 }
 
+/// How a run that felled the last boss comes home ([`WorldActor::beat_the_game`]).
+const ENDING: &str = "ending";
+
 /// **One completed extraction, harvested by the world and handed to the Router**
 /// (`SC-3` b1-B).
 ///
@@ -6910,6 +6981,7 @@ struct QueuedGroup {
 /// the same split `WorldEffect::SmithJob` already makes, and it is what lets extraction
 /// survive the world moving off the Router's task.
 struct Banked {
+    beat_the_game: bool,
     player_id: String,
     run_id: String,
     items: Vec<ItemStack>,
@@ -6936,6 +7008,7 @@ impl Banked {
         let mut items = std::mem::take(&mut r.backpack);
         items.extend(std::mem::take(&mut r.pouches).into_iter().flatten());
         Banked {
+            beat_the_game: false,
             player_id: r.player_id.clone(),
             run_id: r.run_id.clone(),
             items,
@@ -9843,6 +9916,7 @@ impl WorldActor {
             let worn = self.durability_charged.contains(pid);
             let mut bank = Banked::take(r, RunResult::Extracted, members.clone(), worn);
             bank.delve_facts = self.delve_homecomings.remove(pid).unwrap_or_default();
+            bank.beat_the_game = method == ENDING;
             banks.push(bank);
             r.result = Some(RunResult::Extracted);
         }
@@ -13980,6 +14054,7 @@ impl GameState {
                         chits: if own { b.chits } else { 0 },
                         gear_banked: if own { b.gear.clone() } else { vec![] },
                         durability_loss_applied: b.worn,
+                        beat_the_game: b.beat_the_game,
                     },
                 ));
             }
@@ -15590,6 +15665,7 @@ impl WorldActor {
                 // they leave the arena: what was in the encounter is what earns the
                 // class, and a moment later there is nothing left to ask.
                 let dungeon_boss = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.boss);
+                let major = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.major);
                 let mut felled_champion = dungeon_boss.is_some();
                 let mut felled_rite = dungeon_boss == Some(DungeonBossKind::Risen);
                 let beaten_in = inst.battles[bidx].dungeon.as_ref().filter(|d| d.boss.is_some()).and_then(|d| {
@@ -15648,6 +15724,12 @@ impl WorldActor {
                         effects.push(WorldEffect::Milestone {
                             player_id: r.player_id.clone(),
                             milestone: meld_proto::unlocks::Milestone::SurvivedUndeadRite,
+                        });
+                    }
+                    if let Some(boss) = major {
+                        effects.push(WorldEffect::Milestone {
+                            player_id: r.player_id.clone(),
+                            milestone: meld_proto::unlocks::Milestone::BossBeaten { boss },
                         });
                     }
                     if let Some(look) = beaten_in {
@@ -15802,6 +15884,11 @@ impl WorldActor {
                             unique_key: g.unique_key.clone(),
                             set_key: g.set_key.clone(),
                         })
+                        .chain(major.map(|boss| {
+                            let run = inst.run.runs.iter().find(|r| &r.player_id == pid).map_or("", |r| r.run_id.as_str());
+                            let party = party_keys(&inst.party_classes, pid);
+                            unworn(major_boss_piece(&balance, boss, &party, hash_str(&format!("{run}-{boss}"))))
+                        }))
                         .collect();
                     // Record loot in the run so extraction can bank it.
                     let mut run_gear_snapshot = None;
@@ -16046,6 +16133,7 @@ impl WorldActor {
                             chits: *lost_chits,
                             gear_banked: vec![],
                             durability_loss_applied: inst.durability_charged.contains(pid),
+                            beat_the_game: false,
                         },
                     ));
                 }
@@ -21286,7 +21374,8 @@ mod delve_tests {
             let def = d.def();
             let mut run = w.run.run_mut("p1").expect("run").clone();
             let firsts = (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues);
-            for (depth, first) in firsts.enumerate() {
+            // Nobody is meant to be level with what is under the tenth.
+            for (depth, first) in firsts.take(10).enumerate() {
                 for floor in def.floor_span(first) {
                     clear_floor(d, &balance, floor, seed, 4, (7, 1.0), &mut run);
                 }
@@ -22154,6 +22243,61 @@ mod delve_tests {
         assert!(looks(&pack.expect("a pack").id).is_empty());
     }
 
+    /// CANON D28: each major boss is remembered by name and leaves everyone something to keep,
+    /// and only the last one's fall ends the run, with the haul home and the clear on its board.
+    #[test]
+    fn felling_a_major_boss_is_kept_and_felling_the_last_beats_the_game() {
+        for (n, boss) in meld_proto::bosses::MAJOR.into_iter().enumerate() {
+            let (mut w, key) = descend_together_into(2, "underfold");
+            let floor = beat_depth(&mut w, key, 11 + n);
+            let last = boss == meld_proto::bosses::LAST;
+            for pid in ["p1", "p2"] {
+                let run = w.run.run_mut(pid).expect("run");
+                let kept: Vec<_> = run
+                    .looted_gear
+                    .iter()
+                    .filter(|g| g.insurance == meld_proto::enums::Insurance::Insured && g.rarity == "legendary")
+                    .collect();
+                assert!(!kept.is_empty(), "{boss} left {pid} nothing to keep");
+                assert_eq!(w.dungeon_of(pid).is_none(), last, "{boss}: {pid} on floor {floor}");
+            }
+            let home = w.harvest_extractions(now_ms());
+            assert_eq!(home.len(), if last { 2 } else { 0 }, "{boss}");
+            assert!(home.iter().all(|b| b.beat_the_game && !b.gear.is_empty()));
+            if last {
+                let done = |b: &Banked| b.delve_facts.iter().any(|f| matches!(f, HuntFact::FloorCleared { .. }));
+                assert!(home.iter().all(done), "the last floor was not finished");
+            }
+        }
+    }
+
+    #[test]
+    fn a_major_boss_leaves_a_legendary_as_strong_as_a_found_one() {
+        let b = Balance::load_default().unwrap();
+        for boss in meld_proto::bosses::MAJOR {
+            let piece = major_boss_piece(&b, boss, &["hunter"], 7);
+            let plain = meld_world::rolled_gear(&b, piece.tier, "common", 0.0, &piece.slot, "hunter", "ashfall", 7);
+            let worth = |g: &meld_world::GearDrop| f64::from(g.atk_bonus + g.def_bonus + g.spd_bonus);
+            let times = worth(&piece) / worth(&plain);
+            assert!((times - b.gear_rarity.legendary_mult).abs() < 0.05, "{boss}: {times}");
+        }
+    }
+
+    #[test]
+    fn a_major_boss_is_reported_by_name() {
+        use meld_proto::unlocks::Milestone::BossBeaten;
+        let (w, key) = descend();
+        let def = w.dungeons[&key].def();
+        for boss in meld_proto::bosses::MAJOR {
+            let at = def.placements.iter().find(|p| {
+                matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { sprite, .. }) if sprite == boss)
+            });
+            let beat = milestones_for_beating(&at.unwrap_or_else(|| panic!("{boss} is nowhere")).id);
+            assert!(beat.contains(&BossBeaten { boss }), "{boss}: {beat:?}");
+        }
+        assert!(!milestones_for_beating("B1").iter().any(|m| matches!(m, BossBeaten { .. })));
+    }
+
     /// DG-34: the boss a party walks into is the one the run drew for that floor (its kit,
     /// title and lineage ride `boss:<key>`), and the last floor's is the one authored there.
     #[test]
@@ -22228,13 +22372,13 @@ mod delve_tests {
         let (w, key) = descend();
         let grids = &w.dungeons[&key].def().grids;
         let floors: Vec<usize> =
-            (1..=10).map(|n| delve_floor_named(grids, &format!("d{n}")).expect("ten floors")).collect();
+            (1..=14).map(|n| delve_floor_named(grids, &format!("d{n}")).expect("a floor")).collect();
         assert!(floors.windows(2).all(|p| p[0] < p[1]), "{floors:?}");
         assert!(floors.iter().all(|&f| !grids[f].shop && !grids[f].continues), "{floors:?}");
         assert!(grids.iter().any(|g| g.shop) && grids.iter().any(|g| g.continues), "nothing drawn between");
-        assert_eq!(floors[9], grids.len() - 1, "the tenth is the last");
+        assert_eq!(floors[13], grids.len() - 1, "the fourteenth is the last");
         assert_eq!(delve_floor_named(grids, "d0"), None);
-        assert_eq!(delve_floor_named(grids, "d11"), None);
+        assert_eq!(delve_floor_named(grids, "d15"), None);
     }
 
     /// **EVERY CLASS CAN BE EARNED WITHOUT LEAVING DUNGEON MODE** (DG-23). The match has no
@@ -22267,6 +22411,7 @@ mod delve_tests {
                     bosses.iter().any(|b| meld_world::abilities::boss_faction(b) == Some("undead"))
                 }
                 Trigger::PacifistDepth { .. } => false,
+                Trigger::BossBeaten { boss } => bosses.contains(&boss),
                 Trigger::BossBeatenIn { look } => defs.iter().any(|d| {
                     let bosses = d.placements.iter().filter(|p| matches!(d.objects.get(&p.id), Some(ObjectKind::Boss { .. })));
                     let mut floors = bosses.map(|p| p.floor);
@@ -22291,10 +22436,12 @@ mod delve_tests {
             .filter(|p| p.floor == floor && matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. })))
             .map(|p| (p.x, p.y))
             .collect();
+        // The last boss's fall sends everyone home.
+        let over = |w: &WorldActor| w.dungeons.get(&key).is_none_or(|d| d.bosses_beaten(floor));
         for (x, y) in bosses {
             // A pack standing by the boss may be met first.
             for _ in 0..8 {
-                if w.dungeons[&key].bosses_beaten(floor) {
+                if over(w) {
                     break;
                 }
                 w.battle_immune_until.clear();
@@ -22309,7 +22456,7 @@ mod delve_tests {
                 let _ = w.emit_battle_events(&bid, vec![won]);
             }
         }
-        assert!(w.dungeons[&key].bosses_beaten(floor), "depth {depth}'s boss still stands");
+        assert!(over(w), "depth {depth}'s boss still stands");
         w.pending_effects.clear();
         floor
     }
@@ -23239,7 +23386,7 @@ grid = """
             (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues).collect();
         let boss_depths: Vec<usize> =
             (0..depths.len()).filter(|d| def.floor_goals(def.last_level(depths[*d])).beat_boss).collect();
-        assert_eq!(boss_depths, vec![1, 3, 5, 7, 9]);
+        assert_eq!(boss_depths, vec![1, 3, 5, 7, 9, 10, 11, 12, 13]);
         let floor = depths[1];
         let (x, y) = def.way_on(floor).next().expect("the floor has a way on");
         let bosses: Vec<String> = def.bosses_on(floor).cloned().collect();

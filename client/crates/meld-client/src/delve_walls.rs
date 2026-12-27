@@ -9,7 +9,7 @@ use crate::delve_air::roll;
 use crate::delve_build::Shape;
 use crate::delve_floor::{flow_mat, FlowMat};
 use crate::delve_fog::FogOfWar;
-use crate::delve_looks::{plan, resolve, stands, Piece, Stand, VARIANTS};
+use crate::delve_looks::{plan, resolve, stands, still, Piece, Stand, VARIANTS};
 use crate::floor_fall::{crumbled, lean};
 use crate::hd2d;
 use crate::world_render::{DungeonSceneRes, WorldAssets};
@@ -43,6 +43,7 @@ fn authored(name: &str) -> Option<ThemeLook> {
         "machine_works" => ([0.05, 0.06, 0.07], [0.46, 0.50, 0.54], 180.0, [0.90, 0.92, 0.94], 3600.0, [0.46, 0.48, 0.52], [0.64, 0.92, 1.0]),
         "bone_hive" => ([0.08, 0.03, 0.10], [0.52, 0.38, 0.56], 180.0, [0.90, 0.70, 0.92], 3400.0, [0.56, 0.44, 0.54], [1.0, 0.56, 0.20]),
         "velvet_hall" => ([0.10, 0.02, 0.04], [0.60, 0.42, 0.42], 185.0, [1.0, 0.80, 0.72], 3600.0, [0.62, 0.26, 0.28], [1.0, 0.72, 0.46]),
+        "still_point" => ([0.012, 0.016, 0.045], [0.40, 0.48, 0.78], 230.0, [0.68, 0.80, 1.0], 3600.0, [0.22, 0.24, 0.38], [0.74, 0.83, 1.0]),
         "panopticon" => ([0.10, 0.10, 0.09], [0.58, 0.58, 0.54], 200.0, [1.0, 0.97, 0.84], 4400.0, [0.88, 0.87, 0.82], [1.0, 0.94, 0.70]),
         _ => return None,
     };
@@ -179,6 +180,11 @@ impl WallKit {
     /// The light a lamp throws.
     pub(crate) fn lamplight(&self) -> Color {
         Color::LinearRgba(LinearRgba::WHITE.mix(&self.flame_color.to_linear(), TINT))
+    }
+
+    /// How bright a lamp is at `t`: steady where nothing moves.
+    pub(crate) fn flicker(&self, t: f32, phase: f32) -> f32 {
+        if self.built.is_some_and(still) { 1.0 } else { flicker(t, phase) }
     }
 
     /// Whether its lamps burn, and so throw embers.
@@ -682,7 +688,7 @@ pub(crate) fn burn_torches(
             let toward = me.map_or(Vec3::ZERO, |m| ((m - at) * Vec3::new(1.0, 0.0, 1.0)).normalize_or_zero());
             tf.translation = at + Vec3::Y * 0.45 + toward * 0.6;
             light.color = kit.lamplight();
-            light.intensity = TORCH_POWER * l.level * flicker(t, phase);
+            light.intensity = TORCH_POWER * l.level * kit.flicker(t, phase);
         } else {
             light.intensity = light.intensity.min(TORCH_POWER) * l.level;
         }
