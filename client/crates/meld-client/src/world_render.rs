@@ -534,7 +534,6 @@ pub(crate) type GroundMat = ExtendedMaterial<StandardMaterial, GroundBiome>;
 /// the `boss:<key>` tags actually arriving on the wire.
 pub(crate) fn boss_keys() -> impl Iterator<Item = &'static str> {
     meld_proto::bosses::keys()
-        .chain(meld_proto::bosses::WORLD_BOSSES.iter().map(|(k, _)| *k))
         .chain(meld_proto::bosses::LIEUTENANTS.iter().map(|(k, _, _)| *k))
         .chain(DUNGEON_SPRITES.iter().copied())
 }
@@ -577,10 +576,7 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         // launch. Their idle is drawn SOUTH-ONLY (they are met head-on, in an arena,
         // and never seen from behind), hence the `false`.
         "termina" | "nestiph" | "slake" | "ometus" | "velvetmaw" | "cogwright"
-        | "vatmother" => &[("idle", 8, false)],
-        // The All-Father is an OBJECT rather than a character: eight rotations and no
-        // clips at all, because a mountain has no animation to give.
-        "allfather" => &[],
+        | "vatmother" | "allfather" => &[("idle", 8, false)],
         _ => &[("walk", 8, true), ("attack", 8, true)],
     }
 }
@@ -746,6 +742,12 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("sand_shade_gravebound", 8),
     ("sand_shade_pack_leader", 8),
     ("sand_shade_wisp", 8),
+    ("slimeling", 8),
+    ("slimeling_blue", 8),
+    ("slimeling_green", 8),
+    ("slimeling_red", 8),
+    ("slimeling_teal", 8),
+    ("slimeling_violet", 8),
     ("spore_midwife", 8),
     ("spore_midwife_blushcap", 8),
     ("spore_midwife_pack_leader", 8),
@@ -871,6 +873,9 @@ const YOUNG: &[&str] = &[
     "baby", "pup", "cub", "hatchling", "shardling", "mote", "thrall", "minion", "cinderling", "wisp", "sprout",
 ];
 
+/// The gold slime is the one that leads somewhere, so no other slime is gold.
+const GUIDE: &str = "slimeling";
+
 /// Which installed set a creature draws from, out of its species' whole pool.
 ///
 /// A species is every set that starts with its name, and none of them need be named exactly after
@@ -881,6 +886,10 @@ const YOUNG: &[&str] = &[
 pub(crate) fn creature_art_key(kind: &str, rank: Rank, id: Option<&str>, installed: &[&str]) -> Option<String> {
     let ending = |k: &str| k.strip_prefix(kind).and_then(|r| r.strip_prefix('_')).map(str::to_string);
     let mut mine: Vec<&str> = installed.iter().copied().filter(|k| *k == kind || ending(k).is_some()).collect();
+    if kind == GUIDE {
+        let gold = id.is_none_or(|id| id.contains("-stray-"));
+        mine.retain(|k| (*k == GUIDE) == gold);
+    }
     // The list's order is whatever the sync wrote.
     mine.sort_unstable();
     let ends = |k: &str, with: &str| ending(k).is_some_and(|e| e == with || e.ends_with(&format!("_{with}")));
@@ -3639,6 +3648,12 @@ impl DungeonSceneRes {
         look.map_or_else(|| title_case(&self.theme), |l| l.name.to_string())
     }
 
+    /// The floor beside a floor has no number of its own.
+    pub(crate) fn floor_name(&self) -> String {
+        let label = crate::goal_hud::floor_label(self.floor, self.place);
+        if self.look == meld_proto::delves::BESIDE.key { format!("Under {label}") } else { label }
+    }
+
     /// A run began or ended. The server only speaks of dungeons when a player moves in or
     /// out of one, so a run that ends inside a delve would leave the sky above it bare.
     pub(crate) fn leave_delve(&mut self) {
@@ -5259,6 +5274,19 @@ mod creature_sprite_tests {
         }
         // `bog_ooze` is not a kind of `bog_serpent`.
         assert_eq!(creature_art_key("bog_serpent", Rank::Alone, Some("a"), &["bog_ooze_baby"]), None);
+    }
+
+    #[test]
+    fn only_the_slime_that_leads_somewhere_is_gold() {
+        const SLIMES: &[&str] = &["slimeling", "slimeling_blue", "slimeling_red"];
+        let look = |kind: &str, id| creature_art_key(kind, Rank::Alone, id, SLIMES).unwrap();
+        for id in ["dspawn-stray-0", "dboss-7-stray-0"] {
+            assert_eq!(look("slimeling", Some(id)), "slimeling");
+        }
+        assert_eq!(look("slimeling", None), "slimeling");
+        let dropped: Vec<String> = (0..40).map(|i| format!("dspawn-drip_9_1_2-{i}")).collect();
+        assert!(dropped.iter().all(|id| look("slimeling", Some(id)) != "slimeling"));
+        assert_eq!(look("slimeling_red", Some("dhome-home-3")), "slimeling_red");
     }
 
     /// Reported from play: every pack looked like one animal stamped out.

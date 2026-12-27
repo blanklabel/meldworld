@@ -42,6 +42,8 @@ mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
 mod boss_glyphs; // generated: the boss words' letter widths
 mod ability_scene;
 mod boss_scene;
+mod stray; // DG-87: the crack a slime goes through, and the one that follows you home
+mod allfather; // DG-87: the shapes he piles himself into, and the slimes on their way home
 mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked
@@ -470,6 +472,7 @@ fn main() {
         .insert_resource(bevy::light::PointLightShadowMap { size: 512 })
         .init_resource::<battle_fx::BattleFx>()
         .init_resource::<boss_words::BossWords>()
+        .init_resource::<allfather::Shape>()
         .init_resource::<ability_scene::Looks>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
@@ -581,7 +584,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, portal_fx::setup),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -1237,6 +1240,8 @@ fn main() {
                 mocks::mock_boss_words,
                 trial_feed::feed_boss_words,
                 boss_words::tend_bodies,
+                allfather::wear_his_shape,
+                allfather::walk_them_home,
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
                 mocks::mock_ability,
@@ -1257,6 +1262,7 @@ fn main() {
             OnExit(Screen::Battle),
             (despawn::<ability_scene::NamePage>, ability_scene::clear_ability_scene),
         )
+        .add_systems(Update, stray::follow_me)
         .add_systems(
             Update,
             (boss_scene::warm_boss_scene, ability_scene::warm_ability_scene).run_if(in_state(Screen::Join)),

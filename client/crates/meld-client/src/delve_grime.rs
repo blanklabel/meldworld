@@ -49,6 +49,7 @@ fn authored(name: &str) -> Option<Dirt> {
         "velvet_hall" => (true, false, false, Some([0.24, 0.01, 0.03])),
         "panopticon" => (false, true, true, None),
         "still_point" => (false, false, false, None),
+        "gathering" => (false, false, false, None),
         _ => return None,
     };
     Some(Dirt { webs, chains, cracks, spilled })
@@ -158,7 +159,7 @@ impl GrimeKit {
             Stuff::Chain => d.chains,
             Stuff::Crack => d.cracks,
             Stuff::Stain => d.spilled.is_some(),
-            Stuff::Bones => true,
+            Stuff::Bones => !self.theme.as_deref().is_some_and(crate::delve_looks::gathering),
         })
     }
 

@@ -28,6 +28,8 @@ struct DelveFloor {
     nature: vec4<f32>,
     /// `(how raggedly one tile runs into the next, how bright its rings of gold are, 0, 0)`.
     way: vec4<f32>,
+    /// `(x, z)` that trails of slime run to, and whether there are any.
+    home: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> on: DelveFloor;
@@ -115,6 +117,92 @@ fn inlaid(p: vec2<f32>) -> vec2<f32> {
     return best;
 }
 
+const TURN: f32 = 6.2831853;
+const FIRST: f32 = 4.0;
+const TRUNKS: f32 = 6.0;
+
+fn hue_of(n: f32) -> vec3<f32> {
+    let i = i32(n * 6.0) % 6;
+    if (i == 0) { return vec3<f32>(0.10, 0.46, 0.06); }
+    if (i == 1) { return vec3<f32>(0.04, 0.17, 0.66); }
+    if (i == 2) { return vec3<f32>(0.26, 0.07, 0.58); }
+    if (i == 3) { return vec3<f32>(0.56, 0.03, 0.06); }
+    if (i == 4) { return vec3<f32>(0.70, 0.36, 0.015); }
+    return vec3<f32>(0.015, 0.44, 0.38);
+}
+
+/// The way trail `i` of `n` leaves the ring it divides from, in turns.
+fn bearing(i: f32, n: f32, band: f32) -> f32 {
+    let k = ((i % n) + n) % n;
+    return (k + 0.5 + 0.56 * (hash(vec2<f32>(k, band), on.edge.w + 90.0) - 0.5)) / n + floor(i / n);
+}
+
+struct Trail {
+    /// How far the nearest is, how wide, which side of it, its colour, and how far along.
+    far: f32,
+    wide: f32,
+    side: f32,
+    who: f32,
+    r: f32,
+}
+
+/// Channels that run home: the further out, the more of them, and each two that meet go on as one.
+fn channels(p: vec2<f32>) -> Trail {
+    let d = p - on.home.xy;
+    let r = max(length(d), 0.001);
+    let around = atan2(d.y, d.x) / TURN + 0.5;
+    let band = max(floor(log2(r / FIRST)), -1.0);
+    var best = Trail(99.0, 0.0, 0.0, 0.0, r);
+    let n = TRUNKS * exp2(max(band + 1.0, 0.0));
+    let inner = FIRST * exp2(band);
+    var u = 1.0;
+    if (band >= 0.0) {
+        u = clamp(r / inner - 1.0, 0.0, 1.0);
+    }
+    let ease = u * u * (3.0 - 2.0 * u);
+    let base = floor(around * n);
+    for (var j = -2.0; j <= 2.0; j = j + 1.0) {
+        let i = base + j;
+        let out_at = bearing(i, n, band);
+        var in_at = out_at;
+        if (band >= 0.0) {
+            in_at = bearing(floor(i / 2.0), n / 2.0, band - 1.0);
+        }
+        let k = ((i % n) + n) % n;
+        let bend = (noise(vec2<f32>(r * 0.42, k * 7.3 + band * 31.0), on.edge.w + 91.0) - 0.5) * 2.2 * sin(u * 3.14159265);
+        var off = around - mix(in_at, out_at, ease);
+        off = off - floor(off + 0.5);
+        let away = off * TURN * r - bend;
+        if (abs(away) < best.far) {
+            best.far = abs(away);
+            best.side = sign(away);
+            best.wide = mix(0.38, 0.19, clamp(log2(max(r, FIRST) / FIRST) / 3.0, 0.0, 1.0));
+            best.who = hash(vec2<f32>(k, band), on.edge.w + 92.0);
+        }
+    }
+    return best;
+}
+
+/// The small pools that lie at the foot of the walls: `(colour, how far inside its edge)`.
+fn pools(p: vec2<f32>) -> vec4<f32> {
+    let home = floor(p / 2.3);
+    var best = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    for (var i = 0; i < 9; i = i + 1) {
+        let c = home + vec2<f32>(f32(i % 3 - 1), f32(i / 3 - 1));
+        let at = (c + 0.2 + 0.6 * vec2<f32>(hash(c, on.edge.w + 80.0), hash(c, on.edge.w + 81.0))) * 2.3;
+        let by = from_wall(at);
+        if (by > 0.75 || hash(c, on.edge.w + 82.0) > 0.62) {
+            continue;
+        }
+        let wobble = 0.22 * (noise(p * 4.0 + c, 83.0) - 0.5);
+        let inside = 0.28 + 0.42 * hash(c, on.edge.w + 84.0) + wobble - length((p - at) * vec2<f32>(1.0, 1.25));
+        if (inside > best.a) {
+            best = vec4<f32>(hue_of(hash(c, on.edge.w + 85.0)), inside);
+        }
+    }
+    return best;
+}
+
 /// The net of light moving water throws on what is under it.
 fn net(p: vec2<f32>, t: f32) -> f32 {
     var q = p * 2.1;
@@ -182,7 +270,98 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var rough = 0.95;
     var n = vec3<f32>(0.0, 1.0, 0.0);
-    if (wet) {
+    if (on.home.z > 0.0) {
+        let px = 1.0 / GRAIN;
+        let speck = hash(p * GRAIN, 13.0);
+        let way = channels(p);
+        let half = way.wide + 0.07 * (noise(p * 2.3, 93.0) - 0.5);
+        let out = normalize(p - on.home.xy + vec2<f32>(0.0001));
+        // Which lip catches the light that falls from the upper left.
+        let across = vec2<f32>(-out.y, out.x) * way.side;
+        let catches = dot(across, vec2<f32>(0.6, 0.8));
+        if (way.far < half) {
+            color = color * (0.60 + 0.10 * step(half * 0.55, way.far));
+            if (way.far > half - px * 1.5) {
+                color = color * select(0.62, 1.75, catches > 0.25);
+            }
+            rough = 0.5;
+            let wander = (noise(vec2<f32>(way.r * 1.7, way.who * 90.0), 94.0) - 0.5) * half * 1.1;
+            let lies = abs(way.far * way.side - wander * way.side);
+            let left = noise(vec2<f32>(way.r * 0.55, way.who * 50.0), 95.0);
+            let thick = half * clamp((left - 0.12) * 2.0, 0.0, 0.84);
+            if (lies < thick) {
+                let hue = hue_of(fract(way.who + 0.17 * floor(noise(vec2<f32>(way.r * 0.16, way.who * 33.0), 96.0) * 3.0)));
+                let edge = lies > thick - px * 1.4;
+                color = hue * select(0.82, 0.36, edge);
+                shine = hue * select(0.15, 0.04, edge);
+                let lit = (way.far - wander) * catches;
+                if (!edge && lit > thick * 0.30 && lit < thick * 0.30 + px * 1.5) {
+                    color = mix(hue, vec3<f32>(1.0), 0.28);
+                    shine = color * 0.22;
+                }
+                let glint = fract((way.r + globals.time * 0.22) * 0.34 + way.who * 7.0);
+                if (!edge && glint < 0.045 && lies < px * 1.1) {
+                    color = mix(hue, vec3<f32>(1.0), 0.5);
+                    shine = color * 0.3;
+                }
+                rough = 0.3;
+            }
+        } else if (way.far < half + px) {
+            color = color * select(0.62, 1.45, catches < -0.25);
+        }
+        let fine = floor(p * 5.0);
+        let drop = length(p - (fine + 0.3 + 0.4 * vec2<f32>(hash(fine, 97.0), hash(fine, 98.0))) / 5.0);
+        if (way.far < half + 0.55 && hash(fine, on.edge.w + 99.0) < 0.008 && drop < 0.07) {
+            let hue = hue_of(fract(way.who + 0.33 * step(0.5, hash(fine, 100.0))));
+            color = hue * select(0.55, 1.1, drop < 0.035);
+            shine = hue * 0.22;
+        }
+        let home_at = p - on.home.xy;
+        let lip = length(home_at) - 2.1 - 0.5 * (noise(p * 1.3, 101.0) - 0.5);
+        if (lip < 0.0) {
+            let r = length(home_at);
+            let turn = fract(atan2(home_at.y, home_at.x) / TURN + r * 0.22 - globals.time * 0.018 + 0.05 * noise(p * 1.9, 102.0));
+            let deep = floor(clamp(-lip / 1.6, 0.0, 1.0) * 3.0 + 0.6 * speck) / 3.0;
+            let hue = hue_of(turn);
+            color = hue * mix(0.92, 0.50, deep);
+            shine = hue * mix(0.20, 0.07, deep);
+            if (fract(turn * 6.0) < 0.07 && r > 0.3) {
+                color = hue * 0.34;
+                shine = hue * 0.03;
+            }
+            let ring = fract(r * 0.85 + globals.time * 0.14);
+            if (ring < 0.05) {
+                color = mix(hue, vec3<f32>(1.0), 0.3);
+                shine = color * 0.2;
+            }
+            if (lip > -px * 2.0) {
+                color = hue * 0.28;
+                shine = hue * 0.04;
+            }
+            rough = 0.3;
+        } else if (lip < 0.22) {
+            color = color * select(0.55, 1.6, dot(normalize(home_at), vec2<f32>(0.6, 0.8)) < -0.2);
+        }
+        let pool = pools(p);
+        if (pool.a > 0.0) {
+            let deep = floor(clamp(pool.a * 3.2, 0.0, 1.0) * 3.0 + 0.6 * speck) / 3.0;
+            let beat = 0.88 + 0.12 * sin(globals.time * 0.9 + p.x * 1.3 + p.y);
+            color = pool.rgb * mix(1.05, 0.50, deep);
+            shine = pool.rgb * (0.34 - 0.14 * deep) * beat;
+            if (pool.a < px * 1.6) {
+                color = pool.rgb * 0.30;
+                shine = pool.rgb * 0.05;
+            }
+            let ring = fract(pool.a * 2.6 - globals.time * 0.12);
+            if (ring < 0.09 && pool.a > 0.10) {
+                color = mix(pool.rgb, vec3<f32>(1.0), 0.35);
+                shine = color * 0.28;
+            }
+            rough = 0.3;
+        } else if (pool.a > -px * 1.5) {
+            color = color * 0.45;
+        }
+    } else if (wet) {
         let deep = clamp(depth * 0.9, 0.0, 1.0);
         let step_deep = floor(deep * 5.0 + hash(p * GRAIN, 9.0) * 0.7) / 5.0;
         let body = mix(on.thin.rgb, on.deep.rgb, clamp(step_deep, 0.0, 1.0));

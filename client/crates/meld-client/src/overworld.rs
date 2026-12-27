@@ -1830,7 +1830,7 @@ pub(crate) fn sync_overworld_sprites(
     time: Res<Time>,
     wa: Option<Res<WorldAssets>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    rifts: Option<Res<crate::portal_fx::RiftKit>>,
+    (rifts, crack): (Option<Res<crate::portal_fx::RiftKit>>, Option<Res<crate::stray::CrackKit>>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut interp: ResMut<OwInterp>,
     steer: Res<Steer>,
@@ -2279,6 +2279,11 @@ pub(crate) fn sync_overworld_sprites(
             EntityKind::Portal | EntityKind::Stair | EntityKind::Entrance => {
                 if let (Some(kit), Some(way)) = (&rifts, crate::portal_fx::Way::of(e.kind, id)) {
                     crate::portal_fx::spawn(&mut commands, kit, id, world_pos(e.x, e.y, 0.0), way);
+                }
+            }
+            EntityKind::Crack => {
+                if let Some(kit) = &crack {
+                    crate::stray::spawn_crack(&mut commands, kit, id, world_pos(e.x, e.y, 0.0));
                 }
             }
             EntityKind::Resource => {
@@ -3653,7 +3658,7 @@ pub(crate) fn update_minimap_distance(
     let mut line = if dungeon.active && dungeon.delve {
         // How far along the road says nothing down here; which floor does.
         let shop = dungeon.goal.as_ref().is_some_and(|g| g.shop);
-        let floor = if shop { "Shop".to_string() } else { crate::goal_hud::floor_label(dungeon.floor, dungeon.place) };
+        let floor = if shop { "Shop".to_string() } else { dungeon.floor_name() };
         format!("{floor}  \u{b7}  {}", dungeon.place_name())
     } else {
         format!("{} m  \u{b7}  T{}  \u{b7}  {}", stats.distance, stats.tier, stats.biome)

@@ -665,6 +665,7 @@ pub(crate) fn pump_net(
                 // An instant monster ability's shout pops briefly over the
                 // arena (telegraphed ones already arrived via `Telegraph`).
                 let said = crate::trial_feed::said_by(&effects);
+                battle.trial_news.extend(crate::trial_feed::got_home(&effects));
                 battle.trial_news.extend(said);
                 if let Some(text) = callout.filter(|_| said.is_none()) {
                     hitfx.callouts.retain(|c| c.combatant_id != actor);

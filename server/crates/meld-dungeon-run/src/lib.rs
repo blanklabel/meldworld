@@ -203,6 +203,8 @@ pub struct StrayStep {
     pub speed: f64,
     /// It only goes while somebody this close can see it, and waits otherwise.
     pub watched_from: f64,
+    /// It never crawls nearer to anyone than this: it waits until they are out of its way.
+    pub shy: f64,
 }
 
 /// The most of an escape clock its floor may spend shaking, and falling: one part in this many.
@@ -1531,6 +1533,13 @@ impl DungeonInstance {
         let facing = ((to.x - body.pos.x) / far.max(1e-6), (to.y - body.pos.y) / far.max(1e-6));
         let go = step.min(far);
         let pos = Position::new(body.pos.x + facing.0 * go, body.pos.y + facing.1 * go);
+        let in_the_way = |q: &Quarry| {
+            let near = q.pos.distance_to(&pos);
+            q.floor == body.floor && near < cfg.shy && near < q.pos.distance_to(&body.pos)
+        };
+        if quarry.iter().any(in_the_way) {
+            return;
+        }
         self.packs.insert(STRAY.to_string(), PackBody { pos, facing, hunting: false, ..body });
     }
 
@@ -3005,7 +3014,7 @@ mod delve_tests {
     }
 
     fn walk() -> PackStep {
-        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0 } }
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
     }
 
     /// The Underfold with the hidden floor beside it, and who stands where on the slime's.
@@ -3038,6 +3047,7 @@ mod delve_tests {
                 return now;
             }
             let at = d.packs[STRAY].pos;
+            let at = Position::new(at.x + 0.01, at.y + 0.01);
             let q = [Quarry { floor, pos: at, sight_mult: 1.0, fighting: false }];
             d.step_packs(now, 0.1, &walk(), &q, &none);
         }
@@ -3055,6 +3065,32 @@ mod delve_tests {
             let (to, _) = d.stair_dest(floor, crack).expect("a way down");
             assert_eq!(Some(to), d.def().hidden_floor());
             assert!(!d.is_present(STRAY) || d.is_active(STRAY), "seed {seed}: it is still about");
+        }
+    }
+
+    #[test]
+    fn it_never_crawls_into_somebody_and_goes_on_when_they_step_aside() {
+        let none = HashSet::new();
+        for seed in 0..12 {
+            let (mut d, floor, ..) = beside(seed);
+            let road = d.road_home.clone();
+            let start = d.packs[STRAY].pos;
+            let from = road[&cell_of(start).unwrap()];
+            // Somebody standing four steps down its road.
+            let ahead = |to: usize, near: Position| {
+                road.iter()
+                    .filter(|(_, n)| **n + 4 == to)
+                    .map(|(c, _)| cell_center(c.0, c.1))
+                    .min_by(|a, b| a.distance_to(&near).total_cmp(&b.distance_to(&near)))
+                    .unwrap()
+            };
+            let q = [Quarry { floor, pos: ahead(from, start), sight_mult: 1.0, fighting: false }];
+            for now in 0..200 {
+                d.step_packs(now, 0.1, &walk(), &q, &none);
+                assert!(d.packs[STRAY].pos.distance_to(&q[0].pos) > 1.0, "seed {seed}: it ran into them");
+            }
+            follow(&mut d, floor, 1_200);
+            assert!(d.crack_open(), "seed {seed}: it never went on");
         }
     }
 

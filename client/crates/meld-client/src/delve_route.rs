@@ -2,11 +2,14 @@
 //!
 //! It knows only what the party has seen (DG-20), so it walks to the nearest edge of the
 //! dark until the stair turns up, keeping off the packs where there is a way round them.
+//! `MELD_FOLLOW` goes after the slime that is going home instead (DG-87), then down the crack
+//! it opens, then up to whoever is there.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::prelude::*;
 use meld_client::net::EntityKind;
+use meld_proto::bosses::HIDDEN;
 
 use crate::{Overworld, Session};
 
@@ -79,6 +82,9 @@ impl Route {
         // A drawn stair is named for the floor it leads down from.
         let way_down = format!("dstair-{floor}-stair-{floor}");
         let (mut stairs, mut packs) = (HashSet::new(), Vec::new());
+        let follow = crate::flags::follow_flag();
+        let ahead = world.entities.values().any(|e| e.boss.as_deref() == Some(HIDDEN));
+        let mut stray = None;
         for (id, e) in &world.entities {
             let cell = (e.x.floor() as i32, e.y.floor() as i32);
             match e.kind {
@@ -92,9 +98,25 @@ impl Route {
                 EntityKind::Stair => {
                     self.walls.insert(cell);
                 }
+                EntityKind::Monster if follow && e.name.as_deref() == Some("slimeling") => stray = Some(cell),
+                EntityKind::Monster if follow && e.boss.as_deref() == Some(HIDDEN) => {
+                    stairs.insert(cell);
+                }
+                EntityKind::Crack if follow && !ahead => {
+                    stairs.insert(cell);
+                }
                 EntityKind::Monster => packs.push(cell),
                 _ => {}
             }
+        }
+        if let Some(cell) = stray {
+            // It goes nowhere while somebody is in its way.
+            if near(cell, at, 2) {
+                let open = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c) && c != cell;
+                let next = path(at, open, |c| !near(c, cell, 3))?[0];
+                return Vec2::new(next.0 as f32 + 0.5 - me.x, next.1 as f32 + 0.5 - me.y).try_normalize();
+            }
+            stairs = HashSet::from([cell]);
         }
         let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c);
         let clear = |c: Cell| floor_at(c) && !packs.iter().any(|&p| near(c, p, PACK_BERTH));

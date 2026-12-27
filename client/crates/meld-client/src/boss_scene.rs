@@ -304,6 +304,29 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.19, 0.16, 0.22) * lost,
             ..plain
         },
+        Kind::Crawl => Look {
+            tint: Vec3::new(0.88, 1.04, 0.92),
+            saturation: 0.72,
+            dark: 0.80,
+            light: mix(0.86, 0.74, near),
+            spot: middle.lerp(boss, 0.4),
+            radius: mix(0.48, 0.40, near),
+            flare: Vec3::new(0.06, 0.20, 0.10) * lost,
+            ..plain
+        },
+        Kind::Gather => Look {
+            tint: Vec3::new(1.02, 0.84, 1.12),
+            saturation: mix(0.70, 0.50, near),
+            pull: mix(0.01, 0.05, near),
+            blur: mix(0.0, 0.006, near),
+            dark: 0.90,
+            light: mix(0.82, 0.66, near),
+            spot: boss.lerp(middle, 0.25),
+            radius: mix(0.50, 0.32, near),
+            spared: 0.4,
+            flare: Vec3::new(0.16, 0.08, 0.24) * lost,
+            ..plain
+        },
     }
 }
 

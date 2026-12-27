@@ -57,6 +57,17 @@ ONYX = [(7, 8, 16), (15, 18, 32), (27, 32, 55), (48, 57, 90), (96, 114, 160)]
 SLATE = [(20, 24, 40), (36, 43, 66), (58, 68, 98), (90, 103, 136), (146, 162, 196)]
 OLDGOLD = [(54, 38, 18), (100, 72, 28), (154, 114, 42), (204, 164, 70), (252, 226, 140)]
 STARLIGHT = [(58, 78, 130), (104, 134, 196), (168, 198, 240), (218, 234, 255), (255, 252, 238)]
+WORN = [(24, 20, 32), (44, 39, 54), (68, 61, 78), (96, 88, 104), (140, 132, 146)]
+HUSK = [(78, 70, 88), (114, 104, 120), (150, 140, 150), (184, 176, 180), (218, 212, 212)]
+# The All-Father's own colours, in the order `delve_looks::HUES` has them.
+SLIMES = [
+    [(10, 48, 32), (24, 102, 46), (58, 164, 58), (130, 218, 86), (222, 255, 180)],
+    [(16, 30, 86), (30, 62, 160), (54, 110, 224), (116, 178, 252), (216, 238, 255)],
+    [(42, 18, 76), (82, 36, 138), (132, 66, 198), (190, 128, 240), (240, 216, 255)],
+    [(72, 10, 30), (138, 20, 44), (206, 46, 62), (246, 108, 104), (255, 214, 200)],
+    [(92, 52, 6), (164, 104, 10), (226, 164, 28), (252, 214, 80), (255, 248, 190)],
+    [(6, 54, 66), (10, 106, 116), (24, 168, 162), (88, 224, 206), (210, 255, 242)],
+]
 
 
 def at(ramp, k, step=3):
@@ -1837,6 +1848,212 @@ def still():
     )
 
 
+def gathering():
+    """Where the little ones come home: dark stone worn round and wet, and the trails they left."""
+
+    def glass(p, x, y, hue, k, shine=0.34):
+        c = at(SLIMES[hue], k)
+        p.dot(x, y, c, tuple(int(v * shine) for v in c))
+
+    def bead(p, x, y, r, hue):
+        for dy in range(-r - 1, r + 2):
+            for dx in range(-r - 1, r + 2):
+                d = math.hypot(dx, dy * 1.12)
+                if d <= r + 0.3:
+                    glass(p, x + dx, y + dy, hue, 2.3 - (dx + dy) * 1.1 / max(r, 1) + (1.0 if dy > r * 0.45 else 0))
+                elif d <= r + 1.25:
+                    p.dot(x + dx, y + dy, SLIMES[hue][0] if dy < 0 else WORN[0])
+        p.glow(x - max(1, r // 2), y - max(1, r // 2), SLIMES[hue][4])
+        if r > 2:
+            p.glow(x - r // 2 + 1, y - r // 2, SLIMES[hue][4])
+
+    def drip(p, x, y0, y1, hue):
+        phase = p.r.uniform(0, math.tau)
+        for y in range(y0, y1):
+            cx = x + round(1.4 * math.sin(y * 0.17 + phase))
+            half = 2 if y > y1 - 9 or (y // 7) % 3 == 0 else 1
+            p.dot(cx - half - 1, y, SLIMES[hue][0])
+            p.dot(cx + half, y, WORN[0])
+            for d in range(-half, half):
+                glass(p, cx + d, y, hue, 2.8 if d == -half else 1.8, 0.16)
+            if y % 23 == 2:
+                p.glow(cx - half, y, SLIMES[hue][4])
+        bead(p, x + round(1.4 * math.sin(y1 * 0.17 + phase)), y1 + 1, 3, hue)
+
+    def scallops(p, n, base, squash=1.25, edge=1.6):
+        """Stone that running wet has scooped out, dish by dish."""
+        look = cells(p, n, squash)
+        w = Wave(p.r, h=p.h, most=2)
+        for y in range(p.h):
+            for x in range(p.w):
+                (_, dx, dy, t), gap = look(x, y)
+                k = base + (dx * 0.55 + dy * squash * 0.8) * 0.09 + 0.35 * w(x, y) + (t - 0.5) * 0.3
+                if gap < edge and abs(dy) > abs(dx) * 0.5:
+                    k = base + (1.1 if dy > 0 else -0.95)
+                p.dot(x, y, at(WORN, k + p.r.uniform(-0.07, 0.07), 3))
+
+    def wet(p, n, long):
+        for _ in range(n):
+            x, y = p.r.randrange(2, p.w - 2), p.r.randrange(2, p.h - long - 2)
+            for i in range(p.r.randint(2, long)):
+                p.shade(x, y + i, 1.45 if i else 1.9)
+
+    def face(kind):
+        def go(p):
+            scallops(p, 2 + (kind % 2), 1.9)
+            wet(p, 5, 7)
+            foot(p, 14, 0.34)
+            if kind == 0:
+                bead(p, p.r.randrange(8, 24), p.r.randrange(40, 54), 1, p.r.randrange(6))
+            elif kind == 1:
+                bead(p, 9, 22, 2, 4)
+                bead(p, 22, 41, 3, 5)
+                bead(p, 19, 52, 1, 3)
+            elif kind == 2:
+                drip(p, 13, 0, 20, 2)
+                bead(p, 25, 49, 2, 3)
+            else:
+                drip(p, 11, 0, 30, 0)
+            seam = Wave(p.r, most=2)
+            hue = (kind * 2 + 5) % 6
+            for x in range(32):
+                top = 62.2 - 2.6 * seam(x, 0)
+                for y in range(int(top), 64):
+                    glass(p, x, y, hue, 3.0 if y == int(top) else 1.9, 0.20)
+                if top < 63:
+                    p.dot(x, int(top) - 1, WORN[0])
+        return go
+
+    def pillar(hue):
+        def go(p):
+            for y in range(p.h):
+                for x in range(p.w):
+                    u = (x + 0.5) / p.w * 2 - 1
+                    k = 1.1 + 1.6 * math.cos((u + 0.45) * 1.5) + 0.45 * math.sin(y * 0.33 + 1.3 * math.sin(x * 0.4))
+                    p.dot(x, y, at(WORN, k + p.r.uniform(-0.07, 0.07)))
+            wet(p, 6, 9)
+            drip(p, 9, 0, 17, hue)
+        return go
+
+    def floor(i):
+        def go(p):
+            w, fine = Wave(p.r, most=2, least=1), Wave(p.r, least=2, most=4)
+            for y in range(32):
+                for x in range(32):
+                    k = 2.3 + 0.28 * w(x, y) + 0.12 * fine(x, y) + p.r.uniform(-0.09, 0.09)
+                    p.dot(x, y, at(WORN, k, 4))
+
+            def dish(cx, cy, r, deep=0.55):
+                for y in range(int(cy - r) - 1, int(cy + r) + 2):
+                    for x in range(int(cx - r) - 1, int(cx + r) + 2):
+                        dx, dy = x - cx, (y - cy) * 1.2
+                        d = math.hypot(dx, dy)
+                        side = (dx + dy) / max(d, 0.1)
+                        if d < r - 1.4:
+                            p.shade(x % 32, y % 32, 1 + deep * 0.22 * side * d / r - deep * 0.1)
+                        elif d < r:
+                            p.shade(x % 32, y % 32, 1.3 if side > 0.3 else 0.68 if side < -0.3 else 0.9)
+
+            if i == 1:
+                dish(21, 11, 8, 0.35)
+            elif i == 2:
+                dish(10, 12, 9)
+                dish(24, 23, 7)
+            elif i == 3:
+                for _ in range(9):
+                    x, y, r = p.r.randrange(3, 29), p.r.randrange(3, 29), p.r.choice([1, 2, 2, 3])
+                    for dy in range(-r, r + 2):
+                        for dx in range(-r - 1, r + 2):
+                            d = math.hypot(dx, dy * 1.3)
+                            if d <= r:
+                                p.dot(x + dx, y + dy, at(WORN, 2.9 - (dx + dy) * 0.5 / r + p.r.uniform(-0.1, 0.1)))
+                            elif d <= r + 1.2 and dy >= 0:
+                                p.dot(x + dx, y + dy, WORN[1])
+            elif i == 4:
+                for x, y, r in ((7, 9, 1), (23, 25, 2), (27, 6, 1)):
+                    bead(p, x, y, r, p.r.randrange(6))
+            elif i == 5:
+                dish(16, 16, 11, 0.5)
+                dish(16, 16, 5, 0.4)
+            elif i == 6:
+                for _ in range(11):
+                    x, y = p.r.randrange(2, 30), p.r.randrange(2, 30)
+                    p.dot(x, y, WORN[0])
+                    p.dot(x + 1, y, WORN[1])
+                    p.dot(x, y + 1, WORN[3])
+                    p.dot(x + 1, y + 1, WORN[4])
+            elif i == 7:
+                hue = p.r.randrange(6)
+                for x in range(3, 30):
+                    y = 16 + 5 * math.sin(x * 0.2)
+                    for d in range(-2, 3):
+                        if p.r.random() < 0.85 - 0.2 * abs(d):
+                            here = p.px[int(y + d)][x]
+                            p.dot(x, y + d, lerp(here, SLIMES[hue][2], 0.3))
+        return go
+
+    def cap(second):
+        def go(p):
+            scallops(p, 2, 1.45, squash=1.0, edge=1.2)
+            if second:
+                bead(p, 11, 20, 1, 5)
+        return go
+
+    def trim(p):
+        scallops(p, 3, 1.5)
+        for x in (4, 13, 27):
+            drip(p, x, 0, 7 + (x * 5) % 13, (x // 5) % 6)
+
+    def stone(base):
+        def go(p):
+            scallops(p, 2, base, squash=1.0, edge=1.1)
+            wet(p, 6, 5)
+        return go
+
+    def husk(p):
+        fill(p, HUSK, lambda x, y: 2.2 + 0.7 * math.sin(x * 0.5 + 2 * math.sin(y * 0.25)) - (0.9 if (x + 2 * y) % 13 == 0 else 0), 0.12)
+
+    def swatch(hue):
+        def go(p):
+            for y in range(32):
+                for x in range(32):
+                    # Lathes and discs take their pieces from the foot of a tile.
+                    k = 2.0 + 0.6 * (y / 31 < 0.45) + 0.22 * math.sin(math.tau * x / 16) + p.r.uniform(-0.06, 0.06)
+                    glass(p, x, y, hue, k, 0.36)
+            for x, y in ((3, 25), (4, 25), (3, 26), (19, 29), (27, 23), (11, 4), (12, 4)):
+                p.glow(x, y, SLIMES[hue][4])
+        return go
+
+    def strands(first):
+        def go(p):
+            for n, x in enumerate(((10,), (20,), (8, 23), (14,))[first % 4]):
+                hue = (first + n * 3) % 6
+                long = p.r.randrange(18, 30) if n else p.r.randrange(30, 46)
+                for y in range(long):
+                    cx = x + round(math.sin(y * 0.11 + n))
+                    half = 3 if y < 5 or y > long - 8 else 2
+                    p.dot(cx - half - 1, y, SLIMES[hue][0])
+                    p.dot(cx + half, y, SLIMES[hue][0])
+                    for d in range(-half, half):
+                        glass(p, cx + d, y, hue, 2.8 if d == -half + 1 and y % 19 > 4 else 1.8, 0.14)
+                bead(p, x + round(math.sin(long * 0.11 + n)), long + 2, 4, hue)
+        return go
+
+    def drops(hue):
+        def go(p):
+            for x, y, r in ((12, 27, 3), (21, 28, 2)):
+                bead(p, x, y, r, hue)
+        return go
+
+    return dict(
+        faces=[face(i) for i in range(4)], pillars=[pillar(5), pillar(2)], special=[face(3), face(1)],
+        floors=[floor(i) for i in range(8)], caps=[cap(False), cap(True)], trims=[trim, trim],
+        mats=[stone(2.3), stone(1.5), husk, stone(2.9)],
+        tall=[strands(0), strands(3), strands(1), strands(4)],
+        small=[drops(i) for i in range(6)] + [nothing, nothing] + [swatch(i) for i in range(6)],
+    )
+
+
 LOOKS = {
     "overgrown_ruin": ruin,
     "drowned_temple": temple,
@@ -1850,6 +2067,7 @@ LOOKS = {
     "velvet_hall": velvet,
     "panopticon": panopticon,
     "still_point": still,
+    "gathering": gathering,
 }
 
 

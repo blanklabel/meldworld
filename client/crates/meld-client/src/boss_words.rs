@@ -14,6 +14,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use meld_proto::trials::{fill, trials_of, Trial};
 
+mod little;
 mod major;
 
 use crate::boss_glyphs as glyphs;
@@ -50,6 +51,8 @@ pub(crate) struct WordsInput {
     pub(crate) goal: u32,
     /// 0..1 in tenths, rounded down: toward answered, or for a restraint move, how badly it is failing.
     pub(crate) progress: f32,
+    /// How many of the bodies got where they were going.
+    pub(crate) home: usize,
     /// 1..0 in whole seconds, rounded up. Stays 1 with no clock.
     pub(crate) left: f32,
     pub(crate) phase: Phase,
@@ -79,6 +82,8 @@ pub(crate) enum Kind {
     Feast,
     Seat,
     Echo,
+    Crawl,
+    Gather,
 }
 
 /// Numbers are the shader's `PART_*`.
@@ -395,6 +400,30 @@ pub(crate) const ROWS: &[Row] = &[
         answered: Cue::Goblet,
         missed: Cue::Gorge,
     },
+    Row {
+        boss: "allfather",
+        row: 0,
+        kind: Kind::Crawl,
+        hold: 0.9,
+        opens: Cue::SlimeRoll,
+        turns: Some(Cue::SlimeHop),
+        bed: Some(Cue::SlimeHop),
+        hit: Some(Cue::SlimePop),
+        answered: Cue::SlimeSulk,
+        missed: Cue::SlimeHome,
+    },
+    Row {
+        boss: "allfather",
+        row: 1,
+        kind: Kind::Gather,
+        hold: 0.9,
+        opens: Cue::SlimeCall,
+        turns: Some(Cue::SlimeCall),
+        bed: Some(Cue::SlimeHop),
+        hit: Some(Cue::SlimePop),
+        answered: Cue::SlimeSulk,
+        missed: Cue::Gorge,
+    },
 ];
 
 pub(crate) fn row_of(boss: &str, row: usize) -> Option<&'static Row> {
@@ -475,6 +504,7 @@ struct Show {
 #[derive(Clone, Copy, Default)]
 struct Piece {
     off: bool,
+    home: bool,
     /// `Show::age` when it last moved.
     at: Option<f32>,
 }
@@ -506,7 +536,11 @@ impl Show {
     }
 
     fn chunks(&self) -> usize {
-        let n = if self.input.goal == 0 { 5 } else { self.input.goal as usize };
+        let n = match self.row.kind {
+            Kind::Crawl | Kind::Gather if !self.input.bodies.is_empty() => self.input.bodies.len(),
+            _ if self.input.goal == 0 => 5,
+            _ => self.input.goal as usize,
+        };
         n.clamp(2, 10).min(self.line.glyphs.len())
     }
 
@@ -534,7 +568,9 @@ impl Show {
             match now {
                 None => self.cut = Some(0.0),
                 Some(now) => {
-                    if now.phase == Phase::Open && now.holding && !self.input.holding {
+                    if now.phase == Phase::Open && now.home > self.input.home {
+                        play(Cue::SlimeHome);
+                    } else if now.phase == Phase::Open && now.holding && !self.input.holding {
                         play(Cue::Hush);
                     } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
                         self.blow = 1.0;
@@ -591,15 +627,16 @@ impl Show {
         }
         self.pieces.resize(n.max(self.pieces.len()), Piece::default());
         while self.bared() < off.min(n) {
+            let home = self.pieces.iter().filter(|p| p.home).count() < self.input.home;
             let Some(next) = self.pieces.iter_mut().find(|p| !p.off) else { break };
-            *next = Piece { off: true, at: Some(self.age) };
+            *next = Piece { off: true, home, at: Some(self.age) };
         }
         // Plates and pods go back: the one longest off first.
         if matches!(self.row.kind, Kind::Plate | Kind::Pod) && self.phase() == Phase::Open {
             while self.bared() > off {
                 let up = self.pieces.iter_mut().filter(|p| p.off);
                 let Some(first) = up.min_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal)) else { break };
-                *first = Piece { off: false, at: Some(self.age) };
+                *first = Piece { at: Some(self.age), ..default() };
                 self.row.turns.into_iter().for_each(&mut play);
             }
         }
@@ -948,6 +985,8 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Feast => major::feast(&scene, page),
         Kind::Seat => major::seat(&scene, page),
         Kind::Echo => major::echo(&scene, page),
+        Kind::Crawl => little::crawl(&scene, page),
+        Kind::Gather => little::gather(&scene, page),
     }
     last_words(&scene, page);
 }
@@ -2274,12 +2313,16 @@ const SPRUNG: f32 = 0.7;
 pub(crate) fn summoned_look(
     wa: &crate::world_render::WorldAssets,
     name: &str,
+    id: &str,
 ) -> Option<(crate::hd2d::CharacterFrames, Color, f32)> {
     match name {
         HEADSTONE => Some((still_frames(&wa.server, STONES[0]), Color::WHITE, 0.92)),
         SCALE => Some((still_frames(&wa.server, SHUT), Color::WHITE, 0.92)),
         POD => Some((still_frames(&wa.server, RIPE), Color::srgb(1.35, 1.35, 1.35), 1.15)),
         COGWRIGHT => Some((wa.boss_frames("cogwright")?, Color::WHITE, 1.1)),
+        crate::allfather::SLIMELING => {
+            Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
+        }
         SHADE => Some((wa.boss_frames("gloamhound")?, Color::srgb(0.20, 0.12, 0.36), 0.95)),
         _ => None,
     }

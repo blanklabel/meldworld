@@ -629,7 +629,7 @@ pub(crate) fn spawn_enemy_actor(
     let boss_key = c.statuses.iter().find_map(|s| s.strip_prefix("boss:"));
     let boss_frames = boss_key.and_then(|k| wa.boss_frames(k));
     let h = if boss_frames.is_some() { h * 1.5 } else { h };
-    let summoned = crate::boss_words::summoned_look(wa, &c.name);
+    let summoned = crate::boss_words::summoned_look(wa, &c.name, &c.id);
     let h = h * summoned.as_ref().map_or(1.0, |s| s.2);
     // An ordinary creature with an installed sprite set is animated here too, and a
     // pack's LEADER draws from its own art rather than being a scaled-up copy of the
@@ -660,6 +660,10 @@ pub(crate) fn spawn_enemy_actor(
     );
     let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
     let base_tint = one.map_or(base_tint, |o| o.dye(base_tint));
+    let (root, base_tint) = match boss_key {
+        Some(meld_proto::bosses::HIDDEN) => (root + Vec3::Z * crate::allfather::NEARER, crate::allfather::TINT),
+        _ => (root, base_tint),
+    };
     // The gem hovers just above the sprite's HEAD — `hd2d::sprite_head_y`, not `h`, because a
     // billboard's quad runs a quarter of its own height past the art at each end. At `h` the
     // marker over a boss floated a whole creature above the creature.
@@ -900,8 +904,11 @@ pub(crate) fn sync_battle_actors(
     let mut ally_order: Vec<String> = Vec::new();
     let mut allies: HashMap<String, Vec<&CombatantView>> = HashMap::new();
     let mut enemies: Vec<&CombatantView> = Vec::new();
+    let mut little: Vec<&CombatantView> = Vec::new();
     for c in battle.combatants.iter().filter(|c| in_the_arena(c, &dissolving)) {
-        if !c.is_player {
+        if crate::allfather::is_little(c) {
+            little.push(c);
+        } else if !c.is_player {
             enemies.push(c);
         } else if battle.ours(&c.id) {
             mine.push(c);
@@ -964,6 +971,11 @@ pub(crate) fn sync_battle_actors(
     let (front_n, back_n) =
         (rear.iter().filter(|b| !**b).count(), rear.iter().filter(|b| **b).count());
     let (h, gap) = (stage.foe, stage.gap);
+    // On a road of their own ([`crate::allfather::walk_them_home`]), so they push nobody along.
+    for c in little {
+        let at = (Vec3::new(0.0, 0.0, stage.middle), Vec2::new(0.0, 1.0));
+        spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, at, h);
+    }
     if caught {
         for (i, c) in enemies.iter().enumerate() {
             let side = side_of(front_of(c));

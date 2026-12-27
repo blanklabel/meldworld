@@ -1273,7 +1273,7 @@ pub(crate) fn unlock_banner(
 pub(crate) fn locked_roster_lines(owned: &[String]) -> Vec<(String, String)> {
     meld_proto::unlocks::UNLOCKS
         .iter()
-        .filter(|u| !owned.iter().any(|o| o == u.key) && u.kind != meld_proto::unlocks::UnlockKind::Style)
+        .filter(|u| !owned.iter().any(|o| o == u.key) && !u.is_secret() && u.kind != meld_proto::unlocks::UnlockKind::Style)
         // `how_to_earn`, NOT `trigger_text`: an unlock behind a prerequisite the account
         // does not hold yet has to name it, or the row describes a condition you can meet
         // over and over with nothing to show for it.

@@ -798,7 +798,7 @@ pub(crate) fn render_main_menu(
                             pack_from(col, &inv.materials, (depth == 1).then_some(menu.cursor), wa);
                         }
                         MenuSection::Map if place == Place::Delve => {
-                            col.spawn(glass::text(crate::goal_hud::floor_label(dungeon.floor, dungeon.place), 18.0, glass::TITLE));
+                            col.spawn(glass::text(dungeon.floor_name(), 18.0, glass::TITLE));
                             floor_map.draw(col, perks.0.explorer_map > 0);
                         }
                         MenuSection::Map => {
