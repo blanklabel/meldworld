@@ -51,6 +51,7 @@ mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
 mod graves; // DG-63: a dead hero's headstone and the soul that leaves it
 mod headstone;
+mod ground_tiles; // the ground's tiles, stacked into one texture array
 mod floor_fall; // an escape floor shaking, then falling, as its clock runs out
 mod goal_entrance; // each floor goal comes down in its own way, then goes under the map
 mod goal_hud; // the dive screen's next goal, and the party's levels
@@ -298,7 +299,24 @@ impl Plugin for ClusterCapacity {
     }
 }
 
+/// An Android app is started with no environment, so the `MELD_*` settings come from a file
+/// `adb push` can write: `meld.env` in the app's external files folder, `KEY=value` a line.
+#[cfg(target_os = "android")]
+fn read_android_env() {
+    let Some(dir) = bevy::android::ANDROID_APP.get().and_then(|a| a.external_data_path()) else {
+        return;
+    };
+    for line in std::fs::read_to_string(dir.join("meld.env")).unwrap_or_default().lines() {
+        if let Some((key, value)) = line.trim().split_once('=') {
+            std::env::set_var(key, value);
+        }
+    }
+}
+
+#[bevy_main]
 fn main() {
+    #[cfg(target_os = "android")]
+    read_android_env();
     // Before anything can print: an agent reads this process's stdout as its tools.
     #[cfg(feature = "embedded-server")]
     if std::env::args().any(|a| a == spectate::AGENT_ARG) {
@@ -581,6 +599,7 @@ fn main() {
                 hd2d_remote,
                 hd2d::billboard_shadow_policy,
                 world_render::anchor_sky_dome,
+                ground_tiles::stack_ground_tiles,
                 (
                     drift_clouds,
                     wild::cover_the_ground,

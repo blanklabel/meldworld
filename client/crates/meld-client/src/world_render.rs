@@ -410,64 +410,10 @@ pub(crate) use biome_params::BiomeParams;
 /// `assets/shaders/ground_biome.wesl`). Replaces the old single-plane texture swap.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub(crate) struct GroundBiome {
-    #[texture(100)]
+    /// Every picture the ground is painted with, one layer each (`ground_tiles`).
+    #[texture(100, dimension = "2d_array")]
     #[sampler(105)]
-    forest: Handle<Image>,
-    #[texture(101)]
-    desert: Handle<Image>,
-    #[texture(102)]
-    ashfall: Handle<Image>,
-    #[texture(103)]
-    tundra: Handle<Image>,
-    #[texture(104)]
-    mire: Handle<Image>,
-    /// SIDE-VIEW rock, one per biome, for the steep parts of the terrain.
-    ///
-    /// The overworld is a single displaced plane, so a cliff is not a separate mesh — it
-    /// is a steep patch of the same ground. And because the ground's uv is the fragment's
-    /// world XZ, a near-vertical face used to smear its top-down grass down its whole
-    /// length. These are sampled by the vertical projection instead (see the shader's
-    /// triplanar blend), so a cliff face is textured along its own axis at its own scale.
-    #[texture(110)]
-    cliff_forest: Handle<Image>,
-    #[texture(111)]
-    cliff_desert: Handle<Image>,
-    #[texture(112)]
-    cliff_ashfall: Handle<Image>,
-    #[texture(113)]
-    cliff_tundra: Handle<Image>,
-    #[texture(114)]
-    cliff_mire: Handle<Image>,
-    /// The floor underground. One tile, tinted by the theme lighting a dungeon already
-    /// applies, rather than five near-identical flagstones.
-    #[texture(115)]
-    dungeon_floor: Handle<Image>,
-    /// The deep world (`meld_proto::regions::BIOMES` 6..), each one a world boss's arena.
-    #[texture(116)]
-    amber_wood: Handle<Image>,
-    #[texture(117)]
-    seized_engine: Handle<Image>,
-    #[texture(118)]
-    nestiphian_cradle: Handle<Image>,
-    #[texture(119)]
-    hearth_plains: Handle<Image>,
-    #[texture(120)]
-    seraphic_oubliette: Handle<Image>,
-    #[texture(121)]
-    cliff_amber_wood: Handle<Image>,
-    #[texture(122)]
-    cliff_seized_engine: Handle<Image>,
-    #[texture(123)]
-    cliff_nestiphian_cradle: Handle<Image>,
-    #[texture(124)]
-    cliff_hearth_plains: Handle<Image>,
-    #[texture(125)]
-    cliff_seraphic_oubliette: Handle<Image>,
-    /// A bridge's DECK, and its PARAPETS.
-    #[texture(126)]
-    bridge_deck: Handle<Image>,
-    #[texture(127)]
-    bridge_parapet: Handle<Image>,
+    pictures: Handle<Image>,
     #[uniform(106)]
     params: BiomeParams,
 }
@@ -1153,6 +1099,7 @@ pub(crate) fn setup(
     mut water_mats: ResMut<Assets<WaterMat>>,
     mut sky_mats: ResMut<Assets<SkyDome>>,
     assets: Res<AssetServer>,
+    images: Res<Assets<Image>>,
     look: Res<hd2d::Look>,
 ) {
     hd2d::seed_look_file(&look);
@@ -1172,20 +1119,7 @@ pub(crate) fn setup(
     // Per-biome ground textures (green grass in the forest, sand in the desert, …);
     // `hd2d_follow` swaps the material's texture as you cross biomes.
     // Drawn by `scripts/make_wild_ground.py`.
-    let ground_tex: Vec<Handle<Image>> = [
-        "ground/atlas/forest.png",  // Forest
-        "ground/atlas/desert.png",  // Desert
-        "ground/atlas/ashfall.png", // Ashfall
-        "ground/atlas/tundra.png",  // Tundra
-        "ground/atlas/mire.png",    // Mire
-    ]
-    .iter()
-    .map(|p| load_tiled(&assets, p))
-    .collect();
-    let bridge_tex = (
-        load_tiled(&assets, "ground/atlas/bridge.png"),
-        load_tiled(&assets, "ground/cliff_bridge.png"),
-    );
+    let stack = ground_tiles::GroundStack::load(&assets, &images);
     // The ground is ONE plane wearing a biome-blending shader (`GroundBiome`): it
     // picks the biome from each fragment's world position and cross-fades between
     // adjacent biome textures across a band around every boundary, so the next biome
@@ -1201,35 +1135,13 @@ pub(crate) fn setup(
             ..default()
         },
         extension: GroundBiome {
-            bridge_deck: bridge_tex.0.clone(),
-            bridge_parapet: bridge_tex.1.clone(),
-            forest: ground_tex[0].clone(),
-            desert: ground_tex[1].clone(),
-            ashfall: ground_tex[2].clone(),
-            tundra: ground_tex[3].clone(),
-            mire: ground_tex[4].clone(),
-            // Side-view rock per biome, tiled like everything else here.
-            cliff_forest: load_tiled(&assets, "ground/cliff_forest.png"),
-            cliff_desert: load_tiled(&assets, "ground/cliff_desert.png"),
-            cliff_ashfall: load_tiled(&assets, "ground/cliff_ashfall.png"),
-            cliff_tundra: load_tiled(&assets, "ground/cliff_tundra.png"),
-            cliff_mire: load_tiled(&assets, "ground/cliff_mire.png"),
-            amber_wood: load_tiled(&assets, "ground/atlas/amber_wood.png"),
-            seized_engine: load_tiled(&assets, "ground/atlas/seized_engine.png"),
-            nestiphian_cradle: load_tiled(&assets, "ground/atlas/nestiphian_cradle.png"),
-            hearth_plains: load_tiled(&assets, "ground/atlas/hearth_plains.png"),
-            seraphic_oubliette: load_tiled(&assets, "ground/atlas/seraphic_oubliette.png"),
-            cliff_amber_wood: load_tiled(&assets, "ground/cliff_amber_wood.png"),
-            cliff_seized_engine: load_tiled(&assets, "ground/cliff_seized_engine.png"),
-            cliff_nestiphian_cradle: load_tiled(&assets, "ground/cliff_nestiphian_cradle.png"),
-            cliff_hearth_plains: load_tiled(&assets, "ground/cliff_hearth_plains.png"),
-            cliff_seraphic_oubliette: load_tiled(&assets, "ground/cliff_seraphic_oubliette.png"),
-            dungeon_floor: load_tiled(&assets, "ground/atlas/dungeon.png"),
+            pictures: stack.pictures(),
             // Rings start empty; `update_ground_biome_rings` fills them from the
             // streamed sections each frame (count 0 ⇒ shader falls back to forest).
             params: BiomeParams::default(),
         },
     });
+    commands.insert_resource(stack);
     commands.spawn((
         WorldGround,
         // The ground CASTS, and correctly. It was briefly `NotShadowCaster` because the

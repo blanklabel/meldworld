@@ -144,33 +144,19 @@ struct BiomeParams {
     city: vec4<f32>,
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var t_forest: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(101) var t_desert: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(102) var t_ashfall: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(103) var t_tundra: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(104) var t_mire: texture_2d<f32>;
+// Every picture is a LAYER of this one array: a phone may allow only 16 textures in a shader.
+// Which layer is which is `ground_tiles.rs`.
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var t_ground: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var samp: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> params: BiomeParams;
-// Side-view rock for the steep parts of the same plane. See `cliff_color`.
-@group(constants::MATERIAL_BIND_GROUP) @binding(110) var t_cliff_forest: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(111) var t_cliff_desert: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(112) var t_cliff_ashfall: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(113) var t_cliff_tundra: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(114) var t_cliff_mire: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(115) var t_dungeon_floor: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(116) var t_amber_wood: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(117) var t_seized_engine: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(118) var t_nestiphian_cradle: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(119) var t_hearth_plains: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(120) var t_seraphic_oubliette: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(121) var t_cliff_amber_wood: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(122) var t_cliff_seized_engine: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(123) var t_cliff_nestiphian_cradle: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(124) var t_cliff_hearth_plains: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(125) var t_cliff_seraphic_oubliette: texture_2d<f32>;
-// A bridge's deck, and the cut stone of its parapets.
-@group(constants::MATERIAL_BIND_GROUP) @binding(126) var t_bridge_deck: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(127) var t_bridge_parapet: texture_2d<f32>;
+
+// A biome's ground is the layer of its own number, and its side-view rock is `CLIFFS` on.
+const LAST_BIOME: i32 = 9;
+const DESERT: i32 = 1;
+const CLIFFS: i32 = 10;
+const DUNGEON_FLOOR: i32 = 20;
+const BRIDGE_DECK: i32 = 21;
+const BRIDGE_PARAPET: i32 = 22;
 
 // The sea's tile for the biome it borders — the same mapping the pond/bog-pool/
 // frozen-pond props use (`WorldAssets::water_mats`), so a tundra shore is ice and a mire
@@ -674,7 +660,7 @@ fn shore_color(bi: i32, l: Lie) -> vec4<f32> {
     var sand = l;
     sand.row = 1.0;
     sand.lip = 1.0;
-    let g = laid(t_desert, sand).rgb;
+    let g = laid(DESERT, sand).rgb;
     let lum = dot(g, vec3<f32>(0.299, 0.587, 0.114));
     // Bare rock and grey silt, with no yellow in it.
     if (bi == 2) { return vec4<f32>(vec3<f32>(0.25, 0.24, 0.26) * lum, 1.0); }
@@ -782,7 +768,7 @@ const ATLAS_VARIANTS: f32 = 64.0;
 // rotation flag is a rule about the ART hidden inside the renderer, where nobody looking
 // at a seamy tile would think to find it. Re-run the script rather than trusting this
 // block: these are numbers about the current drawings, not a law about the shader.
-fn atlas_sample(t: texture_2d<f32>, uv: vec2<f32>, variant: f32) -> vec4<f32> {
+fn atlas_sample(layer: i32, uv: vec2<f32>, variant: f32) -> vec4<f32> {
     var f = fract(uv) - vec2<f32>(0.5, 0.5);
     let turns = floor(variant / 16.0);
     if (turns == 1.0) { f = vec2<f32>(-f.y, f.x); }
@@ -809,7 +795,7 @@ fn atlas_sample(t: texture_2d<f32>, uv: vec2<f32>, variant: f32) -> vec4<f32> {
     // the fringe the comment described.
     let tile = variant % 16.0;
     let g = vec2<f32>(floor(tile % ATLAS_GRID), floor(tile / ATLAS_GRID));
-    return textureSample(t, samp, (g * ATLAS_STRIDE + ATLAS_PAD + f * ATLAS_CELL) / ATLAS_SIDE);
+    return textureSample(t_ground, samp, (g * ATLAS_STRIDE + ATLAS_PAD + f * ATLAS_CELL) / ATLAS_SIDE, layer);
 }
 
 // DE-TILING. Three things together, because each one alone was tried and each one alone
@@ -874,14 +860,14 @@ fn node_variant(n: vec2<f32>, base: f32) -> f32 {
     return clamp(base + jitter, 0.0, 15.0) + turn * 16.0;
 }
 
-fn ground_sample(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+fn ground_sample(layer: i32, uv: vec2<f32>) -> vec4<f32> {
     let base = variant_at(uv, 0.0);
     let d = detile_nodes(uv * DETILE_CELL);
     var w = pow(d.w, vec3<f32>(DETILE_SHARP, DETILE_SHARP, DETILE_SHARP));
     w = w / (w.x + w.y + w.z);
-    return atlas_sample(t, uv + node_offset(d.n0), node_variant(d.n0, base)) * w.x
-         + atlas_sample(t, uv + node_offset(d.n1), node_variant(d.n1, base)) * w.y
-         + atlas_sample(t, uv + node_offset(d.n2), node_variant(d.n2, base)) * w.z;
+    return atlas_sample(layer, uv + node_offset(d.n0), node_variant(d.n0, base)) * w.x
+         + atlas_sample(layer, uv + node_offset(d.n1), node_variant(d.n1, base)) * w.y
+         + atlas_sample(layer, uv + node_offset(d.n2), node_variant(d.n2, base)) * w.z;
 }
 
 // Whole-stretch light and shade, at a scale much larger than one tile.
@@ -908,17 +894,8 @@ fn macro_tone(world_xz: vec2<f32>) -> f32 {
 const BRIDGE: i32 = 100;
 
 fn cliff_tex(bi: i32, l: Lie) -> vec4<f32> {
-    if (bi == BRIDGE) { return laid(t_bridge_parapet, l); }
-    if (bi <= 0) { return laid(t_cliff_forest, l); }
-    if (bi == 1) { return laid(t_cliff_desert, l); }
-    if (bi == 2) { return laid(t_cliff_ashfall, l); }
-    if (bi == 3) { return laid(t_cliff_tundra, l); }
-    if (bi == 4) { return laid(t_cliff_mire, l); }
-    if (bi == 5) { return laid(t_cliff_amber_wood, l); }
-    if (bi == 6) { return laid(t_cliff_seized_engine, l); }
-    if (bi == 7) { return laid(t_cliff_nestiphian_cradle, l); }
-    if (bi == 8) { return laid(t_cliff_hearth_plains, l); }
-    return laid(t_cliff_seraphic_oubliette, l);
+    if (bi == BRIDGE) { return laid(BRIDGE_PARAPET, l); }
+    return laid(CLIFFS + clamp(bi, 0, LAST_BIOME), l);
 }
 
 // Seen from whichever side it faces most.
@@ -980,26 +957,17 @@ fn lie_of(at: vec2<f32>, wide: f32) -> Lie {
     return l;
 }
 
-fn laid(t: texture_2d<f32>, l: Lie) -> vec4<f32> {
+fn laid(layer: i32, l: Lie) -> vec4<f32> {
     let h = rg_hash32(u32(i32(l.cell.x) * 7349 + i32(l.cell.y) * 9151 + i32(l.row) * 31));
     let at = vec2<f32>(f32(h % 4u), l.row) * ATLAS_STRIDE + ATLAS_PAD + l.texel;
-    var c = textureLoad(t, vec2<i32>(at), 0);
-    let all = textureLoad(t, vec2<i32>(0, i32(l.row * ATLAS_STRIDE)), 0).rgb;
+    var c = textureLoad(t_ground, vec2<i32>(at), layer, 0);
+    let all = textureLoad(t_ground, vec2<i32>(0, i32(l.row * ATLAS_STRIDE)), layer, 0).rgb;
     c = vec4<f32>(mix(c.rgb, all, l.far * 0.85), mix(c.a, 1.0, l.far * 0.5));
     return vec4<f32>(c.rgb * mix(l.lip, 1.0, l.far), c.a);
 }
 
 fn biome_color(bi: i32, l: Lie) -> vec4<f32> {
-    if (bi <= 0) { return laid(t_forest, l); }
-    if (bi == 1) { return laid(t_desert, l); }
-    if (bi == 2) { return laid(t_ashfall, l); }
-    if (bi == 3) { return laid(t_tundra, l); }
-    if (bi == 4) { return laid(t_mire, l); }
-    if (bi == 5) { return laid(t_amber_wood, l); }
-    if (bi == 6) { return laid(t_seized_engine, l); }
-    if (bi == 7) { return laid(t_nestiphian_cradle, l); }
-    if (bi == 8) { return laid(t_hearth_plains, l); }
-    return laid(t_seraphic_oubliette, l);
+    return laid(clamp(bi, 0, LAST_BIOME), l);
 }
 
 // Light on moving water: a net of lines that never sits still.
@@ -1200,7 +1168,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // water, shores, cliffs, bridges or shade over ground that is nowhere near any of them.
     if (params.dungeon == 2u) {
         pbr_input.material.base_color =
-            pbr_input.material.base_color * ground_sample(t_dungeon_floor, uv);
+            pbr_input.material.base_color * ground_sample(DUNGEON_FLOOR, uv);
         var floor_out: FragmentOutput;
         floor_out.color = apply_pbr_lighting(pbr_input);
         floor_out.color = main_pass_post_lighting_processing(pbr_input, floor_out.color);
@@ -1226,7 +1194,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let wide = length(fwidth(in.world_position.xyz)) * GRAIN * 0.8;
     let lie = lie_of(in.world_position.xz, wide);
     if (params.dungeon != 0u) {
-        blended = ground_sample(t_dungeon_floor, uv);
+        blended = ground_sample(DUNGEON_FLOOR, uv);
     } else if (params.region.y <= 0.0 || params.city.w > 0.0) {
         // No world (menus), or the City: plain forest floor and open blue sea.
         blended = biome_color(0, lie);
@@ -1449,7 +1417,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Ashore it gives out a stone at a time, not along a line.
     let gone = select(0.0, vnoise(floor(in.world_position.xz * 2.0) * 0.83) * 0.9, sea < -3.0);
     if (span_paint.w > 0.02 + gone) {
-        blended = laid(t_bridge_deck, lie);
+        blended = laid(BRIDGE_DECK, lie);
         if (abs(in.world_normal.y) < 0.62) {
             blended = cliff_color(BRIDGE, in.world_position.xyz, normalize(in.world_normal), wide);
         } else if (span_paint.z > 0.5) {
@@ -1457,7 +1425,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             var cap = lie;
             cap.row = 0.0;
             cap.lip = 1.08;
-            blended = laid(t_bridge_parapet, cap);
+            blended = laid(BRIDGE_PARAPET, cap);
         }
         shine = vec3<f32>(0.0);
     }
