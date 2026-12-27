@@ -156,6 +156,14 @@ drawing anything new: it cuts their arms out of the standing picture and turns t
 Another front-facing body needs a `Rig` there: an outline and a joint for each limb, and its poses.
 Say which ability plays which clip in `boss_moves.rs`.
 
+### A boss that fills its picture
+
+A creature's picture is a quarter empty above and below the art, and the game stands it on the
+ground by that. A boss whose picture is fuller needs its own row in `stature.rs`: the shares left
+empty below its feet, above its head and above the highest point its clips reach. The test there
+measures them and prints the numbers. The fight's camera steps back until that highest point is
+below the turn bar.
+
 ### Prompting notes (each of these cost a re-roll)
 
 - **Say "full body, head to toe, boots visible."** A character described mostly from
