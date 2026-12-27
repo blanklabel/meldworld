@@ -4334,6 +4334,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "meld-android"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_ecs_tilemap",
+ "bevy_hanabi",
+ "ehttp",
+ "ewebsock",
+ "meld-client",
+ "meld-proto",
+ "rlimit",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "meld-api"
 version = "0.1.0"
 dependencies = [
