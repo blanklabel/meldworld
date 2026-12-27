@@ -111,7 +111,8 @@ async fn delve_boards_keep_personal_bests_in_order_and_serve_them() {
     assert_eq!(mine["world_mode_open"], json!(false));
     let names: Vec<_> =
         mine["delves"].as_array().unwrap().iter().map(|d| d["delve"].as_str().unwrap()).collect();
-    assert_eq!(names, ["sunken_garden", "underfold"]);
+    let all = meld_proto::delves::DELVES.iter().chain([&meld_proto::delves::BELOW]);
+    assert_eq!(names, all.map(|d| d.key).collect::<Vec<_>>());
     let under = &mine["delves"][1];
     let you = &under["deepest"]["you"];
     assert!(you["rank"].as_i64().unwrap() >= 1, "{you}");
