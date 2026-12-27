@@ -63,6 +63,16 @@ pub fn by_name(name: &str) -> Option<&'static DungeonDef> {
     registry().iter().find(|d| d.name == name)
 }
 
+/// Where the teleporter pad on `at` puts you, if it leads anywhere on this floor.
+#[cfg(test)]
+fn pad(d: &DungeonDef, floor: usize, at: (usize, usize)) -> Option<(usize, usize)> {
+    let id = d.grids[floor].at(at.0, at.1).object.as_ref()?;
+    let ends = || d.placements.iter().filter(|p| p.id == *id && p.floor == floor);
+    let from = ends().any(|p| (p.x, p.y) == at && p.dir == Some(StairDir::Down));
+    let to = ends().find(|p| p.dir == Some(StairDir::Up))?;
+    (from && matches!(d.objects.get(id), Some(ObjectKind::Teleporter { .. }))).then_some((to.x, to.y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,6 +359,7 @@ mod delve_tests {
         to: (usize, usize),
         blocked: &HashSet<(usize, usize)>,
     ) -> Option<Vec<(usize, usize)>> {
+        use crate::pad;
         let g = &d.grids[floor];
         let open = |(x, y): (usize, usize)| {
             let c = g.at(x, y);
@@ -366,7 +377,7 @@ mod delve_tests {
                 return Some(path);
             }
             let (x, y) = at;
-            for next in [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))] {
+            for next in [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))].into_iter().chain(pad(d, floor, at)) {
                 if next.0 < g.width && next.1 < g.height && open(next) && !blocked.contains(&next) && !came.contains_key(&next) {
                     came.insert(next, at);
                     queue.push_back(next);
@@ -455,7 +466,7 @@ mod first_delve_tests {
             .iter()
             .filter(|p| p.floor == floor)
             .filter_map(|p| match d.objects.get(&p.id) {
-                Some(ObjectKind::Spawn { count }) => Some(*count),
+                Some(ObjectKind::Spawn { count, .. }) => Some(*count),
                 _ => None,
             })
             .max()
@@ -699,7 +710,7 @@ mod drawn_delve_tests {
                 let mut seen = std::collections::HashSet::from([(here[0].x, here[0].y)]);
                 let mut queue = vec![(here[0].x, here[0].y)];
                 while let Some((x, y)) = queue.pop() {
-                    for n in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                    for n in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)].into_iter().chain(crate::pad(d, floor, (x, y))) {
                         if n.0 < g.width && n.1 < g.height && g.at(n.0, n.1).tile == Tile::Floor && seen.insert(n) {
                             queue.push(n);
                         }
@@ -764,7 +775,7 @@ mod drawn_delve_tests {
                         .iter()
                         .filter(|p| p.floor == l)
                         .filter_map(|p| match d.objects.get(&p.id) {
-                            Some(ObjectKind::Spawn { count }) => Some(u64::from(*count)),
+                            Some(ObjectKind::Spawn { count, .. }) => Some(u64::from(*count)),
                             _ => None,
                         })
                         .sum();
@@ -1020,6 +1031,76 @@ mod arena_tests {
                     assert_eq!(d.grids[p.floor].at(x, y).tile, Tile::Wall, "seed {seed}: {sprite} {dx},{dy}");
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod gathering_tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    type Cell = (usize, usize);
+
+    fn floor() -> &'static DungeonDef {
+        by_name("gathering").unwrap()
+    }
+
+    fn at(d: &DungeonDef, want: impl Fn(&ObjectKind) -> bool) -> Vec<Cell> {
+        d.placements.iter().filter(|p| want(&d.objects[&p.id])).map(|p| (p.x, p.y)).collect()
+    }
+
+    /// Everywhere a party can walk from the crack, corners included, with `shut` squares shut.
+    fn walked(d: &DungeonDef, shut: &HashSet<Cell>, pads: bool) -> HashSet<Cell> {
+        let g = &d.grids[0];
+        let from = (d.entrances[0].x, d.entrances[0].y);
+        let (mut seen, mut queue) = (HashSet::from([from]), vec![from]);
+        while let Some((x, y)) = queue.pop() {
+            let round = (y - 1..=y + 1).flat_map(|b| (x - 1..=x + 1).map(move |a| (a, b)));
+            for n in round.chain(pad(d, 0, (x, y)).filter(|_| pads)) {
+                if g.at(n.0, n.1).tile == Tile::Floor && !shut.contains(&n) && seen.insert(n) {
+                    queue.push(n);
+                }
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn nothing_gets_round_either_skin() {
+        let d = floor();
+        let skin = |plum| at(d, |k| *k == ObjectKind::Skin { plum });
+        let shut: HashSet<Cell> = skin(false).into_iter().chain(skin(true)).collect();
+        let out = walked(d, &shut, true);
+        let him = at(d, |k| matches!(k, ObjectKind::Boss { .. }))[0];
+        let hoard = d.placements.iter().find(|p| p.id == "hoard").map(|p| (p.x, p.y)).unwrap();
+        assert!(!out.contains(&him) && !out.contains(&hoard));
+        assert!(walked(d, &skin(true).into_iter().collect(), true).contains(&him));
+        assert!(walked(d, &skin(false).into_iter().collect(), true).contains(&hoard));
+    }
+
+    #[test]
+    fn one_chest_is_only_reached_by_being_swallowed_and_nobody_is_left_there() {
+        let d = floor();
+        let none = HashSet::new();
+        let (afoot, all) = (walked(d, &none, false), walked(d, &none, true));
+        let chests = at(d, |k| matches!(k, ObjectKind::Chest { .. }));
+        assert_eq!(chests.iter().filter(|c| !afoot.contains(c)).count(), 1);
+        assert!(chests.iter().all(|c| all.contains(c)));
+        let mouths: Vec<Cell> = all.iter().copied().filter(|&c| pad(d, 0, c).is_some()).collect();
+        let hidden = mouths.iter().filter(|c| !afoot.contains(c)).collect::<Vec<_>>();
+        assert_eq!((mouths.len(), hidden.len()), (3, 1), "one of the three is the way out");
+        assert!(afoot.contains(&pad(d, 0, *hidden[0]).unwrap()));
+    }
+
+    #[test]
+    fn a_drip_can_be_walked_round() {
+        let d = floor();
+        for (x, y) in at(d, |k| *k == ObjectKind::Drip) {
+            let near: HashSet<Cell> = (y - 1..=y + 1).flat_map(|b| (x - 1..=x + 1).map(move |a| (a, b))).collect();
+            let him = at(d, |k| matches!(k, ObjectKind::Boss { .. }))[0];
+            assert!(walked(d, &near, false).contains(&him), "the one at {x},{y}");
         }
     }
 }

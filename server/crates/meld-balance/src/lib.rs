@@ -63,6 +63,27 @@ pub struct Balance {
     pub building: Building,
     pub boss_trials: BossTrials,
     pub forms: Forms,
+    pub gathering: Gathering,
+}
+
+/// The All-Father's floor.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Gathering {
+    pub home_speed: f64,
+    pub home_every_ticks: u64,
+    pub skin_reach: f64,
+    pub drip_sees: f64,
+    pub drip_fuse_ticks: u64,
+    pub drip_lands: f64,
+    pub drip_bodies: u32,
+    pub lump_patience_ticks: u64,
+    pub lump_creep_ticks: u64,
+    pub full_sees: f64,
+    pub full_speed: f64,
+    pub full_caught: f64,
+    pub learner_mult: f64,
+    pub shepherd_every_turns: u32,
+    pub shepherd_raises_at: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

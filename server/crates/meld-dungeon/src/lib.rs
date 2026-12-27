@@ -586,7 +586,7 @@ grid = """
 """
 "#;
         let d = parse_str(src).unwrap();
-        assert_eq!(d.objects.get("S1"), Some(&ObjectKind::Spawn { count: 3 }));
+        assert_eq!(d.objects.get("S1"), Some(&ObjectKind::Spawn { count: 3, cast: None }));
         assert!(validate(&d).is_empty(), "{:?}", validate(&d));
         // A spawn costs no BODIES — it is a fight, not a plate someone has to stand on.
         assert_eq!(d.bodies_required(), 1);

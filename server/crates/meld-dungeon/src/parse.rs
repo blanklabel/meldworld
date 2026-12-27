@@ -309,6 +309,8 @@ struct RawSpawn {
     /// single guard rather than a parse error.
     #[serde(default = "one")]
     count: u32,
+    #[serde(default)]
+    cast: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -322,10 +324,14 @@ struct RawTeleporter {
     /// One-way pads are the interesting ones; two-way is the safe default.
     #[serde(default)]
     one_way: bool,
+    #[serde(default)]
+    gulp: bool,
 }
 
 #[derive(Deserialize)]
 struct RawChest {
+    #[serde(default)]
+    runs: bool,
     #[serde(default)]
     when: Option<String>,
     #[serde(default)]
@@ -377,6 +383,7 @@ enum KindTag {
     Vendor,
     Stair,
     Teleporter,
+    Living,
 }
 
 /// Parse a `*.dungeon.toml` string into a [`DungeonDef`] (no semantic validation).
@@ -432,10 +439,10 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                 reason: "a spawn of zero creatures is a room that clears itself".into(),
             });
         }
-        objects.insert(id.clone(), ObjectKind::Spawn { count: s.count });
+        objects.insert(id.clone(), ObjectKind::Spawn { count: s.count, cast: s.cast.clone() });
     }
     for (id, t) in &raw.teleporter {
-        objects.insert(id.clone(), ObjectKind::Teleporter { one_way: t.one_way });
+        objects.insert(id.clone(), ObjectKind::Teleporter { one_way: t.one_way, gulp: t.gulp });
     }
     for (id, pd) in &raw.pedestal {
         objects.insert(id.clone(), ObjectKind::Pedestal { wants: pd.wants.clone() });
@@ -462,7 +469,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                 })
             }
         };
-        objects.insert(id.clone(), ObjectKind::Chest { when, loot });
+        objects.insert(id.clone(), ObjectKind::Chest { when, loot, runs: c.runs });
     }
     if let Some(bad) = c_loot_check(&raw) {
         return Err(bad);
@@ -624,15 +631,18 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
                     Some(n) => n.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad("bad spawn count"))?,
                     None => 1,
                 };
-                (KindTag::Spawn, ObjectKind::Spawn { count })
+                (KindTag::Spawn, ObjectKind::Spawn { count, cast: toks.get(3).map(|c| c.to_string()) })
             }
-            "chest" => (KindTag::Chest, ObjectKind::Chest { when: None, loot: ChestLoot::Rolled }),
+            "chest" => (KindTag::Chest, ObjectKind::Chest { when: None, loot: ChestLoot::Rolled, runs: false }),
             "node" => (KindTag::Node, ObjectKind::Node),
             "trap" => {
                 let kind = toks.get(2).ok_or_else(|| bad("a `*` trap needs its kind"))?.to_string();
                 (KindTag::Trap, ObjectKind::Trap { kind, disarmable: true })
             }
-            _ => return Err(bad("only spawn, chest, node and trap can be `*`")),
+            "skin" => (KindTag::Living, ObjectKind::Skin { plum: toks.get(2) == Some(&"plum") }),
+            "drip" => (KindTag::Living, ObjectKind::Drip),
+            "lump" => (KindTag::Living, ObjectKind::Lump { red: toks.get(2) == Some(&"red") }),
+            _ => return Err(bad("only spawn, chest, node, trap, skin, drip and lump can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,
@@ -698,6 +708,7 @@ fn register_object(objects: &mut BTreeMap<Id, ObjectKind>, e: &LegendEntry) -> R
         reason: format!("legend declares {what} {:?} but there is no [{what}.{}] table", e.id, e.id),
     };
     match e.kind_tag {
+        KindTag::Living => unreachable!("each is its own object"),
         KindTag::Lever => insert_once(objects, &e.id, ObjectKind::Lever),
         KindTag::Plate => insert_once(objects, &e.id, ObjectKind::Plate { momentary: e.plate_momentary }),
         KindTag::Key => insert_once(objects, &e.id, ObjectKind::Key),

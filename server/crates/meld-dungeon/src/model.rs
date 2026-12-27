@@ -252,9 +252,13 @@ pub enum ObjectKind {
     /// ⚠️ **Before this, a dungeon could place a BOSS and nothing else.** That is why
     /// `world_of_ruin` needs NINE bosses to fill twenty minutes: mandatory combat was the
     /// only pacing tool, and the only mandatory combat was a boss.
-    Spawn { count: u32 },
+    ///
+    /// `cast` names who they are where the biome does not decide it (`meld_world::cast_kind`).
+    Spawn { count: u32, cast: Option<String> },
     /// Treasure. Openable when `when` holds (or always, if `None`).
-    Chest { when: Option<Condition>, loot: ChestLoot },
+    ///
+    /// One that `runs` is inside a slime (DG-89), and is gone for good if that gets home.
+    Chest { when: Option<Condition>, loot: ChestLoot, runs: bool },
     /// A gathering node (DG-11). Like a spawn it names no content: the material comes
     /// from the biome of the floor it stands on. It never blocks the way.
     Node,
@@ -324,13 +328,23 @@ pub enum ObjectKind {
     /// cannot walk back from turns a floor plan into a puzzle about where you can still
     /// get to. It is enforced in the LINK MAP, which is directed already, so the runtime
     /// and the solvability search both honour it with no code of their own.
-    Teleporter { one_way: bool },
+    ///
+    /// `gulp` draws it as a mouth in soft ground, and its far end as where it spits you out.
+    Teleporter { one_way: bool, gulp: bool },
     /// The one small slime that ignores the party and goes home (DG-87). It opens the
     /// [`ObjectKind::Crack`] on its floor by reaching it.
     Stray,
     /// Both ends of the way to a floor hung beside a run ([`crate::draw::join_aside`]). Never
     /// part of a floor's way on.
     Crack,
+    /// One square of the All-Father's skin (DG-89): shut to everyone outside it, and open to
+    /// the slimes going home, whoever is at their heels and whoever is inside. `plum` parts
+    /// only for what the floor's two [`ObjectKind::Lump`]s make.
+    Skin { plum: bool },
+    /// A slime on the ceiling, that lets go when somebody comes under it.
+    Drip,
+    /// One of the two slimes that can be shoved together.
+    Lump { red: bool },
 }
 
 impl ObjectKind {
@@ -636,6 +650,10 @@ impl DungeonDef {
         self.placements
             .iter()
             .filter(move |p| p.floor == floor && matches!(self.objects.get(&p.id), Some(ObjectKind::Trap { .. })))
+    }
+
+    pub fn drips_on(&self, floor: usize) -> impl Iterator<Item = &Placement> + '_ {
+        self.placements.iter().filter(move |p| p.floor == floor && self.objects.get(&p.id) == Some(&ObjectKind::Drip))
     }
 
     /// Whether `floor` holds a boss nobody can beat, which is then the only way off it.

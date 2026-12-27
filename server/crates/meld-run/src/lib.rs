@@ -1067,6 +1067,12 @@ pub fn enemy_fighters(
             );
             f.faction = m.faction.clone();
             f.flees = m.flees;
+            let g = &balance.gathering;
+            match m.monster_kind.as_str() {
+                "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
+                "shepherd" => f.gathers = Some(meld_battle::Gathers { every: g.shepherd_every_turns, at: g.shepherd_raises_at, wait: 0 }),
+                _ => {}
+            }
             // And the wound it walked in with (`CR-2`). Creature HP persists in the
             // overworld — a skirmish it survived, a fight a party fled from — so a
             // creature you find already bleeding fights at the health it actually has.

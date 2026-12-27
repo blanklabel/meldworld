@@ -1748,7 +1748,7 @@ fn delve_walls(world: &Overworld) -> HashSet<(i64, i64)> {
     world
         .entities
         .iter()
-        .filter(|(id, _)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)))
+        .filter(|(id, e)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)) || (id.starts_with("dskin-") && !e.opened))
         .map(|(_, e)| (e.x.floor() as i64, e.y.floor() as i64))
         .collect()
 }
@@ -3444,8 +3444,7 @@ pub(crate) fn update_mob_nameplates(
                         ));
                     });
                 }
-                if intel >= 1 && matches!(ent.kind, EntityKind::Monster) {
-                    let lvl = ent.mob_level.unwrap_or(0);
+                if let (true, EntityKind::Monster, Some(lvl)) = (intel >= 1, ent.kind, ent.mob_level) {
                     c.spawn((
                         Text::new(format!("Lv {lvl}")),
                         TextFont { font_size: FontSize::Px(12.0), ..default() },

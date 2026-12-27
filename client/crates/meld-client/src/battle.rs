@@ -1515,18 +1515,63 @@ pub(crate) fn animate_battle_actors(
             .clamp(0.0, 1.0);
         // White impact flash on the instant of a hit (brighter than base → blooms);
         // otherwise the base tint, warmed toward angry red by the rage fraction.
+        let own = battle.view(&s.id).and_then(|c| learned_hue(&c.statuses)).unwrap_or(s.base);
         let (base, emissive) = if hit_age < feel.white_ttl {
             (
-                lerp_color(s.base, Color::srgb(2.6, 2.6, 2.6), 1.0 - hit_age / feel.white_ttl),
+                lerp_color(own, Color::srgb(2.6, 2.6, 2.6), 1.0 - hit_age / feel.white_ttl),
                 glow,
             )
         } else {
             (
-                lerp_color(s.base, Color::srgb(1.9, 0.5, 0.35), rage * 0.55),
+                lerp_color(own, Color::srgb(1.9, 0.5, 0.35), rage * 0.55),
                 LinearRgba::rgb(glow.red + 0.5 * rage, glow.green + 0.04 * rage, glow.blue),
             )
         };
         set_sprite_colors(&mut mats, &s.mat, base, emissive);
+    }
+}
+
+fn learned_hue(statuses: &[String]) -> Option<Color> {
+    use meld_proto::enums::DamageType as D;
+    let ty = statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::LEARNED_TOKEN))?;
+    let [r, g, b] = match D::from_wire(ty)? {
+        D::Slash => [0.80, 0.95, 1.20],
+        D::Pierce => [1.25, 1.10, 0.62],
+        D::Blunt => [0.95, 0.72, 0.52],
+        D::Fire => [1.60, 0.52, 0.22],
+        D::Infernal => [1.45, 0.28, 0.30],
+        D::Ice => [0.60, 1.15, 1.60],
+        D::Water => [0.30, 0.70, 1.50],
+        D::Lightning => [1.55, 1.40, 0.35],
+        D::Poison => [0.62, 1.40, 0.30],
+        D::Earth => [0.75, 0.62, 0.34],
+        D::Wind => [0.72, 1.35, 1.05],
+        D::Celestial => [1.60, 1.45, 0.95],
+        D::Shadow => [0.42, 0.32, 0.62],
+        D::Mind => [1.45, 0.50, 1.35],
+        D::Ethereal => [1.20, 0.80, 1.45],
+        D::None => return None,
+    };
+    Some(Color::srgb(r, g, b))
+}
+
+#[cfg(test)]
+mod learner_tests {
+    use super::learned_hue;
+    use meld_proto::enums::DamageType as D;
+
+    #[test]
+    fn a_learner_wears_a_color_of_its_own_for_every_kind_of_damage() {
+        let kinds = [
+            D::Slash, D::Pierce, D::Blunt, D::Fire, D::Infernal, D::Ice, D::Water, D::Lightning, D::Poison, D::Earth, D::Wind,
+            D::Celestial, D::Shadow, D::Mind, D::Ethereal,
+        ];
+        let worn: Vec<_> = kinds.map(|k| learned_hue(&[format!("{}{}", meld_proto::statuses::LEARNED_TOKEN, k.to_wire())])).into();
+        for (i, hue) in worn.iter().enumerate() {
+            assert!(hue.is_some(), "{:?}", kinds[i]);
+            assert_eq!(worn.iter().position(|h| h == hue), Some(i), "{:?} looks like another", kinds[i]);
+        }
+        assert_eq!(learned_hue(&[]), None);
     }
 }
 

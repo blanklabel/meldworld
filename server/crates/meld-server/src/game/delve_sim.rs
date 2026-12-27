@@ -280,7 +280,7 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
                     let ids: Vec<String> =
                         def.placements.iter().filter(|p| p.floor == g).map(|p| p.id.clone()).collect();
                     for id in ids {
-                        if let Some(ObjectKind::Spawn { count }) = def.objects.get_mut(&id) {
+                        if let Some(ObjectKind::Spawn { count, .. }) = def.objects.get_mut(&id) {
                             *count = (f64::from(*count) * by).round().max(1.0) as _;
                         }
                     }

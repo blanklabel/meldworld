@@ -159,6 +159,8 @@ fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "sporeling" => ("spore_swell", "Spore Swell!", Poison),
         "verdant_ooze" => ("engulf", "Engulf!", Poison),
         "slimeling" => ("big_bounce", "Big Bounce!", Blunt),
+        "learner" => ("long_look", "Long Look!", Mind),
+        "shepherd" => ("sit_on_it", "Sit On It!", Blunt),
         "dune_wyrm" => ("breach", "Breach!", Earth),
         "sand_shade" => ("long_shadow", "Long Shadow!", Shadow),
         "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt),
@@ -774,7 +776,7 @@ pub fn creature_body(kind: &str) -> Body {
         "magma_golem" | "ironmaw" | "rustfang" | "termina" => Body::Plated,
         // An ooze has nothing solid to swing at; that IS its defence.
         "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze"
-        | "slimeling" => {
+        | "slimeling" | "shepherd" => {
             Body::Amorphous
         }
         "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
@@ -834,7 +836,7 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "nestiph" => vec![(Fire, 1.75), (Celestial, 1.5), (Poison, -0.5), (Shadow, 0.5)],
         "slake" => vec![(Celestial, 1.75), (Ice, 1.25), (Infernal, 0.0), (Mind, 0.5)],
         "allfather" => vec![(Poison, 0.25), (Fire, 1.25), (Ice, 1.25)],
-        "slimeling" => vec![(Fire, 1.5), (Ice, 1.5), (Poison, -1.0)],
+        "slimeling" | "shepherd" => vec![(Fire, 1.5), (Ice, 1.5), (Poison, -1.0)],
         "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Mind, 0.25), (Ethereal, 0.5), (Shadow, -0.25)],
         _ => vec![],
     }
@@ -941,7 +943,8 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         // A tribe carries tools: a hafted stone club, not teeth.
         "frog_tribesman" => Blunt,
         // It engulfs rather than bites: acid, not a point.
-        "verdant_ooze" | "bog_ooze" | "slimeling" => Poison,
+        "verdant_ooze" | "bog_ooze" | "slimeling" | "shepherd" => Poison,
+        "learner" => Mind,
         // Bosses (FS-4): a fang/claw/maw basic, flavored per identity.
         "gloamhound" | "sepulcher" | "hollowbishop" | "nestiph" | "ometus" => Shadow,
         "rustfang" | "ironmaw" | "weepingcolossus" | "allfather" => Blunt,

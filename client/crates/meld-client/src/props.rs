@@ -636,7 +636,7 @@ pub(crate) struct Stock {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.init_resource::<Stock>().add_systems(Update, (finish, raise).chain().run_if(in_state(crate::Screen::Overworld)));
+    app.init_resource::<Stock>().add_systems(Update, (finish, raise).chain().after(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
     if std::env::var_os("MELD_PROPS").is_some() {
         app.add_systems(Update, show_all.run_if(in_state(crate::Screen::Overworld)));
     }
