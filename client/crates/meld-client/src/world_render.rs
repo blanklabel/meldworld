@@ -558,7 +558,7 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         "gloamhound" => &[("walk", 8, true), ("attack", 8, true), ("howl", 8, true), ("pounce", 8, true)],
         "rustfang" => &[("walk", 8, true), ("attack", 8, true), ("slam", 8, true), ("overcharge", 8, true)],
         "choirmother" => &[("walk", 8, true), ("attack", 8, true), ("wail", 8, true), ("grasp", 8, true)],
-        "pyrewarden" => &[("walk", 6, true), ("attack", 8, true), ("furnace_slam", 8, true), ("ember_burst", 8, true)],
+        "pyrewarden" => &[("walk", 8, true), ("attack", 8, true), ("furnace_slam", 8, true), ("ember_burst", 8, true)],
         "sepulcher" => &[("walk", 8, true), ("attack", 8, true), ("rend", 8, true), ("phantom", 8, true)],
         "hollowbishop" => &[("walk", 8, true), ("attack", 8, true), ("soulfire", 8, true), ("bone_nova", 8, true)],
         "ironmaw" => &[("walk", 8, true), ("attack", 8, true), ("devour", 8, true), ("reactor_roar", 8, true)],
