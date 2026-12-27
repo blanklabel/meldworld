@@ -41,6 +41,7 @@ mod builder;
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
 mod boss_glyphs; // generated: the boss words' letter widths
 mod ability_scene;
+mod boss_moves;
 mod boss_scene;
 mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions

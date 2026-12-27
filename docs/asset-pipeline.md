@@ -149,6 +149,13 @@ folder after the ability and mark it `false` in `class_clips`. An ability with n
 class's nearest (`battle::clip_for`), so one blow and one act of help cover a whole kit.
 `MELD_BATTLE=1 MELD_PARTY=keeper,explorer,smithwright,iron_hull MELD_ABILITY=bloomfield` plays one.
 
+### A boss that only stands
+
+`client/scripts/make_boss_attacks.py` gives the four end bosses their `attack` and `cast` without
+drawing anything new: it cuts their arms out of the standing picture and turns them at the joints.
+Another front-facing body needs a `Rig` there: an outline and a joint for each limb, and its poses.
+Say which ability plays which clip in `boss_moves.rs`.
+
 ### Prompting notes (each of these cost a re-roll)
 
 - **Say "full body, head to toe, boots visible."** A character described mostly from
