@@ -710,8 +710,29 @@ impl DungeonInstance {
                 }
             }
         }
+        self.start_over_what_was_left();
         out.sort();
         out
+    }
+
+    /// A hold is only held by somebody standing on it: once everyone has left a survive
+    /// floor its clock is gone, and starts again from the top when one of them comes back.
+    fn start_over_what_was_left(&mut self) {
+        let def = Arc::clone(&self.def);
+        let left: Vec<usize> = self
+            .floor_clock
+            .keys()
+            .copied()
+            .filter(|f| def.floor_goals(*f).survive.is_some() && !self.held.contains(f))
+            .filter(|f| !self.occupants.values().any(|o| o.floor == *f))
+            .collect();
+        for floor in left {
+            self.floor_clock.remove(&floor);
+            self.waves_sent.remove(&floor);
+            for b in self.packs.values_mut().filter(|b| b.floor == floor) {
+                b.summoned = false;
+            }
+        }
     }
 
     /// Whether `player` leaving `from` for `to` beats a floor (DG-36): true the first time
@@ -3606,6 +3627,20 @@ grid = """
     fn hold(d: &mut DungeonInstance, now: u64) -> usize {
         let _ = d.tick_floor_clocks(now, 100);
         d.send_waves(now, 100, &WAVES)
+    }
+
+    #[test]
+    fn a_hold_cannot_be_waited_out_from_another_floor() {
+        let def = survive_floor();
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("p1");
+        assert_eq!(hold(&mut d, 10), 1);
+        d.set_pos("p1", 1, cell_center(2, 1));
+        assert_eq!(hold(&mut d, 5_000), 0);
+        assert!(!d.floor_held(0), "held with nobody on it");
+        d.set_pos("p1", 0, cell_center(1, 2));
+        assert_eq!(hold(&mut d, 5_001), 1, "it starts again from its first wave");
+        assert_eq!(d.clock_left(0, 5_001, 100), Some(1_200));
     }
 
     #[test]

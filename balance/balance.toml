@@ -46,6 +46,7 @@ session_token_ttl_secs = 86400   # 24h
 chunk_size = 64                  # CANON §G Chunk (64x64)
 interest_radius_chunks = 2       # CANON §B networking
 overworld_sim_hz = 20            # CANON §B
+move_burst = 60                  # moves that may arrive at once after a slow line, 3 s of them [TUNABLE]
 snapshot_hz = 10                 # CANON §B
 touch_radius_tiles = 1.0         # contact distance to trigger a battle (spec-defined)
 interaction_radius_tiles = 2.5   # range to use a portal/drop/etc. (~2-tile, limits.md) [TUNABLE]

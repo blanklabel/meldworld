@@ -204,6 +204,12 @@ fn picture(size: (u32, u32), data: Vec<u8>) -> Image {
     image
 }
 
+/// The last delve's plan says nothing about the next one's.
+pub(crate) fn forget(mut map: ResMut<FloorMap>) {
+    map.seen.clear();
+    map.memory.clear();
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update(
     mut commands: Commands,

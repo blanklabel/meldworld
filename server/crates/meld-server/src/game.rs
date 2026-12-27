@@ -301,7 +301,7 @@ enum DbWrite {
     WorldEnd(String, wr::VanguardStamp, i64),
     /// Clear a player's pending-backpack queue: its contents were just drained
     /// into a freshly-formed run's live Backpack.
-    ClearPendingBackpack(String),
+    TakePendingBackpack(String, Vec<(String, i32)>),
     /// Persist earned unlocks: (player, keys). Fire-and-forget — the session's
     /// in-memory set is what gates THIS dive, so a slow write costs nothing.
     Unlocks(String, Vec<String>),
@@ -531,10 +531,10 @@ async fn run_db_writer(
                     }
                 }
             }
-            DbWrite::ClearPendingBackpack(pid) => {
+            DbWrite::TakePendingBackpack(pid, items) => {
                 if let Ok(uid) = Uuid::parse_str(&pid) {
-                    if let Err(e) = db.clear_pending_backpack(uid).await {
-                        tracing::error!("clear pending backpack failed for {pid}: {e}");
+                    if let Err(e) = db.take_pending_backpack(uid, &items).await {
+                        tracing::error!("take pending backpack failed for {pid}: {e}");
                     }
                 }
             }
@@ -731,6 +731,26 @@ fn without_displaced(vault: GearBonus, worn: &[&LootGear]) -> GearBonus {
         bonus.pieces.push(p.clone());
     }
     bonus
+}
+
+/// Whether the weapon this hero fights with takes both hands: the one found this run if they
+/// wear one, or else the Vault's.
+fn both_hands_full(looted: &[LootGear], vault: &[meld_proto::equipment::WornPiece], slot: i32) -> bool {
+    let found = looted.iter().find(|g| g.slot == "main_hand" && g.equipped_hero_slot == Some(slot));
+    let family = match found {
+        Some(g) => Some(g.family.as_str()),
+        None => vault.iter().find(|p| p.slot == "main_hand").and_then(|p| p.bonus.main_hand.as_deref()),
+    };
+    family.and_then(meld_proto::equipment::ItemFamily::from_wire).is_some_and(|f| f.reserves_off_hand())
+}
+
+fn free_the_off_hand(looted: &mut [LootGear], vault: &[meld_proto::equipment::WornPiece], slot: i32) {
+    if both_hands_full(looted, vault, slot) {
+        looted
+            .iter_mut()
+            .filter(|g| g.slot == "off_hand" && g.equipped_hero_slot == Some(slot))
+            .for_each(|g| g.equipped_hero_slot = None);
+    }
 }
 
 /// Combine a hero's Vault-equipped bonus (this run's baseline, loaded from the account's
@@ -1399,14 +1419,17 @@ fn unlock_inventory(
 #[derive(Default)]
 struct StaticGrid {
     len: usize,
+    last: String,
     cell: f64,
     cells: HashMap<(i32, i32), Vec<u32>>,
 }
 
 impl StaticGrid {
     fn refresh(&mut self, items: &[meld_world::Obstacle], cell: f64) -> &Self {
-        if self.len != items.len() || self.cell != cell {
+        let last = items.last().map_or("", |o| o.entity_id.as_str());
+        if self.len != items.len() || self.last != last || self.cell != cell {
             self.len = items.len();
+            self.last = last.to_string();
             self.cell = cell;
             self.cells.clear();
             for (i, o) in items.iter().enumerate() {
@@ -2792,6 +2815,7 @@ fn restore_world(
             ore_cost: s.ore_cost,
         })
         .collect();
+    arena.number_structures();
     arena.stations = delta
         .stations
         .iter()
@@ -4214,7 +4238,7 @@ impl WorldActor {
                     }
                 }
             }
-            self.charge_non_battle_falls(&fell);
+            out.extend(self.charge_non_battle_falls(&fell));
             out.extend(self.world_death(&pid));
             effects.push(WorldEffect::ReleaseFromRun(pid));
         }
@@ -4721,6 +4745,9 @@ impl WorldActor {
                 a.last_input_seq = intent.input_seq;
             }
         }
+        if self.battle_of_player(pid).is_some() {
+            return Vec::new();
+        }
         // Moving breaks a gather down here too (only a delve has anything to gather), and
         // raising or packing up a bench (CL-4).
         let mut broke = self.end_harvest(pid, "moved");
@@ -4958,6 +4985,9 @@ impl WorldActor {
         let Some((key, _)) = self.dungeon_of(pid) else {
             return vec![error(pid, ErrorCode::InvalidState, "Not in a dungeon.", Some(seq))];
         };
+        if self.battle_of_player(pid).is_some() {
+            return vec![error(pid, ErrorCode::InvalidState, "Resolve the battle first.", Some(seq))];
+        }
         let Some(d) = self.dungeons.get(&key) else {
             return vec![error(pid, ErrorCode::InvalidState, "Not in a dungeon.", Some(seq))];
         };
@@ -5071,8 +5101,8 @@ impl WorldActor {
             }
             None => return Vec::new(),
         };
-        self.charge_non_battle_falls(&fell);
         let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: hit.kind.clone(), hp_lost: worst })];
+        out.extend(self.charge_non_battle_falls(&fell));
         if wiped {
             out.extend(self.world_death(pid));
         } else {
@@ -5091,22 +5121,25 @@ impl WorldActor {
         out
     }
 
+    /// Take `pid` off whatever dungeon floor they stand on, and the dungeon with them if
+    /// they were the last one in it.
+    fn off_the_floor(&mut self, pid: &str) {
+        let Some(Location::InDungeon { key, .. }) = self.location.remove(pid) else { return };
+        let Some(d) = self.dungeons.get_mut(&key) else { return };
+        d.remove(pid);
+        if d.is_empty() {
+            self.dungeons.remove(&key);
+            self.close_delve_benches(key);
+        }
+    }
+
     /// End `pid`'s run in death with no battle to end — a sprung dungeon trap, or the
     /// Force blast of a Shift that landed on them (CANON §W2): mirror the
     /// battle-defeat arm for one player — drop them from the dungeon + overworld,
     /// clear the run's haul, report `MemberResult { died }`, and queue the death
     /// durability sink. The Router then releases the session (see `handle_move`).
     fn world_death(&mut self, pid: &str) -> Vec<Outgoing> {
-        if let Some((key, _)) = self.dungeon_of(pid) {
-            if let Some(d) = self.dungeons.get_mut(&key) {
-                d.remove(pid);
-                if d.is_empty() {
-                    self.dungeons.remove(&key);
-                    self.close_delve_benches(key);
-                }
-            }
-        }
-        self.location.remove(pid);
+        self.off_the_floor(pid);
         self.arena.avatars.retain(|a| a.player_id != pid);
         let mut out = Vec::new();
         let charged = self.durability_charged.contains(pid);
@@ -5146,11 +5179,19 @@ impl WorldActor {
     /// hero dies with no battle to end, so there is no engine fall counter to read —
     /// but it is the same tax, and it goes through the same write for the same reason
     /// the engine counts falls in one place.
-    fn charge_non_battle_falls(&mut self, fell: &[(String, i32)]) {
+    ///
+    /// The ephemeral pieces each of them wore burn too, as they do in a fight.
+    fn charge_non_battle_falls(&mut self, fell: &[(String, i32)]) -> Vec<Outgoing> {
+        let mut out = Vec::new();
         for (pid, slot) in fell {
             let _ = self.db_writes.send(DbWrite::HeroFalls(pid.clone(), *slot, 1));
             self.durability_charged.insert(pid.clone());
+            let Some(r) = self.run.run_mut(pid) else { continue };
+            if !r.burn_equipped_ephemeral(*slot).is_empty() {
+                out.push(out_msg(pid, &wr::RunGear { gear: r.looted_gear.clone() }));
+            }
         }
+        out
     }
 
     /// Whether `pid`'s run has ended (result recorded) — the Router uses this after
@@ -5254,7 +5295,7 @@ impl WorldActor {
             let facts = self.delve_homecoming(pid, key);
             self.delve_homecomings.insert(pid.to_string(), facts);
         }
-        if let Some(d) = self.dungeons.get_mut(&key) {
+        if let Some(d) = self.dungeons.get(&key) {
             // DG-12: a delve is a whole run, so its way out is the way home, haul banked.
             if d.def().delve {
                 self.extraction.insert(
@@ -5262,13 +5303,8 @@ impl WorldActor {
                     Extraction { completes_at: now_ms(), method: "delve".to_string() },
                 );
             }
-            d.remove(pid);
-            if d.is_empty() {
-                self.dungeons.remove(&key);
-                self.close_delve_benches(key);
-            }
         }
-        self.location.remove(pid);
+        self.off_the_floor(pid);
         if let Some(a) = self.arena.avatar_mut(pid) {
             a.state = "active".to_string();
         }
@@ -6120,17 +6156,12 @@ impl WorldActor {
         out
     }
 
-    fn start_battle(&mut self, toucher: &str, party_id: u32, monster_idx: usize) -> Vec<Outgoing> {
-        // A fight breaks whatever the toucher was channeling. Without this an
-        // in-flight extraction completes *during* the battle and banks the backpack,
-        // which is a free escape past the flee cost (`flee_chit_loss_fraction` /
-        // `flee_item_drop_chance`) — and `handle_begin_extraction` already refuses to
-        // START one mid-battle, so surviving into a battle was never intended. The
-        // Town Portal is only consumed on completion, so an interrupted one is kept.
-        let mut broke = self.end_harvest(toucher, "battle_started");
-        broke.extend(self.end_building(toucher, "battle_started"));
-        if self.extraction.remove(toucher).is_some() {
-            if let Some(a) = self.arena.avatar_mut(toucher) {
+    /// Stop whatever `player_id` was channeling: gathering, building or going home.
+    fn break_channels(&mut self, player_id: &str, reason: &str) -> Vec<Outgoing> {
+        let mut broke = self.end_harvest(player_id, reason);
+        broke.extend(self.end_building(player_id, reason));
+        if self.extraction.remove(player_id).is_some() {
+            if let Some(a) = self.arena.avatar_mut(player_id) {
                 if a.state == "channeling" {
                     a.state = "active".to_string();
                 }
@@ -6140,12 +6171,23 @@ impl WorldActor {
                 out_msg(
                     pid,
                     &wr::ChannelInterrupted {
-                        player_id: toucher.to_string(),
-                        reason: "battle_started".to_string(),
+                        player_id: player_id.to_string(),
+                        reason: reason.to_string(),
                     },
                 )
             }));
         }
+        broke
+    }
+
+    fn start_battle(&mut self, toucher: &str, party_id: u32, monster_idx: usize) -> Vec<Outgoing> {
+        // A fight breaks whatever the toucher was channeling. Without this an
+        // in-flight extraction completes *during* the battle and banks the backpack,
+        // which is a free escape past the flee cost (`flee_chit_loss_fraction` /
+        // `flee_item_drop_chance`) — and `handle_begin_extraction` already refuses to
+        // START one mid-battle, so surviving into a battle was never intended. The
+        // Town Portal is only consumed on completion, so an interrupted one is kept.
+        let broke = self.break_channels(toucher, "battle_started");
         let seed = now_ms();
         let balance = self.balance.clone();
         // Snapshot the world's own synced gear mirror before the mutable reborrow —
@@ -7014,7 +7056,11 @@ impl Banked {
             run_id: r.run_id.clone(),
             items,
             chits: std::mem::replace(&mut r.chits, 0),
-            gear: std::mem::take(&mut r.looted_gear),
+            // Ephemeral pieces burn on the way home, so they never reach the Vault.
+            gear: std::mem::take(&mut r.looted_gear)
+                .into_iter()
+                .filter(|g| g.insurance != meld_proto::enums::Insurance::Ephemeral)
+                .collect(),
             deepest: r.max_distance_reached,
             delve_facts: Vec::new(),
             members,
@@ -7975,6 +8021,13 @@ impl GameState {
         )]);
     }
 
+    /// Release a player whom something they just did killed, or they could never dive again.
+    fn let_go_if_over(&mut self, player_id: &str) {
+        if self.world_of(player_id).is_some_and(|w| w.run_ended(player_id)) {
+            self.release_from_run(player_id);
+        }
+    }
+
     fn release_from_run(&mut self, player_id: &str) {
         // The routing entry is cleared by `remove_from_instance` itself — it is what
         // tells that function WHICH world to drop the player from, so clearing it first
@@ -8220,7 +8273,11 @@ impl GameState {
             wr::DisarmTrap::TYPE => {
                 let req: Result<wr::DisarmTrap, _> = serde_json::from_value(raw.payload);
                 match (self.world_of_mut(player_id), req) {
-                    (Some(w), Ok(r)) => w.disarm_dungeon_trap(player_id, &r.entity_id, raw.seq),
+                    (Some(w), Ok(r)) => {
+                        let out = w.disarm_dungeon_trap(player_id, &r.entity_id, raw.seq);
+                        self.let_go_if_over(player_id);
+                        out
+                    }
                     (None, _) => {
                         vec![error(player_id, ErrorCode::InvalidState, "Not in a run.", Some(raw.seq))]
                     }
@@ -8254,7 +8311,11 @@ impl GameState {
                 Vec::new()
             }
             wr::TakeStair::TYPE => match self.world_of_mut(player_id) {
-                Some(w) => w.take_asked_stair(player_id),
+                Some(w) => {
+                    let out = w.take_asked_stair(player_id);
+                    self.let_go_if_over(player_id);
+                    out
+                }
                 None => vec![error(player_id, ErrorCode::InvalidState, "Not in a run.", Some(raw.seq))],
             },
             wr::WatchBattle::TYPE => {
@@ -9082,6 +9143,7 @@ impl GameState {
             if materials.is_empty() {
                 continue;
             }
+            let _ = self.db_writes.send(DbWrite::TakePendingBackpack(pid.clone(), materials.clone()));
             if let Some(r) = inst.run.run_mut(pid) {
                 for (item_kind, quantity) in materials {
                     r.backpack.push(ItemStack {
@@ -9092,7 +9154,6 @@ impl GameState {
                     });
                 }
             }
-            let _ = self.db_writes.send(DbWrite::ClearPendingBackpack(pid.clone()));
         }
         for pid in &party_ids {
             inst.arena.add_avatar(pid.clone(), speed);
@@ -9956,10 +10017,13 @@ impl WorldActor {
             // A town-portal extraction spends one Town Portal item; it is consumed,
             // not banked.
             if method == "town_portal" {
-                if let Some(slot) = r.backpack.iter_mut().find(|i| i.item_kind == TOWN_PORTAL) {
+                // It may have been handed to a hero while the channel ran.
+                let carried = r.backpack.iter_mut().chain(r.pouches.iter_mut().flatten());
+                if let Some(slot) = carried.into_iter().find(|i| i.item_kind == TOWN_PORTAL) {
                     slot.quantity -= 1;
                 }
                 r.backpack.retain(|i| i.quantity > 0);
+                r.pouches.iter_mut().for_each(|p| p.retain(|i| i.quantity > 0));
             }
             let worn = self.durability_charged.contains(pid);
             let mut bank = Banked::take(r, RunResult::Extracted, members.clone(), worn);
@@ -9990,6 +10054,11 @@ impl WorldActor {
         self.hero_names.remove(player_id);
         self.hero_rows.remove(player_id);
         self.extraction.remove(player_id);
+        self.harvest.remove(player_id);
+        self.building.remove(player_id);
+        self.edges.remove(player_id);
+        self.venom_steps.remove(player_id);
+        self.off_the_floor(player_id);
     }
 
     /// A LEVEL-UP CURES. Every affliction gripping the hero that just advanced is lifted —
@@ -10408,7 +10477,7 @@ impl WorldActor {
         };
         // Opting into a fight breaks whatever you were channeling, same as being
         // dragged into one does.
-        let mut out = self.end_harvest(player_id, "battle_started");
+        let mut out = self.break_channels(player_id, "battle_started");
         // Stepping in ends watching: you are in it now, and the feed you were reading
         // is the fight you are standing in.
         out.extend(self.stop_watching(player_id, "own_battle"));
@@ -10886,6 +10955,10 @@ impl WorldActor {
                 .and_then(|v| v.get(slot as usize))
                 .map(|c| meld_run::class_key(*c).to_string())
         });
+        let worn_by = self.run.runs.iter().find(|r| r.player_id == player_id).and_then(|r| {
+            r.looted_gear.iter().find(|g| g.gear_id == req.gear_id)?.equipped_hero_slot
+        });
+        let vault = self.vault_pieces(player_id, req.hero_slot.or(worn_by).unwrap_or(0));
         let Some(r) = self.run.run_mut(player_id) else {
             return (vec![error(player_id, ErrorCode::InvalidState, "Not in a run.", Some(raw.seq))], Vec::new());
         };
@@ -10899,6 +10972,14 @@ impl WorldActor {
                     player_id,
                     ErrorCode::ValidationError,
                     "Wrong class for this item.",
+                    Some(raw.seq),
+                )], Vec::new());
+            }
+            if r.looted_gear[idx].slot == "off_hand" && both_hands_full(&r.looted_gear, &vault, slot) {
+                return (vec![error(
+                    player_id,
+                    ErrorCode::ValidationError,
+                    "That weapon takes both hands.",
                     Some(raw.seq),
                 )], Vec::new());
             }
@@ -10925,10 +11006,20 @@ impl WorldActor {
                 r.looted_gear[worn[0]].equipped_hero_slot = None;
             }
             r.looted_gear[idx].equipped_hero_slot = Some(slot);
-        } else {
-            r.looted_gear[idx].equipped_hero_slot = None;
+            free_the_off_hand(&mut r.looted_gear, &vault, slot);
+        } else if let Some(slot) = r.looted_gear[idx].equipped_hero_slot.take() {
+            free_the_off_hand(&mut r.looted_gear, &vault, slot);
         }
         (vec![out_msg(player_id, &wr::RunGear { gear: r.looted_gear.clone() })], Vec::new())
+    }
+
+    /// What this hero wears out of the Vault.
+    fn vault_pieces(&self, player_id: &str, slot: i32) -> Vec<meld_proto::equipment::WornPiece> {
+        self.gear_bonuses
+            .get(player_id)
+            .and_then(|v| v.get(slot as usize))
+            .map(|b| b.pieces.clone())
+            .unwrap_or_default()
     }
 
     /// The pieces one press of "equip best" should put on `hero_slot`, as `(index into
@@ -11051,12 +11142,7 @@ impl WorldActor {
             .copied()
             .unwrap_or([1.0, 1.0, 1.0]);
         let slot = req.hero_slot;
-        let vault = self
-            .gear_bonuses
-            .get(player_id)
-            .and_then(|v| v.get(slot as usize))
-            .map(|b| b.pieces.clone())
-            .unwrap_or_default();
+        let vault = self.vault_pieces(player_id, slot);
         let Some(r) = self.run.run_mut(player_id) else {
             return (vec![error(player_id, ErrorCode::InvalidState, "Not in a run.", Some(raw.seq))], Vec::new());
         };
@@ -11079,6 +11165,7 @@ impl WorldActor {
         for (i, _) in &picks {
             r.looted_gear[*i].equipped_hero_slot = Some(slot);
         }
+        free_the_off_hand(&mut r.looted_gear, &vault, slot);
         (vec![out_msg(player_id, &wr::RunGear { gear: r.looted_gear.clone() })], Vec::new())
     }
 
@@ -11347,6 +11434,14 @@ impl WorldActor {
         // (see `form_battle`), so its index IS the hero slot — and the hero slot is what
         // owns a pouch.
         let actor_slot = owned.iter().position(|c| c == &actor_cid).unwrap_or(0);
+        if submit.action == BattleActionKind::Item
+            && !consume_kind.as_deref().is_some_and(meld_proto::consumables::is_consumable)
+        {
+            return (
+                vec![error(player_id, ErrorCode::ValidationError, "That can't be used in a fight.", Some(raw.seq))],
+                Vec::new(),
+            );
+        }
         if let Some(kind) = &consume_kind {
             // A hero may only drink what IT is carrying. The shared bag is out of reach
             // in a fight, so being out of heals on the hero whose turn it is is a real
@@ -11384,7 +11479,12 @@ impl WorldActor {
                 let mut out = Vec::new();
                 // Accepted → spend one of the item and tell the client (so its count
                 // ticks down and the menu can grey it out at zero).
-                if let Some(kind) = consume_kind {
+                // A confused hero, or one whose poison finished them first, never used it.
+                let used = events.iter().any(|e| {
+                    matches!(e, meld_battle::Event::Resolved(r)
+                        if r.action == BattleActionKind::Item && r.action_id.as_ref() == Some(&submit.action_id))
+                });
+                if let Some(kind) = consume_kind.filter(|_| used) {
                     if let Some(r) = self.run.run_mut(player_id) {
                         r.spend_from_pouch(actor_slot, &kind);
                     }
@@ -12070,10 +12170,11 @@ impl GameState {
         let uses_left = match &outcome {
             Ok(_) => {
                 // The city anvil has no station to wear out (`station_id` empty).
-                let left = self
-                    .world_of_mut(&job.owner)
+                // The one who asked is standing at the bench; its owner may have gone home.
+                let left = [&job.requester, &job.owner]
+                    .into_iter()
                     .filter(|_| !job.station_id.is_empty())
-                    .and_then(|w| w.arena.spend_station_use(&job.station_id))
+                    .find_map(|p| self.world_of_mut(p)?.arena.spend_station_use(&job.station_id))
                     .unwrap_or(0);
                 let skill = if job.kind == "alembic" { "alchemy" } else { "forging" };
                 let _ = self.db_writes.send(DbWrite::SkillXp(
@@ -14786,7 +14887,7 @@ impl WorldActor {
             }
             hits.insert(pid, taken);
         }
-        self.charge_non_battle_falls(&fell);
+        out.extend(self.charge_non_battle_falls(&fell));
 
         let members: Vec<String> = self.run.runs.iter().map(|r| r.player_id.clone()).collect();
         for pid in &members {
@@ -20156,7 +20257,7 @@ mod equip_loot_best_tests {
     use super::*;
 
     /// One piece of this run's loot, with only the fields the picker reads spelled out.
-    fn loot(
+    pub(super) fn loot(
         id: &str,
         slot: &str,
         atk: i32,
@@ -21909,6 +22010,79 @@ mod delve_tests {
         for id in &keys {
             assert_eq!(piece(&after, id), None, "{id} has been picked up");
         }
+    }
+
+    fn walk_east(w: &mut WorldActor) -> Vec<Outgoing> {
+        let east = serde_json::json!({ "move_dir": { "x": 1.0, "y": 0.0 }, "input_seq": 1, "client_pos": { "x": 0.0, "y": 0.0 } });
+        w.dungeon_move("p1", &serde_json::from_value(east).expect("move intent"))
+    }
+
+    #[test]
+    fn nobody_walks_about_a_delve_in_the_middle_of_a_fight() {
+        let (mut w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let id = w.dungeons[&key].def().placements.iter().find(|p| (p.floor, p.x, p.y) == (0, x, y)).unwrap().id.clone();
+        fight_a_pack(&mut w, key, &id);
+        let d = &w.dungeons[&key];
+        let (cx, cy) = (1..200)
+            .flat_map(|y| (1..200).map(move |x| (x, y)))
+            .find(|(x, y)| (0..3).all(|dx| d.walkable(0, meld_dungeon_run::cell_center(x + dx, *y))))
+            .expect("open ground");
+        let at = meld_dungeon_run::cell_center(cx, cy);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, at);
+        for _ in 0..5 {
+            walk_east(&mut w);
+        }
+        assert_eq!(w.dungeons[&key].occupant("p1").unwrap().pos, at, "walked off mid-fight");
+        w.battles.clear();
+        walk_east(&mut w);
+        assert!(w.dungeons[&key].occupant("p1").unwrap().pos.x > at.x, "and never walks again");
+    }
+
+    #[test]
+    fn a_player_who_drops_is_off_the_floor() {
+        let (mut w, key) = descend_together(2);
+        w.forget_player("p1");
+        assert!(w.dungeons[&key].occupant("p1").is_none(), "a ghost for the packs to chase");
+        assert!(w.dungeons[&key].occupant("p2").is_some());
+        w.forget_player("p2");
+        assert!(w.dungeons.is_empty(), "nobody is in it");
+    }
+
+    #[test]
+    fn found_ephemeral_gear_burns_with_a_hero_a_trap_kills_and_never_goes_home() {
+        let (mut w, key) = descend();
+        let piece = |id: &str, insurance| LootGear {
+            insurance,
+            equipped_hero_slot: Some(0),
+            ..super::equip_loot_best_tests::loot(id, "chest", 0, 5, "", "")
+        };
+        use meld_proto::enums::Insurance::{Ephemeral, Insured};
+        let r = w.run.run_mut("p1").unwrap();
+        r.looted_gear = vec![piece("red", Ephemeral), piece("blue", Insured)];
+        r.looted_gear[0].slot = "head".into();
+        r.looted_gear.push(LootGear { equipped_hero_slot: None, ..piece("spare", Ephemeral) });
+        w.hero_hp.insert("p1".into(), vec![1, 9999, 9999, 9999]);
+        let hit = TrapHit { kind: "spike".into(), severity: 0 };
+        let out = w.apply_trap_hit("p1", &hit);
+        assert!(out.iter().any(|o| o.msg_type == wr::RunGear::TYPE), "the loss is shown");
+        let left: Vec<&str> = w.run.run_mut("p1").unwrap().looted_gear.iter().map(|g| g.gear_id.as_str()).collect();
+        assert_eq!(left, ["blue", "spare"]);
+        w.exit_dungeon("p1", key);
+        let home = w.harvest_extractions(now_ms() + 1);
+        assert_eq!(home[0].gear.iter().map(|g| g.gear_id.as_str()).collect::<Vec<_>>(), ["blue"]);
+    }
+
+    #[tokio::test]
+    async fn a_trap_that_kills_the_party_lets_the_player_dive_again() {
+        let (mut g, _rx, ids) = super::sharding_tests::router(1).await;
+        let pid = ids[0].clone();
+        g.form_run(Dive { dungeon_mode: true, ..Dive::arriving(vec![pid.clone()], &pid) });
+        let w = g.world_of_mut(&pid).expect("in a delve");
+        w.world_death(&pid);
+        assert!(g.sessions[&pid].world.is_some());
+        g.let_go_if_over(&pid);
+        assert!(g.sessions[&pid].world.is_none(), "\"A run is already active for you\", for good");
     }
 
     #[test]

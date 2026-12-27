@@ -185,6 +185,8 @@ pub struct World {
     pub chunk_size: i32,
     pub interest_radius_chunks: i32,
     pub overworld_sim_hz: u64,
+    /// Moves a connection may send at once, over the one a sim step it earns.
+    pub move_burst: f64,
     pub snapshot_hz: u64,
     pub touch_radius_tiles: f64,
     pub interaction_radius_tiles: f64,

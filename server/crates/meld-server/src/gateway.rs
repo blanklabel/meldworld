@@ -11,6 +11,7 @@ use axum::response::Response;
 use futures_util::{SinkExt, StreamExt};
 use meld_api::Tickets;
 use meld_db::Db;
+use meld_proto::realtime::movement::MoveIntent;
 use meld_proto::realtime::session as ws;
 use meld_proto::realtime::Message as _;
 use meld_proto::{Envelope, RawEnvelope};
@@ -27,6 +28,28 @@ pub struct GatewayState {
     pub heartbeat_interval_ms: i32,
     pub grace_window_ms: i32,
     pub auth_timeout_ms: u64,
+    pub moves_per_sec: f64,
+    pub move_burst: f64,
+}
+
+/// How many moves a connection may still send: each one is a step, so more of them a second
+/// is a faster walk. Moves held up on a slow line arrive together, which the burst allows.
+struct Pace {
+    left: f64,
+    at: std::time::Instant,
+}
+
+impl Pace {
+    fn takes(&mut self, now: std::time::Instant, per_sec: f64, burst: f64) -> bool {
+        let since = now.saturating_duration_since(self.at).as_secs_f64();
+        self.at = now;
+        self.left = (self.left + since * per_sec).min(burst);
+        if self.left < 1.0 {
+            return false;
+        }
+        self.left -= 1.0;
+        true
+    }
 }
 
 fn now_ms() -> u64 {
@@ -156,11 +179,17 @@ async fn handle_socket(socket: WebSocket, gw: GatewayState) {
         .await;
 
     // Reader loop: parse frames and forward to the game loop.
+    let mut pace = Pace { left: gw.move_burst, at: std::time::Instant::now() };
     let reader = async {
         while let Some(msg) = stream.next().await {
             match msg {
                 Ok(Message::Text(t)) => {
                     if let Ok(raw) = serde_json::from_str::<RawEnvelope>(&t) {
+                        if raw.msg_type == MoveIntent::TYPE
+                            && !pace.takes(std::time::Instant::now(), gw.moves_per_sec, gw.move_burst)
+                        {
+                            continue;
+                        }
                         gw.game
                             .send(ServerEvent::Client {
                                 player_id: player_id.clone(),
@@ -193,4 +222,22 @@ fn unauthorized(msg: &str) -> String {
             client_seq: None,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sending_moves_faster_does_not_walk_faster() {
+        let start = std::time::Instant::now();
+        let mut pace = Pace { left: 60.0, at: start };
+        let took = (0..10_000u64)
+            .filter(|ms| pace.takes(start + Duration::from_millis(*ms), 20.0, 60.0))
+            .count();
+        assert!((255..=261).contains(&took), "ten seconds of a thousand moves a second took {took}");
+
+        let mut honest = Pace { left: 60.0, at: start };
+        assert!((0..2_000u64).all(|n| honest.takes(start + Duration::from_millis(n * 50), 20.0, 60.0)));
+    }
 }

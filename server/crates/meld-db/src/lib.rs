@@ -3344,19 +3344,30 @@ impl Db {
         }
     }
 
-    /// Clear a player's pending-backpack queue — called once its contents have
-    /// been folded into a freshly-formed run's live Backpack.
-    pub async fn clear_pending_backpack(&self, player_id: Uuid) -> Result<(), DbError> {
+    /// Take what a run has just been handed out of the pending backpack. Anything withdrawn
+    /// since the run read it stays for the next one.
+    pub async fn take_pending_backpack(&self, player_id: Uuid, items: &[(String, i32)]) -> Result<(), DbError> {
         match &self.backend {
             Backend::Pg(pool) => {
-                sqlx::query("DELETE FROM pending_backpack WHERE player_id = $1")
-                    .bind(player_id)
-                    .execute(pool)
-                    .await?;
+                let mut tx = pool.begin().await?;
+                for (kind, qty) in items {
+                    for sql in [
+                        "DELETE FROM pending_backpack WHERE player_id = $1 AND item_kind = $2 AND quantity <= $3",
+                        "UPDATE pending_backpack SET quantity = quantity - $3 WHERE player_id = $1 AND item_kind = $2",
+                    ] {
+                        sqlx::query(sql).bind(player_id).bind(kind).bind(*qty).execute(&mut *tx).await?;
+                    }
+                }
+                tx.commit().await?;
             }
             Backend::Mem(m) => {
                 let mut m = m.lock().unwrap();
-                m.pending_backpack.retain(|(p, _), _| *p != player_id);
+                for (kind, qty) in items {
+                    if let Some(left) = m.pending_backpack.get_mut(&(player_id, kind.clone())) {
+                        *left -= qty;
+                    }
+                }
+                m.pending_backpack.retain(|(p, _), left| *p != player_id || *left > 0);
             }
         }
         Ok(())
@@ -3489,6 +3500,9 @@ impl Db {
         let mut have: std::collections::HashSet<(i32, String)> = std::collections::HashSet::new();
         for g in &existing {
             if let Some(slot) = g.equipped_hero_slot {
+                if meld_proto::equipment::ItemFamily::from_wire(&g.family).is_some_and(|f| f.reserves_off_hand()) {
+                    have.insert((slot, "off_hand".to_string()));
+                }
                 have.insert((slot, g.slot.clone()));
             }
         }
@@ -3945,6 +3959,11 @@ impl Db {
         match &self.backend {
             Backend::Pg(pool) => {
                 let mut tx = pool.begin().await?;
+                // One equip at a time per player, or two at once each see an empty hand.
+                sqlx::query("SELECT 1 FROM players WHERE player_id = $1 FOR UPDATE")
+                    .bind(player_id)
+                    .execute(&mut *tx)
+                    .await?;
                 // Load the target (owner-scoped so existence isn't leaked cross-account).
                 let row = sqlx::query(
                     "SELECT slot, max_durability, equipped_hero_slot, class_key, family, armor_weight FROM gear
@@ -5098,7 +5117,13 @@ mod tests {
         assert_eq!(items, vec![("iron".to_string(), 2)]);
 
         // Clearing empties the pending queue (simulates a dive consuming it).
-        db.clear_pending_backpack(p).await.unwrap();
+        db.take_pending_backpack(p, &[("iron".into(), 2)]).await.unwrap();
+        assert_eq!(
+            db.get_pending_backpack(p).await.unwrap(),
+            vec![("iron".to_string(), 1)],
+            "what was withdrawn after the run read it was thrown away"
+        );
+        db.take_pending_backpack(p, &[("iron".into(), 1)]).await.unwrap();
         assert!(db.get_pending_backpack(p).await.unwrap().is_empty());
     }
 

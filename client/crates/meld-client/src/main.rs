@@ -745,7 +745,7 @@ fn main() {
                 .run_if(in_state(Screen::City)),
         )
         // Lobby (co-op)
-        .add_systems(OnEnter(Screen::Descending), (screens::descending_ui, delve_fog::forget))
+        .add_systems(OnEnter(Screen::Descending), (screens::descending_ui, delve_fog::forget, floor_map::forget))
         .add_systems(OnExit(Screen::Descending), despawn::<screens::DescendRoot>)
         .add_systems(
             Update,
@@ -829,7 +829,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                overlay_input,
+                overlay_input.before(menu::MenuKeys),
                 overworld_input,
                 (overworld_click_menu, psyker_hold_click),
                 overworld_camera_control,
@@ -975,7 +975,7 @@ fn main() {
             (
                 gear_click,
                 formation_click,
-                main_menu_input,
+                main_menu_input.in_set(menu::MenuKeys),
                 withdraw_click,
                 render_loot_report,
                 mocks::mock_tally_setup,
@@ -1059,10 +1059,10 @@ fn main() {
         .add_systems(
             Update,
             (
-                overlay_input,
+                overlay_input.before(menu::MenuKeys),
                 render_overlay,
                 menu::render_main_menu,
-                main_menu_input,
+                main_menu_input.in_set(menu::MenuKeys),
                 main_menu_click,
                 menu::equip_best_click,
                 gear_click,
@@ -1322,7 +1322,7 @@ fn main() {
         // already nested once to stay under Bevy's arity cap.
         .add_systems(
             Update,
-            (battle_intro_card, battle_intro_buttons, battle_intro_keyboard)
+            (battle_intro_card, battle_intro_buttons, battle_intro_keyboard.after(menu_keyboard))
                 .run_if(in_state(Screen::Battle)),
         )
         // Ended — the extract/death summary. Clean any lingering world/battle actors
@@ -2178,6 +2178,10 @@ enum Side {
     Ally,
 }
 
+fn item_effect(key: &str) -> Option<meld_proto::consumables::ConsumableEffect> {
+    meld_proto::consumables::consumable(key).map(|c| c.effect)
+}
+
 /// The side an order targets, or `None` if it is self-cast. Attacks and offensive
 /// manifestations hit an enemy; heals/wards/items land on an ally (any living player
 /// combatant, including co-op heroes who joined the battle).
@@ -2195,6 +2199,7 @@ fn order_side(kind: QueuedKind) -> Option<Side> {
             meld_proto::skills::Target::Ally => Some(Side::Ally),
             _ => None,
         },
+        QueuedKind::Item(k) if item_effect(k) == Some(meld_proto::consumables::ConsumableEffect::ThrownAll) => None,
         QueuedKind::Item(_) => Some(Side::Ally),
         QueuedKind::Defend => None,
         // Psyker Foci: Kinetic Aegis wards the caster (self); the rest are aimed at an
@@ -3377,7 +3382,9 @@ fn menu_entries(
                         label: format!("{} x{qty}", def.name),
                         action: EntryAction::Item(def.key),
                         tooltip: def.description.to_string(),
-                        enabled: true,
+                        enabled: def
+                            .only_class
+                            .is_none_or(|only| meld_proto::equipment::class_from_key(class) == Some(only)),
                         adrenaline_cost: None,
                     })
                 })
@@ -3845,6 +3852,64 @@ mod tests {
         let allies: Vec<String> = valid_targets(&b, Side::Ally).into_iter().map(|(_, id)| id).collect();
         // The joined co-op hero "ally" (absent from your_ids) is still targetable.
         assert_eq!(allies, vec!["h1", "h2", "ally"], "all living player combatants");
+    }
+
+    #[test]
+    fn what_raises_the_fallen_can_be_aimed_at_them() {
+        let ids = |b: &BattleData, kind| -> Vec<String> {
+            crate::battle::aimable(b, "h1", kind, Side::Ally).into_iter().map(|(_, id)| id).collect()
+        };
+        let (salt, revitalize, salve) =
+            (QueuedKind::Item("waking_salt"), QueuedKind::Skill("revitalize"), QueuedKind::Item("bloom_salve"));
+        let mut b = battle();
+        assert!(ids(&b, salt).is_empty(), "nobody is down");
+        b.combatants[1].hp = 0;
+        b.combatants[4].hp = 0;
+        assert_eq!(ids(&b, salt), ["h2"], "the fallen hero, and not the beaten creature");
+        assert_eq!(ids(&b, revitalize), ["h2", "h1", "ally"]);
+        assert_eq!(ids(&b, salve), ["h1", "ally"]);
+        assert_eq!(default_target(&b, revitalize).as_deref(), Some("h2"));
+        assert_ne!(default_target(&b, salve).as_deref(), Some("h2"));
+    }
+
+    #[test]
+    fn whoever_joins_a_fight_can_be_aimed_at_by_a_hero_already_aiming() {
+        let mut app = App::new();
+        let mut b = battle();
+        b.active = Some("h1".into());
+        app.insert_resource(BattleMenu {
+            level: MenuLevel::Target,
+            cursor: 1,
+            pending: Some(("h1".into(), QueuedKind::Attack)),
+            rows: valid_targets(&b, Side::Enemy),
+            ..default()
+        });
+        b.combatants.insert(3, cv("m0", false, 50, 50, &[]));
+        app.insert_resource(b);
+        app.add_systems(Update, crate::battle::validate_active);
+        app.update();
+        let menu = app.world().resource::<BattleMenu>();
+        assert_eq!(menu.rows.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(), ["m0", "m1", "m2"]);
+        assert_eq!(menu.cursor, 2, "the cursor stays on the same creature");
+
+        app.world_mut().resource_mut::<BattleData>().combatants[0].hp = 0;
+        app.update();
+        assert_eq!(app.world().resource::<BattleMenu>().level, MenuLevel::Root, "a fallen hero aims at nothing");
+    }
+
+    #[test]
+    fn a_revive_is_grey_until_somebody_falls_and_a_trades_weapon_is_grey_to_the_rest() {
+        let on = |b: &BattleData, class: &str, item: &str| {
+            let held = [(item.to_string(), 1)];
+            let rows = menu_entries(MenuLevel::Items, class, 5, &held, &[], &[], &PartyRoster::default(), 0);
+            crate::battle::grey_idle(b, rows)[0].enabled
+        };
+        let mut b = battle();
+        assert!(!on(&b, "explorer", "waking_salt") && on(&b, "explorer", "bloom_salve"));
+        b.combatants[1].hp = 0;
+        assert!(on(&b, "explorer", "waking_salt"));
+        assert!(!on(&b, "explorer", "francisca") && on(&b, "smithwright", "francisca"));
+        assert_eq!(order_side(QueuedKind::Item("francisca")), None, "it goes at every enemy");
     }
 
     #[test]

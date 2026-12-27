@@ -78,6 +78,8 @@ pub async fn build(config: &Config) -> Result<Built, String> {
         tickets,
         game,
         heartbeat_interval_ms: balance.session.heartbeat_interval_ms,
+        moves_per_sec: balance.world.overworld_sim_hz as f64,
+        move_burst: balance.world.move_burst,
         grace_window_ms: balance.session.grace_window_ms,
         auth_timeout_ms: balance.session.auth_timeout_ms.max(0) as u64,
     };

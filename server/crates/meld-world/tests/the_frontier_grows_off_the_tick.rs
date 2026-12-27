@@ -80,3 +80,31 @@ fn a_shift_during_generation_discards_the_job() {
          it would silently undo the Shift for everyone standing in it"
     );
 }
+
+#[test]
+fn a_creature_felled_while_the_frontier_grew_stays_down_and_no_id_is_used_twice() {
+    let b = Balance::load_default().unwrap();
+    let mut live = Arena::generate(&b, 7, false);
+    live.ensure_frontier(&b, 200.0);
+    let mut grown = live.clone();
+    let felled = live.monsters[3].entity_id.clone();
+    live.monsters[3].defeated = true;
+    live.prune_defeated();
+    let hurt = live.monsters.last().unwrap().entity_id.clone();
+    live.monster_by_id_mut(&hurt).unwrap().hp = 1;
+    grown.ensure_frontier(&b, 800.0);
+    assert!(live.adopt_grown(grown));
+    assert!(live.monster_by_id(&felled).is_none(), "it got back up");
+    assert_eq!(live.monster_by_id(&hurt).unwrap().hp, 1);
+
+    live.monsters[0].defeated = true;
+    live.prune_defeated();
+    live.ensure_frontier(&b, 1_100.0);
+    let ids = |all: Vec<&String>| {
+        let unique: std::collections::HashSet<&&String> = all.iter().collect();
+        assert_eq!(unique.len(), all.len(), "two things share an id");
+    };
+    ids(live.monsters.iter().map(|m| &m.entity_id).collect());
+    ids(live.obstacles.iter().map(|m| &m.entity_id).collect());
+    ids(live.resources.iter().map(|m| &m.entity_id).collect());
+}

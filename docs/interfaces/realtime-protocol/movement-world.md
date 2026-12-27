@@ -13,7 +13,7 @@ A movement input sample; the client's desired movement direction, never its self
 **Source:** GDD.md §1 (Bevy overworld movement), §5; CANON.md §S (server validates movement), §B (overworld sim 20 Hz), D11.
 **Direction:** C2S — sent while the player is in a Hub or MazeInstance and not in a battle subscreen.
 **Idempotency:** Non-idempotent; superseded by the next sample. Out-of-order/duplicate protection via envelope `seq` (`sequence_error`).
-**Rate limit:** At most 20 messages/s (one per server sim tick). Excess → `rate_limit_exceeded`, sample dropped.
+**Rate limit:** 20 messages/s (one per server sim tick), and up to `[world] move_burst` at once for samples a slow line held up. Excess samples are dropped without an answer.
 
 **Payload**
 

@@ -5091,7 +5091,11 @@ pub(crate) fn station_input(
     inv: Res<InventoryData>,
     mut craft: ResMut<CraftData>,
     mut station: ResMut<StationUi>,
+    overlay: Res<Overlay>,
 ) {
+    if overlay.kind.is_some() {
+        return;
+    }
     let Some(id) = station.open.clone() else { return };
     // Out of reach (or the station is spent and gone from the snapshot) → closed.
     let still_here = match (world.entities.get(&session.player_id), world.entities.get(&id)) {
@@ -5340,9 +5344,10 @@ pub(crate) fn heat_input(
     net: NonSend<NetRes>,
     time: Res<Time>,
     mut heat: ResMut<HeatUi>,
+    overlay: Res<Overlay>,
 ) {
     let Some(job_id) = heat.job_id.clone() else { return };
-    if !keys.just_pressed(KeyCode::Space) {
+    if overlay.kind.is_some() || !keys.just_pressed(KeyCode::Space) {
         return;
     }
     let at = heat.marker(time.elapsed_secs_f64());
