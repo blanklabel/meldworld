@@ -447,6 +447,7 @@ impl Line {
 struct Show {
     row: &'static Row,
     input: WordsInput,
+    you: String,
     line: Line,
     last: Line,
     age: f32,
@@ -484,6 +485,7 @@ impl Show {
         Show {
             row,
             others,
+            you: you.to_string(),
             line: Line::new(&fill(say, you)),
             last: Line::default(),
             age: 0.0,
@@ -546,7 +548,7 @@ impl Show {
                         } else {
                             (said.missed_text, row.missed)
                         };
-                        self.last = Line::new(text);
+                        self.last = Line::new(&fill(text, &self.you));
                         play(cue);
                     }
                     if now.left != self.input.left {
@@ -2440,7 +2442,7 @@ mod tests {
             for (end, text) in [(Phase::Answered, t.answered_text), (Phase::Missed, t.missed_text)] {
                 show = Show::new(row, &input(row), "Ada", 0);
                 show.step(0.1, Some(&WordsInput { phase: end, ..input(row) }), |_| {});
-                assert_eq!(drawn(&show.last), drawn(&Line::new(text)), "{} {end:?}", row.boss);
+                assert_eq!(drawn(&show.last), drawn(&Line::new(&fill(text, "Ada"))), "{} {end:?}", row.boss);
             }
         }
     }

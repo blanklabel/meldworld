@@ -664,15 +664,22 @@ impl Battle {
         out
     }
 
-    /// A light on a hero who cannot answer passes on by itself.
+    /// A light on a hero who cannot answer passes on by itself, but for the last of them: it
+    /// goes to somebody who can, or a party could get through by falling.
     fn pass_lights(&mut self) {
         let Some(o) = self.opened().filter(|o| o.row.watch == Watch::Signals) else { return };
         let mut at = o.done as usize;
-        while o.lights.get(at).is_some_and(|h| !self.can_answer(*h)) {
+        let last = o.lights.len().saturating_sub(1);
+        while at < last && !self.can_answer(o.lights[at]) {
             at += 1;
         }
-        let mark = o.lights.get(at).copied();
+        let stuck = at == last && !self.can_answer(o.lights[at]);
+        let heir = stuck.then(|| self.able().first().copied()).flatten();
+        let mark = heir.or_else(|| o.lights.get(at).copied());
         if let Some(o) = self.trial.as_mut().and_then(|t| t.open.as_mut()) {
+            if let Some(h) = heir {
+                o.lights[at] = h;
+            }
             (o.done, o.mark) = (at as f64, mark);
         }
     }
@@ -1282,6 +1289,18 @@ mod tests {
         battle.fall(i);
         battle.tick();
         assert!(marked(&battle).is_some_and(|m| m != lit));
+        for _ in 0..2 {
+            assert!(battle.open_trial().is_some(), "answered by falling");
+            let next = marked(&battle).unwrap();
+            let i = at(&battle, &next);
+            if battle.able().len() > 1 {
+                battle.fall(i);
+                battle.tick();
+            }
+        }
+        let left = marked(&battle).expect("the last light moves to whoever is left");
+        assert!(battle.fighters[at(&battle, &left)].alive);
+        assert_eq!(said(&defend(&mut battle, &left), "trial_answered"), 1);
 
         let mut alone = facing("termina", party(1), &b);
         alone.tick();
