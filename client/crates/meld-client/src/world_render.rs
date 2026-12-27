@@ -577,6 +577,9 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         // and never seen from behind), hence the `false`.
         "termina" | "nestiph" | "slake" | "ometus" | "velvetmaw" | "cogwright"
         | "vatmother" | "allfather" => &[("idle", 8, false)],
+        "allfather_giant" | "allfather_beast" | "allfather_heads" => {
+            &[("idle", 8, false), ("attack", 8, false), ("change", 8, false)]
+        }
         _ => &[("walk", 8, true), ("attack", 8, true)],
     }
 }

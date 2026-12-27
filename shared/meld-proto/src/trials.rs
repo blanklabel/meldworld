@@ -449,7 +449,7 @@ pub const TRIALS: &[Trial] = &[
         missed: Missed::PaidOnTheWay,
         bodies: Some(Bodies { name: "Slimeling", count: 6, acts: false }),
         quick: false,
-        tell: "He calls, and all of them set off for home",
+        tell: "He calls, and all of them set off home",
         answered_text: "He calls again, and nothing comes",
         missed_text: "They pile back in, and he is whole",
     },

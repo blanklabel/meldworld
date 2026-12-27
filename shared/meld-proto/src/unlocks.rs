@@ -758,12 +758,11 @@ mod tests {
     /// Anything that wants to hang on one of them asks this way.
     #[test]
     fn each_major_boss_leaves_a_title_and_a_look_of_its_own() {
-        for boss in crate::bosses::MAJOR.into_iter().chain([crate::bosses::HIDDEN]) {
-            let got = granted_by(Milestone::BossBeaten { boss }, &[]);
-            let keys: Vec<String> = got.iter().map(|u| u.key.to_string()).collect();
-            let second = if boss == crate::bosses::HIDDEN { "companion_slimeling".to_string() } else { format!("style_{boss}") };
-            assert_eq!(keys, vec![format!("title_{boss}"), second]);
+        let left = |boss: &'static str| granted_by(Milestone::BossBeaten { boss }, &[]).iter().map(|u| u.key).collect::<Vec<_>>();
+        for boss in crate::bosses::MAJOR {
+            assert_eq!(left(boss), vec![format!("title_{boss}"), format!("style_{boss}")]);
         }
+        assert_eq!(left(crate::bosses::HIDDEN), vec!["title_allfather", COMPANION_SLIMELING]);
         assert!(granted_by(Milestone::BossBeaten { boss: "ironmaw" }, &[]).is_empty());
     }
 
