@@ -400,8 +400,9 @@ fn delve_entry(r: meld_db::DelveRow, rank: i64, tick_ms: u64) -> DelveEntry {
     }
 }
 
-/// `GET /v1/leaderboards/delves` — this season's two boards for every delve (AD-6).
-/// Public like the Vanguard Board; a caller with a session also gets their own standing.
+/// `GET /v1/leaderboards/delves` — this season's two boards for every delve (AD-6), and its
+/// guilds by renown (SOC-7). Public like the Vanguard Board; a caller with a session also gets
+/// their own standing and their guild's.
 async fn delve_boards(State(st): State<ApiState>, headers: HeaderMap) -> Result<Response, ApiReject> {
     let me = authenticate(&st, &headers).ok();
     let season = meld_db::current_season();
@@ -438,8 +439,14 @@ async fn delve_boards(State(st): State<ApiState>, headers: HeaderMap) -> Result<
             fastest,
         });
     }
+    let guilds = st
+        .db
+        .guild_board(season, VANGUARD_BOARD_LIMIT, me, &guild_ladder(&st.balance.guild))
+        .await
+        .map_err(ApiReject::internal)?;
     let body = DelveBoardsResponse {
         season,
+        guilds,
         world_mode_open: st.balance.release.world_mode_open,
         delves,
     };

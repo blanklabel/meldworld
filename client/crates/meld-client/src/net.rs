@@ -2440,6 +2440,7 @@ impl Inner {
                 season: 0,
                 world_mode_open: false,
                 delves: Vec::new(),
+                guilds: Default::default(),
             }));
         });
     }

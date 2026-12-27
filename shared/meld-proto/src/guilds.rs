@@ -208,6 +208,22 @@ pub struct Listing {
     pub leader: String,
 }
 
+/// A guild's place on a season's board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Standing {
+    pub rank: i64,
+    /// Earned this season, where a guild's level counts everything it ever earned.
+    pub renown: i64,
+    pub guild: Listing,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Standings {
+    pub entries: Vec<Standing>,
+    /// The caller's own guild, once it has earned something this season.
+    pub yours: Option<Standing>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Registry {
     pub guilds: Vec<Listing>,

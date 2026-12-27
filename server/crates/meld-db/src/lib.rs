@@ -4446,6 +4446,7 @@ struct Mem {
     loadouts: HashMap<(Uuid, String), Loadout>,
     chat_blocks: HashMap<Uuid, BTreeSet<String>>,
     guilds: HashMap<Uuid, guilds::Guild>,
+    guild_seasons: HashMap<(i32, Uuid), (i64, DateTime<Utc>)>,
     guild_ledger: Vec<guild_stores::Line>,
 }
 
