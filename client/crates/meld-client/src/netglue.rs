@@ -1227,7 +1227,9 @@ pub(crate) fn pump_net(
                     };
                 } else {
                     session.status = format!("error: {message}");
-                    lobby.refused = message.clone();
+                    if *state.get() == Screen::Lobby {
+                        lobby.refused = message.clone();
+                    }
                     // In a run, a refusal has to be VISIBLE: the player pressed a key
                     // and is owed a reason. The server's own wording is the message.
                     notice.say(message.clone(), clock.elapsed_secs_f64());

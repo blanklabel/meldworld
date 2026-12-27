@@ -557,23 +557,20 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
     match key {
         "gloamhound" => &[("walk", 8, true), ("attack", 8, true), ("howl", 8, true), ("pounce", 8, true)],
         "rustfang" => &[("walk", 8, true), ("attack", 8, true), ("slam", 8, true), ("overcharge", 8, true)],
-        "choirmother" => &[("walk", 6, true), ("attack", 8, true), ("wail", 8, true), ("grasp", 8, true)],
-        "pyrewarden" => &[("walk", 6, true), ("attack", 8, true), ("furnace_slam", 8, true), ("ember_burst", 8, true)],
+        "choirmother" => &[("walk", 8, true), ("attack", 8, true), ("wail", 8, true), ("grasp", 8, true)],
+        "pyrewarden" => &[("walk", 8, true), ("attack", 8, true), ("furnace_slam", 8, true), ("ember_burst", 8, true)],
         "sepulcher" => &[("walk", 8, true), ("attack", 8, true), ("rend", 8, true), ("phantom", 8, true)],
-        "hollowbishop" => &[("walk", 6, true), ("attack", 8, true), ("soulfire", 8, true), ("bone_nova", 8, true)],
+        "hollowbishop" => &[("walk", 8, true), ("attack", 8, true), ("soulfire", 8, true), ("bone_nova", 8, true)],
         "ironmaw" => &[("walk", 8, true), ("attack", 8, true), ("devour", 8, true), ("reactor_roar", 8, true)],
-        "weepingcolossus" => &[("walk", 6, true), ("attack", 8, true), ("chain_sweep", 8, true), ("sorrow_quake", 8, true)],
-        "miredrowned" => &[("walk", 6, true), ("attack", 8, true)],
+        "weepingcolossus" => &[("walk", 8, true), ("attack", 8, true), ("chain_sweep", 8, true), ("sorrow_quake", 8, true)],
+        "miredrowned" => &[("walk", 8, true), ("attack", 8, true)],
         "ashenleviathan" => &[("walk", 8, true), ("attack", 8, true), ("cinder_charge", 8, true)],
         // The barrow's fae court: walk + attack, no ability art yet, so its kit
         // falls through to the attack clip.
         "briarlord" => &[("walk", 8, true), ("attack", 8, true)],
-        // The Ocean Palace's guardian. A dungeon `sprite`, deliberately NOT one of
-        // the named bosses (`meld_proto::bosses`) — it draws no name plate. Its walk
-        // is still to be made, so it declares the attack only: naming a clip with no
-        // frames behind it is asset errors on every launch.
-        // Its attack is drawn SOUTH-ONLY; its walk is not drawn at all yet.
-        "twingolem" => &[("attack", 8, false)],
+        // The Ocean Palace's guardian: a dungeon `sprite`, not one of the named bosses, so it has
+        // no name plate. Its attack is drawn from the south only.
+        "twingolem" => &[("walk", 8, true), ("attack", 8, false)],
         // ⚠️ THE WORLD BOSSES DO NOT WALK, so they declare an IDLE and nothing else.
         // The fallback below asks for `walk` and `attack` across all eight facings —
         // sixteen folders nobody drew, which is a wall of missing-asset errors every
@@ -590,41 +587,34 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
 
 /// Per-class hero sprites (PixelLab v3, 8-directional): idle rotations + a `walk` clip plus
 /// battle `attack` and one clip per special ability, loaded into `CharacterFrames::clips`
-/// and played in battle via `CharSprite::action`.
-pub(crate) fn class_clips(class: &str) -> &'static [(&'static str, usize)] {
+/// and played in battle via `CharSprite::action`. One marked `false` is drawn from behind only,
+/// which is how your own party is seen; an ally standing side-on does without it.
+pub(crate) fn class_clips(class: &str) -> &'static [(&'static str, usize, bool)] {
     match class {
         "shifter" => &[
-            ("walk", 8), ("attack", 8), ("backstab", 8), ("flicker", 8), ("ransack", 8),
+            ("walk", 8, true), ("attack", 8, true), ("backstab", 8, true), ("flicker", 8, true), ("ransack", 8, true),
         ],
-        // The Explorer's own kit has no bespoke ABILITY art yet, so its abilities
-        // fall back to the attack clip; the martial animations moved with the kit to
-        // the Hunter.
-        "explorer" => &[("walk", 8), ("attack", 8)],
+        "explorer" => &[("walk", 8, true), ("attack", 8, true), ("stable_ground", 8, false)],
         "hunter" => &[
-            ("walk", 8), ("attack", 8), ("power_strike", 8), ("second_wind", 8),
-            ("snare", 8), ("frenzy", 8),
+            ("walk", 8, true), ("attack", 8, true), ("power_strike", 8, true), ("second_wind", 8, true),
+            ("snare", 8, true), ("frenzy", 8, true),
         ],
         "psyker" => &[
-            ("walk", 8), ("attack", 8), ("gravity_well", 8), ("kinetic_aegis", 8),
-            ("mind_spike", 8), ("temporal_anchor", 8),
+            ("walk", 8, true), ("attack", 8, true), ("gravity_well", 8, true), ("kinetic_aegis", 8, true),
+            ("mind_spike", 8, true), ("temporal_anchor", 8, true),
         ],
         "resonant" => &[
-            ("walk", 8), ("attack", 8), ("transfuse", 8), ("regen_boon", 8), ("ward", 8),
+            ("walk", 8, true), ("attack", 8, true), ("transfuse", 8, true), ("regen_boon", 8, true), ("ward", 8, true),
         ],
         "phoenix_guard" => &[
-            ("walk", 8), ("attack", 8), ("silvered_strike", 8), ("rite_of_rest", 8),
-            ("holy_censure", 8), ("purging_light", 8),
+            ("walk", 8, true), ("attack", 8, true), ("silvered_strike", 8, true), ("rite_of_rest", 8, true),
+            ("holy_censure", 8, true), ("purging_light", 8, true),
         ],
-        // The four newest orders have idle rotations, a walk cycle and a battle
-        // attack, and nothing else yet — their abilities fall through to the attack.
-        // Declare only what is ON DISK: a clip named here with no frames beside it is
-        // 64 asset-loader errors a launch, which is exactly what the Explorer shipped
-        // the moment it stopped being a copy of the Hunter's folder and lost the five
-        // martial clips it had been borrowing.
-        "smithwright" | "keeper" | "iron_hull" | "rift_knight" => {
-            &[("walk", 8), ("attack", 8)]
-        }
-        _ => &[("walk", 8)],
+        "smithwright" => &[("walk", 8, true), ("attack", 8, true), ("bulwark", 8, false)],
+        "keeper" => &[("walk", 8, true), ("attack", 8, true), ("bloomfield", 8, false)],
+        "iron_hull" => &[("walk", 8, true), ("attack", 8, true), ("structural_rooting", 8, false)],
+        "rift_knight" => &[("walk", 8, true), ("attack", 8, true), ("blast_gate", 8, false)],
+        _ => &[("walk", 8, true)],
     }
 }
 
@@ -663,10 +653,13 @@ fn npc_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
 /// so art that lands unlisted — art nobody would ever see — fails rather than sitting unused.
 pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("amber_stag", 8),
+    ("amber_stag_charred", 8),
     ("amber_stag_pack_leader", 8),
     ("arc_phantom", 8),
     ("arc_phantom_pack_leader", 8),
+    ("arc_phantom_violet", 8),
     ("bloat_carrier", 8),
+    ("bloat_carrier_drowned", 8),
     ("bloat_carrier_pack_leader", 8),
     ("bog_ooze", 8),
     ("bog_ooze_baby", 8),
@@ -694,6 +687,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("cinder_imp_pack_leader", 8),
     ("cinder_imp_wolf", 8),
     ("cog_sentry", 8),
+    ("cog_sentry_brass", 8),
     ("cog_sentry_pack_leader", 8),
     ("dune_colossus", 8),
     ("dune_colossus_pack_leader", 8),
@@ -721,6 +715,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("frost_lurker_rimefang", 8),
     ("gilded_hound", 8),
     ("gilded_hound_pack_leader", 8),
+    ("gilded_hound_silvered", 8),
     ("glacier_maw", 8),
     ("glacier_maw_cub", 8),
     ("glacier_maw_frostjaw", 8),
@@ -731,6 +726,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("ice_revenant_thrall", 8),
     ("leaf_rook", 8),
     ("leaf_rook_pack_leader", 8),
+    ("leaf_rook_sooty", 8),
     ("magma_golem", 8),
     ("magma_golem_cinderling", 6),
     ("magma_golem_pack_leader", 8),
@@ -741,14 +737,17 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("myconid_minion", 8),
     ("myconid_warrior", 6),
     ("rail_hound", 8),
+    ("rail_hound_brass", 8),
     ("rail_hound_pack_leader", 8),
     ("rot_grub", 8),
+    ("rot_grub_bluebelly", 8),
     ("rot_grub_pack_leader", 8),
     ("sand_shade", 8),
     ("sand_shade_gravebound", 8),
     ("sand_shade_pack_leader", 8),
     ("sand_shade_wisp", 8),
     ("spore_midwife", 8),
+    ("spore_midwife_blushcap", 8),
     ("spore_midwife_pack_leader", 8),
     ("sporeling", 8),
     ("sporeling_baby", 8),
@@ -757,6 +756,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("sporeling_sprout", 8),
     ("thorn_paramour", 8),
     ("thorn_paramour_pack_leader", 8),
+    ("thorn_paramour_rosebound", 8),
     ("thornback_boar", 8),
     ("thornback_boar_beta", 8),
     ("thornback_boar_charger", 8),
@@ -764,8 +764,10 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("thornback_boar_pack_leader", 8),
     ("tinder_wolf", 8),
     ("tinder_wolf_pack_leader", 8),
+    ("tinder_wolf_russet", 8),
     ("twingolem", 8),
     ("velvet_lure", 8),
+    ("velvet_lure_indigo", 8),
     ("velvet_lure_pack_leader", 8),
     ("verdant_ooze", 8),
     ("verdant_ooze_blob", 8),
@@ -806,40 +808,100 @@ pub(crate) const NPC_CHARS: &[&str] = &[
     "npc_vault_clerk",
 ];
 
-/// Which installed set a creature draws from, out of its species' whole POOL.
-///
-/// A species is a set of variants sharing a name prefix — `myconid_brute`,
-/// `myconid_mage`, `myconid_warrior`, `myconid_pack_leader` — and NONE of them need be
-/// named exactly after the species. That is not a detail: renaming the species key from
-/// `myconid_brute` to `myconid` (because the brute is one myconid among several, not the
-/// species) instantly left the species with no art at all under a lookup that only knew
-/// `<kind>` and `<kind>_pack_leader`.
-///
-/// So: take the pool, prefer the half that matches what this spawn IS — a pack leader
-/// draws from `_pack_leader` variants, everything else from the rest — and fall back to
-/// the other half rather than to nothing, because a leader rendering as an ordinary one
-/// of its kind is far better than a leader rendering as nothing.
-///
-/// The exact species name wins inside its half when it exists, so a species that does
-/// have a canonical ordinary form keeps using it.
-pub(crate) fn creature_art_key(kind: &str, leader: bool, installed: &[&str]) -> Option<String> {
-    let mine = |k: &str| k == kind || k.strip_prefix(kind).is_some_and(|r| r.starts_with('_'));
-    let is_leader = |k: &str| k.ends_with("_pack_leader");
-    let (want, rest): (Vec<&str>, Vec<&str>) = installed
-        .iter()
-        .copied()
-        .filter(|k| mine(k))
-        .partition(|k| is_leader(k) == leader);
-    let pick = |v: &[&str]| -> Option<String> {
-        if v.contains(&kind) {
-            return Some(kind.to_string());
-        }
-        // Sorted rather than first-seen: the list's order is whatever the sync wrote, and
-        // a creature must not change appearance because a file landed in a new order.
-        v.iter().min().map(|k| k.to_string())
-    };
-    pick(&want).or_else(|| pick(&rest))
+/// Where a creature stands in its pack, which decides the looks it can have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rank {
+    Leader,
+    Alone,
+    Minion,
 }
+
+impl Rank {
+    pub(crate) fn on_the_map(encounter_class: Option<&str>) -> Rank {
+        match encounter_class {
+            Some("leader") => Rank::Leader,
+            Some("minion") => Rank::Minion,
+            _ => Rank::Alone,
+        }
+    }
+
+    pub(crate) fn in_a_fight(statuses: &[String]) -> Rank {
+        Rank::on_the_map(statuses.iter().find_map(|s| s.strip_prefix("pack:")))
+    }
+}
+
+/// What sets one creature apart from the next of its kind. It comes from its id on the map, so
+/// it is the same animal in the fight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Individual {
+    pub(crate) size: f32,
+    pub(crate) coat: Vec3,
+}
+
+pub(crate) fn individual(id: &str) -> Individual {
+    let n = |salt: u32| individual_roll(id, salt) * 2.0 - 1.0;
+    let (light, warm) = (n(2) * 0.09, n(3) * 0.06);
+    Individual { size: 1.0 + n(1) * 0.07, coat: Vec3::new(1.0 + light + warm, 1.0 + light, 1.0 + light - warm) }
+}
+
+impl Individual {
+    pub(crate) fn dye(&self, c: Color) -> Color {
+        let c = c.to_srgba();
+        Color::srgb(c.red * self.coat.x, c.green * self.coat.y, c.blue * self.coat.z)
+    }
+}
+
+/// 0 up to 1. FNV alone barely moves its high bits between `mob-1` and `mob-2`.
+fn individual_roll(id: &str, salt: u32) -> f32 {
+    let mut h = id.bytes().fold(2_166_136_261 ^ salt.wrapping_mul(0x9E37_79B9), |h: u32, b| {
+        (h ^ u32::from(b)).wrapping_mul(16_777_619)
+    });
+    h = (h ^ (h >> 16)).wrapping_mul(0x85EB_CA6B);
+    h = (h ^ (h >> 13)).wrapping_mul(0xC2B2_AE35);
+    ((h ^ (h >> 16)) >> 8) as f32 / 16_777_216.0
+}
+
+/// The id a fighter had on the map.
+pub(crate) fn seen_as<'a>(statuses: &'a [String], or: &'a str) -> &'a str {
+    statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::SEEN_TOKEN)).unwrap_or(or)
+}
+
+/// Looks only a pack's small ones have.
+const YOUNG: &[&str] = &[
+    "baby", "pup", "cub", "hatchling", "shardling", "mote", "thrall", "minion", "cinderling", "wisp", "sprout",
+];
+
+/// Which installed set a creature draws from, out of its species' whole pool.
+///
+/// A species is every set that starts with its name, and none of them need be named exactly after
+/// it (`myconid_mage`, `myconid_warrior`). A leader has art of its own. The rest are dealt out by
+/// `id`, so a pack is not one animal stamped five times; a young one is only ever a minion. No id
+/// means the species itself, for a menu. Anything is better than nothing: a leader with no art of
+/// its own takes an ordinary look.
+pub(crate) fn creature_art_key(kind: &str, rank: Rank, id: Option<&str>, installed: &[&str]) -> Option<String> {
+    let ending = |k: &str| k.strip_prefix(kind).and_then(|r| r.strip_prefix('_')).map(str::to_string);
+    let mut mine: Vec<&str> = installed.iter().copied().filter(|k| *k == kind || ending(k).is_some()).collect();
+    // The list's order is whatever the sync wrote.
+    mine.sort_unstable();
+    let ends = |k: &str, with: &str| ending(k).is_some_and(|e| e == with || e.ends_with(&format!("_{with}")));
+    let (leaders, ordinary): (Vec<&str>, Vec<&str>) =
+        mine.iter().copied().filter(|k| !ends(k, "boss")).partition(|k| ends(k, "pack_leader"));
+    let grown: Vec<&str> = ordinary.iter().copied().filter(|k| !YOUNG.iter().any(|y| ends(k, y))).collect();
+    let pools = match rank {
+        Rank::Leader => [&leaders, &grown, &ordinary, &mine],
+        Rank::Alone => [&grown, &ordinary, &leaders, &mine],
+        Rank::Minion => [&ordinary, &leaders, &mine, &mine],
+    };
+    let pool = pools.into_iter().find(|p| !p.is_empty())?;
+    let pick = match id {
+        Some(id) => pool[(individual_roll(id, 0) * pool.len() as f32) as usize],
+        None => pool.iter().find(|k| **k == kind).unwrap_or(&pool[0]),
+    };
+    Some(pick.to_string())
+}
+
+/// More creature sets than this and the ones nobody is wearing are let go: each is about 11 MB.
+const CREATURE_SETS_KEPT: usize = 24;
 
 /// Shared meshes/materials + the psyker sprite set, built once at startup so the
 /// overworld sync can spawn 3D entities without rebuilding assets each frame.
@@ -902,9 +964,6 @@ pub(crate) struct WorldAssets {
     /// material, since they are lit apart (see `battle::spawn_target_orb`).
     pub(crate) target_gem_mesh: Handle<Mesh>,
     pub(crate) shadow_mat: Handle<StandardMaterial>,
-    /// The active-turn arrow's cone, apex up as `Cone` spawns it — flipped per-instance
-    /// at each hero's own spawn site (`spawn_hero_actor`), not baked in here, since every
-    /// hero shares the one mesh/material pair.
     pub(crate) turn_arrow_mesh: Handle<Mesh>,
     pub(crate) turn_arrow_mat: Handle<StandardMaterial>,
     /// CC0 pixel-art creature billboards keyed by creature content id (see
@@ -995,12 +1054,17 @@ impl WorldAssets {
     }
 
     /// The animated set for a creature, or `None` if this species is still on the old
-    /// static billboard. `minion` picks the runt's own art and FALLS BACK to the
-    /// species' — a species may get its leader art before its minion art, and half a pack
-    /// rendering as nothing at all is worse than half a pack sharing one sprite.
-    pub(crate) fn creature_frames(&self, kind: &str, leader: bool) -> Option<CharacterFrames> {
+    /// static billboard. See [`creature_art_key`].
+    pub(crate) fn creature_frames(&self, kind: &str, rank: Rank, id: Option<&str>) -> Option<CharacterFrames> {
         let installed: Vec<&str> = CREATURE_CHARS.iter().map(|(k, _)| *k).collect();
-        let key = creature_art_key(kind, leader, &installed)?;
+        let key = creature_art_key(kind, rank, id, &installed)?;
+        {
+            let mut sets = self.creature_chars.write().expect("sprite map lock");
+            if sets.len() >= CREATURE_SETS_KEPT && !sets.contains_key(&key) {
+                // Bodies on screen hold their own handles, so theirs stay loaded.
+                sets.clear();
+            }
+        }
         // The walk's length comes from the SET, not a constant — six frames from the
         // stock template, eight from a custom clip.
         let walk_frames = CREATURE_CHARS.iter().find(|(k, _)| *k == key).map(|(_, n)| *n)?;
@@ -1282,19 +1346,9 @@ pub(crate) fn setup(
         }),
         target_gem_mesh: meshes.add(hd2d::diamond_mesh(0.32, 0.5)),
         shadow_mat: mats.add(hd2d::contact_shadow_material()),
-        // A small, bright, unlit cone — noticeable without needing new PixelLab art
-        // the way the target diamond has. Unlit so it reads the same colour at
-        // night as it does in daylight; the fight is dark enough already without
-        // one more thing that dims.
-        // Half the first cut's size (0.28/0.5) — noticeable was already there, this
-        // just stops it competing with the sprite it's pointing at.
-        turn_arrow_mesh: meshes.add(Cone { radius: 0.14, height: 0.25 }),
-        turn_arrow_mat: mats.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.86, 0.2),
-            emissive: LinearRgba::rgb(2.6, 2.0, 0.2),
-            unlit: true,
-            ..default()
-        }),
+        turn_arrow_mesh: meshes.add(hd2d::turn_marker_mesh()),
+        // Unlit, so it is as bright in a dark fight as in a lit one.
+        turn_arrow_mat: mats.add(StandardMaterial { unlit: true, ..default() }),
         monster_sprites,
         monster_pool,
         portal_sprite: ld("fx/portal_arch.png"),
@@ -5139,46 +5193,107 @@ mod creature_sprite_tests {
         }
     }
 
-    /// A species draws from its POOL, and no variant need carry the species' own name.
+    fn names_in(d: std::path::PathBuf) -> Vec<String> {
+        let files = std::fs::read_dir(d).into_iter().flatten().filter_map(|e| e.ok());
+        files.map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect()
+    }
+
+    /// A clip declared short plays without its end, and one never declared is never seen.
+    fn declared_as_drawn(set: &str, clips: &[(&str, usize, bool)], one_side: &str) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(set).join("animations");
+        let mut drawn = names_in(dir.clone());
+        let mut declared: Vec<&str> = clips.iter().map(|c| c.0).collect();
+        drawn.sort();
+        declared.sort();
+        assert_eq!(declared, drawn, "{set}");
+        for (clip, frames, all_round) in clips {
+            for facing in hd2d::DIRS.iter().filter(|d| *all_round || **d == one_side) {
+                assert_eq!(names_in(dir.join(clip).join(facing)).len(), *frames, "{set} {clip} {facing}");
+            }
+        }
+    }
+
     #[test]
-    fn a_species_draws_from_its_whole_pool() {
-        // The case that forced this: six myconids, not one of them called `myconid`.
-        const MYCONID: &[&str] = &["myconid_brute", "myconid_mage", "myconid_minion",
-                                   "myconid_pack_leader", "myconid_warrior"];
-        assert_eq!(
-            creature_art_key("myconid", true, MYCONID).as_deref(),
-            Some("myconid_pack_leader"),
-            "a leader must find the leader art"
-        );
-        let ordinary = creature_art_key("myconid", false, MYCONID);
-        assert!(
-            ordinary.as_deref().is_some_and(|k| !k.ends_with("_pack_leader")),
-            "an ordinary myconid drew its own leader's art"
-        );
-        // Stable across list order: a creature must not change appearance because the
-        // sync happened to write the folders in a different sequence.
-        let shuffled: Vec<&str> = MYCONID.iter().rev().copied().collect();
-        assert_eq!(ordinary, creature_art_key("myconid", false, &shuffled));
+    fn every_boss_declares_each_clip_it_has_and_all_of_its_frames() {
+        for boss in names_in(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/bosses")) {
+            declared_as_drawn(&format!("bosses/{boss}"), boss_clips(&boss), "south");
+        }
+    }
 
-        // The species' own name still wins when a species does have one.
-        const BOAR: &[&str] = &["thornback_boar", "thornback_boar_beta",
-                                "thornback_boar_pack_leader"];
-        assert_eq!(
-            creature_art_key("thornback_boar", false, BOAR).as_deref(),
-            Some("thornback_boar")
-        );
+    #[test]
+    fn every_hero_declares_each_clip_it_has_and_all_of_its_frames() {
+        for class in crate::screens::CLASS_INFO.iter().map(|c| c.key) {
+            declared_as_drawn(&format!("characters/{class}"), class_clips(class), "north");
+        }
+    }
 
-        // A leader with no leader art borrows an ordinary one rather than drawing nothing.
-        const NO_LEADER: &[&str] = &["sporeling_baby"];
-        assert_eq!(
-            creature_art_key("sporeling", true, NO_LEADER).as_deref(),
-            Some("sporeling_baby")
-        );
-        // And a species with no art at all stays on its billboard.
-        assert_eq!(creature_art_key("glacier_maw", false, NO_LEADER), None);
-        // A prefix must not bleed across species: `bog_ooze` is not a `bog` variant.
-        const BOG: &[&str] = &["bog_ooze_baby"];
-        assert_eq!(creature_art_key("bog_serpent", false, BOG), None);
+    fn looks(kind: &str, rank: Rank, installed: &[&str]) -> std::collections::BTreeSet<String> {
+        (0..200).filter_map(|i| creature_art_key(kind, rank, Some(&format!("mob-{i}")), installed)).collect()
+    }
+
+    #[test]
+    fn a_species_wears_every_look_it_has_and_each_animal_keeps_its_own() {
+        const BOAR: &[&str] =
+            &["thornback_boar", "thornback_boar_pup", "thornback_boar_beta", "thornback_boar_pack_leader"];
+        let set = |k: &[&str]| k.iter().map(|k| format!("thornback_boar{k}")).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(looks("thornback_boar", Rank::Alone, BOAR), set(&["", "_beta"]), "a pup is never alone");
+        assert_eq!(looks("thornback_boar", Rank::Minion, BOAR), set(&["", "_beta", "_pup"]));
+        assert_eq!(looks("thornback_boar", Rank::Leader, BOAR), set(&["_pack_leader"]));
+        let shuffled: Vec<&str> = BOAR.iter().rev().copied().collect();
+        for id in ["mob-1", "mob-2", "dspawn-p4-0"] {
+            let look = |b| creature_art_key("thornback_boar", Rank::Minion, Some(id), b);
+            assert_eq!(look(BOAR), look(&shuffled));
+        }
+        assert_eq!(creature_art_key("thornback_boar", Rank::Alone, None, BOAR).as_deref(), Some("thornback_boar"));
+    }
+
+    #[test]
+    fn a_species_with_gaps_in_its_art_still_draws_something() {
+        const MYCONID: &[&str] = &["myconid_brute_boss", "myconid_brute_pack_leader", "myconid_mage", "myconid_warrior"];
+        assert!(!looks("myconid", Rank::Alone, MYCONID).contains("myconid_brute_boss"));
+        assert_eq!(looks("myconid", Rank::Leader, MYCONID).len(), 1);
+        const YOUNG_ONLY: &[&str] = &["sporeling_baby"];
+        for rank in [Rank::Leader, Rank::Alone, Rank::Minion] {
+            assert_eq!(creature_art_key("sporeling", rank, Some("a"), YOUNG_ONLY).as_deref(), Some("sporeling_baby"));
+            assert_eq!(creature_art_key("glacier_maw", rank, Some("a"), YOUNG_ONLY), None);
+        }
+        // `bog_ooze` is not a kind of `bog_serpent`.
+        assert_eq!(creature_art_key("bog_serpent", Rank::Alone, Some("a"), &["bog_ooze_baby"]), None);
+    }
+
+    /// Reported from play: every pack looked like one animal stamped out.
+    #[test]
+    fn every_creature_has_two_looks_or_more_and_no_two_sets_are_the_same_picture() {
+        let installed: Vec<&str> = CREATURE_CHARS.iter().map(|(k, _)| *k).collect();
+        for kind in installed.iter().filter(|k| installed.contains(&format!("{k}_pack_leader").as_str())) {
+            let ordinary = looks(kind, Rank::Minion, &installed);
+            assert!(ordinary.len() >= 2, "every {kind} is the same animal: {ordinary:?}");
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/creatures");
+        let mut seen = std::collections::HashMap::new();
+        for key in installed {
+            let png = std::fs::read(dir.join(key).join("rotations/south.png")).unwrap();
+            let kind = bevy::image::ImageType::Extension("png");
+            let art = Image::from_buffer(&png, kind, default(), true, default(), default()).unwrap();
+            if let Some(twin) = seen.insert(art.data.unwrap(), key) {
+                panic!("{key} is {twin} again: give it a coat (scripts/make_creature_coats.py)");
+            }
+        }
+    }
+
+    #[test]
+    fn no_two_animals_are_quite_the_same_size_or_shade() {
+        let all: Vec<Individual> = (0..50).map(|i| individual(&format!("mob-{i}"))).collect();
+        assert_eq!(all[3], individual("mob-3"));
+        for a in &all {
+            assert!((0.93..=1.07).contains(&a.size) && a.coat.min_element() > 0.84 && a.coat.max_element() < 1.16);
+        }
+        let spread = |f: fn(&Individual) -> f32| {
+            all.iter().map(f).fold(f32::MIN, f32::max) - all.iter().map(f).fold(f32::MAX, f32::min)
+        };
+        assert!(spread(|a| a.size) > 0.10 && spread(|a| a.coat.y) > 0.12);
+        assert_eq!(seen_as(&["burn".into(), "seen:mob-7".into()], "c1"), "mob-7");
+        assert_eq!(seen_as(&[], "c1"), "c1");
     }
 }
 

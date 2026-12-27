@@ -5,9 +5,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use meld_db::guild_bounties::Terms;
 use meld_db::guild_stores::Limits;
 use meld_db::DbError;
-use meld_proto::guilds::{Act, Found, Ladder, Move, Rank, Registry, Share, Stores};
+use meld_proto::guilds::{Act, Deal, Found, Ladder, Move, Rank, Registry, Share, Stores};
 use uuid::Uuid;
 
 use super::{authenticate, gear_view, ApiReject, ApiState};
@@ -62,7 +63,9 @@ pub(super) async fn act(
     Json(act): Json<Act>,
 ) -> Result<Response, ApiReject> {
     let (id, name) = caller(&st, &headers).await?;
-    let done = st.db.act_on_guild((id, &name), guild, &act, &ladder(&st.balance.guild)).await.map_err(reject)?;
+    let done = st.db.act_on_guild((id, &name), guild, &act, &ladder(&st.balance.guild)).await;
+    st.guild_dirty.mark(&id);
+    let done = done.map_err(reject)?;
     for p in &done.touched {
         st.guild_dirty.mark(p);
     }
@@ -111,6 +114,22 @@ pub(super) async fn move_goods(
     let (id, name) = caller(&st, &headers).await?;
     let limits = Limits { ladder: ladder(&st.balance.guild), share: &|r| st.guild_share(r) };
     st.db.move_goods((id, &name), guild, &what, &limits).await.map_err(reject)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub(super) async fn deal(
+    State(st): State<ApiState>,
+    headers: HeaderMap,
+    Path(guild): Path<Uuid>,
+    Json(what): Json<Deal>,
+) -> Result<Response, ApiReject> {
+    let (id, name) = caller(&st, &headers).await?;
+    let tune = &st.balance.guild;
+    let limits = Limits { ladder: ladder(tune), share: &|r| st.guild_share(r) };
+    let terms = Terms { at_once: tune.bounties_at_once, days: tune.bounty_days };
+    let done = st.db.deal((id, &name), guild, &what, &limits, &terms).await;
+    st.guild_dirty.mark(&id);
+    done.map_err(reject)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

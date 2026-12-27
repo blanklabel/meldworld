@@ -14,6 +14,7 @@ use bevy::input::mouse::MouseWheel;
 use meld_client::glass;
 use meld_client::hd2d::{self, CharSprite};
 use meld_client::net::{ClientCmd, CombatantView, HitEffect, Net};
+use meld_client::poses::Stance;
 
 use super::*;
 
@@ -568,10 +569,7 @@ pub(crate) fn spawn_hero_actor(
                 ActiveTurnArrow { id: c.id.clone(), base_y: arrow_y },
                 Mesh3d(wa.turn_arrow_mesh.clone()),
                 MeshMaterial3d(wa.turn_arrow_mat.clone()),
-                // The cone is apex-up by construction (see its spawn site) — flip
-                // it so the point reads as "aiming down at this hero".
-                Transform::from_xyz(0.0, arrow_y, 0.0)
-                    .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
+                Transform::from_xyz(0.0, arrow_y, 0.0),
                 Visibility::Hidden,
             ));
             // ⚠️ **A HERO IS A TARGET TOO, AND FOR HALF THE MENU IT IS THE ONLY KIND.**
@@ -642,9 +640,10 @@ pub(crate) fn spawn_enemy_actor(
         None
     } else {
         let kind = crate::overworld::creature_kind(&c.name);
-        let leader = c.statuses.iter().any(|s| s == "pack:leader");
-        wa.creature_frames(&kind, leader)
+        wa.creature_frames(&kind, Rank::in_a_fight(&c.statuses), Some(seen_as(&c.statuses, &c.id)))
     };
+    let one = creature_frames.is_some().then(|| individual(seen_as(&c.statuses, &c.id)));
+    let h = h * one.map_or(1.0, |o| o.size);
     // A pack's leader and its minions are the SAME species at 1.7x and 0.45x HP, so
     // drawing them identically made a 3.8x health gap look broken. Size is the read the
     // balance table already assumes ("one big spider with four little ones").
@@ -660,6 +659,7 @@ pub(crate) fn spawn_enemy_actor(
             .unwrap_or(0),
     );
     let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
+    let base_tint = one.map_or(base_tint, |o| o.dye(base_tint));
     // The gem hovers just above the sprite's HEAD — `hd2d::sprite_head_y`, not `h`, because a
     // billboard's quad runs a quarter of its own height past the art at each end. At `h` the
     // marker over a boss floated a whole creature above the creature.
@@ -1179,8 +1179,7 @@ fn hang_below(over_head: f32, clear: impl Fn(f32) -> bool) -> (f32, f32) {
 /// Show the active-turn arrow over whichever hero `battle.active` names — the
 /// one the command menu is giving orders to — and hide it over every other
 /// hero. Mirrors [`highlight_target`]'s pick-one-hide-the-rest shape, minus the
-/// spin: a downward cone reads the same from any angle around its own axis, so
-/// spinning it would cost a system update for zero visible change.
+/// spin.
 pub(crate) fn highlight_active_turn(
     time: Res<Time>,
     battle: Res<BattleData>,
@@ -1312,13 +1311,23 @@ pub(crate) fn drive_battle_action_clips(
 /// every other combatant keeps its fighting stance facing the foes. "Awaiting a
 /// command" = its ATB gauge is full (`ready`) AND it's the hero the command window is
 /// addressing (`active`) — so the moment you issue an order it turns back and acts.
-/// Only heroes carry a `CharSprite`, so enemies are unaffected. Facing is untouched,
-/// so the lunge-toward-target motion still works.
+/// Facing is untouched, so the lunge-toward-target motion still works. It also says how
+/// each body stands.
 pub(crate) fn drive_battle_facing(
     battle: Res<BattleData>,
+    hitfx: Res<HitFx>,
+    feel: Res<BattleFeel>,
     mut q: Query<(&BattleActor, &mut hd2d::CharSprite)>,
 ) {
     for (ba, mut cs) in &mut q {
+        let stance = match battle.view(&ba.id) {
+            Some(c) if c.hp <= 0 || is_fading(c) => Stance::Slump,
+            _ if hitfx.last_hurt(&ba.id) < feel.recoil_ttl => Stance::Flinch,
+            _ => Stance::Stand,
+        };
+        if cs.stance != stance {
+            cs.stance = stance;
+        }
         let awaiting =
             battle.active.as_deref() == Some(ba.id.as_str()) && battle.ready.contains(&ba.id);
         if cs.face_cam != awaiting {
@@ -1404,12 +1413,7 @@ pub(crate) fn animate_battle_actors(
             continue;
         }
         // Freshest damage hit on this sprite, and its own lunge timer.
-        let hit_age = hitfx
-            .items
-            .iter()
-            .filter(|h| h.target == s.id && h.text.starts_with('-'))
-            .map(|h| h.age)
-            .fold(f32::INFINITY, f32::min);
+        let hit_age = hitfx.last_hurt(&s.id);
         let lunge_age = hitfx.acts.get(&s.id).copied().unwrap_or(f32::INFINITY);
 
         // Recoil: a knockback that eases home over the TTL.
@@ -3630,44 +3634,10 @@ pub(crate) fn is_slowed(statuses: &[String]) -> bool {
     statuses.iter().any(|s| matches!(s.as_str(), "web" | "chill" | "bind" | "snared"))
 }
 
-/// The ink width of each badge glyph, in px at the badge's 18px font size.
-///
-/// Needed because flex centring centres a glyph's ADVANCE box, and these are Nerd Font
-/// icons patched into a monospace face: every one advances the same 10.80px cell while its
-/// ink starts at x=0 and runs *past* the cell — the crosshair is 16.52px of ink in a 10.80px
-/// advance. Centring the advance therefore leaves the ink sitting `(ink - advance)/2` to the
-/// right, which is what reads as "the skull is off centre".
-///
-/// So the glyph is positioned absolutely from the badge's left edge instead of being flex
-/// centred with a corrective margin: `left = badge/2 - ink/2` puts the INK's centre on the
-/// badge's centre exactly, with no fractional margin for the layout to round away. Values
-/// are read out of the font's `glyf` table.
-fn status_icon_ink(glyph: &str) -> f32 {
-    match glyph {
-        "\u{f01a4}" => 16.52, // crosshairs
-        "\u{f1677}" => 14.98, // snail
-        "\u{f0208}" => 16.52, // eye
-        "\u{f046e}" => 14.98, // run-fast
-        "\u{f068c}" => 13.50, // skull
-        "\u{f02d4}" => 14.98, // heart-broken
-        "\u{f0498}" => 13.50, // shield
-        "\u{f099e}" => 15.01, // shield-off
-        "\u{f060c}" => 11.25, // lightning-bolt
-        "\u{f0238}" => 10.85, // fire
-        "\u{f05f5}" => 10.67, // heart-pulse
-        _ => 10.80,            // the monospace advance: assume ink fills its cell
-    }
-}
-
-/// The badge is this wide and tall, in logical px, with this much border. Both matter:
-/// `position_type: Absolute` is resolved against the PADDING box, so `left` is measured
-/// from inside the border — placing the ink by the outer width put every glyph a border's
-/// width too far right, which a screenshot measurement caught after the maths said it
-/// should be centred.
-pub(crate) const STATUS_BADGE: f32 = 30.0;
+/// How wide and tall a badge is, in logical px: two to each of its own pixels.
+pub(crate) const STATUS_BADGE: f32 = crate::icons::BADGE * 2.0;
 /// How far above a body's feet its badges ride.
 pub(crate) const BADGES_UP: f32 = 2.55;
-const STATUS_BADGE_BORDER: f32 = 1.5;
 
 /// Gap between two badges in a body's condition row.
 const STATUS_BADGE_GAP: f32 = 3.0;
@@ -3687,12 +3657,8 @@ fn badge_row_width(n: usize) -> f32 {
     n * STATUS_BADGE + (n - 1.0) * STATUS_BADGE_GAP
 }
 
-/// Where a glyph's text node goes so its INK sits centred on the badge.
-fn status_icon_left(glyph: &str) -> f32 {
-    STATUS_BADGE / 2.0 - STATUS_BADGE_BORDER - status_icon_ink(glyph) / 2.0
-}
-
-pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, Color, &'static str)> {
+/// What a body is under: each one's picture on the item sheet, and what it is called.
+pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static str)> {
     let has = |name: &str| statuses.iter().any(|s| s == name);
     let num = |p: &str| {
         statuses
@@ -3705,49 +3671,49 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, Color, &
     // A blazed target takes more from EVERY ally, so it has to be visible on the creature
     // — the whole value of the Explorer's opener is the party knowing where to swing.
     if has("marked") {
-        v.push(("\u{f01a4}", Color::srgb(1.0, 0.82, 0.35), "Blazed")); // crosshairs
+        v.push(("ail_blazed", "Blazed"));
     }
     if has("row:back") && has(meld_proto::statuses::SURROUNDED) {
-        v.push(("\u{f099e}", Color::srgb(1.0, 0.5, 0.4), "No cover")); // shield-off
+        v.push(("ail_no_cover", "No cover"));
     }
     // A distracted creature is missing on purpose. If that is invisible the player reads a
     // string of misses as luck rather than as the Explorer's doing.
     if has("distracted") {
-        v.push(("\u{f0208}", Color::srgb(0.85, 0.8, 1.0), "Distracted")); // eye
+        v.push(("ail_distracted", "Distracted"));
     }
     if has("hasted") {
-        v.push(("\u{f060c}", Color::srgb(1.0, 0.9, 0.55), "Haste")); // lightning-bolt
+        v.push(("ail_haste", "Haste"));
     }
     // GUARDING. It halves the next blow AND fills the gauge faster until this fighter's own
     // next turn, and a tempo effect nothing draws is a tempo effect nobody believes in.
     if has("braced") {
-        v.push(("\u{f18be}", Color::srgb(0.75, 0.86, 1.0), "Braced")); // md-shield_sword
+        v.push(("ail_braced", "Braced"));
     }
     if has("steadied") {
-        v.push(("\u{f060c}", Color::srgb(0.75, 0.95, 0.8), "Steadied"));
+        v.push(("ail_steadied", "Steadied"));
     }
     // A creature that webbed or chilled you SLOWED you, and nothing said so — the gauge
     // just crawled. A snail is the one icon everybody already reads as "slowed".
     if is_slowed(statuses) {
-        v.push(("\u{f1677}", Color::srgb(0.62, 0.76, 0.8), "Slowed")); // snail
+        v.push(("ail_slowed", "Slowed"));
     }
     if has("wasting") {
-        v.push(("\u{f02d4}", Color::srgb(0.95, 0.35, 0.6), "Wasting")); // heart-broken
+        v.push(("ail_wasting", "Wasting"));
     }
     if has("poison") {
-        v.push(("\u{f068c}", Color::srgb(0.58, 0.9, 0.4), "Poison")); // skull
+        v.push(("ail_poison", "Poison"));
     }
     if has("burn") {
-        v.push(("\u{f0238}", Color::srgb(1.0, 0.55, 0.25), "Burn")); // fire
+        v.push(("ail_burn", "Burn"));
     }
     if num("barrier:") > 0 {
-        v.push(("\u{f0498}", Color::srgb(0.45, 0.78, 1.0), "Barrier")); // shield
+        v.push(("ail_barrier", "Barrier"));
     }
     if num("regen:") > 0 {
-        v.push(("\u{f05f5}", Color::srgb(0.5, 0.95, 0.6), "Regen")); // heart-pulse
+        v.push(("ail_regen", "Regen"));
     }
     if num("evasion:") > 0 {
-        v.push(("\u{f046e}", Color::srgb(0.78, 0.9, 1.0), "Evasion")); // run-fast
+        v.push(("ail_evasion", "Evasion"));
     }
     v
 }
@@ -3843,36 +3809,8 @@ pub(crate) fn render_status_icons(
                     ..default()
                 })
                 .with_children(|row| {
-                    for (glyph, color, _label) in shown.iter().copied() {
-                        row.spawn((
-                            Node {
-                                border_radius: BorderRadius::all(Val::Px(STATUS_BADGE / 2.0)),
-                                width: Val::Px(STATUS_BADGE),
-                                height: Val::Px(STATUS_BADGE),
-                                align_items: AlignItems::Center,
-                                justify_content: JustifyContent::Center,
-                                border: UiRect::all(Val::Px(STATUS_BADGE_BORDER)),
-                                ..default()
-                            },
-                            BorderColor::all(color),
-                            BackgroundColor(glass::GLASS),
-                        ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new(glyph),
-                                TextFont { font_size: FontSize::Px(18.0), ..default() },
-                                TextColor(color),
-                                // Placed, not centred. `left` puts the INK's centre on the
-                                // badge's centre (see `status_icon_ink`); vertical needs
-                                // nothing, because measured against the font every one of
-                                // these glyphs already has its ink centred on the line box.
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    left: Val::Px(status_icon_left(glyph)),
-                                    ..default()
-                                },
-                            ));
-                        });
+                    for (kind, _) in shown {
+                        row.spawn(crate::icons::badge(kind, STATUS_BADGE));
                     }
                 });
             }
@@ -4370,14 +4308,14 @@ mod pack_tests {
         for tok in ["web", "chill", "bind"] {
             let icons = status_effects(&[tok.to_string()]);
             assert!(
-                icons.iter().any(|(_, _, label)| *label == "Slowed"),
+                icons.iter().any(|(_, label)| *label == "Slowed"),
                 "{tok} should show the snail: {icons:?}"
             );
         }
         assert!(
             !status_effects(&["poison".to_string()])
                 .iter()
-                .any(|(_, _, l)| *l == "Slowed"),
+                .any(|(_, l)| *l == "Slowed"),
             "poison is not a slow"
         );
     }
@@ -4386,16 +4324,12 @@ mod pack_tests {
     fn only_a_back_row_that_lost_its_cover_says_so() {
         let shown = |toks: &[&str]| {
             let toks: Vec<String> = toks.iter().map(|t| t.to_string()).collect();
-            status_effects(&toks).iter().any(|(_, _, label)| *label == "No cover")
+            status_effects(&toks).iter().any(|(_, label)| *label == "No cover")
         };
         assert!(shown(&["row:back", "surrounded"]));
         assert!(!shown(&["surrounded"]) && !shown(&["row:back"]));
     }
 
-    /// Every status icon we can show must carry a measured horizontal offset. These are
-    /// Nerd Font icons in a monospace face: the ink is wider than the cell it advances, so
-    /// flex centring alone leaves the glyph pushed right — the skull sat 1.35px off and the
-    /// eye 2.86px. A new icon added without an entry here would silently do the same.
     #[test]
     fn a_gem_and_a_shout_keep_clear_of_the_turn_bar() {
         assert_eq!(hang_below(2.0, |_| true), (2.0, 0.0));
@@ -4413,39 +4347,18 @@ mod pack_tests {
     }
 
     #[test]
-    fn every_status_icon_has_a_measured_ink_width() {
-        // One combatant carrying everything the badge can draw.
-        let all = vec![
-            "web".to_string(),
-            "marked".to_string(),
-            "distracted".to_string(),
-            "hasted".to_string(),
-            "poison".to_string(),
-            "wasting".to_string(),
-            "burn".to_string(),
-            "barrier:5".to_string(),
-            "regen:3".to_string(),
-            "evasion:20".to_string(),
-            "row:back".to_string(),
-            "surrounded".to_string(),
+    fn every_condition_has_a_picture_of_its_own() {
+        let all = [
+            "web", "marked", "distracted", "hasted", "poison", "wasting", "burn", "barrier:5", "regen:3", "evasion:20",
+            "row:back", "surrounded", "braced", "steadied",
         ];
-        let icons = status_effects(&all);
-        assert_eq!(icons.len(), 11, "every badge should be offered: {icons:?}");
-        for (glyph, _, label) in icons {
-            let ink = status_icon_ink(glyph);
-            assert!(
-                (10.0..=18.0).contains(&ink),
-                "{label}'s ink width {ink} is not something an 18px glyph can be - read it \
-                 out of the font's glyf table like the others"
-            );
-            // The placement it implies must put the ink's centre on the badge's centre,
-            // measured from the OUTER edge (absolute `left` starts inside the border).
-            let ink_centre = STATUS_BADGE_BORDER + status_icon_left(glyph) + ink / 2.0;
-            assert!(
-                (ink_centre - STATUS_BADGE / 2.0).abs() < 0.01,
-                "{label}'s ink would centre at {ink_centre}, not {}",
-                STATUS_BADGE / 2.0
-            );
+        let shown = status_effects(&all.map(str::to_string));
+        assert_eq!(shown.len(), 13, "{shown:?}");
+        let mut seen = Vec::new();
+        for (kind, label) in shown {
+            let pixels = crate::icons::pixels(kind);
+            assert!(!seen.contains(&pixels), "{label} looks like another one");
+            seen.push(pixels);
         }
     }
 
@@ -4962,7 +4875,7 @@ mod action_clip_tests {
 
     fn drawn(s: &'static meld_proto::skills::SkillDef) -> Option<&'static str> {
         let art = crate::world_render::class_clips(s.class);
-        clip_for(s.key, |c| art.iter().any(|(name, _)| *name == c))
+        clip_for(s.key, |c| art.iter().any(|(name, ..)| *name == c))
     }
 
     #[test]
@@ -4974,19 +4887,12 @@ mod action_clip_tests {
     }
 
     #[test]
-    fn help_moves_the_body_in_every_class_with_art_for_it() {
+    fn help_moves_the_body_in_every_class() {
         let helps = |s: &&meld_proto::skills::SkillDef| !swings_at_a_foe(s.key) && s.class != "psyker";
-        let mut still = 0;
         for s in meld_proto::skills::SKILLS.iter().filter(helps) {
-            let art = crate::world_render::class_clips(s.class);
-            if !art.iter().any(|(c, _)| meld_proto::skills::skill(c).as_ref().is_some_and(helps)) {
-                still += 1;
-                continue;
-            }
             let clip = drawn(s);
             assert!(clip.is_some_and(|c| c != GENERIC_STRIKE), "{} plays {clip:?}", s.key);
         }
-        assert_eq!(still, 23, "the classes with only a swing still need art of their own");
     }
 }
 

@@ -239,6 +239,8 @@ The game ships first as **dungeon mode**: a run is an expedition down a delve's 
   - **Starting is the leader's.** Everyone who is online has to be in town and ready; somebody still on a run holds it up, by name. Somebody offline does not, and is left behind.
   - **Being put out.** The leader may remove anybody. A run they are on goes on. The code does not let them back in; an invitation from the leader does.
   - **A dropped connection keeps its seat**, and the player is back in the group when they log in. The lead passes to a member who is online; the leader can also hand it to one. A group with nobody online is gone.
+  - **Signing in again** ends whatever the first connection was doing, as a dropped one does, and keeps the seat.
+  - **In line for a full world**, a member who leaves, is put out, drops or sets out elsewhere gives up only their own place. The rest keep the group's, and go in as soon as they fit.
   - **Watching instead.** Up to four more members can watch the runs rather than play in them ([agent-companions.md](agent-companions.md)). They take no player's seat, are not waited for, and have no say in where the group goes.
   - **Where it goes.** Down the delve the leader is steered to, or the Sunken Garden while anybody playing in the group has not finished it. While in a group nobody goes down alone: the Delve button opens the group instead.
 - **Every hero starts the run at level 1** and levels inside it (D22). Levels do not carry from one run to the next.

@@ -225,6 +225,11 @@ pub(crate) fn mock_battle_setup(
             statuses: vec![],
         },
     ];
+    let asked = party_flag().unwrap_or_default();
+    for (c, class) in battle.combatants.iter_mut().filter(|c| c.is_player).zip(asked.split(',').filter(|k| !k.is_empty())) {
+        c.statuses.retain(|s| !s.starts_with("class:"));
+        c.statuses.push(format!("class:{class}"));
+    }
     if let Some(left) = crate::flags::windup_flag() {
         roster.cut_off = (0.75, 0.5);
         roster.ability_knocks.insert("power_strike".into(), 0.35);
@@ -257,6 +262,12 @@ pub(crate) fn mock_battle_setup(
     add(&mut battle, "grendel", &["barrier:22"]);
 
     add(&mut battle, "h3", &["evasion:20"]);
+    if std::env::var("MELD_BATTLE").is_ok_and(|v| v == "ailing") {
+        add(&mut battle, "h2", &["poison", "wasting", "web"]);
+        add(&mut battle, "h3", &["row:back", "surrounded", "burn"]);
+        add(&mut battle, "h4", &["hasted", "braced", "steadied"]);
+        add(&mut battle, "wight", &["marked", "distracted"]);
+    }
     // THE RESOURCE HOOP, one of each kind it can draw: the Hunter's smooth Adrenaline (walked
     // up and spent by `mock_resource` below, since a still frame cannot show it filling) and
     // the Psyker's Focus, which is counted in whole slots and so wears division notches. A

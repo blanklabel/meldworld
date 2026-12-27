@@ -1511,9 +1511,18 @@ impl Net {
     }
 
     pub fn move_guild_goods(&self, guild: String, what: meld_proto::guilds::Move) {
+        self.guild_goods(guild, "vault", &what);
+    }
+
+    pub fn deal_with_guild(&self, guild: String, what: meld_proto::guilds::Deal) {
+        self.guild_goods(guild, "bounties", &what);
+    }
+
+    /// Something that moves goods, so both Vaults are read again after it.
+    fn guild_goods(&self, guild: String, path: &str, what: &impl serde::Serialize) {
         let me = self.0.borrow();
         let (base, token, tx) = (me.base.clone(), me.session_token.clone(), me.guild.0.clone());
-        me.guild_send(&format!("/v1/guilds/{guild}/vault"), &what, move || {
+        me.guild_send(&format!("/v1/guilds/{guild}/{path}"), what, move || {
             let _ = tx.send(GuildEvent::Moved);
             spawn_stores_fetch(&base, &token, &guild, None, tx);
         });
@@ -2440,6 +2449,7 @@ impl Inner {
                 season: 0,
                 world_mode_open: false,
                 delves: Vec::new(),
+                guilds: Default::default(),
             }));
         });
     }
@@ -2568,14 +2578,10 @@ impl Inner {
 
     fn send_cmd(&mut self, cmd: ClientCmd) {
         match cmd {
-            // The client's direct enter is always a solo (private) dive; co-op
-            // goes through the lobby. (Bot tests that want grouping send raw JSON
-            // without `solo`.)
             ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode, delve } => self.send_env(
                 wr::EnterMaze::TYPE,
                 json!({
                     "party": party,
-                    "solo": true,
                     "tutorial": tutorial,
                     "hub": hub,
                     "dungeon_mode": dungeon_mode,

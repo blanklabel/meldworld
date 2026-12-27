@@ -107,9 +107,14 @@ pub(crate) fn screen_flag() -> Option<String> {
 
 /// Light the Vanguard Wall on arrival (with `MELD_CITY`) — a stable frame for
 /// screenshotting the board without having to walk over and press [E].
-/// `MELD_WALL`; `2`-`4` open on that delve board rather than the first.
+/// `MELD_WALL`; `2`-`4` open on that delve board rather than the first,
+/// and `guilds` on the season's guilds.
 pub(crate) fn wall_preview_flag() -> bool {
     std::env::var("MELD_WALL").is_ok()
+}
+
+pub(crate) fn wall_preview_guilds() -> bool {
+    std::env::var("MELD_WALL").is_ok_and(|v| v.trim() == "guilds")
 }
 
 pub(crate) fn wall_preview_tab() -> usize {
@@ -179,7 +184,7 @@ pub(crate) fn class_flag() -> Option<String> {
 }
 
 /// Pre-build the whole party (comma-separated class keys) without the builder.
-/// Native: `MELD_PARTY=explorer,psyker,resonant,explorer`.
+/// Native: `MELD_PARTY=explorer,psyker,resonant,explorer`. Also who fights in `MELD_BATTLE`.
 pub(crate) fn party_flag() -> Option<String> {
     std::env::var("MELD_PARTY").ok().filter(|s| !s.is_empty())
 }
@@ -192,6 +197,7 @@ pub(crate) fn party_flag() -> Option<String> {
 /// `=coop3` fewer of them; `=surrounded` and `=surrounded3` a second and a third pack; `=skills` opens
 /// the Skill page, which is the only one that draws a tooltip — an ability's prose and
 /// its magnitudes are otherwise unreachable in a screenshot without driving a fight.
+/// `=ailing` puts every condition on somebody.
 /// **A CAPTURE RUN HAS NOBODY LISTENING.** `MELD_MUTE=1` silences the music, and a run driving
 /// the screenshot file channel (`MELD_SHOT_CHANNEL`) is muted whether it asks or not.
 ///

@@ -35,6 +35,7 @@ pub(crate) enum Art {
     Creature(String),
     Boss(String),
     Npc(&'static str),
+    Flag(meld_proto::flags::Flag),
 }
 
 /// Every character stands inside this square of a 184-pixel canvas.
@@ -44,14 +45,17 @@ impl Art {
     pub(crate) fn draw(&self, row: &mut ChildSpawnerCommands, wa: Option<&WorldAssets>, side: f32) {
         let south = |f: crate::hd2d::CharacterFrames| f.idle[0].clone();
         let figure = wa.and_then(|w| match self {
-            Art::Item(_) => None,
+            Art::Item(_) | Art::Flag(_) => None,
             Art::Class(k) => Some(w.class_portrait(k)),
-            Art::Creature(k) => w.creature_frames(k, true).map(south),
+            Art::Creature(k) => w.creature_frames(k, crate::world_render::Rank::Leader, None).map(south),
             Art::Boss(k) => w.boss_frames(k).map(south),
             Art::Npc(k) => w.npc_frames(k).map(south),
         });
         match (self, figure) {
             (Art::Item(kind), _) => spawn_icon(row, wa, kind, side),
+            (Art::Flag(f), _) => {
+                row.spawn(crate::guild_flags::flag_within(*f, side));
+            }
             (_, Some(image)) => {
                 row.spawn(figure_node(image, side));
             }
@@ -161,9 +165,24 @@ pub(crate) fn tinted(kind: &str, px: f32, color: Color) -> impl Bundle {
     glass::item_tinted(cell(kind).unwrap_or_default(), px, color)
 }
 
+/// A condition's picture is a small plate in the middle of its cell, this many pixels across.
+pub(crate) const BADGE: f32 = 16.0;
+
+pub(crate) fn badge(kind: &str, px: f32) -> impl Bundle {
+    let edge = Vec2::splat((CELL - BADGE) * 0.5);
+    let at = cell(kind).unwrap_or_default();
+    glass::item_picture(Rect::from_corners(at.min + edge, at.max - edge), px)
+}
+
 /// Every pixel `kind`'s picture fills, measured from the middle of its cell.
 #[cfg(test)]
 pub(crate) fn filled(kind: &str) -> Vec<Vec2> {
+    pixels(kind).into_iter().map(|(p, _)| p).collect()
+}
+
+/// The same, each with its color.
+#[cfg(test)]
+pub(crate) fn pixels(kind: &str) -> Vec<(Vec2, [u8; 4])> {
     let sheet = Image::from_buffer(
         include_bytes!("../assets/ui/items.png"),
         bevy::image::ImageType::Extension("png"),
@@ -177,8 +196,9 @@ pub(crate) fn filled(kind: &str) -> Vec<Vec2> {
     let side = CELL as usize;
     (0..side * side)
         .map(|i| Vec2::new((i % side) as f32, (i / side) as f32))
-        .filter(|p| sheet.get_color_at((at.x + p.x) as u32, (at.y + p.y) as u32).unwrap().alpha() > 0.0)
-        .map(|p| p + 0.5 - CELL * 0.5)
+        .map(|p| (p, sheet.get_color_at((at.x + p.x) as u32, (at.y + p.y) as u32).unwrap()))
+        .filter(|(_, c)| c.alpha() > 0.0)
+        .map(|(p, c)| (p + 0.5 - CELL * 0.5, c.to_srgba().to_u8_array()))
         .collect()
 }
 

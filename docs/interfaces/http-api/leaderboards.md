@@ -49,6 +49,17 @@ Rules: [endgame-seasons.md](../../behaviors/endgame-seasons.md#delve-boards-ad-6
    "fastest": {"entries": [], "you": null}}]}
 ```
 
+`guilds` sits beside `delves` and ranks the season's guilds
+([rules](../../behaviors/endgame-seasons.md#guilds-this-season-soc-7)):
+
+```json
+"guilds": {"entries": [{"rank": 1, "renown": 340, "guild": {"id": "…", "name": "Iron Tide", "…": "…"}}],
+           "yours": null}
+```
+
+`guild` is a row of the [guild list](guilds.md). `yours` is the caller's own guild with its true rank,
+`null` without a session, a guild, or anything earned this season.
+
 `entries` is the top 100. `you` is the caller's entry with its true rank, on the page or not,
 and `null` without a session or a record. `world_mode_open` tells the client which boards the
 Vanguard Wall shows.
