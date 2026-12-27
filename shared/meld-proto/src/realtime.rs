@@ -2298,7 +2298,7 @@ pub mod run {
 /// SOC-2. A guild is changed over HTTP (`crate::guilds`); this is how its members hear of it.
 pub mod guild {
     use super::*;
-    use crate::guilds::{Joining, Rank};
+    use crate::guilds::{Growth, Joining, Rank};
 
     /// S2C: the player's guild and who has invited them, whenever either changes.
     #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2320,6 +2320,7 @@ pub mod guild {
         pub flag: crate::flags::Flag,
         pub motto: String,
         pub joining: Joining,
+        pub growth: Growth,
         /// The rank of whoever this is sent to.
         pub rank: Rank,
         pub members: Vec<Member>,
@@ -2330,6 +2331,8 @@ pub mod guild {
     pub struct Member {
         pub username: String,
         pub rank: Rank,
+        /// What they have earned the guild since they joined it.
+        pub renown: i64,
         pub place: super::lobby::Place,
     }
 

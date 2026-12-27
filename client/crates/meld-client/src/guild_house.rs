@@ -12,7 +12,7 @@ use meld_client::glass;
 use meld_client::net::{GuildEvent, Place};
 use meld_proto::flags::{Flag, Part};
 use meld_proto::guilds::{
-    is_valid_name, is_valid_tag, tidy_name, Act, Joining, Listing, Rank, Registry, Right, Way, LEDGER_PAGE, MOTTO_MAX, NAME_MAX, TAG_MAX,
+    is_valid_name, is_valid_tag, tidy_name, Act, Growth, Joining, Listing, Rank, Registry, Right, Way, LEDGER_PAGE, MOTTO_MAX, NAME_MAX, TAG_MAX,
 };
 use meld_proto::limits::USERNAME_MAX;
 use meld_proto::realtime::guild::{Member, Pending, View};
@@ -237,6 +237,13 @@ fn hear(net: NonSend<NetRes>, city: Res<CityUi>, mut house: ResMut<GuildHouse>, 
                     chat.note(format!("You are in {} now. /o talks to your guild.", g.name), time.elapsed_secs_f64());
                 } else if left {
                     chat.note("You are not in a guild any more.", time.elapsed_secs_f64());
+                }
+                if let (Some(was), Some(g)) = (&house.mine, &s.guild) {
+                    if was.id == g.id && g.growth.level > was.growth.level {
+                        let Growth { level, max_members, places, .. } = g.growth;
+                        let word = format!("{} is level {level} now! Room for {max_members} members and {places} things in storage.", g.name);
+                        chat.note(word, time.elapsed_secs_f64());
+                    }
                 }
                 house.heard = true;
                 chat.guilded = s.guild.is_some();
@@ -566,8 +573,9 @@ fn registry(main: &mut ChildSpawnerCommands, house: &GuildHouse) {
                 Some(_) => drop(r.spawn(glass::text("you asked", 14.0, glass::DIM))),
                 None => {}
             }
+            r.spawn(glass::text(format!("level {}", g.level), 14.0, glass::TITLE));
             spawn_icon(r, None, "ui_party", 22.0);
-            r.spawn(glass::text(format!("{}/{}", g.members, reg.max_members), 14.0, glass::DIM));
+            r.spawn(glass::text(format!("{}/{}", g.members, g.max_members), 14.0, glass::DIM));
         });
     }
 }
@@ -582,13 +590,14 @@ fn one_guild(hand: &mut ChildSpawnerCommands, house: &GuildHouse) {
     title(hand, &g.name, &g.tag, g.flag);
     motto(hand, &g.motto);
     fact(hand, "Leader", &g.leader);
-    fact(hand, "Members", &format!("{} of {}", g.members, reg.max_members));
+    fact(hand, "Level", &g.level.to_string());
+    fact(hand, "Members", &format!("{} of {}", g.members, g.max_members));
     fact(hand, "Joining", g.joining.words());
     grow(hand);
     if house.mine.is_some() {
         return;
     }
-    let full = g.members >= reg.max_members;
+    let full = g.members >= g.max_members;
     let ways = ways_in(g, &house.asks, full);
     if ways.is_empty() {
         let why = if full { "This guild is full." } else { "Only people it invites can join." };
@@ -614,7 +623,7 @@ fn terms(hand: &mut ChildSpawnerCommands, house: &GuildHouse, chits: i64) {
     let Some(reg) = &house.registry else { return };
     hand.spawn(glass::paper(Val::Percent(100.0))).with_children(|p| {
         p.spawn(glass::text("You will lead it, and choose how people join.", 14.0, glass::INK));
-        p.spawn(glass::text(format!("It holds up to {} people.", reg.max_members), 14.0, glass::INK));
+        p.spawn(glass::text(format!("It holds {} people at first, and more as it grows.", reg.max_members), 14.0, glass::INK));
     });
     grow(hand);
     let lacks = house.lacks(chits);
@@ -648,7 +657,7 @@ fn roll(main: &mut ChildSpawnerCommands, g: &View, house: &GuildHouse, me: &str)
         }
     }
     let online = g.members.iter().filter(|m| m.place != Place::Offline).count();
-    heading(main, &format!("Members, {online} of {} online", g.members.len()), None, None);
+    heading(main, &format!("Members, {} of {}, {online} online", g.members.len(), g.growth.max_members), None, None);
     let mut members: Vec<&Member> = g.members.iter().collect();
     members.sort_by_key(|m| (m.place == Place::Offline, m.rank));
     for m in members {
@@ -663,6 +672,9 @@ fn roll(main: &mut ChildSpawnerCommands, g: &View, house: &GuildHouse, me: &str)
             r.spawn(glass::text(m.username.clone(), 18.0, ink));
             r.spawn(glass::text(m.rank.title(), 14.0, glass::DIM));
             grow(r);
+            if m.renown > 0 {
+                r.spawn(glass::text(format!("{} renown", m.renown), 14.0, glass::TITLE));
+            }
             let (word, ink) = match m.place {
                 Place::Offline => ("offline", glass::DIM),
                 Place::Run => ("on a run", glass::TEXT),
@@ -689,6 +701,7 @@ fn affairs(hand: &mut ChildSpawnerCommands, g: &View, house: &GuildHouse, me: &s
     if let Some(m) = house.picked.as_ref().and_then(|w| g.members.iter().find(|m| m.username == *w && m.username != me)) {
         hand.spawn(glass::text(m.username.clone(), 20.0, glass::TITLE));
         fact(hand, "Rank", m.rank.title());
+        fact(hand, "Renown earned here", &m.renown.to_string());
         grow(hand);
         for (word, act) in over(g.rank, m) {
             weighty(hand, house, &g.id, &word, act);
@@ -696,6 +709,7 @@ fn affairs(hand: &mut ChildSpawnerCommands, g: &View, house: &GuildHouse, me: &s
         return;
     }
     title(hand, &g.name, &g.tag, g.flag);
+    standing(hand, &g.growth);
     if g.rank.may(Right::Flag) {
         hand.spawn((Button, Press::Page(Page::Flag), glass::row_chip(false))).with_child(glass::text("Change the flag", 14.0, glass::TEXT));
     }
@@ -731,6 +745,20 @@ fn affairs(hand: &mut ChildSpawnerCommands, g: &View, house: &GuildHouse, me: &s
     } else {
         weighty(hand, house, &g.id, "End the guild", Act::Disband);
     }
+}
+
+fn standing(hand: &mut ChildSpawnerCommands, g: &Growth) {
+    let (share, count) = match g.needs {
+        Some(needs) => (g.renown as f32 / needs.max(1) as f32, format!("{} of {needs} renown", g.renown)),
+        None => (1.0, "as high as it goes".into()),
+    };
+    fact(hand, &format!("Level {}", g.level), &count);
+    hand.spawn((
+        Node { width: Val::Percent(100.0), height: Val::Px(12.0), padding: UiRect::all(Val::Px(2.0)), flex_shrink: 0.0, ..default() },
+        BackgroundColor(glass::GLASS_DEEP),
+    ))
+    .with_child((Node { width: Val::Percent(share.min(1.0) * 100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(glass::TITLE)));
+    hand.spawn(glass::text("Beat floors and bosses and get home to earn it.", 14.0, glass::DIM));
 }
 
 /// Every choice there is, each shown as the whole flag it would make.
@@ -851,7 +879,7 @@ mod tests {
     use super::*;
 
     fn member(username: &str, rank: Rank) -> Member {
-        Member { username: username.into(), rank, place: Place::Town }
+        Member { username: username.into(), rank, renown: 0, place: Place::Town }
     }
 
     #[test]
@@ -875,6 +903,8 @@ mod tests {
             motto: String::new(),
             joining,
             members: 1,
+            max_members: 9,
+            level: 1,
             leader: "anna".into(),
         };
         let ask = |by: Option<&str>| vec![Pending { id: "g".into(), name: "Ash".into(), tag: "ASH".into(), invited_by: by.map(Into::into) }];
