@@ -994,10 +994,18 @@ impl DungeonInstance {
         // than two, which is what makes shoving feel like walking rather than a verb.
         // Along the dominant axis only: a diagonal nudge must not slide a block sideways
         // out from under the player's intent.
-        if let (Some((cx, cy)), Some((tx, ty))) = (cell_of(cur), cell_of(full)) {
-            if (tx, ty) != (cx, cy) && self.block_at(floor, tx, ty).is_some() {
+        // It is the hero's front that touches: a delve's hero is stopped by its width, so its
+        // middle never gets as far as the block.
+        let front = if self.def.delve && mag > 0.0 { meld_proto::delve::BODY_RADIUS } else { 0.0 };
+        let touch = if nx.abs() > ny.abs() {
+            Position { x: full.x + nx.signum() * front, y: full.y }
+        } else {
+            Position { x: full.x, y: full.y + ny.signum() * front }
+        };
+        if let (Some((cx, cy)), Some((tx, ty))) = (cell_of(cur), cell_of(touch)) {
+            if self.block_at(floor, tx, ty).is_some() {
                 let (dxc, dyc) = (tx as i32 - cx as i32, ty as i32 - cy as i32);
-                if dxc == 0 || dyc == 0 {
+                if dxc.abs() + dyc.abs() == 1 {
                     self.push_block(floor, tx, ty, dxc, dyc);
                 }
             }

@@ -22778,8 +22778,8 @@ mod delve_tests {
         let down = blue.1 - red.1;
         for (from, (x, y), far) in [((red.0, red.1 - 1), (0.0, 1.0), down), ((red.0 - 1, blue.1), (1.0, 0.0), blue.0 - red.0)] {
             stand_aside(&mut w, key, floor, |_| Some(from));
-            for _ in 0..far * 2 {
-                w.dungeons.get_mut(&key).unwrap().try_move("p1", x, y, 0.5);
+            for _ in 0..far * 10 {
+                w.dungeons.get_mut(&key).unwrap().try_move("p1", x, y, 0.1);
             }
         }
         assert!(!w.dungeon_snapshot("p1", key, floor, 0).payload.get().contains("dblock-"), "they are two still");
