@@ -39,10 +39,12 @@ bevy_embedded_assets = { version = "0.17", optional = true }
 # files at once and a low soft limit (256 on a GUI/launchd-launched macOS process)
 # makes loads fail with "Too many open files", silently dropping sprites + models.
 rlimit = "0.10"
-# Puts the invite for a player's agent on the clipboard. Bevy's own needs a feature that
-# rebuilds the engine.
-arboard = { version = "3.6", default-features = false }
 bevy_hanabi = { version = "0.20", default-features = false, features = ["3d"] }
+
+# Puts the invite for a player's agent on the clipboard. Bevy's own needs a feature that
+# rebuilds the engine. It does not build for Android.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3.6", default-features = false }
 
 [features]
 # Bake every game asset into the binary (via bevy_embedded_assets) instead of
