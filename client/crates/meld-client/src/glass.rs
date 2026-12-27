@@ -172,6 +172,9 @@ const STYLE_ART: [(&str, [&[u8]; 10]); STYLES.len()] = [
     pictures!("swamp"),
     pictures!("hollow_tree"),
     pictures!("bone_hive"),
+    pictures!("panopticon"),
+    pictures!("machine_works"),
+    pictures!("velvet_hall"),
 ];
 
 /// A small picture of a style's battle ring, or of its order wheel.

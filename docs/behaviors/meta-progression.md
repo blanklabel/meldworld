@@ -102,7 +102,7 @@ the wheel's icons (`meld_proto::styles`).
 - Each of the four is chosen apart, on the **Look** page of the player menu, and changes at once.
 - A look is an account unlock: earned once, never lost, and it gives no power. Each is named for a
   kind of delve floor (`meld_proto::looks`) and is earned there: by beating a boss on a floor built
-  that way, or, for the kinds no boss lives in (Buried Tomb, Ice Cave), by beating the floor, which
+  that way, or, for the kinds no boss lives in (Buried Tomb, Ice Cave, Machine Works, Velvet Hall), by beating the floor, which
   is meeting its goal and taking its way on.
 - The Look page lists looks not yet earned and says how to earn them. It is the one menu page that does.
 - The choice is kept on the account. The server refuses one that has not been earned.

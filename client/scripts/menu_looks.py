@@ -47,8 +47,9 @@ def band(px, at, rows, tones):
                 px[at + d][a], px[WIDE - 1 - at - d][a], px[a][at + d], px[a][WIDE - 1 - at - d] = c, low, c, low
 
 
-def corners(px, rows, tones):
-    """The top left corner's picture, turned into the other three."""
+def corners(px, rows, tones, upright=False):
+    """The top left corner's picture, turned into the other three. `upright` keeps it the right way
+    up at the bottom."""
     for cx in (0, 1):
         for cy in (0, 1):
             for y, row in enumerate(rows):
@@ -57,7 +58,7 @@ def corners(px, rows, tones):
                         c = tones[k]
                         if c != INK and cx and cy:
                             c = mix(c, (0, 0, 0), 0.20)
-                        px[WIDE - 1 - y if cy else y][WIDE - 1 - x if cx else x] = c
+                        px[WIDE - len(rows) + y if cy and upright else WIDE - 1 - y if cy else y][WIDE - 1 - x if cx else x] = c
 
 
 def plates(seed, count, size=TILE):
@@ -1110,6 +1111,341 @@ HIVE = {
 }
 
 
+MARBLE = [(44, 41, 39), (72, 67, 62), (122, 114, 102), (180, 172, 152), (236, 230, 208)]
+HALO = [(110, 78, 28), (168, 124, 44), (222, 176, 76), (250, 218, 130), (255, 248, 212)]
+
+
+def watch_frame():
+    def tone(x, y):
+        if x == 0 or y == 0:
+            return -0.42
+        away = math.hypot(x - 10, y - 10)
+        if abs(away - 6.5) < 0.6:
+            return 0.16
+        almond = 2.4 * (1 - ((x - 10) / 4.6) ** 2)
+        if abs(x - 10) < 5 and abs(abs(y - 10) - almond) < 0.6:
+            return 0.2
+        return 0.13 if away < 1.3 else 0.07 if x == 1 or y == 1 else 0.0
+    px = boards((42, 40, 38), (190, 172, 128), tone, 91)
+    for i, (tl, br) in enumerate([(INK, INK), (MARBLE[4], MARBLE[2]), *[(MARBLE[3], MARBLE[3])] * 6, (HALO[2], HALO[0]), (INK, INK), ((26, 24, 22), (76, 70, 62))]):
+        ring(px, i, tl, br)
+    band(px, 2, [
+        "mmmmmmmmmmmmmmmmmmmm",
+        "mssggggssmmssssssssm",
+        "sggwwwwggsmssssssssm",
+        "gwwwyIIwwgmggggggggm",
+        "sggwwwwggsmsgsggsgsm",
+        "sssggggsssssssssssss",
+    ], {"m": MARBLE[3], "s": MARBLE[2], "g": HALO[0], "w": HALO[4], "y": HALO[2], "I": INK})
+    corners(px, [
+        "....IIIII....",
+        "..IIgyyygII..",
+        ".IgyyIIIyygI.",
+        ".IyyIwwwIyyI.",
+        "IgyIwwwwwIygI",
+        "IyIwwgggwwIyI",
+        "IyIwwgIgwwIoI",
+        "IyIwwgggwwIoI",
+        "IgyIwwwwwIogI",
+        ".IyyIwwwIyoI.",
+        ".IgyyIIIyooI.",
+        "..IIgooogII..",
+        "....IIIII....",
+    ], {"I": INK, "o": HALO[1], "g": HALO[2], "y": HALO[3], "w": HALO[4]})
+    return px
+
+
+WATCH = {
+    "skins": skins(watch_frame, lambda: page((236, 230, 212), (196, 180, 138), (122, 96, 48), [0.6, 0.3, 0.18, 0.08], 92), MARBLE, HALO, (134, 104, 44), (42, 40, 38), (240, 232, 206), (110, 84, 38)),
+    "sample": lambda: sample((MARBLE[0], MARBLE[1]), HALO[1], HALO[4], MARBLE[3], lambda d, a: a % 8 == 0 or (d == 3 and a % 8 in (3, 4, 5))),
+    "icons": {
+        # A feather with an edge on it.
+        "attack": order((255, 87, 71), [
+            "eee.........",
+            "edded.......",
+            "eddddd......",
+            ".eddeddc....",
+            "..ddddedc...",
+            "..eddddddc..",
+            "...ddcdehc..",
+            "....ddcdhcc.",
+            ".....ccchgc.",
+            ".........ggf",
+            "..........gf",
+        ]),
+        # An eye with wings.
+        "skill": order((107, 158, 255), [
+            ".ee.......dd.",
+            ".ddd.eed.ddd.",
+            "edddeddddddcc",
+            ".eddwwwwwdcc.",
+            "edddwwaawddcb",
+            ".ecdwwaawdcc.",
+            "..edwwwwwdc..",
+            ".e.edddddc.c.",
+            ".....ccc.....",
+        ]),
+        # A chalice.
+        "item": order((97, 242, 133), [
+            "eeeeeddddc",
+            "ewaaaaaadc",
+            "ewddddddcb",
+            ".eddddddc.",
+            "..eddddc..",
+            "...eddc...",
+            "....dc....",
+            "....dc....",
+            "...eddc...",
+            "..eddccb..",
+        ]),
+        # A padlock.
+        "defend": order((184, 209, 242), [
+            "...eedd...",
+            "..ed..dc..",
+            "..e....c..",
+            "..e....c..",
+            "eeddddddcc",
+            "eddddddddb",
+            "edddaadddb",
+            "edddaadccb",
+            "eddddadccb",
+            ".ddccccbb.",
+        ]),
+        # A stolen key.
+        "flee": order((255, 184, 77), [
+            ".eeedd......",
+            "eeddddc.....",
+            "ed...ddddddd",
+            "ed...cdddddc",
+            "ddc.ccc.dc.d",
+            "dddcccb.c..c",
+            ".cccbb......",
+        ]),
+    },
+}
+
+
+IRON = [(28, 32, 36), (48, 55, 61), (78, 88, 96), (120, 132, 140), (176, 188, 194)]
+LAMP = [(18, 66, 78), (34, 112, 128), (74, 174, 188), (150, 228, 232), (230, 255, 255)]
+HAZARD = [(150, 98, 18), (232, 172, 38), (255, 216, 96)]
+
+
+def works_frame():
+    def tone(x, y):
+        if y == 0 or x == 0:
+            return -0.5
+        if (x in (2, 18)) and (y in (2, 18)):
+            return 0.34
+        if x in (3, 19) and y in (3, 19):
+            return -0.4
+        a, b = x % 5, y % 5
+        lean = a == b if (x // 5 + y // 5) % 2 else a == 4 - b
+        return 0.13 if lean and 1 <= a <= 3 and 4 < x < 16 else 0.06 if y == 1 or x == 1 else 0.0
+    px = boards((29, 33, 37), (124, 140, 150), tone, 101)
+    for i, (tl, br) in enumerate([(INK, INK), (IRON[4], IRON[1]), *[(IRON[1], IRON[1])] * 6, (IRON[3], IRON[0]), (INK, INK), ((16, 19, 22), (56, 64, 70))]):
+        ring(px, i, tl, br)
+    rows = ["i" * TILE] + ["".join("hyyyk"[(a + d) % 10] if (a + d) % 10 < 5 else "k" for a in range(TILE)) for d in range(4)] + ["s" * TILE]
+    band(px, 2, rows, {"i": IRON[2], "s": IRON[0], "y": HAZARD[1], "h": HAZARD[2], "k": (30, 28, 28)})
+    corners(px, [
+        "IIIIIIIIIIIII",
+        "IlllllllllliI",
+        "IliiiiiiiiisI",
+        "IliiIIIIIiisI",
+        "IliIllliiIisI",
+        "IliIlliisIisI",
+        "IliIIIIIIIisI",
+        "IliIliissIisI",
+        "IliIiisssIisI",
+        "IliiIIIIIiisI",
+        "IliiiiiiiiisI",
+        "IisssssssssdI",
+        "IIIIIIIIIIIII",
+    ], {"I": INK, "l": IRON[4], "i": IRON[3], "s": IRON[2], "d": IRON[1]})
+    return px
+
+
+WORKS = {
+    "skins": skins(works_frame, lambda: page((212, 218, 214), (150, 164, 164), (62, 78, 84), [0.6, 0.32, 0.18, 0.08], 102), IRON, LAMP, (34, 100, 116), (29, 33, 37), (214, 228, 226), (52, 78, 86)),
+    "sample": lambda: sample((IRON[0], IRON[1]), IRON[3], HAZARD[2], HAZARD[1], lambda d, a: a % 7 == 0),
+    "icons": {
+        # A spanner.
+        "attack": order((255, 87, 71), [
+            "ee.e........",
+            "ed.ed.......",
+            "edddd.......",
+            ".edddc......",
+            "..ddddc.....",
+            "....cddc....",
+            ".....cddc...",
+            "......cddcc.",
+            ".......cdddd",
+            "........dd.c",
+            "........cdc.",
+        ]),
+        # A cog.
+        "skill": order((107, 158, 255), [
+            "....eedd....",
+            ".ee.eddd.dc.",
+            ".eeedddddcc.",
+            "..eddaaddc..",
+            "eeddaaaaddcc",
+            "eddaawwaadcb",
+            "ddddaaaaccbb",
+            "..cddaaccb..",
+            ".ddccccccbb.",
+            ".dc.cccb.bb.",
+            "....ccbb....",
+        ]),
+        # An oil can.
+        "item": order((97, 242, 133), [
+            ".jjj.....ee.",
+            "..d.....ed..",
+            ".edd...ed...",
+            "eedddc.dc...",
+            "eddddcdc.dd.",
+            "ewddddc...dc",
+            "ewddddc...dc",
+            "edddddcdddc.",
+            "eddddccb....",
+            "ddddcccb....",
+        ]),
+        # A porthole.
+        "defend": order((184, 209, 242), [
+            "..eeeddd..",
+            ".eedbbdcc.",
+            "eedaaaadcc",
+            "edaawvaadc",
+            "ebawvaaabc",
+            "ebavaaaabb",
+            "edaaaaaacb",
+            "dddaaaaccb",
+            ".dccbbccb.",
+            "..ccbbbb..",
+        ]),
+        # An engine.
+        "flee": order((255, 184, 77), [
+            "eeee....dd..",
+            "edvdd...dd..",
+            "edvddddddddc",
+            "edddeddddddc",
+            "eddddddddddc",
+            "cccccccccccb",
+            ".aea.aea.aea",
+            ".aaa.aaa.aaa",
+        ]),
+    },
+}
+
+
+VELVET = [(48, 14, 26), (80, 22, 38), (120, 36, 54), (170, 66, 82), (216, 132, 142)]
+LACE = [(126, 84, 62), (180, 134, 98), (224, 186, 146), (246, 224, 196), (255, 250, 238)]
+
+
+def velvet_frame():
+    def tone(x, y):
+        fold = abs(abs(x - 10) + abs(y - 10) - 10)
+        if min(math.hypot(x - 10, y), math.hypot(x - 10, y - 20), math.hypot(x, y - 10), math.hypot(x - 20, y - 10)) < 1.5:
+            return 0.34
+        inside = abs(x - 10) + abs(y - 10) < 10
+        return -0.34 if fold < 0.6 else 0.1 if fold < 2.6 and (x + y < 20) == inside else 0.0
+    px = boards((50, 16, 28), (206, 110, 124), tone, 111)
+    for i, (tl, br) in enumerate([(INK, INK), (LACE[3], LACE[0]), *[(VELVET[1], VELVET[1])] * 6, (LACE[2], LACE[0]), (INK, INK), ((30, 8, 16), (88, 32, 48))]):
+        ring(px, i, tl, br)
+    band(px, 2, [
+        "cccccccccccccccccccc",
+        "wcwwccwwcwwcwwccwwcw",
+        "wc..ww..cwwc..ww..cw",
+        ".wc.cc.cw..wc.cc.cw.",
+        "..wwccww....wwccww..",
+        "....ww........ww....",
+    ], {"w": LACE[3], "c": LACE[2]})
+    corners(px, [
+        "IIIIIIIIIIIII",
+        "IggggggggggoI",
+        "IgvvvvvvvvvoI",
+        "IgvhhvvhhvvoI",
+        "IghwhhhhhhvoI",
+        "IghhhhhhhrvoI",
+        "IghhhhhhrrvoI",
+        "IgvhhhhrrvvoI",
+        "IgvvhhrrvvvoI",
+        "IgvvvhrvvvvoI",
+        "IgvvvvvvvvvoI",
+        "IoooooooooooI",
+        "IIIIIIIIIIIII",
+    ], {"I": INK, "g": LACE[3], "o": LACE[1], "v": VELVET[0], "h": (222, 74, 98), "r": (150, 36, 62), "w": (255, 206, 212)}, upright=True)
+    return px
+
+
+SALON = {
+    "skins": skins(velvet_frame, lambda: page((244, 226, 214), (214, 162, 156), (138, 56, 70), [0.62, 0.32, 0.18, 0.08], 112), VELVET, LACE, (158, 48, 78), (50, 16, 28), (250, 230, 218), (136, 52, 70)),
+    "sample": lambda: sample((VELVET[0], (92, 62, 62)), LACE[1], LACE[4], LACE[2], lambda d, a: (a + d) % 6 == 0 or (a - d) % 6 == 0),
+    "icons": {
+        # A rose, thorns and all.
+        "attack": order((255, 87, 71), [
+            ".eedd.......",
+            "eeddbdc.....",
+            "edbddbc.....",
+            "eddbbdcc....",
+            "dbddddcb....",
+            ".ccdccbm....",
+            "..ccbb.mn...",
+            ".....nn.mm..",
+            ".....on.nmm.",
+            ".........nm.",
+            "..........nm",
+        ]),
+        # A mask.
+        "skill": order((107, 158, 255), [
+            "e..........d",
+            "ee..eedd..dd",
+            "eedddwwddddc",
+            "edaaaddaaadc",
+            "edaaaddaaacb",
+            "eddaaddaaccb",
+            ".dddd..dccb.",
+            "..dd....cb..",
+        ]),
+        # A teapot.
+        "item": order((97, 242, 133), [
+            ".....ee.....",
+            "...eeddcc...",
+            "dd.edddddc..",
+            ".ddeddddddcc",
+            "..ddwddddc.c",
+            "..edwddddc.c",
+            "..edddddddc.",
+            "...eddddcb..",
+            "...ccccbb...",
+        ]),
+        # A cover for a dish.
+        "defend": order((184, 209, 242), [
+            ".....ee.....",
+            ".....dd.....",
+            "...eeeddd...",
+            "..eewdddcc..",
+            ".eewddddddc.",
+            ".ewdddddddc.",
+            "eedddddddccb",
+            "eddddddddccb",
+            "bbbbbbbbbbbb",
+            ".eeddddddcc.",
+        ]),
+        # A slipper.
+        "flee": order((255, 184, 77), [
+            "dd..........",
+            "edd.........",
+            "eddd........",
+            "cdddd.......",
+            "c.eddddd....",
+            "c..eddddddd.",
+            "c...ccdddddd",
+            "c.....cccccb",
+        ]),
+    },
+}
+
+
 LOOKS = {
     "drowned_temple": {
         "skins": DROWNED_SKINS,
@@ -1123,4 +1459,7 @@ LOOKS = {
     "swamp": MIRE,
     "hollow_tree": TREE,
     "bone_hive": HIVE,
+    "panopticon": WATCH,
+    "machine_works": WORKS,
+    "velvet_hall": SALON,
 }
