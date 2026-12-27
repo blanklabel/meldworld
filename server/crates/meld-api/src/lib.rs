@@ -23,6 +23,7 @@ use meld_proto::limits;
 use meld_proto::materials as mat;
 use uuid::Uuid;
 
+pub use guilds::ladder as guild_ladder;
 pub use tokens::{Dirty, Sessions, Tickets, WorldBoard};
 
 /// Shared HTTP state. Cheap to clone (pool handle + Arc stores).

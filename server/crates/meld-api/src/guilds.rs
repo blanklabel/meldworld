@@ -7,10 +7,21 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use meld_db::guild_stores::Limits;
 use meld_db::DbError;
-use meld_proto::guilds::{Act, Found, Move, Rank, Registry, Share, Stores};
+use meld_proto::guilds::{Act, Found, Ladder, Move, Rank, Registry, Share, Stores};
 use uuid::Uuid;
 
 use super::{authenticate, gear_view, ApiReject, ApiState};
+
+pub fn ladder(tune: &meld_balance::Guild) -> Ladder {
+    Ladder {
+        step: tune.level_step,
+        top: tune.max_level,
+        members: tune.max_members,
+        members_per_level: tune.members_per_level,
+        places: tune.storage_places,
+        places_per_level: tune.places_per_level,
+    }
+}
 
 fn reject(e: DbError) -> ApiReject {
     match e {
@@ -27,8 +38,8 @@ async fn caller(st: &ApiState, headers: &HeaderMap) -> Result<(Uuid, String), Ap
 
 pub(super) async fn registry(State(st): State<ApiState>, headers: HeaderMap) -> Result<Response, ApiReject> {
     authenticate(&st, &headers)?;
-    let guilds = st.db.list_guilds().await.map_err(reject)?;
     let tune = &st.balance.guild;
+    let guilds = st.db.list_guilds(&ladder(tune)).await.map_err(reject)?;
     Ok(Json(Registry { guilds, founding_cost: tune.founding_cost, max_members: tune.max_members }).into_response())
 }
 
@@ -51,7 +62,7 @@ pub(super) async fn act(
     Json(act): Json<Act>,
 ) -> Result<Response, ApiReject> {
     let (id, name) = caller(&st, &headers).await?;
-    let done = st.db.act_on_guild((id, &name), guild, &act, st.balance.guild.max_members).await.map_err(reject)?;
+    let done = st.db.act_on_guild((id, &name), guild, &act, &ladder(&st.balance.guild)).await.map_err(reject)?;
     for p in &done.touched {
         st.guild_dirty.mark(p);
     }
@@ -77,14 +88,14 @@ pub(super) async fn stores(
     Path(guild): Path<Uuid>,
 ) -> Result<Response, ApiReject> {
     let me = authenticate(&st, &headers)?;
-    let limits = Limits { places: st.balance.guild.storage_places, share: &|r| st.guild_share(r) };
+    let limits = Limits { ladder: ladder(&st.balance.guild), share: &|r| st.guild_share(r) };
     let held = st.db.guild_stores(me, guild, &limits).await.map_err(reject)?;
     let log = st.db.guild_ledger(me, guild, None).await.map_err(reject)?;
     Ok(Json(Stores {
         chits: held.chits,
         items: held.items,
         gear: held.gear.into_iter().map(|g| gear_view(&st, g)).collect(),
-        places: limits.places,
+        places: held.places,
         left: held.left,
         log,
     })
@@ -98,7 +109,7 @@ pub(super) async fn move_goods(
     Json(what): Json<Move>,
 ) -> Result<Response, ApiReject> {
     let (id, name) = caller(&st, &headers).await?;
-    let limits = Limits { places: st.balance.guild.storage_places, share: &|r| st.guild_share(r) };
+    let limits = Limits { ladder: ladder(&st.balance.guild), share: &|r| st.guild_share(r) };
     st.db.move_goods((id, &name), guild, &what, &limits).await.map_err(reject)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

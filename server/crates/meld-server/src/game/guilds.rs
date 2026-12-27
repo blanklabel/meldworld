@@ -98,6 +98,13 @@ impl GameState {
         }
     }
 
+    pub(super) fn earn_renown(&self, player_id: &str, fact: &HuntFact) {
+        let worth = renown_for(&self.balance.guild, fact);
+        if worth > 0 && self.sessions.get(player_id).is_some_and(|s| s.guild.is_some()) {
+            let _ = self.db_writes.send(DbWrite::Renown(player_id.to_string(), worth));
+        }
+    }
+
     fn guild_state(&self, player_id: &str) -> Option<Outgoing> {
         let s = self.sessions.get(player_id)?;
         let guild = s.guild.and_then(|id| self.guilds.get(&id)).and_then(|k| {
@@ -110,6 +117,7 @@ impl GameState {
                 flag: g.flag,
                 motto: g.motto.clone(),
                 joining: g.joining,
+                growth: meld_api::guild_ladder(&self.balance.guild).at(g.renown),
                 rank,
                 members: g
                     .members
@@ -117,6 +125,7 @@ impl GameState {
                     .map(|m| wg::Member {
                         username: m.username.clone(),
                         rank: m.rank,
+                        renown: m.renown,
                         place: self.place_of(&m.player_id.to_string()),
                     })
                     .collect(),
@@ -128,6 +137,17 @@ impl GameState {
             })
         });
         Some(out_msg(player_id, &wg::State { guild, asks: s.guild_asks.clone() }))
+    }
+}
+
+/// What a feat earns its guild.
+fn renown_for(tune: &meld_balance::Guild, fact: &HuntFact) -> i64 {
+    match fact {
+        HuntFact::FloorCleared { mark, .. } => tune.renown_per_floor * i64::from(mark.depth),
+        HuntFact::DelveExtracted(mark) => tune.renown_home_per_floor * i64::from(mark.depth),
+        HuntFact::Extracted(deepest) => tune.renown_home_per_100m * i64::from(deepest.max(&0) / 100),
+        HuntFact::DungeonCleared => tune.renown_boss,
+        HuntFact::Felled { .. } | HuntFact::Depth(_) => 0,
     }
 }
 
@@ -179,7 +199,7 @@ mod tests {
     }
 
     async fn does(g: &mut GameState, who: &Player, guild: Uuid, act: Act) {
-        for p in g.db.act_on_guild((who.id, who.name), guild, &act, 9).await.unwrap().touched {
+        for p in g.db.act_on_guild((who.id, who.name), guild, &act, &meld_api::guild_ladder(&g.balance.guild)).await.unwrap().touched {
             g.guild_dirty.mark(&p);
         }
         pass(g).await;
@@ -242,6 +262,51 @@ mod tests {
         does(&mut g, &anna, ash, Act::Disband).await;
         assert!(anna.told().unwrap()["guild"].is_null());
         assert!(g.guilds.is_empty());
+    }
+
+    #[test]
+    fn deeper_floors_and_getting_home_earn_more() {
+        let b = meld_balance::Balance::load_default().unwrap();
+        let mark = |depth| DelveMark { delve: "underfold".into(), depth, ticks: 0 };
+        let floor = |depth| renown_for(&b.guild, &HuntFact::FloorCleared { mark: mark(depth), escape: false });
+        assert!(floor(5) > floor(1) && floor(1) > 0);
+        assert_eq!(renown_for(&b.guild, &HuntFact::DelveExtracted(mark(0))), 0, "straight back out of the door");
+        assert!(renown_for(&b.guild, &HuntFact::DelveExtracted(mark(3))) > 0);
+        assert_eq!(renown_for(&b.guild, &HuntFact::Extracted(99)), 0);
+        assert!(renown_for(&b.guild, &HuntFact::Extracted(100)) > 0);
+    }
+
+    #[tokio::test]
+    async fn a_floor_beaten_is_told_to_the_whole_guild() {
+        let (mut g, _rx, _) = router(0).await;
+        let mut anna = arrive(&mut g, "anna").await;
+        let mut bert = arrive(&mut g, "bert").await;
+        let cleo = arrive(&mut g, "cleo").await;
+        let ash = g.db.found_guild((anna.id, "anna"), "Ash", "ASH", 0).await.unwrap().id;
+        g.guild_dirty.mark(&anna.id);
+        does(&mut g, &anna, ash, Act::Invite { username: "bert".into() }).await;
+        does(&mut g, &bert, ash, Act::Join).await;
+        let before = anna.told().unwrap()["guild"]["growth"].clone();
+        assert_eq!((&before["level"], &before["renown"]), (&json!(1), &json!(0)));
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        g.db_writes = tx;
+        let beaten = HuntFact::FloorCleared {
+            mark: DelveMark { delve: "underfold".into(), depth: 4, ticks: 0 },
+            escape: false,
+        };
+        for p in [&bert, &cleo] {
+            g.credit_feat(&p.id.to_string(), &beaten);
+        }
+        g.db_writes = mpsc::unbounded_channel().0;
+        run_db_writer(g.db.clone(), g.balance.clone(), g.guild_dirty.clone(), rx).await;
+        pass(&mut g).await;
+        let worth = 4 * g.balance.guild.renown_per_floor;
+        for p in [&mut anna, &mut bert] {
+            let s = p.told().unwrap();
+            assert_eq!(s["guild"]["growth"]["renown"], worth);
+            assert_eq!(s["guild"]["members"][1]["renown"], worth);
+        }
     }
 
     #[tokio::test]

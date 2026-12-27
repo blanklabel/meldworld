@@ -3,10 +3,12 @@
 
 use meld_db::{Db, DbError};
 use meld_proto::flags::{Flag, Part};
-use meld_proto::guilds::{Act, Joining, Rank};
+use meld_proto::guilds::{Act, Joining, Ladder, Rank};
 use uuid::Uuid;
 
 type Who = (Uuid, String);
+
+const LADDER: Ladder = Ladder { step: 9, top: 2, members: 2, members_per_level: 1, places: 3, places_per_level: 1 };
 
 async fn player(db: &Db, tag: &str) -> Who {
     let name = format!("{tag}_{}", &Uuid::new_v4().simple().to_string()[..8]);
@@ -43,7 +45,7 @@ async fn a_guild_is_kept_and_its_rules_hold_in_postgres() {
 
     let act = |p: &Who, a: Act| {
         let (db, p) = (db.clone(), p.clone());
-        async move { db.act_on_guild(by(&p), g, &a, 2).await }
+        async move { db.act_on_guild(by(&p), g, &a, &LADDER).await }
     };
     act(&bert, Act::Join).await.unwrap();
     act(&anna, Act::Invite { username: cleo.1.to_uppercase() }).await.unwrap();
@@ -63,7 +65,7 @@ async fn a_guild_is_kept_and_its_rules_hold_in_postgres() {
     let again = Db::connect(&url, 1).await.unwrap();
     let kept = again.guild(g).await.unwrap().unwrap();
     assert_eq!(kept.flag, flag);
-    assert!(again.list_guilds().await.unwrap().iter().all(|l| l.id != g.to_string() || l.flag == flag));
+    assert!(again.list_guilds(&LADDER).await.unwrap().iter().all(|l| l.id != g.to_string() || l.flag == flag));
     assert_eq!((kept.motto.as_str(), kept.joining, kept.asks.len()), ("Onward", Joining::Open, 1));
     let ranks: Vec<_> = kept.members.iter().map(|m| (m.username.as_str(), m.rank)).collect();
     assert_eq!(ranks, [(anna.1.as_str(), Rank::Leader), (bert.1.as_str(), Rank::Officer)]);

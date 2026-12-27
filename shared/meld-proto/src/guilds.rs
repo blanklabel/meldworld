@@ -121,6 +121,49 @@ impl Joining {
     }
 }
 
+/// How renown becomes levels, and what a level gives. The numbers are `[guild]` in the balance.
+#[derive(Debug, Clone, Copy)]
+pub struct Ladder {
+    /// Going from level `n` to the next takes `n` times this.
+    pub step: i64,
+    pub top: u32,
+    pub members: usize,
+    pub members_per_level: usize,
+    pub places: usize,
+    pub places_per_level: usize,
+}
+
+/// Where a guild stands on its [`Ladder`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Growth {
+    pub level: u32,
+    /// Renown earned since this level began.
+    pub renown: i64,
+    /// What the next level takes in all. Absent at the top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<i64>,
+    pub max_members: usize,
+    pub places: usize,
+}
+
+impl Ladder {
+    pub fn at(&self, renown: i64) -> Growth {
+        let (mut level, mut renown) = (1, renown.max(0));
+        while level < self.top && renown >= self.step * i64::from(level) {
+            renown -= self.step * i64::from(level);
+            level += 1;
+        }
+        let gained = level as usize - 1;
+        Growth {
+            level,
+            renown,
+            needs: (level < self.top).then(|| self.step * i64::from(level)),
+            max_members: self.members + self.members_per_level * gained,
+            places: self.places + self.places_per_level * gained,
+        }
+    }
+}
+
 /// `POST /v1/guilds`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Found {
@@ -160,6 +203,8 @@ pub struct Listing {
     pub motto: String,
     pub joining: Joining,
     pub members: usize,
+    pub max_members: usize,
+    pub level: u32,
     pub leader: String,
 }
 
@@ -167,6 +212,7 @@ pub struct Listing {
 pub struct Registry {
     pub guilds: Vec<Listing>,
     pub founding_cost: i64,
+    /// What a new guild holds.
     pub max_members: usize,
 }
 
@@ -258,6 +304,20 @@ mod tests {
             assert!(!is_valid_name(bad), "{bad}");
         }
         assert!(is_valid_tag("IRON") && !is_valid_tag("A") && !is_valid_tag("A B") && !is_valid_tag("TOOBIG"));
+    }
+
+    #[test]
+    fn each_level_takes_more_and_gives_more() {
+        let ladder = Ladder { step: 100, top: 3, members: 20, members_per_level: 5, places: 50, places_per_level: 10 };
+        let at = |renown| {
+            let g = ladder.at(renown);
+            (g.level, g.renown, g.needs, g.max_members, g.places)
+        };
+        assert_eq!(at(0), (1, 0, Some(100), 20, 50));
+        assert_eq!(at(99), (1, 99, Some(100), 20, 50));
+        assert_eq!(at(100), (2, 0, Some(200), 25, 60));
+        assert_eq!(at(299), (2, 199, Some(200), 25, 60));
+        assert_eq!(at(1000), (3, 700, None, 30, 70));
     }
 
     #[test]
