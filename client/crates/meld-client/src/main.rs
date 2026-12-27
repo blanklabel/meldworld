@@ -93,6 +93,7 @@ mod chat; // the chat box
 mod group; // the co-op group between dives: its card in town, invitations
 mod guild_house;
 mod guild_stores;
+mod guild_bounties;
 mod guild_flags;
 mod spectate;
 mod screens; // Join, co-op Lobby, Ended summary

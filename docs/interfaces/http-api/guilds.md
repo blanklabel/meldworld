@@ -11,6 +11,7 @@ A refusal is `409 conflict` with the reason in `error.message`, in words for the
 | GET | `/v1/guilds/:id/vault` | | what the guild holds, below; members only |
 | POST | `/v1/guilds/:id/vault` | a move, below | `204` |
 | GET | `/v1/guilds/:id/vault/ledger` | `?before=` a line's `id` | up to 50 lines, the newest first; members only |
+| POST | `/v1/guilds/:id/bounties` | a deal, below | `204` |
 
 An act is one object, told apart by `do`:
 
@@ -54,4 +55,18 @@ A move is `way` (`put` or `take`) and the goods, told apart by `what`:
 | `gear` | `id` |
 
 A line of the ledger is `id`, `who`, `way`, `kind` (`chits`, `gear` or an item's kind),
-`name` (a piece of gear only), `amount`, `chits_after` and `at` (milliseconds).
+`name` (a piece of gear only), `amount`, `chits_after`, `at` (milliseconds) and `bounty` (only when
+it moved for a bounty: the chits paid for bringing it, or 0 for chits set aside or given back).
+
+## Bounties
+
+A deal is one object, told apart by `do`:
+
+| `do` | With | Who |
+|---|---|---|
+| `post` | `kind` (a material), `amount`, `pay` (chits for each) | officer and up |
+| `bring` | `id`, `amount` | any member |
+| `end` | `id` | officer and up |
+
+Those standing are `bounties` on `guild.state`: `id`, `by`, `kind`, `amount`, `brought`, `pay` and
+`ends_at` (milliseconds). Everybody in the guild who is online is sent it after each deal.

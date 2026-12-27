@@ -161,6 +161,8 @@ pub struct Guild {
     pub officer_items_per_day: i64,
     pub member_chits_per_day: i64,
     pub member_items_per_day: i64,
+    pub bounties_at_once: usize,
+    pub bounty_days: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

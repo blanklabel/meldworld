@@ -1,9 +1,10 @@
 //! SOC-2: a guild's storage. The same story in memory and, where `MELD_DATABASE_URL` names one
 //! (see `qa/scripts/local_pg.sh`), in Postgres.
 
+use meld_db::guild_bounties::Terms;
 use meld_db::guild_stores::{Held, Limits};
 use meld_db::{Db, DbError, LootedGear};
-use meld_proto::guilds::{Act, Goods, Joining, Ladder, Move, Rank, Share, Way};
+use meld_proto::guilds::{Act, Bounty, Deal, Goods, Joining, Ladder, Move, Rank, Share, Way};
 use meld_proto::Insurance;
 use uuid::Uuid;
 
@@ -154,6 +155,131 @@ in_both! {
     a_guild_that_holds_something_cannot_end
     the_ledger_reads_back_in_pages
     two_hands_cannot_take_the_same_thing
+    a_bounty_pays_for_what_is_brought
+    a_bounty_is_no_way_round_a_days_share
+    a_bounty_gives_back_what_nobody_earned
+    a_bounty_is_refused_when_it_should_be
+    two_hands_cannot_fill_the_same_bounty
+}
+
+const TERMS: Terms = Terms { at_once: 2, days: 1 };
+const HERB: &str = "bloom_herb";
+
+impl Story {
+    /// Anna puts 200 chits in, Bert has 20 of the herb.
+    async fn with_a_purse(&self) {
+        self.moves(ANNA, Way::Put, chits(200)).await.unwrap();
+        self.db.bank_extraction(self.who[BERT].0, &[(HERB.into(), 20)], 0).await.unwrap();
+    }
+
+    async fn deal(&self, who: usize, what: Deal) -> Result<(), DbError> {
+        self.db.deal((self.who[who].0, &self.who[who].1), self.guild, &what, &LIMITS, &TERMS).await
+    }
+
+    async fn post(&self, who: usize, amount: i32, pay: i64) -> Result<Bounty, DbError> {
+        self.deal(who, Deal::Post { kind: HERB.into(), amount, pay }).await?;
+        Ok(self.up().await.pop().unwrap())
+    }
+
+    async fn brings(&self, who: usize, b: &Bounty, amount: i32) -> Result<(), DbError> {
+        self.deal(who, Deal::Bring { id: b.id.clone(), amount }).await
+    }
+
+    async fn up(&self) -> Vec<Bounty> {
+        self.db.guild_bounties(self.guild).await.unwrap()
+    }
+
+    async fn herbs(&self, items: Vec<(String, i32)>) -> i32 {
+        items.into_iter().find(|(k, _)| k == HERB).map_or(0, |(_, n)| n)
+    }
+}
+
+async fn a_bounty_pays_for_what_is_brought(s: Story) {
+    s.with_a_purse().await;
+    let b = s.post(ANNA, 15, 4).await.unwrap();
+    assert_eq!((b.brought, b.wanted(), s.held().await.chits), (0, 15, 140), "60 are set aside");
+    s.brings(BERT, &b, 5).await.unwrap();
+    assert_eq!((s.up().await[0].wanted(), s.own(BERT).await.0, s.held().await.chits), (10, 220, 140));
+    s.brings(BERT, &b, 10).await.unwrap();
+    assert!(s.up().await.is_empty(), "it is filled");
+    assert_eq!((s.own(BERT).await.0, s.held().await.chits), (260, 140));
+    assert_eq!(s.herbs(s.held().await.items).await, 15);
+    assert_eq!(s.herbs(s.db.get_vault(s.who[BERT].0).await.unwrap().1).await, 5);
+    assert_eq!(why(s.brings(BERT, &b, 1).await), "That bounty is over.");
+    let log = s.db.guild_ledger(s.who[BERT].0, s.guild, None).await.unwrap();
+    let said: Vec<_> = log.iter().map(|e| (e.way, e.kind.as_str(), e.amount, e.bounty, e.chits_after)).collect();
+    assert_eq!(
+        said,
+        [
+            (Way::Put, HERB, 10, Some(40), 140),
+            (Way::Put, HERB, 5, Some(20), 140),
+            (Way::Take, "chits", 60, Some(0), 140),
+            (Way::Put, "chits", 200, None, 200),
+        ]
+    );
+}
+
+async fn a_bounty_is_no_way_round_a_days_share(s: Story) {
+    s.with_a_purse().await;
+    assert_eq!(why(s.post(BERT, 1, 1).await), "Only officers can post bounties.");
+    s.rank(BERT, Rank::Officer).await;
+    assert_eq!(why(s.post(BERT, 10, 11).await), "Your rank can use 100 more chits today.");
+    let b = s.post(BERT, 10, 9).await.unwrap();
+    assert_eq!(why(s.moves(BERT, Way::Take, chits(11)).await), "Your rank can take 10 more chits today.");
+    s.brings(BERT, &b, 10).await.unwrap();
+    assert_eq!(why(s.post(BERT, 1, 11).await), "Your rank can use 10 more chits today.");
+}
+
+async fn a_bounty_gives_back_what_nobody_earned(s: Story) {
+    s.with_a_purse().await;
+    let before = s.everything().await.0;
+    let b = s.post(ANNA, 10, 5).await.unwrap();
+    s.brings(BERT, &b, 4).await.unwrap();
+    assert_eq!(why(s.deal(BERT, Deal::End { id: b.id.clone() }).await), "Only officers can end bounties.");
+    s.moves(ANNA, Way::Take, chits(150)).await.unwrap();
+    s.deal(ANNA, Deal::End { id: b.id.clone() }).await.unwrap();
+    assert_eq!((s.held().await.chits, s.everything().await.0), (30, before));
+
+    let b = s.post(ANNA, 3, 10).await.unwrap();
+    let now = chrono::Utc::now();
+    s.db.settle_bounties(s.guild, now).await.unwrap();
+    assert_eq!((s.up().await, s.held().await.chits), (vec![b], 0));
+    s.db.settle_bounties(s.guild, now + chrono::Duration::days(2)).await.unwrap();
+    s.db.settle_bounties(s.guild, now + chrono::Duration::days(2)).await.unwrap();
+    assert!(s.up().await.is_empty());
+    assert_eq!((s.held().await.chits, s.everything().await.0), (30, before), "given back once");
+}
+
+async fn a_bounty_is_refused_when_it_should_be(s: Story) {
+    s.with_a_purse().await;
+    let asks = |kind: &str, amount, pay| Deal::Post { kind: kind.into(), amount, pay };
+    assert_eq!(why(s.deal(ANNA, asks("gear", 1, 1)).await), "Nobody could bring that.");
+    for (amount, pay) in [(0, 1), (-5, 1), (1, 0), (1, -9), (i32::MAX, i64::MAX)] {
+        assert_eq!(why(s.deal(ANNA, asks(HERB, amount, pay)).await), "Choose how many, and what each is worth.");
+    }
+    assert_eq!(why(s.post(ANNA, 201, 1).await), "There is not that much in the guild's storage.");
+    assert_eq!(why(s.deal(CLEO, asks(HERB, 1, 1)).await), "You are not in that guild.");
+    let b = s.post(ANNA, 30, 1).await.unwrap();
+    for amount in [0, -1, 31] {
+        assert_eq!(why(s.brings(BERT, &b, amount).await), "30 more are wanted.");
+    }
+    assert_eq!(why(s.brings(BERT, &b, 21).await), "You have not got that many.");
+    assert_eq!(why(s.brings(CLEO, &b, 1).await), "You are not in that guild.");
+    s.post(ANNA, 1, 1).await.unwrap();
+    assert_eq!(why(s.post(ANNA, 1, 1).await), "A guild can have 2 bounties up. End one first.");
+
+    s.moves(ANNA, Way::Take, chits(169)).await.unwrap();
+    let ends = s.db.act_on_guild((s.who[ANNA].0, &s.who[ANNA].1), s.guild, &Act::Disband, &LADDER).await;
+    assert_eq!(why(ends), "End the guild's bounties first.");
+}
+
+async fn two_hands_cannot_fill_the_same_bounty(s: Story) {
+    s.with_a_purse().await;
+    let before = s.everything().await.0;
+    let b = s.post(ANNA, 10, 5).await.unwrap();
+    let (one, two) = tokio::join!(s.brings(BERT, &b, 10), s.brings(BERT, &b, 10));
+    assert_eq!([one, two].iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!((s.own(BERT).await.0, s.everything().await.0), (250, before));
 }
 
 async fn what_goes_in_comes_out_and_nothing_is_made(s: Story) {
