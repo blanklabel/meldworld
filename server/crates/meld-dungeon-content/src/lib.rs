@@ -739,7 +739,8 @@ mod drawn_delve_tests {
             assert_eq!(b[n - 1], base.floor_biome(at[n - 1]), "the last floor stays last");
             for (depth, (&f, &was)) in here.iter().zip(&at).enumerate() {
                 for level in d.floor_span(f) {
-                    assert_eq!(d.grids[level].levels, base.grids[was].levels, "levels belong to the depth");
+                    let of = |g: &Grid| (g.levels, g.attack_percent, g.health_percent);
+                    assert_eq!(of(&d.grids[level]), of(&base.grids[was]), "how strong it is belongs to the depth");
                 }
                 let last = d.last_level(f);
                 assert!((f..last).all(|l| !d.grids[l].goals.any()), "seed {seed}: a goal above the last level");

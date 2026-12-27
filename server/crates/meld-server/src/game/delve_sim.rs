@@ -117,6 +117,7 @@ struct Cell {
     /// `section.key` → the value to play it at instead.
     set: BTreeMap<String, String>,
     /// Levers in the delve's own file: `xp_percent@3`, `attack@9` (`attack_percent`),
+    /// `health@2` (`health_percent`),
     /// `levels_lo@2`, `chests@1`, `spawn@4` (each group's count times this), each by depth,
     /// or `@*` for all. `boss_hp@rustfang`, `boss_attack@` and
     /// `boss_armor@` are by boss.
@@ -269,6 +270,7 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
                     def.grids[g].xp_percent = Some((was * by).round() as u32);
                 }
                 "attack" => def.grids[g].attack_percent = Some(*by as u32),
+                "health" => def.grids[g].health_percent = Some(*by as u32),
                 "levels_lo" => def.grids[g].levels = def.grids[g].levels.map(|[_, hi]| [*by as u32, hi]),
                 "levels_hi" => def.grids[g].levels = def.grids[g].levels.map(|[lo, _]| [lo, *by as u32]),
                 "levels_add" => {
@@ -1920,6 +1922,20 @@ fn playing_the_turn_bar_beats_ignoring_it() {
     };
     let (played, ignored) = (beaten(true), beaten(false));
     assert!(played > ignored, "{played:.2} of three floors' packs, against {ignored:.2} ignoring it");
+}
+
+/// DG-93: creature health outgrows an ungeared party between these two floors.
+#[test]
+fn a_fight_on_the_second_floor_does_not_drag() {
+    let typical = |drop: &str, level: i32| {
+        let cell = Cell { runs: 8, fights: Some(6), ..party_at(drop, level) };
+        let mut secs: Vec<f64> = played(&cell).iter().flat_map(|r| r.fights.iter().map(|f| f.1)).collect();
+        secs.sort_by(f64::total_cmp);
+        secs[secs.len() / 2]
+    };
+    let (first, second) = (typical("d1", 5), typical("d2", 12));
+    println!("{first:.0}s then {second:.0}s");
+    assert!(second < 2.4 * first, "{first:.0}s a fight on the first floor, {second:.0}s on the second");
 }
 
 /// AD-8 / DG-11: a player's first, ungeared runs are the hardest. Deeper is harder for a

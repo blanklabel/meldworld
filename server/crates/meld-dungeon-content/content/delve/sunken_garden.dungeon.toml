@@ -143,6 +143,8 @@ grid = """
 
 [[floor]]
 levels = [10, 14]
+attack_percent = 115
+health_percent = 60
 chests = 1
 nodes = 1
 traps = 2
@@ -165,6 +167,8 @@ grid = """
 
 [[floor]]
 levels = [14, 17]
+attack_percent = 125
+health_percent = 50
 chests = 2
 nodes = 2
 traps = 4
@@ -211,6 +215,8 @@ grid = """
 
 [[floor]]
 levels = [17, 20]
+attack_percent = 125
+health_percent = 50
 chests = 2
 nodes = 2
 traps = 5

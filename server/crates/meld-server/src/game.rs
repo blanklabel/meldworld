@@ -6628,11 +6628,12 @@ impl WorldActor {
                 .collect();
         }
         meld_world::stand_together(&mut enemies);
-        let attack_percent = self.dungeons.get(&key).and_then(|d| d.def().grids.get(floor)?.attack_percent);
-        if let Some(pct) = attack_percent {
-            for m in &mut enemies {
-                m.atk = (i64::from(m.atk) * i64::from(pct) / 100).max(1) as i32;
-            }
+        let grid = self.dungeons.get(&key).and_then(|d| d.def().grids.get(floor));
+        let of = |stat: i32, pct: Option<u32>| (i64::from(stat) * i64::from(pct.unwrap_or(100)) / 100).max(1) as i32;
+        for m in &mut enemies {
+            m.atk = of(m.atk, grid.and_then(|g| g.attack_percent));
+            m.max_hp = of(m.max_hp, grid.and_then(|g| g.health_percent));
+            m.hp = m.max_hp;
         }
         let (Some(d), Some(met)) = (delve, in_delve) else {
             return (enemies, None);
