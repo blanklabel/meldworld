@@ -952,7 +952,8 @@ pub struct Resolution {
     /// the client wants one effect to play; a mixed-element ability would need this to
     /// become a list before it could be drawn honestly.
     pub damage_type: Option<DamageType>,
-    /// The hero ability this was, by its registry key. For a Psyker, only the turn it is cast.
+    /// The ability this was, by its key: a hero's in the registry, or a creature's own. For a
+    /// Psyker, only the turn it is cast.
     pub ability: Option<String>,
     pub effects: Vec<ResolvedEffect>,
 }
@@ -5699,7 +5700,7 @@ impl Battle {
             }
         }
         self.reset_gauge(actor_i);
-        Resolution { ability: None, damage_type: None,
+        Resolution { ability: Some(ability.ability_kind.clone()), damage_type: None,
             action_id: None,
             actor_id: self.fighters[actor_i].combatant_id.clone(),
             action: BattleActionKind::Skill,
@@ -11543,6 +11544,7 @@ mod tests {
         assert_eq!(res.action, BattleActionKind::Skill);
         assert!(res.auto);
         assert_eq!(res.callout_text.as_deref(), Some("Test Blast!"));
+        assert_eq!(res.ability.as_deref(), Some("test_blast"));
         assert!(res
             .effects
             .iter()

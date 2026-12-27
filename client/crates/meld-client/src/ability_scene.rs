@@ -159,8 +159,116 @@ pub(crate) const ROWS: &[Row] = &[
     row("terras_gift", Light, 6, [1.0, 1.6, 0.7]),
 ];
 
+/// The bosses' own. They stay round whoever they hit: a boss takes the screen for its special
+/// move ([`crate::boss_scene`]) and not for its turns.
+const BOSS_ROWS: &[Row] = &[
+    row("gloom_bite", Hunt, 2, [0.8, 0.4, 1.5]),
+    row("dusk_howl", Ripple, 2, [0.5, 0.5, 1.5]),
+    row("umbral_pounce", Hunt, 4, [1.0, 0.3, 1.6]),
+    row("gloom_bay", Ripple, 4, [0.6, 0.4, 1.6]),
+    row("umbral_pack", Hunt, 5, [0.9, 0.2, 1.5]),
+    row("hunted_howl", Pulse, 3, [1.5, 0.3, 0.7]),
+    row("last_light_devoured", Dark, 4, [1.2, 0.5, 1.4]),
+    row("rust_gnash", Hunt, 3, [1.6, 0.7, 0.25]),
+    row("spark_coil", Rift, 2, [0.5, 1.3, 1.8]),
+    row("overdrive_maul", Impact, 5, [1.7, 0.8, 0.3]),
+    row("scrapstorm", Shatter, 18, [1.5, 0.8, 0.4]),
+    row("corrosion_bloom", Bloom, 9, [0.7, 1.4, 0.4]),
+    row("exposed_coil", Rift, 4, [0.4, 1.2, 1.7]),
+    row("meltdown", Flame, 5, [1.8, 0.55, 0.15]),
+    row("discordant_note", Mind, 1, [1.6, 0.6, 1.4]),
+    row("mournful_hymn", Light, 3, [1.3, 1.0, 1.5]),
+    row("choir_of_the_lost", Ripple, 5, [1.2, 0.6, 1.6]),
+    row("requiem_unending", Ghost, 4, [1.3, 0.5, 1.4]),
+    row("dirge_for_the_living", Dark, 3, [0.7, 0.5, 1.4]),
+    row("final_verse", Light, 7, [1.7, 0.7, 1.4]),
+    row("cinder_lash", Slash, 1, [1.8, 0.6, 0.15]),
+    row("kindled_shell", Ward, 5, [1.7, 0.75, 0.25]),
+    row("pyre_eruption", Flame, 5, [1.8, 0.45, 0.1]),
+    row("banked_coals", Forge, 2, [1.7, 0.4, 0.1]),
+    row("second_kindling", Flame, 3, [1.8, 1.0, 0.3]),
+    row("tomb_claw", Slash, 3, [0.7, 1.0, 0.9]),
+    row("grave_siphon", Pulse, 4, [0.5, 1.3, 0.8]),
+    row("epitaph_of_ruin", Well, 5, [0.6, 1.3, 0.9]),
+    row("grave_pall", Ghost, 4, [0.6, 1.0, 1.0]),
+    row("mausoleum_collapse", Impact, 5, [1.1, 1.0, 0.8]),
+    row("open_graves", Dark, 5, [0.5, 1.2, 0.8]),
+    row("last_interment", Shatter, 9, [1.1, 1.0, 0.7]),
+    row("hollow_gaze", Mind, 2, [1.3, 1.0, 0.4]),
+    row("last_rites", Light, 2, [1.5, 1.2, 0.5]),
+    row("sermon_of_silence", Ripple, 3, [1.1, 1.1, 1.3]),
+    row("excommunication", Dark, 4, [1.7, 0.9, 0.3]),
+    row("penitence", Pulse, 2, [1.5, 0.8, 0.4]),
+    row("benediction_of_ash", Shatter, 18, [1.2, 1.1, 0.9]),
+    row("crush_bite", Hunt, 4, [1.2, 1.3, 1.5]),
+    row("chain_lash", Rift, 1, [0.5, 1.2, 1.7]),
+    row("magnetic_surge", Well, 3, [0.5, 0.9, 1.7]),
+    row("ironmaw_rampage", Rift, 5, [0.4, 1.1, 1.8]),
+    row("scrap_avalanche", Shatter, 14, [1.1, 1.1, 1.2]),
+    row("overclock", Time, 8, [0.5, 1.4, 1.7]),
+    row("core_breach", Flame, 5, [0.6, 1.2, 1.8]),
+    row("tremor_step", Impact, 3, [1.1, 1.0, 0.8]),
+    row("sorrow_wail", Ripple, 3, [0.6, 1.0, 1.5]),
+    row("crushing_grief", Well, 2, [0.5, 0.8, 1.4]),
+    row("collapsing_sorrow", Shatter, 9, [0.8, 0.9, 1.2]),
+    row("flood_of_years", Swell, 5, [0.5, 1.1, 1.5]),
+    row("cracked_shell_weeps", Frost, 1, [0.6, 1.0, 1.5]),
+    row("the_last_tear", Impact, 5, [0.6, 1.0, 1.6]),
+    row("silt_claw", Slash, 3, [0.8, 1.1, 0.4]),
+    row("rot_claw", Hunt, 3, [0.9, 1.3, 0.3]),
+    row("drowning_grip", Roots, 3, [0.4, 1.1, 1.0]),
+    row("bog_miasma", Bloom, 7, [0.8, 1.4, 0.3]),
+    row("depths_reclaim", Swell, 5, [0.6, 1.3, 0.5]),
+    row("drowning_procession", Ghost, 4, [0.5, 1.2, 1.2]),
+    row("undertow", Well, 4, [0.4, 1.0, 1.1]),
+    row("swallowed_by_the_mire", Dark, 5, [0.6, 1.1, 0.4]),
+    row("ash_maw", Hunt, 3, [1.7, 0.6, 0.25]),
+    row("cinder_wave", Flame, 3, [1.7, 0.7, 0.25]),
+    row("infernal_maw", Hunt, 5, [1.8, 0.3, 0.1]),
+    row("ashfall_apocalypse", Shatter, 22, [1.5, 0.6, 0.35]),
+    row("molten_scales", Forge, 3, [1.8, 0.7, 0.2]),
+    row("last_breath_of_ash", Flame, 5, [1.5, 0.4, 0.3]),
+    row("thorn_hand", Slash, 4, [0.9, 1.3, 0.5]),
+    row("bramble_bind", Roots, 5, [0.7, 1.1, 0.4]),
+    row("courtly_glamour", Mind, 3, [1.6, 0.6, 1.2]),
+    row("briar_court", Roots, 9, [0.6, 1.2, 0.4]),
+    row("barrow_tithe", Pulse, 5, [1.0, 1.3, 0.5]),
+    row("thorns_of_the_deep_wood", Roots, 12, [0.8, 1.0, 0.3]),
+    row("the_court_rises", Light, 6, [1.0, 1.5, 0.7]),
+    row("winter_comes_to_court", Frost, 1, [0.7, 1.2, 1.6]),
+    row("piston_fist", Impact, 3, [1.7, 0.75, 0.25]),
+    row("third_rail", Rift, 3, [0.4, 1.3, 1.8]),
+    row("brimstone_vent", Flame, 3, [1.8, 0.5, 0.12]),
+    row("midnight_express", Ripple, 4, [1.7, 1.1, 0.5]),
+    row("overpressure", Flame, 1, [0.6, 1.2, 1.7]),
+    row("runaway_engine", Impact, 5, [0.4, 1.2, 1.8]),
+    row("end_of_the_line", Flame, 5, [1.8, 0.35, 0.10]),
+    row("pale_hand", Ghost, 2, [0.8, 1.1, 1.0]),
+    row("grave_bloom", Bloom, 5, [0.9, 1.4, 0.3]),
+    row("spore_fall", Bloom, 9, [1.1, 1.4, 0.4]),
+    row("the_dead_feed_her", Dark, 3, [0.6, 1.4, 0.5]),
+    row("root_and_rise", Roots, 5, [0.8, 1.0, 0.3]),
+    row("the_cradle_opens", Bloom, 12, [0.7, 1.6, 0.5]),
+    row("nothing_stays_buried", Roots, 12, [0.6, 1.1, 0.7]),
+    row("carving_hand", Slash, 2, [1.7, 1.2, 0.4]),
+    row("the_deep_cup", Swell, 2, [1.4, 0.25, 0.5]),
+    row("eight_cups", Swell, 5, [1.6, 0.3, 0.4]),
+    row("another_course", Slash, 3, [1.7, 0.5, 0.3]),
+    row("velvet_rope", Roots, 3, [1.5, 0.15, 0.35]),
+    row("the_whole_feast", Hunt, 5, [1.7, 0.9, 0.3]),
+    row("the_bill_comes_due", Flame, 2, [1.8, 0.9, 0.3]),
+    row("broken_ring", Ripple, 2, [1.7, 1.3, 0.5]),
+    row("borrowed_hour", Time, 6, [0.8, 1.4, 1.5]),
+    row("weeping_light", Light, 5, [1.0, 1.5, 1.6]),
+    row("the_hour_repeats", Time, 12, [0.7, 1.3, 1.6]),
+    row("unmade_moment", Shatter, 14, [0.7, 0.9, 1.4]),
+    row("chains_of_the_first_shift", Dark, 4, [0.6, 1.1, 1.3]),
+    row("the_ground_forgets", Impact, 4, [1.3, 1.1, 0.8]),
+    row("the_still_point", Well, 5, [0.9, 1.6, 1.7]),
+];
+
 fn row_of(key: &str) -> Option<&'static Row> {
-    ROWS.iter().find(|r| r.key == key)
+    ROWS.iter().chain(BOSS_ROWS).find(|r| r.key == key)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -322,6 +430,17 @@ fn aimed(def: &SkillDef, actor: &str, touched: &[String], battle: &BattleData) -
     if on.is_empty() { vec![actor.to_string()] } else { on }
 }
 
+/// Each body a boss's ability touched, once.
+fn hit_by(actor: &str, touched: &[String]) -> Vec<String> {
+    let mut on: Vec<String> = vec![];
+    for id in touched.iter().filter(|id| *id != actor) {
+        if !on.contains(id) {
+            on.push(id.clone());
+        }
+    }
+    if on.is_empty() { vec![actor.to_string()] } else { on }
+}
+
 #[derive(ShaderType, Clone, Copy, Default, PartialEq, Debug)]
 struct CallView {
     head: Vec4,
@@ -386,7 +505,7 @@ pub(crate) fn drive_ability_scene(
     mut fx: ResMut<BattleFx>,
     mut looks: ResMut<Looks>,
     mut cam: Query<(Entity, &Camera, Option<&mut AbilityScene>), With<Camera3d>>,
-    bodies: Query<(Entity, &crate::battle::SpriteQuad)>,
+    bodies: Query<(Entity, &crate::battle::SpriteQuad, Option<&crate::stature::ArtSpan>)>,
     places: TransformHelper,
 ) {
     let boss = words.moment().is_some();
@@ -395,8 +514,11 @@ pub(crate) fn drive_ability_scene(
     }
     if !fx.called.is_empty() {
         for c in std::mem::take(&mut fx.called) {
-            let (Some(row), Some(def)) = (row_of(&c.ability), skill(&c.ability)) else { continue };
-            let on = aimed(def, &c.actor, &c.touched, &battle);
+            let Some(row) = row_of(&c.ability) else { continue };
+            let on = match skill(&c.ability) {
+                Some(def) => aimed(def, &c.actor, &c.touched, &battle),
+                None => hit_by(&c.actor, &c.touched),
+            };
             let ours = battle.your_ids.contains(&c.actor);
             looks.call(row, c.actor, on, ours, boss);
         }
@@ -415,12 +537,11 @@ pub(crate) fn drive_ability_scene(
     let Ok(cam_tf) = places.compute_global_transform(cam_entity) else { return };
     // Share of the picture, and half a body's height in picture heights.
     let spot = |id: &str| {
-        let gt = places.compute_global_transform(bodies.iter().find(|(_, s)| s.id == id)?.0).ok()?;
-        let at = |y: f32| {
-            let half = crate::hd2d::SPRITE_QUAD_HEIGHT * 0.5;
-            camera.world_to_viewport(&cam_tf, gt.transform_point(Vec3::new(0.0, y * half, 0.0))).ok()
-        };
-        let (top, foot) = (at(0.5)?, at(-0.5)?);
+        let (body, _, span) = bodies.iter().find(|(_, s, _)| s.id == id)?;
+        let gt = places.compute_global_transform(body).ok()?;
+        let at = |y: f32| camera.world_to_viewport(&cam_tf, gt.transform_point(Vec3::Y * y)).ok();
+        let (head, feet) = span.copied().unwrap_or_default().ends();
+        let (top, foot) = (at(head)?, at(feet)?);
         Some(((top + foot) * 0.5 / size, (foot.y - top.y).abs() * 0.5 / size.y))
     };
     let mut scene = AbilityScene { frame: Vec4::new(size.x / size.y, LEAST_LIGHT, 0.0, 0.0), ..default() };
@@ -632,6 +753,25 @@ mod tests {
                 SKILLS.iter().filter(|d| d.class == class).map(|d| row_of(d.key).unwrap().motif).collect();
             assert!(kinds.len() >= 3, "{class} does only {kinds:?}");
         }
+    }
+
+    #[test]
+    fn every_boss_ability_has_a_look_and_stays_round_whoever_it_hit() {
+        let mut had = 0;
+        // The All-Father's come with his own fight.
+        for boss in meld_proto::bosses::keys().filter(|b| *b != "allfather") {
+            let mut kinds = HashSet::new();
+            for key in crate::boss_moves::tests::abilities_of(boss) {
+                let row = row_of(&key).unwrap_or_else(|| panic!("{boss}'s {key} has no look"));
+                assert!(kinds.insert((row.motif, row.count)), "{key} looks like another of {boss}'s");
+                assert_eq!(Looks::default().call(row, "m1".into(), vec!["h1".into()], false, false), Size::Near);
+                had += 1;
+            }
+        }
+        assert_eq!(had, BOSS_ROWS.len());
+        let on = |ids: &[&str]| hit_by("m1", &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>());
+        assert_eq!(on(&["h1", "h2", "h1", "m1"]), ["h1", "h2"]);
+        assert_eq!(on(&["m1"]), ["m1"]);
     }
 
     #[test]

@@ -83,7 +83,12 @@ changes no rule and delays no turn.
 - **An ability with no animation borrows one.** An upgrade plays the ability it replaces. Any other
   blow plays the basic attack, and any other help plays the first help its class has art for, or
   nothing if it has none: a body never swings to heal.
-- `MELD_BATTLE=1 MELD_ABILITY=<key>`, `<key>@<seconds>` or `all` shows them.
+- **A boss plays its own animation for each ability** (`boss_moves`), and its plain attack for the
+  rest. Every ability of a named boss has a look too, which stays round whoever it hit.
+- **No body is hidden behind the turn bar.** The camera steps back until the tallest thing a creature
+  does is below it, and the party stays where it was on the screen (`stature::make_room`).
+- `MELD_BATTLE=1 MELD_ABILITY=<key>`, `<key>@<seconds>` or `all` shows them. `MELD_BOSS=termina
+  MELD_ABILITY=third_rail` shows a boss's.
   `MELD_FEEL="ability_scene=0.5"` draws half of each, and 0 none.
 
 ### Turn timeout

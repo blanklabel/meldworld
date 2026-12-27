@@ -2217,7 +2217,7 @@ pub(crate) fn sync_overworld_sprites(
                     } else {
                         Color::srgb(1.25, 1.12, 1.06) // looming, faintly warm
                     };
-                    spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint);
+                    spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint, crate::stature::span_of(boss_key));
                     continue;
                 }
                 // An ordinary creature with an installed sprite set renders the way a
@@ -2239,7 +2239,7 @@ pub(crate) fn sync_overworld_sprites(
                         Color::srgb(1.2, 1.15, 1.1)
                     };
                     let tint = one.dye(tint);
-                    spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint);
+                    spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint, default());
                     continue;
                 }
                 // Pick the creature's billboard by normalized kind (shared with the
@@ -2619,6 +2619,7 @@ pub(crate) fn spawn_boss_char(
     frames: &hd2d::CharacterFrames,
     scale: f32,
     tint: Color,
+    span: crate::stature::ArtSpan,
 ) {
     let mat = mats.add(hd2d::sprite_material(tint, frames.idle[0].clone()));
     let root = world_pos(e.x, e.y, 0.0);
@@ -2635,7 +2636,7 @@ pub(crate) fn spawn_boss_char(
                 MeshMaterial3d(mat),
                 // Grounded through the one helper: `sprite_y` scales WITH the quad, not by
                 // it. See `hd2d::grounded_sprite_y` — the flying-boar bug lived on this line.
-                Transform::from_xyz(0.0, hd2d::grounded_sprite_y(scale), 0.0)
+                Transform::from_xyz(0.0, span.centre(scale * hd2d::SPRITE_QUAD_HEIGHT), 0.0)
                     .with_scale(Vec3::splat(scale)),
                 hd2d::Billboard,
             ));

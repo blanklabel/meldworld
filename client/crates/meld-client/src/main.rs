@@ -41,9 +41,11 @@ mod builder;
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
 mod boss_glyphs; // generated: the boss words' letter widths
 mod ability_scene;
+mod boss_moves;
 mod boss_scene;
 mod stray; // DG-87: the crack a slime goes through, and the one that follows you home
 mod allfather; // DG-87: the shapes he piles himself into, and the slimes on their way home
+mod stature;
 mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked

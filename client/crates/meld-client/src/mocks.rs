@@ -316,7 +316,8 @@ pub(crate) fn mock_battle_setup(
     // runt set — the two-character rule the overworld already follows. And one named
     // BOSS, so the fixture covers `boss_frames` (its own sprite set, drawn larger) and
     // now the boss lamp, none of which an invented name could ever reach.
-    add(&mut battle, "grendel", &["pack:leader", "boss:ironmaw"]);
+    let boss = format!("boss:{}", crate::flags::boss_preview().unwrap_or("ironmaw".into()));
+    add(&mut battle, "grendel", &["pack:leader", &boss]);
     add(&mut battle, "wight", &["pack:minion"]);
     // `MELD_BATTLE=coop` seeds a few joined allied parties so the surround layout
     // (each player's lineup on its own edge, enemies shrunk in the middle) can be
@@ -1404,12 +1405,13 @@ pub(crate) fn mock_ability(
         .find(|c| c.is_player && c.statuses.iter().any(|s| Some(s) == owner.as_ref()))
         .map_or("h2".to_string(), |c| c.id.clone());
     let friend = if actor == "h3" { "h2" } else { "h3" };
+    let (actor, touched) = match foe {
+        // An ability that is no hero's is the boss's, and lands on the whole party.
+        Some(foe) if owner.is_none() => (foe, (1..=4).map(|h| format!("h{h}")).collect()),
+        foe => (actor, foe.into_iter().chain([friend.to_string()]).collect()),
+    };
     hitfx.act_clip.insert(actor.clone(), key.into());
-    fx.called.push(crate::ability_scene::Called {
-        ability: key.into(),
-        actor,
-        touched: foe.into_iter().chain([friend.to_string()]).collect(),
-    });
+    fx.called.push(crate::ability_scene::Called { ability: key.into(), actor, touched });
     *wait = (if still.is_some() { f32::MAX } else { 3.0 }, wait.1 + 1);
 }
 

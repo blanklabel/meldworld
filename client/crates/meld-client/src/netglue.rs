@@ -621,7 +621,8 @@ pub(crate) fn pump_net(
                         flashing: true,
                     });
                 }
-                hitfx.act_clip.insert(combatant_id, "attack".to_string());
+                // Whoever has no cast makes do with its attack.
+                hitfx.act_clip.insert(combatant_id, crate::boss_moves::CAST.to_string());
             }
             ServerMsg::RoomPulse { effects, next_ms, .. } => {
                 battle.room_beats += 1;

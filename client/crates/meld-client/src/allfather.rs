@@ -24,6 +24,8 @@ const FRAMES: usize = 8;
 const IDLE_FPS: f32 = 7.0;
 /// He crowds the party: this much nearer than another boss stands.
 pub(crate) const NEARER: f32 = 2.4;
+/// The top of his tallest shape above his feet, of an ordinary boss's height.
+pub(crate) const TALLEST: f32 = 1.16;
 /// His art is bright already, and a boss is lit.
 pub(crate) const TINT: Color = Color::srgb(0.66, 0.65, 0.69);
 /// Seconds from one shape to the heap, or from the heap to the next.

@@ -552,7 +552,7 @@ use meld_proto::bosses::DUNGEON_SPRITES;
 /// `(clip, frames, drawn-for-all-eight-facings)`. The flag exists because a dungeon
 /// sprite may be drawn only from the south — declaring such a clip as directional asks
 /// the loader for seven folders nobody made, which is 56 missing-asset errors a launch.
-fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
+pub(crate) fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
     match key {
         "gloamhound" => &[("walk", 8, true), ("attack", 8, true), ("howl", 8, true), ("pounce", 8, true)],
         "rustfang" => &[("walk", 8, true), ("attack", 8, true), ("slam", 8, true), ("overcharge", 8, true)],
@@ -574,9 +574,10 @@ fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         // The fallback below asks for `walk` and `attack` across all eight facings —
         // sixteen folders nobody drew, which is a wall of missing-asset errors every
         // launch. Their idle is drawn SOUTH-ONLY (they are met head-on, in an arena,
-        // and never seen from behind), hence the `false`.
-        "termina" | "nestiph" | "slake" | "ometus" | "velvetmaw" | "cogwright"
-        | "vatmother" | "allfather" => &[("idle", 8, false)],
+        // and never seen from behind), hence the `false`. The four who fight are posed into the
+        // other two by `client/scripts/make_boss_attacks.py`.
+        "termina" | "nestiph" | "slake" | "ometus" => &[("idle", 8, false), ("attack", 8, false), ("cast", 8, false)],
+        "velvetmaw" | "cogwright" | "vatmother" | "allfather" => &[("idle", 8, false)],
         "allfather_giant" | "allfather_beast" | "allfather_heads" => {
             &[("idle", 8, false), ("attack", 8, false), ("change", 8, false)]
         }
