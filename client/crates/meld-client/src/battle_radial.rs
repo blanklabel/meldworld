@@ -1015,35 +1015,13 @@ pub(crate) fn rebuild_auto_chip(
         commands.entity(e).despawn();
     }
     let Some(on) = want else { return };
-    let (label, col) = if on {
-        ("\u{f132} AUTO-BATTLE: ON  [T]", Color::srgb(0.55, 0.95, 0.65))
-    } else {
-        ("\u{f132} AUTO-BATTLE: OFF  [T]", Color::srgb(0.75, 0.8, 0.95))
-    };
-    commands
-        .spawn((
-            AutoChipRoot,
-            Button,
-            AutoBattleButton,
-            Node {
-                border_radius: BorderRadius::all(Val::Px(6.0)),
-                position_type: PositionType::Absolute,
-                right: Val::Px(14.0),
-                bottom: Val::Px(14.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            BorderColor::all(glass::EDGE_SOFT),
-            BackgroundColor(glass::GLASS_THIN),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new(label),
-                TextFont { font_size: FontSize::Px(13.0), ..default() },
-                TextColor(col),
-            ));
+    let label = if on { "Auto-battle: on [T]" } else { "Auto-battle: off [T]" };
+    let corner = Node { position_type: PositionType::Absolute, right: Val::Px(14.0), bottom: Val::Px(14.0), ..default() };
+    commands.spawn((AutoChipRoot, corner)).with_children(|c| {
+        c.spawn((Button, AutoBattleButton, glass::chip(on))).with_children(|b| {
+            b.spawn(glass::text(label, 15.0, if on { glass::GOOD } else { glass::TEXT }));
         });
+    });
 }
 
 #[cfg(test)]

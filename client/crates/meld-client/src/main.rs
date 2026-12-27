@@ -2719,6 +2719,12 @@ struct HitFx {
     callouts: Vec<Callout>,
 }
 impl HitFx {
+    /// Seconds since `id` was last hurt.
+    fn last_hurt(&self, id: &str) -> f32 {
+        let hurt = self.items.iter().filter(|h| h.target == id && h.text.starts_with('-'));
+        hurt.map(|h| h.age).fold(f32::INFINITY, f32::min)
+    }
+
     /// Everyone mid-telegraph right now, with how long they have been winding up.
     ///
     /// A telegraph is a `flashing` callout — the same record that draws the shout bubble —
