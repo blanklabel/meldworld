@@ -1549,6 +1549,7 @@ pub struct WorldGen {
     pub delve_stray_speed: f64,
     pub delve_stray_watched_tiles: f64,
     pub delve_stray_touch_tiles: f64,
+    pub delve_stray_shy_tiles: f64,
     /// How many more packs may join a delve fight already going (DG-57), from how close
     /// behind the party, and how many creatures may stand once one has.
     pub delve_pile_in_packs: usize,

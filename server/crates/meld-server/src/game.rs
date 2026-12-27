@@ -891,6 +891,8 @@ fn major_boss_piece(balance: &Balance, boss: &str, party: &[&str], seed: u64) ->
     for stat in [&mut piece.atk_bonus, &mut piece.def_bonus, &mut piece.spd_bonus] {
         *stat = (f64::from(*stat) * balance.gear_rarity.legendary_mult).round() as i32;
     }
+    // The client reads how rare a piece is off its name.
+    piece.name = format!("Legendary {}", piece.name);
     piece
 }
 
@@ -4333,6 +4335,7 @@ impl WorldActor {
             stray: meld_dungeon_run::StrayStep {
                 speed: w.delve_stray_speed,
                 watched_from: w.delve_stray_watched_tiles,
+                shy: w.delve_stray_shy_tiles,
             },
         };
         let touch = w.delve_pack_touch_tiles;
@@ -22386,6 +22389,7 @@ mod delve_tests {
             let worth = |g: &meld_world::GearDrop| f64::from(g.atk_bonus + g.def_bonus + g.spd_bonus);
             let times = worth(&piece) / worth(&plain);
             assert!((times - b.gear_rarity.legendary_mult).abs() < 0.05, "{boss}: {times}");
+            assert!(piece.name.starts_with("Legendary "), "{boss}: {}", piece.name);
         }
     }
 
