@@ -5226,8 +5226,8 @@ impl WorldActor {
     }
 
     /// Home from the last boss's fall, haul and all: nothing is left to walk to.
-    fn beat_the_game(&mut self, pid: &str, key: u64) {
-        let floor = self.dungeons.get_mut(&key).and_then(|d| d.clears_by_ending(pid));
+    fn beat_the_game(&mut self, pid: &str, key: u64, floor: usize) {
+        let floor = self.dungeons.get_mut(&key).and_then(|d| d.clears_by_ending(pid, floor).then_some(floor));
         if let Some(floor) = floor {
             self.post_delve_floor(pid, key, floor);
         }
@@ -6831,7 +6831,7 @@ impl WorldActor {
                             a.state = "in_dungeon".to_string();
                         }
                         if d.major == Some(meld_proto::bosses::LAST) {
-                            self.beat_the_game(pid, d.key);
+                            self.beat_the_game(pid, d.key, d.floor);
                         }
                     }
                 }
