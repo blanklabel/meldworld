@@ -575,6 +575,7 @@ mod tests {
 
     fn slam() -> MonsterAbility {
         MonsterAbility {
+            form: None,
             ability_kind: "slam".into(),
             callout_text: "Slam!".into(),
             weight: 1,

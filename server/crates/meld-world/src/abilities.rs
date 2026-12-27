@@ -95,10 +95,16 @@ fn ability(
         telegraph_ticks,
         when,
         min_level,
+        form: None,
         effects,
     }
 }
 
+fn only_as(form: Form, a: MonsterAbility) -> MonsterAbility {
+    MonsterAbility { form: Some(form), ..a }
+}
+
+use meld_proto::abilities::Form;
 use AbilityTarget::{AllEnemies, MonsterGroup, SelfCast, SingleEnemy};
 // No glob import: `DamageType::None` would shadow `Option::None`.
 use DamageType::{
@@ -152,6 +158,7 @@ fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "thornback_boar" => ("thorn_charge", "Thorn Charge!", Pierce),
         "sporeling" => ("spore_swell", "Spore Swell!", Poison),
         "verdant_ooze" => ("engulf", "Engulf!", Poison),
+        "slimeling" => ("big_bounce", "Big Bounce!", Blunt),
         "dune_wyrm" => ("breach", "Breach!", Earth),
         "sand_shade" => ("long_shadow", "Long Shadow!", Shadow),
         "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt),
@@ -569,6 +576,32 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             ability("the_bill_comes_due", "THE BILL COMES DUE!", 3, 400, 28, 12, Some(Extremis),
                 vec![dmg(Magic, 1.7, Infernal, AllEnemies)]),
         ],
+        "allfather" => vec![
+            ability("taken_in", "Taken In!", 2, 210, 20, 8, Some(Injured),
+                vec![dmg(Attack, 1.4, Poison, SingleEnemy)]),
+            ability("all_of_him_at_once", "ALL OF HIM AT ONCE!", 3, 400, 30, 12, Some(Extremis),
+                vec![dmg(Attack, 1.5, Blunt, AllEnemies)]),
+            only_as(Form::Heap, ability("lean_on_you", "He Leans!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.1, Blunt, SingleEnemy)])),
+            only_as(Form::Heap, ability("the_floor_is_him", "The Floor Is Him!", 2, 160, 14, 14, None,
+                vec![dmg(Magic, 0.7, Water, AllEnemies), atb(-0.2, AllEnemies)])),
+            only_as(Form::Giant, ability("two_fists", "TWO FISTS!", 5, 40, 26, 1, None,
+                vec![dmg(Attack, 2.1, Blunt, SingleEnemy)])),
+            only_as(Form::Giant, ability("he_sits_down", "HE SITS DOWN!", 1, 200, 28, 14, None,
+                vec![dmg(Attack, 1.3, Blunt, AllEnemies)])),
+            only_as(Form::Beast, ability("run_you_down", "Run You Down!", 4, 30, 0, 1, None,
+                vec![dmg(Attack, 0.9, Slash, SingleEnemy), atb(-0.15, SingleEnemy)])),
+            only_as(Form::Beast, ability("shake_you", "He Shakes You!", 2, 90, 0, 14, None,
+                vec![dmg(Attack, 0.6, Pierce, SingleEnemy), dmg(Attack, 0.6, Pierce, SingleEnemy)])),
+            only_as(Form::Heads, ability("a_head_of_fire", "A Head Of Fire!", 3, 90, 12, 14, None,
+                vec![dmg(Magic, 0.9, Fire, AllEnemies)])),
+            only_as(Form::Heads, ability("a_head_of_frost", "A Head Of Frost!", 3, 90, 12, 14, None,
+                vec![dmg(Magic, 0.9, Ice, AllEnemies)])),
+            only_as(Form::Heads, ability("a_head_of_spit", "A Head Of Spit!", 3, 90, 12, 14, None,
+                vec![dmg(Magic, 0.9, Poison, AllEnemies)])),
+            only_as(Form::Heads, ability("every_mouth", "EVERY MOUTH AT ONCE!", 1, 300, 26, 20, None,
+                vec![dmg(Magic, 1.5, Ethereal, AllEnemies)])),
+        ],
         "ometus" => vec![
             ability("broken_ring", "Broken Ring!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.15, Blunt, SingleEnemy)]),
@@ -617,6 +650,7 @@ pub fn boss_faction(boss_kind: &str) -> Option<&'static str> {
             "construct"
         }
         "slake" | "ometus" => "fiend",
+        "allfather" => "slime",
         // The leviathan is neither built nor buried — it is dragon-blooded.
         "ashenleviathan" => meld_proto::factions::DRACONIC,
         // The briar court: older than the city, hostile to rot, appetite and the risen.
@@ -644,6 +678,7 @@ pub const ALL_BOSSES: &[&str] = &[
     "nestiph",
     "slake",
     "ometus",
+    "allfather",
 ];
 
 pub fn all_bosses() -> &'static [&'static str] {
@@ -738,12 +773,13 @@ pub fn creature_body(kind: &str) -> Body {
         "dune_colossus" | "glacier_maw" | "weepingcolossus" => Body::Rigid,
         "magma_golem" | "ironmaw" | "rustfang" | "termina" => Body::Plated,
         // An ooze has nothing solid to swing at; that IS its defence.
-        "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze" => {
+        "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze"
+        | "slimeling" => {
             Body::Amorphous
         }
         "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
         | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "nestiph"
-        | "slake" => {
+        | "slake" | "allfather" => {
             Body::Soft
         }
         _ => Body::Hide,
@@ -797,6 +833,8 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "termina" => vec![(Water, 1.5), (Ice, 1.25), (Lightning, -0.25), (Infernal, 0.5)],
         "nestiph" => vec![(Fire, 1.75), (Celestial, 1.5), (Poison, -0.5), (Shadow, 0.5)],
         "slake" => vec![(Celestial, 1.75), (Ice, 1.25), (Infernal, 0.0), (Mind, 0.5)],
+        "allfather" => vec![(Poison, 0.25), (Fire, 1.25), (Ice, 1.25)],
+        "slimeling" => vec![(Fire, 1.5), (Ice, 1.5), (Poison, -1.0)],
         "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Mind, 0.25), (Ethereal, 0.5), (Shadow, -0.25)],
         _ => vec![],
     }
@@ -854,7 +892,7 @@ pub fn creature_target_profile(
         // Things that read minds go for the mind that matters.
         "choirmother" | "hollowbishop" | "sepulcher" | "briarlord" => TargetProfile::Role,
         // Big mindless bodies swing at whatever is in front of them.
-        "dune_colossus" | "magma_golem" | "weepingcolossus" | "myconid" => {
+        "dune_colossus" | "magma_golem" | "weepingcolossus" | "myconid" | "allfather" => {
             TargetProfile::Random
         }
         _ => TargetProfile::Weakest,
@@ -903,10 +941,10 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         // A tribe carries tools: a hafted stone club, not teeth.
         "frog_tribesman" => Blunt,
         // It engulfs rather than bites: acid, not a point.
-        "verdant_ooze" | "bog_ooze" => Poison,
+        "verdant_ooze" | "bog_ooze" | "slimeling" => Poison,
         // Bosses (FS-4): a fang/claw/maw basic, flavored per identity.
         "gloamhound" | "sepulcher" | "hollowbishop" | "nestiph" | "ometus" => Shadow,
-        "rustfang" | "ironmaw" | "weepingcolossus" => Blunt,
+        "rustfang" | "ironmaw" | "weepingcolossus" | "allfather" => Blunt,
         "pyrewarden" | "ashenleviathan" => Fire,
         "termina" => Lightning,
         "choirmother" => Mind,

@@ -46,10 +46,15 @@ pub enum Watch {
     /// No hero may give the same kind of order twice running: a blow, a guard, or neither.
     /// Whoever takes two turns guards in one of them.
     Echo,
+    /// Its bodies crawl back to it one after another ([`ROAD_TOKEN`]). One that gets there heals
+    /// it, and teaches it to shrug off whatever the body was struck with.
+    Homeward,
+    /// The same, all of them at once.
+    Homecoming,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 15] = [
+    pub const ALL: [Watch; 17] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -65,6 +70,8 @@ impl Watch {
         Watch::Pods,
         Watch::Feed,
         Watch::Echo,
+        Watch::Homeward,
+        Watch::Homecoming,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -85,6 +92,8 @@ impl Watch {
             Watch::Pods => "pods",
             Watch::Feed => "feed",
             Watch::Echo => "echo",
+            Watch::Homeward => "homeward",
+            Watch::Homecoming => "homecoming",
         }
     }
 
@@ -103,6 +112,10 @@ impl Watch {
     /// Its bodies stand unhurt until it closes.
     pub fn bodies_are_proof(self) -> bool {
         matches!(self, Watch::Bare | Watch::Pods)
+    }
+
+    pub fn goes_home(self) -> bool {
+        matches!(self, Watch::Homeward | Watch::Homecoming)
     }
 
     /// Settled when the window ends.
@@ -129,6 +142,8 @@ pub enum Missed {
     OffendersPay,
     /// Underfed it hits every hero for `wide_hit`; overfed it heals `missed_heal`.
     HungersOrGorges,
+    /// Nothing more: each body that got home was paid for as it did.
+    PaidOnTheWay,
 }
 
 /// What a `Body`, `Bare` or `Pods` trial summons.
@@ -413,6 +428,32 @@ pub const TRIALS: &[Trial] = &[
         missed_text: "{hero} stays for every course",
     },
     Trial {
+        boss: "allfather",
+        opens: Opens::Every,
+        mode: Mode::Acts,
+        watch: Watch::Homeward,
+        shell: false,
+        missed: Missed::PaidOnTheWay,
+        bodies: Some(Bodies { name: "Slimeling", count: 3, acts: true }),
+        quick: false,
+        tell: "Little ones roll off to see the world",
+        answered_text: "Nobody comes home",
+        missed_text: "It tells him everything it saw",
+    },
+    Trial {
+        boss: "allfather",
+        opens: Opens::AtInjured,
+        mode: Mode::Channel,
+        watch: Watch::Homecoming,
+        shell: false,
+        missed: Missed::PaidOnTheWay,
+        bodies: Some(Bodies { name: "Slimeling", count: 6, acts: false }),
+        quick: false,
+        tell: "He calls, and all of them set off for home",
+        answered_text: "He calls again, and nothing comes",
+        missed_text: "They pile back in, and he is whole",
+    },
+    Trial {
         boss: "ometus",
         opens: Opens::Every,
         mode: Mode::Acts,
@@ -498,7 +539,11 @@ pub const CLOCK_TOKEN: &str = "trial_clock:";
 
 /// 1 to 0.
 pub fn clock_on<S: AsRef<str>>(statuses: &[S]) -> Option<f32> {
-    let (left, of) = statuses.iter().find_map(|s| s.as_ref().strip_prefix(CLOCK_TOKEN)?.split_once('/'))?;
+    share_on(statuses, CLOCK_TOKEN)
+}
+
+fn share_on<S: AsRef<str>>(statuses: &[S], token: &str) -> Option<f32> {
+    let (left, of) = statuses.iter().find_map(|s| s.as_ref().strip_prefix(token)?.split_once('/'))?;
     let (left, of) = (left.parse::<f32>().ok()?, of.parse::<f32>().ok()?);
     Some((left / of.max(1.0)).clamp(0.0, 1.0))
 }
@@ -514,6 +559,20 @@ pub const BARE_TOKEN: &str = "trial_bare";
 
 /// On a boss that has drawn its breath and holds it, or has its mouth full.
 pub const HOLD_TOKEN: &str = "trial_hold";
+
+/// `trial_road:<left>/<of>` in whole seconds, on a body crawling back to its boss.
+pub const ROAD_TOKEN: &str = "trial_road:";
+
+/// 1 where it was dropped, 0 home.
+pub fn road_on<S: AsRef<str>>(statuses: &[S]) -> Option<f32> {
+    share_on(statuses, ROAD_TOKEN)
+}
+
+/// The status effect on a body as it gets there.
+pub const HOME_STATUS: &str = "trial_home";
+
+/// `taught:<TYPE>:<times>` on a boss: a damage type it has learned to shrug off.
+pub const TAUGHT_TOKEN: &str = "taught:";
 
 pub const SUMMONED_TOKEN: &str = "summoned";
 
@@ -553,7 +612,7 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Bare | Watch::Pods => Answer::StrikeTheBare,
         Watch::Breath if counts && !holds => Answer::Strike,
         Watch::Breath => Answer::Defend,
-        Watch::Body => Answer::StrikeTheBody,
+        Watch::Body | Watch::Homeward | Watch::Homecoming => Answer::StrikeTheBody,
         Watch::Marked | Watch::Signals if marked => Answer::Defend,
         Watch::Marked | Watch::Signals => Answer::Free,
         Watch::Feed if holds && guarded => Answer::HoldFire,
@@ -650,11 +709,11 @@ mod tests {
     #[test]
     fn only_a_trial_about_bodies_summons_them() {
         for t in TRIALS {
-            let about = matches!(t.watch, Watch::Body | Watch::Bare | Watch::Pods);
+            let about = matches!(t.watch, Watch::Body | Watch::Bare | Watch::Pods) || t.watch.goes_home();
             assert_eq!(t.bodies.is_some(), about, "{}", t.boss);
             assert!(t.bodies.is_none_or(|b| b.count > 0), "{}", t.boss);
             // Or striking the boss past the body would be the better play.
-            assert!(t.bodies.is_none() || t.shell, "{}", t.boss);
+            assert!(t.bodies.is_none() || t.shell || t.watch.goes_home(), "{}", t.boss);
         }
     }
 

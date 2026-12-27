@@ -119,8 +119,69 @@ pub struct MonsterAbility {
     /// reaches this (the "pool grows with level" mechanic).
     #[serde(default)]
     pub min_level: i32,
+    /// Only while it wears this form; `None` in any.
+    #[serde(default)]
+    pub form: Option<Form>,
     /// Ordered list of mechanical consequences.
     pub effects: Vec<AbilityEffect>,
+}
+
+/// A shape a creature can pile itself into (DG-87). One that never changes has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Form {
+    /// No shape at all. What it starts in, and what is left when the rest of it comes loose.
+    Heap,
+    /// Stands up and hits one hero, slowly and very hard.
+    Giant,
+    /// On four legs: quick, and after whoever is weakest.
+    Beast,
+    /// A neck for everybody.
+    Heads,
+}
+
+/// `form:<form>` on whoever wears one.
+pub const FORM_TOKEN: &str = "form:";
+
+impl Form {
+    pub const SHAPES: [Form; 3] = [Form::Giant, Form::Beast, Form::Heads];
+
+    pub fn token(self) -> &'static str {
+        match self {
+            Form::Heap => "heap",
+            Form::Giant => "giant",
+            Form::Beast => "beast",
+            Form::Heads => "heads",
+        }
+    }
+
+    pub fn from_token(token: &str) -> Option<Form> {
+        [Form::Heap].into_iter().chain(Form::SHAPES).find(|f| f.token() == token)
+    }
+
+    pub fn worn<S: AsRef<str>>(statuses: &[S]) -> Option<Form> {
+        statuses.iter().find_map(|s| Form::from_token(s.as_ref().strip_prefix(FORM_TOKEN)?))
+    }
+
+    /// What is said as it takes shape.
+    pub fn shout(self) -> &'static str {
+        match self {
+            Form::Heap => "HE COMES APART",
+            Form::Giant => "HE STANDS UP",
+            Form::Beast => "HE DROPS TO ALL FOURS",
+            Form::Heads => "ALL OF HIM LOOKS AT YOU",
+        }
+    }
+
+    /// The blow that finds this shape's weak place, and the one it shrugs off.
+    pub fn weak_and_strong(self) -> Option<(DamageType, DamageType)> {
+        match self {
+            Form::Heap => None,
+            Form::Giant => Some((DamageType::Blunt, DamageType::Pierce)),
+            Form::Beast => Some((DamageType::Pierce, DamageType::Slash)),
+            Form::Heads => Some((DamageType::Slash, DamageType::Blunt)),
+        }
+    }
 }
 
 impl MonsterAbility {

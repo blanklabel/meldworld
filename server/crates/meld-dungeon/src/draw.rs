@@ -208,6 +208,129 @@ pub fn join(mut upper: DungeonDef, lower: &DungeonDef) -> DungeonDef {
     upper
 }
 
+pub const STRAY: &str = "stray";
+pub const CRACK: &str = "crack";
+
+/// Which floors of a run may have a floor beside them, by depth.
+const DEEP_ENOUGH: std::ops::RangeInclusive<usize> = 7..=9;
+
+/// `upper` with `lower`'s one floor hung beside one of its deep ones (DG-87), and the slime
+/// that knows the way. Not beside a floor with a clock: following it takes time.
+pub fn join_aside(mut upper: DungeonDef, lower: &DungeonDef, seed: u64) -> DungeonDef {
+    let mut rng = seed ^ 0xA11F_A74E_12A1_1FA7;
+    let Some(door) = lower.entrances.first() else { return upper };
+    let end = upper.beyond.unwrap_or(upper.grids.len());
+    let mut hosts: Vec<usize> = (0..end)
+        .filter(|&f| !upper.grids[f].shop && DEEP_ENOUGH.contains(&upper.depth_of(f)))
+        .filter(|&f| {
+            let goals = upper.floor_goals(upper.last_level(f));
+            goals.time_limit.is_none() && goals.survive.is_none()
+        })
+        .collect();
+    shuffle(&mut hosts, &mut rng);
+    let Some((host, (home, crack))) = hosts.into_iter().find_map(|f| Some((f, way_home(&upper, f, &mut rng)?))) else {
+        return upper;
+    };
+
+    let at = upper.grids.len();
+    let beside = |id: &str| format!("aside-{id}");
+    let mut g = lower.grids[0].clone();
+    g.biome = Some(lower.floor_biome(0).to_string());
+    g.aside_of = Some(host);
+    g.cells.iter_mut().filter_map(|c| c.object.as_mut()).for_each(|id| *id = beside(id));
+    upper.grids.push(g);
+    upper.objects.extend(lower.objects.iter().map(|(id, k)| (beside(id), k.clone())));
+    upper.placements.extend(lower.placements.iter().map(|p| Placement { id: beside(&p.id), floor: at, ..p.clone() }));
+    upper.exits.extend(lower.exits.iter().map(|p| Placement { floor: at, ..p.clone() }));
+
+    upper.objects.insert(STRAY.to_string(), ObjectKind::Stray);
+    upper.objects.insert(CRACK.to_string(), ObjectKind::Crack);
+    for (id, floor, (x, y), dir) in [
+        (STRAY, host, home, None),
+        (CRACK, host, crack, Some(StairDir::Down)),
+        (CRACK, at, (door.x, door.y), Some(StairDir::Up)),
+    ] {
+        let g = &mut upper.grids[floor];
+        let w = g.width;
+        g.cells[y * w + x].object = Some(id.to_string());
+        upper.placements.push(Placement { id: id.to_string(), floor, x, y, dir });
+    }
+    upper
+}
+
+type Cell2 = (usize, usize);
+
+/// Where on `floor` the slime is met and where it goes: near the way through, and then well
+/// away from it to the foot of a wall.
+fn way_home(d: &DungeonDef, floor: usize, rng: &mut u64) -> Option<(Cell2, Cell2)> {
+    const OFF_THE_WAY: usize = 6;
+    const SEEN_FROM_THE_WAY: usize = 3;
+    const WALK: std::ops::RangeInclusive<usize> = 24..=44;
+    let g = &d.grids[floor];
+    let up = d.placements.iter().find(|p| p.floor == floor && p.dir == Some(StairDir::Up))?;
+    let on = d.way_on(floor).next()?;
+    let from_up = steps(d, floor, (up.x, up.y));
+    let from_on = steps(d, floor, on);
+    let through = *from_up.get(&on)?;
+    // How many steps longer the way through is by this cell, halved: how far off it lies.
+    let off = |c: &Cell2| Some((from_up.get(c)? + from_on.get(c)? - through) / 2);
+    let bare = |(x, y): Cell2| {
+        let around = |r: usize| {
+            (y.saturating_sub(r)..=(y + r).min(g.height - 1))
+                .flat_map(move |y| (x.saturating_sub(r)..=(x + r).min(g.width - 1)).map(move |x| (x, y)))
+        };
+        around(2).all(|(x, y)| g.at(x, y).object.is_none()) && {
+            let way: Vec<_> = d.exits.iter().filter(|e| e.floor == floor).map(|e| (e.x, e.y)).collect();
+            around(3).all(|c| !way.contains(&c))
+        }
+    };
+    let mut cells: Vec<Cell2> = from_up.keys().copied().filter(|c| bare(*c)).collect();
+    cells.sort_unstable();
+    let under_a_wall = |&(x, y): &Cell2| {
+        y > 0
+            && (x.saturating_sub(1)..=(x + 1).min(g.width - 1)).all(|x| g.at(x, y - 1).tile == Tile::Wall)
+            && [x.wrapping_sub(1), x + 1].iter().all(|&x| x < g.width && g.at(x, y).tile == Tile::Floor)
+    };
+    let mut cracks: Vec<Cell2> =
+        cells.iter().copied().filter(under_a_wall).filter(|c| off(c).is_some_and(|n| n >= OFF_THE_WAY)).collect();
+    shuffle(&mut cracks, rng);
+    cracks.into_iter().find_map(|crack| {
+        let road = steps(d, floor, crack);
+        let homes: Vec<Cell2> = cells
+            .iter()
+            .copied()
+            .filter(|c| road.get(c).is_some_and(|n| WALK.contains(n)))
+            .filter(|c| off(c).is_some_and(|n| n <= SEEN_FROM_THE_WAY))
+            .collect();
+        let pick = splitmix64(rng) as usize;
+        (!homes.is_empty()).then(|| (homes[pick % homes.len()], crack))
+    })
+}
+
+/// Steps from `from` to every cell of `floor` that can be walked to, doors shut.
+pub fn steps(d: &DungeonDef, floor: usize, from: Cell2) -> std::collections::HashMap<Cell2, usize> {
+    let g = &d.grids[floor];
+    let open = |(x, y): Cell2| {
+        x < g.width && y < g.height && {
+            let c = g.at(x, y);
+            let shut = |id| matches!(d.objects.get(id), Some(k) if k.is_barrier() || *k == ObjectKind::Block);
+            c.tile == Tile::Floor && !c.object.as_ref().is_some_and(shut)
+        }
+    };
+    let mut out = std::collections::HashMap::from([(from, 0)]);
+    let mut queue = std::collections::VecDeque::from([from]);
+    while let Some((x, y)) = queue.pop_front() {
+        let n = out[&(x, y)] + 1;
+        for next in [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))] {
+            if open(next) && !out.contains_key(&next) {
+                out.insert(next, n);
+                queue.push_back(next);
+            }
+        }
+    }
+    out
+}
+
 /// Room for a stair near `floor`'s exit: clear on every side, and far enough off to be told
 /// from it.
 fn stair_spot(d: &DungeonDef, floor: usize) -> Option<(usize, usize)> {

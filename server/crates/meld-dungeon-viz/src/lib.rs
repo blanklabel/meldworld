@@ -156,6 +156,8 @@ fn style(kind: &ObjectKind, dir: Option<StairDir>) -> (&'static str, &'static st
             (_, true) => ("→", "#1f9c9c"),
             _ => ("◈", "#1f9c9c"),
         },
+        ObjectKind::Stray => ("s", "#a05fb4"),
+        ObjectKind::Crack => ("c", "#2d6cdf"),
         ObjectKind::Stair => match dir {
             Some(StairDir::Up) => ("▲", "#2d6cdf"),
             _ => ("▼", "#2d6cdf"),
@@ -185,7 +187,7 @@ fn collect_markers(def: &DungeonDef) -> HashMap<(usize, usize, usize), Marker> {
 /// The legend's rows. Module-scope so `every_marker_kind_is_in_the_legend` can hold it
 /// against [`style`] — a hand-written list beside a `match` is a list the next variant
 /// gets left off, and a marker with no legend row is a symbol the reader cannot decode.
-const ITEMS: [(&str, &str, &str); 22] = [
+const ITEMS: [(&str, &str, &str); 24] = [
     ("IN", "#3aa35a", "entrance"),
     ("OUT", "#c0392b", "exit"),
     ("▼", "#2d6cdf", "stairs down"),
@@ -208,6 +210,8 @@ const ITEMS: [(&str, &str, &str); 22] = [
     ("$", "#148f77", "chest"),
     ("N", "#4f8f3a", "gathering node"),
     ("V", "#c9a227", "shop vendor"),
+    ("s", "#a05fb4", "slime that goes home"),
+    ("c", "#2d6cdf", "crack it goes to"),
 ];
 
 fn draw_legend(out: &mut String, x: usize, y: usize, w: usize) -> usize {
@@ -267,6 +271,8 @@ mod tests {
             (Teleporter { one_way: false }, Some(StairDir::Down)),
             (Teleporter { one_way: true }, Some(StairDir::Down)),
             (Teleporter { one_way: false }, Some(StairDir::Up)),
+            (Stray, None),
+            (Crack, Some(StairDir::Down)),
         ];
         // ⚠️ EXHAUSTIVENESS WITNESS. `every` above is itself a hand-written list — the
         // exact shape this test exists to police — so the compiler is made to police it:
@@ -275,12 +281,12 @@ mod tests {
             match k {
                 Lever | Plate { .. } | Key | Pedestal { .. } | Trap { .. } | Door { .. }
                 | Gate { .. } | Boss { .. } | Spawn { .. } | Chest { .. } | Stair
-                | Block | Mover { .. } | Timer { .. } | Teleporter { .. } | Node | Vendor => {}
+                | Block | Mover { .. } | Timer { .. } | Teleporter { .. } | Node | Vendor | Stray | Crack => {}
             }
         }
         for want in [
             "Lever", "Plate", "Key", "Pedestal", "Trap", "Door", "Gate", "Boss", "Spawn",
-            "Chest", "Node", "Vendor", "Stair", "Teleporter", "Block", "Mover", "Timer",
+            "Chest", "Node", "Vendor", "Stair", "Teleporter", "Block", "Mover", "Timer", "Stray", "Crack",
         ] {
             assert!(
                 every.iter().any(|(k, _)| format!("{k:?}").starts_with(want)),

@@ -373,7 +373,7 @@ fn placements(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         }
         let count = d.placements_of(id).count();
         let is_stair =
-            matches!(kind, ObjectKind::Stair | ObjectKind::Teleporter { .. });
+            matches!(kind, ObjectKind::Stair | ObjectKind::Teleporter { .. } | ObjectKind::Crack);
         if count == 0 {
             errs.push(DungeonError::Unplaced { id: id.clone() });
         } else if is_stair {

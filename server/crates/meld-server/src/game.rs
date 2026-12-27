@@ -26,7 +26,7 @@ use meld_proto::realtime::{
 };
 use meld_proto::styles::Wearing;
 use meld_proto::RawEnvelope;
-use meld_dungeon_content::{ObjectKind, StairDir, Tile};
+use meld_dungeon_content::{ObjectKind, StairDir, Tile, CRACK, STRAY};
 use meld_dungeon_run::{DungeonInstance, Location, TrapHit};
 use meld_run::{build_battle, InstanceRun};
 use meld_world::{Arena, Area};
@@ -621,10 +621,13 @@ fn drawn_floors(balance: &Balance, def: &meld_dungeon_content::DungeonDef, seed:
         survive_pack_share: w.delve_survive_pack_share,
         shop_floors: w.delve_shop_floors,
     };
-    let drawn = meld_dungeon_content::draw(def, seed, &rules);
-    match def.below.as_deref().and_then(meld_dungeon_content::by_name) {
-        Some(below) => meld_dungeon_content::join(drawn, below),
-        None => drawn,
+    let mut run = meld_dungeon_content::draw(def, seed, &rules);
+    if let Some(below) = def.below.as_deref().and_then(meld_dungeon_content::by_name) {
+        run = meld_dungeon_content::join(run, below);
+    }
+    match def.aside.as_deref().and_then(meld_dungeon_content::by_name) {
+        Some(beside) => meld_dungeon_content::join_aside(run, beside, seed),
+        None => run,
     }
 }
 
@@ -876,11 +879,15 @@ fn unworn(g: meld_world::GearDrop) -> LootGear {
 /// What a major boss always leaves each player who fought it: something one of their heroes
 /// can wear, kept for good.
 fn major_boss_piece(balance: &Balance, boss: &str, party: &[&str], seed: u64) -> meld_world::GearDrop {
-    let nth = meld_proto::bosses::MAJOR.iter().position(|b| *b == boss).unwrap_or(0);
+    let nth = meld_proto::bosses::MAJOR.iter().position(|b| *b == boss).unwrap_or(1);
     let class_key = party.get((seed % party.len().max(1) as u64) as usize).copied().unwrap_or("explorer");
-    let slots = ["main_hand", "chest", "head", "main_hand"];
+    let slot = if boss == meld_proto::bosses::HIDDEN {
+        "accessory"
+    } else {
+        ["main_hand", "chest", "head", "main_hand"][nth]
+    };
     let tier = balance.encounters.major_boss_reward_tier + nth as i32;
-    let mut piece = meld_world::rolled_gear(balance, tier, "legendary", 0.0, slots[nth], class_key, "ashfall", seed);
+    let mut piece = meld_world::rolled_gear(balance, tier, "legendary", 0.0, slot, class_key, "ashfall", seed);
     for stat in [&mut piece.atk_bonus, &mut piece.def_bonus, &mut piece.spd_bonus] {
         *stat = (f64::from(*stat) * balance.gear_rarity.legendary_mult).round() as i32;
     }
@@ -1145,9 +1152,12 @@ fn serialize_payload<M: Message>(m: &M) -> Arc<serde_json::value::RawValue> {
 fn delve_floor_named(grids: &[meld_dungeon_content::Grid], want: &str) -> Option<usize> {
     match want {
         "shop" => grids.iter().position(|g| g.shop),
+        "aside" => grids.iter().position(|g| g.aside_of.is_some()),
+        "stray" => grids.iter().find_map(|g| g.aside_of),
         d if d.starts_with('d') => {
             let depth = d[1..].parse::<usize>().ok()?.checked_sub(1)?;
-            (0..grids.len()).filter(|&f| !grids[f].shop && !grids[f].continues).nth(depth)
+            let counted = |&f: &usize| !grids[f].shop && !grids[f].continues && grids[f].aside_of.is_none();
+            (0..grids.len()).filter(counted).nth(depth)
         }
         n => n.parse().ok().filter(|f: &usize| *f < grids.len()),
     }
@@ -2097,7 +2107,7 @@ struct DungeonBattle {
     /// What a hunt counts when this fight is won, `(monster_kind, encounter_class)` per
     /// body, for the same reason.
     felled: Vec<(String, String)>,
-    /// Which of the major bosses it is against (`meld_proto::bosses::MAJOR`).
+    /// Which boss it is against, if beating that one is kept (`meld_proto::bosses::leaves_a_keepsake`).
     major: Option<&'static str>,
     grows: Option<CoopGrowth>,
 }
@@ -4134,8 +4144,15 @@ impl WorldActor {
             .filter_map(|p| Some((p.id.clone(), d.pack(&p.id)?.home)))
             .take(if beside == "packs" { 2 } else { 0 })
             .collect();
-        let down = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Down) && p.x > 3);
+        let down = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Down) && p.x > 3 && p.id != CRACK);
+        let stray = d.pack(STRAY).filter(|b| want == "stray" && b.floor == floor).map(|b| b.home);
         let pos = match (vendor, stair) {
+            _ if stray.is_some() => {
+                let at = stray.unwrap();
+                let near = [(4.0, 0.0), (-4.0, 0.0), (0.0, 4.0), (0.0, -4.0), (2.0, 0.0), (-2.0, 0.0)];
+                let near = near.map(|(x, y)| Position::new(at.x + x, at.y + y));
+                near.into_iter().find(|p| d.walkable(floor, *p) && d.in_sight(floor, at, *p)).unwrap_or(at)
+            }
             _ if beside == "stair" && down.is_some() => {
                 down.map(|s| meld_dungeon_run::cell_center(s.x - 3, s.y)).unwrap()
             }
@@ -4313,8 +4330,13 @@ impl WorldActor {
                 speed: w.delve_flee_speed,
                 below: w.delve_flee_below,
             },
+            stray: meld_dungeon_run::StrayStep {
+                speed: w.delve_stray_speed,
+                watched_from: w.delve_stray_watched_tiles,
+            },
         };
         let touch = w.delve_pack_touch_tiles;
+        let stray_touch = w.delve_stray_touch_tiles;
         if barren_world() {
             return Vec::new();
         }
@@ -4374,7 +4396,10 @@ impl WorldActor {
             d.step_packs(now, dt, &cfg, &quarry, &frozen);
             let mut taken: HashSet<String> = frozen;
             for (pid, floor, pos) in &free {
-                if let Some((id, body)) = d.pack_touching(*floor, *pos, touch, |id, _| !taken.contains(id)) {
+                let met = |id: &str, b: &meld_dungeon_run::PackBody| {
+                    !taken.contains(id) && (id != STRAY || b.pos.distance_to(pos) <= stray_touch)
+                };
+                if let Some((id, body)) = d.pack_touching(*floor, *pos, touch, |id, b| met(id, b)) {
                     taken.insert(id.clone());
                     // A pin outranks a hunt, as it does in the open (CL-4): the party
                     // stopped the thing where it stood, so the moment is the party's.
@@ -4417,8 +4442,12 @@ impl WorldActor {
                 continue;
             }
             let Some(d) = self.dungeons.get(&key) else { continue };
-            let Some(ObjectKind::Spawn { count }) = d.def().objects.get(&id) else { continue };
-            let (count, biome, eff) = (*count, d.def().floor_biome(floor).to_string(), d.effective_distance(floor));
+            let count = match d.def().objects.get(&id) {
+                Some(ObjectKind::Spawn { count }) => *count,
+                Some(ObjectKind::Stray) => 1,
+                _ => continue,
+            };
+            let (biome, eff) = (d.def().floor_biome(floor).to_string(), d.effective_distance(floor));
             out.extend(self.start_dungeon_battle(
                 &pid,
                 key,
@@ -4445,7 +4474,7 @@ impl WorldActor {
         let Some(d) = self.dungeons.get(&key).filter(|d| d.def().delve) else { return false };
         let touch = self.balance.worldgen.delve_pack_touch_tiles;
         let ahead = |at: &Position| meld_world::is_ahead(&pos, dir, at);
-        d.pack_touching(floor, pos, touch, |id, b| ahead(&b.pos) && !self.being_fought(key, id)).is_some()
+        d.pack_touching(floor, pos, touch, |id, b| id != STRAY && ahead(&b.pos) && !self.being_fought(key, id)).is_some()
             || self.boss_in_reach(key, floor, pos).is_some_and(|(id, _)| {
                 d.def().placements.iter().any(|p| p.id == id && ahead(&meld_dungeon_run::cell_center(p.x, p.y)))
             })
@@ -5623,6 +5652,17 @@ impl WorldActor {
                                     entities.push(body);
                                 }
                             }
+                            Some(ObjectKind::Stray) if !d.is_active(id) => {
+                                let Some(at) = d.pack(id).map(|b| b.pos) else { continue };
+                                let (cx, cy) = cell_under(at);
+                                if seen(cx, cy) {
+                                    let tag = format!("mob:{}:hostile", meld_world::STRAY_KIND);
+                                    entities.push(dungeon_prop(format!("dspawn-{id}-0"), at, &tag));
+                                }
+                            }
+                            Some(ObjectKind::Crack) if d.crack_open() => {
+                                entities.push(dungeon_prop(format!("dcrack-{floor}"), pos, "crack"));
+                            }
                             // Stairs were never sent, so nothing downstream could see
                             // them: not the client, and not a player trying to find
                             // the way down. A floor's exit being invisible is a bug
@@ -6377,9 +6417,10 @@ impl WorldActor {
         let balance = &self.balance;
         let delve = self.dungeons.get(&key).filter(|d| d.def().delve);
         let base_bodies = count.max(1) as usize;
+        let alone = cleared_id == STRAY;
         // CO-OP in a delve grows the fight with the table: each player beyond the first
         // adds monsters to a group (a boss, one body, gains health instead).
-        let bodies = if delve.is_some() {
+        let bodies = if delve.is_some() && !alone {
             let wz = &balance.worldgen;
             let grown = base_bodies + players.saturating_sub(1) * wz.delve_coop_foes_per_player.max(0) as usize;
             grown.min((wz.delve_coop_max_foes.max(0) as usize).max(base_bodies))
@@ -6401,6 +6442,10 @@ impl WorldActor {
                 meld_world::MonsterSpawn::dungeon_creature(balance, id, biome, at, index, seed)
             })
             .collect();
+        if alone {
+            let id = format!("dboss-{key}-{cleared_id}-0");
+            enemies = vec![meld_world::MonsterSpawn::at_depth(balance, id, meld_world::STRAY_KIND, eff_dist, seed)];
+        }
         meld_world::stand_together(&mut enemies);
         let attack_percent = self.dungeons.get(&key).and_then(|d| d.def().grids.get(floor)?.attack_percent);
         if let Some(pct) = attack_percent {
@@ -6782,7 +6827,7 @@ impl WorldActor {
                     if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
                 }),
                 felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
-                major: boss_kind.and_then(|k| meld_proto::bosses::MAJOR.into_iter().find(|m| *m == k)),
+                major: boss_kind.and_then(|k| meld_proto::bosses::leaves_a_keepsake(k)),
                 grows,
             }),
         };
@@ -15857,6 +15902,17 @@ impl WorldActor {
                         quantity: 1,
                         insurance: None,
                     });
+                    let hoard: Vec<ItemStack> = if major == Some(meld_proto::bosses::HIDDEN) {
+                        let stack = |k: &&str| ItemStack {
+                            item_id: new_id(),
+                            item_kind: k.to_string(),
+                            quantity: balance.encounters.hidden_boss_materials,
+                            insurance: None,
+                        };
+                        ["brass_ingot", "bone_ingot", "midwife_cap"].iter().map(stack).collect()
+                    } else {
+                        Vec::new()
+                    };
                     // Any gear drop becomes a wire LootGear with a fresh server id
                     // (base == max durability at creation).
                     let gear_drops: Vec<LootGear> = loot
@@ -15893,7 +15949,7 @@ impl WorldActor {
                     // Record loot in the run so extraction can bank it.
                     let mut run_gear_snapshot = None;
                     if let Some(r) = inst.run.runs.iter_mut().find(|r| &r.player_id == pid) {
-                        r.backpack.extend(loot_item.iter().chain(&potion_item).cloned());
+                        r.backpack.extend(loot_item.iter().chain(&potion_item).chain(&hoard).cloned());
                         r.chits += loot.chits;
                         r.looted_gear.extend(gear_drops.iter().cloned());
                         if !gear_drops.is_empty() {
@@ -15938,6 +15994,7 @@ impl WorldActor {
                         loot: [loot_item.clone(), potion_item.clone()]
                             .into_iter()
                             .flatten()
+                            .chain(hoard.iter().cloned())
                             .collect(),
                         chits_found: loot.chits,
                         gear_drops: gear_drops.clone(),
@@ -15952,6 +16009,7 @@ impl WorldActor {
                             changes: [loot_item.map(|i| (i, "battle_loot")), potion_item.map(|p| (p, "potion_drop"))]
                                 .into_iter()
                                 .flatten()
+                                .chain(hoard.into_iter().map(|i| (i, "battle_loot")))
                                 .map(|(item, cause)| wr::BackpackChange {
                                     item,
                                     delta: "added".to_string(),
@@ -22271,10 +22329,58 @@ mod delve_tests {
         }
     }
 
+    /// DG-87: the way in is the slime's to show, and beating him ends nothing.
+    #[test]
+    fn the_hidden_floor_is_found_by_following_and_pays_whoever_finds_it() {
+        let (mut w, key) = descend_together_into(2, "underfold");
+        let def = w.dungeons[&key].def().clone();
+        let at = def.hidden_floor().expect("a hidden floor");
+        let spot = |floor: usize| {
+            let c = def.placements.iter().find(|p| p.id == CRACK && p.floor == floor).unwrap();
+            meld_dungeon_run::cell_center(c.x, c.y)
+        };
+        let host = def.grids[at].aside_of.unwrap();
+        let sent = |w: &mut WorldActor| {
+            w.dungeons.get_mut(&key).unwrap().set_pos("p1", host, spot(host));
+            w.location.insert("p1".into(), Location::InDungeon { key, floor: host });
+            w.dungeon_snapshot("p1", key, host, 0).payload.get().to_string()
+        };
+        assert!(!sent(&mut w).contains("crack"), "the client is told of a crack nobody has found");
+        w.battle_immune_until.clear();
+        for now in 0..4_000 {
+            let d = w.dungeons.get_mut(&key).unwrap();
+            if d.crack_open() {
+                break;
+            }
+            let at = d.pack(STRAY).expect("the slime").pos;
+            let two_off = [(2.0, 0.0), (-2.0, 0.0), (0.0, 2.0), (0.0, -2.0)].into_iter().find(|(x, y)| {
+                [0.5, 1.0].iter().all(|k| d.walkable(host, Position::new(at.x + x * k, at.y + y * k)))
+            });
+            let (x, y) = two_off.expect("nowhere to follow it from");
+            d.set_pos("p1", host, Position::new(at.x + x, at.y + y));
+            let _ = w.step_delve_packs(now, 0.1);
+            w.battles.clear();
+        }
+        assert!(w.dungeons[&key].crack_open(), "it led nowhere");
+        assert!(sent(&mut w).contains("crack"));
+
+        for pid in ["p1", "p2"] {
+            w.dungeons.get_mut(&key).unwrap().set_pos(pid, at, spot(at));
+            w.location.insert(pid.into(), Location::InDungeon { key, floor: at });
+        }
+        beat_boss_on(&mut w, key, at);
+        for pid in ["p1", "p2"] {
+            assert!(w.dungeon_of(pid).is_some(), "it sent {pid} home");
+            let run = w.run.run_mut(pid).expect("run");
+            assert!(run.looted_gear.iter().any(|g| g.rarity == "legendary"));
+            assert!(run.backpack.iter().any(|i| i.item_kind == "bone_ingot"));
+        }
+    }
+
     #[test]
     fn a_major_boss_leaves_a_legendary_as_strong_as_a_found_one() {
         let b = Balance::load_default().unwrap();
-        for boss in meld_proto::bosses::MAJOR {
+        for boss in meld_proto::bosses::MAJOR.into_iter().chain([meld_proto::bosses::HIDDEN]) {
             let piece = major_boss_piece(&b, boss, &["hunter"], 7);
             let plain = meld_world::rolled_gear(&b, piece.tier, "common", 0.0, &piece.slot, "hunter", "ashfall", 7);
             let worth = |g: &meld_world::GearDrop| f64::from(g.atk_bonus + g.def_bonus + g.spd_bonus);
@@ -22288,7 +22394,7 @@ mod delve_tests {
         use meld_proto::unlocks::Milestone::BossBeaten;
         let (w, key) = descend();
         let def = w.dungeons[&key].def();
-        for boss in meld_proto::bosses::MAJOR {
+        for boss in meld_proto::bosses::MAJOR.into_iter().chain([meld_proto::bosses::HIDDEN]) {
             let at = def.placements.iter().find(|p| {
                 matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { sprite, .. }) if sprite == boss)
             });
@@ -22376,7 +22482,7 @@ mod delve_tests {
         assert!(floors.windows(2).all(|p| p[0] < p[1]), "{floors:?}");
         assert!(floors.iter().all(|&f| !grids[f].shop && !grids[f].continues), "{floors:?}");
         assert!(grids.iter().any(|g| g.shop) && grids.iter().any(|g| g.continues), "nothing drawn between");
-        assert_eq!(floors[13], grids.len() - 1, "the fourteenth is the last");
+        assert_eq!(Some(floors[13]), grids.iter().rposition(|g| g.aside_of.is_none()), "the fourteenth is the last");
         assert_eq!(delve_floor_named(grids, "d0"), None);
         assert_eq!(delve_floor_named(grids, "d15"), None);
     }
@@ -22397,7 +22503,7 @@ mod delve_tests {
             .chain(defs.iter().flat_map(|d| d.boss_tiers.iter().flatten().map(String::as_str)))
             .collect();
         let nodes = defs.iter().any(|d| d.objects.values().any(|o| matches!(o, ObjectKind::Node)));
-        for u in UNLOCKS.iter().filter(|u| !matches!(u.kind, UnlockKind::Title)) {
+        for u in UNLOCKS.iter().filter(|u| !matches!(u.kind, UnlockKind::Title | UnlockKind::Companion)) {
             let earned = match u.trigger {
                 Trigger::Start | Trigger::DungeonEntered | Trigger::Extracted | Trigger::PartyWipe { .. } => true,
                 // Forged at the town anvil, from what delve nodes give.
@@ -22430,6 +22536,13 @@ mod delve_tests {
     fn beat_depth(w: &mut WorldActor, key: u64, depth: usize) -> usize {
         let def = w.dungeons[&key].def();
         let floor = def.last_level(depth_floor(w, key, depth - 1));
+        beat_boss_on(w, key, floor);
+        w.pending_effects.clear();
+        floor
+    }
+
+    fn beat_boss_on(w: &mut WorldActor, key: u64, floor: usize) {
+        let def = w.dungeons[&key].def();
         let bosses: Vec<(usize, usize)> = def
             .placements
             .iter()
@@ -22456,9 +22569,7 @@ mod delve_tests {
                 let _ = w.emit_battle_events(&bid, vec![won]);
             }
         }
-        assert!(over(w), "depth {depth}'s boss still stands");
-        w.pending_effects.clear();
-        floor
+        assert!(over(w), "the boss of floor {floor} still stands");
     }
 
     /// Put `pid` on `cell` of `floor` at a level no gate refuses, and let them take it.
@@ -23383,7 +23494,7 @@ grid = """
         let (mut w, key) = descend();
         let def = w.dungeons[&key].def();
         let depths: Vec<usize> =
-            (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues).collect();
+            (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues && def.grids[*f].aside_of.is_none()).collect();
         let boss_depths: Vec<usize> =
             (0..depths.len()).filter(|d| def.floor_goals(def.last_level(depths[*d])).beat_boss).collect();
         assert_eq!(boss_depths, vec![1, 3, 5, 7, 9, 10, 11, 12, 13]);

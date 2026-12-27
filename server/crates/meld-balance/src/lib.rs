@@ -62,6 +62,16 @@ pub struct Balance {
     pub weather: Weather,
     pub building: Building,
     pub boss_trials: BossTrials,
+    pub forms: Forms,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Forms {
+    pub giant_speed_mult: f64,
+    pub beast_speed_mult: f64,
+    pub heads_speed_mult: f64,
+    pub weak_mult: f64,
+    pub shrug_mult: f64,
 }
 
 /// Every hit is a share of the hero's max HP.
@@ -104,6 +114,14 @@ pub struct BossTrials {
     pub feed_rest_ticks: u64,
     pub echo_window_ticks: u64,
     pub echo_hit: f64,
+    pub homeward_first_ticks: u64,
+    pub homeward_gap_ticks: u64,
+    pub homecoming_ticks: u64,
+    pub homecoming_hp_mult: f64,
+    pub homeward_hp_mult: f64,
+    pub home_heal: f64,
+    pub taught_mult: f64,
+    pub taught_floor: f64,
     pub turned_hit: f64,
     pub quick_mult: f64,
     pub shell_damage_mult: f64,
@@ -646,6 +664,7 @@ pub struct Encounters {
     pub end_fight_reward_pieces: i32,
     pub end_fight_reward_tier: i32,
     pub major_boss_reward_tier: i32,
+    pub hidden_boss_materials: i32,
     pub undead_rite_min_tier: i32,
     /// Distance below which a standard creature is never promoted to Elite. Without
     /// it an Elite — a named boss with `elite_hp_mult` behind it — can be the second
@@ -1525,6 +1544,11 @@ pub struct WorldGen {
     pub delve_flee_speed: f64,
     /// A delve pack this close to a player, with floor between, starts the fight.
     pub delve_pack_touch_tiles: f64,
+    /// The slime that goes home (DG-87): cells a second, how near it must be watched from, and
+    /// how near is touching it.
+    pub delve_stray_speed: f64,
+    pub delve_stray_watched_tiles: f64,
+    pub delve_stray_touch_tiles: f64,
     /// How many more packs may join a delve fight already going (DG-57), from how close
     /// behind the party, and how many creatures may stand once one has.
     pub delve_pile_in_packs: usize,

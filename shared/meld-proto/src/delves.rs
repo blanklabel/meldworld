@@ -37,6 +37,14 @@ pub const BELOW: Delve = Delve {
     purpose: "under the Underfold, and the end of it",
 };
 
+/// The floor beside one of [`DEEP`]'s deep ones (DG-87). In no list, and nothing may say it is
+/// there: the only way in is to follow the slime that knows it.
+pub const BESIDE: Delve = Delve {
+    key: "gathering",
+    name: "The Gathering",
+    purpose: "where they all go home to",
+};
+
 /// The number of [`BELOW`]'s first floor, counted on from the Underfold's last.
 pub const BELOW_FROM: u32 = 11;
 

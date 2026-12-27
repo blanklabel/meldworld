@@ -2050,6 +2050,9 @@ pub fn stand_together(group: &mut [MonsterSpawn]) {
     }
 }
 
+/// The slime that goes home, and what the All-Father is made of (DG-87). In no biome's roster.
+pub const STRAY_KIND: &str = "slimeling";
+
 /// Which creature the `index`-th body of a `DG-10` dungeon room spawn IS.
 ///
 /// ⚠️ **The snapshot and the battle must not answer this differently.** The dungeon
@@ -2179,8 +2182,12 @@ impl MonsterSpawn {
         seed: u64,
     ) -> Self {
         let kind = dungeon_creature_kind(biome, index);
-        let pos = Position::new(effective_distance.max(0) as f64, 0.0);
-        Self::build(balance, entity_id, kind, pos, seed ^ (index as u64).wrapping_mul(0x9E37_79B9))
+        Self::at_depth(balance, entity_id, kind, effective_distance, seed ^ (index as u64).wrapping_mul(0x9E37_79B9))
+    }
+
+    /// One creature of `kind`, whatever the biome.
+    pub fn at_depth(balance: &Balance, entity_id: Id, kind: &str, effective_distance: i64, seed: u64) -> Self {
+        Self::build(balance, entity_id, kind, Position::new(effective_distance.max(0) as f64, 0.0), seed)
     }
 
     /// Build a **bounty mark** (`AD-4`): the named boss a generated contract names,

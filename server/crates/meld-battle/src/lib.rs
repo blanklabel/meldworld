@@ -21,6 +21,7 @@ use meld_proto::statuses::FADING;
 use meld_proto::Id;
 
 mod fade;
+mod forms;
 mod room;
 mod trial;
 #[cfg(test)]
@@ -309,6 +310,8 @@ pub struct Fighter {
     /// How this creature picks who to hit (CR-9). Set at assembly from the creature's
     /// kind, its encounter class and its level; heroes keep the default and never use it.
     pub target_profile: TargetProfile,
+    /// The shape it has piled itself into, for one that can (`forms`).
+    pub form: Option<meld_proto::abilities::Form>,
     /// Floor on how far a gauge SLOW may drag this fighter's fill rate (0 = no floor).
     /// A set piece is not a big creature: unclamped, one Gravity Vortex plus an Anchor left
     /// each end-fight boss acting 0.3 times in a whole fight, so the encounter's entire
@@ -478,6 +481,7 @@ impl Fighter {
             damage_modifiers: HashMap::new(),
             basic_attack_type: DamageType::None,
             target_profile: TargetProfile::Weakest,
+            form: None,
             slow_floor: 0.0,
             ability_ready_at: HashMap::new(),
             channel: None,
@@ -579,6 +583,9 @@ impl Fighter {
         // only infer from damage numbers.
         if self.staggered {
             v.push("staggered".to_string());
+        }
+        if let Some(f) = self.form {
+            v.push(format!("{}{}", meld_proto::abilities::FORM_TOKEN, f.token()));
         }
         if let Some(w) = self.channel {
             v.push(format!("{WINDING_STATUS}:{}", w.broken_pct));
@@ -1172,6 +1179,8 @@ pub struct Battle {
     explorer_haste_ticks: u64,
     /// Gauge fill-rate multiplier while BRACED (see [`BRACED_STATUS`]).
     defend_haste_mult: f64,
+    form_tune: meld_balance::Forms,
+    forms_worn: Vec<meld_proto::abilities::Form>,
     recoil_gauge_loss: f64,
     cut_off_from: f64,
     cut_off_gauge_loss: f64,
@@ -1397,6 +1406,9 @@ impl Battle {
         fighters.extend(enemies);
         for f in &mut fighters {
             f.alive = f.hp > 0;
+            if f.abilities.iter().any(|a| a.form.is_some()) {
+                f.form = Some(meld_proto::abilities::Form::Heap);
+            }
             if f.kind != CombatantKind::Player {
                 f.condition_at =
                     Some((balance.battle.injured_hp_fraction, balance.battle.extremis_hp_fraction));
@@ -1569,6 +1581,8 @@ impl Battle {
             explorer_haste_mult: balance.battle.explorer_haste_mult,
             explorer_haste_ticks: balance.battle.explorer_haste_ticks,
             defend_haste_mult: balance.battle.defend_haste_mult,
+            form_tune: balance.forms.clone(),
+            forms_worn: Vec::new(),
             recoil_gauge_loss: balance.battle.recoil_gauge_loss,
             cut_off_from: balance.battle.cut_off_from,
             cut_off_gauge_loss: balance.battle.cut_off_gauge_loss,
@@ -1957,6 +1971,7 @@ impl Battle {
         let surge_mult = self.surge_haste_mult;
         let steady_mult = self.resist_haste_mult;
         let fade_mult = self.fade_gauge_mult;
+        let form_tune = self.form_tune.clone();
         let now = self.tick_count;
         let channelling = self.trial_channels();
         for i in 0..n {
@@ -2028,7 +2043,8 @@ impl Battle {
                 * if hastened { haste_mult } else { 1.0 }
                 * if steadied { steady_mult } else { 1.0 }
                 * if f.braced { brace_mult } else { 1.0 }
-                * if f.fade.is_some() { fade_mult } else { 1.0 };
+                * if f.fade.is_some() { fade_mult } else { 1.0 }
+                * f.form.map_or(1.0, |f| forms::speed(&form_tune, f));
             f.gauge =
                 (f.gauge + f.speed_stat as f64 * rate_mult / self.gauge_divisor).min(1.0);
         }
@@ -5409,7 +5425,7 @@ impl Battle {
             .abilities
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.min_level <= level)
+            .filter(|(_, a)| a.min_level <= level && self.in_form(i, a))
             .min_by_key(|(_, a)| a.weight)
             .map(|(idx, _)| idx)
     }
@@ -5444,6 +5460,7 @@ impl Battle {
             .enumerate()
             .filter(|(idx, a)| {
                 a.min_level <= level
+                    && self.in_form(actor_i, a)
                     && self.fighters[actor_i]
                         .ability_ready_at
                         .get(idx)
@@ -6374,7 +6391,8 @@ impl Battle {
             .damage_modifiers
             .get(&ty)
             .copied()
-            .unwrap_or(1.0);
+            .unwrap_or(1.0)
+            * self.form_modifier(target_i, ty);
         let flag = if m > 1.0 {
             ModifierFlag::Weak
         } else if m < 0.0 {
@@ -9288,6 +9306,7 @@ mod tests {
         use meld_proto::abilities::MonsterAbility;
         let b = Balance::load_default().unwrap();
         let signature = MonsterAbility {
+            form: None,
             ability_kind: "ruinous_blow".into(),
             callout_text: "IT RAISES ITS ARMS".into(),
             // Deliberately the LEAST likely thing to be rolled, and on cooldown, so the only
@@ -11262,6 +11281,7 @@ mod tests {
     /// the monster's turn resolves as an auto Skill carrying the callout.
     fn spec_ability(telegraph: i32, effects: Vec<meld_proto::abilities::AbilityEffect>) -> MonsterAbility {
         MonsterAbility {
+            form: None,
             ability_kind: "test_blast".into(),
             callout_text: "Test Blast!".into(),
             weight: 100_000, // overwhelms basic_attack_weight in the roll
@@ -11323,6 +11343,7 @@ mod tests {
     fn wide_and_single_pool() -> Vec<MonsterAbility> {
         let row = |kind: &str, weight: i32, target: meld_proto::abilities::AbilityTarget| {
             MonsterAbility {
+                form: None,
                 ability_kind: kind.into(),
                 callout_text: format!("{kind}!"),
                 weight,
@@ -13228,6 +13249,7 @@ mod tests {
         // Only ability: a self-heal gated to HP ≤ 50%. At full HP the pool is
         // empty, so the monster basic-attacks instead.
         m.abilities = vec![MonsterAbility {
+            form: None,
             ability_kind: "mend".into(),
             callout_text: "Mend!".into(),
             weight: 100_000,

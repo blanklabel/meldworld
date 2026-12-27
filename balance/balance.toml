@@ -1166,6 +1166,7 @@ end_fight_slow_floor = 0.6
 end_fight_reward_pieces = 3      # insured pieces awarded for felling it
 end_fight_reward_tier = 32       # tier(3200) = 32, so the reward matches the ground it fell on
 major_boss_reward_tier = 16      # the insured legendary each of The Still Point's bosses leaves; its floors drop 13-15
+hidden_boss_materials = 12        # of each deep material, from the one behind the crack (DG-87)
 undead_rite_min_tier = 4         # never shallower than this
 # An Elite is a NAMED BOSS with elite_hp_mult behind it. Ungated, one can be the
 # second creature a level-1 party meets — measured as a guaranteed wipe, which is
@@ -1886,6 +1887,12 @@ delve_pack_chase_leash_tiles = 12.0
 delve_pack_sight_tiles = 6.0
 delve_pack_rest_ticks = 25
 delve_pack_touch_tiles = 1.3
+# DG-87 — the slime that goes home. A hero walks 6 cells a second, so following it means
+# hanging back; it only moves while somebody within `delve_stray_watched_tiles` can see it,
+# and it has to be walked into to be fought. [TUNABLE]
+delve_stray_speed = 2.0
+delve_stray_watched_tiles = 9.0
+delve_stray_touch_tiles = 0.7
 # DG-64 — an escape floor comes down before its clock runs out. With `delve_shaking_secs` left
 # it shakes, and with `delve_falling_secs` left it falls (looks only: the clock is what kills),
 # but never before half of a short clock is gone, or five sixths. From the first shake the
@@ -2717,6 +2724,18 @@ xp_reward = 58
 encounter_class = "standard"
 faction = "slime"
 aggression = "territorial"
+flees = false
+loot_kind = "mire_ooze_core"
+
+[creature.slimeling]        # DG-87: in no roster; the one that goes home, and all the All-Father is
+base_hp = 14
+base_atk = 3
+base_def = 0
+speed_stat = 40
+xp_reward = 42
+encounter_class = "minion"
+faction = "slime"
+aggression = "passive"
 flees = false
 loot_kind = "mire_ooze_core"
 
@@ -3625,6 +3644,14 @@ stuck_check_ticks = 10
 # four Shifts before it goes.
 shift_hold_damage_fraction = 0.25
 
+# A creature that changes shape (DG-87, meld_proto::abilities::Form). [TUNABLE]
+[forms]
+giant_speed_mult = 0.80       # of its gauge
+beast_speed_mult = 1.35
+heads_speed_mult = 1.0
+weak_mult = 1.25              # from the blow that finds the shape's weak place
+shrug_mult = 0.75             # from the one it shrugs off
+
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]
 [boss_trials]
@@ -3665,6 +3692,14 @@ feed_least = 2                # ...and never one
 feed_rest_ticks = 70          # ...then nothing for this long
 echo_window_ticks = 240
 echo_hit = 0.12               # Echo: to a hero who repeats itself
+homeward_first_ticks = 170    # Homeward: the first body is home after this...
+homeward_gap_ticks = 60       # ...and each of the others this much later
+homeward_hp_mult = 0.45       # ...each this much smaller than a body that stands still
+homecoming_ticks = 220        # Homecoming: all of them are home after this...
+homecoming_hp_mult = 0.35     # ...each this much smaller
+home_heal = 0.02              # of the boss's max HP, for each that gets home
+taught_mult = 0.85            # of the damage type it was struck with, from then on...
+taught_floor = 0.3            # ...and never less than this, however often
 turned_hit = 0.12             # to a friend, from a hero turned against them
 quick_mult = 0.8              # of the window, for a move the last boss borrows
 shell_damage_mult = 0.5       # what a shelled boss takes of a blow

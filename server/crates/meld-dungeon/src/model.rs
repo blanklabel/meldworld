@@ -71,6 +71,9 @@ pub struct Grid {
     /// biome to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
+    /// The floor this one hangs beside, when it is no floor of the run's own (DG-87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside_of: Option<usize>,
     /// The monster levels met on this floor, `[lowest, highest]` (DG-11). Absent, the
     /// floor is scaled off where the entrance stood, as every dungeon was before.
     #[serde(default)]
@@ -322,6 +325,12 @@ pub enum ObjectKind {
     /// get to. It is enforced in the LINK MAP, which is directed already, so the runtime
     /// and the solvability search both honour it with no code of their own.
     Teleporter { one_way: bool },
+    /// The one small slime that ignores the party and goes home (DG-87). It opens the
+    /// [`ObjectKind::Crack`] on its floor by reaching it.
+    Stray,
+    /// Both ends of the way to a floor hung beside a run ([`crate::draw::join_aside`]). Never
+    /// part of a floor's way on.
+    Crack,
 }
 
 impl ObjectKind {
@@ -365,6 +374,7 @@ impl ObjectKind {
                 // beat, so a door behind it is provably openable. The runtime does not
                 // activate it on contact — contact starts the fight, victory clears it.
                 | ObjectKind::Spawn { .. }
+                | ObjectKind::Stray
         )
     }
 }
@@ -552,6 +562,10 @@ pub struct DungeonDef {
     /// The delve whose floors hang under this one's last (CANON D28): see [`crate::draw::join`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub below: Option<String>,
+    /// The delve whose one floor hangs beside a deep one of this delve's, found or not: see
+    /// [`crate::draw::join_aside`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<String>,
     /// The first grid of the floors joined on below, once they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beyond: Option<usize>,
@@ -604,7 +618,9 @@ impl DungeonDef {
 
     /// The depth of the floor holding grid `grid`, from 1: shops and a floor's lower
     /// levels are no depths of their own.
+    /// One hung beside a floor has that floor's.
     pub fn depth_of(&self, grid: usize) -> usize {
+        let grid = self.grids.get(grid).and_then(|g| g.aside_of).unwrap_or(grid);
         self.grids.iter().take(grid + 1).filter(|g| !g.shop && !g.continues).count()
     }
 
@@ -637,7 +653,12 @@ impl DungeonDef {
 
     /// The last floor of the ones joined on below: nothing is deeper.
     pub fn bottom(&self) -> Option<usize> {
-        self.beyond.map(|_| self.grids.len() - 1)
+        self.beyond.and_then(|_| self.grids.iter().rposition(|g| g.aside_of.is_none()))
+    }
+
+    /// The floor hung beside this run's own.
+    pub fn hidden_floor(&self) -> Option<usize> {
+        self.grids.iter().position(|g| g.aside_of.is_some())
     }
 
     /// The bosses placed on `floor`.

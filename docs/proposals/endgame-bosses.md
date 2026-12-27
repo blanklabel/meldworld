@@ -112,6 +112,7 @@ Off the critical path, **discovery-gated**, and deliberately aligned to the play
 Not required to reach Ometus (or, optionally, each grants an *edge* — §Open).
 
 ### All-Father — the mountain that is all slimes
+- **Built (DG-87, CANON D29)** as a hidden floor of the Underfold, found by following one slime home. What follows is the first idea of him.
 - **Fiction:** a mountain-sized slime; every little slime in the world is **born from it**
   and, having "experienced the world," **returns to it** — a living cycle. The origin and
   drain of slime-kind.

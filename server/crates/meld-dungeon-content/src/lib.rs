@@ -471,7 +471,7 @@ mod first_delve_tests {
     #[test]
     fn the_named_delves_are_the_shipped_delves() {
         let mut content: Vec<&str> = delves().map(|d| d.name.as_str()).collect();
-        let mut named: Vec<&str> = delves::DELVES.iter().chain([&delves::BELOW]).map(|d| d.key).collect();
+        let mut named: Vec<&str> = delves::DELVES.iter().chain([&delves::BELOW, &delves::BESIDE]).map(|d| d.key).collect();
         content.sort_unstable();
         named.sort_unstable();
         assert_eq!(content, named);
@@ -630,6 +630,29 @@ mod drawn_delve_tests {
             assert_eq!(d.depth_of(d.beyond.unwrap()), meld_proto::delves::BELOW_FROM as usize);
             assert_eq!(d.depth_of(d.bottom().unwrap()), 14);
             assert_eq!(alone.bottom(), None);
+        }
+    }
+
+    #[test]
+    fn every_run_hides_one_floor_beside_a_deep_one_and_changes_no_other() {
+        let aside = by_name(underfold().aside.as_deref().expect("something lies beside it")).expect("shipped");
+        for seed in 0..200 {
+            let alone = joined(seed);
+            let d = join_aside(alone.clone(), aside, seed);
+            assert_eq!(validate(&d), Vec::new(), "seed {seed}");
+            let at = d.hidden_floor().unwrap_or_else(|| panic!("seed {seed} hides nothing"));
+            let host = d.grids[at].aside_of.unwrap();
+            assert_eq!((at, d.grids.len()), (alone.grids.len(), at + 1));
+            assert!((7..=9).contains(&d.depth_of(host)), "seed {seed}");
+            assert_eq!(boss_on(&d, at), Some(meld_proto::bosses::HIDDEN));
+            assert_eq!((d.bottom(), d.beyond), (alone.bottom(), alone.beyond));
+            for f in 0..at {
+                assert_eq!(d.depth_of(f), alone.depth_of(f));
+                assert_eq!(d.way_on(f).collect::<Vec<_>>(), alone.way_on(f).collect::<Vec<_>>());
+                if f != host {
+                    assert_eq!(d.grids[f], alone.grids[f], "seed {seed} floor {f}");
+                }
+            }
         }
     }
 
