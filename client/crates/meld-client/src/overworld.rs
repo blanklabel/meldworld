@@ -15,6 +15,7 @@ use meld_client::net::{ClientCmd, EntityKind};
 
 use crate::contraptions::Contraption;
 use crate::props::Prop;
+use crate::settle::{flat_under, Settled};
 
 use super::*;
 
@@ -549,14 +550,6 @@ pub(crate) fn touch_action_buttons(
 /// (avatar/mobs) re-apply it per frame in the interp/camera systems.
 pub(crate) fn world_pos(x: f32, y: f32, height: f32) -> Vec3 {
     Vec3::new(x, height + crate::world_render::drawn_height(x, y), y)
-}
-
-/// How to lie along the ground at `(x, z)`, taken `d` to each side. A ring laid level is half
-/// buried on a hillside.
-fn along_ground(x: f32, z: f32, d: f32) -> Quat {
-    let high = crate::world_render::drawn_height;
-    let up = Vec3::new(high(x - d, z) - high(x + d, z), 2.0 * d, high(x, z - d) - high(x, z + d));
-    Quat::from_rotation_arc(Vec3::Y, up.normalize_or(Vec3::Y))
 }
 
 /// Exponential rate the rendered overworld positions chase the 20 Hz server
@@ -1843,7 +1836,7 @@ pub(crate) fn sync_overworld_sprites(
     steer: Res<Steer>,
     mut predict: ResMut<Predict>,
     dungeon: Res<world_render::DungeonSceneRes>,
-    mut q: Query<(Entity, &WorldEntity, &mut Transform)>,
+    mut q: Query<(Entity, &WorldEntity, &mut Transform, Option<&Settled>)>,
     mut last_epoch: Local<u64>,
 ) {
     let _t = crate::world_render::Spike::new("sync_overworld_sprites");
@@ -1974,7 +1967,7 @@ pub(crate) fn sync_overworld_sprites(
     let ground_moved = *last_epoch != epoch;
     *last_epoch = epoch;
     let walls = (dungeon.active && dungeon.delve).then(|| delve_walls(&world));
-    for (entity, we, mut tf) in &mut q {
+    for (entity, we, mut tf, settled) in &mut q {
         let Some(e) = world.entities.get(&we.0) else {
             commands.entity(entity).despawn();
             continue;
@@ -2163,8 +2156,11 @@ pub(crate) fn sync_overworld_sprites(
             || (tf.translation.x - before_xz.0).abs() > 1e-4
             || (tf.translation.z - before_xz.1).abs() > 1e-4
         {
-            tf.translation.y = e.level as f32 * STEP_HEIGHT
-                + crate::world_render::drawn_height(tf.translation.x, tf.translation.z);
+            match settled {
+                Some(s) => s.set(&mut tf),
+                None => tf.translation.y = crate::world_render::drawn_height(tf.translation.x, tf.translation.z),
+            }
+            tf.translation.y += e.level as f32 * STEP_HEIGHT;
         }
     }
     for (id, e) in &world.entities {
@@ -2397,16 +2393,12 @@ pub(crate) fn glow_practice_nodes(
                 )
             })
             .clone();
-        // A node that is a 3D model is scaled at its root; the glow is not part of it.
-        let unscale = 1.0 / at.scale.x.max(0.001);
         commands.entity(root).with_children(|p| {
             p.spawn((
                 NodeGlow,
                 Mesh3d(mesh),
                 MeshMaterial3d(mat),
-                Transform::from_xyz(0.0, 0.15 * unscale, 0.0)
-                    .with_rotation(along_ground(at.translation.x, at.translation.z, 0.8))
-                    .with_scale(Vec3::splat(unscale)),
+                flat_under(at, 0.15),
             ));
             p.spawn((
                 NodeGlow,
@@ -2417,13 +2409,12 @@ pub(crate) fn glow_practice_nodes(
                     shadow_maps_enabled: false,
                     ..default()
                 },
-                Transform::from_xyz(0.0, 1.4 * unscale, 0.6 * unscale),
+                Transform::from_xyz(0.0, 1.4, 0.6),
             ));
         });
     }
     let pulse = (time.elapsed_secs() * std::f32::consts::TAU * 0.8).sin() * 0.5 + 0.5;
     for mut ring in &mut rings {
-        // The ring's own scale carries `unscale`; breathe around it rather than over it.
         let base = ring.scale.y;
         ring.scale = Vec3::new(base * (0.9 + 0.3 * pulse), base, base * (0.9 + 0.3 * pulse));
     }
@@ -2470,18 +2461,25 @@ pub(crate) fn build_world_walls(
 pub(crate) fn sync_chests(
     mut commands: Commands,
     world: Res<Overworld>,
-    mut existing: Query<(Entity, &ChestEntity, &mut Transform)>,
+    mut existing: Query<(Entity, &ChestEntity, &mut Transform, Option<&Settled>)>,
+    mut last_epoch: Local<u64>,
 ) {
     let _t = crate::world_render::Spike::new("sync_chests");
     use std::collections::HashSet;
     let mut present: HashSet<String> = HashSet::new();
     let stand = |e: &OwEntity| world_pos(e.x, e.y, e.level as f32 * STEP_HEIGHT);
-    for (entity, ce, mut at) in &mut existing {
+    let epoch = crate::world_render::terrain_epoch();
+    let ground_moved = std::mem::replace(&mut *last_epoch, epoch) != epoch;
+    for (entity, ce, mut at, settled) in &mut existing {
         match world.entities.get(&ce.id) {
             Some(e) if e.kind == EntityKind::Chest && e.opened == ce.opened => {
                 present.insert(ce.id.clone()); // up to date, keep
-                if at.translation != stand(e) {
+                if ground_moved {
                     at.translation = stand(e);
+                    if let Some(s) = settled {
+                        s.set(&mut at);
+                        at.translation.y += e.level as f32 * STEP_HEIGHT;
+                    }
                 }
             }
             _ => commands.entity(entity).despawn(), // gone or opened-state changed → rebuild
@@ -5924,7 +5922,7 @@ pub(crate) fn update_reach_halo(
     mut mats: ResMut<Assets<StandardMaterial>>,
     (mut images, mut ring): (ResMut<Assets<Image>>, Local<Option<Handle<Image>>>),
     wa: Option<Res<WorldAssets>>,
-    targets: Query<(Entity, &WorldEntity, Option<&Children>, Has<Contraption>, Has<Prop>)>,
+    targets: Query<(Entity, &WorldEntity, Option<&Children>, Has<Contraption>, Has<Prop>, &Transform), Without<ReachHalo>>,
     sprite_of: Query<(&MeshMaterial3d<StandardMaterial>, &Transform, Option<&GroundOnArt>), (With<hd2d::Billboard>, Without<ReachHalo>)>,
     mut halos: Query<
         (
@@ -5956,7 +5954,7 @@ pub(crate) fn update_reach_halo(
         return;
     };
     let Some(wa) = wa else { return };
-    let Some((root, _, kids, trap, prop)) = targets.iter().find(|(_, we, ..)| we.0 == id) else {
+    let Some((root, _, kids, trap, prop, at)) = targets.iter().find(|(_, we, ..)| we.0 == id) else {
         for (e, _, _, _) in &halos {
             commands.entity(e).despawn();
         }
@@ -6015,7 +6013,7 @@ pub(crate) fn update_reach_halo(
         });
     let (height, centre) = lit.as_ref().and_then(|(_, at)| *at).unwrap_or((NODE_HEIGHT, 0.85));
     let spread = 1.5 * (height / NODE_HEIGHT).min(1.0);
-    let lie = world.entities.get(&id).filter(|_| solid).map_or(Quat::IDENTITY, |e| along_ground(e.x, e.y, 0.8));
+    let lie = if solid { flat_under(at, 0.04) } else { Transform::from_xyz(0.0, 0.06, 0.0) };
     let rim = lit.map(|(tex, _)| glow(&mut mats, Some(tex)));
     commands.entity(root).with_children(|p| {
         // The ground pool, and the light it stands for. Laid flat and just clear of the
@@ -6024,10 +6022,7 @@ pub(crate) fn update_reach_halo(
             ReachHalo,
             Mesh3d(wa.shadow_mesh.clone()),
             MeshMaterial3d(pool),
-            // Under something solid, which lies too low for it to be over.
-            Transform::from_xyz(0.0, if solid { 0.04 } else { 0.06 }, 0.0)
-                .with_rotation(lie * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
-                .with_scale(Vec3::splat(spread)),
+            lie * Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(spread)),
             PointLight {
                 color: Color::srgb(1.0, 0.86, 0.45),
                 intensity: 0.0,

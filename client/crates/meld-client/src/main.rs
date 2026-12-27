@@ -97,6 +97,7 @@ mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
 mod trapped_room;
+mod settle; // how solid things stand on a hillside
 mod trees; // the trees of Last City, in the same grain as its buildings
 mod contraptions;
 mod props;
@@ -111,6 +112,7 @@ mod warm; // a delve's pipelines, built at launch instead of on first sight
 mod wild; // the rocks, roots, grass and flowers of the open world
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
 mod weather_fx; // rain, snow, ashfall and fireflies as GPU particles sized to the view
+mod world_view; // how many pixels the world is drawn with on a very sharp screen
 mod world_fx; // the world's own big moments as particles: the Shift's debris
 pub(crate) use battle::*;
 pub(crate) use city::*;
@@ -390,7 +392,7 @@ fn main() {
         )
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
-        .add_plugins(offscreen::Offscreen)
+        .add_plugins((offscreen::Offscreen, world_view::plugin))
         .add_plugins((hands::Hands, contraptions::plugin, props::plugin))
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
@@ -1336,6 +1338,7 @@ fn main() {
         .add_plugins((chat::plugin, guild_house::plugin, guild_flags::plugin))
         .add_plugins(wardrobe::WardrobePlugin)
         .add_plugins(announce_plugin)
+        .add_systems(First, perf::begin.run_if(fps_on))
         .add_systems(Last, perf::log_frames.run_if(fps_on))
         .run();
 }

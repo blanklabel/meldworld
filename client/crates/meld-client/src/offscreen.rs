@@ -14,6 +14,14 @@ use crate::flags;
 #[derive(Resource, Clone)]
 pub(crate) struct Canvas(ImageRenderTarget);
 
+impl Canvas {
+    /// Its pixels, and how many go to one of the window's own units. It keeps the size it began
+    /// with, whatever the window does.
+    pub(crate) fn size(&self, images: &Assets<Image>) -> Option<(UVec2, f32)> {
+        Some((images.get(&self.0.handle)?.size(), self.0.scale_factor))
+    }
+}
+
 pub(crate) struct Offscreen;
 
 impl Plugin for Offscreen {
@@ -29,7 +37,7 @@ impl Plugin for Offscreen {
     }
 }
 
-fn retarget(
+pub(crate) fn retarget(
     mut commands: Commands,
     canvas: Option<Res<Canvas>>,
     mut images: ResMut<Assets<Image>>,

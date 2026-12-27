@@ -21,6 +21,15 @@ pub(crate) struct FrameLog {
     last: Option<Instant>,
     transition: Vec<f32>,
     steady: Vec<f32>,
+    game: Vec<f32>,
+}
+
+/// When this frame's own work began. The rest of a frame is waiting for the last one to be drawn.
+#[derive(Resource)]
+pub(crate) struct Began(Instant);
+
+pub(crate) fn begin(mut commands: Commands) {
+    commands.insert_resource(Began(Instant::now()));
 }
 
 fn pct(sorted: &[f32], p: usize) -> f32 {
@@ -47,6 +56,7 @@ pub(crate) fn log_frames(
     scene: Res<crate::world_render::DungeonSceneRes>,
     meshes: Query<&ViewVisibility, With<Mesh3d>>,
     entities: Query<Entity>,
+    began: Option<Res<Began>>,
     mut log: Local<FrameLog>,
 ) {
     let now = Instant::now();
@@ -73,12 +83,14 @@ pub(crate) fn log_frames(
         return;
     }
     log.steady.push(ms);
+    log.game.extend(began.map(|b| (now - b.0).as_secs_f32() * 1000.0));
     if log.since - log.reported >= REPORT_SECS {
         log.reported = log.since;
         let (e, v) = count();
         let tag = log.tag.clone();
         report(&tag, "transition", &mut log.transition, e, v);
         report(&tag, "steady", &mut log.steady, e, v);
+        report(&tag, "game only", &mut log.game, e, v);
     }
 }
 

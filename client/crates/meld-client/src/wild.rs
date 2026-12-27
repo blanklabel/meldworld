@@ -10,6 +10,7 @@ use bevy::prelude::*;
 
 use crate::delve_air::roll;
 use crate::delve_build::{tile, Shape, Tile};
+use crate::settle::Settled;
 use crate::world_render::{biome_at_world, drawn_height, nothing_grows_here, region_epoch, terrain_epoch, Outdoors};
 
 /// Rock, bark or iron, two units high.
@@ -640,6 +641,15 @@ pub(crate) fn stands(kind: &str) -> bool {
     home(kind).is_some()
 }
 
+/// How far it goes over with the hill it is on. What lies on the ground goes all the way.
+fn leans(kind: &str) -> f32 {
+    match kind {
+        "dune" | "snow_drift" | "lava" => 1.0,
+        "boulder" | "cinder_rock" | "mire_root" => 0.6,
+        _ => 0.2,
+    }
+}
+
 pub(crate) fn raise(mut commands: Commands, wild: Res<Wild>, mut new: Query<(Entity, &crate::WorldEntity, &Stands, &mut Transform), Added<Stands>>) {
     for (e, id, s, mut tf) in &mut new {
         let here = biome_at_world(tf.translation.x, tf.translation.z);
@@ -652,9 +662,11 @@ pub(crate) fn raise(mut commands: Commands, wild: Res<Wild>, mut new: Query<(Ent
         let off = |size: usize| (SIZES[size] - s.r).abs();
         let size = (0..SIZES.len()).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0);
         let pick = |n| crate::overworld::hash_pick(&id.0, n);
-        tf.rotation = Quat::from_rotation_y(pick(628) as f32 * 0.01);
+        let turn = Quat::from_rotation_y(pick(628) as f32 * 0.01);
+        let settled = Settled { turn, wide: s.r * 1.1, lean: leans(&s.kind), deep: s.r * 0.12 };
+        settled.set(&mut tf);
         tf.scale = Vec3::splat(s.r / SIZES[size]);
-        commands.entity(e).insert((Mesh3d(all[size * EACH as usize + pick(EACH as usize)].clone()), MeshMaterial3d(land.look.clone())));
+        commands.entity(e).insert((settled, Mesh3d(all[size * EACH as usize + pick(EACH as usize)].clone()), MeshMaterial3d(land.look.clone())));
     }
 }
 
