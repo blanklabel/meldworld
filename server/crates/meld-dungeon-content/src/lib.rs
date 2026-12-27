@@ -471,7 +471,7 @@ mod first_delve_tests {
     #[test]
     fn the_named_delves_are_the_shipped_delves() {
         let mut content: Vec<&str> = delves().map(|d| d.name.as_str()).collect();
-        let mut named: Vec<&str> = delves::DELVES.iter().map(|d| d.key).collect();
+        let mut named: Vec<&str> = delves::DELVES.iter().chain([&delves::BELOW]).map(|d| d.key).collect();
         content.sort_unstable();
         named.sort_unstable();
         assert_eq!(content, named);
@@ -610,6 +610,46 @@ mod drawn_delve_tests {
 
     fn depths(d: &DungeonDef) -> Vec<usize> {
         (0..d.grids.len()).filter(|f| !d.grids[*f].shop && !d.grids[*f].continues).collect()
+    }
+
+    fn joined(seed: u64) -> DungeonDef {
+        let base = underfold();
+        let below = by_name(base.below.as_deref().expect("something lies under it")).expect("shipped");
+        join(draw(base, seed, &RULES), below)
+    }
+
+    #[test]
+    fn four_floors_hang_under_the_tenth_and_change_nothing_above_it() {
+        for seed in 0..200 {
+            let (alone, d) = (draw(underfold(), seed, &RULES), joined(seed));
+            assert_eq!(validate(&d), Vec::new(), "seed {seed}");
+            let last = alone.grids.len() - 1;
+            assert_eq!(d.beyond, Some(last + 1));
+            assert_eq!(d.grids[..last], alone.grids[..last]);
+            assert_eq!(d.depth_of(d.finishing_floor()), 10, "the tenth is still what finishes the Underfold");
+            assert_eq!(d.depth_of(d.bottom().unwrap()), 14);
+            assert_eq!(alone.bottom(), None);
+        }
+    }
+
+    #[test]
+    fn past_the_tenth_each_boss_is_followed_by_a_way_home_and_a_way_down() {
+        let d = joined(7);
+        let from = d.finishing_floor();
+        let bosses: Vec<&str> = (from + 1..d.grids.len()).filter_map(|f| boss_on(&d, f)).collect();
+        assert_eq!(bosses, meld_proto::bosses::MAJOR);
+        let mut top = 0;
+        for f in (from..d.grids.len()).filter(|f| !d.grids[*f].shop) {
+            let home = d.exits.iter().any(|e| e.floor == f);
+            let down = d.placements.iter().any(|p| p.floor == f && p.dir == Some(StairDir::Down));
+            assert!(d.grids[f].goals.beat_boss && home, "floor {f}");
+            assert_eq!(down, Some(f) != d.bottom(), "floor {f}");
+            let [low, high] = d.grids[f].levels.unwrap();
+            assert!(low > top, "floor {f} is no deeper than the last");
+            top = high;
+        }
+        let shops: Vec<usize> = (from..d.grids.len()).filter(|f| d.grids[*f].shop).collect();
+        assert_eq!(shops, [d.bottom().unwrap() - 1], "one last stop, before the last of them");
     }
 
     #[test]

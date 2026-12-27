@@ -12,6 +12,9 @@ const LAVA_CAVE: i32 = 5;
 const SWAMP: i32 = 6;
 const HOLLOW_TREE: i32 = 7;
 const BONE_HIVE: i32 = 8;
+const PANOPTICON: i32 = 9;
+const MACHINE_WORKS: i32 = 10;
+const VELVET_HALL: i32 = 11;
 
 struct Made {
     // The wheel's edge: in shadow, in light, and round the wedge that is lit.
@@ -51,6 +54,18 @@ fn made(style: i32) -> Made {
     if (style == BONE_HIVE) {
         return Made(vec3<f32>(0.150, 0.090, 0.130), vec3<f32>(0.560, 0.430, 0.300), vec3<f32>(1.350, 1.200, 0.880),
             vec3<f32>(0.720, 0.590, 0.420), vec3<f32>(0.105, 0.050, 0.120));
+    }
+    if (style == PANOPTICON) {
+        return Made(vec3<f32>(0.190, 0.130, 0.045), vec3<f32>(0.720, 0.480, 0.130), vec3<f32>(1.500, 1.200, 0.600),
+            vec3<f32>(0.640, 0.590, 0.470), vec3<f32>(0.110, 0.100, 0.085));
+    }
+    if (style == MACHINE_WORKS) {
+        return Made(vec3<f32>(0.055, 0.070, 0.080), vec3<f32>(0.270, 0.330, 0.365), vec3<f32>(0.700, 1.250, 1.300),
+            vec3<f32>(0.210, 0.245, 0.265), vec3<f32>(0.058, 0.070, 0.080));
+    }
+    if (style == VELVET_HALL) {
+        return Made(vec3<f32>(0.170, 0.075, 0.062), vec3<f32>(0.680, 0.420, 0.270), vec3<f32>(1.450, 1.150, 0.900),
+            vec3<f32>(0.700, 0.480, 0.360), vec3<f32>(0.105, 0.060, 0.076));
     }
     return Made(vec3<f32>(0.160, 0.032, 0.012), vec3<f32>(0.820, 0.135, 0.014), vec3<f32>(1.600, 0.720, 0.140),
         vec3<f32>(0.170, 0.125, 0.145), vec3<f32>(0.120, 0.065, 0.065));
@@ -250,6 +265,80 @@ fn comb(p: vec2<f32>, t: f32) -> vec3<f32> {
     return vec3<f32>(0.034, 0.014, 0.044) * select(1.5, 0.75, wall > 3.0);
 }
 
+// Dark flags set with gold eyes, each opening in its own time and looking about.
+fn watching_stone(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let row = floor(p.y / 12.0);
+    let along = p.x + row * 11.0;
+    let cell = vec2<f32>(floor(along / 22.0), row);
+    let at = vec2<f32>(along - cell.x * 22.0 - 11.0, p.y - row * 12.0 - 6.0);
+    let who = hash(cell + 2.3);
+    let c = vec3<f32>(0.066, 0.061, 0.052) * (0.86 + 0.22 * floor(who * 3.0) * 0.5) * (0.94 + 0.12 * floor(hash(p) * 2.0));
+    if (at.x < -10.5 || at.y < -5.5) {
+        return c * 0.30;
+    }
+    if (who < 0.25) {
+        return select(c, c * 1.5, at.x < -9.5 || at.y < -4.5);
+    }
+    let open = clamp(0.7 + 1.3 * sin(floor(t * 8.0) * 0.07 + who * 44.0), 0.0, 1.0);
+    let lid = 4.4 * open * (1.0 - at.x * at.x / 62.0);
+    let up = abs(at.y);
+    if (abs(at.x) > 7.5 || up > lid + 1.0) {
+        return c;
+    }
+    if (up > lid) {
+        return vec3<f32>(0.500, 0.310, 0.075);
+    }
+    let gaze = at.x - floor(sin(t * 0.5 + who * 20.0) * 2.6 + 0.5);
+    if (length(vec2<f32>(gaze, at.y)) < 1.6) {
+        return vec3<f32>(0.012, 0.009, 0.006);
+    }
+    return select(vec3<f32>(0.360, 0.330, 0.240), vec3<f32>(0.900, 0.560, 0.120), length(vec2<f32>(gaze, at.y)) < 3.1);
+}
+
+// Iron plates and their rivets, with a grating here and there and something lit running below.
+fn deck_plate(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let row = floor(p.y / 11.0);
+    let along = p.x + row * 6.0;
+    let plate = floor(along / 15.0);
+    let k = along - plate * 15.0;
+    let down = p.y - row * 11.0;
+    if (k < 0.5 || down < 0.5) {
+        return vec3<f32>(0.008, 0.010, 0.012);
+    }
+    let which = hash(vec2<f32>(plate, row) + 6.1);
+    let c = vec3<f32>(0.044, 0.053, 0.060) * (0.82 + 0.18 * floor(which * 3.0)) * (0.94 + 0.12 * floor(hash(p) * 2.0));
+    if (which > 0.74) {
+        if (step_of(k, 3.0) < 0.5 || step_of(down, 3.0) < 0.5) {
+            return c * 1.5;
+        }
+        let passes = step_of(floor(t * 9.0) + which * 90.0, 46.0) - k;
+        return select(vec3<f32>(0.010, 0.030, 0.036), vec3<f32>(0.120, 0.620, 0.700), passes > 0.0 && passes < 6.0);
+    }
+    if ((abs(k - 2.0) < 0.5 || abs(k - 13.0) < 0.5) && (abs(down - 2.0) < 0.5 || abs(down - 9.0) < 0.5)) {
+        return c * 3.4;
+    }
+    let tread = step_of(k + select(down, -down, step_of(floor(k / 4.0), 2.0) > 0.5), 4.0) < 0.5 && down > 3.5 && down < 7.5;
+    return select(c * select(1.0, 1.5, k < 1.5 || down < 1.5), c * 1.8, tread && k > 3.5 && k < 11.5);
+}
+
+// A polished floor of two marbles, with the light of a chandelier sliding over it.
+fn ballroom(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let cell = floor(p / 7.0);
+    let at = p - cell * 7.0;
+    let pale = step_of(cell.x + cell.y, 2.0) > 0.5;
+    var c = select(vec3<f32>(0.046, 0.022, 0.034), vec3<f32>(0.205, 0.140, 0.125), pale);
+    c = c * (0.90 + 0.16 * floor(hash(cell) * 3.0) * 0.5);
+    let vein = sin(p.x * 0.31 + p.y * 0.62 + 2.0 * sin(p.y * 0.23 + cell.x));
+    if (vein > 0.94) {
+        c = c * select(1.7, 0.76, pale);
+    }
+    if (at.x < 0.5 || at.y < 0.5) {
+        c = c * 1.45;
+    }
+    let slide = fract((p.x + p.y * 1.6) * 0.0095 - floor(t * 8.0) * 0.006);
+    return select(c, c * 1.55 + vec3<f32>(0.020, 0.013, 0.010), slide < 0.07);
+}
+
 // The board of a wedge. `turn` times a radius is texels round the wheel, `row` texels out from
 // `inner`, its near wall.
 fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
@@ -263,6 +352,9 @@ fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
     if (style == SWAMP) { return still_water(p, t); }
     if (style == HOLLOW_TREE) { return cut_trunk(p, t); }
     if (style == BONE_HIVE) { return comb(p, t); }
+    if (style == PANOPTICON) { return watching_stone(p, t); }
+    if (style == MACHINE_WORKS) { return deck_plate(p, t); }
+    if (style == VELVET_HALL) { return ballroom(p, t); }
     return cooled_crust(p, t);
 }
 
@@ -350,6 +442,45 @@ fn over_pool(style: i32, col: f32, row: f32, t: f32) -> f32 {
         let passed = fract(which * 0.0625 - floor(t * 6.0) * 0.03 + select(0.0, 0.5, low));
         return select(0.2, 1.6, passed < 0.13);
     }
+    if (style == PANOPTICON) {
+        // Eyes all the way round, and a blink that goes from one to the next.
+        let k = step_of(col, 14.0) - 6.5;
+        let which = floor(col / 14.0);
+        let shut = fract(which * 0.0909 - floor(t * 6.0) * 0.022) < 0.12;
+        let up = abs(row - 2.0);
+        if (shut) {
+            return select(0.2, -1.9, up < 0.5 && abs(k) < 5.0);
+        }
+        let lid = 2.6 * (1.0 - k * k / 34.0);
+        if (abs(k) < 1.0 && up < 0.5) {
+            return -2.6;
+        }
+        return select(select(1.7, -1.8, up > lid - 0.8), 0.0, up > lid + 0.4);
+    }
+    if (style == MACHINE_WORKS) {
+        // Plate bolted to plate, with a lamp run round behind them.
+        let k = step_of(col, 13.0);
+        if (k < 0.5) {
+            return -2.2;
+        }
+        if ((abs(k - 2.0) < 0.5 || abs(k - 11.0) < 0.5) && (abs(row - 1.0) < 0.5 || abs(row - 3.0) < 0.5)) {
+            return 2.0;
+        }
+        let slot = abs(row - 2.0) < 0.5 && k > 4.5 && k < 8.5;
+        let lamp = fract(floor(col / 13.0) * 0.0833 - floor(t * 7.0) * 0.024) < 0.15;
+        return select(select(0.2, 0.9, k < 1.5), select(-1.7, 2.4, lamp), slot);
+    }
+    if (style == VELVET_HALL) {
+        // Quilting, a button at every crossing.
+        let k = abs(step_of(col, 10.0) - 5.0);
+        let from_mid = abs(row - 2.0);
+        if ((k < 0.5 && from_mid > 1.5) || (k > 4.5 && from_mid < 0.5)) {
+            return 2.2;
+        }
+        let seam = abs(k - (2.0 - from_mid) * 2.5) < 0.8;
+        let sheen = select(0.0, 0.8, fract(col / 156.0 - floor(t * 5.0) * 0.014) < 0.09);
+        return select(0.4 + sheen, -1.8, seam);
+    }
     // Plates of crust riding on it, bright where they part.
     let s = plates(vec2<f32>(col + floor(row * 0.5), row * 1.3), 6.5);
     return select(-1.5 + 0.6 * floor(s.x * 2.0), 1.6 + 0.5 * sin(t * 2.0 + col * 0.2), s.y < 0.9);
@@ -384,6 +515,20 @@ fn lip(style: i32, col: f32) -> f32 {
         let k = step_of(col, 7.0);
         return select(select(0.0, 1.0, k > 1.5 && k < 4.5), -1.7, k < 0.5);
     }
+    if (style == PANOPTICON) {
+        // Beading.
+        let k = step_of(col, 4.0);
+        return select(select(0.2, 1.4, k > 0.5 && k < 1.5), -1.6, k < 0.5);
+    }
+    if (style == MACHINE_WORKS) {
+        // Teeth.
+        return select(-1.3, 0.8, step_of(col, 6.0) < 3.5);
+    }
+    if (style == VELVET_HALL) {
+        // Lace, with a hole in every loop.
+        let k = step_of(col, 5.0);
+        return select(select(0.9, -1.2, abs(k - 2.0) < 0.5), -1.7, k < 0.5);
+    }
     return select(0.0, -1.6, step_of(col, 12.0) < 0.5);
 }
 
@@ -396,6 +541,9 @@ fn overhangs(style: i32, col: f32) -> bool {
     if (style == SWAMP) { return step_of(col, 17.0) < 5.5; }
     if (style == HOLLOW_TREE) { return step_of(col, 13.0) < 6.5; }
     if (style == BONE_HIVE) { return step_of(col, 7.0) > 0.5 && step_of(col, 7.0) < 4.5; }
+    if (style == PANOPTICON) { return step_of(col + 2.0, 14.0) < 3.5; }
+    if (style == MACHINE_WORKS) { return step_of(col, 18.0) < 9.5; }
+    if (style == VELVET_HALL) { return step_of(col, 5.0) > 0.5; }
     return false;
 }
 
@@ -439,6 +587,27 @@ fn inlay(style: i32, col: f32, t: f32) -> vec4<f32> {
             return vec4<f32>(select(c, vec3<f32>(0.330, 0.110, 0.012), k > 5.5), 1.0);
         }
     }
+    if (style == PANOPTICON) {
+        // A gold stud between each eye and the next.
+        let k = step_of(col + 2.0, 14.0);
+        if (k < 3.5) {
+            return vec4<f32>(select(vec3<f32>(0.560, 0.320, 0.060), vec3<f32>(1.300, 0.980, 0.420), abs(k - 1.0) < 0.5), 1.0);
+        }
+    }
+    if (style == MACHINE_WORKS) {
+        // Mind the step.
+        let k = step_of(col, 18.0);
+        if (k < 9.5) {
+            return vec4<f32>(select(vec3<f32>(0.016, 0.014, 0.014), vec3<f32>(0.900, 0.540, 0.030), step_of(k, 4.0) < 1.5), 1.0);
+        }
+    }
+    if (style == VELVET_HALL) {
+        // Pearls.
+        let k = step_of(col, 15.0);
+        if (abs(k - 7.0) < 1.5) {
+            return vec4<f32>(select(vec3<f32>(0.640, 0.480, 0.460), vec3<f32>(1.300, 1.180, 1.100), k < 7.5), 1.0);
+        }
+    }
     return vec4<f32>(0.0);
 }
 
@@ -476,6 +645,19 @@ fn unit(style: i32, end: f32, row: f32, col: f32, t: f32) -> vec2<f32> {
         // A grub: ringed, and working its way along.
         let k = step_of(col + floor(t * 3.0), 4.0);
         return vec2<f32>(select(0.9, -1.4, k < 0.5) + select(0.0, 0.9, row < 1.5), select(0.0, 1.0, end < 1.75 && outside));
+    }
+    if (style == PANOPTICON) {
+        // A lens: dark glass with a lit middle.
+        return vec2<f32>(select(-0.7, 2.4, !outside && end > 2.75), select(0.0, 1.0, end < 1.75 && outside));
+    }
+    if (style == MACHINE_WORKS) {
+        // A cell with its two caps, humming.
+        let hum = 0.5 * sin(floor(t * 8.0) * 0.8);
+        return vec2<f32>(select(0.4, -1.1, step_of(col, 3.0) < 0.5) + select(0.0, 1.3 + hum, !outside), select(0.0, 2.0, end < 1.75));
+    }
+    if (style == VELVET_HALL) {
+        // A cut stone: bright on top, deep below.
+        return vec2<f32>(select(select(0.4, 2.2, row < 1.5), -1.2, row > 2.5), select(0.0, 1.0, end < 1.75 && outside));
     }
     // A coal: crusted over, bright down the middle, breathing.
     return vec2<f32>(select(1.6 + 0.7 * sin(t * 2.4 + col * 0.3), -0.7, outside || end < 1.75), 0.0);
@@ -518,6 +700,21 @@ fn burn(style: i32, away: f32, row: f32, t: f32) -> f32 {
         // A swarm, every one of them on its own line.
         let k = step_of(away + floor(hash(vec2<f32>(row, 3.0)) * 9.0), 9.0);
         return select(select(1.0, 0.0, k > 6.5), 3.0, k > 7.5);
+    }
+    if (style == PANOPTICON) {
+        // A searchlight: hard at the front and gone behind.
+        let k = step_of(away, 15.0);
+        return select(select(select(0.0, 1.0, k > 4.5), 2.0, k > 9.5), 3.0, k > 12.5);
+    }
+    if (style == MACHINE_WORKS) {
+        // Pistons, one after another down the line.
+        let k = step_of(away, 8.0);
+        return select(0.0, select(1.0, 3.0, row > 0.5 && row < 1.5), k > 2.5) + select(0.0, 1.0, k > 6.5 && abs(row - 1.0) > 0.5);
+    }
+    if (style == VELVET_HALL) {
+        // Candles, each leaning its own way.
+        let k = step_of(away + row * sin(floor(t * 6.0) * 0.9 + floor(away / 6.0)), 6.0);
+        return select(select(select(0.0, 1.0, k > 0.5), 2.0, k > 2.0), 3.0, k > 3.5 && row > 0.5);
     }
     // Slow bubbles.
     let s = plates(vec2<f32>(away * 0.8, row * 1.4 + floor(t * 3.0) * 0.4), 5.0);

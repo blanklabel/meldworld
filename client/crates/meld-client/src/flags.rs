@@ -100,7 +100,7 @@ pub(crate) fn tally_preview_flag() -> bool {
 }
 
 /// Open on a full-screen card that otherwise takes a whole run to reach:
-/// `MELD_SCREEN=lobby|descend|died|extracted|field`.
+/// `MELD_SCREEN=lobby|descend|died|extracted|ending|field`.
 pub(crate) fn screen_flag() -> Option<String> {
     std::env::var("MELD_SCREEN").ok()
 }

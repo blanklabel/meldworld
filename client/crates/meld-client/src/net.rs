@@ -4011,6 +4011,7 @@ impl Inner {
                             .unwrap_or_default();
                         // Banked and fallen: the fight nobody can win sent the haul home.
                         let result = if result == "died" && m.banked.is_some() { "last_stand".into() } else { result };
+                        let result = if m.beat_the_game { "ending".into() } else { result };
                         let items = m.banked.unwrap_or_default();
                         let banked = items.len();
                         let haul: Vec<(String, i32)> = m

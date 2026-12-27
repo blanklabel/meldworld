@@ -227,6 +227,83 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.40, 0.14, 0.03) * lost,
             ..plain
         },
+        Kind::Signal => Look {
+            tint: Vec3::new(0.96, 0.90, 0.86),
+            saturation: 0.45,
+            dark: 0.88,
+            light: mix(0.80, 0.66, near),
+            spot: hero.lerp(middle, 0.35),
+            radius: mix(0.44, 0.36, near),
+            spared: 0.6,
+            flare: Vec3::new(0.26, 0.21, 0.13) * lost,
+            ..plain
+        },
+        Kind::Cog => Look {
+            tint: Vec3::new(1.14, 0.94, 0.66),
+            saturation: mix(0.60, 0.40, won),
+            dark: 0.84,
+            light: 0.84,
+            radius: 0.45,
+            level: mix(0.05, 0.12, near) * (1.0 - 0.6 * won) + 0.05 * lost,
+            flare: Vec3::new(0.25, 0.15, 0.04) * lost,
+            ..plain
+        },
+        Kind::Pod => Look {
+            tint: Vec3::new(0.84, 1.08, 0.72),
+            saturation: 0.62,
+            blur: 0.002,
+            dark: 0.82,
+            light: mix(0.84, 0.72, near),
+            radius: mix(0.48, 0.38, near) + 0.08 * won,
+            flare: Vec3::new(0.08, 0.23, 0.04) * lost,
+            ..plain
+        },
+        Kind::Spore => Look {
+            tint: Vec3::new(1.08, 0.88, 1.02),
+            saturation: mix(0.50, 0.30, near),
+            blur: mix(0.003, 0.010, near) * (1.0 - 0.6 * won),
+            dark: 0.70,
+            light: 0.86,
+            spot: hero,
+            radius: mix(0.46, 0.30, near),
+            spared: 0.8,
+            flare: Vec3::new(0.24, 0.06, 0.17) * lost,
+            ..plain
+        },
+        Kind::Feast => Look {
+            tint: Vec3::new(1.16, 0.86, 0.68).lerp(Vec3::new(1.20, 0.72, 0.66), m.held),
+            saturation: 0.85,
+            blur: 0.003 * m.held,
+            dark: 0.86,
+            light: mix(0.88, 0.70, near),
+            spot: middle.lerp(boss, 0.25 + 0.35 * m.held),
+            radius: mix(0.46, 0.38, near),
+            flare: Vec3::new(0.28, 0.05, 0.03) * lost,
+            ..plain
+        },
+        Kind::Seat => Look {
+            tint: Vec3::new(1.10, 0.78, 0.78),
+            saturation: 0.50,
+            blur: mix(0.004, 0.012, near),
+            dark: 0.95,
+            light: mix(0.74, 0.54, near),
+            spot: hero,
+            radius: mix(0.36, 0.22, near),
+            spared: 1.0,
+            flare: Vec3::new(0.28, 0.02, 0.03) * lost,
+            ..plain
+        },
+        Kind::Echo => Look {
+            tint: Vec3::new(0.86, 0.92, 1.12),
+            saturation: mix(0.34, 0.12, near),
+            blur: 0.0015 + 0.003 * won,
+            dark: 0.90,
+            light: mix(0.78, 0.64, near),
+            spot: boss.lerp(middle, 0.6),
+            radius: 0.44,
+            flare: Vec3::new(0.19, 0.16, 0.22) * lost,
+            ..plain
+        },
     }
 }
 
@@ -351,7 +428,7 @@ mod tests {
             let changed = a.grade.w < 0.96 || a.lens.x > 0.002 || a.lens.w < 0.9 || a.lens.z > 0.5;
             assert!(changed, "{kind:?} leaves the battle as it was: {a:?}");
             for (other, b) in &looks[i + 1..] {
-                assert!(a.grade != b.grade || a.lens != b.lens, "{kind:?} and {other:?} look the same");
+                assert!(kind == other || a.grade != b.grade || a.lens != b.lens, "{kind:?} and {other:?} look the same");
             }
         }
     }

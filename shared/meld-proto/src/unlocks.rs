@@ -88,6 +88,9 @@ pub enum Trigger {
     /// A delve floor built as `look` is beaten: its goal met and its way on taken. For the
     /// looks no boss lives in.
     FloorBeatenIn { look: &'static str },
+    /// `boss` (`crate::bosses`) is beaten in a delve. To ask whether an account ever did it,
+    /// ask whether it owns the unlock.
+    BossBeaten { boss: &'static str },
 }
 
 /// One earnable thing.
@@ -137,6 +140,42 @@ pub const UNLOCKS: &[UnlockDef] = &[
         trigger: Trigger::PacifistDepth { distance: 500 },
         trigger_text: "Reach 500 units deep without taking a single fight.",
         banner: "You went out that far and nothing ever knew you were there.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "title_termina",
+        name: "The Last Passenger",
+        kind: UnlockKind::Title,
+        trigger: Trigger::BossBeaten { boss: "termina" },
+        trigger_text: "Beat Termina, under the Underfold.",
+        banner: "The line ended, and you were still standing on it.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "title_nestiph",
+        name: "Broodbreaker",
+        kind: UnlockKind::Title,
+        trigger: Trigger::BossBeaten { boss: "nestiph" },
+        trigger_text: "Beat Nestiph, under the Underfold.",
+        banner: "Nothing she planted will ever open.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "title_slake",
+        name: "The Uneaten",
+        kind: UnlockKind::Title,
+        trigger: Trigger::BossBeaten { boss: "slake" },
+        trigger_text: "Beat Slake, under the Underfold.",
+        banner: "You sat at his table and got up again.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "title_ometus",
+        name: "The Hour After",
+        kind: UnlockKind::Title,
+        trigger: Trigger::BossBeaten { boss: "ometus" },
+        trigger_text: "Beat Ometus, at the bottom of everything.",
+        banner: "Time moved again, because you made it.",
         requires: None,
     },
     UnlockDef {
@@ -354,6 +393,36 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  under Look in the menu.",
         requires: None,
     },
+    UnlockDef {
+        key: "style_panopticon",
+        name: "Panopticon look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeatenIn { look: "panopticon" },
+        trigger_text: "Beat a boss on a Panopticon floor.",
+        banner: "Pale stone and eyes of gold for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_machine_works",
+        name: "Machine Works look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::FloorBeatenIn { look: "machine_works" },
+        trigger_text: "Beat a Machine Works floor and take the way on.",
+        banner: "Riveted iron and lamplight for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_velvet_hall",
+        name: "Velvet Hall look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::FloorBeatenIn { look: "velvet_hall" },
+        trigger_text: "Beat a Velvet Hall floor and take the way on.",
+        banner: "Velvet, lace and pearls for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
 ];
 
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
@@ -498,6 +567,7 @@ pub enum Milestone {
     NodeExhausted,
     BossBeatenIn { look: &'static str },
     FloorBeatenIn { look: &'static str },
+    BossBeaten { boss: &'static str },
     /// A new deepest tile, and how many fights the run had taken by then. Both travel
     /// together so the Pacifist can be judged on the spot — asking "was it untouched?"
     /// later would need a history the run does not keep.
@@ -526,6 +596,7 @@ pub fn granted_by(milestone: Milestone, owned: &[String]) -> Vec<&'static Unlock
             (Trigger::NodeExhausted, Milestone::NodeExhausted) => true,
             (Trigger::BossBeatenIn { look }, Milestone::BossBeatenIn { look: at }) => look == at,
             (Trigger::FloorBeatenIn { look }, Milestone::FloorBeatenIn { look: at }) => look == at,
+            (Trigger::BossBeaten { boss }, Milestone::BossBeaten { boss: at }) => boss == at,
             (
                 Trigger::PacifistDepth { distance },
                 Milestone::ReachedUntouched { distance: got, fights },
@@ -607,6 +678,16 @@ mod tests {
         let v = view(def, &[]);
         assert_eq!(v.kind, "title");
         assert!(v.class_key.is_none() && v.slot.is_none());
+    }
+
+    /// Anything that wants to hang on one of them asks this way.
+    #[test]
+    fn each_major_boss_leaves_a_title_of_its_own() {
+        for boss in crate::bosses::MAJOR {
+            let got = granted_by(Milestone::BossBeaten { boss }, &[]);
+            assert_eq!(got.iter().map(|u| u.key).collect::<Vec<_>>(), vec![format!("title_{boss}")]);
+        }
+        assert!(granted_by(Milestone::BossBeaten { boss: "ironmaw" }, &[]).is_empty());
     }
 
     /// A locked row has to name EVERY condition, not just the fun one. The Keeper and the

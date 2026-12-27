@@ -950,7 +950,10 @@ pub(crate) fn pump_net(
                 session.status = String::new();
             }
             ServerMsg::RunEnded { result, banked, chits, gear, haul } => {
-                dungeon_scene.leave_delve();
+                end.waiting = result == ending::ENDING;
+                if !end.waiting {
+                    dungeon_scene.leave_delve();
+                }
                 session.channeling = false;
                 end.outcome = result;
                 end.banked = banked;
@@ -958,7 +961,9 @@ pub(crate) fn pump_net(
                 end.gear = gear;
                 end.haul = haul;
                 end.guided = announce.tutorial_run.guided;
-                next.set(Screen::Ended);
+                if !end.waiting {
+                    next.set(Screen::Ended);
+                }
                 // Dying, fleeing, or extracting some other way than the tutorial's
                 // own "Go back to town" button must not leave stale walkthrough
                 // state armed for the player's next, non-tutorial dive.

@@ -2227,7 +2227,7 @@ fn the_wall() -> CounterView {
 }
 
 /// The nav actions of the delve wall, in tab order.
-const DELVE_TABS: [&str; 4] = ["delve0", "delve1", "delve2", "delve3"];
+const DELVE_TABS: [&str; 6] = ["delve0", "delve1", "delve2", "delve3", "delve4", "delve5"];
 const GUILD_TAB: &str = "guilds";
 
 fn group_words(n: i32) -> String {
@@ -2247,6 +2247,11 @@ pub(crate) fn delve_score(e: &meld_proto::http::DelveEntry, fastest: bool) -> St
     }
 }
 
+/// The Still Point is posted only once its last floor is beaten, so it has no deepest floor.
+fn only_whole_clears(d: &meld_proto::http::DelveBoards) -> bool {
+    d.delve == meld_proto::delves::BELOW.key
+}
+
 /// The Wall in dungeon mode (AD-6): each delve's deepest floor and fastest clear.
 /// `tab` is `None` when the season's guilds are up.
 fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: Option<usize>) -> CounterView {
@@ -2264,9 +2269,11 @@ fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: Option<u
         .enumerate()
         .flat_map(|(i, (d, acts))| {
             let name = CounterTab::legend(d.name.trim_start_matches("The "), false);
-            let sides = ["Deepest", "Fastest"].into_iter().zip(acts).enumerate();
-            std::iter::once(name)
-                .chain(sides.map(move |(k, (label, act))| CounterTab::tab(label, !guilds && i * 2 + k == tab, act)))
+            let one = only_whole_clears(d);
+            let sides = ["Deepest", "Fastest"].into_iter().zip(acts).enumerate().skip(usize::from(one));
+            std::iter::once(name).chain(sides.map(move |(k, (label, act))| {
+                CounterTab::tab(label, !guilds && (i * 2 + k == tab || one && i == tab / 2), act)
+            }))
         })
         .collect();
     v.nav.push(CounterTab::tab("Guilds", guilds, GUILD_TAB));
@@ -2274,7 +2281,7 @@ fn delve_wall_view(boards: &meld_proto::http::DelveBoardsResponse, tab: Option<u
     if guilds {
         return guild_standings(v, &boards.guilds);
     }
-    let fastest = tab % 2 == 1;
+    let fastest = tab % 2 == 1 || only_whole_clears(delve);
     let standings = if fastest { &delve.fastest } else { &delve.deepest };
     let heading = if fastest { "Fastest clear" } else { "Deepest floor" };
     let score = |e: &meld_proto::http::DelveEntry| delve_score(e, fastest);
@@ -3141,13 +3148,25 @@ mod shop_tests {
             delves: Some(DelveBoardsResponse {
                 season: 1,
                 world_mode_open: false,
-                delves: vec![delve("sunken_garden", "The Sunken Garden"), delve("underfold", "The Underfold")],
+                delves: meld_proto::delves::DELVES
+                    .iter()
+                    .chain([&meld_proto::delves::BELOW])
+                    .map(|d| delve(d.key, d.name))
+                    .collect(),
                 guilds: Default::default(),
             }),
             ..Default::default()
         };
         let v = wall_view(&board);
-        assert_eq!(v.nav.iter().filter(|t| t.action.is_some()).count(), 5);
+        assert_eq!(v.nav.iter().filter(|t| t.action.is_some()).count(), 6);
+        for tab in [4, 5] {
+            board.tab = tab;
+            let v = wall_view(&board);
+            assert_eq!(v.nav.iter().filter(|t| t.on).count(), 1);
+            assert!(v.detail.iter().any(|l| l.starts_with("Nobody has finished The Still Point")), "{:?}", v.detail);
+        }
+        board.tab = 0;
+        let v = wall_view(&board);
         assert!(v.rows[0].sub.contains("floor 4 in"), "{}", v.rows[0].sub);
         assert!(v.rows[0].sub.contains("group of 2"), "{}", v.rows[0].sub);
         assert!(v.detail.iter().any(|l| l.starts_with("You have not cleared a floor")));

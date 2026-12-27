@@ -188,6 +188,8 @@ struct RawDungeon {
     #[serde(default)]
     drawn: bool,
     #[serde(default)]
+    below: Option<String>,
+    #[serde(default)]
     boss_tiers: Vec<Vec<String>>,
     #[serde(default)]
     boss_hp_percent: BTreeMap<String, u32>,
@@ -232,6 +234,8 @@ struct RawFloor {
     dark: bool,
     #[serde(default)]
     biome: Option<String>,
+    #[serde(default)]
+    look: Option<String>,
     #[serde(default)]
     levels: Option<[u32; 2]>,
     #[serde(default)]
@@ -279,6 +283,10 @@ struct RawBoss {
     on_enter_spawn: bool,
     #[serde(default)]
     hp_percent: Option<u32>,
+    #[serde(default)]
+    attack_percent: Option<u32>,
+    #[serde(default)]
+    armor_percent: Option<u32>,
     #[serde(default)]
     wasting: bool,
     #[serde(default)]
@@ -408,6 +416,8 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                 sprite: b.sprite.clone(),
                 on_enter_spawn: b.on_enter_spawn,
                 hp_percent: b.hp_percent,
+                attack_percent: b.attack_percent,
+                armor_percent: b.armor_percent,
                 wasting: b.wasting,
                 unbeatable: b.unbeatable,
             },
@@ -522,6 +532,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             cells,
             dark: f.dark,
             biome: f.biome.clone(),
+            look: f.look.clone(),
             levels: f.levels,
             chests: f.chests,
             nodes: f.nodes,
@@ -559,6 +570,8 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         boss_tiers: raw.boss_tiers,
         boss_hp_percent: raw.boss_hp_percent,
         arenas,
+        below: raw.below,
+        beyond: None,
     })
 }
 

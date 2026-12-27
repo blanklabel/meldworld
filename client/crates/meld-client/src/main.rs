@@ -77,6 +77,7 @@ mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
 mod minimap; // the corner map's GROUND: a bevy_ecs_tilemap grid rendered to a texture
 mod mocks; // offline screenshot/demo seeds
 mod music; // one looping background track per screen (assets/music/*.ogg)
+mod ending; // CANON D28: what beating the last boss comes home to
 mod sound; // what makes a sound and which one: the server's news, the menus, the walk
 mod volume; // music / effects / interface volumes, the menu's Sound column
 mod netglue; // server messages → state, demo driver, despawn + font install
@@ -569,6 +570,7 @@ fn main() {
         .init_resource::<BattleData>()
         .init_resource::<BattleTarget>()
         .init_resource::<EndInfo>()
+        .init_resource::<ending::EndingClock>()
         .init_resource::<CityUi>()
         .init_resource::<LobbyData>()
         // A window resize must not exit the game — see `render_error_policy`.
@@ -1327,7 +1329,7 @@ fn main() {
         .add_systems(
             OnEnter(Screen::Ended),
             (
-                ended_ui,
+                (ended_ui, ending::ending_ui),
                 delve_coach::forget_the_stair,
                 despawn::<BattleActor>,
                 despawn::<WorldEntity>,
@@ -1336,6 +1338,12 @@ fn main() {
             ),
         )
         .add_systems(OnExit(Screen::Ended), (despawn::<EndedRoot>, login_bg_unload, delve_coach::put_the_summary_away))
+        // After the cards have asked for the way out, and before it is taken.
+        .add_systems(PostUpdate, ending::after_the_cards)
+        .add_systems(
+            Update,
+            ending::run_the_clock.run_if(in_state(Screen::Ended).and_then(ending::is_the_ending)),
+        )
         // Before the banner reads the same key: dismissing it must not leave the summary too.
         .add_systems(
             Update,
@@ -1389,7 +1397,8 @@ fn announce_plugin(app: &mut App) {
         unlock_banner.run_if(
             in_state(Screen::Overworld)
                 .or_else(in_state(Screen::City))
-                .or_else(in_state(Screen::Ended)),
+                // What the ending earned is told in town, not over it.
+                .or_else(in_state(Screen::Ended).and_then(not(ending::is_the_ending))),
         ),
     )
     .add_systems(
@@ -2998,6 +3007,8 @@ struct EndInfo {
     haul: Vec<(String, i32)>,
     /// The run that ended was a guided dive.
     guided: bool,
+    /// Over, with the last fight's cards still up ([`ending::after_the_cards`]).
+    waiting: bool,
     /// What the last fight cost in gear durability, `(hero name, points, ephemeral pieces
     /// burned)` per hero that fell (GR-2). Shown on the DEATH screen above all: a wipe is
     /// where the bill is largest, so it is where the player most needs to see it.
@@ -4350,6 +4361,7 @@ mod harvest_pop_tests {
             .insert_resource(ButtonInput::<KeyCode>::default())
             .insert_resource(UnlocksRes::default())
             .insert_resource(LevelUpQueue::default())
+            .init_resource::<EndInfo>()
             .init_resource::<LootReport>()
             .add_plugins(announce_plugin);
         app.world_mut().resource_mut::<NextState<Screen>>().set(screen);

@@ -2175,6 +2175,9 @@ pub mod run {
         /// an EXTRACTION in which a hero went down and was carried home — it is not a
         /// second way of saying `died`.
         pub durability_loss_applied: bool,
+        /// Home from felling the last boss: this run beat the game (CANON D28).
+        #[serde(default)]
+        pub beat_the_game: bool,
     }
     impl Message for MemberResult {
         const TYPE: &'static str = "run.member_result";
