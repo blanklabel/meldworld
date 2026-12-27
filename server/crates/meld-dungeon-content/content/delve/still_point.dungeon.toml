@@ -304,24 +304,24 @@ grid = """
 [boss.B1]
 sprite = "termina"
 on_enter_spawn = true
-hp_percent = 31
-attack_percent = 105
+hp_percent = 36
+attack_percent = 130
 
 [boss.B2]
 sprite = "nestiph"
 on_enter_spawn = true
 hp_percent = 83
-attack_percent = 120
+attack_percent = 145
 
 [boss.B3]
 sprite = "slake"
 on_enter_spawn = true
-hp_percent = 130
-attack_percent = 130
+hp_percent = 140
+attack_percent = 160
 
 [boss.B4]
 sprite = "ometus"
 on_enter_spawn = true
-hp_percent = 80
-attack_percent = 220
-armor_percent = 25
+hp_percent = 100
+attack_percent = 250
+armor_percent = 15
