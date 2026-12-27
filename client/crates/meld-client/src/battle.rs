@@ -4875,7 +4875,7 @@ mod action_clip_tests {
 
     fn drawn(s: &'static meld_proto::skills::SkillDef) -> Option<&'static str> {
         let art = crate::world_render::class_clips(s.class);
-        clip_for(s.key, |c| art.iter().any(|(name, _)| *name == c))
+        clip_for(s.key, |c| art.iter().any(|(name, ..)| *name == c))
     }
 
     #[test]
@@ -4887,19 +4887,12 @@ mod action_clip_tests {
     }
 
     #[test]
-    fn help_moves_the_body_in_every_class_with_art_for_it() {
+    fn help_moves_the_body_in_every_class() {
         let helps = |s: &&meld_proto::skills::SkillDef| !swings_at_a_foe(s.key) && s.class != "psyker";
-        let mut still = 0;
         for s in meld_proto::skills::SKILLS.iter().filter(helps) {
-            let art = crate::world_render::class_clips(s.class);
-            if !art.iter().any(|(c, _)| meld_proto::skills::skill(c).as_ref().is_some_and(helps)) {
-                still += 1;
-                continue;
-            }
             let clip = drawn(s);
             assert!(clip.is_some_and(|c| c != GENERIC_STRIKE), "{} plays {clip:?}", s.key);
         }
-        assert_eq!(still, 23, "the classes with only a swing still need art of their own");
     }
 }
 
