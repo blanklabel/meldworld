@@ -14,6 +14,7 @@ realtime_ticket_ttl_ms = 60000   # auth-players.md: ticket expires 60s after iss
 lines_per_window = 8             # what one player may say, whispers and blocks included,
 window_ms = 10000                # in any stretch this long
 max_blocked = 200                # names one account may block
+asks_per_window = 30             # group messages one player may send in the same stretch
 
 [guild]                          # SOC-2
 founding_cost = 5000             # chits, from the founder's Vault
@@ -33,6 +34,9 @@ officer_chits_per_day = 10000
 officer_items_per_day = 50
 member_chits_per_day = 1000
 member_items_per_day = 10
+# SOC-9: posting a bounty spends the poster's chits for the day like taking them out would.
+bounties_at_once = 8               # [TUNABLE]
+bounty_days = 7                    # [TUNABLE] then what nobody earned goes back
 
 [auth]
 bcrypt_cost = 12                 # CANON D17

@@ -8,13 +8,13 @@ Shared payload objects (`Position`, `ItemStack`) are defined in the [index](../r
 
 ### `run.enter_maze` (C2S)
 
-Starts the party's run: the server creates the `MazeInstance` (with its own world seed) and the `Run`, resets combat state, and drops the party into the maze.
+Starts a run for the sender, and only the sender: the server creates the `MazeInstance` (with its own world seed) and the `Run`, resets combat state, and drops their heroes into the maze. Players go down together through `lobby.start`, which takes only group members who have readied up or chosen to watch (SOC-1). Nothing in this message can bring another player (SOC-8).
 
 **Source:** GDD.md §2.2 (the Reset), §4 (base level scaling); CANON.md D13 (instance created at maze-entry time, not joinable afterward), §B (hubs & run levels).
-**Direction:** C2S — sent by the **party leader** (solo players are their own leader) while the whole party stands in the same Hub. Party formation and matchmaking happen beforehand via Hub UIs over HTTP (out of scope).
+**Direction:** C2S — sent by a player who is in town and not in a co-op group.
 **Idempotency:** Non-idempotent. A second `run.enter_maze` while a run is active → `invalid_state`.
 
-**Payload** — empty object `{}` (the server already knows the sender's party and current hub; nothing client-supplied is trusted).
+**Payload** — every field is optional, and `{}` is a valid dive.
 
 **`dungeon_mode`** (boolean, optional, default `false`; DG-12, CANON D26) — start a dungeon-mode run: the party goes straight into a delve instead of onto the overworld. Leaving the delve by any way out extracts the run to the Last City, backpack banked. Omitted on a world dive. A dungeon-mode dive is never the tutorial.
 
@@ -22,10 +22,10 @@ Starts the party's run: the server creates the `MazeInstance` (with its own worl
 
 **Server validation**
 
-- Sender not in a hub, or not the party leader → `invalid_state` / `forbidden`.
-- Any party member already in an active run, disconnected, or in a different hub → `invalid_state`.
+- Sender already in a run → `invalid_state`.
+- Sender in a co-op group → `invalid_state`; they start from the group or leave it first.
 
-**Results in** — `run.started` to every party member; then initial `world.chunk_load` for all chunks in each member's interest radius, `world.entity_spawn`s, and a first `world.snapshot`.
+**Results in** — `run.started` to the sender; then initial `world.chunk_load` for all chunks in the sender's interest radius, `world.entity_spawn`s, and a first `world.snapshot`.
 
 **Example**
 
@@ -40,7 +40,7 @@ Starts the party's run: the server creates the `MazeInstance` (with its own worl
 Authoritative run and instance state at maze entry.
 
 **Source:** GDD.md §2.2, §4; CANON.md §B (`base_run_level(hub) = 1 + hub.distance × 0.078`, rounded to nearest int → Center = 1, D500 = 40), §G (`Run`, `MazeInstance`, `Backpack`).
-**Direction:** S2C — sent to every party member in response to a valid `run.enter_maze` (carries `client_seq` on the leader's copy only).
+**Direction:** S2C — sent to the sender of a valid `run.enter_maze`, or to every player a `lobby.start` took down (carries `client_seq` on the starter's copy only).
 
 **Payload**
 

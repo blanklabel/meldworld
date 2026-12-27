@@ -2321,7 +2321,7 @@ pub(crate) fn summoned_look(
         POD => Some((still_frames(&wa.server, RIPE), Color::srgb(1.35, 1.35, 1.35), 1.15)),
         COGWRIGHT => Some((wa.boss_frames("cogwright")?, Color::WHITE, 1.1)),
         crate::allfather::SLIMELING => {
-            Some((wa.creature_frames(crate::allfather::colour_of(id), false)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
+            Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
         }
         SHADE => Some((wa.boss_frames("gloamhound")?, Color::srgb(0.20, 0.12, 0.36), 0.95)),
         _ => None,

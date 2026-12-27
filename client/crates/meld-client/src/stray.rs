@@ -118,7 +118,7 @@ pub(crate) fn follow_me(
     let back = KEEPS + heroes * if dungeon.active && dungeon.delve { 0.75 } else { 0.9 };
     let goal = behind(&trail, back).unwrap_or(lead);
     let Ok((_, mut tf)) = it.single_mut() else {
-        let Some(frames) = wa.creature_frames("slimeling", false) else { return };
+        let Some(frames) = wa.creature_frames("slimeling", crate::world_render::Rank::Alone, None) else { return };
         let mat = mats.add(hd2d::sprite_material(Color::WHITE, frames.idle[0].clone()));
         let h = SPRITE_QUAD_HEIGHT * SIZE;
         commands

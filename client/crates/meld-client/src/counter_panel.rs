@@ -95,30 +95,48 @@ pub(crate) fn draw(
 }
 
 fn keeper_side(side: &mut ChildSpawnerCommands, view: &CounterView, wa: Option<&WorldAssets>) {
-    side.spawn((
-        Node { width: Val::Percent(100.0), justify_content: JustifyContent::Center, margin: UiRect::top(Val::Px(18.0)), flex_shrink: 0.0, ..default() },
-    ))
-    .with_children(|p| {
-        p.spawn(glass::niche(136.0, false)).with_children(|n| Art::Npc(view.keeper).draw(n, wa, 120.0));
-    });
-    if let Some(chits) = view.purse {
-        side.spawn(Node { justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() }).with_children(|p| {
-            p.spawn(glass::tag()).with_children(|t| {
-                spawn_icon(t, wa, "chits", 24.0);
-                t.spawn(glass::text(chits.to_string(), 18.0, glass::INK));
+    // The tabs scroll and Leave does not, so no list can push it off a small window.
+    side.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(8.0),
+        flex_grow: 1.0,
+        flex_basis: Val::Px(0.0),
+        min_height: Val::Px(0.0),
+        overflow: Overflow::scroll_y(),
+        ..default()
+    })
+    .with_children(|side| {
+        let face = match view.nav.len() {
+            0..=6 => Some(120.0),
+            7..=9 => Some(72.0),
+            _ => None,
+        };
+        if let Some(face) = face {
+            side.spawn((
+                Node { width: Val::Percent(100.0), justify_content: JustifyContent::Center, margin: UiRect::top(Val::Px(18.0)), flex_shrink: 0.0, ..default() },
+            ))
+            .with_children(|p| {
+                p.spawn(glass::niche(face + 16.0, false)).with_children(|n| Art::Npc(view.keeper).draw(n, wa, face));
             });
-        });
-    }
-    for (i, t) in view.nav.iter().enumerate() {
-        if t.action.is_none() {
-            side.spawn((glass::text(t.label.clone(), 14.0, glass::DIM), TextLayout::justify(Justify::Center)));
-            continue;
         }
-        side.spawn((Button, CounterNavButton(i), glass::row_chip(t.on))).with_children(|b| {
-            b.spawn(glass::text(t.label.clone(), 18.0, if t.on { glass::TITLE } else { glass::TEXT }));
-        });
-    }
-    side.spawn(Node { flex_grow: 1.0, ..default() });
+        if let Some(chits) = view.purse {
+            side.spawn(Node { justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() }).with_children(|p| {
+                p.spawn(glass::tag()).with_children(|t| {
+                    spawn_icon(t, wa, "chits", 24.0);
+                    t.spawn(glass::text(chits.to_string(), 18.0, glass::INK));
+                });
+            });
+        }
+        for (i, t) in view.nav.iter().enumerate() {
+            if t.action.is_none() {
+                side.spawn((glass::text(t.label.clone(), 14.0, glass::DIM), TextLayout::justify(Justify::Center)));
+                continue;
+            }
+            side.spawn((Button, CounterNavButton(i), glass::row_chip(t.on))).with_children(|b| {
+                b.spawn(glass::text(t.label.clone(), 18.0, if t.on { glass::TITLE } else { glass::TEXT }));
+            });
+        }
+    });
     side.spawn((Button, CounterCloseButton, glass::row_chip(false))).with_children(|b| {
         b.spawn(glass::text("Leave", 18.0, glass::TEXT));
         b.spawn(glass::text("Esc", 14.0, glass::DIM));

@@ -26,7 +26,7 @@ Presents a session ticket to authenticate the socket; optionally resumes a recen
 - Ticket must be valid, unexpired, unused, and belong to the connecting player → else `unauthorized`, then socket close.
 - `resume.session_id` must reference a session for the **same player** that is inside its 10 s grace window → else `resume_failed` (fresh authenticate required; the run-side disconnect consequences that already fired are not rolled back).
 - `resume.last_server_seq` must be within the server's replay buffer → else `resume_failed`.
-- If the player has a live connected session elsewhere, the new connection wins: the old socket receives `session.terminated` (`replaced_by_new_connection`) and this authenticate proceeds as a resume of that session's state.
+- If the player has a live connected session elsewhere, the new connection wins: the old socket receives `session.terminated` (`replaced_by_new_connection`), its run ends as `abandoned`, and this authenticate starts a new session. *Planned, not built:* it proceeds as a resume of that session's state.
 
 **Results in**
 

@@ -1105,6 +1105,7 @@ pub fn enemy_fighters(
             // named boss identity (FS-4), which gets its own bespoke kit.
             let ability_key = if m.boss_kind.is_empty() { &m.monster_kind } else { &m.boss_kind };
             f.boss_kind = m.boss_kind.clone();
+            f.seen_as = m.entity_id.clone();
             f.abilities = meld_world::abilities::creature_abilities(ability_key);
             f.unbeatable = m.unbeatable;
             if m.wasting {

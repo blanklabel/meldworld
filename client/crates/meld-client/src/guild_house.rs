@@ -18,6 +18,7 @@ use meld_proto::limits::USERNAME_MAX;
 use meld_proto::realtime::guild::{Member, Pending, View};
 
 use crate::counter_panel::{heading, plaque, stage};
+use crate::guild_bounties::{self, Board};
 use crate::guild_flags::flag;
 use crate::guild_stores::{self, Shelves, What};
 use crate::icons::{spawn_icon, Art};
@@ -31,6 +32,7 @@ pub(crate) enum Page {
     #[default]
     Mine,
     Stores,
+    Bounties,
     Ledger,
     Guilds,
     Found,
@@ -68,14 +70,25 @@ pub(crate) struct GuildHouse {
     /// The server has said once where this player stands, so what it says next is news.
     heard: bool,
     stores: Shelves,
+    board: Board,
     /// The flag being made, on its page.
     sewn: Option<Flag>,
 }
 
 impl GuildHouse {
+    /// Whether what is being typed could hold the key that opens the chat.
+    pub(crate) fn is_writing(&self) -> bool {
+        self.open && self.field == Some(Field::Motto)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn writing_a_motto() -> Self {
+        GuildHouse { open: true, field: Some(Field::Motto), ..default() }
+    }
+
     fn page(&self) -> Page {
         match (self.page, &self.mine) {
-            (Page::Mine | Page::Stores | Page::Ledger | Page::Flag, None) => Page::Guilds,
+            (Page::Mine | Page::Stores | Page::Bounties | Page::Ledger | Page::Flag, None) => Page::Guilds,
             (Page::Found, Some(_)) => Page::Mine,
             (p, _) => p,
         }
@@ -86,6 +99,7 @@ impl GuildHouse {
         self.picked = None;
         self.sure = None;
         self.sewn = None;
+        self.board = Board::default();
         self.said.clear();
         self.field = (page == Page::Found).then_some(Field::Name);
         self.edition += 1;
@@ -184,10 +198,12 @@ fn over(mine: Rank, them: &Member) -> Vec<(String, Act)> {
     out
 }
 
-/// Whether an act is asked about before it is done.
-fn wants_care(act: &Act, member: bool) -> bool {
+/// Whether an act is asked about before it is done. `mine` is the guild it is about, if you are
+/// in it.
+fn wants_care(act: &Act, mine: Option<&View>) -> bool {
     match act {
-        Act::Leave | Act::Remove { .. } => member,
+        Act::Leave => mine.is_some(),
+        Act::Remove { username } => mine.is_some_and(|g| g.members.iter().any(|m| m.username == *username)),
         Act::Disband | Act::HandOver { .. } => true,
         _ => false,
     }
@@ -203,6 +219,7 @@ pub(crate) enum Press {
     Motto,
     Found,
     Lift(Way, What),
+    Bounty(guild_bounties::Key),
     Count(i64),
     Move,
     Older,
@@ -231,6 +248,15 @@ fn hear(net: NonSend<NetRes>, city: Res<CityUi>, mut house: ResMut<GuildHouse>, 
                         chat.note(word, time.elapsed_secs_f64());
                     }
                 }
+                let unheard_of = |a: &Pending| house.registry.as_ref().is_some_and(|r| r.guilds.iter().all(|g| g.id != a.id));
+                if city.guild_open && s.asks.iter().any(unheard_of) {
+                    net.0.fetch_guilds();
+                }
+                if let (Some(was), Some(g), true) = (&house.mine, &s.guild, house.stores.held.is_some()) {
+                    if was.id == g.id && (was.rank, was.growth.level) != (g.rank, g.growth.level) {
+                        net.0.fetch_guild_stores(&g.id, None);
+                    }
+                }
                 let joined = s.guild.is_some() && house.mine.is_none();
                 let left = s.guild.is_none() && house.mine.is_some();
                 if let (true, Some(g)) = (joined && house.heard, &s.guild) {
@@ -243,6 +269,16 @@ fn hear(net: NonSend<NetRes>, city: Res<CityUi>, mut house: ResMut<GuildHouse>, 
                         let Growth { level, max_members, places, .. } = g.growth;
                         let word = format!("{} is level {level} now! Room for {max_members} members and {places} things in storage.", g.name);
                         chat.note(word, time.elapsed_secs_f64());
+                    }
+                }
+                if let Some(g) = &s.guild {
+                    let same = house.mine.as_ref().filter(|was| was.id == g.id);
+                    if let (Some(was), true) = (same, house.heard) {
+                        for word in guild_bounties::news(&was.bounties, &g.bounties) {
+                            chat.note(word, time.elapsed_secs_f64());
+                        }
+                    } else if !g.bounties.is_empty() {
+                        chat.note("Your guild has bounties up. See them at The Charterhouse.", time.elapsed_secs_f64());
                     }
                 }
                 house.heard = true;
@@ -260,18 +296,19 @@ fn hear(net: NonSend<NetRes>, city: Res<CityUi>, mut house: ResMut<GuildHouse>, 
                 }
             }
             GuildEvent::Registry(r) => house.registry = Some(r),
-            GuildEvent::Refused(why) => house.said = why,
+            GuildEvent::Refused(why) => {
+                house.board.answered(false);
+                house.said = why;
+            }
             GuildEvent::Stores(held) => {
                 house.stores.whole = held.log.len() < LEDGER_PAGE;
                 house.stores.held = Some(held);
             }
-            GuildEvent::Older(lines) => {
-                house.stores.whole = lines.len() < LEDGER_PAGE;
-                if let Some(held) = &mut house.stores.held {
-                    held.log.extend(lines);
-                }
+            GuildEvent::Older(lines) => house.stores.older(lines),
+            GuildEvent::Moved => {
+                house.board.answered(true);
+                net.0.fetch_inventory();
             }
-            GuildEvent::Moved => net.0.fetch_inventory(),
         }
     }
 }
@@ -295,13 +332,22 @@ fn press(house: &mut GuildHouse, city: &mut CityUi, net: &NetRes, inv: &Inventor
     match what {
         Press::Page(p) => {
             house.turn(p);
-            if let (Page::Stores | Page::Ledger, Some(id)) = (p, mine) {
+            if let (Page::Stores | Page::Bounties | Page::Ledger, Some(id)) = (p, mine) {
                 net.0.fetch_guild_stores(&id, None);
             }
         }
         Press::Lift(way, what) => {
             house.said.clear();
             house.stores.pick(way, what);
+        }
+        Press::Bounty(key) => {
+            house.said.clear();
+            let GuildHouse { board, mine: guild, stores, .. } = house;
+            let up = guild.as_ref().map_or(&[][..], |g| &g.bounties);
+            let deal = board.press(key, up, stores.held.as_ref(), inv);
+            if let (Some(id), Some(deal)) = (mine, deal) {
+                net.0.deal_with_guild(id, deal);
+            }
         }
         Press::Count(by) => house.stores.step(by, inv),
         Press::Move => {
@@ -339,7 +385,8 @@ fn press(house: &mut GuildHouse, city: &mut CityUi, net: &NetRes, inv: &Inventor
             house.field = Some(f);
         }
         Press::Do(guild, act) => {
-            if wants_care(&act, mine.as_ref() == Some(&guild)) && was_sure.as_ref() != Some(&act) {
+            let about = house.mine.as_ref().filter(|g| g.id == guild);
+            if wants_care(&act, about) && was_sure.as_ref() != Some(&act) {
                 house.sure = Some(act);
                 return;
             }
@@ -491,6 +538,7 @@ fn draw(
                     match (page, &house.mine) {
                         (Page::Mine, Some(g)) => roll(main, g, &house, &session.username),
                         (Page::Stores, _) => guild_stores::shelves(main, &house.stores, &inv, wa),
+                        (Page::Bounties, Some(g)) => guild_bounties::board(main, &house.board, &g.bounties, g.rank, &inv, wa),
                         (Page::Ledger, _) => guild_stores::ledger(main, &house.stores, now()),
                         (Page::Flag, Some(g)) => loom(main, house.sewn.unwrap_or(g.flag)),
                         (Page::Found, _) => charter(main, &house),
@@ -501,6 +549,9 @@ fn draw(
                     match (page, &house.mine) {
                         (Page::Mine, Some(g)) => affairs(hand, g, &house, &session.username),
                         (Page::Stores, Some(g)) => guild_stores::in_hand(hand, &house.stores, g.rank, &inv, wa),
+                        (Page::Bounties, Some(g)) => {
+                            guild_bounties::in_hand(hand, &house.board, &g.bounties, g.rank, house.stores.held.as_ref(), &inv, wa)
+                        }
                         (Page::Ledger, _) => guild_stores::rules(hand),
                         (Page::Flag, Some(g)) => hung(hand, g, house.sewn),
                         (Page::Found, _) => terms(hand, &house, inv.chits),
@@ -515,7 +566,7 @@ fn draw(
     });
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
@@ -531,13 +582,19 @@ fn door(side: &mut ChildSpawnerCommands, house: &GuildHouse, page: Page, inv: &I
         });
     });
     let pages: &[(Page, &str)] = match house.mine {
-        Some(_) => &[(Page::Mine, "My guild"), (Page::Stores, "Storage"), (Page::Ledger, "Ledger"), (Page::Guilds, "All guilds")],
+        Some(_) => &[(Page::Mine, "My guild"), (Page::Stores, "Storage"), (Page::Bounties, "Bounties"), (Page::Ledger, "Ledger"), (Page::Guilds, "All guilds")],
         None => &[(Page::Guilds, "All guilds"), (Page::Found, "Start one")],
     };
     for (to, name) in pages {
         let on = page == *to;
-        side.spawn((Button, Press::Page(*to), glass::row_chip(on)))
-            .with_child(glass::text(*name, 18.0, if on { glass::TITLE } else { glass::TEXT }));
+        side.spawn((Button, Press::Page(*to), glass::row_chip(on))).with_children(|b| {
+            b.spawn(glass::text(*name, 18.0, if on { glass::TITLE } else { glass::TEXT }));
+            let up = house.mine.as_ref().filter(|_| *to == Page::Bounties).map_or(0, |g| guild_bounties::standing(&g.bounties, now()).count());
+            if up > 0 {
+                grow(b);
+                b.spawn(glass::text(up.to_string(), 14.0, glass::GOOD));
+            }
+        });
     }
     side.spawn(Node { flex_grow: 1.0, ..default() });
     side.spawn((Button, Press::Close, glass::row_chip(false))).with_children(|b| {
@@ -821,7 +878,7 @@ fn weighty(hand: &mut ChildSpawnerCommands, house: &GuildHouse, guild: &str, wor
     let word = if sure { format!("{word}? Press again") } else { word.to_string() };
     let what = Press::Do(guild.to_string(), act.clone());
     let ink = if sure { glass::WARN } else { glass::TEXT };
-    let mut b = if wants_care(&act, true) {
+    let mut b = if wants_care(&act, house.mine.as_ref()) {
         hand.spawn((Button, what, glass::chip_warn(sure)))
     } else {
         hand.spawn((Button, what, glass::chip(false)))
@@ -933,7 +990,22 @@ mod tests {
 
     #[test]
     fn only_what_is_hard_to_take_back_is_asked_about() {
-        assert!(wants_care(&Act::Leave, true) && wants_care(&Act::Disband, true));
-        assert!(!wants_care(&Act::Leave, false) && !wants_care(&Act::Join, false));
+        let g = View {
+            id: "g".into(),
+            name: "Ash".into(),
+            tag: "ASH".into(),
+            flag: Flag::of(1),
+            motto: String::new(),
+            joining: Joining::Ask,
+            growth: Growth { level: 1, renown: 0, needs: None, max_members: 9, places: 9 },
+            rank: Rank::Leader,
+            members: vec![member("bert", Rank::Member)],
+            asks: Vec::new(),
+            bounties: Vec::new(),
+        };
+        let out = |who: &str| Act::Remove { username: who.into() };
+        assert!([Act::Leave, Act::Disband, out("bert")].iter().all(|a| wants_care(a, Some(&g))));
+        assert!(!wants_care(&out("somebody who asked"), Some(&g)));
+        assert!(!wants_care(&Act::Leave, None) && !wants_care(&Act::Join, None));
     }
 }

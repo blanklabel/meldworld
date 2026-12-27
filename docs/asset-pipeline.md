@@ -139,6 +139,16 @@ arena, which faces the party, so its other seven directions would be art for a c
 angle that never occurs. `hd2d::load_creature_clips` takes that per-clip and reuses the
 south attack for every facing.
 
+### Ability clips for a hero
+
+Your own party is only seen from behind in a fight, so an ability needs one facing: `north`. Ask
+`animate_character` for `mode: "pixminimax"`, 8 frames, `keep_first_frame: false` and a
+`subject_description`; it costs 1 generation where `v3` costs 3. Describe the movement and what is
+held, and leave out light and magic: a glow comes back as a flat blob in some frames only. Name the
+folder after the ability and mark it `false` in `class_clips`. An ability with no clip borrows its
+class's nearest (`battle::clip_for`), so one blow and one act of help cover a whole kit.
+`MELD_BATTLE=1 MELD_PARTY=keeper,explorer,smithwright,iron_hull MELD_ABILITY=bloomfield` plays one.
+
 ### Prompting notes (each of these cost a re-roll)
 
 - **Say "full body, head to toe, boots visible."** A character described mostly from

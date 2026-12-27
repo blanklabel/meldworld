@@ -5,11 +5,13 @@
 use super::*;
 use meld_db::guilds::Guild;
 use meld_proto::flags::Flag;
+use meld_proto::guilds::Bounty;
 use meld_proto::realtime::guild as wg;
 
 /// A guild somebody online is in.
 pub(super) struct Known {
     guild: Guild,
+    bounties: Vec<Bounty>,
     /// Where its members were when they were last told, in the guild's order.
     shown: Vec<wl::Place>,
 }
@@ -44,8 +46,12 @@ impl GameState {
             }
         }
         for id in guilds {
+            let bounties = self.db.guild_bounties(id).await.unwrap_or_else(|e| {
+                tracing::error!("the bounties of guild {id} could not be read: {e}");
+                Vec::new()
+            });
             match self.db.guild(id).await {
-                Ok(Some(guild)) => drop(self.guilds.insert(id, Known { guild, shown: Vec::new() })),
+                Ok(Some(guild)) => drop(self.guilds.insert(id, Known { guild, bounties, shown: Vec::new() })),
                 Ok(None) => drop(self.guilds.remove(&id)),
                 Err(e) => tracing::error!("guild {id} could not be read: {e}"),
             }
@@ -134,6 +140,7 @@ impl GameState {
                     .iter()
                     .map(|a| wg::Asking { username: a.username.clone(), invited_by: a.invited_by.clone() })
                     .collect(),
+                bounties: k.bounties.clone(),
             })
         });
         Some(out_msg(player_id, &wg::State { guild, asks: s.guild_asks.clone() }))
@@ -146,8 +153,9 @@ fn renown_for(tune: &meld_balance::Guild, fact: &HuntFact) -> i64 {
         HuntFact::FloorCleared { mark, .. } => tune.renown_per_floor * i64::from(mark.depth),
         HuntFact::DelveExtracted(mark) => tune.renown_home_per_floor * i64::from(mark.depth),
         HuntFact::Extracted(deepest) => tune.renown_home_per_100m * i64::from(deepest.max(&0) / 100),
-        HuntFact::DungeonCleared => tune.renown_boss,
-        HuntFact::Felled { .. } | HuntFact::Depth(_) => 0,
+        // A dungeon's boss is one too, so clearing the dungeon adds nothing.
+        HuntFact::Felled { class, .. } if class == "gatekeeper" => tune.renown_boss,
+        HuntFact::Felled { .. } | HuntFact::DungeonCleared | HuntFact::Depth(_) => 0,
     }
 }
 
@@ -252,7 +260,7 @@ mod tests {
         assert_eq!(out[0].msg_type, "chat.refused");
 
         cleo.told();
-        g.handle_event(ServerEvent::Disconnected { player_id: bert.id.to_string() }).await;
+        g.handle_event(ServerEvent::Disconnected { player_id: bert.id.to_string(), session_id: "s".into() }).await;
         pass(&mut g).await;
         assert_eq!(anna.told().unwrap()["guild"]["members"][1]["place"], "offline");
         assert!(cleo.told().is_none(), "somebody outside the guild was told about it");
@@ -310,6 +318,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bounty_is_told_to_the_whole_guild() {
+        use meld_db::guild_bounties::Terms;
+        use meld_db::guild_stores::Limits;
+        use meld_proto::guilds::{Deal, Goods, Move, Way};
+
+        let (mut g, _rx, _) = router(0).await;
+        let mut anna = arrive(&mut g, "anna").await;
+        let mut bert = arrive(&mut g, "bert").await;
+        let ash = g.db.found_guild((anna.id, "anna"), "Ash", "ASH", 0).await.unwrap().id;
+        g.guild_dirty.mark(&anna.id);
+        does(&mut g, &anna, ash, Act::Invite { username: "bert".into() }).await;
+        does(&mut g, &bert, ash, Act::Join).await;
+        assert_eq!(bert.told().unwrap()["guild"]["bounties"], json!([]));
+
+        let limits = Limits { ladder: meld_api::guild_ladder(&g.balance.guild), share: &|_| None };
+        let terms = Terms { at_once: 1, days: 1 };
+        g.db.bank_extraction(anna.id, &[], 50).await.unwrap();
+        let put = Move { way: Way::Put, goods: Goods::Chits { amount: 50 } };
+        g.db.move_goods((anna.id, "anna"), ash, &put, &limits).await.unwrap();
+        let post = Deal::Post { kind: "bloom_herb".into(), amount: 10, pay: 5 };
+        g.db.deal((anna.id, "anna"), ash, &post, &limits, &terms).await.unwrap();
+        g.guild_dirty.mark(&anna.id);
+        pass(&mut g).await;
+        for p in [&mut anna, &mut bert] {
+            let up = p.told().unwrap()["guild"]["bounties"].clone();
+            assert_eq!((&up[0]["kind"], &up[0]["amount"], &up[0]["by"]), (&json!("bloom_herb"), &json!(10), &json!("anna")));
+        }
+    }
+
+    #[tokio::test]
     async fn a_blocked_player_cannot_invite_to_a_guild() {
         let (mut g, _rx, _) = router(0).await;
         let anna = arrive(&mut g, "anna").await;
@@ -321,5 +359,14 @@ mod tests {
         say(&mut g, &bert, "chat.block", json!({ "username": "anna", "blocked": false }));
         pass(&mut g).await;
         assert_eq!(bert.told().unwrap()["asks"][0]["name"], "Ash");
+    }
+
+    #[test]
+    fn a_boss_is_worth_the_same_wherever_it_stood_and_once() {
+        let tune = &meld_balance::Balance::load_default().unwrap().guild;
+        let felled = |class: &str| HuntFact::Felled { creature: "bog_stinger".into(), class: class.into() };
+        assert_eq!(renown_for(tune, &felled("gatekeeper")), tune.renown_boss);
+        assert_eq!(renown_for(tune, &felled("standard")), 0);
+        assert_eq!(renown_for(tune, &HuntFact::DungeonCleared), 0, "its boss was counted already");
     }
 }

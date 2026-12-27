@@ -7,7 +7,7 @@ Writes `assets/ui/<skin>.png` (nine-slice frames, `glass::Skin`), `assets/ui/ite
 24-pixel pictures) and `assets/ui/items.txt` (whose picture each cell is, in order). A style a
 player can earn (`meld_proto::styles`) has its own frames in `assets/ui/<style>/`, and every style
 has `sample.png`: its wheel and its rings, small, for the menu's Look page. Those styles are in
-`menu_looks.py`.
+`menu_looks.py`, and the major bosses' in `menu_boss_looks.py`.
 """
 import math
 import pathlib
@@ -15,9 +15,11 @@ import random
 import sys
 
 sys.dont_write_bytecode = True
-from menu_looks import LOOKS
+from menu_boss_looks import BOSS_LOOKS
+from menu_looks import LOOKS as FLOOR_LOOKS
 from menu_paint import BONE, CORK, GLASS, GOLD, HAFT, HIDE, INK, LEAF, N, STEEL, Pic, blank, boxed, mix, order, ramp, ring, sample, save
 
+LOOKS = FLOOR_LOOKS | BOSS_LOOKS
 OUT = pathlib.Path(__file__).resolve().parents[1] / "crates/meld-client/assets/ui"
 ACROSS = 12
 
@@ -584,6 +586,176 @@ order_flee = order((255, 184, 77), [
 ])
 
 
+# What a body is under, worn over its head in a fight: a small dark plate edged in the condition's
+# color. `icons::BADGE` is how far across it is.
+def ail(c, rows, other=BONE):
+    tones = dict(zip("abcde", ramp(c))) | dict(zip("fgh", ramp(other)[1:4]))
+
+    def d(p):
+        lo, hi = 5, 18
+        for y in range(lo, hi + 1):
+            for x in range(lo, hi + 1):
+                edge, corner = x in (lo, hi) or y in (lo, hi), x in (lo, hi) and y in (lo, hi)
+                if not corner:
+                    p.dot(x, y, (tones["d"] if y == lo or x == lo else tones["b"]) if edge else (44, 34, 46))
+        x0, y0 = (N - max(map(len, rows))) // 2, (N - len(rows)) // 2
+        for y, row in enumerate(rows):
+            for x, t in enumerate(row):
+                if t != ".":
+                    p.dot(x0 + x, y0 + y, tones[t])
+    return d
+
+
+AILS = {
+    "ail_blazed": ail((255, 209, 89), [
+        "....d.....",
+        "....d.....",
+        "..dddddc..",
+        "..d....c..",
+        "ddd.ee.ccc",
+        "..d.ee.c..",
+        "..d....c..",
+        "..dccccc..",
+        "....c.....",
+        "....c.....",
+    ]),
+    "ail_no_cover": ail((255, 128, 102), [
+        "eeeed.dddd",
+        "eeddd..ccb",
+        "eedd..cccb",
+        "eed..dcccb",
+        "eedd..cccb",
+        ".eddd..cb.",
+        ".eedd.cbb.",
+        "..ed..cb..",
+        "...d.cb...",
+        ".....b....",
+    ]),
+    "ail_distracted": ail((196, 176, 255), [
+        "..eeeeee..",
+        ".ed....de.",
+        "ed..ff..dc",
+        "d..fggf..c",
+        "d..fggf..c",
+        "dc..ff..cb",
+        ".dc....cb.",
+        "..cccccc..",
+    ], other=(96, 70, 190)),
+    "ail_haste": ail((255, 226, 110), [
+        ".....eed..",
+        "....eed...",
+        "...eed....",
+        "..eeddddc.",
+        "..ddddcc..",
+        "....dcc...",
+        "...dcc....",
+        "...cc.....",
+        "..cb......",
+        "..b.......",
+    ]),
+    "ail_steadied": ail((170, 236, 184), [
+        "....ed....",
+        "...eedd...",
+        "..eeddcc..",
+        ".eed..dcc.",
+        "....ed....",
+        "...eedd...",
+        "..eeddcc..",
+        ".eed..dcc.",
+    ]),
+    "ail_braced": ail((176, 206, 255), [
+        "eeeeddddcc",
+        "ed.....hcc",
+        "ed....hgbb",
+        "ed...hg.cb",
+        "ed.fhg..cb",
+        ".d.fg..cb.",
+        ".dffff.cb.",
+        "..df..cb..",
+        "...dccb...",
+        "....cb....",
+    ]),
+    "ail_slowed": ail((132, 196, 212), [
+        "........e.e",
+        "...ddd..d.d",
+        "..dcccc.dd.",
+        ".dcbbbbcddd",
+        ".dcb.cbcddd",
+        ".dcbccbcdd.",
+        ".dccccccdd.",
+        "hhhgggggggf",
+        ".gggggggff.",
+    ], other=(196, 170, 130)),
+    "ail_wasting": ail((242, 90, 154), [
+        ".eed..ddc.",
+        "eddd.ddccc",
+        "eddd..dccb",
+        "eddd.dcccb",
+        ".edd..dcb.",
+        "..dd.dcb..",
+        "...d..b...",
+        "....d.....",
+    ]),
+    "ail_poison": ail((148, 230, 102), [
+        "..eeeeee..",
+        ".eeeddddc.",
+        ".eddddddc.",
+        ".eaaddaac.",
+        ".daaddaac.",
+        ".ddddddcc.",
+        "..ddaacc..",
+        "..dcdcdc..",
+        "..dcdcdc..",
+    ]),
+    "ail_burn": ail((255, 124, 48), [
+        "....d.....",
+        "....dd....",
+        "..c.ddd...",
+        "..cdddd.c.",
+        ".ccdeeddc.",
+        ".cddeeedcc",
+        ".cdeeeedcc",
+        ".ccdeeddc.",
+        "..ccddcc..",
+    ]),
+    "ail_barrier": ail((115, 199, 255), [
+        "eeeeeddddd",
+        "eedddccccb",
+        "eedddccccb",
+        "eedddccccb",
+        "eedddccccb",
+        ".edddcccb.",
+        ".eeddccbb.",
+        "..eddccb..",
+        "...edcb...",
+        "....cb....",
+    ]),
+    "ail_regen": ail((112, 240, 142), [
+        "...eedd...",
+        "...eddc...",
+        "...eddc...",
+        "eeeeddcccc",
+        "eddddddccb",
+        "ddddddcccb",
+        "dcccddcbbb",
+        "...ddcb...",
+        "...dccb...",
+        "...ccbb...",
+    ]),
+    "ail_evasion": ail((206, 232, 255), [
+        "......eed.",
+        "ccc...eed.",
+        "....eddd..",
+        "bb.e.ddd.d",
+        "...e.ddcd.",
+        "ccc..dcc..",
+        "....dd.cc.",
+        "bb.dd...c.",
+        "..dd....cc",
+    ]),
+}
+
+
 ITEMS = {
     "chits": coin, "town_portal": scroll, "inn_rest": inn, "insight_mote": book,
     "bloom_salve": jar((206, 88, 104)), "ichor_salve": jar((106, 142, 62)), "waking_salt": pile((232, 236, 244)),
@@ -608,6 +780,7 @@ ITEMS = {
     "ui_crown": crown, "ui_stairs": stairs, "ui_portal": portal, "ui_clock": glasspic, "ui_done": tick,
     "order_attack": order_attack, "order_skill": order_skill, "order_item": order_item, "order_defend": order_defend,
     "order_flee": order_flee,
+    **AILS,
     **{f"{style}_{verb}": draw for style, look in LOOKS.items() for verb, draw in look["icons"].items()},
 }
 

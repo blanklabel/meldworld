@@ -9,6 +9,9 @@ pub const NAME_MAX: usize = 24;
 pub const TAG_MIN: usize = 2;
 pub const TAG_MAX: usize = 5;
 pub const MOTTO_MAX: usize = 140;
+/// The most a bounty can ask for, and the most it can pay for each.
+pub const BOUNTY_MOST: i32 = 9_999;
+pub const BOUNTY_PAY_MOST: i64 = 99_999;
 /// Lines of a guild's ledger read at once.
 pub const LEDGER_PAGE: usize = 50;
 
@@ -35,6 +38,8 @@ pub enum Right {
     Put,
     /// Take them out, up to a rank's share of a day.
     Take,
+    /// Put up a bounty with the guild's chits, and end one.
+    Post,
     /// How people join, handing the guild over, and ending it.
     Own,
 }
@@ -45,7 +50,7 @@ impl Rank {
     pub fn may(self, right: Right) -> bool {
         let lowest = match right {
             Right::Own => Rank::Leader,
-            Right::Admit | Right::Manage | Right::Motto | Right::Flag => Rank::Officer,
+            Right::Admit | Right::Manage | Right::Motto | Right::Flag | Right::Post => Rank::Officer,
             Right::Invite | Right::Take => Rank::Member,
             Right::Put => Rank::Recruit,
         };
@@ -208,6 +213,22 @@ pub struct Listing {
     pub leader: String,
 }
 
+/// A guild's place on a season's board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Standing {
+    pub rank: i64,
+    /// Earned this season, where a guild's level counts everything it ever earned.
+    pub renown: i64,
+    pub guild: Listing,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Standings {
+    pub entries: Vec<Standing>,
+    /// The caller's own guild, once it has earned something this season.
+    pub yours: Option<Standing>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Registry {
     pub guilds: Vec<Listing>,
@@ -274,6 +295,41 @@ pub struct Entry {
     pub chits_after: i64,
     /// Milliseconds since 1970.
     pub at: i64,
+    /// Set when it was moved for a bounty: what was paid for bringing it, and 0 for chits set
+    /// aside or given back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounty: Option<i64>,
+}
+
+/// SOC-9: a material the guild will pay its members for. The chits for what is still to come are
+/// set aside from the guild's storage while it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bounty {
+    pub id: String,
+    pub by: String,
+    pub kind: String,
+    pub amount: i32,
+    pub brought: i32,
+    /// Chits for each one.
+    pub pay: i64,
+    /// Milliseconds since 1970.
+    pub ends_at: i64,
+}
+
+impl Bounty {
+    pub fn wanted(&self) -> i32 {
+        (self.amount - self.brought).max(0)
+    }
+}
+
+/// `POST /v1/guilds/:id/bounties`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Deal {
+    Post { kind: String, amount: i32, pay: i64 },
+    /// Hand over some or all of what is wanted, from the caller's Vault.
+    Bring { id: String, amount: i32 },
+    End { id: String },
 }
 
 /// Runs of spaces become one, so two names cannot differ only in how wide they are.

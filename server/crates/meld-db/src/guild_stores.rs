@@ -27,23 +27,23 @@ pub struct Held {
 }
 
 pub(super) struct Line {
-    guild: Uuid,
-    who: Uuid,
-    entry: Entry,
+    pub(super) guild: Uuid,
+    pub(super) who: Uuid,
+    pub(super) entry: Entry,
 }
 
-const GONE: &str = "That guild is no more.";
-const NOT_YOURS: &str = "You are not in that guild.";
-const FULL: &str = "The guild's storage is full.";
-const NOT_THERE: &str = "There is not that much in the guild's storage.";
-const TOO_FEW: &str = "You have not got that many.";
+pub(super) const GONE: &str = "That guild is no more.";
+pub(super) const NOT_YOURS: &str = "You are not in that guild.";
+pub(super) const FULL: &str = "The guild's storage is full.";
+pub(super) const NOT_THERE: &str = "There is not that much in the guild's storage.";
+pub(super) const TOO_FEW: &str = "You have not got that many.";
 
 /// The day `at` is in, for a limit that starts again each day.
-fn dawn(at: DateTime<Utc>) -> i64 {
+pub(super) fn dawn(at: DateTime<Utc>) -> i64 {
     at.date_naive().and_hms_opt(0, 0, 0).map_or(0, |d| d.and_utc().timestamp_millis())
 }
 
-fn left(share: Option<Share>, used: Share) -> Option<Share> {
+pub(super) fn left(share: Option<Share>, used: Share) -> Option<Share> {
     share.map(|s| Share { chits: (s.chits - used.chits).max(0), items: (s.items - used.items).max(0) })
 }
 
@@ -112,6 +112,7 @@ impl Db {
                 chits_after BIGINT NOT NULL,
                 at_ms       BIGINT NOT NULL
             )",
+            "ALTER TABLE guild_ledger ADD COLUMN IF NOT EXISTS bounty BIGINT",
             "CREATE INDEX IF NOT EXISTS guild_ledger_guild ON guild_ledger (guild_id, entry_id DESC)",
         ] {
             sqlx::query(q).execute(pool).await?;
@@ -137,6 +138,7 @@ impl Db {
             amount,
             chits_after,
             at: now.timestamp_millis(),
+            bounty: None,
         };
         match &self.backend {
             Backend::Pg(pool) => {
@@ -145,6 +147,7 @@ impl Db {
                 let rank = g.member(me).ok_or_else(|| refuse(NOT_YOURS))?.rank;
                 may(rank, what, left((limits.share)(rank), used(&mut tx, guild, me, dawn(now)).await?))?;
                 let short = || refuse(if put { TOO_FEW } else { NOT_THERE });
+                let (_, had) = weight(&mut tx, guild).await?;
                 let (kind, name, amount) = match &what.goods {
                     Goods::Chits { amount } => {
                         let (from, to) = (
@@ -217,27 +220,10 @@ impl Db {
                     }
                 };
                 let (chits, places) = weight(&mut tx, guild).await?;
-                if put && places > limits.ladder.at(g.renown).places as i64 {
+                if put && places > had && places > limits.ladder.at(g.renown).places as i64 {
                     return Err(refuse(FULL));
                 }
-                let e = entry(kind, name, amount, chits);
-                sqlx::query(
-                    "INSERT INTO guild_ledger
-                       (entry_id, guild_id, player_id, username, taken, kind, name, amount, chits_after, at_ms)
-                     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-                )
-                .bind(&e.id)
-                .bind(guild)
-                .bind(me)
-                .bind(&e.who)
-                .bind(!put)
-                .bind(&e.kind)
-                .bind(&e.name)
-                .bind(e.amount)
-                .bind(e.chits_after)
-                .bind(e.at)
-                .execute(&mut *tx)
-                .await?;
+                write_line(&mut tx, guild, me, &entry(kind, name, amount, chits)).await?;
                 tx.commit().await?;
             }
             Backend::Mem(m) => {
@@ -298,6 +284,7 @@ impl Db {
 
     /// What a guild holds, and what `me` may still take today.
     pub async fn guild_stores(&self, me: Uuid, guild: Uuid, limits: &Limits<'_>) -> Result<Held, DbError> {
+        self.settle_bounties(guild, Utc::now()).await?;
         let g = self.guild(guild).await?.ok_or_else(|| refuse(GONE))?;
         let rank = g.member(me).ok_or_else(|| refuse(NOT_YOURS))?.rank;
         let today = dawn(Utc::now());
@@ -349,6 +336,7 @@ impl Db {
                         amount: r.get("amount"),
                         chits_after: r.get("chits_after"),
                         at: r.get("at_ms"),
+                        bounty: r.get("bounty"),
                     })
                     .collect())
             }
@@ -363,9 +351,31 @@ impl Db {
     }
 }
 
+pub(super) async fn write_line(db: &mut PgConnection, guild: Uuid, who: Uuid, e: &Entry) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO guild_ledger
+           (entry_id, guild_id, player_id, username, taken, kind, name, amount, chits_after, at_ms, bounty)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(&e.id)
+    .bind(guild)
+    .bind(who)
+    .bind(&e.who)
+    .bind(e.way == Way::Take)
+    .bind(&e.kind)
+    .bind(&e.name)
+    .bind(e.amount)
+    .bind(e.chits_after)
+    .bind(e.at)
+    .bind(e.bounty)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// What `who` has taken since `since`. Read from the ledger, so leaving and coming back does not
 /// start a day again.
-async fn used(db: &mut PgConnection, guild: Uuid, who: Uuid, since: i64) -> Result<Share, DbError> {
+pub(super) async fn used(db: &mut PgConnection, guild: Uuid, who: Uuid, since: i64) -> Result<Share, DbError> {
     let (chits, items) = sqlx::query_as(
         "SELECT coalesce(sum(amount) FILTER (WHERE kind = 'chits'), 0)::bigint,
                 coalesce(sum(amount) FILTER (WHERE kind <> 'chits'), 0)::bigint
@@ -397,7 +407,7 @@ impl Mem {
             + self.gear.values().filter(|g| g.owner_player_id == guild).count()
     }
 
-    fn guild_used(&self, guild: Uuid, who: Uuid, since: i64) -> Share {
+    pub(super) fn guild_used(&self, guild: Uuid, who: Uuid, since: i64) -> Share {
         let mine = self.guild_ledger.iter().filter(|l| l.guild == guild && l.who == who);
         let mut used = Share::default();
         for e in mine.map(|l| &l.entry).filter(|e| e.way == Way::Take && e.at >= since) {

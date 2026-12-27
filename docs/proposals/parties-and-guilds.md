@@ -8,7 +8,9 @@
 > The guild vault and its log (B.5, B.6) are built there too, with one `POST` for both ways.
 > Flags (Part D) are built too: they travel as six letters, so nothing is fetched by a flag's id.
 > Levels (B.7) are built as `SOC-6`: ten of them, giving members and storage and no flag choices.
-> Raid groups, guild bounties and the guild line on the Vanguard board are still PROPOSED.** This is the design doc the
+> The guild line on the Vanguard Wall (B.9) is built as `SOC-7`.
+> Guild bounties (B.8) are built as `SOC-9`, for materials only and paid by the piece.
+> Raid groups are still PROPOSED.** This is the design doc the
 > ROADMAP epic **SOC** (`SOC-1` co-op groups, `SOC-2` guilds) and **MON-2** point
 > at but defer. It graduates the two unchecked roadmap items into a full spec:
 > data models, HTTP + realtime surface, balance tunables, a phased build plan, and
@@ -357,7 +359,10 @@ Guild Vault; payout appends a `GuildVaultLog` entry. **Deferred** — listed so 
 data model reserves room for it. `GET/POST /v1/guilds/:id/bounties`, `POST
 /v1/guilds/:id/bounties/:bid/fulfill`.
 
-### B.9 Guild line on the Vanguard Board (later)
+### B.9 Guild line on the Vanguard Board (built as SOC-7)
+
+> Built: the season's guilds ranked by renown, in
+> [`endgame-seasons.md`](../behaviors/endgame-seasons.md#guilds-this-season-soc-7). The text below is the original idea.
 
 The seasonal Vanguard Board ([`endgame-seasons.md`](../behaviors/endgame-seasons.md))
 gains a **guild aggregate** line — e.g. the guild's best member distance, or summed

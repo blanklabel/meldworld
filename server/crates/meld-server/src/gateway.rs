@@ -150,7 +150,7 @@ async fn handle_socket(socket: WebSocket, gw: GatewayState) {
         .send(ServerEvent::Connected {
             player_id: player_id.clone(),
             username,
-            session_id,
+            session_id: session_id.clone(),
             out: out_tx,
         })
         .await;
@@ -181,7 +181,7 @@ async fn handle_socket(socket: WebSocket, gw: GatewayState) {
     }
     writer.abort();
 
-    gw.game.send(ServerEvent::Disconnected { player_id }).await;
+    gw.game.send(ServerEvent::Disconnected { player_id, session_id }).await;
 }
 
 fn unauthorized(msg: &str) -> String {

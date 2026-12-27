@@ -65,16 +65,15 @@ impl GameState {
             None => {}
         }
         let from = self.sessions.get(player_id).map(|s| s.username.clone()).unwrap_or_default();
-        if self.has_blocked(&target, &from) {
-            return refuse(ErrorCode::InvalidState, &format!("{name} can't be asked right now."));
-        }
+        let blocked = self.has_blocked(&target, &from);
         let Some(lobby) = self.lobbies.get_mut(&code) else {
             return refuse(ErrorCode::NotFound, "There is no group with that code.");
         };
         if lobby.is_full(false) {
             return refuse(ErrorCode::InvalidState, "Your group is full.");
         }
-        if lobby.invited.iter().any(|(id, _)| *id == target) {
+        let asked = lobby.invited.iter().any(|(id, _)| *id == target);
+        if asked && (blocked || !lobby.unshown.contains(&target)) {
             return refuse(ErrorCode::InvalidState, &format!("{name} has been asked already."));
         }
         if lobby.declined.contains(&target) {
@@ -87,13 +86,21 @@ impl GameState {
             return refuse(ErrorCode::Forbidden, &format!("Only the leader can ask {name} back."));
         }
         lobby.kicked.remove(&target);
-        lobby.invited.push((target.clone(), name));
+        if !asked {
+            lobby.invited.push((target.clone(), name));
+        }
         let invited = wl::Invited {
             code: code.clone(),
             from,
             members: lobby.members.iter().map(|m| m.username.clone()).collect(),
         };
-        let mut out = vec![out_msg(&target, &invited)];
+        let mut out = Vec::new();
+        if blocked {
+            lobby.unshown.insert(target);
+        } else {
+            lobby.unshown.remove(&target);
+            out.push(out_msg(&target, &invited));
+        }
         out.extend(self.broadcast_lobby(&code));
         out
     }
@@ -190,6 +197,9 @@ impl GameState {
             lobby.members.retain(|m| m.player_id != player_id);
         }
         let mut out = self.regroup(&code);
+        if self.queues.values().flatten().any(|g| g.party.len() > 1 && g.party.iter().any(|p| p == player_id)) {
+            out.extend(self.dequeue(&[player_id.to_string()], Some("left")));
+        }
         out.extend(self.run_watchers.stop(player_id, "stopped"));
         if self.sessions.contains_key(player_id) {
             out.push(out_msg(player_id, &wl::Closed { kicked }));
@@ -206,7 +216,7 @@ impl GameState {
             for m in &lobby.members {
                 self.player_lobby.remove(&m.player_id);
             }
-            return self.lobbies.remove(code).map(|l| self.withdraw(&l.invited, code)).unwrap_or_default();
+            return self.lobbies.remove(code).map(|l| self.withdraw(&l.invited, &l.unshown, code)).unwrap_or_default();
         };
         if !sessions.contains_key(&lobby.host) || !lobby.members.iter().any(|m| m.player_id == lobby.host) {
             lobby.host = heir.player_id.clone();
@@ -214,10 +224,10 @@ impl GameState {
         self.broadcast_lobby(code)
     }
 
-    fn withdraw(&self, invited: &[(String, String)], code: &str) -> Vec<Outgoing> {
+    fn withdraw(&self, invited: &[(String, String)], unshown: &HashSet<String>, code: &str) -> Vec<Outgoing> {
         invited
             .iter()
-            .filter(|(id, _)| self.sessions.contains_key(id))
+            .filter(|(id, _)| self.sessions.contains_key(id) && !unshown.contains(id))
             .map(|(id, _)| out_msg(id, &wl::Uninvited { code: code.to_string() }))
             .collect()
     }
@@ -231,7 +241,8 @@ impl GameState {
         lobby.declined.remove(player_id);
         if lobby.is_full(false) {
             let lapsed = std::mem::take(&mut lobby.invited);
-            out.extend(self.withdraw(&lapsed, code));
+            let unshown = std::mem::take(&mut lobby.unshown);
+            out.extend(self.withdraw(&lapsed, &unshown, code));
         }
         out
     }
@@ -265,6 +276,16 @@ impl GameState {
             self.sessions.insert(player_id.to_string(), s);
         }
         out
+    }
+
+    /// Somebody signed in again before their old connection was gone.
+    pub(super) fn member_starts_over(&mut self, player_id: &str) -> Vec<Outgoing> {
+        if let Some(code) = self.player_lobby.get(player_id).cloned() {
+            if let Some(m) = self.member_mut(&code, player_id) {
+                m.ready = false;
+            }
+        }
+        self.forget_invites_to(player_id, "")
     }
 
     pub(super) fn group_of_a_returning_player(&mut self, player_id: &str) -> Vec<Outgoing> {
@@ -366,13 +387,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn setting_out_takes_nobody_who_did_not_ask_to_go() {
+        let (mut g, _rx, ids) = router(3).await;
+        let asks = [
+            json!({ "dungeon_mode": true }),
+            json!({ "dungeon_mode": true, "solo": false }),
+            json!({ "dungeon_mode": true, "party_ids": ids }),
+        ];
+        for (who, ask) in ids.iter().zip(asks) {
+            let out = send(&mut g, who, "run.enter_maze", ask);
+            let started = told(&out, who, "run.started");
+            assert_eq!(started[0]["members"].as_array().unwrap().len(), 1);
+            assert!(out.iter().all(|o| o.player_id == *who), "somebody else heard about it");
+            let gone = ids.iter().filter(|p| g.in_instance(p)).count();
+            assert_eq!(gone, 1 + ids.iter().position(|p| p == who).unwrap());
+        }
+    }
+
+    #[tokio::test]
     async fn the_leader_can_hand_the_group_to_somebody_who_is_there() {
         let (mut g, _rx, ids) = router(3).await;
         let code = group(&mut g, &ids, 3);
         let give = |to: &str| json!({ "player_id": to });
         let out = send(&mut g, &ids[1], "lobby.lead", give(&ids[1]));
         assert_eq!(refusal(&out, &ids[1]), "Only the leader can do that.");
-        g.handle_event(ServerEvent::Disconnected { player_id: ids[2].clone() }).await;
+        g.handle_event(ServerEvent::Disconnected { player_id: ids[2].clone(), session_id: ids[2].clone() }).await;
         send(&mut g, &ids[0], "lobby.lead", give(&ids[2]));
         assert_eq!(g.lobbies[&code].host, ids[0], "handed to somebody offline");
 
@@ -492,7 +531,7 @@ mod tests {
         let (mut g, _rx, ids) = router(3).await;
         let code = group(&mut g, &ids, 2);
         send(&mut g, &ids[1], "lobby.invite", json!({ "username": "p2" }));
-        let out = g.handle_event(ServerEvent::Disconnected { player_id: ids[0].clone() }).await;
+        let out = g.handle_event(ServerEvent::Disconnected { player_id: ids[0].clone(), session_id: ids[0].clone() }).await;
         let state = told(&out, &ids[1], "lobby.state").pop().unwrap();
         assert_eq!(state["host_player_id"], json!(ids[1]), "somebody online leads");
         assert_eq!(state["members"][0]["place"], json!("offline"));
@@ -514,7 +553,7 @@ mod tests {
         let state = told(&out, &ids[0], "lobby.state").pop().expect("back in the group on login");
         assert_eq!((&state["code"], &state["members"][0]["place"]), (&json!(code), &json!("town")));
 
-        g.handle_event(ServerEvent::Disconnected { player_id: ids[0].clone() }).await;
+        g.handle_event(ServerEvent::Disconnected { player_id: ids[0].clone(), session_id: "again".into() }).await;
         let out = send(&mut g, &ids[1], "lobby.leave", json!({}));
         assert!(g.lobbies.is_empty() && g.player_lobby.is_empty(), "a group with nobody online is gone");
         assert_eq!(told(&out, &ids[2], "lobby.uninvited").len(), 1);
@@ -536,5 +575,142 @@ mod tests {
         g.sessions.get_mut(&ids[1]).unwrap().unlocks = Some(vec!["class_explorer".into()]);
         send(&mut g, &ids[1], "lobby.join", json!({ "code": code }));
         assert_eq!(g.group_delve(&g.lobbies[&code]).as_deref(), Some(delves::FIRST), "a newcomer is shown the way");
+    }
+
+    #[tokio::test]
+    async fn two_groups_can_stand_at_once() {
+        let (mut g, _rx, ids) = router(3).await;
+        for p in &ids {
+            send(&mut g, p, "lobby.create", json!({}));
+        }
+        let codes: HashSet<&String> = ids.iter().map(|p| &g.player_lobby[p]).collect();
+        assert_eq!(codes.len(), 3);
+    }
+
+    /// `n` players: the first is alone in world 8, which holds `cap`, and the rest are in line for it.
+    async fn in_line(n: usize, cap: usize) -> (GameState, Vec<mpsc::Receiver<String>>, Vec<String>) {
+        let (mut g, rx, ids) = router(n).await;
+        let mut b = (*g.balance).clone();
+        b.world.max_divers_per_world = cap;
+        g.balance = Arc::new(b);
+        g.dive_as(vec![ids[0].clone()], &ids[0], false, Some(8));
+        g.dive_as(ids[1..].to_vec(), &ids[1], false, Some(8));
+        assert_eq!(g.queues["8"][0].party, ids[1..]);
+        (g, rx, ids)
+    }
+
+    #[tokio::test]
+    async fn whoever_sets_out_elsewhere_gives_up_their_place_in_line() {
+        let (mut g, _rx, ids) = in_line(2, 1).await;
+        g.form_run(Dive { dungeon_mode: true, ..Dive::arriving(ids[1..].to_vec(), &ids[1]) });
+        let delve = g.sessions[&ids[1]].world.clone();
+        g.release_from_run(&ids[0]);
+        g.admit_waiting();
+        assert!(delve.is_some() && g.sessions[&ids[1]].world == delve, "taken out of the run they were on");
+    }
+
+    #[tokio::test]
+    async fn one_who_drops_out_of_line_leaves_the_others_in_it() {
+        let (mut g, _rx, ids) = in_line(3, 2).await;
+        gone(&mut g, &ids[2]).await;
+        g.admit_waiting();
+        assert_eq!(g.sessions[&ids[1]].world.as_deref(), Some("8"), "there is room for one");
+    }
+
+    #[tokio::test]
+    async fn whoever_is_put_out_of_a_group_is_out_of_its_line() {
+        let (mut g, _rx, ids) = router(3).await;
+        let mut b = (*g.balance).clone();
+        b.world.max_divers_per_world = 2;
+        g.balance = Arc::new(b);
+        g.dive_as(vec![ids[2].clone()], &ids[2], false, Some(8));
+        send(&mut g, &ids[0], "lobby.create", json!({ "seed": 8 }));
+        let code = g.player_lobby[&ids[0]].clone();
+        send(&mut g, &ids[1], "lobby.join", json!({ "code": code }));
+        all_ready(&mut g, &ids[..2]);
+        send(&mut g, &ids[0], "lobby.start", json!({}));
+        assert_eq!(g.queues["8"][0].party.len(), 2);
+        let out = send(&mut g, &ids[0], "lobby.kick", json!({ "player_id": ids[1] }));
+        assert_eq!(told(&out, &ids[1], "run.queue_left").len(), 1);
+        g.admit_waiting();
+        assert_eq!(g.sessions[&ids[0]].world.as_deref(), Some("8"));
+        assert!(g.sessions[&ids[1]].world.is_none());
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_ends_the_old_run_and_keeps_the_new_session() {
+        let (mut g, _rx, ids) = router(2).await;
+        let (tx, mut writes) = mpsc::unbounded_channel();
+        g.db_writes = tx;
+        let code = group(&mut g, &ids, 1);
+        g.dive_as(ids.clone(), &ids[0], false, Some(8));
+        let (tx, _back) = mpsc::channel(64);
+        let again = ServerEvent::Connected {
+            player_id: ids[0].clone(),
+            username: "p0".into(),
+            session_id: "again".into(),
+            out: tx,
+        };
+        g.handle_event(again).await;
+        assert!(g.worlds["8"].run.runs.iter().all(|r| r.player_id != ids[0]), "a run nobody is playing goes on");
+        assert!(std::iter::from_fn(|| writes.try_recv().ok()).any(|w| matches!(w, DbWrite::BurnEphemeral(p) if p == ids[0])));
+        assert_eq!(g.player_lobby.get(&ids[0]), Some(&code), "their group is kept");
+        gone(&mut g, &ids[0]).await;
+        assert!(g.sessions.contains_key(&ids[0]), "the old socket closing ended the new session");
+    }
+
+    #[tokio::test]
+    async fn a_client_that_stops_reading_leaves_its_run_properly() {
+        let (mut g, _rx, ids) = router(2).await;
+        let (tx, mut writes) = mpsc::unbounded_channel();
+        g.db_writes = tx;
+        g.dive_as(ids.clone(), &ids[0], false, Some(8));
+        for _ in 0..300 {
+            let line = out_msg(&ids[0], &wl::Closed { kicked: false });
+            g.dispatch(vec![line]);
+        }
+        g.drop_slow_clients();
+        assert!(!g.sessions.contains_key(&ids[0]) && g.sessions.contains_key(&ids[1]));
+        assert!(g.worlds["8"].run.runs.iter().all(|r| r.player_id != ids[0]));
+        assert!(std::iter::from_fn(|| writes.try_recv().ok()).any(|w| matches!(w, DbWrite::BurnEphemeral(p) if p == ids[0])));
+    }
+
+    #[tokio::test]
+    async fn whoever_is_blocked_is_answered_as_if_they_had_asked() {
+        let (mut g, _rx, ids) = router(3).await;
+        group(&mut g, &ids, 2);
+        g.sessions.get_mut(&ids[2]).unwrap().chat.blocked.push("p0".into());
+        let out = send(&mut g, &ids[0], "lobby.invite", json!({ "username": "p2" }));
+        assert_eq!(refusal(&out, &ids[0]), "");
+        assert_eq!(told(&out, &ids[0], "lobby.state")[0]["invited"], json!(["p2"]));
+        assert!(out.iter().all(|o| o.player_id != ids[2]));
+        let out = send(&mut g, &ids[1], "lobby.invite", json!({ "username": "p2" }));
+        assert_eq!(told(&out, &ids[2], "lobby.invited").len(), 1, "a friend in the same group still can");
+        let out = send(&mut g, &ids[1], "lobby.invite", json!({ "username": "p2" }));
+        assert!(told(&out, &ids[2], "lobby.invited").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_member_cannot_flood_the_group() {
+        let (mut g, _rx, ids) = router(2).await;
+        group(&mut g, &ids, 2);
+        let mut states = 0;
+        for seq in 10..510 {
+            let raw = RawEnvelope { msg_type: "lobby.ready".into(), seq, ts: 0, payload: json!({ "ready": true }) };
+            let out = g.handle_event(ServerEvent::Client { player_id: ids[1].clone(), raw }).await;
+            states += told(&out, &ids[0], "lobby.state").len();
+        }
+        assert!((10..100).contains(&states), "{states}");
+    }
+
+    #[tokio::test]
+    async fn a_delve_nobody_has_heard_of_is_not_passed_round() {
+        let (mut g, _rx, ids) = router(1).await;
+        let out = send(&mut g, &ids[0], "lobby.create", json!({ "delve": "x".repeat(5000) }));
+        assert!(told(&out, &ids[0], "lobby.state")[0]["delve"].is_null());
+    }
+
+    async fn gone(g: &mut GameState, player_id: &str) {
+        g.handle_event(ServerEvent::Disconnected { player_id: player_id.into(), session_id: player_id.into() }).await;
     }
 }

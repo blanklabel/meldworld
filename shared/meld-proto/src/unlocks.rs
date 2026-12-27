@@ -457,6 +457,46 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  under Look in the menu.",
         requires: None,
     },
+    UnlockDef {
+        key: "style_termina",
+        name: "Termina look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeaten { boss: "termina" },
+        trigger_text: "Beat Termina, under the Underfold.",
+        banner: "Night rails, brass and a lit signal for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_nestiph",
+        name: "Nestiph look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeaten { boss: "nestiph" },
+        trigger_text: "Beat Nestiph, under the Underfold.",
+        banner: "Pale stone and everything that grows on it for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_slake",
+        name: "Slake look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeaten { boss: "slake" },
+        trigger_text: "Beat Slake, under the Underfold.",
+        banner: "Gold, wine and a figured cloth for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_ometus",
+        name: "Ometus look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeaten { boss: "ometus" },
+        trigger_text: "Beat Ometus, at the bottom of everything.",
+        banner: "Bone, chain and broken rings for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
 ];
 
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
@@ -717,12 +757,12 @@ mod tests {
 
     /// Anything that wants to hang on one of them asks this way.
     #[test]
-    fn each_major_boss_leaves_a_title_of_its_own() {
-        for boss in crate::bosses::MAJOR.into_iter().chain([crate::bosses::HIDDEN]) {
-            let got = granted_by(Milestone::BossBeaten { boss }, &[]);
-            let titles: Vec<&str> = got.iter().filter(|u| u.kind == UnlockKind::Title).map(|u| u.key).collect();
-            assert_eq!(titles, vec![format!("title_{boss}")]);
+    fn each_major_boss_leaves_a_title_and_a_look_of_its_own() {
+        let left = |boss: &'static str| granted_by(Milestone::BossBeaten { boss }, &[]).iter().map(|u| u.key).collect::<Vec<_>>();
+        for boss in crate::bosses::MAJOR {
+            assert_eq!(left(boss), vec![format!("title_{boss}"), format!("style_{boss}")]);
         }
+        assert_eq!(left(crate::bosses::HIDDEN), vec!["title_allfather", COMPANION_SLIMELING]);
         assert!(granted_by(Milestone::BossBeaten { boss: "ironmaw" }, &[]).is_empty());
     }
 

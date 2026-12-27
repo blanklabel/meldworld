@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+pub mod guild_bounties;
 pub mod guild_stores;
 pub mod guilds;
 mod social;
@@ -587,7 +588,8 @@ impl Db {
         .await?;
         self.migrate_social().await?;
         self.migrate_guilds().await?;
-        self.migrate_guild_stores().await
+        self.migrate_guild_stores().await?;
+        self.migrate_guild_bounties().await
     }
 
     /// Post a run's deepest distance to the Vanguard Board for `season`.
@@ -3082,15 +3084,20 @@ impl Db {
                         return Ok(0);
                     }
                 }
-                sqlx::query(
-                    "UPDATE gear SET max_durability = LEAST(max_durability + $3, base_max_durability)
-                     WHERE gear_id = $1 AND owner_player_id = $2",
+                // As it was read, or it has been given away or repaired since and is not paid for.
+                let mended = sqlx::query(
+                    "UPDATE gear SET max_durability = max_durability + $3
+                     WHERE gear_id = $1 AND owner_player_id = $2 AND max_durability = $4",
                 )
                 .bind(gear_id)
                 .bind(player_id)
                 .bind(restore)
+                .bind(row.max_durability)
                 .execute(&mut *tx)
                 .await?;
+                if mended.rows_affected() == 0 {
+                    return Ok(0);
+                }
                 tx.commit().await?;
                 Ok(restore)
             }
@@ -4446,7 +4453,9 @@ struct Mem {
     loadouts: HashMap<(Uuid, String), Loadout>,
     chat_blocks: HashMap<Uuid, BTreeSet<String>>,
     guilds: HashMap<Uuid, guilds::Guild>,
+    guild_seasons: HashMap<(i32, Uuid), (i64, DateTime<Utc>)>,
     guild_ledger: Vec<guild_stores::Line>,
+    guild_bounties: Vec<guild_bounties::Order>,
 }
 
 struct MemBounty {

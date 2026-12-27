@@ -66,8 +66,8 @@ pub enum ServerEvent {
         session_id: String,
         out: mpsc::Sender<String>,
     },
-    /// A socket closed.
-    Disconnected { player_id: String },
+    /// A socket closed. `session_id` is the one it carried, which a later login may have replaced.
+    Disconnected { player_id: String, session_id: String },
     /// A parsed C2S envelope arrived.
     Client { player_id: String, raw: RawEnvelope },
 }
@@ -498,7 +498,7 @@ async fn run_db_writer(
             }
             DbWrite::Renown(pid, renown) => {
                 if let Ok(uid) = Uuid::parse_str(&pid) {
-                    match db.earn_renown(uid, renown).await {
+                    match db.earn_renown(uid, meld_db::current_season(), renown).await {
                         Ok(true) => guild_dirty.mark(&uid),
                         Ok(false) => {}
                         Err(e) => tracing::error!("guild renown failed for {pid}: {e}"),
@@ -973,14 +973,15 @@ const TUTORIAL_TURN_TIMEOUT_MS: u64 = 60_000;
 /// Dev-flag drops only.
 const BESIDE_BOSS_GRACE_MS: u64 = 2_500;
 
+/// A short, human-typeable lobby join code (server-side; not the pure engine). Never from a v7
+/// UUID, which opens with the clock and gives every group the same one for weeks.
+fn new_lobby_code() -> String {
+    Uuid::new_v4().simple().to_string()[..4].to_uppercase()
+}
+
 /// A server-generated world seed. Folds a fresh v7 UUID's 16 bytes into a u64 so
 /// each MazeInstance gets a distinct, unpredictable layout (CANON: seeds are
 /// server-side; the client never supplies one).
-/// A short, human-typeable lobby join code (server-side; not the pure engine).
-fn new_lobby_code() -> String {
-    Uuid::now_v7().simple().to_string()[..4].to_uppercase()
-}
-
 fn world_seed() -> u64 {
     let bytes = Uuid::now_v7().into_bytes();
     let mut seed = 0u64;
@@ -6441,7 +6442,7 @@ impl WorldActor {
         let mut enemies: Vec<meld_world::MonsterSpawn> = (0..bodies)
             .map(|i| {
                 let (at, index) = in_delve.as_ref().map_or((eff_dist, i), |b| b[i]);
-                let id = format!("dboss-{key}-{cleared_id}-{i}");
+                let id = format!("dspawn-{cleared_id}-{i}");
                 meld_world::MonsterSpawn::dungeon_creature(balance, id, biome, at, index, seed)
             })
             .collect();
@@ -6830,7 +6831,7 @@ impl WorldActor {
                     if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
                 }),
                 felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
-                major: boss_kind.and_then(|k| meld_proto::bosses::leaves_a_keepsake(k)),
+                major: boss_kind.and_then(meld_proto::bosses::leaves_a_keepsake),
                 grows,
             }),
         };
@@ -7089,6 +7090,9 @@ struct Lobby {
     delve: Option<String>,
     /// Asked and not answered yet: `(player_id, username)`.
     invited: Vec<(String, String)>,
+    /// Those of them who were not shown it, because they have blocked whoever asked. The group
+    /// is not told.
+    unshown: HashSet<String>,
     /// Put out by the host. The code alone does not let them back in; an invitation does.
     kicked: HashSet<String>,
     /// Turned the group down. It cannot ask again; the code still lets them in.
@@ -7102,14 +7106,20 @@ impl Lobby {
     }
 }
 
+/// What makes the server send something to other players, or look a name up.
+fn asks_of_others(msg_type: &str) -> bool {
+    msg_type == wc::Block::TYPE
+        || msg_type.starts_with("lobby.") && ![wl::Leave::TYPE, wl::Decline::TYPE].contains(&msg_type)
+}
+
 struct GameState {
+    /// Clients that stopped reading, to be disconnected.
+    slow_clients: Vec<String>,
     /// Hauls out of the fight nobody can win, waiting to be banked.
     sent_home: Vec<Banked>,
     balance: Arc<Balance>,
     db: Db,
     sessions: HashMap<String, Session>,
-    /// Connection order, for deterministic party formation.
-    order: Vec<String>,
     /// **Every live world, keyed by [`WorldActor::key`]** — SC-3's shard table. The
     /// single-owner/no-locks invariant (CANON §S) survives verbatim: this is still one
     /// task, it now ticks N worlds instead of one. A world is a self-contained
@@ -7206,11 +7216,11 @@ impl GameState {
     guild_dirty: meld_api::Dirty,
     ) -> Self {
         GameState {
+            slow_clients: Vec::new(),
             sent_home: Vec::new(),
             balance,
             db,
             sessions: HashMap::new(),
-            order: Vec::new(),
             worlds: HashMap::new(),
             restore: HashMap::new(),
             queues: HashMap::new(),
@@ -7334,6 +7344,9 @@ impl GameState {
     ) -> Vec<Outgoing> {
         // A group already waiting is re-stated rather than doubled: a client that
         // re-sends `run.enter_maze` while queued must not take a second place in line.
+        if self.queues.get(&world_key).is_some_and(|q| q.iter().any(|g| g.party == party)) {
+            return self.queue_positions(&world_key);
+        }
         self.dequeue(&party, None);
         let seed = self
             .worlds
@@ -7349,27 +7362,28 @@ impl GameState {
         self.queue_positions(&world_key)
     }
 
-    /// Drop `party` from every line they are in. `notify` sends `run.queue_left` with
-    /// that reason to whoever was actually removed.
+    /// Drop each of `party` from every line they are in; whoever they were waiting with keeps
+    /// the place. `notify` sends `run.queue_left` with that reason to whoever was removed.
     fn dequeue(&mut self, party: &[String], notify: Option<&str>) -> Vec<Outgoing> {
         let mut out = Vec::new();
         let mut touched: Vec<String> = Vec::new();
         for (key, groups) in self.queues.iter_mut() {
-            let before = groups.len();
-            groups.retain(|g| {
-                let mine = g.party.iter().any(|p| party.contains(p));
-                if mine {
-                    if let Some(reason) = notify {
-                        for pid in &g.party {
-                            out.push(out_msg(pid, &wr::QueueLeft { reason: reason.to_string() }));
-                        }
-                    }
-                }
-                !mine
-            });
-            if groups.len() != before {
-                touched.push(key.clone());
+            let left: Vec<String> =
+                groups.iter().flat_map(|g| &g.party).filter(|p| party.contains(p)).cloned().collect();
+            if left.is_empty() {
+                continue;
             }
+            for g in groups.iter_mut() {
+                g.party.retain(|p| !left.contains(p));
+                if let Some(first) = g.party.first().filter(|_| left.contains(&g.initiator)) {
+                    g.initiator = first.clone();
+                }
+            }
+            groups.retain(|g| !g.party.is_empty());
+            if let Some(reason) = notify {
+                out.extend(left.iter().map(|p| out_msg(p, &wr::QueueLeft { reason: reason.to_string() })));
+            }
+            touched.push(key.clone());
         }
         self.queues.retain(|_, g| !g.is_empty());
         // Everyone behind them moved up, and a position nobody restates is a position
@@ -7466,6 +7480,20 @@ impl GameState {
         (out, runaway)
     }
 
+    /// Let in the head of any line that fits now. A seat opening does this at once; this is for
+    /// a group that got smaller while it waited.
+    fn admit_waiting(&mut self) {
+        let cap = self.balance.world.max_divers_per_world;
+        let fits = |(key, line): &(&String, &Vec<QueuedGroup>)| {
+            line.first().is_some_and(|g| self.seated_count(key) + g.party.len() <= cap)
+        };
+        let ready: Vec<String> = self.queues.iter().filter(fits).map(|(key, _)| key.clone()).collect();
+        for key in ready {
+            let (out, _) = self.drain_queue(&key);
+            self.dispatch(out);
+        }
+    }
+
     /// How many divers the Router has seated in this world. THE answer for admission —
     /// the cap, the queue and the browser all ask here rather than reading a world.
     fn seated_count(&self, world_key: &str) -> usize {
@@ -7560,6 +7588,8 @@ impl GameState {
                 w.respawn_delve_packs(now_ms());
             }
             self.dispatch(channels);
+            self.drop_slow_clients();
+            self.admit_waiting();
             // After everything that can start or end a run, so whoever moved this pass is
             // announced to their group in it.
             let moved = self.announce_group_moves();
@@ -7656,13 +7686,67 @@ impl GameState {
                 }
             }
         }
-        // Force-disconnect over-buffered clients: removing the session drops its
-        // `out` sender, ending the gateway writer, which triggers the normal
-        // `Disconnected` cleanup path. Better a reconnect than an unbounded queue.
         for pid in slow {
-            tracing::warn!("dropping slow client {pid}: outbound buffer full");
-            self.sessions.remove(&pid);
+            if !self.slow_clients.contains(&pid) {
+                tracing::warn!("dropping slow client {pid}: outbound buffer full");
+                self.slow_clients.push(pid);
+            }
         }
+    }
+
+    /// Disconnect every client too far behind to catch up: better a reconnect than an unbounded
+    /// queue. Never inside [`dispatch`](Self::dispatch), which is called with a player half out
+    /// of a world.
+    fn drop_slow_clients(&mut self) {
+        while let Some(pid) = self.slow_clients.pop() {
+            let out = self.end_session(&pid, false);
+            self.dispatch(out);
+        }
+    }
+
+    /// End a player's session and whatever it was doing. `back` when they have just signed in
+    /// again, which keeps their place in their group.
+    fn end_session(&mut self, player_id: &str, back: bool) -> Vec<Outgoing> {
+        if !self.sessions.contains_key(player_id) {
+            return Vec::new();
+        }
+        // Tell the player's group first, then drop them from the instance, and
+        // only THEN from the session.
+        //
+        // ⚠️ **The session has to outlive the world work.** Which world a player
+        // is in now lives on their `Session` (SC-3's routing entry), so removing
+        // the session first would leave `world_of` with nothing to answer from —
+        // the abandoned-run burn would silently not fire and the leaver would
+        // stay enrolled in a world nothing could ever drop them from. It was safe
+        // in the other order only while "the world" was a field on the Router.
+        let mut out =
+            if back { self.member_starts_over(player_id) } else { self.member_went_offline(player_id) };
+        // …and out of any line they were standing in. No `run.queue_left` for
+        // the leaver — their socket is gone — but everyone behind them moves up
+        // and has to be told.
+        out.extend(self.dequeue(&[player_id.to_string()], None));
+        // A disconnect that drops a still-unresolved run ends it
+        // `abandoned` — the other red-burning end (spec §5): any
+        // equipped Vault-owned red gear is permanently deleted.
+        let abandoned = self
+            .world_of(player_id)
+            .is_some_and(|inst| inst.run.runs.iter().any(|r| r.player_id == player_id && r.result.is_none()));
+        if abandoned {
+            let _ = self.db_writes.send(DbWrite::BurnEphemeral(player_id.to_string()));
+        }
+        self.remove_from_instance(player_id);
+        self.run_watchers.forget(player_id);
+        self.sessions.remove(player_id);
+        self.slow_clients.retain(|p| p != player_id);
+        for loads in [
+            &mut self.pending_gear_load,
+            &mut self.pending_skill_load,
+            &mut self.pending_bounty_load,
+            &mut self.pending_hero_load,
+        ] {
+            loads.retain(|p| p != player_id);
+        }
+        out
     }
 
     /// Once a tick and never inside [`dispatch`](Self::dispatch): leaving a world sends
@@ -7684,6 +7768,12 @@ impl GameState {
                 session_id,
                 out,
             } => {
+                if self.sessions.contains_key(&player_id) {
+                    let reason = meld_proto::enums::TerminateReason::ReplacedByNewConnection;
+                    self.dispatch(vec![out_msg(&player_id, &ws::Terminated { reason, resumable: false })]);
+                    let out = self.end_session(&player_id, true);
+                    self.dispatch(out);
+                }
                 // The gateway already sent `session.authenticated` (seq 1), so
                 // the server-side counter continues at 2.
                 self.sessions.insert(
@@ -7717,7 +7807,6 @@ impl GameState {
                         guild_asks: Vec::new(),
                     },
                 );
-                self.order.push(player_id.clone());
                 self.pending_gear_load.push(player_id.clone());
                 // The city anvil lays its heat out against the caller's own Forging
                 // level, so it is needed from the moment they connect, not just on a dive.
@@ -7726,44 +7815,23 @@ impl GameState {
                 self.pending_guild_load.push(player_id.clone());
                 self.group_of_a_returning_player(&player_id)
             }
-            ServerEvent::Disconnected { player_id } => {
-                // Tell the player's group first, then drop them from the instance, and
-                // only THEN from the session.
-                //
-                // ⚠️ **The session has to outlive the world work.** Which world a player
-                // is in now lives on their `Session` (SC-3's routing entry), so removing
-                // the session first would leave `world_of` with nothing to answer from —
-                // the abandoned-run burn would silently not fire and the leaver would
-                // stay enrolled in a world nothing could ever drop them from. It was safe
-                // in the other order only while "the world" was a field on the Router.
-                let mut out = self.member_went_offline(&player_id);
-                // …and out of any line they were standing in. No `run.queue_left` for
-                // the leaver — their socket is gone — but everyone behind them moves up
-                // and has to be told.
-                out.extend(self.dequeue(std::slice::from_ref(&player_id), None));
-                // A disconnect that drops a still-unresolved run ends it
-                // `abandoned` — the other red-burning end (spec §5): any
-                // equipped Vault-owned red gear is permanently deleted.
-                let abandoned = self.world_of(&player_id).is_some_and(|inst| {
-                    inst.run
-                        .runs
-                        .iter()
-                        .any(|r| r.player_id == player_id && r.result.is_none())
-                });
-                if abandoned {
-                    let _ = self.db_writes.send(DbWrite::BurnEphemeral(player_id.clone()));
+            ServerEvent::Disconnected { player_id, session_id } => {
+                if self.sessions.get(&player_id).is_none_or(|s| s.session_id != session_id) {
+                    return Vec::new();
                 }
-                self.remove_from_instance(&player_id);
-                self.run_watchers.forget(&player_id);
-                self.sessions.remove(&player_id);
-                self.order.retain(|p| p != &player_id);
-                self.pending_gear_load.retain(|p| p != &player_id);
-                self.pending_skill_load.retain(|p| p != &player_id);
-                self.pending_bounty_load.retain(|p| p != &player_id);
-                self.pending_hero_load.retain(|p| p != &player_id);
-                out
+                self.end_session(&player_id, false)
             }
-            ServerEvent::Client { player_id, raw } => {
+            ServerEvent::Client { player_id, mut raw } => {
+                if asks_of_others(&raw.msg_type) {
+                    let tune = &self.balance.chat;
+                    if self.sessions.get_mut(&player_id).is_some_and(|s| !s.chat.may_ask(now_ms(), tune)) {
+                        let why = "Wait a moment, then try again.";
+                        return vec![error(&player_id, ErrorCode::InvalidState, why, Some(raw.seq))];
+                    }
+                }
+                if raw.msg_type == wc::Block::TYPE {
+                    self.spell_out(&mut raw).await;
+                }
                 // A dive is about to (re)seed the run's Backpack from whatever
                 // materials are pending withdrawal — make sure that's fresh
                 // *before* `form_run` runs synchronously inside `handle_client`
@@ -8439,7 +8507,6 @@ impl GameState {
         // `party`; otherwise `character_class` is the lead and the server builds a
         // default mixed party around it.
         let req = serde_json::from_value::<wr::EnterMaze>(raw.payload).ok();
-        let solo = req.as_ref().map(|e| e.solo).unwrap_or(false);
         // Read up front (not just before `form_run` as before): the guided
         // [T]-dive's party clamp right below needs to know it's tutorial-flagged too.
         let dungeon_mode = req.as_ref().is_some_and(|e| e.dungeon_mode);
@@ -8514,37 +8581,12 @@ impl GameState {
                 Some(client_seq),
             )];
         }
-        // Solo = a private instance for just the caller. Otherwise (legacy path,
-        // used by the headless bot tests) group all waiting players up to the cap.
-        let party_ids: Vec<String> = if solo {
-            vec![player_id.to_string()]
-        } else {
-            self.order
-                .iter()
-                .filter(|p| {
-                    self.sessions
-                        .get(*p)
-                        .map(|s| s.world.is_none() && !self.player_lobby.contains_key(*p))
-                        .unwrap_or(false)
-                })
-                .take(meld_proto::limits::PARTY_MAX)
-                .cloned()
-                .collect()
-        };
-        if party_ids.is_empty() {
-            return vec![error(
-                player_id,
-                ErrorCode::InvalidState,
-                "No eligible players.",
-                Some(client_seq),
-            )];
-        }
         let wants_hub = req.as_ref().and_then(|e| e.hub.clone());
         // SC-3: which world. A request, not a fact — `Started.world_seed` says where
         // they actually landed, and a full world refuses rather than silently forking.
         let wants_seed = req.as_ref().and_then(|e| e.seed);
         self.form_run(Dive {
-            party: party_ids,
+            party: vec![player_id.to_string()],
             initiator: player_id.to_string(),
             client_seq: Some(client_seq),
             tutorial: wants_tutorial,
@@ -8752,6 +8794,8 @@ impl GameState {
         if !delve_only && !admitting && !self.fits(&world_key, party_ids.len()) {
             return self.enqueue(world_key, party_ids, initiator, wants_tutorial);
         }
+        let moved_up = self.dequeue(&party_ids, None);
+        self.dispatch(moved_up);
 
         // Build the world on the first entry into it.
         if !self.worlds.contains_key(&world_key) {
@@ -9663,7 +9707,10 @@ impl GameState {
         let req = serde_json::from_value::<wl::Create>(raw.payload).ok();
         let seed = req.as_ref().and_then(|c| c.seed);
         let dungeon_mode = req.as_ref().is_some_and(|c| c.dungeon_mode);
-        let delve = req.as_ref().and_then(|c| c.delve.clone());
+        let delve = req
+            .as_ref()
+            .and_then(|c| meld_proto::delves::by_key(c.delve.as_deref()?))
+            .map(|d| d.key.to_string());
         let party = self.lobby_party(player_id, req.and_then(|c| c.party));
         // A short, unique join code.
         let mut code = new_lobby_code();
@@ -9680,6 +9727,7 @@ impl GameState {
                 dungeon_mode,
                 delve,
                 invited: Vec::new(),
+                unshown: HashSet::new(),
                 kicked: HashSet::new(),
                 declined: HashSet::new(),
             },
@@ -19064,7 +19112,6 @@ mod sharding_tests {
                     guild_asks: Vec::new(),
                 },
             );
-            g.order.push(pid.clone());
             rxs.push(rx);
             ids.push(pid);
         }
@@ -19240,7 +19287,7 @@ mod sharding_tests {
         g.dispatch(out);
         assert_eq!(types(&mut rx[1]).last().unwrap().1["reason"], "stopped");
 
-        let out = g.handle_event(ServerEvent::Disconnected { player_id: ids[0].clone() }).await;
+        let out = g.handle_event(ServerEvent::Disconnected { player_id: ids[0].clone(), session_id: ids[0].clone() }).await;
         g.dispatch(out);
         g.end_finished_watches();
         assert_eq!(types(&mut rx[2]).last().unwrap().1["reason"], "left");
@@ -22144,6 +22191,10 @@ mod delve_tests {
         walk_up_to(&mut w, key, 0, x, y);
         let pay = w.battles.first().and_then(|b| b.dungeon.as_ref()).and_then(|d| d.pay);
         assert_eq!(pay.expect("a delve fight").count as usize, count, "all of them fight");
+        let fighting = serde_json::to_string(&w.battles[0].battle.wire_combatants()).unwrap();
+        for i in 0..count {
+            assert!(fighting.contains(&format!("\"seen:dspawn-{id}-{i}\"")), "body {i} changes its looks in the fight");
+        }
     }
 
     #[test]
