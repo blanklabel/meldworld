@@ -666,7 +666,7 @@ pub(crate) fn raise(mut commands: Commands, wild: Res<Wild>, mut new: Query<(Ent
         let settled = Settled { turn, wide: s.r * 1.1, lean: leans(&s.kind), deep: s.r * 0.12 };
         settled.set(&mut tf);
         tf.scale = Vec3::splat(s.r / SIZES[size]);
-        commands.entity(e).insert((settled, Mesh3d(all[size * EACH as usize + pick(EACH as usize)].clone()), MeshMaterial3d(land.look.clone())));
+        commands.entity(e).try_insert((settled, Mesh3d(all[size * EACH as usize + pick(EACH as usize)].clone()), MeshMaterial3d(land.look.clone())));
     }
 }
 

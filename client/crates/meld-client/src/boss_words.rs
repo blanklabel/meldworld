@@ -471,6 +471,20 @@ impl Line {
         }
         Line { glyphs: out, width }
     }
+
+    /// The first letter of chunk `j` of `count`, between two words where there is a gap close by.
+    fn cut(&self, j: usize, count: usize) -> usize {
+        let even = (j * self.glyphs.len()) as f32 / count as f32;
+        let far = |i: &usize| (*i as f32 - even).abs();
+        let gap = |i: &usize| {
+            let (a, b) = (self.glyphs[i - 1], self.glyphs[*i]);
+            b.1 - b.2 * 0.5 - (a.1 + a.2 * 0.5) > 0.4
+        };
+        (1..self.glyphs.len())
+            .filter(|i| gap(i) && far(i) < self.glyphs.len() as f32 / count as f32 * 0.5)
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .unwrap_or(even.ceil() as usize)
+    }
 }
 
 struct Show {
@@ -898,7 +912,10 @@ impl Scene<'_> {
     }
 
     fn chunk(&self, i: usize) -> usize {
-        i * self.show.chunks() / self.n()
+        match self.show.row.kind {
+            Kind::Crawl | Kind::Gather => (1..self.show.chunks()).filter(|&j| self.show.line.cut(j, self.show.chunks()) <= i).count(),
+            _ => i * self.show.chunks() / self.n(),
+        }
     }
 
     /// Chunks come off out of order.
@@ -953,7 +970,13 @@ fn scene<'a>(show: &'a Show, stage: &'a Stage) -> Scene<'a> {
     let low = stage.top + 70.0 * s;
     let cap = mix(open, perch, act);
     // The hound's doubles need air between the line and the shades.
-    let rest = if stage.surrounded() { 0.80 } else if show.row.kind == Kind::Shade { 0.502 } else { 0.464 };
+    let rest = if stage.surrounded() { 0.80 } else {
+        match show.row.kind {
+            Kind::Shade => 0.502,
+            Kind::Crawl => 0.39,
+            _ => 0.464,
+        }
+    };
     let opens = if stage.surrounded() { 0.835 } else { 0.475 };
     let at = Vec2::new(w * 0.5, h * mix(opens, rest, act)).max(Vec2::new(0.0, low));
     let alpha = 1.0 - show.cut.map_or(0.0, |c| smooth(c / 0.35));
@@ -996,7 +1019,12 @@ fn last_words(c: &Scene, page: &mut Page) {
     let (stage, line) = (c.stage, &c.show.last);
     let alpha = smooth((over - LAST_WORDS) / 0.35) * smooth((ENDING - over) / 0.4);
     let cap = (30.0 * c.s).min(stage.size.x * 0.56 / line.width);
-    let at = Vec2::new(stage.size.x * 0.5, stage.size.y * if stage.surrounded() { 0.78 } else { 0.462 }).max(Vec2::new(0.0, stage.top + 50.0 * c.s));
+    let rest = match c.show.row.kind {
+        _ if stage.surrounded() => 0.78,
+        Kind::Crawl | Kind::Gather => 0.39,
+        _ => 0.462,
+    };
+    let at = Vec2::new(stage.size.x * 0.5, stage.size.y * rest).max(Vec2::new(0.0, stage.top + 50.0 * c.s));
     let good = c.show.phase() == Phase::Answered;
     let rgb = if good { Vec3::new(0.86, 0.95, 0.90) } else { Vec3::new(1.0, 0.70, 0.58) };
     let rise = Vec2::Y * (1.0 - smooth((over - LAST_WORDS) / 0.5)) * 10.0 * c.s;
@@ -2505,6 +2533,19 @@ mod tests {
                 for word in line.to_lowercase().split(|c: char| !c.is_alphabetic() && c != '\'') {
                     assert!(!ORDERS.contains(&word), "{line:?} gives an order: {word:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn his_little_ones_carry_whole_words() {
+        let line = Line::new("Little ones roll off to see the world");
+        assert_eq!([line.cut(1, 3), line.cut(2, 3)], [10, 19]);
+        for text in ["Little ones roll off to see the world", "He calls, and all of them set off home", "abcdefghijkl"] {
+            let line = Line::new(text);
+            for count in 2..=10 {
+                let cuts: Vec<usize> = (1..count).map(|j| line.cut(j, count)).collect();
+                assert!(cuts.is_sorted_by(|a, b| a < b) && cuts[0] > 0 && cuts[count - 2] < line.glyphs.len(), "{text} in {count}: {cuts:?}");
             }
         }
     }
