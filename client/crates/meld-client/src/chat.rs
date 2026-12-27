@@ -234,6 +234,12 @@ fn in_town(screen: &Screen) -> bool {
     matches!(screen, Screen::City | Screen::Lobby)
 }
 
+/// Where there is somebody to talk to. A box already open stays open anywhere else: it has the
+/// keyboard, and the next letter would otherwise skip a card or leave the game.
+fn is_place_for_it(screen: &Screen) -> bool {
+    matches!(screen, Screen::City | Screen::Lobby | Screen::Overworld | Screen::Battle)
+}
+
 fn hear(
     net: NonSend<NetRes>,
     time: Res<Time>,
@@ -270,9 +276,12 @@ pub(crate) fn take_the_keyboard(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut chat: ResMut<Chat>,
     lobby: Res<LobbyData>,
+    house: Res<crate::guild_house::GuildHouse>,
+    screen: Res<State<Screen>>,
     net: NonSend<NetRes>,
     time: Res<Time>,
 ) {
+    let may_open = is_place_for_it(screen.get()) && !house.is_writing();
     for ev in pressed.read() {
         if !ev.state.is_pressed() {
             if chat.down.contains(&ev.key_code) {
@@ -281,7 +290,7 @@ pub(crate) fn take_the_keyboard(
             continue;
         }
         if !chat.open {
-            if !ev.repeat && matches!(&ev.logical_key, Key::Character(c) if c == "/") {
+            if may_open && !ev.repeat && matches!(&ev.logical_key, Key::Character(c) if c == "/") {
                 chat.set_open(true);
                 chat.down.insert(ev.key_code);
                 keys.reset_all();
@@ -348,6 +357,17 @@ struct ChatRoot(u64);
 #[derive(Component)]
 struct ChatTyped;
 
+#[derive(Component)]
+struct ChatList;
+
+/// Past the end, which layout brings back to the newest line.
+const NEWEST: f32 = 1.0e6;
+
+/// Where a list drawn again starts: where it was being read, or at the newest line if it was there.
+fn reading_at(at: f32, hidden: f32) -> f32 {
+    if at + 1.0 < hidden { at } else { NEWEST }
+}
+
 #[derive(Component, Clone)]
 enum ChatAct {
     Open,
@@ -401,8 +421,9 @@ fn draw(
     screen: Res<State<Screen>>,
     time: Res<Time>,
     drawn: Query<(Entity, &ChatRoot)>,
+    list: Query<(&ScrollPosition, &ComputedNode), With<ChatList>>,
 ) {
-    let shown = matches!(screen.get(), Screen::City | Screen::Lobby | Screen::Overworld | Screen::Battle);
+    let shown = chat.open || is_place_for_it(screen.get());
     let now = time.elapsed_secs_f64();
     let fighting = *screen.get() == Screen::Battle;
     let most = if fighting { LINGERING_IN_A_FIGHT } else { LINGERING };
@@ -416,6 +437,9 @@ fn draw(
     if drawn.single().is_ok_and(|(_, was)| was.0 == key) {
         return;
     }
+    let from = list.iter().next().map_or(NEWEST, |(at, node)| {
+        reading_at(at.0.y, (node.content_size().y - node.size().y) * node.inverse_scale_factor())
+    });
     for (e, _) in &drawn {
         commands.entity(e).despawn();
     }
@@ -482,8 +506,8 @@ fn draw(
                 overflow: Overflow::scroll_y(),
                 ..default()
             },
-            // Past the end, which layout brings back to the newest line.
-            ScrollPosition(Vec2::new(0.0, 1.0e6)),
+            ChatList,
+            ScrollPosition(Vec2::new(0.0, from)),
         ))
         .with_children(|list| {
             if chat.lines.is_empty() {
@@ -565,11 +589,8 @@ fn draw_typed(chat: Res<Chat>, time: Res<Time>, mut typed: Query<&mut Text, With
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    let here = |at: Res<State<Screen>>| {
-        matches!(at.get(), Screen::City | Screen::Lobby | Screen::Overworld | Screen::Battle)
-    };
     app.init_resource::<Chat>()
-        .add_systems(PreUpdate, take_the_keyboard.after(InputSystems).run_if(here))
+        .add_systems(PreUpdate, take_the_keyboard.after(InputSystems))
         .add_systems(Update, (hear, click, draw, draw_typed).chain())
         // Whoever signs in next was not there for any of it.
         .add_systems(OnEnter(Screen::Join), |mut chat: ResMut<Chat>| *chat = Chat::default());
@@ -641,6 +662,8 @@ mod tests {
             .init_resource::<ButtonInput<Key>>()
             .init_resource::<Chat>()
             .init_resource::<LobbyData>()
+            .init_resource::<crate::guild_house::GuildHouse>()
+            .insert_resource(State::new(Screen::City))
             .init_resource::<Time>()
             .insert_non_send(NetRes(meld_client::net::start(String::new())))
             .add_systems(PreUpdate, (bevy::input::keyboard::keyboard_input_system, take_the_keyboard).chain());
@@ -686,5 +709,36 @@ mod tests {
         key(&mut app, KeyCode::Enter, Key::Enter, false, false);
         key(&mut app, KeyCode::Enter, Key::Enter, true, false);
         assert!(app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Enter));
+    }
+
+    #[test]
+    fn a_run_ending_mid_word_does_not_hand_the_keyboard_back() {
+        let mut app = typing();
+        let slash = || Key::Character("/".into());
+        key(&mut app, KeyCode::Slash, slash(), true, false);
+        app.insert_resource(State::new(Screen::Ended));
+        key(&mut app, KeyCode::Space, Key::Space, true, false);
+        assert!(!app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Space));
+        key(&mut app, KeyCode::Escape, Key::Escape, true, false);
+        assert!(!app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Escape));
+        key(&mut app, KeyCode::Slash, slash(), false, false);
+        key(&mut app, KeyCode::Slash, slash(), true, false);
+        assert!(!app.world().resource::<Chat>().open, "there is no chat to open there");
+    }
+
+    #[test]
+    fn a_stroke_in_a_motto_is_not_the_chat() {
+        let mut app = typing();
+        app.insert_resource(crate::guild_house::GuildHouse::writing_a_motto());
+        key(&mut app, KeyCode::Slash, Key::Character("/".into()), true, false);
+        assert!(!app.world().resource::<Chat>().open);
+    }
+
+    #[test]
+    fn a_new_line_does_not_move_somebody_reading_back() {
+        assert_eq!(reading_at(120.0, 400.0), 120.0);
+        for (at, hidden) in [(400.0, 400.0), (NEWEST, 400.0), (0.0, -30.0)] {
+            assert_eq!(reading_at(at, hidden), NEWEST);
+        }
     }
 }

@@ -14,6 +14,7 @@ realtime_ticket_ttl_ms = 60000   # auth-players.md: ticket expires 60s after iss
 lines_per_window = 8             # what one player may say, whispers and blocks included,
 window_ms = 10000                # in any stretch this long
 max_blocked = 200                # names one account may block
+asks_per_window = 30             # group messages one player may send in the same stretch
 
 [guild]                          # SOC-2
 founding_cost = 5000             # chits, from the founder's Vault

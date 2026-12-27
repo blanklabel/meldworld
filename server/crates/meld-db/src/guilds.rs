@@ -68,6 +68,18 @@ impl Guild {
         self.members.iter().find(|m| m.player_id == id)
     }
 
+    /// Which member or applicant `username` means: whoever spells it that way, or the only one
+    /// who does but for its case.
+    fn called(&self, username: &str) -> Option<Uuid> {
+        let members = self.members.iter().map(|m| (m.player_id, &m.username));
+        let all: Vec<(Uuid, &String)> = members
+            .chain(self.asks.iter().map(|a| (a.player_id, &a.username)))
+            .filter(|(_, n)| n.eq_ignore_ascii_case(username))
+            .collect();
+        let exact = all.iter().find(|(_, n)| *n == username);
+        exact.or(all.first().filter(|_| all.len() == 1)).map(|(id, _)| *id)
+    }
+
     fn everybody(&self) -> Vec<Uuid> {
         self.members.iter().map(|m| m.player_id).chain(self.asks.iter().map(|a| a.player_id)).collect()
     }
@@ -127,8 +139,14 @@ impl Guild {
 
         let Some(mine) = mine else { return no("You are not in that guild.") };
         let need = |right: Right| if mine.may(right) { Ok(()) } else { no("Your rank can't do that.") };
-        let named = |username: &str| self.members.iter().position(|m| m.username.eq_ignore_ascii_case(username));
-        let asking = |username: &str| self.asks.iter().position(|a| a.username.eq_ignore_ascii_case(username));
+        let named = |username: &str| {
+            let id = self.called(username)?;
+            self.members.iter().position(|m| m.player_id == id)
+        };
+        let asking = |username: &str| {
+            let id = self.called(username)?;
+            self.asks.iter().position(|a| a.player_id == id)
+        };
         let below = |i: usize| match self.members[i].rank > mine {
             true => Ok(()),
             false => no(format!("{} does not rank below you.", self.members[i].username)),
@@ -334,7 +352,7 @@ impl Db {
                     Err(sqlx::Error::Database(e)) if e.constraint() == Some("guilds_tag") => return Err(tag_taken()),
                     made => made?,
                 };
-                write_people(&mut tx, &guild).await?;
+                write_people(&mut tx, &guild, &[]).await?;
                 let paid = sqlx::query("UPDATE vaults SET chits = chits - $2 WHERE player_id = $1 AND chits >= $2")
                     .bind(id)
                     .bind(cost)
@@ -399,7 +417,7 @@ impl Db {
                         .bind(g.flag.code())
                         .execute(&mut *tx)
                         .await?;
-                    write_people(&mut tx, &g).await?;
+                    write_people(&mut tx, &g, &was.asks).await?;
                     for m in g.members.iter().filter(|m| was.member(m.player_id).is_none()) {
                         forget_asks(&mut tx, m.player_id, Some(g.id)).await?;
                     }
@@ -626,7 +644,7 @@ impl Db {
     }
 
     /// Whoever goes by `username`: exactly, or whatever its case if only one does.
-    async fn player_called(&self, username: &str) -> Result<Option<(Uuid, String)>, DbError> {
+    pub async fn player_called(&self, username: &str) -> Result<Option<(Uuid, String)>, DbError> {
         let all: Vec<(Uuid, String)> = match &self.backend {
             Backend::Pg(pool) => {
                 sqlx::query_as("SELECT player_id, username FROM players WHERE lower(username) = lower($1)")
@@ -735,8 +753,9 @@ pub(super) async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> R
     }))
 }
 
-/// Make the stored members and asks the ones `g` has.
-async fn write_people(db: &mut PgConnection, g: &Guild) -> Result<(), DbError> {
+/// Make the stored members and asks the ones `g` has. Only the asks that differ from `was` are
+/// touched: joining one guild takes back what was asked of the others without locking them.
+async fn write_people(db: &mut PgConnection, g: &Guild, was: &[Ask]) -> Result<(), DbError> {
     let ids: Vec<Uuid> = g.members.iter().map(|m| m.player_id).collect();
     sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND player_id <> ALL($2)")
         .bind(g.id)
@@ -759,8 +778,14 @@ async fn write_people(db: &mut PgConnection, g: &Guild) -> Result<(), DbError> {
             return Err(refuse(if g.members.len() == 1 { TAKEN } else { ELSEWHERE }));
         }
     }
-    sqlx::query("DELETE FROM guild_asks WHERE guild_id = $1").bind(g.id).execute(&mut *db).await?;
-    for a in &g.asks {
+    let here = |all: &[Ask], a: &Ask| all.iter().any(|b| b.player_id == a.player_id);
+    let over: Vec<Uuid> = was.iter().filter(|a| !here(&g.asks, a)).map(|a| a.player_id).collect();
+    sqlx::query("DELETE FROM guild_asks WHERE guild_id = $1 AND player_id = ANY($2)")
+        .bind(g.id)
+        .bind(&over)
+        .execute(&mut *db)
+        .await?;
+    for a in g.asks.iter().filter(|a| !here(was, a)) {
         sqlx::query("INSERT INTO guild_asks (guild_id, player_id, invited_by, asked_at) VALUES ($1, $2, $3, $4)")
             .bind(g.id)
             .bind(a.player_id)
@@ -924,5 +949,21 @@ mod tests {
         assert!(t.does("bert", g, Act::Join).await.is_err());
         let g = t.found("bert", "Ash", "ASH").await.unwrap();
         assert!(t.does("bert", g, Act::Leave).await.unwrap().guild.is_none(), "the last one out ends it");
+    }
+
+    #[tokio::test]
+    async fn a_name_means_whoever_spells_it_that_way() {
+        let t = Town::of(&["anna", "Bob", "bob", "BOB"]).await;
+        let g = t.found("anna", "Ash", "ASH").await.unwrap();
+        t.does("anna", g, Act::Invite { username: name("Bob") }).await.unwrap();
+        t.does("Bob", g, Act::Join).await.unwrap();
+        t.does("bob", g, Act::Join).await.unwrap();
+        t.does("anna", g, Act::Remove { username: name("bob") }).await.unwrap();
+        assert_eq!(t.ranks(g).await.len(), 2, "turning bob down put Bob out");
+        t.does("bob", g, Act::Join).await.unwrap();
+        t.does("anna", g, Act::Admit { username: name("bob") }).await.unwrap();
+        assert!(t.does("anna", g, Act::HandOver { username: name("BOB") }).await.is_err(), "it could be either");
+        t.does("anna", g, Act::HandOver { username: name("bob") }).await.unwrap();
+        assert_eq!(t.ranks(g).await[2], (name("bob"), Rank::Leader));
     }
 }

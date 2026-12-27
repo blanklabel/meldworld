@@ -63,7 +63,9 @@ pub(super) async fn act(
     Json(act): Json<Act>,
 ) -> Result<Response, ApiReject> {
     let (id, name) = caller(&st, &headers).await?;
-    let done = st.db.act_on_guild((id, &name), guild, &act, &ladder(&st.balance.guild)).await.map_err(reject)?;
+    let done = st.db.act_on_guild((id, &name), guild, &act, &ladder(&st.balance.guild)).await;
+    st.guild_dirty.mark(&id);
+    let done = done.map_err(reject)?;
     for p in &done.touched {
         st.guild_dirty.mark(p);
     }
@@ -125,8 +127,9 @@ pub(super) async fn deal(
     let tune = &st.balance.guild;
     let limits = Limits { ladder: ladder(tune), share: &|r| st.guild_share(r) };
     let terms = Terms { at_once: tune.bounties_at_once, days: tune.bounty_days };
-    st.db.deal((id, &name), guild, &what, &limits, &terms).await.map_err(reject)?;
+    let done = st.db.deal((id, &name), guild, &what, &limits, &terms).await;
     st.guild_dirty.mark(&id);
+    done.map_err(reject)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

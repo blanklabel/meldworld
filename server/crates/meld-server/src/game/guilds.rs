@@ -153,8 +153,9 @@ fn renown_for(tune: &meld_balance::Guild, fact: &HuntFact) -> i64 {
         HuntFact::FloorCleared { mark, .. } => tune.renown_per_floor * i64::from(mark.depth),
         HuntFact::DelveExtracted(mark) => tune.renown_home_per_floor * i64::from(mark.depth),
         HuntFact::Extracted(deepest) => tune.renown_home_per_100m * i64::from(deepest.max(&0) / 100),
-        HuntFact::DungeonCleared => tune.renown_boss,
-        HuntFact::Felled { .. } | HuntFact::Depth(_) => 0,
+        // A dungeon's boss is one too, so clearing the dungeon adds nothing.
+        HuntFact::Felled { class, .. } if class == "gatekeeper" => tune.renown_boss,
+        HuntFact::Felled { .. } | HuntFact::DungeonCleared | HuntFact::Depth(_) => 0,
     }
 }
 
@@ -259,7 +260,7 @@ mod tests {
         assert_eq!(out[0].msg_type, "chat.refused");
 
         cleo.told();
-        g.handle_event(ServerEvent::Disconnected { player_id: bert.id.to_string() }).await;
+        g.handle_event(ServerEvent::Disconnected { player_id: bert.id.to_string(), session_id: "s".into() }).await;
         pass(&mut g).await;
         assert_eq!(anna.told().unwrap()["guild"]["members"][1]["place"], "offline");
         assert!(cleo.told().is_none(), "somebody outside the guild was told about it");
@@ -358,5 +359,14 @@ mod tests {
         say(&mut g, &bert, "chat.block", json!({ "username": "anna", "blocked": false }));
         pass(&mut g).await;
         assert_eq!(bert.told().unwrap()["asks"][0]["name"], "Ash");
+    }
+
+    #[test]
+    fn a_boss_is_worth_the_same_wherever_it_stood_and_once() {
+        let tune = &meld_balance::Balance::load_default().unwrap().guild;
+        let felled = |class: &str| HuntFact::Felled { creature: "bog_stinger".into(), class: class.into() };
+        assert_eq!(renown_for(tune, &felled("gatekeeper")), tune.renown_boss);
+        assert_eq!(renown_for(tune, &felled("standard")), 0);
+        assert_eq!(renown_for(tune, &HuntFact::DungeonCleared), 0, "its boss was counted already");
     }
 }
