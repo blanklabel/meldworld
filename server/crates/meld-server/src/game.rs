@@ -880,7 +880,11 @@ fn major_boss_piece(balance: &Balance, boss: &str, party: &[&str], seed: u64) ->
     let class_key = party.get((seed % party.len().max(1) as u64) as usize).copied().unwrap_or("explorer");
     let slots = ["main_hand", "chest", "head", "main_hand"];
     let tier = balance.encounters.major_boss_reward_tier + nth as i32;
-    meld_world::rolled_gear(balance, tier, "legendary", 0.0, slots[nth], class_key, "ashfall", seed)
+    let mut piece = meld_world::rolled_gear(balance, tier, "legendary", 0.0, slots[nth], class_key, "ashfall", seed);
+    for stat in [&mut piece.atk_bonus, &mut piece.def_bonus, &mut piece.spd_bonus] {
+        *stat = (f64::from(*stat) * balance.gear_rarity.legendary_mult).round() as i32;
+    }
+    piece
 }
 
 /// `MELD_FOUND=<tier>` (testing only): start a dive with one found piece for every slot of
@@ -22264,6 +22268,18 @@ mod delve_tests {
                 let done = |b: &Banked| b.delve_facts.iter().any(|f| matches!(f, HuntFact::FloorCleared { .. }));
                 assert!(home.iter().all(done), "the last floor was not finished");
             }
+        }
+    }
+
+    #[test]
+    fn a_major_boss_leaves_a_legendary_as_strong_as_a_found_one() {
+        let b = Balance::load_default().unwrap();
+        for boss in meld_proto::bosses::MAJOR {
+            let piece = major_boss_piece(&b, boss, &["hunter"], 7);
+            let plain = meld_world::rolled_gear(&b, piece.tier, "common", 0.0, &piece.slot, "hunter", "ashfall", 7);
+            let worth = |g: &meld_world::GearDrop| f64::from(g.atk_bonus + g.def_bonus + g.spd_bonus);
+            let times = worth(&piece) / worth(&plain);
+            assert!((times - b.gear_rarity.legendary_mult).abs() < 0.05, "{boss}: {times}");
         }
     }
 
