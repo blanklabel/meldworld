@@ -48,6 +48,7 @@ fn authored(name: &str) -> Option<Dirt> {
         "bone_hive" => (true, false, false, Some([0.30, 0.12, 0.05])),
         "velvet_hall" => (true, false, false, Some([0.24, 0.01, 0.03])),
         "panopticon" => (false, true, true, None),
+        "still_point" => (false, false, false, None),
         _ => return None,
     };
     Some(Dirt { webs, chains, cracks, spilled })

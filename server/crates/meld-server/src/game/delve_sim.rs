@@ -246,6 +246,16 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
             }
             continue;
         }
+        if what == "boss_attack" {
+            for o in def.objects.values_mut() {
+                if let ObjectKind::Boss { sprite, attack_percent, .. } = o {
+                    if sprite == at {
+                        *attack_percent = Some(*by as u32);
+                    }
+                }
+            }
+            continue;
+        }
         let grids: Vec<usize> = (0..def.grids.len())
             .filter(|&g| !def.grids[g].shop && (at == "*" || depth_of(&def, g).to_string() == at))
             .collect();

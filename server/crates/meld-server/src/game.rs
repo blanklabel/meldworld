@@ -6619,10 +6619,12 @@ impl WorldActor {
         let boss_entity = format!("dboss-{key}-{cleared_id}");
         let delve = inst.dungeons.get(&key).filter(|d| d.def().delve);
         let in_delve = delve.is_some();
-        let (boss_hp_percent, boss_wasting, unbeatable) =
+        let (boss_hp_percent, boss_attack_percent, boss_wasting, unbeatable) =
             match inst.dungeons.get(&key).and_then(|d| d.def().objects.get(cleared_id)) {
-                Some(ObjectKind::Boss { hp_percent, wasting, unbeatable, .. }) => (*hp_percent, *wasting, *unbeatable),
-                _ => (None, false, false),
+                Some(ObjectKind::Boss { hp_percent, attack_percent, wasting, unbeatable, .. }) => {
+                    (*hp_percent, *attack_percent, *wasting, *unbeatable)
+                }
+                _ => (None, None, false, false),
             };
         // A delve states each floor's monster levels, and the boss is the top of the range.
         let boss_dist = delve
@@ -6681,6 +6683,9 @@ impl WorldActor {
                 if let Some(pct) = boss_hp_percent {
                     m.max_hp = (i64::from(m.max_hp) * i64::from(pct) / 100).max(1) as i32;
                     m.hp = m.max_hp;
+                }
+                if let Some(pct) = boss_attack_percent {
+                    m.atk = (i64::from(m.atk) * i64::from(pct) / 100).max(1) as i32;
                 }
                 if in_delve {
                     let share = f64::from(m.max_hp) * balance.worldgen.delve_coop_boss_hp_per_player;

@@ -216,7 +216,8 @@ pub enum ObjectKind {
     Gate { when: Condition },
     /// The dungeon boss. `on_enter_spawn` reveals it when its room is entered.
     /// `hp_percent` sizes it against an ordinary boss of its level (DG-21): a delve's
-    /// first boss can be one a lone hero is meant to beat. Absent, 100.
+    /// first boss can be one a lone hero is meant to beat. Absent, 100. `attack_percent` does
+    /// the same for how hard it strikes.
     /// `wasting` gives it a bite only another hero's healing closes (DG-22).
     /// `unbeatable` is the fight a party is meant to lose: nothing kills it, nobody flees it,
     /// and the haul of whoever falls to it goes home.
@@ -225,6 +226,8 @@ pub enum ObjectKind {
         on_enter_spawn: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hp_percent: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attack_percent: Option<u32>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         wasting: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

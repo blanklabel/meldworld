@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use crate::delve_air::{self, roll, Mote};
 use crate::delve_grime::{key, on_floor, on_wall, GrimeKit, Stuff, DROPPED};
 use crate::delve_looks::Stand;
-use crate::delve_walls::{flicker, Flame, WallKit, Workshop, FLAME_FPS, FLAME_FRAMES, TORCH_LIGHTS, TORCH_POWER, TORCH_RANGE};
+use crate::delve_walls::{Flame, WallKit, Workshop, FLAME_FPS, FLAME_FRAMES, TORCH_LIGHTS, TORCH_POWER, TORCH_RANGE};
 use crate::world_render::{DungeonSceneRes, WorldAssets};
 use crate::BattleData;
 
@@ -283,7 +283,7 @@ pub(crate) fn live(
         }
         for &c in children {
             if let Ok(mut light) = lights.get_mut(c) {
-                light.intensity = TORCH_POWER * flicker(t, torch.phase);
+                light.intensity = TORCH_POWER * kit.flicker(t, torch.phase);
                 fires.extend(kit.burns().then_some(tf.translation));
             } else if let (true, Ok(mut m)) = (turn, flames.get_mut(c)) {
                 m.0 = kit.flame(frame);

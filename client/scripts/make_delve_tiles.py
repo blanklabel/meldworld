@@ -53,6 +53,10 @@ GOLD = [(74, 50, 20), (134, 94, 30), (194, 146, 50), (236, 196, 92), (255, 236, 
 MERCURY = [(60, 66, 80), (104, 112, 128), (156, 166, 180), (206, 214, 224), (248, 252, 255)]
 HALO = [(140, 96, 24), (214, 164, 50), (255, 220, 110), (255, 242, 180), (255, 255, 240)]
 FERN = [(18, 40, 24), (32, 68, 34), (54, 100, 44), (88, 138, 56), (138, 182, 84)]
+ONYX = [(7, 8, 16), (15, 18, 32), (27, 32, 55), (48, 57, 90), (96, 114, 160)]
+SLATE = [(20, 24, 40), (36, 43, 66), (58, 68, 98), (90, 103, 136), (146, 162, 196)]
+OLDGOLD = [(54, 38, 18), (100, 72, 28), (154, 114, 42), (204, 164, 70), (252, 226, 140)]
+STARLIGHT = [(58, 78, 130), (104, 134, 196), (168, 198, 240), (218, 234, 255), (255, 252, 238)]
 
 
 def at(ramp, k, step=3):
@@ -1709,6 +1713,130 @@ def panopticon():
     )
 
 
+def still():
+    """Where the Shifts come from: black polished stone, old gold, and nothing that moves."""
+
+    def polish(p, ramp=ONYX, base=1.3, sheen=True):
+        w = Wave(p.r, h=p.h, most=2)
+        for y in range(p.h):
+            for x in range(p.w):
+                k = base + 0.45 * w(x, y)
+                if sheen and (x + y // 2) % 32 in (6, 7, 8, 11):
+                    k += 0.55
+                p.dot(x, y, at(ramp, k + p.r.uniform(-0.04, 0.04), 4))
+
+    def stars(p, n):
+        for _ in range(n):
+            x, y = p.r.randrange(2, p.w - 2), p.r.randrange(2, p.h - 2)
+            p.dot(x, y, STARLIGHT[1], STARLIGHT[0])
+
+    def arc(p, cx, cy, r, a0=0.0, a1=math.tau, tone=2.4):
+        for i in range(int(r * 12)):
+            a = a0 + (a1 - a0) * i / (r * 12)
+            x, y = round(cx + math.cos(a) * r), round(cy + math.sin(a) * r)
+            if 0 <= x < p.w and 0 <= y < p.h:
+                lit = math.cos(a + 2.3)
+                c = at(OLDGOLD, tone + 1.2 * lit)
+                p.dot(x, y, c, at(OLDGOLD, 1.0) if lit > 0.75 else None)
+
+    def rule(p, y, tone=2.6):
+        for x in range(p.w):
+            p.dot(x, y, at(OLDGOLD, tone + p.r.uniform(-0.3, 0.3)))
+            p.dot(x, y + 1, at(OLDGOLD, tone - 1.6))
+
+    def face(kind):
+        def go(p):
+            polish(p)
+            stars(p, 3 if kind else 1)
+            if kind == 2:
+                arc(p, 15.5, 30, 11, -0.6, 3.9, tone=1.9)
+                cracks(p, SLATE[2], 1, 20)
+            elif kind == 3:
+                arc(p, 15.5, 30, 12)
+                arc(p, 15.5, 30, 8, tone=1.8)
+                p.glow(15, 30, OLDGOLD[4])
+                p.glow(16, 30, OLDGOLD[4])
+            rule(p, 1, 2.9)
+            rule(p, 48, 2.0)
+            foot(p, 10, 0.3)
+        return go
+
+    def pillar(p):
+        for y in range(p.h):
+            for x in range(p.w):
+                u = (x + 0.5) / p.w * 2 - 1
+                k = 1.0 + 1.3 * math.cos((u + 0.45) * 1.5)
+                if x in (8, 9):
+                    k += 1.2
+                p.dot(x, y, at(ONYX, k, 4))
+        for y0 in (2, 30, 58):
+            rule(p, y0, 2.8)
+
+    def floor(i):
+        def go(p):
+            polish(p, SLATE, 1.05, sheen=i == 2)
+            if i in (1, 4):
+                stars(p, 2)
+            if i == 3:
+                for x in range(32):
+                    p.dot(x, 31, at(ONYX, 1.0))
+                for y in range(32):
+                    p.dot(31, y, at(ONYX, 1.0))
+            if i == 5:
+                arc(p, 15.5, 15.5, 5, tone=1.8)
+            if i == 6:
+                cracks(p, ONYX[1], 2, 18)
+            if i == 7:
+                stars(p, 5)
+        return go
+
+    def cap(ring):
+        def go(p):
+            polish(p, ONYX, 2.7, sheen=False)
+            stars(p, 1)
+            if ring:
+                stars(p, 2)
+        return go
+
+    def broken(p):
+        facets(p, SLATE, 3, 2.0, 1.4, 0.8)
+        # Caught by starlight, or it is lost against the black it hangs in.
+        for y in range(p.h):
+            for x in range(p.w):
+                p.lit[y][x] = tuple(int(c * 0.34) for c in p.px[y][x][:3])
+
+    def gold(p):
+        fill(p, OLDGOLD, lambda x, y: 2.7 + 0.8 * math.sin(x * 0.4 + y * 0.1), 0.15)
+        for x, y in ((5, 7), (21, 18), (12, 27)):
+            p.glow(x, y, OLDGOLD[4])
+
+    def star(p):
+        fill(p, STARLIGHT, lambda x, y: 3.2, 0.3, lit=True)
+
+    def nothing_hangs(p):
+        pass
+
+    def chips(p):
+        for x, y, r in ((8, 25, 4), (19, 28, 3), (25, 23, 2)):
+            for dy in range(-r, r + 1):
+                for dx in range(-r, r + 1):
+                    if abs(dx) + abs(dy) <= r:
+                        p.dot(x + dx, y + dy, at(SLATE, 2.6 - (dx + dy) * 0.3))
+
+    def ring(p):
+        arc(p, 15.5, 22, 9, tone=2.8)
+        arc(p, 15.5, 22, 6, tone=1.8)
+
+    return dict(
+        faces=[face(i) for i in range(4)], pillars=[pillar, pillar], special=[face(3), face(0)],
+        floors=[floor(i) for i in range(8)], caps=[cap(False), cap(True)],
+        trims=[lambda p: (polish(p), rule(p, 14)), cap(False)],
+        mats=[lambda p: polish(p, ONYX, 1.7), gold, star, broken],
+        tall=[nothing_hangs] * 4,
+        small=[chips, ring, chips, ring, chips, ring, chips],
+    )
+
+
 LOOKS = {
     "overgrown_ruin": ruin,
     "drowned_temple": temple,
@@ -1721,6 +1849,7 @@ LOOKS = {
     "bone_hive": hive,
     "velvet_hall": velvet,
     "panopticon": panopticon,
+    "still_point": still,
 }
 
 

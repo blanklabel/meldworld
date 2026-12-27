@@ -735,7 +735,7 @@ pub fn body_profile(body: Body) -> &'static [(DamageType, f64)] {
 /// case of a living thing with skin, and the safest default for a new creature.
 pub fn creature_body(kind: &str) -> Body {
     match kind {
-        "dune_colossus" | "glacier_maw" | "weepingcolossus" | "ometus" => Body::Rigid,
+        "dune_colossus" | "glacier_maw" | "weepingcolossus" => Body::Rigid,
         "magma_golem" | "ironmaw" | "rustfang" | "termina" => Body::Plated,
         // An ooze has nothing solid to swing at; that IS its defence.
         "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze" => {
@@ -797,7 +797,7 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "termina" => vec![(Water, 1.5), (Ice, 1.25), (Lightning, -0.25), (Infernal, 0.5)],
         "nestiph" => vec![(Fire, 1.75), (Celestial, 1.5), (Poison, -0.5), (Shadow, 0.5)],
         "slake" => vec![(Celestial, 1.75), (Ice, 1.25), (Infernal, 0.0), (Mind, 0.5)],
-        "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Ethereal, 0.5), (Shadow, -0.25)],
+        "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Mind, 0.5), (Ethereal, 0.5), (Shadow, -0.25)],
         _ => vec![],
     }
 }

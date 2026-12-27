@@ -4359,6 +4359,7 @@ mod harvest_pop_tests {
             .insert_resource(ButtonInput::<KeyCode>::default())
             .insert_resource(UnlocksRes::default())
             .insert_resource(LevelUpQueue::default())
+            .init_resource::<EndInfo>()
             .init_resource::<LootReport>()
             .add_plugins(announce_plugin);
         app.world_mut().resource_mut::<NextState<Screen>>().set(screen);

@@ -48,6 +48,11 @@ pub(crate) fn resolve(name: &str) -> Option<&'static str> {
     meld_proto::looks::look(name).or_else(|| meld_proto::looks::looks_of(name).next()).map(|l| l.key)
 }
 
+/// Whether nothing in it may move: no flicker, and its dust hangs where it is.
+pub(crate) fn still(name: &str) -> bool {
+    resolve(name) == Some("still_point")
+}
+
 const fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
@@ -78,6 +83,7 @@ fn outline(look: &str) -> (&'static [(f32, f32)], (f32, f32)) {
         "lava_cave" => (&[(0.0, 0.14), (0.50, 0.04), (1.10, 0.12), (1.60, 0.03), (2.0, 0.0)], (0.18, 0.36)),
         "machine_works" => (&[(0.0, 0.06), (0.30, 0.06), (0.30, 0.0), (1.70, 0.0), (1.70, 0.09), (2.0, 0.09), (2.0, 0.0)], (0.0, 0.0)),
         "bone_hive" => (&[(0.0, 0.16), (0.40, 0.05), (1.00, 0.13), (1.55, 0.04), (2.0, 0.0)], (0.16, 0.24)),
+        "still_point" => (&[(0.0, 0.14), (0.08, 0.14), (0.10, 0.05), (0.18, 0.05), (0.20, 0.0), (1.80, 0.0), (1.84, 0.10), (2.0, 0.0)], (0.0, 0.0)),
         "velvet_hall" => (&[(0.0, 0.10), (0.14, 0.10), (0.16, 0.05), (0.68, 0.05), (0.70, 0.10), (0.78, 0.10), (0.80, 0.0), (1.80, 0.0), (1.84, 0.09), (2.0, 0.12), (2.0, 0.0)], (0.0, 0.0)),
         _ => (&[(0.0, 0.10), (0.12, 0.10), (0.14, 0.06), (0.25, 0.06), (0.27, 0.0), (1.80, 0.0), (1.84, 0.07), (1.94, 0.07), (2.0, 0.12), (2.0, 0.0)], (0.0, 0.0)),
     }
@@ -1030,6 +1036,134 @@ fn oubliette(p: &mut Plan) {
     ];
 }
 
+/// A block of masonry held in the air, turned by yaw, pitch and roll.
+fn aloft(s: &mut Shape, at: Vec3, size: Vec3, [yaw, pitch, lean]: [f32; 3], t: Tile) {
+    let turn = Quat::from_euler(EulerRot::YXZ, yaw, pitch, lean);
+    s.at(Transform::from_translation(at).with_rotation(turn), |s| {
+        let h = size * 0.5;
+        s.cuboid(v(0.0, -h.y, 0.0), size, t, [0.8, 1.05]);
+        s.slab(v(-h.x, -h.y, -h.z), Vec3::X, Vec3::Z, [size.x, size.z], t, [0.6, 0.6]);
+    });
+}
+
+/// A length of column held in the air, closed at both ends.
+fn drum(s: &mut Shape, at: Vec3, r: f32, long: f32, [yaw, pitch, lean]: [f32; 3], t: Tile, band: Tile) {
+    let turn = Quat::from_euler(EulerRot::YXZ, yaw, pitch, lean);
+    s.at(Transform::from_translation(at).with_rotation(turn), |s| {
+        let h = long * 0.5;
+        s.lathe(&[(-h, 0.0, 0.6), (-h + 0.01, r, 0.7), (h, r, 1.0)], 9, t, 0.05, 6);
+        s.lathe(&[(h - 0.05, r * 1.04, 1.0), (h, r * 1.04, 1.1)], 9, band, 0.0, 0);
+    });
+}
+
+/// A thin ring of old gold set flat into a wall.
+fn inlay(s: &mut Shape, y: f32, r: f32, t: Tile) {
+    hoop(s, v(0.0, y, 0.015), r, 0.016, t, true);
+}
+
+fn still_point(p: &mut Plan) {
+    let (black, gold, star, raw) = (stuff(0), stuff(1), stuff(2), stuff(3));
+    let stump = |s: &mut Shape, high: f32| {
+        s.cuboid(v(0.0, 0.0, 0.15), v(0.58, 0.12, 0.46), black, [0.7, 0.95]);
+        s.at(go(0.0, 0.12, 0.13), |s| s.lathe(&[(0.0, 0.22, 0.7), (high, 0.20, 1.05)], 10, raw, 0.0, 0));
+        s.at(go(0.0, 0.12, 0.13), |s| s.lathe(&[(0.0, 0.235, 0.8), (high * 0.7, 0.215, 1.0)], 10, pillar(0), 0.0, 0));
+    };
+    p.pillars = vec![
+        draw(|s| column(s, 0.0, 0.20, 1.98, black, gold)),
+        // Broken through, and the rest of it never came down.
+        draw(|s| {
+            stump(s, 0.55);
+            drum(s, v(0.07, 1.18, 0.14), 0.20, 0.48, [0.4, 0.06, -0.20], raw, gold);
+            aloft(s, v(-0.06, 1.86, 0.14), v(0.56, 0.16, 0.42), [0.3, -0.10, 0.28], raw);
+            aloft(s, v(-0.22, 0.82, 0.18), v(0.11, 0.09, 0.10), [0.8, 0.5, 0.3], raw);
+            aloft(s, v(0.24, 1.55, 0.12), v(0.08, 0.11, 0.08), [0.2, 0.9, 0.6], raw);
+        }),
+    ];
+    p.features = vec![
+        // A stair that was on its way somewhere.
+        solid(|s| {
+            for i in 0..5 {
+                let k = i as f32;
+                let at = v(-0.62 + 0.30 * k, 2.28 + 0.19 * k + 0.03 * (k * 2.0).sin(), -0.45);
+                aloft(s, at, v(0.34, 0.13, 0.55), [0.05 * k, 0.04, 0.10 + 0.025 * k], raw);
+                aloft(s, at + v(-0.02, 0.085, 0.01), v(0.34, 0.03, 0.55), [0.05 * k, 0.04, 0.10 + 0.025 * k], gold);
+            }
+            inlay(s, 1.05, 0.40, gold);
+            inlay(s, 1.05, 0.30, gold);
+        }),
+        solid(|s| {
+            drum(s, v(-0.10, 2.50, -0.35), 0.24, 0.75, [0.3, 0.15, 0.95], raw, gold);
+            aloft(s, v(0.52, 2.98, -0.40), v(0.46, 0.17, 0.46), [0.6, 0.35, 0.55], raw);
+            drum(s, v(-0.62, 2.22, -0.30), 0.23, 0.20, [1.0, -0.3, 0.6], raw, gold);
+            aloft(s, v(0.20, 2.78, -0.30), v(0.10, 0.08, 0.09), [0.4, 0.4, 0.4], raw);
+            inlay(s, 1.05, 0.34, gold);
+        }),
+        // A great ring, with what it held stopped beside it.
+        solid(|s| {
+            let turn = Quat::from_euler(EulerRot::YXZ, 0.35, 0.25, 0.0);
+            s.at(go(0.0, 2.78, -0.45).with_rotation(turn), |s| {
+                hoop(s, Vec3::ZERO, 0.56, 0.024, gold, true);
+                hoop(s, Vec3::ZERO, 0.43, 0.014, gold, true);
+            });
+            aloft(s, v(0.02, 2.76, -0.45), v(0.28, 0.28, 0.20), [0.7, 0.6, 0.5], raw);
+            aloft(s, v(0.62, 2.30, -0.30), v(0.16, 0.12, 0.14), [0.2, 0.7, 0.9], raw);
+            inlay(s, 1.05, 0.22, gold);
+        }),
+        // A piece of some other floor, ring and all.
+        solid(|s| {
+            let turn = Quat::from_euler(EulerRot::YXZ, -0.25, 0.50, -0.30);
+            s.at(go(0.05, 2.62, -0.50).with_rotation(turn), |s| {
+                aloft(s, Vec3::ZERO, v(1.05, 0.14, 0.80), [0.0; 3], raw);
+                hoop(s, v(0.0, 0.085, 0.0), 0.28, 0.018, gold, false);
+                aloft(s, v(0.68, -0.02, 0.18), v(0.20, 0.13, 0.30), [0.5, 0.1, 0.2], raw);
+            });
+            for (x, y, r) in [(-0.60, 2.18, 0.11), (-0.42, 2.02, 0.07), (0.50, 2.16, 0.09), (0.66, 3.00, 0.08)] {
+                aloft(s, v(x, y, -0.25), Vec3::splat(r), [x * 3.0, y, x + y], raw);
+            }
+        }),
+        // Courses of a wall, parted and held.
+        solid(|s| {
+            for (x, y, z, w, turn) in [
+                (-0.46, 2.26, -0.40, 0.50, [0.10, 0.0, 0.14]),
+                (0.10, 2.38, -0.42, 0.44, [-0.20, 0.10, -0.08]),
+                (0.56, 2.20, -0.36, 0.30, [0.45, 0.2, -0.35]),
+                (-0.18, 2.72, -0.50, 0.46, [0.30, -0.15, -0.22]),
+                (0.38, 2.96, -0.55, 0.28, [-0.50, 0.3, 0.45]),
+            ] {
+                aloft(s, v(x, y, z), v(w, 0.22, 0.32), turn, raw);
+                aloft(s, v(x, y + 0.13, z), v(w * 0.96, 0.025, 0.30), turn, gold);
+            }
+            inlay(s, 1.05, 0.40, gold);
+        }),
+    ];
+    p.lamp = draw(|s| {
+        s.cuboid(v(0.0, -0.08, 0.02), v(0.09, 0.16, 0.04), gold, [0.8, 1.05]);
+        s.tube(&[v(0.0, 0.0, 0.03), v(0.0, 0.04, 0.24)], 0.018, 0.012, 5, gold);
+        hoop(s, v(0.0, 0.12, 0.26), 0.20, 0.018, gold, true);
+        hoop(s, v(0.0, 0.12, 0.26), 0.13, 0.010, gold, true);
+    });
+    p.bulb = draw(|s| {
+        let at = v(0.0, 0.12, 0.26);
+        for end in [Vec3::Y, Vec3::NEG_Y, Vec3::X * 0.6, Vec3::NEG_X * 0.6] {
+            s.shard(at, at + end * 0.12, 0.028, 4, star);
+        }
+    });
+    p.litter = vec![
+        draw(|s| {
+            s.rock(v(-0.08, 0.0, 0.0), 0.18, 0.14, black, 91);
+            s.rock(v(0.18, 0.0, 0.08), 0.11, 0.10, raw, 92);
+        }),
+        draw(|s| hoop(s, v(0.0, 0.03, 0.0), 0.24, 0.016, gold, false)),
+        draw(|s| s.lathe_at(Vec3::ZERO, &[(0.0, 0.23, 0.6), (0.10, 0.23, 0.85), (0.12, 0.18, 0.8), (0.26, 0.17, 1.0)], 10, black, 0.04, 4)),
+        // Still on its way down.
+        draw(|s| {
+            aloft(s, v(-0.10, 0.34, 0.0), v(0.16, 0.11, 0.13), [0.5, 0.6, 0.4], raw);
+            aloft(s, v(0.14, 0.16, 0.06), v(0.09, 0.09, 0.09), [1.1, 0.3, 0.8], black);
+            aloft(s, v(0.02, 0.56, -0.04), v(0.06, 0.06, 0.06), [0.2, 0.9, 0.3], raw);
+        }),
+    ];
+}
+
 pub(crate) fn plan(look: &str) -> Plan {
     let some = |high: f32, n: usize| (0..n).map(|i| wall(look, high, 1000 + i as u32 * 37)).collect();
     let mut p = Plan { tall: some(TALL, VARIANTS), low: some(LOW, VARIANTS), room: some(ROOM, VARIANTS), ..default() };
@@ -1044,6 +1178,7 @@ pub(crate) fn plan(look: &str) -> Plan {
         "machine_works" => machine(&mut p),
         "bone_hive" => hive(&mut p),
         "velvet_hall" => velvet(&mut p),
+        "still_point" => still_point(&mut p),
         _ => oubliette(&mut p),
     }
     p
