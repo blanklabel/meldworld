@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use meld_dungeon_content::{DungeonDef, Id, ObjectKind, StairDir, Tile, CRACK};
 use meld_proto::common::Position;
+use meld_proto::DamageType;
 
 pub type Cell = (usize, usize);
 
@@ -156,6 +157,23 @@ pub struct Living {
     pub drip_lands: f64,
     pub lump_patience_ticks: u64,
     pub lump_creep_ticks: u64,
+    pub full_sees: f64,
+    pub full_speed: f64,
+    pub full_caught: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mishap {
+    Dropped(Id),
+    Caught(Id),
+}
+
+#[derive(Debug)]
+struct Full {
+    chest: Id,
+    pos: (f64, f64),
+    facing: (f64, f64),
+    away: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +204,9 @@ pub struct Gathering {
     beds: Vec<(Id, Cell)>,
     shoved_at: u64,
     drips: Vec<(Id, Cell, Drip)>,
+    full: Option<Full>,
+    /// What got away hurt, and what hurt it. He hears of the last one only.
+    told: Option<(Id, DamageType)>,
     open: HashSet<Cell>,
 }
 
@@ -207,7 +228,7 @@ impl Gathering {
         let home = Road::new((him.x, him.y), skin, |c| ground(c) && !plum.contains(&c));
         let den = plum.first().and_then(|&p| {
             let far = steps(p, ground);
-            cells(on(&|k| matches!(k, ObjectKind::Chest { .. }))).into_iter().min_by_key(|c| far.get(c).copied().unwrap_or(usize::MAX))
+            cells(on(&|k| matches!(k, ObjectKind::Chest { runs: false, .. }))).into_iter().min_by_key(|c| far.get(c).copied().unwrap_or(usize::MAX))
         });
         Some(Gathering {
             floor,
@@ -220,6 +241,13 @@ impl Gathering {
             beds: on(&|k| matches!(k, ObjectKind::Lump { .. })),
             shoved_at: 0,
             drips: on(&|k| *k == ObjectKind::Drip).into_iter().map(|(id, c)| (id, c, Drip::Waiting)).collect(),
+            full: on(&|k| matches!(k, ObjectKind::Chest { runs: true, .. })).pop().map(|(chest, c)| Full {
+                chest,
+                pos: centre(c),
+                facing: (0.0, 1.0),
+                away: false,
+            }),
+            told: None,
             open: HashSet::new(),
         })
     }
@@ -238,9 +266,9 @@ impl Gathering {
         self.drips.iter().find(|(d, ..)| d == id).map(|(.., s)| *s)
     }
 
-    /// One tick, with `people` on the floor. Who a drip came down on, and which.
+    /// One tick, with `people` on the floor, and what came of it for any of them.
     /// `his_end` is whether he is dead: nothing goes home then, and his skin hangs open.
-    pub fn step(&mut self, now: u64, dt: f64, cfg: &Living, people: &[Near<'_>], his_end: bool, lumps: &mut HashMap<Id, (usize, usize, usize)>) -> Vec<(String, Id)> {
+    pub fn step(&mut self, now: u64, dt: f64, cfg: &Living, people: &[Near<'_>], his_end: bool, lumps: &mut HashMap<Id, (usize, usize, usize)>) -> Vec<(String, Mishap)> {
         if people.is_empty() {
             return Vec::new();
         }
@@ -265,15 +293,66 @@ impl Gathering {
         }
         let at: Vec<(f64, f64)> = people.iter().map(|p| (p.pos.x, p.pos.y)).collect();
         self.creep(now, cfg, &at, lumps);
-        self.open = self.home.parted(if his_end { f64::INFINITY } else { cfg.skin_reach }, &at);
+        let caught = self.run_for_it(dt, cfg, people);
+        let mut openers = at.clone();
+        openers.extend(self.full.iter().filter(|f| f.away).map(|f| f.pos));
+        self.open = self.home.parted(cfg.skin_reach, &openers);
         if his_end {
             self.open.extend(self.home.skin.iter());
         }
         self.open.extend(self.plum.iter().flat_map(|r| r.parted(cfg.skin_reach, &at)));
-        self.let_go(now, cfg, people)
+        let mut out = self.let_go(now, cfg, people);
+        out.extend(caught);
+        out
     }
 
-    fn let_go(&mut self, now: u64, cfg: &Living, people: &[Near<'_>]) -> Vec<(String, Id)> {
+    /// The one with the chest in it, while it is still about: where it is and which way it looks.
+    pub fn full(&self) -> Option<((f64, f64), (f64, f64))> {
+        self.full.as_ref().map(|f| (f.pos, f.facing))
+    }
+
+    pub fn full_chest(&self) -> Option<&Id> {
+        self.full.as_ref().map(|f| &f.chest)
+    }
+
+    pub fn tell(&mut self, who: Id, ty: DamageType) {
+        self.told = Some((who, ty));
+    }
+
+    /// What he starts his fight knowing, unless the one that told him has been `dealt_with`.
+    pub fn told(&self, dealt_with: impl Fn(&str) -> bool) -> Option<DamageType> {
+        self.told.as_ref().filter(|(who, _)| !dealt_with(who)).map(|(_, ty)| *ty)
+    }
+
+    fn run_for_it(&mut self, dt: f64, cfg: &Living, people: &[Near<'_>]) -> Option<(String, Mishap)> {
+        let f = self.full.as_mut()?;
+        let by = people.iter().filter(|p| p.free).min_by(|a, b| apart(f.pos, (a.pos.x, a.pos.y)).total_cmp(&apart(f.pos, (b.pos.x, b.pos.y))));
+        let near = by.map(|p| (p, apart(f.pos, (p.pos.x, p.pos.y))));
+        if let Some((p, _)) = near.filter(|(_, off)| *off <= cfg.full_caught) {
+            let chest = f.chest.clone();
+            self.full = None;
+            return Some((p.player.to_string(), Mishap::Caught(chest)));
+        }
+        f.away |= near.is_some_and(|(_, off)| off <= cfg.full_sees);
+        if f.away {
+            let mut left = cfg.full_speed * dt;
+            while left > 1e-6 {
+                let here = cell(f.pos);
+                let Some(to) = next(&self.home.left, here).filter(|to| *to != here) else {
+                    self.full = None;
+                    break;
+                };
+                let (c, off) = (centre(to), apart(f.pos, centre(to)));
+                let k = (left / off.max(1e-9)).min(1.0);
+                f.facing = ((c.0 - f.pos.0) / off.max(1e-9), (c.1 - f.pos.1) / off.max(1e-9));
+                f.pos = (f.pos.0 + (c.0 - f.pos.0) * k, f.pos.1 + (c.1 - f.pos.1) * k);
+                left -= off;
+            }
+        }
+        None
+    }
+
+    fn let_go(&mut self, now: u64, cfg: &Living, people: &[Near<'_>]) -> Vec<(String, Mishap)> {
         let mut hit = Vec::new();
         for (id, c, state) in &mut self.drips {
             let off = |p: &Near<'_>| apart(centre(*c), (p.pos.x, p.pos.y));
@@ -283,7 +362,7 @@ impl Gathering {
                 Drip::Falling(since) if now.saturating_sub(since) >= cfg.drip_fuse_ticks => {
                     *state = Drip::Down;
                     let under = free().filter(|p| off(p) <= cfg.drip_lands).min_by(|a, b| off(a).total_cmp(&off(b)));
-                    hit.extend(under.map(|p| (p.player.to_string(), id.clone())));
+                    hit.extend(under.map(|p| (p.player.to_string(), Mishap::Dropped(id.clone()))));
                 }
                 _ => {}
             }
@@ -340,6 +419,9 @@ mod tests {
         drip_lands: 1.4,
         lump_patience_ticks: 50,
         lump_creep_ticks: 5,
+        full_sees: 6.0,
+        full_speed: 5.4,
+        full_caught: 1.1,
     };
 
     type Lumps = HashMap<Id, (usize, usize, usize)>;
@@ -367,7 +449,7 @@ mod tests {
         (g, lumps, from)
     }
 
-    fn step(g: &mut Gathering, lumps: &mut Lumps, now: u64, at: Position) -> Vec<(String, Id)> {
+    fn step(g: &mut Gathering, lumps: &mut Lumps, now: u64, at: Position) -> Vec<(String, Mishap)> {
         g.step(now, 0.1, &CFG, &[Near { player: "p", pos: at, free: true }], false, lumps)
     }
 
@@ -428,7 +510,7 @@ mod tests {
             assert_eq!(g.drip(&id), Some(Drip::Falling(0)));
             let then = if stays { stand(c) } else { near };
             let hits: Vec<_> = (1..20).flat_map(|now| step(&mut g, &mut lumps, now, then)).collect();
-            assert_eq!(hits, if stays { vec![("p".to_string(), id.clone())] } else { vec![] });
+            assert_eq!(hits, if stays { vec![("p".to_string(), Mishap::Dropped(id.clone()))] } else { vec![] });
             assert_eq!(g.drip(&id), Some(Drip::Down));
         }
     }
@@ -449,6 +531,44 @@ mod tests {
             }
         }
         panic!("it never got home");
+    }
+
+    /// Somebody running it down along its own road, `late` ticks after it sets off.
+    fn chase(late: u64) -> bool {
+        let (mut g, mut lumps, _) = start();
+        let mut at = Position { x: g.full().unwrap().0 .0 - 5.0, y: g.full().unwrap().0 .1 };
+        for now in 0..2_000 {
+            if step(&mut g, &mut lumps, now, at).iter().any(|(_, m)| matches!(m, Mishap::Caught(_))) {
+                return true;
+            }
+            let Some((it, _)) = g.full() else { return false };
+            if now < late {
+                continue;
+            }
+            // Along the road once on it, so corners are not cut.
+            let off = apart((at.x, at.y), it);
+            let to = if off < 6.5 || !g.home.left.contains_key(&cell((at.x, at.y))) { it } else { centre(next(&g.home.left, cell((at.x, at.y))).unwrap()) };
+            let away = apart((at.x, at.y), to).max(0.01);
+            let k = (0.6 / away).min(1.0);
+            at = Position { x: at.x + (to.0 - at.x) * k, y: at.y + (to.1 - at.y) * k };
+        }
+        false
+    }
+
+    #[test]
+    fn the_full_one_is_caught_by_whoever_goes_at_once_and_gets_home_from_whoever_dawdles() {
+        assert!(chase(0));
+        assert!(!chase(60));
+    }
+
+    #[test]
+    fn he_is_told_by_the_last_that_got_away_and_not_by_one_finished_later() {
+        let (mut g, ..) = start();
+        assert_eq!(g.told(|_| false), None);
+        g.tell("a".into(), DamageType::Fire);
+        g.tell("b".into(), DamageType::Slash);
+        assert_eq!(g.told(|_| false), Some(DamageType::Slash));
+        assert_eq!(g.told(|who| who == "b"), None);
     }
 
     #[test]

@@ -1502,19 +1502,40 @@ pub(crate) fn animate_battle_actors(
             .clamp(0.0, 1.0);
         // White impact flash on the instant of a hit (brighter than base → blooms);
         // otherwise the base tint, warmed toward angry red by the rage fraction.
+        let own = battle.view(&s.id).and_then(|c| learned_hue(&c.statuses)).unwrap_or(s.base);
         let (base, emissive) = if hit_age < feel.white_ttl {
             (
-                lerp_color(s.base, Color::srgb(2.6, 2.6, 2.6), 1.0 - hit_age / feel.white_ttl),
+                lerp_color(own, Color::srgb(2.6, 2.6, 2.6), 1.0 - hit_age / feel.white_ttl),
                 glow,
             )
         } else {
             (
-                lerp_color(s.base, Color::srgb(1.9, 0.5, 0.35), rage * 0.55),
+                lerp_color(own, Color::srgb(1.9, 0.5, 0.35), rage * 0.55),
                 LinearRgba::rgb(glow.red + 0.5 * rage, glow.green + 0.04 * rage, glow.blue),
             )
         };
         set_sprite_colors(&mut mats, &s.mat, base, emissive);
     }
+}
+
+fn learned_hue(statuses: &[String]) -> Option<Color> {
+    let ty = statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::LEARNED_TOKEN))?;
+    let [r, g, b] = match ty {
+        "slash" => [0.80, 0.95, 1.20],
+        "pierce" => [1.25, 1.10, 0.62],
+        "blunt" => [0.95, 0.72, 0.52],
+        "fire" => [1.60, 0.52, 0.22],
+        "ice" | "water" => [0.45, 0.95, 1.55],
+        "lightning" => [1.55, 1.40, 0.35],
+        "poison" => [0.62, 1.40, 0.30],
+        "earth" => [0.75, 0.62, 0.34],
+        "wind" => [0.72, 1.35, 1.05],
+        "celestial" => [1.60, 1.45, 0.95],
+        "shadow" => [0.42, 0.32, 0.62],
+        "mind" => [1.45, 0.50, 1.35],
+        _ => [1.20, 0.80, 1.45],
+    };
+    Some(Color::srgb(r, g, b))
 }
 
 /// Write a sprite material's colours only when they moved. `get_mut` alone flags the asset

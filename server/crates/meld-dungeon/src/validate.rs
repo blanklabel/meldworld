@@ -312,10 +312,11 @@ fn traps(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
     let apart = |a: &Placement, b: &Placement| a.x.abs_diff(b.x).max(a.y.abs_diff(b.y));
     for (floor, g) in d.grids.iter().enumerate() {
         let mut bad = |reason: String| errs.push(DungeonError::BadTrap { floor, reason });
-        let traps: Vec<&Placement> = d.traps_on(floor).collect();
+        let mut traps: Vec<&Placement> = d.traps_on(floor).collect();
         if let Some(n) = g.traps.filter(|n| *n > traps.len()) {
             bad(format!("asks for {n} and has {} places for one", traps.len()));
         }
+        traps.extend(d.drips_on(floor));
         let kind_of = |p: &Placement| d.objects.get(&p.id);
         let doors: Vec<&Placement> = d.entrances.iter().chain(&d.exits).filter(|p| p.floor == floor).collect();
         let objects: Vec<&Placement> = d.placements.iter().filter(|p| p.floor == floor).collect();

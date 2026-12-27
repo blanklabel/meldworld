@@ -3443,8 +3443,7 @@ pub(crate) fn update_mob_nameplates(
                         ));
                     });
                 }
-                if intel >= 1 && matches!(ent.kind, EntityKind::Monster) {
-                    let lvl = ent.mob_level.unwrap_or(0);
+                if let (true, EntityKind::Monster, Some(lvl)) = (intel >= 1, ent.kind, ent.mob_level) {
                     c.spawn((
                         Text::new(format!("Lv {lvl}")),
                         TextFont { font_size: FontSize::Px(12.0), ..default() },

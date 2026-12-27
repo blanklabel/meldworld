@@ -2053,6 +2053,17 @@ pub fn stand_together(group: &mut [MonsterSpawn]) {
 /// The slime that goes home, and what the All-Father is made of (DG-87). In no biome's roster.
 pub const STRAY_KIND: &str = "slimeling";
 
+/// Who the `index`-th body of a room spawn is: the cast it names, or whatever lives in `biome`.
+/// The Shepherd's little ones are the same slimes the All-Father is made of (DG-89).
+pub fn cast_kind(cast: Option<&str>, biome: &str, index: usize) -> &'static str {
+    match cast {
+        Some("learner") => "learner",
+        Some("shepherd") if index == 0 => "shepherd",
+        Some("shepherd") => STRAY_KIND,
+        _ => dungeon_creature_kind(biome, index),
+    }
+}
+
 /// Which creature the `index`-th body of a `DG-10` dungeon room spawn IS.
 ///
 /// ⚠️ **The snapshot and the battle must not answer this differently.** The dungeon

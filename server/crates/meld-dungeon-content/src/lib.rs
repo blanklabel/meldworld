@@ -466,7 +466,7 @@ mod first_delve_tests {
             .iter()
             .filter(|p| p.floor == floor)
             .filter_map(|p| match d.objects.get(&p.id) {
-                Some(ObjectKind::Spawn { count }) => Some(*count),
+                Some(ObjectKind::Spawn { count, .. }) => Some(*count),
                 _ => None,
             })
             .max()
@@ -775,7 +775,7 @@ mod drawn_delve_tests {
                         .iter()
                         .filter(|p| p.floor == l)
                         .filter_map(|p| match d.objects.get(&p.id) {
-                            Some(ObjectKind::Spawn { count }) => Some(u64::from(*count)),
+                            Some(ObjectKind::Spawn { count, .. }) => Some(u64::from(*count)),
                             _ => None,
                         })
                         .sum();

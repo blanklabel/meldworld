@@ -41,6 +41,21 @@ pub struct Focus {
     pub target_id: Option<Id>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Learns {
+    pub mult: f64,
+    pub was: Option<(DamageType, f64)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gathers {
+    /// Of its own turns, between one gathering up and the next.
+    pub every: u32,
+    /// The share of its HP each gets back up with.
+    pub at: f64,
+    pub wait: u32,
+}
+
 /// A combatant inside a battle. `atk`/`def`/`max_hp` are already world-scaled
 /// (stat_mult applied at spawn — no mid-fight rescale, combat-atb.md invariant 4).
 #[derive(Debug, Clone)]
@@ -306,6 +321,12 @@ pub struct Fighter {
     /// offensive twin of `damage_modifiers`, which is what a target does about it.
     pub element_power: HashMap<DamageType, f64>,
     pub damage_modifiers: HashMap<DamageType, f64>,
+    pub hurt_by: Option<DamageType>,
+    /// The Learner's (DG-89): what it takes from the kind that hurt it last, and what it took
+    /// from that kind before it learned.
+    pub learns: Option<Learns>,
+    /// The Shepherd's (DG-89): it puts its fallen little ones back on their feet.
+    pub gathers: Option<Gathers>,
     /// The [`DamageType`] this fighter's basic attack carries. Creature kinds
     /// and hero classes each have a typed basic swing; defaults untyped.
     pub basic_attack_type: DamageType,
@@ -482,6 +503,9 @@ impl Fighter {
             ward: 0,
             element_power: HashMap::new(),
             damage_modifiers: HashMap::new(),
+            hurt_by: None,
+            learns: None,
+            gathers: None,
             basic_attack_type: DamageType::None,
             target_profile: TargetProfile::Weakest,
             form: None,
@@ -537,6 +561,9 @@ impl Fighter {
         }
         if !self.boss_kind.is_empty() {
             v.push(format!("boss:{}", self.boss_kind));
+        }
+        if let Some((ty, _)) = self.learns.and_then(|l| l.was) {
+            v.push(format!("{}{}", meld_proto::statuses::LEARNED_TOKEN, ty.to_wire()));
         }
         if !self.seen_as.is_empty() {
             v.push(format!("{}{}", meld_proto::statuses::SEEN_TOKEN, self.seen_as));
@@ -1821,6 +1848,11 @@ impl Battle {
                 self.fighters[i].timed_statuses.push((name.to_string(), u64::MAX));
             }
         }
+    }
+
+    /// What last hurt a creature that is still standing and still hurt: the first of them.
+    pub fn got_away_hurt(&self) -> Option<DamageType> {
+        self.fighters.iter().filter(|f| f.kind != CombatantKind::Player && f.hp > 0 && f.hp < f.max_hp).find_map(|f| f.hurt_by)
     }
 
     /// A combatant's `(hp, max_hp)`. Both halves, because the only meaningful thing to
@@ -5314,6 +5346,9 @@ impl Battle {
             }
         }
 
+        if let Some(up) = self.gather_up(actor_i) {
+            return Some(up);
+        }
         // CR-11: A PACK LEADER IN TROUBLE CALLS THE REST OF ITS PACK.
         //
         // The overworld reaches much further than `[ai] group_radius`, which is the whole
@@ -6742,6 +6777,7 @@ impl Battle {
             _ => {
                 let dmg = (((raw as f64) * mult).floor() as i32).max(self.min_damage);
                 let mut fx = self.apply_damage_reaching(target_i, dmg, ty.is_physical());
+                self.hurt(target_i, ty);
                 for e in &mut fx {
                     if matches!(e.kind, EffectKind::Damage) {
                         e.modifier_flag = flag;
@@ -6750,6 +6786,54 @@ impl Battle {
                 fx
             }
         }
+    }
+
+    fn hurt(&mut self, i: usize, ty: DamageType) {
+        if ty == DamageType::None {
+            return;
+        }
+        let f = &mut self.fighters[i];
+        f.hurt_by = Some(ty);
+        let Some(l) = f.learns.as_mut().filter(|l| l.was.is_none_or(|(known, _)| known != ty)) else { return };
+        if let Some((known, before)) = l.was {
+            f.damage_modifiers.insert(known, before);
+        }
+        let before = f.damage_modifiers.get(&ty).copied().unwrap_or(1.0);
+        l.was = Some((ty, before));
+        f.damage_modifiers.insert(ty, before.min(l.mult));
+    }
+
+    fn gather_up(&mut self, i: usize) -> Option<Resolution> {
+        let mut g = self.fighters[i].gathers.filter(|_| self.fighters[i].fade.is_none())?;
+        if g.wait > 0 {
+            g.wait -= 1;
+            self.fighters[i].gathers = Some(g);
+            return None;
+        }
+        let of = &self.fighters[i];
+        let down: Vec<usize> = (0..self.fighters.len())
+            .filter(|&k| {
+                let f = &self.fighters[k];
+                f.kind == of.kind && f.pack_role == PackRole::Minion && f.faction == of.faction && !f.alive && f.hp <= 0
+            })
+            .collect();
+        if down.is_empty() {
+            return None;
+        }
+        g.wait = g.every;
+        self.fighters[i].gathers = Some(g);
+        self.reset_gauge(i);
+        Some(Resolution {
+            ability: None,
+            damage_type: None,
+            callout_text: Some("UP, LITTLE ONES!".to_string()),
+            action_id: None,
+            actor_id: self.fighters[i].combatant_id.clone(),
+            action: BattleActionKind::Skill,
+            auto: true,
+            flee_success: None,
+            effects: down.into_iter().flat_map(|k| self.raise_fallen(k, g.at)).collect(),
+        })
     }
 
     /// Physical damage — the default path. A blow with no declared type is a weapon
@@ -11910,6 +11994,78 @@ mod tests {
     ///
     /// It COSTS THE TURN, which is the whole balance of the mechanic — reinforcements that
     /// were free would just be the pack's health written twice — and it happens **once**.
+    #[test]
+    fn a_learner_resists_only_the_last_thing_that_hurt_it() {
+        let b = balance();
+        let mut m = monster("m", 400, 1);
+        m.damage_modifiers.insert(DamageType::Fire, 1.5);
+        m.learns = Some(Learns { mult: 0.2, was: None });
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![player("h", 1)], vec![m], &b, 7);
+        let i = battle.fighters.iter().position(|f| f.combatant_id == "m").unwrap();
+        let took = |battle: &mut Battle, ty| {
+            let before = battle.fighters[i].hp;
+            battle.apply_typed_damage(i, 100, ty);
+            let took = before - battle.fighters[i].hp;
+            battle.fighters[i].hp = before;
+            took
+        };
+        assert_eq!([DamageType::Fire, DamageType::Fire, DamageType::Slash, DamageType::Slash, DamageType::Fire].map(|t| took(&mut battle, t)), [150, 20, 100, 20, 150]);
+        assert_eq!(battle.fighters[i].hurt_by, Some(DamageType::Fire));
+        assert!(battle.fighters[i].to_wire().statuses.contains(&"learned:fire".to_string()));
+    }
+
+    #[test]
+    fn a_shepherd_spends_its_turn_standing_its_little_ones_up_and_not_every_turn() {
+        let b = balance();
+        let mut lead = monster("lead", 400, 1);
+        lead.pack_role = PackRole::Leader;
+        lead.gathers = Some(Gathers { every: 2, at: 0.5, wait: 0 });
+        let mut little = monster("little", 100, 1);
+        little.pack_role = PackRole::Minion;
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![player("h", 1)], vec![lead, little], &b, 7);
+        let at = |battle: &Battle, id: &str| battle.fighters.iter().position(|f| f.combatant_id == id).unwrap();
+        let (li, si) = (at(&battle, "lead"), at(&battle, "little"));
+        assert!(battle.gather_up(li).is_none(), "nobody is down");
+        for round in 0..2 {
+            battle.fighters[si].hp = 0;
+            battle.fighters[si].alive = false;
+            let up = battle.resolve_monster_turn(li).expect("a turn");
+            assert!(up.effects.iter().any(|e| e.status.as_deref() == Some("revived")), "round {round}: {up:?}");
+            assert_eq!((battle.fighters[si].alive, battle.fighters[si].hp), (true, 50));
+            battle.fighters[si].hp = 0;
+            battle.fighters[si].alive = false;
+            battle.fighters[li].called = true;
+            for _ in 0..2 {
+                battle.resolve_monster_turn(li);
+                assert!(!battle.fighters[si].alive, "it did it again at once");
+            }
+        }
+    }
+
+    #[test]
+    fn only_something_left_standing_and_hurt_has_got_away() {
+        let b = balance();
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![player("h", 1)], vec![monster("m", 100, 1), monster("n", 100, 1)], &b, 7);
+        assert_eq!(battle.got_away_hurt(), None);
+        battle.apply_typed_damage(1, 5_000, DamageType::Fire);
+        battle.fighters[1].hp = battle.fighters[1].hp.min(0);
+        assert_eq!(battle.got_away_hurt(), None, "that one is dead");
+        battle.apply_typed_damage(2, 10, DamageType::Slash);
+        assert_eq!(battle.got_away_hurt(), Some(DamageType::Slash));
+    }
+
+    #[test]
+    fn a_shepherd_leaves_one_that_ran_away_alone() {
+        let b = balance();
+        let mut lead = monster("lead", 400, 1);
+        lead.gathers = Some(Gathers { every: 2, at: 0.5, wait: 0 });
+        let mut ran = monster("ran", 100, 1);
+        ran.pack_role = PackRole::Minion;
+        ran.alive = false;
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![player("h", 1)], vec![lead, ran], &b, 7);
+        assert!(battle.gather_up(1).is_none());
+    }
+
     #[test]
     fn a_losing_pack_leader_calls_for_its_pack_and_pays_its_turn_for_it() {
         let b = balance();

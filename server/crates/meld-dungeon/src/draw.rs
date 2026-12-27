@@ -413,7 +413,7 @@ fn bodies(d: &DungeonDef, floor: usize) -> u32 {
         .iter()
         .filter(|p| p.floor == floor)
         .filter_map(|p| match d.objects.get(&p.id) {
-            Some(ObjectKind::Spawn { count }) => Some(*count),
+            Some(ObjectKind::Spawn { count, .. }) => Some(*count),
             _ => None,
         })
         .sum()

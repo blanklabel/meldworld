@@ -2744,6 +2744,30 @@ aggression = "passive"
 flees = false
 loot_kind = "mire_ooze_core"
 
+[creature.learner]          # DG-89: in no roster; resists whatever hurt it last
+base_hp = 96
+base_atk = 9
+base_def = 1
+speed_stat = 58
+xp_reward = 78
+encounter_class = "standard"
+faction = "slime"
+aggression = "territorial"
+flees = false
+loot_kind = "mire_ooze_core"
+
+[creature.shepherd]         # DG-89: in no roster; stands its little ones back up
+base_hp = 150
+base_atk = 8
+base_def = 3
+speed_stat = 42
+xp_reward = 96
+encounter_class = "leader"
+faction = "slime"
+aggression = "territorial"
+flees = false
+loot_kind = "mire_ooze_core"
+
 [creature.dune_colossus]    # desert BRUISER — a slow, armoured wall that hits hard
 base_hp = 152
 base_atk = 13
@@ -3668,6 +3692,12 @@ drip_lands = 1.4              # ...and lands on whoever is still this near
 drip_bodies = 3
 lump_patience_ticks = 300     # left alone this long, a slime of the pools goes back to bed...
 lump_creep_ticks = 6          # ...a cell at a time
+full_sees = 6.0               # the one with the chest in it sets off when somebody comes this near...
+full_speed = 5.4              # ...and a hero is a little faster than this
+full_caught = 1.1
+learner_mult = 0.2            # of the kind of damage that hurt it last
+shepherd_every_turns = 2      # turns of its own between standing its little ones up
+shepherd_raises_at = 0.6      # of their HP
 
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]

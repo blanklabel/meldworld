@@ -1969,7 +1969,7 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   chest and the account, so the same account gets the same loot back.
 - **`MELD_DELVE_FLOOR=<grid|d<N>|shop>`** starts a delve on that floor; `:boss` after it starts
   beside its boss, `:trap` beside one of its traps, `:packs` between two packs on its trail,
-  `:stair` just west of its stair down.
+  `:stair` just west of its stair down. `:<x>,<y>` starts on that square.
 - **`MELD_COACH=1`** with `MELD_AUTOPLAY` shows the first delve's lessons and asks at its
   stairs, as for a new player (`delve_coach.rs`). Autoplay alone has neither. Nobody answers
   the stair, so the run stops there.

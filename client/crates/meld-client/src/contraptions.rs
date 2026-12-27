@@ -579,7 +579,7 @@ pub(crate) struct ContraptionKit {
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<ContraptionKit>()
-        .add_systems(Update, (refresh, build, turn, live).chain().run_if(in_state(crate::Screen::Overworld)));
+        .add_systems(Update, (refresh, build, turn, live).chain().after(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
     if std::env::var_os("MELD_PIECES").is_some() {
         app.add_systems(Update, show_all.run_if(in_state(crate::Screen::Overworld)));
     }

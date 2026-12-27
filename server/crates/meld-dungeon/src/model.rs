@@ -252,9 +252,13 @@ pub enum ObjectKind {
     /// ⚠️ **Before this, a dungeon could place a BOSS and nothing else.** That is why
     /// `world_of_ruin` needs NINE bosses to fill twenty minutes: mandatory combat was the
     /// only pacing tool, and the only mandatory combat was a boss.
-    Spawn { count: u32 },
+    ///
+    /// `cast` names who they are where the biome does not decide it (`meld_world::cast_kind`).
+    Spawn { count: u32, cast: Option<String> },
     /// Treasure. Openable when `when` holds (or always, if `None`).
-    Chest { when: Option<Condition>, loot: ChestLoot },
+    ///
+    /// One that `runs` is inside a slime (DG-89), and is gone for good if that gets home.
+    Chest { when: Option<Condition>, loot: ChestLoot, runs: bool },
     /// A gathering node (DG-11). Like a spawn it names no content: the material comes
     /// from the biome of the floor it stands on. It never blocks the way.
     Node,
@@ -645,7 +649,11 @@ impl DungeonDef {
     pub fn traps_on(&self, floor: usize) -> impl Iterator<Item = &Placement> + '_ {
         self.placements
             .iter()
-            .filter(move |p| p.floor == floor && matches!(self.objects.get(&p.id), Some(ObjectKind::Trap { .. } | ObjectKind::Drip)))
+            .filter(move |p| p.floor == floor && matches!(self.objects.get(&p.id), Some(ObjectKind::Trap { .. })))
+    }
+
+    pub fn drips_on(&self, floor: usize) -> impl Iterator<Item = &Placement> + '_ {
+        self.placements.iter().filter(move |p| p.floor == floor && self.objects.get(&p.id) == Some(&ObjectKind::Drip))
     }
 
     /// Whether `floor` holds a boss nobody can beat, which is then the only way off it.

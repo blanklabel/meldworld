@@ -1629,12 +1629,23 @@ impl DungeonInstance {
         self.alive.as_ref()
     }
 
+    pub fn alive_mut(&mut self) -> Option<&mut gathering::Gathering> {
+        self.alive.as_mut()
+    }
+
+    /// Where chest `id` is: where it was put, unless it has got up and run.
+    pub fn chest_at(&self, id: &str) -> Option<(usize, Position)> {
+        let p = self.def.placements_of(id).next()?;
+        let running = self.alive.as_ref().filter(|g| g.full_chest().is_some_and(|c| c == id)).and_then(|g| g.full());
+        Some((p.floor, running.map_or_else(|| cell_center(p.x, p.y), |((x, y), _)| Position { x, y })))
+    }
+
     pub fn skin_parted(&self, floor: usize, x: usize, y: usize) -> bool {
         self.alive.as_ref().is_some_and(|g| g.floor == floor && g.parted((x, y)))
     }
 
     /// One tick of what lives on the All-Father's floor. `free` says who may be dropped on.
-    pub fn step_alive(&mut self, now: u64, dt: f64, cfg: &gathering::Living, free: &HashSet<String>) -> Vec<(String, Id)> {
+    pub fn step_alive(&mut self, now: u64, dt: f64, cfg: &gathering::Living, free: &HashSet<String>) -> Vec<(String, gathering::Mishap)> {
         self.ticked = now;
         let Some(g) = &mut self.alive else { return Vec::new() };
         let people: Vec<gathering::Near<'_>> = self

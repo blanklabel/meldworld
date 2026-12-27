@@ -78,6 +78,12 @@ pub struct Gathering {
     pub drip_bodies: u32,
     pub lump_patience_ticks: u64,
     pub lump_creep_ticks: u64,
+    pub full_sees: f64,
+    pub full_speed: f64,
+    pub full_caught: f64,
+    pub learner_mult: f64,
+    pub shepherd_every_turns: u32,
+    pub shepherd_raises_at: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
