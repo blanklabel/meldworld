@@ -204,6 +204,7 @@ impl Db {
                         let o = find(id)?;
                         let paid = bring(rank, &o.what, *amount)?;
                         let kind = &o.what.kind;
+                        let (_, had) = weight(&mut tx, guild).await?;
                         let done = sqlx::query(
                             "UPDATE vault_items SET quantity = quantity - $3
                              WHERE player_id = $1 AND item_kind = $2 AND quantity >= $3",
@@ -241,7 +242,7 @@ impl Db {
                             .await?;
                         sqlx::query("DELETE FROM guild_bounties WHERE bounty_id = $1 AND brought >= amount").bind(o.id).execute(&mut *tx).await?;
                         let (chits, places) = weight(&mut tx, guild).await?;
-                        if places > limits.ladder.at(g.renown).places as i64 {
+                        if places > had && places > limits.ladder.at(g.renown).places as i64 {
                             return Err(refuse(FULL));
                         }
                         write_line(&mut tx, guild, me, &line(my_name, Way::Put, kind, i64::from(*amount), paid, chits, now)).await?;

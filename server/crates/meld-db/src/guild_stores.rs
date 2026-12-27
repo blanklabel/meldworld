@@ -147,6 +147,7 @@ impl Db {
                 let rank = g.member(me).ok_or_else(|| refuse(NOT_YOURS))?.rank;
                 may(rank, what, left((limits.share)(rank), used(&mut tx, guild, me, dawn(now)).await?))?;
                 let short = || refuse(if put { TOO_FEW } else { NOT_THERE });
+                let (_, had) = weight(&mut tx, guild).await?;
                 let (kind, name, amount) = match &what.goods {
                     Goods::Chits { amount } => {
                         let (from, to) = (
@@ -219,7 +220,7 @@ impl Db {
                     }
                 };
                 let (chits, places) = weight(&mut tx, guild).await?;
-                if put && places > limits.ladder.at(g.renown).places as i64 {
+                if put && places > had && places > limits.ladder.at(g.renown).places as i64 {
                     return Err(refuse(FULL));
                 }
                 write_line(&mut tx, guild, me, &entry(kind, name, amount, chits)).await?;

@@ -142,6 +142,7 @@ pub struct Chat {
     pub lines_per_window: usize,
     pub window_ms: u64,
     pub max_blocked: usize,
+    pub asks_per_window: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
