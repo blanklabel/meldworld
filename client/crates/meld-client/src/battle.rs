@@ -3654,6 +3654,10 @@ pub(crate) const STATUS_BADGE: f32 = crate::icons::BADGE * 2.0;
 /// How far above a body's feet its badges ride.
 pub(crate) const BADGES_UP: f32 = 2.55;
 
+fn over_its_face(reach: Option<&Reach>) -> bool {
+    reach.is_some_and(|r| r.0 > BADGES_UP)
+}
+
 /// Gap between two badges in a body's condition row.
 const STATUS_BADGE_GAP: f32 = 3.0;
 
@@ -3743,7 +3747,7 @@ pub(crate) fn render_status_icons(
     battle: Res<BattleData>,
     time: Res<Time>,
     cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    actors: Query<(&BattleActor, &GlobalTransform)>,
+    actors: Query<(&BattleActor, &GlobalTransform, Option<&Reach>)>,
     existing: Query<Entity, With<StatusIconLayer>>,
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
     actors_moved: Query<(), (With<BattleActor>, Changed<GlobalTransform>)>,
@@ -3783,7 +3787,7 @@ pub(crate) fn render_status_icons(
                 if effects.is_empty() {
                     continue;
                 }
-                let Some((actor, gt)) = actors.iter().find(|(a, _)| a.id == c.id) else { continue };
+                let Some((actor, gt, reach)) = actors.iter().find(|(a, ..)| a.id == c.id) else { continue };
                 // A boss's line is drawn across badge height (~2.55 world units up), so wear them beside the head.
                 let aside = speaking && !actor.class.is_empty();
                 let up = if aside {
@@ -3807,8 +3811,11 @@ pub(crate) fn render_status_icons(
                 } else {
                     head - Vec2::new(row_w * 0.5, STATUS_BADGE + 6.0)
                 };
-                let at = if at.y < bar {
-                    let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * 1.2) else { continue };
+                let at = if at.y < bar || over_its_face(reach) {
+                    let out = if over_its_face(reach) { 1.1 } else { 0.0 };
+                    let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::new(-out, 1.2, 0.0)) else {
+                        continue;
+                    };
                     beside - Vec2::new(row_w + STATUS_BADGE * 1.4, STATUS_BADGE * 0.5)
                 } else {
                     at
@@ -3925,7 +3932,7 @@ pub(crate) fn render_hit_fx(
     auto: Res<AutoBattle>,
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    actors: Query<(&BattleActor, &GlobalTransform)>,
+    actors: Query<(&BattleActor, &GlobalTransform, Option<&Reach>)>,
     heads: Query<&TargetDiamond>,
     existing: Query<Entity, With<HitFxRoot>>,
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
@@ -3964,7 +3971,7 @@ pub(crate) fn render_hit_fx(
             let bar = crate::turn_order::bar_bottom(&battle);
             for hit in &hitfx.items {
                 let over_actor = cam.and_then(|(cam, cam_tf)| {
-                    let (_, gt) = actors.iter().find(|(a, _)| a.id == hit.target)?;
+                    let (_, gt, _) = actors.iter().find(|(a, ..)| a.id == hit.target)?;
                     let head = gt.translation() + Vec3::Y * feel.number_height;
                     let at = cam.world_to_viewport(cam_tf, head).ok()?;
                     Some((at.x, at.y, cam.world_to_viewport(cam_tf, gt.translation()).ok()?.y))
@@ -4041,7 +4048,10 @@ pub(crate) fn render_hit_fx(
                 .filter_map(|c| {
                     let worn = status_effects(&c.statuses).len().min(STATUS_BADGES_MAX);
                     let (cam, cam_tf) = cam?;
-                    let (_, gt) = actors.iter().find(|(a, _)| a.id == c.id).filter(|_| worn > 0)?;
+                    let (_, gt, reach) = actors.iter().find(|(a, ..)| a.id == c.id).filter(|_| worn > 0)?;
+                    if over_its_face(reach) {
+                        return None;
+                    }
                     let at = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * BADGES_UP).ok()?;
                     let row = Vec2::new(badge_row_width(worn), STATUS_BADGE + 6.0);
                     let at = at - Vec2::new(row.x * 0.5, row.y);
@@ -4057,7 +4067,7 @@ pub(crate) fn render_hit_fx(
                 };
                 let size = Vec2::new(c.text.chars().count() as f32 * SHOUT_SIZE * 0.6 + 24.0, SHOUT_SIZE * 1.2 + 12.0);
                 let head = cam.and_then(|(cam, cam_tf)| {
-                    let (_, gt) = actors.iter().find(|(a, _)| a.id == c.combatant_id)?;
+                    let (_, gt, _) = actors.iter().find(|(a, ..)| a.id == c.combatant_id)?;
                     let up = heads.iter().find(|d| d.id == c.combatant_id).map_or(2.55, |d| d.base_y);
                     cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * up).ok()
                 });
