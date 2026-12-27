@@ -51,7 +51,7 @@ A guild has a level (`SOC-6`), raised by the renown its members earn on runs. A 
 room, and nothing that helps in a fight.
 
 - **What earns renown** (`[guild] renown_*`): beating a delve floor, more the deeper it is; getting
-  home from a delve, for the deepest floor beaten; beating a boss; and getting home from the Shifting
+  home from a delve, for the deepest floor beaten; beating a boss, in a dungeon or out in the world; and getting home from the Shifting
   Lands, for each 100 m reached. Members who do it together each earn it.
 - **It counts at once** and stays, whatever becomes of the run. Only getting home needs getting home.
 - **Going from level `n` to the next takes `n` x `level_step`**, up to `max_level`.

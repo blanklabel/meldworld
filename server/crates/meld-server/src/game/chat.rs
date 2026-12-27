@@ -12,19 +12,30 @@ pub(super) struct ChatState {
     pub(super) blocked: Vec<String>,
     /// When they last spoke, for the flood limit.
     said: VecDeque<u64>,
+    /// The same for what they asked of a group.
+    asked: VecDeque<u64>,
+}
+
+/// Whether one more fits in the last `window_ms`, counting it if so.
+fn in_time(past: &mut VecDeque<u64>, now: u64, window_ms: u64, most: usize) -> bool {
+    while past.front().is_some_and(|at| now.saturating_sub(*at) >= window_ms) {
+        past.pop_front();
+    }
+    let ok = past.len() < most;
+    if ok {
+        past.push_back(now);
+    }
+    ok
 }
 
 impl ChatState {
     /// Whether they may say something at `now`, counting it if so.
     fn may_speak(&mut self, now: u64, tune: &meld_balance::Chat) -> bool {
-        while self.said.front().is_some_and(|at| now.saturating_sub(*at) >= tune.window_ms) {
-            self.said.pop_front();
-        }
-        let ok = self.said.len() < tune.lines_per_window;
-        if ok {
-            self.said.push_back(now);
-        }
-        ok
+        in_time(&mut self.said, now, tune.window_ms, tune.lines_per_window)
+    }
+
+    pub(super) fn may_ask(&mut self, now: u64, tune: &meld_balance::Chat) -> bool {
+        in_time(&mut self.asked, now, tune.window_ms, tune.asks_per_window)
     }
 }
 
@@ -106,14 +117,22 @@ impl GameState {
         (world, self.world_of(player_id).and_then(|w| w.dungeon_of(player_id)).map(|(key, _)| key))
     }
 
+    /// Put the name in a block as its owner spells it, since that is what is compared.
+    pub(super) async fn spell_out(&mut self, raw: &mut RawEnvelope) {
+        let Some(asked) = raw.payload["username"].as_str().map(|n| n.trim().to_string()) else { return };
+        let known = self.db.player_called(&asked).await.ok().flatten();
+        if let Some((_, name)) = known.or_else(|| self.online_called(&asked).map(|(_, n)| (Uuid::nil(), n))) {
+            raw.payload["username"] = name.into();
+        }
+    }
+
     /// Never tells the person blocked: they are answered as if they had been heard.
     pub(super) fn handle_chat_block(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
         let Ok(req) = serde_json::from_value::<wc::Block>(raw.payload) else {
             return vec![error(player_id, ErrorCode::ValidationError, "bad chat.block", Some(raw.seq))];
         };
         let refuse = |why: String| vec![out_msg(player_id, &wc::Refused { why })];
-        let asked = req.username.trim();
-        let name = self.online_called(asked).map_or_else(|| asked.to_string(), |(_, name)| name);
+        let name = req.username.trim().to_string();
         if !meld_proto::limits::is_valid_username(&name) {
             return refuse(format!("There is nobody called {name}."));
         }
@@ -299,5 +318,19 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(out[0].payload.get()).unwrap();
         let said = v["text"].as_str().unwrap();
         assert!(said.starts_with("abx") && said.chars().count() == wc::TEXT_MAX);
+    }
+
+    #[tokio::test]
+    async fn somebody_offline_is_blocked_whatever_case_their_name_was_typed_in() {
+        let (mut g, _rx, ids) = router(1).await;
+        g.db.register("Bert", &Uuid::new_v4().to_string()).await.unwrap();
+        let raw = RawEnvelope {
+            msg_type: "chat.block".into(),
+            seq: 1,
+            ts: 0,
+            payload: json!({ "username": "bert", "blocked": true }),
+        };
+        g.handle_event(ServerEvent::Client { player_id: ids[0].clone(), raw }).await;
+        assert!(g.has_blocked(&ids[0], "Bert"));
     }
 }

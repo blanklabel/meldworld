@@ -160,6 +160,8 @@ in_both! {
     a_bounty_gives_back_what_nobody_earned
     a_bounty_is_refused_when_it_should_be
     two_hands_cannot_fill_the_same_bounty
+    a_guild_with_too_much_can_still_add_to_what_it_has
+    a_repair_is_paid_for_once
 }
 
 const TERMS: Terms = Terms { at_once: 2, days: 1 };
@@ -472,4 +474,37 @@ async fn two_hands_cannot_take_the_same_thing(s: Story) {
         went += usize::from(r.unwrap().is_ok());
     }
     assert_eq!((went, s.held().await.chits), (1, 80));
+}
+
+async fn a_guild_with_too_much_can_still_add_to_what_it_has(s: Story) {
+    s.with_a_purse().await;
+    let b = s.post(ANNA, 5, 1).await.unwrap();
+    s.moves(ANNA, Way::Put, wood(5)).await.unwrap();
+    s.brings(BERT, &b, 1).await.unwrap();
+    let limits = Limits { ladder: Ladder { places: 1, places_per_level: 0, ..LADDER }, share: &share };
+    let (me, name) = (s.who[ANNA].0, s.who[ANNA].1.as_str());
+    let put = |goods| Move { way: Way::Put, goods };
+    s.db.bank_extraction(me, &[("ember_ash".into(), 1)], 10).await.unwrap();
+    s.db.move_goods((me, name), s.guild, &put(chits(10)), &limits).await.unwrap();
+    s.db.move_goods((me, name), s.guild, &put(wood(1)), &limits).await.unwrap();
+    let new = Goods::Item { kind: "ember_ash".into(), amount: 1 };
+    assert!(s.db.move_goods((me, name), s.guild, &put(new), &limits).await.is_err());
+    let more = Deal::Bring { id: b.id.clone(), amount: 4 };
+    s.db.deal((s.who[BERT].0, &s.who[BERT].1), s.guild, &more, &limits, &TERMS).await.unwrap();
+}
+
+async fn a_repair_is_paid_for_once(s: Story) {
+    let me = s.who[BERT].0;
+    let worn = piece("Edge", 2, "hunter", Insurance::Insured);
+    s.db.insert_looted_gear(me, std::slice::from_ref(&worn)).await.unwrap();
+    let mut set = tokio::task::JoinSet::new();
+    for _ in 0..4 {
+        let (db, id) = (s.db.clone(), worn.gear_id);
+        set.spawn(async move { db.repair_gear(me, id, 20, 1).await.unwrap() });
+    }
+    let mut mended = 0;
+    while let Some(r) = set.join_next().await {
+        mended += r.unwrap();
+    }
+    assert_eq!((mended, s.own(BERT).await.0), (20, 180));
 }

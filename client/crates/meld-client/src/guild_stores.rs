@@ -5,7 +5,7 @@ use bevy::ui_widgets::Button;
 
 use meld_client::glass;
 use meld_client::net::{GearLine, GuildHeld};
-use meld_proto::guilds::{Entry, Goods, Move, Rank, Right, Way};
+use meld_proto::guilds::{Entry, Goods, Move, Rank, Right, Way, LEDGER_PAGE};
 
 use crate::counter_panel::heading;
 use crate::guild_house::{fact, grow, Press};
@@ -34,6 +34,18 @@ pub(crate) struct Shelves {
 }
 
 impl Shelves {
+    /// More of the ledger. A page asked for twice comes twice.
+    pub(crate) fn older(&mut self, lines: Vec<Entry>) {
+        self.whole = lines.len() < LEDGER_PAGE;
+        if let Some(held) = &mut self.held {
+            for e in lines {
+                if held.log.iter().all(|had| had.id != e.id) {
+                    held.log.push(e);
+                }
+            }
+        }
+    }
+
     pub(crate) fn pick(&mut self, way: Way, what: What) {
         let same = self.picked == Some((way, what.clone()));
         self.count = if what == What::Chits { 100 } else { 1 };
@@ -317,6 +329,26 @@ mod tests {
         s.pick(Way::Put, What::Item("ash".into()));
         s.step(i64::MAX, &inv);
         assert_eq!(s.count, 3);
+    }
+
+    #[test]
+    fn a_page_of_the_ledger_asked_for_twice_is_there_once() {
+        let line = |id: &str| Entry {
+            id: id.into(),
+            who: "anna".into(),
+            way: Way::Put,
+            kind: "chits".into(),
+            name: None,
+            amount: 5,
+            chits_after: 0,
+            at: 0,
+            bounty: None,
+        };
+        let (mut s, _) = shelves(None);
+        for _ in 0..2 {
+            s.older(vec![line("b"), line("a")]);
+        }
+        assert_eq!(s.held.unwrap().log.len(), 2);
     }
 
     #[test]

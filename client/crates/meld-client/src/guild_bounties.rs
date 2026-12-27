@@ -41,6 +41,8 @@ struct Draft {
     kind: Option<&'static str>,
     amount: i32,
     pay: i64,
+    /// Sent to the server, which has not answered yet.
+    sent: bool,
 }
 
 fn step(from: i64, by: i64, most: i64) -> i64 {
@@ -62,7 +64,9 @@ impl Draft {
     fn lacks(&self, held: Option<&GuildHeld>) -> Option<String> {
         let Some(held) = held else { return Some("Opening the storeroom...".into()) };
         let cost = self.cost();
-        if self.kind.is_none() {
+        if self.sent {
+            Some("Posting it...".into())
+        } else if self.kind.is_none() {
             Some("Pick what the guild wants.".into())
         } else if cost > held.chits {
             Some(format!("The guild has {} chits in storage.", held.chits))
@@ -81,6 +85,15 @@ impl Board {
         standing(all, now()).find(|b| self.picked.as_ref() == Some(&b.id))
     }
 
+    /// The server has answered what was sent. One it would not post is kept as it was written.
+    pub(crate) fn answered(&mut self, done: bool) {
+        if done {
+            self.writing.take_if(|d| d.sent);
+        } else if let Some(d) = &mut self.writing {
+            d.sent = false;
+        }
+    }
+
     /// Do what was pressed; what comes back is for the server.
     pub(crate) fn press(&mut self, key: Key, all: &[Bounty], held: Option<&GuildHeld>, inv: &InventoryData) -> Option<Deal> {
         let most = self.in_hand(all).map_or(0, |b| b.wanted().min(have(inv, &b.kind)));
@@ -91,7 +104,7 @@ impl Board {
                 self.count = self.in_hand(all).map_or(1, |b| b.wanted().min(have(inv, &b.kind)).max(1));
             }
             Key::New => {
-                let writing = self.writing.is_none().then_some(Draft { kind: None, amount: 20, pay: 5 });
+                let writing = self.writing.is_none().then_some(Draft { kind: None, amount: 20, pay: 5, sent: false });
                 *self = Board { writing, ..default() };
             }
             Key::Kind(k) => {
@@ -109,7 +122,8 @@ impl Board {
                 }
             }
             Key::Post => {
-                let d = self.writing.take_if(|d| d.lacks(held).is_none())?;
+                let d = self.writing.as_mut().filter(|d| d.lacks(held).is_none())?;
+                d.sent = true;
                 return Some(Deal::Post { kind: d.kind?.into(), amount: d.amount, pay: d.pay });
             }
             Key::Bring => {
@@ -313,6 +327,13 @@ mod tests {
         }
         let sent = b.press(Key::Post, &[], Some(&rich), &inv);
         assert_eq!(sent, Some(Deal::Post { kind: "bloom_herb".into(), amount: 20, pay: 5 }));
+        assert_eq!(b.press(Key::Post, &[], Some(&rich), &inv), None, "it would go up twice");
+        b.answered(false);
+        b.answered(true);
+        assert!(b.writing.is_some(), "a refused one is lost");
+        assert_eq!(b.press(Key::Post, &[], Some(&rich), &inv), sent);
+        b.answered(true);
+        assert!(b.writing.is_none());
     }
 
     #[test]
