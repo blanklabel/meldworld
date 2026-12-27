@@ -552,18 +552,17 @@ FATHER = {
         ]),
         # What grows on him, and what jumps off it.
         "skill": order((107, 158, 255), [
-            "e....eeed...",
-            ".e..ewwddd.e",
-            "...ewwddddc.",
-            "...eddddddc.",
-            "ee.eddddddc.",
+            "....eeed....",
+            "...ewwddd...",
+            ".e.wwdddddc.",
+            "...edddddc..",
+            "e..edddddc..",
             "...cddddcc.e",
             ".e..cccccb..",
-            "e....dc.....",
             ".....dc.....",
-            "....ddcc....",
-            "..eddddccc..",
-            ".cccccccccb.",
+            ".....dc.....",
+            "...eddddc...",
+            "...cccccb...",
         ]),
         # A small one, minding its own business.
         "item": order((97, 242, 133), [

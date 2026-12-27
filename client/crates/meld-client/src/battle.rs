@@ -1521,23 +1521,47 @@ pub(crate) fn animate_battle_actors(
 }
 
 fn learned_hue(statuses: &[String]) -> Option<Color> {
+    use meld_proto::enums::DamageType as D;
     let ty = statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::LEARNED_TOKEN))?;
-    let [r, g, b] = match ty {
-        "slash" => [0.80, 0.95, 1.20],
-        "pierce" => [1.25, 1.10, 0.62],
-        "blunt" => [0.95, 0.72, 0.52],
-        "fire" => [1.60, 0.52, 0.22],
-        "ice" | "water" => [0.45, 0.95, 1.55],
-        "lightning" => [1.55, 1.40, 0.35],
-        "poison" => [0.62, 1.40, 0.30],
-        "earth" => [0.75, 0.62, 0.34],
-        "wind" => [0.72, 1.35, 1.05],
-        "celestial" => [1.60, 1.45, 0.95],
-        "shadow" => [0.42, 0.32, 0.62],
-        "mind" => [1.45, 0.50, 1.35],
-        _ => [1.20, 0.80, 1.45],
+    let [r, g, b] = match D::from_wire(ty)? {
+        D::Slash => [0.80, 0.95, 1.20],
+        D::Pierce => [1.25, 1.10, 0.62],
+        D::Blunt => [0.95, 0.72, 0.52],
+        D::Fire => [1.60, 0.52, 0.22],
+        D::Infernal => [1.45, 0.28, 0.30],
+        D::Ice => [0.60, 1.15, 1.60],
+        D::Water => [0.30, 0.70, 1.50],
+        D::Lightning => [1.55, 1.40, 0.35],
+        D::Poison => [0.62, 1.40, 0.30],
+        D::Earth => [0.75, 0.62, 0.34],
+        D::Wind => [0.72, 1.35, 1.05],
+        D::Celestial => [1.60, 1.45, 0.95],
+        D::Shadow => [0.42, 0.32, 0.62],
+        D::Mind => [1.45, 0.50, 1.35],
+        D::Ethereal => [1.20, 0.80, 1.45],
+        D::None => return None,
     };
     Some(Color::srgb(r, g, b))
+}
+
+#[cfg(test)]
+mod learner_tests {
+    use super::learned_hue;
+    use meld_proto::enums::DamageType as D;
+
+    #[test]
+    fn a_learner_wears_a_color_of_its_own_for_every_kind_of_damage() {
+        let kinds = [
+            D::Slash, D::Pierce, D::Blunt, D::Fire, D::Infernal, D::Ice, D::Water, D::Lightning, D::Poison, D::Earth, D::Wind,
+            D::Celestial, D::Shadow, D::Mind, D::Ethereal,
+        ];
+        let worn: Vec<_> = kinds.map(|k| learned_hue(&[format!("{}{}", meld_proto::statuses::LEARNED_TOKEN, k.to_wire())])).into();
+        for (i, hue) in worn.iter().enumerate() {
+            assert!(hue.is_some(), "{:?}", kinds[i]);
+            assert_eq!(worn.iter().position(|h| h == hue), Some(i), "{:?} looks like another", kinds[i]);
+        }
+        assert_eq!(learned_hue(&[]), None);
+    }
 }
 
 /// Write a sprite material's colours only when they moved. `get_mut` alone flags the asset

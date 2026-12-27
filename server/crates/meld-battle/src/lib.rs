@@ -11989,11 +11989,6 @@ mod tests {
         assert!(healer_after >= 1, "the Resonant killed itself healing");
     }
 
-    /// `CR-11` THE CALL: a pack leader that is losing spends its turn shouting for the
-    /// rest of its pack, and reports the fact so the server can decide who answers.
-    ///
-    /// It COSTS THE TURN, which is the whole balance of the mechanic — reinforcements that
-    /// were free would just be the pack's health written twice — and it happens **once**.
     #[test]
     fn a_learner_resists_only_the_last_thing_that_hurt_it() {
         let b = balance();
@@ -12011,7 +12006,7 @@ mod tests {
         };
         assert_eq!([DamageType::Fire, DamageType::Fire, DamageType::Slash, DamageType::Slash, DamageType::Fire].map(|t| took(&mut battle, t)), [150, 20, 100, 20, 150]);
         assert_eq!(battle.fighters[i].hurt_by, Some(DamageType::Fire));
-        assert!(battle.fighters[i].to_wire().statuses.contains(&"learned:fire".to_string()));
+        assert!(battle.fighters[i].to_wire().statuses.contains(&"learned:FIRE".to_string()));
     }
 
     #[test]
@@ -12066,6 +12061,11 @@ mod tests {
         assert!(battle.gather_up(1).is_none());
     }
 
+    /// `CR-11` THE CALL: a pack leader that is losing spends its turn shouting for the
+    /// rest of its pack, and reports the fact so the server can decide who answers.
+    ///
+    /// It COSTS THE TURN, which is the whole balance of the mechanic — reinforcements that
+    /// were free would just be the pack's health written twice — and it happens **once**.
     #[test]
     fn a_losing_pack_leader_calls_for_its_pack_and_pays_its_turn_for_it() {
         let b = balance();
