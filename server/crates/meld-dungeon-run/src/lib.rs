@@ -25,6 +25,8 @@
 //! let _ = spawn;
 //! ```
 
+pub mod gathering;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -342,6 +344,10 @@ pub struct DungeonInstance {
     /// got there (DG-87).
     road_home: HashMap<(usize, usize), usize>,
     crack_open: bool,
+    /// The All-Father's floor, where there is one.
+    alive: Option<gathering::Gathering>,
+    /// The last tick this was stepped.
+    ticked: u64,
     /// The cells the group has seen, by floor (DG-20). Shared by everyone in this copy.
     explored: HashMap<usize, HashSet<(usize, usize)>>,
 }
@@ -413,11 +419,13 @@ impl DungeonInstance {
                 .collect(),
             road_home: road_home(&def),
             crack_open: false,
+            alive: gathering::Gathering::of(&def),
+            ticked: 0,
             explored: HashMap::new(),
             blocks: def
                 .placements
                 .iter()
-                .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Block)))
+                .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Block | ObjectKind::Lump { .. })))
                 .map(|p| (p.id.clone(), (p.floor, p.x, p.y)))
                 .collect(),
         }
@@ -1070,7 +1078,7 @@ impl DungeonInstance {
             Some(id) => match self.def.objects.get(id) {
                 Some(k) if k.is_barrier() => self.open.contains(id),
                 // Its authored cell is ordinary floor once it has been pushed off.
-                Some(ObjectKind::Block) => true,
+                Some(ObjectKind::Skin { .. }) => self.skin_parted(floor, x, y),
                 _ => true,
             },
         }
@@ -1134,7 +1142,12 @@ impl DungeonInstance {
         else {
             return false;
         };
-        if self.block_at(floor, tx, ty).is_some() {
+        let lump = self.alive.as_ref().is_some_and(|g| g.is_lump(&id));
+        if let Some(other) = self.block_at(floor, tx, ty).cloned() {
+            if let Some(g) = self.alive.as_mut().filter(|g| lump && g.is_lump(&other)) {
+                g.join((tx, ty), &mut self.blocks);
+                return true;
+            }
             return false;
         }
         // `walkable` already answers walls, void, shut barriers and the block itself.
@@ -1142,6 +1155,9 @@ impl DungeonInstance {
             return false;
         }
         self.blocks.insert(id, (floor, tx, ty));
+        if let Some(g) = self.alive.as_mut().filter(|_| lump) {
+            g.shoved(self.ticked);
+        }
         // Landing on a plate PRESSES it — that is the whole reason to shove one, and it is
         // how a lone player answers a gate authored for three bodies.
         if let Some(obj) = self.def.grids[floor].at(tx, ty).object.clone() {
@@ -1594,7 +1610,32 @@ impl DungeonInstance {
         cell.object
             .as_ref()
             .and_then(|id| self.def.objects.get(id).map(|k| (id, k)))
-            .is_some_and(|(id, k)| k.is_barrier() && !self.open.contains(id))
+            .is_some_and(|(id, k)| {
+                (k.is_barrier() && !self.open.contains(id)) || (matches!(k, ObjectKind::Skin { .. }) && !self.skin_parted(floor, x, y))
+            })
+    }
+
+    /// The All-Father's floor of this dungeon, if it has one.
+    pub fn alive(&self) -> Option<&gathering::Gathering> {
+        self.alive.as_ref()
+    }
+
+    pub fn skin_parted(&self, floor: usize, x: usize, y: usize) -> bool {
+        self.alive.as_ref().is_some_and(|g| g.floor == floor && g.parted((x, y)))
+    }
+
+    /// One tick of what lives on the All-Father's floor. `free` says who may be dropped on.
+    pub fn step_alive(&mut self, now: u64, dt: f64, cfg: &gathering::Living, free: &HashSet<String>) -> Vec<(String, Id)> {
+        self.ticked = now;
+        let Some(g) = &mut self.alive else { return Vec::new() };
+        let people: Vec<gathering::Near<'_>> = self
+            .occupants
+            .iter()
+            .filter(|(_, o)| o.floor == g.floor)
+            .map(|(p, o)| gathering::Near { player: p, pos: o.pos, free: free.contains(p) })
+            .collect();
+        let his_end = self.def.bosses_on(g.floor).all(|b| self.active.contains(b));
+        g.step(now, dt, cfg, &people, his_end, &mut self.blocks)
     }
 
     /// The cells seen from `from` within `radius` (DG-20). A cell is seen when the line to
@@ -1932,7 +1973,7 @@ fn build_stair_links(def: &DungeonDef) -> HashMap<(usize, usize, usize), (usize,
             // walked a pad in a direction the runtime refuses, it would certify an exit
             // reachable by a route nobody can take — in a space with no Town Portal.
             let one_way =
-                matches!(def.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true }));
+                matches!(def.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true, .. }));
             if !one_way {
                 links.insert((to.floor, to.x, to.y), (from.floor, from.x, from.y));
             }

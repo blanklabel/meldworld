@@ -3656,6 +3656,18 @@ heads_speed_mult = 1.0
 weak_mult = 1.25              # from the blow that finds the shape's weak place
 shrug_mult = 0.75             # from the one it shrugs off
 
+# What lives on the All-Father's floor (DG-89). Distances are in cells; a hero walks 6 a second. [TUNABLE]
+[gathering]
+home_speed = 1.8              # cells a second, of a slime going home
+home_every_ticks = 110        # one more sets out this often, and that is the longest wait at the skin
+skin_reach = 1.7              # how near one must be for a square of skin to part
+drip_sees = 2.4               # the one on the ceiling lets go of whoever comes this near...
+drip_fuse_ticks = 8           # ...is this long coming down...
+drip_lands = 1.4              # ...and lands on whoever is still this near
+drip_bodies = 3
+lump_patience_ticks = 300     # left alone this long, a slime of the pools goes back to bed...
+lump_creep_ticks = 6          # ...a cell at a time
+
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]
 [boss_trials]

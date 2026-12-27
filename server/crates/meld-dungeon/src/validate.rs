@@ -28,6 +28,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     shops(d, &mut errs);
     floor_levels(d, &mut errs);
     traps(d, &mut errs);
+    skins(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -333,7 +334,7 @@ fn traps(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         }
         let ends: Vec<(usize, usize)> = doors
             .iter()
-            .chain(objects.iter().filter(|p| !matches!(kind_of(p), Some(ObjectKind::Trap { .. }))))
+            .chain(objects.iter().filter(|p| !matches!(kind_of(p), Some(ObjectKind::Trap { .. } | ObjectKind::Drip))))
             .map(|p| (p.x, p.y))
             .collect();
         let Some(&from) = ends.first().filter(|_| !traps.is_empty()) else { continue };
@@ -344,6 +345,26 @@ fn traps(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         let (open, clear) = (reach(g, from, &HashSet::new()), reach(g, from, &rigged));
         if let Some((x, y)) = ends.into_iter().find(|c| open.contains(c) && !clear.contains(c)) {
             bad(format!("they stand on the only way to ({x}, {y})"));
+        }
+    }
+}
+
+/// A skin is only a way through if something keeps walking through it: a boss for the slimes
+/// to go home to, or both of a floor's lumps, and what they lead to.
+fn skins(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for floor in 0..d.grids.len() {
+        let on = |want: fn(&ObjectKind) -> bool| d.placements.iter().filter(|p| p.floor == floor && d.objects.get(&p.id).is_some_and(want)).count();
+        let mut bad = |reason: &str| errs.push(DungeonError::BadTable { id: format!("skin on floor {floor}"), reason: reason.into() });
+        if on(|k| matches!(k, ObjectKind::Skin { plum: false })) > 0 && d.bosses_on(floor).next().is_none() {
+            bad("nothing on the floor is worth going home to");
+        }
+        let lumps = (on(|k| matches!(k, ObjectKind::Lump { red: true })), on(|k| matches!(k, ObjectKind::Lump { red: false })));
+        let plum = on(|k| matches!(k, ObjectKind::Skin { plum: true })) > 0;
+        if lumps != if plum { (1, 1) } else { (0, 0) } {
+            bad("a plum skin and one lump of each color come together");
+        }
+        if plum && on(|k| matches!(k, ObjectKind::Chest { .. })) == 0 {
+            bad("a plum skin with no chest behind it");
         }
     }
 }
@@ -846,7 +867,7 @@ fn walkable(d: &DungeonDef, (f, x, y): Node, open: &HashSet<Id>) -> bool {
             // guessing generously would certify a route nobody can walk. So the gate
             // proves the dungeon solvable with nothing moved, and a block can only add
             // options on top of that. See `ObjectKind::Block`.
-            Some(ObjectKind::Block) => false,
+            Some(ObjectKind::Block | ObjectKind::Lump { .. } | ObjectKind::Skin { plum: true }) => false,
             _ => true, // levers/plates/keys/traps/bosses/chests/stairs are walkable
         },
     }
@@ -869,7 +890,7 @@ fn stair_links(d: &DungeonDef) -> BTreeMap<Node, Node> {
         if ps.len() != 2 {
             continue;
         }
-        let one_way = matches!(d.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true }));
+        let one_way = matches!(d.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true, .. }));
         // `Down` is a stair's lower end and a teleporter's ENTRY pad.
         let (from, to) = if ps[0].dir == Some(StairDir::Down) { (ps[0], ps[1]) } else { (ps[1], ps[0]) };
         let a = (from.floor, from.x, from.y);

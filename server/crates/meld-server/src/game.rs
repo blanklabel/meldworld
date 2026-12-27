@@ -3140,6 +3140,11 @@ fn device_tag(kind: &ObjectKind, active: bool, open: bool) -> Option<String> {
     Some(format!("device:{key}:{}", u8::from(on)))
 }
 
+/// What the slimes going home are sent as. Never gold: that is the one that leads down.
+fn slime_kind(hue: u8) -> &'static str {
+    ["slimeling_red", "slimeling_blue", "slimeling_green", "slimeling_teal", "slimeling_violet"][usize::from(hue) % 5]
+}
+
 fn dungeon_prop(entity_id: String, position: Position, tag: &str) -> wm::SnapshotEntity {
     wm::SnapshotEntity {
         entity_id,
@@ -4309,6 +4314,55 @@ impl WorldActor {
             level,
             levels,
         })
+    }
+
+    /// One tick of what lives on the All-Father's floor (DG-89), and the fights of whoever was
+    /// dropped on.
+    fn step_gathering(&mut self, now: u64, dt: f64) -> Vec<Outgoing> {
+        let g = &self.balance.gathering;
+        let cfg = meld_dungeon_run::gathering::Living {
+            home_speed: g.home_speed,
+            home_every_ticks: g.home_every_ticks,
+            skin_reach: g.skin_reach,
+            drip_sees: g.drip_sees,
+            drip_fuse_ticks: g.drip_fuse_ticks,
+            drip_lands: g.drip_lands,
+            lump_patience_ticks: g.lump_patience_ticks,
+            lump_creep_ticks: g.lump_creep_ticks,
+        };
+        let (bodies, wall, barren) = (g.drip_bodies, now_ms(), barren_world());
+        let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.alive().is_some()).map(|(k, _)| *k).collect();
+        let mut out = Vec::new();
+        for key in keys {
+            let free: HashSet<String> = self.dungeons[&key]
+                .occupants()
+                .map(|(pid, _)| pid)
+                .filter(|pid| {
+                    !barren
+                        && self.battle_of_player(pid).is_none()
+                        && !self.is_reading(pid)
+                        && !self.battle_immune_until.get(*pid).is_some_and(|until| *until > wall)
+                })
+                .cloned()
+                .collect();
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            let hits = d.step_alive(now, dt, &cfg, &free);
+            for (pid, id) in hits {
+                if self.battle_of_player(&pid).is_some() {
+                    continue;
+                }
+                let d = &self.dungeons[&key];
+                let Some(floor) = d.occupant(&pid).map(|o| o.floor) else { continue };
+                let (biome, eff_dist) = (d.def().floor_biome(floor).to_string(), d.effective_distance(floor));
+                let opening = caught_from_behind(&self.perks_for(&pid));
+                out.extend(self.start_dungeon_battle(
+                    &pid,
+                    key,
+                    DungeonFight { cleared_id: &id, boss_kind: None, count: bodies, biome: &biome, eff_dist, floor, opening },
+                ));
+            }
+        }
+        out
     }
 
     /// Move every delve pack one tick and start the fights the ones that reached a player
@@ -5510,11 +5564,22 @@ impl WorldActor {
             // reading them off the cell would draw yesterday's puzzle.
             for (id, (bf, bx, by)) in d.block_positions() {
                 if bf == floor && known(bx, by) {
+                    let tag = match def.objects.get(id) {
+                        Some(ObjectKind::Lump { red }) => format!("mob:{}:hostile", slime_kind(if *red { 0 } else { 1 })),
+                        _ => "obstacle:dungeon_block:0.5".to_string(),
+                    };
                     entities.push(dungeon_prop(
                         format!("dblock-{id}"),
                         Position::new(bx as f64 + 0.5, by as f64 + 0.5),
-                        "obstacle:dungeon_block:0.5",
+                        &tag,
                     ));
+                }
+            }
+            for (road, w) in d.alive().filter(|g| g.floor == floor).iter().flat_map(|g| g.walkers()) {
+                let at = Position::new(w.pos.0, w.pos.1);
+                let (cx, cy) = cell_under(at);
+                if seen(cx, cy) {
+                    entities.push(dungeon_prop(format!("dhome-{road}-{}", w.id), at, &format!("mob:{}:hostile", slime_kind(w.hue))));
                 }
             }
             if let Some(grid) = def.grids.get(floor) {
@@ -5672,12 +5737,32 @@ impl WorldActor {
                             // a ONE-WAY one is the most consequential cell on the floor.
                             // Drawn as a stair, which is the nearest thing the client
                             // already renders — "something here moves you".
-                            Some(ObjectKind::Teleporter { .. }) => {
-                                entities.push(dungeon_prop(
-                                    format!("dpad-{floor}-{id}-{x}-{y}"),
-                                    pos,
-                                    "stair",
-                                ));
+                            Some(ObjectKind::Teleporter { gulp, .. }) => {
+                                let into = def.placements_of(id).any(|p| (p.floor, p.x, p.y) == (floor, x, y) && p.dir == Some(StairDir::Down));
+                                let tag = match (gulp, into) {
+                                    (false, _) => "stair",
+                                    (true, true) => "device:gulp:0",
+                                    (true, false) => "device:spout:0",
+                                };
+                                entities.push(dungeon_prop(format!("dpad-{floor}-{id}-{x}-{y}"), pos, tag));
+                            }
+                            Some(ObjectKind::Skin { plum }) => {
+                                let kind = if *plum { "skin_plum" } else { "skin" };
+                                let open = u8::from(d.skin_parted(floor, x, y));
+                                entities.push(dungeon_prop(format!("dskin-{id}"), pos, &format!("device:{kind}:{open}")));
+                            }
+                            Some(ObjectKind::Lump { red }) => {
+                                let kind = if *red { "pool_red" } else { "pool_blue" };
+                                entities.push(dungeon_prop(format!("dbed-{id}"), pos, &format!("device:{kind}:0")));
+                            }
+                            Some(ObjectKind::Drip) if seen(x, y) => {
+                                use meld_dungeon_run::gathering::Drip;
+                                let (name, tag) = match d.alive().and_then(|g| g.drip(id)) {
+                                    Some(Drip::Waiting) => ("ddrip", "device:drip:0"),
+                                    Some(Drip::Falling(_)) => ("ddrip", "device:drip:1"),
+                                    _ => ("dsplat", "device:splat:0"),
+                                };
+                                entities.push(dungeon_prop(format!("{name}-{id}"), pos, tag));
                             }
                             Some(ObjectKind::Stair) => {
                                 entities.push(dungeon_prop(
@@ -6446,6 +6531,14 @@ impl WorldActor {
         if alone {
             let id = format!("dboss-{key}-{cleared_id}-0");
             enemies = vec![meld_world::MonsterSpawn::at_depth(balance, id, meld_world::STRAY_KIND, eff_dist, seed)];
+        }
+        let dropped = delve.is_some_and(|d| matches!(d.def().objects.get(cleared_id), Some(ObjectKind::Drip)));
+        if let Some(drawn) = in_delve.as_ref().filter(|_| dropped) {
+            let body = |(i, (at, _)): (usize, &(i64, usize))| {
+                let id = format!("dspawn-{cleared_id}-{i}");
+                meld_world::MonsterSpawn::at_depth(balance, id, meld_world::STRAY_KIND, *at, seed.wrapping_add(i as u64))
+            };
+            enemies = drawn.iter().enumerate().map(body).collect();
         }
         meld_world::stand_together(&mut enemies);
         let attack_percent = self.dungeons.get(&key).and_then(|d| d.def().grids.get(floor)?.attack_percent);
@@ -14205,6 +14298,7 @@ impl WorldActor {
         let mut effects: Vec<WorldEffect> = std::mem::take(&mut self.pending_effects);
         out.extend(self.tick_floor_goals(now, &mut effects));
         self.reveal_delves();
+        out.extend(self.step_gathering(now, dt));
         out.extend(self.step_delve_packs(now, dt));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure

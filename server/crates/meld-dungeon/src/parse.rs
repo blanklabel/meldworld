@@ -322,6 +322,8 @@ struct RawTeleporter {
     /// One-way pads are the interesting ones; two-way is the safe default.
     #[serde(default)]
     one_way: bool,
+    #[serde(default)]
+    gulp: bool,
 }
 
 #[derive(Deserialize)]
@@ -377,6 +379,7 @@ enum KindTag {
     Vendor,
     Stair,
     Teleporter,
+    Living,
 }
 
 /// Parse a `*.dungeon.toml` string into a [`DungeonDef`] (no semantic validation).
@@ -435,7 +438,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         objects.insert(id.clone(), ObjectKind::Spawn { count: s.count });
     }
     for (id, t) in &raw.teleporter {
-        objects.insert(id.clone(), ObjectKind::Teleporter { one_way: t.one_way });
+        objects.insert(id.clone(), ObjectKind::Teleporter { one_way: t.one_way, gulp: t.gulp });
     }
     for (id, pd) in &raw.pedestal {
         objects.insert(id.clone(), ObjectKind::Pedestal { wants: pd.wants.clone() });
@@ -632,7 +635,10 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
                 let kind = toks.get(2).ok_or_else(|| bad("a `*` trap needs its kind"))?.to_string();
                 (KindTag::Trap, ObjectKind::Trap { kind, disarmable: true })
             }
-            _ => return Err(bad("only spawn, chest, node and trap can be `*`")),
+            "skin" => (KindTag::Living, ObjectKind::Skin { plum: toks.get(2) == Some(&"plum") }),
+            "drip" => (KindTag::Living, ObjectKind::Drip),
+            "lump" => (KindTag::Living, ObjectKind::Lump { red: toks.get(2) == Some(&"red") }),
+            _ => return Err(bad("only spawn, chest, node, trap, skin, drip and lump can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,
@@ -698,6 +704,7 @@ fn register_object(objects: &mut BTreeMap<Id, ObjectKind>, e: &LegendEntry) -> R
         reason: format!("legend declares {what} {:?} but there is no [{what}.{}] table", e.id, e.id),
     };
     match e.kind_tag {
+        KindTag::Living => unreachable!("each is its own object"),
         KindTag::Lever => insert_once(objects, &e.id, ObjectKind::Lever),
         KindTag::Plate => insert_once(objects, &e.id, ObjectKind::Plate { momentary: e.plate_momentary }),
         KindTag::Key => insert_once(objects, &e.id, ObjectKind::Key),

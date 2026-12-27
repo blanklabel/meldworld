@@ -40,7 +40,7 @@ const GULLET: Tile = small(13);
 /// Traps, which lie on the floor.
 pub(crate) const TRAPS: [&str; 6] = ["pit", "dart", "snare", "rune", "acid", "thorns"];
 /// What there is on the All-Father's floor and nowhere else (DG-89). All of it is alive.
-pub(crate) const SOFT: [&str; 8] = ["skin", "skin_plum", "gulp", "spout", "drip", "pool_red", "pool_blue", "pool_plum"];
+pub(crate) const SOFT: [&str; 9] = ["skin", "skin_plum", "gulp", "spout", "drip", "splat", "pool_red", "pool_blue", "pool_plum"];
 /// Puzzle pieces. Each is drawn at rest and at work.
 pub(crate) const PIECES: [&str; 8] = ["lever", "plate", "key", "pedestal", "block", "door", "gate", "mover"];
 
@@ -71,6 +71,10 @@ enum Life {
     Skin,
     /// Falls from this high, over and over.
     Drop { from: f32, every: f32 },
+    /// Comes down from this high once, when it is let go of.
+    Fall { from: f32 },
+    /// The shadow of that, which grows as it nears.
+    Shade,
 }
 
 impl Life {
@@ -91,6 +95,14 @@ impl Life {
                 let fall = ((k - 0.5).max(0.0) * 2.0).powi(2) * 1.6;
                 let size = (k * 2.0).min(1.0) * f32::from(fall < 1.0);
                 Transform::from_xyz(0.0, from * (1.0 - fall.min(1.0)), 0.0).with_scale(v(size, size * (1.0 + fall), size))
+            }
+            Life::Fall { from } => {
+                let size = f32::from(down > 0.0);
+                Transform::from_xyz(0.0, from * (1.0 - down * down), 0.0).with_scale(v(size, size * (1.0 + 0.25 * (1.0 - down)), size))
+            }
+            Life::Shade => {
+                let k = 1.0 + 0.2 * (t / 2.6 * TAU).sin() + 2.6 * down;
+                Transform::from_scale(v(k, 1.0, k))
             }
         }
     }
@@ -477,12 +489,24 @@ fn make(kind: &str, on: bool, seed: u32, wall: Option<f32>) -> Made {
             lay(fit, 0.02, 0.62, SPLAT, 0.95);
             let mut over = Shape::default();
             lay(&mut over, 0.03, 0.22, SHADE, 1.0);
-            m.living.push((over, Life::Breath { wide: 0.35, high: 0.0, every: 2.6 }));
+            m.living.push((over, Life::Shade));
+            let mut slime = Shape::default();
+            slime.bulb(Vec3::ZERO, 0.52, 0.80, FLESH);
+            for i in 0..4 {
+                slime.bulb(round(i as f32 * 1.6 + r(4 + i), 0.40, 0.22), 0.13, 0.22, [RED_BROTH, ACID, BLUE_BROTH, PLUM_BROTH][i as usize]);
+            }
+            m.living.push((slime, Life::Fall { from: 5.0 }));
             for i in 0..2 {
                 let mut drop = Shape::default();
                 drop.at(Transform::from_translation(round(r(i) * TAU, 0.14, 0.0)), |s| s.bulb(Vec3::ZERO, 0.075, 0.20, FLESH));
                 m.living.push((drop, Life::Drop { from: 2.4, every: 1.7 + 0.9 * i as f32 }));
             }
+        }
+        "splat" => {
+            lay(fit, 0.02, 0.62, SPLAT, 0.95);
+            let mut wet = Shape::default();
+            wet.bulb(round(r(1) * TAU, 0.2, 0.0), 0.12, 0.10, FLESH);
+            m.living.push((wet, Life::Breath { wide: 0.1, high: 0.2, every: 1.9 }));
         }
         "pool_red" | "pool_blue" | "pool_plum" => {
             let t = match kind {
@@ -638,7 +662,7 @@ fn build(
     let skins: Vec<IVec2> = all.iter().filter(|(_, c, ..)| c.kind.starts_with("skin")).map(|(_, _, tf, _)| cell_of(tf.translation)).collect();
     for (e, c, mut tf, was) in &mut all {
         // A skin lies down by itself: see `live`.
-        let same = |b: &Contraption| *b == *c || (c.kind.starts_with("skin") && Contraption { on: c.on, ..b.clone() } == *c);
+        let same = |b: &Contraption| *b == *c || (moves_by_itself(&c.kind) && Contraption { on: c.on, ..b.clone() } == *c);
         if was.is_some_and(|b| same(&b.0) && b.1 == look) {
             continue;
         }
@@ -706,15 +730,23 @@ struct Alive {
     down: f32,
 }
 
+/// Kinds that go from one state to the other in view, rather than being built again.
+fn moves_by_itself(kind: &str) -> bool {
+    kind.starts_with("skin") || kind == "drip"
+}
+
 /// How long a skin takes to part, in seconds.
 const PARTING: f32 = 0.45;
+/// How long the one on the ceiling is coming down: `[gathering] drip_fuse_ticks`.
+const FALLING: f32 = 0.8;
 
 fn live(time: Res<Time>, of: Query<&Contraption>, mut parts: Query<(&mut Alive, &ChildOf, &mut Transform)>) {
     let (t, dt) = (time.elapsed_secs(), time.delta_secs());
     for (mut a, parent, mut tf) in &mut parts {
         let open = of.get(parent.parent()).is_ok_and(|c| c.on);
-        a.down = a.down.move_towards(f32::from(open), dt / PARTING);
-        *tf = a.life.pose(t + a.phase, a.down * a.down * (3.0 - 2.0 * a.down));
+        let parts = a.life == Life::Skin;
+        a.down = a.down.move_towards(f32::from(open), dt / if parts { PARTING } else { FALLING });
+        *tf = a.life.pose(t + a.phase, if parts { a.down * a.down * (3.0 - 2.0 * a.down) } else { a.down });
     }
 }
 
@@ -762,6 +794,23 @@ mod tests {
                 assert_eq!(hi.y > 1.0, kind.starts_with("skin"), "{kind} is {} high", hi.y);
             }
         }
+    }
+
+    #[test]
+    fn the_one_on_the_ceiling_is_out_of_sight_until_it_lets_go_and_down_when_it_lands() {
+        let at = |down| Life::Fall { from: 5.0 }.pose(1.0, down);
+        assert_eq!(at(0.0).scale.y, 0.0);
+        assert!(at(0.1).translation.y > 4.5 && at(1.0).translation.y < 0.01);
+        assert!(Life::Shade.pose(1.0, 1.0).scale.x > 2.0 * Life::Shade.pose(1.0, 0.0).scale.x);
+        let rate = meld_balance_fuse();
+        assert!((FALLING - rate).abs() < 0.01, "it lands {FALLING}s in here and {rate}s in on the server");
+    }
+
+    /// `[gathering] drip_fuse_ticks`, in seconds.
+    fn meld_balance_fuse() -> f32 {
+        let all = include_str!("../../../../balance/balance.toml");
+        let of = |key: &str| all.lines().find_map(|l| l.strip_prefix(key)?.trim().strip_prefix('=')?.split('#').next()?.trim().parse::<f32>().ok());
+        of("drip_fuse_ticks").unwrap() * of("tick_ms").unwrap() / 1000.0
     }
 
     #[test]

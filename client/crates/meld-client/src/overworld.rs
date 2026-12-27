@@ -1748,7 +1748,7 @@ fn delve_walls(world: &Overworld) -> HashSet<(i64, i64)> {
     world
         .entities
         .iter()
-        .filter(|(id, _)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)))
+        .filter(|(id, e)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)) || (id.starts_with("dskin-") && !e.opened))
         .map(|(_, e)| (e.x.floor() as i64, e.y.floor() as i64))
         .collect()
 }
