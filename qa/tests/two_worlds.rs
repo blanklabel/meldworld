@@ -110,7 +110,7 @@ async fn run_bot(addr: String, username: String, seed: u64, watch_for: Duration)
             "session.authenticated" => {
                 ws.send(Message::Text(
                     json!({"type":"run.enter_maze","seq":seq,"ts":0,
-                           "payload":{"solo":true,"seed":seed}})
+                           "payload":{"seed":seed}})
                     .to_string(),
                 ))
                 .await
