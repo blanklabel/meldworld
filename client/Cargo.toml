@@ -2,7 +2,8 @@
 # CANON D16). Separate from the server workspace; shares only meld-proto by path.
 [workspace]
 resolver = "2"
-members = ["crates/meld-client"]
+members = ["crates/meld-client", "crates/meld-android"]
+default-members = ["crates/meld-client"]
 
 [workspace.package]
 edition = "2021"
@@ -21,3 +22,11 @@ opt-level = 3   # deps (Bevy) optimized even in dev, per Bevy's recommended setu
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The Android build (SC-11, `scripts/build_android.sh`). No LTO: it is rebuilt often and
+# only measured on a device.
+[profile.android]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = "debuginfo"
