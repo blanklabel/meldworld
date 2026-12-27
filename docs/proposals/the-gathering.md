@@ -42,9 +42,9 @@ reason to look at the next one.
 - **The skin.** A wall of skin across the way in to him. It parts for a slime and closes behind it.
   Nothing the party does opens it; walking in at the heels of one that is going home does. The line
   never stops, so there is always another to follow. From the inside it opens to anybody.
-- **The pools.** A side room with a blue slime, a yellow one and a green skin. The slimes can be
-  shoved. Pushed together they become one green slime, which walks home through the green skin with
-  the party behind it. The best chest on the level is in there. It is never on the only way through.
+- **The pools.** A side room with a red slime, a blue one and a purple skin. The slimes can be
+  shoved. Pushed together they become one purple slime, which walks home through the purple skin with
+  the party behind it. (Not yellow and blue: gold is the slime that leads the way down.) The best chest on the level is in there. It is never on the only way through.
 
 ## The level
 
