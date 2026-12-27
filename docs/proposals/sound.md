@@ -87,8 +87,9 @@ file ends on the exact sample its first bar follows. A new track has to do the s
 ### Dungeons
 
 A dungeon floor plays the music of the biome it is built of, or of its look where that has its own
-(`OWN` in `music.rs`), and picks it up where it stopped after a fight.
-`client/scripts/make_dungeons.py` composes them. Each opens on the first four notes of the victory
+(`OWN` in `music.rs`), and picks it up where it stopped after a fight. The Still Point's first three
+floors each have their own (`BELOW`), which ends on the tune of the boss waiting there.
+`client/scripts/make_dungeons.py` composes them, and `make_still_point.py` those three. Each opens on the first four notes of the victory
 theme.
 
 | Floor | Key and meter | Led by |
@@ -105,6 +106,9 @@ theme.
 | Seraphic Oubliette | D minor, 4/4, slow | choir, organ, tower bells |
 | Drowned Temple, in forest or mire | F minor, 6/8, slow | flute and its echo, then a cello, over a sunken bell |
 | The Still Point | B flat, 4/4, very slow | glass over one held note; a clock that ticks three times and stops |
+| Termina's floor | C sharp minor, 4/4 | accordion and fiddle on a night platform; an engine goes by without stopping, then her tune in far brass |
+| Nestiph's floor | E flat minor, 9/8, slow | flute, then a hum over a harp; then her tune from three sides |
+| Slake's floor | A flat, 10/8 (3+2+2+3), slow | accordion and fiddle in an empty hall; something growls, then his tune, low |
 
 ### Bosses
 

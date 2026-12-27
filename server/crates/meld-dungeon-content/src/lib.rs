@@ -627,6 +627,7 @@ mod drawn_delve_tests {
             assert_eq!(d.beyond, Some(last + 1));
             assert_eq!(d.grids[..last], alone.grids[..last]);
             assert_eq!(d.depth_of(d.finishing_floor()), 10, "the tenth is still what finishes the Underfold");
+            assert_eq!(d.depth_of(d.beyond.unwrap()), meld_proto::delves::BELOW_FROM as usize);
             assert_eq!(d.depth_of(d.bottom().unwrap()), 14);
             assert_eq!(alone.bottom(), None);
         }

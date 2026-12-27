@@ -37,6 +37,9 @@ pub const BELOW: Delve = Delve {
     purpose: "under the Underfold, and the end of it",
 };
 
+/// The number of [`BELOW`]'s first floor, counted on from the Underfold's last.
+pub const BELOW_FROM: u32 = 11;
+
 /// The floor of the first delve, from 1, whose boss opens a wound only another hero closes.
 pub const FIRST_WASTING_FLOOR: u32 = 4;
 

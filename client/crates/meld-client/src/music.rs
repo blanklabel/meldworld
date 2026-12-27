@@ -11,6 +11,7 @@ use bevy::audio::{AudioSinkPlayback, PlaybackMode, Volume};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use meld_proto::bosses::BOSSES;
+use meld_proto::delves::BELOW_FROM;
 use meld_proto::regions::BIOMES;
 
 use crate::sfx::{Cue, Sfx};
@@ -24,7 +25,8 @@ pub(crate) enum Track {
     Party,
     Town,
     Overworld,
-    /// A dungeon floor, by the biome it is built of or, for one of `OWN`, by its look.
+    /// A dungeon floor, by the biome it is built of or, for one of `OWN`, by its look. A floor
+    /// of The Still Point goes by the boss waiting on it.
     Dungeon(&'static str),
     Battle,
     /// The fight against a named boss, by its key.
@@ -36,9 +38,14 @@ pub(crate) enum Track {
 /// Looks with music of their own, whatever biome they stand in.
 const OWN: [&str; 2] = ["drowned_temple", "still_point"];
 
+/// The Still Point's floors above its own look, in order, by whose they are.
+const BELOW: [&str; 3] = ["termina_floor", "nestiph_floor", "slake_floor"];
+
 impl Track {
-    fn dungeon(theme: &str, look: &str) -> Option<Track> {
-        if let Some(own) = OWN.iter().find(|l| **l == look) {
+    /// `number` is the floor's own, from 1.
+    fn dungeon(theme: &str, look: &str, number: u32) -> Option<Track> {
+        let below = number.checked_sub(BELOW_FROM).and_then(|n| BELOW.get(n as usize));
+        if let Some(own) = OWN.iter().find(|l| **l == look).or(below) {
             return Some(Track::Dungeon(own));
         }
         BIOMES.iter().find(|b| **b == theme).map(|b| Track::Dungeon(if *b == "field" { "forest" } else { b }))
@@ -138,6 +145,7 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
         dungeons: BIOMES
             .iter()
             .chain(&OWN)
+            .chain(&BELOW)
             .filter(|b| **b != "field")
             .map(|b| (*b, assets.load(format!("music/dungeon_{b}.ogg"))))
             .collect(),
@@ -211,7 +219,7 @@ pub(crate) fn update_music(
         .then_some(if report.boss { Track::BossVictory } else { Track::Victory });
     let leaving = !matches!(*next, NextState::Unchanged);
     let at = time.elapsed_secs();
-    let dungeon = scene.active.then(|| Track::dungeon(&scene.theme, &scene.look)).flatten();
+    let dungeon = scene.active.then(|| Track::dungeon(&scene.theme, &scene.look, scene.place.0)).flatten();
     let want = choose(state.get(), dungeon, Track::fight(battle.boss()), won, leaving, now.track, at - now.since);
     let ended = *state.get() == Screen::Ended && end.outcome == crate::ending::ENDING;
     let want = if ended { Track::Town } else { want };
@@ -343,6 +351,9 @@ mod tests {
             ("dungeon_seraphic_oubliette", 32_000, bars(64.0, 66.0)),
             ("dungeon_drowned_temple", 32_000, bars(72.0, 84.0)),
             ("dungeon_still_point", 32_000, bars(80.0, 50.0)),
+            ("dungeon_termina_floor", 32_000, bars(128.0, 96.0)),
+            ("dungeon_nestiph_floor", 32_000, bars(162.0, 138.0)),
+            ("dungeon_slake_floor", 32_000, bars(180.0, 150.0)),
             ("boss_termina", 32_000, bars(192.0, 144.0)),
             ("boss_nestiph", 32_000, bars(297.0, 216.0)),
             ("boss_slake", 32_000, bars(280.0, 208.0)),
@@ -363,7 +374,10 @@ mod tests {
         ];
         let floors = LOOKS.iter().flat_map(|l| l.biomes.iter().map(|b| (*b, l.key)));
         for (b, look) in BIOMES.map(|b| (b, "")).into_iter().chain(floors) {
-            let Some(Track::Dungeon(b)) = Track::dungeon(b, look) else { panic!("{b} has no music") };
+            let Some(Track::Dungeon(b)) = Track::dungeon(b, look, 1) else { panic!("{b} has no music") };
+            assert!(tracks.iter().any(|(file, ..)| *file == format!("dungeon_{b}")), "{b}'s music is not held to its length");
+        }
+        for b in BELOW {
             assert!(tracks.iter().any(|(file, ..)| *file == format!("dungeon_{b}")), "{b}'s music is not held to its length");
         }
         for (key, _) in BOSSES {
@@ -417,12 +431,12 @@ mod tests {
 
     #[test]
     fn a_dungeon_floor_plays_its_own_music_and_the_open_world_does_not() {
-        let mire = Track::dungeon("mire", "swamp");
+        let mire = Track::dungeon("mire", "swamp", 1);
         assert_eq!(mire, Some(Track::Dungeon("mire")));
-        assert_eq!(Track::dungeon("field", ""), Track::dungeon("forest", "overgrown_ruin"));
-        assert_eq!(Track::dungeon("nowhere", ""), None);
+        assert_eq!(Track::dungeon("field", "", 1), Track::dungeon("forest", "overgrown_ruin", 1));
+        assert_eq!(Track::dungeon("nowhere", "", 0), None);
         for biome in ["forest", "mire"] {
-            assert_eq!(Track::dungeon(biome, "drowned_temple"), Some(Track::Dungeon("drowned_temple")));
+            assert_eq!(Track::dungeon(biome, "drowned_temple", 1), Some(Track::Dungeon("drowned_temple")));
         }
         assert!(OWN.iter().all(|own| LOOKS.iter().any(|l| l.key == *own)));
         let at = |screen, dungeon, playing| choose(&screen, dungeon, Track::Battle, None, false, playing, 1.0);
@@ -432,6 +446,20 @@ mod tests {
         assert_eq!(at(Screen::City, mire, mire), Track::Town);
         assert_eq!(at(Screen::Ended, None, mire), Track::Dungeon("mire"), "the results keep the floor they were earned on");
         assert_eq!(at(Screen::Ended, None, Some(Track::Battle)), Track::Overworld);
+    }
+
+    #[test]
+    fn a_floor_of_the_still_point_plays_for_the_boss_on_it_and_no_floor_above_does() {
+        let floors = [("seized_engine", "machine_works"), ("nestiphian_cradle", "bone_hive"), ("hearth_plains", "velvet_hall")];
+        for (n, (biome, look)) in floors.into_iter().enumerate() {
+            assert_eq!(Track::dungeon(biome, look, BELOW_FROM + n as u32), Some(Track::Dungeon(BELOW[n])));
+            assert!(BELOW[n].starts_with(meld_proto::bosses::MAJOR[n]));
+            assert_eq!(Track::dungeon(biome, look, BELOW_FROM - 1), Some(Track::Dungeon(biome)));
+        }
+        for number in [BELOW_FROM + 2, BELOW_FROM + 3] {
+            let last = Track::dungeon("seraphic_oubliette", "still_point", number);
+            assert_eq!(last, Some(Track::Dungeon("still_point")), "the shop before Ometus counts as Slake's floor");
+        }
     }
 
     #[test]
