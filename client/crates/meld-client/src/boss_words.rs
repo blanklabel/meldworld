@@ -86,6 +86,13 @@ pub(crate) enum Kind {
     Gather,
 }
 
+impl Kind {
+    /// The All-Father's, who fights alone with only his own little ones about.
+    fn is_his(self) -> bool {
+        matches!(self, Kind::Crawl | Kind::Gather)
+    }
+}
+
 /// Numbers are the shader's `PART_*`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -913,7 +920,7 @@ impl Scene<'_> {
 
     fn chunk(&self, i: usize) -> usize {
         match self.show.row.kind {
-            Kind::Crawl | Kind::Gather => (1..self.show.chunks()).filter(|&j| self.show.line.cut(j, self.show.chunks()) <= i).count(),
+            k if k.is_his() => (1..self.show.chunks()).filter(|&j| self.show.line.cut(j, self.show.chunks()) <= i).count(),
             _ => i * self.show.chunks() / self.n(),
         }
     }
@@ -970,14 +977,15 @@ fn scene<'a>(show: &'a Show, stage: &'a Stage) -> Scene<'a> {
     let low = stage.top + 70.0 * s;
     let cap = mix(open, perch, act);
     // The hound's doubles need air between the line and the shades.
-    let rest = if stage.surrounded() { 0.80 } else {
+    let under = stage.surrounded() && !show.row.kind.is_his();
+    let rest = if under { 0.80 } else {
         match show.row.kind {
             Kind::Shade => 0.502,
             Kind::Crawl => 0.39,
             _ => 0.464,
         }
     };
-    let opens = if stage.surrounded() { 0.835 } else { 0.475 };
+    let opens = if under { 0.835 } else { 0.475 };
     let at = Vec2::new(w * 0.5, h * mix(opens, rest, act)).max(Vec2::new(0.0, low));
     let alpha = 1.0 - show.cut.map_or(0.0, |c| smooth(c / 0.35));
     Scene { show, stage, s, t, act, cap, at, alpha }
@@ -1020,8 +1028,8 @@ fn last_words(c: &Scene, page: &mut Page) {
     let alpha = smooth((over - LAST_WORDS) / 0.35) * smooth((ENDING - over) / 0.4);
     let cap = (30.0 * c.s).min(stage.size.x * 0.56 / line.width);
     let rest = match c.show.row.kind {
+        k if k.is_his() => 0.39,
         _ if stage.surrounded() => 0.78,
-        Kind::Crawl | Kind::Gather => 0.39,
         _ => 0.462,
     };
     let at = Vec2::new(stage.size.x * 0.5, stage.size.y * rest).max(Vec2::new(0.0, stage.top + 50.0 * c.s));

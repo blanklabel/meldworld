@@ -664,7 +664,10 @@ pub(crate) fn spawn_enemy_actor(
     let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
     let base_tint = one.map_or(base_tint, |o| o.dye(base_tint));
     let (root, base_tint) = match boss_key {
-        Some(meld_proto::bosses::HIDDEN) => (root + Vec3::Z * crate::allfather::NEARER, crate::allfather::TINT),
+        Some(meld_proto::bosses::HIDDEN) => {
+            let nearer = if root.z < -4.0 { crate::allfather::NEARER } else { 0.0 };
+            (root + Vec3::Z * nearer, crate::allfather::TINT)
+        }
         _ => (root, base_tint),
     };
     // The gem hovers just above the sprite's HEAD — `ArtSpan::head_y`, not `h`, because a
@@ -677,7 +680,7 @@ pub(crate) fn spawn_enemy_actor(
         // `sync_battle_actors` never mistakes an unrelated status change on the
         // SAME enemy for a reason to respawn the whole arena.
         BattleActor { id: c.id.clone(), class: String::new(), dying: false },
-        if boss_key == Some(meld_proto::bosses::HIDDEN) { Reach(crate::allfather::TALLEST * h) } else { Reach::of(span, h) },
+        if boss_key == Some(meld_proto::bosses::HIDDEN) { Reach(crate::allfather::HEAD * h) } else { Reach::of(span, h) },
         Transform::from_translation(root),
         Visibility::default(),
     ));
@@ -3826,8 +3829,12 @@ pub(crate) fn render_status_icons(
                     head - Vec2::new(row_w * 0.5, STATUS_BADGE + 6.0)
                 };
                 let at = if at.y < bar || over_its_face(reach) {
-                    let out = if over_its_face(reach) { 1.1 } else { 0.0 };
-                    let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::new(-out, 1.2, 0.0)) else {
+                    let (out, up) = match reach {
+                        _ if crate::allfather::is_him(c) => crate::allfather::SHOULDER,
+                        r if over_its_face(r) => (1.1, 1.2),
+                        _ => (0.0, 1.2),
+                    };
+                    let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::new(-out, up, 0.0)) else {
                         continue;
                     };
                     beside - Vec2::new(row_w + STATUS_BADGE * 1.4, STATUS_BADGE * 0.5)

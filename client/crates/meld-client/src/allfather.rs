@@ -24,8 +24,10 @@ const FRAMES: usize = 8;
 const IDLE_FPS: f32 = 7.0;
 /// He crowds the party: this much nearer than another boss stands.
 pub(crate) const NEARER: f32 = 2.4;
-/// The top of his tallest shape above his feet, of an ordinary boss's height.
-pub(crate) const TALLEST: f32 = 1.16;
+/// His head above his feet, whichever shape he is in, of an ordinary boss's height.
+pub(crate) const HEAD: f32 = 1.0;
+/// How far out and up his badges go: wide of every shape, and over the line he speaks.
+pub(crate) const SHOULDER: (f32, f32) = (2.2, 2.7);
 /// His art is bright already, and a boss is lit.
 pub(crate) const TINT: Color = Color::srgb(0.66, 0.65, 0.69);
 /// Seconds from one shape to the heap, or from the heap to the next.
