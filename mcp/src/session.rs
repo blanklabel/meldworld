@@ -496,7 +496,7 @@ impl Session {
             let _ = built.db.grant_unlocks(pid, &keys).await;
         }
 
-        let mut dive = json!({"tutorial": boot.tutorial, "solo": true, "party": boot.party});
+        let mut dive = json!({"tutorial": boot.tutorial, "party": boot.party});
         if let Some(d) = &boot.delve {
             dive["dungeon_mode"] = json!(true);
             dive["delve"] = json!(d);

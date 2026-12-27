@@ -12,7 +12,6 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
-use tokio::sync::Barrier;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -143,10 +142,6 @@ impl Bot {
         }
     }
 
-    async fn enter_maze(&mut self) {
-        self.send("run.enter_maze", json!({})).await;
-    }
-
     /// Head for the nearest creature; failing that, keep walking east to find one.
     async fn move_toward_prey(&mut self) {
         let (dx, dy) = match self.prey {
@@ -188,17 +183,8 @@ impl Bot {
         .await;
     }
 
-    /// Drive to victory. Only `leader` sends `enter_maze`.
-    async fn play(mut self, leader: bool, barrier: Arc<Barrier>) -> Outcome {
-        // Wait for everyone to be authenticated, then the leader starts the run.
-        barrier.wait().await;
-        if leader {
-            // Give the loop a beat to register all Connected events so the party
-            // forms with the full roster.
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            self.enter_maze().await;
-        }
-
+    /// Drive to victory.
+    async fn play(mut self) -> Outcome {
         let mut move_timer = tokio::time::interval(Duration::from_millis(80));
         let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
 
@@ -279,6 +265,28 @@ enum Outcome {
     Closed,
 }
 
+/// Form a co-op group of all of them, led by the first, and start its run.
+async fn go_down_together(bots: &mut [Bot]) {
+    let n = bots.len();
+    bots[0].send("lobby.create", json!({})).await;
+    let code = bots[0].recv_type("lobby.state").await["payload"]["code"].clone();
+    for bot in &mut bots[1..] {
+        bot.send("lobby.join", json!({ "code": code })).await;
+        bot.recv_type("lobby.state").await;
+    }
+    for bot in bots.iter_mut() {
+        bot.send("lobby.ready", json!({ "ready": true })).await;
+    }
+    loop {
+        let state = bots[0].recv_type("lobby.state").await;
+        let members = state["payload"]["members"].as_array().unwrap();
+        if members.len() == n && members.iter().all(|m| m["ready"] == json!(true)) {
+            break;
+        }
+    }
+    bots[0].send("lobby.start", json!({})).await;
+}
+
 #[tokio::test]
 async fn four_players_join_and_kill_the_monster() {
     // Pin the world: FOUR bots have to converge on the same creature and all observe
@@ -288,19 +296,14 @@ async fn four_players_join_and_kill_the_monster() {
     std::env::set_var("MELD_SEED", "1");
     let addr = start_server().await;
 
-    // Register + login + authenticate all four before anyone enters the maze.
-    let barrier = Arc::new(Barrier::new(PARTY));
-    let mut handles = Vec::new();
+    let mut bots = Vec::new();
     for i in 0..PARTY {
-        let addr = addr.clone();
-        let barrier = barrier.clone();
-        handles.push(tokio::spawn(async move {
-            let username = format!("bot{i}_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-            let (ticket, _pid) = http_login(&addr, &username).await;
-            let bot = Bot::connect(&addr, &ticket).await;
-            bot.play(i == 0, barrier).await
-        }));
+        let username = format!("bot{i}_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let (ticket, _pid) = http_login(&addr, &username).await;
+        bots.push(Bot::connect(&addr, &ticket).await);
     }
+    go_down_together(&mut bots).await;
+    let handles: Vec<_> = bots.into_iter().map(|b| tokio::spawn(b.play())).collect();
 
     let mut victories = 0;
     let mut roster = 0;

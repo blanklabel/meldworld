@@ -2568,14 +2568,10 @@ impl Inner {
 
     fn send_cmd(&mut self, cmd: ClientCmd) {
         match cmd {
-            // The client's direct enter is always a solo (private) dive; co-op
-            // goes through the lobby. (Bot tests that want grouping send raw JSON
-            // without `solo`.)
             ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode, delve } => self.send_env(
                 wr::EnterMaze::TYPE,
                 json!({
                     "party": party,
-                    "solo": true,
                     "tutorial": tutorial,
                     "hub": hub,
                     "dungeon_mode": dungeon_mode,
