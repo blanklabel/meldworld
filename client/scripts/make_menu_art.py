@@ -7,7 +7,7 @@ Writes `assets/ui/<skin>.png` (nine-slice frames, `glass::Skin`), `assets/ui/ite
 24-pixel pictures) and `assets/ui/items.txt` (whose picture each cell is, in order). A style a
 player can earn (`meld_proto::styles`) has its own frames in `assets/ui/<style>/`, and every style
 has `sample.png`: its wheel and its rings, small, for the menu's Look page. Those styles are in
-`menu_looks.py`.
+`menu_looks.py`, and the major bosses' in `menu_boss_looks.py`.
 """
 import math
 import pathlib
@@ -15,9 +15,11 @@ import random
 import sys
 
 sys.dont_write_bytecode = True
-from menu_looks import LOOKS
+from menu_boss_looks import BOSS_LOOKS
+from menu_looks import LOOKS as FLOOR_LOOKS
 from menu_paint import BONE, CORK, GLASS, GOLD, HAFT, HIDE, INK, LEAF, N, STEEL, Pic, blank, boxed, mix, order, ramp, ring, sample, save
 
+LOOKS = FLOOR_LOOKS | BOSS_LOOKS
 OUT = pathlib.Path(__file__).resolve().parents[1] / "crates/meld-client/assets/ui"
 ACROSS = 12
 

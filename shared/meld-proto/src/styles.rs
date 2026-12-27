@@ -49,6 +49,10 @@ pub const STYLES: &[StyleDef] = &[
     StyleDef { key: "panopticon", name: "Panopticon", unlock: Some("style_panopticon") },
     StyleDef { key: "machine_works", name: "Machine Works", unlock: Some("style_machine_works") },
     StyleDef { key: "velvet_hall", name: "Velvet Hall", unlock: Some("style_velvet_hall") },
+    StyleDef { key: "termina", name: "Termina", unlock: Some("style_termina") },
+    StyleDef { key: "nestiph", name: "Nestiph", unlock: Some("style_nestiph") },
+    StyleDef { key: "slake", name: "Slake", unlock: Some("style_slake") },
+    StyleDef { key: "ometus", name: "Ometus", unlock: Some("style_ometus") },
 ];
 
 pub fn style(key: &str) -> Option<&'static StyleDef> {

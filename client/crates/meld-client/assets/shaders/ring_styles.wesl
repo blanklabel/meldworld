@@ -15,6 +15,10 @@ const BONE_HIVE: i32 = 8;
 const PANOPTICON: i32 = 9;
 const MACHINE_WORKS: i32 = 10;
 const VELVET_HALL: i32 = 11;
+const TERMINA: i32 = 12;
+const NESTIPH: i32 = 13;
+const SLAKE: i32 = 14;
+const OMETUS: i32 = 15;
 
 struct Made {
     // The wheel's edge: in shadow, in light, and round the wedge that is lit.
@@ -38,6 +42,22 @@ fn made(style: i32) -> Made {
     if (style == BURIED_TOMB) {
         return Made(vec3<f32>(0.260, 0.120, 0.018), vec3<f32>(0.700, 0.380, 0.060), vec3<f32>(1.250, 0.950, 0.360),
             vec3<f32>(0.660, 0.370, 0.070), vec3<f32>(0.170, 0.110, 0.055));
+    }
+    if (style == TERMINA) {
+        return Made(vec3<f32>(0.200, 0.095, 0.022), vec3<f32>(0.620, 0.340, 0.070), vec3<f32>(1.250, 1.000, 0.480),
+            vec3<f32>(0.600, 0.330, 0.075), vec3<f32>(0.055, 0.066, 0.110));
+    }
+    if (style == NESTIPH) {
+        return Made(vec3<f32>(0.120, 0.130, 0.105), vec3<f32>(0.480, 0.420, 0.270), vec3<f32>(1.150, 1.080, 0.780),
+            vec3<f32>(0.420, 0.440, 0.380), vec3<f32>(0.075, 0.055, 0.060));
+    }
+    if (style == SLAKE) {
+        return Made(vec3<f32>(0.330, 0.140, 0.014), vec3<f32>(0.920, 0.500, 0.050), vec3<f32>(1.350, 1.050, 0.420),
+            vec3<f32>(0.900, 0.500, 0.060), vec3<f32>(0.095, 0.026, 0.075));
+    }
+    if (style == OMETUS) {
+        return Made(vec3<f32>(0.090, 0.082, 0.070), vec3<f32>(0.460, 0.410, 0.310), vec3<f32>(0.900, 1.250, 1.250),
+            vec3<f32>(0.540, 0.480, 0.370), vec3<f32>(0.030, 0.028, 0.048));
     }
     if (style == ICE_CAVE) {
         return Made(vec3<f32>(0.120, 0.230, 0.350), vec3<f32>(0.440, 0.640, 0.780), vec3<f32>(1.050, 1.200, 1.300),
@@ -339,6 +359,137 @@ fn ballroom(p: vec2<f32>, t: f32) -> vec3<f32> {
     return select(c, c * 1.55 + vec3<f32>(0.020, 0.013, 0.010), slide < 0.07);
 }
 
+// Her line, all the way round, and the last train on it.
+fn night_line(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let across = p.y - 11.0;
+    let far = abs(across);
+    let run = step_of(floor(t * 34.0) - p.x, 226.0);
+    if (run < 92.0 && far < 5.5) {
+        let k = step_of(run, 23.0);
+        if (k > 21.5) {
+            return vec3<f32>(0.006, 0.006, 0.010);
+        }
+        if (run < 2.0) {
+            return select(vec3<f32>(0.300, 0.150, 0.030), vec3<f32>(1.300, 1.150, 0.760), far < 2.5);
+        }
+        if (far > 4.5) {
+            return vec3<f32>(0.330, 0.170, 0.035);
+        }
+        let window = far < 2.5 && step_of(k, 5.0) > 1.5 && k > 2.5 && k < 20.0;
+        return select(vec3<f32>(0.034, 0.046, 0.074), vec3<f32>(1.050, 0.560, 0.120), window);
+    }
+    var c = vec3<f32>(0.026, 0.028, 0.042) * (0.72 + 0.66 * hash(p));
+    if (far > 4.5 && far < 5.5) {
+        c = vec3<f32>(0.200, 0.250, 0.310) * select(1.0, 0.55, across > 0.0);
+    } else if (far < 7.5 && step_of(p.x, 7.0) < 3.0) {
+        c = vec3<f32>(0.082, 0.044, 0.024) * (0.85 + 0.30 * floor(hash(vec2<f32>(p.x, 3.0)) * 2.0));
+    }
+    // The head lamp, on the ground before it.
+    let ahead = 226.0 - run;
+    if (ahead < 34.0 && far < 3.0 + ahead * 0.24) {
+        c = c * (1.0 + 3.4 * (1.0 - ahead / 34.0)) + vec3<f32>(0.060, 0.045, 0.020) * (1.0 - ahead / 34.0);
+    }
+    return c;
+}
+
+// Her garden: pale threads through black earth, and caps that open and draw in as she breathes.
+fn grave_garden(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let row = floor(p.y / 11.0);
+    let along = p.x + row * 10.0;
+    let cell = vec2<f32>(floor(along / 17.0), row);
+    let who = hash(cell + 8.8);
+    let at = vec2<f32>(along - cell.x * 17.0 - 7.0 - floor(who * 3.0), p.y - row * 11.0 - 5.0);
+    let breath = 0.5 + 0.5 * sin(floor(t * 6.0) * 0.13 + who * 6.3);
+    let wide = 2.4 + 2.5 * breath;
+    let far = length(at);
+    if (far < wide + 1.0) {
+        if (far > wide) {
+            return vec3<f32>(0.010, 0.010, 0.009);
+        }
+        // A cap from above: its dark rim, its pale spots, and the light on its shoulder.
+        if (far > wide - 1.0) {
+            return vec3<f32>(0.270, 0.195, 0.105);
+        }
+        if (far < 0.8 || (abs(abs(at.x) - 2.0) < 0.5 && abs(at.y) < 0.6 && wide > 3.6)) {
+            return vec3<f32>(1.000, 0.940, 0.720);
+        }
+        return select(vec3<f32>(0.470, 0.370, 0.215), vec3<f32>(0.660, 0.550, 0.340), at.x + at.y < 0.0);
+    }
+    let drift = vec2<f32>(p.x + floor(t * 3.0), p.y - floor(t * 2.0));
+    if (hash(drift + 4.0) > 0.991) {
+        return vec3<f32>(0.720, 0.900, 0.420);
+    }
+    let s = plates(p, 12.0);
+    if (s.y < 0.7) {
+        return vec3<f32>(0.062, 0.082, 0.060);
+    }
+    return vec3<f32>(0.024, 0.026, 0.021) * (0.80 + 0.40 * floor(hash(p) * 2.0)) * (0.9 + 0.3 * s.x);
+}
+
+// His table: gold cups on a figured cloth, filled to the brim and never still.
+fn laid_table(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let row = floor(p.y / 11.0);
+    let along = p.x + row * 9.0;
+    let cell = floor(along / 18.0);
+    let at = vec2<f32>(along - cell * 18.0 - 8.0, p.y - row * 11.0 - 5.0);
+    let far = length(at);
+    if (far < 4.6) {
+        if (far > 3.5) {
+            return select(vec3<f32>(0.560, 0.270, 0.026), vec3<f32>(1.200, 0.800, 0.190), at.x + at.y < 0.0);
+        }
+        let ring = step_of(far * 1.4 - floor(t * 5.0) * 0.35 + hash(vec2<f32>(cell, row)) * 9.0, 5.0);
+        return select(vec3<f32>(0.120, 0.006, 0.026), vec3<f32>(0.330, 0.030, 0.080), ring < 1.1 || (at.x < -0.5 && at.x > -2.5 && at.y < -0.5 && at.y > -1.6));
+    }
+    if (far < 5.8 && at.x + at.y > 0.0) {
+        return vec3<f32>(0.018, 0.004, 0.012);
+    }
+    let v = cos(p.x * 0.349) + cos(p.y * 0.571);
+    let c = vec3<f32>(0.066, 0.012, 0.040) * (0.90 + 0.20 * floor(hash(p) * 2.0));
+    if (abs(v) > 0.40 && abs(v) < 0.80) {
+        let sheen = fract((p.x + p.y) * 0.008 - floor(t * 7.0) * 0.008) < 0.10;
+        return select(vec3<f32>(0.118, 0.034, 0.048), vec3<f32>(0.340, 0.160, 0.050), sheen);
+    }
+    return c;
+}
+
+// Time as Ometus keeps it: it runs on, and then some of it is taken back.
+fn faltering(t: f32) -> f32 {
+    let turn = floor(t / 7.0);
+    let into = t - turn * 7.0;
+    return turn * 1.6 + select(into, 5.4 - 2.4 * (into - 5.4), into > 5.4);
+}
+
+// Rings about one centre, broken, each going its own way, with the light of the first hour in the
+// breaks.
+fn broken_rings(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let ring = floor(p.y / 5.0);
+    let down = p.y - ring * 5.0;
+    let way = select(-1.0, 1.0, step_of(ring, 2.0) > 0.5);
+    let along = p.x + floor(faltering(t) * (3.0 + 2.0 * ring)) * way + ring * 37.0;
+    let part = floor(along / 26.0);
+    let k = along - part * 26.0;
+    let gone = 5.0 + floor(hash(vec2<f32>(part, ring + 4.0)) * 9.0);
+    if (k < gone) {
+        let deep = select(gone - 1.0 - k, k, way > 0.0);
+        if (deep < 2.5 && down > 0.5) {
+            return vec3<f32>(0.260, 0.780, 0.820) * (1.0 - 0.38 * floor(deep));
+        }
+        return select(vec3<f32>(0.005, 0.005, 0.010), vec3<f32>(0.620, 0.760, 0.820), hash(p + 6.0) > 0.965);
+    }
+    if (down < 0.5) {
+        return vec3<f32>(0.005, 0.005, 0.010);
+    }
+    let c = vec3<f32>(0.072, 0.076, 0.104) * (0.80 + 0.40 * hash(vec2<f32>(part, ring))) * (0.92 + 0.16 * floor(hash(vec2<f32>(along, p.y)) * 2.0));
+    if (down < 1.5) {
+        return c * 1.9;
+    }
+    // Hours cut into it, and a few of them still gold.
+    if (step_of(k, 6.0) < 0.5 && down < 3.5) {
+        return select(c * 0.35, vec3<f32>(0.620, 0.370, 0.080), hash(vec2<f32>(part, floor(k / 6.0) + ring)) > 0.66);
+    }
+    return select(c, c * 0.6, down > 3.5);
+}
+
 // The board of a wedge. `turn` times a radius is texels round the wheel, `row` texels out from
 // `inner`, its near wall.
 fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
@@ -355,6 +506,10 @@ fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
     if (style == PANOPTICON) { return watching_stone(p, t); }
     if (style == MACHINE_WORKS) { return deck_plate(p, t); }
     if (style == VELVET_HALL) { return ballroom(p, t); }
+    if (style == TERMINA) { return night_line(p, t); }
+    if (style == NESTIPH) { return grave_garden(p, t); }
+    if (style == SLAKE) { return laid_table(p, t); }
+    if (style == OMETUS) { return broken_rings(p, t); }
     return cooled_crust(p, t);
 }
 
@@ -481,6 +636,68 @@ fn over_pool(style: i32, col: f32, row: f32, t: f32) -> f32 {
         let sheen = select(0.0, 0.8, fract(col / 156.0 - floor(t * 5.0) * 0.014) < 0.09);
         return select(0.4 + sheen, -1.8, seam);
     }
+    if (style == TERMINA) {
+        // Rails and sleepers, and a train with its windows lit.
+        let run = step_of(floor(t * 15.0) - col, 78.0);
+        if (run < 33.0) {
+            let k = step_of(run, 11.0);
+            if (run < 1.0) {
+                return 3.2;
+            }
+            if (k > 9.5) {
+                return -2.4;
+            }
+            return select(-1.7, 2.7, abs(row - 2.0) < 0.5 && step_of(k, 3.0) > 0.5);
+        }
+        if (row < 0.5 || row > 3.5) {
+            return 1.3;
+        }
+        return select(0.0, -1.5, step_of(col, 4.0) < 1.5);
+    }
+    if (style == NESTIPH) {
+        // A bed of caps, opening one after another as a breath goes round.
+        let which = floor(col / 12.0);
+        let k = abs(step_of(col, 12.0) - 5.5);
+        let open = 0.5 + 0.5 * sin(floor(t * 6.0) * 0.18 - which * 0.966);
+        let wide = 1.6 + 3.4 * open;
+        if (row < 2.5 && k < wide - (2.0 - row) * 0.9) {
+            return select(select(1.7, 0.9, row > 0.5), -1.9, row > 1.5);
+        }
+        if (k < 1.0 && row > 1.5) {
+            return 1.2;
+        }
+        let spore = hash(vec2<f32>(col + floor(t * 2.0), row + floor(t * 3.0)));
+        return select(-0.5, 2.2, spore > 0.965 && open > 0.6);
+    }
+    if (style == SLAKE) {
+        // A collar: cut stones, and a gold chain from each to the next.
+        let k = step_of(col, 13.0) - 6.0;
+        let from_mid = row - 2.0;
+        let stone = abs(k) / 3.6 + abs(from_mid) / 2.7;
+        let glint = select(0.0, 1.3, fract(floor(col / 13.0) * 0.0833 - floor(t * 7.0) * 0.022) < 0.09);
+        if (stone < 1.0) {
+            return select(select(-0.9, 0.7, k + from_mid < 1.0), 2.2, k + from_mid < -1.5) + glint;
+        }
+        if (stone < 1.45) {
+            return -2.0;
+        }
+        return select(0.2, select(-1.6, 1.8, step_of(k + 6.0, 3.0) < 1.5), abs(from_mid) < 0.5);
+    }
+    if (style == OMETUS) {
+        // Twelve hours, and a hand that goes on and is taken back.
+        let hour = floor(col / 13.0);
+        let hand = step_of(faltering(t) * 11.0 - col, 156.0);
+        if (hand < 2.0) {
+            return 3.0;
+        }
+        let k = step_of(col, 13.0);
+        let marks = 1.0 + step_of(hour, 3.0);
+        if (k < marks * 2.0 - 0.5 && step_of(k, 2.0) < 0.5) {
+            return -2.3;
+        }
+        let minute = row > 3.5 && step_of(k, 3.0) < 0.5;
+        return select(0.1, -1.4, minute) + select(0.0, 1.5 * (1.0 - hand / 18.0), hand < 18.0);
+    }
     // Plates of crust riding on it, bright where they part.
     let s = plates(vec2<f32>(col + floor(row * 0.5), row * 1.3), 6.5);
     return select(-1.5 + 0.6 * floor(s.x * 2.0), 1.6 + 0.5 * sin(t * 2.0 + col * 0.2), s.y < 0.9);
@@ -529,6 +746,24 @@ fn lip(style: i32, col: f32) -> f32 {
         let k = step_of(col, 5.0);
         return select(select(0.9, -1.2, abs(k - 2.0) < 0.5), -1.7, k < 0.5);
     }
+    if (style == TERMINA) {
+        // Riveted.
+        return select(-0.5, 1.5, step_of(col, 4.0) < 1.5);
+    }
+    if (style == NESTIPH) {
+        // Gills.
+        return select(0.7, -1.5, step_of(col, 3.0) < 0.5) - 0.7 * hash(vec2<f32>(floor(col / 3.0), 5.0));
+    }
+    if (style == SLAKE) {
+        // A bead, and the ring that holds it from the next.
+        let k = step_of(col, 6.0);
+        return select(select(select(0.5, -1.2, k < 4.5), 1.5, k < 3.5), -1.9, k < 0.5);
+    }
+    if (style == OMETUS) {
+        // A spine.
+        let k = step_of(col, 8.0);
+        return select(select(-0.6, 1.2, k < 4.5), -2.0, k < 0.5);
+    }
     return select(0.0, -1.6, step_of(col, 12.0) < 0.5);
 }
 
@@ -544,12 +779,21 @@ fn overhangs(style: i32, col: f32) -> bool {
     if (style == PANOPTICON) { return step_of(col + 2.0, 14.0) < 3.5; }
     if (style == MACHINE_WORKS) { return step_of(col, 18.0) < 9.5; }
     if (style == VELVET_HALL) { return step_of(col, 5.0) > 0.5; }
+    if (style == TERMINA) { return step_of(col, 13.0) < 3.5; }
+    if (style == NESTIPH) { return tuft(col) < 4.5; }
+    if (style == SLAKE) { return step_of(col, 13.0) < 3.5; }
+    if (style == OMETUS) { return step_of(col, 4.0) > 0.5; }
     return false;
 }
 
 // Texels along the leaf nearest `col`, or past it.
 fn sprig(col: f32) -> f32 {
     return step_of(col + floor(hash(vec2<f32>(floor(col / 13.0), 9.0)) * 4.0), 13.0);
+}
+
+// The same for the caps grown along Nestiph's.
+fn tuft(col: f32) -> f32 {
+    return step_of(col + floor(hash(vec2<f32>(floor(col / 12.0), 6.0)) * 5.0), 12.0);
 }
 
 // What is set into the inner rim: a colour, and 1 where there is one.
@@ -608,6 +852,36 @@ fn inlay(style: i32, col: f32, t: f32) -> vec4<f32> {
             return vec4<f32>(select(vec3<f32>(0.640, 0.480, 0.460), vec3<f32>(1.300, 1.180, 1.100), k < 7.5), 1.0);
         }
     }
+    if (style == TERMINA) {
+        // Signals, lit one after another down the line.
+        let k = step_of(col, 13.0);
+        if (k < 3.5) {
+            let lit = step_of(floor(t * 3.0) - floor(col / 13.0), 6.0) < 1.5;
+            let c = select(vec3<f32>(0.130, 0.070, 0.024), vec3<f32>(1.500, 1.250, 0.700), lit);
+            return vec4<f32>(select(vec3<f32>(0.020, 0.018, 0.024), c, k > 0.5 && k < 2.5), 1.0);
+        }
+    }
+    if (style == NESTIPH) {
+        let k = tuft(col);
+        if (k < 4.5) {
+            return vec4<f32>(select(vec3<f32>(0.330, 0.240, 0.130), vec3<f32>(1.050, 0.930, 0.660), abs(k - 1.5) < 1.2), 1.0);
+        }
+    }
+    if (style == SLAKE) {
+        // Amethyst: far enough from the red of health lost and the blue of a Barrier.
+        let k = step_of(col, 13.0);
+        if (k < 3.5) {
+            return vec4<f32>(select(vec3<f32>(0.230, 0.030, 0.270), vec3<f32>(0.900, 0.330, 1.000), k > 0.5 && k < 1.5), 1.0);
+        }
+    }
+    if (style == OMETUS) {
+        // Teeth, one in every ten of them gold.
+        let k = step_of(col, 4.0);
+        if (k > 0.5) {
+            let c = select(vec3<f32>(0.640, 0.580, 0.440), vec3<f32>(0.980, 0.600, 0.110), step_of(floor(col / 4.0), 10.0) < 0.5);
+            return vec4<f32>(select(c, c * 1.5, k < 1.5), 1.0);
+        }
+    }
     return vec4<f32>(0.0);
 }
 
@@ -658,6 +932,23 @@ fn unit(style: i32, end: f32, row: f32, col: f32, t: f32) -> vec2<f32> {
     if (style == VELVET_HALL) {
         // A cut stone: bright on top, deep below.
         return vec2<f32>(select(select(0.4, 2.2, row < 1.5), -1.2, row > 2.5), select(0.0, 1.0, end < 1.75 && outside));
+    }
+    if (style == TERMINA) {
+        // A headlamp in its housing.
+        return vec2<f32>(select(-1.2, 2.6, !outside && end > 1.75), select(0.0, 2.0, end < 1.75 && !outside));
+    }
+    if (style == NESTIPH) {
+        // A chrysalis, bound round, with something moving in it.
+        let stir = select(0.0, 1.8, step_of(col - floor(t * 4.0), 9.0) < 2.0 && !outside);
+        return vec2<f32>(select(0.7, -1.3, step_of(col + row, 3.0) < 0.5) + stir, select(0.0, 1.0, end < 2.75 && outside));
+    }
+    if (style == SLAKE) {
+        // A stone in a gold claw at each end.
+        return vec2<f32>(select(select(0.2, 2.3, row < 1.5), 1.1, !outside && step_of(col, 4.0) < 1.5), select(0.0, 2.0, end < 1.75 && outside));
+    }
+    if (style == OMETUS) {
+        // An hourglass, the sand in it bright.
+        return vec2<f32>(select(0.4, 2.4, !outside), select(0.0, 1.0, outside && end > 3.75) + select(0.0, 2.0, end < 0.75));
     }
     // A coal: crusted over, bright down the middle, breathing.
     return vec2<f32>(select(1.6 + 0.7 * sin(t * 2.4 + col * 0.3), -0.7, outside || end < 1.75), 0.0);
@@ -715,6 +1006,28 @@ fn burn(style: i32, away: f32, row: f32, t: f32) -> f32 {
         // Candles, each leaning its own way.
         let k = step_of(away + row * sin(floor(t * 6.0) * 0.9 + floor(away / 6.0)), 6.0);
         return select(select(select(0.0, 1.0, k > 0.5), 2.0, k > 2.0), 3.0, k > 3.5 && row > 0.5);
+    }
+    if (style == TERMINA) {
+        // An engine and its carriages, hottest at the front.
+        let k = step_of(away, 24.0);
+        let car = step_of(k, 6.0);
+        return select(select(1.0, 2.0, k > 11.5), 3.0, k > 17.5) * select(1.0, 0.0, car < 0.8) + select(0.0, 1.0, k < 17.5 && car > 2.5 && row > 0.5 && row < 1.5);
+    }
+    if (style == NESTIPH) {
+        // Roots feeling their way along, bright at the tip.
+        let k = step_of(away + floor(sin(away * 0.33 + row * 1.7) * 1.4) + row * 5.0, 14.0);
+        return select(select(select(0.0, 1.0, k > 2.5), 2.0, k > 7.5), 3.0, k > 12.0);
+    }
+    if (style == SLAKE) {
+        // Wine poured the length of it, with the light lying along the top.
+        let v = sin(away * 0.30 + 0.7 * sin(away * 0.13));
+        return clamp(floor(1.7 + v * 0.9 + select(0.0, 1.3, row + 0.6 * v < 0.9)), 1.0, 3.0);
+    }
+    if (style == OMETUS) {
+        // Moments: whole pieces of it that jump, and light in the breaks.
+        let slip = floor(hash(vec2<f32>(floor(away / 9.0), floor(faltering(t) * 2.0))) * 3.0);
+        let k = step_of(away + slip * select(-1.0, 1.0, row > 1.0), 9.0);
+        return select(select(1.0, 2.0, k > 4.5 && row < 1.5), select(0.0, 3.0, slip > 0.5), k < 1.0);
     }
     // Slow bubbles.
     let s = plates(vec2<f32>(away * 0.8, row * 1.4 + floor(t * 3.0) * 0.4), 5.0);
