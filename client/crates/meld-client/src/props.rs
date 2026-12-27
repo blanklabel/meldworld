@@ -732,10 +732,12 @@ fn raise(
         let mesh = stock.made.entry(prop.clone()).or_insert_with(|| meshes.add(prop.make().mesh())).clone();
         let settled = prop.settled();
         settled.set(&mut at);
-        commands.entity(e).insert((settled, Mesh3d(mesh), MeshMaterial3d(skin)));
+        // It may be picked up in the frame it is drawn.
+        let mut it = commands.entity(e);
+        it.try_insert((settled, Mesh3d(mesh), MeshMaterial3d(skin)));
         if let Some((at, color, intensity)) = prop.light() {
-            commands.entity(e).with_children(|p| {
-                p.spawn((PointLight { color, intensity, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at)));
+            it.queue_silenced(move |mut it: EntityWorldMut| {
+                it.with_child((PointLight { color, intensity, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at)));
             });
         }
     }

@@ -47,7 +47,7 @@ pub(crate) fn colour_of(id: &str) -> &'static str {
     COLOURS[ordinal(id) % COLOURS.len()]
 }
 
-fn is_him(c: &CombatantView) -> bool {
+pub(crate) fn is_him(c: &CombatantView) -> bool {
     c.statuses.iter().any(|s| s.strip_prefix("boss:") == Some(HIDDEN))
 }
 
@@ -182,7 +182,7 @@ pub(crate) fn wear_his_shape(
             idle.get((t * IDLE_FPS) as usize % idle.len().max(1)).or(Some(&s.art[&shown].still))
         }
     };
-    let Some(image) = image else { return };
+    let image = image.filter(|i| wa.server.is_loaded(*i));
     for (e, actor, mut sprite) in &mut actors {
         if actor.id != him.id {
             continue;
@@ -195,8 +195,9 @@ pub(crate) fn wear_his_shape(
         if step.is_some() && sprite.action.is_some() {
             sprite.action = None;
         }
-        if sprite.frames.idle[0] != *image {
-            sprite.frames.idle = std::array::from_fn(|_| image.clone());
+        let Some(image) = image else { continue };
+        if sprite.frames.clips.get("idle").is_none_or(|c| c[0].first() != Some(image)) {
+            sprite.frames.clips.insert("idle".to_string(), std::array::from_fn(|_| vec![image.clone()]));
         }
     }
 

@@ -27,6 +27,8 @@ pub(crate) struct Route {
     heading: Option<Vec2>,
     /// The floor the slime was met on: its crack leads down, and the one below leads back.
     met_on: Option<u32>,
+    /// Where it was last seen, until the party has looked there.
+    last_seen: Option<Cell>,
 }
 
 fn near(a: Cell, b: Cell, by: i32) -> bool {
@@ -93,7 +95,7 @@ impl Route {
                 EntityKind::Obstacle | EntityKind::Portal => {
                     self.walls.insert(cell);
                 }
-                EntityKind::Stair if *id == way_down => {
+                EntityKind::Stair if *id == way_down && !follow => {
                     stairs.insert(cell);
                 }
                 EntityKind::Stair => {
@@ -118,6 +120,10 @@ impl Route {
                 let next = path(at, open, |c| !near(c, cell, 3))?[0];
                 return Vec2::new(next.0 as f32 + 0.5 - me.x, next.1 as f32 + 0.5 - me.y).try_normalize();
             }
+            self.last_seen = Some(cell);
+        }
+        self.last_seen = self.last_seen.filter(|&c| !near(c, at, 1));
+        if let Some(cell) = self.last_seen {
             stairs = HashSet::from([cell]);
         }
         let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c);
