@@ -284,6 +284,8 @@ enum DbWrite {
     /// The session already decided this is worth writing, so the DB call is a store
     /// rather than a second ruling.
     HuntProgress(String, String, i32, i32),
+    /// SOC-6: renown a player has earned for the guild they are in.
+    Renown(String, i64),
     /// A bounty's mark was felled: (player, bounty id). The reward is still taken at the
     /// board — this only records that the contract is finished.
     BountyFelled(String, String),
@@ -310,7 +312,12 @@ enum DbWrite {
 }
 
 /// Drain the DB-write queue on its own task, serializing writes off the hot path.
-async fn run_db_writer(db: Db, balance: Arc<Balance>, mut rx: mpsc::UnboundedReceiver<DbWrite>) {
+async fn run_db_writer(
+    db: Db,
+    balance: Arc<Balance>,
+    guild_dirty: meld_api::Dirty,
+    mut rx: mpsc::UnboundedReceiver<DbWrite>,
+) {
     let per_fall = balance.loot.durability_loss_per_fall;
     while let Some(job) = rx.recv().await {
         match job {
@@ -489,6 +496,15 @@ async fn run_db_writer(db: Db, balance: Arc<Balance>, mut rx: mpsc::UnboundedRec
                     }
                 }
             }
+            DbWrite::Renown(pid, renown) => {
+                if let Ok(uid) = Uuid::parse_str(&pid) {
+                    match db.earn_renown(uid, renown).await {
+                        Ok(true) => guild_dirty.mark(&uid),
+                        Ok(false) => {}
+                        Err(e) => tracing::error!("guild renown failed for {pid}: {e}"),
+                    }
+                }
+            }
             DbWrite::HuntProgress(pid, key, delta, target) => {
                 if let Ok(uid) = Uuid::parse_str(&pid) {
                     if let Err(e) = db.credit_hunt(uid, &key, delta, target).await {
@@ -536,7 +552,7 @@ pub fn spawn(
 ) -> GameHandle {
     let (tx, rx) = mpsc::channel(1024);
     let (db_tx, db_rx) = mpsc::unbounded_channel::<DbWrite>();
-    tokio::spawn(run_db_writer(db.clone(), balance.clone(), db_rx));
+    tokio::spawn(run_db_writer(db.clone(), balance.clone(), guild_dirty.clone(), db_rx));
     tokio::spawn(async move {
         GameState::new(balance, db, db_tx, worlds, gear_dirty, guild_dirty).run(rx).await;
     });
@@ -7726,6 +7742,12 @@ impl GameState {
         self.dispatch(vec![out_msg(player_id, &msg)]);
     }
 
+    /// What a player has just done, for everything that counts it.
+    fn credit_feat(&mut self, player_id: &str, fact: &HuntFact) {
+        self.credit_hunts(player_id, fact);
+        self.earn_renown(player_id, fact);
+    }
+
     /// AD-4: offer a fact to every posted hunt and credit the ones that want it.
     ///
     /// Decided against the session's in-memory board, like `grant_milestone`: the cap
@@ -7846,7 +7868,7 @@ impl GameState {
                 }
                 WorldEffect::SmithJob(job) => self.open_heat(*job),
                 WorldEffect::SendHome(bank) => self.sent_home.push(*bank),
-                WorldEffect::Hunt { player_id, fact } => self.credit_hunts(&player_id, &fact),
+                WorldEffect::Hunt { player_id, fact } => self.credit_feat(&player_id, &fact),
                 WorldEffect::DelveFloor { player_id, delve, posting, last_floor } => {
                     let _ = self.db_writes.send(DbWrite::DelveFloor(player_id, delve, posting, last_floor));
                 }
@@ -13934,10 +13956,10 @@ impl GameState {
             if walked {
                 self.grant_milestone(&b.player_id, meld_proto::unlocks::Milestone::Extracted);
                 // AD-4: and it is what a "come home from depth" hunt is waiting for.
-                self.credit_hunts(&b.player_id, &HuntFact::Extracted(b.deepest));
+                self.credit_feat(&b.player_id, &HuntFact::Extracted(b.deepest));
             }
             for fact in &b.delve_facts {
-                self.credit_hunts(&b.player_id, fact);
+                self.credit_feat(&b.player_id, fact);
             }
             // Reaching the city burns ephemeral gear even when you WALKED in. It is
             // the strongest gear in the game precisely because it can never be banked

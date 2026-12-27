@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Utc};
 use meld_proto::flags::Flag;
-use meld_proto::guilds::{is_valid_name, is_valid_tag, tidy_name, Act, Joining, Listing, Rank, Right, MOTTO_MAX};
+use meld_proto::guilds::{is_valid_name, is_valid_tag, tidy_name, Act, Joining, Ladder, Listing, Rank, Right, MOTTO_MAX};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -18,6 +18,8 @@ pub struct Member {
     pub username: String,
     pub rank: Rank,
     pub joined_at: DateTime<Utc>,
+    /// Earned for the guild since they joined it.
+    pub renown: i64,
 }
 
 /// Somebody on the way in.
@@ -38,6 +40,7 @@ pub struct Guild {
     pub flag: Flag,
     pub motto: String,
     pub joining: Joining,
+    pub renown: i64,
     pub members: Vec<Member>,
     pub asks: Vec<Ask>,
 }
@@ -73,7 +76,7 @@ impl Guild {
             return no(format!("{} is full.", self.name));
         }
         self.asks.retain(|a| a.player_id != id);
-        self.members.push(Member { player_id: id, username: username.into(), rank: Rank::Recruit, joined_at: now });
+        self.members.push(Member { player_id: id, username: username.into(), rank: Rank::Recruit, joined_at: now, renown: 0 });
         Ok(())
     }
 
@@ -212,7 +215,8 @@ impl Guild {
         Ok(true)
     }
 
-    fn listing(&self) -> Listing {
+    fn listing(&self, ladder: &Ladder) -> Listing {
+        let growth = ladder.at(self.renown);
         Listing {
             id: self.id.to_string(),
             name: self.name.clone(),
@@ -221,6 +225,8 @@ impl Guild {
             motto: self.motto.clone(),
             joining: self.joining,
             members: self.members.len(),
+            max_members: growth.max_members,
+            level: growth.level,
             leader: self.members.iter().find(|m| m.rank == Rank::Leader).map(|m| m.username.clone()).unwrap_or_default(),
         }
     }
@@ -246,6 +252,7 @@ impl Db {
                 founded_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )",
             "ALTER TABLE guilds ADD COLUMN IF NOT EXISTS flag TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE guilds ADD COLUMN IF NOT EXISTS renown BIGINT NOT NULL DEFAULT 0",
             "CREATE UNIQUE INDEX IF NOT EXISTS guilds_name ON guilds (lower(name))",
             "CREATE UNIQUE INDEX IF NOT EXISTS guilds_tag ON guilds (lower(tag))",
             // One guild to a player is this key and nothing else, so two joins at once cannot both land.
@@ -255,6 +262,7 @@ impl Db {
                 rank      TEXT NOT NULL,
                 joined_at TIMESTAMPTZ NOT NULL
             )",
+            "ALTER TABLE guild_members ADD COLUMN IF NOT EXISTS renown BIGINT NOT NULL DEFAULT 0",
             "CREATE INDEX IF NOT EXISTS guild_members_guild ON guild_members (guild_id)",
             "CREATE TABLE IF NOT EXISTS guild_asks (
                 guild_id   UUID NOT NULL REFERENCES guilds(guild_id) ON DELETE CASCADE,
@@ -290,7 +298,14 @@ impl Db {
             flag: Flag::of(new.as_u128()),
             motto: String::new(),
             joining: Joining::default(),
-            members: vec![Member { player_id: id, username: username.into(), rank: Rank::Leader, joined_at: now }],
+            renown: 0,
+            members: vec![Member {
+                player_id: id,
+                username: username.into(),
+                rank: Rank::Leader,
+                joined_at: now,
+                renown: 0,
+            }],
             asks: Vec::new(),
         };
         let poor = || refuse(format!("Founding a guild costs {cost} chits."));
@@ -348,7 +363,13 @@ impl Db {
         Ok(guild)
     }
 
-    pub async fn act_on_guild(&self, by: (Uuid, &str), guild: Uuid, act: &Act, most: usize) -> Result<Acted, DbError> {
+    pub async fn act_on_guild(
+        &self,
+        by: (Uuid, &str),
+        guild: Uuid,
+        act: &Act,
+        ladder: &Ladder,
+    ) -> Result<Acted, DbError> {
         let found = match act {
             Act::Invite { username } => self.player_called(username).await?,
             _ => None,
@@ -360,6 +381,7 @@ impl Db {
                 let mut tx = pool.begin().await?;
                 let mut g = read_guild(&mut tx, guild, true).await?.ok_or_else(gone)?;
                 let was = g.clone();
+                let most = ladder.at(g.renown).max_members;
                 let lives = g.act(by, act, found, most, now).map_err(DbError::Refused)?;
                 if lives {
                     sqlx::query("UPDATE guilds SET motto = $2, joining = $3, flag = $4 WHERE guild_id = $1")
@@ -386,6 +408,7 @@ impl Db {
                 let mut m = m.lock().unwrap();
                 let was = m.guilds.get(&guild).cloned().ok_or_else(gone)?;
                 let mut g = was.clone();
+                let most = ladder.at(g.renown).max_members;
                 let lives = g.act(by, act, found, most, now).map_err(DbError::Refused)?;
                 if !lives && (m.guild_places(guild) > 0 || m.chits.get(&guild).is_some_and(|c| *c > 0)) {
                     return Err(refuse(HOLDS));
@@ -405,6 +428,48 @@ impl Db {
                     m.guilds.remove(&guild);
                 }
                 Ok(acted(was, g, lives))
+            }
+        }
+    }
+
+    /// Add what `player` has earned to the guild they are in. `false` if they are in none.
+    pub async fn earn_renown(&self, player: Uuid, renown: i64) -> Result<bool, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let mut tx = pool.begin().await?;
+                // The guild before the member, as an act on a guild locks them, or the two could deadlock.
+                let guild: Option<Uuid> = sqlx::query_scalar(
+                    "UPDATE guilds SET renown = renown + $2
+                     WHERE guild_id = (SELECT guild_id FROM guild_members WHERE player_id = $1)
+                     RETURNING guild_id",
+                )
+                .bind(player)
+                .bind(renown)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let theirs =
+                    sqlx::query("UPDATE guild_members SET renown = renown + $3 WHERE player_id = $1 AND guild_id = $2")
+                        .bind(player)
+                        .bind(guild)
+                        .bind(renown)
+                        .execute(&mut *tx)
+                        .await?;
+                if theirs.rows_affected() == 0 {
+                    return Ok(false);
+                }
+                tx.commit().await?;
+                Ok(true)
+            }
+            Backend::Mem(m) => {
+                let mut m = m.lock().unwrap();
+                for g in m.guilds.values_mut() {
+                    if let Some(p) = g.members.iter_mut().find(|p| p.player_id == player) {
+                        p.renown += renown;
+                        g.renown += renown;
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
             }
         }
     }
@@ -446,18 +511,18 @@ impl Db {
         }
     }
 
-    /// The registry, the biggest first.
-    pub async fn list_guilds(&self) -> Result<Vec<Listing>, DbError> {
+    /// The registry, the most renowned first.
+    pub async fn list_guilds(&self, ladder: &Ladder) -> Result<Vec<Listing>, DbError> {
         match &self.backend {
             Backend::Pg(pool) => {
                 let rows = sqlx::query(
-                    "SELECT g.guild_id, g.name, g.tag, g.flag, g.motto, g.joining, count(*) AS members,
+                    "SELECT g.guild_id, g.name, g.tag, g.flag, g.motto, g.joining, g.renown, count(*) AS members,
                             max(p.username) FILTER (WHERE m.rank = 'leader') AS leader
                      FROM guilds g
                      JOIN guild_members m USING (guild_id)
                      JOIN players p ON p.player_id = m.player_id
                      GROUP BY g.guild_id
-                     ORDER BY members DESC, lower(g.name)
+                     ORDER BY g.renown DESC, members DESC, lower(g.name)
                      LIMIT $1",
                 )
                 .bind(LISTED as i64)
@@ -465,7 +530,8 @@ impl Db {
                 .await?;
                 Ok(rows
                     .iter()
-                    .map(|r| Listing {
+                    .map(|r| (r, ladder.at(r.get("renown"))))
+                    .map(|(r, growth)| Listing {
                         id: r.get::<Uuid, _>("guild_id").to_string(),
                         name: r.get("name"),
                         tag: r.get("tag"),
@@ -473,15 +539,17 @@ impl Db {
                         motto: r.get("motto"),
                         joining: Joining::from_key(r.get("joining")).unwrap_or_default(),
                         members: r.get::<i64, _>("members") as usize,
+                        max_members: growth.max_members,
+                        level: growth.level,
                         leader: r.get::<Option<String>, _>("leader").unwrap_or_default(),
                     })
                     .collect())
             }
             Backend::Mem(m) => {
-                let mut all: Vec<Listing> = m.lock().unwrap().guilds.values().map(Guild::listing).collect();
-                all.sort_by_key(|l| (std::cmp::Reverse(l.members), l.name.to_lowercase()));
-                all.truncate(LISTED);
-                Ok(all)
+                let m = m.lock().unwrap();
+                let mut all: Vec<&Guild> = m.guilds.values().collect();
+                all.sort_by_key(|g| (std::cmp::Reverse((g.renown, g.members.len())), g.name.to_lowercase()));
+                Ok(all.into_iter().take(LISTED).map(|g| g.listing(ladder)).collect())
             }
         }
     }
@@ -530,13 +598,13 @@ fn acted(was: Guild, g: Guild, lives: bool) -> Acted {
 
 pub(super) async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Option<Guild>, DbError> {
     let q = if lock {
-        "SELECT name, tag, flag, motto, joining FROM guilds WHERE guild_id = $1 FOR UPDATE"
+        "SELECT name, tag, flag, motto, joining, renown FROM guilds WHERE guild_id = $1 FOR UPDATE"
     } else {
-        "SELECT name, tag, flag, motto, joining FROM guilds WHERE guild_id = $1"
+        "SELECT name, tag, flag, motto, joining, renown FROM guilds WHERE guild_id = $1"
     };
     let Some(row) = sqlx::query(q).bind(id).fetch_optional(&mut *db).await? else { return Ok(None) };
     let members = sqlx::query(
-        "SELECT m.player_id, p.username, m.rank, m.joined_at FROM guild_members m
+        "SELECT m.player_id, p.username, m.rank, m.joined_at, m.renown FROM guild_members m
          JOIN players p USING (player_id) WHERE m.guild_id = $1 ORDER BY m.joined_at, p.username",
     )
     .bind(id)
@@ -556,6 +624,7 @@ pub(super) async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> R
         flag: kept_flag(id, row.get("flag")),
         motto: row.get("motto"),
         joining: Joining::from_key(row.get("joining")).unwrap_or_default(),
+        renown: row.get("renown"),
         members: members
             .iter()
             .map(|r| Member {
@@ -563,6 +632,7 @@ pub(super) async fn read_guild(db: &mut PgConnection, id: Uuid, lock: bool) -> R
                 username: r.get("username"),
                 rank: Rank::from_key(r.get("rank")).unwrap_or(Rank::Recruit),
                 joined_at: r.get("joined_at"),
+                renown: r.get("renown"),
             })
             .collect(),
         asks: asks
@@ -628,7 +698,7 @@ async fn forget_asks(db: &mut PgConnection, player: Uuid, but: Option<Uuid>) -> 
 mod tests {
     use super::*;
 
-    const MOST: usize = 3;
+    const LADDER: Ladder = Ladder { step: 9, top: 2, members: 3, members_per_level: 1, places: 3, places_per_level: 1 };
 
     struct Town {
         db: Db,
@@ -655,7 +725,7 @@ mod tests {
         }
 
         async fn does(&self, name: &str, guild: Uuid, act: Act) -> Result<Acted, String> {
-            self.db.act_on_guild(self.by(name), guild, &act, MOST).await.map_err(why)
+            self.db.act_on_guild(self.by(name), guild, &act, &LADDER).await.map_err(why)
         }
 
         async fn ranks(&self, guild: Uuid) -> Vec<(String, Rank)> {
@@ -681,10 +751,10 @@ mod tests {
         let purse = t.db.get_vault(t.by("anna").0).await.unwrap().0;
         let dear = t.db.found_guild(t.by("anna"), "Ash", "ASH", purse + 1).await.map_err(why);
         assert!(dear.unwrap_err().contains("costs"));
-        assert!(t.db.list_guilds().await.unwrap().is_empty());
+        assert!(t.db.list_guilds(&LADDER).await.unwrap().is_empty());
         t.db.found_guild(t.by("anna"), " The  Ash ", "ASH", purse).await.unwrap();
         assert_eq!(t.db.get_vault(t.by("anna").0).await.unwrap().0, 0);
-        assert_eq!(t.db.list_guilds().await.unwrap()[0].name, "The Ash");
+        assert_eq!(t.db.list_guilds(&LADDER).await.unwrap()[0].name, "The Ash");
         assert!(t.found("bert", "the ash", "B1").await.unwrap_err().contains("called"));
         assert!(t.found("bert", "Birch", "ash").await.unwrap_err().contains("tag"));
         assert_eq!(t.found("anna", "Second", "SEC").await.unwrap_err(), TAKEN);

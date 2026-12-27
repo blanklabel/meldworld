@@ -5,7 +5,7 @@
 //! cannot find it. In memory the guild is the owner.
 
 use chrono::{DateTime, Utc};
-use meld_proto::guilds::{Entry, Goods, Move, Rank, Right, Share, Way, LEDGER_PAGE};
+use meld_proto::guilds::{Entry, Goods, Ladder, Move, Rank, Right, Share, Way, LEDGER_PAGE};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -14,11 +14,12 @@ use super::{row_to_gear, Backend, Db, DbError, GearRow, Mem};
 
 /// How much a guild may hold, and what each rank may take from it in a day.
 pub struct Limits<'a> {
-    pub places: usize,
+    pub ladder: Ladder,
     pub share: &'a (dyn Fn(Rank) -> Option<Share> + Sync),
 }
 
 pub struct Held {
+    pub places: usize,
     pub chits: i64,
     pub items: Vec<(String, i32)>,
     pub gear: Vec<GearRow>,
@@ -216,7 +217,7 @@ impl Db {
                     }
                 };
                 let (chits, places) = weight(&mut tx, guild).await?;
-                if put && places > limits.places as i64 {
+                if put && places > limits.ladder.at(g.renown).places as i64 {
                     return Err(refuse(FULL));
                 }
                 let e = entry(kind, name, amount, chits);
@@ -246,7 +247,7 @@ impl Db {
                 may(rank, what, left((limits.share)(rank), m.guild_used(guild, me, dawn(now))))?;
                 let (from, to) = if put { (me, guild) } else { (guild, me) };
                 let short = || refuse(if put { TOO_FEW } else { NOT_THERE });
-                let room = !put || m.guild_places(guild) < limits.places;
+                let room = !put || m.guild_places(guild) < limits.ladder.at(g.renown).places;
                 let (kind, name, amount) = match &what.goods {
                     Goods::Chits { amount } => {
                         let purse = m.chits.entry(from).or_insert(0);
@@ -319,7 +320,7 @@ impl Db {
                 (chits, items, self.get_gear(guild).await?, used)
             }
         };
-        Ok(Held { chits, items, gear, left: left((limits.share)(rank), used) })
+        Ok(Held { places: limits.ladder.at(g.renown).places, chits, items, gear, left: left((limits.share)(rank), used) })
     }
 
     /// A page of a guild's ledger, newest first: the lines older than `before`.

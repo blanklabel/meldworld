@@ -3,7 +3,7 @@
 
 use meld_db::guild_stores::{Held, Limits};
 use meld_db::{Db, DbError, LootedGear};
-use meld_proto::guilds::{Act, Goods, Joining, Move, Rank, Share, Way};
+use meld_proto::guilds::{Act, Goods, Joining, Ladder, Move, Rank, Share, Way};
 use meld_proto::Insurance;
 use uuid::Uuid;
 
@@ -16,7 +16,8 @@ fn share(rank: Rank) -> Option<Share> {
     }
 }
 
-const LIMITS: Limits = Limits { places: 3, share: &share };
+const LADDER: Ladder = Ladder { step: 100, top: 3, members: 2, members_per_level: 1, places: 3, places_per_level: 1 };
+const LIMITS: Limits = Limits { ladder: LADDER, share: &share };
 
 struct Story {
     db: Db,
@@ -91,7 +92,7 @@ impl Story {
     }
 
     async fn act(&self, who: usize, act: Act) {
-        self.db.act_on_guild((self.who[who].0, &self.who[who].1), self.guild, &act, 9).await.unwrap();
+        self.db.act_on_guild((self.who[who].0, &self.who[who].1), self.guild, &act, &LADDER).await.unwrap();
     }
 
     async fn rank(&self, who: usize, rank: Rank) {
@@ -147,6 +148,7 @@ in_both! {
     gear_changes_hands_whole
     some_gear_stays_with_its_owner
     storage_is_only_so_big
+    what_members_earn_makes_room
     a_guild_that_holds_something_cannot_end
     the_ledger_reads_back_in_pages
     two_hands_cannot_take_the_same_thing
@@ -249,7 +251,7 @@ async fn storage_is_only_so_big(s: Story) {
 }
 
 async fn a_guild_that_holds_something_cannot_end(s: Story) {
-    let end = || s.db.act_on_guild((s.who[ANNA].0, &s.who[ANNA].1), s.guild, &Act::Disband, 9);
+    let end = || s.db.act_on_guild((s.who[ANNA].0, &s.who[ANNA].1), s.guild, &Act::Disband, &LADDER);
     for goods in [chits(1), wood(1)] {
         s.moves(ANNA, Way::Put, goods.clone()).await.unwrap();
         assert!(why(end().await).contains("Empty"));
@@ -257,6 +259,30 @@ async fn a_guild_that_holds_something_cannot_end(s: Story) {
     }
     assert!(end().await.unwrap().guild.is_none());
     assert!(why(s.moves(ANNA, Way::Put, chits(1)).await).contains("no more"));
+}
+
+async fn what_members_earn_makes_room(s: Story) {
+    let join = || s.db.act_on_guild((s.who[CLEO].0, &s.who[CLEO].1), s.guild, &Act::Join, &LADDER);
+    assert!(why(join().await).contains("full"));
+    assert_eq!(s.held().await.places, 3);
+    assert!(!s.db.earn_renown(s.who[CLEO].0, 500).await.unwrap(), "earned for a guild they are not in");
+
+    let (a, b) = tokio::join!(s.db.earn_renown(s.who[ANNA].0, 60), s.db.earn_renown(s.who[BERT].0, 40));
+    assert!(a.unwrap() && b.unwrap());
+    let earned = |g: &meld_db::guilds::Guild| g.members.iter().map(|m| m.renown).collect::<Vec<_>>();
+    let g = s.db.guild(s.guild).await.unwrap().unwrap();
+    assert_eq!((g.renown, earned(&g)), (100, vec![60, 40]));
+    assert_eq!(s.held().await.places, 4);
+    let all = s.db.list_guilds(&LADDER).await.unwrap();
+    let ours = all.iter().find(|l| l.id == s.guild.to_string()).unwrap();
+    assert_eq!((ours.level, ours.max_members), (2, 3));
+
+    join().await.unwrap();
+    s.act(BERT, Act::Leave).await;
+    s.act(BERT, Act::Join).await;
+    let g = s.db.guild(s.guild).await.unwrap().unwrap();
+    assert_eq!(g.renown, 100, "what a member earned stays when they go");
+    assert_eq!(earned(&g), [60, 0, 0]);
 }
 
 async fn the_ledger_reads_back_in_pages(s: Story) {

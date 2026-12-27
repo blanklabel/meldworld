@@ -17,8 +17,17 @@ max_blocked = 200                # names one account may block
 
 [guild]                          # SOC-2
 founding_cost = 5000             # chits, from the founder's Vault
-max_members = 50                 # and as many again on the way in
-storage_places = 100             # a kind of item is one, a piece of gear is one
+max_members = 20                 # at level 1, and as many again on the way in
+members_per_level = 5
+storage_places = 50              # at level 1; a kind of item is one, a piece of gear is one
+places_per_level = 10
+# SOC-6: a guild's level comes from renown its members earn. Level n to n+1 takes n x level_step.
+level_step = 250                 # [TUNABLE]
+max_level = 10
+renown_per_floor = 2             # a delve floor beaten, x how deep it is
+renown_home_per_floor = 3        # home from a delve, x the deepest floor beaten
+renown_boss = 10                 # a boss beaten, wherever it stood
+renown_home_per_100m = 5         # home from the Shifting Lands, for each 100 m reached
 # What a rank may take out in a day (UTC). The leader has no limit, a recruit takes nothing.
 officer_chits_per_day = 10000
 officer_items_per_day = 50

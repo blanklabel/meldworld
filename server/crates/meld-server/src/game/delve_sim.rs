@@ -1709,7 +1709,7 @@ async fn sample(cell: &Cell, balance: &Arc<Balance>, arena: &Arena, n: usize) ->
                     let _ = sim.w.db_writes.send(DbWrite::BurnEphemeral(PID.into()));
                 }
                 drop(sim);
-                run_db_writer(account.db.clone(), balance.clone(), readdress(rx, account.uid)).await;
+                run_db_writer(account.db.clone(), balance.clone(), meld_api::Dirty::new(), readdress(rx, account.uid)).await;
             }
             out
         }

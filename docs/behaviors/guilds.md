@@ -16,7 +16,7 @@ It gives no advantage in a fight.
   - *By invitation* only.
 
   An invitation works in all three and is answered by whoever got it, online or not. Everybody joins
-  as a recruit. A guild holds `[guild] max_members`.
+  as a recruit. How many a guild holds depends on its level.
 - **Ranks**, each able to do what the ones after it can:
 
   | Rank | May |
@@ -45,6 +45,23 @@ Charterhouse whenever they like.
   their names on a run.
 - The lists may grow at their ends. They are never put in another order, or flags would change.
 
+## Levels
+
+A guild has a level (`SOC-6`), raised by the renown its members earn on runs. A higher level gives
+room, and nothing that helps in a fight.
+
+- **What earns renown** (`[guild] renown_*`): beating a delve floor, more the deeper it is; getting
+  home from a delve, for the deepest floor beaten; beating a boss; and getting home from the Shifting
+  Lands, for each 100 m reached. Members who do it together each earn it.
+- **It counts at once** and stays, whatever becomes of the run. Only getting home needs getting home.
+- **Going from level `n` to the next takes `n` x `level_step`**, up to `max_level`.
+- **Each level gives room** for `members_per_level` more members and `places_per_level` more things in
+  storage.
+- **The guild's page shows what each member has earned it.** Somebody who leaves takes nothing away
+  from the guild, and starts from nothing if they come back.
+- **Members online are told** when the guild goes up a level. All guilds are listed with the most
+  renowned first.
+
 ## Storage
 
 A guild owns chits, items and gear together, kept in the Charterhouse.
@@ -55,7 +72,7 @@ A guild owns chits, items and gear together, kept in the Charterhouse.
   chits and so many things a day (`[guild] officer_*_per_day`, `member_*_per_day`; a day turns at
   midnight UTC); a leader has no limit. A piece of gear counts as one thing. Putting something back
   does not buy more, and nor does leaving and joining again.
-- **There is room for `[guild] storage_places`**: each kind of item takes one place however many
+- **There is room for `[guild] storage_places`**, and more with each level: each kind of item takes one place however many
   there are, and each piece of gear takes one. Chits take none.
 - **Gear changes hands whole**, with its wear, and stays for the class it was made for. A piece a
   hero wears must come off first. Starting gear and ephemeral gear cannot be given.
@@ -63,5 +80,3 @@ A guild owns chits, items and gear together, kept in the Charterhouse.
   ever changed.
 - **A guild that holds anything cannot end**, whether by its leader ending it or its last member
   leaving.
-
-Still to come: what a guild earns.

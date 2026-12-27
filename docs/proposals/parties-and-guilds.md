@@ -7,7 +7,8 @@
 > (`SOC-2`, [`behaviors/guilds.md`](../behaviors/guilds.md)), over HTTP and with four fixed ranks.
 > The guild vault and its log (B.5, B.6) are built there too, with one `POST` for both ways.
 > Flags (Part D) are built too: they travel as six letters, so nothing is fetched by a flag's id.
-> Levels and raid groups are still PROPOSED.** This is the design doc the
+> Levels (B.7) are built as `SOC-6`: ten of them, giving members and storage and no flag choices.
+> Raid groups, guild bounties and the guild line on the Vanguard board are still PROPOSED.** This is the design doc the
 > ROADMAP epic **SOC** (`SOC-1` co-op groups, `SOC-2` guilds) and **MON-2** point
 > at but defer. It graduates the two unchecked roadmap items into a full spec:
 > data models, HTTP + realtime surface, balance tunables, a phased build plan, and
