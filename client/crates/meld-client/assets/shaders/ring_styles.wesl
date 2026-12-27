@@ -9,6 +9,9 @@ const OVERGROWN_RUIN: i32 = 2;
 const BURIED_TOMB: i32 = 3;
 const ICE_CAVE: i32 = 4;
 const LAVA_CAVE: i32 = 5;
+const SWAMP: i32 = 6;
+const HOLLOW_TREE: i32 = 7;
+const BONE_HIVE: i32 = 8;
 
 struct Made {
     // The wheel's edge: in shadow, in light, and round the wedge that is lit.
@@ -36,6 +39,18 @@ fn made(style: i32) -> Made {
     if (style == ICE_CAVE) {
         return Made(vec3<f32>(0.120, 0.230, 0.350), vec3<f32>(0.440, 0.640, 0.780), vec3<f32>(1.050, 1.200, 1.300),
             vec3<f32>(0.560, 0.680, 0.760), vec3<f32>(0.090, 0.150, 0.270));
+    }
+    if (style == SWAMP) {
+        return Made(vec3<f32>(0.085, 0.090, 0.020), vec3<f32>(0.330, 0.340, 0.070), vec3<f32>(1.050, 1.150, 0.340),
+            vec3<f32>(0.250, 0.200, 0.090), vec3<f32>(0.085, 0.078, 0.042));
+    }
+    if (style == HOLLOW_TREE) {
+        return Made(vec3<f32>(0.150, 0.050, 0.014), vec3<f32>(0.620, 0.240, 0.026), vec3<f32>(1.500, 0.880, 0.180),
+            vec3<f32>(0.280, 0.120, 0.050), vec3<f32>(0.120, 0.058, 0.034));
+    }
+    if (style == BONE_HIVE) {
+        return Made(vec3<f32>(0.150, 0.090, 0.130), vec3<f32>(0.560, 0.430, 0.300), vec3<f32>(1.350, 1.200, 0.880),
+            vec3<f32>(0.720, 0.590, 0.420), vec3<f32>(0.105, 0.050, 0.120));
     }
     return Made(vec3<f32>(0.160, 0.032, 0.012), vec3<f32>(0.820, 0.135, 0.014), vec3<f32>(1.600, 0.720, 0.140),
         vec3<f32>(0.170, 0.125, 0.145), vec3<f32>(0.120, 0.065, 0.065));
@@ -164,6 +179,77 @@ fn cooled_crust(p: vec2<f32>, t: f32) -> vec3<f32> {
     return select(c, c * 1.7, s.y < 2.2);
 }
 
+// Black water with pads lying on it, and lights that come and go over the peat.
+fn still_water(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let cell = floor(p / 13.0);
+    let at = p - cell * 13.0 - 6.0 + vec2<f32>(hash(cell) * 4.0 - 2.0, hash(cell + 7.7) * 4.0 - 2.0);
+    let wide = 2.6 + 2.2 * hash(cell + 3.1);
+    let far = length(at);
+    let notch = at.x > 0.0 && abs(at.y - at.x * (hash(cell + 9.0) - 0.5)) < 0.8;
+    if (hash(cell + 1.7) > 0.22 && far < wide && !notch) {
+        let c = vec3<f32>(0.150, 0.190, 0.034) * (0.85 + 0.20 * floor(hash(p) * 2.0));
+        return select(c, c * 1.8, far > wide - 1.0 && at.x + at.y < 0.0);
+    }
+    let light = hash(p + 11.0);
+    if (light > 0.986 && fract(light * 77.0 + t * 0.22) < 0.35) {
+        return vec3<f32>(0.780, 0.900, 0.240);
+    }
+    let c = vec3<f32>(0.026, 0.024, 0.013) * (0.90 + 0.20 * floor(hash(p) * 2.0));
+    let ripple = sin(p.y * 0.9 + 1.6 * sin(p.x * 0.13 + floor(t * 5.0) * 0.10));
+    return select(c, c * 1.9 + vec3<f32>(0.004, 0.010, 0.004), ripple > 0.90);
+}
+
+// A trunk cut across: its years, the cracks that ran out as it dried, and amber still creeping
+// along them.
+fn cut_trunk(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let crack_at = floor(p.x / 27.0);
+    let off = p.x - crack_at * 27.0 - floor(sin(p.y * 0.5 + crack_at) * 1.5) - 6.0;
+    let deep = 10.0 + 16.0 * hash(vec2<f32>(crack_at, 2.0));
+    if (abs(off) < 0.6 && p.y < deep) {
+        let creep = step_of(p.y - floor(t * 2.0) + crack_at * 9.0, 14.0);
+        return select(vec3<f32>(0.018, 0.007, 0.004), vec3<f32>(1.150, 0.520, 0.060), creep < 4.0);
+    }
+    let year = floor(p.y + 1.6 * sin(p.x * 0.07) + 0.8 * sin(p.x * 0.19 + 2.0));
+    let k = step_of(year, 4.0);
+    let tone = 0.80 + 0.34 * hash(vec2<f32>(floor(year / 4.0), 6.0));
+    let c = vec3<f32>(0.125, 0.052, 0.022) * tone * (0.94 + 0.12 * floor(hash(p) * 2.0));
+    return select(select(c, c * 1.45, k > 2.5), c * 0.40, k < 0.5);
+}
+
+// Cells, some of them full, and the light in those rising and falling together.
+fn comb(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let size = vec2<f32>(9.0, 7.8);
+    var best = 99.0;
+    var next = 99.0;
+    var id = 0.0;
+    let row = floor(p.y / size.y);
+    for (var j = -1; j <= 1; j = j + 1) {
+        let r = row + f32(j);
+        let shift = select(0.0, 0.5, step_of(r, 2.0) > 0.5);
+        let col = floor(p.x / size.x - shift);
+        for (var i = 0; i <= 1; i = i + 1) {
+            let c = vec2<f32>(col + f32(i), r);
+            let d = length((c + vec2<f32>(shift, 0.0)) * size - p);
+            if (d < best) {
+                next = best;
+                best = d;
+                id = hash(c + 4.4);
+            } else if (d < next) {
+                next = d;
+            }
+        }
+    }
+    let wall = next - best;
+    if (wall < 1.3) {
+        return vec3<f32>(0.150, 0.080, 0.175);
+    }
+    if (id > 0.72) {
+        let glow = 0.70 + 0.30 * sin(floor(t * 5.0) * 0.32 + id * 40.0);
+        return select(vec3<f32>(0.620, 0.230, 0.022), vec3<f32>(1.050, 0.520, 0.080), best < 1.9) * glow;
+    }
+    return vec3<f32>(0.034, 0.014, 0.044) * select(1.5, 0.75, wall > 3.0);
+}
+
 // The board of a wedge. `turn` times a radius is texels round the wheel, `row` texels out from
 // `inner`, its near wall.
 fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
@@ -174,6 +260,9 @@ fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
     if (style == OVERGROWN_RUIN) { return mossy_stone(p); }
     if (style == BURIED_TOMB) { return carved_stone(p, t); }
     if (style == ICE_CAVE) { return clear_ice(p, t); }
+    if (style == SWAMP) { return still_water(p, t); }
+    if (style == HOLLOW_TREE) { return cut_trunk(p, t); }
+    if (style == BONE_HIVE) { return comb(p, t); }
     return cooled_crust(p, t);
 }
 
@@ -227,6 +316,40 @@ fn over_pool(style: i32, col: f32, row: f32, t: f32) -> f32 {
         let shine = select(0.0, 1.2, fract(hash(vec2<f32>(which, 2.0)) + floor(t * 5.0) * 0.03) < 0.05);
         return select((hash(vec2<f32>(which, 7.0)) - 0.62) * 2.8, 1.5, edge) + shine;
     }
+    if (style == SWAMP) {
+        // Pads lying on it, and bubbles that come up between them.
+        let pad = floor(col / 13.0);
+        let k = col - pad * 13.0 - 5.0 - floor(hash(vec2<f32>(pad, 3.0)) * 3.0);
+        let far = length(vec2<f32>(k * 0.62, row - 2.0));
+        if (far < 2.3) {
+            return select(select(1.3, -1.8, far > 1.55), -1.8, k > 0.5 && abs(row - 2.0) < 0.5);
+        }
+        let up = hash(vec2<f32>(col, floor(t * 0.7 + hash(vec2<f32>(col, 1.0)))));
+        return select(-0.3, 1.8, up > 0.93 && abs(row - 4.0 + floor(fract(t * 0.7 + hash(vec2<f32>(col, 1.0))) * 5.0)) < 0.5);
+    }
+    if (style == HOLLOW_TREE) {
+        // Grain running round, parting at a knot.
+        let along = step_of(col, 26.0) - 13.0;
+        let knot = length(vec2<f32>(along * 0.55, row - 2.0));
+        if (knot < 2.2) {
+            return select(select(1.2, -1.8, knot > 0.9), -0.4, knot > 1.7);
+        }
+        let wave = floor(row + 1.1 * sin(col * 0.24) + 6.5);
+        let sheen = select(0.0, 1.0, fract(col / 156.0 + floor(t * 6.0) * 0.015) < 0.08);
+        return select(0.5, -1.7, step_of(wave, 3.0) < 0.5) + sheen;
+    }
+    if (style == BONE_HIVE) {
+        // Two rows of cells, and a light that is passed from one to the next.
+        let low = row > 2.5;
+        let k = step_of(col + select(0.0, 5.0, low), 10.0);
+        let dip = select(0.0, 1.0, k > 2.5 && k < 7.5);
+        if (k < 0.5 || abs(row - 1.0 - select(2.0 - dip, 1.0 + dip, low)) < 0.5) {
+            return -2.0;
+        }
+        let which = floor((col + select(0.0, 5.0, low)) / 10.0);
+        let passed = fract(which * 0.0625 - floor(t * 6.0) * 0.03 + select(0.0, 0.5, low));
+        return select(0.2, 1.6, passed < 0.13);
+    }
     // Plates of crust riding on it, bright where they part.
     let s = plates(vec2<f32>(col + floor(row * 0.5), row * 1.3), 6.5);
     return select(-1.5 + 0.6 * floor(s.x * 2.0), 1.6 + 0.5 * sin(t * 2.0 + col * 0.2), s.y < 0.9);
@@ -249,6 +372,18 @@ fn lip(style: i32, col: f32) -> f32 {
         let k = step_of(col, 4.0);
         return select(select(0.0, 1.4, k < 1.5), -1.0, k > 2.5);
     }
+    if (style == SWAMP) {
+        // Rope.
+        let k = step_of(col, 5.0);
+        return select(select(-0.4, 1.3, k > 0.5 && k < 2.5), -1.8, k < 0.5);
+    }
+    if (style == HOLLOW_TREE) {
+        return (hash(vec2<f32>(floor(col / 2.0), 8.0)) - 0.5) * 2.4;
+    }
+    if (style == BONE_HIVE) {
+        let k = step_of(col, 7.0);
+        return select(select(0.0, 1.0, k > 1.5 && k < 4.5), -1.7, k < 0.5);
+    }
     return select(0.0, -1.6, step_of(col, 12.0) < 0.5);
 }
 
@@ -258,6 +393,9 @@ fn overhangs(style: i32, col: f32) -> bool {
     if (style == BURIED_TOMB) { return step_of(col, 12.0) > 0.5; }
     if (style == ICE_CAVE) { return step_of(col, 5.0) < 1.5 || step_of(col, 13.0) < 3.5; }
     if (style == LAVA_CAVE) { return abs(step_of(col, 12.0) - 6.0) < 2.5; }
+    if (style == SWAMP) { return step_of(col, 17.0) < 5.5; }
+    if (style == HOLLOW_TREE) { return step_of(col, 13.0) < 6.5; }
+    if (style == BONE_HIVE) { return step_of(col, 7.0) > 0.5 && step_of(col, 7.0) < 4.5; }
     return false;
 }
 
@@ -285,6 +423,22 @@ fn inlay(style: i32, col: f32, t: f32) -> vec4<f32> {
         let heat = 0.75 + 0.35 * sin(floor(t * 6.0) * 0.5 + col * 0.9);
         return vec4<f32>(vec3<f32>(1.350, 0.360, 0.040) * heat, 1.0);
     }
+    if (style == SWAMP) {
+        // Toadstools, breathing.
+        let k = step_of(col, 17.0);
+        if (k < 5.5) {
+            let breath = 0.80 + 0.25 * sin(floor(t * 5.0) * 0.35 + floor(col / 17.0) * 1.9);
+            return vec4<f32>(select(vec3<f32>(0.170, 0.160, 0.030), vec3<f32>(1.000, 1.020, 0.420) * breath, abs(k - 2.5) < 2.0), 1.0);
+        }
+    }
+    if (style == HOLLOW_TREE) {
+        // Amber, lit from behind.
+        let k = step_of(col, 13.0);
+        if (k < 6.5) {
+            let c = select(vec3<f32>(0.950, 0.400, 0.030), vec3<f32>(1.350, 0.950, 0.340), k > 0.5 && k < 2.5);
+            return vec4<f32>(select(c, vec3<f32>(0.330, 0.110, 0.012), k > 5.5), 1.0);
+        }
+    }
     return vec4<f32>(0.0);
 }
 
@@ -309,6 +463,19 @@ fn unit(style: i32, end: f32, row: f32, col: f32, t: f32) -> vec2<f32> {
     if (style == ICE_CAVE) {
         // A crystal, split along its slope into light and dark.
         return vec2<f32>(select(0.0, 2.2, step_of(col + row * 2.0, 6.0) < 2.5), select(0.0, 1.0, end < 1.75 && row > 2.5));
+    }
+    if (style == SWAMP) {
+        // A bubble: bright round the edge, with a glint.
+        return vec2<f32>(select(-0.7, 1.0, outside || end < 1.75) + select(0.0, 2.4, end > 1.75 && end < 3.0 && row < 2.5), select(0.0, 1.0, end < 1.75 && outside));
+    }
+    if (style == HOLLOW_TREE) {
+        // A drop, with light lying along its upper side.
+        return vec2<f32>(select(-0.5, 1.9, row < 1.5 && end > 2.75), select(0.0, 1.0, end < 1.75 && outside));
+    }
+    if (style == BONE_HIVE) {
+        // A grub: ringed, and working its way along.
+        let k = step_of(col + floor(t * 3.0), 4.0);
+        return vec2<f32>(select(0.9, -1.4, k < 0.5) + select(0.0, 0.9, row < 1.5), select(0.0, 1.0, end < 1.75 && outside));
     }
     // A coal: crusted over, bright down the middle, breathing.
     return vec2<f32>(select(1.6 + 0.7 * sin(t * 2.4 + col * 0.3), -0.7, outside || end < 1.75), 0.0);
@@ -336,6 +503,21 @@ fn burn(style: i32, away: f32, row: f32, t: f32) -> f32 {
         // Splinters that catch the light in turn.
         let shard = floor((away + row * 1.5) / 3.0);
         return floor(hash(vec2<f32>(shard, floor(row * 0.6))) * 2.2) + select(0.0, 1.0, step_of(away + row * 1.5, 3.0) < 1.0);
+    }
+    if (style == SWAMP) {
+        // Marsh gas: long low flames that lean the way it runs.
+        let v = sin(away * 0.42 + row * 0.9) + sin(away * 0.19 - row * 0.6 + floor(t * 4.0) * 0.25);
+        return clamp(floor(1.6 + v * 1.1), 0.0, 3.0);
+    }
+    if (style == HOLLOW_TREE) {
+        // Sap in long drops, each bright at its head.
+        let k = step_of(away + abs(row - 1.0) * 3.0, 12.0);
+        return select(select(select(0.0, 1.0, k > 1.5), 2.0, k > 5.5), 3.0, k > 9.5);
+    }
+    if (style == BONE_HIVE) {
+        // A swarm, every one of them on its own line.
+        let k = step_of(away + floor(hash(vec2<f32>(row, 3.0)) * 9.0), 9.0);
+        return select(select(1.0, 0.0, k > 6.5), 3.0, k > 7.5);
     }
     // Slow bubbles.
     let s = plates(vec2<f32>(away * 0.8, row * 1.4 + floor(t * 3.0) * 0.4), 5.0);

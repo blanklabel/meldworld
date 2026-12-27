@@ -324,6 +324,36 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  on under Look in the menu.",
         requires: None,
     },
+    UnlockDef {
+        key: "style_swamp",
+        name: "Sunken Mire look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeatenIn { look: "swamp" },
+        trigger_text: "Beat a boss on a Sunken Mire floor.",
+        banner: "Peat, rope and glowing toadstools for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_hollow_tree",
+        name: "Hollow Tree look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeatenIn { look: "hollow_tree" },
+        trigger_text: "Beat a boss on a Hollow Tree floor.",
+        banner: "Old bark and warm amber for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "style_bone_hive",
+        name: "Bone Hive look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeatenIn { look: "bone_hive" },
+        trigger_text: "Beat a boss on a Bone Hive floor.",
+        banner: "Purple comb, bone and honey for your menus, wheel, rings and icons. Put it on \
+                 under Look in the menu.",
+        requires: None,
+    },
 ];
 
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
