@@ -1056,7 +1056,10 @@ pub(crate) fn highlight_focus(battle: &BattleData, menu: &BattleMenu, target: &B
     // while only creatures had an orb and became a bug the moment heroes got one: aiming a
     // heal put the cursor on an ally and then refused to mark it, so the mender's half of the
     // menu had a picker with nothing lit in it. The picker's rows already carry the side.
-    let living = |id: &str| battle.combatants.iter().any(|c| c.id == id && c.hp > 0);
+    let living = |id: &str| {
+        let raising = menu.level == MenuLevel::Target && menu.pending.as_ref().is_some_and(|(_, k)| raises(*k));
+        battle.combatants.iter().any(|c| c.id == id && (c.hp > 0 || raising && is_fallen(c)))
+    };
     let id = if menu.level == MenuLevel::Target {
         menu.rows.get(menu.cursor).map(|(_, v)| v.clone())
     } else {
@@ -1874,7 +1877,7 @@ pub(crate) fn begin_order(
     match order_side(kind) {
         None => queue_order(battle, hero, kind, None, menu, tutorial_run),
         Some(side) => {
-            let targets = targets_for(battle, hero, side);
+            let targets = aimable(battle, hero, kind, side);
             match targets.len() {
                 0 => reset_menu(menu), // nothing valid to hit — abandon the choice
                 1 => queue_order(battle, hero, kind, Some(targets[0].1.clone()), menu, tutorial_run),
@@ -1890,6 +1893,46 @@ pub(crate) fn begin_order(
             }
         }
     }
+}
+
+/// Whether `kind` brings somebody back up, so the fallen are who it is for.
+fn raises(kind: QueuedKind) -> bool {
+    match kind {
+        QueuedKind::Item(k) => crate::item_effect(k) == Some(meld_proto::consumables::ConsumableEffect::Revive),
+        QueuedKind::Skill(k) => k == "revitalize",
+        _ => false,
+    }
+}
+
+fn is_fallen(c: &CombatantView) -> bool {
+    c.is_player && c.hp <= 0 && !is_fading(c)
+}
+
+/// Who `kind` can be aimed at. The fallen come first for what raises them, and a revive
+/// that does nothing else is for nobody else.
+pub(crate) fn aimable(battle: &BattleData, hero: &str, kind: QueuedKind, side: Side) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = battle
+        .combatants
+        .iter()
+        .filter(|c| raises(kind) && is_fallen(c))
+        .map(|c| (format!("{}  fallen", battle.hero_label(&c.id)), c.id.clone()))
+        .collect();
+    if !(raises(kind) && matches!(kind, QueuedKind::Item(_))) {
+        rows.extend(targets_for(battle, hero, side));
+    }
+    rows
+}
+
+/// Grey out a revive while nobody has fallen: the server would only refuse it.
+pub(crate) fn grey_idle(battle: &BattleData, mut rows: Vec<MenuEntry>) -> Vec<MenuEntry> {
+    if !battle.combatants.iter().any(is_fallen) {
+        for row in &mut rows {
+            if matches!(row.action, EntryAction::Item(k) if raises(QueuedKind::Item(k))) {
+                row.enabled = false;
+            }
+        }
+    }
+    rows
 }
 
 /// An enemy's order may also be aimed at an ally a boss's song has taken, since a friend's blow
@@ -1933,6 +1976,11 @@ pub(crate) fn valid_targets(battle: &BattleData, side: Side) -> Vec<(String, Str
 /// that died before firing): first living enemy for offensive orders, most-wounded
 /// living ally for supportive ones. `None` when nothing valid remains.
 pub(crate) fn default_target(battle: &BattleData, kind: QueuedKind) -> Option<String> {
+    if raises(kind) {
+        if let Some(c) = battle.combatants.iter().find(|c| is_fallen(c)) {
+            return Some(c.id.clone());
+        }
+    }
     match order_side(kind) {
         Some(Side::Enemy) => battle
             .combatants
@@ -2198,10 +2246,26 @@ fn command_for_order(
 
 /// Keep `active` on a live, controllable hero and auto-focus the ready one: re-pick
 /// whenever the active hero is gone or already has a queued order, so focus follows
-/// the ATB. Frozen while the Target picker is open (the pending actor owns the turn).
+/// the ATB. Frozen while the Target picker is open (the pending actor owns the turn),
+/// but for who there is to pick.
 pub(crate) fn validate_active(mut battle: ResMut<BattleData>, mut menu: ResMut<BattleMenu>) {
     if menu.level == MenuLevel::Target {
-        return;
+        let aiming = menu.pending.clone().filter(|(hero, _)| battle.alive(hero));
+        // Whoever joined or fell while the player was choosing changes who can be chosen.
+        let rows = aiming
+            .and_then(|(hero, kind)| Some(aimable(&battle, &hero, kind, order_side(kind)?)))
+            .unwrap_or_default();
+        if !rows.is_empty() {
+            let same = |a: &[(String, String)], b: &[(String, String)]| a.iter().map(|r| &r.1).eq(b.iter().map(|r| &r.1));
+            if !same(&rows, &menu.rows) {
+                let on = menu.rows.get(menu.cursor).map(|(_, id)| id.clone());
+                menu.cursor = rows.iter().position(|(_, id)| Some(id) == on.as_ref()).unwrap_or(0);
+                menu.rows = rows;
+                menu.dirty = true;
+            }
+            return;
+        }
+        reset_menu(&mut menu);
     }
     let prev = battle.active.clone();
     let needs_repick = match &battle.active {
@@ -2241,7 +2305,7 @@ pub(crate) fn auto_fire_queued(net: NonSend<NetRes>, mut battle: ResMut<BattleDa
     for (hero, order) in ready_orders {
         let target = order
             .target
-            .filter(|t| battle.alive(t))
+            .filter(|t| battle.alive(t) || raises(order.kind) && battle.view(t).is_some_and(is_fallen))
             // The song may have ended since the blow was ordered.
             .filter(|t| {
                 let friend = battle.view(t).is_some_and(|c| c.is_player);
@@ -2359,7 +2423,8 @@ pub(crate) fn select_entry(
     let foci = held_foci(battle, &active);
     let adrenaline =
         battle.view(&active).map(|v| status_num(&v.statuses, "adrenaline:")).unwrap_or(0);
-    let entries = menu_entries(menu.level, class, hero_level, held, &spent, &foci, roster, adrenaline);
+    let entries =
+        grey_idle(battle, menu_entries(menu.level, class, hero_level, held, &spent, &foci, roster, adrenaline));
     let Some(entry) = entries.get(index) else {
         return;
     };
@@ -2801,7 +2866,7 @@ pub(crate) fn rebuild_command_menu(
             .chain(std::iter::once("Back".to_string()))
             .map(|l| (l, true, None))
             .collect(),
-        _ => menu_entries(
+        _ => grey_idle(&battle, menu_entries(
             level,
             &class,
             hero_level,
@@ -2810,7 +2875,7 @@ pub(crate) fn rebuild_command_menu(
             &foci,
             &roster,
             active_adrenaline,
-        )
+        ))
             .into_iter()
             .map(|e| (e.label, e.enabled, e.adrenaline_cost.filter(|c| *c > 0)))
             .collect(),

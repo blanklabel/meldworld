@@ -1305,7 +1305,12 @@ async fn apply_loadout(
     // Re-equip. `set_equipped` re-checks ownership, brokenness and class legality in
     // one place, so anything that no longer qualifies simply does not go on.
     let (mut restored, mut skipped) = (0, 0);
-    for (slot, gear_id) in l.gear {
+    let owned_gear = st.db.get_gear(player_id).await.map_err(ApiReject::internal)?;
+    let (worn, off) = loadout_order(&owned_gear, l.gear);
+    for gear_id in off {
+        st.db.set_equipped(player_id, gear_id, None).await.map_err(ApiReject::internal)?;
+    }
+    for (slot, gear_id) in worn {
         if (slot as usize) >= classes.len() {
             skipped += 1;
             continue;
@@ -1326,6 +1331,26 @@ async fn apply_loadout(
         })),
     )
         .into_response())
+}
+
+/// A saved kit in the order it can be put on, weapons first, and what has to come off
+/// before it: an off-hand under a two-hander, and accessories in the way of the saved ones.
+fn loadout_order(owned: &[meld_db::GearRow], mut kit: Vec<(i32, Uuid)>) -> (Vec<(i32, Uuid)>, Vec<Uuid>) {
+    let piece = |id: &Uuid| owned.iter().find(|g| g.gear_id == *id);
+    kit.sort_by_key(|(_, id)| piece(id).is_none_or(|g| g.slot != "main_hand"));
+    let off = owned
+        .iter()
+        .filter(|g| !kit.iter().any(|(slot, id)| *id == g.gear_id && Some(*slot) == g.equipped_hero_slot))
+        .filter(|g| {
+            kit.iter().filter(|(slot, _)| Some(*slot) == g.equipped_hero_slot).filter_map(|(_, id)| piece(id)).any(|new| {
+                let both_hands = meld_proto::equipment::ItemFamily::from_wire(&new.family)
+                    .is_some_and(|f| f.reserves_off_hand());
+                (g.slot == "off_hand" && both_hands) || (g.slot == "accessory" && new.slot == "accessory")
+            })
+        })
+        .map(|g| g.gear_id)
+        .collect();
+    (kit, off)
 }
 
 #[derive(serde::Deserialize)]
@@ -2442,6 +2467,10 @@ pub async fn dress_best(
     });
     if two_handed {
         picks.retain(|(_, wear_slot)| *wear_slot != "off_hand");
+        // It comes off first, or the weapon is refused.
+        for g in gear.iter().filter(|g| g.slot == "off_hand" && g.equipped_hero_slot == Some(slot)) {
+            db.set_equipped(player_id, g.gear_id, None).await.map_err(ApiReject::internal)?;
+        }
     }
 
     let mut changed = Vec::new();
@@ -2463,12 +2492,6 @@ pub async fn dress_best(
                 tracing::warn!("equip-best could not wear {}: {refused:?}", g.gear_id)
             }
             Err(e) => tracing::warn!("equip-best could not wear {}: {e}", g.gear_id),
-        }
-    }
-    // If a two-hander went on, the off-hand it displaces has to come off.
-    if two_handed {
-        for g in gear.iter().filter(|g| g.slot == "off_hand" && g.equipped_hero_slot == Some(slot)) {
-            let _ = db.set_equipped(player_id, g.gear_id, None).await;
         }
     }
     Ok((class_key, changed))
@@ -2672,5 +2695,81 @@ mod hunt_direction_tests {
         assert_eq!(depth_words(&[3]), "depth 3");
         assert_eq!(depth_words(&[2, 3, 4]), "depths 2-4");
         assert_eq!(depth_words(&[2, 4, 6]), "depths 2, 4 or 6");
+    }
+}
+
+#[cfg(test)]
+mod saved_kit_tests {
+    use super::*;
+
+    fn piece(slot: &str, family: &str, atk_bonus: i32) -> meld_db::LootedGear {
+        meld_db::LootedGear {
+            gear_id: Uuid::now_v7(),
+            name: format!("{slot} {family}"),
+            slot: slot.into(),
+            class_key: String::new(),
+            insurance: meld_proto::Insurance::Insured,
+            tier: 1,
+            base_max_durability: 100,
+            max_durability: 100,
+            damage_modifiers: "{}".into(),
+            affixes: "[]".into(),
+            atk_bonus,
+            def_bonus: 0,
+            spd_bonus: 0,
+            family: family.into(),
+            armor_weight: String::new(),
+            unique_key: String::new(),
+            set_key: String::new(),
+        }
+    }
+
+    async fn worn(db: &meld_db::Db, id: Uuid) -> std::collections::BTreeSet<Uuid> {
+        let all = db.get_gear(id).await.unwrap();
+        all.into_iter().filter(|g| g.equipped_hero_slot == Some(0)).map(|g| g.gear_id).collect()
+    }
+
+    async fn hero(kit: &[meld_db::LootedGear]) -> (meld_db::Db, Uuid) {
+        let db = meld_db::Db::connect("memory://kits", 4).await.unwrap();
+        let id = db.register("wren", &Uuid::new_v4().to_string()).await.unwrap().player_id;
+        db.set_hero_class(id, 0, "explorer").await.unwrap();
+        db.insert_looted_gear(id, kit).await.unwrap();
+        (db, id)
+    }
+
+    async fn put_on(db: &meld_db::Db, id: Uuid, kit: Vec<(i32, Uuid)>) {
+        let (kit, off) = loadout_order(&db.get_gear(id).await.unwrap(), kit);
+        for g in off {
+            db.set_equipped(id, g, None).await.unwrap();
+        }
+        for (slot, g) in kit {
+            assert_eq!(db.set_equipped(id, g, Some(slot)).await.unwrap(), meld_db::EquipResult::Ok);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_kit_goes_back_on_whatever_is_worn_now() {
+        let [sword, shield, spear] = [piece("main_hand", "sword", 1), piece("off_hand", "shield", 0), piece("main_hand", "spear", 9)];
+        let charms: Vec<_> = (0..4).map(|n| piece("accessory", "", n)).collect();
+        let all: Vec<_> = [&sword, &shield, &spear].into_iter().chain(&charms).cloned().collect();
+        let (db, id) = hero(&all).await;
+        let one_handed: Vec<_> = [&shield, &sword, &charms[0], &charms[1]].iter().map(|g| (0, g.gear_id)).collect();
+        let two_handed: Vec<_> = [&charms[2], &charms[3], &spear].iter().map(|g| (0, g.gear_id)).collect();
+        for kit in [&one_handed, &two_handed, &one_handed] {
+            put_on(&db, id, kit.clone()).await;
+            let wearing = worn(&db, id).await;
+            assert!(kit.iter().all(|(_, g)| wearing.contains(g)));
+        }
+    }
+
+    #[tokio::test]
+    async fn equip_best_takes_up_a_two_handed_weapon_over_a_sword_and_shield() {
+        let [sword, shield, spear] = [piece("main_hand", "sword", 1), piece("off_hand", "shield", 0), piece("main_hand", "spear", 90)];
+        let (db, id) = hero(&[sword.clone(), shield.clone(), spear.clone()]).await;
+        put_on(&db, id, vec![(0, sword.gear_id), (0, shield.gear_id)]).await;
+        let balance = meld_balance::Balance::load_default().unwrap();
+        assert!(dress_best(&db, &balance, id, 0).await.is_ok());
+        let wearing = worn(&db, id).await;
+        assert!(wearing.contains(&spear.gear_id) && !wearing.contains(&shield.gear_id));
     }
 }

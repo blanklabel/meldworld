@@ -2373,6 +2373,7 @@ impl Battle {
                 i,
                 action,
                 skill_kind.as_deref(),
+                item_id.as_deref(),
                 target_ids.as_ref().and_then(|t| t.first()).map(|s| s.as_str()),
             )?;
         }
@@ -2708,6 +2709,7 @@ impl Battle {
         i: usize,
         action: BattleActionKind,
         skill_kind: Option<&str>,
+        item: Option<&str>,
         target: Option<&str>,
     ) -> Result<(), Reject> {
         if self.trial_taken(i) && action != BattleActionKind::Flee {
@@ -2715,6 +2717,9 @@ impl Battle {
         }
         if action == BattleActionKind::Attack && target.is_none() {
             return Err(Reject::ValidationError("attack requires target_ids"));
+        }
+        if action == BattleActionKind::Item {
+            return self.item_refused(i, item);
         }
         if action != BattleActionKind::Skill {
             return Ok(());
@@ -2748,6 +2753,26 @@ impl Battle {
             }
         }
         Ok(())
+    }
+
+    fn item_refused(&self, i: usize, item: Option<&str>) -> Result<(), Reject> {
+        let Some(def) = item.and_then(meld_proto::consumables::consumable) else {
+            return Ok(());
+        };
+        let holder = meld_proto::equipment::class_from_key(&self.fighters[i].class_key);
+        if def.only_class.is_some_and(|only| holder != Some(only)) {
+            return Err(Reject::ValidationError("this hero cannot use that"));
+        }
+        if def.effect == meld_proto::consumables::ConsumableEffect::Revive && self.fallen_hero(None).is_none() {
+            return Err(Reject::InvalidState("Nobody has fallen."));
+        }
+        Ok(())
+    }
+
+    /// The fallen hero `target_id` names, or else the first one down.
+    fn fallen_hero(&self, target_id: Option<&str>) -> Option<usize> {
+        let down = |t: &usize| !self.fighters[*t].alive && self.fighters[*t].kind == CombatantKind::Player;
+        target_id.and_then(|t| self.idx(t)).filter(down).or_else(|| (0..self.fighters.len()).find(down))
     }
 
     /// A key the registry does not know is not refused here: it falls through to "unknown
@@ -3714,12 +3739,17 @@ impl Battle {
             self.reset_gauge(actor_i);
             return Ok(self.resolution(actor_i, BattleActionKind::Skill, action_id, effects));
         }
+        let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
+        let target_i = match self.idx(target) {
+            Some(t) if self.fighters[t].alive => t,
+            _ => self.first_foe().ok_or(Reject::NotFound)?,
+        };
         // Single-target: Silvered Strike (drain), Holy Censure (full stagger), and
         // Eradication (an execute — the more hurt the foe, the harder it lands).
         let mult = match skill {
             "holy_censure" => self.phoenix_guard_shock_mult,
             "eradication" => {
-                let f = &self.fighters[self.idx(target_id.unwrap_or_default()).unwrap_or(actor_i)];
+                let f = &self.fighters[target_i];
                 let missing = if f.max_hp > 0 {
                     1.0 - (f.hp as f64 / f.max_hp as f64)
                 } else {
@@ -3729,11 +3759,6 @@ impl Battle {
                     + self.phoenix_guard_eradication_missing_bonus * missing.clamp(0.0, 1.0)
             }
             _ => self.phoenix_guard_swell_mult,
-        };
-        let target = target_id.ok_or(Reject::ValidationError("skill requires a target"))?;
-        let target_i = match self.idx(target) {
-            Some(t) if self.fighters[t].alive => t,
-            _ => self.first_foe().ok_or(Reject::NotFound)?,
         };
         // The order's whole purpose: silvered and holy tools bite far deeper into
         // the risen than into anything else alive.
@@ -3861,8 +3886,10 @@ impl Battle {
         if matches!(skill_kind, Some("transfuse") | Some("regen_boon") | Some("ward"))
             || skill_kind.is_some_and(|k| ResonantDeep::names().contains(&k))
         {
+            let raises = self.resonant_deep.get(skill_kind.unwrap()).is_some_and(|b| b.revive > 0.0 && !b.party);
             let target_i = self
                 .ally_target(target_id)
+                .or_else(|| raises.then(|| self.fallen_hero(target_id)).flatten())
                 .unwrap_or_else(|| self.most_wounded_ally(actor_i));
             let effects = self.resolve_resonant(actor_i, skill_kind.unwrap(), target_i);
             self.fighters[actor_i].defending = false;
@@ -5064,26 +5091,12 @@ impl Battle {
             .map(|c| c.effect == E::Revive)
             .unwrap_or(false);
         let target_i = if reviving {
-            match target_id.and_then(|t| self.idx(t)).filter(|i| !self.fighters[*i].alive) {
+            match self.fallen_hero(target_id) {
                 Some(i) => i,
-                None => match self
-                    .fighters
-                    .iter()
-                    .position(|f| !f.alive && f.kind == CombatantKind::Player)
-                {
-                    Some(i) => i,
-                    // Nobody to raise: the bottle stays corked rather than being
-                    // spent on a living hero who cannot use it.
-                    None => {
-                        self.reset_gauge(actor_i);
-                        return self.resolution(
-                            actor_i,
-                            BattleActionKind::Item,
-                            action_id,
-                            Vec::new(),
-                        );
-                    }
-                },
+                None => {
+                    self.reset_gauge(actor_i);
+                    return self.resolution(actor_i, BattleActionKind::Item, action_id, Vec::new());
+                }
             }
         } else {
             self.ally_target(target_id).unwrap_or(actor_i)
@@ -5099,8 +5112,6 @@ impl Battle {
         let dose = self
             .consumable_potency_per_step
             .powi(def.map(|c| c.potency).unwrap_or(0).max(0));
-        // Class-gated items refuse rather than fizzle: the Smithwright forges what it
-        // throws and the Keeper brews it, and a hero who cannot use one has not spent it.
         if let Some(only) = def.and_then(|c| c.only_class) {
             let holder = meld_proto::equipment::class_from_key(&self.fighters[actor_i].class_key);
             if holder != Some(only) {
@@ -5134,18 +5145,7 @@ impl Battle {
             }
             E::Revive => {
                 let fraction = (self.revive_hp_fraction * dose).min(1.0);
-                let back = ((max_hp as f64) * fraction).round().max(1.0) as i32;
-                self.fighters[target_i].alive = true;
-                self.fighters[target_i].hp = back.min(max_hp);
-                self.fighters[target_i].gauge = 0.0;
-                vec![ResolvedEffect {
-                    modifier_flag: None,
-                    target_id: self.fighters[target_i].combatant_id.clone(),
-                    kind: EffectKind::Heal,
-                    amount: Some(back),
-                    status: Some("revived".to_string()),
-                    hp_after: self.fighters[target_i].hp,
-                }]
+                self.raise_fallen(target_i, fraction)
             }
             // The XP a mote carries is banked by the run, not the battle: the engine
             // has no notion of persistent progression.
@@ -5770,6 +5770,7 @@ impl Battle {
                 .enumerate()
                 .filter(|(_, f)| {
                     f.alive
+                        && f.phased_until <= self.tick_count
                         && f.combatant_id != actor_id
                         && meld_proto::factions::battle_at_odds(
                         &actor_faction,
@@ -6017,7 +6018,7 @@ impl Battle {
             .iter()
             .filter(|e| matches!(e.kind, EffectKind::Damage) && e.amount.unwrap_or(0) > 0)
             .filter_map(|e| {
-                let t = self.idx(&e.target_id)?;
+                let t = self.idx(&e.target_id).filter(|t| *t != actor_i)?;
                 let crit = e.status.as_deref() == Some("crit");
                 Some((t, crit, e.modifier_flag, e.amount.unwrap_or(0)))
             })
@@ -6033,9 +6034,6 @@ impl Battle {
         // One that finds what its target RESISTS steadies it instead. A window rather than a
         // grant, so four heroes on one hide extend it and never hand over a turn.
         for (t, crit, flag, dmg) in landed.iter().copied() {
-            if t == actor_i {
-                continue;
-            }
             if self.fighters[t].channel.is_some() {
                 self.strain(t, dmg, crit);
                 continue;
@@ -6072,9 +6070,6 @@ impl Battle {
         }
         // 3. THE COUNTER. A braced fighter answers the first blow that lands on it.
         for (t, _, _, _) in landed {
-            if t == actor_i {
-                continue;
-            }
             let fx = self.counter(t, actor_i);
             res.effects.extend(fx);
         }
@@ -10863,7 +10858,7 @@ mod tests {
             );
             for skill in meld_proto::skills::SKILLS {
                 let refused = matches!(
-                    battle.precheck(0, BattleActionKind::Skill, Some(skill.key), Some("m")),
+                    battle.precheck(0, BattleActionKind::Skill, Some(skill.key), None, Some("m")),
                     Err(Reject::ValidationError("not this hero's skill"))
                 );
                 assert_eq!(refused, skill.class != class, "a {class} casting {}", skill.key);
@@ -12962,6 +12957,112 @@ mod tests {
         load(&mut battle);
         let _ = battle.cure(i, Family::All);
         assert_eq!(held(&battle), vec!["hasted".to_string()], "a Panacea should answer all four");
+    }
+
+    fn submit(battle: &mut Battle, who: &str, action: BattleActionKind, at: Option<&str>, skill: Option<&str>, item: Option<&str>) -> Result<Vec<Event>, Reject> {
+        let id = format!("{who}-{}", battle.tick_count());
+        battle.submit(who, id, action, at.map(|t| vec![t.into()]), skill.map(Into::into), item.map(Into::into))
+    }
+
+    fn fell(battle: &mut Battle, who: &str) {
+        let i = battle.idx(who).unwrap();
+        battle.fighters[i].alive = false;
+        battle.fighters[i].hp = 0;
+    }
+
+    #[test]
+    fn an_item_that_can_do_nothing_is_refused_and_costs_no_turn() {
+        let mut battle =
+            Battle::new("b".into(), EncounterClass::Standard, vec![player("a", 50), player("d", 1)], vec![monster("m", 500, 1)], &balance(), 42);
+        tick_to_ready(&mut battle, "a");
+        for (item, why) in [("waking_salt", "nobody had fallen"), ("francisca", "only a Smithwright throws it")] {
+            assert!(meld_proto::consumables::is_consumable(item), "{item}");
+            assert!(submit(&mut battle, "a", BattleActionKind::Item, None, None, Some(item)).is_err(), "{why}");
+            assert!(battle.awaiting_turn("a"), "{why}, and it cost the turn");
+        }
+        fell(&mut battle, "d");
+        submit(&mut battle, "a", BattleActionKind::Item, Some("m"), None, Some("waking_salt")).expect("raises");
+        let d = battle.idx("d").unwrap();
+        assert!(battle.fighters[d].alive && battle.fighters[d].hp > 0);
+    }
+
+    #[test]
+    fn a_revive_never_stands_a_beaten_creature_back_up() {
+        let mut battle = Battle::new(
+            "b".into(),
+            EncounterClass::Standard,
+            vec![player("a", 50), player("d", 1)],
+            vec![monster("m", 500, 1), monster("n", 500, 1)],
+            &balance(),
+            42,
+        );
+        fell(&mut battle, "d");
+        fell(&mut battle, "m");
+        tick_to_ready(&mut battle, "a");
+        submit(&mut battle, "a", BattleActionKind::Item, Some("m"), None, Some("waking_salt")).expect("raises");
+        assert!(!battle.fighters[battle.idx("m").unwrap()].alive, "the creature got up");
+        assert!(battle.fighters[battle.idx("d").unwrap()].alive);
+    }
+
+    #[test]
+    fn revitalize_raises_a_fallen_ally_when_it_is_ordered() {
+        for aimed in [Some("d"), None] {
+            let mut medic = player("r", 50);
+            medic.class_key = "resonant".into();
+            medic.level = 60;
+            let mut battle =
+                Battle::new("b".into(), EncounterClass::Standard, vec![medic, player("d", 1)], vec![monster("m", 500, 1)], &balance(), 42);
+            fell(&mut battle, "d");
+            tick_to_ready(&mut battle, "r");
+            submit(&mut battle, "r", BattleActionKind::Skill, aimed, Some("revitalize"), None).expect("resolves");
+            assert!(battle.fighters[battle.idx("d").unwrap()].alive, "aimed at {aimed:?}, and they are still down");
+        }
+    }
+
+    #[test]
+    fn a_knight_out_of_reach_is_out_of_reach_of_a_blow_at_everyone() {
+        let mut battle =
+            Battle::new("b".into(), EncounterClass::Standard, vec![player("a", 10), player("k", 10)], vec![monster("m", 500, 10)], &balance(), 7);
+        let k = battle.idx("k").unwrap();
+        battle.fighters[k].phased_until = battle.tick_count() + 100;
+        let m = battle.idx("m").unwrap();
+        assert_eq!(battle.ability_targets(m, AbilityTarget::AllEnemies), vec![battle.idx("a").unwrap()]);
+    }
+
+    #[test]
+    fn paying_in_blood_to_mend_a_friend_does_not_end_a_streak() {
+        let mut medic = player("r", 50);
+        medic.class_key = "resonant".into();
+        let mut hurt = player("d", 1);
+        hurt.hp = 5;
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![medic, hurt], vec![monster("m", 500, 1)], &balance(), 42);
+        tick_to_ready(&mut battle, "r");
+        let r = battle.idx("r").unwrap();
+        battle.fighters[r].streak = 3;
+        submit(&mut battle, "r", BattleActionKind::Skill, Some("d"), Some("transfuse"), None).expect("mends");
+        assert_eq!(battle.fighters[r].streak, 3);
+    }
+
+    #[test]
+    fn an_execute_that_finds_its_target_dead_is_not_an_execute_on_the_next_one() {
+        let took = |aimed: &str| {
+            let mut guard = player("g", 50);
+            guard.class_key = "phoenix_guard".into();
+            guard.level = 60;
+            let mut battle = Battle::new(
+                "b".into(),
+                EncounterClass::Standard,
+                vec![guard],
+                vec![monster("m", 5000, 1), monster("n", 5000, 1)],
+                &balance(),
+                42,
+            );
+            fell(&mut battle, "m");
+            tick_to_ready(&mut battle, "g");
+            submit(&mut battle, "g", BattleActionKind::Skill, Some(aimed), Some("eradication"), None).expect("lands");
+            5000 - battle.fighters[battle.idx("n").unwrap()].hp
+        };
+        assert_eq!(took("m"), took("n"));
     }
 
     /// A revive at a REACHABLE rung. The only one in the game was a level-255 capstone, so a

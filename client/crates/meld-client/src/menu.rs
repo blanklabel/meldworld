@@ -659,10 +659,11 @@ pub(crate) fn render_main_menu(
         Res<crate::wardrobe::Wardrobe>,
     ),
     wa: Option<Res<WorldAssets>>,
-    (ground, dungeon, floor_map): (
+    (ground, dungeon, floor_map, rename): (
         Option<Res<crate::minimap::MinimapTiles>>,
         Res<crate::world_render::DungeonSceneRes>,
         Res<crate::floor_map::FloorMap>,
+        Res<HeroRename>,
     ),
     existing: Query<Entity, With<MainMenuRoot>>,
 ) {
@@ -682,6 +683,7 @@ pub(crate) fn render_main_menu(
         || reads.6.is_changed()
         || reads.7.is_changed()
         || reads.9.is_changed()
+        || rename.is_changed()
         || dungeon.is_changed())
     {
         return;
@@ -694,7 +696,10 @@ pub(crate) fn render_main_menu(
     if overlay.kind != Some(OverlayKind::Inventory) {
         return;
     }
-    let heroes = party_lines(&roster, &hero_names);
+    let mut heroes = party_lines(&roster, &hero_names);
+    if let Some(h) = rename.slot.and_then(|slot| heroes.get_mut(slot)) {
+        h.name = format!("{}|", rename.buffer);
+    }
     let depth = menu.depth();
     // Whose gear or skills are shown. Until one is opened that is whoever the cursor is on,
     // and it is their gear.
@@ -1569,6 +1574,11 @@ fn gear_category_label(cat: &str) -> &'static str {
     }
 }
 
+/// [`main_menu_input`], which each screen adds for itself, so nothing can be ordered against it
+/// by name.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct MenuKeys;
+
 /// Keyboard for the cascade: Up/Down walk the deepest open column, Right/Enter step
 /// into it, Left steps back out one column and Esc closes the menu.
 pub(crate) fn main_menu_input(
@@ -1589,7 +1599,8 @@ pub(crate) fn main_menu_input(
     (mut volumes, mut worn): (ResMut<crate::volume::Volumes>, ResMut<crate::wardrobe::Wardrobe>),
     (screen, dungeon): (Res<State<Screen>>, Res<crate::world_render::DungeonSceneRes>),
 ) {
-    if overlay.kind != Some(OverlayKind::Inventory) || rename.slot.is_some() {
+    // The key that finished a rename this frame was for the name, not for the menu.
+    if overlay.kind != Some(OverlayKind::Inventory) || rename.slot.is_some() || rename.is_changed() {
         return;
     }
     let place = Place::of(screen.get(), &dungeon);

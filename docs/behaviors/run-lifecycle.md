@@ -192,7 +192,8 @@ was never going to come home. This is what prices the tier's extra affixes
 turn can unmake. Enforced in the RUN (`PlayerRun::burn_equipped_ephemeral`) because gear
 found this dive is not owned Vault gear until extraction, with a DB-side backstop for a red
 row that outlived an earlier run. The pieces lost are named to the player on
-`battle.ended`'s `gear_worn.ephemeral_burned`.
+`battle.ended`'s `gear_worn.ephemeral_burned`. A death with no fight, from a dungeon trap or a
+Shift, burns them the same way and sends the `run.gear` that is left.
 
 Falls are counted by the battle engine at the single point damage puts a fighter
 down. The two deaths that happen with **no battle** — a sprung dungeon trap and the
