@@ -1267,6 +1267,9 @@ fn swings_at_a_foe(skill: &str) -> bool {
 /// A Psyker swings for any spell because its held Foci strike on every turn; nobody else may
 /// slash the air to hand out a Barrier.
 fn clip_for(asked: &str, has: impl Fn(&str) -> bool) -> Option<&str> {
+    if let Some(clip) = crate::boss_moves::clip_of(asked).filter(|c| has(c)) {
+        return Some(clip);
+    }
     let def = meld_proto::skills::skill;
     let parent = |k: &&str| def(k).and_then(|d| d.requires.or(d.upgrades));
     if let Some(own) = std::iter::successors(Some(asked), parent).find(|k| has(k)) {

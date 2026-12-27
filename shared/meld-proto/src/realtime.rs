@@ -795,8 +795,8 @@ pub mod battle {
         /// ride the wire or a fire blast and a hammer look identical.
         #[serde(default)]
         pub damage_type: Option<DamageType>,
-        /// The hero ability this was, by its key in [`crate::skills`]. `None` for anything else,
-        /// a creature's ability included: those are named by `callout_text`.
+        /// The ability this was, by its key: a hero's from [`crate::skills`], or a creature's own
+        /// (`third_rail`), which is how the client knows what to play. `None` for anything else.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ability: Option<String>,
         pub effects: Vec<Effect>,

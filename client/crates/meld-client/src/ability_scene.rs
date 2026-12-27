@@ -159,8 +159,42 @@ pub(crate) const ROWS: &[Row] = &[
     row("terras_gift", Light, 6, [1.0, 1.6, 0.7]),
 ];
 
+/// The end bosses' own. They stay round whoever they hit: a boss takes the screen for its special
+/// move ([`crate::boss_scene`]) and not for its turns.
+const BOSS_ROWS: &[Row] = &[
+    row("piston_fist", Impact, 3, [1.7, 0.75, 0.25]),
+    row("third_rail", Rift, 3, [0.4, 1.3, 1.8]),
+    row("brimstone_vent", Flame, 3, [1.8, 0.5, 0.12]),
+    row("midnight_express", Ripple, 4, [1.7, 1.1, 0.5]),
+    row("overpressure", Flame, 1, [0.6, 1.2, 1.7]),
+    row("runaway_engine", Impact, 5, [0.4, 1.2, 1.8]),
+    row("end_of_the_line", Flame, 5, [1.8, 0.35, 0.10]),
+    row("pale_hand", Ghost, 2, [0.8, 1.1, 1.0]),
+    row("grave_bloom", Bloom, 5, [0.9, 1.4, 0.3]),
+    row("spore_fall", Bloom, 9, [1.1, 1.4, 0.4]),
+    row("the_dead_feed_her", Dark, 3, [0.6, 1.4, 0.5]),
+    row("root_and_rise", Roots, 5, [0.8, 1.0, 0.3]),
+    row("the_cradle_opens", Bloom, 12, [0.7, 1.6, 0.5]),
+    row("nothing_stays_buried", Roots, 12, [0.6, 1.1, 0.7]),
+    row("carving_hand", Slash, 2, [1.7, 1.2, 0.4]),
+    row("the_deep_cup", Swell, 2, [1.4, 0.25, 0.5]),
+    row("eight_cups", Swell, 5, [1.6, 0.3, 0.4]),
+    row("another_course", Slash, 3, [1.7, 0.5, 0.3]),
+    row("velvet_rope", Roots, 3, [1.5, 0.15, 0.35]),
+    row("the_whole_feast", Hunt, 5, [1.7, 0.9, 0.3]),
+    row("the_bill_comes_due", Flame, 2, [1.8, 0.9, 0.3]),
+    row("broken_ring", Ripple, 2, [1.7, 1.3, 0.5]),
+    row("borrowed_hour", Time, 6, [0.8, 1.4, 1.5]),
+    row("weeping_light", Light, 5, [1.0, 1.5, 1.6]),
+    row("the_hour_repeats", Time, 12, [0.7, 1.3, 1.6]),
+    row("unmade_moment", Shatter, 14, [0.7, 0.9, 1.4]),
+    row("chains_of_the_first_shift", Dark, 4, [0.6, 1.1, 1.3]),
+    row("the_ground_forgets", Impact, 4, [1.3, 1.1, 0.8]),
+    row("the_still_point", Well, 5, [0.9, 1.6, 1.7]),
+];
+
 fn row_of(key: &str) -> Option<&'static Row> {
-    ROWS.iter().find(|r| r.key == key)
+    ROWS.iter().chain(BOSS_ROWS).find(|r| r.key == key)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -322,6 +356,17 @@ fn aimed(def: &SkillDef, actor: &str, touched: &[String], battle: &BattleData) -
     if on.is_empty() { vec![actor.to_string()] } else { on }
 }
 
+/// Each body a boss's ability touched, once.
+fn hit_by(actor: &str, touched: &[String]) -> Vec<String> {
+    let mut on: Vec<String> = vec![];
+    for id in touched.iter().filter(|id| *id != actor) {
+        if !on.contains(id) {
+            on.push(id.clone());
+        }
+    }
+    if on.is_empty() { vec![actor.to_string()] } else { on }
+}
+
 #[derive(ShaderType, Clone, Copy, Default, PartialEq, Debug)]
 struct CallView {
     head: Vec4,
@@ -395,8 +440,11 @@ pub(crate) fn drive_ability_scene(
     }
     if !fx.called.is_empty() {
         for c in std::mem::take(&mut fx.called) {
-            let (Some(row), Some(def)) = (row_of(&c.ability), skill(&c.ability)) else { continue };
-            let on = aimed(def, &c.actor, &c.touched, &battle);
+            let Some(row) = row_of(&c.ability) else { continue };
+            let on = match skill(&c.ability) {
+                Some(def) => aimed(def, &c.actor, &c.touched, &battle),
+                None => hit_by(&c.actor, &c.touched),
+            };
             let ours = battle.your_ids.contains(&c.actor);
             looks.call(row, c.actor, on, ours, boss);
         }
@@ -632,6 +680,24 @@ mod tests {
                 SKILLS.iter().filter(|d| d.class == class).map(|d| row_of(d.key).unwrap().motif).collect();
             assert!(kinds.len() >= 3, "{class} does only {kinds:?}");
         }
+    }
+
+    #[test]
+    fn every_end_boss_ability_has_a_look_and_stays_round_whoever_it_hit() {
+        let mut had = 0;
+        for boss in meld_proto::bosses::MAJOR {
+            let mut kinds = HashSet::new();
+            for key in crate::boss_moves::tests::abilities_of(boss) {
+                let row = row_of(&key).unwrap_or_else(|| panic!("{boss}'s {key} has no look"));
+                assert!(kinds.insert((row.motif, row.count)), "{key} looks like another of {boss}'s");
+                assert_eq!(Looks::default().call(row, "m1".into(), vec!["h1".into()], false, false), Size::Near);
+                had += 1;
+            }
+        }
+        assert_eq!(had, BOSS_ROWS.len());
+        let on = |ids: &[&str]| hit_by("m1", &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>());
+        assert_eq!(on(&["h1", "h2", "h1", "m1"]), ["h1", "h2"]);
+        assert_eq!(on(&["m1"]), ["m1"]);
     }
 
     #[test]

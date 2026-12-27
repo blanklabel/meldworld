@@ -165,7 +165,7 @@ pub(crate) fn yard_focus_preview_flag() -> Option<String> {
 }
 
 /// Preview a boss/elite sprite in The Last City plaza (with `MELD_CITY`) — a stable
-/// frame for eyeballing the encounter art (`MELD_BOSS=ironmaw`). See `meld_proto::bosses` for valid ids.
+/// frame for eyeballing the encounter art, or in the battle mockup (`MELD_BOSS=ironmaw`). See `meld_proto::bosses` for valid ids.
 pub(crate) fn boss_preview() -> Option<String> {
     std::env::var("MELD_BOSS").ok().filter(|s| !s.is_empty())
 }
@@ -344,8 +344,8 @@ pub(crate) fn words_flag() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// DEV/QA `MELD_ABILITY=<key>[@<seconds>]`, or `all`: play hero abilities in the battle mockup. `@`
-/// holds one moment. A `meld-ability` file in `MELD_SHOT_CHANNEL` overrides it live.
+/// DEV/QA `MELD_ABILITY=<key>[@<seconds>]`, or `all`: play hero abilities in the battle mockup,
+/// or one of `MELD_BOSS`'s, whom the mockup then fights. `@` holds one moment. A `meld-ability` file in `MELD_SHOT_CHANNEL` overrides it live.
 pub(crate) fn ability_flag() -> Option<String> {
     let asked = std::env::var("MELD_SHOT_CHANNEL")
         .ok()
