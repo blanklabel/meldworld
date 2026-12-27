@@ -176,7 +176,7 @@ Shared object shapes referenced by the detail files.
 | S2C | `battle.participant_left` | One party's combatants left an ongoing battle | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.ended` | Battle resolution: victory / defeat / fled | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.watch_ended` | A WATCHED feed closed (finished / out of range / stopped) | [battle.md](realtime-protocol/battle.md) |
-| C2S | `run.enter_maze` | Start the party's run; create the MazeInstance | [run-social.md](realtime-protocol/run-social.md) |
+| C2S | `run.enter_maze` | Start a run for the sender alone; create the MazeInstance | [run-social.md](realtime-protocol/run-social.md) |
 | S2C | `run.started` | Authoritative run/instance state at entry | [run-social.md](realtime-protocol/run-social.md) |
 | S2C | `run.party` | The caller's hero roster (name/class/level/attributes/HP), each ability's numbers (`knock` is the share of a turn it takes), and `cut_off` (how far along a creature must be for any blow to send it back, and by how much) | [run-social.md](realtime-protocol/run-social.md) |
 | S2C | `run.perks` | The caller's earned class perks, in the world and in a delve (`CL-4`: `shifter_way_radius`, `iron_hull_hear_radius`, `rift_knight_unambushed`; `rift_knight_drop` removed). A delve snapshot adds per-viewer tag tokens: `mob:…:group:<n>:kinds:<a,b>` and `:weak:<types>` for a Hunter, `chest:<tier>:<open>:gear:<rarity\|none>` for a Shifter | — *undocumented* |

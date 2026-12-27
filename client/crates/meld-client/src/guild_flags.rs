@@ -31,6 +31,11 @@ pub(crate) fn flag(f: Flag, grain: f32) -> impl Bundle {
     )
 }
 
+/// A flag as big as whole pixels let it be in a square `side` across.
+pub(crate) fn flag_within(f: Flag, side: f32) -> impl Bundle {
+    flag(f, (side / WIDE.max(HIGH) as f32).floor().max(1.0))
+}
+
 /// In `PostUpdate`, so a flag has its picture in the frame its panel is built.
 fn hoist(
     mut drawn: Local<HashMap<Flag, Handle<Image>>>,

@@ -25,6 +25,7 @@ struct Story {
     who: Vec<(Uuid, String)>,
 }
 
+const SEASON: i32 = 1;
 const ANNA: usize = 0;
 const BERT: usize = 1;
 const CLEO: usize = 2;
@@ -149,6 +150,7 @@ in_both! {
     some_gear_stays_with_its_owner
     storage_is_only_so_big
     what_members_earn_makes_room
+    a_season_ranks_what_was_earned_in_it
     a_guild_that_holds_something_cannot_end
     the_ledger_reads_back_in_pages
     two_hands_cannot_take_the_same_thing
@@ -265,9 +267,9 @@ async fn what_members_earn_makes_room(s: Story) {
     let join = || s.db.act_on_guild((s.who[CLEO].0, &s.who[CLEO].1), s.guild, &Act::Join, &LADDER);
     assert!(why(join().await).contains("full"));
     assert_eq!(s.held().await.places, 3);
-    assert!(!s.db.earn_renown(s.who[CLEO].0, 500).await.unwrap(), "earned for a guild they are not in");
+    assert!(!s.db.earn_renown(s.who[CLEO].0, SEASON, 500).await.unwrap(), "earned for a guild they are not in");
 
-    let (a, b) = tokio::join!(s.db.earn_renown(s.who[ANNA].0, 60), s.db.earn_renown(s.who[BERT].0, 40));
+    let (a, b) = tokio::join!(s.db.earn_renown(s.who[ANNA].0, SEASON, 60), s.db.earn_renown(s.who[BERT].0, SEASON, 40));
     assert!(a.unwrap() && b.unwrap());
     let earned = |g: &meld_db::guilds::Guild| g.members.iter().map(|m| m.renown).collect::<Vec<_>>();
     let g = s.db.guild(s.guild).await.unwrap().unwrap();
@@ -283,6 +285,37 @@ async fn what_members_earn_makes_room(s: Story) {
     let g = s.db.guild(s.guild).await.unwrap().unwrap();
     assert_eq!(g.renown, 100, "what a member earned stays when they go");
     assert_eq!(earned(&g), [60, 0, 0]);
+}
+
+async fn a_season_ranks_what_was_earned_in_it(s: Story) {
+    // A season nobody else has, since the Postgres one is shared.
+    let season = (s.guild.as_u128() % 1_000_000_000) as i32 + 1_000;
+    let (anna, bert, cleo) = (s.who[ANNA].0, s.who[BERT].0, s.who[CLEO].0);
+    let tag: String = s.guild.simple().to_string().chars().rev().take(5).collect();
+    let theirs = s.db.found_guild((cleo, &s.who[CLEO].1), &format!("Tide {tag}"), &tag, 0).await.unwrap().id;
+    let board = |season, limit, who| {
+        let db = s.db.clone();
+        async move {
+            let b = db.guild_board(season, limit, who, &LADDER).await.unwrap();
+            let short = |s: &meld_proto::guilds::Standing| (s.rank, s.renown, s.guild.id.parse::<Uuid>().unwrap());
+            (b.entries.iter().map(short).collect::<Vec<_>>(), b.yours.as_ref().map(short))
+        }
+    };
+    assert_eq!(board(season, 10, Some(anna)).await, (vec![], None));
+
+    s.db.earn_renown(anna, season - 1, 900).await.unwrap();
+    s.db.earn_renown(cleo, season, 50).await.unwrap();
+    s.db.earn_renown(anna, season, 20).await.unwrap();
+    s.db.earn_renown(bert, season, 20).await.unwrap();
+    let (first, second) = ((1, 50, theirs), (2, 40, s.guild));
+    assert_eq!(board(season, 10, Some(cleo)).await, (vec![first, second], Some(first)));
+    assert_eq!(board(season, 1, Some(bert)).await, (vec![first], Some(second)), "a guild off the page still stands somewhere");
+    assert_eq!(board(season, 10, None).await.1, None);
+
+    s.db.earn_renown(bert, season, 10).await.unwrap();
+    assert_eq!(board(season, 1, None).await.0, [first], "whoever got there first is ahead on a tie");
+    s.db.act_on_guild((cleo, &s.who[CLEO].1), theirs, &Act::Disband, &LADDER).await.unwrap();
+    assert_eq!(board(season, 10, None).await.0, [(1, 50, s.guild)]);
 }
 
 async fn the_ledger_reads_back_in_pages(s: Story) {

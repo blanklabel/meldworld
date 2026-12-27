@@ -498,7 +498,7 @@ async fn run_db_writer(
             }
             DbWrite::Renown(pid, renown) => {
                 if let Ok(uid) = Uuid::parse_str(&pid) {
-                    match db.earn_renown(uid, renown).await {
+                    match db.earn_renown(uid, meld_db::current_season(), renown).await {
                         Ok(true) => guild_dirty.mark(&uid),
                         Ok(false) => {}
                         Err(e) => tracing::error!("guild renown failed for {pid}: {e}"),
@@ -7060,8 +7060,6 @@ struct GameState {
     balance: Arc<Balance>,
     db: Db,
     sessions: HashMap<String, Session>,
-    /// Connection order, for deterministic party formation.
-    order: Vec<String>,
     /// **Every live world, keyed by [`WorldActor::key`]** — SC-3's shard table. The
     /// single-owner/no-locks invariant (CANON §S) survives verbatim: this is still one
     /// task, it now ticks N worlds instead of one. A world is a self-contained
@@ -7162,7 +7160,6 @@ impl GameState {
             balance,
             db,
             sessions: HashMap::new(),
-            order: Vec::new(),
             worlds: HashMap::new(),
             restore: HashMap::new(),
             queues: HashMap::new(),
@@ -7669,7 +7666,6 @@ impl GameState {
                         guild_asks: Vec::new(),
                     },
                 );
-                self.order.push(player_id.clone());
                 self.pending_gear_load.push(player_id.clone());
                 // The city anvil lays its heat out against the caller's own Forging
                 // level, so it is needed from the moment they connect, not just on a dive.
@@ -7708,7 +7704,6 @@ impl GameState {
                 self.remove_from_instance(&player_id);
                 self.run_watchers.forget(&player_id);
                 self.sessions.remove(&player_id);
-                self.order.retain(|p| p != &player_id);
                 self.pending_gear_load.retain(|p| p != &player_id);
                 self.pending_skill_load.retain(|p| p != &player_id);
                 self.pending_bounty_load.retain(|p| p != &player_id);
@@ -8391,7 +8386,6 @@ impl GameState {
         // `party`; otherwise `character_class` is the lead and the server builds a
         // default mixed party around it.
         let req = serde_json::from_value::<wr::EnterMaze>(raw.payload).ok();
-        let solo = req.as_ref().map(|e| e.solo).unwrap_or(false);
         // Read up front (not just before `form_run` as before): the guided
         // [T]-dive's party clamp right below needs to know it's tutorial-flagged too.
         let dungeon_mode = req.as_ref().is_some_and(|e| e.dungeon_mode);
@@ -8466,37 +8460,12 @@ impl GameState {
                 Some(client_seq),
             )];
         }
-        // Solo = a private instance for just the caller. Otherwise (legacy path,
-        // used by the headless bot tests) group all waiting players up to the cap.
-        let party_ids: Vec<String> = if solo {
-            vec![player_id.to_string()]
-        } else {
-            self.order
-                .iter()
-                .filter(|p| {
-                    self.sessions
-                        .get(*p)
-                        .map(|s| s.world.is_none() && !self.player_lobby.contains_key(*p))
-                        .unwrap_or(false)
-                })
-                .take(meld_proto::limits::PARTY_MAX)
-                .cloned()
-                .collect()
-        };
-        if party_ids.is_empty() {
-            return vec![error(
-                player_id,
-                ErrorCode::InvalidState,
-                "No eligible players.",
-                Some(client_seq),
-            )];
-        }
         let wants_hub = req.as_ref().and_then(|e| e.hub.clone());
         // SC-3: which world. A request, not a fact — `Started.world_seed` says where
         // they actually landed, and a full world refuses rather than silently forking.
         let wants_seed = req.as_ref().and_then(|e| e.seed);
         self.form_run(Dive {
-            party: party_ids,
+            party: vec![player_id.to_string()],
             initiator: player_id.to_string(),
             client_seq: Some(client_seq),
             tutorial: wants_tutorial,
@@ -19003,7 +18972,6 @@ mod sharding_tests {
                     guild_asks: Vec::new(),
                 },
             );
-            g.order.push(pid.clone());
             rxs.push(rx);
             ids.push(pid);
         }

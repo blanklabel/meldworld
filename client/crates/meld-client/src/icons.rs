@@ -35,6 +35,7 @@ pub(crate) enum Art {
     Creature(String),
     Boss(String),
     Npc(&'static str),
+    Flag(meld_proto::flags::Flag),
 }
 
 /// Every character stands inside this square of a 184-pixel canvas.
@@ -44,7 +45,7 @@ impl Art {
     pub(crate) fn draw(&self, row: &mut ChildSpawnerCommands, wa: Option<&WorldAssets>, side: f32) {
         let south = |f: crate::hd2d::CharacterFrames| f.idle[0].clone();
         let figure = wa.and_then(|w| match self {
-            Art::Item(_) => None,
+            Art::Item(_) | Art::Flag(_) => None,
             Art::Class(k) => Some(w.class_portrait(k)),
             Art::Creature(k) => w.creature_frames(k, crate::world_render::Rank::Leader, None).map(south),
             Art::Boss(k) => w.boss_frames(k).map(south),
@@ -52,6 +53,9 @@ impl Art {
         });
         match (self, figure) {
             (Art::Item(kind), _) => spawn_icon(row, wa, kind, side),
+            (Art::Flag(f), _) => {
+                row.spawn(crate::guild_flags::flag_within(*f, side));
+            }
             (_, Some(image)) => {
                 row.spawn(figure_node(image, side));
             }
