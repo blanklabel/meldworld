@@ -289,6 +289,8 @@ pub struct Fighter {
     /// (see `build_wire_statuses`) so the client can render the actual boss
     /// sprite/animation instead of the generic creature billboard.
     pub boss_kind: String,
+    /// The body on the map this creature is; empty for anything else.
+    pub seen_as: String,
     /// Elemental profile: `DamageType → multiplier` (spec §1). `>1` weak,
     /// `<1` resist, `0` immune, `<0` absorb; missing types default to 1.0.
     /// Monsters get theirs from content; heroes aggregate theirs from gear.
@@ -473,6 +475,7 @@ impl Fighter {
             raid_parties: 1,
             unbeatable: false,
             boss_kind: String::new(),
+            seen_as: String::new(),
             ward: 0,
             element_power: HashMap::new(),
             damage_modifiers: HashMap::new(),
@@ -530,6 +533,9 @@ impl Fighter {
         }
         if !self.boss_kind.is_empty() {
             v.push(format!("boss:{}", self.boss_kind));
+        }
+        if !self.seen_as.is_empty() {
+            v.push(format!("{}{}", meld_proto::statuses::SEEN_TOKEN, self.seen_as));
         }
         if self.kind != CombatantKind::Player && !self.faction.is_empty() {
             v.push(format!("faction:{}", self.faction));

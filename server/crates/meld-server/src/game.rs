@@ -6397,7 +6397,7 @@ impl WorldActor {
         let mut enemies: Vec<meld_world::MonsterSpawn> = (0..bodies)
             .map(|i| {
                 let (at, index) = in_delve.as_ref().map_or((eff_dist, i), |b| b[i]);
-                let id = format!("dboss-{key}-{cleared_id}-{i}");
+                let id = format!("dspawn-{cleared_id}-{i}");
                 meld_world::MonsterSpawn::dungeon_creature(balance, id, biome, at, index, seed)
             })
             .collect();
@@ -22051,6 +22051,10 @@ mod delve_tests {
         walk_up_to(&mut w, key, 0, x, y);
         let pay = w.battles.first().and_then(|b| b.dungeon.as_ref()).and_then(|d| d.pay);
         assert_eq!(pay.expect("a delve fight").count as usize, count, "all of them fight");
+        let fighting = serde_json::to_string(&w.battles[0].battle.wire_combatants()).unwrap();
+        for i in 0..count {
+            assert!(fighting.contains(&format!("\"seen:dspawn-{id}-{i}\"")), "body {i} changes its looks in the fight");
+        }
     }
 
     #[test]

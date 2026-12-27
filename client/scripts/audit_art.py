@@ -98,12 +98,12 @@ def declared_lengths():
             pairs = dict((c, int(n)) for c, n in re.findall(r'\("(\w+)",\s*(\d+)', m.group(2)))
             for k in re.findall(r'"([a-z_]+)"', m.group(1)):
                 out[kind][k] = pairs
-    # Creatures and NPCs share one shape: an 8-frame walk, an 8-frame attack.
+    # Creatures and NPCs share one shape: a walk, 8 frames unless it says, and an 8-frame attack.
     for kind, const in (("creatures", "CREATURE_CHARS"), ("npcs", "NPC_CHARS")):
-        m = re.search(rf'{const}: &\[&str\] = &\[(.*?)\];', src, re.S)
+        m = re.search(rf'{const}: &\[[^=]*\] = &\[(.*?)\];', src, re.S)
         if m:
-            for k in re.findall(r'"([a-z_0-9]+)"', m.group(1)):
-                out[kind][k] = {"walk": 8, "attack": 8}
+            for k, n in re.findall(r'"([a-z_0-9]+)"(?:,\s*(\d+))?', m.group(1)):
+                out[kind][k] = {"walk": int(n or 8), "attack": 8}
     return out
 
 
@@ -133,7 +133,7 @@ def declared():
     # Creatures and NPCs declare one shape for every entry in their list.
     for kind, const, clips in [("creatures", "CREATURE_CHARS", {"walk", "attack"}),
                                ("npcs", "NPC_CHARS", {"walk"})]:
-        m = re.search(rf'{const}: &\[&str\] = &\[(.*?)\];', src, re.S)
+        m = re.search(rf'{const}: &\[[^=]*\] = &\[(.*?)\];', src, re.S)
         if m:
             for k in re.findall(r'"([a-z_0-9]+)"', m.group(1)):
                 res[kind][k] = set(clips)

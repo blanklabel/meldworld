@@ -9,7 +9,8 @@
 > Flags (Part D) are built too: they travel as six letters, so nothing is fetched by a flag's id.
 > Levels (B.7) are built as `SOC-6`: ten of them, giving members and storage and no flag choices.
 > The guild line on the Vanguard Wall (B.9) is built as `SOC-7`.
-> Raid groups and guild bounties are still PROPOSED.** This is the design doc the
+> Guild bounties (B.8) are built as `SOC-9`, for materials only and paid by the piece.
+> Raid groups are still PROPOSED.** This is the design doc the
 > ROADMAP epic **SOC** (`SOC-1` co-op groups, `SOC-2` guilds) and **MON-2** point
 > at but defer. It graduates the two unchecked roadmap items into a full spec:
 > data models, HTTP + realtime surface, balance tunables, a phased build plan, and

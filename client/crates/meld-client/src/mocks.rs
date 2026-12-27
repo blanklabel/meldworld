@@ -257,6 +257,12 @@ pub(crate) fn mock_battle_setup(
     add(&mut battle, "grendel", &["barrier:22"]);
 
     add(&mut battle, "h3", &["evasion:20"]);
+    if std::env::var("MELD_BATTLE").is_ok_and(|v| v == "ailing") {
+        add(&mut battle, "h2", &["poison", "wasting", "web"]);
+        add(&mut battle, "h3", &["row:back", "surrounded", "burn"]);
+        add(&mut battle, "h4", &["hasted", "braced", "steadied"]);
+        add(&mut battle, "wight", &["marked", "distracted"]);
+    }
     // THE RESOURCE HOOP, one of each kind it can draw: the Hunter's smooth Adrenaline (walked
     // up and spent by `mock_resource` below, since a still frame cannot show it filling) and
     // the Psyker's Focus, which is counted in whole slots and so wears division notches. A
