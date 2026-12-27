@@ -53,6 +53,7 @@ pub const STYLES: &[StyleDef] = &[
     StyleDef { key: "nestiph", name: "Nestiph", unlock: Some("style_nestiph") },
     StyleDef { key: "slake", name: "Slake", unlock: Some("style_slake") },
     StyleDef { key: "ometus", name: "Ometus", unlock: Some("style_ometus") },
+    StyleDef { key: "allfather", name: "The All-Father", unlock: Some("style_allfather") },
 ];
 
 pub fn style(key: &str) -> Option<&'static StyleDef> {
@@ -61,6 +62,11 @@ pub fn style(key: &str) -> Option<&'static StyleDef> {
 
 pub fn owns(owned: &[String], style: &StyleDef) -> bool {
     style.unlock.is_none_or(|u| owned.iter().any(|o| o == u))
+}
+
+/// Whether the Look page lists `style` for this account at all.
+pub fn shown(owned: &[String], style: &StyleDef) -> bool {
+    owns(owned, style) || !style.unlock.and_then(crate::unlocks::unlock).is_some_and(|u| u.is_secret())
 }
 
 /// What an account has on.
@@ -149,6 +155,13 @@ mod tests {
         assert_eq!((w.on(Part::Rings), w.on(Part::Menu)), ("drowned_temple", FIRST));
         assert!(w.wear(Part::Rings, FIRST, &[]));
         assert_eq!(w, Wearing::default());
+    }
+
+    #[test]
+    fn only_the_all_fathers_look_goes_unlisted_until_it_is_owned() {
+        let hidden: Vec<&str> = STYLES.iter().filter(|s| !shown(&[], s)).map(|s| s.key).collect();
+        assert_eq!(hidden, ["allfather"]);
+        assert!(shown(&["style_allfather".to_string()], style("allfather").unwrap()));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use bevy::ui::Pressed;
 use bevy::ui_widgets::Button;
 use meld_client::glass::{self, Skin};
 use meld_client::net::ClientCmd;
-use meld_proto::styles::{owns, style, Part, StyleDef, Wearing, FIRST, STYLES};
+use meld_proto::styles::{owns, shown, style, Part, StyleDef, Wearing, FIRST, STYLES};
 use meld_proto::unlocks::{unlock, Trigger};
 
 use crate::menu::{MainMenu, MenuSection};
@@ -87,7 +87,7 @@ pub(crate) fn look_column(col: &mut ChildSpawnerCommands, worn: &Wardrobe, owned
             ..default()
         })
         .with_children(|grid| {
-            for (i, s) in STYLES.iter().enumerate() {
+            for (i, s) in STYLES.iter().enumerate().filter(|(_, s)| shown(owned, s)) {
                 let wearing = worn.0.on(part) == s.key;
                 let words = |t: &mut ChildSpawnerCommands, ink: Color, under: &str| {
                     picture(t, |t| sample(t, part, i));
@@ -110,7 +110,7 @@ pub(crate) fn look_column(col: &mut ChildSpawnerCommands, worn: &Wardrobe, owned
     col.spawn(glass::text("up / down for the part, left / right for its look, [Backspace] back. Kept with your account.", 14.0, glass::DIM));
 }
 
-const TILE_W: f32 = 164.0;
+const TILE_W: f32 = 140.0;
 
 /// Which part of the page's list this is.
 #[derive(Component)]

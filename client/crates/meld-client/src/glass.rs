@@ -179,6 +179,7 @@ const STYLE_ART: [(&str, [&[u8]; 10]); STYLES.len()] = [
     pictures!("nestiph"),
     pictures!("slake"),
     pictures!("ometus"),
+    pictures!("allfather"),
 ];
 
 /// A small picture of a style's battle ring, or of its order wheel.

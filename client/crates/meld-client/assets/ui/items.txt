@@ -176,3 +176,8 @@ ometus_skill
 ometus_item
 ometus_defend
 ometus_flee
+allfather_attack
+allfather_skill
+allfather_item
+allfather_defend
+allfather_flee

@@ -1,6 +1,6 @@
 # The Gathering: the All-Father's level
 
-**Status:** proposed (2026-12-27). Asked for by the owner: "help make his level with unique traps and
+**Status:** built (DG-89); how it behaves is in `docs/behaviors/dungeons.md`. Asked for by the owner: "help make his level with unique traps and
 puzzles and creatures that make sense". His hidden floor, the slime that leads there and his fight
 are DG-87. This is everything between the crack and him.
 
@@ -13,16 +13,17 @@ never says any of it in words.
 
 ## What carries into the fight
 
-- **A slime that was hurt and got away tells him.** Run from a fight here, or let a wounded one crawl
-  off, and he starts his fight already resisting the kind of damage that hurt it.
-- **A slime killed outright tells him nothing.** Neither does one left alone.
+- **A slime that was hurt and got away tells him.** Run from a fight here with one of them wounded
+  and standing, and he starts his fight already resisting the kind of damage that hurt it.
+- **A slime killed outright tells him nothing.** Neither does one left alone. Going back and beating
+  the ones that got away puts it right.
 - He starts with one lesson at most, so a bad walk makes the fight harder and never hopeless.
 
 ## Creatures
 
 | Creature | What it does | What to do about it |
 |---|---|---|
-| **The homebound** | Small slimes crawling to him in lines. They never start a fight. | Let them by, or finish them. Never leave one hurt. |
+| **The homebound** | Small slimes crawling to him in lines. They pay the party no attention and cannot be fought. | Walk in behind one. |
 | **The Learner** | Takes the color of the last blow that hurt it, and resists that kind until something else hurts it. | Take turns with different kinds of damage. This is his fight in small. |
 | **The Shepherd** | A big slow slime with little ones behind it. Any that fall, it gathers up and puts back on their feet. | Bring it down first. |
 | **The Full One** | A fat slime with a chest showing inside it. It runs for home and does not fight back. | Cut it off before it gets there, or he has the chest. |
@@ -32,7 +33,7 @@ never says any of it in words.
 | Trap | What it does | How it can be seen |
 |---|---|---|
 | **The Drip** | A slime lets go of the ceiling. If it lands on the party, the fight opens with the slimes' turns ready and the party's not. | Its shadow on the floor grows, and it drips first. |
-| **The Gulp** | A soft patch of floor swallows the party and spits it out of a mouth somewhere else on the level. No damage. | The patch breathes. A Shifter sees where it comes out. |
+| **The Gulp** | A soft patch of floor swallows the party and spits it out of a mouth somewhere else on the level. No damage. | The patch breathes. (Showing a Shifter where it comes out is not built.) |
 
 One Gulp comes out beside a chest nothing else reaches, so a player who has been swallowed once has a
 reason to look at the next one.

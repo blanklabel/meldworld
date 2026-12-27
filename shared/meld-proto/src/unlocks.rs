@@ -497,6 +497,16 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  under Look in the menu.",
         requires: None,
     },
+    UnlockDef {
+        key: "style_allfather",
+        name: "All-Father look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeaten { boss: "allfather" },
+        trigger_text: "Follow the one that will not fight you.",
+        banner: "The whole heap of him, for your menus, wheel, rings and icons. Put it on under \
+                 Look in the menu.",
+        requires: None,
+    },
 ];
 
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
@@ -762,7 +772,7 @@ mod tests {
         for boss in crate::bosses::MAJOR {
             assert_eq!(left(boss), vec![format!("title_{boss}"), format!("style_{boss}")]);
         }
-        assert_eq!(left(crate::bosses::HIDDEN), vec!["title_allfather", COMPANION_SLIMELING]);
+        assert_eq!(left(crate::bosses::HIDDEN), vec!["title_allfather", COMPANION_SLIMELING, "style_allfather"]);
         assert!(granted_by(Milestone::BossBeaten { boss: "ironmaw" }, &[]).is_empty());
     }
 
