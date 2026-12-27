@@ -44,7 +44,7 @@ use bevy::ui_render::ui_material::{MaterialNode, UiMaterial, UiMaterialKey};
 
 use meld_client::glass;
 
-use crate::world_render::WorldAssets;
+use crate::world_render::{seen_as, Rank, WorldAssets};
 use crate::{hero_class, BattleData};
 use meld_client::net::CombatantView;
 
@@ -683,8 +683,8 @@ fn icon_image(wa: &WorldAssets, c: &CombatantView) -> (Handle<Image>, bool) {
         return (frames.idle[0].clone(), true);
     }
     let kind = crate::overworld::creature_kind(&c.name);
-    let leader = c.statuses.iter().any(|s| s == "pack:leader");
-    match wa.creature_frames(&kind, leader) {
+    let (rank, id) = (Rank::in_a_fight(&c.statuses), seen_as(&c.statuses, &c.id));
+    match wa.creature_frames(&kind, rank, Some(id)) {
         Some(frames) => (frames.idle[0].clone(), true),
         // The old single-png billboard: already cropped to the animal, so zooming it would
         // cut its head off.

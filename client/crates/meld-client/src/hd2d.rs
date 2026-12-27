@@ -938,10 +938,15 @@ pub struct CharSprite {
     /// the recoil — is built from the world facing, so turning the ART toward the viewer
     /// must not turn the COMBAT direction with it.
     pub view_dir: Option<usize>,
+    pub stance: crate::poses::Stance,
+    /// Seconds into its breath, which no two bodies begin together.
+    pub breath: f32,
 }
 
 impl CharSprite {
     pub fn new(frames: CharacterFrames, mat: Handle<StandardMaterial>, start: Vec3) -> Self {
+        static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         CharSprite {
             frames,
             mat,
@@ -955,9 +960,13 @@ impl CharSprite {
             action: None,
             face_cam: false,
             view_dir: None,
+            stance: default(),
+            breath: (made % 97) as f32 * 1.618,
         }
     }
 }
+
+const IDLE_FPS: f32 = 7.0;
 
 /// System: advance each [`CharSprite`] from its root's movement and swap its
 /// material's texture to the right frame/facing. Server snapshots arrive at a
@@ -970,6 +979,7 @@ pub fn animate_chars(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut masks: ResMut<crate::glow::GlowMasks>,
+    mut poses: ResMut<crate::poses::Poses>,
     mut q: Query<(&Transform, &mut CharSprite)>,
 ) {
     let dt = time.delta_secs();
@@ -1048,18 +1058,21 @@ pub fn animate_chars(
                 cs.action = Some((name, t2));
             }
         }
-        let walking = cs.still < 0.2;
+        cs.breath += dt;
+        let walk = &cs.frames.walk[dir];
         let tex = if let Some(t) = action_tex {
             t
-        } else if walking {
-            let clip = &cs.frames.walk[dir];
-            if clip.is_empty() {
-                cs.frames.idle[dir].clone()
-            } else {
-                clip[cs.frame % clip.len()].clone()
-            }
+        } else if cs.still < 0.2 && !walk.is_empty() {
+            walk[cs.frame % walk.len()].clone()
         } else {
-            cs.frames.idle[dir].clone()
+            // The end bosses have one drawn for them, from the front.
+            let drawn = cs.frames.clips.get("idle").map(|c| &c[dir]).filter(|c| dir == 0 && !c.is_empty());
+            match drawn {
+                Some(clip) if cs.stance == crate::poses::Stance::Stand => {
+                    clip[(cs.breath * IDLE_FPS) as usize % clip.len()].clone()
+                }
+                _ => poses.of(&cs.frames.idle[dir], crate::poses::Pose::at(cs.stance, cs.breath), &mut images),
+            }
         };
         // Read before write: `get_mut` alone flags the material modified and the render
         // world rebuilds its bind group — for EVERY character in view, every frame, whether
@@ -1306,6 +1319,56 @@ pub fn diamond_mesh(r: f32, half_h: f32) -> Mesh {
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
+
+/// The marker over whoever is being given an order: steps down to a point, in the sprites' own
+/// pixels, with their dark outline round it.
+pub fn turn_marker_mesh() -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    const STEPS: [(f32, f32); 5] = [(9.0, 2.0), (7.0, 2.0), (5.0, 2.0), (3.0, 2.0), (1.0, 1.0)];
+    const INK: [u8; 3] = [20, 13, 18];
+    let tones = |up: f32, side: f32| match (up, side) {
+        (u, _) if u > 0.5 => [255, 246, 196],
+        (u, _) if u < -0.5 => [124, 78, 40],
+        (_, s) if s < -0.5 => [250, 208, 92],
+        (_, s) if s > 0.5 => [178, 118, 50],
+        _ => [224, 168, 66],
+    };
+    let (mut at, mut paint, mut order) = (Vec::new(), Vec::new(), Vec::new());
+    let mut block = |wide: f32, floor: f32, roof: f32, ink: bool| {
+        for n in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+            let u = if n.y == 0.0 { Vec3::Y } else { Vec3::X };
+            let v = n.cross(u);
+            let first = at.len() as u32;
+            for (i, j) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let c = n + u * i + v * j;
+                let y = if c.y > 0.0 { roof } else { floor };
+                at.push((Vec3::new(c.x * wide * 0.5, y, c.z * wide * 0.5) / TEXELS).to_array());
+                let [r, g, b] = if ink { INK } else { tones(n.y, n.x) };
+                paint.push(LinearRgba::from(Color::srgb_u8(r, g, b)).to_f32_array());
+            }
+            // The outline is a bigger block turned inside out, so only its far side is drawn.
+            let turn = if ink { [0, 2, 1, 0, 3, 2] } else { [0, 1, 2, 0, 2, 3] };
+            order.extend(turn.map(|k| first + k));
+        }
+    };
+    let mut top = 9.0;
+    for (wide, tall) in STEPS {
+        block(wide, top - tall, top, false);
+        block(wide + 2.0, top - tall - 1.0, top + 1.0, true);
+        top -= tall;
+    }
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; at.len()]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, at);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, paint);
+    mesh.insert_indices(Indices::U32(order));
+    mesh
+}
+
+/// Sprite pixels to a world unit.
+const TEXELS: f32 = 32.0;
 
 /// A soft round white sprite (radial alpha falloff, 1 at centre → 0 at the rim) —
 /// a cheap cloud/glow puff needing no art. Use on an unlit alpha-blended billboard.

@@ -11,6 +11,7 @@ use crate::world_render::DungeonSceneRes;
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<GlowMasks>()
+        .init_resource::<meld_client::poses::Poses>()
         .add_systems(Update, burn_carried)
         .add_systems(Update, kindle_creatures.run_if(in_state(crate::Screen::Overworld)));
 }

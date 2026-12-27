@@ -2229,14 +2229,16 @@ pub(crate) fn sync_overworld_sprites(
                 // world and only separated once you touched them. The BASE art is the
                 // ordinary creature (a lone spawn, or a pack's minions); only the leader
                 // reaches for a set of its own.
-                let leader = e.encounter_class.as_deref() == Some("leader");
-                if let Some(frames) = wa.creature_frames(&kind, leader) {
-                    let scale = 2.0 * shrink * pack_scale_for(e.encounter_class.as_deref());
+                let rank = Rank::on_the_map(e.encounter_class.as_deref());
+                if let Some(frames) = wa.creature_frames(&kind, rank, Some(id)) {
+                    let one = individual(id);
+                    let scale = 2.0 * shrink * pack_scale_for(e.encounter_class.as_deref()) * one.size;
                     let tint = if e.battling {
                         Color::srgb(1.4, 0.75, 0.55)
                     } else {
                         Color::srgb(1.2, 1.15, 1.1)
                     };
+                    let tint = one.dye(tint);
                     spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint);
                     continue;
                 }
