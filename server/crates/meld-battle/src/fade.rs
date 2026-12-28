@@ -607,6 +607,7 @@ mod tests {
     fn slam() -> MonsterAbility {
         MonsterAbility {
             form: None,
+            tell: None,
             ability_kind: "slam".into(),
             callout_text: "Slam!".into(),
             weight: 1,
@@ -634,7 +635,7 @@ mod tests {
             let i = at(&battle, "m");
             battle.fighters[i].abilities = vec![slam()];
             battle.fighters[i].boss_kind = "briarlord".into();
-            battle.fighters[i].channel = Some(crate::Windup { ability: 0, lands_at: battle.tick_count() + ticks, aim: None, taken: 0, broken_pct: 0 });
+            battle.fighters[i].channel = Some(crate::Windup::new(0, 0, battle.tick_count() + ticks, None, None));
             kill(&mut battle, "m", 90, 0);
             let mut cast = false;
             for _ in 0..600 {

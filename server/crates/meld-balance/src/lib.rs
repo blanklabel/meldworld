@@ -65,6 +65,7 @@ pub struct Balance {
     pub forms: Forms,
     pub gathering: Gathering,
     pub railway: Railway,
+    pub windups: Windups,
     pub cradle: Cradle,
     pub banquet: Banquet,
     pub echoes: Echoes,
@@ -121,6 +122,21 @@ pub struct Gathering {
 }
 
 /// Termina's floor, and what fights on it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Windups {
+    pub hits: f64,
+    pub jaws_notice_ticks: u64,
+    pub jaws_ticks_max: u64,
+    pub jaws_guarded: f64,
+    pub plates: u8,
+    pub plates_ticks: u64,
+    pub eye_ticks: u64,
+    pub eye_crit_first: f64,
+    pub eye_crit_last: f64,
+    pub swell_ticks: u64,
+    pub swell_bursts_ticks: u64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Railway {
     pub every_ticks: u64,
@@ -473,8 +489,6 @@ pub struct Battle {
     pub cut_off_gauge_loss: f64,
     /// The shortest any creature may wind up for, so a party has a turn to answer in.
     pub windup_ticks_min: u64,
-    /// The share of its max HP that stops a wind-up when dealt during it.
-    pub windup_break_fraction: f64,
     /// How long the knocked-back tell rides the wire, in ticks (cosmetic).
     pub recoil_ticks: u64,
     /// How long a blow that found a target's WEAKNESS freezes its gauge, at its lightest and

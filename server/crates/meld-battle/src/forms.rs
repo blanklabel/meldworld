@@ -86,6 +86,7 @@ mod tests {
             when: None,
             min_level: 1,
             form,
+            tell: None,
             effects: vec![],
         };
         boss.abilities = Form::SHAPES.map(|f| page(f.token(), Some(f))).into_iter().chain([page("any", None)]).collect();

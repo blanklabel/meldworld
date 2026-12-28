@@ -25,9 +25,12 @@ mod fade;
 pub mod growth;
 mod forms;
 mod room;
+mod tells;
 mod trial;
 #[cfg(test)]
 mod windup_tests;
+
+use tells::Windup;
 
 pub use again::{Habits, Late};
 use fade::Fade;
@@ -713,7 +716,8 @@ impl Fighter {
             v.push(format!("{}{}", meld_proto::abilities::FORM_TOKEN, f.token()));
         }
         if let Some(w) = self.channel {
-            v.push(format!("{WINDING_STATUS}:{}", w.broken_pct));
+            v.push(format!("{WINDING_STATUS}:{}", w.broken_pct()));
+            v.extend(w.told().map(|t| t.token()));
         }
         if self.cut_off {
             v.push(CUT_OFF_STATUS.to_string());
@@ -794,7 +798,7 @@ impl Fighter {
         self.adrenaline.hash(&mut h);
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
-        self.channel.map(|w| w.broken_pct).hash(&mut h);
+        self.channel.map(|w| w.told().map(|t| t.token())).hash(&mut h);
         self.cut_off.hash(&mut h);
         self.surrounded.hash(&mut h);
         self.condition().hash(&mut h);
@@ -849,17 +853,6 @@ impl Fighter {
             statuses: self.build_wire_statuses(),
         }
     }
-}
-
-/// A telegraphed ability in the air.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Windup {
-    ability: usize,
-    lands_at: u64,
-    /// Who a single-target one is going to hit, chosen as it starts so it can be braced for.
-    aim: Option<usize>,
-    taken: i32,
-    broken_pct: u8,
 }
 
 /// Whether a timed ability status is a damage-over-time (poison/burn) rather
@@ -933,8 +926,8 @@ pub const RECOIL_STATUS: &str = "recoil";
 /// which is why the client draws it as something holding the body still rather than as a hit.
 pub const PINNED_STATUS: &str = "pinned";
 
-/// `winding:<pct>`: a wind-up in the air, and how close the damage it has taken is to
-/// breaking it. Gone the tick it lands or is stopped.
+/// `winding:<pct>`: a wind-up in the air, and how much of it is broken. Gone the tick it lands
+/// or is stopped.
 pub const WINDING_STATUS: &str = "winding";
 /// Effect status: this blow stopped a wind-up.
 pub const INTERRUPTED_STATUS: &str = "interrupted";
@@ -1331,7 +1324,11 @@ pub struct Battle {
     cut_off_from: f64,
     cut_off_gauge_loss: f64,
     windup_ticks_min: u64,
-    windup_break_fraction: f64,
+    windups: meld_balance::Windups,
+    /// The wind-up landing in the resolution in hand.
+    landing: Option<Windup>,
+    /// Who the order in hand was aimed at.
+    aimed_at: Vec<Id>,
     recoil_ticks: u64,
     pinned_ticks_min: u64,
     pinned_ticks_max: u64,
@@ -1743,7 +1740,9 @@ impl Battle {
             cut_off_from: balance.battle.cut_off_from,
             cut_off_gauge_loss: balance.battle.cut_off_gauge_loss,
             windup_ticks_min: balance.battle.windup_ticks_min,
-            windup_break_fraction: balance.battle.windup_break_fraction,
+            windups: balance.windups.clone(),
+            landing: None,
+            aimed_at: Vec::new(),
             recoil_ticks: balance.battle.recoil_ticks,
             pinned_ticks_min: balance.battle.pinned_ticks_min,
             pinned_ticks_max: balance.battle.pinned_ticks_max,
@@ -2232,7 +2231,7 @@ impl Battle {
                 if self.fighters[i].alive {
                     let mut res = match self.fighters[i].signals {
                         Some(lamp) => self.signal_strike(i, w.aim, lamp),
-                        None => self.resolve_ability(i, w.ability, w.aim, &mut events),
+                        None => self.land_wind_up(i, w, &mut events),
                     };
                     self.spread_spores(i, w.aim, &mut res);
                     prepend_effects(&mut res, upkeep);
@@ -2415,6 +2414,7 @@ impl Battle {
                 self.check_terminal(&mut events);
             }
         }
+        events.extend(std::mem::take(&mut self.pending_events));
         self.settle_trial(&mut events);
         self.show_trial();
         self.show_again();
@@ -2520,7 +2520,7 @@ impl Battle {
             )?;
         }
         self.seen_actions.insert(action_id.clone());
-        let aimed_at = target_ids.clone().unwrap_or_default();
+        self.aimed_at = target_ids.clone().unwrap_or_default();
 
         let mut events = Vec::new();
         // Start-of-turn upkeep (DoT tick, Regen heal, Barrier decay) fires
@@ -2626,7 +2626,7 @@ impl Battle {
         let mut blows = self.struck_by(i, &res);
         // What a held Focus goes on doing is not another blow.
         if self.fighters[i].class_key == "psyker" {
-            blows.retain(|t| aimed_at.contains(&self.fighters[*t].combatant_id) || self.fighters[*t].waits.is_none_or(|w| w.struck & (1 << i) == 0));
+            blows.retain(|t| self.aimed_at.contains(&self.fighters[*t].combatant_id) || self.fighters[*t].waits.is_none_or(|w| w.struck & (1 << i) == 0));
         }
         events.push(Event::Resolved(self.stamped(res)));
         // A resolver may have reported something only the server can settle (a
@@ -2643,6 +2643,7 @@ impl Battle {
             } else {
                 self.cool_boilers();
             }
+            self.aimed_at.clear();
             self.wait_on(i, &blows, &mut events);
             self.check_terminal(&mut events);
             self.settle_trial(&mut events);
@@ -2711,10 +2712,11 @@ impl Battle {
     /// Roll a critical hit for the attacker. Crit chance scales with the attacker's
     /// Dex (the Shifter's precision theme lands more), capped so it's never certain.
     /// Deterministic off the battle RNG, like [`Self::roll_dodge`].
-    fn roll_crit(&mut self, actor_i: usize) -> bool {
+    fn roll_crit(&mut self, actor_i: usize, target_i: usize) -> bool {
         let dex = self.fighters[actor_i].dex.max(0) as f64;
-        let chance =
-            (self.crit_chance_base + self.crit_chance_per_dex * dex).min(self.crit_chance_cap);
+        let chance = (self.crit_chance_base + self.crit_chance_per_dex * dex)
+            .min(self.crit_chance_cap)
+            + self.eye_opens(target_i);
         chance > 0.0 && self.next_rand_unit() < chance
     }
 
@@ -2754,7 +2756,7 @@ impl Battle {
                 // A crit multiplies the blow and tags the Damage effect so the client
                 // pops "CRIT!". Basic attacks only (skills are already the big hits).
                 let base = self.damage(atk, def, defending);
-                let crit = self.roll_crit(actor_i);
+                let crit = self.roll_crit(actor_i, target_i);
                 let dmg = if crit {
                     (base as f64 * self.crit_mult).round() as i32
                 } else {
@@ -5732,12 +5734,8 @@ impl Battle {
             .ability_ready_at
             .insert(idx, self.tick_count + cooldown.max(0) as u64);
         if telegraph > 0 {
-            let executes_at = self.tick_count + (telegraph as u64).max(self.windup_ticks_min);
-            let single = self.fighters[actor_i].abilities[idx].aims_at_one();
-            let aim = if single { self.pick_weakest_hostile(actor_i) } else { None };
             self.reset_gauge(actor_i);
-            self.fighters[actor_i].channel =
-                Some(Windup { ability: idx, lands_at: executes_at, aim, taken: 0, broken_pct: 0 });
+            self.start_wind_up(actor_i, idx);
             events.extend(self.wind_up_of(actor_i));
             None
         } else {
@@ -5814,6 +5812,7 @@ impl Battle {
                     let raw = self.scaled_amount(actor_i, eff.scaling_base, eff.coefficient);
                     let ty = eff.damage_type.unwrap_or(DamageType::None);
                     for t in targets {
+                        let raw = self.what_lands(raw, t);
                         if self.fighters[t].alive {
                             effects.extend(self.apply_ability_damage(t, raw, ty));
                         }
@@ -6214,9 +6213,15 @@ impl Battle {
         // hit spend the whole guard window twice.
         // One that finds what its target RESISTS steadies it instead. A window rather than a
         // grant, so four heroes on one hide extend it and never hand over a turn.
+        let mut strained: Vec<usize> = Vec::new();
         for (t, crit, flag, dmg) in landed.iter().copied() {
+            if strained.contains(&t) {
+                continue;
+            }
             if self.fighters[t].channel.is_some() {
-                self.strain(t, dmg, crit);
+                strained.push(t);
+                let crit = landed.iter().any(|l| l.0 == t && l.1);
+                self.strain(actor_i, t, crit);
                 continue;
             }
             let cut = self.cut_off(actor_i, t);
@@ -6309,24 +6314,6 @@ impl Battle {
             fx.push(self.mark(target_i, "staggered"));
         }
         fx
-    }
-
-    /// A blow on something winding up. A crit stops it, and so does enough damage. A boss is
-    /// only stopped by a knock: a party's ordinary swinging would do it without meaning to.
-    fn strain(&mut self, t: usize, dmg: i32, crit: bool) {
-        let need = (self.fighters[t].max_hp as f64 * self.windup_break_fraction).max(1.0);
-        let steady = self.fighters[t].gauge_guard_turns > 0 || !self.fighters[t].boss_kind.is_empty();
-        let steady = steady || self.fighters[t].signals.is_some();
-        let Some(w) = self.fighters[t].channel.as_mut() else { return };
-        if steady {
-            return;
-        }
-        w.taken = w.taken.saturating_add(dmg);
-        let share = w.taken as f64 / need;
-        w.broken_pct = (share * 100.0).min(99.0) as u8;
-        if crit || share >= 1.0 {
-            self.interrupt(t);
-        }
     }
 
     /// Stop a wind-up dead. It arms the same guard a knock does, so the next one it starts
@@ -6910,7 +6897,7 @@ impl Battle {
         //
         // ⚠️ A DoT deliberately cannot crit: burn and poison are a fraction of the victim's
         // OWN max HP and never come through here.
-        let crit = self.active_actor.is_some_and(|a| self.roll_crit(a));
+        let crit = self.active_actor.is_some_and(|a| self.roll_crit(a, target_i));
         let dealt = if crit {
             ((mitigated as f64) * self.crit_mult).round() as i32
         } else {
@@ -7108,7 +7095,7 @@ impl Battle {
         }
         let lands_at = self.tick_count + self.charge_ticks(i, 1.0).max(self.windup_ticks_min);
         let Some(aim) = self.lamp_picks(lands_at) else { return false };
-        self.fighters[i].channel = Some(Windup { ability: 0, lands_at, aim: Some(aim), taken: 0, broken_pct: 0 });
+        self.fighters[i].channel = Some(Windup::lamp(self.tick_count, lands_at, aim));
         events.extend(self.wind_up_of(i));
         self.show_machines();
         true
@@ -10034,6 +10021,7 @@ mod tests {
         let b = Balance::load_default().unwrap();
         let signature = MonsterAbility {
             form: None,
+            tell: None,
             ability_kind: "ruinous_blow".into(),
             callout_text: "IT RAISES ITS ARMS".into(),
             // Deliberately the LEAST likely thing to be rolled, and on cooldown, so the only
@@ -12009,6 +11997,7 @@ mod tests {
     fn spec_ability(telegraph: i32, effects: Vec<meld_proto::abilities::AbilityEffect>) -> MonsterAbility {
         MonsterAbility {
             form: None,
+            tell: None,
             ability_kind: "test_blast".into(),
             callout_text: "Test Blast!".into(),
             weight: 100_000, // overwhelms basic_attack_weight in the roll
@@ -12071,6 +12060,7 @@ mod tests {
         let row = |kind: &str, weight: i32, target: meld_proto::abilities::AbilityTarget| {
             MonsterAbility {
                 form: None,
+                tell: None,
                 ability_kind: kind.into(),
                 callout_text: format!("{kind}!"),
                 weight,
@@ -12302,7 +12292,7 @@ mod tests {
     fn telegraphed_ability_shouts_first_and_lands_at_executes_at_tick() {
         let b = balance();
         let mut m = monster("m1", 500, 300);
-        m.abilities = vec![spec_ability(10, vec![dmg_effect(2.0, DamageType::Blunt)])];
+        m.abilities = vec![spec_ability(10, vec![dmg_effect(1.0, DamageType::Blunt)])];
         let mut battle = Battle::new(
             "b".into(),
             EncounterClass::Standard,
@@ -12314,7 +12304,7 @@ mod tests {
         let mut telegraph_at = None;
         let mut executes_at_tick = 0;
         let mut landed_at = None;
-        for _ in 0..80 {
+        for _ in 0..140 {
             for ev in battle.tick() {
                 match ev {
                     Event::TelegraphStarted {
@@ -12681,6 +12671,7 @@ mod tests {
         man.signals = Some(Signals { hit: 0.5, guarded: 0.0 });
         man.abilities = vec![MonsterAbility {
             form: None,
+            tell: None,
             ability_kind: "lamp_strike".into(),
             callout_text: "Clear the line!".into(),
             weight: 1,
@@ -12737,7 +12728,7 @@ mod tests {
     fn damage_does_not_stop_the_lamp_and_a_knock_only_delays_it() {
         let (mut battle, man) = signal_fight(7);
         light(&mut battle, man);
-        battle.strain(man, 900, true);
+        battle.strain(0, man, true);
         let before = battle.fighters[man].channel.expect("still coming").lands_at;
         assert!(battle.deny_gauge(man, None));
         assert!(battle.fighters[man].channel.unwrap().lands_at > before);
@@ -14487,6 +14478,7 @@ mod tests {
         // empty, so the monster basic-attacks instead.
         m.abilities = vec![MonsterAbility {
             form: None,
+            tell: None,
             ability_kind: "mend".into(),
             callout_text: "Mend!".into(),
             weight: 100_000,

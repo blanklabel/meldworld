@@ -2531,17 +2531,21 @@ art that `client/scripts/pour_allfather.py` fits to the game and pours out of hi
 `MELD_WORDS=allfather[2]+giant|beast|heads` shows them, and `MELD_DELVE_FLOOR=stray|aside` goes there
 (with `MELD_FOLLOW=1` autoplay follows the slime down).
 
-**A WIND-UP CAN BE STOPPED, AND A CREATURE ABOUT TO ACT CAN BE SENT BACK** (`DG-67`,
-`combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1
-(`abilities::heavy_windup`) and says who it is for. A knock, a crit or enough damage stops it;
-the next one gets through. Only a knock stops a boss. Any hero's blow in the last quarter of the bar sends a creature
-back, once a turn, but never a boss. It is shown and never spelled out (owner's rule: obvious to
-look at, not told in words): `threats.rs` runs a crack across the floor to that hero while teeth
-close round their feet, breaking up as the creature is hurt and violet when it cannot be
-stopped. `turn_preview.rs` throws faces down the turn bar to where the blow being aimed would
-send its target, from numbers the server sends on `run.party`, so a skill that knocks needs an arm in
-`ability_effects::knock` (`knocks_are_what_they_say.rs` fights with each one to check).
-`MELD_BATTLE=1 MELD_WINDUP=<seconds left> MELD_AIM=attack|skill` shows it.
+**A WIND-UP SHOWS WHAT ANSWERS IT, AND A CREATURE ABOUT TO ACT CAN BE SENT BACK** (`DG-67`,
+`DG-123`, `combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1
+(`abilities::heavy_windup`), of one of four kinds (`Tell`): **jaws** want that hero to Defend,
+**plates** want a number of hits, an **eye** wants a crit, and a **swollen** creature wants leaving
+alone. A knock stops any of them. What no blow can stop, a boss's or the one after a stopped one, is
+told as jaws, so jaws always mean Defend. The rules are `meld_battle::tells` and the numbers
+`[windups]`; a new creature needs a kind, and `every_biome_asks_for_more_than_one_answer` holds the
+mix. Any hero's blow in the last quarter of the bar sends a creature back, once a turn, but never a
+boss. It is shown and never spelled out (owner's rule: obvious to look at, not told in words):
+`threats.rs` draws the kind's mark on the floor and a crack to whoever it is for. Only Tansy and the
+Crystal Tower say it in words. `turn_preview.rs` throws faces down the turn bar to where the blow
+being aimed would send its target, from numbers the server sends on `run.party`, so a skill that
+knocks needs an arm in `ability_effects::knock` (`knocks_are_what_they_say.rs` fights with each one
+to check). `MELD_BATTLE=1 MELD_WINDUP=<jaws|guarded|all|plates|eye|swell>:<seconds left>
+MELD_AIM=attack|skill` shows it.
 
 ⚠️ **ANYTHING THAT DELAYS A CREATURE NEEDS A LIMIT COUNTED IN ITS OWN TURNS.** Four heroes act
 about once a second, so a limit in ticks lets them hold one creature still for the whole fight.

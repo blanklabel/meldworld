@@ -122,8 +122,67 @@ pub struct MonsterAbility {
     /// Only while it wears this form; `None` in any.
     #[serde(default)]
     pub form: Option<Form>,
+    /// What answers it, for one that is wound up. `None` goes by who it lands on ([`MonsterAbility::tell`]).
+    #[serde(default)]
+    pub tell: Option<Tell>,
     /// Ordered list of mechanical consequences.
     pub effects: Vec<AbilityEffect>,
+}
+
+/// What answers a wind-up (DG-123). Each is drawn its own way, so the picture is the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tell {
+    /// Closes on one hero: that hero guards.
+    Jaws,
+    /// So many blows break it, however small, and each takes its share off what lands.
+    Plates,
+    /// One critical hit, which gets likelier on it the longer it stares.
+    Eye,
+    /// Nobody touches it: it goes flat by itself, and bursts on whoever strikes it.
+    Swell,
+}
+
+impl Tell {
+    pub const ALL: [Tell; 4] = [Tell::Jaws, Tell::Plates, Tell::Eye, Tell::Swell];
+
+    pub fn token(self) -> &'static str {
+        match self {
+            Tell::Jaws => "jaws",
+            Tell::Plates => "plates",
+            Tell::Eye => "eye",
+            Tell::Swell => "swell",
+        }
+    }
+}
+
+/// `tell:<tell>` on whoever is winding up, and `tell:plates:<left>:<of>`.
+pub const TELL_TOKEN: &str = "tell:";
+
+/// A wind-up as everybody sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Told {
+    pub tell: Tell,
+    /// Plates still on, and how many there were.
+    pub left: u8,
+    pub of: u8,
+}
+
+impl Told {
+    pub fn token(self) -> String {
+        match self.tell {
+            Tell::Plates => format!("{TELL_TOKEN}plates:{}:{}", self.left, self.of),
+            other => format!("{TELL_TOKEN}{}", other.token()),
+        }
+    }
+
+    pub fn read<S: AsRef<str>>(statuses: &[S]) -> Option<Told> {
+        let mut parts = statuses.iter().find_map(|s| s.as_ref().strip_prefix(TELL_TOKEN))?.split(':');
+        let word = parts.next()?;
+        let tell = Tell::ALL.into_iter().find(|t| t.token() == word)?;
+        let mut count = || parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        Some(Told { tell, left: count(), of: count() })
+    }
 }
 
 /// A shape a creature can pile itself into (DG-87). One that never changes has none.
@@ -202,5 +261,24 @@ impl MonsterAbility {
 
     pub fn aims_at_one(&self) -> bool {
         self.effects.iter().any(|e| e.target == AbilityTarget::SingleEnemy)
+    }
+
+    pub fn tell(&self) -> Tell {
+        self.tell.unwrap_or(if self.aims_at_one() { Tell::Jaws } else { Tell::Plates })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wind_up_reads_back_as_it_was_told() {
+        for tell in Tell::ALL {
+            let (left, of) = if tell == Tell::Plates { (2, 4) } else { (0, 0) };
+            let told = Told { tell, left, of };
+            assert_eq!(Told::read(&["winding:50".to_string(), told.token()]), Some(told));
+        }
+        assert_eq!(Told::read(&["winding:50", "tell:something_new"]), None);
     }
 }

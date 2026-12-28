@@ -3,6 +3,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::CombatantView;
+use meld_proto::abilities::{Tell, Told};
 
 use crate::turn_order::{icon_x, lane_of, lane_set, Lane, TurnBarView, TurnFace, ICON, ICON_INSET, TRACK_W};
 use crate::{BattleData, BattleMenu, MenuLevel, PartyRoster, QueuedKind};
@@ -22,7 +23,7 @@ pub(crate) struct WindupView {
     pub(crate) total: f32,
 }
 
-/// How far its damage has brought it to breaking, 0..1, if it is winding up.
+/// How much of its wind-up is broken, 0..1, if it is winding up.
 pub(crate) fn broken(c: &CombatantView) -> Option<f32> {
     let pct = c.statuses.iter().find_map(|s| s.strip_prefix("winding:"))?;
     Some(pct.parse::<f32>().unwrap_or(0.0) / 100.0)
@@ -51,7 +52,8 @@ pub(crate) enum After {
 pub(crate) fn after_blow(c: &CombatantView, knock: Option<f32>, (from, loss): (f32, f32)) -> After {
     let knock = knock.filter(|_| !steady(c));
     if broken(c).is_some() {
-        return if knock.is_some() { After::Stopped } else { After::Same };
+        let last_plate = Told::read(&c.statuses).is_some_and(|t| t.tell == Tell::Plates && t.left == 1);
+        return if knock.is_some() || last_plate { After::Stopped } else { After::Same };
     }
     let start = c.gauge as f32;
     let mut g = (start - knock.unwrap_or(0.0)).max(0.0);
@@ -80,6 +82,14 @@ fn aimed<'a>(battle: &'a BattleData, menu: &BattleMenu, roster: &PartyRoster) ->
     let (_, kind) = menu.pending.as_ref()?;
     let c = battle.view(&menu.rows.get(menu.cursor)?.1)?;
     (!c.is_player && c.hp > 0).then(|| (c, after_blow(c, knock_of(*kind, roster), roster.cut_off)))
+}
+
+/// Whether the order in hand would burst this one.
+pub(crate) fn burst_by_aiming(battle: &BattleData, menu: &BattleMenu, who: &str) -> bool {
+    let swollen = |c: &CombatantView| Told::read(&c.statuses).is_some_and(|t| t.tell == Tell::Swell);
+    menu.level == MenuLevel::Target
+        && menu.rows.get(menu.cursor).is_some_and(|row| row.1 == who)
+        && battle.view(who).is_some_and(swollen)
 }
 
 #[derive(Component)]
@@ -262,5 +272,7 @@ mod tests {
         assert_eq!(after_blow(&foe(0.0, &["winding:20"]), Some(0.1), CUT), After::Stopped);
         assert_eq!(after_blow(&foe(0.0, &["winding:20"]), None, CUT), After::Same);
         assert_eq!(after_blow(&foe(0.0, &["winding:0", "gauge_guard"]), Some(1.0), CUT), After::Same);
+        assert_eq!(after_blow(&foe(0.0, &["winding:75", "tell:plates:1:4"]), None, CUT), After::Stopped);
+        assert_eq!(after_blow(&foe(0.0, &["winding:50", "tell:plates:2:4"]), None, CUT), After::Same);
     }
 }

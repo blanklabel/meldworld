@@ -32,7 +32,11 @@ pub(crate) const PAGES: [(&str, &str); 6] = [
 /// How a fight goes: a picture, a name and what to know.
 const FIGHTING: &[(&str, &str, &str)] = &[
     ("ui_clock", "The turn bar", "Everyone's face slides along the bar at the top. Whoever reaches the end acts, and nobody waits for anybody else."),
-    ("ui_skull", "Heavy blows", "A crack running across the floor to a hero means a big blow is coming for them. Knock the creature back, land a crit, or hurt it enough before the crack arrives, and it loses the blow. A boss only stops for a knock."),
+    ("ui_skull", "Heavy blows", "A creature takes its time over a big blow, and the mark on the floor says what stops it. A crack runs to whoever it is for. Any skill that knocks a creature back stops all of them."),
+    ("order_defend", "Teeth", "They close round a hero's feet, and hitting the creature won't help. That hero should Defend: the bite barely hurts, and the creature is left wide open. A boss's still does half."),
+    ("order_attack", "Stone plates", "Every hit knocks one off, big or small, and the blow gets weaker with each. Break them all and there is no blow."),
+    ("order_skill", "An open eye", "One critical hit shuts it. The wider it opens, the likelier your hits are to be critical."),
+    ("ail_poison", "Swollen, with thorns", "Leave it alone. It bursts on whoever hits it. If nobody does, it goes flat by itself and is left wide open."),
     ("ui_crown", "Hurt bosses", "A creature's health ring turns yellow at half and orange near the end. A boss has a new move for each, and the orange one falls on the whole party."),
     ("order_attack", "Attack", "Strike with what you are holding. A bow, a sling or a thrown spear reaches the back row at full strength."),
     ("order_skill", "Skill", "What only your class can do. Red skills strike, blue ones do something cleverer and green ones mend."),

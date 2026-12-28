@@ -354,10 +354,9 @@ recoil_gauge_loss = 0.10
 # one off for good. [TUNABLE]
 cut_off_from = 0.75
 cut_off_gauge_loss = 0.50
-# **A WIND-UP CAN BE STOPPED**: by a knock, a crit, or this share of the creature's max HP
-# dealt while it is in the air. Then `gauge_guard_turns` lets the next ones through. [TUNABLE]
+# **A WIND-UP CAN BE STOPPED** by a knock, or by what its kind asks for (`[windups]`). Then
+# `gauge_guard_turns` lets the next ones through. [TUNABLE]
 windup_ticks_min = 30            # 3s: long enough for somebody's turn to come up
-windup_break_fraction = 0.25
 recoil_ticks = 5                 # how long the knocked-back tell rides the wire (~0.5s)
 # **PUSHED PAST THE START OF THE TRACK COSTS A WHOLE TURN.** A recoil that bottoms the gauge
 # out has nothing left to take, so the overflow is paid in TIME instead: the fighter is held
@@ -3885,6 +3884,26 @@ late_turns = 1.0              # of its own, from the swing to the blow
 undoes_below = 0.45           # of its HP
 clean_repeats = 0.2           # win a fight with no more of its turns repeated than this and he forgets
 foreseen_less = 0.25          # what he has seen the party do most is worth this much less on him
+
+# What answers each kind of wind-up (DG-123). Ticks are 100 ms. [TUNABLE]
+[windups]
+# An ordinary creature's hits this much harder than it says, for being so long in coming.
+hits = 2.0
+# JAWS land this long after the turn of the hero they are for comes up, so there is always a
+# turn to guard in, up to a limit. A hero too slow for that is passed over for a quicker one.
+jaws_notice_ticks = 20
+jaws_ticks_max = 90
+jaws_guarded = 0.5               # of what a guard already leaves
+# PLATES: this many blows, of any size. Each that lands takes its share off the blow.
+plates = 4
+plates_ticks = 60
+# The EYE: added to the chance of a crit on it, from when it opens to when it strikes.
+eye_ticks = 45
+eye_crit_first = 0.15
+eye_crit_last = 0.85
+# SWOLLEN: goes flat after this long, or bursts this soon after it is struck.
+swell_ticks = 40
+swell_bursts_ticks = 4
 
 # Termina's floor runs on a railway (DG-95). Distances are in cells, times in ticks of 100 ms, and
 # hits are shares of the hero's max HP. [TUNABLE]

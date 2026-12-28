@@ -1,9 +1,10 @@
 use super::*;
-use meld_proto::abilities::{AbilityEffect, AbilityEffectKind, AbilityTarget, ScalingBase};
+use meld_proto::abilities::{AbilityEffect, AbilityEffectKind, AbilityTarget, ScalingBase, Tell, Told};
 
 fn blow(ticks: i32) -> MonsterAbility {
     MonsterAbility {
         form: None,
+        tell: None,
         ability_kind: "charge".into(),
         callout_text: "Charge!".into(),
         weight: 1,
@@ -25,6 +26,10 @@ fn blow(ticks: i32) -> MonsterAbility {
 }
 
 fn fight(heroes: usize) -> Battle {
+    facing(heroes, Tell::Jaws)
+}
+
+fn facing(heroes: usize, tell: Tell) -> Battle {
     let mut b = Balance::load_default().unwrap();
     b.battle.crit_chance_base = 0.0;
     b.battle.crit_chance_per_dex = 0.0;
@@ -36,7 +41,7 @@ fn fight(heroes: usize) -> Battle {
         })
         .collect();
     let mut m = Fighter::new("m".into(), CombatantKind::Monster, None, Some("boar".into()), 1, 1000, 20, 0, 60);
-    m.abilities = vec![blow(5)];
+    m.abilities = vec![MonsterAbility { tell: Some(tell), ..blow(5) }];
     let mut battle = Battle::new("b".into(), EncounterClass::Standard, party, vec![m], &b, 7);
     battle.skip_opening();
     battle
@@ -71,23 +76,202 @@ fn said(res: &Resolution, status: &str) -> usize {
     res.effects.iter().filter(|e| e.status.as_deref() == Some(status)).count()
 }
 
-#[test]
-fn a_wind_up_lasts_long_enough_to_answer_and_hits_who_it_said() {
-    let mut battle = fight(3);
-    let (at, target) = wind_up(&mut battle);
-    assert_eq!(at, battle.tick_count() + battle.windup_ticks_min);
-    let target = target.expect("it names somebody");
-    let mut hurt = Vec::new();
+fn told(battle: &Battle) -> Option<Told> {
+    Told::read(&creature(battle).build_wire_statuses())
+}
+
+/// Lets it land, or not, and says what it did to each hero.
+fn let_it_land(battle: &mut Battle, at: u64) -> Vec<i32> {
+    let before: Vec<i32> = heroes(battle).map(|f| f.hp).collect();
     while battle.tick_count() < at {
+        assert!(!battle.ended, "the fight ended first");
+        battle.tick();
+    }
+    before.iter().zip(heroes(battle)).map(|(b, f)| b - f.hp).collect()
+}
+
+fn heroes(battle: &Battle) -> impl Iterator<Item = &Fighter> {
+    battle.fighters.iter().filter(|f| f.kind == CombatantKind::Player)
+}
+
+/// What the charge does to a hero who does nothing about it.
+fn whole(b: &Battle) -> i32 {
+    (40.0 * b.windups.hits) as i32
+}
+
+#[test]
+fn jaws_wait_for_the_turn_of_the_hero_they_are_for_and_hit_that_hero() {
+    let mut battle = fight(3);
+    battle.fighters.iter_mut().for_each(|f| f.gauge = 0.4);
+    let (at, target) = wind_up(&mut battle);
+    let t = battle.idx(&target.expect("it names somebody")).unwrap();
+    let mut ready = None;
+    while battle.tick_count() < at - 1 {
         for e in battle.tick() {
-            if let Event::Resolved(r) = e {
-                if r.actor_id == "m" {
-                    hurt.extend(r.effects.iter().filter(|e| e.kind == EffectKind::Damage).map(|e| e.target_id.clone()));
-                }
+            if matches!(&e, Event::TurnReady { combatant_id } if battle.idx(combatant_id) == Some(t)) {
+                ready = Some(battle.tick_count());
             }
         }
     }
-    assert_eq!(hurt, vec![target]);
+    let ready = ready.expect("it landed before its target could guard");
+    assert!(at - ready >= battle.windups.jaws_notice_ticks - 1, "{ready} to {at}");
+    let took = let_it_land(&mut battle, at);
+    assert_eq!(took.iter().enumerate().filter(|(_, d)| **d > 0).map(|(i, _)| i).collect::<Vec<_>>(), [t]);
+}
+
+#[test]
+fn a_slow_hero_does_not_hold_the_jaws_open_for_ever() {
+    let mut battle = fight(1);
+    battle.fighters[0].speed_stat = 1;
+    let (at, _) = wind_up(&mut battle);
+    assert_eq!(at, battle.tick_count() + battle.windups.jaws_ticks_max);
+}
+
+#[test]
+fn jaws_pass_over_a_hero_who_cannot_guard_in_time() {
+    let mut battle = fight(2);
+    let slow = battle.idx("h0").unwrap();
+    (battle.fighters[slow].hp, battle.fighters[slow].speed_stat, battle.fighters[slow].gauge) = (1, 1, 0.0);
+    let (_, target) = wind_up(&mut battle);
+    assert_eq!(target.as_deref(), Some("h1"), "the weakest could not have answered");
+}
+
+/// The one thing people expect of a bite: guard against it. Hitting it does nothing.
+#[test]
+fn only_a_guard_answers_jaws() {
+    let mut open = fight(1);
+    let (at, _) = wind_up(&mut open);
+    assert_eq!(said(&hit(&mut open, 900, true), INTERRUPTED_STATUS), 0, "a blow stopped it");
+    assert_eq!(let_it_land(&mut open, at), [whole(&open)]);
+    assert!(!creature(&open).staggered);
+
+    let mut shut = fight(1);
+    let (at, _) = wind_up(&mut shut);
+    shut.resolve_defend(0, None, false);
+    let took = let_it_land(&mut shut, at)[0];
+    let guard = (1.0 - shut.defend_reduction) * shut.windups.jaws_guarded;
+    assert_eq!(took, (f64::from(whole(&shut)) * guard) as i32);
+    assert!(creature(&shut).staggered, "biting a guard leaves it open");
+}
+
+#[test]
+fn plates_count_blows_and_not_what_they_weigh() {
+    let mut battle = facing(1, Tell::Plates);
+    let (at, _) = wind_up(&mut battle);
+    let all = battle.windups.plates;
+    assert!(all >= 3, "a lot of hits");
+    for left in (1..all).rev() {
+        assert_eq!(said(&hit(&mut battle, 200, true), INTERRUPTED_STATUS), 0);
+        assert_eq!(told(&battle), Some(Told { tell: Tell::Plates, left, of: all }));
+    }
+    assert_eq!(said(&hit(&mut battle, 1, false), INTERRUPTED_STATUS), 1);
+    assert_eq!(let_it_land(&mut battle, at), [0]);
+}
+
+#[test]
+fn every_plate_broken_takes_its_share_off_the_blow() {
+    let mut battle = facing(1, Tell::Plates);
+    let (at, _) = wind_up(&mut battle);
+    hit(&mut battle, 1, false);
+    let all = f64::from(battle.windups.plates);
+    assert_eq!(let_it_land(&mut battle, at), [(f64::from(whole(&battle)) * (all - 1.0) / all) as i32]);
+}
+
+#[test]
+fn one_turn_is_one_blow_however_often_it_lands() {
+    let mut battle = facing(1, Tell::Plates);
+    wind_up(&mut battle);
+    let m = battle.idx("m").unwrap();
+    let mut effects = battle.apply_damage(m, 5);
+    effects.extend(battle.apply_damage(m, 5));
+    let res = battle.resolution(0, BattleActionKind::Skill, None, effects);
+    battle.stamped(res);
+    assert_eq!(told(&battle).unwrap().left, battle.windups.plates - 1);
+}
+
+#[test]
+fn only_a_crit_puts_out_the_eye() {
+    let mut battle = facing(1, Tell::Eye);
+    let (at, _) = wind_up(&mut battle);
+    for _ in 0..8 {
+        assert_eq!(said(&hit(&mut battle, 100, false), INTERRUPTED_STATUS), 0);
+    }
+    assert_eq!(said(&hit(&mut battle, 1, true), INTERRUPTED_STATUS), 1);
+    assert_eq!(let_it_land(&mut battle, at), [0]);
+}
+
+/// A crit nobody can bring about is a coin toss: waiting has to be worth it.
+#[test]
+fn the_longer_the_eye_stares_the_likelier_a_crit_on_it() {
+    let mut battle = facing(1, Tell::Eye);
+    let m = battle.idx("m").unwrap();
+    assert_eq!(battle.eye_opens(m), 0.0);
+    let (at, _) = wind_up(&mut battle);
+    let crits = |b: &mut Battle| (0..400).filter(|_| b.roll_crit(0, m)).count();
+    let early = crits(&mut battle);
+    battle.tick_count = at - 1;
+    let late = crits(&mut battle);
+    assert!(early > 0 && early * 3 < late && late > 300, "{early} then {late} of 400");
+    assert_eq!((0..400).filter(|_| battle.roll_crit(m, 0)).count(), 0, "only on the eye");
+}
+
+#[test]
+fn what_is_swollen_goes_flat_if_nobody_touches_it() {
+    let mut battle = facing(2, Tell::Swell);
+    let (at, target) = wind_up(&mut battle);
+    assert_eq!(target, None, "it is for nobody until somebody strikes it");
+    assert_eq!(let_it_land(&mut battle, at), [0, 0]);
+    assert!(creature(&battle).staggered && creature(&battle).channel.is_none());
+}
+
+#[test]
+fn what_is_swollen_bursts_on_whoever_strikes_it_first() {
+    let mut battle = facing(2, Tell::Swell);
+    let (at, _) = wind_up(&mut battle);
+    hit(&mut battle, 1, true);
+    let burst = creature(&battle).channel.expect("it is going off").lands_at;
+    assert!(burst < at);
+    match &battle.pending_events[..] {
+        [Event::TelegraphStarted { target_id, executes_at_tick, .. }] => {
+            assert_eq!((target_id.as_deref(), *executes_at_tick), (Some("h0"), burst));
+        }
+        other => panic!("{other:?}"),
+    }
+    let m = battle.idx("m").unwrap();
+    battle.strain(1, m, false);
+    assert_eq!(let_it_land(&mut battle, burst), [whole(&battle), 0], "the second blow is not blamed");
+    assert!(!creature(&battle).staggered);
+}
+
+/// Or a Psyker could not help setting it off.
+#[test]
+fn a_held_focus_does_not_burst_it_and_a_new_order_does() {
+    let mut battle = facing(1, Tell::Swell);
+    let m = battle.idx("m").unwrap();
+    battle.fighters[0].focus_max = 2;
+    let (at, _) = wind_up(&mut battle);
+    hit(&mut battle, 1, false);
+    assert_eq!(creature(&battle).channel.unwrap().lands_at, at);
+    battle.aimed_at = vec!["m".into()];
+    battle.strain(0, m, false);
+    assert!(creature(&battle).channel.unwrap().lands_at < at);
+}
+
+#[test]
+fn what_no_blow_can_stop_is_drawn_as_jaws() {
+    for tell in Tell::ALL {
+        let mut boss = facing(1, tell);
+        let m = boss.idx("m").unwrap();
+        boss.fighters[m].boss_kind = "briarlord".into();
+        wind_up(&mut boss);
+        assert_eq!(told(&boss).map(|t| t.tell), Some(Tell::Jaws), "a boss's {tell:?}");
+
+        let mut next = facing(1, tell);
+        next.fighters[m].gauge_guard_turns = 2;
+        wind_up(&mut next);
+        let wants = if tell == Tell::Swell { Tell::Swell } else { Tell::Jaws };
+        assert_eq!(told(&next).map(|t| t.tell), Some(wants), "{tell:?} after a stopped one");
+    }
 }
 
 #[test]
@@ -102,36 +286,25 @@ fn only_a_knock_stops_a_boss() {
 }
 
 #[test]
-fn a_knock_a_crit_or_enough_damage_stops_a_wind_up() {
-    for how in ["knock", "crit", "damage"] {
-        let mut battle = fight(1);
-        let (at, _) = wind_up(&mut battle);
+fn a_knock_stops_every_kind() {
+    for tell in Tell::ALL {
+        let mut battle = facing(1, tell);
+        wind_up(&mut battle);
         let m = battle.idx("m").unwrap();
-        let res = match how {
-            "knock" => {
-                assert!(battle.deny_gauge(m, Some(0.1)));
-                hit(&mut battle, 1, false)
-            }
-            "crit" => hit(&mut battle, 1, true),
-            _ => {
-                let need = 1000.0 * battle.windup_break_fraction;
-                assert_eq!(said(&hit(&mut battle, (need * 0.6) as i32, false), INTERRUPTED_STATUS), 0);
-                assert!(creature(&battle).build_wire_statuses().contains(&"winding:60".to_string()));
-                hit(&mut battle, (need * 0.6) as i32, false)
-            }
-        };
-        assert_eq!(said(&res, INTERRUPTED_STATUS), 1, "{how}");
-        assert!(creature(&battle).staggered && creature(&battle).channel.is_none(), "{how}");
-        assert!(!creature(&battle).rebuke_pending, "{how}");
-        while battle.tick_count() < at {
-            assert!(!battle.tick().iter().any(|e| matches!(e, Event::Resolved(r) if r.actor_id == "m")), "{how}");
+        assert!(battle.deny_gauge(m, Some(0.1)));
+        let res = hit(&mut battle, 1, false);
+        assert_eq!(said(&res, INTERRUPTED_STATUS), 1, "{tell:?}");
+        assert!(creature(&battle).staggered && creature(&battle).channel.is_none(), "{tell:?}");
+        assert!(!creature(&battle).rebuke_pending, "{tell:?}");
+        for _ in 0..battle.windup_ticks_min {
+            assert!(!battle.tick().iter().any(|e| matches!(e, Event::Resolved(r) if r.actor_id == "m")), "{tell:?}");
         }
     }
 }
 
 #[test]
 fn the_wind_up_after_a_stopped_one_gets_through() {
-    let mut battle = fight(1);
+    let mut battle = facing(1, Tell::Eye);
     wind_up(&mut battle);
     hit(&mut battle, 1, true);
     wind_up(&mut battle);
@@ -150,7 +323,7 @@ fn a_creature_that_starts_fading_drops_its_wind_up_and_a_boss_does_not() {
         let (lands, _) = wind_up(&mut battle);
         let res = hit(&mut battle, 1000, false);
         assert!(creature(&battle).fade.is_some() && said(&res, INTERRUPTED_STATUS) == stops, "{boss:?}");
-        while battle.tick_count() <= lands {
+        while battle.tick_count() <= lands && !battle.ended {
             battle.tick();
         }
         assert_eq!(battle.combatant_hp("h0") == Some(400), stops == 1, "{boss:?}");
@@ -180,7 +353,7 @@ fn a_blow_just_before_its_turn_sends_a_creature_back_once() {
 
 #[test]
 fn a_party_that_only_cuts_in_still_gets_hit() {
-    let mut battle = fight(4);
+    let mut battle = facing(4, Tell::Eye);
     let m = battle.idx("m").unwrap();
     battle.fighters[m].max_hp = 1_000_000;
     battle.fighters[m].hp = 1_000_000;
@@ -197,7 +370,7 @@ fn a_party_that_only_cuts_in_still_gets_hit() {
             h.hp = 400;
         }
     }
-    let unhindered = 3000 / (battle.charge_ticks(m, 1.0) + battle.windup_ticks_min);
+    let unhindered = 3000 / (battle.charge_ticks(m, 1.0) + battle.windups.eye_ticks);
     assert!(u64::from(acted) * 4 >= unhindered, "{acted} of {unhindered}");
 }
 
