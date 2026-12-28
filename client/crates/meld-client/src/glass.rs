@@ -287,10 +287,14 @@ pub fn set_in_pixels(mut lines: Query<(&Text, &mut TextFont), Or<(Changed<Text>,
     }
 }
 
+#[derive(Component)]
+pub struct Scrim;
+
 /// A full-screen dimmed container that centres its child. Spawn a [`panel`] into
 /// it for a modal menu.
 pub fn scrim() -> impl Bundle {
     (
+        Scrim,
         Node {
             position_type: PositionType::Absolute,
             width: Val::Percent(100.0),

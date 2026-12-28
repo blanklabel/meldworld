@@ -3078,6 +3078,11 @@ pub fn is_ahead(from: &Position, dir: (f64, f64), at: &Position) -> bool {
     behindness(dir, from, at) > std::f64::consts::FRAC_1_SQRT_2
 }
 
+/// Whether `at` is behind the back of a body at `from` that faces `dir`.
+pub fn is_behind(from: &Position, dir: (f64, f64), at: &Position) -> bool {
+    behindness(dir, from, at) < BACK_ARC_COS
+}
+
 /// Whose back the other one arrived at. **Neither** when the pair is anywhere near
 /// face-on; the STRONGER angle wins when both read as a back, which is the one case a
 /// single comparison cannot settle (two bodies backing into each other).

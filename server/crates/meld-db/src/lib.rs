@@ -586,6 +586,18 @@ impl Db {
         )
         .execute(pool)
         .await?;
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS bestiary (
+                player_id  UUID NOT NULL REFERENCES players(player_id),
+                creature   TEXT NOT NULL,
+                killed     INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (player_id, creature)
+            )
+            "#,
+        )
+        .execute(pool)
+        .await?;
         // Additive: a hunt is now something you ACCEPT before it tracks. Added after the
         // table shipped, so existing rows get the stamp — anything already in progress was
         // taken under the old rules and must not be un-taken by a deploy.
@@ -1183,6 +1195,54 @@ impl Db {
                         claimed: *claimed,
                         accepted: *accepted,
                     })
+                    .collect())
+            }
+        }
+    }
+
+    /// Add what a fight killed to the player's bestiary (DG-106).
+    pub async fn record_kills(&self, player_id: Uuid, kills: &[(String, i32)]) -> Result<(), DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let (creatures, counts): (Vec<String>, Vec<i32>) = kills.iter().cloned().unzip();
+                sqlx::query(
+                    "INSERT INTO bestiary (player_id, creature, killed)
+                     SELECT $1, * FROM UNNEST($2::text[], $3::int[])
+                     ON CONFLICT (player_id, creature)
+                     DO UPDATE SET killed = bestiary.killed + EXCLUDED.killed",
+                )
+                .bind(player_id)
+                .bind(creatures)
+                .bind(counts)
+                .execute(pool)
+                .await?;
+            }
+            Backend::Mem(m) => {
+                let mut m = m.lock().unwrap();
+                for (creature, n) in kills {
+                    *m.bestiary.entry((player_id, creature.clone())).or_default() += n;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Everything the player has killed and how many, by name.
+    pub async fn get_bestiary(&self, player_id: Uuid) -> Result<Vec<(String, i32)>, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let rows = sqlx::query("SELECT creature, killed FROM bestiary WHERE player_id = $1 ORDER BY creature")
+                    .bind(player_id)
+                    .fetch_all(pool)
+                    .await?;
+                Ok(rows.iter().map(|r| (r.get("creature"), r.get("killed"))).collect())
+            }
+            Backend::Mem(m) => {
+                let m = m.lock().unwrap();
+                Ok(m.bestiary
+                    .iter()
+                    .filter(|((pid, _), _)| *pid == player_id)
+                    .map(|((_, creature), n)| (creature.clone(), *n))
                     .collect())
             }
         }
@@ -4537,6 +4597,8 @@ struct Mem {
     /// `(progress, claimed, accepted)`. Accepted last because it arrived last — a hunt is
     /// something you TAKE now, and only a taken hunt tracks.
     hunts: HashMap<(Uuid, String), (i32, bool, bool)>,
+    /// How many of each creature, keyed by (player_id, creature).
+    bestiary: std::collections::BTreeMap<(Uuid, String), i32>,
     /// bounties, keyed by bounty_id.
     bounties: HashMap<Uuid, MemBounty>,
     /// party_loadouts.classes, keyed by (player_id, name).
@@ -5616,6 +5678,20 @@ mod tests {
             db.credit_hunt(p, "cull_the_bloom", 2, 3).await.unwrap(),
             HuntCredit { progress: 2, completed: false }
         );
+    }
+
+    /// DG-106: kills add up, and one player's are not another's.
+    #[tokio::test]
+    async fn a_bestiary_counts_every_kill_for_whoever_made_it() {
+        let db = mem().await;
+        let mut who = Vec::new();
+        for name in ["hunter", "bystander"] {
+            who.push(db.register(name, &Uuid::new_v4().to_string()).await.unwrap().player_id);
+        }
+        db.record_kills(who[0], &[("bog_ooze".into(), 2), ("briarlord".into(), 1)]).await.unwrap();
+        db.record_kills(who[0], &[("bog_ooze".into(), 3)]).await.unwrap();
+        assert_eq!(db.get_bestiary(who[0]).await.unwrap(), [("bog_ooze".into(), 5), ("briarlord".into(), 1)]);
+        assert!(db.get_bestiary(who[1]).await.unwrap().is_empty());
     }
 
     /// Pressing Accept twice is a double-press at the board, not a reset.

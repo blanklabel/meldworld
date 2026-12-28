@@ -1141,6 +1141,8 @@ pub enum ServerMsg {
     },
     /// The delve boards, from `GET /v1/leaderboards/delves`. No delves means the read failed.
     DelveBoards(Box<meld_proto::http::DelveBoardsResponse>),
+    /// What this account has killed (`GET /v1/bestiary`, DG-106).
+    Bestiary(Vec<meld_proto::http::BeastView>),
     /// Persistent per-account hero names (`GET /v1/heroes`), for the Equip/Status
     /// tabs when there's no active run's `PartyRoster` to source names from
     /// (e.g. opening the storage chest from the City).
@@ -1229,6 +1231,7 @@ struct Inner {
     hunts_rx: Option<mpsc::Receiver<Vec<HuntLine>>>,
     bounties_rx: Option<mpsc::Receiver<BountyBoard>>,
     delves_rx: Option<mpsc::Receiver<meld_proto::http::DelveBoardsResponse>>,
+    bestiary_rx: Option<mpsc::Receiver<Option<Vec<meld_proto::http::BeastView>>>>,
     shop_rx: Option<mpsc::Receiver<(String, Vec<ShopLine>)>>,
     gear_shop_rx: Option<mpsc::Receiver<Vec<GearShopLine>>>,
     recipes_rx: Option<mpsc::Receiver<Vec<RecipeLine>>>,
@@ -1286,6 +1289,7 @@ pub fn start(base: String) -> Net {
         hunts_rx: None,
         bounties_rx: None,
         delves_rx: None,
+        bestiary_rx: None,
         shop_rx: None,
             gear_shop_rx: None,
             recipes_rx: None,
@@ -1486,6 +1490,11 @@ impl Net {
     /// Kick off a GET of the delve boards (→ `DelveBoards`) — the Vanguard Wall.
     pub fn fetch_delve_boards(&self) {
         self.0.borrow_mut().fetch_delve_boards();
+    }
+
+    /// Kick off a GET of what this account has killed (→ `Bestiary`): the Crystal Tower.
+    pub fn fetch_bestiary(&self) {
+        self.0.borrow_mut().fetch_bestiary();
     }
 
     /// Kick off an authenticated GET of the live Vanguard Board
@@ -1690,6 +1699,12 @@ impl Inner {
             if let Ok(hunts) = rx.try_recv() {
                 self.hunts_rx = None;
                 self.out.push_back(ServerMsg::HuntBoard { hunts });
+            }
+        }
+        if let Some(rx) = &self.bestiary_rx {
+            if let Ok(beasts) = rx.try_recv() {
+                self.bestiary_rx = None;
+                self.out.extend(beasts.map(ServerMsg::Bestiary));
             }
         }
         if let Some(rx) = &self.delves_rx {
@@ -2448,6 +2463,20 @@ impl Inner {
     }
 
     /// GET `/v1/leaderboards/delves`; the token is what gets the caller's own standing.
+    fn fetch_bestiary(&mut self) {
+        if self.session_token.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.bestiary_rx = Some(rx);
+        let mut req = ehttp::Request::get(format!("{}/v1/bestiary", self.base));
+        req.headers.insert("Authorization", format!("Bearer {}", self.session_token));
+        ehttp::fetch(req, move |res| {
+            let book = reply_json(&res).and_then(|v| serde_json::from_value(v).ok());
+            let _ = tx.send(book.map(|b: meld_proto::http::BestiaryResponse| b.data));
+        });
+    }
+
     fn fetch_delve_boards(&mut self) {
         let (tx, rx) = mpsc::channel();
         self.delves_rx = Some(rx);

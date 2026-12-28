@@ -27,6 +27,7 @@ SAND = [(96, 78, 58), (124, 102, 74), (148, 124, 90), (168, 144, 106), (188, 166
 FIRE = [(120, 40, 18), (196, 84, 28), (240, 146, 50), (255, 196, 96), (255, 234, 170)]
 TEAL = [(16, 58, 66), (28, 104, 112), (52, 160, 160), (110, 214, 204), (200, 250, 238)]
 SPORE = [(34, 66, 26), (62, 116, 36), (108, 172, 52), (164, 220, 88), (222, 252, 160)]
+ICE = [(28, 92, 122), (58, 150, 178), (104, 204, 216), (172, 240, 240), (238, 255, 252)]
 BLOOD = [(46, 14, 20), (88, 24, 30), (136, 38, 40), (178, 62, 52), (214, 104, 78)]
 
 
@@ -798,6 +799,36 @@ def pool(p):
     water(p, SPORE)
 
 
+def crystal(p):
+    """Faint planes at two slants. Anything bolder shows as a net on a crystal this big."""
+    for y in range(32):
+        for x in range(32):
+            a, b = (x + y // 2) % 16, (x - y + 5) % 32
+            tone = 1.40 + 0.16 * (a < 6) + 0.14 * (b < 11)
+            p.glow(x, y, lerp(ICE[int(tone)], ICE[int(tone) + 1], tone % 1))
+    x, y = p.r.randrange(4, 28), p.r.randrange(4, 28)
+    p.glow(x, y, ICE[3])
+    p.glow(x, y - 1, ICE[2])
+
+
+def crystal_door(p):
+    """A pointed way in, with light coming out of it. One wide and two high."""
+    for y in range(3, 64):
+        half = min(11.0, (y - 3) * 0.55)
+        for x in range(32):
+            d = abs(x - 15.5)
+            if d < half - 2.5:
+                k = 2.3 + 1.5 * (1 - d / 11) * (y / 64)
+                k = round(k * 4) / 4
+                p.glow(x, y, lerp(ICE[int(k)], ICE[min(4, int(k) + 1)], k % 1))
+            elif d < half - 1.2:
+                p.dot(x, y, ICE[0])
+            elif d < half + 2.5:
+                p.glow(x, y, ICE[3 if x < 16 else 2])
+            elif d < half + 3.6:
+                p.dot(x, y, ICE[0])
+
+
 def ember(p):
     """What shows at the foot of the Underfold's stair."""
     for y in range(32):
@@ -831,7 +862,7 @@ TILES = [
     (straw, 1, 1), (target, 1, 1), (wound, 1, 1), (pool, 1, 1),
     (ember, 1, 1), (stair, 1, 1), (furnace, 2, 1),
     (laurel, 2, 1), (door, 1, 2), (banner_red, 1, 2), (banner_teal, 1, 2),
-    (vault, 2, 2), (notices, 2, 2),
+    (vault, 2, 2), (notices, 2, 2), (crystal, 1, 1), (crystal_door, 1, 2),
 ]
 
 

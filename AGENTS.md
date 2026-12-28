@@ -402,6 +402,12 @@ everything scales with pack size, beats a single-target weapon at about four ene
 makes the back rank, the group tier and the entire level-20-and-up AoE ability ladder
 pointless. It belongs on limited thrown consumables.
 
+**DELVE RULES FROM PLAY** (`DG-112` to `DG-117`, `DG-122`, `behaviors/dungeons.md`): every floor with a pack has
+an elite; chests come red and blue as they do in the open world; stairs between floors only go down; a
+boss leaves gear every time and goes on striking through its own moves; a fading creature creeps along
+the bar and may only do what hurts nobody; and a pack does not see behind itself until it is after
+somebody, which is the only way to surprise one.
+
 **A HERO'S DEATH IS WHAT COSTS YOU, NOT THE RUN'S.** The durability tax is charged per
 FALL on that hero's own equipped insured pieces (`insured_death_decay`, CANON D6), so a
 party that loses a hero and wins anyway still pays — which is what makes repair a standing
@@ -1481,6 +1487,12 @@ its keys and a district past the end of them would silently have none.
 `kind`, the word or two at the end of its line in the menu, and a **`purpose`**, a short phrase.
 The walk-up prompt is `name - purpose  [E] <verb>` (`district_prompt`), and every counter carries
 a `subtitle` under its title.
+
+**The Crystal Tower is where a player looks things up** (`DG-105`,
+[`library.rs`](client/crates/meld-client/src/library.rs)): fighting, conditions, supplies, materials,
+classes, and a bestiary of what the account has killed (`DG-106`, `GET /v1/bestiary`). Its pages read
+the registries, so a new item is there with no more work; a new condition needs a row in `CONDITIONS`,
+and a test fails until it has one. Never list, count or hint at a creature that has not been killed.
 
 **The three-column convention.** ⚠️ **IT FIXES THE HORIZONTAL AXIS AND, UNTIL `PT-7`, LEFT
 THE VERTICAL ONE FREE — WHICH IS THE SAME BUG.** A cascade screen centres its columns row,

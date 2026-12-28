@@ -29,6 +29,7 @@ is the human table of contents.
   [async interaction](behaviors/async-interaction.md),
   [endgame & seasons](behaviors/endgame-seasons.md),
   [the Hunt Board](behaviors/hunt-board.md),
+  [the Crystal Tower](behaviors/crystal-tower.md),
   [playing with your own AI agent](behaviors/agent-companions.md).
 - [`interfaces/`](interfaces/) — wire/data contracts:
   [HTTP API](interfaces/http-api.md), [realtime protocol](interfaces/realtime-protocol.md),

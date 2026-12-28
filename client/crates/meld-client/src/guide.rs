@@ -1,5 +1,5 @@
 //! Tansy, who talks a new player through the first delve: the face its lessons are said with,
-//! and the two that stop a fight until they are answered (`DG-104`).
+//! and the ones that stop a fight until they are answered (`DG-104`, `DG-111`).
 
 use super::*;
 
@@ -11,8 +11,8 @@ use crate::world_render::WorldAssets;
 const NAME: &str = "Tansy";
 const PICTURE: &str = "npc_townsfolk_harefolk";
 const FACE: f32 = 72.0;
-/// How long a wind-up's card is up before an order answers it, so a key already on its way
-/// down does not put it away unread.
+/// How long a card any order answers is up before one does, so a key already on its way down does not
+/// put it away unread.
 const LOOK_SECS: f32 = 1.0;
 /// Under the server's own limit on a held fight, so an answer that never comes frees both.
 const GIVE_UP_SECS: f32 = 150.0;
@@ -45,6 +45,9 @@ pub(crate) enum Stop {
     Windup,
     /// Somebody is badly hurt: only drinking answers it.
     Drink,
+    /// The creatures came up behind the party, or the party behind them: any order answers it.
+    Ambushed,
+    Surprised,
 }
 
 #[derive(Default)]
@@ -62,8 +65,8 @@ impl FightLesson {
     pub(crate) fn lets(&self, kind: QueuedKind) -> bool {
         match self.stop {
             None => true,
-            Some(Stop::Windup) => self.age >= LOOK_SECS,
             Some(Stop::Drink) => mends(kind),
+            Some(Stop::Windup | Stop::Ambushed | Stop::Surprised) => self.age >= LOOK_SECS,
         }
     }
 
@@ -71,9 +74,7 @@ impl FightLesson {
         if mends(kind) {
             self.answered.push(Stop::Drink);
         }
-        if self.stop.take() == Some(Stop::Windup) {
-            self.answered.push(Stop::Windup);
-        }
+        self.answered.extend(self.stop.take().filter(|s| *s != Stop::Drink));
     }
 
     /// Seconds to count down by.
@@ -120,6 +121,22 @@ fn about_the_salve(battle: &BattleData, hero: &str) -> Option<String> {
     ))
 }
 
+/// The jump one side got on the other as this fight began.
+fn the_jump(battle: &BattleData) -> Option<Stop> {
+    match battle.opening.as_str() {
+        "ambush" => Some(Stop::Ambushed),
+        "surprise" => Some(Stop::Surprised),
+        _ => None,
+    }
+}
+
+const AMBUSHED: &str = "That was an ambush. They reached you from behind, so they got to act first. Running from a \
+                        creature shows it your back: turn and walk at it before it reaches you, and nobody gets the \
+                        jump. Now, choose what to do.";
+const SURPRISED: &str = "You took them by surprise, so you get to act first. Creatures only look the way they are \
+                         walking: wait for one to turn away, come up behind it, and you can do this again. Now, make \
+                         it count.";
+
 fn badly_hurt(battle: &BattleData) -> Option<&CombatantView> {
     let share = |c: &CombatantView| c.hp as f32 / c.max_hp.max(1) as f32;
     let ours = battle.your_ids.iter().filter_map(|h| battle.view(h));
@@ -134,11 +151,12 @@ fn due(battle: &BattleData, bag: &RunBackpack, knows: impl Fn(Lesson) -> bool) -
     };
     let warn = |h: &str| !knows(Lesson::Windup) && about_the_windup(battle, h).is_some();
     let drink = |h: &str| !knows(Lesson::Heal) && has_one(h) && badly_hurt(battle).is_some();
-    let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| warn(h) || drink(h));
+    let jump = the_jump(battle).filter(|s| !knows(s.lesson()));
+    let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| jump.is_some() || warn(h) || drink(h));
     let stop = battle.active.as_deref().and_then(|h| match () {
         _ if warn(h) => Some(Stop::Windup),
         _ if drink(h) => Some(Stop::Drink),
-        _ => None,
+        _ => jump,
     });
     (owed, stop)
 }
@@ -200,6 +218,8 @@ impl Stop {
         match self {
             Stop::Windup => Lesson::Windup,
             Stop::Drink => Lesson::Heal,
+            Stop::Ambushed => Lesson::Ambush,
+            Stop::Surprised => Lesson::Surprise,
         }
     }
 }
@@ -225,6 +245,8 @@ pub(crate) fn fight_lesson_card(
     let line = battle.active.as_deref().and_then(|hero| match run.lesson.stop? {
         Stop::Windup => about_the_windup(&battle, hero),
         Stop::Drink => about_the_salve(&battle, hero),
+        Stop::Ambushed => Some(AMBUSHED.into()),
+        Stop::Surprised => Some(SURPRISED.into()),
     });
     if *shown == line && root_q.is_empty() == line.is_none() {
         return;
@@ -323,6 +345,25 @@ mod tests {
             assert_eq!(about_the_windup(&fight(100, &[steady], Some("h2")), "h1"), None, "nothing this hero can do");
         }
         assert_eq!(about_the_windup(&fight(100, &[], Some("somebody_else")), "h1"), None);
+    }
+
+    #[test]
+    fn whoever_got_the_jump_is_explained_once_and_after_what_cannot_wait() {
+        let opened = |how: &str, hp, at| BattleData { opening: how.into(), ..fight(hp, &[], at) };
+        for (how, stop, lesson) in [
+            ("ambush", Stop::Ambushed, Lesson::Ambush),
+            ("surprise", Stop::Surprised, Lesson::Surprise),
+        ] {
+            assert_eq!(due(&opened(how, 100, None), &salves(0), |_| false), (true, Some(stop)));
+            assert_eq!(due(&opened(how, 100, None), &salves(0), |l| l == lesson), (false, None), "said once");
+            assert_eq!(due(&opened(how, 100, Some("h1")), &salves(0), |_| false).1, Some(Stop::Windup));
+            assert_eq!(due(&opened(how, 40, None), &salves(0), |_| false).1, Some(Stop::Drink));
+            let mut said = FightLesson { stop: Some(stop), age: LOOK_SECS, ..default() };
+            assert!(said.lets(QueuedKind::Attack));
+            said.ordered(QueuedKind::Attack);
+            assert_eq!((said.stop, said.answered.as_slice()), (None, [stop].as_slice()));
+        }
+        assert_eq!(due(&opened("rolled", 100, None), &salves(0), |_| false), (false, None), "nobody got the jump");
     }
 
     #[test]

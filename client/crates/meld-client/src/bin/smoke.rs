@@ -186,6 +186,7 @@ fn main() {
                 | ServerMsg::LobbyClosed { .. }
                 | ServerMsg::Watching { .. }
                 | ServerMsg::WatchingEnded { .. }
+                | ServerMsg::Bestiary(_)
                 | ServerMsg::Grew { .. }
                 | ServerMsg::RunEnded { .. } => {}
             }

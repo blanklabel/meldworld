@@ -180,7 +180,7 @@ pub const CONSUMABLES: &[ConsumableDef] = &[
         effect: ConsumableEffect::Adrenaline,
         tier: 1,
         potency: 0,
-        description: "Rage on credit. Explorers only.",
+        description: "Rage on credit. Hunters only.",
         only_class: None,
         damage_type: None,
     },

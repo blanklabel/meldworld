@@ -52,10 +52,12 @@ pub(crate) enum Lesson {
     LastStand,
     /// Said in a fight, which stops for it (`guide`). Never a caption either.
     Windup,
+    Ambush,
+    Surprise,
 }
 
 impl Lesson {
-    const ALL: [Lesson; 18] = [
+    const ALL: [Lesson; 20] = [
         Lesson::Heal,
         Lesson::Wound,
         Lesson::Boss,
@@ -74,6 +76,8 @@ impl Lesson {
         Lesson::Defeat,
         Lesson::LastStand,
         Lesson::Windup,
+        Lesson::Ambush,
+        Lesson::Surprise,
     ];
 
     /// Its name on the account (`onboarding::LESSONS`).
@@ -97,6 +101,8 @@ impl Lesson {
             Lesson::Defeat => "defeat",
             Lesson::LastStand => "last_stand",
             Lesson::Windup => "windup",
+            Lesson::Ambush => "ambush",
+            Lesson::Surprise => "surprise",
         }
     }
 
@@ -206,7 +212,8 @@ impl Sight {
             Lesson::Stair => self.stair,
             Lesson::Goal => self.way_on_shut,
             Lesson::Walk => true,
-            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand | Lesson::Windup => false,
+            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => false,
+            Lesson::Windup | Lesson::Ambush | Lesson::Surprise => false,
         }
     }
 
@@ -216,8 +223,8 @@ impl Sight {
                              seen yet: explore it. Press [C] at any time for your menu."
                 .into(),
             Lesson::Creature => "A creature. It chases you once it sees you, and touching it \
-                                 starts the fight. Come at its back and you strike first; let \
-                                 it catch yours and it does."
+                                 starts the fight. Come at its back to surprise it, and you \
+                                 strike first. Let it reach yours and you are ambushed: it does."
                 .into(),
             Lesson::Chest => "A chest. Stand next to it and press [E] to open it.".into(),
             Lesson::Gather => "Something to gather. Stand next to it, press [E], then keep still \
@@ -263,7 +270,8 @@ impl Sight {
                 .into(),
             Lesson::Goal => "This floor's way on is shut. Under the map, top right, is what opens it."
                 .into(),
-            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand | Lesson::Windup => String::new(),
+            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => String::new(),
+            Lesson::Windup | Lesson::Ambush | Lesson::Surprise => String::new(),
         }
     }
 }

@@ -1629,6 +1629,9 @@ impl DungeonInstance {
                 .filter(|q| q.floor == body.floor && !q.fighting)
                 .map(|q| (q, q.pos.distance_to(&body.pos)))
                 .filter(|(q, d)| *d <= if sits && !body.hunting { cfg.seated_sight } else { cfg.sight } * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
+                // Until it is after somebody it only looks the way it faces, which is what lets a
+                // party come up behind it (DG-122).
+                .filter(|(q, _)| body.hunting || !meld_world::is_behind(&body.pos, body.facing, &q.pos))
                 .filter(|(q, _)| q.pos.distance_to(&body.home) <= cfg.chase_leash)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(q, _)| q.pos)
@@ -3487,6 +3490,33 @@ mod delve_tests {
             d.step_packs(now, 0.1, &walk(), &q, &none);
         }
         ticks
+    }
+
+    /// DG-122.
+    #[test]
+    fn a_pack_does_not_notice_who_comes_up_behind_it_until_it_is_after_them() {
+        let mut d = DungeonInstance::new(1, meld_dungeon_content::by_name("sunken_garden").unwrap(), 0, 0);
+        let (id, home) = d
+            .packs()
+            .filter(|(_, b)| b.floor == 0)
+            .find(|(_, b)| (1..=3).all(|n| d.walkable(0, Position::new(b.home.x - f64::from(n), b.home.y))))
+            .map(|(id, b)| (id.clone(), b.home))
+            .expect("a pack with open floor west of it");
+        let hero = Position::new(home.x - 3.0, home.y);
+        let q = [Quarry { floor: 0, pos: hero, sight_mult: 1.0, fighting: false }];
+        let mut seen = |facing: (f64, f64), hunting: bool| {
+            d.stand_pack(&id, home, hunting);
+            let b = d.packs.get_mut(&id).unwrap();
+            (b.facing, b.rest_until) = (facing, 100);
+            d.step_packs(1, 0.1, &walk(), &q, &HashSet::new());
+            d.packs[&id].hunting
+        };
+        assert!(seen((-1.0, 0.0), false), "it looked straight at them");
+        assert!(seen((0.0, 1.0), false), "beside it is not behind it");
+        assert!(!seen((1.0, 0.0), false), "it has eyes in the back of its head");
+        assert!(seen((1.0, 0.0), true), "one already after them forgot them by turning");
+        let opens = meld_world::approach_of(&hero, (1.0, 0.0), &home, (1.0, 0.0));
+        assert!(matches!(opens, meld_world::Approach::AtItsBack), "unnoticed, and still no surprise");
     }
 
     #[test]
