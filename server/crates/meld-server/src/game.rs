@@ -19211,7 +19211,7 @@ mod haul_tests {
     async fn a_haul_the_database_would_not_take_is_banked_once_it_will() {
         for (down, hangs) in [(0, false), (5, false), (1, true)] {
             let db = Db::connect("memory://", 4).await.unwrap();
-            let player_id = db.register("hauler", "a long password").await.unwrap().player_id;
+            let player_id = db.register("hauler", &Uuid::new_v4().to_string()).await.unwrap().player_id;
             let had = db.get_vault(player_id).await.unwrap().0;
             let haul = meld_db::Haul {
                 haul_id: Uuid::now_v7(),
