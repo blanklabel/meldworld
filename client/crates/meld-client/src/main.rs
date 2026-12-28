@@ -720,7 +720,7 @@ fn main() {
                 (heat_input, update_heat_bar),
                 (city_action_buttons, city::open_town_gear, menu::keep_town_party.after(city::seed_party_from_account)),
                 render_city,
-                (town::live, town::thin_the_crystal, trees::live),
+                (town::live, town::dress_the_garden, town::thin_the_crystal, trees::live),
                 hd2d::animate_chars,
                 hd2d::place_billboards,
                 hd2d::billboard.in_set(hd2d::BillboardSet),

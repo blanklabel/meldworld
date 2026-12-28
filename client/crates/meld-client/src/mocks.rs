@@ -356,6 +356,7 @@ pub(crate) fn mock_battle_setup(
     let packs = match std::env::var("MELD_BATTLE").as_deref() {
         Ok("surrounded") => 1,
         Ok("surrounded3") => 2,
+        Ok("surrounded4") => 3,
         _ => 0,
     };
     for front in 1..=packs {

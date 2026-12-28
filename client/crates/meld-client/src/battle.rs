@@ -278,7 +278,7 @@ fn stage_for(parties: usize) -> Stage {
 }
 
 /// Where a lone party that more than one pack has caught stands: in the middle, a pack on
-/// either hand, and any others up the room (DG-57).
+/// either hand, a third up the room (DG-57) and a fourth behind it (DG-119).
 const SURROUNDED: Stage = Stage {
     south: 1.0,
     behind: 1.0,
@@ -292,8 +292,17 @@ const SURROUNDED: Stage = Stage {
     aim: -2.4,
 };
 
+/// The front rank of the pack behind the party, on the camera's side of it.
+const AT_THEIR_BACKS: f32 = 5.1;
+/// The same stage seen from further off, so the pack nearest the camera is in the picture.
+const ALL_ROUND: Stage = Stage { camera: 1.75, aim: -0.4, ..SURROUNDED };
+
 fn stage_of(battle: &BattleData, caught: bool) -> Stage {
-    if caught { SURROUNDED } else { stage_for(parties_in(battle)) }
+    match caught {
+        true if packs_round(battle).contains(&3) => ALL_ROUND,
+        true => SURROUNDED,
+        false => stage_for(parties_in(battle)),
+    }
 }
 
 /// Which pack a creature came in with. The one that opened the fight is 0.
@@ -301,22 +310,26 @@ pub(crate) fn front_of(c: &CombatantView) -> usize {
     c.statuses.iter().find_map(|s| s.strip_prefix("front:")?.parse().ok()).unwrap_or(0)
 }
 
-fn surrounded(battle: &BattleData) -> bool {
-    let sides: HashSet<usize> =
-        battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0).map(|c| side_of(front_of(c))).collect();
-    parties_in(battle) <= 1 && sides.len() > 1
+/// The sides of the party with a pack still standing on them.
+pub(crate) fn packs_round(battle: &BattleData) -> HashSet<usize> {
+    battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0).map(|c| side_of(front_of(c))).collect()
 }
 
-/// Left, right, up the room, and round again: never between the player and the party.
+fn surrounded(battle: &BattleData) -> bool {
+    parties_in(battle) <= 1 && packs_round(battle).len() > 1
+}
+
+/// Left, right, up the room, behind, and round again: between the player and the party comes last.
 fn side_of(front: usize) -> usize {
-    front % 3
+    front % 4
 }
 
 fn toward_side(side: usize) -> Vec2 {
     match side {
         0 => Vec2::NEG_X,
         1 => Vec2::X,
-        _ => Vec2::NEG_Y,
+        2 => Vec2::NEG_Y,
+        _ => Vec2::Y,
     }
 }
 
@@ -329,7 +342,9 @@ fn seat_round(side: usize, back: bool, i: usize, n: usize) -> (Vec3, Vec2) {
     match side {
         0 => (Vec3::new(-s.side - deep, 0.0, s.middle + along), Vec2::new(1.0, 0.0)),
         1 => (Vec3::new(s.side + deep, 0.0, s.middle + along), Vec2::new(-1.0, 0.0)),
-        _ => (Vec3::new(along, 0.0, s.north - deep), Vec2::new(0.0, 1.0)),
+        2 => (Vec3::new(along, 0.0, s.north - deep), Vec2::new(0.0, 1.0)),
+        // Closer together than the others: the room's near wall hides what is left of it.
+        _ => (Vec3::new(along, 0.0, AT_THEIR_BACKS + deep * 0.9), Vec2::new(0.0, -1.0)),
     }
 }
 
@@ -5024,6 +5039,8 @@ mod stage_tests {
         assert_eq!((left.1.x, right.1.x), (1.0, -1.0), "they do not look at the party");
         let third = seat_round(2, false, 0, 1);
         assert!(third.0.z < SURROUNDED.south - 3.0 && third.1.y > 0.0);
+        let fourth = seat_round(3, false, 0, 1);
+        assert!(fourth.0.z > SURROUNDED.south + SURROUNDED.behind + 3.0 && fourth.1.y < 0.0);
         let body = |id: &str, hp, front: &str| CombatantView {
             id: id.into(),
             name: id.into(),
@@ -5039,11 +5056,18 @@ mod stage_tests {
         assert!(caught(vec![body("a", 9, "front:0"), body("b", 9, "front:1")]));
         assert!(!caught(vec![body("a", 0, "front:0"), body("b", 9, "front:1")]), "one side of them is clear");
         assert!(!caught(vec![body("a", 9, "front:1"), body("b", 9, "front:1")]), "they all came from one side");
+        let round = |n: usize| {
+            let foes = (0..n).map(|f| body(&f.to_string(), 9, &format!("front:{f}"))).collect();
+            BattleData { combatants: foes, ..default() }
+        };
+        assert_eq!(packs_round(&round(4)).len(), 4, "two packs share a side");
+        assert!(stage_of(&round(4), true).camera > stage_of(&round(3), true).camera, "the nearest pack is off the picture");
         let mut seats: Vec<Vec3> = Vec::new();
-        for (front, back, i) in (0..3).flat_map(|f| [false, true].into_iter().flat_map(move |b| (0..3).map(move |i| (f, b, i)))) {
+        for (front, back, i) in (0..4).flat_map(|f| [false, true].into_iter().flat_map(move |b| (0..3).map(move |i| (f, b, i)))) {
             let at = seat_round(front, back, i, 3).0;
             assert!(seats.iter().all(|s| s.distance(at) > 1.8), "two bodies on one spot");
-            assert!(at.x.abs() <= HALF as f32 && at.z >= BACK as f32 && at.z <= FRONT as f32, "{at}");
+            const RING: f32 = 0.95;
+            assert!(at.x.abs() <= HALF as f32 && at.z >= BACK as f32 && at.z + RING <= FRONT as f32, "{at}");
             seats.push(at);
         }
     }

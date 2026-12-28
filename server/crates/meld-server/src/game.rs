@@ -37,6 +37,7 @@ mod chat;
 mod groups;
 mod guilds;
 mod joiners;
+mod supplies;
 
 /// What one player forfeits when the party flees a fight: rolled per stack, so the
 /// mutable borrow of the runs ends before the messages go out.
@@ -14914,6 +14915,10 @@ impl WorldActor {
             };
             changes.push(wr::BackpackChange { item, delta: "added".to_string(), cause: "chest".to_string() });
         }
+        for kind in &reward.supplies {
+            let item = ItemStack { item_id: new_id(), item_kind: kind.clone(), quantity: 1, insurance: None };
+            changes.push(wr::BackpackChange { item, delta: "added".to_string(), cause: "chest".to_string() });
+        }
         let mut run_gear_snapshot = None;
         if let Some(r) = self.run.run_mut(pid) {
             for c in &changes {
@@ -16455,6 +16460,12 @@ impl WorldActor {
         if let Some(paid) = delve_pay.map(|p| p.count.max(1) as usize).filter(|n| *n < felled_parts.len()) {
             felled_parts = (0..paid).map(|i| felled_parts[i * felled_parts.len() / paid].clone()).collect();
         }
+        let floor_supplies = inst.battles[bidx]
+            .dungeon
+            .as_ref()
+            .and_then(|b| inst.dungeons.get(&b.key)?.def().grids.get(b.floor))
+            .map(|g| g.supplies.clone())
+            .unwrap_or_default();
         let last_stand = outcome == BattleOutcome::Defeat
             && inst.battles[bidx].dungeon.as_ref().is_some_and(|d| inst.is_last_stand(d));
         // Combined XP for the whole encounter (touched creature + its group): each
@@ -16939,9 +16950,16 @@ impl WorldActor {
                     )
                     .at_share(pay_share, inst.arena.seed ^ hash_str(pid) ^ now_ms());
                     let materials = material_stacks(&loot);
-                    let potion_item = (!loot.potion.is_empty()).then(|| ItemStack {
+                    let potion = supplies::from_a_fight(
+                        &floor_supplies,
+                        loot.potion,
+                        inst.party_classes.get(pid).map_or(&[], Vec::as_slice),
+                        balance.loot.supply_drop_chance * pay_share,
+                        inst.arena.seed ^ hash_str(pid) ^ now_ms() ^ hash_str("supply"),
+                    );
+                    let potion_item = (!potion.is_empty()).then(|| ItemStack {
                         item_id: new_id(),
-                        item_kind: loot.potion.to_string(),
+                        item_kind: potion,
                         quantity: 1,
                         insurance: None,
                     });
@@ -21963,6 +21981,76 @@ mod delve_tests {
     fn a_pack_that_never_saw_you_leaves_the_fight_alone() {
         let (mut w, _, _) = a_fight_with_a_pack_nearby(false);
         assert!((1..60).all(|now| w.step_delve_packs(now, 0.1).is_empty()));
+    }
+
+    /// DG-119: one pack on each side of the party, and nowhere for a fifth to stand.
+    #[test]
+    fn four_packs_can_be_round_a_party_and_never_a_fifth() {
+        let (mut w, key) = descend_into("sunken_garden");
+        let def = w.dungeons[&key].def().clone();
+        let packs: Vec<String> = def
+            .placements
+            .iter()
+            .filter(|p| p.floor == 0 && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+            .map(|p| p.id.clone())
+            .collect();
+        assert!(packs.len() >= 5, "{} packs on the first floor", packs.len());
+        fight_a_pack(&mut w, key, &packs[0]);
+        let id = w.battles[0].battle_id.clone();
+        for (n, pack) in packs[1..4].iter().enumerate() {
+            assert!(!w.pack_piles_in("p1", &id, pack).is_empty(), "pack {} was turned away", n + 2);
+        }
+        assert!(w.pack_piles_in("p1", &id, &packs[4]).is_empty(), "a fifth pack got in");
+        let foes = w.battles[0].battle.wire_combatants().1;
+        for side in 1..4 {
+            let tag = format!("front:{side}");
+            assert!(foes.iter().any(|c| c.statuses.contains(&tag)), "nobody on side {side}");
+        }
+        assert!(foes.iter().any(|c| !c.statuses.iter().any(|s| s.starts_with("front:"))), "the pack it began with");
+        let threes = 3 * (1 + w.balance.worldgen.delve_pile_in_packs);
+        assert!(w.balance.worldgen.delve_pile_in_max_foes >= threes, "four packs of three do not fit");
+    }
+
+    #[test]
+    fn a_chest_in_the_garden_holds_its_floors_supplies() {
+        let (w, key) = descend_into("sunken_garden");
+        let d = &w.dungeons[&key];
+        let mut seen = 0;
+        for p in &d.def().placements {
+            let Some(reward) = dungeon_chest_reward(d, &w.balance, &p.id, "p1", &[]) else { continue };
+            assert_eq!(reward.supplies, d.def().grids[p.floor].supplies);
+            assert!(reward.supplies.iter().any(|k| k == "bloom_salve"), "floor {}", p.floor + 1);
+            seen += 1;
+        }
+        assert!(seen > 5);
+    }
+
+    #[test]
+    fn a_fight_won_in_the_garden_leaves_something_the_party_can_drink() {
+        let (mut w, key) = descend_into("sunken_garden");
+        Arc::make_mut(&mut w.balance).loot.supply_drop_chance = 1.0;
+        let def = w.dungeons[&key].def().clone();
+        let on_the_first = |p: &&meld_dungeon_content::Placement| {
+            p.floor == 0 && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. }))
+        };
+        for p in def.placements.iter().filter(on_the_first) {
+            fight_a_pack(&mut w, key, &p.id);
+            let id = w.battles[0].battle_id.clone();
+            let (told, _) = w.handle_battle_end(&id, BattleOutcome::Victory);
+            w.battles.clear();
+            let found: Vec<String> = told
+                .iter()
+                .filter(|m| m.msg_type == wr::BackpackUpdate::TYPE)
+                .flat_map(|m| serde_json::from_str::<wr::BackpackUpdate>(m.payload.get()).expect("an update").changes)
+                .filter(|c| c.cause == "potion_drop")
+                .map(|c| c.item.item_kind)
+                .collect();
+            assert_eq!(found.len(), 1, "{}: {found:?}", p.id);
+            let held = meld_proto::consumables::consumable(&found[0]).expect("a supply");
+            assert!(meld_proto::consumables::is_of_use(held, &[CharacterClass::Explorer]), "{found:?}");
+            let bag = &w.run.run_mut("p1").expect("run").backpack;
+            assert!(bag.iter().any(|i| i.item_kind == found[0]), "{found:?} was announced and never given");
+        }
     }
 
     #[test]

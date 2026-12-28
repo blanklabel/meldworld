@@ -83,6 +83,28 @@ mod tests {
     }
 
     #[test]
+    fn the_gardens_supplies_are_things_a_new_account_can_use() {
+        use meld_proto::consumables::{consumable, is_of_use, ConsumableEffect};
+        for d in all() {
+            for k in d.grids.iter().flat_map(|g| &g.supplies) {
+                assert!(consumable(k).is_some(), "{}: {k} is not a supply", d.name);
+            }
+        }
+        let d = by_name(meld_proto::delves::FIRST).unwrap();
+        let climb = &d.grids[..d.grids.len() - 1];
+        for (i, g) in climb.iter().enumerate() {
+            assert!(g.supplies.iter().any(|k| k == "bloom_salve"), "floor {} heals nobody", i + 1);
+            for def in g.supplies.iter().filter_map(|k| consumable(k)) {
+                assert!(is_of_use(def, &[meld_proto::CharacterClass::Explorer]), "{} on floor {}", def.key, i + 1);
+            }
+        }
+        let raises = |g: &meld_dungeon::Grid| {
+            g.supplies.iter().filter_map(|k| consumable(k)).any(|c| c.effect == ConsumableEffect::Revive)
+        };
+        assert!(climb.iter().any(raises), "nothing down there raises the fallen");
+    }
+
+    #[test]
     fn a_co_op_gate_is_visible_from_the_definition() {
         // `verdant_barrow`'s G1 is `all[P1,P2,P3]` over momentary plates: three bodies.
         // The runtime currently latches plates so one player clears it, but the

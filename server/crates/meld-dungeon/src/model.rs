@@ -101,6 +101,10 @@ pub struct Grid {
     /// decides how long a fight lasts; it belongs to the depth and leaves bosses alone.
     #[serde(default)]
     pub health_percent: Option<u32>,
+    /// The supplies this floor hands out (DG-118): one of each in every chest on it, and one
+    /// now and then from a fight. Absent, only the ordinary rolls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supplies: Vec<String>,
     /// A shop floor (DG-33, CANON D27): a safe stop between floors with a vendor, no
     /// monsters and no goal. A drawn delve stands it between floors its seed chooses.
     #[serde(default)]

@@ -1108,6 +1108,7 @@ pub(crate) fn render_city(
     time: Res<Time>,
     overlay: Res<Overlay>,
     craft: Res<CraftData>,
+    unlocks: Res<UnlocksRes>,
     mut q_status: Query<&mut Text, With<CityStatusText>>,
     mut strip: Query<&mut Node, With<CityStrip>>,
 ) {
@@ -1116,7 +1117,7 @@ pub(crate) fn render_city(
             session.status.clone()
         } else if let Some(i) = city.near {
             let d = &CITY_DISTRICTS[i];
-            district_prompt(d)
+            district_prompt(d, beaten(d, &unlocks.owned))
         } else {
             "[WASD] walk    [E] use what you are standing at".to_string()
         };
@@ -1227,7 +1228,7 @@ pub(crate) fn send_a_new_account_down_the_first_delve(
     });
 }
 
-pub(crate) fn district_prompt(d: &District) -> String {
+pub(crate) fn district_prompt(d: &District, beaten: bool) -> String {
     let key = match d.action {
         CityAction::World => "[E] locked",
         CityAction::Vault => "[E] open",
@@ -1243,7 +1244,7 @@ pub(crate) fn district_prompt(d: &District) -> String {
         // play as there being no way to change gear or fill a bag before departing.
         CityAction::Delve(_) => "[G] gear    [E] descend",
     };
-    format!("{} - {}    {key}", d.label, d.purpose)
+    format!("{} - {}    {key}", d.label, if beaten { "you have beaten it" } else { d.purpose })
 }
 
 #[cfg(test)]
@@ -1404,12 +1405,12 @@ mod tests {
         let world: Vec<_> =
             CITY_DISTRICTS.iter().filter(|d| matches!(d.action, CityAction::World)).collect();
         assert_eq!(world.len(), 1, "exactly one world-mode entrance");
-        let prompt = district_prompt(world[0]);
+        let prompt = district_prompt(world[0], false);
         assert!(prompt.contains("world mode") && prompt.contains("not open"), "{prompt}");
         assert!(prompt.contains("[E] locked") && !prompt.contains("ENTER"), "{prompt}");
         assert!(WORLD_LOCKED.contains("The Underfold"), "the lock points at the way out");
         let delve = CITY_DISTRICTS.iter().find(|d| matches!(d.action, CityAction::Delve(_)));
-        assert!(delve.is_some_and(|d| district_prompt(d).contains("[E] descend")));
+        assert!(delve.is_some_and(|d| district_prompt(d, false).contains("[E] descend")));
     }
 
     #[test]
@@ -1447,7 +1448,7 @@ mod tests {
     #[test]
     fn a_walk_up_prompt_names_the_room_what_it_does_and_one_key() {
         for d in CITY_DISTRICTS {
-            let line = district_prompt(d);
+            let line = district_prompt(d, false);
             assert!(line.contains(d.label), "{line} does not name the district");
             assert!(line.contains(d.purpose), "{line} does not say what it is for");
             assert!(line.contains("[E]"), "{line} offers no key");
@@ -4460,11 +4461,12 @@ pub(crate) fn render_travel_column(
     tutorial: Res<Tutorial>,
     inv: Res<InventoryData>,
     overlay: Res<Overlay>,
+    unlocks: Res<UnlocksRes>,
     old: Query<Entity, With<TravelColumn>>,
     root_q: Query<Entity, With<CityRoot>>,
 ) {
     // Rebuild on change, not on frame — see `battle::render_enemy_panel`.
-    if !(old.is_empty() || city.is_changed() || session.is_changed() || tutorial.is_changed() || inv.is_changed() || overlay.is_changed()) {
+    if !(old.is_empty() || city.is_changed() || session.is_changed() || tutorial.is_changed() || inv.is_changed() || overlay.is_changed() || unlocks.is_changed()) {
         return;
     }
     for e in &old {
@@ -4523,7 +4525,12 @@ pub(crate) fn render_travel_column(
                         let name = d.label.trim_start_matches("The ");
                         b.spawn(glass::text(name, 14.0, if here { glass::TITLE } else { glass::TEXT }));
                         b.spawn(Node { flex_grow: 1.0, ..default() });
-                        b.spawn(glass::text(d.kind, 14.0, glass::DIM));
+                        if beaten(d, &unlocks.owned) {
+                            crate::icons::spawn_icon(b, None, "ui_done", 18.0);
+                            b.spawn(glass::text("beaten", 14.0, glass::GOOD));
+                        } else {
+                            b.spawn(glass::text(d.kind, 14.0, glass::DIM));
+                        }
                         b.spawn(glass::text(travel_key(i), 14.0, glass::DIM));
                     });
                 }
@@ -4546,6 +4553,11 @@ pub(crate) fn render_travel_column(
             });
         });
     });
+}
+
+/// The Sunken Garden, for an account that has finished it.
+fn beaten(d: &District, owned: &[String]) -> bool {
+    matches!(d.action, CityAction::Delve(meld_proto::delves::FIRST)) && meld_proto::delves::first_delve_done(owned)
 }
 
 fn district_mark(d: &District) -> &'static str {

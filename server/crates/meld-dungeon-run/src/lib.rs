@@ -2298,6 +2298,8 @@ pub struct ChestReward {
     pub rolled: Option<CreatureLoot>,
     /// Designer-authored fixed contents (`Authored` / `Hybrid` chests), else empty.
     pub authored: Vec<ChestItem>,
+    /// One each of what the floor hands out (DG-118).
+    pub supplies: Vec<String>,
 }
 
 impl DungeonInstance {
@@ -2343,7 +2345,8 @@ impl DungeonInstance {
             ChestLoot::Authored(items) => (None, items.clone()),
             ChestLoot::Hybrid(items) => (Some(roll()), items.clone()),
         };
-        Some(ChestReward { effective_distance, rolled, authored })
+        let supplies = self.def.grids[floor].supplies.clone();
+        Some(ChestReward { effective_distance, rolled, authored, supplies })
     }
 }
 

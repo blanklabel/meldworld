@@ -719,6 +719,23 @@ def ivy(p):
             x += p.r.choice([-1, 0, 0, 0, 1])
 
 
+def bloom(p):
+    """A clump of flowers standing up out of the bottom edge."""
+    for i in range(11):
+        x, tall = 2 + i * 2.7 + p.r.uniform(-1, 1), p.r.randrange(9, 25)
+        lean = p.r.uniform(-0.12, 0.12)
+        for y in range(tall):
+            p.dot(int(x + lean * y) % 32, 31 - y, MOSS[1 if y < 5 else 2])
+            if y in (4, 9, 14) and y < tall - 4:
+                for d in (1, 2):
+                    p.dot(int(x + lean * y + d * p.r.choice([-1, 1])) % 32, 31 - y - d // 2, MOSS[3])
+        cx, cy = int(x + lean * tall), 31 - tall
+        petal, heart = p.r.choice([(BLOOD[4], BRASS[4]), (PALE[4], BRASS[4]), (BRASS[4], BLOOD[3])])
+        for dx, dy in ((-2, 0), (-1, 0), (1, 0), (2, 0), (0, -2), (0, -1), (0, 1), (0, 2), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+            p.glow((cx + dx) % 32, cy + dy, petal)
+        p.glow(cx % 32, cy, heart)
+
+
 def banner(p, ramp, mark):
     for y in range(64):
         for x in range(4, 28):
@@ -863,6 +880,7 @@ TILES = [
     (ember, 1, 1), (stair, 1, 1), (furnace, 2, 1),
     (laurel, 2, 1), (door, 1, 2), (banner_red, 1, 2), (banner_teal, 1, 2),
     (vault, 2, 2), (notices, 2, 2), (crystal, 1, 1), (crystal_door, 1, 2),
+    (bloom, 1, 1),
 ]
 
 

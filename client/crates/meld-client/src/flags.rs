@@ -199,7 +199,7 @@ pub(crate) fn party_flag() -> Option<String> {
 /// without a server or walking there. `MELD_BATTLE`.
 ///
 /// `MELD_BATTLE=coop` adds joined ally parties (the surround layout), `=coop2` and
-/// `=coop3` fewer of them; `=surrounded` and `=surrounded3` a second and a third pack; `=skills` opens
+/// `=coop3` fewer of them; `=surrounded`, `=surrounded3` and `=surrounded4` that many packs, from two; `=skills` opens
 /// the Skill page, which is the only one that draws a tooltip — an ability's prose and
 /// its magnitudes are otherwise unreachable in a screenshot without driving a fight.
 /// `=ailing` puts every condition on somebody; `=elite` makes the boar an elite.

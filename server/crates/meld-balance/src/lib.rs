@@ -733,6 +733,8 @@ pub struct Loot {
     pub potion_drop_chance: f64,
     /// How likely a potion is next to one a tier stronger, in one drop pool (DG-103).
     pub potion_weight_per_tier_below: f64,
+    /// P(a won fight that dropped no potion gives one of its delve floor's `supplies`).
+    pub supply_drop_chance: f64,
     /// Fraction of a reward-spike encounter's gear drops that are PERMANENT (blue).
     pub ephemeral_gear_chance: f64,
     pub ephemeral_power_mult: f64,
