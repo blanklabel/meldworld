@@ -322,6 +322,11 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
 
 type CellAt = (usize, usize);
 
+/// What a foe is, without the word an elite wears before its name.
+fn kind_of(c: &Combatant) -> Option<&str> {
+    c.monster_kind.as_deref()?.rsplit(' ').next()
+}
+
 struct Sim<'a> {
     w: WorldActor,
     cell: &'a Cell,
@@ -1574,7 +1579,7 @@ struct Hero<'a> {
 impl Hero<'_> {
     /// Lower goes first: what it can stop, then what is about to act.
     fn sooner(&self, foe: &Combatant) -> u8 {
-        match foe.monster_kind.as_deref() {
+        match kind_of(foe) {
             Some("winder") if self.machines => return 0,
             Some("boiler") if self.machines => return 1,
             Some("Pod") if self.garden && foe.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::POD_TOKEN)) => return 1,
@@ -1803,7 +1808,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
     let fading = |c: &Combatant| c.statuses.iter().any(|s| s.starts_with("fading:"));
     let share = |c: &Combatant| if fading(c) { 0.0 } else { f64::from(c.hp) / f64::from(c.max_hp.max(1)) };
     let guard: Orders = (BattleActionKind::Defend, None, None, None);
-    let of_three = |c: &Combatant| h.garden && c.monster_kind.as_deref() == Some("triplet");
+    let of_three = |c: &Combatant| h.garden && kind_of(c) == Some("triplet");
     let low = foes.iter().filter(|c| of_three(c)).all(|c| f64::from(c.hp) < 0.35 * f64::from(c.max_hp));
     let levels = |c: &Combatant| of_three(c) && !low;
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
@@ -1872,7 +1877,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         f.hp > 0 && n == of && f.gauge > 0.5
     };
     let sits_tight = h.serves && (h.has("held") || foes.iter().any(|f| up_now(&f)));
-    let waiter = foes.iter().find(|f| f.hp > 0 && f.monster_kind.as_deref() == Some("waiter")).filter(|_| h.serves);
+    let waiter = foes.iter().find(|f| f.hp > 0 && kind_of(f) == Some("waiter")).filter(|_| h.serves);
     let order = rescue.or(answer).or(wake).or_else(|| (h.braces || sits_tight).then_some(guard.clone())).or_else(|| down
         .and_then(|c| h.mend(c, true).or_else(|| h.drink(&["waking_salt", "quintessence"], c)))
         .or_else(|| (share(worst) < 0.6 && !all_in).then(|| h.mend(worst, false)).flatten())

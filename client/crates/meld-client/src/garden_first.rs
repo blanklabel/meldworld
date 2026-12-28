@@ -28,7 +28,7 @@ fn lines() -> [String; 3] {
     [
         format!("Finish {garden} first"),
         format!("{deep} is ten floors, far deeper and harder. You are not ready for it yet."),
-        format!("It opens once you reach the last stand on floor {LAST_STAND_FLOOR} of {garden}, where your party grows."),
+        format!("It opens once you reach the last stand on floor {LAST_STAND_FLOOR} of {garden}."),
     ]
 }
 

@@ -2138,10 +2138,10 @@ impl Battle {
         let fade_mult = self.fade_gauge_mult;
         let form_tune = self.form_tune.clone();
         let now = self.tick_count;
-        let channelling = self.trial_channels();
+        let cracked = self.trial_cracked();
         for i in 0..n {
             let f = &mut self.fighters[i];
-            if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || channelling == Some(i) {
+            if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || cracked == Some(i) {
                 continue;
             }
             // HELD STILL by a blow that found its weakness: the gauge does not move at all
@@ -5637,6 +5637,9 @@ impl Battle {
         // Before the rebuke, or a party knocking its gauge every round is never asked anything.
         if let Ok(turn) = self.begin_trial(actor_i, events) {
             return turn;
+        }
+        if self.trial_only_strikes(actor_i) {
+            return self.resolve_monster_turn(actor_i);
         }
         if self.fighters[actor_i].signals.is_some() {
             if self.light_lamp(actor_i, events) {

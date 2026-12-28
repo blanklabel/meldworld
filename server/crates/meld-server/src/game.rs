@@ -24073,7 +24073,8 @@ mod delve_tests {
             let floor = go_aside(&mut w, key);
             meet(&mut w, key, floor, cast);
             let met = w.battles[0].battle.wire_combatants().1;
-            assert_eq!(met.iter().map(|f| f.monster_kind.as_deref().unwrap()).collect::<Vec<_>>(), foes);
+            let names = met.iter().map(|f| f.monster_kind.as_deref().unwrap());
+            assert!(names.eq(foes.iter().copied()) || cast == "learner" && met.len() == 1 && met[0].statuses.contains(&"enc:elite".into()), "{met:?}");
             let role = |i: usize, r: &str| met[i].statuses.contains(&format!("pack:{r}"));
             assert!(cast == "learner" || (role(0, "leader") && (1..4).all(|i| role(i, "minion"))), "{met:?}");
         }
