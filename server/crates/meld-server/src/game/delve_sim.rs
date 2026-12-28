@@ -198,6 +198,8 @@ struct Report {
     refused: u32,
     inn_rests: u32,
     traps_sprung: u32,
+    /// Boss fights begun with a pack that a soft bed raised still up.
+    in_bloom: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
     fights: Vec<(f64, f64, u32)>,
     /// What led each pack, its bodies, the share of the party's HP it took off them, and turns.
@@ -634,6 +636,8 @@ impl<'a> Sim<'a> {
             hp_in: self.hp_share(),
             ..BossFight::default()
         };
+        let bloom = |f: &Combatant| f.statuses.iter().any(|s| s == meld_proto::statuses::IN_BLOOM);
+        self.report.in_bloom += u32::from(foes.iter().any(bloom));
         self.report.bosses.push(fight);
     }
 
@@ -987,7 +991,7 @@ impl<'a> Sim<'a> {
                 let up = packs.iter().filter(|(id, _)| c.has_risen(id)).map(|(_, at)| *at).collect();
                 out.insert(0, (Aim::Pack, up));
             }
-            if c.softbed_waits() && self.hp_share() < if knows { 0.4 } else { 0.7 } {
+            if c.softbed_waits() && self.hp_share() < if knows { 0.4 } else { 0.95 } {
                 out.insert(0, (Aim::Softbed, here(|k| *k == ObjectKind::Softbed).map(|p| (p.x, p.y)).collect()));
             }
             let all = def.placements.iter().filter(|p| p.floor == floor && def.objects.get(&p.id) == Some(&ObjectKind::Bed));
@@ -1436,8 +1440,7 @@ impl Hero<'_> {
         match foe.monster_kind.as_deref() {
             Some("winder") if self.machines => return 0,
             Some("boiler") if self.machines => return 1,
-            Some("Pod") if self.garden && !foe.statuses.iter().any(|s| s.starts_with("trial_")) => return 0,
-            Some("taken") if self.garden => return 1,
+            Some("Pod") if self.garden && foe.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::POD_TOKEN)) => return 1,
             _ => {}
         }
         let held = foe.statuses.iter().any(|s| s == "cut_off" || s.starts_with("boss:"));

@@ -194,7 +194,9 @@ fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "gilded_hound" => ("golden_maul", "Golden Maul!", Slash),
         _ => return None,
     };
-    Some(ability(key, callout, 3, 130, 30, 1, None, vec![dmg(Attack, 1.8, ty, SingleEnemy)]))
+    // The Taken is there for its spores, so it breathes them out all the time.
+    let (weight, cooldown) = if kind == "taken" { (9, 60) } else { (3, 130) };
+    Some(ability(key, callout, weight, cooldown, 30, 1, None, vec![dmg(Attack, 1.8, ty, SingleEnemy)]))
 }
 
 fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
@@ -786,7 +788,7 @@ pub fn creature_body(kind: &str) -> Body {
         }
         "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
         | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "nestiph"
-        | "slake" | "allfather" => {
+        | "slake" | "allfather" | "triplet" | "taken" | "sower" => {
             Body::Soft
         }
         _ => Body::Hide,

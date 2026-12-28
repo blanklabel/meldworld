@@ -94,6 +94,7 @@ impl Route {
         let follow = crate::flags::follow_flag();
         let mut stray = None;
         let (mut rails, mut shut) = (HashSet::new(), HashSet::new());
+        let mut beds = HashSet::new();
         for (id, e) in &world.entities {
             let cell = (e.x.floor() as i32, e.y.floor() as i32);
             match e.kind {
@@ -107,6 +108,9 @@ impl Route {
                     } else {
                         self.levers.remove(&cell);
                     }
+                }
+                EntityKind::Device if e.name.as_deref() == Some("bed") && e.radius < 0.5 => {
+                    beds.insert(cell);
                 }
                 EntityKind::Device if id.starts_with("drail-") && e.radius > 0.5 => {
                     rails.insert(cell);
@@ -156,7 +160,8 @@ impl Route {
             .or_else(|| path(at, floor_at, stair))
             .or_else(|| path(at, to_lever, lever))
             .or_else(|| path(at, clear, dark))
-            .or_else(|| path(at, floor_at, dark))?;
+            .or_else(|| path(at, floor_at, dark))
+            .or_else(|| path(at, floor_at, |c| beds.contains(&c)))?;
         if rails.contains(&steps[0]) && !rails.contains(&at) {
             return None;
         }

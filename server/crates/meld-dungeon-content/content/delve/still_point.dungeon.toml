@@ -126,7 +126,7 @@ look = "bone_hive"
 levels = [106, 110]
 nodes = 2
 xp_percent = 1200
-attack_percent = 136
+attack_percent = 150
 beat_boss = true
 grid = """
                                                                                                         
@@ -350,8 +350,8 @@ attack_percent = 130
 [boss.B2]
 sprite = "nestiph"
 on_enter_spawn = true
-hp_percent = 83
-attack_percent = 145
+hp_percent = 52
+attack_percent = 108
 
 [boss.B3]
 sprite = "slake"

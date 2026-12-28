@@ -2807,7 +2807,7 @@ loot_kind = "sentry_cog"
 
 [creature.triplet]          # DG-96: in no roster; grows back while another of it stands
 base_hp = 105
-base_atk = 9
+base_atk = 12
 base_def = 2
 speed_stat = 74
 xp_reward = 62
@@ -2819,7 +2819,7 @@ loot_kind = "grub_fat"
 
 [creature.taken]            # DG-96: in no roster; its wind-up fills a hero with spores
 base_hp = 170
-base_atk = 9
+base_atk = 13
 base_def = 2
 speed_stat = 72
 xp_reward = 84
@@ -2831,7 +2831,7 @@ loot_kind = "midwife_cap"
 
 [creature.sower]            # DG-96: in no roster; plants pods that hatch
 base_hp = 210
-base_atk = 8
+base_atk = 14
 base_def = 3
 speed_stat = 66
 xp_reward = 92
@@ -3813,17 +3813,17 @@ bed_ticks = 100               # how long a cut bed lies cut, for three people or
 softbed_heals = 0.6           # of each living hero's max HP
 glow_ticks = 260              # a cap carried off its stem shines this long
 glow_reach = 3.2
-triplet_grows_ticks = 100     # a fallen Triplet gets up after this...
-triplet_grows_to = 0.4        # ...with this share of its HP
-spores_turns = 4              # turns lost to spores nobody strikes out of you
-spores_wake = 0.04            # what that blow costs, never felling
+triplet_grows_ticks = 60      # a fallen Triplet gets up after this...
+triplet_grows_to = 0.8        # ...with this share of its HP
+spores_turns = 6              # turns lost to spores nobody strikes out of you
+spores_wake = 0.02            # what that blow costs, never felling
 sower_every_turns = 1         # turns of its own between pods
 sower_most = 3                # pods and grubs of one Sower standing at once
-pod_hatches_ticks = 110
-pod_hp = 0.14                 # shares of the Sower's
-grub_hp = 0.35
-grub_atk = 0.8
-pods_fed_mult = 0.6           # of the time Nestiph's pods take, while something raised is still up
+pod_hatches_ticks = 70
+pod_hp = 0.07                 # shares of the Sower's
+grub_hp = 0.5
+grub_atk = 2.2
+pods_fed_mult = 0.2           # of the time Nestiph's pods take, while something raised is still up
 
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]
