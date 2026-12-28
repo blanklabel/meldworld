@@ -204,6 +204,18 @@ pub(crate) fn pump_net(
                     session.party.resize(slot + 1, "explorer".to_string());
                 }
                 session.party[slot] = j.class_key;
+                if j.path.is_empty() {
+                    if let Some(id) = battle.your_ids.get(slot) {
+                        hitfx.callouts.push(Callout {
+                            combatant_id: id.clone(),
+                            text: j.says,
+                            age: 0.0,
+                            ttl: j.says_ms as f32 / 1000.0 + 1.0,
+                            flashing: false,
+                        });
+                    }
+                    continue;
+                }
                 announce.joining.0 = Some(crate::joining::Newcomer {
                     slot,
                     name: j.name,
@@ -809,6 +821,9 @@ pub(crate) fn pump_net(
             ServerMsg::CombatantsJoined { combatants } => {
                 for c in combatants {
                     if !battle.combatants.iter().any(|x| x.id == c.id) {
+                        if !battle.spectating && c.is_player && c.player_id.as_ref() == Some(&session.player_id) {
+                            battle.your_ids.push(c.id.clone());
+                        }
                         battle.combatants.push(c);
                     }
                 }

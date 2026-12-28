@@ -155,7 +155,7 @@ struct Cell {
     foreseen: bool,
     /// Bloom Salves in the bag to begin with.
     salves: i32,
-    /// The account opens its third slot on this run, so somebody joins it (DG-107).
+    /// The account opens its slots on this run, so somebody comes for each (DG-107, DG-126).
     joins: bool,
 }
 
@@ -220,6 +220,8 @@ struct Report {
     fights: Vec<(f64, f64, u32)>,
     /// What led each pack, its bodies, the share of the party's HP it took off them, and turns.
     packs: Vec<(String, usize, f64, u32)>,
+    /// Who joined, on what depth, and whether it was in the middle of a fight.
+    joined: Vec<(String, usize, bool)>,
     /// Packs that joined a fight already going.
     piled: usize,
     bosses: Vec<BossFight>,
@@ -329,6 +331,8 @@ fn kind_of(c: &Combatant) -> Option<&str> {
 }
 
 struct Sim<'a> {
+    /// The unlocks of the account this is, as far as its party goes.
+    owned: Vec<String>,
     w: WorldActor,
     cell: &'a Cell,
     player: &'a Player,
@@ -409,6 +413,10 @@ impl<'a> Sim<'a> {
         w.run.add_party(vec![(PID.into(), "sim".into(), classes[0], format!("r{seed}"))]);
         w.arena.add_avatar(PID.into(), balance.world.avatar_speed_tiles_per_sec);
         w.party_classes.insert(PID.into(), classes.clone());
+        let owned: Vec<String> = meld_proto::unlocks::JOINERS.iter().take(classes.len() - 1).map(|j| j.slot.to_string()).collect();
+        if cell.joins {
+            w.seats.insert(PID.into(), joiners::Seats::of(Some(&owned), &[], None));
+        }
         let level = cell.level.unwrap_or(1);
         let whole = meld_run::starting_hp(&classes, level, balance);
         let hp = whole.iter().map(|h| (f64::from(*h) * cell.hp.unwrap_or(1.0)).round() as i32).collect();
@@ -509,6 +517,7 @@ impl<'a> Sim<'a> {
             wound_up_for: HashMap::new(),
             goal_now: "",
             twin: (0, 0),
+            owned,
         }
     }
 
@@ -600,25 +609,30 @@ impl<'a> Sim<'a> {
         self.welcome();
     }
 
+    /// The levels that open a seat are the account's to notice, so they are noticed here.
     fn welcome(&mut self) {
-        use meld_proto::unlocks::{unlock, Trigger, JOINERS};
-        let slot = self.classes.len();
-        if !self.cell.joins || slot != 2 || !self.w.battles.is_empty() || !self.w.company.is_empty() {
+        use meld_proto::unlocks::{granted_by, Milestone};
+        if !self.cell.joins {
             return;
         }
-        let bar = |key: &str| match unlock(key).map(|u| u.trigger) {
-            Some(Trigger::HeroesAtLevel { level, .. }) => level,
-            _ => i32::MAX,
-        };
         let best = self.levels().into_iter().max().unwrap_or(0);
-        let Some(joiner) = JOINERS.iter().find(|j| best >= bar(j.slot)) else { return };
-        let who = joiners::Company { joiner, name: "sim".into(), back_row: false };
-        self.w.company.insert(PID.into(), vec![who]);
+        let reached = Milestone::HeroesReached { heroes: 1, level: best };
+        while let Some(u) = granted_by(reached, &self.owned).first() {
+            self.owned.push(u.key.to_string());
+            self.w.fill_seat(PID, u.key);
+        }
         self.w.reading_results.remove(PID);
-        self.w.seat_company();
-        self.classes = self.w.party_classes[PID].clone();
-        self.last_order.resize(self.classes.len(), 0);
-        self.turns_taken.resize(self.classes.len(), 0);
+        let came: Vec<WorldEffect> = self.w.seat_company().into_iter().chain(self.w.step_meetings()).collect();
+        for e in came {
+            if let WorldEffect::HeroJoined { opens, class, .. } = e {
+                let depth = self.report.floors.last().map_or(0, |f| f.depth);
+                self.report.joined.push((meld_run::class_key(class).to_string(), depth, !self.w.battles.is_empty()));
+                self.owned.push(opens.to_string());
+                self.classes = self.w.party_classes[PID].clone();
+                self.last_order.resize(self.classes.len(), 0);
+                self.turns_taken.resize(self.classes.len(), 0);
+            }
+        }
     }
 
     fn count_moves<'s>(&mut self, said: impl Iterator<Item = &'s str>) {
@@ -2224,12 +2238,33 @@ fn garden_boss(depth: usize, level: i32, moves: Moves, party: &[&str], gear: Gea
 #[test]
 fn the_garden_s_last_fight_ends_every_party_soon_enough() {
     let four = ["explorer", "hunter", "resonant", "phoenix_guard"];
-    for (party, level, gear) in [(&four[..1], 20, Gear::None), (&four[..], 30, Gear::Tier(6))] {
+    for (party, level, gear) in [(&four[..1], 30, Gear::None), (&four[..], 30, Gear::None), (&four[..], 30, Gear::Tier(6))] {
         for r in garden_boss(7, level, Moves::Learns, party, gear) {
             let f = &r.bosses[0];
             assert!(!f.won && r.end == "died");
             assert!((20.0..120.0).contains(&f.secs), "{} heroes stood {:.0}s", party.len(), f.secs);
         }
+    }
+}
+
+/// DG-126: whoever gets to the bottom of the garden from a new account has met everybody.
+#[test]
+fn a_new_player_who_reaches_the_last_fight_has_four_heroes() {
+    let cell = Cell {
+        name: "new".into(),
+        delve: "sunken_garden".into(),
+        party: vec!["explorer".into()],
+        runs: 16,
+        salves: 5,
+        joins: true,
+        ..Cell::default()
+    };
+    let runs = played(&cell);
+    let there: Vec<&Report> = runs.iter().filter(|r| r.bosses.iter().any(|b| b.depth == 7)).collect();
+    assert!(there.len() >= 3, "{} of {} got there", there.len(), runs.len());
+    for r in there {
+        let came: Vec<(&str, usize, bool)> = r.joined.iter().map(|(c, d, f)| (c.as_str(), *d, *f)).collect();
+        assert_eq!(came, [("resonant", 4, true), ("shifter", 5, false), ("hunter", 6, true)]);
     }
 }
 

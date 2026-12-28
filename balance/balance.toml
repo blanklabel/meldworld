@@ -1811,8 +1811,8 @@ dungeon_trap_damage = 30         # base HP a sprung dungeon trap deals; scaled u
 # DG-47: about half a second's walk of warning. [TUNABLE]
 dungeon_trap_notice_tiles = 3.0
 # DG-81: the share of a delve's traps that give no sign at all, so that only a Shifter reads them.
-# They start on the first floor whose monsters reach this level, below the first delve, which a
-# player goes down before they can have a Shifter. A trap that rigs its room is never one: its
+# They start on the first floor whose monsters reach this level. The first delve has none, because a
+# player goes down it before they can have a Shifter. A trap that rigs its room is never one: its
 # ground shows. [TUNABLE]
 delve_trap_hidden_chance = 0.35
 delve_trap_hidden_from_level = 21
@@ -1973,6 +1973,13 @@ delve_unbeatable_levels_over = 20
 # boss sized for this many parties, and its turns come round this much faster. [TUNABLE]
 delve_unbeatable_parties = 4
 delve_unbeatable_speed_mult = 2.0
+# DG-126, a floor's `meet`. Help runs into a boss fight once a hero is under this share of their
+# health, or the boss is under this share of its own. Somebody stops the party this many cells
+# short of a trap. And whoever is fighting the elite alone has worn its pack down to this. [TUNABLE]
+delve_meet_fight_hurt = 0.55
+delve_meet_fight_worn = 0.5
+delve_meet_trap_tiles = 2.6
+delve_meet_elite_left = 0.8
 # What each UNIT of the Explorer's lantern is worth down here, in cells: one unit is the
 # base lantern (`explorer_glow_base`), so a level-1 Explorer adds this much and it climbs
 # with level. It was read per POINT of the light's intensity (180,000 of them), which let

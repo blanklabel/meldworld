@@ -516,13 +516,15 @@ IS easy, and it balances later because you have to walk further to find anything
 **THE PARTY SLOTS ARE ONE LADDER** (`DG-107`): any ONE hero at level 10, 20 and 30 opens the second,
 third and fourth. Never ask for several heroes at a level to open a slot: encounter XP is a fixed
 pool split among whoever stands, so a bar for N heroes costs N times the fights. The last stand on
-the Sunken Garden's floor 7 gives no slot; it opens The Underfold (`delve_underfold`), so a party
-usually gets there with three and opens the fourth inside.
+the Sunken Garden's floor 7 gives no slot; it opens The Underfold (`delve_underfold`), and a party
+gets there with four.
 
 **A slot can bring somebody with it, in the middle of the dive** (`unlocks::JOINERS`,
-`game/joiners.rs`, `joining.rs`): a Shifter walks up and takes the third. Anything kept per hero has
-to grow in `WorldActor::seat`, and a new list of them that does not is a hero with no health, no row
-or no pouch.
+`game/joiners.rs`, `joining.rs`). In the garden each of the three is met in the middle of something
+instead (`DG-126`, a floor's `meet`): a Resonant runs into floor 4's boss fight, a Shifter stops the
+party at a trap, a Hunter is already fighting the elite. Anything kept per hero has to grow in
+`WorldActor::take_seat`, and a new list of them that does not is a hero with no health, no row or no
+pouch.
 
 **SO WHEN DO YOU REALLY NEED FOUR HEROES? MEASURED: AROUND d300 / LEVEL 24.**
 `party_size_sweep` plays the real encounter the world generates nearest a ring, at the level

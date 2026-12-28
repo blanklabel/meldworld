@@ -269,6 +269,8 @@ struct RawFloor {
     #[serde(default)]
     clear: bool,
     #[serde(default)]
+    meet: Option<crate::model::Meeting>,
+    #[serde(default)]
     rail: Vec<RawTrack>,
 }
 
@@ -579,6 +581,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             supplies: f.supplies.clone(),
             shop: f.shop,
             continues: f.continues,
+            meet: f.meet,
             goals: crate::model::FloorGoals {
                 beat_boss: f.beat_boss,
                 time_limit: f.time_limit,

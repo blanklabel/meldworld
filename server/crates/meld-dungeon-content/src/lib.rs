@@ -594,7 +594,7 @@ mod first_delve_tests {
     }
 
     #[test]
-    fn the_second_floors_boss_earns_the_hunter_and_the_climb_ends_at_the_third_slot() {
+    fn the_second_floors_boss_earns_the_hunter_and_the_climb_stops_at_the_third_and_fourth_slots() {
         let d = garden();
         let hunter = unlocks::unlock("class_hunter").unwrap();
         let Trigger::BossBeaten { boss } = hunter.trigger else { panic!("{:?}", hunter.trigger) };
@@ -606,9 +606,26 @@ mod first_delve_tests {
             .map(|p| p.floor)
             .collect();
         assert_eq!(on, [1]);
-        let third = unlocks::unlock("party_slot_3").unwrap().trigger;
-        let Trigger::HeroesAtLevel { heroes: 1, level } = third else { panic!("{third:?}") };
-        assert_eq!(d.floor_goals(5).reach_level, Some(level as u32));
+        for (floor, slot) in [(4, "party_slot_3"), (5, "party_slot_4")] {
+            let opens = unlocks::unlock(slot).unwrap().trigger;
+            let Trigger::HeroesAtLevel { heroes: 1, level } = opens else { panic!("{opens:?}") };
+            assert_eq!(d.floor_goals(floor).reach_level, Some(level as u32), "{slot}");
+        }
+    }
+
+    /// DG-126: three meetings, one for each place beside the first hero, all before the last
+    /// floor, and each on a floor that has what it is about.
+    #[test]
+    fn a_lone_hero_meets_three_others_before_the_last_floor() {
+        let d = garden();
+        let meets: Vec<_> = d.grids.iter().map(|g| g.meet).collect();
+        let (fight, trap, elite) = (Some(Meeting::Fight), Some(Meeting::Trap), Some(Meeting::Elite));
+        assert_eq!(meets, [None, None, None, fight, trap, elite, None]);
+        assert_eq!(bosses_on(d, 3).len(), 1);
+        assert!(d.grids[4].traps.is_some_and(|n| n > 0));
+        for floor in 3..6 {
+            assert!(d.floor_goals(floor).gates(), "a meeting missed on floor {floor} is made up for at its gate");
+        }
     }
 
     #[test]
@@ -623,9 +640,9 @@ mod first_delve_tests {
     }
 
     #[test]
-    fn the_garden_ends_at_level_twenty_on_a_fight_nobody_can_win() {
+    fn the_garden_ends_at_level_thirty_on_a_fight_nobody_can_win() {
         let d = garden();
-        assert_eq!(d.floor_goals(5).reach_level, Some(20));
+        assert_eq!(d.floor_goals(5).reach_level, Some(30));
         assert_eq!((0..7).filter(|&f| d.last_stand(f as usize)).collect::<Vec<u32>>(), [delves::LAST_STAND_FLOOR - 1]);
         assert!((4..7).all(|f| !has_exit(d, f)), "past floor 4 the only way is down");
         assert_eq!(d.finishing_floor(), 3, "beating the healer boss is still what finishes it");
