@@ -581,7 +581,7 @@ mod first_delve_tests {
             .placements
             .iter()
             .filter(|p| matches!(d.objects.get(&p.id), Some(ObjectKind::Boss { sprite, .. }) if sprite == boss))
-            .map(|p| p.floor as usize)
+            .map(|p| p.floor)
             .collect();
         assert_eq!(on, [1]);
         let third = unlocks::unlock("party_slot_3").unwrap().trigger;
