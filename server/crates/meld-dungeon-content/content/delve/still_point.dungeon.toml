@@ -253,7 +253,7 @@ levels = [116, 120]
 chests = 3
 nodes = 2
 xp_percent = 1200
-attack_percent = 230
+attack_percent = 205
 beat_boss = true
 grid = """
                                                                                                   
@@ -361,7 +361,7 @@ attack_percent = 160
 sprite = "ometus"
 on_enter_spawn = true
 hp_percent = 100
-attack_percent = 250
+attack_percent = 140
 armor_percent = 15
 
 # On the piece the bridge goes to.
