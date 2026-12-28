@@ -1,9 +1,11 @@
 //! DG-107: when a party slot opens in the middle of a dive, somebody can walk up and take it
-//! there and then. Who, and for which slot, is `meld_proto::unlocks::JOINERS`.
+//! there and then. Who, and for which slot, is `meld_proto::unlocks::JOINERS`. A floor can also
+//! stage it (DG-126, `meld_dungeon_content::Meeting`): then it is the meeting that opens the slot.
 
 use std::collections::VecDeque;
 
-use meld_proto::unlocks::{self, Joiner, UnlockDef};
+use meld_dungeon_content::Meeting;
+use meld_proto::unlocks::{self, UnlockDef, JOINERS};
 
 use super::*;
 
@@ -11,53 +13,102 @@ use super::*;
 const FROM_CELLS: usize = 8;
 const PACE: f64 = 0.5;
 const SAYS_MS: u64 = 2_600;
+/// The id a floor's lone fighter is sent under. They are nobody's avatar.
+pub(super) const BRAWLER: &str = "meet-brawler";
+
+/// Who a floor's meeting is with, unless the party already has one, and what they say. Whoever
+/// comes instead says the same, so the line can be about the scene and never about the class.
+fn scene(meeting: Meeting) -> (CharacterClass, &'static str) {
+    match meeting {
+        Meeting::Fight => (CharacterClass::Resonant, "Hold on, I'm coming! Nobody wins this one alone."),
+        Meeting::Trap => (CharacterClass::Shifter, "Stop! One more step and that goes off. There. It's safe now."),
+        Meeting::Elite => (CharacterClass::Hunter, "About time! It just won't go down. Hit it with me!"),
+    }
+}
+
+/// The places in a party that nobody has filled yet, and what the account calls whoever does.
+#[derive(Default)]
+pub(super) struct Seats {
+    open: Vec<&'static str>,
+    names: Vec<String>,
+    rows: Vec<bool>,
+}
+
+impl Seats {
+    /// None are known to be open until the account's unlocks are.
+    pub(super) fn of(owned: Option<&[String]>, names: &[String], rows: Option<&[bool]>) -> Self {
+        let shut = |j: &unlocks::Joiner| owned.is_some_and(|o| !o.iter().any(|k| k == j.slot));
+        Seats {
+            open: JOINERS.iter().filter(|j| shut(j)).map(|j| j.slot).collect(),
+            names: names.to_vec(),
+            rows: rows.unwrap_or_default().to_vec(),
+        }
+    }
+}
 
 /// Somebody on their way to a party that is still busy with the fight that earned them.
 pub(super) struct Company {
-    pub(super) joiner: &'static Joiner,
+    class: CharacterClass,
+    says: &'static str,
+    opens: &'static str,
+    name: String,
+    back_row: bool,
+}
+
+/// Who is fighting a floor's elite by themselves, and where they stand.
+pub(super) struct Brawl {
+    pub(super) pack: String,
+    pub(super) at: Position,
+    pub(super) class: CharacterClass,
     pub(super) name: String,
-    pub(super) back_row: bool,
 }
 
 impl GameState {
-    /// What just opened a slot in this run brings somebody, if there is a seat for them. The
-    /// cards that say so are held back until they are here.
-    pub(super) fn bring_company(&mut self, player_id: &str, newly: &mut Vec<&'static UnlockDef>, owned: &[String]) {
-        let cap = self.balance.battle.party_size_per_player.max(1);
-        let slots = (unlocks::party_slots(owned) as usize).min(cap);
-        let (names, rows) = self
-            .sessions
-            .get(player_id)
-            .map(|s| (s.hero_names.clone().unwrap_or_default(), s.hero_rows.clone().unwrap_or_default()))
-            .unwrap_or_default();
-        let coming: Vec<&'static Joiner> = newly.iter().filter_map(|u| unlocks::who_joins(u.key)).collect();
+    /// Somebody comes for each slot in `newly` that this run has a place for. The cards that say
+    /// so are held back until they are here.
+    pub(super) fn bring_company(&mut self, player_id: &str, newly: &mut Vec<&'static UnlockDef>) {
         let Some(w) = self.world_of_mut(player_id) else { return };
-        if w.run.run_mut(player_id).is_none_or(|r| r.result.is_some()) {
+        let mut held = Vec::new();
+        newly.retain(|u| {
+            let coming = w.fill_seat(player_id, u.key);
+            if coming {
+                held.push(*u);
+            }
+            !coming
+        });
+        if held.is_empty() {
             return;
         }
-        let mut held = Vec::new();
-        for joiner in coming {
-            let waiting = w.company.entry(player_id.to_string()).or_default();
-            let slot = w.party_classes.get(player_id).map_or(0, Vec::len) + waiting.len();
-            if slot == 0 || slot >= slots {
-                continue;
+        newly.retain(|u| {
+            let theirs = JOINERS.iter().any(|j| u.kind == unlocks::UnlockKind::Class(j.class));
+            if theirs {
+                held.push(*u);
             }
-            waiting.push(Company {
-                joiner,
-                name: names.get(slot).cloned().unwrap_or_else(|| generated_hero_name(player_id, slot)),
-                back_row: rows.get(slot).copied().unwrap_or(false),
-            });
-            newly.retain(|u| {
-                let theirs = u.key == joiner.slot || u.kind == unlocks::UnlockKind::Class(joiner.class);
-                if theirs {
-                    held.push(*u);
-                }
-                !theirs
-            });
-        }
+            !theirs
+        });
         if let Some(s) = self.sessions.get_mut(player_id) {
             s.held_cards.extend(held);
         }
+    }
+
+    /// The account has the seat somebody took, and their class: nobody joins as a class it
+    /// cannot field.
+    pub(super) fn keep_their_seat(&mut self, player_id: &str, opens: &str, class: CharacterClass) {
+        let Some(s) = self.sessions.get_mut(player_id) else { return };
+        let Some(owned) = s.unlocks.as_mut() else { return };
+        let new: Vec<&'static UnlockDef> = [unlocks::unlock(opens), unlocks::unlock_for_class(class)]
+            .into_iter()
+            .flatten()
+            .filter(|u| !owned.iter().any(|k| k == u.key))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        let keys: Vec<String> = new.iter().map(|u| u.key.to_string()).collect();
+        owned.extend(keys.iter().cloned());
+        owned.sort();
+        s.held_cards.extend(new);
+        let _ = self.db_writes.send(DbWrite::Unlocks(player_id.to_string(), keys));
     }
 
     /// Show the cards held back for somebody who has now joined, or who had nobody left to
@@ -105,6 +156,203 @@ impl GameState {
 }
 
 impl WorldActor {
+    fn party_and_company(&self, pid: &str) -> Vec<CharacterClass> {
+        let mut party = self.party_classes.get(pid).cloned().unwrap_or_default();
+        party.extend(self.company.get(pid).into_iter().flatten().map(|c| c.class));
+        party
+    }
+
+    /// The next to join `pid`: a `first`, or somebody the party is without, for the lowest seat
+    /// that is still empty.
+    fn next_to_join(&mut self, pid: &str, first: CharacterClass, says: Option<&'static str>) -> Option<Company> {
+        if self.run.run_mut(pid).is_none_or(|r| r.result.is_some()) {
+            return None;
+        }
+        let party = self.party_and_company(pid);
+        let n = party.len();
+        if n == 0 || n >= self.balance.battle.party_size_per_player.max(1) {
+            return None;
+        }
+        let seats = self.seats.get_mut(pid)?;
+        let makes = |slot: &str| JOINERS.iter().position(|j| j.slot == slot).map_or(0, |i| i + 2);
+        seats.open.retain(|slot| makes(slot) > n);
+        let opens = (!seats.open.is_empty()).then(|| seats.open.remove(0))?;
+        let joiner = unlocks::who_comes(first, &party);
+        Some(Company {
+            class: joiner.class,
+            says: says.unwrap_or(joiner.says),
+            opens,
+            name: seats.names.get(n).cloned().unwrap_or_else(|| generated_hero_name(pid, n)),
+            back_row: seats.rows.get(n).copied().unwrap_or(false),
+        })
+    }
+
+    /// Whether anybody comes for `slot`, which has just opened. A meeting further down brings
+    /// them if there is one for it, and otherwise they set off now.
+    pub(super) fn fill_seat(&mut self, pid: &str, slot: &str) -> bool {
+        let Some(nth) = self.seats.get(pid).and_then(|s| s.open.iter().position(|k| *k == slot)) else { return false };
+        let Some(joiner) = JOINERS.iter().find(|j| j.slot == slot) else { return false };
+        if self.meetings_ahead(pid) > nth {
+            return true;
+        }
+        let Some(who) = self.next_to_join(pid, joiner.class, None) else { return false };
+        self.company.entry(pid.to_string()).or_default().push(who);
+        true
+    }
+
+    fn meeting_on(&self, pid: &str, key: u64, floor: usize) -> Option<Meeting> {
+        let meet = self.dungeons.get(&key)?.def().grids.get(floor)?.meet?;
+        (!self.met.contains(&(pid.to_string(), key, floor))).then_some(meet)
+    }
+
+    fn meetings_ahead(&self, pid: &str) -> usize {
+        let Some((key, floor)) = self.dungeon_of(pid) else { return 0 };
+        let floors = self.dungeons.get(&key).map_or(0, |d| d.def().grids.len());
+        (floor..floors).filter(|f| self.meeting_on(pid, key, *f).is_some()).count()
+    }
+
+    /// Whether `pid` has a place for somebody who has not come yet.
+    fn short_handed(&self, pid: &str) -> bool {
+        self.seats.get(pid).is_some_and(|s| !s.open.is_empty())
+            && self.party_and_company(pid).len() < self.balance.battle.party_size_per_player.max(1)
+    }
+
+    /// What `pid` sees of the floor's elite while somebody is fighting it alone.
+    pub(super) fn fighting_the_elite(&self, pid: &str, key: u64, floor: usize) -> Option<Brawl> {
+        if self.meeting_on(pid, key, floor)? != Meeting::Elite || !self.short_handed(pid) {
+            return None;
+        }
+        let d = self.dungeons.get(&key)?;
+        let pack = d.elite_pack(floor)?;
+        let pos = d.pack(pack)?.pos;
+        // On the side the view is from first, where none of the pack is in front of them.
+        let round = (0..8).map(|i| (0.6 + f64::from(i) * 0.25) * std::f64::consts::PI);
+        let at = round.map(|a| Position::new(pos.x + a.cos() * 1.7, pos.y + a.sin() * 1.7)).find(|p| d.walkable(floor, *p))?;
+        let party = self.party_and_company(pid);
+        let class = unlocks::who_comes(scene(Meeting::Elite).0, &party).class;
+        let name = self.seats.get(pid).and_then(|s| s.names.get(party.len()).cloned());
+        let name = name.unwrap_or_else(|| generated_hero_name(pid, party.len()));
+        Some(Brawl { pack: pack.clone(), at, class, name })
+    }
+
+    /// Play each floor's meeting for whoever is on it. One that never came about is made up for
+    /// once the way on opens, so nobody goes down without them.
+    pub(super) fn step_meetings(&mut self) -> Vec<WorldEffect> {
+        let mut due: Vec<(String, u64, usize, Meeting)> = self
+            .seats
+            .keys()
+            .filter(|pid| self.short_handed(pid))
+            .filter_map(|pid| {
+                let (key, floor) = self.dungeon_of(pid)?;
+                Some((pid.clone(), key, floor, self.meeting_on(pid, key, floor)?))
+            })
+            .collect();
+        due.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut effects = Vec::new();
+        for (pid, key, floor, meeting) in due {
+            let (first, says) = scene(meeting);
+            let now = self.tick_count;
+            let w = &self.balance.worldgen;
+            let (reach, left) = (w.delve_meet_trap_tiles, w.delve_meet_elite_left);
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            if let Some(elite) = (meeting == Meeting::Elite).then(|| d.elite_pack(floor).cloned()).flatten() {
+                d.pin_pack(&elite, now + 5);
+                if d.pack_left(&elite) >= 1.0 {
+                    d.hurt_pack(&elite, |_| left, None);
+                }
+            }
+            if self.battle_of_player(&pid).is_some() {
+                if self.needs_help(&pid, meeting) {
+                    self.met.insert((pid.clone(), key, floor));
+                    effects.extend(self.run_in(&pid, first, says));
+                }
+                continue;
+            }
+            if self.reading_results.contains(&pid) || self.is_reading(&pid) {
+                continue;
+            }
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            let Some(at) = d.occupant(&pid).map(|o| o.pos) else { continue };
+            let trap = (meeting == Meeting::Trap).then(|| d.trap_ahead(floor, at, reach)).flatten();
+            let over = d.def().floor_goals(floor).gates() && d.way_on_open(&pid, floor);
+            if let Some(trap) = &trap {
+                d.make_safe(trap);
+            } else if !over {
+                continue;
+            }
+            self.met.insert((pid.clone(), key, floor));
+            if let Some(who) = self.next_to_join(&pid, first, trap.map(|_| says)) {
+                self.company.entry(pid).or_default().push(who);
+            }
+        }
+        effects
+    }
+
+    /// Whether the fight `pid` is in is the one this meeting waits for, and has got that far.
+    fn needs_help(&self, pid: &str, meeting: Meeting) -> bool {
+        let Some(slot) = self.battles.iter().find(|b| b.player_combatants.contains_key(pid)) else { return false };
+        let Some(db) = &slot.dungeon else { return false };
+        match meeting {
+            Meeting::Trap => false,
+            Meeting::Elite => self.dungeons.get(&db.key).is_some_and(|d| db.cleared.iter().any(|id| d.has_elite(id))),
+            Meeting::Fight => {
+                let below = |c: &meld_proto::common::Combatant, share: f64| f64::from(c.hp) < f64::from(c.max_hp) * share;
+                let (heroes, foes) = slot.battle.wire_combatants();
+                let w = &self.balance.worldgen;
+                db.boss.is_some()
+                    && (heroes.iter().any(|c| below(c, w.delve_meet_fight_hurt)) || foes.iter().all(|c| below(c, w.delve_meet_fight_worn)))
+            }
+        }
+    }
+
+    /// Somebody joins `pid` in the middle of the fight they are in.
+    fn run_in(&mut self, pid: &str, first: CharacterClass, says: &'static str) -> Option<WorldEffect> {
+        let battle_id = self.battle_of_player(pid)?.battle_id.clone();
+        let who = self.next_to_join(pid, first, Some(says))?;
+        let slot = self.take_seat(pid, &who)?;
+        let classes = self.party_classes.get(pid)?.clone();
+        let rows: Vec<Option<bool>> = self.hero_rows.get(pid)?.iter().map(|r| Some(*r)).collect();
+        let looted = self.run.runs.iter().find(|r| r.player_id == pid).map(|r| r.looted_gear.clone()).unwrap_or_default();
+        let cid = new_id();
+        // Built as the whole party, because a hero's level is read off its place in it.
+        let party: Vec<meld_run::PartyMember> = classes
+            .iter()
+            .enumerate()
+            .map(|(i, class)| {
+                let vault = self.gear_bonuses.get(pid).and_then(|v| v.get(i)).cloned().unwrap_or_default();
+                let edge = self.edges.get(pid).and_then(|v| v.get(i));
+                let bonus = effective_gear_bonus(vault, &looted, i as i32, edge, *class);
+                (pid.to_string(), cid.clone(), *class, bonus)
+            })
+            .collect();
+        let fighter = meld_run::party_fighters(&party, &self.run, &self.balance, &rows).into_iter().nth(slot)?;
+        let full = fighter.hp;
+        if let Some(hp) = self.hero_hp.get_mut(pid).and_then(|h| h.get_mut(slot)) {
+            *hp = full;
+        }
+        let instance = self.run.instance_id.clone();
+        let b = self.battle_by_id_mut(&battle_id)?;
+        b.battle.join(vec![fighter]);
+        b.battle.name_hero(&cid, &who.name);
+        b.combatant_player.insert(cid.clone(), pid.to_string());
+        b.player_combatants.entry(pid.to_string()).or_default().push(cid.clone());
+        if let Some(o) = b.opened.get_mut(pid) {
+            (o.hp, o.heroes) = (o.hp + full, o.heroes + 1);
+        }
+        let (mut allies, _) = b.battle.wire_combatants();
+        inject_hero_names(&b.player_combatants.clone(), &self.hero_names, &mut allies);
+        allies.retain(|c| c.combatant_id == cid);
+        let joined = wb::PartyJoined {
+            battle_id: battle_id.clone(),
+            joining_instance_id: instance,
+            joining_allies: allies,
+            grown_enemies: Vec::new(),
+        };
+        let audience = self.battle_by_id(&battle_id).map(|s| self.audience_of(s)).unwrap_or_default();
+        let tell = broadcast(audience.iter().map(String::as_str), &joined);
+        Some(self.has_joined(pid, slot, who, Vec::new(), tell))
+    }
+
     /// Seat whoever is on their way to a party that has finished its fight and read about it.
     pub(super) fn seat_company(&mut self) -> Vec<WorldEffect> {
         let ready: Vec<String> = self
@@ -116,14 +364,15 @@ impl WorldActor {
         let mut effects = Vec::new();
         for pid in ready {
             for c in self.company.remove(&pid).unwrap_or_default() {
-                effects.extend(self.seat(&pid, c));
+                effects.extend(self.walk_up(&pid, c));
             }
         }
         effects
     }
 
-    fn seat(&mut self, pid: &str, who: Company) -> Option<WorldEffect> {
-        let class = who.joiner.class;
+    /// Everything kept for each hero of a party, for one more of them. The place they took.
+    fn take_seat(&mut self, pid: &str, who: &Company) -> Option<usize> {
+        let class = who.class;
         let slot = self.party_classes.get(pid)?.len();
         let run = self.run.runs.iter_mut().find(|r| r.player_id == pid && r.result.is_none())?;
         let hps = self.hero_hp.get(pid).cloned().unwrap_or_default();
@@ -149,27 +398,45 @@ impl WorldActor {
             gear.resize(slot + 1, GearBonus::default());
         }
         let _ = self.db_writes.send(DbWrite::HeroClass(pid.to_string(), slot as i16, meld_run::class_key(class).to_string()));
+        Some(slot)
+    }
 
+    fn walk_up(&mut self, pid: &str, who: Company) -> Option<WorldEffect> {
+        let slot = self.take_seat(pid, &who)?;
         let path = self.way_up_to(pid);
-        let far: f64 = path.windows(2).map(|w| w[0].distance_to(&w[1])).sum();
-        let speed = (self.balance.world.avatar_speed_tiles_per_sec * PACE).max(0.1);
-        let walk_ms = (far / speed * 1000.0).round() as u64;
+        let until = now_ms() + self.walk_ms(&path) + SAYS_MS + self.balance.world.battle_reentry_grace_ms;
         // Nothing starts a fight while they come, or on top of the card that follows.
-        let until = now_ms() + walk_ms + SAYS_MS + self.balance.world.battle_reentry_grace_ms;
         let held = self.battle_immune_until.entry(pid.to_string()).or_insert(until);
         *held = until.max(*held);
+        Some(self.has_joined(pid, slot, who, path, Vec::new()))
+    }
 
+    fn walk_ms(&self, path: &[Position]) -> u64 {
+        let far: f64 = path.windows(2).map(|w| w[0].distance_to(&w[1])).sum();
+        let speed = (self.balance.world.avatar_speed_tiles_per_sec * PACE).max(0.1);
+        (far / speed * 1000.0).round() as u64
+    }
+
+    fn has_joined(&self, pid: &str, slot: usize, who: Company, path: Vec<Position>, mut tell: Vec<Outgoing>) -> WorldEffect {
         let joins = wr::HeroJoins {
             slot: slot as i32,
-            class_key: meld_run::class_key(class).to_string(),
+            class_key: meld_run::class_key(who.class).to_string(),
             name: who.name.clone(),
-            says: who.joiner.says.to_string(),
+            says: who.says.to_string(),
+            walk_ms: self.walk_ms(&path),
             path,
-            walk_ms,
             says_ms: SAYS_MS,
         };
-        let tell = vec![out_msg(pid, &joins), self.tell_party(pid), out_msg(pid, &self.perks_for(pid))];
-        Some(WorldEffect::HeroJoined { player_id: pid.to_string(), slot, class, name: who.name, back_row: who.back_row, tell })
+        tell.extend([out_msg(pid, &joins), self.tell_party(pid), out_msg(pid, &self.perks_for(pid))]);
+        WorldEffect::HeroJoined {
+            player_id: pid.to_string(),
+            slot,
+            class: who.class,
+            name: who.name,
+            back_row: who.back_row,
+            opens: who.opens,
+            tell,
+        }
     }
 
     /// The way somebody comes up to `pid`, ending beside them: over ground they could walk.
@@ -321,7 +588,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nobody_joins_a_full_party_or_for_a_slot_that_brings_nobody() {
+    async fn nobody_joins_a_full_party_and_the_last_place_brings_a_healer() {
         let (mut g, mut rx) = out_with_two().await;
         g.world_of_mut("p0").unwrap().party_classes.insert("p0".into(), vec![CharacterClass::Explorer; 4]);
         g.grant_milestone("p0", TWENTY);
@@ -333,8 +600,171 @@ mod tests {
         g.world_of_mut("p0").unwrap().party_classes.insert("p0".into(), vec![CharacterClass::Explorer; 3]);
         g.grant_milestone("p0", Milestone::HeroesReached { heroes: 1, level: 30 });
         arrive(&mut g);
-        assert_eq!(g.world_of("p0").unwrap().party_classes["p0"].len(), 3);
-        assert_eq!(unlocks::party_slots(g.sessions["p0"].unlocks.as_ref().unwrap()), 4);
+        assert_eq!(g.world_of("p0").unwrap().party_classes["p0"][3..], [CharacterClass::Resonant]);
+        let owned = g.sessions["p0"].unlocks.as_ref().unwrap();
+        assert_eq!(unlocks::party_slots(owned), 4);
+        assert!(owned.iter().any(|k| k == "class_resonant"), "and they can be picked again: {owned:?}");
+    }
+
+    /// A new account's one hero in the Sunken Garden, on grid `floor` and at `level`.
+    async fn alone_in_the_garden(floor: usize, level: i32) -> (GameState, Vec<mpsc::Receiver<String>>, u64) {
+        let (mut g, mut rx, _) = router(1).await;
+        let s = g.sessions.get_mut("p0").unwrap();
+        s.unlocks = Some(vec!["class_explorer".into()]);
+        s.party_comp = Some(vec![CharacterClass::Explorer]);
+        g.dive_as(vec!["p0".into()], "p0", false, Some(7));
+        let w = g.world_of_mut("p0").unwrap();
+        w.start_in_delve(&["p0".to_string()], "sunken_garden");
+        let (key, _) = w.dungeon_of("p0").unwrap();
+        w.run.run_mut("p0").unwrap().hero_levels = vec![level];
+        let hp = meld_run::max_hp_at_level(CharacterClass::Explorer, level, &w.balance);
+        w.hero_hp.insert("p0".into(), vec![hp]);
+        let at = w.dungeons[&key].def().placements.iter().find(|p| p.floor == floor && p.dir.is_some()).cloned().unwrap();
+        stand(w, key, floor, meld_dungeon_run::cell_center(at.x, at.y));
+        sent(&mut rx[0]);
+        (g, rx, key)
+    }
+
+    fn stand(w: &mut WorldActor, key: u64, floor: usize, at: Position) {
+        w.dungeons.get_mut(&key).unwrap().set_pos("p0", floor, at);
+        w.location.insert("p0".into(), Location::InDungeon { key, floor });
+    }
+
+    fn meet(g: &mut GameState) -> usize {
+        let w = g.world_of_mut("p0").unwrap();
+        let mut effects = w.step_meetings();
+        effects.extend(w.seat_company());
+        let n = effects.len();
+        g.apply_world_effects(effects);
+        n
+    }
+
+    fn fight(g: &mut GameState, key: u64, floor: usize, id: &str, boss: bool) {
+        let w = g.world_of_mut("p0").unwrap();
+        let d = &w.dungeons[&key];
+        let (biome, eff_dist) = (d.def().floor_biome(floor).to_string(), d.effective_distance(floor));
+        let at = d.def().placements_of(id).next().map(|p| meld_dungeon_run::cell_center(p.x, p.y)).unwrap();
+        if boss {
+            assert!(w.meet_boss("p0", key, floor, at).is_some());
+            return;
+        }
+        let Some(meld_dungeon_content::ObjectKind::Spawn { count, .. }) = d.def().objects.get(id) else { panic!("{id}") };
+        let count = *count;
+        let opening = meld_battle::Opening::Rolled;
+        let f = DungeonFight { cleared_id: id, boss_kind: None, count, biome: &biome, eff_dist, floor, opening };
+        w.start_dungeon_battle("p0", key, f);
+    }
+
+    #[tokio::test]
+    async fn a_resonant_runs_into_the_boss_fight_once_it_goes_badly() {
+        let (mut g, mut rx, key) = alone_in_the_garden(3, 10).await;
+        g.grant_milestone("p0", Milestone::HeroesReached { heroes: 1, level: 10 });
+        assert_eq!(meet(&mut g), 0, "the seat is open and waits for the fight");
+        assert!(!sent(&mut rx[0]).iter().any(|(t, p)| t == wr::Unlocked::TYPE && p["banner"] == true), "and so does its card");
+        let boss = g.world_of("p0").unwrap().dungeons[&key].def().bosses_on(3).next().unwrap().clone();
+        fight(&mut g, key, 3, &boss, true);
+        assert_eq!(meet(&mut g), 0, "nobody is hurt yet");
+        let w = g.world_of_mut("p0").unwrap();
+        let mut b = (*w.balance).clone();
+        b.worldgen.delve_meet_fight_hurt = 1.1;
+        w.balance = Arc::new(b);
+        sent(&mut rx[0]);
+        assert_eq!(meet(&mut g), 1);
+
+        let w = g.world_of("p0").unwrap();
+        assert_eq!(w.party_classes["p0"], [CharacterClass::Explorer, CharacterClass::Resonant]);
+        let slot = &w.battles[0];
+        let cids = slot.player_combatants["p0"].clone();
+        assert_eq!(cids.len(), 2);
+        assert_eq!(slot.combatant_player[&cids[1]], "p0", "their orders are this player's to give");
+        let heroes = slot.battle.wire_combatants().0;
+        let them = heroes.iter().find(|c| c.combatant_id == cids[1]).expect("in the fight");
+        assert_eq!((them.level, them.hp), (10, them.max_hp));
+        assert_eq!(w.hero_hp["p0"].len(), 2);
+        let told = sent(&mut rx[0]);
+        let nth = |t: &str| told.iter().position(|(k, _)| k == t).unwrap_or_else(|| panic!("no {t}"));
+        assert!(nth(wb::PartyJoined::TYPE) < nth(wr::HeroJoins::TYPE), "in the fight before they speak in it");
+        assert_eq!(told[nth(wb::PartyJoined::TYPE)].1["joining_allies"].as_array().unwrap().len(), 1);
+        assert!(told[nth(wr::HeroJoins::TYPE)].1["path"].as_array().unwrap().is_empty());
+        let owned = g.sessions["p0"].unlocks.clone().unwrap();
+        assert!(["party_slot_2", "class_resonant"].iter().all(|k| owned.iter().any(|o| o == k)), "{owned:?}");
+        assert_eq!(g.sessions["p0"].party_comp.as_ref().map(Vec::len), Some(2), "and on the next dive");
+        assert_eq!(meet(&mut g), 0, "once");
+
+        // They are in this fight to the end of it.
+        let id = g.world_of("p0").unwrap().battles[0].battle_id.clone();
+        g.world_of_mut("p0").unwrap().handle_battle_end(&id, BattleOutcome::Victory);
+        assert!(g.world_of("p0").unwrap().hero_hp["p0"].iter().all(|hp| *hp > 0));
+    }
+
+    #[tokio::test]
+    async fn a_shifter_stops_the_party_short_of_a_trap_and_makes_it_safe() {
+        let (mut g, mut rx, key) = alone_in_the_garden(4, 14).await;
+        g.sessions.get_mut("p0").unwrap().unlocks.as_mut().unwrap().push("party_slot_2".into());
+        let w = g.world_of_mut("p0").unwrap();
+        w.seats.get_mut("p0").unwrap().open.retain(|s| *s != "party_slot_2");
+        w.party_classes.insert("p0".into(), vec![CharacterClass::Explorer, CharacterClass::Resonant]);
+        assert_eq!(meet(&mut g), 0, "no trap near the stair");
+        let w = g.world_of_mut("p0").unwrap();
+        let d = &w.dungeons[&key];
+        let armed = |p: &&meld_dungeon_content::Placement| p.floor == 4 && d.trap_state(&p.id) == Some(meld_dungeon_run::TrapState::Armed);
+        let trap = d.def().placements.iter().find(armed).expect("a trap").clone();
+        stand(w, key, 4, Position::new(trap.x as f64 + 2.5, trap.y as f64 + 0.5));
+        assert_eq!(meet(&mut g), 1);
+        let w = g.world_of("p0").unwrap();
+        assert_eq!(w.party_classes["p0"][2..], [CharacterClass::Shifter]);
+        assert_eq!(w.dungeons[&key].trap_state(&trap.id), Some(meld_dungeon_run::TrapState::Disarmed));
+        let told = sent(&mut rx[0]);
+        let came = &told.iter().find(|(t, _)| t == wr::HeroJoins::TYPE).unwrap().1;
+        assert!(came["says"].as_str().unwrap().starts_with("Stop!") && !came["path"].as_array().unwrap().is_empty());
+        let owned = g.sessions["p0"].unlocks.clone().unwrap();
+        assert!(["party_slot_3", "class_shifter"].iter().all(|k| owned.iter().any(|o| o == k)), "{owned:?}");
+    }
+
+    #[tokio::test]
+    async fn a_hunter_is_already_fighting_the_elite_and_joins_whoever_helps() {
+        let (mut g, _rx, key) = alone_in_the_garden(5, 20).await;
+        assert_eq!(meet(&mut g), 0);
+        let w = g.world_of_mut("p0").unwrap();
+        let elite = w.dungeons[&key].elite_pack(5).expect("an elite").clone();
+        let (left, at) = (w.balance.worldgen.delve_meet_elite_left, w.dungeons[&key].pack(&elite).unwrap().pos);
+        assert_eq!(w.dungeons[&key].pack_left(&elite), left, "worn down");
+        assert!(w.dungeons[&key].pinned(&elite, w.tick_count + 1), "and kept busy where it is");
+        let beside = w.fighting_the_elite("p0", key, 5).expect("somebody").at;
+        assert!(beside.distance_to(&at) < 2.0);
+        stand(w, key, 5, beside);
+        let seen = |w: &WorldActor| w.dungeon_view("p0", key, 5, 0).entities.into_iter().find(|e| e.entity_id == BRAWLER);
+        assert_eq!(seen(w).and_then(|e| e.player_class).as_deref(), Some("hunter"));
+        let held = w.dungeon_view("p0", key, 5, 0).entities.iter().any(|e| e.avatar_state.as_deref().is_some_and(|s| s.contains(":held")));
+        assert!(!held, "nobody's telekinesis is holding it");
+
+        fight(&mut g, key, 5, &elite, false);
+        assert_eq!(meet(&mut g), 1);
+        let w = g.world_of("p0").unwrap();
+        assert_eq!(w.party_classes["p0"][1..], [CharacterClass::Hunter]);
+        assert_eq!(w.battles[0].player_combatants["p0"].len(), 2);
+        assert!(seen(w).is_none(), "they are in the party now");
+    }
+
+    #[tokio::test]
+    async fn a_meeting_that_never_came_about_is_made_up_for_at_the_gate() {
+        let (mut g, _rx, key) = alone_in_the_garden(4, 14).await;
+        assert_eq!(meet(&mut g), 0);
+        g.world_of_mut("p0").unwrap().dungeons.get_mut(&key).unwrap().set_party_level("p0", 20);
+        assert_eq!(meet(&mut g), 1);
+        assert_eq!(g.world_of("p0").unwrap().party_classes["p0"].len(), 2);
+        assert_eq!(meet(&mut g), 0);
+    }
+
+    #[tokio::test]
+    async fn an_account_with_every_place_open_meets_nobody() {
+        let (mut g, _rx, key) = alone_in_the_garden(5, 20).await;
+        let w = g.world_of_mut("p0").unwrap();
+        let owned: Vec<String> = JOINERS.iter().map(|j| j.slot.to_string()).collect();
+        w.seats.insert("p0".into(), Seats::of(Some(&owned), &[], None));
+        w.dungeons.get_mut(&key).unwrap().set_party_level("p0", 30);
+        assert!(w.fighting_the_elite("p0", key, 5).is_none(), "a hero alone by choice stays alone");
+        assert_eq!(meet(&mut g), 0);
     }
 
     #[tokio::test]

@@ -35,7 +35,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use meld_balance::Balance;
-use meld_dungeon_content::{ChestItem, ChestLoot, DungeonDef, Id, ObjectKind, StairDir, Tile, CRACK, STRAY};
+use meld_dungeon_content::{ChestItem, ChestLoot, DungeonDef, Id, Meeting, ObjectKind, StairDir, Tile, CRACK, STRAY};
 use meld_proto::common::Position;
 use meld_proto::enums::Insurance;
 use meld_world::{cast_kind, place_material, roll_party_chest, CreatureLoot, STRAY_KIND};
@@ -501,7 +501,8 @@ impl DungeonInstance {
     }
 
     /// Give every floor of a delve its elites: one for each `packs_each` packs and never fewer
-    /// than one, among the half of them furthest from where the party comes in. Creatures made
+    /// than one, among the half of them furthest from where the party comes in, or the nearest of all
+    /// on a floor that opens with somebody fighting it ([`Meeting::Elite`]). Creatures made
     /// for one boss's floor are only asked where nothing ordinary lives, and nobody is on the
     /// hidden floor, where each slime has a part of its own.
     pub fn with_elites(mut self, packs_each: usize) -> Self {
@@ -530,7 +531,10 @@ impl DungeonInstance {
                         .collect();
                     found.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
                     let all = found.len();
-                    (all, found.into_iter().skip(all / 2).map(|(_, id)| id).collect())
+                    // Somebody is fighting it when the party comes, so it is the first thing they see.
+                    let met = self.def.grids[first].meet == Some(Meeting::Elite);
+                    let (skip, take) = if met { (0, 1) } else { (all / 2, all) };
+                    (all, found.into_iter().skip(skip).take(take).map(|(_, id)| id).collect())
                 };
                 let (mut all, mut from) = packs(true);
                 if from.is_empty() {
@@ -2231,6 +2235,29 @@ impl DungeonInstance {
     /// only ever revealed by a Runner's trap-sense.
     pub fn trap_found(&self, id: &str) -> bool {
         self.found_traps.contains(id)
+    }
+
+    /// The nearest armed trap on `floor` within `reach` of `from`, with nothing solid between.
+    pub fn trap_ahead(&self, floor: usize, from: Position, reach: f64) -> Option<Id> {
+        let armed = self.traps.iter().filter(|(_, s)| **s == TrapState::Armed);
+        let here = armed.flat_map(|(id, _)| self.def.placements_of(id).filter(|p| p.floor == floor).map(move |p| (id, cell_center(p.x, p.y))));
+        here.map(|(id, at)| (at.distance_to(&from), id, at))
+            .filter(|(far, _, at)| *far <= reach && self.in_sight(floor, from, *at))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(b.1)))
+            .map(|(_, id, _)| id.clone())
+    }
+
+    /// Somebody who knows how has made trap `id` safe.
+    pub fn make_safe(&mut self, id: &str) {
+        if let Some(state) = self.traps.get_mut(id) {
+            *state = TrapState::Disarmed;
+            self.found_traps.insert(id.to_string());
+        }
+    }
+
+    /// The pack on `floor` that has its elite, if it is still up.
+    pub fn elite_pack(&self, floor: usize) -> Option<&Id> {
+        self.elites.iter().filter(|id| !self.is_active(id) && self.packs.get(*id).is_some_and(|b| b.floor == floor)).min()
     }
 
     /// Whether trap `id` gives no sign of itself (DG-81), the same answer all descent. Once the

@@ -132,6 +132,8 @@ enum WorldEffect {
         class: CharacterClass,
         name: String,
         back_row: bool,
+        /// The seat they took, which the account has from now on if it had not opened it already.
+        opens: &'static str,
         /// Sent before the cards that say so.
         tell: Vec<Outgoing>,
     },
@@ -1923,6 +1925,7 @@ fn trap_hides(d: &meld_dungeon_run::DungeonInstance, floor: usize, id: &str, bal
     let w = &balance.worldgen;
     let deep = d.def().grids[floor].levels.is_some_and(|l| l[1] >= w.delve_trap_hidden_from_level);
     d.def().delve
+        && d.name() != meld_proto::delves::FIRST
         && deep
         && d.trap_hides(id, w.delve_trap_hidden_chance)
         && !rigged_ground(d, floor, balance).iter().any(|r| r.0 == id)
@@ -2410,6 +2413,10 @@ struct WorldActor {
     reading_results: HashSet<String>,
     /// Who is on their way to each player's party (DG-107).
     company: HashMap<String, Vec<joiners::Company>>,
+    /// The places in each player's party that nobody has filled yet.
+    seats: HashMap<String, joiners::Seats>,
+    /// The floors whose meeting (`meld_dungeon_content::Meeting`) each player has had.
+    met: HashSet<(String, u64, usize)>,
     /// Whose heroes have mended on the walk since their screen was last told.
     mended: HashSet<String>,
     /// player_id -> the quarry of every hunt they are still working (AD-4), mirrored in
@@ -6023,6 +6030,19 @@ impl WorldActor {
             seen(x, y) || self.dungeons.get(&key).is_some_and(|d| d.explored(floor, x, y))
         };
         let cell_under = |p: Position| (p.x.max(0.0) as usize, p.y.max(0.0) as usize);
+        let brawl = self.fighting_the_elite(pid, key, floor);
+        if let Some(b) = brawl.as_ref().filter(|b| seen(b.at.x.max(0.0) as usize, b.at.y.max(0.0) as usize)) {
+            entities.push(wm::SnapshotEntity {
+                entity_id: joiners::BRAWLER.to_string(),
+                position: b.at,
+                velocity: wm::Velocity { x: 0.0, y: 0.0 },
+                avatar_state: Some("in_battle".to_string()),
+                level: Some(0),
+                player_name: Some(b.name.clone()),
+                player_class: Some(meld_run::class_key(b.class).to_string()),
+                ..Default::default()
+            });
+        }
         if let Some(d) = self.dungeons.get(&key) {
             let def = d.def();
             if def.delve {
@@ -6279,7 +6299,8 @@ impl WorldActor {
                                 if !seen(px, py) && !heard {
                                     continue;
                                 }
-                                let pinned = def.delve && d.pinned(id, tick);
+                                let busy = brawl.as_ref().is_some_and(|b| b.pack == *id);
+                                let pinned = def.delve && d.pinned(id, tick) && !busy;
                                 let group = (def.delve && prey_sense).then(|| {
                                     let mut kinds: Vec<&str> = (0..n)
                                         .map(|i| {
@@ -8750,7 +8771,7 @@ impl GameState {
         let _ = self
             .db_writes
             .send(DbWrite::Unlocks(player_id.to_string(), keys));
-        self.bring_company(player_id, &mut newly, &owned);
+        self.bring_company(player_id, &mut newly);
         let deepest = self.sessions.get(player_id).map(|s| s.deepest_ever).unwrap_or(0);
         let msg = unlock_inventory(&owned, &newly, !newly.is_empty(), deepest);
         self.dispatch(vec![out_msg(player_id, &msg)]);
@@ -8908,8 +8929,9 @@ impl GameState {
                     bounty_id,
                     mark,
                 } => self.finish_bounty(&player_id, &bounty_id, &mark),
-                WorldEffect::HeroJoined { player_id, slot, class, name, back_row, tell } => {
+                WorldEffect::HeroJoined { player_id, slot, class, name, back_row, opens, tell } => {
                     self.keep_company(&player_id, slot, &name, back_row);
+                    self.keep_their_seat(&player_id, opens, class);
                     self.dispatch(tell);
                     self.show_held_cards(&player_id, Some((&name, class)));
                 }
@@ -9803,6 +9825,8 @@ impl GameState {
                 battle_immune_until: HashMap::new(),
                 reading_results: HashSet::new(),
                 company: HashMap::new(),
+                seats: HashMap::new(),
+                met: HashSet::new(),
                 mended: HashSet::new(),
                 last_save_tick: restored.as_ref().map(|s| s.tick_count as u64).unwrap_or(0),
                 // Built because somebody is diving into it right now.
@@ -10220,6 +10244,8 @@ impl GameState {
             // Hero names by slot: the builder's, normalized to party size, with any
             // unnamed slot falling back to its generated name.
             let mut names = names.unwrap_or_default();
+            let seats = joiners::Seats::of(owned.as_deref(), &names, rows.as_deref());
+            inst.seats.insert(pid.clone(), seats);
             names.truncate(party_size);
             while names.len() < party_size {
                 names.push(generated_hero_name(pid, names.len()));
@@ -10901,7 +10927,11 @@ impl WorldActor {
         self.building.remove(player_id);
         self.edges.remove(player_id);
         self.company.remove(player_id);
+        self.seats.remove(player_id);
+        self.met.retain(|(p, ..)| p != player_id);
         self.venom_steps.remove(player_id);
+        self.dungeon_scene_sent.remove(player_id);
+        self.reading_until.remove(player_id);
         self.off_the_floor(player_id);
     }
 
@@ -15148,6 +15178,7 @@ impl WorldActor {
         let mut effects: Vec<WorldEffect> = std::mem::take(&mut self.pending_effects);
         out.extend(self.tick_floor_goals(now, &mut effects));
         effects.extend(self.seat_company());
+        effects.extend(self.step_meetings());
         self.reveal_delves();
         out.extend(self.step_gathering(now, dt));
         out.extend(self.step_echoes(now));
@@ -18556,6 +18587,8 @@ mod shifting_lands_tests {
             battle_immune_until: HashMap::new(),
             reading_results: HashSet::new(),
             company: HashMap::new(),
+            seats: HashMap::new(),
+            met: HashSet::new(),
                 mended: HashSet::new(),
             quarry: HashMap::new(),
             bounties: HashMap::new(),
@@ -22311,6 +22344,17 @@ mod delve_tests {
         w.location.clear();
         assert_eq!(w.collect_ground_loot().len(), 1);
         assert!(w.arena.ground_loot.is_empty());
+    }
+
+    #[test]
+    fn nothing_of_a_dive_that_was_dropped_is_left_for_the_next_one() {
+        let (mut w, _) = descend();
+        assert!(w.dungeon_scene_delta("p1").is_some());
+        assert!(w.dungeon_scene_delta("p1").is_none(), "told once");
+        w.reading_until.insert("p1".into(), now_ms() + 60_000);
+        w.forget_player("p1");
+        assert!(!w.is_reading("p1"), "packs would never see them again");
+        assert!(!w.dungeon_scene_sent.contains_key("p1"), "the same floor would be drawn as open country");
     }
 
     #[test]

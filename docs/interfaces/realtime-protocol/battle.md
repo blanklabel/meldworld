@@ -115,6 +115,7 @@ A second (or later) party merged into an already-active battle by touching the s
 
 - Merge trigger is server-detected touch, like battle start. Merging combines **battles**, not MazeInstances (CANON.md D13) — each party keeps its own instance, backpacks, and run levels.
 - Joining combatants are inserted at `gauge: 0.0` (structural).
+- It is also sent, to the whole audience, when one more hero joins a party already in the fight (`DG-126`). `joining_allies` is then that hero alone, and a client whose own `player_id` it carries has them to command.
 - Cap: a standard/elite battle holds at most 2 instances (8 combatants); a Gatekeeper battle at most 4 instances (16) **[TUNABLE]**. A touch that would exceed the cap does **not** merge: the toucher is nudged back via `movement.position_correction` and no battle message is sent.
 
 **Payload**

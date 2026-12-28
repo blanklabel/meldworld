@@ -1609,7 +1609,8 @@ pub mod run {
     }
 
     /// S2C — a party slot opened in the middle of a dive and somebody walks up to take it
-    /// (DG-107). They are in the party already: this is only what it looks like.
+    /// (DG-107), or runs into the fight the party is in (DG-126), and then `path` is empty. They
+    /// are in the party already: this is only what it looks like.
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct HeroJoins {
         pub slot: i32,
@@ -2506,7 +2507,7 @@ pub mod onboarding {
     /// Everything the first delve explains once per account, by key. The server keeps no
     /// other, so a client cannot fill an account with words of its own.
     pub const LESSONS: &[&str] = &[
-        "heal", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "exit",
+        "heal", "help", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "exit",
         "stair", "goal", "goal_level", "walk", "fight", "homecoming", "defeat", "last_stand", "jaws",
         "plates", "eye", "swell", "ambush", "surprise", "surrounded", "unbeatable",
     ];

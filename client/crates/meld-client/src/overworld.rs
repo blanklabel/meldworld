@@ -742,13 +742,18 @@ pub(crate) const JOIN_PROMPT_RADIUS: f32 = 9.0;
 /// real check; this only decides whether to offer the prompt.
 pub(crate) const WATCH_PROMPT_RADIUS: f32 = 16.0;
 
+/// Somebody the garden has fighting its elite alone (DG-126). No player's fight, so there is
+/// nothing to join or watch: touching the creature is what helps.
+pub(crate) const BRAWLER: &str = "meet-brawler";
+
 /// Is the player within join range of a teammate's ongoing fight?
 pub(crate) fn near_fight(world: &Overworld, me: Option<(f32, f32)>) -> bool {
     let Some((mx, my)) = me else { return false };
     world
         .entities
-        .values()
-        .any(|e| e.battling && ((e.x - mx).powi(2) + (e.y - my).powi(2)).sqrt() <= JOIN_PROMPT_RADIUS)
+        .iter()
+        .filter(|(id, _)| *id != BRAWLER)
+        .any(|(_, e)| e.battling && ((e.x - mx).powi(2) + (e.y - my).powi(2)).sqrt() <= JOIN_PROMPT_RADIUS)
 }
 
 /// What is in WATCHING range, as the word for it (`SOC-3`) — `None` when nothing is.
@@ -763,9 +768,9 @@ pub(crate) fn watchable(world: &Overworld, me: Option<(f32, f32)>) -> Option<&'s
     let near = |e: &OwEntity| ((e.x - mx).powi(2) + (e.y - my).powi(2)).sqrt();
     let fight = world
         .entities
-        .values()
-        .filter(|e| e.battling)
-        .map(near)
+        .iter()
+        .filter(|(id, e)| e.battling && *id != BRAWLER)
+        .map(|(_, e)| near(e))
         .filter(|d| *d <= WATCH_PROMPT_RADIUS)
         .min_by(f32::total_cmp);
     let clash = world
@@ -2558,7 +2563,7 @@ pub(crate) fn spawn_player_avatar(
     // sprite, keeping the pixel art vibrant while it still catches the sun.
     let tint = if id == me {
         Color::srgb(1.25, 1.22, 1.12) // you — bright, faintly warm
-    } else if e.battling {
+    } else if e.battling && id != BRAWLER {
         Color::srgb(1.3, 0.7, 0.5) // a fighting ally glows warm — go join
     } else {
         Color::srgb(0.85, 1.0, 1.3) // ally

@@ -4,12 +4,14 @@
 #
 #   floors 1-2  survivable alone at level 1; a forgiving first boss with the way home
 #               behind it
-#   floor 3     a reach-level floor: it opens at level 10, which is also what earns the
-#               second party slot.
+#   floor 3     a reach-level floor: it opens at level 10, which also opens the second party
+#               slot.
 #   floor 4     the last way home, and a boss that asks for a healer: a whole boss's blows
-#               on a cut pool of health.
-#   floors 5-6  the climb to level 20: mazes, with chests down some of the dead ends.
-#               Floor 6 opens at level 20.
+#               on a cut pool of health. When the fight turns, a Resonant runs in to help.
+#   floors 5-6  the climb to level 30: mazes, with chests down some of the dead ends. On
+#               floor 5 a Shifter stops the party short of a trap, and on floor 6 a Hunter
+#               is already fighting the elite, which is the pack nearest the stair: four
+#               heroes for what is next (DG-126, `meet`).
 #   floor 7     a fight nobody can win. Losing it sends the party to town with everything
 #               it carried, and reaching it opens The Underfold.
 #
@@ -21,7 +23,7 @@
 # Monster levels are low and groups small. `xp_percent` is under 100 on floors 1-2 so the
 # level-10 bar lands on floor 3, the floor built to hold it, rather than before the first
 # boss; floor 3 pays in full and its packs stand again while you work the loops. Floors 5-6
-# pay over it, because the climb to level 20 is long at the ordinary rate.
+# pay over it, because the climb to level 30 is long at the ordinary rate.
 #
 # `supplies` is what a new party can use there and has no money to buy: a guard before the
 # first boss, and a way to raise the fallen from floor 4, where the bosses begin to kill.
@@ -156,6 +158,7 @@ nodes = 1
 traps = 2
 xp_percent = 100
 beat_boss = true
+meet = "fight"
 supplies = ["bloom_salve", "waking_salt"]
 grid = """
 ################################    #####################     
@@ -173,13 +176,15 @@ grid = """
 """
 
 [[floor]]
-levels = [14, 17]
-attack_percent = 125
-health_percent = 50
+levels = [14, 20]
+attack_percent = 75
+health_percent = 35
 chests = 2
 nodes = 2
 traps = 4
-xp_percent = 200
+xp_percent = 400
+reach_level = 20
+meet = "trap"
 supplies = ["bloom_salve", "clarity_draught"]
 grid = """
 #################################################################
@@ -222,14 +227,15 @@ grid = """
 """
 
 [[floor]]
-levels = [17, 20]
+levels = [20, 30]
 attack_percent = 125
-health_percent = 50
+health_percent = 45
 chests = 2
 nodes = 2
 traps = 5
-xp_percent = 200
-reach_level = 20
+xp_percent = 1200
+reach_level = 30
+meet = "elite"
 supplies = ["bloom_salve", "mending_draught", "waking_salt"]
 grid = """
 #################################################################
@@ -253,26 +259,26 @@ grid = """
 #.......#.......#################.......#...............#.......#
 #...............#...............#.......................#.......#
 #.........s.....#.........t.....#.......................#.......#
-#...p...........#...............#.......................#.......#
+#...............#...............#.......................#.......#
 #...............#...............#.......................#.......#
 #...............#...............#.......................#.......#
 #################.......#.......#########################.......#
 #.......................#.......#...............................#
 #.......................#.......#.............................o.#
-#...................w...#.......#...................p...........#
+#...w...............w...#.......#...................p...........#
 #.......................#.......#...............................#
 #.......................#.......#...............................#
 #.......#################.......#.......#################.......#
 #.......#...............................#.......................#
 #.......#...............................#.......................#
-#...Q...#...w...............p...........#...................R...#
+#...Q...#...p...............p...........#...................R...#
 #.......#...............................#.......................#
 #.......#...............................#.......................#
 #################################################################
 """
 
 [[floor]]
-levels = [20, 20]
+levels = [30, 30]
 traps = 0
 grid = """
 ###########################################

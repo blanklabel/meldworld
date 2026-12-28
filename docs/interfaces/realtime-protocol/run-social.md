@@ -897,7 +897,7 @@ and their class. This message is only what it looks like.
 | class_key | string | Their class |
 | name | string | Their name |
 | says | string | What they say when they get here |
-| path | Position[] | The way they come, over ground they can walk, ending beside the party |
+| path | Position[] | The way they come, over ground they can walk, ending beside the party. Empty when they ran into the fight the party is in (DG-126): `battle.party_joined` with them in it has just been sent, and the line is said there |
 | walk_ms | int | How long that takes them |
 | says_ms | int | How long the line stays up |
 

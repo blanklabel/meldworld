@@ -116,6 +116,8 @@ pub struct Grid {
     pub continues: bool,
     /// What opens this floor's way on: its stair down and its exits (DG-13, CANON D26).
     #[serde(default)]
+    pub meet: Option<Meeting>,
+    #[serde(default)]
     pub goals: FloorGoals,
     /// The railway a train runs on (DG-95). Empty on every other floor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -129,6 +131,18 @@ pub struct Track {
     /// The points at its end, and the tracks they lead to: as they lie, and thrown. A track with
     /// none leaves by a tunnel, or runs into the floor's [`ObjectKind::Buffer`].
     pub points: Option<(Id, usize, usize)>,
+}
+
+/// How a floor introduces somebody to a party with a place still to fill (DG-126).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Meeting {
+    /// They run into a boss fight that is going badly.
+    Fight,
+    /// They stop the party short of a trap, and make it safe.
+    Trap,
+    /// They are already fighting the floor's elite, and need help.
+    Elite,
 }
 
 /// A floor's goals (DG-13, CANON D26). They stack: every one declared must hold.

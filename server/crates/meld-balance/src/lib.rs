@@ -1745,6 +1745,10 @@ pub struct WorldGen {
     /// It goes wide as often as a boss sized for this many parties.
     pub delve_unbeatable_parties: u8,
     pub delve_unbeatable_speed_mult: f64,
+    pub delve_meet_fight_hurt: f64,
+    pub delve_meet_fight_worn: f64,
+    pub delve_meet_trap_tiles: f64,
+    pub delve_meet_elite_left: f64,
     pub dungeon_dark_lantern_mult: f64,
     pub dungeon_disarm_dex_divisor: f64,
     pub dungeon_disarm_shifter_bonus: f64,

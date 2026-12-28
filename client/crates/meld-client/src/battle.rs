@@ -780,6 +780,9 @@ pub(crate) fn in_the_arena(c: &CombatantView, dissolving: &HashSet<&str>) -> boo
     c.is_player || c.hp > 0 || dissolving.contains(c.id.as_str())
 }
 
+/// How far behind its place a hero who joins a fight under way sets off from.
+const RUNS_IN_FROM: f32 = 5.0;
+
 /// Reconcile the 3D battle arena with `BattleData`. Your party lines up on the near
 /// (south) edge facing in, Octopath-style backs; each **other player's** joined
 /// party takes its own edge (north/west/east) so co-op lineups ring the field
@@ -901,6 +904,9 @@ pub(crate) fn sync_battle_actors(
         // The up-screen row is the one cropped to a bust so it tucks behind cleanly.
         let x = (i as f32 - (n - 1.0) * 0.5) * 2.7;
         let z = stage.south + if back { stage.behind } else { 0.0 };
+        if !stood.0.is_empty() && !stood.0.contains_key(&c.id) {
+            stood.0.insert(c.id.clone(), turn.place(Vec3::new(x, 0.0, z + RUNS_IN_FROM)));
+        }
         // The server counts every other pack as behind them (`behind_damage_mult`).
         let facing = if caught { toward_side(standing().min().map_or(2, side_of)) } else { Vec2::NEG_Y };
         let (root, facing) = turn.seat((Vec3::new(x, 0.0, z), facing));

@@ -24,6 +24,7 @@ mod validate;
 
 pub use error::DungeonError;
 pub use model::{
+    Meeting,
     Cell, ChestItem, ChestLoot, Condition, DungeonDef, FloorGoals, Grid, Id, LaidTable, ObjectKind, Placement,
     RefKind, StairDir, Tile,
 };

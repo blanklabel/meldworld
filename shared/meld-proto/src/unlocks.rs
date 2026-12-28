@@ -119,14 +119,37 @@ pub struct Joiner {
 }
 
 /// One line here is all it takes for another slot to bring somebody.
-pub const JOINERS: &[Joiner] = &[Joiner {
-    slot: "party_slot_3",
-    class: CharacterClass::Shifter,
-    says: "You walk loud. Better if I go with you.",
-}];
+pub const JOINERS: &[Joiner] = &[
+    Joiner {
+        slot: "party_slot_2",
+        class: CharacterClass::Hunter,
+        says: "I heard fighting. Room for one more?",
+    },
+    Joiner {
+        slot: "party_slot_3",
+        class: CharacterClass::Shifter,
+        says: "You walk loud. Better if I go with you.",
+    },
+    Joiner {
+        slot: "party_slot_4",
+        class: CharacterClass::Resonant,
+        says: "Somebody alive! You're hurt. Let me come along.",
+    },
+];
 
-pub fn who_joins(slot: &str) -> Option<&'static Joiner> {
-    JOINERS.iter().find(|j| j.slot == slot)
+/// Who comes when `slot` opens for `party`: that slot's own, or whichever of the others the party
+/// is still without.
+pub fn who_joins(slot: &str, party: &[CharacterClass]) -> Option<&'static Joiner> {
+    let own = JOINERS.iter().find(|j| j.slot == slot)?;
+    Some(who_comes(own.class, party))
+}
+
+/// A `first` for `party`, or whichever of [`JOINERS`] it is still without.
+pub fn who_comes(first: CharacterClass, party: &[CharacterClass]) -> &'static Joiner {
+    let missing = |j: &&Joiner| !party.contains(&j.class);
+    let own = JOINERS.iter().find(|j| j.class == first);
+    // The healer first: it is the one a party without it feels.
+    own.filter(missing).or_else(|| JOINERS.iter().rev().find(missing)).or(own).unwrap_or(&JOINERS[0])
 }
 
 impl UnlockDef {
@@ -157,7 +180,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::PartySlot(2),
         trigger: Trigger::HeroesAtLevel { heroes: 1, level: 10 },
         trigger_text: "Bring any hero to level 10.",
-        banner: "You have carried enough alone. Someone else can carry the rest.",
+        banner: "You have carried enough alone. There is room beside you now.",
         requires: None,
     },
     UnlockDef {
@@ -259,8 +282,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::PartySlot(3),
         trigger: Trigger::HeroesAtLevel { heroes: 1, level: 20 },
         trigger_text: "Bring any hero to level 20.",
-        banner: "There is room for a third, and a Shifter has taken it. They were behind you \
-                 for two floors.",
+        banner: "There is room for a third beside you.",
         requires: Some("party_slot_2"),
     },
     UnlockDef {
@@ -302,7 +324,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::PartySlot(4),
         trigger: Trigger::HeroesAtLevel { heroes: 1, level: 30 },
         trigger_text: "Bring any hero to level 30.",
-        banner: "There is room for three beside you now. Pick who fills it in town.",
+        banner: "There is room for three beside you now: a full party.",
         requires: Some("party_slot_3"),
     },
     UnlockDef {
@@ -743,16 +765,20 @@ mod tests {
     }
 
     #[test]
-    fn only_the_third_slot_brings_somebody_and_they_come_with_their_class() {
-        for u in UNLOCKS.iter().filter(|u| matches!(u.kind, UnlockKind::PartySlot(_))) {
-            assert_eq!(who_joins(u.key).is_some(), u.key == "party_slot_3", "{}", u.key);
-        }
+    fn every_slot_brings_somebody_the_party_does_not_have() {
+        let slots: Vec<&str> = UNLOCKS.iter().filter(|u| matches!(u.kind, UnlockKind::PartySlot(_))).map(|u| u.key).collect();
+        assert_eq!(JOINERS.iter().map(|j| j.slot).collect::<Vec<_>>(), slots, "in the order they open");
         for j in JOINERS {
-            let (seat, class) = (unlock(j.slot).expect("a real slot"), unlock_for_class(j.class).unwrap());
-            assert_eq!(class.trigger, seat.trigger, "{:?} joins and cannot be picked again", j.class);
-            assert_eq!(class.requires, Some(j.slot));
+            assert!(unlock_for_class(j.class).is_some());
             assert!(j.says.len() <= 48, "one short line: {:?}", j.says);
         }
+        use CharacterClass::{Explorer, Hunter, Resonant, Shifter};
+        let who = |slot, party: &[CharacterClass]| who_joins(slot, party).map(|j| j.class);
+        assert_eq!(who("party_slot_2", &[Explorer]), Some(Hunter));
+        assert_eq!(who("party_slot_2", &[Hunter]), Some(Resonant), "never a second one while others are missing");
+        assert_eq!(who("party_slot_4", &[Explorer, Resonant, Hunter]), Some(Shifter));
+        assert_eq!(who("party_slot_4", &[Resonant, Hunter, Shifter]), Some(Resonant), "somebody comes whatever they have");
+        assert_eq!(who("class_hunter", &[Explorer]), None);
     }
 
     /// The Pacifist is people who were never SEEN, not people who ran. A fled fight was

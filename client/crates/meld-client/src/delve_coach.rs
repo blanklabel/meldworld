@@ -32,6 +32,8 @@ pub(crate) const HURT: f32 = 0.6;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Lesson {
     Heal,
+    /// Somebody is fighting the floor's elite alone.
+    Help,
     Wound,
     Boss,
     Creature,
@@ -65,8 +67,9 @@ pub(crate) enum Lesson {
 }
 
 impl Lesson {
-    const ALL: [Lesson; 26] = [
+    const ALL: [Lesson; 27] = [
         Lesson::Heal,
+        Lesson::Help,
         Lesson::Wound,
         Lesson::Boss,
         Lesson::Creature,
@@ -98,6 +101,7 @@ impl Lesson {
     fn key(self) -> &'static str {
         match self {
             Lesson::Heal => "heal",
+            Lesson::Help => "help",
             Lesson::Wound => "wound",
             Lesson::Boss => "boss",
             Lesson::Creature => "creature",
@@ -130,7 +134,8 @@ impl Lesson {
     fn read_only(self) -> bool {
         matches!(
             self,
-            Lesson::Wound
+            Lesson::Help
+                | Lesson::Wound
                 | Lesson::Boss
                 | Lesson::Creature
                 | Lesson::Room
@@ -213,6 +218,9 @@ pub(crate) struct Sight {
     boss: bool,
     /// The boss whose wound only another hero can close.
     wasting: bool,
+    /// There is a place in the party that somebody down here will take.
+    room_for_more: bool,
+    help: bool,
     chest: bool,
     node: bool,
     /// The rigged room (`meld_proto::rooms`) whose ground is close.
@@ -228,6 +236,7 @@ impl Sight {
     fn applies(&self, lesson: Lesson) -> bool {
         match lesson {
             Lesson::Heal => self.hurt.is_some(),
+            Lesson::Help => self.help,
             Lesson::Wound => self.boss && self.wasting,
             Lesson::Boss => self.boss,
             Lesson::Creature => self.creature,
@@ -288,9 +297,15 @@ impl Sight {
             Lesson::Boss => "A boss. Going near it starts the fight, so heal first. When it \
                              prepares a big move the screen warns you: Defend before it lands."
                 .into(),
-            Lesson::Wound => "This boss's bite keeps bleeding until ANOTHER hero heals it. Alone \
-                              you will probably fall here, and that is no waste: a first defeat \
-                              earns you the Resonant, a healer."
+            Lesson::Help => "Look, somebody is fighting that one all alone, and they're losing! \
+                             Go and help them: walk into the creature and you're in the fight."
+                .into(),
+            Lesson::Wound if self.room_for_more => "This boss's bite keeps bleeding until ANOTHER hero \
+                              heals it. It's too much for you as you are, but there's no other way \
+                              down. Go in and hold on. I'll find somebody to help you!"
+                .into(),
+            Lesson::Wound => "This boss's bite keeps bleeding until ANOTHER hero heals it. Keep \
+                              somebody who can mend on their feet."
                 .into(),
             Lesson::Exit => "A way home. Step onto it to leave with everything you carry. If you \
                              fall down here instead, you lose what this run found."
@@ -351,6 +366,7 @@ fn hurt_hero(heroes: &[HeroLine]) -> Option<&HeroLine> {
 }
 
 fn look_around(world: &Overworld, me: &OwEntity, sight: &mut Sight) {
+    sight.help = world.entities.contains_key(crate::overworld::BRAWLER);
     for (id, e) in &world.entities {
         let far = Vec2::new(e.x - me.x, e.y - me.y).length();
         let near = far <= NEAR;
@@ -392,12 +408,14 @@ pub(crate) fn coach_the_delve(
     vault: Res<InventoryData>,
     report: Res<LootReport>,
     levelup: Res<LevelUpQueue>,
+    joining: Res<crate::joining::Joining>,
     mut coach: ResMut<DelveCoach>,
 ) {
     let me = world.entities.get(&session.player_id);
     // Each of these has the player's attention, and most stand where a lesson would.
     let quiet = tutorial.show_run_popup
         || dungeon.stair_ask.is_some()
+        || joining.0.is_some()
         || crate::battle::results_showing(&report, &levelup);
     let taught = coaching(&dungeon, &unlocks);
     if taught && coach.owned_before.is_none() {
@@ -426,6 +444,7 @@ pub(crate) fn coach_the_delve(
                 .map(|h| h.name.clone()),
             upgrade: crate::goal_hud::unworn_upgrade(&roster.heroes, &found.gear, &vault.gear),
             wasting: dungeon.floor + 1 == meld_proto::delves::FIRST_WASTING_FLOOR,
+            room_for_more: unlocks.party_slots < 4,
             goal: goal.filter(|g| !g.way_on_open).cloned(),
             ..default()
         };
@@ -606,8 +625,12 @@ fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usiz
         next.push(format!("Reach level {level} in one run to earn room for a second hero."));
     }
     match unlocks.party_slots {
-        2 => next.extend(slot_level("party_slot_3").map(|l| format!("At level {l} there is room for a third, and somebody will come to fill it."))),
-        3 => next.extend(slot_level("party_slot_4").map(|l| format!("Level {l} opens the fourth place in your party."))),
+        n @ 2..=3 if !meld_proto::delves::first_delve_done(owned) => {
+            let more = if n == 2 { "two more heroes" } else { "one more hero" };
+            next.push(format!("You have room for {more}, and you'll meet them in the garden."));
+        }
+        2 => next.extend(slot_level("party_slot_3").map(|l| format!("At level {l} somebody will come and join you: a third hero."))),
+        3 => next.extend(slot_level("party_slot_4").map(|l| format!("At level {l} somebody will come and join you: a fourth hero."))),
         _ => {}
     }
     if home && gear > 0 {
@@ -931,7 +954,7 @@ mod tests {
         let some = own(&["class_explorer", "class_hunter", "party_slot_2"]);
         let (earned, next) = say(Lesson::Homecoming, &some, 2);
         assert!(earned.contains("the Hunter") && earned.contains("Second party slot"), "{earned}");
-        assert!(next.contains("Sunken Garden [9]") && next.contains("last stand on floor 7") && next.contains("level 20"), "{next}");
+        assert!(next.contains("Sunken Garden [9]") && next.contains("last stand on floor 7") && next.contains("two more heroes"), "{next}");
         let done = own(&["class_explorer", "class_hunter", "class_resonant", "party_slot_2", "delve_underfold"]);
         let (earned, next) = say(Lesson::LastStand, &done, 2);
         assert!(earned.contains("the Resonant") && earned.contains("storage chest"), "{earned}");
