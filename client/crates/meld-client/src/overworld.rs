@@ -1198,7 +1198,7 @@ pub(crate) fn interact_target(world: &Overworld, session: &Session) -> Option<In
             // is what springs it (`spring_trap` fires on the move), so the reach check is
             // the whole affordance. Only a revealed trap is ever in the snapshot, so this
             // prompt appears exactly when the party can actually see the thing.
-            EntityKind::Trap => Some(Interact::DisarmTrap {
+            EntityKind::Trap if session.can_disarm => Some(Interact::DisarmTrap {
                 entity_id: id.clone(),
                 kind: match e.name.as_deref().unwrap_or("rigged") {
                     kind if e.sensed.hidden_trap => format!("hidden {kind}"),
@@ -4625,6 +4625,19 @@ pub(crate) mod tests {
         up.level = 2;
         world.entities.insert("res-1".into(), up);
         assert!(interact_target(&world, &session).is_none(), "a node a terrace up is not in reach");
+    }
+
+    /// The ring on the ground and the prompt both come from this, so neither shows.
+    #[test]
+    fn a_trap_is_offered_only_to_a_party_with_a_shifter() {
+        let mut world = Overworld::default();
+        let mut session = Session { player_id: "me".into(), ..Default::default() };
+        world.entities.insert("me".into(), ent(EntityKind::Player, 0.0, 0.0));
+        world.entities.insert("dtrap-t".into(), ent(EntityKind::Trap, 0.5, 0.0));
+        world.entities.insert("res-1".into(), ent(EntityKind::Resource, 1.0, 0.0));
+        assert!(matches!(interact_target(&world, &session), Some(Interact::Harvest { .. })));
+        session.can_disarm = true;
+        assert!(matches!(interact_target(&world, &session), Some(Interact::DisarmTrap { .. })));
     }
 
     // The bar has to READ as progress: empty at the start of a payout, near-full just

@@ -874,8 +874,9 @@ pub(crate) const LU_HOLD_AFTER: f32 = 1.6;
 
 /// Old-school "LEVEL UP!" stat screen: plays one hero at a time, revealing each
 /// stat gain line-by-line (the classic scroll), then auto-advances (or [Space]/
-/// [Enter] to hurry). Immediate-mode: the panel is rebuilt each frame while a
-/// hero is showing, and torn down when the queue drains.
+/// [Enter] to hurry), and torn down when the queue drains. A card that teaches an ability
+/// waits to be read: it never moves on by itself, except for a demo nobody is at.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn level_up_screen(
     mut commands: Commands,
     time: Res<Time>,
@@ -884,7 +885,11 @@ pub(crate) fn level_up_screen(
     mut next: ResMut<NextState<Screen>>,
     wa: Option<Res<WorldAssets>>,
     report: Res<LootReport>,
+    roster: Option<Res<PartyRoster>>,
+    autoplay: Option<Res<Autoplay>>,
     existing: Query<Entity, With<LevelUpRoot>>,
+    pressed: Query<(), (With<LevelUpOn>, Added<Pressed>)>,
+    mut drawn: Local<u64>,
 ) {
     if lu.current.is_none() && report.active {
         return;
@@ -914,9 +919,15 @@ pub(crate) fn level_up_screen(
     }
     lu.elapsed += time.delta_secs();
 
-    const TOTAL_LINES: usize = 5; // HP, STR, MND, DEX, WLL
-    let reveal_full_at = LU_REVEAL_STEP * TOTAL_LINES as f32;
-    let hurry = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter);
+    const STAT_LINES: usize = 5; // HP, STR, MND, DEX, WLL
+    let h = lu.current.clone().unwrap();
+    let learned = meld_proto::skills::learned_between(&h.class_key, h.level_before, h.level);
+    let waits = lu.hold || (!learned.is_empty() && !autoplay.is_some_and(|a| a.0));
+    let total_lines = STAT_LINES + learned.len();
+    let reveal_full_at = LU_REVEAL_STEP * total_lines as f32;
+    let hurry = keys.just_pressed(KeyCode::Space)
+        || keys.just_pressed(KeyCode::Enter)
+        || !pressed.is_empty();
     if hurry {
         if lu.elapsed < reveal_full_at {
             lu.elapsed = reveal_full_at; // reveal everything at once
@@ -927,20 +938,19 @@ pub(crate) fn level_up_screen(
             }
             return;
         }
-    } else if !lu.hold && lu.elapsed >= reveal_full_at + LU_HOLD_AFTER {
-        lu.current = None; // auto-advance (skipped in held demo mode)
+    } else if !waits && lu.elapsed >= reveal_full_at + LU_HOLD_AFTER {
+        lu.current = None; // auto-advance
         for e in &existing {
             commands.entity(e).despawn();
         }
         return;
     }
 
-    let reveal = ((lu.elapsed / LU_REVEAL_STEP).floor() as usize + 1).min(TOTAL_LINES);
-    let h = lu.current.clone().unwrap();
+    let reveal = ((lu.elapsed / LU_REVEAL_STEP).floor() as usize + 1).min(total_lines);
     let more = !lu.pending.is_empty();
 
     // The five stat lines, in classic order.
-    let lines: [(&str, (i32, i32)); TOTAL_LINES] = [
+    let lines: [(&str, (i32, i32)); STAT_LINES] = [
         ("HP", h.max_hp),
         ("STR", h.str_),
         ("MND", h.mnd),
@@ -948,9 +958,22 @@ pub(crate) fn level_up_screen(
         ("WLL", h.wll),
     ];
 
+    let numbers: Vec<String> =
+        learned.iter().map(|s| roster.as_ref().map_or("", |r| r.effect(s.key)).to_string()).collect();
+    // Redrawn only when something on it changed, or the button could never be pressed.
+    let key = glass::redraw_key(&(&h.name, h.level, reveal, more, &numbers));
+    if key == *drawn && !existing.is_empty() {
+        return;
+    }
+    *drawn = key;
     for e in &existing {
         commands.entity(e).despawn();
     }
+    let width = match learned.len() {
+        0 => 520.0,
+        1 => 640.0,
+        _ => 900.0,
+    };
     commands
         .spawn((
             LevelUpRoot,
@@ -965,7 +988,7 @@ pub(crate) fn level_up_screen(
             glass::scrim(),
         ))
         .with_children(|root| {
-            root.spawn(glass::panel(Val::Px(520.0))).with_children(|p| {
+            root.spawn(glass::panel_capped(Val::Percent(94.0), Val::Px(width))).with_children(|p| {
                 let mid = || TextLayout::justify(Justify::Center);
                 p.spawn((glass::text("LEVEL UP!", 28.0, glass::TITLE), mid()));
                 p.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(20.0), ..default() }).with_children(|card| {
@@ -995,9 +1018,58 @@ pub(crate) fn level_up_screen(
                         }
                     });
                 });
-                p.spawn((glass::text(if more { "[Space] next" } else { "[Space] on" }, 14.0, glass::DIM), mid()));
+                if !learned.is_empty() {
+                    new_abilities(p, &learned, &numbers, reveal.saturating_sub(STAT_LINES), wa.as_deref());
+                }
+                p.spawn(Node { justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() }).with_children(|row| {
+                    row.spawn((Button, LevelUpOn, glass::chip(false))).with_children(|b| {
+                        b.spawn(glass::text(if more { "[Space] next" } else { "[Space] on" }, 14.0, glass::TEXT));
+                    });
+                });
             });
         });
+}
+
+/// What a level taught: each ability's name, what it does, and its numbers. All of them hold
+/// their place from the first, so nothing slides as each one lands.
+fn new_abilities(
+    p: &mut ChildSpawnerCommands,
+    learned: &[&meld_proto::skills::SkillDef],
+    numbers: &[String],
+    shown: usize,
+    wa: Option<&WorldAssets>,
+) {
+    let when = |on: bool| if on { Visibility::Inherited } else { Visibility::Hidden };
+    let heading = if learned.len() == 1 { "New ability" } else { "New abilities" };
+    p.spawn((Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, column_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() }, when(shown > 0)))
+        .with_children(|row| {
+            crate::icons::spawn_icon(row, wa, "order_skill", 32.0);
+            row.spawn(glass::text(heading, 18.0, glass::TITLE));
+        });
+    p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(20.0), row_gap: Val::Px(12.0), flex_shrink: 0.0, ..default() }).with_children(|grid| {
+        for (i, s) in learned.iter().enumerate() {
+            let card = Node {
+                flex_direction: FlexDirection::Column,
+                flex_basis: Val::Px(360.0),
+                flex_grow: 1.0,
+                min_width: Val::Px(0.0),
+                row_gap: Val::Px(2.0),
+                ..default()
+            };
+            grid.spawn((card, when(i < shown))).with_children(|c| {
+                c.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Baseline, flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|top| {
+                    top.spawn(glass::text(s.name, 18.0, glass::TEXT));
+                    if let Some(old) = s.upgrades.and_then(meld_proto::skills::skill) {
+                        top.spawn(glass::text(format!("replaces {}", old.name), 14.0, glass::EDGE));
+                    }
+                });
+                c.spawn(glass::text(s.description, 14.0, glass::DIM));
+                if !numbers[i].is_empty() {
+                    c.spawn(glass::text(crate::city::capital(&numbers[i]), 14.0, glass::GOOD));
+                }
+            });
+        }
+    });
 }
 
 /// Parse a gear row's insurance word, tolerating the stored chest colours.
@@ -1474,6 +1546,7 @@ mod the_fight_finishes_on_its_own_screen {
         meld_client::net::HeroLevelUpLine {
             name: name.to_string(),
             class_key: "explorer".to_string(),
+            level_before: 3,
             level: 4,
             max_hp: (40, 46),
             str_: (10, 11),
@@ -1591,6 +1664,67 @@ mod the_fight_finishes_on_its_own_screen {
             }
             assert_eq!(app.world().resource::<State<Screen>>().get(), &Screen::Battle);
         }
+    }
+
+    fn said(app: &mut App) -> Vec<String> {
+        app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.0.clone()).collect()
+    }
+
+    fn a_card(class: &str, before: i32, level: i32) -> App {
+        let mut line = hero("Kestrel");
+        (line.class_key, line.level_before, line.level) = (class.into(), before, level);
+        let mut app = arena(read(), LevelUpQueue { pending: [line].into(), ..default() });
+        let numbers = &mut app.world_mut().resource_mut::<PartyRoster>().ability_effects;
+        numbers.extend(meld_proto::skills::SKILLS.iter().map(|s| (s.key.to_string(), format!("numbers of {}", s.key))));
+        app.add_systems(Update, level_up_screen);
+        app.update();
+        app
+    }
+
+    fn later(app: &mut App, elapsed: f32) -> bool {
+        app.world_mut().resource_mut::<LevelUpQueue>().elapsed = elapsed;
+        app.update();
+        app.world().resource::<LevelUpQueue>().current.is_some()
+    }
+
+    #[test]
+    fn a_new_ability_is_shown_with_what_it_does() {
+        for s in meld_proto::skills::SKILLS.iter().filter(|s| s.unlock > 1) {
+            let mut app = a_card(s.class, s.unlock - 1, s.unlock);
+            let words = said(&mut app);
+            let number = format!("Numbers of {}", s.key);
+            for want in [s.name, s.description, number.as_str()] {
+                assert!(!want.is_empty() && words.iter().any(|w| w == want), "{}: no {want:?} in {words:?}", s.key);
+            }
+            let old = s.upgrades.and_then(meld_proto::skills::skill).map(|o| format!("replaces {}", o.name));
+            assert!(old.is_none_or(|o| words.contains(&o)), "{} never says what it replaces", s.key);
+        }
+    }
+
+    #[test]
+    fn several_levels_at_once_show_every_ability_on_the_way() {
+        let words = said(&mut a_card("explorer", 4, 20));
+        for name in ["New abilities", "Field Dressing", "Misdirection", "Stable Ground"] {
+            assert!(words.iter().any(|w| w == name), "no {name:?} in {words:?}");
+        }
+    }
+
+    #[test]
+    fn a_card_that_teaches_waits_to_be_read_and_any_other_moves_on() {
+        let mut app = a_card("explorer", 4, 5);
+        assert!(later(&mut app, 600.0), "it left before anybody read it");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+        assert!(later(&mut app, 0.0), "the first press only finishes the reveal");
+        app.update();
+        assert!(app.world().resource::<LevelUpQueue>().current.is_none(), "the second did not close it");
+
+        let mut plain = a_card("explorer", 5, 6);
+        assert!(!said(&mut plain).iter().any(|w| w.starts_with("New abilit")));
+        assert!(!later(&mut plain, 600.0), "a card with nothing new to read stayed up");
+
+        let mut demo = a_card("explorer", 4, 5);
+        demo.insert_resource(Autoplay(true));
+        assert!(!later(&mut demo, 600.0), "a demo stopped at a card nobody will press");
     }
 
     /// A level-up reached outside a fight — an XP mote on the road — must not teleport

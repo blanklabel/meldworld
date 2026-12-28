@@ -1296,6 +1296,7 @@ pub struct Battle {
     phoenix_guard_swell_drain: f64,
     gauge_guard_turns: u8,
     staggered_damage_mult: f64,
+    behind_damage_mult: f64,
     condition_at: (f64, f64),
     phoenix_guard_root_barrier_fraction: f64,
     phoenix_guard_shock_mult: f64,
@@ -1704,6 +1705,7 @@ impl Battle {
             phoenix_guard_undead_mult: balance.battle.phoenix_guard_undead_mult,
             gauge_guard_turns: balance.battle.gauge_guard_turns,
             staggered_damage_mult: balance.battle.staggered_damage_mult,
+            behind_damage_mult: balance.battle.behind_damage_mult,
             condition_at: (balance.battle.injured_hp_fraction, balance.battle.extremis_hp_fraction),
             phoenix_guard_vigil_barrier_fraction: balance
                 .battle
@@ -2139,7 +2141,7 @@ impl Battle {
         let channelling = self.trial_channels();
         for i in 0..n {
             let f = &mut self.fighters[i];
-            if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || channelling == Some(i) {
+            if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || channelling == Some(i) || f.helpless() {
                 continue;
             }
             // HELD STILL by a blow that found its weakness: the gauge does not move at all
@@ -2258,7 +2260,7 @@ impl Battle {
                     f.kind == CombatantKind::Player,
                 )
             };
-            if !alive || !full {
+            if !alive || !full || self.fighters[i].helpless() {
                 continue;
             }
             // PARALYSED: the gauge fills and the turn is spent standing there. Handled before
@@ -7491,6 +7493,16 @@ impl Battle {
         }
     }
 
+    /// The party faces the earliest pack still standing, so any other pack is at its back.
+    fn struck_from_behind(&self, target_i: usize) -> bool {
+        let t = &self.fighters[target_i];
+        let Some(by) = self.active_actor.map(|a| &self.fighters[a]) else { return false };
+        let foe = |f: &&Fighter| f.alive && f.kind != CombatantKind::Player;
+        t.kind == CombatantKind::Player
+            && by.kind != CombatantKind::Player
+            && self.fighters.iter().filter(foe).any(|f| f.front < by.front)
+    }
+
     /// `physical` decides whether the target's RANK protects it. A spell, a Focus or an
     /// elemental breath reaches the back rank at full force; only a physical blow has to
     /// cross the front line to land.
@@ -7515,6 +7527,11 @@ impl Battle {
         // ability that might benefit, exactly as the blaze bonus above does.
         let dmg = if self.fighters[target_i].staggered {
             ((dmg as f64) * self.staggered_damage_mult).round() as i32
+        } else {
+            dmg
+        };
+        let dmg = if self.struck_from_behind(target_i) {
+            ((dmg as f64) * self.behind_damage_mult).round() as i32
         } else {
             dmg
         };
@@ -15471,6 +15488,27 @@ mod grouping_and_cover {
         b.fall(late);
         b.tick();
         assert_eq!(lost_to(&mut b, "m", "caster"), covered);
+    }
+
+    #[test]
+    fn a_pack_at_the_partys_back_hits_harder_until_the_party_turns_to_it() {
+        let harder = |b: &Battle| (100.0 * b.behind_damage_mult).round() as i32;
+        let mut tank = hero("tank", "p1");
+        (tank.hp, tank.max_hp) = (10_000, 10_000);
+        let mut b = arena(vec![tank], vec![foe("m", 0, false)]);
+        let (mut late, mut last) = (foe("late", 1, false), foe("last", 2, false));
+        (late.front, last.front) = (1, 2);
+        b.join(vec![late, last]);
+        assert!(harder(&b) > 100);
+        assert_eq!(lost_to(&mut b, "m", "tank"), 100, "the pack it is facing");
+        assert_eq!(lost_to(&mut b, "late", "tank"), harder(&b));
+        assert_eq!(lost_to(&mut b, "last", "tank"), harder(&b));
+        assert_eq!(lost_to(&mut b, "tank", "late"), 100, "only heroes have their backs turned");
+
+        let m = b.idx("m").unwrap();
+        b.fall(m);
+        assert_eq!(lost_to(&mut b, "late", "tank"), 100, "it has turned round");
+        assert_eq!(lost_to(&mut b, "last", "tank"), harder(&b));
     }
 
     #[test]

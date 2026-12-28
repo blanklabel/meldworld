@@ -142,6 +142,22 @@ fn the_wind_up_after_a_stopped_one_gets_through() {
 }
 
 #[test]
+fn a_creature_that_starts_fading_drops_its_wind_up_and_a_boss_does_not() {
+    for (boss, stops) in [("", 1), ("briarlord", 0)] {
+        let mut battle = fight(1);
+        let m = battle.idx("m").unwrap();
+        battle.fighters[m].boss_kind = boss.into();
+        let (lands, _) = wind_up(&mut battle);
+        let res = hit(&mut battle, 1000, false);
+        assert!(creature(&battle).fade.is_some() && said(&res, INTERRUPTED_STATUS) == stops, "{boss:?}");
+        while battle.tick_count() <= lands {
+            battle.tick();
+        }
+        assert_eq!(battle.combatant_hp("h0") == Some(400), stops == 1, "{boss:?}");
+    }
+}
+
+#[test]
 fn a_blow_just_before_its_turn_sends_a_creature_back_once() {
     let mut battle = fight(1);
     let m = battle.idx("m").unwrap();

@@ -304,6 +304,8 @@ pub struct DungeonInstance {
     traps: HashMap<Id, TrapState>,
     /// Chest ids already looted (DG-5/C) — a chest opens once.
     opened_chests: HashSet<Id>,
+    /// Gear a player has bought: the shop, who, and which row (DG-106).
+    sold: HashSet<(Id, Id, usize)>,
     /// When each beaten pack of a delve fell (wall-clock ms), until it stands again.
     fallen: HashMap<Id, u64>,
     /// When each timer's clock STARTED, in world ticks (DG-10). Absent until its
@@ -402,6 +404,7 @@ impl DungeonInstance {
                 .map(|(id, _)| (id.clone(), TrapState::Armed))
                 .collect(),
             opened_chests: HashSet::new(),
+            sold: HashSet::new(),
             fallen: HashMap::new(),
             found_traps: HashSet::new(),
             seed: 0,
@@ -642,6 +645,14 @@ impl DungeonInstance {
     /// already looted / not a chest).
     pub fn is_opened(&self, id: &str) -> bool {
         self.opened_chests.contains(id)
+    }
+
+    pub fn is_sold(&self, vendor: &str, player: &str, row: usize) -> bool {
+        self.sold.contains(&(vendor.to_string(), player.to_string(), row))
+    }
+
+    pub fn sell(&mut self, vendor: &str, player: &str, row: usize) {
+        self.sold.insert((vendor.to_string(), player.to_string(), row));
     }
 
     pub fn open_chest(&mut self, id: &str) -> bool {

@@ -1589,6 +1589,9 @@ pub mod run {
         pub slot: i32,
         pub name: String,
         pub class_key: String,
+        /// The level this hero rose from; absent (0) if the sender does not say.
+        #[serde(default)]
+        pub level_before: i32,
         pub level: i32,
         pub max_hp_before: i32,
         pub max_hp_after: i32,
@@ -1784,6 +1787,10 @@ pub mod run {
     pub struct ShopRow {
         pub item_kind: String,
         pub price: i64,
+        /// The piece on this row, if it is gear (DG-106). `item_kind` is then only the
+        /// row's own name, to buy it by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub gear: Option<Box<LootGear>>,
     }
 
     /// C2S — attempt to DISARM the dungeon trap the avatar is standing on (DG-4).

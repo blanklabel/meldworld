@@ -452,6 +452,7 @@ pub struct Battle {
     /// modifier in this engine is one.
     pub defend_haste_mult: f64,
     pub back_row_damage_mult: f64,
+    pub behind_damage_mult: f64,
     /// Share of its own PHYSICAL damage a back-row hero deals — the other half of the trade.
     pub back_row_attack_mult: f64,
     pub sweep_share: f64,
@@ -1657,6 +1658,9 @@ pub struct WorldGen {
     pub delve_shop_floors: u32,
     pub delve_shop_stock: Vec<String>,
     pub delve_shop_markup_per_depth: f64,
+    pub delve_shop_gear_chance: f64,
+    pub delve_shop_gear_most: usize,
+    pub delve_shop_gear_chits_per_level: f64,
     /// DG-36: a shop's inn rests the party for this many chits per level of the deepest
     /// monster on the floor above it.
     pub delve_inn_chits_per_level: f64,

@@ -361,6 +361,19 @@ pub(crate) fn ability_flag() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// DEV/QA `MELD_DEATH=<kind or boss>[,<another>][!][@<seconds>]`, or `all`: the battle mockup's foes
+/// are these, and die over and over. `@` holds one moment, `!` ends the fight with them, results and all.
+/// A `meld-death` file in `MELD_SHOT_CHANNEL` overrides it live.
+pub(crate) fn death_flag() -> Option<String> {
+    let asked = std::env::var("MELD_SHOT_CHANNEL")
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(format!("{dir}/meld-death")).ok());
+    asked
+        .or_else(|| std::env::var("MELD_DEATH").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 /// `MELD_LOBBY=<code>`: `MELD_AUTOPLAY` joins that co-op group, ready, instead of diving alone.
 pub(crate) fn lobby_flag() -> Option<String> {
     std::env::var("MELD_LOBBY").ok().filter(|s| !s.is_empty())
