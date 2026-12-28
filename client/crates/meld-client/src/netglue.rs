@@ -198,6 +198,23 @@ pub(crate) fn pump_net(
                     announce.unlocks.pending.extend(newly);
                 }
             }
+            ServerMsg::HeroJoins(j) => {
+                let slot = j.slot.max(0) as usize;
+                if session.party.len() <= slot {
+                    session.party.resize(slot + 1, "explorer".to_string());
+                }
+                session.party[slot] = j.class_key;
+                announce.joining.0 = Some(crate::joining::Newcomer {
+                    slot,
+                    name: j.name,
+                    says: j.says,
+                    path: j.path.iter().map(|p| Vec2::new(p.x as f32, p.y as f32)).collect(),
+                    walk: j.walk_ms as f32 / 1000.0,
+                    says_for: j.says_ms as f32 / 1000.0,
+                    t: 0.0,
+                    in_line: false,
+                });
+            }
             ServerMsg::LevelUp { new_run_level, heroes, .. } => {
                 // Enqueue each leveled hero for the old-school stat screen.
                 if announce.watching.name.is_none() {

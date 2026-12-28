@@ -1260,9 +1260,13 @@ pub(crate) fn unlock_banner(
     keys: Res<ButtonInput<KeyCode>>,
     mut un: ResMut<UnlocksRes>,
     wa: Option<Res<crate::world_render::WorldAssets>>,
+    joining: Option<Res<crate::joining::Joining>>,
     existing: Query<Entity, With<UnlockBannerRoot>>,
 ) {
     if un.current.is_none() {
+        if joining.is_some_and(|j| j.0.is_some()) {
+            return;
+        }
         match un.pending.pop_front() {
             Some(u) => {
                 un.current = Some(u);
@@ -1297,6 +1301,7 @@ pub(crate) fn unlock_banner(
         (Some(class), _) => ("Class unlocked", crate::icons::Art::Class(class.clone())),
         (None, "party_slot") => ("Party slot unlocked", crate::icons::Art::Item("ui_party".into())),
         (None, "style") => ("A new look", crate::icons::Art::Item("ui_look".into())),
+        (None, "delve") => ("A way down opens", crate::icons::Art::Item("ui_stairs".into())),
         (None, _) => ("Unlocked", crate::icons::Art::Item("ui_crown".into())),
     };
     commands
@@ -1343,9 +1348,12 @@ pub(crate) fn unlock_banner(
 /// The locked half of the roster: what this account has yet to earn, and how. A
 /// player should see the party they're working toward, not just a shorter list.
 pub(crate) fn locked_roster_lines(owned: &[String]) -> Vec<(String, String)> {
+    use meld_proto::unlocks::UnlockKind;
+    let deep = meld_proto::delves::first_delve_done(owned);
     meld_proto::unlocks::UNLOCKS
         .iter()
-        .filter(|u| !owned.iter().any(|o| o == u.key) && !u.is_secret() && u.kind != meld_proto::unlocks::UnlockKind::Style)
+        .filter(|u| !owned.iter().any(|o| o == u.key) && !u.is_secret() && u.kind != UnlockKind::Style)
+        .filter(|u| u.kind != UnlockKind::Delve || !deep)
         // `how_to_earn`, NOT `trigger_text`: an unlock behind a prerequisite the account
         // does not hold yet has to name it, or the row describes a condition you can meet
         // over and over with nothing to show for it.

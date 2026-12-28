@@ -225,6 +225,9 @@ pub(crate) fn mock_battle_setup(
             statuses: vec![],
         },
     ];
+    if std::env::var("MELD_BATTLE").is_ok_and(|v| v == "elite") {
+        battle.combatants.iter_mut().filter(|c| c.id == "grendel").for_each(|c| c.statuses.push("enc:elite".into()));
+    }
     let asked = party_flag().unwrap_or_default();
     for (c, class) in battle.combatants.iter_mut().filter(|c| c.is_player).zip(asked.split(',').filter(|k| !k.is_empty())) {
         c.statuses.retain(|s| !s.starts_with("class:"));
@@ -892,6 +895,7 @@ pub(crate) fn mock_overlay_setup(
                     meld_proto::unlocks::UnlockKind::Title => "title".into(),
                     meld_proto::unlocks::UnlockKind::Style => "style".into(),
                     meld_proto::unlocks::UnlockKind::Companion => "companion".into(),
+                    meld_proto::unlocks::UnlockKind::Delve => "delve".into(),
                 },
                 class_key: match def.kind {
                     meld_proto::unlocks::UnlockKind::Class(c) => {

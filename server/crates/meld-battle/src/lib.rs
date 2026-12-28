@@ -858,7 +858,7 @@ impl Fighter {
 /// Whether a timed ability status is a damage-over-time (poison/burn) rather
 /// than an ATB-slowing bind (web/chill/bind).
 fn is_dot_status(name: &str) -> bool {
-    matches!(name, "poison" | "burn" | "wasting")
+    meld_proto::statuses::WEARS_DOWN.contains(&name)
 }
 
 /// Which timed statuses actually SLOW the gauge. Named explicitly, because the gauge used
@@ -2137,10 +2137,10 @@ impl Battle {
         let fade_mult = self.fade_gauge_mult;
         let form_tune = self.form_tune.clone();
         let now = self.tick_count;
-        let channelling = self.trial_channels();
+        let cracked = self.trial_cracked();
         for i in 0..n {
             let f = &mut self.fighters[i];
-            if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || channelling == Some(i) || f.helpless() {
+            if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || cracked == Some(i) {
                 continue;
             }
             // HELD STILL by a blow that found its weakness: the gauge does not move at all
@@ -2259,7 +2259,7 @@ impl Battle {
                     f.kind == CombatantKind::Player,
                 )
             };
-            if !alive || !full || self.fighters[i].helpless() {
+            if !alive || !full {
                 continue;
             }
             // PARALYSED: the gauge fills and the turn is spent standing there. Handled before
@@ -2293,6 +2293,13 @@ impl Battle {
                 self.reset_gauge(i);
                 events.push(Event::Resolved(self.stamped(res)));
                 self.check_terminal(&mut events);
+                continue;
+            }
+            if self.fighters[i].past_striking() {
+                if self.fighters[i].channel.is_none() {
+                    self.fading_turn(i, &mut events);
+                    self.check_terminal(&mut events);
+                }
                 continue;
             }
             // FRENZIED: control is taken away. It swings on its own, harder and wilder — the
@@ -5632,6 +5639,9 @@ impl Battle {
         // Before the rebuke, or a party knocking its gauge every round is never asked anything.
         if let Ok(turn) = self.begin_trial(actor_i, events) {
             return turn;
+        }
+        if self.trial_only_strikes(actor_i) {
+            return self.resolve_monster_turn(actor_i);
         }
         if self.fighters[actor_i].signals.is_some() {
             if self.light_lamp(actor_i, events) {

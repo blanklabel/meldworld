@@ -54,9 +54,11 @@ pub const FIRST_WASTING_FLOOR: u32 = 4;
 /// The floor of the first delve, from 1, whose fight nobody can win.
 pub const LAST_STAND_FLOOR: u32 = 7;
 
-/// A full party. Going down with fewer is then a choice, so the deep delve makes no allowance
-/// for it (owner decision, 2026-12-27).
-pub const FIRST_DELVE_EARNS: &[&str] = &["party_slot_4"];
+/// What opens the deep delve.
+pub const FIRST_DELVE_EARNS: &[&str] = &[crate::unlocks::DELVE_UNDERFOLD];
+
+/// The last stand gave this until DG-107, so whoever owns it had finished.
+const EARNED_BEFORE: &str = "party_slot_4";
 
 /// Kept with an account's unlocks, though nothing earns it: the deep delve was open to this
 /// account while two slots and the Hunter were enough, and stays open.
@@ -68,7 +70,7 @@ pub fn by_key(key: &str) -> Option<&'static Delve> {
 
 pub fn first_delve_done(owned: &[String]) -> bool {
     let owns = |k: &str| owned.iter().any(|o| o == k);
-    owns(OPEN_BEFORE) || FIRST_DELVE_EARNS.iter().all(|k| owns(k))
+    owns(OPEN_BEFORE) || owns(EARNED_BEFORE) || FIRST_DELVE_EARNS.iter().all(|k| owns(k))
 }
 
 pub fn steer(owned: &[String]) -> &'static str {
@@ -102,6 +104,13 @@ mod tests {
         owned.push(OPEN_BEFORE.into());
         assert_eq!(steer(&owned), DEEP);
         assert!(crate::unlocks::unlock(OPEN_BEFORE).is_none(), "nothing announces it");
+    }
+
+    #[test]
+    fn whoever_finished_when_it_gave_four_slots_is_still_done() {
+        let owned: Vec<String> = ["party_slot_2", "party_slot_3", "party_slot_4"].map(String::from).to_vec();
+        assert_eq!(steer(&owned), DEEP);
+        assert_eq!(steer(&owned[..2]), FIRST);
     }
 
     #[test]

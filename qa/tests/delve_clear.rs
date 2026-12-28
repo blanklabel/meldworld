@@ -25,7 +25,7 @@ async fn start_server() -> String {
         ("MELD_SEED", "4242"),
         ("MELD_DELVE_SEED", "4242"),
         ("MELD_DELVE_FLOOR", "d2:boss"),
-        ("MELD_START_LEVEL", "20"),
+        ("MELD_START_LEVEL", "15"),
     ] {
         std::env::set_var(k, v);
     }

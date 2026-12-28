@@ -1279,46 +1279,53 @@ pub(crate) fn seg_point_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 pub(crate) type WorldCamera<'w, 's> =
     Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<Camera3d>>;
 
+/// A click or a tap on the world itself. What is under the mouse when it goes DOWN decides whose
+/// click it is: a card acts and goes away on the press, so by the release there is no button left
+/// to see, and "Go down" used to open the party menu through the hero standing behind it (UX-41).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct WorldClick<'w, 's> {
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    touches: Res<'w, Touches>,
+    windows: Query<'w, 's, &'static Window>,
+    buttons: Query<'w, 's, (&'static Hovered, Has<Pressed>), With<Button>>,
+    cards: Query<'w, 's, (), With<glass::Scrim>>,
+    down_at: Local<'s, Option<Vec2>>,
+    was_covered: Local<'s, bool>,
+}
+
+impl WorldClick<'_, '_> {
+    /// Where the world was clicked this frame. Ask every frame, before returning for any reason.
+    pub(crate) fn at(&mut self) -> Option<Vec2> {
+        let covered = !self.cards.is_empty() || self.buttons.iter().any(|(h, pressed)| h.get() || pressed);
+        // The press may have taken its card down before this ran.
+        let taken = std::mem::replace(&mut *self.was_covered, covered) || covered;
+        let cursor = self.windows.iter().next().and_then(Window::cursor_position);
+        if self.mouse.just_pressed(MouseButton::Left) {
+            *self.down_at = cursor.filter(|_| !taken);
+        }
+        let mut at = None;
+        if self.mouse.just_released(MouseButton::Left) {
+            at = self.down_at.take().zip(cursor).filter(|(a, b)| a.distance(*b) < 6.0).map(|(_, b)| b);
+        }
+        self.touches.iter_just_pressed().last().map(|t| t.position()).or(at).filter(|_| !taken)
+    }
+}
+
 pub(crate) fn overworld_click_menu(
-    mouse: Res<ButtonInput<MouseButton>>,
-    touches: Res<Touches>,
-    windows: Query<&Window>,
+    mut click: WorldClick,
     cam_q: WorldCamera,
     world: Res<Overworld>,
     session: Res<Session>,
     look: Res<hd2d::Look>,
     net: NonSend<NetRes>,
-    ui_hit: Query<(&Hovered, Has<Pressed>), With<Button>>,
     mut overlay: ResMut<Overlay>,
     mut inv: ResMut<InventoryData>,
-    mut press: Local<Option<Vec2>>,
 ) {
+    let point = click.at();
     if overlay.kind.is_some() || session.channeling {
         return;
     }
-    let win = windows.iter().next();
-    // Gather a click point: a no-drag mouse click, or a touch tap.
-    let mut point = None;
-    if let Some(w) = win {
-        if mouse.just_pressed(MouseButton::Left) {
-            *press = w.cursor_position();
-        }
-        if mouse.just_released(MouseButton::Left) {
-            if let (Some(p0), Some(p1)) = (*press, w.cursor_position()) {
-                if p0.distance(p1) < 6.0 {
-                    point = Some(p1);
-                }
-            }
-            *press = None;
-        }
-    }
-    for t in touches.iter_just_pressed() {
-        point = Some(t.position());
-    }
     let Some(p) = point else { return };
-    if ui_hit.iter().any(|(h, pressed)| h.get() || pressed) {
-        return; // clicked a UI button, not the world
-    }
     let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
     let Some(me) = world.entities.get(&session.player_id) else { return };
 
@@ -1373,9 +1380,7 @@ pub(crate) fn overworld_click_menu(
 /// avatar to open the menu: the two never want the same sprite, and folding a second
 /// target set into that system would make one click mean two things.
 pub(crate) fn psyker_hold_click(
-    mouse: Res<ButtonInput<MouseButton>>,
-    touches: Res<Touches>,
-    windows: Query<&Window>,
+    mut click: WorldClick,
     cam_q: WorldCamera,
     world: Res<Overworld>,
     session: Res<Session>,
@@ -1383,34 +1388,12 @@ pub(crate) fn psyker_hold_click(
     look: Res<hd2d::Look>,
     net: NonSend<NetRes>,
     overlay: Res<Overlay>,
-    ui_hit: Query<(&Hovered, Has<Pressed>), With<Button>>,
-    mut press: Local<Option<Vec2>>,
 ) {
+    let point = click.at();
     if overlay.kind.is_some() || session.channeling || perks.0.psyker_hold_targets == 0 {
         return;
     }
-    let win = windows.iter().next();
-    let mut point = None;
-    if let Some(w) = win {
-        if mouse.just_pressed(MouseButton::Left) {
-            *press = w.cursor_position();
-        }
-        if mouse.just_released(MouseButton::Left) {
-            if let (Some(p0), Some(p1)) = (*press, w.cursor_position()) {
-                if p0.distance(p1) < 6.0 {
-                    point = Some(p1);
-                }
-            }
-            *press = None;
-        }
-    }
-    for t in touches.iter_just_pressed() {
-        point = Some(t.position());
-    }
     let Some(p) = point else { return };
-    if ui_hit.iter().any(|(h, pressed)| h.get() || pressed) {
-        return;
-    }
     let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
     let Some(me) = world.entities.get(&session.player_id) else { return };
 
@@ -2281,7 +2264,7 @@ pub(crate) fn sync_overworld_sprites(
                     } else {
                         Color::srgb(1.2, 1.15, 1.1)
                     };
-                    let tint = one.dye(tint);
+                    let tint = world_render::elite_glow(e.encounter_class.as_deref(), one.dye(tint));
                     spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint, default());
                     continue;
                 }
@@ -2649,12 +2632,10 @@ pub(crate) fn spawn_player_avatar(
 /// single static billboard — so a dungeon boss breathes and turns like a hero. A
 /// bigger `scale` makes it loom; its only light is what burns in its own body.
 #[allow(clippy::too_many_arguments)]
-/// How big a pack member draws on the OVERWORLD. The battle arena has the same rule in
-/// `battle::pack_scale`, but reads it off the combatant `statuses` (`pack:leader`); out
-/// in the world the same fact rides `encounter_class`, which was already on the snapshot
-/// and unused. Same numbers, so a creature does not change size when the fight starts.
+/// How big a creature draws for how it stands among its own, on the map and in a fight.
 pub(crate) fn pack_scale_for(encounter_class: Option<&str>) -> f32 {
     match encounter_class {
+        Some("elite") => 1.5,
         Some("leader") => 1.3,
         Some("minion") => 0.75,
         _ => 1.0,
@@ -2774,6 +2755,7 @@ pub(crate) fn sync_party_followers(
     mut followers: Query<(Entity, &PartyFollower, &mut Transform), With<PartyFollower>>,
     dungeon: Res<world_render::DungeonSceneRes>,
     world: Res<Overworld>,
+    mut joining: ResMut<crate::joining::Joining>,
     // A delve: where the leader has been, newest first, and on which floor.
     mut trail: Local<(VecDeque<Vec3>, u32)>,
 ) {
@@ -2795,11 +2777,11 @@ pub(crate) fn sync_party_followers(
     };
     // Drop any follower that's no longer wanted (toggle off, or party shrank).
     for (e, f, _) in &followers {
-        if f.slot > want {
+        if f.slot > want && !joining.is(f.slot) {
             commands.entity(e).despawn();
         }
     }
-    if want == 0 {
+    if want == 0 && joining.0.is_none() {
         return;
     }
     // Find the lead avatar (the local player's) for the formation anchor.
@@ -2844,24 +2826,36 @@ pub(crate) fn sync_party_followers(
     };
     // Ensure a follower exists for each wanted slot; ones present just get steered.
     let mut present: Vec<usize> = followers.iter().map(|(_, f, _)| f.slot).collect();
-    for slot in 1..=want {
+    for slot in (1..classes.len().min(4)).filter(|s| *s <= want || joining.is(*s)) {
         if !present.contains(&slot) {
             let class = classes.get(slot).copied().unwrap_or("explorer");
-            spawn_follower(&mut commands, &mut mats, &wa, &look, class, slot, lead_pos + slot_offset(slot));
+            let at = joining.from(slot, lead_pos.y).unwrap_or(lead_pos + slot_offset(slot));
+            spawn_follower(&mut commands, &mut mats, &wa, &look, class, slot, at);
             present.push(slot);
         }
     }
     // Steer existing followers toward their formation slot (smooth, frame-rate independent).
     let k = 1.0 - (-time.delta_secs() * 6.0).exp();
     for (_, f, mut t) in &mut followers {
+        let place = if delve {
+            back_along(&trail.0, FILE_GAP * f.slot as f32).unwrap_or(lead_pos)
+        } else {
+            lead_pos + slot_offset(f.slot)
+        };
+        if joining.is(f.slot) {
+            if let Some(at) = joining.step(f.slot, t.translation, place, time.delta_secs()) {
+                t.translation = at;
+                continue;
+            }
+        }
         if delve {
-            let at = back_along(&trail.0, FILE_GAP * f.slot as f32).unwrap_or(lead_pos);
+            let at = place;
             if t.translation != at {
                 t.translation = at;
             }
             continue;
         }
-        let target = lead_pos + slot_offset(f.slot);
+        let target = place;
         t.translation.x += (target.x - t.translation.x) * k;
         t.translation.z += (target.z - t.translation.z) * k;
         t.translation.y += (lead_pos.y - t.translation.y) * k;
@@ -6132,4 +6126,49 @@ pub(crate) fn update_reach_halo(
             ));
         }
     });
+}
+
+#[cfg(test)]
+mod world_click_tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Got(Vec<Vec2>);
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>().init_resource::<Touches>().init_resource::<Got>();
+        let mut w = Window::default();
+        w.set_cursor_position(Some(Vec2::new(200.0, 200.0)));
+        app.world_mut().spawn(w);
+        app.add_systems(Update, |mut c: WorldClick, mut got: ResMut<Got>| got.0.extend(c.at()));
+        app
+    }
+
+    fn mouse(app: &mut App, down: bool) {
+        let mut m = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        m.clear();
+        if down { m.press(MouseButton::Left) } else { m.release(MouseButton::Left) }
+        app.update();
+    }
+
+    #[test]
+    fn a_click_that_closes_a_card_never_reaches_the_world_behind_it() {
+        for over_a_button in [false, true] {
+            let mut app = app();
+            let card = if over_a_button {
+                app.world_mut().spawn((Button, Hovered(true))).id()
+            } else {
+                app.world_mut().spawn(glass::scrim()).id()
+            };
+            app.update();
+            app.world_mut().despawn(card);
+            mouse(&mut app, true);
+            mouse(&mut app, false);
+            assert!(app.world().resource::<Got>().0.is_empty(), "it went through to the world");
+            mouse(&mut app, true);
+            mouse(&mut app, false);
+            assert_eq!(app.world().resource::<Got>().0.len(), 1, "and the next click is the world's again");
+        }
+    }
 }

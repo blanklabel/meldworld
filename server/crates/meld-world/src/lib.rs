@@ -249,7 +249,7 @@ pub fn all_creature_kinds() -> Vec<&'static str> {
     out
 }
 
-fn creatures_for_biome(biome: &str) -> &'static [&'static str] {
+pub fn creatures_for_biome(biome: &str) -> &'static [&'static str] {
     // Each biome's 3rd creature is a distinct archetype — a fast aggressive SWARMER
     // or a slow tanky BRUISER — so the combat rhythm varies as you explore. Appended
     // (index 0 stays the tutorial creature). Stats live under `[creature.<key>]`.
@@ -712,20 +712,25 @@ fn biome_minimaze_chance(wg: &meld_balance::WorldGen, biome: &str) -> f64 {
     }
 }
 
-/// A biome's combat-drop material — banked into the run backpack when a creature is
-/// felled, distinct from harvestable resource nodes. These are the **trophies**
-/// (`meld_proto::materials::MaterialClass::Trophy`): they feed the trophy potion line,
-/// they are the Forge's catalyst ([`forge_gear`]), and the Broker buys them. The
-/// registry is the contract — a key here that isn't in `materials::MATERIALS` is loot
-/// nothing can spend. Structural content; deeper bands repeat Mire.
-pub fn combat_material_for_biome(d: i64) -> &'static str {
-    match biome_for_distance(d) {
-        "forest" => "forest_bloom_petal",
+/// The trophy a biome's own fights and chests pay, whatever was felled there (DG-103).
+pub fn place_material(biome: &str) -> &'static str {
+    match biome {
+        "field" | "forest" => "forest_bloom_petal",
         "desert" => "sun_scarab_husk",
         "ashfall" => "ember_cinder",
         "tundra" => "frost_shard",
+        "amber_wood" => "stag_antler",
+        // Nothing lives in the oubliette, and its bosses are the Engine's make.
+        "seized_engine" | "seraphic_oubliette" => "arc_residue",
+        "nestiphian_cradle" => "grub_fat",
+        "hearth_plains" => "velvet_strand",
         _ => "bog_ichor",
     }
+}
+
+/// [`place_material`] of the open world's distance band.
+pub fn combat_material_for_biome(d: i64) -> &'static str {
+    place_material(biome_for_distance(d))
 }
 
 /// Red-chest gear rolled as creature loot (economy.md S1, gear-item-models.md).
@@ -773,21 +778,65 @@ pub struct GearDrop {
 pub struct CreatureLoot {
     /// Chits found (banked on extraction, lost on death). Scales with depth.
     pub chits: i64,
-    /// The biome's combat material — the **trophy** the kill yields.
-    pub material: &'static str,
-    /// How many units of it. Scales with the size of the pack you felled (a
-    /// carcass each) and, gently, with depth — so trophy *supply* tracks the
-    /// difficulty of getting it, the way the chit haul already does. Deliberately
-    /// draws no RNG: a crafter can plan a hunt.
-    pub material_qty: i32,
+    /// Trophies, each kind once. A plain roll holds the depth's own band material: a carcass
+    /// each and, gently, more with depth, without touching the RNG. [`Self::cut_from`] turns
+    /// that worth into what was really felled, and where.
+    pub materials: Vec<(&'static str, i32)>,
     /// Red-chest gear. Ramps in with depth (see [`gear_drop_chance_at`]).
     pub gear: Option<GearDrop>,
     /// A `meld_proto::consumables` key, or empty for no potion (GR-8). Drawn from a
     /// **separate** RNG sub-stream, so it cannot shift any other roll in this function.
     pub potion: &'static str,
+    /// The gear is a boss's, which it always leaves (DG-117).
+    pub sure: bool,
 }
 
 impl CreatureLoot {
+    /// How many units of material it holds, of any kind.
+    pub fn units(&self) -> i32 {
+        self.materials.iter().map(|(_, n)| n).sum()
+    }
+
+    /// What the Broker gives a stranger for its materials.
+    pub fn worth(&self, balance: &Balance) -> i64 {
+        self.materials.iter().map(|(k, n)| asking_price(balance, k) * i64::from(*n)).sum()
+    }
+
+    /// The same worth of materials, as what was felled and where (DG-103): one of `parts` for
+    /// each creature, cheapest first, then `place` with what is left. Whatever is dearer than
+    /// what is left drops that often instead: a delve can put a deep biome on a shallow floor,
+    /// and its parts are a rare find there rather than a fortune.
+    pub fn cut_from<S: AsRef<str>>(self, balance: &Balance, place: &'static str, parts: &[S], seed: u64) -> Self {
+        let mut rng = Rng(seed ^ 0xDC07_7E4A_7204_13E5);
+        let mut left = self.worth(balance) as f64;
+        let mut parts: Vec<&'static str> =
+            parts.iter().filter_map(|k| meld_proto::materials::material(k.as_ref())).map(|d| d.key).collect();
+        for i in (1..parts.len()).rev() {
+            parts.swap(i, rng.below(i + 1));
+        }
+        parts.sort_by_key(|k| asking_price(balance, k));
+        let mut materials: Vec<(&'static str, i32)> = Vec::new();
+        let mut hand_over = |k: &'static str, n: i32| match materials.iter_mut().find(|(have, _)| *have == k) {
+            Some((_, held)) => *held += n,
+            None => materials.push((k, n)),
+        };
+        for part in &parts {
+            let price = asking_price(balance, part) as f64;
+            if left < price && rng.unit() >= left / price {
+                left = 0.0;
+                break;
+            }
+            hand_over(part, 1);
+            left = (left - price).max(0.0);
+        }
+        let units = left / asking_price(balance, place) as f64;
+        let n = units.floor() as i32 + i32::from(rng.unit() < units.fract());
+        if n > 0 {
+            hand_over(place, n);
+        }
+        CreatureLoot { materials, ..self }
+    }
+
     /// This haul from a pack that pays `share` of what it first did (DG-48): chits and
     /// materials cut to it, each other drop kept that often. A share of 1 changes nothing.
     pub fn at_share(self, share: f64, seed: u64) -> Self {
@@ -797,16 +846,36 @@ impl CreatureLoot {
         let share = share.max(0.0);
         let mut rng = Rng(seed ^ 0x5EC0_4D71_3E5A_11AD);
         let mut kept = || rng.unit() < share;
-        let (gear, potion) = (self.gear.filter(|_| kept()), if kept() { self.potion } else { "" });
-        let units = f64::from(self.material_qty) * share;
+        let (gear, potion) = (self.gear.filter(|_| kept() || self.sure), if kept() { self.potion } else { "" });
+        let materials = self
+            .materials
+            .into_iter()
+            .map(|(k, n)| (k, f64::from(n) * share))
+            .map(|(k, units)| (k, units.floor() as i32 + i32::from(rng.unit() < units.fract())))
+            .filter(|(_, n)| *n > 0)
+            .collect();
         CreatureLoot {
             chits: (self.chits as f64 * share).round() as i64,
-            material_qty: units.floor() as i32 + i32::from(rng.unit() < units.fract()),
+            materials,
             gear,
             potion,
-            ..self
+            sure: self.sure,
         }
     }
+}
+
+fn asking_price(balance: &Balance, material: &str) -> i64 {
+    meld_proto::materials::material(material).map_or(1, |d| balance.material.sale_price(d.tier, d.class.wire(), 1))
+}
+
+/// What a thief lifts off a `kind` of `level`, if `roll` (uniform in `[0, 1)`) lands (DG-103):
+/// its own part, and one dearer than its level usually pays is that much harder to get.
+pub fn stolen_part(balance: &Balance, kind: &str, level: i32, roll: f64) -> Option<&'static str> {
+    let part = meld_proto::materials::material(&balance.creature.get(kind)?.loot_kind)?.key;
+    let distance = (f64::from(level) * balance.world_scaling.mlevel_divisor) as i64;
+    let usual = asking_price(balance, combat_material_for_biome(distance));
+    let dearer = (asking_price(balance, part) as f64 / usual as f64).max(1.0);
+    (roll * dearer < balance.battle.shifter_steal_material_chance).then_some(part)
 }
 
 /// The playable classes' content keys, matching `meld_run::class_key`'s exact
@@ -1030,29 +1099,19 @@ fn gear_catalog_name(class_key: &str, slot: &str, tier: i32, floor_tier: i32) ->
 
 /// P(a felled encounter drops gear) at `distance`, before any reward spike (GR-8).
 ///
-/// Zero below `[loot] gear_ramp_start_distance`, then linear from
-/// `gear_ramp_start_mult` of `gear_drop_chance` up to all of it at
-/// `red_chest_floor_distance` — the depth CANON §B names as the gear game's home.
-/// A hard cutoff at that floor is not usable as the only rule: the chain's deep
-/// portal sits barely past it, so a cutoff means a whole dive with the chase
-/// switched off. Every distance at or past the floor gets exactly
-/// `gear_drop_chance`, so nothing about deep loot moves.
+/// Never zero and never a step (DG-103): it climbs through `gear_hub_mult`,
+/// `gear_ramp_start_mult` and the full `gear_drop_chance`, and is flat from the floor out.
 pub fn gear_drop_chance_at(balance: &Balance, distance: i64) -> f64 {
     let l = &balance.loot;
     let floor = balance.world_scaling.red_chest_floor_distance;
     let start = l.gear_ramp_start_distance;
-    if distance < start {
-        return 0.0;
-    }
-    // A floor at or below the ramp start collapses the ramp rather than dividing by
-    // zero: a tuner who drops the floor to 0 means "full rate everywhere".
-    let t = if floor <= start {
-        1.0
-    } else {
-        ((distance - start) as f64 / (floor - start) as f64).clamp(0.0, 1.0)
+    let climb = |from: i64, to: i64, lo: f64, hi: f64| {
+        let t = if to <= from { 1.0 } else { ((distance - from) as f64 / (to - from) as f64).clamp(0.0, 1.0) };
+        lo + (hi - lo) * t
     };
-    let m = l.gear_ramp_start_mult.clamp(0.0, 1.0);
-    l.gear_drop_chance * (m + (1.0 - m) * t)
+    let ramp = l.gear_ramp_start_mult.clamp(0.0, 1.0);
+    let mult = if distance < start { climb(0, start, l.gear_hub_mult.clamp(0.0, ramp), ramp) } else { climb(start, floor, ramp, 1.0) };
+    l.gear_drop_chance * mult
 }
 
 /// The potions a kill at `distance` may drop (GR-8), deepest-appropriate last.
@@ -1064,15 +1123,19 @@ pub fn gear_drop_chance_at(balance: &Balance, distance: i64) -> f64 {
 /// `world_xp_item_chance`) — including them here would quietly double their rate.
 /// Derived from the registry rather than a key list, so a new potion joins the pool
 /// by existing.
-pub fn potion_drop_pool(balance: &Balance, distance: i64) -> Vec<&'static str> {
+///
+/// Each comes with its weight, so deep fights lean to the strong brews (DG-103).
+pub fn potion_drop_pool(balance: &Balance, distance: i64) -> Vec<(&'static str, f64)> {
     use meld_proto::consumables::{ConsumableEffect as E, CONSUMABLES};
     let band = Scaling::new(balance).tier(distance) as i32;
-    CONSUMABLES
+    let pool: Vec<_> = CONSUMABLES
         .iter()
         .filter(|c| !matches!(c.effect, E::Revive | E::Experience))
         .filter(|c| c.tier <= band)
-        .map(|c| c.key)
-        .collect()
+        .collect();
+    let best = pool.iter().map(|c| c.tier).max().unwrap_or(0);
+    let step = balance.loot.potion_weight_per_tier_below;
+    pool.into_iter().map(|c| (c.key, step.powi(best - c.tier))).collect()
 }
 
 /// Roll the loot a felled encounter yields to one participant, deterministically
@@ -1094,12 +1157,25 @@ pub fn roll_chest_loot(
     seed: u64,
     promised: Insurance,
 ) -> CreatureLoot {
-    roll_loot(balance, distance, monster_count, 1.0, seed, Promise::Lid(promised), &[])
+    roll_party_chest(balance, distance, monster_count, 1.0, seed, promised, &[])
+}
+
+/// [`roll_chest_loot`], suited to `party` as a won fight is.
+pub fn roll_party_chest(
+    balance: &Balance,
+    distance: i64,
+    monster_count: i32,
+    loot_mult: f64,
+    seed: u64,
+    promised: Insurance,
+    party: &[&str],
+) -> CreatureLoot {
+    roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Lid(promised), party)
 }
 
 /// The weapon in the guided dive's starter chest: a common main-hand piece one of `classes`
 /// can wear, so the walkthrough's equip step always has something to equip. An ordinary roll
-/// never drops gear this close to the hub (`gear_ramp_start_distance`).
+/// seldom drops gear this close to the hub (`gear_hub_mult`).
 ///
 /// Its attack is `[loot] tutorial_chest_atk`: a hub-depth roll is weaker than the blade a new
 /// account starts with, and putting it on would be no upgrade. Standard, so extracting
@@ -1150,6 +1226,19 @@ pub fn roll_party_loot(
     roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Nothing, party)
 }
 
+/// What a boss pays (DG-117): always a piece, never a common one, and likelier an epic or a
+/// legendary the higher its level.
+pub fn roll_boss_loot(
+    balance: &Balance,
+    distance: i64,
+    monster_count: i32,
+    loot_mult: f64,
+    seed: u64,
+    party: &[&str],
+) -> CreatureLoot {
+    roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Boss, party)
+}
+
 /// The gear an innkeeper between floors has for sale (DG-109), which may be none.
 pub fn innkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
     let w = &balance.worldgen;
@@ -1163,19 +1252,21 @@ pub fn innkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&st
 }
 
 /// What is known of a drop's gear before it is rolled.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Promise {
     Nothing,
     /// A chest's lid says which kind; only the marked ones are sure to hold a piece.
     Lid(Insurance),
     /// A plain piece, for certain.
     Piece,
+    /// A piece for certain, from the bosses' own odds.
+    Boss,
 }
 
 impl Promise {
     fn kind(self) -> Option<Insurance> {
         match self {
-            Promise::Nothing => None,
+            Promise::Nothing | Promise::Boss => None,
             Promise::Lid(kind) => Some(kind),
             Promise::Piece => Some(Insurance::Standard),
         }
@@ -1206,10 +1297,7 @@ fn roll_loot(
         .round()
         .max(0.0) as i64;
     let material = combat_material_for_biome(distance);
-    // Trophies per felled creature, plus a band bonus, times the reward spike. No
-    // RNG draw here on purpose: it would shift every subsequent roll in this
-    // stream (the gear check below), and a predictable trophy yield is what lets a
-    // crafter decide "four more of those and I can quench a blade".
+    // No RNG draw here on purpose: it would shift every subsequent roll in this stream.
     let material_qty = ((l.material_per_creature
         * monster_count.max(1) as f64
         * (1.0 + sc.tier(distance) as f64 * l.material_qty_per_tier)
@@ -1222,8 +1310,9 @@ fn roll_loot(
     // A promised piece is not rolled for — the lid already said it is in there. The
     // `rng.unit()` is still drawn so the stream past here is identical either way.
     let wanted = rng.unit() < (gear_drop_chance_at(balance, distance) * loot_mult.max(0.0)).min(1.0);
-    let gear = if wanted || matches!(promised, Promise::Piece | Promise::Lid(Insurance::Insured | Insurance::Ephemeral)) {
-        let tier = sc.tier(distance) as i32;
+    let gear = if wanted || matches!(promised, Promise::Piece | Promise::Boss | Promise::Lid(Insurance::Insured | Insurance::Ephemeral)) {
+        let least = if promised == Promise::Boss { l.boss_gear_min_tier } else { 0 };
+        let tier = (sc.tier(distance) as i32).max(least);
         let a_cfg = &balance.affix;
         let floor_tier = sc.tier(balance.world_scaling.red_chest_floor_distance) as i32;
         // The six item categories of the 7-slot loadout (Epic GR spec §5):
@@ -1285,6 +1374,12 @@ fn roll_loot(
             w_epic *= k;
             w_leg *= k;
         }
+        if promised == Promise::Boss {
+            let up = (f64::from(sc.mlevel(distance)) / f64::from(gr.boss_best_level.max(1))).clamp(0.0, 1.0);
+            let at = |[low, high]: [f64; 2]| low + (high - low) * up;
+            (w_epic, w_leg) = (at(gr.boss_epic_chance), at(gr.boss_legendary_chance));
+            w_rare = 1.0 - w_epic - w_leg;
+        }
         let u = rng.unit();
         let (rarity, rarity_mult) = if u < w_leg {
             ("legendary", gr.legendary_mult)
@@ -1316,7 +1411,7 @@ fn roll_loot(
         // The tier is rolled BEFORE the stat because it scales it. Only a reward-spike
         // encounter (`loot_mult > 1` — a champion, gatekeeper, rite or chest, and
         // nothing else) can yield the two special tiers; trash always drops standard.
-        let spike = loot_mult > 1.0;
+        let spike = loot_mult > 1.0 || promised == Promise::Boss;
         // The draw happens either way, so forcing the tier cannot shift the stream.
         let roll = rng.unit();
         let insurance = promised.kind().unwrap_or({
@@ -1370,7 +1465,7 @@ fn roll_loot(
         // AD-1 chase tiers. A unique replaces the drop wholesale — its slot, name,
         // affixes and drawback are authored, not rolled — and only a reward spike
         // (elite / Gatekeeper / boss, `loot_mult > 1`) can produce one.
-        let spiked = loot_mult > 1.0;
+        let spiked = spike;
         let unique_def = (tier >= a_cfg.unique_min_tier
             && (spiked || !a_cfg.unique_requires_spike)
             && rng.unit() < a_cfg.unique_chance)
@@ -1469,16 +1564,21 @@ fn roll_loot(
     let potion = if !pool.is_empty()
         && prng.unit() < (l.potion_drop_chance * loot_mult.max(0.0)).min(1.0)
     {
-        pool[prng.below(pool.len())]
+        let mut at = prng.unit() * pool.iter().map(|(_, w)| w).sum::<f64>();
+        let hit = pool.iter().find(|(_, w)| {
+            at -= w;
+            at < 0.0
+        });
+        hit.or(pool.last()).map_or("", |(k, _)| *k)
     } else {
         ""
     };
     CreatureLoot {
         chits,
-        material,
-        material_qty,
+        materials: vec![(material, material_qty)],
         gear,
         potion,
+        sure: promised == Promise::Boss,
     }
 }
 
@@ -2319,6 +2419,17 @@ impl MonsterSpawn {
         self.encounter_class = class.to_string();
     }
 
+    /// Make this body its floor's elite (DG-112): the open world's champion, still the creature
+    /// it was. The twist waits for `elite_min_distance`, since flat armour on a level-2 body is
+    /// more than a new hero can cut.
+    pub fn make_elite(&mut self, balance: &Balance, distance: i64, seed: u64) {
+        let e = &balance.encounters;
+        self.promote(e.elite_hp_mult, e.elite_atk_mult, e.elite_xp_mult, "elite");
+        if distance >= e.elite_min_distance {
+            self.apply_affix(seed);
+        }
+    }
+
     fn promote(&mut self, hp_mult: f64, atk_mult: f64, xp_mult: f64, class: &str) {
         self.max_hp = ((self.max_hp as f64) * hp_mult).round().max(1.0) as i32;
         self.hp = self.max_hp;
@@ -2965,6 +3076,11 @@ const BACK_ARC_COS: f64 = -0.35;
 /// Whether `at` is the way `dir` points from `from`, within 45 degrees.
 pub fn is_ahead(from: &Position, dir: (f64, f64), at: &Position) -> bool {
     behindness(dir, from, at) > std::f64::consts::FRAC_1_SQRT_2
+}
+
+/// Whether `at` is behind the back of a body at `from` that faces `dir`.
+pub fn is_behind(from: &Position, dir: (f64, f64), at: &Position) -> bool {
+    behindness(dir, from, at) < BACK_ARC_COS
 }
 
 /// Whose back the other one arrived at. **Neither** when the pair is anywhere near
@@ -11319,6 +11435,17 @@ impl Arena {
         field.blocks(p, self.player_radius)
     }
 
+    /// Whether a body could walk in a straight line from `a` to `b`.
+    pub fn walks_straight(&self, a: Position, b: Position) -> bool {
+        let field = self.blockers();
+        let steps = (a.distance_to(&b) * 2.0).ceil().max(1.0) as i32;
+        (0..=steps).all(|i| {
+            let t = f64::from(i) / f64::from(steps);
+            let p = Position::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            self.shore().is_land(p.x as f32, p.y as f32) && !self.trapped_at(&field, &p)
+        })
+    }
+
     /// The nearest place a player can definitely stand: the closest waypoint on the
     /// guaranteed clear path. Its tube holds no prop and no raised ground by
     /// construction, so this is open, level 0, and on the route home — which is what
@@ -14324,7 +14451,7 @@ mod tests {
             roll_creature_loot(&b, 50, 1, 1.0, 12345)
         );
         // Forest keeps the crafting/conformance material id.
-        assert_eq!(roll_creature_loot(&b, 10, 1, 1.0, 1).material, "forest_bloom_petal");
+        assert_eq!(roll_creature_loot(&b, 10, 1, 1.0, 1).materials, [("forest_bloom_petal", 1)]);
         // Deeper fights pay more chits on average (sample a few seeds).
         let shallow: i64 = (0..16).map(|s| roll_creature_loot(&b, 40, 1, 1.0, s).chits).sum();
         let deep: i64 = (0..16).map(|s| roll_creature_loot(&b, 800, 1, 1.0, s).chits).sum();
@@ -14332,14 +14459,9 @@ mod tests {
     }
 
     #[test]
-    fn red_gear_never_drops_below_the_ramp_start() {
+    fn a_piece_rolls_the_tier_of_its_depth_and_one_stat() {
         let b = Balance::load_default().unwrap();
         let floor = b.world_scaling.red_chest_floor_distance;
-        let start = b.loot.gear_ramp_start_distance;
-        for s in 0..200 {
-            assert!(roll_creature_loot(&b, start - 1, 1, 1.0, s).gear.is_none());
-        }
-        // At/after the floor: gear does appear for some seeds, at the right tier.
         let mut saw_gear = false;
         for s in 0..200 {
             if let Some(g) = roll_creature_loot(&b, floor, 1, 1.0, s).gear {
@@ -14381,7 +14503,7 @@ mod tests {
         );
         // Sample the whole walk out, not just the ends: a gap anywhere in here is a
         // stretch of the dive where killing things cannot pay in gear.
-        for d in (b.loot.gear_ramp_start_distance..=deepest).step_by(20) {
+        for d in (0..=deepest).step_by(20) {
             let hits = (0..600).filter(|s| roll_creature_loot(&b, d, 1, 1.0, *s).gear.is_some()).count();
             assert!(hits > 0, "d={d} is inside a normal dive and drops no gear at all");
         }
@@ -14392,7 +14514,11 @@ mod tests {
         let b = Balance::load_default().unwrap();
         let floor = b.world_scaling.red_chest_floor_distance;
         let start = b.loot.gear_ramp_start_distance;
-        assert_eq!(gear_drop_chance_at(&b, start - 1), 0.0);
+        assert!(gear_drop_chance_at(&b, 0) > 0.0, "the first fight can drop gear");
+        for d in 0..floor + 50 {
+            let step = gear_drop_chance_at(&b, d + 1) - gear_drop_chance_at(&b, d);
+            assert!((0.0..0.01).contains(&step), "the chance moves {step} between d={d} and the next");
+        }
         // Deep rates are the untouchable half of this change: everything at or past
         // the floor must still be exactly `gear_drop_chance`, so no existing deep
         // tuning moves and the ramp is provably additive.
@@ -14462,14 +14588,14 @@ mod tests {
         for s in 0..4_000u64 {
             assert_eq!(full(s).at_share(1.0, s), full(s));
             for (sum, l) in sums.iter_mut().zip([full(s), full(s).at_share(0.5, s)]) {
-                let drops = [l.chits as f64, l.material_qty.into(), l.gear.is_some().into(), (!l.potion.is_empty()).into()];
+                let drops = [l.chits as f64, l.units().into(), l.gear.is_some().into(), (!l.potion.is_empty()).into()];
                 sum.iter_mut().zip(drops).for_each(|(a, d)| *a += d);
             }
         }
         for (all, cut) in sums[0].iter().zip(sums[1]) {
             assert!(*all > 0.0 && (cut / all - 0.5).abs() < 0.06, "{cut} of {all}");
         }
-        assert_eq!(full(1).at_share(0.0, 1).material_qty, 0);
+        assert_eq!(full(1).at_share(0.0, 1).units(), 0);
     }
 
     /// The potion roll is deliberately on its own RNG sub-stream, because a draw taken
@@ -14480,12 +14606,12 @@ mod tests {
         let deep = 4000;
         let with: Vec<_> = (0..200)
             .map(|s| roll_creature_loot(&b, deep, 2, 1.0, s))
-            .map(|l| (l.chits, l.material, l.material_qty, l.gear))
+            .map(|l| (l.chits, l.materials, l.gear))
             .collect();
         b.loot.potion_drop_chance = 0.0;
         let without: Vec<_> = (0..200)
             .map(|s| roll_creature_loot(&b, deep, 2, 1.0, s))
-            .map(|l| (l.chits, l.material, l.material_qty, l.gear))
+            .map(|l| (l.chits, l.materials, l.gear))
             .collect();
         assert_eq!(with, without, "turning potions off must change nothing else");
     }
@@ -16376,6 +16502,32 @@ mod tests {
         assert!(boss_gear >= 20, "a gatekeeper almost always drops gear: {boss_gear}/24");
     }
 
+    /// DG-117.
+    #[test]
+    fn a_boss_always_leaves_a_piece_and_a_better_one_the_higher_its_level() {
+        let b = Balance::load_default().unwrap();
+        let mult = b.encounters.gatekeeper_loot_mult;
+        let far = |level: i32| (f64::from(level) * b.world_scaling.mlevel_divisor) as i64;
+        let mut last = (0.0, 0.0, 0.0);
+        for level in [3, 25, 50, 100] {
+            let n = 2000;
+            let (mut epic, mut legendary, mut power) = (0, 0, 0);
+            for seed in 0..n {
+                let loot = roll_boss_loot(&b, far(level), 1, mult, seed, &["explorer"]).at_share(0.1, seed);
+                let g = loot.gear.unwrap_or_else(|| panic!("nothing from a level {level} boss"));
+                assert_ne!(g.rarity, "common");
+                assert!(g.tier >= b.loot.boss_gear_min_tier);
+                epic += i32::from(g.rarity == "epic");
+                legendary += i32::from(g.rarity == "legendary");
+                power += g.atk_bonus + g.def_bonus + g.spd_bonus;
+            }
+            let now = [epic, legendary, power].map(|x| f64::from(x) / n as f64);
+            println!("level {level}: epic {:.2} legendary {:.2} power {:.1}", now[0], now[1], now[2]);
+            assert!(now[0] > last.0 && now[1] > last.1 && now[2] > last.2, "level {level}: {now:?} after {last:?}");
+            last = (now[0], now[1], now[2]);
+        }
+    }
+
     #[test]
     fn gear_rolls_rarities_and_bosses_favour_the_shiny() {
         let b = Balance::load_default().unwrap();
@@ -18184,7 +18336,7 @@ mod tests {
     fn trophy_yield_tracks_the_pack_and_the_depth_you_beat() {
         let b = Balance::load_default().unwrap();
         let qty = |dist: i64, count: i32, mult: f64| {
-            roll_creature_loot(&b, dist, count, mult, 7).material_qty
+            roll_creature_loot(&b, dist, count, mult, 7).units()
         };
         // A carcass each: beating five things yields more parts than beating one.
         assert!(qty(0, 5, 1.0) > qty(0, 1, 1.0));
@@ -18197,8 +18349,81 @@ mod tests {
         // Deterministic: the same fight always butchers the same, whatever the seed,
         // so a crafter can count on a plan.
         for seed in 0..50u64 {
-            assert_eq!(roll_creature_loot(&b, 800, 3, 1.0, seed).material_qty, qty(800, 3, 1.0));
+            assert_eq!(roll_creature_loot(&b, 800, 3, 1.0, seed).units(), qty(800, 3, 1.0));
         }
+    }
+
+    /// DG-103: whoever fell there leaves its own part, and the ground they stood on pays the rest.
+    #[test]
+    fn a_fight_pays_in_the_parts_of_whoever_fell_and_the_place_they_stood() {
+        let b = Balance::load_default().unwrap();
+        for (kind, c) in &b.creature {
+            let part = c.loot_kind.as_str();
+            let left = (0..400).any(|s| {
+                let paid = roll_creature_loot(&b, 40, 1, 1.0, s).cut_from(&b, "sun_scarab_husk", &[part], s);
+                assert!(paid.materials.iter().all(|m| *m == (part, 1)), "{kind} left {:?}", paid.materials);
+                !paid.materials.is_empty()
+            });
+            assert!(left, "{kind} never leaves its {part}");
+        }
+        let boars = ["boar_tusk"; 3];
+        let paid = roll_creature_loot(&b, 90, 3, 4.0, 1).cut_from(&b, "forest_bloom_petal", &boars, 1);
+        assert_eq!(paid.materials, [("boar_tusk", 3), ("forest_bloom_petal", 9)]);
+        let chest = roll_creature_loot(&b, 90, 6, 1.0, 1).cut_from::<&str>(&b, "sun_scarab_husk", &[], 1);
+        assert_eq!(chest.materials.len(), 1);
+        assert_eq!(chest.materials[0].0, "sun_scarab_husk");
+    }
+
+    #[test]
+    fn a_thief_takes_the_creatures_own_part_and_a_dear_one_less_often() {
+        let b = Balance::load_default().unwrap();
+        let often = |kind: &str, level: i32| {
+            (0..1000).filter(|n| stolen_part(&b, kind, level, f64::from(*n) / 1000.0).is_some()).count()
+        };
+        assert_eq!(stolen_part(&b, "thornback_boar", 5, 0.0), Some("boar_tusk"));
+        assert_eq!(stolen_part(&b, "gilded_hound", 85, 0.0), Some("gilded_collar"));
+        assert_eq!(often("thornback_boar", 5), (b.battle.shifter_steal_material_chance * 1000.0) as usize);
+        assert!(often("gilded_hound", 85) > 0 && often("gilded_hound", 85) < often("thornback_boar", 5) / 2);
+    }
+
+    /// DG-103: a haul is worth what its level is, whatever the parts in it sell for.
+    #[test]
+    fn a_haul_is_worth_what_its_level_is_whoever_drops_it() {
+        let b = Balance::load_default().unwrap();
+        for (d, place, parts) in [
+            (180, "bog_ichor", ["ooze_core", "frog_totem", "venom_sac"]),
+            (300, "velvet_strand", ["velvet_strand", "rose_thorn", "gilded_collar"]),
+            (450, "stag_antler", ["stag_antler", "tinder_pelt", "rook_quill"]),
+            (950, "grub_fat", ["grub_fat", "bloat_sac", "midwife_cap"]),
+            (1060, "velvet_strand", ["velvet_strand", "rose_thorn", "gilded_collar"]),
+        ] {
+            let (mut before, mut after) = (0, 0);
+            for s in 0..4_000 {
+                let roll = roll_creature_loot(&b, d, 3, 1.0, s);
+                before += roll.worth(&b);
+                after += roll.cut_from(&b, place, &parts, s).worth(&b);
+            }
+            let ratio = after as f64 / before as f64;
+            assert!((0.93..1.07).contains(&ratio), "at d={d} {place} pays {ratio:.2} of what the level is worth");
+        }
+    }
+
+    #[test]
+    fn a_deep_fight_leans_to_the_strong_potions_and_a_shallow_one_has_only_weak() {
+        let b = Balance::load_default().unwrap();
+        let tier = |k: &str| meld_proto::consumables::consumable(k).unwrap().tier;
+        let share = |d: i64, of: &dyn Fn(i32) -> bool| {
+            let drops: Vec<_> = (0..20_000)
+                .map(|s| roll_creature_loot(&b, d, 1, 1.0, s).potion)
+                .filter(|p| !p.is_empty())
+                .collect();
+            drops.iter().filter(|p| of(tier(p))).count() as f64 / drops.len() as f64
+        };
+        assert_eq!(share(30, &|t| t == 0), 1.0);
+        let weakest: Vec<f64> = [150, 350, 550, 1200].map(|d| share(d, &|t| t == 0)).to_vec();
+        assert!(weakest.windows(2).all(|w| w[1] < w[0]), "the basics should thin out with depth: {weakest:?}");
+        assert!(weakest[3] < 0.08, "{weakest:?}");
+        assert!(share(1200, &|t| t >= 4) > 0.5);
     }
 
     #[test]
@@ -18207,8 +18432,9 @@ mod tests {
         // no recipe, no Forge and no vendor can accept.
         use meld_proto::materials::{is_class, material, MaterialClass};
         let b = Balance::load_default().unwrap();
-        for d in [0i64, 50, 150, 350, 700, 1500, 9000] {
-            let key = combat_material_for_biome(d);
+        let places = BIOMES.iter().chain(&["seraphic_oubliette", "field"]).map(|b| place_material(b));
+        let creatures = b.creature.values().map(|c| c.loot_kind.as_str());
+        for key in places.chain(creatures) {
             let def = material(key).unwrap_or_else(|| panic!("{key} is not a registered material"));
             assert!(is_class(key, MaterialClass::Trophy), "{key} is not a trophy");
             assert!(

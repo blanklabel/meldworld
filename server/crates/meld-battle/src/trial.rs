@@ -207,11 +207,16 @@ impl Battle {
         t.open.as_mut().map(|o| (o, &t.tune))
     }
 
-    /// Gauge frozen: channelling, or cracked.
-    pub(super) fn trial_channels(&self) -> Option<usize> {
+    /// The boss that has been cracked open, whose gauge stands still.
+    pub(super) fn trial_cracked(&self) -> Option<usize> {
         let t = self.trial.as_ref()?;
-        let channels = t.open.as_ref().is_some_and(|o| o.row.mode == Mode::Channel);
-        (channels || self.tick_count < t.cracked_until).then_some(t.boss)
+        (self.tick_count < t.cracked_until).then_some(t.boss)
+    }
+
+    /// Whether `i` is holding a trial open that leaves it nothing but plain blows.
+    pub(super) fn trial_only_strikes(&self, i: usize) -> bool {
+        self.trial.as_ref().is_some_and(|t| t.boss == i)
+            && self.opened().is_some_and(|o| o.row.mode == Mode::Channel)
     }
 
     /// Dread refuses attacks, so it cannot land while a trial asks for them.
@@ -1265,6 +1270,13 @@ mod tests {
         battle
     }
 
+    /// A boss that never gets a turn of its own, so only what its move costs is counted.
+    fn quiet(mut battle: Battle) -> Battle {
+        let i = at(&battle, "boss");
+        battle.fighters[i].speed_stat = 0;
+        battle
+    }
+
     fn party(n: usize) -> Vec<Fighter> {
         (0..n).map(|i| hero(&format!("h{i}"), 100)).collect()
     }
@@ -1397,6 +1409,32 @@ mod tests {
             events.extend(defend(&mut battle, &lit));
         }
         assert_eq!(said(&events, "trial_answered"), 1);
+    }
+
+    #[test]
+    fn a_boss_goes_on_striking_through_its_own_move_and_does_nothing_else() {
+        let mut b = balance();
+        b.boss_trials.marked_window_ticks = 400;
+        let mut battle = facing("briarlord", party(4), &b);
+        battle.tick();
+        assert!(battle.open_trial().is_some_and(|t| t.mode == Mode::Channel));
+        let boss = at(&battle, "boss");
+        let mut blows = 0;
+        while battle.open_trial().is_some() {
+            battle.fighters.iter_mut().filter(|f| f.combatant_id != "boss").for_each(|f| (f.gauge, f.hp) = (0.0, 1000));
+            for e in battle.tick() {
+                match e {
+                    Event::Resolved(r) if r.actor_id == "boss" && battle.open_trial().is_some() => {
+                        assert_eq!((r.action, r.ability), (BattleActionKind::Attack, None));
+                        blows += 1;
+                    }
+                    Event::TelegraphStarted { .. } => panic!("it began something else"),
+                    _ => {}
+                }
+            }
+            assert!(battle.fighters[boss].channel.is_none());
+        }
+        assert!(blows >= 2, "it struck {blows} times in its own move");
     }
 
     #[test]
@@ -1728,7 +1766,7 @@ mod tests {
         let b = balance();
         let t = &b.boss_trials;
         for (guarding, share) in [(false, t.marked_hit), (true, t.marked_hit_guarded)] {
-            let mut battle = facing("briarlord", party(2), &b);
+            let mut battle = quiet(facing("briarlord", party(2), &b));
             battle.tick();
             let who = at(&battle, &marked(&battle).unwrap());
             battle.fighters[who].defending = guarding;
@@ -2070,7 +2108,7 @@ mod tests {
         }
 
         let loss = |strikes: usize| {
-            let mut battle = facing("pyrewarden", party(2), &b);
+            let mut battle = quiet(facing("pyrewarden", party(2), &b));
             battle.tick();
             (0..strikes).for_each(|_| drop(strike(&mut battle, "h0")));
             assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
@@ -2111,7 +2149,7 @@ mod tests {
             (BattleActionKind::Attack, None),
             (BattleActionKind::Skill, Some("trailblaze")),
         ] {
-            let mut battle = facing("hollowbishop", party(2), &b);
+            let mut battle = quiet(facing("hollowbishop", party(2), &b));
             battle.tick();
             battle.fighters[1].class_key = "explorer".into();
             defend(&mut battle, "h0");
@@ -2166,7 +2204,7 @@ mod tests {
     fn each_miss_costs_more_than_the_last_until_one_is_answered() {
         let b = balance();
         let t = &b.boss_trials;
-        let mut battle = facing("briarlord", party(3), &b);
+        let mut battle = quiet(facing("briarlord", party(3), &b));
         let mut cost = |answer: bool| {
             let who = next_trial(&mut battle, answer);
             f64::from(1000 - battle.fighters[who].hp) / 1000.0
@@ -2654,7 +2692,7 @@ mod tests {
                 (false, true, t.wide_hit_guarded),
                 (false, false, t.wide_hit),
             ] {
-                let mut battle = breath(heroes, &b);
+                let mut battle = quiet(breath(heroes, &b));
                 assert_eq!(token(&battle, "boss", trials::HOLD_TOKEN), None);
                 let all = ids(&battle);
                 for h in all.iter().filter(|_| strikes) {

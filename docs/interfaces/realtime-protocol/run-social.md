@@ -220,7 +220,7 @@ What a delve shop's vendor sells and at what price, and the chits the player car
 | Field | Type | Required | Nullable | Default | Description |
 |-------|------|----------|----------|---------|-------------|
 | entity_id | string | Yes | No | — | The vendor asked. |
-| rows | array of `{item_kind, price}` | Yes | No | — | The stock, in `delve_shop_stock` order. |
+| rows | array of `{item_kind, price, gear?}` | Yes | No | — | The stock, in `delve_shop_stock` order, then any gear for sale (DG-109). A row with `gear` (a `LootGear`) is that one piece; its `item_kind` is only the name to buy it by, and it leaves the stock once bought. |
 | chits | integer (i64) | Yes | No | — | Chits carried this dive, after any purchase. |
 
 **Example**
@@ -882,6 +882,26 @@ Authoritative delta to the recipient's own backpack — the single source of tru
 ```json
 {"type": "run.backpack_update", "seq": 5120, "ts": 1783728150001, "payload": {"changes": [{"item": {"item_id": "0197a602-8888-7abc-9def-0123456789ab", "item_kind": "iron_ore", "quantity": 3, "insurance": null}, "delta": "added", "cause": "battle_loot"}]}}
 ```
+
+---
+
+### `run.hero_joins` (S2C)
+
+A party slot opened in the middle of a dive and somebody walks up to take it (DG-107). They are
+already in the party: `run.party` with them in it follows at once, and `run.unlocked` for the slot
+and their class. This message is only what it looks like.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| slot | int | 0-based party slot they took |
+| class_key | string | Their class |
+| name | string | Their name |
+| says | string | What they say when they get here |
+| path | Position[] | The way they come, over ground they can walk, ending beside the party |
+| walk_ms | int | How long that takes them |
+| says_ms | int | How long the line stays up |
+
+No fight starts for the party until they have come and said it.
 
 ---
 

@@ -286,7 +286,7 @@ impl Sight {
                              fall down here instead, you lose what this run found."
                 .into(),
             Lesson::Stair => "The stairs down. Each floor is harder than the last, so step on \
-                              only when you are healed. You will be asked first."
+                              only when you are healed: there is no way back up. You will be asked first."
                 .into(),
             Lesson::Goal => format!(
                 "Most floors have a goal, and the way on stays shut until it is met. {} You'll find \
@@ -557,9 +557,16 @@ fn town_key(label: &str) -> usize {
     crate::city::CITY_DISTRICTS.iter().position(|d| d.label == label).map_or(0, |i| i + 1)
 }
 
+fn slot_level(slot: &str) -> Option<i32> {
+    match meld_proto::unlocks::unlock(slot)?.trigger {
+        meld_proto::unlocks::Trigger::HeroesAtLevel { level, .. } => Some(level),
+        _ => None,
+    }
+}
+
 /// What the run left the account with, then what to do about it.
 fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usize) -> (Vec<String>, Vec<String>) {
-    use meld_proto::unlocks::{unlock, Trigger, UnlockKind};
+    use meld_proto::unlocks::{unlock, UnlockKind};
     let home = lesson != Lesson::Defeat;
     let owned = &unlocks.owned;
     let is_class = |k: &&String| unlock(k).is_some_and(|u| matches!(u.kind, UnlockKind::Class(_)));
@@ -584,9 +591,14 @@ fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usiz
     if unlocks.party_slots > 1 && heroes > 1 {
         next.push(format!("Go to the Drill Yard [{yard}] and add another hero to your party."));
     } else if unlocks.party_slots > 1 {
-        next.push("You have room for a second hero. Get home by a way out to earn the Hunter.".into());
-    } else if let Some(Trigger::HeroesAtLevel { level, .. }) = unlock("party_slot_2").map(|u| u.trigger) {
+        next.push("You have room for a second hero. Beat the Briarlord on floor 2 to earn the Hunter.".into());
+    } else if let Some(level) = slot_level("party_slot_2") {
         next.push(format!("Reach level {level} in one run to earn room for a second hero."));
+    }
+    match unlocks.party_slots {
+        2 => next.extend(slot_level("party_slot_3").map(|l| format!("At level {l} there is room for a third, and somebody will come to fill it."))),
+        3 => next.extend(slot_level("party_slot_4").map(|l| format!("Level {l} opens the fourth place in your party."))),
+        _ => {}
     }
     if home && gear > 0 {
         next.push("Press [G] in town and put on the best of what you found.".into());
@@ -600,7 +612,7 @@ fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usiz
         ));
         if unlocks.party_slots > 1 {
             next.push(format!(
-                "Reach the last stand on floor {} to earn a party of four and open the Underfold.",
+                "Reach the last stand on floor {} to open the Underfold.",
                 meld_proto::delves::LAST_STAND_FLOOR
             ));
         }
@@ -677,14 +689,14 @@ pub(crate) struct StairGoBtn;
 pub(crate) struct StairStayBtn;
 
 /// What the card says under its question.
-fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32, party_slots: i32) -> Vec<String> {
+fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32, opens_the_deep: bool) -> Vec<String> {
     if ask.last_stand {
         let mut lines = vec![
             "Nobody has ever beaten what waits there, and there is no way back up.".into(),
             "You will fall. Everything you carry goes home with you.".into(),
         ];
-        if party_slots < 4 {
-            lines.push("Standing there earns you room for a party of four.".into());
+        if opens_the_deep {
+            lines.push("Standing there opens The Underfold to you.".into());
         }
         return lines;
     }
@@ -709,6 +721,7 @@ fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32, party_slots: i3
         1 => "You have 1 Bloom Salve left.".into(),
         n => format!("You have {n} Bloom Salves left."),
     });
+    lines.push("There is no way back up.".into());
     lines
 }
 
@@ -742,7 +755,7 @@ pub(crate) fn stair_ask_card(
         }
         return;
     };
-    let lines = stair_lines(ask, &roster.heroes, salves_held(&backpack), unlocks.party_slots);
+    let lines = stair_lines(ask, &roster.heroes, salves_held(&backpack), !meld_proto::delves::first_delve_done(&unlocks.owned));
     if !root_q.is_empty() && *shown == lines {
         return;
     }
@@ -897,8 +910,8 @@ mod tests {
         let some = own(&["class_explorer", "class_hunter", "party_slot_2"]);
         let (earned, next) = say(Lesson::Homecoming, &some, 2);
         assert!(earned.contains("the Hunter") && earned.contains("Second party slot"), "{earned}");
-        assert!(next.contains("Sunken Garden [9]") && next.contains("last stand on floor 7"), "{next}");
-        let done = own(&["class_explorer", "class_hunter", "class_resonant", "party_slot_2", "party_slot_4"]);
+        assert!(next.contains("Sunken Garden [9]") && next.contains("last stand on floor 7") && next.contains("level 20"), "{next}");
+        let done = own(&["class_explorer", "class_hunter", "class_resonant", "party_slot_2", "delve_underfold"]);
         let (earned, next) = say(Lesson::LastStand, &done, 2);
         assert!(earned.contains("the Resonant") && earned.contains("storage chest"), "{earned}");
         assert!(next.contains("Drill Yard") && next.contains("[G]") && next.contains("Underfold [8]"), "{next}");
@@ -918,16 +931,16 @@ mod tests {
     #[test]
     fn the_stair_says_what_is_down_there_and_what_shape_the_party_is_in() {
         let last = StairAsk { number: 7, levels: (20, 20), boss: true, last_stand: true };
-        let said = stair_lines(&last, &[hero(20, 100)], 1, 2).join(" ");
+        let said = stair_lines(&last, &[hero(20, 100)], 1, true).join(" ");
         assert!(said.contains("Nobody has ever beaten") && said.contains("goes home with you"), "{said}");
-        assert!(said.contains("party of four"), "{said}");
-        assert!(!stair_lines(&last, &[hero(20, 100)], 1, 4).join(" ").contains("party of four"), "already has it");
+        assert!(said.contains("Underfold"), "{said}");
+        assert!(!stair_lines(&last, &[hero(20, 100)], 1, false).join(" ").contains("Underfold"), "already open");
         let ask = StairAsk { number: 2, levels: (2, 5), boss: true, last_stand: false };
-        let said = stair_lines(&ask, &[hero(1, 30)], 1, 1).join(" ");
+        let said = stair_lines(&ask, &[hero(1, 30)], 1, true).join(" ");
         for want in ["level 2 to 5", "A boss", "only level 1", "30 of 100", "1 Bloom Salve left"] {
             assert!(said.contains(want), "{want}: {said}");
         }
-        let ready = stair_lines(&ask, &[hero(4, 100)], 3, 1).join(" ");
+        let ready = stair_lines(&ask, &[hero(4, 100)], 3, true).join(" ");
         assert!(!ready.contains("only") && !ready.contains("Heal"), "{ready}");
     }
 }

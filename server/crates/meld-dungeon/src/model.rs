@@ -780,6 +780,15 @@ impl DungeonDef {
         first..=last
     }
 
+    /// Whether the way `id` leads down a delve for good: from one floor to the next, and not
+    /// between two levels of one, whose goal can still be up there.
+    pub fn no_way_back(&self, id: &str) -> bool {
+        let ends: Vec<usize> = self.placements_of(id).map(|p| p.floor).collect();
+        self.delve
+            && matches!(self.objects.get(id), Some(ObjectKind::Stair))
+            && matches!(ends[..], [a, b] if self.floor_span(a) != self.floor_span(b))
+    }
+
     /// The last level of the floor `grid` belongs to: where its goal is judged.
     pub fn last_level(&self, grid: usize) -> usize {
         *self.floor_span(grid).end()

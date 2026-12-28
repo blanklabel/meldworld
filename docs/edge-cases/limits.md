@@ -45,7 +45,7 @@ Related specs: [../behaviors/meta-progression.md](../behaviors/meta-progression.
 | Battle updates | Event-driven + 1 Hz keepalive (non-binding perf goal) | — | CANON.md §B (Networking targets) |
 | Season length | 13 weeks exactly, rolling UTC boundary (structural) | Board archived read-only; titles to top 100 instances; infinite-zone board reset; Vault/hubs/Meld Skills NOT wiped | CANON.md §D8, §B (Sessions & seasons) |
 | Departure hubs | **7**, at `d = 0, 500, 1000, 1500, 2000, 2500, 3250` — the entries of `meld_proto::hubs::HUBS` | A requested hub is **clamped**, never rejected, to the deepest the account has reached. No hub past `d = 3250`, where `base_run_level` hits the 255 cap; infinite scaling continues | `meld_proto::hubs` (PG-2); CANON.md §B (Hubs & run levels) |
-| Red-chest gear spawn floor | Cannot spawn below `d = 300` **[TUNABLE]** | Loot tables exclude it | CANON.md §B (Distance → difficulty) |
+| Red-chest gear full rate | From `d = 300` **[TUNABLE]**; below it the chance is smaller, down to `[loot] gear_hub_mult` of it at the hub | Loot rolls scale the chance | CANON.md §B (Distance → difficulty) |
 | Tier-1 material spawn band | Only at `d < 300` **[TUNABLE]** | Loot tables exclude elsewhere (bands mirror biome tiers) | GDD.md §4 (Resource Stratification); band value spec-defined ([../behaviors/meta-progression.md](../behaviors/meta-progression.md)) |
 | Chits value range | Non-negative `int64`; no fractional chits | Operations driving a balance negative: 409 `insufficient_funds` | CANON.md §D10 |
 | HTTP rate limit | 10 req/s per token **[TUNABLE]** | 429 `rate_limit_exceeded` with `Retry-After` header | Spec-defined (this file); error code per CANON.md §I |

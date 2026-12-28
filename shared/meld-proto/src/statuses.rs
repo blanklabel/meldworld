@@ -16,6 +16,9 @@
 //! list of names — the same "two lists, one goes stale" trap that shipped an ability menu
 //! naming a class's abandoned kit.
 
+/// What takes health off whoever has it, a little at a time.
+pub const WEARS_DOWN: &[&str] = &["poison", "burn", "wasting"];
+
 /// Conditions that are done TO a fighter and must be cured.
 pub const AFFLICTIONS: &[&str] = &[
     // Damage over time.

@@ -9,8 +9,9 @@ pub enum Opens {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
-    /// Gauge frozen, as in a cast.
+    /// Plain blows and nothing else until it closes (DG-116).
     Channel,
+    /// It fights on with everything it has.
     Acts,
 }
 

@@ -1153,7 +1153,7 @@ fn stair_links(d: &DungeonDef) -> BTreeMap<Node, Node> {
         if ps.len() != 2 {
             continue;
         }
-        let one_way = matches!(d.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true, .. }));
+        let one_way = d.no_way_back(id) || matches!(d.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true, .. }));
         // `Down` is a stair's lower end and a teleporter's ENTRY pad.
         let (from, to) = if ps[0].dir == Some(StairDir::Down) { (ps[0], ps[1]) } else { (ps[1], ps[0]) };
         let a = (from.floor, from.x, from.y);
