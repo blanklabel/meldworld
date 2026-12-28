@@ -124,6 +124,9 @@ pub(crate) fn library_view(page: usize, bestiary: &BestiaryData) -> CounterView 
             }];
         }
     }
+    if let Some(first) = v.rows.first_mut() {
+        first.current = true;
+    }
     v
 }
 
@@ -186,13 +189,32 @@ fn supplies() -> Vec<CounterRow> {
     let mut rows: Vec<CounterRow> = Vec::new();
     for (name, tag, wanted) in SHELVES {
         let shelf = CONSUMABLES.iter().filter(|c| wanted.contains(&c.effect)).map(|c| {
-            page_row(c.name, item(c.key), vec![c.description.to_string()]).tile().tagged(tag)
+            page_row(c.name, item(c.key), vec![c.description.to_string(), what_it_does(c)]).tile().tagged(tag)
         });
         rows.extend(under(name, shelf.collect()));
     }
     let portal = page_row("Town Portal", item("town_portal"), vec!["Takes the party home from anywhere, with everything it is carrying.".into()]);
     rows.extend(under("Going home", vec![portal.tile().tagged("way out")]));
     rows
+}
+
+fn what_it_does(c: &meld_proto::consumables::ConsumableDef) -> String {
+    use meld_proto::consumables::ConsumableEffect as E;
+    let does = match c.effect {
+        E::Heal => "Gives back a share of the drinker's health at once.",
+        E::FullHeal => "Gives back all of the drinker's health.",
+        E::Regen => "Gives back health a little at a time.",
+        E::Revive => "Puts a fallen hero back on their feet.",
+        E::Cleanse => "Ends dread, confusion and frenzy.",
+        E::Panacea => "Ends every harmful condition.",
+        E::Barrier => "Puts up a Barrier that takes blows before you do.",
+        E::Evasion => "Makes you harder to hit for a while.",
+        E::Adrenaline => "Fills up a Hunter's adrenaline. It does nothing for anyone else.",
+        E::ThrownAll => "Hits every enemy at once.",
+        E::Experience => "Gives experience to whoever drinks it.",
+    };
+    let who = c.only_class.map(|class| format!(" Only a {class:?} can use it.")).unwrap_or_default();
+    format!("{does}{who}")
 }
 
 fn materials() -> Vec<CounterRow> {
@@ -291,6 +313,7 @@ mod tests {
         for (i, (name, _)) in PAGES.iter().enumerate().take(5) {
             let v = page(i);
             assert!(!v.rows.is_empty(), "{name} is blank");
+            assert!(v.rows[0].current, "{name} opens with nothing to read");
             assert!(v.nav[i].on);
             for r in &v.rows {
                 assert!(r.describe.first().is_some_and(|l| !l.is_empty()), "{name}: {} says nothing", r.name);

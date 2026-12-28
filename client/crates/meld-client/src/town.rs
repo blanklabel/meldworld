@@ -756,8 +756,8 @@ impl Town {
         self.slab(v(-1.75, 2.7, -3.0), v(1.75, 3.1, -0.3), Pale, Coping, 1.0);
         let shard = |t: &mut Self, x: f32, z: f32, wide: f32, foot: f32, tall: f32, tip: f32| {
             let half = wide * 0.5;
-            t.slab(v(x - half, foot, z - half), v(x + half, foot + tall, z + half), Pool, Pool, 1.25);
-            t.spire(Vec2::new(x - half, z - half), Vec2::new(x + half, z + half), foot + tall, tip, Pool, 0.0);
+            t.slab(v(x - half, foot, z - half), v(x + half, foot + tall, z + half), Wound, Wound, 1.25);
+            t.spire(Vec2::new(x - half, z - half), Vec2::new(x + half, z + half), foot + tall, tip, Wound, 0.0);
         };
         shard(self, 0.0, -1.65, 1.7, 3.1, 4.4, 2.6);
         shard(self, -1.15, -1.0, 0.7, 3.1, 1.5, 1.1);

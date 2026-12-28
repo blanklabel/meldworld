@@ -22,6 +22,8 @@ const LINGERING: usize = 5;
 const LINGERING_IN_A_FIGHT: usize = 2;
 /// Past the party's panel, which has the corner on a floor.
 const BESIDE_THE_PARTY: f32 = 276.0;
+/// Clear of the chat button, however many lines it says are new.
+pub(crate) const BESIDE_THE_BUTTON: f32 = BESIDE_THE_PARTY + 160.0;
 const KEPT: usize = 200;
 /// Low enough that the open box stops short of the town's menu above it.
 const LIST_HIGH: f32 = 112.0;
