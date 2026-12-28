@@ -193,7 +193,7 @@ fn supplies() -> Vec<CounterRow> {
         });
         rows.extend(under(name, shelf.collect()));
     }
-    let portal = page_row("Town Portal", item("town_portal"), vec!["Takes the party home from anywhere, with everything it is carrying.".into()]);
+    let portal = page_row("Town Portal", item("town_portal"), vec!["Takes the party home from the Shifting Lands, with everything it is carrying. It does not work in a delve.".into()]);
     rows.extend(under("Going home", vec![portal.tile().tagged("way out")]));
     rows
 }
