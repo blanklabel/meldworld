@@ -493,12 +493,10 @@ mod tests {
     fn three_guests_get_the_dishes_they_are_painted_with_one_at_a_time() {
         for seed in 0..6 {
             let mut b = start(seed);
-            let mut now = 0;
             let mut did = Vec::new();
-            for _ in 0..6 {
+            for now in 0..6 {
                 let at = b.errands("p")[0];
                 did.extend(step(&mut b, now, at));
-                now += 1;
             }
             assert_eq!(did, [Mishap::Seated("PLAN".into())], "seed {seed}");
             assert!(b.is_seated());
