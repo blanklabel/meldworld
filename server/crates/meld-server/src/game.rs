@@ -14277,65 +14277,92 @@ impl WorldActor {
 
 }
 
-/// Put what `b` came home with into its owner's Vault: materials, chits and gear.
+/// How long the loop waits for a haul to be saved before it leaves the rest to a task of its own.
+const HAUL_PATIENCE: Duration = Duration::from_secs(2);
+const HAUL_RETRY_MAX: Duration = Duration::from_secs(60);
+/// About a day, at [`HAUL_RETRY_MAX`] apart.
+const HAUL_RETRIES: u32 = 1440;
+
+/// Put what `b` came home with into its owner's Vault: materials, chits and gear. A save that
+/// fails is tried again until it lands, off this task, because the run it came from is over.
 async fn bank_haul(db: &Db, b: &Banked, alchemy_per: i64) {
-    let items_kv: Vec<(String, i32)> = b
-        .items
-        .iter()
-        .map(|i| (i.item_kind.clone(), i.quantity))
-        .collect();
-    if let Ok(uid) = Uuid::parse_str(&b.player_id) {
-        // Bank materials + chits atomically (economy.md S1 mint-on-extract).
-        if let Err(e) = db.bank_extraction(uid, &items_kv, b.chits).await {
-            tracing::error!("bank_extraction failed for {}: {e}", b.player_id);
-        }
-        // Convert looted gear to owned Vault gear, keeping whichever
-        // insurance it was rolled with.
-        let looted: Vec<meld_db::LootedGear> = b
-            .gear
-            .iter()
-            .filter_map(|g| {
-                Some(meld_db::LootedGear {
-                    insurance: g.insurance,
-                    gear_id: Uuid::parse_str(&g.gear_id).ok()?,
-                    name: g.name.clone(),
-                    slot: g.slot.clone(),
-                    class_key: g.class_key.clone(),
-                    tier: g.tier,
-                    atk_bonus: g.atk_bonus,
-                    def_bonus: g.def_bonus,
-                    spd_bonus: g.spd_bonus,
-                    base_max_durability: g.base_max_durability,
-                    max_durability: g.max_durability,
-                    damage_modifiers: modifiers_json(&g.damage_modifiers),
-                    family: g.family.clone(),
-                    armor_weight: g.armor_weight.clone(),
-                    affixes: meld_proto::affixes::to_json(&g.affixes),
-                    unique_key: g.unique_key.clone(),
-                    set_key: g.set_key.clone(),
-                })
-            })
-            .collect();
-        if let Err(e) = db.insert_looted_gear(uid, &looted).await {
-            tracing::error!("insert_looted_gear failed for {}: {e}", b.player_id);
-        }
-        // Extraction success credits Alchemy XP (GDD §4.1) — for the plants and
-        // monster parts you brought back, NOT for the kit you dived in with.
-        // Counting every stack pays out for walking in and straight back out
-        // with the starting salves and elixirs still in the bag.
-        let axp = items_kv
-            .iter()
-            .filter(|(kind, _)| {
-                !meld_proto::consumables::is_consumable(kind) && kind != "town_portal"
-            })
-            .count() as i64
-            * alchemy_per;
-        if axp > 0 {
-            if let Err(e) = db.add_skill_xp(uid, "alchemy", axp).await {
-                tracing::error!("alchemy xp failed for {}: {e}", b.player_id);
-            }
-        }
+    let Ok(player_id) = Uuid::parse_str(&b.player_id) else { return };
+    let haul = haul_of(b, player_id, alchemy_per);
+    let db = db.clone();
+    let _ = land(format!("haul of {player_id}"), haul, move |haul| {
+        let db = db.clone();
+        async move { db.bank_haul(&haul).await }
+    })
+    .await;
+}
+
+/// Send `write` once here. If it fails, or takes too long, hand it to a task that keeps trying.
+async fn land<T, F, Fut>(what: String, payload: T, mut write: F) -> Option<tokio::task::JoinHandle<bool>>
+where
+    T: Clone + std::fmt::Debug + Send + 'static,
+    F: FnMut(T) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<(), meld_db::DbError>> + Send,
+{
+    match tokio::time::timeout(HAUL_PATIENCE, write(payload.clone())).await {
+        Ok(Ok(())) => return None,
+        Ok(Err(e)) => tracing::error!("{what} not saved, trying again: {e}"),
+        Err(_) => tracing::error!("{what} not saved in {HAUL_PATIENCE:?}, trying again"),
     }
+    Some(tokio::spawn(async move {
+        let mut wait = Duration::from_secs(1);
+        for _ in 0..HAUL_RETRIES {
+            tokio::time::sleep(wait).await;
+            match write(payload.clone()).await {
+                Ok(()) => {
+                    tracing::info!("{what} saved after all");
+                    return true;
+                }
+                Err(e) => tracing::warn!("{what} still not saved: {e}"),
+            }
+            wait = (wait * 2).min(HAUL_RETRY_MAX);
+        }
+        tracing::error!("{what} given up on: {payload:?}");
+        false
+    }))
+}
+
+fn haul_of(b: &Banked, player_id: Uuid, alchemy_per: i64) -> meld_db::Haul {
+    let items: Vec<(String, i32)> = b.items.iter().map(|i| (i.item_kind.clone(), i.quantity)).collect();
+    let gear = b
+        .gear
+        .iter()
+        .filter_map(|g| {
+            Some(meld_db::LootedGear {
+                insurance: g.insurance,
+                gear_id: Uuid::parse_str(&g.gear_id).ok()?,
+                name: g.name.clone(),
+                slot: g.slot.clone(),
+                class_key: g.class_key.clone(),
+                tier: g.tier,
+                atk_bonus: g.atk_bonus,
+                def_bonus: g.def_bonus,
+                spd_bonus: g.spd_bonus,
+                base_max_durability: g.base_max_durability,
+                max_durability: g.max_durability,
+                damage_modifiers: modifiers_json(&g.damage_modifiers),
+                family: g.family.clone(),
+                armor_weight: g.armor_weight.clone(),
+                affixes: meld_proto::affixes::to_json(&g.affixes),
+                unique_key: g.unique_key.clone(),
+                set_key: g.set_key.clone(),
+            })
+        })
+        .collect();
+    // Extraction success credits Alchemy XP (GDD §4.1) — for the plants and
+    // monster parts you brought back, NOT for the kit you dived in with.
+    // Counting every stack pays out for walking in and straight back out
+    // with the starting salves and elixirs still in the bag.
+    let brought = items
+        .iter()
+        .filter(|(kind, _)| !meld_proto::consumables::is_consumable(kind) && kind != "town_portal")
+        .count();
+    let alchemy_xp = brought as i64 * alchemy_per;
+    meld_db::Haul { haul_id: Uuid::now_v7(), player_id, items, chits: b.chits, gear, alchemy_xp }
 }
 
 impl GameState {
@@ -19158,6 +19185,55 @@ mod watching_tests {
 /// GR-2: the durability tax follows the hero who FELL. These hold the two halves the
 /// old wipe-scoped sink could not express — one hero going down while the party lives,
 /// and a wipe being nothing more than every hero going down at once.
+#[cfg(test)]
+mod haul_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A database that takes nothing until it has been asked `down` times, or hangs until then.
+    fn flaky(db: Db, down: u32, hangs: bool) -> impl FnMut(meld_db::Haul) -> futures_util::future::BoxFuture<'static, Result<(), meld_db::DbError>> + Send + 'static {
+        let asked = Arc::new(AtomicU32::new(0));
+        move |haul| {
+            let (db, n) = (db.clone(), asked.fetch_add(1, Ordering::Relaxed));
+            Box::pin(async move {
+                if n < down && hangs {
+                    std::future::pending::<()>().await;
+                }
+                if n < down {
+                    return Err(meld_db::DbError::Refused("down".into()));
+                }
+                db.bank_haul(&haul).await
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_haul_the_database_would_not_take_is_banked_once_it_will() {
+        for (down, hangs) in [(0, false), (5, false), (1, true)] {
+            let db = Db::connect("memory://", 4).await.unwrap();
+            let player_id = db.register("hauler", "a long password").await.unwrap().player_id;
+            let had = db.get_vault(player_id).await.unwrap().0;
+            let haul = meld_db::Haul {
+                haul_id: Uuid::now_v7(),
+                player_id,
+                items: vec![("bog_iron".into(), 3)],
+                chits: 40,
+                gear: vec![],
+                alchemy_xp: 0,
+            };
+            let later = land("haul".into(), haul, flaky(db.clone(), down, hangs)).await;
+            assert_eq!(later.is_some(), down > 0);
+            if let Some(task) = later {
+                assert_eq!(db.get_vault(player_id).await.unwrap().0, had);
+                assert!(task.await.unwrap());
+            }
+            let (chits, items) = db.get_vault(player_id).await.unwrap();
+            assert_eq!(chits - had, 40, "down {down}, hangs {hangs}");
+            assert_eq!(items, vec![("bog_iron".to_string(), 3)]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod hero_fall_tax_tests {
     use super::*;

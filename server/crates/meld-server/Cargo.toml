@@ -38,3 +38,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "meld-server"
 path = "src/main.rs"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
