@@ -2,6 +2,7 @@
 //! Extracted from `main.rs` during the module reorg.
 
 
+use crate::library::{library_view, BestiaryData, PAGES};
 use bevy::ui_widgets::Button;
 use bevy::picking::hover::Hovered;
 use bevy::ui::Pressed;
@@ -41,6 +42,8 @@ pub(crate) enum CityAction {
     Delve(&'static str),
     /// The Charterhouse: guilds (SOC-2).
     Guild,
+    /// The Crystal Tower: what each thing is, and the bestiary (DG-105).
+    Library,
 }
 
 /// What the buttons at the foot of the town's menu do. The districts above them are the rest.
@@ -181,6 +184,15 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
         radius: 3.0,
         action: CityAction::Guild,
     },
+    District {
+        label: "The Crystal Tower",
+        kind: "library",
+        purpose: "what each thing is, and all you have killed",
+        x: 20.6,
+        z: 11.6,
+        radius: 3.0,
+        action: CityAction::Library,
+    },
 ];
 
 /// Who stands where, and which way they face. `(npc key, x, z, facing degrees)`.
@@ -293,7 +305,7 @@ pub(crate) const CITY_FOLK: &[(&str, f32, f32, f32, bool)] = &[
     ("npc_townsfolk_gnome", -5.0, 11.4, 170.0, true),
     ("npc_child", 2.4, 13.8, 200.0, true),
     ("npc_beggar", -9.0, 13.0, 90.0, true),
-    ("npc_cartographer", 0.0, -9.4, 250.0, true),
+    ("npc_cartographer", 19.4, 10.9, 0.0, false),
 ];
 
 /// The city HUD (2D overlay over the walkable scene): identity + live Vault line
@@ -1093,6 +1105,9 @@ pub(crate) fn city_interact(players: Query<&Transform, With<CityPlayer>>, mut ci
     if city.guild_open && !near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Guild)) {
         city.guild_open = false;
     }
+    if city.library_open && !near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Library)) {
+        city.library_open = false;
+    }
     city.near = near;
 }
 
@@ -1232,7 +1247,7 @@ pub(crate) fn district_prompt(d: &District) -> String {
         CityAction::Vault => "[E] open",
         CityAction::Shop => "[E] browse",
         CityAction::Craft => "[E] work",
-        CityAction::Vanguard | CityAction::Hunts => "[E] read",
+        CityAction::Vanguard | CityAction::Hunts | CityAction::Library => "[E] read",
         CityAction::Party => "[E] muster",
         CityAction::Guild => "[E] go in",
         // **THE LAST THING YOU DO BEFORE DIVING IS CHECK YOUR KIT, so the gate says where
@@ -1467,12 +1482,13 @@ mod tests {
     /// actually went wrong: one of the two helpers knowing about a flag the other does not.
     #[test]
     fn every_town_panel_can_be_closed() {
-        let panels: [(&str, fn(&mut CityUi)); 5] = [
+        let panels: [(&str, fn(&mut CityUi)); 6] = [
             ("shop", |c| c.shop_open = true),
             ("craft", |c| c.craft_open = true),
             ("board", |c| c.board_open = true),
             ("hunts", |c| c.hunts_open = true),
             ("guild", |c| c.guild_open = true),
+            ("library", |c| c.library_open = true),
         ];
         for (name, open) in panels {
             let mut city = CityUi::default();
@@ -1901,7 +1917,7 @@ impl CounterRow {
         self.shape = Shape::Tile;
         self
     }
-    fn of(mut self, art: Art) -> Self {
+    pub(crate) fn of(mut self, art: Art) -> Self {
         self.art = Some(art);
         self
     }
@@ -1912,7 +1928,7 @@ impl CounterRow {
         self.section = section;
         self
     }
-    fn tagged(mut self, tag: impl Into<String>) -> Self {
+    pub(crate) fn tagged(mut self, tag: impl Into<String>) -> Self {
         self.tag = tag.into();
         self
     }
@@ -2044,7 +2060,7 @@ impl CounterTab {
         Self { label: label.into(), on, action: None }
     }
     /// A real tab: pressing it turns the counter around.
-    fn tab(label: impl Into<String>, on: bool, action: &'static str) -> Self {
+    pub(crate) fn tab(label: impl Into<String>, on: bool, action: &'static str) -> Self {
         Self { label: label.into(), on, action: Some(action) }
     }
 }
@@ -4390,7 +4406,7 @@ pub(crate) fn yard_rename_input(
 /// local so a test can hold it against `CITY_DISTRICTS` — the column advertises these keys,
 /// and a district past the end of the list would silently have none. (It already did: this
 /// started as `[1]-[6]` against seven districts.)
-pub(crate) const TRAVEL_KEYS: [KeyCode; 10] = [
+pub(crate) const TRAVEL_KEYS: [KeyCode; 11] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
     KeyCode::Digit3,
@@ -4401,7 +4417,13 @@ pub(crate) const TRAVEL_KEYS: [KeyCode; 10] = [
     KeyCode::Digit8,
     KeyCode::Digit9,
     KeyCode::Digit0,
+    KeyCode::Minus,
 ];
+
+/// What the key that goes to district `i` has printed on it.
+fn travel_key(i: usize) -> &'static str {
+    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-"].get(i).copied().unwrap_or("")
+}
 
 /// The line at the foot of the town.
 #[derive(Component)]
@@ -4489,7 +4511,7 @@ pub(crate) fn render_travel_column(
                         b.spawn(glass::text(name, 14.0, if here { glass::TITLE } else { glass::TEXT }));
                         b.spawn(Node { flex_grow: 1.0, ..default() });
                         b.spawn(glass::text(d.kind, 14.0, glass::DIM));
-                        b.spawn(glass::text(((i + 1) % 10).to_string(), 14.0, glass::DIM));
+                        b.spawn(glass::text(travel_key(i), 14.0, glass::DIM));
                     });
                 }
             });
@@ -4523,6 +4545,7 @@ fn district_mark(d: &District) -> &'static str {
         CityAction::Hunts => "ui_skull",
         CityAction::Party => "ui_party",
         CityAction::Guild => "ui_crown",
+        CityAction::Library => "ui_guide",
         CityAction::Delve(_) => "ui_stairs",
     }
 }
@@ -4562,7 +4585,7 @@ pub(crate) fn render_district_nameplates(
             let Ok(s) = cam.world_to_viewport(cam_tf, anchor) else {
                 continue; // behind the camera or otherwise unprojectable
             };
-            let under_menu = s.x < MENU_WIDE + 80.0 && s.y < 430.0;
+            let under_menu = s.x < MENU_WIDE + 80.0 && s.y < 460.0;
             if under_menu || s.y < 0.0 || s.x > window.width() || s.y > window.height() {
                 continue;
             }
@@ -4620,6 +4643,13 @@ pub(crate) fn toggle_district(
         CityAction::Guild => {
             city.guild_open = !city.guild_open;
             city.notice.clear();
+        }
+        CityAction::Library => {
+            city.library_open = !city.library_open;
+            if city.library_open {
+                city.notice.clear();
+                net.0.fetch_bestiary();
+            }
         }
         CityAction::Shop => {
             city.shop_open = !city.shop_open;
@@ -4816,6 +4846,7 @@ pub(crate) fn open_counter_view(
     hunts: &HuntBoardData,
     bounties: &BountyData,
     selling: &ShopSelling,
+    bestiary: &BestiaryData,
 ) -> Option<CounterView> {
     if city.craft_open {
         Some(craft_view(craft, inv))
@@ -4825,6 +4856,8 @@ pub(crate) fn open_counter_view(
         Some(wall_view(board))
     } else if city.hunts_open {
         Some(if city.bounty_tab { bounty_view(bounties) } else { hunts_view(hunts) })
+    } else if city.library_open {
+        Some(library_view(city.library_page, bestiary))
     } else {
         None
     }
@@ -4841,9 +4874,10 @@ fn counter_nav_action(
     hunts: &HuntBoardData,
     bounties: &BountyData,
     selling: &ShopSelling,
+    bestiary: &BestiaryData,
     idx: usize,
 ) -> Option<&'static str> {
-    open_counter_view(city, shop, inv, craft, board, hunts, bounties, selling)?
+    open_counter_view(city, shop, inv, craft, board, hunts, bounties, selling, bestiary)?
         .nav
         .get(idx)
         .and_then(|t| t.action)
@@ -4860,6 +4894,7 @@ pub(crate) fn render_counter_panel(
     board: Res<VanguardBoardData>,
     hunts: Res<HuntBoardData>,
     bounties: Res<BountyData>,
+    bestiary: Res<BestiaryData>,
     mut pick: ResMut<CounterPick>,
     wa: Option<Res<WorldAssets>>,
     (old, lists): (Query<Entity, With<CounterPanel>>, Query<&ScrollPosition, With<CounterList>>),
@@ -4877,6 +4912,7 @@ pub(crate) fn render_counter_panel(
         || board.is_changed()
         || hunts.is_changed()
         || bounties.is_changed()
+        || bestiary.is_changed()
         || pick.is_changed())
     {
         return;
@@ -4889,7 +4925,7 @@ pub(crate) fn render_counter_panel(
         return;
     }
     let Some(view) =
-        open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling)
+        open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling, &bestiary)
     else {
         return;
     };
@@ -4923,6 +4959,7 @@ pub(crate) fn counter_click(
     mut hunts: ResMut<HuntBoardData>,
     mut board: ResMut<VanguardBoardData>,
     bounties: Res<BountyData>,
+    bestiary: Res<BestiaryData>,
     // The chip queries travel as ONE param: this system is at Bevy's 16-param ceiling,
     // the same reason `city_input` above groups its boards.
     chips: (
@@ -4948,7 +4985,7 @@ pub(crate) fn counter_click(
         // — never by "the shop is open, so flip it", which is what left the Bounty Board's
         // own pair inert.
         let action = counter_nav_action(
-            &city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling, btn.0,
+            &city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling, &bestiary, btn.0,
         );
         if let Some(action) = action {
             turn_counter(action, &net, &mut city, &mut shop_selling, &mut craft, &mut board, &mut pick);
@@ -4957,7 +4994,7 @@ pub(crate) fn counter_click(
     }
     // The detail side also shows the row the keys are on, so its buttons act on that one.
     if !chips.3.is_empty() || !chips.4.is_empty() {
-        if let Some(v) = open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling) {
+        if let Some(v) = open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &shop_selling, &bestiary) {
             hold_what_is_shown(&mut pick, &v);
         }
     }
@@ -5049,6 +5086,9 @@ fn turn_counter(
             net.0.fetch_bounties();
         }
         GUILD_TAB => board.guilds = true,
+        page if PAGES.iter().any(|(_, act)| *act == page) => {
+            city.library_page = PAGES.iter().position(|(_, act)| *act == page).unwrap_or(0);
+        }
         tab => match DELVE_TABS.iter().position(|t| *t == tab) {
             Some(i) => {
                 board.tab = i;
@@ -5110,7 +5150,13 @@ pub(crate) fn counter_keys(
     keys: Res<ButtonInput<KeyCode>>,
     net: NonSend<NetRes>,
     mut city: ResMut<CityUi>,
-    (inv, shop, bounties, roster): (Res<InventoryData>, Res<ShopData>, Res<BountyData>, Res<crate::PartyRoster>),
+    (inv, shop, bounties, bestiary, roster): (
+        Res<InventoryData>,
+        Res<ShopData>,
+        Res<BountyData>,
+        Res<BestiaryData>,
+        Res<crate::PartyRoster>,
+    ),
     mut selling: ResMut<ShopSelling>,
     mut craft: ResMut<CraftData>,
     mut hunts: ResMut<HuntBoardData>,
@@ -5126,7 +5172,7 @@ pub(crate) fn counter_keys(
     {
         return;
     }
-    let Some(view) = open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &selling) else { return };
+    let Some(view) = open_counter_view(&city, &shop, &inv, &craft, &board, &hunts, &bounties, &selling, &bestiary) else { return };
     if keys.just_pressed(KeyCode::Tab) || keys.just_pressed(KeyCode::KeyB) {
         let tabs: Vec<&CounterTab> = view.nav.iter().filter(|t| t.action.is_some()).collect();
         let on = tabs.iter().position(|t| t.on).unwrap_or(0);

@@ -742,6 +742,34 @@ impl Town {
         self.glow(v(0.0, 2.2, 2.0), AMBER, 1.1, 9.0);
     }
 
+    /// The Crystal Tower: the Archivists' library, a stone foot under a tall shard of lit crystal.
+    fn crystal_tower(&mut self) {
+        let v = Vec3::new;
+        self.slab(v(-2.3, -SKIRT, -3.4), v(2.3, 2.7, 0.0), StoneBig, Coping, 1.0);
+        for x in [-2.1, 2.1] {
+            self.post(x, 0.1, 0.5, 0.5, 0.0, 2.9, Pale, Coping);
+        }
+        self.picture(v(-0.65, 0.0, 0.04), RIGHT * 1.3, UP * 1.95, Door);
+        for x in [-1.75, 0.95] {
+            self.picture(v(x, 0.8, 0.04), RIGHT * 0.8, UP * 1.0, WindowStone);
+        }
+        self.slab(v(-1.75, 2.7, -3.0), v(1.75, 3.1, -0.3), Pale, Coping, 1.0);
+        let shard = |t: &mut Self, x: f32, z: f32, wide: f32, foot: f32, tall: f32, tip: f32| {
+            let half = wide * 0.5;
+            t.slab(v(x - half, foot, z - half), v(x + half, foot + tall, z + half), Pool, Pool, 1.25);
+            t.spire(Vec2::new(x - half, z - half), Vec2::new(x + half, z + half), foot + tall, tip, Pool, 0.0);
+        };
+        shard(self, 0.0, -1.65, 1.7, 3.1, 4.4, 2.6);
+        shard(self, -1.15, -1.0, 0.7, 3.1, 1.5, 1.1);
+        shard(self, 1.2, -2.1, 0.8, 3.1, 2.3, 1.3);
+        for x in [-0.95, 0.95] {
+            self.lantern(v(x, 2.2, 0.3), 0.28);
+        }
+        self.glow(v(0.0, 6.2, 0.9), TEAL, 1.6, 13.0);
+        self.glow(v(0.0, 1.9, 1.8), TEAL, 0.9, 8.0);
+        self.block(v(-2.35, 0.0, -3.4), v(2.35, 0.0, 0.35));
+    }
+
     fn wall_of_names(&mut self) {
         let v = Vec3::new;
         self.slab(v(-3.4, 0.0, -1.5), v(3.4, 0.3, 0.9), Coping, Coping, 0.95);
@@ -927,7 +955,6 @@ impl Town {
             (-8.0, 5.4, 3, Clay, true),
             (-2.2, 5.2, 2, Slate, false),
             (3.6, 5.2, 3, Slate, true),
-            (9.2, 5.0, 2, Clay, false),
         ] {
             row(self, 21.4, z, -90.0, h(w, floors, roof, along, None, z > -10.0));
         }
@@ -985,6 +1012,7 @@ pub(crate) fn plan() -> Town {
     t.placed(15.4, 3.2, 0.0, |t| t.glow(Vec3::new(0.0, 2.6, 1.6), AMBER, 1.9, 13.0));
     t.placed(-15.4, 2.0, 0.0, Town::forge);
     t.placed(-18.8, 9.0, 0.0, Town::charterhouse);
+    t.placed(21.2, 9.9, 0.0, Town::crystal_tower);
     t.placed(-14.2, 14.6, 0.0, Town::underfold);
     t.placed(14.2, 13.0, 0.0, Town::sunken_garden);
     for (x, z, lean) in [(-5.2, 6.2, 1.0), (5.2, 6.2, -1.0), (-5.2, -5.4, 1.0), (5.2, -5.4, -1.0), (-3.4, -14.0, 1.0), (3.4, -14.0, -1.0), (-3.9, -24.5, 1.0), (3.9, -24.5, -1.0), (11.0, -8.2, 1.0)] {
@@ -1001,7 +1029,7 @@ pub(crate) fn plan() -> Town {
     ] {
         t.line(a, b, sag);
     }
-    for (x, z, s) in [(-10.6, 1.4, 0.9), (-10.7, 0.4, 0.7), (20.4, 8.8, 0.9), (-10.9, 14.0, 0.8)] {
+    for (x, z, s) in [(-10.6, 1.4, 0.9), (-10.7, 0.4, 0.7), (-10.9, 14.0, 0.8)] {
         t.crate_at(x, z, 0.0, s);
     }
     t

@@ -85,6 +85,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/vendors/broker", get(broker_prices))
         .route("/v1/vendors/broker/sell", post(broker_sell))
         .route("/v1/hunts", get(hunt_board))
+        .route("/v1/bestiary", get(bestiary))
         .route("/v1/hunts/:key/accept", post(accept_hunt))
         .route("/v1/hunts/:key/claim", post(claim_hunt))
         .route("/v1/bounties", get(bounty_board))
@@ -525,6 +526,31 @@ async fn hunt_board(State(st): State<ApiState>, headers: HeaderMap) -> Result<Re
         })
         .collect();
     Ok((StatusCode::OK, Json(HuntBoardResponse { data })).into_response())
+}
+
+/// `GET /v1/bestiary`: what the caller has killed, and what killing it taught them (DG-106).
+async fn bestiary(State(st): State<ApiState>, headers: HeaderMap) -> Result<Response, ApiReject> {
+    let player_id = authenticate(&st, &headers)?;
+    let kills = st.db.get_bestiary(player_id).await.map_err(ApiReject::internal)?;
+    let data = kills.into_iter().map(|(creature, killed)| beast(creature, killed)).collect();
+    Ok((StatusCode::OK, Json(BestiaryResponse { data })).into_response())
+}
+
+fn beast(creature: String, killed: i32) -> BeastView {
+    use meld_world::abilities;
+    let answers = abilities::creature_damage_modifiers(&creature);
+    let those = |is: fn(f64) -> bool| answers.iter().filter(|(_, m)| is(*m)).map(|(ty, _)| *ty).collect();
+    BeastView {
+        killed,
+        boss: meld_proto::bosses::sprite_is_loadable(&creature),
+        lives_in: meld_world::biomes_of_creature(&creature).into_iter().map(str::to_string).collect(),
+        hurt_by: those(|m| m > 1.0),
+        shrugs_off: those(|m| m > 0.0 && m < 1.0),
+        immune_to: those(|m| m == 0.0),
+        healed_by: those(|m| m < 0.0),
+        winds_up: abilities::heavy_windup(&creature).map(|a| a.callout_text).unwrap_or_default(),
+        creature,
+    }
 }
 
 /// The caller's hunter rank and banked XP (AD-4). Rank 0 is an unblooded hunter, so it is
@@ -2688,6 +2714,19 @@ mod hunt_direction_tests {
             assert!(line.contains("Underfold") || line.contains("Sunken Garden"), "{}: {line}", def.key);
             assert!(!line.contains("no depth"), "{}: {line}", def.key);
         }
+    }
+
+    /// DG-106: what the page says about a creature is what the fight does.
+    #[test]
+    fn a_beast_says_what_hurts_it_and_how_it_winds_up() {
+        use meld_proto::enums::DamageType::{Earth, Fire, Lightning, Poison, Slash, Water};
+        let ooze = beast("verdant_ooze".into(), 4);
+        assert!(ooze.hurt_by.contains(&Fire) && ooze.shrugs_off.contains(&Earth) && ooze.shrugs_off.contains(&Slash));
+        assert_eq!((ooze.healed_by, ooze.killed, ooze.boss), (vec![Poison], 4, false));
+        assert!(!ooze.winds_up.is_empty() && !ooze.lives_in.is_empty());
+        let boss = beast("ironmaw".into(), 1);
+        assert!(boss.boss && boss.hurt_by.contains(&Water) && boss.winds_up.is_empty());
+        assert_eq!(boss.immune_to, vec![Lightning]);
     }
 
     #[test]

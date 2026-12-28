@@ -183,6 +183,7 @@ already specced — the city is the **front door** to them, not new mechanics.
 | **The Drill Yard** — training ground under the city lanterns | **Training Ground**: build templates, Base Level allocation | GDD §4 | **unbuilt** |
 | **The Vanguard Wall** — names carved by the wound's light | Leaderboards / Vanguard Board (seasonal) | [endgame-seasons.md]; CANON §seasons | **unbuilt** |
 | **The Threshold** — the gate onto the plane; a party rallying-point | Party formation + **the current Lobby** (create/join by code, ready, start) | `lobby.*` messages already exist ([net.rs](../../client/crates/meld-client/src/net.rs)) | **built** (as a screen) |
+| **The Crystal Tower** — the Archivists' library, a shard of lit crystal on a stone foot | What each thing is, and the bestiary | [crystal-tower.md](../behaviors/crystal-tower.md) | **built** (`DG-105`) |
 | **The Commons** — the plaza: fungus-lantern square where everyone lands | **Social**: presence of 100s, proximity chat, emotes, hanging out | *new* (see scale section) | **new** |
 
 The Commons is the only genuinely new thing. Everything else is a room wrapped

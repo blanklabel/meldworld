@@ -153,6 +153,7 @@ Ephemeral concerns are documented in the realtime protocol spec, not here. Hando
 | POST | `/v1/runs/prepare` | **no** | Prepare a run / enqueue matchmaking | [runs-world.md](http-api/runs-world.md) |
 | GET | `/v1/hubs` | **no** | List hubs with unlock state | [runs-world.md](http-api/runs-world.md) |
 | POST | `/v1/hubs/{distance}/rebuild` | **no** | Rebuild an outer hub | [runs-world.md](http-api/runs-world.md) |
+| GET | `/v1/bestiary` | yes | What the caller has killed, and what hurts it | [bestiary.md](http-api/bestiary.md) |
 | GET | `/v1/hunts` | yes | The Hunt Board with the caller's progress | [hunts.md](http-api/hunts.md) |
 | GET | `/v1/bounties` | yes | The Den's generated contracts + hunter rank | [hunts.md](http-api/hunts.md) |
 | POST | `/v1/bounties/{bounty_id}/claim` | yes | Take payment for a felled mark | [hunts.md](http-api/hunts.md) |

@@ -62,6 +62,7 @@ mod goal_hud; // the dive screen's next goal, and the party's levels
 mod delve_coach; // the first delve's coaching, and the question at its stairs
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod counter_panel;
+mod library; // DG-105: the Crystal Tower, where each thing is looked up
 mod yard_panel;
 mod delve_shop; // DG-33: a delve shop floor's vendor
 mod delve_air; // DG-53: dust, embers and each theme's motes
@@ -541,6 +542,7 @@ fn main() {
         .init_resource::<VanguardBoardData>()
         .init_resource::<WorldListData>()
         .init_resource::<HuntBoardData>()
+        .init_resource::<library::BestiaryData>()
         .init_resource::<BountyData>()
         .init_resource::<ShopData>()
         .init_resource::<Notice>()
@@ -2851,6 +2853,9 @@ struct CityUi {
     hunts_open: bool,
     /// True while The Charterhouse is open (SOC-2).
     guild_open: bool,
+    /// True while The Crystal Tower is open (DG-105), and which of its pages.
+    library_open: bool,
+    library_page: usize,
     /// Which side of the Bounty Board is facing you: the posted hunts, or the Den's own
     /// contracts. One district, two boards — the same flip the counter uses for buy/sell.
     bounty_tab: bool,
@@ -2884,13 +2889,19 @@ impl CityUi {
         self.board_open = false;
         self.hunts_open = false;
         self.guild_open = false;
+        self.library_open = false;
         self.bounty_tab = false;
         self.notice.clear();
     }
 
     /// Whether any counter currently owns the screen.
     pub(crate) fn any_counter_open(&self) -> bool {
-        self.shop_open || self.craft_open || self.board_open || self.hunts_open || self.guild_open
+        self.shop_open
+            || self.craft_open
+            || self.board_open
+            || self.hunts_open
+            || self.guild_open
+            || self.library_open
     }
 }
 

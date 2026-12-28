@@ -152,7 +152,7 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
 /// opener, so a creature's rarest ability, which is its rebuke, stays what its own kit says.
 /// Its size is measured (`delve_sim`): a party that plays the bar beats as many packs as before
 /// there were wind-ups, or more, and one that ignores it beats fewer.
-fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
+pub fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
     let (key, callout, ty) = match kind {
         "forest_bloom_stalker" => ("briar_pounce", "Briar Pounce!", Slash),
         "thornback_boar" => ("thorn_charge", "Thorn Charge!", Pierce),
