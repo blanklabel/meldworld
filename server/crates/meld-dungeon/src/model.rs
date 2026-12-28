@@ -651,6 +651,8 @@ pub const TABLE_REACH: usize = 3;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaidTable {
     pub id: Id,
+    /// Where it stands: the row its chests are on, and a cell past either end.
+    pub cells: Vec<(usize, usize)>,
     pub chests: Vec<Id>,
     pub under: Vec<Id>,
 }
@@ -799,9 +801,13 @@ impl DungeonDef {
             found.sort_by_key(|p| (p.x, p.y));
             found.into_iter().map(|p| p.id.clone()).collect()
         };
+        let chests: Vec<Id> = near(|k| matches!(k, ObjectKind::Chest { .. }));
+        let on: Vec<(usize, usize)> = here().filter(|p| chests.contains(&p.id)).map(|p| (p.x, p.y)).collect();
+        let (first, last) = (on.iter().min().copied().unwrap_or((table.x, table.y)), on.iter().max().copied().unwrap_or((table.x, table.y)));
         Some(LaidTable {
             id: table.id.clone(),
-            chests: near(|k| matches!(k, ObjectKind::Chest { .. })),
+            cells: (first.0.saturating_sub(1)..=last.0 + 1).map(|x| (x, first.1)).collect(),
+            chests,
             under: near(|k| matches!(k, ObjectKind::Spawn { .. })),
         })
     }

@@ -194,6 +194,11 @@ impl Banquet {
         }
     }
 
+    /// Whether the table itself stands on `c`, which nobody walks through.
+    pub fn is_table(&self, c: Cell) -> bool {
+        self.table.as_ref().is_some_and(|t| t.cells.contains(&c))
+    }
+
     pub fn is_on_the_table(&self, chest: &str) -> bool {
         self.table.as_ref().is_some_and(|t| t.chests.iter().any(|c| c == chest))
     }

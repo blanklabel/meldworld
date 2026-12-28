@@ -475,6 +475,7 @@ pub(crate) fn raise_walls(
     cam: Query<&Transform, (With<Camera3d>, Without<DelveWall>)>,
     mut walls: Query<(Entity, &mut DelveWall, &mut Transform)>,
     pieces: Query<Entity, With<Stood>>,
+    world: Option<Res<crate::Overworld>>,
 ) {
     if !(scene.active && scene.delve) {
         return;
@@ -503,6 +504,9 @@ pub(crate) fn raise_walls(
         let known = |c: IVec2| inside(c) && fog.sight(c.x as u32, c.y as u32) > 0;
         let solid = |c: IVec2| inside(c) && solid[(c.y * w + c.x) as usize];
         let open = |c: IVec2| known(c) && !solid(c);
+        let things = world.iter().flat_map(|w| w.entities.values());
+        let taken: std::collections::HashSet<IVec2> =
+            things.filter(|t| matches!(t.kind, crate::net::EntityKind::Device | crate::net::EntityKind::Chest)).map(|t| IVec2::new(t.x.floor() as i32, t.y.floor() as i32)).collect();
         for (e, mut wall, _) in &mut walls {
             let want = if hides_floor(cam.translation, wall.cell, TALL, open) { LOW } else { TALL };
             if wall.want != want {
@@ -519,7 +523,7 @@ pub(crate) fn raise_walls(
                 }
                 if let Ok(what) = standing(&kit, wall.cell, side, scene.floor, known, solid) {
                     wall.done[i] = true;
-                    if let Some(what) = what {
+                    if let Some(what) = what.filter(|_| !taken.contains(&(wall.cell + side.0))) {
                         commands.entity(e).with_children(|p| kit.furnish(p, what, side.0, Some(e)));
                     }
                 }

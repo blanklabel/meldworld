@@ -1134,7 +1134,7 @@ impl DungeonInstance {
         }
         // A block blocks where it STANDS, not where it was authored — it is the one thing
         // down here that moves, so the grid cell is only its starting point.
-        if self.block_at(floor, x, y).is_some() {
+        if self.block_at(floor, x, y).is_some() || self.banquet.as_ref().is_some_and(|b| b.floor == floor && b.is_table((x, y))) {
             return false;
         }
         match &cell.object {

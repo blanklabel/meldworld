@@ -5917,16 +5917,11 @@ impl WorldActor {
                         entities.push(dungeon_prop(format!("dcarried-{who}"), o.pos, &format!("device:carried_{}:1", n + 1)));
                     }
                 }
-                let laid: Vec<(usize, usize)> = q.table().iter().flat_map(|t| &t.chests).flat_map(|c| def.placements_of(c)).map(|p| (p.x, p.y)).collect();
-                if let (Some(first), Some(last)) = (laid.iter().min(), laid.iter().max()) {
-                    let taken = q.taken().min(3);
-                    for x in first.0 - 1..=last.0 + 1 {
-                        let end = if x < first.0 { "_w" } else if x > last.0 { "_e" } else { "" };
-                        if known(x, first.1) {
-                            let at = Position::new(x as f64 + 0.5, first.1 as f64 + 0.5);
-                            entities.push(dungeon_prop(format!("dtable-{x}"), at, &format!("device:table{end}:{taken}")));
-                        }
-                    }
+                let cells = q.table().map_or(&[][..], |t| &t.cells);
+                for (i, &(x, y)) in cells.iter().enumerate().filter(|(_, c)| known(c.0, c.1)) {
+                    let end = if i == 0 { "_w" } else if i + 1 == cells.len() { "_e" } else { "" };
+                    let at = Position::new(x as f64 + 0.5, y as f64 + 0.5);
+                    entities.push(dungeon_prop(format!("dtable-{x}"), at, &format!("device:table{end}:{}", q.taken().min(3))));
                 }
             }
             if let Some(grid) = def.grids.get(floor) {

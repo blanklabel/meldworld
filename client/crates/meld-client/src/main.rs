@@ -3703,6 +3703,35 @@ mod tests {
     }
 
     #[test]
+    fn auto_battle_keeps_its_manners_at_slakes_table() {
+        use crate::battle::{mind_manners, Order};
+        let strike = |t: &str| Order { kind: QueuedKind::Attack, target: Some(t.into()) };
+        let mut b = battle();
+        b.combatants[3] = cv("m1", false, 100, 100, &["plate:1:2"]);
+        b.combatants[0] = cv("h1", true, 40, 40, &["served"]);
+        for h in ["h1", "h2"] {
+            b.queued.insert(h.into(), strike("m1"));
+        }
+        mind_manners(&mut b);
+        assert_eq!(b.queued["h1"].target.as_deref(), Some("m2"), "one who has struck him strikes somebody else");
+        assert_eq!(b.queued["h2"].target.as_deref(), Some("m1"));
+        b.combatants.pop();
+        b.queued.insert("h1".into(), strike("m1"));
+        mind_manners(&mut b);
+        assert!(matches!(b.queued["h1"].kind, QueuedKind::Defend), "or guards, with nobody else there");
+
+        let mut b = battle();
+        b.combatants[1] = cv("h2", true, 12, 40, &["held"]);
+        b.combatants[4] = cv("m2", false, 40, 100, &["courses:1:3"]);
+        for h in ["h1", "h2"] {
+            b.queued.insert(h.into(), strike("m1"));
+        }
+        mind_manners(&mut b);
+        assert_eq!(b.queued["h1"].target.as_deref(), Some("m2"), "a guest is sent off first");
+        assert!(matches!(b.queued["h2"].kind, QueuedKind::Defend), "a hero in a chair's grip guards");
+    }
+
+    #[test]
     fn auto_battle_only_orders_what_the_server_would_accept() {
         use meld_proto::skills;
         for class in skills::all_classes() {
@@ -4239,6 +4268,8 @@ impl HarvestPop {
             match self.kind.as_str() {
                 "train" => return format!("Hit by a train  {} HP", self.qty),
                 "live" => return format!("Shock  {} HP", self.qty),
+                "carpet" => return format!("Rolled up  {} HP", self.qty),
+                "guest" => return format!("Turned away  {} HP", self.qty),
                 _ => {}
             }
             let mut kind = self.kind.clone();

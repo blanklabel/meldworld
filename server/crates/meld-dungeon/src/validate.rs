@@ -448,6 +448,11 @@ fn banquets(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
             if g.chests.is_some() {
                 bad("a floor with a table cannot leave chests out".into());
             }
+            let off = |c: &(usize, usize)| c.0 >= g.width || c.1 >= g.height || g.at(c.0, c.1).tile != Tile::Floor;
+            let other = here.iter().any(|(p, _)| t.cells.contains(&(p.x, p.y)) && !t.chests.contains(&p.id));
+            if t.cells.iter().any(off) || other || here.iter().any(|(p, _)| t.chests.contains(&p.id) && !t.cells.contains(&(p.x, p.y))) {
+                bad("the table needs a clear row of floor, with its chests along it".into());
+            }
         }
         let (seatings, seats, dishes) = (all(ObjectKind::Seating).count(), all(ObjectKind::Seat).count(), all(ObjectKind::Dish).count());
         if seats != dishes || seatings > 1 || (seatings == 1) != (seats >= 2) {

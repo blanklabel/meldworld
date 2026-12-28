@@ -965,7 +965,8 @@ impl<'a> Sim<'a> {
             let near = here(|k| matches!(k, ObjectKind::Chest { .. }))
                 .filter(|p| d.is_present(&p.id) && d.chest_openable(&p.id) && !self.leaves_be(&p.id))
                 .filter(|p| self.player.route == Route::Clear || cell_center(p.x, p.y).distance_to(&me) < 14.0)
-                .map(|p| (p.x, p.y))
+                // One on a table is opened from in front of it.
+                .map(|p| (p.x, p.y + usize::from(d.banquet().is_some_and(|q| q.is_on_the_table(&p.id)))))
                 .collect();
             out.push((Aim::Chest, near));
         }
