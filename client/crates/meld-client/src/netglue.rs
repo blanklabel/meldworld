@@ -821,7 +821,6 @@ pub(crate) fn pump_net(
             ServerMsg::CombatantsJoined { combatants } => {
                 for c in combatants {
                     if !battle.combatants.iter().any(|x| x.id == c.id) {
-                        // One more hero of our own, who has run in to help.
                         if !battle.spectating && c.is_player && c.player_id.as_ref() == Some(&session.player_id) {
                             battle.your_ids.push(c.id.clone());
                         }

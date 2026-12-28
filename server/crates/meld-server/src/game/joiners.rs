@@ -691,7 +691,6 @@ mod tests {
         assert_eq!(g.sessions["p0"].party_comp.as_ref().map(Vec::len), Some(2), "and on the next dive");
         assert_eq!(meet(&mut g), 0, "once");
 
-        // They are in this fight to the end of it.
         let id = g.world_of("p0").unwrap().battles[0].battle_id.clone();
         g.world_of_mut("p0").unwrap().handle_battle_end(&id, BattleOutcome::Victory);
         assert!(g.world_of("p0").unwrap().hero_hp["p0"].iter().all(|hp| *hp > 0));
