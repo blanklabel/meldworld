@@ -163,6 +163,8 @@ pub(crate) fn drink_a_salve(
     roster: Res<PartyRoster>,
     bag: Res<RunBackpack>,
     overlay: Res<Overlay>,
+    dungeon: Res<crate::world_render::DungeonSceneRes>,
+    mut coach: ResMut<crate::delve_coach::DelveCoach>,
     tapped: Query<(), (With<SalveBtn>, Added<bevy::ui::Pressed>)>,
     chips: Query<Entity, With<SalveRoot>>,
     mut shown: Local<Option<String>>,
@@ -170,6 +172,10 @@ pub(crate) fn drink_a_salve(
     let who = who_drinks(&roster.heroes, &bag).filter(|_| overlay.kind.is_none());
     if let Some(slot) = who.filter(|_| keys.just_pressed(KeyCode::KeyH) || !tapped.is_empty()) {
         net.0.send(ClientCmd::UseItem { item_kind: SALVE.into(), hero_slot: slot as i32 });
+        // Asking is enough: whatever the server makes of it, nobody is kept standing here.
+        if dungeon.told_to_drink {
+            coach.learn(crate::delve_coach::Lesson::Heal);
+        }
     }
     let says = who.map(|slot| format!("[H] Heal {} ({} left)", roster.heroes[slot].name, salves_held(&bag)));
     if *shown == says && chips.is_empty() == says.is_none() {

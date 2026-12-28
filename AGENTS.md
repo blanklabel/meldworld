@@ -1976,7 +1976,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   `:stair` just west of its stair down. `:<x>,<y>` starts on that square.
 - **`MELD_COACH=1`** with `MELD_AUTOPLAY` shows the first delve's lessons and asks at its
   stairs, as for a new player (`delve_coach.rs`). Autoplay alone has neither. Nobody answers
-  the stair, so the run stops there.
+  the stair, so the run stops there. The two lessons that stop a fight (`guide.rs`, DG-104) never
+  come under autoplay: use `meld-game-hands` on a fresh account to see them.
 - **`MELD_WINDOW_AT=<x>,<y>`** with `MELD_WINDOWED=1` creates the window there, in desktop
   pixels, without taking the keyboard, so a run opens on the screen its watcher wants. Add
   `MELD_OFFSCREEN=1` to keep it under the other windows and still capture.

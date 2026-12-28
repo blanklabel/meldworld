@@ -24535,6 +24535,25 @@ grid = """
         let mut deep = in_a_fight("underfold");
         deep.hold_fight("p1", true);
         assert!(moved(&mut deep), "only where fights are taught");
+
+        let mut w = in_a_fight("sunken_garden");
+        let hero = w.battles[0].player_combatants["p1"][0].clone();
+        let up = |w: &WorldActor| w.battles[0].battle.awaiting_turn(&hero);
+        for _ in 0..600 {
+            if up(&w) {
+                break;
+            }
+            w.tick();
+        }
+        assert!(up(&w), "the hero's turn came round");
+        w.hold_fight("p1", true);
+        let order = serde_json::json!({
+            "battle_id": w.battles[0].battle_id, "action_id": "a1", "actor_combatant_id": hero, "action": "defend",
+        });
+        let raw = RawEnvelope { msg_type: wb::SubmitAction::TYPE.into(), seq: 1, ts: 0, payload: order };
+        let (out, _) = w.handle_submit("p1", raw);
+        assert!(out.iter().any(|o| o.msg_type == wb::ActionResolved::TYPE), "a held fight still takes orders");
+        assert!(!up(&w));
     }
 
     #[test]
