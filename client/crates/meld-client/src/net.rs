@@ -2898,6 +2898,12 @@ impl Inner {
                         radius = deg.parse().unwrap_or(0.0);
                         (EntityKind::Device, Some(format!("train_{body}")), None)
                     }
+                    // What goes about with a body, and how much of it is left in tenths.
+                    Some(s) if s.starts_with("about:") => {
+                        let (what, tenths) = s["about:".len()..].split_once(':').unwrap_or((s, "10"));
+                        radius = tenths.parse().unwrap_or(10.0);
+                        (EntityKind::Device, Some(format!("about_{what}")), None)
+                    }
                     Some(s) if s.starts_with("chest:") => {
                         let t = parse_chest_state(s);
                         opened = t.opened;

@@ -21,6 +21,7 @@ use meld_proto::statuses::{COURSES_TOKEN, FADING, GREEDY, HEAT_TOKEN, HELD, LAMP
 use meld_proto::Id;
 
 mod fade;
+pub mod growth;
 mod forms;
 mod room;
 mod trial;
@@ -379,6 +380,14 @@ pub struct Fighter {
     pub gathers: Option<Gathers>,
     pub signals: Option<Signals>,
     pub boils: Option<Boils>,
+    pub regrows: Option<growth::Regrows>,
+    pub sows: Option<growth::Sows>,
+    hatches: Option<growth::Hatches>,
+    brood_of: Option<usize>,
+    /// The Taken's: its wind-up leaves spores in whoever it lands on.
+    pub spreads: bool,
+    /// Turns it has yet to lose to spores.
+    spored: u32,
     pub waits: Option<Waits>,
     pub holds: Option<Holds>,
     pub dines: Option<Dines>,
@@ -563,6 +572,12 @@ impl Fighter {
             gathers: None,
             signals: None,
             boils: None,
+            regrows: None,
+            sows: None,
+            hatches: None,
+            brood_of: None,
+            spreads: false,
+            spored: 0,
             waits: None,
             holds: None,
             dines: None,
@@ -1128,6 +1143,11 @@ pub struct Battle {
     pending_events: Vec<Event>,
     winder_got_away: bool,
     cogwright_mult: f64,
+    pods_mult: f64,
+    spores_turns: u32,
+    spores_wake: f64,
+    grown: Vec<WireCombatant>,
+    sown: u32,
     /// Times what Slake heals from being struck too often.
     feast_mult: f64,
     pub battle_id: Id,
@@ -1535,6 +1555,11 @@ impl Battle {
             pending_events: Vec::new(),
             winder_got_away: false,
             cogwright_mult: 1.0,
+            pods_mult: 1.0,
+            spores_turns: balance.cradle.spores_turns,
+            spores_wake: balance.cradle.spores_wake,
+            grown: Vec::new(),
+            sown: 0,
             feast_mult: 1.0,
             fighters,
             trial: None,
@@ -2066,6 +2091,8 @@ impl Battle {
             }
         }
 
+        self.grow_back(&mut events);
+
         if let Some(pulse) = self.room_pulse() {
             events.push(pulse);
             self.check_terminal(&mut events);
@@ -2183,6 +2210,7 @@ impl Battle {
                         Some(lamp) => self.signal_strike(i, w.aim, lamp),
                         None => self.resolve_ability(i, w.ability, w.aim, &mut events),
                     };
+                    self.spread_spores(i, w.aim, &mut res);
                     prepend_effects(&mut res, upkeep);
                     events.push(Event::Resolved(self.stamped(res)));
                 } else if !upkeep.is_empty() {
@@ -2280,6 +2308,15 @@ impl Battle {
                     Some(res) => res,
                     None => self.skipped_turn(i, "taken"),
                 };
+                prepend_effects(&mut res, upkeep);
+                self.fighters[i].awaiting = false;
+                events.push(Event::Resolved(self.stamped(res)));
+                self.check_terminal(&mut events);
+                continue;
+            }
+            if self.sways(i) {
+                let upkeep = self.start_of_turn(i);
+                let mut res = if self.fighters[i].alive { self.sway(i) } else { self.upkeep_only(i, Vec::new()) };
                 prepend_effects(&mut res, upkeep);
                 self.fighters[i].awaiting = false;
                 events.push(Event::Resolved(self.stamped(res)));
@@ -2490,7 +2527,11 @@ impl Battle {
         if wakes.is_some() {
             self.active_skill = None;
         }
-        let mut res = if let Some(friend) = wakes {
+        let shakes = self.spores_wake(i, &order).filter(|_| !scrambled);
+        if shakes.is_some() {
+            self.active_skill = None;
+        }
+        let mut res = if let Some(friend) = wakes.or(shakes) {
             let mut res = if is_psyker {
                 self.resolve_psyker(i, None, None, Some(action_id), false)
             } else {
@@ -2499,7 +2540,7 @@ impl Battle {
                 let banked = self.gain_adrenaline(i);
                 self.resolution(i, BattleActionKind::Attack, Some(action_id), banked)
             };
-            res.effects.extend(self.trial_wake(friend));
+            res.effects.extend(if wakes.is_some() { self.trial_wake(friend) } else { self.strike_awake(friend) });
             self.last_damage_type = Some(self.fighters[i].basic_attack_type);
             res
         } else if is_psyker && action == BattleActionKind::Item {
@@ -2808,6 +2849,9 @@ impl Battle {
     ) -> Result<(), Reject> {
         if self.trial_taken(i) && action != BattleActionKind::Flee {
             return Err(Reject::InvalidState("Lost in the song."));
+        }
+        if self.fighters[i].spored > 0 && self.others_can_answer(i) && action != BattleActionKind::Flee {
+            return Err(Reject::InvalidState("Full of spores."));
         }
         if action == BattleActionKind::Attack && target.is_none() {
             return Err(Reject::ValidationError("attack requires target_ids"));
@@ -5567,6 +5611,9 @@ impl Battle {
         if self.fighters[actor_i].gathers.is_some_and(|g| g.machines) {
             return self.wind_turn(actor_i);
         }
+        if let Some(sown) = self.sow(actor_i) {
+            return Some(sown);
+        }
         if let Some(w) = self.fighters[actor_i].waits {
             return self.waiter_turn(actor_i, w);
         }
@@ -7483,6 +7530,7 @@ impl Battle {
         // `Fighter::damage_taken`. Every hit in the game passes through here, so this is
         // the only place that has to count.
         t.damage_taken += hp_loss;
+        let wakes = t.kind != CombatantKind::Player && hp_loss > 0;
         let overkill = hp_loss - t.hp;
         let begins = t.alive && t.fade.is_none() && overkill >= 0;
         if t.alive && !begins {
@@ -7498,6 +7546,9 @@ impl Battle {
         }];
         effects.extend(woken);
         self.trial_note_hurt(target_i, hp_loss);
+        if wakes {
+            self.woken(target_i);
+        }
         if begins {
             effects.extend(self.start_fading(target_i, overkill));
         } else if self.fighters[target_i].spent() {
@@ -7545,6 +7596,7 @@ impl Battle {
         f.hp = 0;
         f.fade = None;
         f.channel = None;
+        f.spored = 0;
         // Or a hero raised later never charges again.
         f.awaiting = false;
         // What the gear tax is charged on (GR-2).

@@ -1990,7 +1990,7 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   nobody, so putting loot on can be tried.
 - **Traps and puzzle pieces are [`contraptions.rs`](client/crates/meld-client/src/contraptions.rs)**,
   cut from the floor's own stone and joined to the nearest wall. `trap:<kind>:hidden` is one only a
-  Shifter is sent (DG-81): run with a Shifter in `MELD_PARTY` to see it, without one to be hit by it. `MELD_PIECES=1` lays every one of them out round the player. `MELD_PIECES=his` lays out the All-Father's own (DG-89), which are alive (`Life`). `MELD_PIECES=hers` lays out Termina's railway with a train going round it (DG-95).
+  Shifter is sent (DG-81): run with a Shifter in `MELD_PARTY` to see it, without one to be hit by it. `MELD_PIECES=1` lays every one of them out round the player. `MELD_PIECES=his` lays out the All-Father's own (DG-89), which are alive (`Life`). `MELD_PIECES=hers` lays out Termina's railway with a train going round it (DG-95). `MELD_PIECES=grown` lays out what is on Nestiph's floor (DG-96, `growths.rs`).
 - **`MELD_RIGGED=1`** makes every delve trap that can rig its room do it (DG-59);
   `MELD_RIGGED=<room>` makes each of them that room. `MELD_ROOM=<room>` with
   `MELD_ARENA=<theme>` holds the battle mockup in it, striking every three seconds;

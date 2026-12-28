@@ -133,7 +133,7 @@ impl Order<'_> {
     }
 
     /// The one enemy it is aimed at.
-    fn aim(&self, psyker: bool) -> Option<&str> {
+    pub(super) fn aim(&self, psyker: bool) -> Option<&str> {
         use meld_proto::skills::{target_of, Target};
         let aims = match self.ability(psyker) {
             Some(key) => target_of(key) == Target::Enemy,
@@ -352,7 +352,7 @@ impl Battle {
             Watch::Pods => {
                 let (pods, able) = (self.opened().map_or(1, |o| o.bodies.len()), self.able().len());
                 let short = pods as f64 / able.clamp(1, pods.max(1)) as f64;
-                let grows = self.tick_count + (tune.pod_ticks as f64 * short) as u64;
+                let grows = self.tick_count + (tune.pod_ticks as f64 * short * self.pods_mult) as u64;
                 if let (Some(pod), Some((o, _))) = (body, self.opened_by(boss)) {
                     o.plates.retain(|(p, _)| *p != pod);
                     o.plates.push((pod, grows));
@@ -454,7 +454,7 @@ impl Battle {
         self.one_of(&from)
     }
 
-    fn one_of(&mut self, from: &[usize]) -> Option<usize> {
+    pub(super) fn one_of(&mut self, from: &[usize]) -> Option<usize> {
         let n = (self.next_rand_unit() * from.len() as f64) as usize;
         from.get(n.min(from.len().saturating_sub(1))).copied()
     }
@@ -510,7 +510,7 @@ impl Battle {
         (0..self.fighters.len()).filter(|i| self.can_answer(*i)).collect()
     }
 
-    fn others_can_answer(&self, i: usize) -> bool {
+    pub(super) fn others_can_answer(&self, i: usize) -> bool {
         self.able().into_iter().any(|o| o != i)
     }
 
@@ -535,6 +535,7 @@ impl Battle {
             && f.alive
             && f.fade.is_none()
             && !f.away
+            && f.spored == 0
             && !["paralyzed", "frenzied", "confused"].iter().any(|s| self.has(i, s))
     }
 
@@ -1437,6 +1438,29 @@ mod tests {
         let (plain, boss, worn) = climbs(None);
         assert!(!worn);
         assert_eq!(climbs(Some(2.0)), (plain * 2, boss, true));
+    }
+
+    #[test]
+    fn her_pods_grow_back_sooner_while_something_raised_is_up() {
+        let b = balance();
+        let back = |mult: Option<f64>| {
+            let mut battle = facing("nestiph", party(3), &b);
+            if let Some(m) = mult {
+                battle.feed_her(m);
+            }
+            battle.tick();
+            cut(&mut battle, "h0", "boss-body-0");
+            let worn = battle.fighters[at(&battle, "boss")].statuses.iter().any(|s| s == "in_bloom");
+            let grown = |b: &Battle| token(b, "boss-body-0", trials::BARE_TOKEN).is_some();
+            (0..400).find(|_| {
+                battle.fighters.iter_mut().for_each(|f| f.gauge = 0.0);
+                battle.tick();
+                grown(&battle)
+            }).map(|n| (n, worn))
+        };
+        let (plain, fed) = (back(None).unwrap(), back(Some(0.5)).unwrap());
+        assert!(!plain.1 && fed.1);
+        assert!(fed.0 < plain.0 * 6 / 10, "{fed:?} against {plain:?}");
     }
 
     #[test]

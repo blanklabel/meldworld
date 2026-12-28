@@ -60,6 +60,9 @@ from the existing bestiary.
 
 ### Nestiph — the Goddess of Unlife & Rebirth
 - **Theme:** myconid zombies, spore mind-control, rebirth as a violent industrial process.
+- **Who she is** (owner, 2026-12-27): a god of rot and of rebirth at once. Most of the mushroom folk
+  worship her for it, since they are what comes up out of rot. It is also why she goes bare most of
+  the time. What serves her should look like new life growing out of something dead.
 - **Biome home:** **The Chitin-Kilns — the "Nestiphian Cradle"** ([lore](../lore/shifting-lands.md)) —
   *already named for her*: fermentation vats dissolving corpses to genetic slurry, the
   Rebirth Tax, the Newly-Hatched. Canonical home, ready-made.

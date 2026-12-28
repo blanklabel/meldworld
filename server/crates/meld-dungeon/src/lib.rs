@@ -29,7 +29,7 @@ pub use model::{
 };
 pub use parse::{parse_condition, parse_str};
 pub use draw::{draw, join, join_aside, possible_depths, steps, DrawRules, CRACK, STRAY};
-pub use validate::{check_time_limits, fastest_walk, validate};
+pub use validate::{bed_round, check_time_limits, fastest_walk, glow_walk, validate};
 
 /// The reference dungeon (also a build-time fixture). Embedded so tests — and
 /// later the `build.rs` codegen — never depend on a filesystem path.
