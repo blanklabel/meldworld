@@ -220,6 +220,17 @@ impl Db {
         )
         .execute(pool)
         .await?;
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS banked_hauls (
+                haul_id   UUID PRIMARY KEY,
+                player_id UUID NOT NULL REFERENCES players(player_id),
+                banked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            "#,
+        )
+        .execute(pool)
+        .await?;
         // Materials withdrawn from the Vault (storage chest), staged to seed the
         // player's *next* run's Backpack (`form_run` drains + clears this at dive
         // time). Same shape as `vault_items` — it's the mirror-image queue.
@@ -2403,23 +2414,43 @@ impl Db {
         match &self.backend {
             Backend::Pg(pool) => {
                 let mut tx = pool.begin().await?;
-                sqlx::query(
-                    "INSERT INTO vaults (player_id, chits) VALUES ($1, $2)
-                     ON CONFLICT (player_id) DO UPDATE SET chits = vaults.chits + $2",
+                bank_stock(&mut tx, player_id, items, chits).await?;
+                tx.commit().await?;
+            }
+            Backend::Mem(m) => m.lock().unwrap().bank_stock(player_id, items, chits),
+        }
+        Ok(())
+    }
+
+    /// Everything one run brought home, all of it or none. A haul already banked is left alone,
+    /// so a save whose answer was lost can be sent again.
+    pub async fn bank_haul(&self, haul: &Haul) -> Result<(), DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let mut tx = pool.begin().await?;
+                let fresh = sqlx::query(
+                    "INSERT INTO banked_hauls (haul_id, player_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
                 )
-                .bind(player_id)
-                .bind(chits)
+                .bind(haul.haul_id)
+                .bind(haul.player_id)
                 .execute(&mut *tx)
-                .await?;
-                for (kind, qty) in items {
+                .await?
+                .rows_affected()
+                    > 0;
+                if !fresh {
+                    return Ok(());
+                }
+                bank_stock(&mut tx, haul.player_id, &haul.items, haul.chits).await?;
+                for g in &haul.gear {
+                    insert_gear_row(&mut tx, haul.player_id, g).await?;
+                }
+                if haul.alchemy_xp > 0 {
                     sqlx::query(
-                        "INSERT INTO vault_items (player_id, item_kind, quantity) VALUES ($1, $2, $3)
-                         ON CONFLICT (player_id, item_kind)
-                         DO UPDATE SET quantity = vault_items.quantity + $3",
+                        "INSERT INTO meld_skills (player_id, skill_kind, xp) VALUES ($1, 'alchemy', $2)
+                         ON CONFLICT (player_id, skill_kind) DO UPDATE SET xp = meld_skills.xp + $2",
                     )
-                    .bind(player_id)
-                    .bind(kind)
-                    .bind(qty)
+                    .bind(haul.player_id)
+                    .bind(haul.alchemy_xp)
                     .execute(&mut *tx)
                     .await?;
                 }
@@ -2427,9 +2458,15 @@ impl Db {
             }
             Backend::Mem(m) => {
                 let mut m = m.lock().unwrap();
-                *m.chits.entry(player_id).or_insert(0) += chits;
-                for (kind, qty) in items {
-                    *m.vault_items.entry((player_id, kind.clone())).or_insert(0) += *qty;
+                if !m.banked_hauls.insert(haul.haul_id) {
+                    return Ok(());
+                }
+                m.bank_stock(haul.player_id, &haul.items, haul.chits);
+                for g in &haul.gear {
+                    m.gear.entry(g.gear_id).or_insert_with(|| mem_gear_row(haul.player_id, g));
+                }
+                if haul.alchemy_xp > 0 {
+                    *m.skills.entry((haul.player_id, "alchemy".into())).or_insert(0) += haul.alchemy_xp;
                 }
             }
         }
@@ -4324,6 +4361,18 @@ fn dress(b: &mut GearBonus, piece: VaultPiece, hero_class: Option<&str>) {
     });
 }
 
+/// What one run brings home, for [`Db::bank_haul`].
+#[derive(Debug, Clone)]
+pub struct Haul {
+    /// Its own, once per run home: what a save sent twice is recognised by.
+    pub haul_id: Uuid,
+    pub player_id: Uuid,
+    pub items: Vec<(String, i32)>,
+    pub chits: i64,
+    pub gear: Vec<LootedGear>,
+    pub alchemy_xp: i64,
+}
+
 /// A red-chest gear item to bank into the Vault on extraction.
 #[derive(Debug, Clone)]
 pub struct LootedGear {
@@ -4458,6 +4507,7 @@ struct Mem {
     chits: HashMap<Uuid, i64>,
     /// vault_items.quantity, keyed by (player_id, item_kind).
     vault_items: HashMap<(Uuid, String), i32>,
+    banked_hauls: HashSet<Uuid>,
     /// pending_backpack.quantity, keyed by (player_id, item_kind).
     pending_backpack: HashMap<(Uuid, String), i32>,
     /// gear, keyed by gear_id.
@@ -4508,6 +4558,13 @@ struct MemBounty {
 }
 
 impl Mem {
+    fn bank_stock(&mut self, player_id: Uuid, items: &[(String, i32)], chits: i64) {
+        *self.chits.entry(player_id).or_insert(0) += chits;
+        for (kind, qty) in items {
+            *self.vault_items.entry((player_id, kind.clone())).or_insert(0) += *qty;
+        }
+    }
+
     fn delve_rows(&self, season: i32, delve: &str, board: DelveBoard) -> Vec<DelveRow> {
         let mut rows: Vec<DelveRow> = self
             .delve_board
@@ -4725,6 +4782,35 @@ pub fn current_season() -> i32 {
 /// The single Postgres write behind every piece the persistent world hands over —
 /// extraction banking and a Hunt Board payout — so the column list cannot drift between
 /// them.
+async fn bank_stock(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    player_id: Uuid,
+    items: &[(String, i32)],
+    chits: i64,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO vaults (player_id, chits) VALUES ($1, $2)
+         ON CONFLICT (player_id) DO UPDATE SET chits = vaults.chits + $2",
+    )
+    .bind(player_id)
+    .bind(chits)
+    .execute(&mut **tx)
+    .await?;
+    for (kind, qty) in items {
+        sqlx::query(
+            "INSERT INTO vault_items (player_id, item_kind, quantity) VALUES ($1, $2, $3)
+             ON CONFLICT (player_id, item_kind)
+             DO UPDATE SET quantity = vault_items.quantity + $3",
+        )
+        .bind(player_id)
+        .bind(kind)
+        .bind(qty)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
 async fn insert_gear_row(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     player_id: Uuid,
