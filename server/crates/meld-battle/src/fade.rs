@@ -515,6 +515,7 @@ mod tests {
             when: None,
             min_level: 1,
             form: None,
+            tell: None,
             effects: vec![AbilityEffect {
                 effect_kind: kind,
                 scaling_base: Some(ScalingBase::MaxHp),
