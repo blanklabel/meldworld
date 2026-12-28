@@ -60,7 +60,7 @@ async fn a_smithwright_and_a_keeper_are_earned_and_then_fieldable() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("pc_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201
@@ -192,7 +192,7 @@ async fn only_the_right_class_may_raise_a_bench() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("cls_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201

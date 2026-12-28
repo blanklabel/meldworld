@@ -74,7 +74,7 @@ async fn death_degrades_equipped_gear_durability() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("dd_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
 
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),

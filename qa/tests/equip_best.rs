@@ -33,7 +33,7 @@ async fn equip_best_dresses_one_hero_and_leaves_the_others_alone() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("eb_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201
@@ -137,7 +137,7 @@ async fn a_class_is_saved_when_it_is_picked_and_only_if_it_is_earned() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("cc_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap();
     let login: Value =
         http.post(format!("{base}/v1/auth/login")).json(&body).send().await.unwrap().json().await.unwrap();

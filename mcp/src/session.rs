@@ -480,7 +480,7 @@ impl Session {
 
         let base = format!("http://{addr}");
         let username = format!("mcp_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-        let me = account::sign_in(&base, &username, "correct-horse-battery").await?;
+        let me = account::sign_in(&base, &username, &uuid::Uuid::new_v4().to_string()).await?;
         let player_id = me.player_id.clone();
 
         // Every class and every party slot. `run.enter_maze` CLAMPS a party to what the

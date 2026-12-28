@@ -854,9 +854,9 @@ pub(crate) struct Individual {
 }
 
 pub(crate) fn individual(id: &str) -> Individual {
-    let n = |salt: u32| individual_roll(id, salt) * 2.0 - 1.0;
-    let (light, warm) = (n(2) * 0.09, n(3) * 0.06);
-    Individual { size: 1.0 + n(1) * 0.07, coat: Vec3::new(1.0 + light + warm, 1.0 + light, 1.0 + light - warm) }
+    let n = |what: &str| individual_roll(id, what) * 2.0 - 1.0;
+    let (light, warm) = (n("light") * 0.09, n("warmth") * 0.06);
+    Individual { size: 1.0 + n("size") * 0.07, coat: Vec3::new(1.0 + light + warm, 1.0 + light, 1.0 + light - warm) }
 }
 
 impl Individual {
@@ -866,9 +866,10 @@ impl Individual {
     }
 }
 
-/// 0 up to 1. FNV alone barely moves its high bits between `mob-1` and `mob-2`.
-fn individual_roll(id: &str, salt: u32) -> f32 {
-    let mut h = id.bytes().fold(2_166_136_261 ^ salt.wrapping_mul(0x9E37_79B9), |h: u32, b| {
+/// 0 up to 1, always the same for one creature and one thing about it. FNV alone barely moves
+/// its high bits between `mob-1` and `mob-2`.
+fn individual_roll(id: &str, what: &str) -> f32 {
+    let mut h = what.bytes().chain(id.bytes()).fold(2_166_136_261, |h: u32, b| {
         (h ^ u32::from(b)).wrapping_mul(16_777_619)
     });
     h = (h ^ (h >> 16)).wrapping_mul(0x85EB_CA6B);
@@ -916,7 +917,7 @@ pub(crate) fn creature_art_key(kind: &str, rank: Rank, id: Option<&str>, install
     };
     let pool = pools.into_iter().find(|p| !p.is_empty())?;
     let pick = match id {
-        Some(id) => pool[(individual_roll(id, 0) * pool.len() as f32) as usize],
+        Some(id) => pool[(individual_roll(id, "look") * pool.len() as f32) as usize],
         None => pool.iter().find(|k| **k == kind).unwrap_or(&pool[0]),
     };
     Some(pick.to_string())

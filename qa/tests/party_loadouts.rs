@@ -36,7 +36,7 @@ async fn loadouts_save_list_and_refuse_what_the_account_cannot_field() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("lo_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap();
     let login: Value = http
         .post(format!("{base}/v1/auth/login"))
@@ -153,7 +153,7 @@ async fn loadouts_save_list_and_refuse_what_the_account_cannot_field() {
 
     // Loadouts are per-account: another player cannot see this one's.
     let other = format!("lo2_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let ob = json!({ "username": other, "password": "correct-horse-battery" });
+    let ob = json!({ "username": other, "password": meld_qa::password() });
     http.post(format!("{base}/v1/auth/register")).json(&ob).send().await.unwrap();
     let ol: Value = http
         .post(format!("{base}/v1/auth/login"))

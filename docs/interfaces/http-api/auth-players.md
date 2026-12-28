@@ -62,7 +62,7 @@ Creates a new player account. The new account starts with `explorer` unlocked (t
 POST /v1/auth/register
 Content-Type: application/json
 
-{"username": "MazeRunner_88", "password": "correct-horse-battery"}
+{"username": "MazeRunner_88", "password": "<8 to 128 characters>"}
 ```
 
 ```json
@@ -120,7 +120,7 @@ Authenticates a player (bcrypt verification of the submitted password against th
 POST /v1/auth/login
 Content-Type: application/json
 
-{"username": "MazeRunner_88", "password": "correct-horse-battery"}
+{"username": "MazeRunner_88", "password": "<8 to 128 characters>"}
 ```
 
 ```json

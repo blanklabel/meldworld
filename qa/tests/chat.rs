@@ -14,8 +14,6 @@ struct Player {
     name: String,
 }
 
-const PASSWORD: &str = "correct-horse-battery";
-
 async fn start_server() -> String {
     let config = meld_server::Config {
         bind_addr: "127.0.0.1:0".to_string(),
@@ -32,14 +30,14 @@ async fn start_server() -> String {
 impl Player {
     async fn register(addr: &str, tag: &str) -> Self {
         let name = format!("{tag}_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-        let body = json!({ "username": name, "password": PASSWORD });
+        let body = json!({ "username": name, "password": meld_qa::password() });
         let made = reqwest::Client::new().post(format!("http://{addr}/v1/auth/register")).json(&body).send().await;
         assert_eq!(made.unwrap().status(), 201);
         Self::login(addr, name).await
     }
 
     async fn login(addr: &str, name: String) -> Self {
-        let body = json!({ "username": name, "password": PASSWORD });
+        let body = json!({ "username": name, "password": meld_qa::password() });
         let v: Value = reqwest::Client::new()
             .post(format!("http://{addr}/v1/auth/login"))
             .json(&body)

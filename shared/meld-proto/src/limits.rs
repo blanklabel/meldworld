@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn password_rules() {
-        assert!(is_valid_password("correct-horse"));
-        assert!(!is_valid_password("short"));
+        assert!(is_valid_password(&"x".repeat(8)));
+        assert!(!is_valid_password(&"x".repeat(7)));
     }
 }

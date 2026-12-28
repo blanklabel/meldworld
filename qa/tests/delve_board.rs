@@ -36,7 +36,7 @@ async fn start_server() -> String {
 /// (player_id, username, session_token) of a fresh account.
 async fn account(http: &reqwest::Client, base: &str) -> (Uuid, String, String) {
     let username = format!("db_{}", &Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     let res = http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap();
     assert_eq!(res.status(), 201);
     let login: Value = http

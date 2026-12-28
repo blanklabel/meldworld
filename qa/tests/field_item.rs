@@ -71,7 +71,7 @@ async fn a_wounded_hero_can_drink_on_the_overworld_and_a_useless_potion_stays_co
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("fi_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201

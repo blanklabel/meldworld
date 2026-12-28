@@ -30,7 +30,7 @@ async fn start_server() -> String {
 
 async fn fresh_player(base: &str, http: &reqwest::Client, prefix: &str) -> String {
     let username = format!("{prefix}{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201

@@ -87,7 +87,7 @@ async fn attempt(party: &'static str, comp: &[&str], budget: Duration) -> Attemp
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("end{}_{}", comp.len(), &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap();
     let login: Value = http
         .post(format!("{base}/v1/auth/login"))

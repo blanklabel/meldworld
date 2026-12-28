@@ -1,6 +1,14 @@
 //! Shared helpers for the headless bot tests.
 
+use std::sync::LazyLock;
+
 use serde_json::Value;
+
+/// The password every bot in this test run signs in with, made up when the run starts.
+pub fn password() -> &'static str {
+    static MADE: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
+    &MADE
+}
 
 /// Where a bot is, and what it should walk at — rebuilt from every `world.snapshot`.
 ///

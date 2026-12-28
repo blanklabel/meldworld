@@ -37,7 +37,7 @@ async fn start_server() -> String {
 async fn login(addr: &str, username: &str) -> (String, String) {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap();
     let v: Value = http
         .post(format!("{base}/v1/auth/login"))

@@ -36,7 +36,7 @@ async fn start_server() -> String {
 /// Register + log in; returns (session token, realtime ticket, player id).
 async fn fresh_player(base: &str, http: &reqwest::Client) -> (String, String, String) {
     let username = format!("hunt_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201

@@ -33,7 +33,7 @@ async fn the_forge_makes_gear_rerolls_affixes_and_charges_for_it() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("fg_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201
@@ -226,7 +226,7 @@ async fn a_smith_takes_only_the_work_the_tier_allows_and_charges_by_depth() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("sm_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201

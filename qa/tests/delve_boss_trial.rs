@@ -39,7 +39,7 @@ impl Bot {
     async fn arrive(addr: &str) -> Self {
         let client = reqwest::Client::new();
         let name = format!("trial_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-        let body = json!({ "username": name, "password": "correct-horse-battery" });
+        let body = json!({ "username": name, "password": meld_qa::password() });
         let post = |path: &str| client.post(format!("http://{addr}/v1/auth/{path}")).json(&body).send();
         assert_eq!(post("register").await.unwrap().status(), 201);
         let login: Value = post("login").await.unwrap().json().await.unwrap();

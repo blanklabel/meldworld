@@ -19,7 +19,7 @@ fn main() {
     let name = format!("smoke{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     net.send(ClientCmd::Connect {
         username: name,
-        password: meld_client::net::GUEST_PASSWORD.to_string(),
+        password: net::guest_password(),
     });
 
     // Optional class (MELD_CLASS=psyker exercises the Psyker Focus system end to

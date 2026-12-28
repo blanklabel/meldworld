@@ -46,7 +46,7 @@ async fn extraction_banks_loot_into_the_vault() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("ex_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
 
     // Register + login → session token + realtime ticket + player id.
     assert_eq!(
