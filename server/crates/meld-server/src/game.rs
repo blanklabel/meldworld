@@ -2005,6 +2005,8 @@ struct BattleSlot {
     /// Drives the post-battle fixups (victory ⇒ `boss_dead`, defeat ⇒ dungeon
     /// cleanup) in `finish_dungeon_battle`. `None` for every overworld battle.
     dungeon: Option<DungeonBattle>,
+    /// Creatures a thief has already had a part off. Each has one to lose.
+    picked: HashSet<String>,
 }
 
 /// One party's standing at the moment a fight opened, kept so the tally can say how it
@@ -3102,6 +3104,13 @@ fn caught_from_behind(perks: &wr::Perks) -> meld_battle::Opening {
 /// for the chest that is opened and the chest a Shifter weighs before it is (`CL-4`), or the
 /// sense would describe a different roll from the one the party gets.
 const DUNGEON_CHEST_RICHNESS: i32 = 6;
+
+fn material_stacks(loot: &meld_world::CreatureLoot) -> Vec<ItemStack> {
+    loot.materials
+        .iter()
+        .map(|(kind, n)| ItemStack { item_id: new_id(), item_kind: kind.to_string(), quantity: *n, insurance: None })
+        .collect()
+}
 
 /// What dungeon chest `chest_id` holds for `pid`: the one roll, both for the chest that is
 /// opened and for the one a Shifter weighs.
@@ -6973,6 +6982,7 @@ impl WorldActor {
             .collect();
         let battle_ref = battle;
         let slot = BattleSlot {
+            picked: HashSet::new(),
             opened: opening_state(&battle_ref, &player_combatants),
             battle: battle_ref,
             battle_id: battle_id.clone(),
@@ -7515,6 +7525,7 @@ impl WorldActor {
         let room = battle_ref.room().map(|r| r.key.to_string());
         let room_ms = battle_ref.room_ms();
         let slot = BattleSlot {
+            picked: HashSet::new(),
             opened: opening_state(&battle_ref, &player_combatants),
             battle: battle_ref,
             battle_id: battle_id.clone(),
@@ -14536,12 +14547,6 @@ impl WorldActor {
                 .unwrap_or_default();
             loot.gear = meld_world::starter_gear(&balance, distance, &classes, seed).or(loot.gear);
         }
-        let loot_item = ItemStack {
-            item_id: new_id(),
-            item_kind: loot.material.to_string(),
-            quantity: loot.material_qty,
-            insurance: None,
-        };
         let gear: Vec<LootGear> = loot
             .gear
             .iter()
@@ -14568,7 +14573,7 @@ impl WorldActor {
                 set_key: g.set_key.clone(),
             })
             .collect();
-        let mut chest_items = vec![loot_item];
+        let mut chest_items = material_stacks(&loot);
         if !loot.potion.is_empty() {
             chest_items.push(ItemStack {
                 item_id: new_id(),
@@ -14757,13 +14762,11 @@ impl WorldActor {
         let mut chits_delta = 0i64;
         if let Some(l) = &reward.rolled {
             chits_delta += l.chits;
-            let item = ItemStack {
-                item_id: new_id(),
-                item_kind: l.material.to_string(),
-                quantity: l.material_qty,
-                insurance: None,
-            };
-            changes.push(wr::BackpackChange { item, delta: "added".to_string(), cause: "chest".to_string() });
+            changes.extend(material_stacks(l).into_iter().map(|item| wr::BackpackChange {
+                item,
+                delta: "added".to_string(),
+                cause: "chest".to_string(),
+            }));
             if !l.potion.is_empty() {
                 let potion = ItemStack {
                     item_id: new_id(),
@@ -16206,10 +16209,19 @@ impl WorldActor {
         let tier = meld_world::Scaling::new(b).tier(dist);
         let chits = b.battle.shifter_steal_chits_per_tier * (tier + 1);
         let roll = roll_unit(self.arena.seed ^ hash_str(thief) ^ hash_str(victim_combatant));
-        let take_material = roll < b.battle.shifter_steal_material_chance;
-        let material = take_material
-            .then(|| meld_world::combat_material_for_biome(dist))
+        let material = self
+            .battle_of_player(thief)
+            .filter(|slot| !slot.picked.contains(victim_combatant))
+            .and_then(|slot| slot.battle.wire_combatants().1.into_iter().find(|c| c.combatant_id == victim_combatant))
+            .and_then(|c| meld_world::stolen_part(b, c.monster_kind.as_deref()?, c.level, roll))
             .map(|m| m.to_string());
+        if material.is_some() {
+            let party = self.party_id_of(thief);
+            if let Some(slot) = self.battles.iter_mut().find(|b| party.is_some_and(|p| b.parties.contains(&p))) {
+                slot.picked.insert(victim_combatant.to_string());
+            }
+        }
+        let b = &self.balance;
         let Some(r) = self.run.run_mut(thief) else {
             return Vec::new();
         };
@@ -16327,6 +16339,24 @@ impl WorldActor {
         let monster_ids = inst.battles[bidx].monster_ids.clone();
         let battle_pos = inst.battles[bidx].pos;
         let delve_pay = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.pay);
+        let place = inst.battles[bidx]
+            .dungeon
+            .as_ref()
+            .and_then(|db| Some(inst.dungeons.get(&db.key)?.def().floor_biome(db.floor)))
+            .map(meld_world::place_material);
+        let mut felled_parts: Vec<String> = match &inst.battles[bidx].dungeon {
+            Some(db) => db
+                .felled
+                .iter()
+                .filter_map(|(kind, _)| inst.balance.creature.get(kind))
+                .map(|c| c.loot_kind.clone())
+                .collect(),
+            None => monster_ids.iter().filter_map(|id| inst.arena.monster_by_id(id)).map(|m| m.loot_kind.clone()).collect(),
+        };
+        // The bodies co-op adds are paid for no more than their XP is.
+        if let Some(paid) = delve_pay.map(|p| p.count.max(1) as usize).filter(|n| *n < felled_parts.len()) {
+            felled_parts = (0..paid).map(|i| felled_parts[i * felled_parts.len() / paid].clone()).collect();
+        }
         let last_stand = outcome == BattleOutcome::Defeat
             && inst.battles[bidx].dungeon.as_ref().is_some_and(|d| inst.is_last_stand(d));
         // Combined XP for the whole encounter (touched creature + its group): each
@@ -16761,8 +16791,8 @@ impl WorldActor {
                     .filter(|r| bp.contains(&r.party_id))
                     .map(|r| (r.player_id.clone(), r.run_level, r.xp))
                     .collect();
-                // Loot each participant: the biome's combat material (banked to
-                // craft), depth-scaled chits, and — deep enough — red-chest gear
+                // Loot each participant: the felled creatures' own parts and the
+                // place's, depth-scaled chits, and red-chest gear
                 // (economy.md S1; meld_world::roll_creature_loot). Seeded per kill
                 // like the Town Portal roll (instance ⊕ player ⊕ clock).
                 let loot_distance = delve_pay.map_or_else(|| battle_pos.distance_floor(), |p| p.distance);
@@ -16794,13 +16824,14 @@ impl WorldActor {
                         inst.arena.seed ^ hash_str(pid) ^ now_ms(),
                         &party_keys(&inst.party_classes, pid),
                     )
+                    .cut_from(
+                        &balance,
+                        place.unwrap_or_else(|| meld_world::combat_material_for_biome(loot_distance)),
+                        &felled_parts,
+                        inst.arena.seed ^ hash_str(pid) ^ now_ms(),
+                    )
                     .at_share(pay_share, inst.arena.seed ^ hash_str(pid) ^ now_ms());
-                    let loot_item = (loot.material_qty > 0).then(|| ItemStack {
-                        item_id: new_id(),
-                        item_kind: loot.material.to_string(),
-                        quantity: loot.material_qty,
-                        insurance: None,
-                    });
+                    let materials = material_stacks(&loot);
                     let potion_item = (!loot.potion.is_empty()).then(|| ItemStack {
                         item_id: new_id(),
                         item_kind: loot.potion.to_string(),
@@ -16854,7 +16885,7 @@ impl WorldActor {
                     // Record loot in the run so extraction can bank it.
                     let mut run_gear_snapshot = None;
                     if let Some(r) = inst.run.runs.iter_mut().find(|r| &r.player_id == pid) {
-                        r.backpack.extend(loot_item.iter().chain(&potion_item).chain(&hoard).cloned());
+                        r.backpack.extend(materials.iter().chain(&potion_item).chain(&hoard).cloned());
                         r.chits += loot.chits;
                         r.looted_gear.extend(gear_drops.iter().cloned());
                         if !gear_drops.is_empty() {
@@ -16896,11 +16927,7 @@ impl WorldActor {
                             base_xp: base,
                             bonuses,
                         }],
-                        loot: [loot_item.clone(), potion_item.clone()]
-                            .into_iter()
-                            .flatten()
-                            .chain(hoard.iter().cloned())
-                            .collect(),
+                        loot: materials.iter().chain(&potion_item).chain(&hoard).cloned().collect(),
                         chits_found: loot.chits,
                         gear_drops: gear_drops.clone(),
                         class_emblem_drops: vec![],
@@ -16911,9 +16938,10 @@ impl WorldActor {
                     out.push(out_msg(
                         pid,
                         &wr::BackpackUpdate {
-                            changes: [loot_item.map(|i| (i, "battle_loot")), potion_item.map(|p| (p, "potion_drop"))]
+                            changes: materials
                                 .into_iter()
-                                .flatten()
+                                .map(|i| (i, "battle_loot"))
+                                .chain(potion_item.map(|p| (p, "potion_drop")))
                                 .chain(hoard.into_iter().map(|i| (i, "battle_loot")))
                                 .map(|(item, cause)| wr::BackpackChange {
                                     item,
@@ -22141,6 +22169,65 @@ mod delve_tests {
         let (_, effects) = w.handle_battle_end(&id, BattleOutcome::Victory);
         let felled = |e: &&WorldEffect| matches!(e, WorldEffect::Hunt { fact: HuntFact::Felled { .. }, .. });
         assert_eq!(effects.iter().filter(felled).count(), 1, "the body counted as a kill");
+    }
+
+    /// DG-103: what a won delve fight pays is cut from who fell and the floor they fell on.
+    #[test]
+    fn a_delve_fight_pays_in_its_creatures_parts_and_its_floors_material() {
+        let (mut w, key) = descend_into("underfold");
+        let def = w.dungeons[&key].def().clone();
+        for depth in 0..4 {
+            let floor = depth_floor(&w, key, depth);
+            let place = meld_world::place_material(def.floor_biome(floor));
+            let packs = def.placements.iter().filter(|p| {
+                p.floor == floor && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. }))
+            });
+            let mut left_a_part = false;
+            for pack in packs {
+                walk_up_to(&mut w, key, floor, pack.x, pack.y);
+                let Some(slot) = w.battles.first() else { continue };
+                let id = slot.battle_id.clone();
+                let felled = &slot.dungeon.as_ref().unwrap().felled;
+                let parts: HashSet<String> =
+                    felled.iter().map(|(kind, _)| w.balance.creature[kind].loot_kind.clone()).collect();
+                let had = w.run.run_mut("p1").unwrap().backpack.len();
+                w.handle_battle_end(&id, BattleOutcome::Victory);
+                for i in &w.run.run_mut("p1").unwrap().backpack[had..] {
+                    let kind = i.item_kind.as_str();
+                    if meld_proto::materials::is_material(kind) {
+                        assert!(parts.contains(kind) || kind == place, "depth {depth} paid {kind} for {parts:?}");
+                        left_a_part |= parts.contains(kind);
+                    }
+                }
+            }
+            assert!(left_a_part, "nothing at depth {depth} left a part of itself");
+        }
+    }
+
+    #[test]
+    fn a_thief_has_one_part_to_take_off_each_creature() {
+        let (mut w, key) = descend_into("sunken_garden");
+        let (x, y) = pack_on(&w, key, 1);
+        walk_up_to(&mut w, key, 1, x, y);
+        let foe = w.battles[0].battle.wire_combatants().1.remove(0);
+        let part = w.balance.creature[foe.monster_kind.as_deref().unwrap()].loot_kind.clone();
+        let parts = |w: &WorldActor| {
+            let bag = &w.run.runs[0].backpack;
+            bag.iter().filter(|i| i.item_kind == part).map(|i| i.quantity).sum::<i32>()
+        };
+        let mut taken = 0;
+        for seed in 0..60 {
+            w.arena.seed = seed;
+            w.battles[0].picked.clear();
+            let had = parts(&w);
+            for _ in 0..3 {
+                w.apply_pilfer("p1", &foe.combatant_id);
+            }
+            assert!(parts(&w) - had <= 1, "it gave up {}", parts(&w) - had);
+            taken += parts(&w) - had;
+        }
+        assert!(taken > 0, "nothing was ever stolen");
+        assert!(w.run.runs[0].backpack.iter().all(|i| i.item_kind == part || !meld_proto::materials::is_material(&i.item_kind)));
     }
 
     /// CL-4: what a boss is weak to comes off the same profile its fighter is built with.

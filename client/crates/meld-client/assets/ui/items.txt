@@ -50,6 +50,16 @@ midwife_cap
 velvet_strand
 rose_thorn
 gilded_collar
+boar_tusk
+spore_pod
+ooze_core
+wyrm_scale
+shade_essence
+golem_core
+frost_pelt
+glacier_tooth
+frog_totem
+venom_sac
 sword
 dagger
 spear

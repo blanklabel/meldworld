@@ -37,7 +37,7 @@ use std::sync::Arc;
 use meld_balance::Balance;
 use meld_dungeon_content::{ChestItem, ChestLoot, DungeonDef, Id, ObjectKind, StairDir, Tile, CRACK, STRAY};
 use meld_proto::common::Position;
-use meld_world::{roll_party_loot, CreatureLoot};
+use meld_world::{place_material, roll_party_loot, CreatureLoot};
 
 /// A unique id for a live dungeon subinstance. Minted by the driver (DG-3b) — the
 /// engine never generates one, so many fresh copies of the same dungeon coexist
@@ -2238,7 +2238,11 @@ impl DungeonInstance {
         };
         let floor = self.def.placements.iter().find(|p| p.id == chest_id)?.floor;
         let effective_distance = self.effective_distance(floor);
-        let roll = || roll_party_loot(balance, effective_distance, richness, loot_mult, seed, party);
+        let place = place_material(self.def.floor_biome(floor));
+        let roll = || {
+            roll_party_loot(balance, effective_distance, richness, loot_mult, seed, party)
+                .cut_from::<&str>(balance, place, &[], seed)
+        };
         let (rolled, authored) = match loot {
             ChestLoot::Rolled => (Some(roll()), Vec::new()),
             ChestLoot::Authored(items) => (None, items.clone()),
@@ -3064,6 +3068,46 @@ grid = """
         assert!(r.rolled.is_some(), "hybrid rolls too");
         assert_eq!(r.authored.len(), 1);
         assert_eq!(r.authored[0].gear.as_deref(), Some("sunspine_relic"));
+    }
+
+    #[test]
+    fn a_delve_chest_pays_its_own_floors_material() {
+        let def = meld_dungeon_content::by_name("underfold").unwrap();
+        let (d, bal) = (DungeonInstance::new(1, def, 400, 25), balance());
+        let mut floors = HashSet::new();
+        for p in &def.placements {
+            for loot in (0..40).filter_map(|s| d.resolve_chest(&p.id, &bal, 6, 1.0, s)?.rolled) {
+                for (kind, _) in loot.materials {
+                    assert_eq!(kind, place_material(def.floor_biome(p.floor)), "floor {}", p.floor);
+                    floors.insert(def.floor_biome(p.floor));
+                }
+            }
+        }
+        assert!(floors.len() > 6, "{floors:?}");
+    }
+
+    /// DG-103: every monster part a recipe asks for is dropped on some floor of the first
+    /// release's delves, by its ordinary creatures or by the floor itself.
+    #[test]
+    fn every_trophy_recipe_can_be_made_from_ordinary_delve_fights() {
+        use meld_proto::materials::{is_class, MaterialClass};
+        let bal = balance();
+        let biomes: HashSet<&str> = ["sunken_garden", "underfold"]
+            .iter()
+            .filter_map(|d| meld_dungeon_content::by_name(d))
+            .flat_map(|d| (0..d.grids.len()).map(|f| d.floor_biome(f)))
+            .collect();
+        let parts: HashSet<&str> = biomes
+            .iter()
+            .flat_map(|b| meld_world::creatures_for_biome(b))
+            .map(|kind| bal.creature[*kind].loot_kind.as_str())
+            .chain(biomes.iter().map(|b| place_material(b)))
+            .collect();
+        for r in meld_proto::consumables::RECIPES {
+            for (kind, _) in r.inputs.iter().filter(|(k, _)| is_class(k, MaterialClass::Trophy)) {
+                assert!(parts.contains(kind), "{} needs {kind}, which no delve drops", r.key);
+            }
+        }
     }
 
     #[test]

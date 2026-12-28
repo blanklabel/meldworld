@@ -402,6 +402,74 @@ def collar(p):
     p.ball(12, 20, 2.8, 2.8, (208, 70, 92))
 
 
+def tusk(p):
+    p.poly([(3, 19), (9, 15), (14, 9), (17, 2), (21, 4), (20, 12), (15, 19), (8, 23)], BONE)
+    p.poly([(2, 18), (8, 14), (11, 21), (6, 23)], (120, 70, 66))
+
+
+def pod(p):
+    p.line(12, 22, 12, 17, 2, LEAF)
+    p.ball(12, 11, 7, 8.5, (176, 140, 84))
+    for x in (9, 12, 15):
+        p.line(x, 5 if x == 12 else 7, x, 18 if x == 12 else 16, 1, ramp((176, 140, 84))[1])
+    p.poly([(8, 5), (12, 1), (16, 5), (12, 7)], (150, 196, 92))
+
+
+def core(shell, heart):
+    def d(p):
+        p.ball(12, 12, 10, 9, shell)
+        p.ball(12, 13, 4.5, 4.5, heart)
+    return d
+
+
+def scale(c):
+    def d(p):
+        p.poly([(12, 1), (20, 6), (20, 13), (12, 23), (4, 13), (4, 6)], c)
+        p.poly([(12, 5), (17, 8), (17, 12), (12, 19), (7, 12), (7, 8)], ramp(c)[1])
+        p.poly([(12, 6), (16, 9), (12, 17), (8, 9)], c)
+        p.line(12, 2, 12, 21, 1.2, ramp(c)[4])
+    return d
+
+
+def wisp(p):
+    c = (112, 92, 168)
+    p.poly([(12, 1), (18, 8), (20, 15), (17, 22), (14, 18), (12, 23), (10, 18), (7, 22), (4, 15), (6, 8)], c)
+    for x in (9, 14):
+        p.ball(x + 0.5, 11.5, 1.6, 2.2, (238, 232, 250), False)
+
+
+def stone(p):
+    p.poly([(5, 6), (12, 2), (19, 6), (22, 14), (17, 21), (8, 22), (2, 14)], (116, 104, 112))
+    p.ball(12, 12, 4.5, 4.5, (246, 140, 56))
+    for a, b, c, e in [(12, 8, 11, 3), (16, 13, 21, 15), (9, 15, 6, 20)]:
+        p.line(a, b, c, e, 1.4, (246, 140, 56))
+
+
+def tooth(p):
+    c = (178, 220, 236)
+    p.poly([(4, 3), (20, 3), (19, 10), (15, 16), (12, 23), (9, 16), (5, 10)], c)
+    p.line(9, 5, 11, 15, 1.4, ramp(c)[4])
+    p.poly([(3, 2), (21, 2), (20, 6), (4, 6)], (98, 118, 150))
+
+
+def totem(p):
+    c = (128, 92, 56)
+    p.poly([(7, 11), (17, 11), (18, 22), (6, 22)], c)
+    p.ball(12, 9, 8, 5, (108, 152, 74))
+    for x in (7, 17):
+        p.ball(x, 4.5, 2.6, 2.6, (108, 152, 74), False)
+        p.ball(x, 4.5, 1.2, 1.2, (246, 216, 96), False)
+    p.line(6, 11, 18, 11, 1.2, ramp((108, 152, 74))[0])
+    p.line(8, 17, 16, 17, 1.4, (214, 92, 60))
+
+
+def sac(p):
+    c = (150, 92, 176)
+    p.poly([(9, 1), (15, 1), (14, 8), (10, 8)], (206, 132, 140))
+    p.ball(12, 15, 8.5, 7.5, c)
+    p.ball(12, 17, 5.5, 4, (164, 214, 78), False)
+
+
 def stave(p):
     p.line(4, 19, 18, 4, 4, (176, 112, 60))
     p.line(7, 21, 21, 7, 4, (156, 96, 54))
@@ -926,6 +994,9 @@ ITEMS = {
     "rook_quill": quill((58, 56, 82)), "sentry_cog": cog, "coupler_fang": fang((176, 184, 200)), "arc_residue": spark((120, 224, 240)),
     "grub_fat": drop((232, 214, 160)), "bloat_sac": drop((170, 122, 140)), "midwife_cap": cap((176, 72, 92)),
     "velvet_strand": strand((150, 62, 124)), "rose_thorn": thorn((86, 116, 62)), "gilded_collar": collar,
+    "boar_tusk": tusk, "spore_pod": pod, "ooze_core": core((112, 176, 92), (222, 236, 128)), "wyrm_scale": scale((204, 150, 74)),
+    "shade_essence": wisp, "golem_core": stone, "frost_pelt": pelt((164, 190, 214)), "glacier_tooth": tooth, "frog_totem": totem,
+    "venom_sac": sac,
     "sword": sword, "dagger": dagger, "spear": spear, "thrown_spear": dart, "staff": staff, "globe": globe, "gauntlet": gauntlet,
     "parry_blade": parry, "bow": bow, "whip": whip, "sling": sling, "hammer": hammer, "shield": shield,
     "main_hand": sword, "off_hand": shield, "head": helm, "chest": plate, "robe": robe, "legs": boots, "accessory": ringpic,

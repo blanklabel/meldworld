@@ -3712,8 +3712,8 @@ than adapted: a cell's neighbour is not ahead of it and behind it, it is all aro
   unit. Biome→node ids in `resources_for_biome`; stats under `[resource.<kind>]`.
 - **Materials are one registry** ([`meld_proto::materials`](shared/meld-proto/src/materials.rs)):
   every material key with a **class** — `reagent`/`ore` (harvest nodes), **`refined`**
-  (smelted stock) and **`trophy`** (the combat drop a felled creature banks,
-  `combat_material_for_biome`) — plus a tier per biome band. The class is what recipes
+  (smelted stock) and **`trophy`** (the part a felled creature leaves,
+  `[creature.*] loot_kind`, and the place's own, `place_material`) — plus a tier per biome band. The class is what recipes
   and the Forge gate on: Alchemy's **trophy line** takes monster parts; the **smelt
   line** turns 2 raw ore into 1 `refined` (Forging, gated by band); the Forge builds
   from *refined* stock plus an optional *trophy* **catalyst** (a tier past the smith's
