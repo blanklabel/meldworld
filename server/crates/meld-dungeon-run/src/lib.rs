@@ -27,6 +27,7 @@
 
 pub mod cradle;
 pub mod banquet;
+pub mod echoes;
 pub mod gathering;
 pub mod railway;
 
@@ -353,6 +354,8 @@ pub struct DungeonInstance {
     crack_open: bool,
     /// The All-Father's floor, where there is one.
     alive: Option<gathering::Gathering>,
+    /// Ometus's floor, where there is one.
+    echoes: Option<echoes::Echoes>,
     /// Termina's floor, where there is one.
     railway: Option<railway::Railway>,
     /// Nestiph's floor, where there is one.
@@ -436,6 +439,7 @@ impl DungeonInstance {
             road_home: road_home(&def),
             crack_open: false,
             alive: gathering::Gathering::of(&def),
+            echoes: echoes::Echoes::of(&def),
             railway: railway::Railway::of(&def),
             cradle: cradle::Cradle::of(&def),
             banquet: banquet::Banquet::of(&def),
@@ -1144,6 +1148,9 @@ impl DungeonInstance {
         if self.block_at(floor, x, y).is_some() || self.banquet.as_ref().is_some_and(|b| b.floor == floor && b.is_table((x, y))) {
             return false;
         }
+        if self.echoes_on(floor).is_some_and(|e| e.shut((x, y))) {
+            return false;
+        }
         match &cell.object {
             None => true,
             Some(id) => match self.def.objects.get(id) {
@@ -1699,7 +1706,7 @@ impl DungeonInstance {
             return true;
         }
         let cell = grid.at(x, y);
-        if cell.tile != Tile::Floor {
+        if cell.tile != Tile::Floor || self.echoes_on(floor).is_some_and(|e| e.sealed((x, y))) {
             return true;
         }
         cell.object
@@ -1743,6 +1750,39 @@ impl DungeonInstance {
             .collect();
         let his_end = self.def.bosses_on(g.floor).all(|b| self.active.contains(b));
         g.step(now, dt, cfg, &people, his_end, &mut self.blocks)
+    }
+
+    /// Ometus's floor of this dungeon, if it has one.
+    pub fn echoes(&self) -> Option<&echoes::Echoes> {
+        self.echoes.as_ref()
+    }
+
+    pub fn echoes_mut(&mut self) -> Option<&mut echoes::Echoes> {
+        self.echoes.as_mut()
+    }
+
+    fn echoes_on(&self, floor: usize) -> Option<&echoes::Echoes> {
+        self.echoes.as_ref().filter(|e| e.floor == floor)
+    }
+
+    /// One tick of Ometus's floor. Nothing `frozen`, a pack in a fight, is touched.
+    pub fn step_echoes(&mut self, now: u64, cfg: &echoes::Pace, free: &HashSet<String>, frozen: &HashSet<Id>) -> Vec<echoes::Mishap> {
+        let Some(e) = &mut self.echoes else { return Vec::new() };
+        let mut people: Vec<gathering::Near<'_>> = self
+            .occupants
+            .iter()
+            .filter(|(_, o)| o.floor == e.floor)
+            .map(|(p, o)| gathering::Near { player: p, pos: o.pos, free: free.contains(p) })
+            .collect();
+        people.sort_by(|a, b| a.player.cmp(b.player));
+        let mut packs: Vec<(Id, Position)> = self
+            .packs
+            .iter()
+            .filter(|(id, b)| b.floor == e.floor && !self.active.contains(*id) && !frozen.contains(*id))
+            .map(|(id, b)| (id.clone(), b.pos))
+            .collect();
+        packs.sort_by(|a, b| a.0.cmp(&b.0));
+        e.step(now, cfg, &people, &packs)
     }
 
     /// Termina's floor of this dungeon, if it has one.

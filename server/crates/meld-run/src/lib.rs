@@ -1070,6 +1070,12 @@ pub fn enemy_fighters(
             let (g, r, c, q) = (&balance.gathering, &balance.railway, &balance.cradle, &balance.banquet);
             match m.monster_kind.as_str() {
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
+                "grey_echo" => f.repays = Some(balance.echoes.echo_repays),
+                "late_one" => {
+                    let e = &balance.echoes;
+                    f.late = Some(meld_battle::Late { hit: e.late_hit, guarded: e.late_guarded, turns: e.late_turns });
+                }
+                "undone" => f.undoes = Some(balance.echoes.undoes_below),
                 "shepherd" => f.gathers = Some(meld_battle::Gathers { every: g.shepherd_every_turns, at: g.shepherd_raises_at, wait: 0, machines: false }),
                 "signalman" => f.signals = Some(meld_battle::Signals { hit: r.signalman_hit, guarded: r.signalman_guarded }),
                 "winder" => f.gathers = Some(meld_battle::Gathers { every: r.winder_every_turns, at: r.winder_raises_at, wait: 0, machines: true }),

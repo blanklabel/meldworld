@@ -361,6 +361,17 @@ pub enum ObjectKind {
     Drip,
     /// One of the two slimes that can be shoved together.
     Lump { red: bool },
+    /// One of the two plates that open a [`ObjectKind::Seal`] when both are stood on at once
+    /// (DG-100). The ghost of whoever walked over it counts.
+    Twin { ring: u8 },
+    /// One square of the wall between two rings, there until its twins open it for good.
+    Seal { ring: u8 },
+    /// A stone that hangs over its square, falls on it, lies there and goes back up.
+    Stone,
+    /// Makes the floor's [`ObjectKind::Span`] whole while somebody stands at it, and a little after.
+    Bell,
+    /// One square of a broken bridge.
+    Span,
     /// Throws one of the railway's sets of points, and throws it back (DG-95).
     Points,
     /// Where the railway stops. A train sent here goes through it, and that is what activates it.
@@ -789,6 +800,11 @@ impl DungeonDef {
         self.placements
             .iter()
             .filter(move |p| p.floor == floor && matches!(self.objects.get(&p.id), Some(ObjectKind::Trap { .. })))
+    }
+
+    /// The two plates that open the seals of `ring` on `floor`.
+    pub fn twins_of(&self, floor: usize, ring: u8) -> impl Iterator<Item = &Placement> + '_ {
+        self.placements.iter().filter(move |p| p.floor == floor && self.objects.get(&p.id) == Some(&ObjectKind::Twin { ring }))
     }
 
     /// What has to be worked for `id`, a buffer, a signal box or a heart, to go: every set of

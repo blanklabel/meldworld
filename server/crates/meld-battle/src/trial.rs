@@ -64,8 +64,8 @@ struct Open {
     last_knock: Option<(u64, Option<usize>)>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Kind {
     Blow,
     Guard,
     Neither,
@@ -112,7 +112,7 @@ impl Order<'_> {
         }
     }
 
-    fn kind(&self, psyker: bool) -> Kind {
+    pub(super) fn kind(&self, psyker: bool) -> Kind {
         let holds = psyker && self.ability(true).is_none() && self.action == BattleActionKind::Skill;
         if self.action == BattleActionKind::Defend {
             Kind::Guard
@@ -221,7 +221,8 @@ impl Battle {
 
     /// 1.0 in a fight without trials.
     pub(super) fn trial_damage_mult(&self, i: usize) -> f64 {
-        let Some(t) = self.trial.as_ref().filter(|t| !t.paying) else { return 1.0 };
+        let known = self.known_mult(i);
+        let Some(t) = self.trial.as_ref().filter(|t| !t.paying) else { return known };
         let rage = 1.0 + t.tune.rage_growth * self.rage_steps() as f64;
         // The first miss only costs itself.
         let held = f64::from(t.grudge.saturating_sub(1));
@@ -244,7 +245,7 @@ impl Battle {
         } else {
             1.0
         };
-        mult * rage
+        mult * rage * known
     }
 
     /// A Focus held on something else grinds a body down unasked.
@@ -317,6 +318,7 @@ impl Battle {
         if self.fighters[i].kind != CombatantKind::Player {
             return;
         }
+        self.note_again(i, order.as_ref(), res);
         let guards = order.as_ref().is_some_and(|o| o.action == BattleActionKind::Defend);
         let Some(t) = self.trial.as_mut() else { return };
         let boss = t.boss;
@@ -632,6 +634,7 @@ impl Battle {
         } else {
             Vec::new()
         };
+        let seen = if row.watch == Watch::Echo { self.take_foreseen(&able) } else { HashMap::new() };
         let mut open = Open {
             row,
             began_at: now,
@@ -644,7 +647,7 @@ impl Battle {
             roads,
             got_home: 0,
             fed_at: now,
-            last: HashMap::new(),
+            last: seen,
             heroes: able.len(),
             need: match row.watch {
                 Watch::Brace => (f64::from(self.fighters[boss].max_hp) * tune.brace_hp_share).max(1.0),
@@ -1012,6 +1015,11 @@ impl Battle {
         let effects = self.apply_damage_reaching(hero, raw, false);
         self.trial.iter_mut().for_each(|t| t.paying = false);
         effects
+    }
+
+    /// Whether an open `Echo` has just seen hero `i` strike.
+    pub(super) fn echo_minds(&self, i: usize) -> bool {
+        self.opened().is_some_and(|o| o.row.watch == Watch::Echo && o.last.get(&i) == Some(&Kind::Blow))
     }
 
     /// Bodies die with the boss, or the fight would outlive it.

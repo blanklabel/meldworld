@@ -344,6 +344,20 @@ CANON D28.
   - Measured (hunter, psyker, resonant, Phoenix Guard, tier-4 gear, level 109, 30 runs each): 24 of 30 finish the floor when they know its rules and his moves, 14 of 30 when they know only the floor's, 10 of 30 when they know neither. A Waiter's fight then costs 7% of the party's health instead of 134%, a Chair's 6% instead of 17%, a Guest's 9% instead of 24%. `health_percent = 75` on the floor eases Slake as well as his packs.
 - **To look at it:** `MELD_DELVE=underfold MELD_DELVE_FLOOR=d11` (to `d14`), with `:boss` to start beside the boss, `MELD_BATTLE=1 MELD_WORDS=<boss>[2-4]` for its moves, and `MELD_SCREEN=ending` for the ending.
 
+### Ometus's floor
+
+DG-100, [`proposals/ometus-floor.md`](../proposals/ometus-floor.md). Whatever is done here happens again. Numbers are in `[echoes]`; the floor is `meld_dungeon_run::echoes`, the creatures `meld_battle::again`, and the server decides all of it.
+
+- **Ghosts.** Each player on the floor has one, on the wire as `dshade-<player>` (`shade:<class>`). It walks the path they walked `shade_ticks` behind them, stands where they stood for at most `shade_waits`, and never comes within `shade_gap` steps of its own path to them. A party that is not fighting and touches any ghost loses `shade_hit` of its HP, and that ghost starts again. A pack it walks through loses `shade_pack_loses`, not more often than `shade_again_ticks` and never below `pack_left`.
+- **Gates.** `seal` squares stand until both `twin` plates of their ring are stood on at once, by anyone or anyone's ghost. They then stay open. The content gate refuses a ring whose plates cannot both be reached before it opens.
+- **Stones.** Each `stone` hangs, shivers for `stone_shiver_ticks`, falls, lies as a wall for `stone_lie_ticks` and rises. Neighbours fall in turn. One that lands on a party costs `stone_hit` and throws it clear; it also hurts packs.
+- **The bridge.** `span` squares hold for `span_ticks` after anyone, or a ghost, leaves a `bell`. Anyone on it when it breaks loses `span_hit` and stands at the nearer bell. The content gate needs a bell on each side, and refuses anything past it but a chest.
+- **The Echo** wears the class of one of the heroes, on the map and in the fight. A hero whose second blow running lands on it takes `echo_repays` of its max HP. A Psyker's Focus ticks do not count. `again` on a hero says its next blow would.
+- **The Late One** swings for nothing. `late_turns` of its own turns later the blow lands for `late_hit`, or `late_guarded` on a hero who is guarding, which also leaves the Late One staggered. It lands whatever has become of the one who swung it. `late:<left>/12` on the hero counts it down.
+- **The Undone** is whole again the first time it falls below `undoes_below`, even from a blow that would have killed it. It wears `undoes` until then.
+- **What he has seen.** Each fight on the floor adds up what the heroes did: blows, guards and the rest. In his fight the first of his moments counts the commonest as every hero's last turn, and all fight long it is worth `foreseen_less` less on him: blows do less to him, or a guard keeps less off (`foreseen` on him). Winning a fight with no more than `clean_repeats` of its turns repeated clears the count.
+- **Measured** (tier-10 gear, starting on this floor at level 111 nearly unhurt, one player with four kinds of party, 40 runs each): 8 of 40 finish it when they know its rule and 3 of 40 when they do not. A fight then leaves 88% of the party's health instead of 65%. With a Psyker 5 of 10 finish, with each of the other three parties 1 of 10. `delve_sim`'s `heeds` is the player who knows.
+
 ### The Gathering: the floor behind the crack
 
 CANON D29.

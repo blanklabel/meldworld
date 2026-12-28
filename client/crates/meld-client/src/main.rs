@@ -107,6 +107,7 @@ mod trapped_room;
 mod settle; // how solid things stand on a hillside
 mod trees; // the trees of Last City, in the same grain as its buildings
 mod contraptions;
+mod echo_fx;
 mod props;
 mod wild_trees; // and those of the Shifting Lands, light enough for a forest
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
@@ -417,7 +418,7 @@ fn main() {
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
         .add_plugins((offscreen::Offscreen, world_view::plugin))
-        .add_plugins((hands::Hands, contraptions::plugin, props::plugin))
+        .add_plugins((hands::Hands, contraptions::plugin, echo_fx::plugin, props::plugin))
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
         // every click meant for a button on another layer. With markers on, only what is
@@ -4266,6 +4267,9 @@ impl HarvestPop {
     pub fn label(&self) -> String {
         if self.is_harm() {
             match self.kind.as_str() {
+                "shade" => return format!("Your own ghost  {} HP", self.qty),
+                "stone" => return format!("Hit by a stone  {} HP", self.qty),
+                "span" => return format!("The bridge broke  {} HP", self.qty),
                 "train" => return format!("Hit by a train  {} HP", self.qty),
                 "live" => return format!("Shock  {} HP", self.qty),
                 "carpet" => return format!("Rolled up  {} HP", self.qty),
@@ -4344,6 +4348,8 @@ mod harvest_pop_tests {
 
         pops.stung("pit", 7);
         assert_eq!(pops.items[2].label(), "Pit trap  -7 HP");
+        pops.stung("shade", 9);
+        assert_eq!(pops.items[3].label(), "Your own ghost  -9 HP");
     }
 
     /// Once a floater has aged out it is dropped, so the stack over the head cannot grow

@@ -2883,6 +2883,9 @@ impl Inner {
                         radius = on.parse().unwrap_or(0.0);
                         (EntityKind::Device, Some(kind.to_string()), None)
                     }
+                    Some(s) if s.starts_with("shade:") => {
+                        (EntityKind::Device, Some(format!("shade_{}", &s["shade:".len()..])), None)
+                    }
                     Some(s) if s.starts_with("haze:") => {
                         let mut n = s["haze:".len()..].split(':').map(|n| n.parse::<f64>().map_or(0, |n| (n * 100.0).round() as i32));
                         sensed.leads = Some(std::array::from_fn(|_| n.next().unwrap_or(0)));

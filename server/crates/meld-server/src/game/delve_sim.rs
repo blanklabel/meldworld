@@ -93,6 +93,8 @@ struct Player {
     bar: bool,
     /// Ticks spent reading a boss's line before the next order, when it is going to be answered.
     reads: u64,
+    /// Whether it plays by the rule of Ometus's floor, on foot and in its fights (DG-100).
+    heeds: bool,
     /// Whether it lets a train go by before it crosses, and runs down a Winder that got away.
     rails: bool,
     /// Whether it has worked out Termina's machines: the Winder first, then the Boiler, and
@@ -111,7 +113,7 @@ struct Player {
 
 impl Default for Player {
     fn default() -> Self {
-        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, reads: 10, rails: true, machines: true, garden: true, manners: true, serves: true, harness: false }
+        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, heeds: true, reads: 10, rails: true, machines: true, garden: true, manners: true, serves: true, harness: false }
     }
 }
 
@@ -146,6 +148,8 @@ struct Cell {
     fights: Option<u32>,
     /// Stop on leaving this depth.
     stop_after: Option<usize>,
+    /// Ometus has watched nothing but blows on his floor (DG-100).
+    foreseen: bool,
     /// Bloom Salves in the bag to begin with.
     salves: i32,
 }
@@ -203,6 +207,8 @@ struct Report {
     refused: u32,
     inn_rests: u32,
     traps_sprung: u32,
+    /// What of the floor's own hurt it, and how often.
+    hit_by: BTreeMap<String, u32>,
     /// Boss fights begun with a pack that a soft bed raised still up.
     in_bloom: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
@@ -349,10 +355,13 @@ struct Sim<'a> {
     /// Who each creature's last wind-up was for.
     wound_up_for: HashMap<String, String>,
     goal_now: &'static str,
+    /// Which twin of a pair it is on its way to, and how long it has stood on it.
+    twin: (usize, u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Aim {
+    Twin,
     Vendor,
     Chest,
     Pack,
@@ -441,6 +450,9 @@ impl<'a> Sim<'a> {
             fresh.enter(PID);
             w.dungeons.insert(key, fresh);
         }
+        if cell.foreseen {
+            w.dungeons.get_mut(&key).and_then(|d| d.echoes_mut()).expect("his floor").watched([9, 0, 0], false);
+        }
         if let Some(at) = &cell.drop {
             w.drop_to_floor(&[PID.to_string()], at);
             if at.ends_with(":boss") {
@@ -490,6 +502,7 @@ impl<'a> Sim<'a> {
             move_now: None,
             wound_up_for: HashMap::new(),
             goal_now: "",
+            twin: (0, 0),
         }
     }
 
@@ -535,6 +548,15 @@ impl<'a> Sim<'a> {
         }
         let mut effects = Vec::new();
         self.w.tick_floor_goals(t, &mut effects);
+        let told = self.w.step_echoes(t);
+        let sprung = told.iter().filter(|o| o.msg_type == wr::TrapSprung::TYPE);
+        for kind in sprung.filter_map(|o| serde_json::from_str::<wr::TrapSprung>(o.payload.get()).ok()).map(|t| t.kind) {
+            self.report.traps_sprung += 1;
+            *self.report.hit_by.entry(kind).or_default() += 1;
+            if self.w.battles.is_empty() && self.w.location.contains_key(PID) {
+                self.tend_to(0.7);
+            }
+        }
         self.w.step_delve_packs(t, self.tick_ms as f64 / 1000.0);
         let run_over = self.w.step_railway(t, self.tick_ms as f64 / 1000.0);
         let had = |s: &Self| s.dungeon().and_then(|(d, _)| d.cradle()).is_some_and(|c| c.has_spores(PID));
@@ -738,6 +760,7 @@ impl<'a> Sim<'a> {
                 turn: self.turns_taken[slot],
                 buffs: self.player.buffs,
                 cut_off_from: if self.player.bar { self.w.balance.battle.cut_off_from } else { f64::INFINITY },
+                heeds: self.player.heeds,
                 machines: self.player.machines,
                 garden: self.player.garden,
                 serves: self.player.serves,
@@ -986,6 +1009,9 @@ impl<'a> Sim<'a> {
         if fight {
             out.push((Aim::Pack, packs.iter().map(|(_, c)| *c).collect()));
         }
+        if !self.leaving {
+            out.extend(self.next_twin().map(|c| (Aim::Twin, vec![c])));
+        }
         if let Some(r) = d.railway().filter(|r| r.floor == floor) {
             if self.player.rails {
                 out.insert(0, (Aim::Winder, r.winder_at().into_iter().filter(|c| seen(c.0, c.1)).collect()));
@@ -1047,6 +1073,46 @@ impl<'a> Sim<'a> {
         out
     }
 
+    /// The plate to stand on next, if a gate it has seen both plates of is still shut.
+    fn next_twin(&self) -> Option<CellAt> {
+        let (d, floor) = self.dungeon()?;
+        let e = d.echoes().filter(|e| e.floor == floor)?;
+        let of = |ring: u8| -> Vec<CellAt> {
+            let here = d.def().placements.iter().filter(|p| p.floor == floor && d.explored(floor, p.x, p.y));
+            here.filter(|p| d.def().objects.get(&p.id) == Some(&ObjectKind::Twin { ring })).map(|p| (p.x, p.y)).collect()
+        };
+        let pair = (1..=2).filter(|r| !e.is_open(*r)).map(of).find(|c| c.len() == 2)?;
+        Some(pair[self.twin.0 % 2])
+    }
+
+    /// Stand on it as long as its ghost will, then go and stand on the other.
+    fn waits_on_a_twin(&mut self) -> bool {
+        let Some(c) = self.next_twin() else { return false };
+        let me = self.dungeon().and_then(|(d, _)| d.occupant(PID)).expect("inside").pos;
+        if cell_center(c.0, c.1).distance_to(&me) > 0.4 {
+            return false;
+        }
+        self.twin.1 += 1;
+        if self.twin.1 > if self.twin.0 == 0 { self.w.balance.echoes.shade_waits + 5 } else { 150 } {
+            self.twin = ((self.twin.0 + 1) % 2, 0);
+            self.path.clear();
+        }
+        true
+    }
+
+    /// Squares of Ometus's floor somebody who knows it goes round: under a stone, and by a ghost.
+    fn haunted(&self) -> HashSet<CellAt> {
+        let Some((d, floor)) = self.dungeon() else { return HashSet::new() };
+        let Some(e) = d.echoes().filter(|e| e.floor == floor && self.player.heeds) else { return HashSet::new() };
+        let stones = d.def().placements.iter().filter(|p| p.floor == floor && d.def().objects.get(&p.id) == Some(&ObjectKind::Stone));
+        let mut out: HashSet<CellAt> = stones.map(|p| (p.x, p.y)).collect();
+        for (_, at, _) in e.shades(&super::echo_pace(&self.w.balance)) {
+            let (x, y) = (at.x as usize, at.y as usize);
+            out.extend((x.saturating_sub(2)..=x + 2).flat_map(|x| (y.saturating_sub(2)..=y + 2).map(move |y| (x, y))));
+        }
+        out
+    }
+
     /// A chest its manners tell it to leave on the table.
     fn leaves_be(&self, chest: &str) -> bool {
         let q = self.dungeon().and_then(|(d, _)| d.banquet());
@@ -1055,6 +1121,18 @@ impl<'a> Sim<'a> {
 
     /// Steps along the shortest explored way to the nearest cell of the best thing wanted.
     fn plan(&mut self) -> Option<Aim> {
+        let aim = self.plan_round(&HashSet::new());
+        let haunted = self.haunted();
+        if !haunted.is_empty() {
+            let straight = std::mem::take(&mut self.path);
+            if self.plan_round(&haunted) != aim {
+                self.path = straight;
+            }
+        }
+        aim
+    }
+
+    fn plan_round(&mut self, keep_off: &HashSet<CellAt>) -> Option<Aim> {
         let wants = self.wants();
         let (d, floor) = self.dungeon()?;
         let def = d.def();
@@ -1106,7 +1184,8 @@ impl<'a> Sim<'a> {
                     continue;
                 }
                 let n = (x as usize, y as usize);
-                if from[at(n)] != u32::MAX || !d.explored(floor, n.0, n.1) || !d.walkable(floor, cell_center(n.0, n.1)) {
+                let open = d.walkable(floor, cell_center(n.0, n.1)) || under_a_stone(d, floor, n).is_some();
+                if from[at(n)] != u32::MAX || keep_off.contains(&n) || !d.explored(floor, n.0, n.1) || !open {
                     continue;
                 }
                 from[at(n)] = at(c) as u32;
@@ -1194,9 +1273,13 @@ impl<'a> Sim<'a> {
     /// One tick on foot.
     fn walk_step(&mut self, seq: &mut u32) {
         self.act_nearby();
+        if self.waits_on_a_twin() {
+            self.tick();
+            return;
+        }
         let Some((d, floor)) = self.dungeon() else { return };
         let me = d.occupant(PID).expect("inside").pos;
-        if self.path.is_empty() || (self.w.tick_count.is_multiple_of(10) && !d.def().grids[floor].shop) {
+        if self.path.is_empty() || (self.w.tick_count.is_multiple_of(if d.echoes().is_some_and(|e| e.floor == floor) { 3 } else { 10 }) && !d.def().grids[floor].shop) {
             let aim = self.plan();
             if aim == Some(Aim::Boss) && self.path.len() < 12 {
                 self.tend_to(0.8);
@@ -1240,6 +1323,11 @@ impl<'a> Sim<'a> {
                     break;
                 }
             }
+            let Some((d, _)) = self.dungeon() else { return };
+            let next = match watches_the_stones(d, floor, (me.x as usize, me.y as usize), *next, &super::echo_pace(&self.w.balance)) {
+                Some(to) => to,
+                None => break,
+            };
             let to = cell_center(next.0, next.1);
             let (dx, dy) = (to.x - me.x, to.y - me.y);
             let len = dx.hypot(dy).max(1e-9);
@@ -1412,6 +1500,22 @@ fn here_packs(def: &DungeonDef, floor: usize) -> impl Iterator<Item = &str> {
         .map(|p| p.id.as_str())
 }
 
+fn under_a_stone(d: &DungeonInstance, floor: usize, (x, y): CellAt) -> Option<&meld_dungeon_run::echoes::Echoes> {
+    let e = d.echoes().filter(|e| e.floor == floor)?;
+    let id = d.def().grids[floor].at(x, y).object.as_ref()?;
+    (d.def().objects.get(id) == Some(&ObjectKind::Stone)).then_some(e)
+}
+
+/// `next`, if no stone is coming down on it. Out from under one that is, if not.
+fn watches_the_stones(d: &DungeonInstance, floor: usize, here: CellAt, next: CellAt, cfg: &meld_dungeon_run::echoes::Pace) -> Option<CellAt> {
+    let clear = |c: CellAt| under_a_stone(d, floor, c).is_none_or(|e| e.stone(c, cfg) == meld_dungeon_run::echoes::Stone::Up);
+    if next == here || clear(next) {
+        return Some(next);
+    }
+    let round = [(here.0 + 1, here.1), (here.0 - 1, here.1), (here.0, here.1 + 1), (here.0, here.1 - 1)];
+    round.into_iter().filter(|_| !clear(here)).find(|c| clear(*c) && d.walkable(floor, cell_center(c.0, c.1)))
+}
+
 /// Ground beside a boss is walked on only by somebody going to the boss.
 fn is_boss_ground(def: &DungeonDef, d: &DungeonInstance, floor: usize, c: CellAt, wanted: &HashSet<CellAt>) -> bool {
     def.placements.iter().any(|p| {
@@ -1457,6 +1561,7 @@ struct Hero<'a> {
     serves: bool,
     /// Something it cannot stop is wound up to hit it.
     braces: bool,
+    heeds: bool,
 }
 
 impl Hero<'_> {
@@ -1499,6 +1604,32 @@ impl Hero<'_> {
         };
         let key = rows.iter().find(|k| skills::is_unlocked(k, self.level))?;
         Some((BattleActionKind::Skill, Some(key.to_string()), None, Some(on.combatant_id.clone())))
+    }
+
+    /// Ometus's floor: guard while a late blow is on its way, never strike an Echo twice running,
+    /// and keep what can only be done once until nothing can undo it.
+    fn not_again(&self, order: Orders, mine: &[Combatant], foes: &[Combatant]) -> Orders {
+        use meld_proto::statuses::{AGAIN, LATE_TOKEN, UNDOES, WEARS_TOKEN};
+        let up = |f: &&Combatant| f.hp > 0;
+        let echo = |f: &Combatant| f.statuses.iter().any(|s| s.starts_with(WEARS_TOKEN));
+        let key = order.1.clone().unwrap_or_default();
+        let target = skills::target_of(key.rsplit(':').next().unwrap_or(&key));
+        let blow = order.0 == BattleActionKind::Attack
+            || order.0 == BattleActionKind::Skill && matches!(target, Target::Enemy | Target::AllEnemies);
+        if blow && self.me.statuses.iter().any(|s| s.starts_with(LATE_TOKEN)) {
+            return (BattleActionKind::Defend, None, None, None);
+        }
+        if blow && self.has(AGAIN) && foes.iter().filter(up).any(echo) {
+            let worst = mine.iter().filter(up).min_by_key(|c| c.hp * 100 / c.max_hp.max(1));
+            let mend = worst.filter(|c| c.hp * 10 < c.max_hp * 9).and_then(|c| self.mend(c, false));
+            let other = foes.iter().filter(up).filter(|f| !echo(f)).min_by_key(|f| f.hp);
+            return mend.unwrap_or_else(|| self.blow(other.map(|f| f.combatant_id.clone())));
+        }
+        let undone = foes.iter().filter(up).any(|f| f.statuses.iter().any(|s| s == UNDOES));
+        if blow && undone && skills::is_once_per_battle(&key) {
+            return self.blow(foes.iter().filter(up).min_by_key(|f| f.hp).map(|f| f.combatant_id.clone()));
+        }
+        order
     }
 
     fn drink(&self, kinds: &[&str], on: &Combatant) -> Option<Orders> {
@@ -1769,6 +1900,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
                 h.kit(&weakest.combatant_id)
             }
         });
+    let order = if h.heeds { h.not_again(order, mine, foes) } else { order };
     let at_a_foe = match &order {
         (BattleActionKind::Attack, ..) | (BattleActionKind::Skill, None, ..) => true,
         (_, Some(k), ..) => {

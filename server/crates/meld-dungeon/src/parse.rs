@@ -697,6 +697,13 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
             "skin" => (KindTag::Living, ObjectKind::Skin { plum: toks.get(2) == Some(&"plum") }),
             "drip" => (KindTag::Living, ObjectKind::Drip),
             "lump" => (KindTag::Living, ObjectKind::Lump { red: toks.get(2) == Some(&"red") }),
+            what @ ("twin" | "seal") => {
+                let ring = toks.get(2).and_then(|n| n.parse().ok()).ok_or_else(|| bad("which ring does it open? `twin * 1`"))?;
+                (KindTag::Living, if what == "twin" { ObjectKind::Twin { ring } } else { ObjectKind::Seal { ring } })
+            }
+            "stone" => (KindTag::Living, ObjectKind::Stone),
+            "bell" => (KindTag::Living, ObjectKind::Bell),
+            "span" => (KindTag::Living, ObjectKind::Span),
             "lamp" => (KindTag::Living, ObjectKind::Lamp),
             "live" => (KindTag::Living, ObjectKind::Live),
             "signal" => (KindTag::Living, ObjectKind::Signal),
@@ -715,7 +722,7 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
                 let on = toks.get(2).ok_or_else(|| bad("a `*` gate needs what opens it"))?;
                 (KindTag::Living, ObjectKind::Gate { when: Condition::Ref(on.to_string()) })
             }
-            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, cap, softbed, bed, dark, glow, runner, censer, dish and seat can be `*`")),
+            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, cap, softbed, bed, dark, glow, runner, censer, dish, seat, twin, seal, stone, bell and span can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,

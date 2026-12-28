@@ -161,6 +161,11 @@ fn style(kind: &ObjectKind, dir: Option<StairDir>) -> (&'static str, &'static st
         ObjectKind::Skin { plum } => ("~", if *plum { "#7b2d8e" } else { "#48808a" }),
         ObjectKind::Drip => ("d", "#c0392b"),
         ObjectKind::Lump { red } => ("o", if *red { "#d64650" } else { "#3e76de" }),
+        ObjectKind::Twin { .. } => ("II", "#b8932f"),
+        ObjectKind::Seal { .. } => ("|", "#b8932f"),
+        ObjectKind::Stone => ("v", "#56536b"),
+        ObjectKind::Bell => ("b", "#b8932f"),
+        ObjectKind::Span => ("-", "#8e8aa8"),
         ObjectKind::Points => ("Y", "#e08a1e"),
         ObjectKind::Buffer => ("]", "#6b4423"),
         ObjectKind::Lamp => ("*", "#c9a227"),
@@ -210,7 +215,7 @@ fn collect_markers(def: &DungeonDef) -> HashMap<(usize, usize, usize), Marker> {
 /// The legend's rows. Module-scope so `every_marker_kind_is_in_the_legend` can hold it
 /// against [`style`] — a hand-written list beside a `match` is a list the next variant
 /// gets left off, and a marker with no legend row is a symbol the reader cannot decode.
-const ITEMS: [(&str, &str, &str); 49] = [
+const ITEMS: [(&str, &str, &str); 54] = [
     ("IN", "#3aa35a", "entrance"),
     ("OUT", "#c0392b", "exit"),
     ("▼", "#2d6cdf", "stairs down"),
@@ -240,6 +245,11 @@ const ITEMS: [(&str, &str, &str); 49] = [
     ("d", "#c0392b", "drip overhead"),
     ("o", "#d64650", "red slime"),
     ("o", "#3e76de", "blue slime"),
+    ("II", "#b8932f", "twin plate"),
+    ("|", "#b8932f", "seal"),
+    ("v", "#56536b", "hanging stone"),
+    ("b", "#b8932f", "bell"),
+    ("-", "#8e8aa8", "broken bridge"),
     ("Y", "#e08a1e", "points"),
     ("]", "#6b4423", "buffer"),
     ("*", "#c9a227", "track lamp"),
@@ -326,6 +336,11 @@ mod tests {
             (Drip, None),
             (Lump { red: true }, None),
             (Lump { red: false }, None),
+            (Twin { ring: 1 }, None),
+            (Seal { ring: 1 }, None),
+            (Stone, None),
+            (Bell, None),
+            (Span, None),
             (Points, None),
             (Buffer, None),
             (Lamp, None),
@@ -355,6 +370,7 @@ mod tests {
                 Lever | Plate { .. } | Key | Pedestal { .. } | Trap { .. } | Door { .. }
                 | Gate { .. } | Boss { .. } | Spawn { .. } | Chest { .. } | Stair
                 | Block | Mover { .. } | Timer { .. } | Teleporter { .. } | Node | Vendor | Stray | Crack | Skin { .. } | Drip | Lump { .. }
+                | Twin { .. } | Seal { .. } | Stone | Bell | Span
                 | Points | Buffer | Lamp | Live | Signal | SignalBox | Den
                 | Cap | Softbed | Bed | Heart | Dark | Glow
                 | Runner | Censer | Table | Platter | Dish | Seat | Seating => {}
@@ -363,6 +379,7 @@ mod tests {
         for want in [
             "Lever", "Plate", "Key", "Pedestal", "Trap", "Door", "Gate", "Boss", "Spawn",
             "Chest", "Node", "Vendor", "Stair", "Teleporter", "Block", "Mover", "Timer", "Stray", "Crack", "Skin", "Drip", "Lump",
+            "Twin", "Seal", "Stone", "Bell", "Span",
             "Points", "Buffer", "Lamp", "Live", "Signal", "SignalBox", "Den",
             "Cap", "Softbed", "Bed", "Heart", "Dark", "Glow",
             "Runner", "Censer", "Table", "Platter", "Dish", "Seat", "Seating",

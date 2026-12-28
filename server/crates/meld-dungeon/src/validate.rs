@@ -29,6 +29,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     floor_levels(d, &mut errs);
     traps(d, &mut errs);
     skins(d, &mut errs);
+    echoes(d, &mut errs);
     rails(d, &mut errs);
     growths(d, &mut errs);
     banquets(d, &mut errs);
@@ -369,6 +370,55 @@ fn skins(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         }
         if plum && on(|k| matches!(k, ObjectKind::Chest { .. })) == 0 {
             bad("a plum skin with no chest behind it");
+        }
+    }
+}
+
+/// Whatever opens a seal is on this side of it, and nobody is shut in past a broken bridge.
+fn echoes(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for (floor, g) in d.grids.iter().enumerate() {
+        let all = |want: &dyn Fn(&ObjectKind) -> bool| -> Vec<(usize, usize)> {
+            d.placements.iter().filter(|p| p.floor == floor && d.objects.get(&p.id).is_some_and(want)).map(|p| (p.x, p.y)).collect()
+        };
+        let ring_of = |k: &ObjectKind| match k {
+            ObjectKind::Twin { ring } | ObjectKind::Seal { ring } => Some(*ring),
+            _ => None,
+        };
+        let mut rings: Vec<u8> = d.placements.iter().filter(|p| p.floor == floor).filter_map(|p| ring_of(d.objects.get(&p.id)?)).collect();
+        rings.sort_unstable();
+        rings.dedup();
+        let (span, bells) = (all(&|k| *k == ObjectKind::Span), all(&|k| *k == ObjectKind::Bell));
+        if rings.is_empty() && span.is_empty() && bells.is_empty() {
+            continue;
+        }
+        let mut bad = |reason: String| errs.push(DungeonError::BadTable { id: format!("echoes on floor {floor}"), reason });
+        let ways_in = d.placements.iter().filter(|p| p.floor == floor && p.dir == Some(StairDir::Up)).map(|p| (p.x, p.y));
+        let Some(from) = d.entrances.iter().filter(|p| p.floor == floor).map(|p| (p.x, p.y)).chain(ways_in).next() else {
+            bad("no way in to walk from".into());
+            continue;
+        };
+        for &ring in &rings {
+            let mut shut: HashSet<(usize, usize)> = all(&|k| matches!(k, ObjectKind::Seal { ring: r } if *r >= ring)).into_iter().collect();
+            if !shut.iter().any(|&(x, y)| g.at(x, y).object.as_ref().and_then(|id| d.objects.get(id)) == Some(&ObjectKind::Seal { ring })) {
+                bad(format!("the twins of ring {ring} open nothing"));
+            }
+            shut.extend(&span);
+            let near = reach(g, from, &shut);
+            let twins = all(&|k| *k == ObjectKind::Twin { ring });
+            if twins.len() != 2 || twins.iter().any(|t| !near.contains(t)) {
+                bad(format!("ring {ring} needs two twins that can be walked to before it opens"));
+            }
+        }
+        let near = reach(g, from, &span.iter().copied().collect());
+        let (here, there): (Vec<(usize, usize)>, Vec<_>) = bells.into_iter().partition(|b| near.contains(b));
+        if !(span.is_empty() && here.is_empty() && there.is_empty()) && (here.is_empty() || there.is_empty()) {
+            bad("a broken bridge needs a bell on each side of it".into());
+        }
+        let far = there.first().map(|b| reach(g, *b, &span.iter().copied().collect())).unwrap_or_default();
+        for p in d.placements.iter().filter(|p| p.floor == floor && far.contains(&(p.x, p.y))) {
+            if !matches!(d.objects.get(&p.id), Some(ObjectKind::Bell | ObjectKind::Chest { .. })) {
+                bad(format!("{:?} is past the bridge, where only a chest may be", p.id));
+            }
         }
     }
 }
@@ -1080,7 +1130,7 @@ fn walkable(d: &DungeonDef, (f, x, y): Node, open: &HashSet<Id>) -> bool {
             // guessing generously would certify a route nobody can walk. So the gate
             // proves the dungeon solvable with nothing moved, and a block can only add
             // options on top of that. See `ObjectKind::Block`.
-            Some(ObjectKind::Block | ObjectKind::Lump { .. } | ObjectKind::Skin { plum: true } | ObjectKind::Dark | ObjectKind::Softbed) => false,
+            Some(ObjectKind::Block | ObjectKind::Lump { .. } | ObjectKind::Skin { plum: true } | ObjectKind::Dark | ObjectKind::Softbed | ObjectKind::Span) => false,
             _ => true, // levers/plates/keys/traps/bosses/chests/stairs are walkable
         },
     }

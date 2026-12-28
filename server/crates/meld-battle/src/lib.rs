@@ -20,6 +20,7 @@ use meld_proto::enums::{
 use meld_proto::statuses::{COURSES_TOKEN, FADING, GREEDY, HEAT_TOKEN, HELD, LAMP, LIT, PLATE_TOKEN, SERVED, WOUND_UP};
 use meld_proto::Id;
 
+mod again;
 mod fade;
 pub mod growth;
 mod forms;
@@ -28,6 +29,7 @@ mod trial;
 #[cfg(test)]
 mod windup_tests;
 
+pub use again::{Habits, Late};
 use fade::Fade;
 
 /// One active Psyker Manifestation occupying a Focus slot. `stacks` (1–2) is the
@@ -378,6 +380,14 @@ pub struct Fighter {
     pub learns: Option<Learns>,
     /// The Shepherd's (DG-89): it puts its fallen little ones back on their feet.
     pub gathers: Option<Gathers>,
+    /// The Echo's (DG-100): a share of max HP to a hero whose second blow running lands on it.
+    pub repays: Option<f64>,
+    /// Whose shape it has taken: a hero's class.
+    pub wears: String,
+    /// The Late One's: its blows land some time after it swings.
+    pub late: Option<Late>,
+    /// The Undone's: the first time it is under this share of its HP, it goes back to how it began.
+    pub undoes: Option<f64>,
     pub signals: Option<Signals>,
     pub boils: Option<Boils>,
     pub regrows: Option<growth::Regrows>,
@@ -570,6 +580,10 @@ impl Fighter {
             hurt_by: None,
             learns: None,
             gathers: None,
+            repays: None,
+            wears: String::new(),
+            late: None,
+            undoes: None,
             signals: None,
             boils: None,
             regrows: None,
@@ -639,6 +653,9 @@ impl Fighter {
         }
         if let Some((ty, _)) = self.learns.and_then(|l| l.was) {
             v.push(format!("{}{}", meld_proto::statuses::LEARNED_TOKEN, ty.to_wire()));
+        }
+        if !self.wears.is_empty() {
+            v.push(format!("{}{}", meld_proto::statuses::WEARS_TOKEN, self.wears));
         }
         if !self.seen_as.is_empty() {
             v.push(format!("{}{}", meld_proto::statuses::SEEN_TOKEN, self.seen_as));
@@ -1154,6 +1171,7 @@ pub struct Battle {
     pub encounter_class: EncounterClass,
     fighters: Vec<Fighter>,
     trial: Option<Box<trial::TrialState>>,
+    again: again::Again,
     room: Option<room::Room>,
     tick_count: u64,
     ended: bool,
@@ -1563,6 +1581,7 @@ impl Battle {
             feast_mult: 1.0,
             fighters,
             trial: None,
+            again: again::Again::default(),
             room: None,
             tick_count: 0,
             ended: false,
@@ -1788,6 +1807,8 @@ impl Battle {
             rng: seed | 1,
         };
         battle.look_round();
+        battle.wear_heroes();
+        battle.show_again();
         battle
     }
 
@@ -2192,6 +2213,7 @@ impl Battle {
         }
 
         self.turn_wind_ups(&mut events);
+        self.land_late(&mut events);
 
         // 1b. Land any channeled casts that are due (independent of gauge).
         for i in 0..n {
@@ -2393,6 +2415,7 @@ impl Battle {
         }
         self.settle_trial(&mut events);
         self.show_trial();
+        self.show_again();
         self.refresh_all_wire_statuses();
         events
     }
@@ -2622,6 +2645,7 @@ impl Battle {
             self.check_terminal(&mut events);
             self.settle_trial(&mut events);
             self.show_trial();
+            self.show_again();
         }
         self.show_machines();
         Ok(events)
@@ -5597,6 +5621,9 @@ impl Battle {
 
     fn take_monster_turn(&mut self, actor_i: usize, events: &mut Vec<Event>) -> Option<Resolution> {
         let now = self.tick_count;
+        if let Some(late) = self.fighters[actor_i].late {
+            return self.swing_late(actor_i, late);
+        }
         self.trial_grip(actor_i, events);
         // Before the rebuke, or a party knocking its gauge every round is never asked anything.
         if let Ok(turn) = self.begin_trial(actor_i, events) {
@@ -6135,6 +6162,7 @@ impl Battle {
     fn stamped(&mut self, mut res: Resolution) -> Resolution {
         res.damage_type = self.last_damage_type.take();
         self.answer_the_blow(&mut res);
+        res.effects.extend(self.undo_all());
         for t in std::mem::take(&mut self.stopped) {
             let stopped = self.mark(t, INTERRUPTED_STATUS);
             res.effects.push(stopped);
@@ -7591,6 +7619,10 @@ impl Battle {
             f.hp = 1;
             f.fade = None;
             return Vec::new();
+        }
+        if f.undoes.is_some() {
+            f.hp = 1;
+            return self.undo(i);
         }
         f.alive = false;
         f.hp = 0;
