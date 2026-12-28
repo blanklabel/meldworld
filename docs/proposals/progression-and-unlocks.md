@@ -73,8 +73,8 @@ the roster's memory and the thing a player can point at.
 |------|-------------|
 | 1 | from the first login (Explorer only) |
 | 2 | any hero reaches **level 10** |
-| 3 | **two** heroes reach **level 20** |
-| 4 | **three** heroes reach **level 30** |
+| 3 | **two** heroes reach **level 14** |
+| 4 | reaching the **last stand** on the Sunken Garden's floor 7, which also gives any slot still missing (`DG-98`) |
 
 A locked slot renders as a locked slot in the party builder, not as an absence — a player
 should see what is coming.

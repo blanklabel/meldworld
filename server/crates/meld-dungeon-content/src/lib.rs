@@ -573,7 +573,7 @@ mod first_delve_tests {
     fn the_garden_ends_at_level_twenty_on_a_fight_nobody_can_win() {
         let d = garden();
         assert_eq!(d.floor_goals(5).reach_level, Some(20));
-        assert_eq!((0..7).filter(|&f| d.last_stand(f)).collect::<Vec<_>>(), [6]);
+        assert_eq!((0..7).filter(|&f| d.last_stand(f as usize)).collect::<Vec<u32>>(), [delves::LAST_STAND_FLOOR - 1]);
         assert!((4..7).all(|f| !has_exit(d, f)), "past floor 4 the only way is down");
         assert_eq!(d.finishing_floor(), 3, "beating the healer boss is still what finishes it");
         assert!(delves().filter(|d| d.name != "sunken_garden").all(|d| d.finishing_floor() == d.grids.len() - 1));
