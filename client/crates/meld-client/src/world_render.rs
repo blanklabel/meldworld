@@ -3663,6 +3663,8 @@ pub(crate) struct DungeonSceneRes {
     pub(crate) shop: Option<meld_proto::realtime::run::ShopStock>,
     /// The stair down the party stands on and has not answered for (`delve_coach`).
     pub(crate) stair_ask: Option<meld_proto::realtime::world::StairAsk>,
+    /// The guide has the party stand still until somebody drinks a salve (`delve_coach`).
+    pub(crate) told_to_drink: bool,
 }
 
 impl DungeonSceneRes {

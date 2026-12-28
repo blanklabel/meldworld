@@ -134,11 +134,11 @@ fn ghost_alpha(i: usize) -> f32 {
     0.22 + 0.63 * (i as f32 / (GHOSTS - 1) as f32).powi(2)
 }
 
-pub(crate) fn tick_windups(time: Res<Time>, mut battle: ResMut<BattleData>) {
+pub(crate) fn tick_windups(time: Res<Time>, run: Res<crate::TutorialRun>, mut battle: ResMut<BattleData>) {
     if battle.windups.is_empty() {
         return;
     }
-    let dt = if crate::flags::battle_mockup_flag() { 0.0 } else { time.delta_secs() };
+    let dt = if crate::flags::battle_mockup_flag() { 0.0 } else { run.lesson.pass(time.delta_secs()) };
     let alive: Vec<String> = battle.combatants.iter().filter(|c| c.hp > 0).map(|c| c.id.clone()).collect();
     battle.windups.retain_mut(|w| {
         w.left -= dt;

@@ -1968,7 +1968,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   `:stair` just west of its stair down. `:<x>,<y>` starts on that square.
 - **`MELD_COACH=1`** with `MELD_AUTOPLAY` shows the first delve's lessons and asks at its
   stairs, as for a new player (`delve_coach.rs`). Autoplay alone has neither. Nobody answers
-  the stair, so the run stops there.
+  the stair, so the run stops there. The two lessons that stop a fight (`guide.rs`, DG-104) never
+  come under autoplay: use `meld-game-hands` on a fresh account to see them.
 - **`MELD_WINDOW_AT=<x>,<y>`** with `MELD_WINDOWED=1` creates the window there, in desktop
   pixels, without taking the keyboard, so a run opens on the screen its watcher wants. Add
   `MELD_OFFSCREEN=1` to keep it under the other windows and still capture.
@@ -2495,6 +2496,12 @@ circle.
 **A DEAD HERO LEAVES A HEADSTONE; ONLY A CREATURE DISSOLVES** (`DG-63`, `graves.rs`). Its soul,
 its own art gone pale, goes up as the stone comes up where it stood. A hero can be raised, so
 something has to hold its place, and raising it takes the stone away.
+
+**A creature comes apart into its own pixels, and every boss does it in its own way**
+([`deaths.rs`](client/crates/meld-client/src/deaths.rs)). A new kind needs a line in `KINDS`, which
+gives it one of a few shared manners; a new boss needs a row in `BOSSES` that is like no other. Tests
+fail until they have one. The results wait for the last of it. `MELD_BATTLE=1 MELD_DEATH=<kind or
+boss>[@<seconds>]` shows one, and `!` after the name brings the results up behind it.
 
 **BEATING OMETUS BEATS THE GAME** (`DG-84`, CANON D28). Under the Underfold's tenth floor the same
 run can go on down The Still Point: Termina, Nestiph, Slake, Ometus, with a way home after each.

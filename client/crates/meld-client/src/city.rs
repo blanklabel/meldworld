@@ -740,20 +740,14 @@ pub(crate) fn city_input(
         return;
     }
     // The Drill Yard is modal and full of text fields, so town hotkeys are off while
-    // it is open: `T` is a tutorial dive and `Enter` is a dive, and both sit in the
-    // middle of the alphabet you type a hero's name out of. Autoplay never opens the
+    // it is open: `T` is a tutorial dive, and it sits in the middle of the alphabet you
+    // type a hero's name out of. Autoplay never opens the
     // yard (`prompt_party_if_unset` skips it), so its dive path is untouched.
     if city.party_open || rename.slot.is_some() {
         return;
     }
-    // ⚠️ **THE OPEN INVENTORY OWNS THE KEYBOARD, AND ITS OWN TOGGLE IS THE WAY OUT.**
-    // This block used to sit BELOW the dive, which made ENTER inside the storage chest a
-    // dive: the overlay's own ENTER (equip a row, commit a rename) fell through to the
-    // `dive` read a few lines down and dropped the player into a descent out of the middle
-    // of their inventory. Reported from play. Handled here, above the dive, so [V] (and [E]
-    // at the chest) can still close it, and every town hotkey below — ENTER/E dive, [C]
-    // co-op, [T] tutorial dive, the counter's digits — is off while it is open, the same
-    // way the Drill Yard and the tour take the keyboard above.
+    // The open inventory owns the keyboard. Its own toggle ([V], or [E] at the chest) still
+    // closes it, and every town hotkey below is off.
     if keys.just_pressed(KeyCode::KeyV)
         || (keys.just_pressed(KeyCode::KeyE)
             && city.near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Vault)))
@@ -1594,7 +1588,6 @@ mod tests {
         }
     }
 
-    /// Enter closes cards all over the game, and one press too many used to start a delve.
     #[test]
     fn enter_never_starts_a_delve_and_e_at_a_mouth_does() {
         let mut app = yard_app();

@@ -1867,7 +1867,7 @@ delve_survive_pack_share = 0.15
 delve_shop_floors = 3
 delve_shop_stock = ["bloom_salve", "bulwark_tonic", "mending_draught", "clarity_draught", "waking_salt"]
 delve_shop_markup_per_depth = 0.25
-# DG-106 — some innkeepers have gear to sell too. A shop has any at all this often, and then
+# DG-109 — some innkeepers have gear to sell too. A shop has any at all this often, and then
 # one to `delve_shop_gear_most` pieces, rolled as a chest on the floor above would roll them.
 # A common piece costs this many chits a level (the inn is 30); a rarer one costs as many
 # times more as `[gear_rarity]` makes it stronger. [TUNABLE]
@@ -1919,16 +1919,15 @@ delve_shaking_secs = 90
 delve_falling_secs = 30
 delve_flee_below = 0.6
 delve_flee_speed = 3.0
-# DG-57: a pack that was running a party down, and within `delve_pile_in_tiles` of it, when
-# another caught it joins that fight from a side of its own: `delve_pile_in_packs` a fight,
-# each only once no more than `delve_pile_in_max_foes` creatures would be standing (one more
-# for each player past the first). It hits for `delve_pile_in_attack_percent` of its attack,
-# which keeps a delve as hard as it was without this (60 runs a side). A survive floor's
-# waves do the same or wait their turn. [TUNABLE]
+# DG-57, DG-110: a pack that was running a party down when another caught it keeps coming and
+# joins that fight from a side of its own: `delve_pile_in_packs` a fight, each only once no
+# more than `delve_pile_in_max_foes` creatures would be standing (one more for each player past
+# the first). It hits for `delve_pile_in_attack_percent` of its attack. The point is that
+# pulling one pack at a time is the way to play. A survive floor's waves do the same or wait
+# their turn. [TUNABLE]
 delve_pile_in_packs = 2
-delve_pile_in_tiles = 2.0
-delve_pile_in_max_foes = 5
-delve_pile_in_attack_percent = 50
+delve_pile_in_max_foes = 8
+delve_pile_in_attack_percent = 100
 delve_waves_pile_in = false
 # A floor is big, and a snapshot that carried all of it was 80-160 KB, ten times a second,
 # to every player. A player is sent what lies this many cells either way of any party

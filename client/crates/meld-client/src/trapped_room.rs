@@ -349,6 +349,7 @@ pub(crate) fn fill_arena(
     bodies: Query<&Transform, (With<crate::battle::BattleActor>, Without<Puff>, Without<Camera3d>)>,
     standing: Query<Entity, With<Rigged>>,
     mut puffs: Query<(&mut Puff, &mut Transform, &mut MeshMaterial3d<StandardMaterial>)>,
+    run: Res<crate::TutorialRun>,
 ) {
     let (Some(room), Ok(arena), Ok(cam)) = (battle.room, arena.single(), cam.single()) else {
         for e in &standing {
@@ -377,7 +378,7 @@ pub(crate) fn fill_arena(
     beat.since += dt;
     // A clock is redrawn every frame; the rest of the screen is not to be told of it.
     let quiet = battle.bypass_change_detection();
-    quiet.room_left = (quiet.room_left - dt).max(0.0);
+    quiet.room_left = (quiet.room_left - run.lesson.pass(dt)).max(0.0);
     if quiet.room_beats != beat.seen {
         beat.seen = quiet.room_beats;
         beat.since = 0.0;

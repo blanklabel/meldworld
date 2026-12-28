@@ -1548,7 +1548,7 @@ pub(crate) fn gather_steer(
     mut stairs: Local<crate::delve_route::Route>,
 ) {
     steer.0 = Vec2::ZERO;
-    if overlay.kind.is_some() || session.channeling || dungeon.stair_ask.is_some() {
+    if overlay.kind.is_some() || session.channeling || dungeon.stair_ask.is_some() || dungeon.told_to_drink {
         stick.touch = None;
         tap.0 = None;
         return;

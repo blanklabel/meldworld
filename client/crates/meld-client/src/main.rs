@@ -98,6 +98,7 @@ mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
+mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
 mod group; // the co-op group between dives: its card in town, invitations
 mod guild_house;
 mod guild_stores;
@@ -457,8 +458,6 @@ fn main() {
         .add_plugins(MaterialPlugin::<threats::ThreatMat>::default())
         .add_plugins(MaterialPlugin::<ring_digits::RingDigitDecal>::default())
         .add_plugins(MaterialPlugin::<battle_radial::CommandWheel>::default())
-        // GPU particles, for the one tier of battle VFX a quad cannot do: a felled body
-        // coming apart. See `battle_fx::DeathBurst`.
         .add_plugins(bevy_hanabi::HanabiPlugin)
         .add_plugins(MaterialPlugin::<battle_fx::AbilityFx>::default())
         .add_plugins(MaterialPlugin::<battle_fx::ScreenWash>::default())
@@ -596,7 +595,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -906,10 +905,16 @@ fn main() {
         // The first delve: its lessons, its first fight's explainer, and its stairs.
         .add_systems(
             Update,
-            (delve_coach::coach_the_delve, delve_coach::stair_ask_card).run_if(in_state(Screen::Overworld)),
+            (delve_coach::coach_the_delve, delve_coach::say_the_lesson, delve_coach::stair_ask_card).chain().run_if(in_state(Screen::Overworld)),
         )
         .add_systems(OnEnter(Screen::Battle), delve_coach::explain_the_first_fight)
-        .add_systems(OnExit(Screen::Battle), delve_coach::put_the_explainer_away)
+        .add_systems(OnExit(Screen::Battle), (delve_coach::put_the_explainer_away, guide::put_the_fight_lesson_away))
+        .add_systems(
+            Update,
+            (guide::teach_in_the_fight.after(validate_active).before(menu_keyboard), guide::fight_lesson_card)
+                .chain()
+                .run_if(in_state(Screen::Battle)),
+        )
         .add_systems(Update, (delve_coach::hold_the_fight_while_reading, delve_coach::save_the_lessons))
         .add_systems(Update, delve_coach::what_next_card.run_if(in_state(Screen::Ended)))
         // Not gated by screen: a fight starting is one of the ways the Equip step ends.
@@ -1129,7 +1134,7 @@ fn main() {
                 despawn::<HitFxRoot>,
                 despawn::<BattleActor>,
                 (despawn::<StatusIconLayer>, despawn::<status_row::BadgeSign>, status_row::forget_status_rows, arena_turn::forget),
-                despawn::<BattleIntroRoot>,
+                (despawn::<BattleIntroRoot>, despawn::<guide::FightLessonRoot>),
                 // The elemental VFX (`battle_fx`): the bursts and the camera-locked wash
                 // quad go with the marker; `reset_battle_fx` clears the QUEUE, which the
                 // marker cannot reach — a cast queued on the frame the fight ended would
@@ -1171,13 +1176,11 @@ fn main() {
                 (
                     // A felled body LEAVES rather than popping: marked before the roster
                     // is recomputed (or the rebuild tears it down on the frame it fell),
-                    // then collapsed inward over half a second. Grouped as one element to
+                    // then taken apart (`deaths`). Grouped as one element to
                     // stay under Bevy's 20-arg tuple cap, like the nesting above.
                     (
-                        battle::mark_dying.before(sync_battle_actors).run_if(deaths::old),
-                        battle::advance_dissolve.run_if(deaths::old),
-                        (deaths::mock_deaths, deaths::mark_dying.run_if(not(deaths::old))).chain().before(sync_battle_actors),
-                        deaths::come_apart.run_if(not(deaths::old))
+                        (deaths::mock_deaths, deaths::mark_dying).chain().before(sync_battle_actors),
+                        deaths::come_apart
                             .after(sync_battle_actors)
                             .before(battle_camera)
                             .before(hd2d::BillboardSet),
@@ -1245,7 +1248,6 @@ fn main() {
             Update,
             (
                 battle_fx::spawn_ability_fx,
-                battle_fx::spawn_death_bursts,
                 battle_fx::spawn_state_fx,
                 battle_fx::advance_death_bursts,
                 battle_fx::advance_ability_fx,
@@ -2122,6 +2124,7 @@ struct TutorialRun {
     /// (and swallowing normal battle input); `None` once it's finished, skipped,
     /// or this isn't the tutorial's first fight.
     battle_intro: Option<BattleIntroStep>,
+    lesson: guide::FightLesson,
     /// True while the "What's in a Chest?" explainer is actually showing.
     chest_explain: bool,
     /// True once that explainer has been shown at all — never re-armed, so a

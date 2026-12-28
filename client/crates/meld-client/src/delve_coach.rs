@@ -26,7 +26,7 @@ const READ_SECS: f32 = 12.0;
 /// How far a player walks before they have plainly found the keys.
 const WALKED: f32 = 5.0;
 /// A hero under this share of their health is told how to mend it.
-const HURT: f32 = 0.6;
+pub(crate) const HURT: f32 = 0.6;
 
 /// In the order they are said when several apply: what can kill the party first.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -50,10 +50,12 @@ pub(crate) enum Lesson {
     Homecoming,
     Defeat,
     LastStand,
+    /// Said in a fight, which stops for it (`guide`). Never a caption either.
+    Windup,
 }
 
 impl Lesson {
-    const ALL: [Lesson; 17] = [
+    const ALL: [Lesson; 18] = [
         Lesson::Heal,
         Lesson::Wound,
         Lesson::Boss,
@@ -71,6 +73,7 @@ impl Lesson {
         Lesson::Homecoming,
         Lesson::Defeat,
         Lesson::LastStand,
+        Lesson::Windup,
     ];
 
     /// Its name on the account (`onboarding::LESSONS`).
@@ -93,6 +96,7 @@ impl Lesson {
             Lesson::Homecoming => "homecoming",
             Lesson::Defeat => "defeat",
             Lesson::LastStand => "last_stand",
+            Lesson::Windup => "windup",
         }
     }
 
@@ -125,6 +129,8 @@ pub(crate) struct DelveCoach {
     explaining: bool,
     /// What the account owned when this run began to be taught; `None` when it is not.
     owned_before: Option<Vec<String>>,
+    /// What is being said now.
+    line: Option<String>,
     /// Salves the party held when last looked, to see one drunk.
     salves: i32,
 }
@@ -134,6 +140,10 @@ impl DelveCoach {
         if self.learned.insert(lesson) {
             self.unsaved.push(lesson);
         }
+    }
+
+    pub(crate) fn knows(&self, lesson: Lesson) -> bool {
+        self.learned.contains(&lesson)
     }
 
     /// Starting from what the account has already learned.
@@ -196,7 +206,7 @@ impl Sight {
             Lesson::Stair => self.stair,
             Lesson::Goal => self.way_on_shut,
             Lesson::Walk => true,
-            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => false,
+            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand | Lesson::Windup => false,
         }
     }
 
@@ -234,8 +244,8 @@ impl Sight {
             Lesson::Heal => {
                 let who = self.hurt.clone().unwrap_or_default();
                 format!(
-                    "{who} is hurt, and wounds do not close on their own. Press [H] to drink a \
-                     Bloom Salve. In a fight, use Item instead."
+                    "Stop a moment. {who} is badly hurt, and wounds don't close on their own. Press [H] \
+                     to drink a Bloom Salve, and then we'll go on. In a fight, choose Item."
                 )
             }
             Lesson::Boss => "A boss. Going near it starts the fight, so heal first. When it \
@@ -253,7 +263,7 @@ impl Sight {
                 .into(),
             Lesson::Goal => "This floor's way on is shut. Under the map, top right, is what opens it."
                 .into(),
-            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => String::new(),
+            Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand | Lesson::Windup => String::new(),
         }
     }
 }
@@ -309,11 +319,10 @@ pub(crate) struct CoachRoot;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn coach_the_delve(
-    mut commands: Commands,
     time: Res<Time>,
     world: Res<Overworld>,
     session: Res<Session>,
-    dungeon: Res<world_render::DungeonSceneRes>,
+    mut dungeon: ResMut<world_render::DungeonSceneRes>,
     unlocks: Res<UnlocksRes>,
     tutorial: Res<Tutorial>,
     roster: Res<PartyRoster>,
@@ -323,8 +332,6 @@ pub(crate) fn coach_the_delve(
     report: Res<LootReport>,
     levelup: Res<LevelUpQueue>,
     mut coach: ResMut<DelveCoach>,
-    root_q: Query<Entity, With<CoachRoot>>,
-    mut shown: Local<Option<String>>,
 ) {
     let me = world.entities.get(&session.player_id);
     // Each of these has the player's attention, and most stand where a lesson would.
@@ -335,7 +342,7 @@ pub(crate) fn coach_the_delve(
     if taught && coach.owned_before.is_none() {
         coach.owned_before = Some(unlocks.owned.clone());
     }
-    let line = me.filter(|_| taught && !quiet).and_then(|me| {
+    let lesson = me.filter(|_| taught && !quiet).and_then(|me| {
         let at = Vec2::new(me.x, me.y);
         // A stair or a fight moves the party too: only a step counts as walking.
         coach.walked += coach.was_at.map_or(0.0, |was| was.distance(at)).min(1.0);
@@ -364,8 +371,27 @@ pub(crate) fn coach_the_delve(
         look_around(&world, me, &mut sight);
         // A run starts on a way out: how to walk comes before how to leave.
         sight.exit &= coach.learned.contains(&Lesson::Walk);
-        coach.next(&sight, time.delta_secs()).map(|l| sight.say(l))
+        coach.next(&sight, time.delta_secs()).map(|l| (l, sight.say(l)))
     });
+    let drink = lesson.as_ref().is_some_and(|(l, _)| *l == Lesson::Heal) && !crate::flags::autoplay_flag();
+    if dungeon.told_to_drink != drink {
+        dungeon.told_to_drink = drink;
+    }
+    let line = lesson.map(|(_, line)| line);
+    if coach.line != line {
+        coach.line = line;
+    }
+}
+
+/// The lesson of the moment, under the goal line.
+pub(crate) fn say_the_lesson(
+    mut commands: Commands,
+    coach: Res<DelveCoach>,
+    wa: Option<Res<world_render::WorldAssets>>,
+    root_q: Query<Entity, With<CoachRoot>>,
+    mut shown: Local<Option<String>>,
+) {
+    let line = coach.line.clone();
     if *shown == line && root_q.is_empty() == line.is_none() {
         return;
     }
@@ -389,10 +415,8 @@ pub(crate) fn coach_the_delve(
             },
         ))
         .with_children(|root| {
-            root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(460.0)))
-                .with_children(|p| {
-                    p.spawn(glass::text(line, 16.0, glass::TEXT));
-                });
+            root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(540.0)))
+                .with_children(|p| crate::guide::speak(p, wa.as_deref(), line, 16.0));
         });
 }
 
@@ -415,13 +439,23 @@ pub(crate) fn explain_the_first_fight(
 pub(crate) fn hold_the_fight_while_reading(
     net: NonSend<NetRes>,
     tutorial: Res<Tutorial>,
-    tutorial_run: Res<TutorialRun>,
+    mut tutorial_run: ResMut<TutorialRun>,
     battle: Res<BattleData>,
+    dungeon: Res<world_render::DungeonSceneRes>,
     screen: Res<State<Screen>>,
     mut held: Local<Option<Screen>>,
 ) {
     let briefed = tutorial.show_run_popup && matches!(screen.get(), Screen::Overworld | Screen::Battle);
-    let reading = (briefed || tutorial_run.battle_intro.is_some_and(|s| s.can_be_shown(&battle))) && !crate::flags::autoplay_flag();
+    let fighting = *screen.get() == Screen::Battle;
+    let stopped = tutorial_run.battle_intro.is_some_and(|s| s.can_be_shown(&battle)) || tutorial_run.lesson.stop.is_some();
+    let told = dungeon.told_to_drink && *screen.get() == Screen::Overworld;
+    let reading = (briefed || stopped || told) && !crate::flags::autoplay_flag();
+    // The server stops no fight that somebody else is in.
+    let alone = battle.combatants.iter().filter(|c| c.is_player).all(|c| battle.your_ids.contains(&c.id));
+    let waits = reading && fighting && alone;
+    if tutorial_run.lesson.held != waits {
+        tutorial_run.lesson.held = waits;
+    }
     // Said again when a fight opens over the briefing: a step had already ended the first.
     let now = reading.then(|| screen.get().clone());
     if now != *held {
@@ -582,6 +616,7 @@ pub(crate) fn what_next_card(
 /// the next run still at its start.
 pub(crate) fn forget_the_stair(mut dungeon: ResMut<world_render::DungeonSceneRes>) {
     dungeon.stair_ask = None;
+    dungeon.told_to_drink = false;
 }
 
 /// Leaving the summary is having read it.
