@@ -52,6 +52,11 @@ pub(super) fn is(kind: &str) -> bool {
     GROWTHS.contains(&kind) || ABOUT.contains(&kind)
 }
 
+/// Whether it goes about with a body, so close to that body's lamp that its shadow would cover the floor.
+pub(super) fn carried(kind: &str) -> bool {
+    ABOUT.contains(&kind)
+}
+
 /// A mushroom: how wide its top is, how high it stands, and how far it is open, 0 to 1.
 fn mushroom(s: &mut Shape, foot: Vec3, r: f32, high: f32, open: f32, top: Tile) {
     let stem = high * 0.62;

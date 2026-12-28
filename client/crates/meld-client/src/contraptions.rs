@@ -1267,7 +1267,10 @@ fn build(
                 p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Transform::from_xyz(0.0, *y, 0.0), Turning(*y)));
             }
             for (mesh, life) in &ready.living {
-                p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Alive { life: *life, phase: if *life == Life::Skin { 0.0 } else { (c.seed % 97) as f32 * 0.37 }, down: f32::from(c.on) }));
+                let mut part = p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Alive { life: *life, phase: if *life == Life::Skin { 0.0 } else { (c.seed % 97) as f32 * 0.37 }, down: f32::from(c.on) }));
+                if growths::carried(&c.kind) {
+                    part.insert(bevy::light::NotShadowCaster);
+                }
             }
             if let Some((at, color, intensity)) = ready.light {
                 p.spawn((PointLight { color, intensity, range: 3.5, ..default() }, Transform::from_translation(at)));

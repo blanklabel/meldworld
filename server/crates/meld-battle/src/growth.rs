@@ -441,7 +441,7 @@ mod tests {
         let s = b.idx("s").unwrap();
         assert!(b.sow(s).is_some());
         let pod = b.take_grown().remove(0);
-        assert_eq!((pod.hp, sower_of(&[pod.clone()]).as_deref()), (100, Some("s")));
+        assert_eq!((pod.hp, sower_of(std::slice::from_ref(&pod)).as_deref()), (100, Some("s")));
         let p = b.idx(&pod.combatant_id).unwrap();
         assert!(wears(&b, p, POD_TOKEN));
         b.fighters[s].speed_stat = 0;
