@@ -787,7 +787,7 @@ pub struct CreatureLoot {
     /// A `meld_proto::consumables` key, or empty for no potion (GR-8). Drawn from a
     /// **separate** RNG sub-stream, so it cannot shift any other roll in this function.
     pub potion: &'static str,
-    /// The gear is a boss's, which it always leaves (DG-111).
+    /// The gear is a boss's, which it always leaves (DG-117).
     pub sure: bool,
 }
 
@@ -1226,7 +1226,7 @@ pub fn roll_party_loot(
     roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Nothing, party)
 }
 
-/// What a boss pays (DG-111): always a piece, never a common one, and likelier an epic or a
+/// What a boss pays (DG-117): always a piece, never a common one, and likelier an epic or a
 /// legendary the higher its level.
 pub fn roll_boss_loot(
     balance: &Balance,
@@ -16497,7 +16497,7 @@ mod tests {
         assert!(boss_gear >= 20, "a gatekeeper almost always drops gear: {boss_gear}/24");
     }
 
-    /// DG-111.
+    /// DG-117.
     #[test]
     fn a_boss_always_leaves_a_piece_and_a_better_one_the_higher_its_level() {
         let b = Balance::load_default().unwrap();

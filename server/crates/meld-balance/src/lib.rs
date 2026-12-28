@@ -1420,7 +1420,7 @@ pub struct GearRarity {
     /// Distance shift (spec §4): every 2 tiers, the non-common weights grow by
     /// this fraction (and Common, the remainder, shrinks to match).
     pub rarity_shift_per_2_tiers: f64,
-    /// A boss's odds at level 1 and at `boss_best_level` (DG-111).
+    /// A boss's odds at level 1 and at `boss_best_level` (DG-117).
     pub boss_epic_chance: [f64; 2],
     pub boss_legendary_chance: [f64; 2],
     pub boss_best_level: i32,
