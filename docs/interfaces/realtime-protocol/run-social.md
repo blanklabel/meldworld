@@ -885,6 +885,26 @@ Authoritative delta to the recipient's own backpack — the single source of tru
 
 ---
 
+### `run.hero_joins` (S2C)
+
+A party slot opened in the middle of a dive and somebody walks up to take it (DG-107). They are
+already in the party: `run.party` with them in it follows at once, and `run.unlocked` for the slot
+and their class. This message is only what it looks like.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| slot | int | 0-based party slot they took |
+| class_key | string | Their class |
+| name | string | Their name |
+| says | string | What they say when they get here |
+| path | Position[] | The way they come, over ground they can walk, ending beside the party |
+| walk_ms | int | How long that takes them |
+| says_ms | int | How long the line stays up |
+
+No fight starts for the party until they have come and said it.
+
+---
+
 ### `run.level_up` (S2C)
 
 One or more of the caller's heroes rose, sent with the refreshed `run.party`. `new_run_level` and

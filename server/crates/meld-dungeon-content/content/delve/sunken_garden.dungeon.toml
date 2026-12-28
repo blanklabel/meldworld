@@ -5,16 +5,16 @@
 #   floors 1-2  survivable alone at level 1; a forgiving first boss with the way home
 #               behind it
 #   floor 3     a reach-level floor: it opens at level 10, which is also what earns the
-#               second party slot. Its exit home earns the Hunter (an extraction).
+#               second party slot.
 #   floor 4     the last way home, and a boss that asks for a healer: a whole boss's blows
 #               on a cut pool of health.
 #   floors 5-6  the climb to level 20: mazes, with chests down some of the dead ends.
 #               Floor 6 opens at level 20.
 #   floor 7     a fight nobody can win. Losing it sends the party to town with everything
-#               it carried, and reaching it earns every party slot still missing.
+#               it carried, and reaching it opens The Underfold.
 #
 # It is the way into the game: a new account goes straight down it on login, and every
-# dungeon-mode dive goes down it until the account owns the fourth slot
+# dungeon-mode dive goes down it until the account has reached floor 7
 # (`meld_proto::delves::first_delve_done`). After that it is the Last City's ninth
 # district, and the Underfold opens. MELD_DELVE=sunken_garden forces it for QA.
 #

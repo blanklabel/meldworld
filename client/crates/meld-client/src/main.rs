@@ -78,6 +78,7 @@ mod delve_looks; // DG-76: what each kind of delve floor is built from
 mod delve_floor; // DG-76: a delve's floor, and the water or lava on it
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
+mod joining; // somebody walking up to take a party slot
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
 mod delve_fog; // fog of war over a delve floor: black, remembered, in sight
 mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
@@ -519,6 +520,8 @@ fn main() {
         .init_resource::<LoginBg>()
         .init_resource::<BattleMenu>()
         .init_resource::<BattleCam>()
+        .init_resource::<joining::Joining>()
+        .add_systems(OnExit(Screen::Overworld), (joining::forget, despawn::<joining::NewcomerSays>))
         .init_resource::<arena_turn::Stood>()
         .init_resource::<PartyView>()
         .insert_resource(BattleFeel::from_flags())
@@ -1054,7 +1057,13 @@ fn main() {
         // Optional "show the whole party" entourage that trails the lead avatar.
         .add_systems(
             Update,
-            (toggle_party_view, sync_party_followers, cull_stray_avatars)
+            (
+                toggle_party_view,
+                joining::come_along.before(sync_party_followers),
+                sync_party_followers,
+                joining::speak.after(sync_party_followers),
+                cull_stray_avatars,
+            )
                 .run_if(in_state(Screen::Overworld)),
         )
         // The storage chest (Vault-Deep) reuses the same tabbed inventory
@@ -2032,6 +2041,7 @@ struct Announce<'w> {
     coach: ResMut<'w, delve_coach::DelveCoach>,
     wardrobe: ResMut<'w, wardrobe::Wardrobe>,
     watching: ResMut<'w, spectate::Watching>,
+    joining: ResMut<'w, joining::Joining>,
 }
 
 /// Per-account onboarding popups: the town welcome tour and the first-dive

@@ -2774,6 +2774,7 @@ pub(crate) fn sync_party_followers(
     mut followers: Query<(Entity, &PartyFollower, &mut Transform), With<PartyFollower>>,
     dungeon: Res<world_render::DungeonSceneRes>,
     world: Res<Overworld>,
+    mut joining: ResMut<crate::joining::Joining>,
     // A delve: where the leader has been, newest first, and on which floor.
     mut trail: Local<(VecDeque<Vec3>, u32)>,
 ) {
@@ -2795,11 +2796,11 @@ pub(crate) fn sync_party_followers(
     };
     // Drop any follower that's no longer wanted (toggle off, or party shrank).
     for (e, f, _) in &followers {
-        if f.slot > want {
+        if f.slot > want && !joining.is(f.slot) {
             commands.entity(e).despawn();
         }
     }
-    if want == 0 {
+    if want == 0 && joining.0.is_none() {
         return;
     }
     // Find the lead avatar (the local player's) for the formation anchor.
@@ -2844,24 +2845,36 @@ pub(crate) fn sync_party_followers(
     };
     // Ensure a follower exists for each wanted slot; ones present just get steered.
     let mut present: Vec<usize> = followers.iter().map(|(_, f, _)| f.slot).collect();
-    for slot in 1..=want {
+    for slot in (1..classes.len().min(4)).filter(|s| *s <= want || joining.is(*s)) {
         if !present.contains(&slot) {
             let class = classes.get(slot).copied().unwrap_or("explorer");
-            spawn_follower(&mut commands, &mut mats, &wa, &look, class, slot, lead_pos + slot_offset(slot));
+            let at = joining.from(slot, lead_pos.y).unwrap_or(lead_pos + slot_offset(slot));
+            spawn_follower(&mut commands, &mut mats, &wa, &look, class, slot, at);
             present.push(slot);
         }
     }
     // Steer existing followers toward their formation slot (smooth, frame-rate independent).
     let k = 1.0 - (-time.delta_secs() * 6.0).exp();
     for (_, f, mut t) in &mut followers {
+        let place = if delve {
+            back_along(&trail.0, FILE_GAP * f.slot as f32).unwrap_or(lead_pos)
+        } else {
+            lead_pos + slot_offset(f.slot)
+        };
+        if joining.is(f.slot) {
+            if let Some(at) = joining.step(f.slot, t.translation, place, time.delta_secs()) {
+                t.translation = at;
+                continue;
+            }
+        }
         if delve {
-            let at = back_along(&trail.0, FILE_GAP * f.slot as f32).unwrap_or(lead_pos);
+            let at = place;
             if t.translation != at {
                 t.translation = at;
             }
             continue;
         }
-        let target = lead_pos + slot_offset(f.slot);
+        let target = place;
         t.translation.x += (target.x - t.translation.x) * k;
         t.translation.z += (target.z - t.translation.z) * k;
         t.translation.y += (lead_pos.y - t.translation.y) * k;

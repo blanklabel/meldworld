@@ -13,18 +13,9 @@
 //! Triggers are deliberately things a player was going to do anyway, so an unlock
 //! reads as recognition rather than a chore.
 //!
-//! ⚠️ **A BAR WITH MORE HEROES ON IT MUST SIT LOWER, NOT HIGHER.** Encounter XP is a fixed
-//! pool split among the heroes still standing (`CR-14` retired the party scale that used to
-//! cancel that split), so a bar asking for N heroes at a level costs **N times** the fights
-//! one hero would need. The old ladder had the instinct backwards — it raised the LEVEL as
-//! it raised the COUNT, and the two multiplied: `3 heroes @L30` was 384 at-level fights in a
-//! single dive and `4 heroes @L40` was **844**, against 22 for the first bar.
-//!
-//! Worse, they landed on the wrong side of the difficulty wall. `party_size_sweep` measures
-//! a lone hero winning 0/5 at d300 / level 24 where four heroes win 5/5 — so the fight that
-//! WANTS a full party arrived at level 24 and the fourth slot at level 30. A ladder that
-//! hands you the answer after the exam is the same "requires what it grants" trap the
-//! retired PG-2 hubs fell into.
+//! The party slots are one ladder (DG-107): one hero at level 10, 20 and 30 opens the second,
+//! third and fourth. A bar never asks for several heroes at a level to open a slot: encounter
+//! XP is one pool split among whoever stands, so that would cost N times the fights.
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +37,8 @@ pub enum UnlockKind {
     Style,
     /// Something that keeps the player's lead hero company. No power either.
     Companion,
+    /// A delve opens in town.
+    Delve,
 }
 
 /// The condition that grants an unlock. Evaluated server-side against a
@@ -61,18 +54,13 @@ pub enum Trigger {
     HeroesAtLevel { heroes: i32, level: i32 },
     /// A champion is felled: an elite, a Gatekeeper, or a dungeon's boss.
     EliteFelled,
-    /// A dungeon is entered for the first time.
-    DungeonEntered,
     /// The party survives an undead rite (an undead boss and its minions), or beats an
     /// undead boss in a dungeon.
     SurvivedUndeadRite,
-    /// A dive is extracted successfully — you came back, and you brought the proof.
-    Extracted,
     /// A full party wipe with at least `heroes` heroes in the party. The
     /// consolation prize for the worst night.
     PartyWipe { heroes: i32 },
-    /// The first delve's last fight begins, the one nobody can win. It gives every party slot
-    /// still missing, whatever they ask for: two friends with one hero each come out with four.
+    /// The first delve's last fight begins, the one nobody can win.
     LastStand,
     /// A piece of gear is FORGED — the first time you made something instead of
     /// finding it. The Foundry notices people who make things.
@@ -117,6 +105,29 @@ pub struct UnlockDef {
 
 /// The slime that went home, and then came with you (DG-87).
 pub const COMPANION_SLIMELING: &str = "companion_slimeling";
+
+/// The Underfold is open to this account.
+pub const DELVE_UNDERFOLD: &str = "delve_underfold";
+
+/// Somebody who walks up and joins the dive in which a party slot opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Joiner {
+    /// The slot's unlock key.
+    pub slot: &'static str,
+    pub class: CharacterClass,
+    pub says: &'static str,
+}
+
+/// One line here is all it takes for another slot to bring somebody.
+pub const JOINERS: &[Joiner] = &[Joiner {
+    slot: "party_slot_3",
+    class: CharacterClass::Shifter,
+    says: "You walk loud. Better if I go with you.",
+}];
+
+pub fn who_joins(slot: &str) -> Option<&'static Joiner> {
+    JOINERS.iter().find(|j| j.slot == slot)
+}
 
 impl UnlockDef {
     /// Nothing may show it to an account that does not own it: its row would give the hidden
@@ -219,13 +230,13 @@ pub const UNLOCKS: &[UnlockDef] = &[
         key: "class_hunter",
         name: "Hunter",
         kind: UnlockKind::Class(CharacterClass::Hunter),
-        trigger: Trigger::Extracted,
-        trigger_text: "Extract from a run — the hall pays on evidence, not stories.",
-        banner: "The Den has a board, a pit, and a marker with your callsign on it. A Hunter \
+        trigger: Trigger::BossBeaten { boss: "briarlord" },
+        trigger_text: "Beat the Briarlord, on the Sunken Garden's second floor.",
+        banner: "The Den heard what you did to the Briarlord. A Hunter \
                  fights on ADRENALINE: every basic attack banks it and every skill spends it, \
                  so the longer a fight runs the harder you hit. Its intel also names what you \
                  are walking into before you commit to it.",
-        requires: Some("party_slot_2"),
+        requires: None,
     },
     UnlockDef {
         key: "class_resonant",
@@ -243,24 +254,35 @@ pub const UNLOCKS: &[UnlockDef] = &[
         requires: None,
     },
     UnlockDef {
-        key: "class_shifter",
-        name: "Shifter",
-        kind: UnlockKind::Class(CharacterClass::Shifter),
-        trigger: Trigger::DungeonEntered,
-        trigger_text: "Enter a dungeon.",
-        banner: "A Runner found the door before you did. A Shifter is fast and fragile — the \
-                 only class that dodges by default. It robs creatures mid-fight, and it senses \
-                 the dungeon doors and the traps you would have walked into.",
-        requires: Some("party_slot_2"),
-    },
-    UnlockDef {
         key: "party_slot_3",
         name: "Third party slot",
         kind: UnlockKind::PartySlot(3),
-        trigger: Trigger::HeroesAtLevel { heroes: 2, level: 14 },
-        trigger_text: "Have two heroes at level 14 at the same time.",
-        banner: "Two veterans make a formation. A third makes it hold.",
+        trigger: Trigger::HeroesAtLevel { heroes: 1, level: 20 },
+        trigger_text: "Bring any hero to level 20.",
+        banner: "There is room for a third, and a Shifter has taken it. They were behind you \
+                 for two floors.",
         requires: Some("party_slot_2"),
+    },
+    UnlockDef {
+        key: "class_shifter",
+        name: "Shifter",
+        kind: UnlockKind::Class(CharacterClass::Shifter),
+        trigger: Trigger::HeroesAtLevel { heroes: 1, level: 20 },
+        trigger_text: "Bring any hero to level 20. One comes to find you.",
+        banner: "Fast and fragile, and the only class that dodges by default. A Shifter robs \
+                 creatures in the middle of a fight, and sees the traps you would have \
+                 walked into.",
+        requires: Some("party_slot_3"),
+    },
+    UnlockDef {
+        key: DELVE_UNDERFOLD,
+        name: "The Underfold",
+        kind: UnlockKind::Delve,
+        trigger: Trigger::LastStand,
+        trigger_text: "Reach the last stand, at the bottom of the Sunken Garden.",
+        banner: "You stood where nobody wins. The Underfold is open: ten floors, deeper and \
+                 harder.",
+        requires: None,
     },
     UnlockDef {
         key: "class_phoenix_guard",
@@ -278,10 +300,10 @@ pub const UNLOCKS: &[UnlockDef] = &[
         key: "party_slot_4",
         name: "Fourth party slot",
         kind: UnlockKind::PartySlot(4),
-        trigger: Trigger::LastStand,
-        trigger_text: "Reach the last stand, at the bottom of the Sunken Garden.",
-        banner: "You stood where nobody wins. From now on there is room for three beside you.",
-        requires: None,
+        trigger: Trigger::HeroesAtLevel { heroes: 1, level: 30 },
+        trigger_text: "Bring any hero to level 30.",
+        banner: "There is room for three beside you now. Pick who fills it in town.",
+        requires: Some("party_slot_3"),
     },
     UnlockDef {
         key: "class_smithwright",
@@ -512,6 +534,14 @@ pub const UNLOCKS: &[UnlockDef] = &[
     },
 ];
 
+/// `boss`, if beating it earns anything.
+pub fn boss_waited_on(boss: &str) -> Option<&'static str> {
+    UNLOCKS.iter().find_map(|u| match u.trigger {
+        Trigger::BossBeaten { boss: b } if b == boss => Some(b),
+        _ => None,
+    })
+}
+
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
     UNLOCKS.iter().find(|u| u.key == key)
 }
@@ -625,6 +655,7 @@ pub fn view(def: &UnlockDef, owned: &[String]) -> crate::realtime::run::UnlockVi
         UnlockKind::Title => ("title", None, None),
         UnlockKind::Style => ("style", None, None),
         UnlockKind::Companion => ("companion", None, None),
+        UnlockKind::Delve => ("delve", None, None),
     };
     crate::realtime::run::UnlockView {
         key: def.key.to_string(),
@@ -647,9 +678,7 @@ pub enum Milestone {
     /// the count so one milestone can satisfy every `HeroesAtLevel` bar at once.
     HeroesReached { heroes: i32, level: i32 },
     EliteFelled,
-    DungeonEntered,
     SurvivedUndeadRite,
-    Extracted,
     PartyWiped { heroes: i32 },
     LastStand,
     GearForged,
@@ -665,86 +694,64 @@ pub enum Milestone {
 
 /// Which unlocks a milestone grants, given what's already owned. Returns only
 /// *new* unlocks whose prerequisite is met — so a class whose seat doesn't exist
-/// yet stays locked, and re-reporting a milestone grants nothing twice.
+/// yet stays locked, and re-reporting a milestone grants nothing twice. A slot and the class
+/// that waits on it can both come of one milestone.
 pub fn granted_by(milestone: Milestone, owned: &[String]) -> Vec<&'static UnlockDef> {
-    UNLOCKS
-        .iter()
-        .filter(|u| !owned.iter().any(|o| o == u.key))
-        .filter(|u| milestone == Milestone::LastStand || u.requires.is_none_or(|r| owned.iter().any(|o| o == r)))
-        .filter(|u| match (u.trigger, milestone) {
-            (_, Milestone::LastStand) => matches!(u.kind, UnlockKind::PartySlot(_)),
-            (
-                Trigger::HeroesAtLevel { heroes, level },
-                Milestone::HeroesReached { heroes: got, level: at },
-            ) => got >= heroes && at >= level,
-            (Trigger::EliteFelled, Milestone::EliteFelled) => true,
-            (Trigger::DungeonEntered, Milestone::DungeonEntered) => true,
-            (Trigger::SurvivedUndeadRite, Milestone::SurvivedUndeadRite) => true,
-            (Trigger::Extracted, Milestone::Extracted) => true,
-            (Trigger::PartyWipe { heroes }, Milestone::PartyWiped { heroes: got }) => got >= heroes,
-            (Trigger::GearForged, Milestone::GearForged) => true,
-            (Trigger::NodeExhausted, Milestone::NodeExhausted) => true,
-            (Trigger::BossBeatenIn { look }, Milestone::BossBeatenIn { look: at }) => look == at,
-            (Trigger::FloorBeatenIn { look }, Milestone::FloorBeatenIn { look: at }) => look == at,
-            (Trigger::BossBeaten { boss }, Milestone::BossBeaten { boss: at }) => boss == at,
-            (
-                Trigger::PacifistDepth { distance },
-                Milestone::ReachedUntouched { distance: got, fights },
-            ) => fights == 0 && got >= distance,
-            _ => false,
-        })
-        .collect()
+    let mut new: Vec<&'static UnlockDef> = Vec::new();
+    for u in UNLOCKS {
+        let has = |k: &str| owned.iter().any(|o| o == k) || new.iter().any(|n| n.key == k);
+        let open_already = u.kind == UnlockKind::Delve && crate::delves::first_delve_done(owned);
+        if !has(u.key) && !open_already && u.requires.is_none_or(has) && earns(u.trigger, milestone) {
+            new.push(u);
+        }
+    }
+    new
+}
+
+fn earns(trigger: Trigger, milestone: Milestone) -> bool {
+    match (trigger, milestone) {
+        (
+            Trigger::HeroesAtLevel { heroes, level },
+            Milestone::HeroesReached { heroes: got, level: at },
+        ) => got >= heroes && at >= level,
+        (Trigger::EliteFelled, Milestone::EliteFelled) => true,
+        (Trigger::SurvivedUndeadRite, Milestone::SurvivedUndeadRite) => true,
+        (Trigger::PartyWipe { heroes }, Milestone::PartyWiped { heroes: got }) => got >= heroes,
+        (Trigger::LastStand, Milestone::LastStand) => true,
+        (Trigger::GearForged, Milestone::GearForged) => true,
+        (Trigger::NodeExhausted, Milestone::NodeExhausted) => true,
+        (Trigger::BossBeatenIn { look }, Milestone::BossBeatenIn { look: at }) => look == at,
+        (Trigger::FloorBeatenIn { look }, Milestone::FloorBeatenIn { look: at }) => look == at,
+        (Trigger::BossBeaten { boss }, Milestone::BossBeaten { boss: at }) => boss == at,
+        (Trigger::PacifistDepth { distance }, Milestone::ReachedUntouched { distance: got, fights }) => {
+            fights == 0 && got >= distance
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// **EVERY HERO BAR LANDS AT OR BEFORE THE DEPTH THAT NEEDS IT.**
-    ///
-    /// `party_size_sweep` measures a lone hero winning 0/5 at d300 / **level 24** where four
-    /// heroes win 5/5. So a slot granted past level 24 is granted after the exam — the same
-    /// "requires what it grants" trap the retired PG-2 hubs fell into, where a hub that
-    /// granted a starting level could only be unlocked by a party that had already walked
-    /// there at level 1.
-    ///
-    /// ⚠️ **The cost side is asserted only as an ORDERING, deliberately.** A bar asking for
-    /// N heroes at level L costs N x the fights one hero needs for L, because encounter XP
-    /// is a fixed pool split among the heroes standing (`CR-14`). The old ladder raised the
-    /// level AND the count together and the two multiplied: `3 @L30` was 384 at-level fights
-    /// in ONE dive and `4 @L40` was 844, against 22 for the first bar. Checking that here
-    /// would mean re-deriving `fights_per_level` inside `meld-proto`, which has no
-    /// `balance.toml` and must not grow a second copy of the level curve — so the numbers
-    /// live in the `CR-16` roadmap entry and this holds the shape.
     #[test]
-    fn every_hero_bar_lands_before_the_wall_it_exists_for() {
-        let mut bars: Vec<(i32, i32)> = UNLOCKS
-            .iter()
-            .filter_map(|u| match u.trigger {
-                Trigger::HeroesAtLevel { heroes, level } => Some((heroes, level)),
-                _ => None,
-            })
-            .collect();
-        bars.sort();
-        bars.dedup();
-        assert!(bars.len() >= 3, "expected several hero bars, found {bars:?}");
-
-        // `party_size_sweep`'s measured wall: a lone hero wins 0/5 at level 24.
-        const WALL_LEVEL: i32 = 24;
-        for &(heroes, level) in &bars {
-            assert!(
-                level <= WALL_LEVEL,
-                "a {heroes}-hero bar sits at level {level}, past the level-{WALL_LEVEL} wall \
-                 it is the answer to — the party arrives after the fight that wanted it"
-            );
+    fn one_hero_at_ten_twenty_and_thirty_opens_the_three_slots() {
+        let slot = |n| UNLOCKS.iter().find(|u| u.kind == UnlockKind::PartySlot(n)).unwrap().trigger;
+        for (n, level) in [(2, 10), (3, 20), (4, 30)] {
+            assert_eq!(slot(n), Trigger::HeroesAtLevel { heroes: 1, level }, "slot {n}");
         }
-        // A LADDER: each rung asks for more bodies than the last, so the bars are ordered
-        // by what they demand rather than being four unrelated conditions.
-        for pair in bars.windows(2) {
-            assert!(
-                pair[1].0 > pair[0].0,
-                "two hero bars ask for the same count, so neither is a rung: {bars:?}"
-            );
+    }
+
+    #[test]
+    fn only_the_third_slot_brings_somebody_and_they_come_with_their_class() {
+        for u in UNLOCKS.iter().filter(|u| matches!(u.kind, UnlockKind::PartySlot(_))) {
+            assert_eq!(who_joins(u.key).is_some(), u.key == "party_slot_3", "{}", u.key);
+        }
+        for j in JOINERS {
+            let (seat, class) = (unlock(j.slot).expect("a real slot"), unlock_for_class(j.class).unwrap());
+            assert_eq!(class.trigger, seat.trigger, "{:?} joins and cannot be picked again", j.class);
+            assert_eq!(class.requires, Some(j.slot));
+            assert!(j.says.len() <= 48, "one short line: {:?}", j.says);
         }
     }
 
@@ -900,16 +907,18 @@ mod tests {
 
     #[test]
     fn a_class_waits_for_a_seat_to_sit_in() {
-        // A dungeon found on the very first dive: no second slot, no Shifter. A class
-        // you cannot field is not a reward.
-        let owned = vec!["class_explorer".to_string()];
-        assert!(keys(granted_by(Milestone::DungeonEntered, &owned)).is_empty());
-
-        // Earn the slot, walk into another dungeon, and now it lands.
         let owned = vec!["class_explorer".to_string(), "party_slot_2".to_string()];
-        assert_eq!(keys(granted_by(Milestone::DungeonEntered, &owned)), vec!["class_shifter"]);
-        // And coming home with the proof is what the Hunters' hall recruits on.
-        assert_eq!(keys(granted_by(Milestone::Extracted, &owned)), vec!["class_hunter"]);
+        assert!(keys(granted_by(Milestone::EliteFelled, &owned)).is_empty());
+        let owned = [owned, vec!["party_slot_3".to_string()]].concat();
+        assert_eq!(keys(granted_by(Milestone::EliteFelled, &owned)), vec!["class_rift_knight"]);
+    }
+
+    #[test]
+    fn the_briarlord_gives_the_hunter_to_a_lone_hero() {
+        let owned = vec!["class_explorer".to_string()];
+        let beat = Milestone::BossBeaten { boss: "briarlord" };
+        assert_eq!(keys(granted_by(beat, &owned)), vec!["class_hunter"]);
+        assert!(granted_by(beat, &[owned, vec!["class_hunter".to_string()]].concat()).is_empty());
     }
 
     #[test]
@@ -938,15 +947,15 @@ mod tests {
         );
         owned.push("party_slot_2".to_string());
 
-        // ONE hero at 20 is not TWO heroes at 20.
-        assert!(keys(granted_by(Milestone::HeroesReached { heroes: 1, level: 25 }, &owned)).is_empty());
+        assert!(keys(granted_by(Milestone::HeroesReached { heroes: 1, level: 19 }, &owned)).is_empty());
         assert_eq!(
-            keys(granted_by(Milestone::HeroesReached { heroes: 2, level: 20 }, &owned)),
-            vec!["party_slot_3"]
+            keys(granted_by(Milestone::HeroesReached { heroes: 1, level: 20 }, &owned)),
+            vec!["party_slot_3", "class_shifter"],
+            "the slot and who fills it, in one go"
         );
-        owned.push("party_slot_3".to_string());
-        assert!(keys(granted_by(Milestone::HeroesReached { heroes: 3, level: 30 }, &owned)).is_empty());
-        assert_eq!(keys(granted_by(Milestone::LastStand, &owned)), vec!["party_slot_4"]);
+        owned.extend(["party_slot_3".to_string(), "class_shifter".to_string()]);
+        assert!(keys(granted_by(Milestone::HeroesReached { heroes: 3, level: 29 }, &owned)).is_empty());
+        assert_eq!(keys(granted_by(Milestone::HeroesReached { heroes: 1, level: 30 }, &owned)), vec!["party_slot_4"]);
 
         // Re-reporting a cleared bar grants nothing: unlocks are permanent, not
         // repeatable.
@@ -955,15 +964,26 @@ mod tests {
     }
 
     #[test]
-    fn the_last_stand_leaves_everybody_with_four_slots_and_nothing_else() {
+    fn the_last_stand_opens_the_underfold_and_gives_no_slot() {
         for had in [&["class_explorer"][..], &["party_slot_2"], &["party_slot_2", "party_slot_3"]] {
             let mut owned: Vec<String> = had.iter().map(|k| k.to_string()).collect();
-            let got = granted_by(Milestone::LastStand, &owned);
-            assert!(got.iter().all(|u| matches!(u.kind, UnlockKind::PartySlot(_))), "{had:?}");
-            owned.extend(got.iter().map(|u| u.key.to_string()));
-            assert_eq!(party_slots(&owned), 4, "{had:?}");
-            assert!(owned.iter().any(|k| k == "party_slot_3"), "{had:?}: classes wait on the third by name");
+            assert_eq!(keys(granted_by(Milestone::LastStand, &owned)), vec![DELVE_UNDERFOLD], "{had:?}");
+            owned.push(DELVE_UNDERFOLD.to_string());
             assert!(granted_by(Milestone::LastStand, &owned).is_empty(), "{had:?}: twice");
+        }
+        assert!(granted_by(Milestone::LastStand, &["party_slot_4".to_string()]).is_empty(), "open to them already");
+    }
+
+    #[test]
+    fn an_account_with_everything_is_given_nothing() {
+        let all: Vec<String> = UNLOCKS.iter().map(|u| u.key.to_string()).collect();
+        for m in [
+            Milestone::HeroesReached { heroes: 4, level: 99 },
+            Milestone::LastStand,
+            Milestone::BossBeaten { boss: "briarlord" },
+            Milestone::PartyWiped { heroes: 4 },
+        ] {
+            assert!(granted_by(m, &all).is_empty(), "{m:?}");
         }
     }
 
@@ -978,7 +998,6 @@ mod tests {
             keys(granted_by(Milestone::SurvivedUndeadRite, &owned)),
             vec!["class_phoenix_guard"]
         );
-        assert_eq!(keys(granted_by(Milestone::DungeonEntered, &owned)), vec!["class_shifter"]);
         // The Psyker needs the fourth slot AND a three-hero wipe — a solo death buys
         // the healer, not the mind. `class_resonant` is pre-owned here so the wipes
         // below isolate the Psyker's own bar.

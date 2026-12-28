@@ -887,6 +887,8 @@ pub enum ServerMsg {
         /// that has to travel.
         deepest_ever: i32,
     },
+    /// A party slot opened in the middle of a dive and somebody walks up to take it.
+    HeroJoins(meld_proto::realtime::run::HeroJoins),
     /// The party gained a level — play the classic stat-gain screen.
     LevelUp {
         new_run_level: i32,
@@ -3658,6 +3660,11 @@ impl Inner {
                     banner: raw.payload["banner"].as_bool().unwrap_or(false),
                     deepest_ever: raw.payload["deepest_ever"].as_i64().unwrap_or(0) as i32,
                 });
+            }
+            "run.hero_joins" => {
+                if let Ok(j) = serde_json::from_value(raw.payload.clone()) {
+                    self.out.push_back(ServerMsg::HeroJoins(j));
+                }
             }
             "look.worn" => {
                 if let Ok(w) = serde_json::from_value(raw.payload["wearing"].clone()) {
