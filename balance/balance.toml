@@ -774,8 +774,8 @@ explorer_misdirection_flee_bonus = 0.25   # added to flee chance while any foe i
 explorer_misdirection_ticks = 60      # ~6s at the 100ms tick
 # A boss nobody can beat fights at its own strength for the first of these, then its blows
 # double every one of the second: a healer's party would otherwise stand for an hour. [TUNABLE]
-unbeatable_patience_ms = 90000
-unbeatable_doubles_ms = 30000
+unbeatable_patience_ms = 20000
+unbeatable_doubles_ms = 5000
 # Stable Ground (Pioneer): party-wide Barrier, per ally's own max HP. NOT an Anchor.
 explorer_stable_ground_fraction = 0.12
 # Safe Passage (Discoverer, L13): party-wide Regen, flat HP per turn.
@@ -1969,6 +1969,10 @@ delve_packs_per_elite = 20      # DG-112: one elite for each this many packs on 
 # A boss authored `unbeatable` (the Sunken Garden's last) stands this many levels over its
 # floor. It cannot be killed at any number; this decides how long a party lasts. [TUNABLE]
 delve_unbeatable_levels_over = 20
+# It is meant to be over quickly (DG-125): it uses the moves that hit everybody as often as a
+# boss sized for this many parties, and its turns come round this much faster. [TUNABLE]
+delve_unbeatable_parties = 4
+delve_unbeatable_speed_mult = 2.0
 # What each UNIT of the Explorer's lantern is worth down here, in cells: one unit is the
 # base lantern (`explorer_glow_base`), so a level-1 Explorer adds this much and it climbs
 # with level. It was read per POINT of the light's intensity (180,000 of them), which let

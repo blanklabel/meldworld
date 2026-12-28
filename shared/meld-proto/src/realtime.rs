@@ -2508,7 +2508,7 @@ pub mod onboarding {
     pub const LESSONS: &[&str] = &[
         "heal", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "exit",
         "stair", "goal", "goal_level", "walk", "fight", "homecoming", "defeat", "last_stand", "jaws",
-        "plates", "eye", "swell", "ambush", "surprise", "surrounded",
+        "plates", "eye", "swell", "ambush", "surprise", "surrounded", "unbeatable",
     ];
 
     /// C2S — the caller has learned one of [`LESSONS`]. Idempotent; an unknown key is dropped.
