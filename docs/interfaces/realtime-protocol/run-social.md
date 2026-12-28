@@ -885,6 +885,24 @@ Authoritative delta to the recipient's own backpack — the single source of tru
 
 ---
 
+### `run.level_up` (S2C)
+
+One or more of the caller's heroes rose, sent with the refreshed `run.party`. `new_run_level` and
+`levels_gained` are the run's; `heroes` has one entry for each hero that rose.
+
+| Field of `heroes[]` | Type | Notes |
+|-------|------|-------|
+| slot | int | 0-based party slot |
+| name, class_key | string | |
+| level_before, level | int | The level it rose from, and the one it reached. A climb can pass several. |
+| max_hp_before, max_hp_after | int | The same pair for `str`, `mnd`, `dex` and `wll`. |
+
+What a hero learned is not sent. The client asks `meld_proto::skills::learned_between` with the
+two levels, and shows each ability with its numbers from `run.party`. That card waits until the
+player closes it.
+
+---
+
 ### `run.hunt_progress` (S2C)
 
 A posted hunt moved (roadmap `AD-4`; behavior: [behaviors/hunt-board.md](../../behaviors/hunt-board.md)).

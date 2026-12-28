@@ -1132,10 +1132,22 @@ pub(crate) fn mock_overlay_setup(
         use meld_client::net::HeroLevelUpLine;
         levelup.run_level = 5;
         levelup.hold = true; // demo: hold each hero on screen for screenshots
+        for (key, effect) in [
+            ("field_dressing", "heals 14% of the target's max HP"),
+            ("gravity", "every Psyker turn while held: the crushed target's gauge fills at 50% speed while both are held"),
+            ("kinetic_aegis", "every Psyker turn while held: Barrier for 10% of your max HP"),
+            ("shield", "every Psyker turn while held: Barrier for 6% of EVERY ally's max HP each turn"),
+            ("mind_spike", "every Psyker turn while held: 0.9× damage, ignoring armour"),
+            ("resonant_wake", "0.95× damage to EVERY enemy · 20% of its turn each · sound, so a back rank is no protection"),
+            ("mug", "1.35× damage · 60% of its turn · 6 chits per tier"),
+        ] {
+            roster.ability_effects.insert(key.into(), effect.into());
+        }
         levelup.pending.extend([
             HeroLevelUpLine {
                 name: "Rurik".into(),
                 class_key: "explorer".into(),
+                level_before: 4,
                 level: 5,
                 max_hp: (52, 62),
                 str_: (24, 27),
@@ -1146,12 +1158,46 @@ pub(crate) fn mock_overlay_setup(
             HeroLevelUpLine {
                 name: "Yselle".into(),
                 class_key: "psyker".into(),
-                level: 5,
+                level_before: 4,
+                level: 10,
                 max_hp: (42, 46),
                 str_: (6, 6),
                 mnd: (32, 36),
                 dex: (14, 15),
                 wll: (12, 13),
+            },
+            HeroLevelUpLine {
+                name: "Bram".into(),
+                class_key: "iron_hull".into(),
+                level_before: 74,
+                level: 75,
+                max_hp: (610, 618),
+                str_: (92, 93),
+                mnd: (30, 30),
+                dex: (120, 122),
+                wll: (96, 97),
+            },
+            HeroLevelUpLine {
+                name: "Sable".into(),
+                class_key: "shifter".into(),
+                level_before: 34,
+                level: 35,
+                max_hp: (210, 214),
+                str_: (60, 62),
+                mnd: (20, 20),
+                dex: (88, 91),
+                wll: (31, 32),
+            },
+            HeroLevelUpLine {
+                name: "Odo".into(),
+                class_key: "hunter".into(),
+                level_before: 11,
+                level: 12,
+                max_hp: (110, 116),
+                str_: (40, 43),
+                mnd: (8, 8),
+                dex: (22, 23),
+                wll: (30, 32),
             },
         ]);
     } else {

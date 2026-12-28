@@ -2,10 +2,10 @@
 //! had left runs out on the battle tick and the fall ends at minus its max HP, both at once, and
 //! that is the death. Only healing that digs it back above zero stops it. See docs/behaviors/combat-atb.md.
 
-use meld_proto::enums::EffectKind;
+use meld_proto::enums::{CombatantKind, EffectKind};
 use meld_proto::statuses::{FADING, SAVED};
 
-use crate::{Battle, Fighter, Resolution, ResolvedEffect};
+use crate::{Battle, Fighter, Resolution, ResolvedEffect, INTERRUPTED_STATUS};
 
 /// One clock. `Fighter::hp` is written from it, so it is the life left and never 0 before the
 /// death.
@@ -24,6 +24,11 @@ impl Fighter {
         let f = self.fade.as_ref()?;
         let left = (f64::from(self.max_hp) - f.below).max(0.0) / f.per_ms;
         Some((left.ceil() as i64, f.below.floor() as i32))
+    }
+
+    /// A creature going down is out of the fight. A boss is not: its last stand is part of it.
+    pub(super) fn helpless(&self) -> bool {
+        self.fade.is_some() && self.kind != CombatantKind::Player && self.boss_kind.is_empty()
     }
 
     /// How far below zero it can still go.
@@ -84,7 +89,15 @@ impl Battle {
         let ms = self.fade_ms_max + (self.fade_ms_min - self.fade_ms_max) * share;
         let room = max - below;
         f.fade = Some(Fade { life: f64::from(f.hp), room, below, per_ms: room / ms.max(self.tick_ms) });
-        vec![self.mark(i, FADING)]
+        let mut out = vec![self.mark(i, FADING)];
+        let f = &mut self.fighters[i];
+        if f.helpless() {
+            f.gauge = 0.0;
+            if f.channel.take().is_some() {
+                out.push(self.mark(i, INTERRUPTED_STATUS));
+            }
+        }
+        out
     }
 
     pub(super) fn fade_tick(&mut self, i: usize) -> Option<Resolution> {
@@ -434,18 +447,36 @@ mod tests {
     }
 
     #[test]
-    fn a_party_can_still_lose_to_a_creature_that_is_fading() {
-        let mut m = foe("m");
-        m.atk = 5000;
-        let mut battle = fight(vec![hero("h")], vec![m]);
+    fn only_a_boss_goes_on_fighting_as_it_fades() {
+        for (boss, end) in [("", BattleOutcome::Victory), ("briarlord", BattleOutcome::Defeat)] {
+            let mut m = foe("m");
+            (m.atk, m.boss_kind) = (5000, boss.into());
+            let mut battle = fight(vec![hero("h")], vec![m]);
+            kill(&mut battle, "m", 90, 0);
+            let i = at(&battle, "m");
+            battle.fighters[i].gauge = 1.0;
+            let mut ended = None;
+            for _ in 0..1000 {
+                ended = ended.or(outcome(&battle.tick()));
+            }
+            assert_eq!(ended, Some(end), "{boss:?}");
+        }
+    }
+
+    #[test]
+    fn a_creature_that_is_healed_out_of_a_fade_fights_again() {
+        let mut battle = fight(vec![hero("h")], vec![fighter("m", CombatantKind::Monster, 60)]);
         kill(&mut battle, "m", 90, 0);
         let i = at(&battle, "m");
-        battle.fighters[i].gauge = 1.0;
-        let mut ended = None;
-        for _ in 0..1000 {
-            ended = ended.or(outcome(&battle.tick()));
+        for _ in 0..20 {
+            battle.tick();
         }
-        assert_eq!(ended, Some(BattleOutcome::Defeat));
+        assert_eq!((battle.fighters[i].gauge, battle.combatant_hp("h")), (0.0, Some(100)));
+        battle.apply_heal(i, 100);
+        for _ in 0..400 {
+            battle.tick();
+        }
+        assert!(battle.combatant_hp("h") < Some(100), "it never swung again");
     }
 
     #[test]
@@ -529,7 +560,7 @@ mod tests {
         let i = at(&battle, "m");
         battle.fighters[i].gauge = 1.0;
         battle.tick();
-        assert!(battle.combatant_hp("h") < Some(100), "it swung instead");
+        assert_eq!(battle.combatant_hp("h"), Some(100), "it swung instead");
         ticks_to_die(&mut battle, "m");
         assert_eq!(battle.combatant_falls("m"), 1);
     }
@@ -597,11 +628,12 @@ mod tests {
     }
 
     #[test]
-    fn a_cast_lands_if_the_caster_lives_that_long() {
+    fn a_bosss_cast_lands_if_it_lives_that_long() {
         for (ticks, lands) in [(5, true), (500, false)] {
             let mut battle = fight(vec![hero("h")], vec![foe("m")]);
             let i = at(&battle, "m");
             battle.fighters[i].abilities = vec![slam()];
+            battle.fighters[i].boss_kind = "briarlord".into();
             battle.fighters[i].channel = Some(crate::Windup { ability: 0, lands_at: battle.tick_count() + ticks, aim: None, taken: 0, broken_pct: 0 });
             kill(&mut battle, "m", 90, 0);
             let mut cast = false;

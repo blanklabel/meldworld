@@ -1158,7 +1158,7 @@ pub const SPRITE_BOW: f32 = 0.45;
 /// The impostor fan's normal at `ang` across the sprite's width: a lateral bow around
 /// world-up. Shared by every billboard mesh so they cannot drift apart — a bust that
 /// shaded differently from the full sprite beside it would read as a lighting bug.
-fn fan_normal(ang: f32) -> [f32; 3] {
+pub fn fan_normal(ang: f32) -> [f32; 3] {
     let (s_, c_) = (ang.sin() * SPRITE_BOW, ang.cos() * SPRITE_BOW);
     let inv = 1.0 / (s_ * s_ + SPRITE_SKY_BIAS * SPRITE_SKY_BIAS + c_ * c_).sqrt();
     [s_ * inv, SPRITE_SKY_BIAS * inv, c_ * inv]

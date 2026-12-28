@@ -3129,6 +3129,33 @@ fn beside_the_lead(d: &meld_dungeon_run::DungeonInstance, floor: usize, at: Posi
         .unwrap_or(at)
 }
 
+/// What a delve shop's gear is bought by: this and which piece it is (DG-109).
+const SHOP_GEAR: &str = "gear:";
+
+fn loot_gear(g: &meld_world::GearDrop) -> LootGear {
+    LootGear {
+        gear_id: new_id(),
+        name: g.name.clone(),
+        rarity: g.rarity.clone(),
+        slot: g.slot.clone(),
+        class_key: g.class_key.clone(),
+        insurance: g.insurance,
+        tier: g.tier,
+        atk_bonus: g.atk_bonus,
+        def_bonus: g.def_bonus,
+        spd_bonus: g.spd_bonus,
+        base_max_durability: g.max_durability,
+        max_durability: g.max_durability,
+        equipped_hero_slot: None,
+        damage_modifiers: g.damage_modifiers.clone(),
+        family: g.family.clone(),
+        armor_weight: g.armor_weight.clone(),
+        affixes: g.affixes.clone(),
+        unique_key: g.unique_key.clone(),
+        set_key: g.set_key.clone(),
+    }
+}
+
 fn party_keys(party_classes: &HashMap<String, Vec<CharacterClass>>, pid: &str) -> Vec<&'static str> {
     party_classes.get(pid).map(|c| c.iter().map(|c| meld_run::class_key(*c)).collect()).unwrap_or_default()
 }
@@ -4793,7 +4820,6 @@ impl WorldActor {
             chase_leash: w.delve_pack_chase_leash_tiles,
             sight: w.delve_pack_sight_tiles,
             rest_ticks: w.delve_pack_rest_ticks,
-            heels: w.delve_pile_in_tiles,
             hold: w.delve_pack_touch_tiles * 0.9,
             seated_sight: self.balance.banquet.seated_sight,
             waves_pile_in: w.delve_waves_pile_in,
@@ -5476,12 +5502,27 @@ impl WorldActor {
         let markup = 1.0 + w.delve_shop_markup_per_depth * d.depth_of_shop(p.floor) as f64;
         let deepest = d.def().grids[..p.floor].iter().rev().find_map(|g| g.levels).map_or(1, |[_, hi]| hi);
         let inn = (w.delve_inn_chits_per_level * f64::from(deepest)).round().max(1.0) as i64;
-        let rows: Vec<wr::ShopRow> = std::iter::once(wr::ShopRow { item_kind: wr::INN_REST.to_string(), price: inn })
+        let on_the_shelf = |item_kind: String, price: i64| wr::ShopRow { item_kind, price, gear: None };
+        let mut rows: Vec<wr::ShopRow> = std::iter::once(on_the_shelf(wr::INN_REST.to_string(), inn))
             .chain(w.delve_shop_stock.iter().filter_map(|k| {
                 let price = (self.balance.consumable.price(k)? as f64 * markup).round() as i64;
-                Some(wr::ShopRow { item_kind: k.clone(), price })
+                Some(on_the_shelf(k.clone(), price))
             }))
             .collect();
+        let party = party_keys(&self.party_classes, pid);
+        let above = d.distance_for_level(deepest);
+        let gear = meld_world::innkeepers_gear(&self.balance, above, d.chest_seed(&p.id, pid), &party);
+        rows.extend(gear.iter().enumerate().filter(|(n, _)| !d.is_sold(&vendor, pid, *n)).map(|(n, g)| {
+            let r = &self.balance.gear_rarity;
+            let worth = match g.rarity.as_str() {
+                "legendary" => r.legendary_mult,
+                "epic" => r.epic_mult,
+                "rare" => r.rare_mult,
+                _ => 1.0,
+            };
+            let price = (w.delve_shop_gear_chits_per_level * f64::from(deepest) * worth).round().max(1.0) as i64;
+            wr::ShopRow { item_kind: format!("{SHOP_GEAR}{n}"), price, gear: Some(Box::new(loot_gear(g))) }
+        }));
         let mut out = Vec::new();
         if req.item_kind.as_deref() == Some(wr::INN_REST) {
             let Some(r) = self.run.run_mut(pid) else {
@@ -5500,7 +5541,8 @@ impl WorldActor {
             let Some(row) = rows.iter().find(|r| r.item_kind == kind) else {
                 return vec![error(pid, ErrorCode::NotFound, "Not for sale here.", Some(seq))];
             };
-            if !(1..=99).contains(&req.quantity) {
+            let most = if row.gear.is_some() { 1 } else { 99 };
+            if !(1..=most).contains(&req.quantity) {
                 return vec![error(pid, ErrorCode::ValidationError, "Buy between 1 and 99.", Some(seq))];
             }
             let cost = row.price * i64::from(req.quantity);
@@ -5510,22 +5552,30 @@ impl WorldActor {
             if r.chits < cost {
                 return vec![error(pid, ErrorCode::InvalidState, "Not enough chits.", Some(seq))];
             }
-            let item = ItemStack {
-                item_id: new_id(),
-                item_kind: kind,
-                quantity: req.quantity,
-                insurance: None,
-            };
             r.chits -= cost;
-            r.backpack.push(item.clone());
-            out.push(out_msg(
-                pid,
-                &wr::BackpackUpdate {
-                    changes: vec![wr::BackpackChange { item, delta: "added".to_string(), cause: "shop".to_string() }],
-                    chits_delta: -cost,
-                    gear_added: Vec::new(),
-                },
-            ));
+            let mut bought = wr::BackpackUpdate { changes: Vec::new(), chits_delta: -cost, gear_added: Vec::new() };
+            if let Some(piece) = row.gear.as_deref().cloned() {
+                r.looted_gear.push(piece.clone());
+                let gear = r.looted_gear.clone();
+                bought.gear_added.push(piece);
+                out.push(out_msg(pid, &bought));
+                out.push(out_msg(pid, &wr::RunGear { gear }));
+                let n = kind.strip_prefix(SHOP_GEAR).and_then(|n| n.parse().ok());
+                if let (Some(d), Some(n)) = (self.dungeons.get_mut(&key), n) {
+                    d.sell(&vendor, pid, n);
+                }
+                rows.retain(|r| r.item_kind != kind);
+            } else {
+                let item = ItemStack {
+                    item_id: new_id(),
+                    item_kind: kind,
+                    quantity: req.quantity,
+                    insurance: None,
+                };
+                r.backpack.push(item.clone());
+                bought.changes.push(wr::BackpackChange { item, delta: "added".to_string(), cause: "shop".to_string() });
+                out.push(out_msg(pid, &bought));
+            }
         }
         let chits = self.run.runs.iter().find(|r| r.player_id == pid).map_or(0, |r| r.chits);
         out.push(out_msg(pid, &wr::ShopStock { entity_id: req.entity_id, rows, chits }));
@@ -6746,6 +6796,7 @@ impl WorldActor {
                         .cloned()
                         .unwrap_or_else(|| generated_hero_name(pid, slot)),
                     class_key: meld_run::class_key(class).to_string(),
+                    level_before: old_level,
                     level: new_level,
                     max_hp_before: hp0,
                     max_hp_after: hp1,
@@ -7295,9 +7346,9 @@ impl WorldActor {
         let Some(party_id) = self.party_id_of(pid) else {
             return Vec::new();
         };
-        let builders: Vec<String> =
+        let busy: Vec<String> =
             self.run.runs.iter().filter(|r| r.party_id == party_id).map(|r| r.player_id.clone()).collect();
-        let broke: Vec<Outgoing> = builders.iter().flat_map(|p| self.end_building(p, "battle_started")).collect();
+        let broke: Vec<Outgoing> = busy.iter().flat_map(|p| self.break_channels(p, "battle_started")).collect();
         let inst = &mut *self;
         let battle_id = new_id();
         let boss_cid = new_id();
@@ -7343,9 +7394,6 @@ impl WorldActor {
             player_combatants.insert(r.player_id.clone(), cids);
         }
 
-        for p in &party_players {
-            inst.harvest.remove(p);
-        }
         let boss_entity = format!("dboss-{key}-{cleared_id}");
         let delve = inst.dungeons.get(&key).filter(|d| d.def().delve);
         let in_delve = delve.is_some();
@@ -24898,9 +24946,7 @@ grid = """
         assert_eq!((posts[0].1.depth, posts[0].1.ticks, posts[0].2), (2, 500, true));
     }
 
-    #[test]
-    fn a_node_in_the_delve_can_be_gathered() {
-        let (mut w, key) = descend();
+    fn gather_on_floor_one(w: &mut WorldActor, key: u64) {
         let (id, x, y) = {
             let d = &w.dungeons[&key];
             d.def()
@@ -24922,11 +24968,33 @@ grid = """
             payload: serde_json::json!({ "entity_id": format!("dnode-{id}") }),
         };
         let _ = w.handle_harvest("p1", request);
+        assert!(w.harvest.contains_key("p1"), "not gathering");
+    }
+
+    #[test]
+    fn a_node_in_the_delve_can_be_gathered() {
+        let (mut w, key) = descend();
+        gather_on_floor_one(&mut w, key);
         w.harvest.get_mut("p1").expect("gathering").next_at = 0;
         let _ = w.advance_harvests();
         let run = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
         assert!(!run.backpack.is_empty(), "nothing gathered");
         assert_eq!(w.arena.avatar("p1").expect("avatar").state, "in_dungeon");
+    }
+
+    /// A client that is never told goes on gathering for good, and cannot walk while it does.
+    #[test]
+    fn a_fight_in_a_delve_tells_whoever_was_gathering_that_it_stopped() {
+        let (mut w, key) = descend();
+        gather_on_floor_one(&mut w, key);
+        let (x, y) = pack_on(&w, key, 0);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, meld_dungeon_run::cell_center(x, y));
+        let out = w.step_delve_packs(1, 0.1);
+        assert_eq!(w.battles.len(), 1, "no fight");
+        assert!(!w.harvest.contains_key("p1"), "still gathering in the fight");
+        let at = |kind: &str| out.iter().position(|o| o.player_id == "p1" && o.msg_type == kind);
+        let (stopped, began) = (at("run.channel_interrupted"), at("battle.started"));
+        assert!(stopped.is_some() && stopped < began, "stopped {stopped:?}, fight {began:?}");
     }
 
     /// DG-12: a delve's way out is the way home — the run is extracted, haul and all.
@@ -25188,6 +25256,44 @@ grid = """
         assert!(w.run.run_mut("p1").unwrap().backpack.iter().all(|i| i.item_kind != wr::INN_REST));
     }
 
+    #[test]
+    fn some_innkeepers_sell_gear_and_each_piece_only_once() {
+        let ask = |kind: Option<String>| wr::Shop { entity_id: "dvendor-V1".into(), item_kind: kind, quantity: 1 };
+        let gear_on = |out: &[Outgoing]| -> Vec<wr::ShopRow> {
+            let o = out.iter().find(|o| o.msg_type == wr::ShopStock::TYPE).expect("the stock");
+            let stock: wr::ShopStock = serde_json::from_str(o.payload.get()).expect("a shop stock");
+            stock.rows.into_iter().filter(|r| r.gear.is_some()).collect()
+        };
+        let at_the_counter = |pid: &str| {
+            let (mut w, key) = above_a_shop();
+            let d = w.dungeons.get_mut(&key).unwrap();
+            d.enter(pid);
+            d.set_pos(pid, 1, meld_dungeon_run::cell_center(2, 1));
+            w.location.insert(pid.into(), Location::InDungeon { key, floor: 1 });
+            w
+        };
+        let mut w = at_the_counter("p1");
+        w.balance = Arc::new(Balance {
+            worldgen: meld_balance::WorldGen { delve_shop_gear_chance: 1.0, ..w.balance.worldgen.clone() },
+            ..(*w.balance).clone()
+        });
+        let shelf = gear_on(&w.dungeon_shop("p1", ask(None), 1));
+        let seen = |rows: &[wr::ShopRow]| rows.iter().map(|r| (r.price, r.gear.as_ref().unwrap().name.clone())).collect::<Vec<_>>();
+        assert_eq!(seen(&gear_on(&w.dungeon_shop("p1", ask(None), 2))), seen(&shelf), "asking again changes nothing");
+
+        let want = shelf[0].clone();
+        w.run.run_mut("p1").expect("run").chits = want.price - 1;
+        w.dungeon_shop("p1", ask(Some(want.item_kind.clone())), 3);
+        assert!(w.run.run_mut("p1").unwrap().looted_gear.is_empty(), "no gear on credit");
+        w.run.run_mut("p1").expect("run").chits = want.price * 2;
+        let left = gear_on(&w.dungeon_shop("p1", ask(Some(want.item_kind.clone())), 4));
+        assert_eq!(left.len(), shelf.len() - 1, "it is off the shelf");
+        w.dungeon_shop("p1", ask(Some(want.item_kind.clone())), 5);
+        let r = w.run.run_mut("p1").unwrap();
+        assert_eq!((r.looted_gear.len(), r.chits), (1, want.price), "and cannot be bought twice");
+        assert_eq!(r.looted_gear[0].name, want.gear.unwrap().name);
+    }
+
     /// DG-33: the vendor sells for the chits carried this dive, dearer with depth.
     #[test]
     fn the_vendor_sells_for_chits_carried_this_dive() {
@@ -25205,7 +25311,8 @@ grid = """
             serde_json::from_str(o.payload.get()).expect("a shop stock")
         };
         let stock = stock_of(&w.dungeon_shop("p1", ask(None, 1), 1));
-        assert_eq!(stock.rows.len(), w.balance.worldgen.delve_shop_stock.len() + 1, "the inn and the stock");
+        let shelf = stock.rows.iter().filter(|r| r.gear.is_none()).count();
+        assert_eq!(shelf, w.balance.worldgen.delve_shop_stock.len() + 1, "the inn and the stock");
         assert_eq!(stock.rows[0].item_kind, wr::INN_REST);
         let markup = 1.0 + w.balance.worldgen.delve_shop_markup_per_depth;
         let salve = stock.rows.iter().find(|r| r.item_kind == "bloom_salve").expect("salve");

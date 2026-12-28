@@ -2505,6 +2505,12 @@ circle.
 its own art gone pale, goes up as the stone comes up where it stood. A hero can be raised, so
 something has to hold its place, and raising it takes the stone away.
 
+**A creature comes apart into its own pixels, and every boss does it in its own way**
+([`deaths.rs`](client/crates/meld-client/src/deaths.rs)). A new kind needs a line in `KINDS`, which
+gives it one of a few shared manners; a new boss needs a row in `BOSSES` that is like no other. Tests
+fail until they have one. The results wait for the last of it. `MELD_BATTLE=1 MELD_DEATH=<kind or
+boss>[@<seconds>]` shows one, and `!` after the name brings the results up behind it.
+
 **BEATING OMETUS BEATS THE GAME** (`DG-84`, CANON D28). Under the Underfold's tenth floor the same
 run can go on down The Still Point: Termina, Nestiph, Slake, Ometus, with a way home after each.
 `bosses::MAJOR` is the order, `Trigger::BossBeaten { boss }` is how anything asks who beat which,

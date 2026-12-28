@@ -231,8 +231,8 @@ impl Sight {
                      in a fight on that ground, so lead creatures off it first: they follow you."
                 )
             }
-            Lesson::Trap => "A trap. Walk around it, or stand next to it and press [E] to disarm \
-                             it. A failed try sets it off."
+            Lesson::Trap => "A trap. Walk around it. With a Shifter in your party you can stand \
+                             next to it and press [E] to disarm it, but a failed try sets it off."
                 .into(),
             Lesson::Equip => {
                 let (item, hero) = self.upgrade.clone().unwrap_or_default();
