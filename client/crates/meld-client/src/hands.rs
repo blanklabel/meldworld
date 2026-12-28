@@ -2,8 +2,8 @@
 //! are done in order, through the same messages a mouse and keyboard send:
 //!
 //! `press <words on a button>[#n]`, `hover <words>`, `at <x> <y>`, `click <x> <y>`, `wheel <n>`,
-//! `key <name>`, `type <text>`, `wait <seconds>`, `shot <name>`, `list` (every button there is),
-//! `lint` (text that is cut off, overlaps other text or runs out of its button).
+//! `key <name>`, `hold <name> <seconds>` (to walk), `type <text>`, `wait <seconds>`, `shot <name>`,
+//! `list` (every button there is), `lint` (text that is cut off, overlaps other text or runs out of its button).
 //!
 //! What it finds goes to stdout as `HANDS ...`. The player's own cursor is never moved.
 
@@ -135,6 +135,9 @@ fn work(
         q.wait -= 1;
         return;
     }
+    if time.elapsed_secs() < q.until {
+        return;
+    }
     if let Some(down) = q.down.take() {
         match down {
             Down::Mouse => {
@@ -146,9 +149,6 @@ fn work(
             }
         }
         q.wait = SETTLE;
-        return;
-    }
-    if time.elapsed_secs() < q.until {
         return;
     }
     if q.steps.is_empty() {
@@ -214,8 +214,11 @@ fn work(
         "wheel" => {
             wheel.write(MouseWheel { unit: MouseScrollUnit::Line, x: 0.0, y: rest.parse().unwrap_or(-1.0), window: win, phase: TouchPhase::Moved });
         }
-        "key" => match key(rest) {
+        "key" | "hold" => match key(if verb == "hold" { rest.split(' ').next().unwrap_or(rest) } else { rest }) {
             Some((key_code, logical_key)) => {
+                if verb == "hold" {
+                    q.until = time.elapsed_secs() + rest.split_once(' ').and_then(|(_, s)| s.parse().ok()).unwrap_or(1.0);
+                }
                 keys.write(KeyboardInput { key_code, logical_key: logical_key.clone(), state: ButtonState::Pressed, text: None, repeat: false, window: win });
                 q.down = Some(Down::Key(key_code, logical_key));
             }

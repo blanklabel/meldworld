@@ -23,6 +23,7 @@ pub const LOOKS: &[LookDef] = &[
     LookDef { key: "velvet_hall", name: "Velvet Hall", biomes: &["hearth_plains"] },
     LookDef { key: "panopticon", name: "Panopticon", biomes: &["seraphic_oubliette"] },
     LookDef { key: "still_point", name: "The Still Point", biomes: &[] },
+    LookDef { key: "gathering", name: "The Gathering", biomes: &[] },
 ];
 
 pub fn look(key: &str) -> Option<&'static LookDef> {

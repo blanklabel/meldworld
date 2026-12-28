@@ -480,9 +480,9 @@ pub(crate) fn plant(mut commands: Commands, nursery: Res<Nursery>, mut new: Quer
         let settled = Settled { turn, wide: s.high * 0.07, lean: 0.0, deep: 0.1 };
         if in_the_world {
             settled.set(&mut tf);
-            commands.entity(e).insert(settled);
+            commands.entity(e).try_insert(settled);
         }
-        commands.entity(e).remove::<Seedling>().insert((
+        commands.entity(e).try_remove::<Seedling>().try_insert((
             WildTree { species: s.species, variant, turn, phase: s.phase, thin: 0, far: true },
             Mesh3d(nursery.grown[s.species as usize][variant].mesh[1].clone()),
             MeshMaterial3d(nursery.looks[0].clone()),

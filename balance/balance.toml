@@ -46,6 +46,7 @@ session_token_ttl_secs = 86400   # 24h
 chunk_size = 64                  # CANON §G Chunk (64x64)
 interest_radius_chunks = 2       # CANON §B networking
 overworld_sim_hz = 20            # CANON §B
+move_burst = 60                  # moves that may arrive at once after a slow line, 3 s of them [TUNABLE]
 snapshot_hz = 10                 # CANON §B
 touch_radius_tiles = 1.0         # contact distance to trigger a battle (spec-defined)
 interaction_radius_tiles = 2.5   # range to use a portal/drop/etc. (~2-tile, limits.md) [TUNABLE]
@@ -1170,6 +1171,7 @@ end_fight_slow_floor = 0.6
 end_fight_reward_pieces = 3      # insured pieces awarded for felling it
 end_fight_reward_tier = 32       # tier(3200) = 32, so the reward matches the ground it fell on
 major_boss_reward_tier = 16      # the insured legendary each of The Still Point's bosses leaves; its floors drop 13-15
+hidden_boss_materials = 12        # of each deep material, from the one behind the crack (DG-87)
 undead_rite_min_tier = 4         # never shallower than this
 # An Elite is a NAMED BOSS with elite_hp_mult behind it. Ungated, one can be the
 # second creature a level-1 party meets — measured as a guaranteed wipe, which is
@@ -1890,6 +1892,13 @@ delve_pack_chase_leash_tiles = 12.0
 delve_pack_sight_tiles = 6.0
 delve_pack_rest_ticks = 25
 delve_pack_touch_tiles = 1.3
+# DG-87 — the slime that goes home. A hero walks 6 cells a second, so following it means
+# hanging back; it only moves while somebody within `delve_stray_watched_tiles` can see it,
+# and it has to be walked into to be fought. [TUNABLE]
+delve_stray_speed = 2.0
+delve_stray_watched_tiles = 9.0
+delve_stray_touch_tiles = 0.7
+delve_stray_shy_tiles = 1.2     # it waits for whoever is in its way, so it never starts the fight; above the touch
 # DG-64 — an escape floor comes down before its clock runs out. With `delve_shaking_secs` left
 # it shakes, and with `delve_falling_secs` left it falls (looks only: the clock is what kills),
 # but never before half of a short clock is gone, or five sixths. From the first shake the
@@ -2719,6 +2728,42 @@ base_def = 2
 speed_stat = 44
 xp_reward = 58
 encounter_class = "standard"
+faction = "slime"
+aggression = "territorial"
+flees = false
+loot_kind = "mire_ooze_core"
+
+[creature.slimeling]        # DG-87: in no roster; the one that goes home, and all the All-Father is
+base_hp = 14
+base_atk = 3
+base_def = 0
+speed_stat = 40
+xp_reward = 42
+encounter_class = "minion"
+faction = "slime"
+aggression = "passive"
+flees = false
+loot_kind = "mire_ooze_core"
+
+[creature.learner]          # DG-89: in no roster; resists whatever hurt it last
+base_hp = 96
+base_atk = 9
+base_def = 1
+speed_stat = 58
+xp_reward = 78
+encounter_class = "standard"
+faction = "slime"
+aggression = "territorial"
+flees = false
+loot_kind = "mire_ooze_core"
+
+[creature.shepherd]         # DG-89: in no roster; stands its little ones back up
+base_hp = 150
+base_atk = 8
+base_def = 3
+speed_stat = 42
+xp_reward = 96
+encounter_class = "leader"
 faction = "slime"
 aggression = "territorial"
 flees = false
@@ -3629,6 +3674,32 @@ stuck_check_ticks = 10
 # four Shifts before it goes.
 shift_hold_damage_fraction = 0.25
 
+# A creature that changes shape (DG-87, meld_proto::abilities::Form). [TUNABLE]
+[forms]
+giant_speed_mult = 0.80       # of its gauge
+beast_speed_mult = 1.35
+heads_speed_mult = 1.0
+weak_mult = 1.25              # from the blow that finds the shape's weak place
+shrug_mult = 0.75             # from the one it shrugs off
+
+# What lives on the All-Father's floor (DG-89). Distances are in cells; a hero walks 6 a second. [TUNABLE]
+[gathering]
+home_speed = 1.8              # cells a second, of a slime going home
+home_every_ticks = 110        # one more sets out this often, and that is the longest wait at the skin
+skin_reach = 1.7              # how near one must be for a square of skin to part
+drip_sees = 2.4               # the one on the ceiling lets go of whoever comes this near...
+drip_fuse_ticks = 8           # ...is this long coming down...
+drip_lands = 1.4              # ...and lands on whoever is still this near
+drip_bodies = 3
+lump_patience_ticks = 300     # left alone this long, a slime of the pools goes back to bed...
+lump_creep_ticks = 6          # ...a cell at a time
+full_sees = 6.0               # the one with the chest in it sets off when somebody comes this near...
+full_speed = 5.4              # ...and a hero is a little faster than this
+full_caught = 1.1
+learner_mult = 0.2            # of the kind of damage that hurt it last
+shepherd_every_turns = 2      # turns of its own between standing its little ones up
+shepherd_raises_at = 0.6      # of their HP
+
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]
 [boss_trials]
@@ -3669,6 +3740,14 @@ feed_least = 2                # ...and never one
 feed_rest_ticks = 70          # ...then nothing for this long
 echo_window_ticks = 240
 echo_hit = 0.12               # Echo: to a hero who repeats itself
+homeward_first_ticks = 170    # Homeward: the first body is home after this...
+homeward_gap_ticks = 60       # ...and each of the others this much later
+homeward_hp_mult = 0.45       # ...each this much smaller than a body that stands still
+homecoming_ticks = 220        # Homecoming: all of them are home after this...
+homecoming_hp_mult = 0.35     # ...each this much smaller
+home_heal = 0.02              # of the boss's max HP, for each that gets home
+taught_mult = 0.85            # of the damage type it was struck with, from then on...
+taught_floor = 0.3            # ...and never less than this, however often
 turned_hit = 0.12             # to a friend, from a hero turned against them
 quick_mult = 0.8              # of the window, for a move the last boss borrows
 shell_damage_mult = 0.5       # what a shelled boss takes of a blow

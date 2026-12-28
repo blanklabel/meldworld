@@ -835,6 +835,102 @@ def moment_pass():
 C5, D5, E5, G5, A5, B5 = 523.25, 587.33, 659.26, 783.99, 880.0, 987.77
 
 
+def blob(r, f, secs=0.16, up=1.9):
+    """Something soft leaving the ground, or finding it: a low wet note that bends."""
+    x = tone(curve(secs, (0, f), (secs * 0.35, f * up), (secs, f * 0.8)), lambda p: np.sin(p + 0.7 * np.sin(p * 2)))
+    return x * hit(secs, 0.008, 3.2 / secs) + 0.35 * squelch(r, secs, 4)
+
+
+@cue(-20, room=0.25)
+def slime_roll():
+    """Three of them coming loose, one after another, and landing."""
+    r = Rng(401)
+    out = np.zeros(int(1.3 * RATE))
+    put(out, squelch(r, 0.5, 16), 0.0, 0.8)
+    for k, (at, f) in enumerate(((0.12, 210), (0.36, 262), (0.60, 172))):
+        put(out, blob(r, f, 0.17, 2.1), at, 0.9)
+        put(out, blob(r, f * 0.55, 0.2, 0.7), at + 0.28, 1.0 - 0.1 * k)
+    return out
+
+
+@cue(-26, room=0.2)
+def slime_hop():
+    r = Rng(402)
+    out = np.zeros(int(1.25 * RATE))
+    for at, f, loud in ((0.0, 190, 0.9), (0.31, 235, 0.7), (0.58, 165, 1.0), (0.90, 215, 0.6)):
+        put(out, blob(r, f, 0.12, 1.7), at, loud)
+        put(out, band(r.noise(0.06), 300, 1600) * hit(0.06, 0.002, 60), at + 0.17, 0.35 * loud)
+    return out
+
+
+@cue(-17, room=0.25)
+def slime_pop():
+    r = Rng(403)
+    out = np.zeros(int(0.7 * RATE))
+    put(out, tone(curve(0.09, (0, 240), (0.09, 980))) * hit(0.09, 0.004, 30), 0, 0.9)
+    put(out, band(r.noise(0.14), 500, 6000) * hit(0.14, 0.001, 38), 0.05, 1.4)
+    put(out, squelch(r, 0.45, 18), 0.07, 0.8)
+    for k in range(5):
+        put(out, bubble(r, 420 + 160 * r.random(), 0.07), 0.16 + 0.08 * k, 0.4)
+    return out
+
+
+@cue(-17, room=0.4)
+def slime_home():
+    """Swallowed, and he is the bigger for it."""
+    r = Rng(404)
+    out = np.zeros(int(1.3 * RATE))
+    slurp = sweep(r.noise(0.34), np.geomspace(1500, 260, int(0.34 * RATE)), 0.4) * curve(0.34, (0, 0.2), (0.28, 1), (0.34, 0))
+    put(out, slurp, 0, 0.9)
+    swell = tone(curve(0.8, (0, 62), (0.25, 96), (0.8, 110)), lambda p: np.tanh(1.8 * np.sin(p) + 0.6 * np.sin(p * 2)))
+    put(out, band(swell, 45, 700) * curve(0.8, (0, 0), (0.08, 1), (0.4, 0.7), (0.8, 0)), 0.30, 1.3)
+    put(out, squelch(r, 0.4, 10), 0.32, 0.6)
+    return out
+
+
+@cue(-20, room=0.45)
+def slime_sulk():
+    """He looks for them, and there is nobody."""
+    r = Rng(405)
+    secs = 1.4
+    pitch = curve(secs, (0, 150), (0.25, 172), (1.4, 78))
+    moan = voice(pitch, [(0, "oo"), (0.5, "ah"), (1.4, "oo")], r, 0.35, 1.8)
+    out = moan * curve(secs, (0, 0), (0.12, 1), (0.8, 0.7), (secs, 0))
+    put(out, squelch(r, 0.7, 12), 0.5, 0.35)
+    return out
+
+
+@cue(-16, room=0.55)
+def slime_call():
+    """One low call, and then all the little ones turning round."""
+    r = Rng(406)
+    secs = 1.9
+    pitch = curve(1.4, (0, 68), (0.35, 104), (0.9, 98), (1.4, 70))
+    low = tone(pitch, lambda p: np.tanh(2.4 * np.sin(p) + 0.8 * np.sin(p * 1.5)))
+    call = 0.9 * band(low, 45, 900) + 0.7 * voice(pitch * 2, [(0, "oo"), (0.4, "ah"), (1.4, "oo")], r, 0.4, 2.0)
+    out = np.zeros(int(secs * RATE))
+    put(out, call * curve(1.4, (0, 0), (0.12, 1), (0.95, 0.9), (1.4, 0)), 0)
+    for k in range(6):
+        put(out, blob(r, 230 + 60 * (k * 5 % 6), 0.13, 1.8), 0.85 + 0.13 * k, 0.55)
+    return out
+
+
+@cue(-17, room=0.35)
+def slime_form():
+    """All of it letting go, running, and holding again."""
+    r = Rng(407)
+    secs = 1.5
+    run = sweep(r.noise(1.0), np.geomspace(260, 1300, int(1.0 * RATE)), 0.6) * curve(1.0, (0, 0.2), (0.3, 1), (0.8, 0.9), (1.0, 0))
+    out = np.zeros(int(secs * RATE))
+    put(out, run, 0, 0.45)
+    put(out, squelch(r, 1.05, 46), 0, 0.9)
+    for k in range(9):
+        put(out, blob(r, 120 + 26 * k, 0.11, 1.6), 0.05 + 0.105 * k, 0.35)
+    put(out, thump(74, 0.45, 9, 1.8), 1.0, 1.4)
+    put(out, squelch(r, 0.4, 12), 1.0, 0.7)
+    return out
+
+
 def bar(f, secs=0.5, decay=9.0, ring=0.22):
     return strike(secs, [(f, 1), (f * 2.0, 0.28), (f * 3.93, ring), (f * 9.2 if f < 420 else f * 5.4, ring * 0.3)], decay)
 

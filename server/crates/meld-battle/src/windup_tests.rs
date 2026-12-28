@@ -3,6 +3,7 @@ use meld_proto::abilities::{AbilityEffect, AbilityEffectKind, AbilityTarget, Sca
 
 fn blow(ticks: i32) -> MonsterAbility {
     MonsterAbility {
+        form: None,
         ability_kind: "charge".into(),
         callout_text: "Charge!".into(),
         weight: 1,

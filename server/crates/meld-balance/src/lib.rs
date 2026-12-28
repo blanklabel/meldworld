@@ -62,6 +62,37 @@ pub struct Balance {
     pub weather: Weather,
     pub building: Building,
     pub boss_trials: BossTrials,
+    pub forms: Forms,
+    pub gathering: Gathering,
+}
+
+/// The All-Father's floor.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Gathering {
+    pub home_speed: f64,
+    pub home_every_ticks: u64,
+    pub skin_reach: f64,
+    pub drip_sees: f64,
+    pub drip_fuse_ticks: u64,
+    pub drip_lands: f64,
+    pub drip_bodies: u32,
+    pub lump_patience_ticks: u64,
+    pub lump_creep_ticks: u64,
+    pub full_sees: f64,
+    pub full_speed: f64,
+    pub full_caught: f64,
+    pub learner_mult: f64,
+    pub shepherd_every_turns: u32,
+    pub shepherd_raises_at: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Forms {
+    pub giant_speed_mult: f64,
+    pub beast_speed_mult: f64,
+    pub heads_speed_mult: f64,
+    pub weak_mult: f64,
+    pub shrug_mult: f64,
 }
 
 /// Every hit is a share of the hero's max HP.
@@ -104,6 +135,14 @@ pub struct BossTrials {
     pub feed_rest_ticks: u64,
     pub echo_window_ticks: u64,
     pub echo_hit: f64,
+    pub homeward_first_ticks: u64,
+    pub homeward_gap_ticks: u64,
+    pub homecoming_ticks: u64,
+    pub homecoming_hp_mult: f64,
+    pub homeward_hp_mult: f64,
+    pub home_heal: f64,
+    pub taught_mult: f64,
+    pub taught_floor: f64,
     pub turned_hit: f64,
     pub quick_mult: f64,
     pub shell_damage_mult: f64,
@@ -185,6 +224,8 @@ pub struct World {
     pub chunk_size: i32,
     pub interest_radius_chunks: i32,
     pub overworld_sim_hz: u64,
+    /// Moves a connection may send at once, over the one a sim step it earns.
+    pub move_burst: f64,
     pub snapshot_hz: u64,
     pub touch_radius_tiles: f64,
     pub interaction_radius_tiles: f64,
@@ -649,6 +690,7 @@ pub struct Encounters {
     pub end_fight_reward_pieces: i32,
     pub end_fight_reward_tier: i32,
     pub major_boss_reward_tier: i32,
+    pub hidden_boss_materials: i32,
     pub undead_rite_min_tier: i32,
     /// Distance below which a standard creature is never promoted to Elite. Without
     /// it an Elite — a named boss with `elite_hp_mult` behind it — can be the second
@@ -1528,6 +1570,12 @@ pub struct WorldGen {
     pub delve_flee_speed: f64,
     /// A delve pack this close to a player, with floor between, starts the fight.
     pub delve_pack_touch_tiles: f64,
+    /// The slime that goes home (DG-87): cells a second, how near it must be watched from, and
+    /// how near is touching it.
+    pub delve_stray_speed: f64,
+    pub delve_stray_watched_tiles: f64,
+    pub delve_stray_touch_tiles: f64,
+    pub delve_stray_shy_tiles: f64,
     /// How many more packs may join a delve fight already going (DG-57), from how close
     /// behind the party, and how many creatures may stand once one has.
     pub delve_pile_in_packs: usize,

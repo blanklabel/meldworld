@@ -242,11 +242,11 @@ pub(crate) fn raise(
                     Transform::from_translation(at),
                     Visibility::default(),
                 ));
-                torch.with_children(|p| crate::delve_walls::lamp_and_flames(p, &walls, &wa, out));
+                torch.with_children(|p| crate::delve_walls::lamp_and_flames(p, &walls, &wa, out, phase));
                 if i < TORCH_LIGHTS {
                     torch.with_child((
                         PointLight {
-                            color: walls.lamplight(),
+                            color: walls.lamplight(phase),
                             intensity: TORCH_POWER,
                             range: TORCH_RANGE,
                             shadow_maps_enabled: false,

@@ -44,6 +44,8 @@ pub enum UnlockKind {
     Title,
     /// A way for the player's own interface to look (`crate::styles`). No power either.
     Style,
+    /// Something that keeps the player's lead hero company. No power either.
+    Companion,
 }
 
 /// The condition that grants an unlock. Evaluated server-side against a
@@ -108,6 +110,17 @@ pub struct UnlockDef {
     /// Another unlock that must already be owned. A class you can't field is not
     /// a reward, so every class past the first waits on the slot that seats it.
     pub requires: Option<&'static str>,
+}
+
+/// The slime that went home, and then came with you (DG-87).
+pub const COMPANION_SLIMELING: &str = "companion_slimeling";
+
+impl UnlockDef {
+    /// Nothing may show it to an account that does not own it: its row would give the hidden
+    /// boss away.
+    pub fn is_secret(&self) -> bool {
+        self.trigger == Trigger::BossBeaten { boss: crate::bosses::HIDDEN }
+    }
 }
 
 /// Every unlock in the game, in the order a player is expected to earn them.
@@ -176,6 +189,27 @@ pub const UNLOCKS: &[UnlockDef] = &[
         trigger: Trigger::BossBeaten { boss: "ometus" },
         trigger_text: "Beat Ometus, at the bottom of everything.",
         banner: "Time moved again, because you made it.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "title_allfather",
+        name: "Followed One Home",
+        kind: UnlockKind::Title,
+        trigger: Trigger::BossBeaten { boss: crate::bosses::HIDDEN },
+        trigger_text: "Follow one home.",
+        banner: "Every slime there ever was went home to him in the end, and told him what \
+                 hurt it. You are what hurt it. He is a puddle now, and the puddle is \
+                 already going off in every direction, to see what else there is.",
+        requires: None,
+    },
+    UnlockDef {
+        key: COMPANION_SLIMELING,
+        name: "The One That Stayed",
+        kind: UnlockKind::Companion,
+        trigger: Trigger::BossBeaten { boss: crate::bosses::HIDDEN },
+        trigger_text: "Follow one home.",
+        banner: "The little gold one looked at the way it came, and then at you. It has \
+                 nobody left to tell things to. It has decided that you will do.",
         requires: None,
     },
     UnlockDef {
@@ -463,6 +497,16 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  under Look in the menu.",
         requires: None,
     },
+    UnlockDef {
+        key: "style_allfather",
+        name: "All-Father look",
+        kind: UnlockKind::Style,
+        trigger: Trigger::BossBeaten { boss: "allfather" },
+        trigger_text: "Follow the one that will not fight you.",
+        banner: "The whole heap of him, for your menus, wheel, rings and icons. Put it on under \
+                 Look in the menu.",
+        requires: None,
+    },
 ];
 
 pub fn unlock(key: &str) -> Option<&'static UnlockDef> {
@@ -577,6 +621,7 @@ pub fn view(def: &UnlockDef, owned: &[String]) -> crate::realtime::run::UnlockVi
         // builder ignores it and only the banner has anything to say.
         UnlockKind::Title => ("title", None, None),
         UnlockKind::Style => ("style", None, None),
+        UnlockKind::Companion => ("companion", None, None),
     };
     crate::realtime::run::UnlockView {
         key: def.key.to_string(),
@@ -723,11 +768,21 @@ mod tests {
     /// Anything that wants to hang on one of them asks this way.
     #[test]
     fn each_major_boss_leaves_a_title_and_a_look_of_its_own() {
+        let left = |boss: &'static str| granted_by(Milestone::BossBeaten { boss }, &[]).iter().map(|u| u.key).collect::<Vec<_>>();
         for boss in crate::bosses::MAJOR {
-            let got = granted_by(Milestone::BossBeaten { boss }, &[]);
-            assert_eq!(got.iter().map(|u| u.key).collect::<Vec<_>>(), vec![format!("title_{boss}"), format!("style_{boss}")]);
+            assert_eq!(left(boss), vec![format!("title_{boss}"), format!("style_{boss}")]);
         }
+        assert_eq!(left(crate::bosses::HIDDEN), vec!["title_allfather", COMPANION_SLIMELING, "style_allfather"]);
         assert!(granted_by(Milestone::BossBeaten { boss: "ironmaw" }, &[]).is_empty());
+    }
+
+    #[test]
+    fn whatever_the_hidden_boss_leaves_is_a_secret_and_nothing_else_is() {
+        let left = granted_by(Milestone::BossBeaten { boss: crate::bosses::HIDDEN }, &[]);
+        assert!(left.iter().any(|u| u.key == COMPANION_SLIMELING && u.kind == UnlockKind::Companion));
+        for u in UNLOCKS {
+            assert_eq!(u.is_secret(), left.iter().any(|l| l.key == u.key), "{}", u.key);
+        }
     }
 
     /// A locked row has to name EVERY condition, not just the fun one. The Keeper and the

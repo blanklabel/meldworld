@@ -2,11 +2,14 @@
 //!
 //! It knows only what the party has seen (DG-20), so it walks to the nearest edge of the
 //! dark until the stair turns up, keeping off the packs where there is a way round them.
+//! `MELD_FOLLOW` goes after the slime that is going home instead (DG-87), then down the crack
+//! it opens, then up to whoever is there.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::prelude::*;
 use meld_client::net::EntityKind;
+use meld_proto::bosses::HIDDEN;
 
 use crate::{Overworld, Session};
 
@@ -22,6 +25,10 @@ pub(crate) struct Route {
     seen: HashSet<Cell>,
     read: u64,
     heading: Option<Vec2>,
+    /// The floor the slime was met on: its crack leads down, and the one below leads back.
+    met_on: Option<u32>,
+    /// Where it was last seen, until the party has looked there.
+    last_seen: Option<Cell>,
 }
 
 fn near(a: Cell, b: Cell, by: i32) -> bool {
@@ -68,7 +75,7 @@ impl Route {
         let fog = world.fog.as_ref().filter(|f| f.floor == floor)?;
         let at = (me.x.floor() as i32, me.y.floor() as i32);
         if self.floor != Some(floor) {
-            *self = Route { floor: Some(floor), read: self.read, ..default() };
+            *self = Route { floor: Some(floor), read: self.read, met_on: self.met_on, ..default() };
         }
         self.seen.extend(
             (fog.y0..fog.y0 + fog.h)
@@ -79,6 +86,8 @@ impl Route {
         // A drawn stair is named for the floor it leads down from.
         let way_down = format!("dstair-{floor}-stair-{floor}");
         let (mut stairs, mut packs) = (HashSet::new(), Vec::new());
+        let follow = crate::flags::follow_flag();
+        let mut stray = None;
         for (id, e) in &world.entities {
             let cell = (e.x.floor() as i32, e.y.floor() as i32);
             match e.kind {
@@ -86,15 +95,36 @@ impl Route {
                 EntityKind::Obstacle | EntityKind::Portal => {
                     self.walls.insert(cell);
                 }
-                EntityKind::Stair if *id == way_down => {
+                EntityKind::Stair if *id == way_down && !follow => {
                     stairs.insert(cell);
                 }
                 EntityKind::Stair => {
                     self.walls.insert(cell);
                 }
+                EntityKind::Monster if follow && e.name.as_deref() == Some("slimeling") => stray = Some(cell),
+                EntityKind::Monster if follow && e.boss.as_deref() == Some(HIDDEN) => {
+                    stairs.insert(cell);
+                }
+                EntityKind::Crack if follow && self.met_on == Some(floor) => {
+                    stairs.insert(cell);
+                }
                 EntityKind::Monster => packs.push(cell),
                 _ => {}
             }
+        }
+        if let Some(cell) = stray {
+            self.met_on = Some(floor);
+            // It goes nowhere while somebody is in its way.
+            if near(cell, at, 2) {
+                let open = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c) && c != cell;
+                let next = path(at, open, |c| !near(c, cell, 3))?[0];
+                return Vec2::new(next.0 as f32 + 0.5 - me.x, next.1 as f32 + 0.5 - me.y).try_normalize();
+            }
+            self.last_seen = Some(cell);
+        }
+        self.last_seen = self.last_seen.filter(|&c| !near(c, at, 1));
+        if let Some(cell) = self.last_seen {
+            stairs = HashSet::from([cell]);
         }
         let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c);
         let clear = |c: Cell| floor_at(c) && !packs.iter().any(|&p| near(c, p, PACK_BERTH));

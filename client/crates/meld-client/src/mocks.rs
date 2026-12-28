@@ -881,6 +881,7 @@ pub(crate) fn mock_overlay_setup(
                     meld_proto::unlocks::UnlockKind::Class(_) => "class".into(),
                     meld_proto::unlocks::UnlockKind::Title => "title".into(),
                     meld_proto::unlocks::UnlockKind::Style => "style".into(),
+                    meld_proto::unlocks::UnlockKind::Companion => "companion".into(),
                 },
                 class_key: match def.kind {
                     meld_proto::unlocks::UnlockKind::Class(c) => {
@@ -1308,7 +1309,10 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     let steps: &[f32] = match (row.kind, answered) {
         (Kind::Thorn | Kind::Fold | Kind::Seat, _) => &[],
         (Kind::Signal | Kind::Feast, true) => &[3.0, 4.5, 6.0, 7.5],
-        (Kind::Pod, true) => &[4.0, 6.0, 8.0],
+        (Kind::Pod | Kind::Crawl, true) => &[4.0, 6.0, 8.0],
+        (Kind::Crawl, false) => &[6.5],
+        (Kind::Gather, true) => &[3.0, 4.2, 5.4, 6.6, 7.8, 9.0],
+        (Kind::Gather, false) => &[3.5, 5.5],
         (Kind::Shade, true) => &[5.0, 9.0],
         (Kind::Shade, false) => &[6.0],
         (Kind::Grave, true) => &[4.0, 6.5, 9.0],
@@ -1326,7 +1330,8 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     let left = if row.kind == Kind::Breath { ((left * WORDS_WINDOW) % turned) / turned } else { left };
     let progress = match (row.kind, answered, restraint) {
         (Kind::Shade, ..) => done / 2.0,
-        (Kind::Grave | Kind::Pod, true, _) => done / 3.0,
+        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl, ..) => done / 3.0,
+        (Kind::Gather, ..) => done / 6.0,
         (Kind::Pod, false, _) => if (4.5..7.5).contains(&at) { 1.0 / 3.0 } else { 0.0 },
         (Kind::Signal | Kind::Feast, ..) => done / 4.0,
         (_, true, true) => 0.0,
@@ -1336,7 +1341,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Breath, ..) if at >= turned => if answered { ((at - turned - 1.0) / 3.0).clamp(0.0, 0.9) } else { 0.2 },
         _ => done / 5.0,
     };
-    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast);
+    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather);
     let progress = if counted { progress } else { (progress * 10.0 + 1e-3).floor() / 10.0 };
     let verdict = if progress >= 1.0 && answered { 9.8 } else { WORDS_WINDOW };
     let phase = match (at >= verdict, answered) {
@@ -1410,6 +1415,15 @@ pub(crate) fn mock_ability(
     *wait = (if still.is_some() { f32::MAX } else { 3.0 }, wait.1 + 1);
 }
 
+const LITTLE: &[(&str, &str)] = &[
+    ("little-0", crate::allfather::SLIMELING),
+    ("little-1", crate::allfather::SLIMELING),
+    ("little-2", crate::allfather::SLIMELING),
+    ("little-3", crate::allfather::SLIMELING),
+    ("little-4", crate::allfather::SLIMELING),
+    ("little-5", crate::allfather::SLIMELING),
+];
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mock_boss_words(
     time: Res<Time>,
@@ -1445,6 +1459,10 @@ pub(crate) fn mock_boss_words(
         Some((a, b)) => (a.to_string(), b.parse::<f32>().ok()),
         None => (asked.0.clone(), None),
     };
+    let (rest, form) = match rest.split_once('+') {
+        Some((a, b)) => (a.to_string(), meld_proto::abilities::Form::from_token(b)),
+        None => (rest, None),
+    };
     let (rest, hero) = match rest.split_once('>') {
         Some((a, b)) => (a.to_string(), b.to_string()),
         None => (rest, "h3".to_string()),
@@ -1470,6 +1488,8 @@ pub(crate) fn mock_boss_words(
         bw::Kind::Grave => &[("stone", bw::HEADSTONE)],
         bw::Kind::Cog => &[("stone", bw::COGWRIGHT)],
         bw::Kind::Pod => &[("scale_l", bw::POD), ("scale_m", bw::POD), ("scale_r", bw::POD)],
+        bw::Kind::Crawl => &LITTLE[..3],
+        bw::Kind::Gather => LITTLE,
         bw::Kind::Scale => &[("scale_l", bw::SCALE), ("scale_m", bw::SCALE), ("scale_r", bw::SCALE)],
         _ => &[],
     };
@@ -1494,13 +1514,17 @@ pub(crate) fn mock_boss_words(
             };
             if *id == "shade_l" || *id == "scale_l" { battle.combatants.insert(0, body) } else { battle.combatants.push(body) }
         }
-        if let Some(c) = battle.combatants.iter_mut().find(|c| !c.is_player && c.id != "stone" && !c.id.starts_with("shade_") && !c.id.starts_with("scale_")) {
+        if let Some(c) = battle.combatants.iter_mut().find(|c| !c.is_player && c.id != "stone" && !c.id.starts_with("shade_") && !c.id.starts_with("scale_") && !c.id.starts_with("little-")) {
             // A new id, because the arena only redraws new ones.
             c.id = id.clone();
             c.name = meld_proto::bosses::display_name(boss).unwrap_or(boss).to_string();
             c.statuses = vec![format!("boss:{boss}")];
         }
         words.restart();
+    }
+    let worn = form.map(|f| format!("{}{}", meld_proto::abilities::FORM_TOKEN, f.token()));
+    if let Some(c) = battle.combatants.iter().position(|c| c.id == id && worn.as_ref().is_some_and(|f| !c.statuses.contains(f))) {
+        battle.combatants[c].statuses = [format!("boss:{boss}")].into_iter().chain(worn).collect();
     }
     let input = |at: f32, answered: bool| {
         let (progress, left, phase) = words_script(row, at, answered);
@@ -1523,6 +1547,10 @@ pub(crate) fn mock_boss_words(
                 _ => 5,
             },
             progress,
+            home: match row.kind {
+                bw::Kind::Crawl | bw::Kind::Gather if !answered => 1.min((progress * summoned.len() as f32).round() as usize),
+                _ => 0,
+            },
             left,
             phase,
         }
@@ -1535,6 +1563,7 @@ pub(crate) fn mock_boss_words(
     let now = input(at, answered);
     let progress = now.progress;
     let bare = now.bare.clone();
+    let now_left = now.left;
     if still.is_some() {
         if fresh {
             words.hold_at(at, &battle, |t| input(t, answered));
@@ -1557,6 +1586,18 @@ pub(crate) fn mock_boss_words(
             let want = if cut { vec![] } else { vec![meld_proto::trials::BARE_TOKEN.to_string()] };
             if battle.combatants[c].statuses != want {
                 battle.combatants[c].statuses = want;
+            }
+            continue;
+        }
+        if matches!(row.kind, bw::Kind::Crawl | bw::Kind::Gather) {
+            let gone = (progress * summoned.len() as f32).round() as usize > k;
+            let want = vec![meld_proto::trials::SUMMONED_TOKEN.to_string(), format!("{}{}/100", meld_proto::trials::ROAD_TOKEN, (now_left * 100.0) as i32)];
+            if battle.combatants[c].statuses != want {
+                battle.combatants[c].statuses = want;
+            }
+            let hp = if gone { 0 } else { 60 };
+            if battle.combatants[c].hp != hp {
+                battle.combatants[c].hp = hp;
             }
             continue;
         }

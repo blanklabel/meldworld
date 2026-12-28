@@ -891,12 +891,144 @@ def ometus():
     return headroom(mix.master(3.2, -14.6))
 
 
-# Noise costs bytes: a little coarser keeps the two busiest near the size of the others.
-termina.quality, slake.quality = 0.45, 0.5
+# A round in four: each four bars sit on the same four chords, so any of them can be sung over any other.
+ALLFATHER = (
+    "C4:1 F4:1 Gb4:.5 C5:1.5 | Ab4:1 F4:1 Db4:2 | Bb4:1 Db5:1 C5:.5 Bb4:1.5 | G4:3 r:1",
+    "Ab5:2 F5:2 | F5:3 Ab5:1 | Db6:2 Bb5:2 | C6:3 G5:1",
+    """F4:.5 Ab4:.5 C5:.5 Ab4:.5 F4:.5 Ab4:.5 C5:1 | Db5:.5 Ab4:.5 F4:.5 Ab4:.5 Db5:1 Ab4:1 |
+       Bb4:.5 F4:.5 Db4:.5 F4:.5 Bb4:.5 Db5:.5 F5:1 | E5:.5 C5:.5 G4:.5 C5:.5 E4:1 r:1""",
+    "r:.5 C5:.5 C5:1 r:.5 C5:.5 Ab4:1 | r:.5 F5:.5 F5:1 r:.5 F5:.5 Db5:1 | r:.5 F5:.5 F5:1 r:.5 Db5:.5 Bb4:1 | r:.5 E5:.5 G5:1 r:.5 E5:.5 C5:1",
+)
+ALLFATHER_CHORDS = "Fm|Db|Bbm|C"
+
+
+def little(r):
+    """The small voices he is made of. Each only ever has one note at a time."""
+    drop = lambda m, s: bar(hertz(m), 0.4, 9.0, 0.3)
+    blip = lambda m, s: bubble(r, hertz(m), 0.13)
+    return (lambda m, s: pluck(r, m, 0.4, 0.8, 1.2, 4.0), lambda m, s: glass(m, 0.25, 0.7), lambda m, s: wood(m, 0.8, 0.4), drop, blip)
+
+
+def passed_round(mix, text, at=0.0, up=0, gain=1.0, squeeze=1.0):
+    """One tune, and no voice has two notes of it running."""
+    voices = little(mix.r)
+    for n, (beat, m, beats) in enumerate(notes(text)[0]):
+        k = n % len(voices)
+        mix.put(voices[k](m + up, beats * mix.beat), at + beat * squeeze, (-0.8, 0.5, -0.3, 0.8, 0.0)[k], gain)
+
+
+def allfather():
+    """F minor. The little ones pass a tune round; he stands up in it, drops on all fours in it, and sings it as a round with himself."""
+    mix = Arena(152, 320, 87)
+    r = mix.r
+    bars = lambda n: n * 4
+    plan = harmony(mix, "|".join([ALLFATHER_CHORDS] * 20), 4)
+    span = lambda a, b: [p for p in plan if bars(a) <= p[0] < bars(b)]
+    one, two, three, four = ALLFATHER
+
+    mix.part("little", -2, 0, 0.35)
+    passed_round(mix, one)
+    passed_round(mix, one, bars(4), 12)
+    passed_round(mix, three, bars(4), 0, 0.7)
+    for k in range(4):
+        passed_round(mix, (three, one)[k % 2], bars(8 + 4 * k), 24 - 12 * (k % 2), 0.45)
+    for k in range(4):
+        passed_round(mix, three, bars(60) + k * 8, 12 * (k % 2), 0.8 + 0.1 * k, 0.5)
+    passed_round(mix, three, bars(72), 12, 0.7)
+    passed_round(mix, three, bars(76), 12, 0.7)
+
+    mix.part("giant", 1, 0, 0.45)
+    mix.brasses(slowed(one, 2), harmony(mix, "Fm|Fm|Db|Db|Bbm|Bbm|C|C", 4), bars(8), 1.0, -12)
+    mix.brasses(slowed(one, 2), harmony(mix, "Fm|Fm|Db|Db|Bbm|Bbm|C|C", 4), bars(16), 1.0, -12)
+    mix.line(slowed(two, 2), lambda m, s: choir(r, m, s, 0.9), bars(16), 0.2, up=-12)
+    mix.line(slowed(one, 2), lambda m, s: strings(r, m, s, 1.0), bars(8), -0.5, 0.8)
+    mix.line(slowed(one, 2), lambda m, s: strings(r, m, s, 1.0), bars(16), -0.5, 0.8, up=12)
+    mix.part("tread", -5, 0, 0.4)
+    for bar_ in range(8, 24):
+        mix.put(war_drum(r, 1.0, 1.1), bars(bar_))
+        mix.put(timpani(r, 41, 1.0), bars(bar_), -0.2)
+        mix.put(war_drum(r, 0.7, 0.8), bars(bar_) + (2.0 if bar_ % 2 else 2.5), 0.2)
+        mix.put(anvil(r, 207, 0.7, 1.4), bars(bar_) + 2, 0.4, 0.5)
+    mix.part("legs", -11, 0, 0.2).roots(span(8, 24), lambda m: bass(r, m, 0.9, 1.0, 0.8), 29, ((0, 0), (2, 0), (3.5, 1)))
+
+    mix.part("beast", 0, 0.1, 0.3)
+    for k, tune in enumerate((one, three, one, three)):
+        mix.line(tune, lambda m, s: fiddle(r, m, s, 1.0), bars(24 + 4 * k), -0.3, up=12)
+        mix.line(tune, lambda m, s: brass(r, m, s * 0.8, 0.95, 2), bars(24 + 4 * k), 0.3, 0.7 if k > 1 else 0.0)
+    mix.line(four, lambda m, s: brass(r, m, s * 0.7, 1.0, 3), bars(32), 0.5, 0.8)
+    mix.line(four, lambda m, s: brass(r, m, s * 0.7, 1.0, 3), bars(36), 0.5, 0.8)
+    mix.part("run", -3, 0, 0.2).chug(plan, "XxxXxxXx", 0.5, 53, 3, bars(24), bars(32))
+    mix.chug(plan, "XxxxXxxXxxXxXxXx", 0.25, 53, 3, bars(32), bars(40))
+    mix.part("paws", -10, 0, 0.2).roots(span(24, 40), lambda m: bass(r, m, 0.22, 1.0, 0.8), 29, tuple((b / 2, 12 if b in (3, 6) else 0) for b in range(8)))
+    mix.part("gallop", -4, 0, 0.25)
+    mix.drum("X.xXx.X.X.xXx.xx", 0.25, {"X": lambda: kick(1.0), "x": lambda: skin(r, 120, 0.8, 0.2, 0.5)}, bars(24), bars(40))
+    mix.drum("....S.......S..s", 0.25, {"S": lambda: snare(r, 1.0), "s": lambda: snare(r, 0.5)}, bars(24), bars(40))
+
+    throats = (
+        (lambda m, s: choir(r, m, s, 1.0), -12, -0.1, 1.0),
+        (lambda m, s: reed(r, m, s, 0.9), 0, -0.7, 0.8),
+        (lambda m, s: brass(r, m, s, 0.8, 2, True), 0, 0.6, 0.8),
+        (lambda m, s: strings(r, m, s, 0.9), 0, -0.4, 0.8),
+        (lambda m, s: flute(r, m, s, 0.8, 0.12), 12, 0.8, 0.7),
+    )
+    mix.part("heads", 1, 0, 0.5)
+    for n, (play, up, side, gain) in enumerate(throats):
+        for k in range(5 - n):
+            mix.line((one, three, two, four)[k % 4], play, bars(40 + 4 * (n + k)), side, gain, up=up)
+    mix.part("neck", -10, 0, 0.3).roots(span(40, 60), lambda m: bass(r, m, 0.4, 0.9, 0.6), 29, ((0, 0), (1.5, 0), (2, 7), (3.5, 1)))
+    mix.part("sway", -8, 0, 0.35)
+    mix.drum("X..x..X.", 0.5, {"X": lambda: war_drum(r, 0.9, 0.7), "x": lambda: war_drum(r, 0.6, 0.5)}, bars(40), bars(52))
+    mix.drum("X.xX.xX.X.xXxXxX", 0.25, {"X": lambda: war_drum(r, 0.95, 0.6), "x": lambda: skin(r, 150, 0.7, 0.2, 0.5)}, bars(52), bars(60))
+    mix.part("hum", -9, 0, 0.6).chords(span(40, 60), lambda m, s: pad(r, m, s, 0.8, 900), 53, 4)
+
+    mix.part("call", -2, 0, 0.6)
+    for k, at in enumerate((60, 62)):
+        mix.put(brass(r, 41, 8 * mix.beat, 1.0, 3), bars(at), -0.3)
+        mix.put(choir(r, 53, 8 * mix.beat, 1.0), bars(at), 0.3, 0.8)
+    mix.part("patter", -5, 0, 0.3)
+    for k in range(64):
+        beat = 32 * (1 - (1 - k / 64) ** 1.7)
+        mix.put(bubble(r, 190 + 7 * k, 0.11), bars(60) + beat, 0.9 * np.sin(k * 1.9), 0.5 + k / 100)
+        mix.put(skin(r, 150 + 3 * k, 0.5 + k / 160, 0.15, 0.4), bars(60) + beat, -0.9 * np.sin(k * 1.9))
+    mix.roll(bars(66), 7, lambda v: snare(r, v), 0.25)
+    mix.roll(bars(64), 15, lambda v: timpani(r, 41, v, 0.8), 0.5)
+
+    whole = "|".join((one, one, one))
+    mix.part("whole", 3, 0, 0.45).brasses(whole, harmony(mix, "|".join([ALLFATHER_CHORDS] * 3), 4), bars(68), 1.0)
+    mix.line(whole, lambda m, s: choir(r, m, s, 1.0), bars(68), 0.0, 0.9)
+    mix.line(two, lambda m, s: strings(r, m, s, 1.0), bars(72), -0.6)
+    mix.line(two, lambda m, s: strings(r, m, s, 1.0), bars(76), -0.6)
+    mix.line(four, lambda m, s: brass(r, m, s * 0.7, 1.0, 3), bars(76), 0.6, 0.7)
+    mix.part("weight", -3, 0, 0.25).chug(plan, "XxxXxxXx", 0.5, 53, 3, bars(68), bars(80))
+    mix.part("floor", -9, 0, 0.2)
+    mix.roots(span(68, 80), lambda m: bass(r, m, 0.3, 1.0, 0.8), 29, tuple((b / 2, 0) for b in range(8)))
+    mix.part("feet", -4, 0, 0.3)
+    mix.drum("X..xX.x.X..xX.xx", 0.25, {"X": lambda: war_drum(r, 1.0, 0.8), "x": lambda: kick(0.8)}, bars(68), bars(80))
+    mix.drum("....S.......S...", 0.25, {"S": lambda: snare(r, 1.0)}, bars(68), bars(80))
+
+    mix.part("under", -9, 0, 0.2).roots(span(0, 8), lambda m: pluck(r, m, 0.9, 0.9, 0.5, 2.4), 41, ((0, 0), (1.5, 7), (2.5, 12)))
+    mix.part("belly", -10, 0, 0.3).drum("X..x..x.", 0.5, {"X": lambda: heart(1.0), "x": lambda: skin(r, 82, 0.5, 0.3, 0.1)}, 0, bars(8))
+    mix.part("slop", -10, 0, 0.3)
+    for _ in range(150):
+        mix.put(bubble(r, r.uniform(110, 480), r.uniform(0.06, 0.18)), r.uniform(0, 319), r.uniform(-0.9, 0.9), r.uniform(0.3, 1))
+    mix.part("turn", -3, 0, 0.6)
+    for at in (8, 24, 32, 40, 52, 68, 76):
+        mix.put(crash(r, 1.0), bars(at), 0.3)
+        mix.put(gong(r, 0.8), bars(at), -0.3)
+    for at in (8, 24, 40, 68):
+        x = crash(r, 0.9)[::-1]
+        mix.put(x, bars(at) - len(x) / RATE / mix.beat, 0.0, 0.7)
+    mix.stop(bars(67) + 3, 1)
+    return headroom(mix.master(1.9, -14.6))
+
+
+# Noise costs bytes: a little coarser keeps the busiest near the size of the others.
+termina.quality, slake.quality, allfather.quality = 0.45, 0.5, 0.45
 
 
 THEMES = [gloamhound, rustfang, choirmother, pyrewarden, sepulcher, hollowbishop, ironmaw, weepingcolossus, miredrowned,
-          ashenleviathan, briarlord, termina, nestiph, slake, ometus]
+          ashenleviathan, briarlord, termina, nestiph, slake, ometus,
+          allfather]
 
 
 if __name__ == "__main__":

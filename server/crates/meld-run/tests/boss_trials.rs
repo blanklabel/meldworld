@@ -70,14 +70,24 @@ enum Play {
     Delays,
 }
 
+/// Beside the Underfold, for whoever finds him (DG-87).
+const HIDDEN: (&str, i32) = ("allfather", 108);
+
 /// Seconds.
 const LAST_MOMENT: i32 = 4;
 
 /// Percentage.
 fn authored_size(boss: &str) -> i64 {
+    if let Ok(size) = std::env::var("SIZE") {
+        return size.parse().expect("a percent");
+    }
     let (src, entry) = match boss {
         _ if MAJOR.iter().any(|m| m.0 == boss) => (
             include_str!("../../meld-dungeon-content/content/delve/still_point.dungeon.toml"),
+            format!("sprite = \"{boss}\"\non_enter_spawn = true\nhp_percent = "),
+        ),
+        "allfather" => (
+            include_str!("../../meld-dungeon-content/content/delve/gathering.dungeon.toml"),
             format!("sprite = \"{boss}\"\non_enter_spawn = true\nhp_percent = "),
         ),
         "briarlord" => (
@@ -653,7 +663,7 @@ fn only_a_spawn_that_asks_for_it_is_armed_and_never_a_wasting_one() {
 }
 
 
-/// `PACE` = ticks between orders, `ONLY` = one boss.
+/// `PACE` = ticks between orders, `ONLY` = one boss, `SIZE` = its HP in percent.
 #[ignore = "prints the tuning table"]
 #[test]
 fn table() {
@@ -691,7 +701,7 @@ fn table() {
             println!("{}", line(("briarlord", 5), "Explorer", &[Explorer], level, &plays).0);
         }
     }
-    let cells: Vec<_> = BOSSES.iter().filter(|c| c.0.contains(&only)).collect();
+    let cells: Vec<_> = BOSSES.iter().chain(MAJOR).chain([&HIDDEN]).filter(|c| !only.is_empty() && c.0.contains(&only) || BOSSES.contains(c) && only.is_empty()).collect();
     let next = AtomicUsize::new(0);
     // Wins and unfinished by play, nine levels under and at level.
     let totals = std::sync::Mutex::new(vec![[[(0, 0); PLAYS.len()]; 2]; cells.len()]);
@@ -849,7 +859,7 @@ fn verdicts(
 fn auto_battle_does_not_answer_a_boss_s_move() {
     let b = Balance::load_default().unwrap();
     let mut asked: std::collections::HashMap<Watch, u32> = std::collections::HashMap::new();
-    for cell in BOSSES.iter().chain(MAJOR).copied().chain([("briarlord", 5)]) {
+    for cell in BOSSES.iter().chain(MAJOR).copied().chain([HIDDEN, ("briarlord", 5)]) {
         for (name, classes) in every_party() {
             for (watch, right, of) in verdicts(&b, cell, &classes, Play::Auto, FEW) {
                 *asked.entry(watch).or_default() += of;
@@ -867,7 +877,7 @@ fn auto_battle_does_not_answer_a_boss_s_move() {
 fn table_of_verdicts() {
     let b = Balance::load_default().unwrap();
     let only = std::env::var("ONLY").unwrap_or_default();
-    let cells = BOSSES.iter().chain(MAJOR).copied().chain([("briarlord", 5)]).filter(|c| format!("{}{}", c.0, c.1).contains(&only));
+    let cells = BOSSES.iter().chain(MAJOR).copied().chain([HIDDEN, ("briarlord", 5)]).filter(|c| format!("{}{}", c.0, c.1).contains(&only));
     let who = std::env::var("WHO").unwrap_or_default();
     for cell in cells {
         for (name, classes) in every_party().into_iter().filter(|p| p.0.contains(&who)) {

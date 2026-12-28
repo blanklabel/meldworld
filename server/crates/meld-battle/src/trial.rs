@@ -27,6 +27,8 @@ pub(super) struct TrialState {
     opened: usize,
     open: Option<Open>,
     arrivals: Vec<WireCombatant>,
+    /// What bodies that got home have taught it, and how many times.
+    taught: Vec<(DamageType, u32)>,
     /// Heroes in a guard they ordered. `defending` is not this: a turn nobody ordered sets it too.
     stance: HashSet<usize>,
 }
@@ -44,6 +46,9 @@ struct Open {
     plates: Vec<(usize, u64)>,
     /// `Signals`: who each light stands on. `done` are out.
     lights: Vec<usize>,
+    /// `Homeward`, `Homecoming`: each body still out, the tick it is home, and what last struck it.
+    roads: Vec<(usize, u64, Option<DamageType>)>,
+    got_home: usize,
     /// `Feed`: the tick of the last mouthful.
     fed_at: u64,
     /// `Echo`: each hero's last order.
@@ -174,6 +179,7 @@ impl Battle {
             opened: 0,
             open: None,
             arrivals: Vec::new(),
+            taught: Vec::new(),
             stance: HashSet::new(),
         }));
     }
@@ -283,6 +289,11 @@ impl Battle {
     }
 
     pub(super) fn trial_note_hurt(&mut self, i: usize, hp_loss: i32) {
+        let ty = self.last_damage_type;
+        let open = self.trial.as_mut().and_then(|t| t.open.as_mut());
+        if let Some(r) = open.and_then(|o| o.roads.iter_mut().find(|r| r.0 == i)) {
+            r.2 = ty.or(r.2);
+        }
         let braced = self.trial_braced();
         if let Some((o, _)) = self.opened_by(i).filter(|_| braced) {
             o.done += f64::from(hp_loss);
@@ -401,7 +412,9 @@ impl Battle {
             | Watch::RefrainStrikes
             | Watch::Silence
             | Watch::Signals
-            | Watch::Feed => 0.0,
+            | Watch::Feed
+            | Watch::Homeward
+            | Watch::Homecoming => 0.0,
         };
         let offends = match watch {
             Watch::RefrainStrikes => strikes,
@@ -563,6 +576,9 @@ impl Battle {
             return Err(());
         }
 
+        if row.watch == Watch::Homecoming {
+            self.take_form(boss, Some(meld_proto::abilities::Form::Heap), events);
+        }
         let mark = row.names_a_hero().then(|| {
             let fresh: Vec<usize> =
                 able.iter().copied().filter(|i| Some(*i) != last_mark).collect();
@@ -570,7 +586,16 @@ impl Battle {
         });
         let mark = mark.flatten();
         let bodies = match (row.bodies, template) {
-            (Some(b), Some(f)) => self.summon(boss, b, &f),
+            (Some(b), Some(mut f)) => {
+                let share = match row.watch {
+                    Watch::Homeward => tune.homeward_hp_mult,
+                    Watch::Homecoming => tune.homecoming_hp_mult,
+                    _ => 1.0,
+                };
+                f.max_hp = ((f64::from(f.max_hp) * share).round() as i32).max(1);
+                f.hp = f.max_hp;
+                self.summon(boss, b, &f)
+            }
             _ => Vec::new(),
         };
         let bare = if row.watch == Watch::Bare { self.one_of(&bodies) } else { None };
@@ -587,12 +612,22 @@ impl Battle {
             Watch::Pods => tune.pods_window_ticks,
             Watch::Feed => tune.feed_window_ticks,
             Watch::Echo => tune.echo_window_ticks,
+            Watch::Homeward => {
+                tune.homeward_first_ticks + tune.homeward_gap_ticks * bodies.len().saturating_sub(1) as u64
+            }
+            Watch::Homecoming => tune.homecoming_ticks,
             _ => tune.window_ticks,
         };
         let window = if row.quick { (window as f64 * tune.quick_mult).round() as u64 } else { window };
         let lights = if row.watch == Watch::Signals { self.lights(&able, &tune) } else { Vec::new() };
         let mark = lights.first().copied().or(mark);
         let now = self.tick_count;
+        let gap = if row.watch == Watch::Homeward { tune.homeward_gap_ticks } else { 0 };
+        let roads = if row.watch.goes_home() {
+            bodies.iter().rev().enumerate().map(|(n, b)| (*b, now + window - gap * n as u64, None)).rev().collect()
+        } else {
+            Vec::new()
+        };
         let mut open = Open {
             row,
             began_at: now,
@@ -602,6 +637,8 @@ impl Battle {
             bodies,
             bare,
             plates: Vec::new(),
+            roads,
+            got_home: 0,
             fed_at: now,
             last: HashMap::new(),
             heroes: able.len(),
@@ -717,6 +754,9 @@ impl Battle {
                 let mut f = template.clone();
                 f.combatant_id = format!("{boss_id}-body-{n}");
                 f.group_id = Some(group);
+                if !kind.acts {
+                    (f.atk, f.speed_stat) = (0, 0);
+                }
                 f.base_atk = f.atk;
                 f
             })
@@ -743,6 +783,7 @@ impl Battle {
     /// Called as each turn and tick ends.
     pub(super) fn settle_trial(&mut self, events: &mut Vec<Event>) {
         self.pass_lights();
+        self.come_home(events);
         let Some(t) = self.trial.as_ref() else { return };
         let boss = t.boss;
         let Some(o) = t.open.as_ref() else { return };
@@ -751,7 +792,8 @@ impl Battle {
         }
         let row = o.row;
         let gorged = row.watch == Watch::Feed && o.done > o.need;
-        let over = gorged || self.tick_count >= o.ends_at;
+        let none_left = row.watch.goes_home() && o.roads.iter().all(|r| !self.crawls(r.0));
+        let over = gorged || none_left || self.tick_count >= o.ends_at;
         // A fading hero may never get another turn. With nobody else up, one of them must answer.
         let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
         let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
@@ -781,6 +823,7 @@ impl Battle {
                 let f = &self.fighters[*b];
                 !f.alive || f.fade.is_some()
             }),
+            Watch::Homeward | Watch::Homecoming => o.got_home == 0 && o.roads.iter().all(|r| !self.crawls(r.0)),
             Watch::RefrainStrikes | Watch::Silence | Watch::Echo => over && o.offences.is_empty() && exposed.is_empty(),
             Watch::Timing => {
                 let need = o.need.min((standing * t.tune.crack_blows_per_hero).ceil());
@@ -840,6 +883,57 @@ impl Battle {
         };
         events.extend(res.map(Event::Resolved));
         self.check_terminal(events);
+        self.take_form(boss, None, events);
+    }
+
+    /// The boss shrugs off a little more of `ty` for the rest of the fight. Nothing to one with no trials.
+    pub fn teach(&mut self, ty: DamageType) {
+        let Some(t) = self.trial.as_mut() else { return };
+        match t.taught.iter_mut().find(|(was, _)| *was == ty) {
+            Some((_, times)) => *times += 1,
+            None => t.taught.push((ty, 1)),
+        }
+        let him = &mut self.fighters[t.boss];
+        let was = him.damage_modifiers.get(&ty).copied().unwrap_or(1.0);
+        him.damage_modifiers.insert(ty, (was * t.tune.taught_mult).max(t.tune.taught_floor.min(was)));
+    }
+
+    fn crawls(&self, body: usize) -> bool {
+        self.fighters[body].alive && self.fighters[body].fade.is_none()
+    }
+
+    /// The bodies whose time is up are home: each heals the boss and teaches it what hurt it.
+    fn come_home(&mut self, events: &mut Vec<Event>) {
+        let now = self.tick_count;
+        let Some(t) = self.trial.as_mut() else { return };
+        let (boss, tune) = (t.boss, t.tune.clone());
+        let Some(o) = t.open.as_mut().filter(|o| o.row.watch.goes_home()) else { return };
+        let mut due = Vec::new();
+        o.roads.retain(|r| {
+            let home = r.1 <= now;
+            if home {
+                due.push((r.0, r.2));
+            }
+            !home
+        });
+        due.retain(|(b, _)| self.crawls(*b));
+        if due.is_empty() || !self.fighters[boss].alive || self.ended {
+            return;
+        }
+        let mut effects = Vec::new();
+        for (body, taught) in due {
+            effects.push(self.trial_effect(body, trials::HOME_STATUS));
+            effects.extend(self.bodies_fall(&[body]));
+            let raw = self.scaled_to(boss, tune.home_heal);
+            effects.extend(self.apply_heal(boss, raw));
+            if let Some(ty) = taught {
+                self.teach(ty);
+            }
+            if let Some(o) = self.trial.as_mut().and_then(|t| t.open.as_mut()) {
+                o.got_home += 1;
+            }
+        }
+        events.push(Event::Resolved(self.trial_words(boss, None, effects)));
     }
 
     fn pay_for(&mut self, boss: usize, o: &Open) -> Vec<ResolvedEffect> {
@@ -897,6 +991,7 @@ impl Battle {
             Missed::HungersOrGorges if o.done < o.need => {
                 heroes.into_iter().flat_map(|i| self.trial_hit(i, tune.wide_hit)).collect()
             }
+            Missed::PaidOnTheWay => Vec::new(),
             Missed::HealsTheBoss | Missed::HungersOrGorges => {
                 let raw = self.scaled_to(boss, tune.missed_heal);
                 let raw = self.trial_tires(boss, raw);
@@ -935,7 +1030,7 @@ impl Battle {
         hero.map(|i| self.fighters[i].display_name()).unwrap_or_default()
     }
 
-    fn trial_effect(&self, i: usize, status: &str) -> ResolvedEffect {
+    pub(super) fn trial_effect(&self, i: usize, status: &str) -> ResolvedEffect {
         ResolvedEffect {
             target_id: self.fighters[i].combatant_id.clone(),
             kind: EffectKind::StatusApplied,
@@ -946,7 +1041,7 @@ impl Battle {
         }
     }
 
-    fn trial_words(
+    pub(super) fn trial_words(
         &self,
         boss: usize,
         callout_text: Option<String>,
@@ -978,6 +1073,9 @@ impl Battle {
                 on_boss.push(format!("{token}{n}"));
             }
         }
+        for (ty, times) in &t.taught {
+            on_boss.push(format!("{}{}:{times}", trials::TAUGHT_TOKEN, ty.to_wire()));
+        }
         if let Some(o) = &t.open {
             on_boss.push(format!("trial:{}", o.row.watch.token()));
             let early = self.tick_count < o.turns_at;
@@ -999,6 +1097,10 @@ impl Battle {
                 Watch::Plates => {
                     let (have, want) = self.plates_up(o, &t.tune);
                     Some(to_go(have as f64, want as f64))
+                }
+                Watch::Homeward | Watch::Homecoming => {
+                    let out = o.roads.iter().filter(|r| self.crawls(r.0)).count();
+                    Some(to_go((o.bodies.len() - out) as f64, o.bodies.len() as f64))
                 }
                 Watch::Pods => Some(to_go(self.pods_down(o) as f64, o.need)),
                 Watch::Breath if turned => {
@@ -1052,6 +1154,11 @@ impl Battle {
                     wanted.entry(*b).or_default().push(trials::BARE_TOKEN.to_string());
                 }
             }
+            for (b, home, _) in o.roads.iter().filter(|r| self.crawls(r.0)) {
+                let (left, of) = (home.saturating_sub(self.tick_count), home - o.began_at);
+                let road = format!("{}{}/{}", trials::ROAD_TOKEN, secs(left), secs(of));
+                wanted.entry(*b).or_default().push(road);
+            }
             let held: Vec<usize> = match o.row.watch {
                 Watch::Echo => {
                     o.last.iter().filter(|(_, k)| **k == Kind::Guard).map(|(i, _)| *i).collect()
@@ -1066,10 +1173,10 @@ impl Battle {
         }
         for (i, f) in self.fighters.iter_mut().enumerate() {
             let want = wanted.get(&i).map_or(&[][..], |v| v);
-            if f.statuses.iter().filter(|s| s.starts_with("trial")).eq(want.iter()) {
+            if f.statuses.iter().filter(|s| s.starts_with("trial") || s.starts_with(trials::TAUGHT_TOKEN)).eq(want.iter()) {
                 continue;
             }
-            f.statuses.retain(|s| !s.starts_with("trial"));
+            f.statuses.retain(|s| !s.starts_with("trial") && !s.starts_with(trials::TAUGHT_TOKEN));
             f.statuses.extend(want.iter().cloned());
         }
     }
@@ -1375,6 +1482,86 @@ mod tests {
         strike(&mut battle, "h0");
         assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
         assert!(battle.fighters.iter().filter(|f| f.kind == CombatantKind::Player).all(|f| f.hp < f.max_hp));
+    }
+
+    /// Nobody acts until the first body is home, or until `ticks` have gone.
+    fn wait_for_a_homecoming(battle: &mut Battle, ticks: u64) {
+        for _ in 0..ticks {
+            battle.fighters.iter_mut().for_each(|f| f.gauge = 0.0);
+            battle.tick();
+        }
+    }
+
+    #[test]
+    fn one_that_gets_home_heals_him_and_teaches_him_what_hurt_it() {
+        let b = balance();
+        let mut battle = facing("allfather", party(4), &b);
+        battle.tick();
+        assert_eq!(battle.open_trial().map(|t| t.watch), Some(Watch::Homeward));
+        let (him, first) = (at(&battle, "boss"), at(&battle, "boss-body-0"));
+        battle.fighters[him].hp = 5_000;
+        (battle.fighters[first].max_hp, battle.fighters[first].hp) = (500, 500);
+        cut(&mut battle, "h0", "boss-body-0");
+        assert!(battle.fighters[first].alive);
+        wait_for_a_homecoming(&mut battle, b.boss_trials.homeward_first_ticks);
+        assert!(!battle.fighters[first].alive, "it is part of him again");
+        assert!(battle.fighters[him].hp > 5_000);
+        assert_eq!(battle.fighters[him].damage_modifiers.get(&DamageType::Slash), Some(&b.boss_trials.taught_mult));
+        assert_eq!(token(&battle, "boss", trials::TAUGHT_TOKEN).as_deref(), Some("SLASH:1"));
+        assert!(battle.open_trial().is_some(), "the others are still out");
+        assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
+        let resists = |b: &Battle| b.fighters[him].damage_modifiers.len();
+        assert_eq!(resists(&battle), 1, "one nobody touched has nothing to tell");
+        assert!(token(&battle, "boss", trials::TAUGHT_TOKEN).is_some(), "and he does not forget");
+    }
+
+    #[test]
+    fn he_can_walk_in_already_taught() {
+        let b = balance();
+        let mut battle = facing("allfather", party(4), &b);
+        for _ in 0..40 {
+            battle.teach(DamageType::Pierce);
+        }
+        battle.tick();
+        let him = at(&battle, "boss");
+        assert_eq!(battle.fighters[him].damage_modifiers.get(&DamageType::Pierce), Some(&b.boss_trials.taught_floor));
+        assert_eq!(token(&battle, "boss", trials::TAUGHT_TOKEN).as_deref(), Some("PIERCE:40"));
+    }
+
+    #[test]
+    fn cut_off_none_of_them_gets_home() {
+        let b = balance();
+        let mut battle = facing("allfather", party(4), &b);
+        battle.tick();
+        let him = at(&battle, "boss");
+        battle.fighters[him].hp = 5_000;
+        for f in battle.fighters.iter_mut().filter(|f| f.combatant_id.starts_with("boss-body")) {
+            f.hp = 1;
+        }
+        let mut events = Vec::new();
+        for n in 0..3 {
+            events = cut(&mut battle, "h0", &format!("boss-body-{n}"));
+        }
+        assert_eq!(said(&events, "trial_answered"), 1, "the last one fell and it is over");
+        assert_eq!(battle.fighters[him].hp, 5_000);
+        assert!(token(&battle, "boss", trials::TAUGHT_TOKEN).is_none());
+    }
+
+    #[test]
+    fn badly_hurt_he_calls_them_all_home_at_once() {
+        let b = balance();
+        let mut battle = wounded("allfather", party(4), &b);
+        battle.tick();
+        assert_eq!(battle.open_trial().map(|t| t.watch), Some(Watch::Homecoming));
+        let roads: Vec<Option<String>> = (0..6)
+            .map(|n| token(&battle, &format!("boss-body-{n}"), trials::ROAD_TOKEN))
+            .collect();
+        assert!(roads[0].is_some() && roads.iter().all(|r| *r == roads[0]), "{roads:?}");
+        let him = at(&battle, "boss");
+        let before = battle.fighters[him].hp;
+        assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
+        assert!(battle.fighters[him].hp > before);
+        assert!((0..6).all(|n| !battle.fighters[at(&battle, &format!("boss-body-{n}"))].alive));
     }
 
     #[test]

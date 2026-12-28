@@ -1748,7 +1748,7 @@ fn delve_walls(world: &Overworld) -> HashSet<(i64, i64)> {
     world
         .entities
         .iter()
-        .filter(|(id, _)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)))
+        .filter(|(id, e)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)) || (id.starts_with("dskin-") && !e.opened))
         .map(|(_, e)| (e.x.floor() as i64, e.y.floor() as i64))
         .collect()
 }
@@ -1830,7 +1830,7 @@ pub(crate) fn sync_overworld_sprites(
     time: Res<Time>,
     wa: Option<Res<WorldAssets>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    rifts: Option<Res<crate::portal_fx::RiftKit>>,
+    (rifts, crack): (Option<Res<crate::portal_fx::RiftKit>>, Option<Res<crate::stray::CrackKit>>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut interp: ResMut<OwInterp>,
     steer: Res<Steer>,
@@ -2279,6 +2279,11 @@ pub(crate) fn sync_overworld_sprites(
             EntityKind::Portal | EntityKind::Stair | EntityKind::Entrance => {
                 if let (Some(kit), Some(way)) = (&rifts, crate::portal_fx::Way::of(e.kind, id)) {
                     crate::portal_fx::spawn(&mut commands, kit, id, world_pos(e.x, e.y, 0.0), way);
+                }
+            }
+            EntityKind::Crack => {
+                if let Some(kit) = &crack {
+                    crate::stray::spawn_crack(&mut commands, kit, id, world_pos(e.x, e.y, 0.0));
                 }
             }
             EntityKind::Resource => {
@@ -3439,8 +3444,7 @@ pub(crate) fn update_mob_nameplates(
                         ));
                     });
                 }
-                if intel >= 1 && matches!(ent.kind, EntityKind::Monster) {
-                    let lvl = ent.mob_level.unwrap_or(0);
+                if let (true, EntityKind::Monster, Some(lvl)) = (intel >= 1, ent.kind, ent.mob_level) {
                     c.spawn((
                         Text::new(format!("Lv {lvl}")),
                         TextFont { font_size: FontSize::Px(12.0), ..default() },
@@ -3654,7 +3658,7 @@ pub(crate) fn update_minimap_distance(
     let mut line = if dungeon.active && dungeon.delve {
         // How far along the road says nothing down here; which floor does.
         let shop = dungeon.goal.as_ref().is_some_and(|g| g.shop);
-        let floor = if shop { "Shop".to_string() } else { crate::goal_hud::floor_label(dungeon.floor, dungeon.place) };
+        let floor = if shop { "Shop".to_string() } else { dungeon.floor_name() };
         format!("{floor}  \u{b7}  {}", dungeon.place_name())
     } else {
         format!("{} m  \u{b7}  T{}  \u{b7}  {}", stats.distance, stats.tier, stats.biome)
@@ -5091,7 +5095,11 @@ pub(crate) fn station_input(
     inv: Res<InventoryData>,
     mut craft: ResMut<CraftData>,
     mut station: ResMut<StationUi>,
+    overlay: Res<Overlay>,
 ) {
+    if overlay.kind.is_some() {
+        return;
+    }
     let Some(id) = station.open.clone() else { return };
     // Out of reach (or the station is spent and gone from the snapshot) → closed.
     let still_here = match (world.entities.get(&session.player_id), world.entities.get(&id)) {
@@ -5340,9 +5348,10 @@ pub(crate) fn heat_input(
     net: NonSend<NetRes>,
     time: Res<Time>,
     mut heat: ResMut<HeatUi>,
+    overlay: Res<Overlay>,
 ) {
     let Some(job_id) = heat.job_id.clone() else { return };
-    if !keys.just_pressed(KeyCode::Space) {
+    if overlay.kind.is_some() || !keys.just_pressed(KeyCode::Space) {
         return;
     }
     let at = heat.marker(time.elapsed_secs_f64());

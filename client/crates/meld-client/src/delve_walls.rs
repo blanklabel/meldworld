@@ -9,7 +9,7 @@ use crate::delve_air::roll;
 use crate::delve_build::Shape;
 use crate::delve_floor::{flow_mat, FlowMat};
 use crate::delve_fog::FogOfWar;
-use crate::delve_looks::{plan, resolve, stands, still, Piece, Stand, VARIANTS};
+use crate::delve_looks::{gathering, plan, resolve, stands, still, Piece, Stand, VARIANTS};
 use crate::floor_fall::{crumbled, lean};
 use crate::hd2d;
 use crate::world_render::{DungeonSceneRes, WorldAssets};
@@ -44,6 +44,7 @@ fn authored(name: &str) -> Option<ThemeLook> {
         "bone_hive" => ([0.08, 0.03, 0.10], [0.52, 0.38, 0.56], 180.0, [0.90, 0.70, 0.92], 3400.0, [0.56, 0.44, 0.54], [1.0, 0.56, 0.20]),
         "velvet_hall" => ([0.10, 0.02, 0.04], [0.60, 0.42, 0.42], 185.0, [1.0, 0.80, 0.72], 3600.0, [0.62, 0.26, 0.28], [1.0, 0.72, 0.46]),
         "still_point" => ([0.012, 0.016, 0.045], [0.40, 0.48, 0.78], 230.0, [0.68, 0.80, 1.0], 3600.0, [0.22, 0.24, 0.38], [0.74, 0.83, 1.0]),
+        "gathering" => ([0.050, 0.040, 0.085], [0.58, 0.56, 0.68], 235.0, [0.86, 0.88, 0.96], 4000.0, [0.46, 0.40, 0.52], [0.78, 0.98, 0.90]),
         "panopticon" => ([0.10, 0.10, 0.09], [0.58, 0.58, 0.54], 200.0, [1.0, 0.97, 0.84], 4400.0, [0.88, 0.87, 0.82], [1.0, 0.94, 0.70]),
         _ => return None,
     };
@@ -138,6 +139,7 @@ pub(crate) struct WallKit {
     bulb: Option<Handle<Mesh>>,
     hot: Handle<StandardMaterial>,
     fires: Vec<(Vec3, f32)>,
+    hues: Vec<(Handle<Mesh>, Color)>,
     flow: Handle<FlowMat>,
     flame: [Handle<StandardMaterial>; FLAME_FRAMES],
     flame_color: Color,
@@ -177,14 +179,23 @@ impl WallKit {
         self.flame[frame].clone()
     }
 
-    /// The light a lamp throws.
-    pub(crate) fn lamplight(&self) -> Color {
-        Color::LinearRgba(LinearRgba::WHITE.mix(&self.flame_color.to_linear(), TINT))
+    /// The light the lamp of `phase` throws.
+    pub(crate) fn lamplight(&self, phase: f32) -> Color {
+        let own = self.hued(phase).map_or(self.flame_color, |h| h.1);
+        Color::LinearRgba(LinearRgba::WHITE.mix(&own.to_linear(), TINT))
+    }
+
+    fn hued(&self, phase: f32) -> Option<&(Handle<Mesh>, Color)> {
+        self.hues.get((phase * 97.0).round() as usize % self.hues.len().max(1))
     }
 
     /// How bright a lamp is at `t`: steady where nothing moves.
     pub(crate) fn flicker(&self, t: f32, phase: f32) -> f32 {
-        if self.built.is_some_and(still) { 1.0 } else { flicker(t, phase) }
+        match self.built {
+            Some(l) if still(l) => 1.0,
+            Some(l) if gathering(l) => 1.0 + 0.09 * (t * 0.9 + phase * TAU).sin(),
+            _ => flicker(t, phase),
+        }
     }
 
     /// Whether its lamps burn, and so throw embers.
@@ -245,6 +256,7 @@ impl WallKit {
         self.lamp = meshes.add(plan.lamp.mesh());
         self.bulb = (!plan.bulb.is_empty()).then(|| meshes.add(plan.bulb.mesh()));
         self.fires = plan.fires;
+        self.hues = plan.hues.iter().map(|(s, c)| (meshes.add(s.mesh()), rgb(*c))).collect();
         let picture = |name: String| crate::world_render::load_tiled(&shop.assets, &name);
         let (tiles, lit) = (picture(format!("fx/delve/{look}.png")), picture(format!("fx/delve/{look}_glow.png")));
         self.sheet = [(REMEMBERED, 0.35), (1.0, LIT)].map(|(share, shine)| {
@@ -587,14 +599,17 @@ fn spawn_torch(commands: &mut Commands, kit: &WallKit, wa: &WorldAssets, wall: E
             Transform::from_xyz(at.x, LOW, at.y),
             Visibility::default(),
         ))
-        .with_children(|p| lamp_and_flames(p, kit, wa, side))
+        .with_children(|p| lamp_and_flames(p, kit, wa, side, phase))
         .id()
 }
 
 /// A lamp of the look on a wall that looks toward `out`. What it hangs from is not turned
 /// itself, so that its flames can turn to the camera.
-pub(crate) fn lamp_and_flames(p: &mut ChildSpawnerCommands, kit: &WallKit, wa: &WorldAssets, out: IVec2) {
+pub(crate) fn lamp_and_flames(p: &mut ChildSpawnerCommands, kit: &WallKit, wa: &WorldAssets, out: IVec2, phase: f32) {
     let turn = facing(out);
+    if let Some((mesh, _)) = kit.hued(phase) {
+        p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(kit.sheet[1].clone()), Transform::from_rotation(turn), NotShadowCaster));
+    }
     p.spawn((Mesh3d(kit.lamp.clone()), MeshMaterial3d(kit.sheet[1].clone()), Transform::from_rotation(turn), NotShadowCaster));
     if let Some(bulb) = &kit.bulb {
         p.spawn((Mesh3d(bulb.clone()), MeshMaterial3d(kit.hot.clone()), Transform::from_rotation(turn), NotShadowCaster));
@@ -687,7 +702,7 @@ pub(crate) fn burn_torches(
             // Off the wall a little, or it lights nothing but the stone it hangs on.
             let toward = me.map_or(Vec3::ZERO, |m| ((m - at) * Vec3::new(1.0, 0.0, 1.0)).normalize_or_zero());
             tf.translation = at + Vec3::Y * 0.45 + toward * 0.6;
-            light.color = kit.lamplight();
+            light.color = kit.lamplight(phase);
             light.intensity = TORCH_POWER * l.level * kit.flicker(t, phase);
         } else {
             light.intensity = light.intensity.min(TORCH_POWER) * l.level;

@@ -326,6 +326,7 @@ pub(crate) fn pump_net(
                 // + every entity Y grow the same per-run-varied hills (no "same hill by the
                 // hub every run").
                 crate::world_render::set_terrain_offset(terrain_off.0, terrain_off.1);
+                end.worn.clear();
                 // Replace any prior run's mountains with this run's authored peaks (the
                 // initial-chain sections' peaks all ride here on run.started).
                 crate::world_render::set_peaks(peaks);
@@ -666,6 +667,7 @@ pub(crate) fn pump_net(
                 // An instant monster ability's shout pops briefly over the
                 // arena (telegraphed ones already arrived via `Telegraph`).
                 let said = crate::trial_feed::said_by(&effects);
+                battle.trial_news.extend(crate::trial_feed::got_home(&effects));
                 battle.trial_news.extend(said);
                 if let Some(text) = callout.filter(|_| said.is_none()) {
                     hitfx.callouts.retain(|c| c.combatant_id != actor);

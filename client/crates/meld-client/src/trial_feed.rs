@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, GUARD_TOKEN, HOLD_TOKEN, MARK_TOKEN, SUMMONED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, SUMMONED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -17,6 +17,8 @@ pub(crate) enum Said {
     Missed,
     /// Ended with nobody owing anything.
     Over,
+    /// One of the bodies is home.
+    Home,
 }
 
 pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
@@ -27,6 +29,10 @@ pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
         "trial_over" => Some(Said::Over),
         _ => None,
     })
+}
+
+pub(crate) fn got_home(effects: &[HitEffect]) -> impl Iterator<Item = Said> + '_ {
+    effects.iter().filter(|e| e.status.as_deref() == Some(HOME_STATUS)).map(|_| Said::Home)
 }
 
 /// Such lines get no speech bubble too.
@@ -64,6 +70,11 @@ impl TrialFeed {
                     self.settled = true;
                     if let Some(now) = &mut self.now {
                         now.phase = if *said == Said::Answered { Phase::Answered } else { Phase::Missed };
+                    }
+                }
+                Said::Home => {
+                    if let Some(now) = &mut self.now {
+                        now.home += 1;
                     }
                 }
                 Said::Over => {

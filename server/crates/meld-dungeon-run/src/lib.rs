@@ -25,11 +25,13 @@
 //! let _ = spawn;
 //! ```
 
+pub mod gathering;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use meld_balance::Balance;
-use meld_dungeon_content::{ChestItem, ChestLoot, DungeonDef, Id, ObjectKind, StairDir, Tile};
+use meld_dungeon_content::{ChestItem, ChestLoot, DungeonDef, Id, ObjectKind, StairDir, Tile, CRACK, STRAY};
 use meld_proto::common::Position;
 use meld_world::{roll_party_loot, CreatureLoot};
 
@@ -192,6 +194,17 @@ pub struct PackStep {
     /// Whether a survive floor's waves close on a party already fighting.
     pub waves_pile_in: bool,
     pub flight: Flight,
+    pub stray: StrayStep,
+}
+
+/// How the slime that goes home does it (DG-87).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StrayStep {
+    pub speed: f64,
+    /// It only goes while somebody this close can see it, and waits otherwise.
+    pub watched_from: f64,
+    /// It never crawls nearer to anyone than this: it waits until they are out of its way.
+    pub shy: f64,
 }
 
 /// The most of an escape clock its floor may spend shaking, and falling: one part in this many.
@@ -329,6 +342,14 @@ pub struct DungeonInstance {
     /// Every delve pack's body (DG-19). Empty in an ordinary dungeon, whose fights stay
     /// where they were placed.
     packs: HashMap<Id, PackBody>,
+    /// Steps to the crack from every cell of the floor the stray is on, and whether it has
+    /// got there (DG-87).
+    road_home: HashMap<(usize, usize), usize>,
+    crack_open: bool,
+    /// The All-Father's floor, where there is one.
+    alive: Option<gathering::Gathering>,
+    /// The last tick this was stepped.
+    ticked: u64,
     /// The cells the group has seen, by floor (DG-20). Shared by everyone in this copy.
     explored: HashMap<usize, HashSet<(usize, usize)>>,
 }
@@ -380,7 +401,7 @@ impl DungeonInstance {
             packs: def
                 .placements
                 .iter()
-                .filter(|p| def.delve && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+                .filter(|p| def.delve && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. } | ObjectKind::Stray)))
                 .map(|p| {
                     let home = off_the_walls(&def.grids[p.floor], p.x, p.y);
                     let body = PackBody {
@@ -398,11 +419,15 @@ impl DungeonInstance {
                     (p.id.clone(), body)
                 })
                 .collect(),
+            road_home: road_home(&def),
+            crack_open: false,
+            alive: gathering::Gathering::of(&def),
+            ticked: 0,
             explored: HashMap::new(),
             blocks: def
                 .placements
                 .iter()
-                .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Block)))
+                .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Block | ObjectKind::Lump { .. })))
                 .map(|p| (p.id.clone(), (p.floor, p.x, p.y)))
                 .collect(),
         }
@@ -710,8 +735,29 @@ impl DungeonInstance {
                 }
             }
         }
+        self.start_over_what_was_left();
         out.sort();
         out
+    }
+
+    /// A hold is only held by somebody standing on it: once everyone has left a survive
+    /// floor its clock is gone, and starts again from the top when one of them comes back.
+    fn start_over_what_was_left(&mut self) {
+        let def = Arc::clone(&self.def);
+        let left: Vec<usize> = self
+            .floor_clock
+            .keys()
+            .copied()
+            .filter(|f| def.floor_goals(*f).survive.is_some() && !self.held.contains(f))
+            .filter(|f| !self.occupants.values().any(|o| o.floor == *f))
+            .collect();
+        for floor in left {
+            self.floor_clock.remove(&floor);
+            self.waves_sent.remove(&floor);
+            for b in self.packs.values_mut().filter(|b| b.floor == floor) {
+                b.summoned = false;
+            }
+        }
     }
 
     /// Whether `player` leaving `from` for `to` beats a floor (DG-36): true the first time
@@ -719,6 +765,7 @@ impl DungeonInstance {
     /// floor.
     pub fn clears_floor(&mut self, player: &str, from: usize, to: usize) -> bool {
         to > from
+            && self.def.hidden_floor() != Some(to)
             && self.def.last_level(from) == from
             && self.def.grids.get(from).is_some_and(|g| !g.shop)
             && self.cleared.insert((player.to_string(), from))
@@ -741,6 +788,7 @@ impl DungeonInstance {
 
     fn finish_floor(&mut self, player: &str, floor: usize) -> bool {
         self.def.last_level(floor) == floor
+            && self.def.hidden_floor() != Some(floor)
             && self.way_on_open(player, floor)
             && self.cleared.insert((player.to_string(), floor))
     }
@@ -925,7 +973,7 @@ impl DungeonInstance {
     /// it, so arriving does not immediately send them back.
     pub fn take_stair(&mut self, player_id: &str, floor: usize, pos: Position) {
         if let Some(o) = self.occupants.get_mut(player_id) {
-            if floor > o.floor {
+            if floor > o.floor && self.def.hidden_floor() != Some(floor) {
                 self.beat_clock.insert((player_id.to_string(), o.floor));
             }
             o.floor = floor;
@@ -967,10 +1015,18 @@ impl DungeonInstance {
         // than two, which is what makes shoving feel like walking rather than a verb.
         // Along the dominant axis only: a diagonal nudge must not slide a block sideways
         // out from under the player's intent.
-        if let (Some((cx, cy)), Some((tx, ty))) = (cell_of(cur), cell_of(full)) {
-            if (tx, ty) != (cx, cy) && self.block_at(floor, tx, ty).is_some() {
+        // It is the hero's front that touches: a delve's hero is stopped by its width, so its
+        // middle never gets as far as the block.
+        let front = if self.def.delve && mag > 0.0 { meld_proto::delve::BODY_RADIUS } else { 0.0 };
+        let touch = if nx.abs() > ny.abs() {
+            Position { x: full.x + nx.signum() * front, y: full.y }
+        } else {
+            Position { x: full.x, y: full.y + ny.signum() * front }
+        };
+        if let (Some((cx, cy)), Some((tx, ty))) = (cell_of(cur), cell_of(touch)) {
+            if self.block_at(floor, tx, ty).is_some() {
                 let (dxc, dyc) = (tx as i32 - cx as i32, ty as i32 - cy as i32);
-                if dxc == 0 || dyc == 0 {
+                if dxc.abs() + dyc.abs() == 1 {
                     self.push_block(floor, tx, ty, dxc, dyc);
                 }
             }
@@ -1053,7 +1109,7 @@ impl DungeonInstance {
             Some(id) => match self.def.objects.get(id) {
                 Some(k) if k.is_barrier() => self.open.contains(id),
                 // Its authored cell is ordinary floor once it has been pushed off.
-                Some(ObjectKind::Block) => true,
+                Some(ObjectKind::Skin { .. }) => self.skin_parted(floor, x, y),
                 _ => true,
             },
         }
@@ -1117,7 +1173,12 @@ impl DungeonInstance {
         else {
             return false;
         };
-        if self.block_at(floor, tx, ty).is_some() {
+        let lump = self.alive.as_ref().is_some_and(|g| g.is_lump(&id));
+        if let Some(other) = self.block_at(floor, tx, ty).cloned() {
+            if let Some(g) = self.alive.as_mut().filter(|g| lump && g.is_lump(&other)) {
+                g.join((tx, ty), &mut self.blocks);
+                return true;
+            }
             return false;
         }
         // `walkable` already answers walls, void, shut barriers and the block itself.
@@ -1125,6 +1186,9 @@ impl DungeonInstance {
             return false;
         }
         self.blocks.insert(id, (floor, tx, ty));
+        if let Some(g) = self.alive.as_mut().filter(|_| lump) {
+            g.shoved(self.ticked);
+        }
         // Landing on a plate PRESSES it — that is the whole reason to shove one, and it is
         // how a lone player answers a gate authored for three bodies.
         if let Some(obj) = self.def.grids[floor].at(tx, ty).object.clone() {
@@ -1180,6 +1244,9 @@ impl DungeonInstance {
     pub fn stair_dest(&self, floor: usize, pos: Position) -> Option<(usize, Position)> {
         let (x, y) = cell_of(pos)?;
         let (df, dx, dy) = self.stair_links.get(&(floor, x, y))?;
+        if !self.crack_open && self.object_at(floor, pos).is_some_and(|id| id == CRACK) {
+            return None;
+        }
         Some((*df, cell_center(*dx, *dy)))
     }
 
@@ -1252,7 +1319,7 @@ impl DungeonInstance {
             Some(id)
                 if matches!(
                     self.def.objects.get(&id),
-                    Some(ObjectKind::Boss { .. } | ObjectKind::Spawn { .. })
+                    Some(ObjectKind::Boss { .. } | ObjectKind::Spawn { .. } | ObjectKind::Stray)
                 ) =>
             {
                 let _ = id;
@@ -1270,7 +1337,7 @@ impl DungeonInstance {
     /// The pack `id` was beaten at `now_ms`. In a delve it gets up again later; a boss
     /// does not, nor does anything a door is waiting on.
     pub fn fell(&mut self, id: &str, now_ms: u64) {
-        let pack = matches!(self.def.objects.get(id), Some(ObjectKind::Spawn { .. }));
+        let pack = matches!(self.def.objects.get(id), Some(ObjectKind::Spawn { .. } | ObjectKind::Stray));
         let waited_on = self.def.objects.values().filter_map(|k| k.condition()).any(|c| {
             let mut named = Vec::new();
             c.referenced(&mut named);
@@ -1396,6 +1463,10 @@ impl DungeonInstance {
         let mut fields = HashMap::new();
         for id in ids {
             let body = self.packs[&id];
+            if id == STRAY {
+                self.step_stray(body, dt, &cfg.stray, quarry);
+                continue;
+            }
             if let Some(from) = self.flees_from(&id, &body, now, cfg, quarry) {
                 let next = self.run_from(&body, from, cfg.flight.speed * dt);
                 self.packs.insert(id, next);
@@ -1464,6 +1535,46 @@ impl DungeonInstance {
             }
             self.packs.insert(id, next);
         }
+    }
+
+    /// It ignores everyone, and goes home while somebody follows.
+    fn step_stray(&mut self, body: PackBody, dt: f64, cfg: &StrayStep, quarry: &[Quarry]) {
+        let watched = quarry.iter().any(|q| {
+            q.floor == body.floor
+                && !q.fighting
+                && q.pos.distance_to(&body.pos) <= cfg.watched_from
+                && self.in_sight(body.floor, body.pos, q.pos)
+        });
+        let Some((x, y)) = cell_of(body.pos).filter(|_| watched) else { return };
+        let left = |c: &(usize, usize)| self.road_home.get(c).copied().unwrap_or(usize::MAX);
+        let next = [(x, y), (x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))]
+            .into_iter()
+            .min_by_key(left)
+            .unwrap_or((x, y));
+        let to = cell_center(next.0, next.1);
+        let far = to.distance_to(&body.pos);
+        let step = cfg.speed * dt;
+        if left(&next) == 0 && far <= step {
+            self.crack_open = true;
+            self.active.insert(STRAY.to_string());
+            return;
+        }
+        let facing = ((to.x - body.pos.x) / far.max(1e-6), (to.y - body.pos.y) / far.max(1e-6));
+        let go = step.min(far);
+        let pos = Position::new(body.pos.x + facing.0 * go, body.pos.y + facing.1 * go);
+        let in_the_way = |q: &Quarry| {
+            let near = q.pos.distance_to(&pos);
+            q.floor == body.floor && near < cfg.shy && near < q.pos.distance_to(&body.pos)
+        };
+        if quarry.iter().any(in_the_way) {
+            return;
+        }
+        self.packs.insert(STRAY.to_string(), PackBody { pos, facing, hunting: false, ..body });
+    }
+
+    /// Whether the way to the hidden floor has been found.
+    pub fn crack_open(&self) -> bool {
+        self.crack_open
     }
 
     /// The player pack `id` runs from, if its floor is coming down and it is a weaker one.
@@ -1537,7 +1648,43 @@ impl DungeonInstance {
         cell.object
             .as_ref()
             .and_then(|id| self.def.objects.get(id).map(|k| (id, k)))
-            .is_some_and(|(id, k)| k.is_barrier() && !self.open.contains(id))
+            .is_some_and(|(id, k)| {
+                (k.is_barrier() && !self.open.contains(id)) || (matches!(k, ObjectKind::Skin { .. }) && !self.skin_parted(floor, x, y))
+            })
+    }
+
+    /// The All-Father's floor of this dungeon, if it has one.
+    pub fn alive(&self) -> Option<&gathering::Gathering> {
+        self.alive.as_ref()
+    }
+
+    pub fn alive_mut(&mut self) -> Option<&mut gathering::Gathering> {
+        self.alive.as_mut()
+    }
+
+    /// Where chest `id` is: where it was put, unless it has got up and run.
+    pub fn chest_at(&self, id: &str) -> Option<(usize, Position)> {
+        let p = self.def.placements_of(id).next()?;
+        let running = self.alive.as_ref().filter(|g| g.full_chest().is_some_and(|c| c == id)).and_then(|g| g.full());
+        Some((p.floor, running.map_or_else(|| cell_center(p.x, p.y), |((x, y), _)| Position { x, y })))
+    }
+
+    pub fn skin_parted(&self, floor: usize, x: usize, y: usize) -> bool {
+        self.alive.as_ref().is_some_and(|g| g.floor == floor && g.parted((x, y)))
+    }
+
+    /// One tick of what lives on the All-Father's floor. `free` says who may be dropped on.
+    pub fn step_alive(&mut self, now: u64, dt: f64, cfg: &gathering::Living, free: &HashSet<String>) -> Vec<(String, gathering::Mishap)> {
+        self.ticked = now;
+        let Some(g) = &mut self.alive else { return Vec::new() };
+        let people: Vec<gathering::Near<'_>> = self
+            .occupants
+            .iter()
+            .filter(|(_, o)| o.floor == g.floor)
+            .map(|(p, o)| gathering::Near { player: p, pos: o.pos, free: free.contains(p) })
+            .collect();
+        let his_end = self.def.bosses_on(g.floor).all(|b| self.active.contains(b));
+        g.step(now, dt, cfg, &people, his_end, &mut self.blocks)
     }
 
     /// The cells seen from `from` within `radius` (DG-20). A cell is seen when the line to
@@ -1842,6 +1989,14 @@ impl DungeonInstance {
     }
 }
 
+fn road_home(def: &DungeonDef) -> HashMap<(usize, usize), usize> {
+    let end = |id: &str| def.placements.iter().find(|p| p.id == id);
+    match (end(STRAY), end(CRACK)) {
+        (Some(from), Some(to)) => meld_dungeon_content::steps(def, from.floor, (to.x, to.y)),
+        _ => HashMap::new(),
+    }
+}
+
 /// Map each stair endpoint cell to its partner on the neighbouring floor (both
 /// ways). Relies on validation having paired every stair (one `Down` on floor n,
 /// one `Up` on floor n+1).
@@ -1850,7 +2005,7 @@ fn build_stair_links(def: &DungeonDef) -> HashMap<(usize, usize, usize), (usize,
     for p in &def.placements {
         let linked = matches!(
             def.objects.get(&p.id),
-            Some(ObjectKind::Stair | ObjectKind::Teleporter { .. })
+            Some(ObjectKind::Stair | ObjectKind::Teleporter { .. } | ObjectKind::Crack)
         );
         if p.dir.is_some() && linked {
             by_id.entry(p.id.as_str()).or_default().push(p);
@@ -1867,7 +2022,7 @@ fn build_stair_links(def: &DungeonDef) -> HashMap<(usize, usize, usize), (usize,
             // walked a pad in a direction the runtime refuses, it would certify an exit
             // reachable by a route nobody can take — in a space with no Town Portal.
             let one_way =
-                matches!(def.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true }));
+                matches!(def.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true, .. }));
             if !one_way {
                 links.insert((to.floor, to.x, to.y), (from.floor, from.x, from.y));
             }
@@ -2899,7 +3054,111 @@ mod delve_tests {
     }
 
     fn walk() -> PackStep {
-        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, waves_pile_in: false, flight: Flight::default() }
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
+    }
+
+    /// The Underfold with the hidden floor beside it, and who stands where on the slime's.
+    fn beside(seed: u64) -> (DungeonInstance, usize, Position, Position) {
+        let base = meld_dungeon_content::by_name("underfold").unwrap();
+        let def = meld_dungeon_content::draw(base, seed, &meld_dungeon_content::DrawRules {
+            tiles_per_sec: 4.0,
+            escape_walk_mult: 3.0,
+            escape_secs_per_pack: 20.0,
+            reach_level_share: 0.5,
+            survive_wave_secs: 30,
+            survive_wave_packs: 1,
+            survive_pack_share: 0.5,
+            shop_floors: 2,
+        });
+        let def = meld_dungeon_content::join_aside(def, meld_dungeon_content::by_name("gathering").unwrap(), seed);
+        let end = |id: &str| def.placements.iter().find(|p| p.id == id).map(|p| (p.floor, cell_center(p.x, p.y)));
+        let ((floor, home), (_, crack)) = (end(STRAY).expect("a slime"), end(CRACK).expect("a crack"));
+        let mut d = DungeonInstance::new(1, Box::leak(Box::new(def)), 0, 25);
+        d.enter("p");
+        d.set_pos("p", floor, home);
+        (d, floor, home, crack)
+    }
+
+    /// Someone who walks where the slime walks, `behind` tiles back if they can.
+    fn follow(d: &mut DungeonInstance, floor: usize, ticks: u64) -> u64 {
+        let none = HashSet::new();
+        for now in 0..ticks {
+            if d.crack_open() {
+                return now;
+            }
+            let at = d.packs[STRAY].pos;
+            let at = Position::new(at.x + 0.01, at.y + 0.01);
+            let q = [Quarry { floor, pos: at, sight_mult: 1.0, fighting: false }];
+            d.step_packs(now, 0.1, &walk(), &q, &none);
+        }
+        ticks
+    }
+
+    #[test]
+    fn the_slime_leads_whoever_follows_it_to_a_crack_that_was_not_there() {
+        for seed in 0..40 {
+            let (mut d, floor, home, crack) = beside(seed);
+            assert_eq!(d.stair_dest(floor, crack), None, "seed {seed}: open before it was found");
+            let took = follow(&mut d, floor, 1_200);
+            assert!(d.crack_open(), "seed {seed}: from {home:?} it never got to {crack:?}");
+            assert!(took > 100, "seed {seed}: gone in {took} ticks");
+            let (to, _) = d.stair_dest(floor, crack).expect("a way down");
+            assert_eq!(Some(to), d.def().hidden_floor());
+            assert!(!d.is_present(STRAY) || d.is_active(STRAY), "seed {seed}: it is still about");
+        }
+    }
+
+    #[test]
+    fn it_never_crawls_into_somebody_and_goes_on_when_they_step_aside() {
+        let none = HashSet::new();
+        for seed in 0..12 {
+            let (mut d, floor, ..) = beside(seed);
+            let road = d.road_home.clone();
+            let start = d.packs[STRAY].pos;
+            let from = road[&cell_of(start).unwrap()];
+            // Somebody standing four steps down its road.
+            let ahead = |to: usize, near: Position| {
+                road.iter()
+                    .filter(|(_, n)| **n + 4 == to)
+                    .map(|(c, _)| cell_center(c.0, c.1))
+                    .min_by(|a, b| a.distance_to(&near).total_cmp(&b.distance_to(&near)))
+                    .unwrap()
+            };
+            let q = [Quarry { floor, pos: ahead(from, start), sight_mult: 1.0, fighting: false }];
+            for now in 0..200 {
+                d.step_packs(now, 0.1, &walk(), &q, &none);
+                assert!(d.packs[STRAY].pos.distance_to(&q[0].pos) > 1.0, "seed {seed}: it ran into them");
+            }
+            follow(&mut d, floor, 1_200);
+            assert!(d.crack_open(), "seed {seed}: it never went on");
+        }
+    }
+
+    #[test]
+    fn nobody_watching_it_waits_and_killed_it_shows_nothing() {
+        let (mut d, floor, _, crack) = beside(3);
+        let home = d.packs[STRAY].pos;
+        let none = HashSet::new();
+        for now in 0..400 {
+            d.step_packs(now, 0.1, &walk(), &[], &none);
+        }
+        assert_eq!(d.packs[STRAY].pos, home);
+        d.activate(STRAY);
+        follow(&mut d, floor, 400);
+        assert!(!d.crack_open());
+        assert_eq!(d.stair_dest(floor, crack), None);
+    }
+
+    #[test]
+    fn going_down_the_crack_finishes_no_floor() {
+        let (mut d, floor, _, crack) = beside(5);
+        follow(&mut d, floor, 1_200);
+        let (to, pos) = d.stair_dest(floor, crack).unwrap();
+        let before = d.beat_clock.len();
+        d.take_stair("p", to, pos);
+        assert_eq!(d.beat_clock.len(), before);
+        assert!(!d.clears_floor("p", floor, to));
+        assert_eq!(d.stair_dest(to, pos).map(|(f, _)| f), Some(floor), "and there is a way back up");
     }
 
     fn packs(d: &DungeonInstance) -> Vec<(Id, PackBody)> {
@@ -3606,6 +3865,20 @@ grid = """
     fn hold(d: &mut DungeonInstance, now: u64) -> usize {
         let _ = d.tick_floor_clocks(now, 100);
         d.send_waves(now, 100, &WAVES)
+    }
+
+    #[test]
+    fn a_hold_cannot_be_waited_out_from_another_floor() {
+        let def = survive_floor();
+        let mut d = DungeonInstance::new(1, &def, 0, 0);
+        d.enter("p1");
+        assert_eq!(hold(&mut d, 10), 1);
+        d.set_pos("p1", 1, cell_center(2, 1));
+        assert_eq!(hold(&mut d, 5_000), 0);
+        assert!(!d.floor_held(0), "held with nobody on it");
+        d.set_pos("p1", 0, cell_center(1, 2));
+        assert_eq!(hold(&mut d, 5_001), 1, "it starts again from its first wave");
+        assert_eq!(d.clock_left(0, 5_001, 100), Some(1_200));
     }
 
     #[test]

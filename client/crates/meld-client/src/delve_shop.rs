@@ -89,6 +89,7 @@ pub(crate) fn delve_shop_input(
     session: Res<Session>,
     mut dungeon: ResMut<world_render::DungeonSceneRes>,
     mut pick: ResMut<CounterPick>,
+    overlay: Res<crate::Overlay>,
     taps: Query<
         (Option<&CounterRowButton>, Has<CounterCommitButton>, Has<CounterCloseButton>),
         Added<Pressed>,
@@ -100,7 +101,8 @@ pub(crate) fn delve_shop_input(
         (Some(me), Some(v)) => ((v.x - me.x).powi(2) + (v.y - me.y).powi(2)).sqrt() <= 4.0,
         _ => false,
     };
-    if !in_reach || !dungeon.active || keys.just_pressed(KeyCode::Escape) {
+    // The party menu covers the counter and takes the same keys.
+    if !in_reach || !dungeon.active || overlay.kind.is_some() || keys.just_pressed(KeyCode::Escape) {
         dungeon.shop = None;
         pick.clear();
         return;

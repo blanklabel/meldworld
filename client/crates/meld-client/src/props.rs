@@ -636,7 +636,7 @@ pub(crate) struct Stock {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.init_resource::<Stock>().add_systems(Update, (finish, raise).chain().run_if(in_state(crate::Screen::Overworld)));
+    app.init_resource::<Stock>().add_systems(Update, (finish, raise).chain().after(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
     if std::env::var_os("MELD_PROPS").is_some() {
         app.add_systems(Update, show_all.run_if(in_state(crate::Screen::Overworld)));
     }
@@ -732,10 +732,12 @@ fn raise(
         let mesh = stock.made.entry(prop.clone()).or_insert_with(|| meshes.add(prop.make().mesh())).clone();
         let settled = prop.settled();
         settled.set(&mut at);
-        commands.entity(e).insert((settled, Mesh3d(mesh), MeshMaterial3d(skin)));
+        // It may be picked up in the frame it is drawn.
+        let mut it = commands.entity(e);
+        it.try_insert((settled, Mesh3d(mesh), MeshMaterial3d(skin)));
         if let Some((at, color, intensity)) = prop.light() {
-            commands.entity(e).with_children(|p| {
-                p.spawn((PointLight { color, intensity, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at)));
+            it.queue_silenced(move |mut it: EntityWorldMut| {
+                it.with_child((PointLight { color, intensity, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at)));
             });
         }
     }

@@ -14,6 +14,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use meld_proto::trials::{fill, trials_of, Trial};
 
+mod little;
 mod major;
 
 use crate::boss_glyphs as glyphs;
@@ -50,6 +51,8 @@ pub(crate) struct WordsInput {
     pub(crate) goal: u32,
     /// 0..1 in tenths, rounded down: toward answered, or for a restraint move, how badly it is failing.
     pub(crate) progress: f32,
+    /// How many of the bodies got where they were going.
+    pub(crate) home: usize,
     /// 1..0 in whole seconds, rounded up. Stays 1 with no clock.
     pub(crate) left: f32,
     pub(crate) phase: Phase,
@@ -79,6 +82,15 @@ pub(crate) enum Kind {
     Feast,
     Seat,
     Echo,
+    Crawl,
+    Gather,
+}
+
+impl Kind {
+    /// The All-Father's, who fights alone with only his own little ones about.
+    fn is_his(self) -> bool {
+        matches!(self, Kind::Crawl | Kind::Gather)
+    }
 }
 
 /// Numbers are the shader's `PART_*`.
@@ -395,6 +407,30 @@ pub(crate) const ROWS: &[Row] = &[
         answered: Cue::Goblet,
         missed: Cue::Gorge,
     },
+    Row {
+        boss: "allfather",
+        row: 0,
+        kind: Kind::Crawl,
+        hold: 0.9,
+        opens: Cue::SlimeRoll,
+        turns: Some(Cue::SlimeHop),
+        bed: Some(Cue::SlimeHop),
+        hit: Some(Cue::SlimePop),
+        answered: Cue::SlimeSulk,
+        missed: Cue::SlimeHome,
+    },
+    Row {
+        boss: "allfather",
+        row: 1,
+        kind: Kind::Gather,
+        hold: 0.9,
+        opens: Cue::SlimeCall,
+        turns: Some(Cue::SlimeCall),
+        bed: Some(Cue::SlimeHop),
+        hit: Some(Cue::SlimePop),
+        answered: Cue::SlimeSulk,
+        missed: Cue::Gorge,
+    },
 ];
 
 pub(crate) fn row_of(boss: &str, row: usize) -> Option<&'static Row> {
@@ -442,6 +478,20 @@ impl Line {
         }
         Line { glyphs: out, width }
     }
+
+    /// The first letter of chunk `j` of `count`, between two words where there is a gap close by.
+    fn cut(&self, j: usize, count: usize) -> usize {
+        let even = (j * self.glyphs.len()) as f32 / count as f32;
+        let far = |i: &usize| (*i as f32 - even).abs();
+        let gap = |i: &usize| {
+            let (a, b) = (self.glyphs[i - 1], self.glyphs[*i]);
+            b.1 - b.2 * 0.5 - (a.1 + a.2 * 0.5) > 0.4
+        };
+        (1..self.glyphs.len())
+            .filter(|i| gap(i) && far(i) < self.glyphs.len() as f32 / count as f32 * 0.5)
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .unwrap_or(even.ceil() as usize)
+    }
 }
 
 struct Show {
@@ -475,6 +525,7 @@ struct Show {
 #[derive(Clone, Copy, Default)]
 struct Piece {
     off: bool,
+    home: bool,
     /// `Show::age` when it last moved.
     at: Option<f32>,
 }
@@ -506,7 +557,11 @@ impl Show {
     }
 
     fn chunks(&self) -> usize {
-        let n = if self.input.goal == 0 { 5 } else { self.input.goal as usize };
+        let n = match self.row.kind {
+            Kind::Crawl | Kind::Gather if !self.input.bodies.is_empty() => self.input.bodies.len(),
+            _ if self.input.goal == 0 => 5,
+            _ => self.input.goal as usize,
+        };
         n.clamp(2, 10).min(self.line.glyphs.len())
     }
 
@@ -534,7 +589,9 @@ impl Show {
             match now {
                 None => self.cut = Some(0.0),
                 Some(now) => {
-                    if now.phase == Phase::Open && now.holding && !self.input.holding {
+                    if now.phase == Phase::Open && now.home > self.input.home {
+                        play(Cue::SlimeHome);
+                    } else if now.phase == Phase::Open && now.holding && !self.input.holding {
                         play(Cue::Hush);
                     } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
                         self.blow = 1.0;
@@ -591,15 +648,16 @@ impl Show {
         }
         self.pieces.resize(n.max(self.pieces.len()), Piece::default());
         while self.bared() < off.min(n) {
+            let home = self.pieces.iter().filter(|p| p.home).count() < self.input.home;
             let Some(next) = self.pieces.iter_mut().find(|p| !p.off) else { break };
-            *next = Piece { off: true, at: Some(self.age) };
+            *next = Piece { off: true, home, at: Some(self.age) };
         }
         // Plates and pods go back: the one longest off first.
         if matches!(self.row.kind, Kind::Plate | Kind::Pod) && self.phase() == Phase::Open {
             while self.bared() > off {
                 let up = self.pieces.iter_mut().filter(|p| p.off);
                 let Some(first) = up.min_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal)) else { break };
-                *first = Piece { off: false, at: Some(self.age) };
+                *first = Piece { at: Some(self.age), ..default() };
                 self.row.turns.into_iter().for_each(&mut play);
             }
         }
@@ -861,7 +919,10 @@ impl Scene<'_> {
     }
 
     fn chunk(&self, i: usize) -> usize {
-        i * self.show.chunks() / self.n()
+        match self.show.row.kind {
+            k if k.is_his() => (1..self.show.chunks()).filter(|&j| self.show.line.cut(j, self.show.chunks()) <= i).count(),
+            _ => i * self.show.chunks() / self.n(),
+        }
     }
 
     /// Chunks come off out of order.
@@ -916,8 +977,15 @@ fn scene<'a>(show: &'a Show, stage: &'a Stage) -> Scene<'a> {
     let low = stage.top + 70.0 * s;
     let cap = mix(open, perch, act);
     // The hound's doubles need air between the line and the shades.
-    let rest = if stage.surrounded() { 0.80 } else if show.row.kind == Kind::Shade { 0.502 } else { 0.464 };
-    let opens = if stage.surrounded() { 0.835 } else { 0.475 };
+    let under = stage.surrounded() && !show.row.kind.is_his();
+    let rest = if under { 0.80 } else {
+        match show.row.kind {
+            Kind::Shade => 0.502,
+            Kind::Crawl => 0.39,
+            _ => 0.464,
+        }
+    };
+    let opens = if under { 0.835 } else { 0.475 };
     let at = Vec2::new(w * 0.5, h * mix(opens, rest, act)).max(Vec2::new(0.0, low));
     let alpha = 1.0 - show.cut.map_or(0.0, |c| smooth(c / 0.35));
     Scene { show, stage, s, t, act, cap, at, alpha }
@@ -948,6 +1016,8 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Feast => major::feast(&scene, page),
         Kind::Seat => major::seat(&scene, page),
         Kind::Echo => major::echo(&scene, page),
+        Kind::Crawl => little::crawl(&scene, page),
+        Kind::Gather => little::gather(&scene, page),
     }
     last_words(&scene, page);
 }
@@ -957,7 +1027,12 @@ fn last_words(c: &Scene, page: &mut Page) {
     let (stage, line) = (c.stage, &c.show.last);
     let alpha = smooth((over - LAST_WORDS) / 0.35) * smooth((ENDING - over) / 0.4);
     let cap = (30.0 * c.s).min(stage.size.x * 0.56 / line.width);
-    let at = Vec2::new(stage.size.x * 0.5, stage.size.y * if stage.surrounded() { 0.78 } else { 0.462 }).max(Vec2::new(0.0, stage.top + 50.0 * c.s));
+    let rest = match c.show.row.kind {
+        k if k.is_his() => 0.39,
+        _ if stage.surrounded() => 0.78,
+        _ => 0.462,
+    };
+    let at = Vec2::new(stage.size.x * 0.5, stage.size.y * rest).max(Vec2::new(0.0, stage.top + 50.0 * c.s));
     let good = c.show.phase() == Phase::Answered;
     let rgb = if good { Vec3::new(0.86, 0.95, 0.90) } else { Vec3::new(1.0, 0.70, 0.58) };
     let rise = Vec2::Y * (1.0 - smooth((over - LAST_WORDS) / 0.5)) * 10.0 * c.s;
@@ -2274,12 +2349,16 @@ const SPRUNG: f32 = 0.7;
 pub(crate) fn summoned_look(
     wa: &crate::world_render::WorldAssets,
     name: &str,
+    id: &str,
 ) -> Option<(crate::hd2d::CharacterFrames, Color, f32)> {
     match name {
         HEADSTONE => Some((still_frames(&wa.server, STONES[0]), Color::WHITE, 0.92)),
         SCALE => Some((still_frames(&wa.server, SHUT), Color::WHITE, 0.92)),
         POD => Some((still_frames(&wa.server, RIPE), Color::srgb(1.35, 1.35, 1.35), 1.15)),
         COGWRIGHT => Some((wa.boss_frames("cogwright")?, Color::WHITE, 1.1)),
+        crate::allfather::SLIMELING => {
+            Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
+        }
         SHADE => Some((wa.boss_frames("gloamhound")?, Color::srgb(0.20, 0.12, 0.36), 0.95)),
         _ => None,
     }
@@ -2462,6 +2541,19 @@ mod tests {
                 for word in line.to_lowercase().split(|c: char| !c.is_alphabetic() && c != '\'') {
                     assert!(!ORDERS.contains(&word), "{line:?} gives an order: {word:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn his_little_ones_carry_whole_words() {
+        let line = Line::new("Little ones roll off to see the world");
+        assert_eq!([line.cut(1, 3), line.cut(2, 3)], [10, 19]);
+        for text in ["Little ones roll off to see the world", "He calls, and all of them set off home", "abcdefghijkl"] {
+            let line = Line::new(text);
+            for count in 2..=10 {
+                let cuts: Vec<usize> = (1..count).map(|j| line.cut(j, count)).collect();
+                assert!(cuts.is_sorted_by(|a, b| a < b) && cuts[0] > 0 && cuts[count - 2] < line.glyphs.len(), "{text} in {count}: {cuts:?}");
             }
         }
     }

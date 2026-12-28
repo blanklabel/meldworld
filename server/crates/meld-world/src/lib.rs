@@ -2050,6 +2050,20 @@ pub fn stand_together(group: &mut [MonsterSpawn]) {
     }
 }
 
+/// The slime that goes home, and what the All-Father is made of (DG-87). In no biome's roster.
+pub const STRAY_KIND: &str = "slimeling";
+
+/// Who the `index`-th body of a room spawn is: the cast it names, or whatever lives in `biome`.
+/// The Shepherd's little ones are the same slimes the All-Father is made of (DG-89).
+pub fn cast_kind(cast: Option<&str>, biome: &str, index: usize) -> &'static str {
+    match cast {
+        Some("learner") => "learner",
+        Some("shepherd") if index == 0 => "shepherd",
+        Some("shepherd") => STRAY_KIND,
+        _ => dungeon_creature_kind(biome, index),
+    }
+}
+
 /// Which creature the `index`-th body of a `DG-10` dungeon room spawn IS.
 ///
 /// ⚠️ **The snapshot and the battle must not answer this differently.** The dungeon
@@ -2179,8 +2193,12 @@ impl MonsterSpawn {
         seed: u64,
     ) -> Self {
         let kind = dungeon_creature_kind(biome, index);
-        let pos = Position::new(effective_distance.max(0) as f64, 0.0);
-        Self::build(balance, entity_id, kind, pos, seed ^ (index as u64).wrapping_mul(0x9E37_79B9))
+        Self::at_depth(balance, entity_id, kind, effective_distance, seed ^ (index as u64).wrapping_mul(0x9E37_79B9))
+    }
+
+    /// One creature of `kind`, whatever the biome.
+    pub fn at_depth(balance: &Balance, entity_id: Id, kind: &str, effective_distance: i64, seed: u64) -> Self {
+        Self::build(balance, entity_id, kind, Position::new(effective_distance.max(0) as f64, 0.0), seed)
     }
 
     /// Build a **bounty mark** (`AD-4`): the named boss a generated contract names,
@@ -3164,6 +3182,9 @@ pub struct Arena {
     /// Monotonic source of structure ids, so an id is never reused after a demolish (a
     /// reused id is a client rendering the new thing with the old one's HP bar).
     next_structure: u64,
+    /// How many creatures, props and nodes this world has ever made. Their ids are numbered
+    /// from these and not from the lists, which shrink.
+    minted: [usize; 3],
     /// Ground a creature used to hold. `prune_defeated` moves a slain creature here
     /// instead of deleting it, so `regrow` can put something back where it stood —
     /// a few fields per kill rather than a corpse the snapshot and the AI both walk
@@ -3557,6 +3578,10 @@ pub enum GenStage {
     Restart { attempt: u32 },
 }
 
+const MOB: (usize, &str) = (0, "mob");
+const OBS: (usize, &str) = (1, "obs");
+const RES: (usize, &str) = (2, "res");
+
 impl Arena {
     /// Generate a fresh world from `seed`. Deterministic: same seed ⇒ same areas,
     /// creatures, terraces, and portals (world-generation.md determinism invariant).
@@ -3902,6 +3927,7 @@ impl Arena {
             fallen: Vec::new(),
             structures: Vec::new(),
             next_structure: 0,
+            minted: [0; 3],
             end_fight_placed: false,
             seed,
             areas: Vec::new(),
@@ -4615,6 +4641,22 @@ impl Arena {
     /// Returns false and changes nothing when the world moved underneath the job: a **Shift**
     /// landed (the grown world does not have it) or another frontier already streamed. The
     /// caller simply asks again.
+    /// A new id of `kind` that nothing in this world has had before.
+    fn mint(&mut self, kind: (usize, &str)) -> Id {
+        format!("{}-{}", kind.1, self.count_one(kind))
+    }
+
+    fn count_one(&mut self, kind: (usize, &str)) -> usize {
+        self.minted[kind.0] += 1;
+        self.minted[kind.0] - 1
+    }
+
+    /// Number new structures past the ones already standing, after a world is restored.
+    pub fn number_structures(&mut self) {
+        let last = self.structures.iter().filter_map(|s| s.entity_id.rsplit('-').next()?.parse::<u64>().ok()).max();
+        self.next_structure = last.map_or(0, |n| n + 1);
+    }
+
     /// How far the generated world reaches, in corridor units — which `radialize` maps to a
     /// RADIUS, so it compares directly against a player's distance from the hub.
     pub fn cursor(&self) -> f64 {
@@ -4636,6 +4678,7 @@ impl Arena {
         // ── The live-only state, put back.
         self.avatars = live.avatars;
         self.structures = live.structures;
+        self.next_structure = live.next_structure;
         self.stations = live.stations;
         self.ground_loot = live.ground_loot;
         self.clashes = live.clashes;
@@ -4644,18 +4687,24 @@ impl Arena {
         // one only where it still stands on land in the world that just arrived — generation
         // moves creatures out of water it lays (`drown_proof`), and taking the live position
         // unconditionally would undo that and leave a creature standing in a new channel.
-        let mut fixed = 0usize;
-        for (i, m) in live.monsters.into_iter().enumerate() {
-            if i >= self.monsters.len() {
-                break;
-            }
-            if self.on_land(m.position.x, m.position.y) {
-                self.monsters[i] = m;
-            } else {
-                fixed += 1;
+        // By id, since a creature felled or grown back while the frontier was being made shifts
+        // everything after it.
+        let mut alive: HashMap<Id, MonsterSpawn> =
+            live.monsters.into_iter().map(|m| (m.entity_id.clone(), m)).collect();
+        let is_new = |m: &MonsterSpawn| {
+            m.entity_id.strip_prefix("mob-").and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n >= live.minted[MOB.0])
+        };
+        for made in std::mem::take(&mut self.monsters) {
+            match alive.remove(&made.entity_id) {
+                Some(m) if self.on_land(m.position.x, m.position.y) => self.monsters.push(m),
+                Some(_) => self.monsters.push(made),
+                None if is_new(&made) => self.monsters.push(made),
+                None => {}
             }
         }
-        let _ = fixed;
+        let mut rest: Vec<MonsterSpawn> = alive.into_values().collect();
+        rest.sort_by(|a, b| a.entity_id.cmp(&b.entity_id));
+        self.monsters.extend(rest);
         // Harvested stock and opened chests are live; where they stand is generated.
         for (i, r) in live.resources.iter().enumerate() {
             if let Some(dst) = self.resources.get_mut(i) {
@@ -4875,8 +4924,9 @@ impl Arena {
             let Some(first) = kinds.first() else {
                 return;
             };
+            let id = self.mint(MOB);
             self.monsters
-                .push(MonsterSpawn::build(balance, format!("mob-{idx}"), first, pos, mseed));
+                .push(MonsterSpawn::build(balance, id, first, pos, mseed));
             let portal_x = wg.first_monster_x + wg.first_area_portal_gap;
             let end_x = portal_x + wg.portal_setback;
             self.monsters[idx].area_min_x = start_x;
@@ -4887,9 +4937,10 @@ impl Arena {
                 return;
             };
             let starter_kind = starter.to_string();
+            let id = self.mint(RES);
             self.resources.push(ResourceNode {
                 spent_tick: 0,
-                entity_id: format!("res-{}", self.resources.len()),
+                entity_id: id,
                 remaining: node_stock(balance, &starter_kind),
                 kind: starter_kind,
                 position: Position::new(wg.tutorial_pickup_ahead, wg.tutorial_pickup_lateral),
@@ -5229,9 +5280,10 @@ impl Arena {
             }
             let rk = rkinds[rng.below(rkinds.len())];
             let nid = self.resources.len();
+            let id = self.mint(RES);
             self.resources.push(ResourceNode {
                 spent_tick: 0,
-                entity_id: format!("res-{nid}"),
+                entity_id: id,
                 kind: rk.to_string(),
                 position: Position::new(rx, ry),
                 elevation: 0,
@@ -5526,8 +5578,9 @@ impl Arena {
                 {
                     let gidx = self.monsters.len();
                     let gseed = section_seed(self.seed_base, i) ^ 0x9EA1_B055_0000_0000;
+                    let id = self.mint(MOB);
                     self.monsters
-                        .push(MonsterSpawn::build(balance, format!("mob-{gidx}"), kinds[0], summit, gseed));
+                        .push(MonsterSpawn::build(balance, id, kinds[0], summit, gseed));
                     self.monsters[gidx].area_min_x = start_x;
                     self.monsters[gidx].area_max_x = end_x;
                     self.monsters[gidx].promote(
@@ -5733,8 +5786,9 @@ impl Arena {
                 };
                 let idx = self.monsters.len();
                 let mseed = rng.next_u64();
+                let id = self.mint(MOB);
                 self.monsters
-                    .push(MonsterSpawn::build(balance, format!("mob-{idx}"), kind, pos, mseed));
+                    .push(MonsterSpawn::build(balance, id, kind, pos, mseed));
                 self.monsters[idx].area_min_x = start_x;
                 self.monsters[idx].area_max_x = end_x;
                 // The level comes off the FINISHED terrain, so a creature standing on a plateau
@@ -5803,9 +5857,10 @@ impl Arena {
                             );
                             let j = self.monsters.len();
                             let bseed = erng.next_u64();
+                            let id = self.mint(MOB);
                             self.monsters.push(MonsterSpawn::build(
                                 balance,
-                                format!("mob-{j}"),
+                                id,
                                 kind,
                                 bpos,
                                 bseed,
@@ -5865,9 +5920,10 @@ impl Arena {
                         );
                         let midx = self.monsters.len();
                         let mseed = erng.next_u64();
+                        let id = self.mint(MOB);
                         self.monsters.push(MonsterSpawn::build(
                             balance,
-                            format!("mob-{midx}"),
+                            id,
                             kind,
                             mpos,
                             mseed,
@@ -5953,9 +6009,10 @@ impl Arena {
                             );
                             let midx = self.monsters.len();
                             let mseed = erng.next_u64();
+                            let id = self.mint(MOB);
                             self.monsters.push(MonsterSpawn::build(
                                 balance,
-                                format!("mob-{midx}"),
+                                id,
                                 mkind,
                                 mpos,
                                 mseed,
@@ -6014,8 +6071,9 @@ impl Arena {
             if buries {
                 continue;
             }
+            let id = self.mint(OBS);
             self.obstacles.push(Obstacle {
-                entity_id: format!("obs-{}", self.obstacles.len()),
+                entity_id: id,
                 // The SAME kind the radius was drawn for. It used to re-roll here, so a
                 // prop could be sized as a boulder and then born a pond.
                 kind: okind.to_string(),
@@ -6149,8 +6207,9 @@ impl Arena {
             let gk_pos = Position::new(bd, path_y_at(&self.corridor_path, bd));
             let gidx = self.monsters.len();
             let gseed = section_seed(self.seed_base, i) ^ (0x6A7E_0000_0000_0000 | bd as u64);
+            let id = self.mint(MOB);
             self.monsters
-                .push(MonsterSpawn::build(balance, format!("mob-{gidx}"), kind, gk_pos, gseed));
+                .push(MonsterSpawn::build(balance, id, kind, gk_pos, gseed));
             self.monsters[gidx].area_min_x = start_x;
             self.monsters[gidx].area_max_x = end_x;
             self.monsters[gidx].promote(
@@ -6297,8 +6356,9 @@ impl Arena {
                 if !is_water_kind(fill_kind) {
                     near.insert(pos, radius);
                 }
+                let id = self.mint(OBS);
                 self.obstacles.push(Obstacle {
-                    entity_id: format!("obs-{}", self.obstacles.len()),
+                    entity_id: id,
                     kind: fill_kind.to_string(),
                     position: pos,
                     radius,
@@ -6336,8 +6396,9 @@ impl Arena {
                         || self.resources.iter().any(|rn| rn.position.distance_to(&pos) < r + 1.0)
                         || self.chests.iter().any(|c| c.position.distance_to(&pos) < r + 1.0);
                     if !in_door && !occupied {
+                        let id = self.mint(OBS);
                         self.obstacles.push(Obstacle {
-                            entity_id: format!("obs-{}", self.obstacles.len()),
+                            entity_id: id,
                             kind: obstacles_for_biome(self.biome_in_corridor(pos))[0]
                                 .to_string(),
                             position: pos,
@@ -8027,8 +8088,9 @@ impl Arena {
                 {
                     continue;
                 }
+                let n = self.count_one(OBS);
                 self.obstacles.push(Obstacle {
-                    entity_id: format!("obs-wall-{}-{:x}", self.obstacles.len(), wall_id),
+                    entity_id: format!("obs-wall-{}-{wall_id:x}", n),
                     kind: wall.kind.to_string(),
                     position: at,
                     radius,
@@ -8210,8 +8272,9 @@ impl Arena {
                             // frame and the section bend runs afterwards, so a world position
                             // stored here would be bent a second time — its x taken as a radius
                             // and its y as an angle.
+                            let n = self.count_one(OBS);
                             self.obstacles.push(Obstacle {
-                                entity_id: format!("obs-mini-{}", self.obstacles.len()),
+                                entity_id: format!("obs-mini-{}", n),
                                 kind: kind.clone(),
                                 position: self.corridorize(&at),
                                 radius,
@@ -8343,8 +8406,9 @@ impl Arena {
                     continue;
                 }
                 mine.push((at_w, radius));
+                let n = self.count_one(OBS);
                 self.obstacles.push(Obstacle {
-                    entity_id: format!("obs-pass-{}-{:x}{k:02x}", self.obstacles.len(), mouth_id),
+                    entity_id: format!("obs-pass-{}-{mouth_id:x}{k:02x}", n),
                     kind: kind.to_string(),
                     position: at,
                     radius,
@@ -10792,6 +10856,8 @@ impl Arena {
             .iter()
             // The same predicate as everything else — a Force blast that caught a hero the
             // Shift did not reach is the radius-beside-cells bug wearing a damage number.
+            // Heroes in a fight or down a dungeon are not standing out here to be hit.
+            .filter(|a| matches!(a.state.as_str(), "active" | "channeling"))
             .filter(|a| region.holds(&grid, &a.position))
             .map(|a| (a.player_id.clone(), roll.damage_fraction))
             .collect();

@@ -523,7 +523,7 @@ pub(crate) fn render_floor_goal(
     let mut lines = goal.map(floor_goal_lines).unwrap_or_default();
     // With a map the line under it already names the floor.
     if let Some(g) = goal.filter(|g| !has_map && !g.shop && !lines.is_empty()) {
-        lines.insert(0, floor_label(g.floor, (g.number, g.level, g.levels)));
+        lines.insert(0, if dungeon.look == meld_proto::delves::BESIDE.key { dungeon.floor_name() } else { floor_label(g.floor, (g.number, g.level, g.levels)) });
     }
     let beside = entrance.kind.map_or(0.0, crate::goal_entrance::slot);
     let reads = goal.and_then(|_| clock.reads(time.elapsed_secs_f64()));

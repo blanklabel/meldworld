@@ -121,9 +121,10 @@ impl BeamKit {
                 ..default()
             })
         };
-        self.rays = mat(look.flame, 0.24, picture(images, 96, 96, ray), PAST_THE_WALL);
+        let glare = if crate::delve_looks::gathering(theme) { 0.06 } else { 0.24 };
+        self.rays = mat(look.flame, glare, picture(images, 96, 96, ray), PAST_THE_WALL);
         // Starlight, barely there: over the black a shaft at full strength is a searchlight.
-        let thin = if crate::delve_looks::still(theme) { 0.35 } else { 1.0 };
+        let thin = if crate::delve_looks::still(theme) || crate::delve_looks::gathering(theme) { 0.35 } else { 1.0 };
         self.shaft = mat(look.sun, 0.14 * thin, picture(images, 48, 64, shaft), 0.0);
         self.pool = mat(look.sun, 0.15 * thin, picture(images, 32, 32, |u, v| {
             let r = (Vec2::new(u, v) * 2.0 - 1.0).length().min(1.0);

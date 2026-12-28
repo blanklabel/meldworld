@@ -19,6 +19,7 @@ const TERMINA: i32 = 12;
 const NESTIPH: i32 = 13;
 const SLAKE: i32 = 14;
 const OMETUS: i32 = 15;
+const ALLFATHER: i32 = 16;
 
 struct Made {
     // The wheel's edge: in shadow, in light, and round the wedge that is lit.
@@ -58,6 +59,10 @@ fn made(style: i32) -> Made {
     if (style == OMETUS) {
         return Made(vec3<f32>(0.090, 0.082, 0.070), vec3<f32>(0.460, 0.410, 0.310), vec3<f32>(0.900, 1.250, 1.250),
             vec3<f32>(0.540, 0.480, 0.370), vec3<f32>(0.030, 0.028, 0.048));
+    }
+    if (style == ALLFATHER) {
+        return Made(vec3<f32>(0.026, 0.080, 0.110), vec3<f32>(0.150, 0.390, 0.440), vec3<f32>(0.820, 1.300, 1.260),
+            vec3<f32>(0.052, 0.130, 0.180), vec3<f32>(0.022, 0.036, 0.056));
     }
     if (style == ICE_CAVE) {
         return Made(vec3<f32>(0.120, 0.230, 0.350), vec3<f32>(0.440, 0.640, 0.780), vec3<f32>(1.050, 1.200, 1.300),
@@ -490,6 +495,47 @@ fn broken_rings(p: vec2<f32>, t: f32) -> vec3<f32> {
     return select(c, c * 0.6, down > 3.5);
 }
 
+// The slimes in him. No red among them: on the wheel that means a strike.
+fn jelly(n: f32) -> vec3<f32> {
+    if (n < 0.28) { return vec3<f32>(0.420, 0.220, 0.034); }
+    if (n < 0.54) { return vec3<f32>(0.230, 0.070, 0.330); }
+    if (n < 0.76) { return vec3<f32>(0.060, 0.120, 0.330); }
+    return vec3<f32>(0.060, 0.210, 0.040);
+}
+
+// His body: goo running down it, and the slimes that made it sunk in the goo, each breathing in its
+// own time. One small one goes its own way round.
+fn the_heap(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let gone = step_of(floor(t * 5.0) - p.x, 260.0);
+    let hop = floor(1.4 * abs(sin(floor(t * 8.0) * 0.42)));
+    let small = vec2<f32>((gone - 4.0) / 4.2, (p.y - 13.0 + hop) / 3.2);
+    let near = length(small);
+    if (near < 1.0) {
+        if (near > 0.78) { return vec3<f32>(0.012, 0.008, 0.010); }
+        if (length(small - vec2<f32>(0.25, -0.35)) < 0.26) { return vec3<f32>(1.500, 1.250, 0.620); }
+        return select(vec3<f32>(0.560, 0.330, 0.045), vec3<f32>(1.050, 0.720, 0.150), small.y < 0.1);
+    }
+    let row = floor(p.y / 9.0);
+    let along = p.x + step_of(row, 2.0) * 7.0;
+    let cell = vec2<f32>(floor(along / 14.0), row);
+    let who = hash(cell + 3.7);
+    let wide = 3.0 + floor(who * 3.0) + 0.5 * sin(floor(t * 6.0) * 0.22 + who * 6.3);
+    let at = vec2<f32>(along - cell.x * 14.0 - 6.0 - floor(hash(cell + 7.1) * 3.0), p.y - row * 9.0 - 4.0);
+    let d = length(at) / min(wide, 4.6);
+    if (d < 1.0) {
+        let skin = jelly(hash(cell + 1.3));
+        if (length(at + vec2<f32>(1.4, 1.4)) < 1.0) { return skin * 2.2 + 0.22; }
+        return select(skin, skin * 0.42, at.x * 0.5 + at.y > 1.4);
+    }
+    // Ropes of it, each running at its own pace.
+    let rope = floor(p.x / 3.0);
+    let run = step_of(p.y - floor(t * (1.0 + 2.0 * hash(vec2<f32>(rope, 2.0)))) + floor(hash(vec2<f32>(rope, 5.0)) * 23.0), 23.0);
+    let goo = vec3<f32>(0.022, 0.062, 0.084);
+    if (d < 1.28 && at.y > 0.0) { return goo * 0.36; }
+    if (run < 6.0 && step_of(p.x, 3.0) < 1.5) { return goo * select(1.7, 2.9, run > 4.5); }
+    return goo * (0.80 + 0.36 * floor(hash(p) * 2.0));
+}
+
 // The board of a wedge. `turn` times a radius is texels round the wheel, `row` texels out from
 // `inner`, its near wall.
 fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
@@ -510,6 +556,7 @@ fn board(style: i32, turn: f32, row: f32, inner: f32, t: f32) -> vec3<f32> {
     if (style == NESTIPH) { return grave_garden(p, t); }
     if (style == SLAKE) { return laid_table(p, t); }
     if (style == OMETUS) { return broken_rings(p, t); }
+    if (style == ALLFATHER) { return the_heap(p, t); }
     return cooled_crust(p, t);
 }
 
@@ -698,6 +745,16 @@ fn over_pool(style: i32, col: f32, row: f32, t: f32) -> f32 {
         let minute = row > 3.5 && step_of(k, 3.0) < 0.5;
         return select(0.1, -1.4, minute) + select(0.0, 1.5 * (1.0 - hand / 18.0), hand < 18.0);
     }
+    if (style == ALLFATHER) {
+        // Slimes nose to tail, each one swelling as the one behind it shoves.
+        let which = floor(col / 12.0);
+        let shove = sin(floor(t * 6.0) * 0.30 - which * 0.966);
+        let at = vec2<f32>(step_of(col, 12.0) - 5.5, row - 2.0);
+        let d = length(at / vec2<f32>(5.4 + 0.6 * shove, 2.7 + 0.5 * shove));
+        if (d > 1.0) { return -1.7; }
+        if (at.y < -0.5 && at.x < -1.0 && at.x > -3.6) { return 1.8; }
+        return select(0.0, -0.8, at.x * 0.3 + at.y > 1.0);
+    }
     // Plates of crust riding on it, bright where they part.
     let s = plates(vec2<f32>(col + floor(row * 0.5), row * 1.3), 6.5);
     return select(-1.5 + 0.6 * floor(s.x * 2.0), 1.6 + 0.5 * sin(t * 2.0 + col * 0.2), s.y < 0.9);
@@ -764,6 +821,10 @@ fn lip(style: i32, col: f32) -> f32 {
         let k = step_of(col, 8.0);
         return select(select(-0.6, 1.2, k < 4.5), -2.0, k < 0.5);
     }
+    if (style == ALLFATHER) {
+        // Wet: a long light, broken where each drip lets go.
+        return select(0.9, -1.1, drip(col) < 3.5) + select(0.0, 1.2, step_of(col, 12.0) > 7.5);
+    }
     return select(0.0, -1.6, step_of(col, 12.0) < 0.5);
 }
 
@@ -783,6 +844,7 @@ fn overhangs(style: i32, col: f32) -> bool {
     if (style == NESTIPH) { return tuft(col) < 4.5; }
     if (style == SLAKE) { return step_of(col, 13.0) < 3.5; }
     if (style == OMETUS) { return step_of(col, 4.0) > 0.5; }
+    if (style == ALLFATHER) { return drip(col) < 3.5; }
     return false;
 }
 
@@ -794,6 +856,11 @@ fn sprig(col: f32) -> f32 {
 // The same for the caps grown along Nestiph's.
 fn tuft(col: f32) -> f32 {
     return step_of(col + floor(hash(vec2<f32>(floor(col / 12.0), 6.0)) * 5.0), 12.0);
+}
+
+// Where the All-Father's rim runs.
+fn drip(col: f32) -> f32 {
+    return step_of(col + floor(hash(vec2<f32>(floor(col / 12.0), 9.0)) * 7.0), 12.0);
 }
 
 // What is set into the inner rim: a colour, and 1 where there is one.
@@ -882,6 +949,14 @@ fn inlay(style: i32, col: f32, t: f32) -> vec4<f32> {
             return vec4<f32>(select(c, c * 1.5, k < 1.5), 1.0);
         }
     }
+    if (style == ALLFATHER) {
+        let k = drip(col);
+        if (k < 3.5) {
+            let n = hash(vec2<f32>(floor(col / 12.0), 2.0));
+            let c = select(select(vec3<f32>(0.520, 0.200, 0.720), vec3<f32>(0.900, 0.520, 0.090), n > 0.35), vec3<f32>(0.320, 0.680, 0.700), n > 0.7);
+            return vec4<f32>(select(c * 0.6, c * 1.5, k > 0.5 && k < 1.5), 1.0);
+        }
+    }
     return vec4<f32>(0.0);
 }
 
@@ -949,6 +1024,11 @@ fn unit(style: i32, end: f32, row: f32, col: f32, t: f32) -> vec2<f32> {
     if (style == OMETUS) {
         // An hourglass, the sand in it bright.
         return vec2<f32>(select(0.4, 2.4, !outside), select(0.0, 1.0, outside && end > 3.75) + select(0.0, 2.0, end < 0.75));
+    }
+    if (style == ALLFATHER) {
+        // One of them, with its heart lit.
+        let beat = select(0.0, 0.8, sin(floor(t * 6.0) * 0.5) > 0.0);
+        return vec2<f32>(select(select(-0.9, 0.7, row < 1.5), 2.2 + beat, !outside && end > 2.5), select(0.0, 1.0, end < 1.75 && outside));
     }
     // A coal: crusted over, bright down the middle, breathing.
     return vec2<f32>(select(1.6 + 0.7 * sin(t * 2.4 + col * 0.3), -0.7, outside || end < 1.75), 0.0);
@@ -1028,6 +1108,13 @@ fn burn(style: i32, away: f32, row: f32, t: f32) -> f32 {
         let slip = floor(hash(vec2<f32>(floor(away / 9.0), floor(faltering(t) * 2.0))) * 3.0);
         let k = step_of(away + slip * select(-1.0, 1.0, row > 1.0), 9.0);
         return select(select(1.0, 2.0, k > 4.5 && row < 1.5), select(0.0, 3.0, slip > 0.5), k < 1.0);
+    }
+    if (style == ALLFATHER) {
+        // Blobs pulled along it, hottest at the heart, drawing together and apart.
+        let k = step_of(away, 13.0) - 6.0;
+        let wide = 4.6 + 1.6 * sin(floor(t * 6.0) * 0.24 + floor(away / 13.0) * 1.9);
+        let d = length(vec2<f32>(k / wide, (row - 1.0) / 1.7));
+        return select(select(1.0, 2.0, d < 0.85), 3.0, d < 0.36);
     }
     // Slow bubbles.
     let s = plates(vec2<f32>(away * 0.8, row * 1.4 + floor(t * 3.0) * 0.4), 5.0);

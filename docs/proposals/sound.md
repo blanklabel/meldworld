@@ -68,6 +68,7 @@ Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks u
 | Bosses' moves | 57 cues, `boss_words.rs` | + | end with the fight |
 | Termina's signals | `signal_bell`, one iron strike and the arm dropping | + | as each lights and is passed |
 | Termina's train | `train_bed` while it comes; `train_pass` answered / `train_hit` missed | - bed, + | the bed repeats for as long as the move |
+| The All-Father | `slime_roll` `slime_hop` `slime_pop` `slime_home` `slime_sulk` `slime_call` `slime_form` | + | once each |
 | Nestiph's pods | `cog_wind` `cog_snap` `pod_split` `pod_wither` `spore_bloom` | + | once each |
 | Slake's feast | `goblet` as a course is served, `gulp`, `gorge` when missed | + | once each |
 | Ometus's time | `tick`; `rewind` when a moment repeats, `moment_pass` when it is let go | + | once each |
@@ -87,8 +88,9 @@ file ends on the exact sample its first bar follows. A new track has to do the s
 ### Dungeons
 
 A dungeon floor plays the music of the biome it is built of, or of its look where that has its own
-(`OWN` in `music.rs`), and picks it up where it stopped after a fight.
-`client/scripts/make_dungeons.py` composes them. Each opens on the first four notes of the victory
+(`OWN` in `music.rs`), and picks it up where it stopped after a fight. The Still Point's first three
+floors each have their own (`BELOW`), which ends on the tune of the boss waiting there.
+`client/scripts/make_dungeons.py` composes them, and `make_still_point.py` those three and The Gathering. Each opens on the first four notes of the victory
 theme.
 
 | Floor | Key and meter | Led by |
@@ -105,6 +107,10 @@ theme.
 | Seraphic Oubliette | D minor, 4/4, slow | choir, organ, tower bells |
 | Drowned Temple, in forest or mire | F minor, 6/8, slow | flute and its echo, then a cello, over a sunken bell |
 | The Still Point | B flat, 4/4, very slow | glass over one held note; a clock that ticks three times and stops |
+| Termina's floor | C sharp minor, 4/4 | accordion and fiddle on a night platform; an engine goes by without stopping, then her tune in far brass |
+| Nestiph's floor | E flat minor, 9/8, slow | flute, then a hum over a harp; then her tune from three sides |
+| The Gathering | F minor, 4/4, slow | small voices handing one tune along in the dark, and something large humming it back |
+| Slake's floor | A flat, 10/8 (3+2+2+3), slow | accordion and fiddle in an empty hall; something growls, then his tune, low |
 
 ### Bosses
 
@@ -130,6 +136,7 @@ boss needs one: `music.rs` fails without it.
 | Nestiph | E flat minor, 9/8 | glass, then her voice, then three of her; cut down and regrown three times |
 | Slake | A flat, 10/8 (3+2+2+3) | reed and fiddle at a feast that swells, then stops dead |
 | Ometus | B flat phrygian, 11/8, three minutes | choir, organ and low brass; bars play twice, and the other three's tunes come back reversed and out of time |
+| The All-Father | F minor, 4/4, fast | the little ones pass a tune round, then the giant, the beast and five heads in a round each have it, and then all of them at once |
 
 ## Winning
 

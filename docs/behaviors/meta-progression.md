@@ -106,6 +106,7 @@ the wheel's icons (`meld_proto::styles`).
   is meeting its goal and taking its way on. The other four are the major bosses' own (Termina, Nestiph,
   Slake, Ometus), and each is earned by beating that boss in the Still Point.
 - The Look page lists looks not yet earned and says how to earn them. It is the one menu page that does.
+  The All-Father's is the exception: he is a secret, so his is not listed until he has been beaten.
 - The choice is kept on the account. The server refuses one that has not been earned.
 - Nobody else sees it: each player's client draws it, on their own heroes only.
 - Colours that carry a meaning are the same in every look: red strikes, blue is a skill, green

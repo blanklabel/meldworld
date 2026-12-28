@@ -630,7 +630,7 @@ pub(crate) fn spawn_enemy_actor(
     let boss_key = c.statuses.iter().find_map(|s| s.strip_prefix("boss:"));
     let boss_frames = boss_key.and_then(|k| wa.boss_frames(k));
     let h = if boss_frames.is_some() { h * 1.5 } else { h };
-    let summoned = crate::boss_words::summoned_look(wa, &c.name);
+    let summoned = crate::boss_words::summoned_look(wa, &c.name, &c.id);
     let made = (c.name == crate::boss_words::COGWRIGHT).then_some("cogwright");
     let span = boss_key.or(made).map_or_else(ArtSpan::default, stature::span_of);
     let h = h * summoned.as_ref().map_or(1.0, |s| s.2);
@@ -663,6 +663,13 @@ pub(crate) fn spawn_enemy_actor(
     );
     let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
     let base_tint = one.map_or(base_tint, |o| o.dye(base_tint));
+    let (root, base_tint) = match boss_key {
+        Some(meld_proto::bosses::HIDDEN) => {
+            let nearer = if root.z < -4.0 { crate::allfather::NEARER } else { 0.0 };
+            (root + Vec3::Z * nearer, crate::allfather::TINT)
+        }
+        _ => (root, base_tint),
+    };
     // The gem hovers just above the sprite's HEAD — `ArtSpan::head_y`, not `h`, because a
     // billboard's quad runs a quarter of its own height past the art at each end. At `h` the
     // marker over a boss floated a whole creature above the creature.
@@ -673,7 +680,7 @@ pub(crate) fn spawn_enemy_actor(
         // `sync_battle_actors` never mistakes an unrelated status change on the
         // SAME enemy for a reason to respawn the whole arena.
         BattleActor { id: c.id.clone(), class: String::new(), dying: false },
-        Reach::of(span, h),
+        if boss_key == Some(meld_proto::bosses::HIDDEN) { Reach(crate::allfather::HEAD * h) } else { Reach::of(span, h) },
         Transform::from_translation(root),
         Visibility::default(),
     ));
@@ -905,8 +912,11 @@ pub(crate) fn sync_battle_actors(
     let mut ally_order: Vec<String> = Vec::new();
     let mut allies: HashMap<String, Vec<&CombatantView>> = HashMap::new();
     let mut enemies: Vec<&CombatantView> = Vec::new();
+    let mut little: Vec<&CombatantView> = Vec::new();
     for c in battle.combatants.iter().filter(|c| in_the_arena(c, &dissolving)) {
-        if !c.is_player {
+        if crate::allfather::is_little(c) {
+            little.push(c);
+        } else if !c.is_player {
             enemies.push(c);
         } else if battle.ours(&c.id) {
             mine.push(c);
@@ -969,6 +979,11 @@ pub(crate) fn sync_battle_actors(
     let (front_n, back_n) =
         (rear.iter().filter(|b| !**b).count(), rear.iter().filter(|b| **b).count());
     let (h, gap) = (stage.foe, stage.gap);
+    // On a road of their own ([`crate::allfather::walk_them_home`]), so they push nobody along.
+    for c in little {
+        let at = (Vec3::new(0.0, 0.0, stage.middle), Vec2::new(0.0, 1.0));
+        spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, at, h);
+    }
     if caught {
         for (i, c) in enemies.iter().enumerate() {
             let side = side_of(front_of(c));
@@ -1041,7 +1056,10 @@ pub(crate) fn highlight_focus(battle: &BattleData, menu: &BattleMenu, target: &B
     // while only creatures had an orb and became a bug the moment heroes got one: aiming a
     // heal put the cursor on an ally and then refused to mark it, so the mender's half of the
     // menu had a picker with nothing lit in it. The picker's rows already carry the side.
-    let living = |id: &str| battle.combatants.iter().any(|c| c.id == id && c.hp > 0);
+    let living = |id: &str| {
+        let raising = menu.level == MenuLevel::Target && menu.pending.as_ref().is_some_and(|(_, k)| raises(*k));
+        battle.combatants.iter().any(|c| c.id == id && (c.hp > 0 || raising && is_fallen(c)))
+    };
     let id = if menu.level == MenuLevel::Target {
         menu.rows.get(menu.cursor).map(|(_, v)| v.clone())
     } else {
@@ -1329,6 +1347,8 @@ pub(crate) fn drive_battle_facing(
 ) {
     for (ba, mut cs) in &mut q {
         let stance = match battle.view(&ba.id) {
+            // A bent copy of each of his pictures reaches the screen a frame late, and he has dozens.
+            Some(c) if crate::allfather::is_him(c) => Stance::Stand,
             Some(c) if c.hp <= 0 || is_fading(c) => Stance::Slump,
             _ if hitfx.last_hurt(&ba.id) < feel.recoil_ttl => Stance::Flinch,
             _ => Stance::Stand,
@@ -1498,18 +1518,63 @@ pub(crate) fn animate_battle_actors(
             .clamp(0.0, 1.0);
         // White impact flash on the instant of a hit (brighter than base → blooms);
         // otherwise the base tint, warmed toward angry red by the rage fraction.
+        let own = battle.view(&s.id).and_then(|c| learned_hue(&c.statuses)).unwrap_or(s.base);
         let (base, emissive) = if hit_age < feel.white_ttl {
             (
-                lerp_color(s.base, Color::srgb(2.6, 2.6, 2.6), 1.0 - hit_age / feel.white_ttl),
+                lerp_color(own, Color::srgb(2.6, 2.6, 2.6), 1.0 - hit_age / feel.white_ttl),
                 glow,
             )
         } else {
             (
-                lerp_color(s.base, Color::srgb(1.9, 0.5, 0.35), rage * 0.55),
+                lerp_color(own, Color::srgb(1.9, 0.5, 0.35), rage * 0.55),
                 LinearRgba::rgb(glow.red + 0.5 * rage, glow.green + 0.04 * rage, glow.blue),
             )
         };
         set_sprite_colors(&mut mats, &s.mat, base, emissive);
+    }
+}
+
+fn learned_hue(statuses: &[String]) -> Option<Color> {
+    use meld_proto::enums::DamageType as D;
+    let ty = statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::LEARNED_TOKEN))?;
+    let [r, g, b] = match D::from_wire(ty)? {
+        D::Slash => [0.80, 0.95, 1.20],
+        D::Pierce => [1.25, 1.10, 0.62],
+        D::Blunt => [0.95, 0.72, 0.52],
+        D::Fire => [1.60, 0.52, 0.22],
+        D::Infernal => [1.45, 0.28, 0.30],
+        D::Ice => [0.60, 1.15, 1.60],
+        D::Water => [0.30, 0.70, 1.50],
+        D::Lightning => [1.55, 1.40, 0.35],
+        D::Poison => [0.62, 1.40, 0.30],
+        D::Earth => [0.75, 0.62, 0.34],
+        D::Wind => [0.72, 1.35, 1.05],
+        D::Celestial => [1.60, 1.45, 0.95],
+        D::Shadow => [0.42, 0.32, 0.62],
+        D::Mind => [1.45, 0.50, 1.35],
+        D::Ethereal => [1.20, 0.80, 1.45],
+        D::None => return None,
+    };
+    Some(Color::srgb(r, g, b))
+}
+
+#[cfg(test)]
+mod learner_tests {
+    use super::learned_hue;
+    use meld_proto::enums::DamageType as D;
+
+    #[test]
+    fn a_learner_wears_a_color_of_its_own_for_every_kind_of_damage() {
+        let kinds = [
+            D::Slash, D::Pierce, D::Blunt, D::Fire, D::Infernal, D::Ice, D::Water, D::Lightning, D::Poison, D::Earth, D::Wind,
+            D::Celestial, D::Shadow, D::Mind, D::Ethereal,
+        ];
+        let worn: Vec<_> = kinds.map(|k| learned_hue(&[format!("{}{}", meld_proto::statuses::LEARNED_TOKEN, k.to_wire())])).into();
+        for (i, hue) in worn.iter().enumerate() {
+            assert!(hue.is_some(), "{:?}", kinds[i]);
+            assert_eq!(worn.iter().position(|h| h == hue), Some(i), "{:?} looks like another", kinds[i]);
+        }
+        assert_eq!(learned_hue(&[]), None);
     }
 }
 
@@ -1812,7 +1877,7 @@ pub(crate) fn begin_order(
     match order_side(kind) {
         None => queue_order(battle, hero, kind, None, menu, tutorial_run),
         Some(side) => {
-            let targets = targets_for(battle, hero, side);
+            let targets = aimable(battle, hero, kind, side);
             match targets.len() {
                 0 => reset_menu(menu), // nothing valid to hit — abandon the choice
                 1 => queue_order(battle, hero, kind, Some(targets[0].1.clone()), menu, tutorial_run),
@@ -1828,6 +1893,46 @@ pub(crate) fn begin_order(
             }
         }
     }
+}
+
+/// Whether `kind` brings somebody back up, so the fallen are who it is for.
+fn raises(kind: QueuedKind) -> bool {
+    match kind {
+        QueuedKind::Item(k) => crate::item_effect(k) == Some(meld_proto::consumables::ConsumableEffect::Revive),
+        QueuedKind::Skill(k) => k == "revitalize",
+        _ => false,
+    }
+}
+
+fn is_fallen(c: &CombatantView) -> bool {
+    c.is_player && c.hp <= 0 && !is_fading(c)
+}
+
+/// Who `kind` can be aimed at. The fallen come first for what raises them, and a revive
+/// that does nothing else is for nobody else.
+pub(crate) fn aimable(battle: &BattleData, hero: &str, kind: QueuedKind, side: Side) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = battle
+        .combatants
+        .iter()
+        .filter(|c| raises(kind) && is_fallen(c))
+        .map(|c| (format!("{}  fallen", battle.hero_label(&c.id)), c.id.clone()))
+        .collect();
+    if !(raises(kind) && matches!(kind, QueuedKind::Item(_))) {
+        rows.extend(targets_for(battle, hero, side));
+    }
+    rows
+}
+
+/// Grey out a revive while nobody has fallen: the server would only refuse it.
+pub(crate) fn grey_idle(battle: &BattleData, mut rows: Vec<MenuEntry>) -> Vec<MenuEntry> {
+    if !battle.combatants.iter().any(is_fallen) {
+        for row in &mut rows {
+            if matches!(row.action, EntryAction::Item(k) if raises(QueuedKind::Item(k))) {
+                row.enabled = false;
+            }
+        }
+    }
+    rows
 }
 
 /// An enemy's order may also be aimed at an ally a boss's song has taken, since a friend's blow
@@ -1871,6 +1976,11 @@ pub(crate) fn valid_targets(battle: &BattleData, side: Side) -> Vec<(String, Str
 /// that died before firing): first living enemy for offensive orders, most-wounded
 /// living ally for supportive ones. `None` when nothing valid remains.
 pub(crate) fn default_target(battle: &BattleData, kind: QueuedKind) -> Option<String> {
+    if raises(kind) {
+        if let Some(c) = battle.combatants.iter().find(|c| is_fallen(c)) {
+            return Some(c.id.clone());
+        }
+    }
     match order_side(kind) {
         Some(Side::Enemy) => battle
             .combatants
@@ -2136,10 +2246,26 @@ fn command_for_order(
 
 /// Keep `active` on a live, controllable hero and auto-focus the ready one: re-pick
 /// whenever the active hero is gone or already has a queued order, so focus follows
-/// the ATB. Frozen while the Target picker is open (the pending actor owns the turn).
+/// the ATB. Frozen while the Target picker is open (the pending actor owns the turn),
+/// but for who there is to pick.
 pub(crate) fn validate_active(mut battle: ResMut<BattleData>, mut menu: ResMut<BattleMenu>) {
     if menu.level == MenuLevel::Target {
-        return;
+        let aiming = menu.pending.clone().filter(|(hero, _)| battle.alive(hero));
+        // Whoever joined or fell while the player was choosing changes who can be chosen.
+        let rows = aiming
+            .and_then(|(hero, kind)| Some(aimable(&battle, &hero, kind, order_side(kind)?)))
+            .unwrap_or_default();
+        if !rows.is_empty() {
+            let same = |a: &[(String, String)], b: &[(String, String)]| a.iter().map(|r| &r.1).eq(b.iter().map(|r| &r.1));
+            if !same(&rows, &menu.rows) {
+                let on = menu.rows.get(menu.cursor).map(|(_, id)| id.clone());
+                menu.cursor = rows.iter().position(|(_, id)| Some(id) == on.as_ref()).unwrap_or(0);
+                menu.rows = rows;
+                menu.dirty = true;
+            }
+            return;
+        }
+        reset_menu(&mut menu);
     }
     let prev = battle.active.clone();
     let needs_repick = match &battle.active {
@@ -2179,7 +2305,7 @@ pub(crate) fn auto_fire_queued(net: NonSend<NetRes>, mut battle: ResMut<BattleDa
     for (hero, order) in ready_orders {
         let target = order
             .target
-            .filter(|t| battle.alive(t))
+            .filter(|t| battle.alive(t) || raises(order.kind) && battle.view(t).is_some_and(is_fallen))
             // The song may have ended since the blow was ordered.
             .filter(|t| {
                 let friend = battle.view(t).is_some_and(|c| c.is_player);
@@ -2297,7 +2423,8 @@ pub(crate) fn select_entry(
     let foci = held_foci(battle, &active);
     let adrenaline =
         battle.view(&active).map(|v| status_num(&v.statuses, "adrenaline:")).unwrap_or(0);
-    let entries = menu_entries(menu.level, class, hero_level, held, &spent, &foci, roster, adrenaline);
+    let entries =
+        grey_idle(battle, menu_entries(menu.level, class, hero_level, held, &spent, &foci, roster, adrenaline));
     let Some(entry) = entries.get(index) else {
         return;
     };
@@ -2739,7 +2866,7 @@ pub(crate) fn rebuild_command_menu(
             .chain(std::iter::once("Back".to_string()))
             .map(|l| (l, true, None))
             .collect(),
-        _ => menu_entries(
+        _ => grey_idle(&battle, menu_entries(
             level,
             &class,
             hero_level,
@@ -2748,7 +2875,7 @@ pub(crate) fn rebuild_command_menu(
             &foci,
             &roster,
             active_adrenaline,
-        )
+        ))
             .into_iter()
             .map(|e| (e.label, e.enabled, e.adrenaline_cost.filter(|c| *c > 0)))
             .collect(),
@@ -3812,8 +3939,12 @@ pub(crate) fn render_status_icons(
                     head - Vec2::new(row_w * 0.5, STATUS_BADGE + 6.0)
                 };
                 let at = if at.y < bar || over_its_face(reach) {
-                    let out = if over_its_face(reach) { 1.1 } else { 0.0 };
-                    let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::new(-out, 1.2, 0.0)) else {
+                    let (out, up) = match reach {
+                        _ if crate::allfather::is_him(c) => crate::allfather::SHOULDER,
+                        r if over_its_face(r) => (1.1, 1.2),
+                        _ => (0.0, 1.2),
+                    };
+                    let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::new(-out, up, 0.0)) else {
                         continue;
                     };
                     beside - Vec2::new(row_w + STATUS_BADGE * 1.4, STATUS_BADGE * 0.5)

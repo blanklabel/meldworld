@@ -53,6 +53,9 @@ pub const SURROUNDED: &str = "surrounded";
 /// `seen:<entity id>`: which body on the map this creature is, so it looks the same in the fight.
 pub const SEEN_TOKEN: &str = "seen:";
 
+/// What a Learner has learned to shrug off: a damage type (DG-89).
+pub const LEARNED_TOKEN: &str = "learned:";
+
 /// Whether `name` is an affliction — and therefore whether it needs curing rather than
 /// waiting out. Unknown conditions are treated as BOONS, because the failure mode matters:
 /// a new boon mistaken for an affliction becomes permanent and breaks every fight, while a

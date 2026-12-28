@@ -15,10 +15,10 @@
 /// Every named boss as `(key, title)`, in tier order: elite (gloamhound, rustfang),
 /// miniboss (choirmother, pyrewarden), dungeon (sepulcher, hollowbishop), region
 /// (ironmaw, weepingcolossus), biome (miredrowned, ashenleviathan), then the
-/// dungeon-only courts ([`DUNGEON_ONLY`]), the last four of which are the major bosses of
-/// The Still Point ([`MAJOR`]). Each key has a PixelLab sprite set under the
+/// dungeon-only courts ([`DUNGEON_ONLY`]): the major bosses of The Still Point ([`MAJOR`]) and
+/// then the hidden one ([`HIDDEN`]). Each key has a PixelLab sprite set under the
 /// client's `assets/bosses/<key>/`.
-pub const BOSSES: [(&str, &str); 15] = [
+pub const BOSSES: [(&str, &str); 16] = [
     ("gloamhound", "Gloamhound"),
     ("rustfang", "Rustfang"),
     ("choirmother", "Choirmother"),
@@ -34,6 +34,7 @@ pub const BOSSES: [(&str, &str); 15] = [
     ("nestiph", "Nestiph"),
     ("slake", "Slake"),
     ("ometus", "Ometus"),
+    ("allfather", "The All-Father"),
 ];
 
 /// The major bosses, in the order The Still Point stands them in (CANON D28). Beating the
@@ -43,6 +44,15 @@ pub const MAJOR: [&str; 4] = ["termina", "nestiph", "slake", "ometus"];
 /// The boss whose fall beats the game.
 pub const LAST: &str = "ometus";
 
+/// The one nobody is told about (DG-87). No list, hint or locked row may name it to an account
+/// that has not beaten it.
+pub const HIDDEN: &str = "allfather";
+
+/// Bosses an account remembers beating, each leaving everyone who fought it something to keep.
+pub fn leaves_a_keepsake(key: &str) -> Option<&'static str> {
+    MAJOR.into_iter().chain([HIDDEN]).find(|k| *k == key)
+}
+
 /// Bosses that are **sealed behind a dungeon door** and never placed in the open world.
 ///
 /// The distinction is load-bearing rather than flavour: the end fight draws its three
@@ -50,7 +60,7 @@ pub const LAST: &str = "ometus";
 /// down into its barrow to find it would otherwise turn up standing in a field at d3200.
 /// The open-world pools ask [`wanders_the_overworld`]; a dungeon claims its own by name
 /// in its `[boss.B1] sprite`.
-pub const DUNGEON_ONLY: &[&str] = &["briarlord", "termina", "nestiph", "slake", "ometus"];
+pub const DUNGEON_ONLY: &[&str] = &["briarlord", "termina", "nestiph", "slake", "ometus", HIDDEN];
 
 /// Bespoke DUNGEON sprites: an authored dungeon's `[boss.B1] sprite` that gets a real
 /// animated sprite set but is NOT one of the named bosses.
@@ -71,16 +81,12 @@ pub const DUNGEON_SPRITES: &[&str] = &["twingolem"];
 
 /// Will the client load an animated sprite set for this `[boss.B1] sprite`?
 ///
-/// True for a named boss (including the world bosses and lieutenants, whose art ships) and
+/// True for a named boss (including the lieutenants, whose art ships) and
 /// for a declared bespoke [`DUNGEON_SPRITES`] entry. Anything else has no art and would
 /// render as a hashed fallback billboard, so authored content is held to this.
 pub fn sprite_is_loadable(key: &str) -> bool {
     is_boss(key) || DUNGEON_SPRITES.contains(&key)
 }
-
-/// The hidden apex the non-combat personas get (`EW`). Art only, for now, so it stays out of
-/// [`BOSSES`], whose every entry has a kit, a move and music.
-pub const WORLD_BOSSES: [(&str, &str); 1] = [("allfather", "The All-Father")];
 
 /// A world boss's LIEUTENANT, and the biome it is bound to.
 ///
@@ -101,7 +107,6 @@ pub const LIEUTENANTS: [(&str, &str, &str); 3] = [
 /// pass, an undead rite, a peer at the end fight? False for a dungeon's own boss.
 pub fn wanders_the_overworld(key: &str) -> bool {
     !DUNGEON_ONLY.contains(&key)
-        && !WORLD_BOSSES.iter().any(|(k, _)| *k == key)
         && !LIEUTENANTS.iter().any(|(k, _, _)| *k == key)
 }
 
@@ -112,7 +117,6 @@ pub fn wanders_the_overworld(key: &str) -> bool {
 pub fn display_name(key: &str) -> Option<&'static str> {
     BOSSES
         .iter()
-        .chain(WORLD_BOSSES.iter())
         .find(|(k, _)| *k == key)
         .map(|(_, title)| *title)
         .or_else(|| LIEUTENANTS.iter().find(|(k, _, _)| *k == key).map(|(_, t, _)| *t))

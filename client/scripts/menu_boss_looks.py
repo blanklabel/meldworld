@@ -1,10 +1,10 @@
-"""The four looks earned from the major bosses of the Still Point: Termina, Nestiph, Slake and
-Ometus. Made as `menu_looks.py` makes the rest, with the boss's own face at every corner.
+"""The looks earned from the major bosses: Termina, Nestiph, Slake and Ometus of the Still Point, and
+the All-Father. Made as `menu_looks.py` makes the rest, with the boss's own face at every corner.
 """
 import math
 
 from menu_looks import band, boards, corners, page, plates, skins
-from menu_paint import BONE, INK, order, ring, sample
+from menu_paint import BONE, INK, blank, mix, order, ring, sample
 
 STEEL = [(22, 26, 40), (38, 48, 68), (62, 82, 104), (104, 136, 152), (168, 204, 210)]
 BRASS = [(96, 58, 24), (158, 104, 36), (214, 158, 58), (248, 208, 108), (255, 244, 190)]
@@ -463,4 +463,146 @@ OMETUS = {
 }
 
 
-BOSS_LOOKS = {"termina": TERMINA, "nestiph": NESTIPH, "slake": SLAKE, "ometus": OMETUS}
+TILE = 20
+GOO = [(24, 38, 54), (44, 74, 98), (74, 122, 142), (112, 176, 184), (178, 234, 230)]
+BLOBS = {
+    "r": [(134, 48, 60), (222, 96, 92), (255, 196, 180)],
+    "o": [(158, 92, 28), (240, 172, 58), (255, 236, 176)],
+    "g": [(40, 100, 44), (92, 180, 70), (206, 246, 176)],
+    "b": [(50, 74, 140), (92, 134, 208), (196, 222, 255)],
+    "v": [(98, 52, 134), (182, 106, 216), (240, 204, 255)],
+}
+
+
+def blob(px, cx, cy, r, hue, k=1.0):
+    """One of the slimes in him: lit from the upper left, and sunk in the goo all round."""
+    deep, skin, light = BLOBS[hue]
+    for y in range(int(cy - r) - 1, int(cy + r) + 2):
+        for x in range(int(cx - r) - 1, int(cx + r) + 2):
+            u, v = (x + 0.5 - cx) / r, (y + 0.5 - cy) / r
+            if math.hypot(u, v) > 1 or not (0 <= y < len(px) and 0 <= x < len(px[0])):
+                continue
+            c = light if math.hypot(u + 0.36, v + 0.40) < 0.30 else deep if u * 0.5 + v > 0.52 else skin
+            px[y][x] = mix(px[y][x], c, k)
+
+
+def father_frame():
+    w = 48
+    px = blank(w, w, (19, 29, 41))
+    for tx in range(-1, 3):
+        for ty in range(-1, 3):
+            for cx, cy, r, hue in [(5, 6, 3.6, "b"), (15, 12, 4.4, "g"), (13, 2, 2.4, "v"), (5, 16, 2.6, "o")]:
+                blob(px, 14 + tx * TILE + cx, 14 + ty * TILE + cy, r, hue, 0.13)
+    # Goo right round, fat at the bottom, running off the top edge and thin down the sides.
+    drip = [0, 0, 1, 4, 5, 5, 4, 1, 0, 0, 1, 2, 2, 1, 0, 0, 1, 1, 0, 0]
+    swell = [0, 1, 1, 2, 2, 2, 1, 1, 0, 0, 0, 1, 2, 2, 1, 1, 0, 0, 0, 0]
+    ragged = [0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0]
+    for a in range(w):
+        i = (a - 14) % TILE
+        for side, more in enumerate((drip, ragged, swell, ragged)):
+            for d in range(8 + more[i]):
+                last = d == 7 + more[i]
+                c = INK if d == 0 else GOO[4] if d == 1 and side in (0, 3) else GOO[3] if d == 1 else GOO[3] if last and side in (1, 2) else GOO[1] if last else GOO[2]
+                y, x = [(d, a), (a, w - 1 - d), (w - 1 - d, a), (a, d)][side]
+                if min(x, y, w - 1 - x, w - 1 - y) == d:
+                    px[y][x] = c
+    for d in range(6, 11):
+        px[d][18] = GOO[3 if d > 8 else 4]
+    for hues, at in [("rov", lambda a, d: (14 + a, d)), ("gbr", lambda a, d: (14 + a, w - d)), ("vgo", lambda a, d: (d, 14 + a)), ("brg", lambda a, d: (w - d, 14 + a))]:
+        for a, r, hue in zip((2.5, 9, 14.5), (2.5, 2.0, 2.5), hues):
+            blob(px, *at(a, 4.5 if r > 2 else 5), r, hue)
+    tones = {"I": INK, "k": (19, 29, 41), "d": GOO[1], "m": GOO[2], "l": GOO[3], "p": GOO[4], "e": (14, 16, 34)}
+    tones |= {"r": BLOBS["r"][1], "R": BLOBS["r"][2], "o": BLOBS["o"][1], "g": BLOBS["g"][1], "G": BLOBS["g"][2], "v": BLOBS["v"][1], "V": BLOBS["v"][2]}
+    corners(px, [
+        "IIIIIIIIIIIIII",
+        "IkkkkkIIIkIIII",
+        "IkkkIIpplIgGgI",
+        "IkkIpplllmIggI",
+        "IkIppVlrRllIkI",
+        "IkIplvlrrllmII",
+        "IIpllllllllldI",
+        "IIppplllppplmI",
+        "IplIeplpIepmdI",
+        "IplIeplpIepmdI",
+        "IplllppppllmdI",
+        "IpllpIIIIplmdI",
+        "IlmpIdmmdIpmdI",
+        "IIIIIIIIIIIIII",
+    ], tones, upright=True)
+    return px
+
+
+FATHER = {
+    "skins": skins(father_frame, lambda: page((226, 238, 234), (164, 198, 196), (54, 92, 106), [0.6, 0.3, 0.18, 0.08], 162), GOO, GOO, (150, 82, 184), (19, 29, 41), (232, 244, 240), (50, 86, 100)),
+    "sample": lambda: sample((GOO[1], (34, 56, 76)), GOO[3], GOO[4], GOO[3], lambda d, a: a % 9 in (0, 8) or (a % 9 in (4, 5) and d == 3)),
+    "icons": {
+        # One of them, thrown.
+        "attack": order((255, 87, 71), [
+            "e...........",
+            "dee..e......",
+            ".ddeeeee....",
+            "...eewwddd..",
+            ".edewwddddc.",
+            "..ddwdddddc.",
+            "e..eddaddadc",
+            "dd.dddaddadc",
+            "..dcdddddddc",
+            "....cddddcc.",
+            ".....ccccc..",
+        ]),
+        # What grows on him, and what jumps off it.
+        "skill": order((107, 158, 255), [
+            "....eeed....",
+            "...ewwddd...",
+            ".e.wwdddddc.",
+            "...edddddc..",
+            "e..edddddc..",
+            "...cddddcc.e",
+            ".e..cccccb..",
+            ".....dc.....",
+            ".....dc.....",
+            "...eddddc...",
+            "...cccccb...",
+        ]),
+        # A small one, minding its own business.
+        "item": order((97, 242, 133), [
+            "....ed....",
+            "...eddc...",
+            "..ewdddc..",
+            ".eewddddc.",
+            ".eddddddc.",
+            "eddaddaddc",
+            "eddaddadcb",
+            "edddddddcb",
+            "dddddddccb",
+            ".ccccccbb.",
+        ]),
+        # His face, which nothing gets through.
+        "defend": order((184, 209, 242), [
+            "...eeeed...",
+            "..ewwdddd..",
+            ".ewddddddc.",
+            ".edddddddc.",
+            "eeeddddeedc",
+            "edaaddeaadc",
+            "edaaddeaacc",
+            "eddeeeeddcc",
+            "edeaaaaecc.",
+            "dce.ddc.ecb",
+            "dc..dc...cb",
+            ".c...c....b",
+        ]),
+        # The one that crawls away.
+        "flee": order((255, 184, 77), [
+            ".......eed..",
+            "......ewddc.",
+            ".....edddddc",
+            ".....ddddadc",
+            ".d.ddddddddc",
+            "dd.dcccccccb",
+        ]),
+    },
+}
+
+
+BOSS_LOOKS = {"termina": TERMINA, "nestiph": NESTIPH, "slake": SLAKE, "ometus": OMETUS, "allfather": FATHER}

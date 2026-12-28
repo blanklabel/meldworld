@@ -41,6 +41,7 @@ fn authored(name: &str) -> Option<Air> {
         "velvet_hall" => ([0.90, 0.10, 0.16], 1.2, 0.075, -0.34, 0.60, 6.0, 30),
         // Dust that was falling and stopped.
         "still_point" => ([0.74, 0.83, 1.0], 1.0, 0.030, 0.0, 0.0, 600.0, 44),
+        "gathering" => ([0.60, 0.90, 0.90], 1.3, 0.046, -0.70, 0.03, 3.4, 26),
         "panopticon" => ([1.0, 0.92, 0.60], 2.4, 0.055, 0.10, 0.25, 7.0, 50),
         _ => return None,
     };
@@ -169,13 +170,19 @@ pub(crate) fn fill(commands: &mut Commands, theme: &str, meshes: &mut Assets<Mes
         (Kind::Theme, own.map_or(0, |a| a.count), own.map_or(Vec3::ZERO, |a| Vec3::from(a.color) * a.heat)),
         (Kind::Ember, EMBERS, flame * 5.0),
     ] {
-        let mat = mats.add(StandardMaterial { base_color: Color::linear_rgb(c.x, c.y, c.z), unlit: true, ..default() });
-        for _ in 0..n {
+        let mut mat = |c: Vec3| mats.add(StandardMaterial { base_color: Color::linear_rgb(c.x, c.y, c.z), unlit: true, ..default() });
+        let each: Vec<_> = if kind == Kind::Theme && crate::delve_looks::gathering(theme) {
+            let heat = own.map_or(1.0, |a| a.heat);
+            crate::delve_looks::HUES.iter().map(|h| mat(Vec3::from(*h) * heat)).collect()
+        } else {
+            vec![mat(c)]
+        };
+        for i in 0..n {
             seed += 1;
             commands.spawn((
                 Mote { kind, seed, age: 0.0, life: 0.0, from: Vec3::ZERO },
                 Mesh3d(quad.clone()),
-                MeshMaterial3d(mat.clone()),
+                MeshMaterial3d(each[i % each.len()].clone()),
                 Transform::from_scale(Vec3::ZERO),
                 bevy::light::NotShadowCaster,
                 bevy::light::NotShadowReceiver,

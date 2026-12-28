@@ -28,9 +28,19 @@ const SCUFFS: Tile = small(2);
 const LEAVES: Tile = small(3);
 const ARROW: Tile = small(4);
 const EMBER: Tile = small(5);
+const FLESH: Tile = small(6);
+const PLUM: Tile = small(7);
+const RED_BROTH: Tile = small(8);
+const BLUE_BROTH: Tile = small(9);
+const PLUM_BROTH: Tile = small(10);
+const SPLAT: Tile = small(11);
+const SHADE: Tile = small(12);
+const GULLET: Tile = small(13);
 
 /// Traps, which lie on the floor.
 pub(crate) const TRAPS: [&str; 6] = ["pit", "dart", "snare", "rune", "acid", "thorns"];
+/// What there is on the All-Father's floor and nowhere else (DG-89). All of it is alive.
+pub(crate) const SOFT: [&str; 9] = ["skin", "skin_plum", "gulp", "spout", "drip", "splat", "pool_red", "pool_blue", "pool_plum"];
 /// Puzzle pieces. Each is drawn at rest and at work.
 pub(crate) const PIECES: [&str; 8] = ["lever", "plate", "key", "pedestal", "block", "door", "gate", "mover"];
 
@@ -49,6 +59,53 @@ struct Made {
     fit: Shape,
     /// What turns above it, and how high.
     turning: Option<(Shape, f32)>,
+    living: Vec<(Shape, Life)>,
+}
+
+/// How a part of something alive moves.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+enum Life {
+    /// In and out by these shares of itself, once in so many seconds.
+    Breath { wide: f32, high: f32, every: f32 },
+    /// Stands until the way is open, and then lies down.
+    Skin,
+    /// Falls from this high, over and over.
+    Drop { from: f32, every: f32 },
+    /// Comes down from this high once, when it is let go of.
+    Fall { from: f32 },
+    /// The shadow of that, which grows as it nears.
+    Shade,
+}
+
+impl Life {
+    /// Where a part is `t` seconds in, `down` being how far the skin has lain down.
+    fn pose(self, t: f32, down: f32) -> Transform {
+        match self {
+            Life::Breath { wide, high, every } => {
+                let k = (t / every * TAU).sin();
+                Transform::from_scale(v(1.0 + wide * k, 1.0 + high * k, 1.0 + wide * k))
+            }
+            Life::Skin => {
+                let k = (t * 1.3).sin();
+                let tall = (1.0 + 0.035 * k).lerp(0.07, down);
+                Transform::from_scale(v(1.0, tall, 1.0 - 0.04 * k + 0.08 * down))
+            }
+            Life::Drop { from, every } => {
+                let k = (t / every).fract();
+                let fall = ((k - 0.5).max(0.0) * 2.0).powi(2) * 1.6;
+                let size = (k * 2.0).min(1.0) * f32::from(fall < 1.0);
+                Transform::from_xyz(0.0, from * (1.0 - fall.min(1.0)), 0.0).with_scale(v(size, size * (1.0 + fall), size))
+            }
+            Life::Fall { from } => {
+                let size = f32::from(down > 0.0);
+                Transform::from_xyz(0.0, from * (1.0 - down * down), 0.0).with_scale(v(size, size * (1.0 + 0.25 * (1.0 - down)), size))
+            }
+            Life::Shade => {
+                let k = 1.0 + 0.2 * (t / 2.6 * TAU).sin() + 2.6 * down;
+                Transform::from_scale(v(k, 1.0, k))
+            }
+        }
+    }
 }
 
 /// A picture lying flat, `half` across each way.
@@ -59,6 +116,17 @@ fn lay(s: &mut Shape, y: f32, half: f32, t: Tile, shade: f32) {
 /// A disc of a material, at one height.
 fn pool(s: &mut Shape, y: f32, r: f32, t: Tile, shade: f32) {
     s.at(Transform::from_xyz(0.0, y, 0.0), |s| s.lathe(&[(0.0, r, shade), (0.004, r, shade)], 12, t, 0.0, 0));
+}
+
+/// A disc of a liquid, seen from above in one piece.
+fn still(s: &mut Shape, y: f32, r: f32, t: Tile) {
+    let sides = 14;
+    let at = |k: usize| round(k as f32 / sides as f32 * TAU, r, y);
+    let uv = |p: Vec3| [0.5 + p.x * 0.5 / r, 0.5 + p.z * 0.5 / r];
+    for k in 0..sides {
+        let (a, b, c) = (at(k), at(k + 1), v(0.0, y, 0.0));
+        s.cut([a, b, c, c], t, [uv(a), uv(b), uv(c), uv(c)], [1.0; 4]);
+    }
 }
 
 fn turned(y: f32, a: f32) -> Transform {
@@ -81,6 +149,36 @@ fn channel(s: &mut Shape, from: f32, to: f32, half: f32, t: Tile, shade: f32) {
         let end = (z + 1.0).min(to);
         s.quad([v(-half, 0.014, -z), v(half, 0.014, -z), v(half, 0.014, -end), v(-half, 0.014, -end)], t, [0.0, 0.0, half * 2.0, end - z], [shade; 4]);
         z = end;
+    }
+}
+
+/// One square of a skin stretched across x. Its edges are the same on both sides, so squares
+/// standing in a row are one skin.
+fn curtain(s: &mut Shape, t: Tile) {
+    const ROWS: [(f32, f32, f32); 7] = [(0.0, 0.46, 0.5), (0.12, 0.35, 0.7), (0.35, 0.30, 0.85), (2.0 / 3.0, 0.29, 1.0), (0.85, 0.24, 1.1), (0.96, 0.13, 1.2), (1.0, 0.0, 1.25)];
+    let steps = 8;
+    let at = |i: usize, row: usize, side: f32| {
+        let x = i as f32 / steps as f32 - 0.5;
+        let (up, out, _) = ROWS[row];
+        let wave = (x * TAU).cos();
+        v(x, up * (1.46 + 0.11 * wave), side * out * (1.0 + 0.16 * (x * TAU + up * 3.0).cos()))
+    };
+    for side in [1.0f32, -1.0] {
+        for row in 1..ROWS.len() {
+            let base = if row > 3 { 2.0 } else { 1.0 };
+            let down = |row: usize| base - ROWS[row].0 * 1.5;
+            for i in 0..steps {
+                let (a, b) = if side > 0.0 { (i, i + 1) } else { (i + 1, i) };
+                let u = |i: usize| i as f32 / steps as f32;
+                let (low, high) = (ROWS[row - 1].2, ROWS[row].2);
+                s.cut(
+                    [at(a, row - 1, side), at(b, row - 1, side), at(b, row, side), at(a, row, side)],
+                    t,
+                    [[u(a), down(row - 1)], [u(b), down(row - 1)], [u(b), down(row)], [u(a), down(row)]],
+                    [low, low, high, high],
+                );
+            }
+        }
     }
 }
 
@@ -358,6 +456,73 @@ fn make(kind: &str, on: bool, seed: u32, wall: Option<f32>) -> Made {
                 }
             }
         }
+        "skin" | "skin_plum" => {
+            let mut s = Shape::default();
+            let (t, lumps): (Tile, &[Tile]) = if kind == "skin" { (FLESH, &[RED_BROTH, ACID, BLUE_BROTH, PLUM_BROTH]) } else { (PLUM, &[PLUM_BROTH]) };
+            curtain(&mut s, t);
+            for i in 0..8 {
+                let (size, back) = (0.09 + 0.09 * r(20 + i), if i % 2 == 0 { 1.0 } else { -1.0 });
+                s.bulb(v(0.8 * r(10 + i) - 0.4, 0.22 + 0.13 * i as f32, back * 0.29), size, size * 1.8, lumps[(seed + i) as usize % lumps.len()]);
+            }
+            let (x, lean) = (0.5 * r(40) - 0.25, 0.3 * r(41) - 0.15);
+            s.tube(&[v(x, 1.40, 0.0), v(x + lean, 1.72, 0.05)], 0.035, 0.025, 5, t);
+            s.bulb(v(x + lean, 1.68, 0.05), 0.08, 0.15, lumps[seed as usize % lumps.len()]);
+            m.living.push((s, Life::Skin));
+        }
+        "gulp" => {
+            let mut lips = Shape::default();
+            lips.lathe(&[(0.0, 0.70, 0.5), (0.07, 0.66, 0.85), (0.11, 0.55, 1.1), (0.06, 0.45, 0.75), (0.09, 0.38, 1.0), (0.045, 0.30, 0.7)], 14, FLESH, 0.03, seed);
+            lay(&mut lips, 0.06, 0.31, GULLET, 1.0);
+            m.living.push((lips, Life::Breath { wide: 0.05, high: 0.45, every: 3.2 }));
+        }
+        "spout" => {
+            let mut lips = Shape::default();
+            lips.lathe(&[(0.0, 0.68, 0.5), (0.10, 0.54, 0.75), (0.27, 0.38, 0.95), (0.37, 0.30, 1.15), (0.36, 0.22, 0.9), (0.28, 0.17, 0.4)], 12, FLESH, 0.05, seed);
+            lips.at(Transform::from_xyz(0.0, 0.10, 0.0), |s| lay(s, 0.20, 0.17, GULLET, 0.8));
+            m.living.push((lips, Life::Breath { wide: 0.03, high: 0.08, every: 2.1 }));
+            for i in 0..3 {
+                let at = Transform::from_translation(round(r(i) * TAU, 0.42, 0.0)).with_scale(Vec3::splat(0.5));
+                fit.at(at, |s| lay(s, 0.03 + 0.004 * i as f32, 0.5, SPLAT, 0.9));
+            }
+        }
+        "drip" => {
+            lay(fit, 0.02, 0.62, SPLAT, 0.95);
+            let mut over = Shape::default();
+            lay(&mut over, 0.03, 0.22, SHADE, 1.0);
+            m.living.push((over, Life::Shade));
+            let mut slime = Shape::default();
+            slime.bulb(Vec3::ZERO, 0.52, 0.80, FLESH);
+            for i in 0..4 {
+                slime.bulb(round(i as f32 * 1.6 + r(4 + i), 0.40, 0.22), 0.13, 0.22, [RED_BROTH, ACID, BLUE_BROTH, PLUM_BROTH][i as usize]);
+            }
+            m.living.push((slime, Life::Fall { from: 5.0 }));
+            for i in 0..2 {
+                let mut drop = Shape::default();
+                drop.at(Transform::from_translation(round(r(i) * TAU, 0.14, 0.0)), |s| s.bulb(Vec3::ZERO, 0.075, 0.20, FLESH));
+                m.living.push((drop, Life::Drop { from: 2.4, every: 1.7 + 0.9 * i as f32 }));
+            }
+        }
+        "splat" => {
+            lay(fit, 0.02, 0.62, SPLAT, 0.95);
+            let mut wet = Shape::default();
+            wet.bulb(round(r(1) * TAU, 0.2, 0.0), 0.12, 0.10, FLESH);
+            m.living.push((wet, Life::Breath { wide: 0.1, high: 0.2, every: 1.9 }));
+        }
+        "pool_red" | "pool_blue" | "pool_plum" => {
+            let t = match kind {
+                "pool_red" => RED_BROTH,
+                "pool_blue" => BLUE_BROTH,
+                _ => PLUM_BROTH,
+            };
+            st.lathe(&[(0.0, 0.72, 0.5), (0.11, 0.69, 0.9), (0.13, 0.60, 1.05), (0.05, 0.56, 0.5)], 13, stone, 0.07, seed);
+            still(fit, 0.075, 0.60, t);
+            for i in 0..4 {
+                let mut bubble = Shape::default();
+                let size = 0.04 + 0.04 * r(i);
+                bubble.at(Transform::from_translation(round(i as f32 * 1.7 + r(10 + i), 0.14 + 0.09 * i as f32, 0.07)), |s| s.bulb(Vec3::ZERO, size, size * 1.4, t));
+                m.living.push((bubble, Life::Breath { wide: 0.0, high: 0.8, every: 1.3 + 0.4 * i as f32 }));
+            }
+        }
         _ => lay(fit, 0.02, 0.42, SCUFFS, 1.0),
     }
     m
@@ -402,6 +567,7 @@ struct Ready {
     stone: Option<Handle<Mesh>>,
     fit: Option<Handle<Mesh>>,
     turning: Option<(Handle<Mesh>, f32)>,
+    living: Vec<(Handle<Mesh>, Life)>,
 }
 
 #[derive(Resource, Default)]
@@ -413,21 +579,30 @@ pub(crate) struct ContraptionKit {
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<ContraptionKit>()
-        .add_systems(Update, (refresh, build, turn).chain().run_if(in_state(crate::Screen::Overworld)));
+        .add_systems(Update, (refresh, build, turn, live).chain().after(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
     if std::env::var_os("MELD_PIECES").is_some() {
         app.add_systems(Update, show_all.run_if(in_state(crate::Screen::Overworld)));
     }
 }
 
 /// `MELD_PIECES=1`: every trap, and every puzzle piece at rest and at work, laid out round the
-/// player once they are standing on a floor.
+/// player once they are standing on a floor. `MELD_PIECES=his`: only what is on the All-Father's.
 fn show_all(mut commands: Commands, scene: Res<DungeonSceneRes>, session: Res<crate::Session>, who: Query<(&crate::WorldEntity, &Transform)>, mut done: Local<bool>) {
     let Some((_, me)) = who.iter().find(|(we, _)| we.0 == session.player_id).filter(|_| scene.active && !*done) else { return };
     *done = true;
     let mut put = |kind: &str, on: bool, x: f32, z: f32| {
         let at = Vec3::new(me.translation.x.floor() + 0.5 + x, 0.0, me.translation.z.floor() + 0.5 + z);
-        commands.spawn((Contraption::new(kind, kind, on, false), Transform::from_translation(at), Visibility::default()));
+        commands.spawn((Contraption::new(kind, &format!("{kind}{x}"), on, false), Transform::from_translation(at), Visibility::default()));
     };
+    if std::env::var("MELD_PIECES").is_ok_and(|v| v == "his") {
+        for (i, kind) in ["skin", "skin", "skin", "skin", "skin", "skin_plum", "skin_plum", "skin_plum"].into_iter().enumerate() {
+            put(kind, i == 3, i as f32 - 2.0 + if i > 4 { 0.6 } else { 0.0 }, -3.0);
+        }
+        for (i, kind) in SOFT.into_iter().skip(2).enumerate() {
+            put(kind, false, i as f32 * 1.7 - 1.7, 2.6);
+        }
+        return;
+    }
     for (i, kind) in TRAPS.into_iter().chain([""]).enumerate() {
         put(kind, false, i as f32 * 1.6 - 4.8, 1.5);
     }
@@ -484,8 +659,11 @@ fn build(
         });
     }
     let fittings = kit.fittings.clone();
+    let skins: Vec<IVec2> = all.iter().filter(|(_, c, ..)| c.kind.starts_with("skin")).map(|(_, _, tf, _)| cell_of(tf.translation)).collect();
     for (e, c, mut tf, was) in &mut all {
-        if was.is_some_and(|b| b.0 == *c && b.1 == look) {
+        // A skin lies down by itself: see `live`.
+        let same = |b: &Contraption| *b == *c || (moves_by_itself(&c.kind) && Contraption { on: c.on, ..b.clone() } == *c);
+        if was.is_some_and(|b| same(&b.0) && b.1 == look) {
             continue;
         }
         let kind = if c.faint { "" } else { c.kind.as_str() };
@@ -494,11 +672,12 @@ fn build(
         let ready = kit.ready.entry((kind.to_string(), c.on, c.seed, far.map_or(0, |d| (d * 2.0) as u32))).or_insert_with(|| {
             let m = make(kind, c.on, c.seed, far);
             let mut mesh = |s: &Shape| (!s.is_empty()).then(|| shop.meshes.add(s.mesh()));
-            Ready { stone: mesh(&m.stone), fit: mesh(&m.fit), turning: m.turning.as_ref().and_then(|(s, y)| Some((mesh(s)?, *y))) }
+            Ready { stone: mesh(&m.stone), fit: mesh(&m.fit), turning: m.turning.as_ref().and_then(|(s, y)| Some((mesh(s)?, *y))), living: m.living.iter().filter_map(|(s, l)| Some((mesh(s)?, *l))).collect() }
         });
         tf.rotation = match c.kind.as_str() {
-            "door" | "gate" | "mover" => across(&solid, tf.translation),
+            "door" | "gate" | "mover" | "skin" | "skin_plum" => across(tf.translation, |cell| if skins.contains(&cell) { 3 } else { stands(&solid, cell) as u8 }),
             "lever" | "block" | "plate" | "key" | "pedestal" => Quat::IDENTITY,
+            k if SOFT.contains(&k) => Quat::IDENTITY,
             _ => Quat::from_rotation_y(wall.map_or(c.seed as f32 * FRAC_PI_2, |(d, _)| (-d.x as f32).atan2(-d.y as f32))),
         };
         commands.entity(e).despawn_related::<Children>().insert(Built(c.clone(), look)).with_children(|p| {
@@ -511,6 +690,9 @@ fn build(
             if let Some((mesh, y)) = &ready.turning {
                 p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Transform::from_xyz(0.0, *y, 0.0), Turning(*y)));
             }
+            for (mesh, life) in &ready.living {
+                p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Alive { life: *life, phase: if *life == Life::Skin { 0.0 } else { (c.seed % 97) as f32 * 0.37 }, down: f32::from(c.on) }));
+            }
         });
     }
 }
@@ -521,10 +703,15 @@ fn stands(world: &crate::Overworld, cell: IVec2) -> bool {
     world.entities.iter().any(|(id, e)| id.starts_with("dwall-") && (e.x - mid.x).abs() < 0.3 && (e.y - mid.y).abs() < 0.3)
 }
 
-/// Which way something shutting a passage stands: across whichever way has walls beside it.
-fn across(world: &crate::Overworld, at: Vec3) -> Quat {
-    let cell = IVec2::new(at.x.floor() as i32, at.z.floor() as i32);
-    let walls = |way: IVec2| stands(world, cell + way) as u8 + stands(world, cell - way) as u8;
+fn cell_of(at: Vec3) -> IVec2 {
+    IVec2::new(at.x.floor() as i32, at.z.floor() as i32)
+}
+
+/// Which way something shutting a passage stands: across whichever way has walls beside it, or
+/// more of itself, which `beside` counts for more.
+fn across(at: Vec3, beside: impl Fn(IVec2) -> u8) -> Quat {
+    let cell = cell_of(at);
+    let walls = |way: IVec2| beside(cell + way) + beside(cell - way);
     Quat::from_rotation_y(if walls(IVec2::Y) > walls(IVec2::X) { FRAC_PI_2 } else { 0.0 })
 }
 
@@ -536,14 +723,41 @@ fn turn(time: Res<Time>, mut q: Query<(&Turning, &mut Transform)>) {
     }
 }
 
+#[derive(Component)]
+struct Alive {
+    life: Life,
+    phase: f32,
+    down: f32,
+}
+
+/// Kinds that go from one state to the other in view, rather than being built again.
+fn moves_by_itself(kind: &str) -> bool {
+    kind.starts_with("skin") || kind == "drip"
+}
+
+/// How long a skin takes to part, in seconds.
+const PARTING: f32 = 0.45;
+/// How long the one on the ceiling is coming down: `[gathering] drip_fuse_ticks`.
+const FALLING: f32 = 0.8;
+
+fn live(time: Res<Time>, of: Query<&Contraption>, mut parts: Query<(&mut Alive, &ChildOf, &mut Transform)>) {
+    let (t, dt) = (time.elapsed_secs(), time.delta_secs());
+    for (mut a, parent, mut tf) in &mut parts {
+        let open = of.get(parent.parent()).is_ok_and(|c| c.on);
+        let parts = a.life == Life::Skin;
+        a.down = a.down.move_towards(f32::from(open), dt / if parts { PARTING } else { FALLING });
+        *tf = a.life.pose(t + a.phase, if parts { a.down * a.down * (3.0 - 2.0 * a.down) } else { a.down });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn size(m: &Made) -> (Vec3, Vec3, usize) {
-        let shapes = [Some(&m.stone), Some(&m.fit), m.turning.as_ref().map(|t| &t.0)];
+        let shapes = [Some(&m.stone), Some(&m.fit), m.turning.as_ref().map(|t| &t.0)].into_iter().chain(m.living.iter().map(|l| Some(&l.0)));
         let (mut lo, mut hi, mut n) = (Vec3::MAX, Vec3::MIN, 0);
-        for s in shapes.into_iter().flatten().filter(|s| !s.is_empty()) {
+        for s in shapes.flatten().filter(|s| !s.is_empty()) {
             let mesh = s.mesh();
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
             for p in p {
@@ -566,6 +780,59 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn everything_of_his_is_alive_and_keeps_to_its_own_square() {
+        for kind in SOFT {
+            for seed in 0..6 {
+                let m = make(kind, false, seed, None);
+                assert!(!m.living.is_empty(), "{kind} only lies there");
+                let (lo, hi, faces) = size(&m);
+                assert!(faces > 40 && faces < 1_200, "{kind} has {faces} triangles");
+                assert!(lo.min_element() > -0.85 && hi.x.max(hi.z) < 0.85, "{kind} spreads from {lo} to {hi}");
+                assert_eq!(hi.y > 1.0, kind.starts_with("skin"), "{kind} is {} high", hi.y);
+            }
+        }
+    }
+
+    #[test]
+    fn the_one_on_the_ceiling_is_out_of_sight_until_it_lets_go_and_down_when_it_lands() {
+        let at = |down| Life::Fall { from: 5.0 }.pose(1.0, down);
+        assert_eq!(at(0.0).scale.y, 0.0);
+        assert!(at(0.1).translation.y > 4.5 && at(1.0).translation.y < 0.01);
+        assert!(Life::Shade.pose(1.0, 1.0).scale.x > 2.0 * Life::Shade.pose(1.0, 0.0).scale.x);
+        let rate = meld_balance_fuse();
+        assert!((FALLING - rate).abs() < 0.01, "it lands {FALLING}s in here and {rate}s in on the server");
+    }
+
+    /// `[gathering] drip_fuse_ticks`, in seconds.
+    fn meld_balance_fuse() -> f32 {
+        let all = include_str!("../../../../balance/balance.toml");
+        let of = |key: &str| all.lines().find_map(|l| l.strip_prefix(key)?.trim().strip_prefix('=')?.split('#').next()?.trim().parse::<f32>().ok());
+        of("drip_fuse_ticks").unwrap() * of("tick_ms").unwrap() / 1000.0
+    }
+
+    #[test]
+    fn a_parted_skin_can_be_stepped_over_and_a_shut_one_cannot() {
+        let tall = |down| (0..60).map(|i| Life::Skin.pose(i as f32 * 0.2, down).scale.y * 1.68).fold(0.0f32, f32::max);
+        assert!(tall(0.0) > 1.4 && tall(1.0) < 0.15, "{} and {}", tall(0.0), tall(1.0));
+    }
+
+    #[test]
+    fn a_skin_follows_its_own_row_past_a_wall_beside_it() {
+        let beside = |c: IVec2| if c.y == 0 && (0..3).contains(&c.x) { 3 } else { u8::from(c.y == -1) };
+        for x in 0..3 {
+            assert_eq!(across(Vec3::new(x as f32 + 0.5, 0.0, 0.5), beside), Quat::IDENTITY, "square {x}");
+        }
+    }
+
+    #[test]
+    fn a_drop_hangs_falls_and_is_gone_before_the_next() {
+        let at = |k: f32| Life::Drop { from: 2.4, every: 2.0 }.pose(k * 2.0, 0.0);
+        assert!(at(0.4).translation.y > 2.3 && at(0.4).scale.y > 0.7);
+        assert!(at(0.75).translation.y < 2.0);
+        assert_eq!(at(0.97).scale.y, 0.0);
     }
 
     #[test]

@@ -1816,7 +1816,7 @@ a whole run to reach, and `MELD_INVENTORY=1 MELD_MENU=<page>` opens the menu on 
 **`MELD_PURSE=<chits>`** gives a new in-memory account that much money, some of every material,
 both trades and every unlock, so a counter has something to sell and buy.
 **`<MELD_SHOT_CHANNEL>/meld-game-hands`** plays the game for you: put lines such as `press Buy`,
-`key Tab`, `type AB12`, `wait 1`, `shot 3`, `list` and `lint` in that file and they are done in order
+`key Tab`, `hold W 2`, `type AB12`, `wait 1`, `shot 3`, `list` and `lint` in that file and they are done in order
 with the real mouse and keyboard ([`hands.rs`](client/crates/meld-client/src/hands.rs)). Use it on any
 menu you change: a picture shows how a button looks and never that pressing it does nothing.
 
@@ -1969,7 +1969,7 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   chest and the account, so the same account gets the same loot back.
 - **`MELD_DELVE_FLOOR=<grid|d<N>|shop>`** starts a delve on that floor; `:boss` after it starts
   beside its boss, `:trap` beside one of its traps, `:packs` between two packs on its trail,
-  `:stair` just west of its stair down.
+  `:stair` just west of its stair down. `:<x>,<y>` starts on that square.
 - **`MELD_COACH=1`** with `MELD_AUTOPLAY` shows the first delve's lessons and asks at its
   stairs, as for a new player (`delve_coach.rs`). Autoplay alone has neither. Nobody answers
   the stair, so the run stops there.
@@ -1986,7 +1986,7 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   nobody, so putting loot on can be tried.
 - **Traps and puzzle pieces are [`contraptions.rs`](client/crates/meld-client/src/contraptions.rs)**,
   cut from the floor's own stone and joined to the nearest wall. `trap:<kind>:hidden` is one only a
-  Shifter is sent (DG-81): run with a Shifter in `MELD_PARTY` to see it, without one to be hit by it. `MELD_PIECES=1` lays every one of them out round the player.
+  Shifter is sent (DG-81): run with a Shifter in `MELD_PARTY` to see it, without one to be hit by it. `MELD_PIECES=1` lays every one of them out round the player. `MELD_PIECES=his` lays out the All-Father's own (DG-89), which are alive (`Life`).
 - **`MELD_RIGGED=1`** makes every delve trap that can rig its room do it (DG-59);
   `MELD_RIGGED=<room>` makes each of them that room. `MELD_ROOM=<room>` with
   `MELD_ARENA=<theme>` holds the battle mockup in it, striking every three seconds;
@@ -2501,6 +2501,14 @@ run can go on down The Still Point: Termina, Nestiph, Slake, Ometus, with a way 
 `bosses::MAJOR` is the order, `Trigger::BossBeaten { boss }` is how anything asks who beat which,
 and `ending.rs` is what the client shows. Tune those floors by playing them (`delve_sim`), since a
 party gets there hurt and at whatever level ten floors left it.
+
+**THE ALL-FATHER IS A SECRET, AND NOTHING MAY GIVE HIM AWAY** (`DG-87`, CANON D29). The way down to
+him is a crack one small slime opens if it is followed, on one of the Underfold's floors 7 to 9. The
+server says nothing of the crack until then, and what he leaves is hidden from every list
+(`Unlock::is_secret`). His shapes are a `Form` (`forms.rs`, `form:` on the wire), drawn from PixelLab
+art that `client/scripts/pour_allfather.py` fits to the game and pours out of his heap.
+`MELD_WORDS=allfather[2]+giant|beast|heads` shows them, and `MELD_DELVE_FLOOR=stray|aside` goes there
+(with `MELD_FOLLOW=1` autoplay follows the slime down).
 
 **A WIND-UP CAN BE STOPPED, AND A CREATURE ABOUT TO ACT CAN BE SENT BACK** (`DG-67`,
 `combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1

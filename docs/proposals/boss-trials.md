@@ -83,6 +83,8 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **nestiph**, Injured | `Wake`: a friend's blow on the hero the spores took | Acts | yes | She heals 8% |
 | **slake** | `Feed`: one blow a hero and no more, with a guard, then leave him be | Channel | yes | Too few: 18% to all. Too many: he heals |
 | **slake**, Injured | `Marked`: the named hero Defends | Acts | yes | 30% to that hero, 10% if guarding |
+| **allfather** | `Homeward`: cut down the three that crawl home before they get there | Acts | | Each one home heals him 2% and teaches him |
+| **allfather**, Injured | `Homecoming`: the same for six at once | Channel | | as above |
 | **ometus** | `Echo`: no hero does the same thing twice running | Acts | | 12% to all for each time one did, to 35% |
 | **ometus**, Injured | `Signals`, `Pods` and `Feed` in turn, in four fifths of the time | mixed | yes | as theirs |
 
@@ -130,6 +132,20 @@ never all down. A party smaller than three gets longer.
 **Slake** wants exactly one blow a hero, and never fewer than two. Then he has to be left alone for
 seven seconds, and everyone who takes a turn while the table is laid must have guarded in one of
 them. That last rule is what auto-battle cannot do by luck.
+
+**The All-Father's slimes** (DG-87) roll off him, hit as they go, and crawl back. The first is home after
+`homeward_first_ticks` and the rest one by one. One that gets there heals him and **teaches** him: whatever
+kind of blow last struck it, he takes `taught_mult` of from then on, down to `taught_floor`. So half-killing
+one is worse than leaving it, and a party that mixes its blows loses less.
+
+**He takes another shape** (`[forms]`, `abilities::Form`) each time a wave is over, never one twice until he
+has worn all three, and drops whatever he was winding up:
+
+| Shape | Fights | Weak to | Shrugs off |
+|---|---|---|---|
+| Giant | slowly, one hero at a time and very hard | Blunt | Pierce |
+| Beast | quickly, after whoever is weakest | Pierce | Slash |
+| Many-headed | everybody at once | Slash | Blunt |
 
 **Ometus's moment** reads each hero against their own last turn: a second attack running, a second
 guard, a second use of the same skill all count against them. After a hero's first turn, one of any two must
@@ -214,6 +230,7 @@ No new messages. Tokens ride `statuses`:
   | Nestiph's spores | Out of focus, with spores falling | |
   | Slake's table | Drapes down both sides, drawn in as he waits | |
   | Slake's chair | Dark but for the one it is for | |
+  | The All-Father's slimes | Dim and green while they are out; violet and closing in when he calls them all | They close over it |
   | Ometus's moment | Nearly grey, and doubled by a moment ago | |
 
   - It changes the scene and never the state of the fight. It is drawn after the solid things and

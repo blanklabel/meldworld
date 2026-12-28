@@ -11,6 +11,10 @@ from make_delve_tiles import GOLD, HAZARD, LAVA, RUST, Wave, at, cracks, fill
 from make_town_tiles import BLOOD, BRASS, IRON, MOSS, N, OUT, SPORE, TEAL, WOOD, Pic, save
 
 SIDE = 8 * N
+FLESH = [(24, 46, 62), (42, 82, 98), (72, 128, 138), (118, 178, 178), (188, 230, 220)]
+PLUM = [(44, 22, 62), (80, 40, 104), (126, 70, 150), (176, 114, 196), (228, 180, 238)]
+CHERRY = [(92, 18, 40), (156, 36, 56), (214, 70, 76), (248, 126, 112), (255, 206, 180)]
+AZURE = [(20, 38, 104), (34, 70, 166), (62, 118, 222), (118, 178, 250), (206, 234, 255)]
 
 
 def iron(p):
@@ -137,8 +141,72 @@ def ember(p):
     fill(p, LAVA, lambda x, y: 2.4 + 1.5 * w(x, y), 0.15, lit=True)
 
 
+def flesh(ramp):
+    """Slime stretched thin: soft light and shade, a few runs down it, and bubbles held in it."""
+    def draw(p):
+        w, runs = Wave(p.r, most=2), Wave(p.r, most=2)
+        for y in range(N):
+            for x in range(N):
+                k = 2.1 + 0.7 * w(x, y) + (0.7 if abs(runs(x, y // 6)) < 0.07 else 0)
+                p.dot(x, y, at(ramp, k, 2), at(ramp, k * 0.4, 2))
+        for _ in range(5):
+            x, y, r = p.r.randrange(N), p.r.randrange(N), p.r.choice([2.3, 2.9, 3.6])
+            for dy in range(-5, 6):
+                for dx in range(-5, 6):
+                    d = math.hypot(dx, dy)
+                    if d <= r:
+                        k = 3.8 if math.hypot(dx + r * 0.4, dy + r * 0.4) < r * 0.4 else 1.3 if d > r - 1 else 2.8
+                        p.dot((x + dx) % N, (y + dy) % N, at(ramp, k), at(ramp, k * 0.6))
+    return draw
+
+
+def broth(ramp):
+    """What a pool is filled with."""
+    def draw(p):
+        w = Wave(p.r, most=2)
+        fill(p, ramp, lambda x, y: 2.1 + 1.2 * w(x, y), 0.06, lit=True)
+        for _ in range(7):
+            x, y, r = p.r.randrange(3, N - 3), p.r.randrange(3, N - 3), p.r.choice([1.5, 2.0])
+            for a in range(20):
+                q = a / 20 * math.tau
+                p.glow(x + math.cos(q) * r, y + math.sin(q) * r, ramp[4 if math.sin(q) < 0 else 1])
+    return draw
+
+
+def splat(p):
+    """A puddle, run out where it could."""
+    arms = [(p.r.uniform(0, math.tau), p.r.uniform(1.5, 4.5), p.r.randint(3, 6)) for _ in range(5)]
+    for y in range(N):
+        for x in range(N):
+            dx, dy = x - 15.5, y - 15.5
+            a, d = math.atan2(dy, dx), math.hypot(dx, dy)
+            far = 9.5 + sum(k * max(0, math.cos(a - b)) ** (n * 3) for b, k, n in arms)
+            if d < far:
+                p.dot(x, y, at(FLESH, 0.9 if d > far - 1.4 else 3.4 if dx + dy < -9 and d > far - 4 else 2.2 + 0.3 * math.sin(d)))
+
+
+def shade(p):
+    """The shadow of something overhead."""
+    for y in range(N):
+        for x in range(N):
+            d = math.hypot(x - 15.5, y - 15.5)
+            if d < 11 or (d < 15 and (x + y) % 2 == 0):
+                p.dot(x, y, (14, 14, 24) if d < 9 else (24, 26, 38))
+
+
+def gullet(p):
+    """Down, and round."""
+    for y in range(N):
+        for x in range(N):
+            dx, dy = x - 15.5, y - 15.5
+            d, a = math.hypot(dx, dy), math.atan2(dy, dx)
+            if d < 15.8:
+                fold = math.sin(a * 5 + d * 0.55)
+                p.dot(x, y, (8, 12, 20) if d < 5 else at(FLESH, max(0.0, (d - 5) * 0.16 + 0.55 * fold)))
+
+
 MATERIALS = [iron, rusty, brass, wood, acid, dark, gold, vine]
-PICTURES = [rune, emblem, scuffs, leaves, arrow, ember]
+PICTURES = [rune, emblem, scuffs, leaves, arrow, ember, flesh(FLESH), flesh(PLUM), broth(CHERRY), broth(AZURE), broth(PLUM), splat, shade, gullet]
 
 
 def main():
@@ -150,8 +218,8 @@ def main():
             draw(p)
             for y in range(N):
                 for x in range(N):
-                    px[row * N + y][i * N + x] = p.px[y][x]
-                    lit[row * N + y][i * N + x] = p.lit[y][x]
+                    down, along = (row + i // 8) * N + y, i % 8 * N + x
+                    px[down][along], lit[down][along] = p.px[y][x], p.lit[y][x]
     save(OUT / "contraptions.png", px, 0)
     save(OUT / "contraptions_glow.png", lit, 255)
 

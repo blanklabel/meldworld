@@ -28,7 +28,7 @@ pub use model::{
     RefKind, StairDir, Tile,
 };
 pub use parse::{parse_condition, parse_str};
-pub use draw::{draw, join, possible_depths, DrawRules};
+pub use draw::{draw, join, join_aside, possible_depths, steps, DrawRules, CRACK, STRAY};
 pub use validate::{check_time_limits, fastest_walk, validate};
 
 /// The reference dungeon (also a build-time fixture). Embedded so tests — and
@@ -586,7 +586,7 @@ grid = """
 """
 "#;
         let d = parse_str(src).unwrap();
-        assert_eq!(d.objects.get("S1"), Some(&ObjectKind::Spawn { count: 3 }));
+        assert_eq!(d.objects.get("S1"), Some(&ObjectKind::Spawn { count: 3, cast: None }));
         assert!(validate(&d).is_empty(), "{:?}", validate(&d));
         // A spawn costs no BODIES — it is a fight, not a plate someone has to stand on.
         assert_eq!(d.bodies_required(), 1);
