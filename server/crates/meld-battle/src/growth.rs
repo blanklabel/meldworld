@@ -185,12 +185,12 @@ impl Battle {
         }
     }
 
-    /// The Taken's wind-up, landing on `aim`.
+    /// The Taken's wind-up, landing on `aim`. A guard keeps them out.
     pub(super) fn spread_spores(&mut self, i: usize, aim: Option<usize>, res: &mut Resolution) {
         if !self.fighters[i].spreads || !self.fighters[i].alive {
             return;
         }
-        if let Some(t) = aim.filter(|&t| self.there_at(t, self.tick_count)) {
+        if let Some(t) = aim.filter(|&t| self.there_at(t, self.tick_count) && !self.guarded(t)) {
             res.effects.extend(self.breathe_on(t));
         }
     }

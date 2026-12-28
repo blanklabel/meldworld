@@ -230,21 +230,30 @@ pub(crate) fn mock_battle_setup(
         c.statuses.retain(|s| !s.starts_with("class:"));
         c.statuses.push(format!("class:{class}"));
     }
-    if let Some(left) = crate::flags::windup_flag() {
+    if let Some((kind, left)) = crate::flags::windup_flag() {
         roster.cut_off = (0.75, 0.5);
         roster.ability_knocks.insert("power_strike".into(), 0.35);
-        for (id, gauge, tokens) in [("grendel", 0.0, "winding:45"), ("wight", 0.86, "level:4")] {
+        let (broken, tell) = match kind.as_str() {
+            "plates" => ("winding:50", "tell:plates:2:4"),
+            "eye" => ("winding:0", "tell:eye"),
+            "swell" => ("winding:0", "tell:swell"),
+            _ => ("winding:0", "tell:jaws"),
+        };
+        for (id, gauge, tokens) in [("grendel", 0.0, vec![broken, tell]), ("wight", 0.86, vec!["level:4"])] {
             if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == id) {
                 (c.gauge, c.hp) = (gauge, c.max_hp / 2);
-                c.statuses = vec![tokens.into()];
+                c.statuses = tokens.into_iter().map(String::from).collect();
             }
         }
         battle.windups = vec![crate::turn_preview::WindupView {
             who: "grendel".into(),
-            target: Some("h2".into()),
+            target: (!matches!(kind.as_str(), "all" | "swell")).then(|| "h2".into()),
             left,
             total: 3.0,
         }];
+        if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == "h2" && kind == "guarded") {
+            c.statuses.push("braced".into());
+        }
     }
     // Seed status effects so the floating status-icon layer (buffs + DoT debuffs,
     // cycling when multiple) can be screenshotted: h1 shielded+regenerating, h3
@@ -1338,7 +1347,7 @@ pub(crate) fn mock_aim(
     // Only a picker that actually OPENED counts as spent: `begin_order` queues outright when
     // exactly one target is legal, and retrying then would re-queue every frame forever.
     if menu.level == MenuLevel::Target {
-        menu.cursor = usize::from(crate::flags::windup_flag().is_some() && aim == "attack");
+        menu.cursor = usize::from(crate::flags::windup_flag().is_some_and(|(kind, _)| kind != "swell") && aim == "attack");
         *done = true;
     }
 }

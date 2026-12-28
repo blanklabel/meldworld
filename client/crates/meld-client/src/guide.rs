@@ -1,6 +1,8 @@
 //! Tansy, who talks a new player through the first delve: the face its lessons are said with,
 //! and the ones that stop a fight until they are answered (`DG-104`, `DG-111`, `DG-120`).
 
+use crate::turn_preview::WindupView;
+use meld_proto::abilities::{Tell, Told};
 use super::*;
 
 use crate::battle::{packs_round, results_showing};
@@ -41,8 +43,8 @@ pub(crate) fn speak(p: &mut ChildSpawnerCommands, wa: Option<&WorldAssets>, line
 /// What a fight stops for until the player answers it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Stop {
-    /// A creature is winding up at one of theirs: any order answers it.
-    Windup,
+    /// A creature is winding up: any order answers it.
+    Windup(Tell),
     /// Somebody is badly hurt: only drinking answers it.
     Drink,
     /// The creatures came up behind the party, or the party behind them: any order answers it.
@@ -68,7 +70,7 @@ impl FightLesson {
         match self.stop {
             None => true,
             Some(Stop::Drink) => mends(kind),
-            Some(Stop::Windup | Stop::Ambushed | Stop::Surprised | Stop::Surrounded) => self.age >= LOOK_SECS,
+            Some(Stop::Windup(_) | Stop::Ambushed | Stop::Surprised | Stop::Surrounded) => self.age >= LOOK_SECS,
         }
     }
 
@@ -90,21 +92,44 @@ fn mends(kind: QueuedKind) -> bool {
     matches!(kind, QueuedKind::Item(k) if matches!(item_effect(k), Some(Heal | FullHeal)))
 }
 
-/// What `hero`, whose turn it is, should be told about a blow in the air at one of ours.
-fn about_the_windup(battle: &BattleData, hero: &str) -> Option<String> {
-    battle.windups.iter().filter(|w| w.left > TOO_LATE).find_map(|w| {
-        let target = w.target.as_ref().filter(|t| battle.your_ids.contains(t) && battle.alive(t))?;
+/// What `hero`, whose turn it is, should be told about a wind-up of this kind, if one is in the
+/// air that the hero can answer.
+fn about_the_windup(battle: &BattleData, hero: &str, tell: Tell) -> Option<String> {
+    let of_that_kind = |w: &&WindupView| {
+        let told = battle.view(&w.who).and_then(|c| Told::read(&c.statuses));
+        w.left > TOO_LATE && told.is_some_and(|t| t.tell == tell)
+    };
+    battle.windups.iter().filter(of_that_kind).find_map(|w| {
         let foe = battle.view(&w.who)?;
         let boss = foe.statuses.iter().any(|s| s.starts_with("boss:"));
-        let can_stop = !boss && !crate::turn_preview::steady(foe);
-        let (them, whose) = (battle.hero_label(target), target == hero);
-        let see = format!("Look out! The {} is winding up its big blow at {them}. See the crack run across the floor?", foe.name);
-        let brace = "Defend [D] and it lands for half.";
-        Some(match (can_stop, whose) {
-            (true, true) => format!("{see} Hit it hard enough before that arrives and it loses the blow. If you can't, {brace}"),
-            (true, false) => format!("{see} Hit it hard enough before that arrives and it loses the blow."),
-            (false, true) => format!("{see} This one can't be stopped. {brace}"),
-            (false, false) => return None,
+        let name = &foe.name;
+        Some(match tell {
+            Tell::Jaws => {
+                if w.target.as_ref().is_some_and(|t| t != hero) {
+                    return None;
+                }
+                let feet = match w.target {
+                    Some(_) => format!("{}'s", battle.hero_label(hero)),
+                    None => "everybody's".into(),
+                };
+                let then = if boss { "it does half as much." } else { "it barely hurts, and the creature is left wide open." };
+                format!(
+                    "Look out! See the teeth closing round {feet} feet? The {name} is about to bite down, and \
+                     hitting it won't stop that. Defend [D], and {then}"
+                )
+            }
+            Tell::Plates => format!(
+                "Look out! See the stone plates round the {name}'s feet? Every hit knocks one off, big or small, and \
+                 its blow gets weaker with each. Break them all in time and there is no blow. Everybody hit it!"
+            ),
+            Tell::Eye => format!(
+                "Look out! See the eye opening in front of the {name}? A critical hit shuts it and stops the blow. \
+                 The wider it opens, the likelier your hits are to be critical, so don't give up on it."
+            ),
+            Tell::Swell => format!(
+                "Careful! The {name} is swelling up. Don't touch it: it bursts on whoever hits it. Hit something \
+                 else, Defend or mend somebody, and it goes flat by itself and is left wide open."
+            ),
         })
     })
 }
@@ -171,16 +196,19 @@ fn due(battle: &BattleData, bag: &RunBackpack, knows: impl Fn(Lesson) -> bool) -
         let slot = battle.your_ids.iter().position(|id| id == h);
         slot.is_some_and(|s| bag.pouch(s).iter().any(|(kind, n)| kind == SALVE && *n > 0))
     };
-    let warn = |h: &str| !knows(Lesson::Windup) && about_the_windup(battle, h).is_some();
+    let warn = |h: &str| {
+        let mut new = Tell::ALL.into_iter().filter(|t| !knows(Stop::Windup(*t).lesson()));
+        new.find(|t| about_the_windup(battle, h, *t).is_some())
+    };
     let drink = |h: &str| !knows(Lesson::Heal) && has_one(h) && badly_hurt(battle).is_some();
     let jump = the_jump(battle).filter(|s| !knows(s.lesson()));
     let round = Some(Stop::Surrounded).filter(|s| !knows(s.lesson()) && is_surrounded(battle));
     let any = jump.or(round);
-    let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| any.is_some() || warn(h) || drink(h));
-    let stop = battle.active.as_deref().and_then(|h| match () {
-        _ if warn(h) => Some(Stop::Windup),
-        _ if drink(h) => Some(Stop::Drink),
-        _ => any,
+    let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| any.is_some() || warn(h).is_some() || drink(h));
+    let stop = battle.active.as_deref().and_then(|h| match warn(h) {
+        Some(tell) => Some(Stop::Windup(tell)),
+        None if drink(h) => Some(Stop::Drink),
+        None => any,
     });
     (owed, stop)
 }
@@ -240,7 +268,10 @@ pub(crate) fn teach_in_the_fight(
 impl Stop {
     fn lesson(self) -> Lesson {
         match self {
-            Stop::Windup => Lesson::Windup,
+            Stop::Windup(Tell::Jaws) => Lesson::Jaws,
+            Stop::Windup(Tell::Plates) => Lesson::Plates,
+            Stop::Windup(Tell::Eye) => Lesson::Eye,
+            Stop::Windup(Tell::Swell) => Lesson::Swell,
             Stop::Drink => Lesson::Heal,
             Stop::Ambushed => Lesson::Ambush,
             Stop::Surprised => Lesson::Surprise,
@@ -292,7 +323,7 @@ pub(crate) fn fight_lesson_card(
     mut shown: Local<Option<String>>,
 ) {
     let line = battle.active.as_deref().and_then(|hero| match run.lesson.stop? {
-        Stop::Windup => about_the_windup(&battle, hero),
+        Stop::Windup(tell) => about_the_windup(&battle, hero, tell),
         Stop::Drink => about_the_salve(&battle, hero),
         Stop::Ambushed => Some(AMBUSHED.into()),
         Stop::Surprised => Some(SURPRISED.into()),
@@ -327,7 +358,6 @@ pub(crate) fn fight_lesson_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::turn_preview::WindupView;
 
     fn body(id: &str, name: &str, hp: i32, statuses: &[&str]) -> CombatantView {
         CombatantView {
@@ -388,31 +418,46 @@ mod tests {
 
     #[test]
     fn a_wind_up_is_said_first_and_says_only_what_would_work() {
-        let knows_none = |_: Lesson| false;
-        let at_me = fight(40, &[], Some("h1"));
-        assert_eq!(due(&at_me, &salves(0), knows_none), (true, Some(Stop::Windup)));
-        let said = about_the_windup(&at_me, "h1").unwrap();
-        assert!(said.contains("Thornback Boar") && said.contains("Ada") && said.contains("Hit it") && said.contains("Defend"), "{said}");
-        let said = about_the_windup(&fight(100, &[], Some("h2")), "h1").unwrap();
-        assert!(said.contains("Hit it") && !said.contains("Defend"), "bracing guards nobody else: {said}");
-        for steady in ["boss:briarlord", "gauge_guard"] {
-            let said = about_the_windup(&fight(100, &[steady], Some("h1")), "h1").unwrap();
-            assert!(said.contains("can't be stopped") && said.contains("Defend") && !said.contains("Hit it"), "{said}");
-            assert_eq!(about_the_windup(&fight(100, &[steady], Some("h2")), "h1"), None, "nothing this hero can do");
+        let jaws = Stop::Windup(Tell::Jaws);
+        let at_me = fight(40, &["tell:jaws"], Some("h1"));
+        assert_eq!(due(&at_me, &salves(0), |_| false), (true, Some(jaws)));
+        let said = about_the_windup(&at_me, "h1", Tell::Jaws).unwrap();
+        assert!(said.contains("Thornback Boar") && said.contains("Ada") && said.contains("Defend"), "{said}");
+        let at_another = fight(100, &["tell:jaws"], Some("h2"));
+        assert_eq!(due(&at_another, &salves(0), |_| false), (true, None), "said when that hero can guard");
+        let mut at_all = fight(100, &["boss:briarlord", "tell:jaws"], Some("h1"));
+        at_all.windups[0].target = None;
+        let boss = about_the_windup(&at_all, "h1", Tell::Jaws).unwrap();
+        assert!(boss.contains("everybody") && boss.contains("half") && !boss.contains("wide open"), "{boss}");
+        assert_eq!(due(&fight(100, &["winding:0"], Some("h1")), &salves(0), |_| false), (false, None));
+    }
+
+    #[test]
+    fn each_kind_of_wind_up_is_explained_once_to_whoever_is_up() {
+        for (token, tell, says) in [
+            ("tell:plates:4:4", Tell::Plates, "Every hit"),
+            ("tell:eye", Tell::Eye, "critical"),
+            ("tell:swell", Tell::Swell, "Don't touch"),
+        ] {
+            let up = fight(100, &[token], Some("h2"));
+            let stop = Stop::Windup(tell);
+            assert_eq!(due(&up, &salves(0), |l| l == Lesson::Jaws), (true, Some(stop)));
+            assert_eq!(due(&up, &salves(0), |l| l == stop.lesson()), (false, None), "said once");
+            let said = about_the_windup(&up, "h1", tell).unwrap();
+            assert!(said.contains(says), "{said}");
         }
-        assert_eq!(about_the_windup(&fight(100, &[], Some("somebody_else")), "h1"), None);
     }
 
     #[test]
     fn whoever_got_the_jump_is_explained_once_and_after_what_cannot_wait() {
-        let opened = |how: &str, hp, at| BattleData { opening: how.into(), ..fight(hp, &[], at) };
+        let opened = |how: &str, hp, at| BattleData { opening: how.into(), ..fight(hp, &["tell:jaws"], at) };
         for (how, stop, lesson) in [
             ("ambush", Stop::Ambushed, Lesson::Ambush),
             ("surprise", Stop::Surprised, Lesson::Surprise),
         ] {
             assert_eq!(due(&opened(how, 100, None), &salves(0), |_| false), (true, Some(stop)));
             assert_eq!(due(&opened(how, 100, None), &salves(0), |l| l == lesson), (false, None), "said once");
-            assert_eq!(due(&opened(how, 100, Some("h1")), &salves(0), |_| false).1, Some(Stop::Windup));
+            assert_eq!(due(&opened(how, 100, Some("h1")), &salves(0), |_| false).1, Some(Stop::Windup(Tell::Jaws)));
             assert_eq!(due(&opened(how, 40, None), &salves(0), |_| false).1, Some(Stop::Drink));
             let mut said = FightLesson { stop: Some(stop), age: LOOK_SECS, ..default() };
             assert!(said.lets(QueuedKind::Attack));
@@ -424,12 +469,12 @@ mod tests {
 
     #[test]
     fn a_key_already_going_down_does_not_answer_a_wind_up_unread() {
-        let mut lesson = FightLesson { stop: Some(Stop::Windup), ..default() };
+        let mut lesson = FightLesson { stop: Some(Stop::Windup(Tell::Jaws)), ..default() };
         assert!(!lesson.lets(QueuedKind::Attack));
         lesson.age = LOOK_SECS;
         assert!(lesson.lets(QueuedKind::Attack) && lesson.lets(QueuedKind::Defend));
         lesson.ordered(QueuedKind::Defend);
-        assert_eq!(lesson.answered, [Stop::Windup]);
+        assert_eq!(lesson.answered, [Stop::Windup(Tell::Jaws)]);
     }
 
     #[test]

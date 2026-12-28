@@ -53,14 +53,17 @@ pub(crate) enum Lesson {
     Defeat,
     LastStand,
     /// Said in a fight, which stops for it (`guide`). Never a caption either.
-    Windup,
+    Jaws,
+    Plates,
+    Eye,
+    Swell,
     Ambush,
     Surprise,
     Surrounded,
 }
 
 impl Lesson {
-    const ALL: [Lesson; 22] = [
+    const ALL: [Lesson; 25] = [
         Lesson::Heal,
         Lesson::Wound,
         Lesson::Boss,
@@ -79,7 +82,10 @@ impl Lesson {
         Lesson::Homecoming,
         Lesson::Defeat,
         Lesson::LastStand,
-        Lesson::Windup,
+        Lesson::Jaws,
+        Lesson::Plates,
+        Lesson::Eye,
+        Lesson::Swell,
         Lesson::Ambush,
         Lesson::Surprise,
         Lesson::Surrounded,
@@ -106,7 +112,10 @@ impl Lesson {
             Lesson::Homecoming => "homecoming",
             Lesson::Defeat => "defeat",
             Lesson::LastStand => "last_stand",
-            Lesson::Windup => "windup",
+            Lesson::Jaws => "jaws",
+            Lesson::Plates => "plates",
+            Lesson::Eye => "eye",
+            Lesson::Swell => "swell",
             Lesson::Ambush => "ambush",
             Lesson::Surprise => "surprise",
             Lesson::Surrounded => "surrounded",
@@ -223,7 +232,8 @@ impl Sight {
             Lesson::GoalLevel => self.goal.as_ref().is_some_and(|g| g.reach_level.is_some()),
             Lesson::Walk => true,
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => false,
-            Lesson::Windup | Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded => false,
+            Lesson::Jaws | Lesson::Plates | Lesson::Eye | Lesson::Swell => false,
+            Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded => false,
         }
     }
 
@@ -292,7 +302,8 @@ impl Sight {
                 )
             }
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => String::new(),
-            Lesson::Windup | Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded => String::new(),
+            Lesson::Jaws | Lesson::Plates | Lesson::Eye | Lesson::Swell => String::new(),
+            Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded => String::new(),
         }
     }
 }

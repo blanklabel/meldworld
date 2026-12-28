@@ -257,12 +257,19 @@ A surrounded fighter wears `surrounded` in `statuses`. On screen, a back-row fig
 
 ## Wind-ups and cutting in (DG-67)
 
-1. Every ordinary creature knows one heavy single-target blow from level 1, and always winds it up. A wind-up lasts at least `windup_ticks_min` (3 s) whatever the ability says, names its target when it starts, and hits that target. If they fall or leave the field first it turns on somebody else, and names them while they can still answer it. Whoever joins or starts watching mid-fight is told of every blow in the air. While it is in the air the creature's gauge does not fill.
-2. A wind-up is **stopped** by a skill that knocks a turn back, by a critical hit, or by damage adding up to `windup_break_fraction` of the creature's max HP while it is in the air. Only a knock stops a boss. The blow is lost with its cooldown spent, the creature starts from an empty gauge, and it is staggered until it acts. It earns no rebuke.
-3. A stopped creature has the same guard as a knocked one (`gauge_guard_turns`), so its next wind-up cannot be stopped.
-4. A guarding hero takes `defend_damage_reduction` off abilities as well as basic attacks. The first delve's guide tells new players so ([dungeons.md](dungeons.md), `DG-104`).
+1. Every ordinary creature knows one heavy blow from level 1, and always winds it up. A wind-up lasts at least `windup_ticks_min` (3 s), whatever the ability says. While it is in the air the creature's gauge does not fill. If it is for one hero it names them when it starts and hits them; if they fall or leave the field first it turns on somebody else, and names them while they can still answer it. Whoever joins or starts watching mid-fight is told of every blow in the air. An ordinary creature's hits `[windups] hits` times as hard as its ability says.
+2. **What answers it depends on the creature** (`DG-123`, `abilities::heavy_windup`), and each kind is drawn its own way on the floor. All the numbers are in `[windups]`.
+   - **Jaws** close round the feet of the hero they are for. No blow stops them. A guard leaves `jaws_guarded` of what a guard already lets through, and the creature is staggered. They land `jaws_notice_ticks` after that hero's next turn comes up, so there is always a turn to guard in. If that would take longer than `jaws_ticks_max`, they go for whoever acts soonest instead.
+   - **Plates** stand round the creature. Every hero's turn that hits it breaks one, however hard or often it lands, and each takes an equal share off the blow. With all `plates` gone the blow is stopped.
+   - **An eye** opens in front of the creature. Any critical hit on it stops the blow, and nothing else a hero lands does. Hits on it are more likely to be critical, by `eye_crit_first` as it opens and up to `eye_crit_last` as it strikes.
+   - **Swollen** creatures want leaving alone. The first hero to strike one is hit by the blow `swell_bursts_ticks` later. If nobody has by `swell_ticks`, it goes flat: the turn is lost and it is staggered. What a Psyker already holds on it does not burst it.
+   - A skill that knocks a turn back stops any of them.
+   - A blow with several heroes in mind and no kind of its own has plates.
+3. **Stopped** means the blow is lost with its cooldown spent, the creature starts from an empty gauge, and it is staggered until it acts. It earns no rebuke. It then has the same guard as a knocked one (`gauge_guard_turns`): its next wind-up cannot be stopped, so that one is told as jaws whatever it would have been. A swell stays a swell.
+   **A boss's** wind-ups are told as jaws too. Only a knock stops one, and a guard takes its ordinary `defend_damage_reduction` off and no more.
+4. A guarding hero takes `defend_damage_reduction` off abilities as well as basic attacks. The first delve's guide tells new players what answers each kind ([dungeons.md](dungeons.md), `DG-104`).
 5. A hero's blow on a creature at or past `cut_off_from` of its gauge, whose turn has not arrived, takes `cut_off_gauge_loss` off it. This happens once per turn of that creature's own. Creatures cannot do it to heroes, and nobody can do it to a boss: a party would do better swinging than answering its trial.
-6. On the wire: `winding:<pct>` while winding up, where the number is how close its damage is to stopping it; `gauge_guard` while it cannot be stopped; `cut_off` once it has been held back this turn. A blow that did either carries the effect status `interrupted` or `cut_off`.
+6. On the wire: `winding:<pct>` while winding up, where the number is how much of it is broken; `tell:jaws`, `tell:plates:<left>:<of>`, `tell:eye` or `tell:swell` beside it, unless nothing answers it; `gauge_guard` while it cannot be stopped; `cut_off` once it has been held back this turn. A blow that did either carries the effect status `interrupted` or `cut_off`. A swollen creature that is struck sends a second `battle.telegraph_started`, with who it will burst on.
 
 ---
 
