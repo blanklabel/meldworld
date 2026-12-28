@@ -769,14 +769,13 @@ impl Town {
         };
         let across = r.ceil().max(1.0);
         let on = |k: usize, s: f32, y: f32| ring(y, k).lerp(ring(y, k + 1), s);
-        // Each side is broken into slanting planes, and light catches the breaks.
         let rows = (r * 1.3).ceil() as u32;
         for k in 0..6 {
             let side = seed + k as u32 * 97;
             let plane = 0.62 + 0.5 * roll(side, 1);
             let slant = (roll(side, 2) - 0.5).signum() * (0.5 + roll(side, 3)) * r;
             let at = |s: f32, y: f32| (y + slant * (s - 0.5)).clamp(-SKIRT, body);
-            let (mut y, mut row) = (-SKIRT - slant.abs(), 0);
+            let (mut y, mut row) = (-SKIRT - slant.abs() * 0.5, 0);
             while y < body + slant.abs() * 0.5 {
                 let up = y + if y < SEEN { 1.0 } else { 6.0 };
                 let cut = plane * (0.70 + 0.62 * roll(side + row / rows * 13, 4));

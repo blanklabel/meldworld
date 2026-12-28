@@ -562,6 +562,7 @@ pub(crate) fn pump_net(
                 if !spectating && !walked_in {
                     opening_card.raise(&opening);
                 }
+                battle.opening = opening;
                 reset_menu(&mut menu);
                 let over_results = crate::overlays::a_new_fight_begins(report, &mut announce.levelup);
                 if *state.get() != Screen::Battle || over_results {

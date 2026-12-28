@@ -2149,6 +2149,8 @@ struct PathTrail;
 #[derive(Resource, Default)]
 struct BattleData {
     battle_id: String,
+    /// Who got the jump: "ambush", "surprise", or "rolled" for neither.
+    opening: String,
     /// Combatant ids this player controls, in party order (Hero 1..N).
     your_ids: Vec<String>,
     /// The heroes of the player whose run is being watched: they stand and read as ours do,
