@@ -23,8 +23,8 @@ async fn the_underfold_stays_open_for_those_who_had_it_and_only_for_them() {
             let (db, keys) = (db.clone(), keys.iter().map(|k| k.to_string()).collect::<Vec<_>>());
             async move { db.grant_unlocks(who, &keys).await.unwrap() }
         };
-        let had_it = db.register("had_it", "correct-horse-battery").await.unwrap().player_id;
-        let half_way = db.register("half_way", "correct-horse-battery").await.unwrap().player_id;
+        let had_it = db.register("had_it", &Uuid::new_v4().to_string()).await.unwrap().player_id;
+        let half_way = db.register("half_way", &Uuid::new_v4().to_string()).await.unwrap().player_id;
         grant(had_it, &["party_slot_2", "class_hunter"]).await;
         grant(half_way, &["party_slot_2"]).await;
 
