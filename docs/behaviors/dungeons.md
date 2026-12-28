@@ -201,9 +201,9 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 
 | Party | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Ungeared, learning the bosses' moves (150 runs) | 100 | 82 | 50 | 31 | 11 | 5 | 2 | 2 | 0 | 0 |
-| Ungeared, ignoring them (90 runs) | 100 | 50 | 25 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Geared by ten runs, answering them (84 runs) | 100 | 96 | 88 | 86 | 73 | 60 | 54 | 48 | 39 | 36 |
+| Ungeared, learning the bosses' moves (150 runs) | 100 | 75 | 49 | 32 | 13 | 7 | 5 | 4 | 3 | 3 |
+| Ungeared, ignoring them (90 runs) | 100 | 62 | 39 | 4 | 4 | 2 | 2 | 2 | 1 | 0 |
+| Geared by ten runs, answering them (60 runs) | 100 | 100 | 98 | 98 | 85 | 82 | 82 | 82 | 62 | 50 |
 
 **How long a fight is meant to be** (DG-93). About half a minute for a typical pack on the second and third floors, for a full party with nothing on. `health_percent` shortens the packs' fights on the second to sixth floors and `attack_percent` was raised about 15% with it, so a run is no easier. A smaller party still takes longer, because it meets the same pack. The second floor, ungeared, 24 simulated runs each way:
 
@@ -215,7 +215,9 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 | Explorer and Hunter | 62 s | 44 s | 3 | 4 |
 | Explorer alone | 68 s | 46 s | 0 | 0 |
 
-The party matters, and is meant to: geared, the two with a Phoenix Guard finished 53% and 57% of their runs, and the one without none of 28.
+Measured for DG-99, which made the packs of floors five to eight hit 8% harder and those of nine and ten 11%, after a healer's revive began to work (QA-1) and the early fights got shorter (DG-93).
+
+The party matters, and is meant to, but the gap is wide: geared, Phoenix Guard, Hunter, Resonant, Psyker finished 19 of 20, Explorer, Hunter, Resonant, Phoenix Guard 10 of 20, and the one with a Shifter 1 of 20.
 
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors, and a player leaves it with a party of four (`DG-98`):
 

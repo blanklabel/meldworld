@@ -614,7 +614,7 @@ chests = 2
 nodes = 3
 traps = 10
 xp_percent = 1440
-attack_percent = 165
+attack_percent = 178
 health_percent = 75
 grid = """
                                                                                                                          
@@ -711,7 +711,7 @@ chests = 2
 nodes = 3
 traps = 11
 xp_percent = 1430
-attack_percent = 183
+attack_percent = 198
 health_percent = 80
 beat_boss = true
 grid = """
@@ -809,7 +809,7 @@ chests = 2
 nodes = 3
 traps = 12
 xp_percent = 1725
-attack_percent = 186
+attack_percent = 201
 grid = """
                                                                                                                          
                                                                                                                          
@@ -905,7 +905,7 @@ chests = 2
 nodes = 3
 traps = 13
 xp_percent = 2065
-attack_percent = 206
+attack_percent = 222
 beat_boss = true
 grid = """
                                                                                                                          
@@ -1002,7 +1002,7 @@ chests = 2
 nodes = 3
 traps = 14
 xp_percent = 2160
-attack_percent = 218
+attack_percent = 242
 grid = """
                                                                                                                          
                                                                                                                          
@@ -1098,7 +1098,7 @@ chests = 2
 nodes = 3
 traps = 15
 xp_percent = 2285
-attack_percent = 215
+attack_percent = 239
 beat_boss = true
 grid = """
                                                                                                                          
