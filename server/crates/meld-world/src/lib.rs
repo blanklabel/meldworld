@@ -11430,6 +11430,17 @@ impl Arena {
         field.blocks(p, self.player_radius)
     }
 
+    /// Whether a body could walk in a straight line from `a` to `b`.
+    pub fn walks_straight(&self, a: Position, b: Position) -> bool {
+        let field = self.blockers();
+        let steps = (a.distance_to(&b) * 2.0).ceil().max(1.0) as i32;
+        (0..=steps).all(|i| {
+            let t = f64::from(i) / f64::from(steps);
+            let p = Position::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            self.shore().is_land(p.x as f32, p.y as f32) && !self.trapped_at(&field, &p)
+        })
+    }
+
     /// The nearest place a player can definitely stand: the closest waypoint on the
     /// guaranteed clear path. Its tube holds no prop and no raised ground by
     /// construction, so this is open, level 0, and on the route home — which is what

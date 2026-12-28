@@ -73,8 +73,8 @@ the roster's memory and the thing a player can point at.
 |------|-------------|
 | 1 | from the first login (Explorer only) |
 | 2 | any hero reaches **level 10** |
-| 3 | **two** heroes reach **level 14** |
-| 4 | reaching the **last stand** on the Sunken Garden's floor 7, which also gives any slot still missing (`DG-98`) |
+| 3 | any hero reaches **level 20**; a **Shifter** walks up and joins the party there and then (`DG-107`) |
+| 4 | any hero reaches **level 30** |
 
 A locked slot renders as a locked slot in the party builder, not as an absence — a player
 should see what is coming.
@@ -88,7 +88,8 @@ the player was going to do anyway, so the unlock reads as recognition rather tha
 |-------|-------------|------------------|
 | **Explorer** | start | the martial baseline; the whole first hour is Explorer-only |
 | **Resonant** | defeat an **elite** (once slot 2 exists) | the first fight that genuinely wants a healer |
-| **Shifter** | **enter a dungeon** for the first time | the class whose senses are *about* dungeons |
+| **Hunter** | beat the **Briarlord**, on the Sunken Garden's floor 2 (`DG-107`) | the first boss, and the first thing worth a hunter's name |
+| **Shifter** | with party **slot 3**, at level 20: they join the dive under way (`DG-107`) | the class whose senses are *about* dungeons, met inside one |
 | **Phoenix Guard** | survive an **undead boss + minions** encounter | the fight that wants a wall; surviving it proves you needed one |
 | **Psyker** | suffer a **full party wipe** with 3 heroes | the consolation prize for the worst night: the class that changes how you fight |
 

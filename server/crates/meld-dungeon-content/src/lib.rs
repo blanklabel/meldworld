@@ -559,7 +559,7 @@ mod first_delve_tests {
     }
 
     /// Floor 3 holds the way on shut until the hero is at the second slot's bar, with an exit
-    /// beside the stair — reaching the bar and walking out IS slot 2 and the Hunter.
+    /// beside the stair.
     #[test]
     fn the_level_gate_is_the_second_slot_bar() {
         let slot2 = unlocks::unlock("party_slot_2").expect("slot 2 is an unlock");
@@ -568,13 +568,25 @@ mod first_delve_tests {
         };
         let d = garden();
         assert_eq!(d.floor_goals(2).reach_level, Some(level as u32));
-        assert!(
-            has_exit(d, 2),
-            "an exit stands past the gate: extracting earns the Hunter"
-        );
+        assert!(has_exit(d, 2), "a way home past the gate");
+    }
+
+    #[test]
+    fn the_second_floors_boss_earns_the_hunter_and_the_climb_ends_at_the_third_slot() {
+        let d = garden();
         let hunter = unlocks::unlock("class_hunter").unwrap();
-        assert!(matches!(hunter.trigger, Trigger::Extracted));
-        assert_eq!(hunter.requires, Some("party_slot_2"));
+        let Trigger::BossBeaten { boss } = hunter.trigger else { panic!("{:?}", hunter.trigger) };
+        assert_eq!(hunter.requires, None, "a lone hero can earn it");
+        let on: Vec<usize> = d
+            .placements
+            .iter()
+            .filter(|p| matches!(d.objects.get(&p.id), Some(ObjectKind::Boss { sprite, .. }) if sprite == boss))
+            .map(|p| p.floor)
+            .collect();
+        assert_eq!(on, [1]);
+        let third = unlocks::unlock("party_slot_3").unwrap().trigger;
+        let Trigger::HeroesAtLevel { heroes: 1, level } = third else { panic!("{third:?}") };
+        assert_eq!(d.floor_goals(5).reach_level, Some(level as u32));
     }
 
     #[test]

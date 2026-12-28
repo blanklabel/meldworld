@@ -314,6 +314,16 @@ impl PlayerRun {
         true
     }
 
+    /// Somebody joins the dive already under way, in `slot`, at `level`.
+    pub fn seat_hero(&mut self, slot: usize, level: i32) {
+        self.hero_levels.resize(slot, self.start_level);
+        self.hero_xp.resize(slot, 0);
+        self.hero_levels.push(level);
+        self.hero_xp.push(0);
+        self.run_level = self.run_level.max(level);
+        self.sync_pouches();
+    }
+
     /// Keep `pouches` aligned with the party's slots. Called wherever the party grows,
     /// so a hero can never be commanded without somewhere to carry its own kit.
     pub fn sync_pouches(&mut self) {
@@ -408,8 +418,7 @@ impl PlayerRun {
         self.hero_levels.get(slot).copied().unwrap_or(self.run_level)
     }
 
-    /// How many of the player's heroes are at or above `level` — what the party-slot
-    /// unlock rules count ("two heroes at 20").
+    /// How many of the player's heroes are at or above `level`.
     pub fn heroes_at_level(&self, level: i32) -> usize {
         self.hero_levels.iter().filter(|l| **l >= level).count()
     }

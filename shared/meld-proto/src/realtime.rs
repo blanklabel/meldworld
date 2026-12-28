@@ -1608,6 +1608,24 @@ pub mod run {
         const TYPE: &'static str = "run.level_up";
     }
 
+    /// S2C — a party slot opened in the middle of a dive and somebody walks up to take it
+    /// (DG-107). They are in the party already: this is only what it looks like.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct HeroJoins {
+        pub slot: i32,
+        pub class_key: String,
+        pub name: String,
+        /// What they say when they get here.
+        pub says: String,
+        /// The way they come, over ground they can walk, ending beside the party.
+        pub path: Vec<Position>,
+        pub walk_ms: u64,
+        pub says_ms: u64,
+    }
+    impl Message for HeroJoins {
+        const TYPE: &'static str = "run.hero_joins";
+    }
+
     /// S2C — one or more account-permanent unlocks just landed (roadmap `CL-1`).
     /// Sent the moment the milestone is met, not at extraction, so the reward
     /// arrives while the player still remembers what earned it. Also sent on

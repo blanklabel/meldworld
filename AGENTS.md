@@ -507,24 +507,16 @@ is what mustering buys.** Scaling the world to the party is what made depth mean
 time a hero was added, and depth is the only difficulty axis this game has. So the early game
 IS easy, and it balances later because you have to walk further to find anything.
 
-⚠️ **AND THE PARTY-SLOT LADDER HAD TO COME DOWN WITH IT.** `encounter_party_scale` had
-been almost exactly CANCELLING the XP split (per-hero rate 0.95x / 1.00x / 1.10x at two /
-three / four heroes); retiring it made the rate 1/n. So a bar asking for N heroes at level L
-costs **N times** the fights one hero needs — and the old ladder raised the level AND the
-count together, so the two multiplied: `3 heroes @L30` was **384** at-level fights in ONE
-dive (levels are dive-scoped) and `4 heroes @L40` was **844**, against 22 for the first bar.
-Worse, they landed on the wrong side of the wall: the fourth slot arrived at level 30 and
-the fight that WANTS four heroes at level 24 — a ladder handing you the answer after the
-exam, which is the "requires what it grants" trap the retired PG-2 hubs fell into. Lowered
-to **2 @L14 / 3 @L18 / 4 @L20** (74 / 165 / 260 fights), which restores roughly the old cost
-and puts a full party in hand before the wall. **As the hero count goes up, the bar level
-must come down** — `every_hero_bar_lands_before_the_wall_it_exists_for` holds the ceiling,
-and the cost side is documented rather than asserted because `meld-proto` has no
-`balance.toml` and must not grow a second copy of the level curve.
+**THE PARTY SLOTS ARE ONE LADDER** (`DG-107`): any ONE hero at level 10, 20 and 30 opens the second,
+third and fourth. Never ask for several heroes at a level to open a slot: encounter XP is a fixed
+pool split among whoever stands, so a bar for N heroes costs N times the fights. The last stand on
+the Sunken Garden's floor 7 gives no slot; it opens The Underfold (`delve_underfold`), so a party
+usually gets there with three and opens the fourth inside.
 
-**The fourth slot is not a level any more** (`DG-98`): the last stand on the Sunken Garden's floor 7
-gives it, with any slot still missing, and The Underfold is shut until then. So everybody reaches it
-able to bring four, and it makes no allowance for a party that brought fewer.
+**A slot can bring somebody with it, in the middle of the dive** (`unlocks::JOINERS`,
+`game/joiners.rs`, `joining.rs`): a Shifter walks up and takes the third. Anything kept per hero has
+to grow in `WorldActor::seat`, and a new list of them that does not is a hero with no health, no row
+or no pouch.
 
 **SO WHEN DO YOU REALLY NEED FOUR HEROES? MEASURED: AROUND d300 / LEVEL 24.**
 `party_size_sweep` plays the real encounter the world generates nearest a ring, at the level

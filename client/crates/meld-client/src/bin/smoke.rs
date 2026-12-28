@@ -76,6 +76,7 @@ fn main() {
                 // does not have. It waits on `RunStarted` like everything else.
                 ServerMsg::Generating { .. } => {}
                 ServerMsg::Loadouts { .. } => {}
+                ServerMsg::HeroJoins(_) => {}
                 ServerMsg::Pouches { .. } => {}
                 ServerMsg::Connected { player_id } => {
                     eprintln!("[smoke] authenticated as {player_id}; entering maze");

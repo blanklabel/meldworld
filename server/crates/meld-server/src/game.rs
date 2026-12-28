@@ -36,6 +36,7 @@ use uuid::Uuid;
 mod chat;
 mod groups;
 mod guilds;
+mod joiners;
 
 /// What one player forfeits when the party flees a fight: rolled per stack, so the
 /// mutable borrow of the runs ends before the messages go out.
@@ -120,6 +121,16 @@ enum WorldEffect {
         player_id: String,
         bounty_id: String,
         mark: String,
+    },
+    /// DG-107: somebody took a seat that opened in the middle of a dive.
+    HeroJoined {
+        player_id: String,
+        slot: usize,
+        class: CharacterClass,
+        name: String,
+        back_row: bool,
+        /// Sent before the cards that say so.
+        tell: Vec<Outgoing>,
     },
     /// Same, for the front/back-row formation flag.
     SetSessionHeroRow {
@@ -1105,6 +1116,8 @@ struct Session {
     hero_names: Option<Vec<String>>,
     /// Per-slot persistent formation flags (`true` = back row), loaded from the DB.
     hero_rows: Option<Vec<bool>>,
+    /// Unlock cards waiting for somebody to walk up (DG-107).
+    held_cards: Vec<&'static meld_proto::unlocks::UnlockDef>,
     /// Has this account ever dived? Loaded from the DB on connect. The very first
     /// dive is the gentle Forest-first tutorial (fixed biome order + centred area 0;
     /// roadmap WG-2); every dive after gets a randomized biome order + start.
@@ -2137,6 +2150,8 @@ struct DungeonBattle {
     felled: Vec<(String, String)>,
     /// Which boss it is against, if beating that one is kept (`meld_proto::bosses::leaves_a_keepsake`).
     major: Option<&'static str>,
+    /// Which boss it is against, if some unlock asks for that one.
+    beaten: Option<&'static str>,
     grows: Option<CoopGrowth>,
 }
 
@@ -2374,6 +2389,8 @@ struct WorldActor {
     /// Who won a fight and has not walked since. The results and level-up cards outlast any
     /// short grace, and a fight that starts under them is one the player never sees.
     reading_results: HashSet<String>,
+    /// Who is on their way to each player's party (DG-107).
+    company: HashMap<String, Vec<joiners::Company>>,
     /// Whose heroes have mended on the walk since their screen was last told.
     mended: HashSet<String>,
     /// player_id -> the quarry of every hunt they are still working (AD-4), mirrored in
@@ -5201,22 +5218,6 @@ impl WorldActor {
         if let Some(d) = self.dungeons.get_mut(&key) {
             d.group = d.occupants().count();
         }
-        // CL-1: the Shifter is the class whose senses are ABOUT dungeons, so the
-        // first descent is what earns it — for everyone who walked in, not just
-        // whoever pressed the key.
-        let descended: Vec<String> = self
-            .arena
-            .avatars
-            .iter()
-            .map(|a| a.player_id.clone())
-            .filter(|id| self.dungeon_of(id).map(|(k, _)| k) == Some(key))
-            .collect();
-        for id in descended {
-            self.pending_effects.push(WorldEffect::Milestone {
-                player_id: id,
-                milestone: meld_proto::unlocks::Milestone::DungeonEntered,
-            });
-        }
         Vec::new()
     }
 
@@ -7609,6 +7610,7 @@ impl WorldActor {
                 }),
                 felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
                 major: boss_kind.and_then(meld_proto::bosses::leaves_a_keepsake),
+                beaten: boss_kind.and_then(meld_proto::unlocks::boss_waited_on),
                 grows,
             }),
         };
@@ -8583,6 +8585,7 @@ impl GameState {
                         gear_bonuses: Vec::new(),
                         forging_level: None,
                         character_class: CharacterClass::Explorer,
+                        held_cards: Vec::new(),
                         party_comp: None,
                         hero_names: None,
                         hero_rows: None,
@@ -8707,7 +8710,7 @@ impl GameState {
         let Some(owned) = self.sessions.get(player_id).and_then(|s| s.unlocks.clone()) else {
             return; // unlocks not loaded yet — nothing to compare against
         };
-        let newly = meld_proto::unlocks::granted_by(milestone, &owned);
+        let mut newly = meld_proto::unlocks::granted_by(milestone, &owned);
         if newly.is_empty() {
             return;
         }
@@ -8721,8 +8724,9 @@ impl GameState {
         let _ = self
             .db_writes
             .send(DbWrite::Unlocks(player_id.to_string(), keys));
+        self.bring_company(player_id, &mut newly, &owned);
         let deepest = self.sessions.get(player_id).map(|s| s.deepest_ever).unwrap_or(0);
-        let msg = unlock_inventory(&owned, &newly, true, deepest);
+        let msg = unlock_inventory(&owned, &newly, !newly.is_empty(), deepest);
         self.dispatch(vec![out_msg(player_id, &msg)]);
     }
 
@@ -8830,6 +8834,7 @@ impl GameState {
         // tells that function WHICH world to drop the player from, so clearing it first
         // would leave them enrolled in a world nothing can reach any more.
         self.remove_from_instance(player_id);
+        self.show_held_cards(player_id, None);
     }
 
     /// Apply the world actor's emitted [`WorldEffect`]s. World-scoped tick/handler
@@ -8868,6 +8873,11 @@ impl GameState {
                     bounty_id,
                     mark,
                 } => self.finish_bounty(&player_id, &bounty_id, &mark),
+                WorldEffect::HeroJoined { player_id, slot, class, name, back_row, tell } => {
+                    self.keep_company(&player_id, slot, &name, back_row);
+                    self.dispatch(tell);
+                    self.show_held_cards(&player_id, Some((&name, class)));
+                }
                 WorldEffect::SetSessionHeroRow {
                     player_id,
                     slot,
@@ -9757,6 +9767,7 @@ impl GameState {
                 edges: HashMap::new(),
                 battle_immune_until: HashMap::new(),
                 reading_results: HashSet::new(),
+                company: HashMap::new(),
                 mended: HashSet::new(),
                 last_save_tick: restored.as_ref().map(|s| s.tick_count as u64).unwrap_or(0),
                 // Built because somebody is diving into it right now.
@@ -10854,6 +10865,7 @@ impl WorldActor {
         self.harvest.remove(player_id);
         self.building.remove(player_id);
         self.edges.remove(player_id);
+        self.company.remove(player_id);
         self.venom_steps.remove(player_id);
         self.off_the_floor(player_id);
     }
@@ -15010,13 +15022,9 @@ impl GameState {
         let banked_pids: Vec<String> =
             banks.iter().filter(|b| b.result == RunResult::Extracted).map(|b| b.player_id.clone()).collect();
         for b in banks {
-            // CL-1: you came back, and you brought the proof. That is what the
-            // Hunters' hall recruits on ("hunts are only rewarded with evidence of
-            // kills"), so a completed extraction is the Hunter's trigger.
             let walked = b.result == RunResult::Extracted;
             if walked {
-                self.grant_milestone(&b.player_id, meld_proto::unlocks::Milestone::Extracted);
-                // AD-4: and it is what a "come home from depth" hunt is waiting for.
+                // AD-4: this is what a "come home from depth" hunt is waiting for.
                 self.credit_feat(&b.player_id, &HuntFact::Extracted(b.deepest));
             }
             for fact in &b.delve_facts {
@@ -15098,6 +15106,7 @@ impl WorldActor {
         let mut out = Vec::new();
         let mut effects: Vec<WorldEffect> = std::mem::take(&mut self.pending_effects);
         out.extend(self.tick_floor_goals(now, &mut effects));
+        effects.extend(self.seat_company());
         self.reveal_delves();
         out.extend(self.step_gathering(now, dt));
         out.extend(self.step_echoes(now));
@@ -16705,6 +16714,7 @@ impl WorldActor {
                 // class, and a moment later there is nothing left to ask.
                 let dungeon_boss = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.boss);
                 let major = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.major);
+                let beaten = inst.battles[bidx].dungeon.as_ref().and_then(|d| d.beaten);
                 let mut felled_champion = dungeon_boss.is_some();
                 let mut felled_rite = dungeon_boss == Some(DungeonBossKind::Risen);
                 let beaten_in = inst.battles[bidx].dungeon.as_ref().filter(|d| d.boss.is_some()).and_then(|d| {
@@ -16766,7 +16776,7 @@ impl WorldActor {
                             milestone: meld_proto::unlocks::Milestone::SurvivedUndeadRite,
                         });
                     }
-                    if let Some(boss) = major {
+                    if let Some(boss) = beaten {
                         effects.push(WorldEffect::Milestone {
                             player_id: r.player_id.clone(),
                             milestone: meld_proto::unlocks::Milestone::BossBeaten { boss },
@@ -17758,15 +17768,19 @@ mod unlock_gate_tests {
         assert_eq!(granted, vec!["party_slot_2"]);
         have.push("party_slot_2".to_string());
 
-        // One hero at 40 is still only ONE hero: no third slot.
-        let run = run_at(&[40, 3, 1, 1]);
-        for (heroes, level) in party_slot_bars(&run) {
-            let m = meld_proto::unlocks::Milestone::HeroesReached { heroes, level };
-            assert!(
-                meld_proto::unlocks::granted_by(m, &have).is_empty(),
-                "a single hero at 40 opened a slot it should not"
-            );
-        }
+        let mut next = |levels: &[i32]| -> Vec<&'static str> {
+            let mut got = Vec::new();
+            for (heroes, level) in party_slot_bars(&run_at(levels)) {
+                let m = meld_proto::unlocks::Milestone::HeroesReached { heroes, level };
+                let new = meld_proto::unlocks::granted_by(m, &have);
+                have.extend(new.iter().map(|u| u.key.to_string()));
+                got.extend(new.iter().map(|u| u.key));
+            }
+            got
+        };
+        assert!(next(&[19, 19, 1, 1]).is_empty());
+        assert_eq!(next(&[20, 3, 1, 1]), vec!["party_slot_3", "class_shifter"]);
+        assert_eq!(next(&[30, 3, 1, 1]), vec!["party_slot_4"]);
     }
 }
 
@@ -18483,6 +18497,7 @@ mod shifting_lands_tests {
             skill_levels: HashMap::new(),
             battle_immune_until: HashMap::new(),
             reading_results: HashSet::new(),
+            company: HashMap::new(),
                 mended: HashSet::new(),
             quarry: HashMap::new(),
             bounties: HashMap::new(),
@@ -20097,6 +20112,7 @@ mod sharding_tests {
                     wearing: Wearing::default(),
                     deepest_ever: 0,
                     unlocks: None,
+                    held_cards: Vec::new(),
                     pending_materials: Vec::new(),
                     hunts: None,
                     snap_delta: false,
@@ -24476,7 +24492,7 @@ mod delve_tests {
         let nodes = defs.iter().any(|d| d.objects.values().any(|o| matches!(o, ObjectKind::Node)));
         for u in UNLOCKS.iter().filter(|u| !matches!(u.kind, UnlockKind::Title | UnlockKind::Companion)) {
             let earned = match u.trigger {
-                Trigger::Start | Trigger::DungeonEntered | Trigger::Extracted | Trigger::PartyWipe { .. } => true,
+                Trigger::Start | Trigger::PartyWipe { .. } => true,
                 // Forged at the town anvil, from what delve nodes give.
                 Trigger::GearForged | Trigger::NodeExhausted => nodes,
                 Trigger::HeroesAtLevel { level, .. } => defs
@@ -25027,6 +25043,32 @@ grid = """
             _ => None,
         };
         std::mem::take(&mut w.pending_effects).into_iter().filter_map(reached).collect()
+    }
+
+    #[test]
+    fn beating_the_briarlord_is_reported_by_name_and_a_later_boss_is_not_him() {
+        let (mut w, key) = descend_into("sunken_garden");
+        let beaten = |w: &mut WorldActor, floor: usize| -> Vec<&'static str> {
+            w.drop_to_floor(&["p1".to_string()], &format!("{floor}:boss"));
+            w.battles.clear();
+            let mut got = Vec::new();
+            for _ in 0..8 {
+                w.battle_immune_until.clear();
+                w.step_delve_packs(1, 0.1);
+                let Some(bid) = w.battles.first().map(|b| b.battle_id.clone()) else { break };
+                let (_, effects) = w.emit_battle_events(&bid, vec![BattleEvent::Ended { outcome: BattleOutcome::Victory }]);
+                got.extend(effects.iter().filter_map(|e| match e {
+                    WorldEffect::Milestone { milestone: meld_proto::unlocks::Milestone::BossBeaten { boss }, .. } => Some(*boss),
+                    _ => None,
+                }));
+                if w.dungeons.get(&key).is_none_or(|d| d.bosses_beaten(floor)) {
+                    break;
+                }
+            }
+            got
+        };
+        assert_eq!(beaten(&mut w, 1), ["briarlord"]);
+        assert!(beaten(&mut w, 3).is_empty());
     }
 
     #[test]

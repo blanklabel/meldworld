@@ -154,6 +154,8 @@ struct Cell {
     foreseen: bool,
     /// Bloom Salves in the bag to begin with.
     salves: i32,
+    /// The account opens its third slot on this run, so somebody joins it (DG-107).
+    joins: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -589,6 +591,28 @@ impl<'a> Sim<'a> {
             }
         }
         self.w.pending_effects.clear();
+        self.welcome();
+    }
+
+    fn welcome(&mut self) {
+        use meld_proto::unlocks::{unlock, Trigger, JOINERS};
+        let slot = self.classes.len();
+        if !self.cell.joins || slot != 2 || !self.w.battles.is_empty() || !self.w.company.is_empty() {
+            return;
+        }
+        let bar = |key: &str| match unlock(key).map(|u| u.trigger) {
+            Some(Trigger::HeroesAtLevel { level, .. }) => level,
+            _ => i32::MAX,
+        };
+        let best = self.levels().into_iter().max().unwrap_or(0);
+        let Some(joiner) = JOINERS.iter().find(|j| best >= bar(j.slot)) else { return };
+        let who = joiners::Company { joiner, name: "sim".into(), back_row: false };
+        self.w.company.insert(PID.into(), vec![who]);
+        self.w.reading_results.remove(PID);
+        self.w.seat_company();
+        self.classes = self.w.party_classes[PID].clone();
+        self.last_order.resize(self.classes.len(), 0);
+        self.turns_taken.resize(self.classes.len(), 0);
     }
 
     fn count_moves<'s>(&mut self, said: impl Iterator<Item = &'s str>) {
