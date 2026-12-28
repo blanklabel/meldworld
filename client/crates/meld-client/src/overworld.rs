@@ -2349,7 +2349,7 @@ pub(crate) fn sync_overworld_sprites(
                 );
             }
             EntityKind::Trap | EntityKind::Device => {
-                let what = Contraption::new(e.name.as_deref().unwrap_or(""), id, e.opened, e.sensed.faint_trap);
+                let what = Contraption::new(e.name.as_deref().unwrap_or(""), id, e.opened, e.sensed.faint_trap).with_state(e.radius);
                 commands.spawn((WorldEntity(id.clone()), what, Transform::from_translation(world_pos(e.x, e.y, 0.0)), Visibility::default()));
             }
         }

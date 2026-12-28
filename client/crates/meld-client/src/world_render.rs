@@ -677,6 +677,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("bog_stinger_pack_leader", 8),
     ("bog_stinger_piercer", 8),
     ("bog_stinger_wasp", 8),
+    ("boiler", 8),
     ("briarling", 6),
     ("briarling_pack_leader", 6),
     ("briarling_piper", 6),
@@ -749,6 +750,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("sand_shade_pack_leader", 8),
     ("sand_shade_wisp", 8),
     ("shepherd", 8),
+    ("signalman", 8),
     ("slimeling", 8),
     ("slimeling_blue", 8),
     ("slimeling_green", 8),
@@ -783,6 +785,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("verdant_ooze_blopper", 8),
     ("verdant_ooze_healer", 8),
     ("verdant_ooze_pack_leader", 8),
+    ("winder", 8),
 ];
 
 /// The Last City's townsfolk (`assets/npcs/<key>/`). Loaded exactly like a creature —

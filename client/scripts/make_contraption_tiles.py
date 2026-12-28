@@ -205,14 +205,67 @@ def gullet(p):
                 p.dot(x, y, (8, 12, 20) if d < 5 else at(FLESH, max(0.0, (d - 5) * 0.16 + 0.55 * fold)))
 
 
+HOTIRON = [(72, 20, 14), (140, 36, 12), (214, 70, 12), (255, 132, 26), (255, 204, 84)]
+# The railway's lamps (DG-95): dark, middle, the color it shines, its glint.
+GLASS = {
+    "red": [(58, 8, 14), (130, 14, 22), (236, 22, 30), (255, 130, 110)],
+    "blue": [(10, 22, 60), (20, 52, 130), (36, 112, 240), (160, 210, 255)],
+    "amber": [(62, 40, 6), (140, 90, 8), (250, 176, 12), (255, 234, 130)],
+    "green": [(8, 44, 20), (16, 100, 40), (36, 208, 76), (170, 255, 180)],
+    "violet": [(38, 14, 62), (84, 30, 134), (172, 60, 244), (226, 176, 255)],
+}
+
+
+def hot(p):
+    w = Wave(p.r, most=3)
+    fill(p, HOTIRON, lambda x, y: 2.4 + 1.2 * w(x, y), 0.2, lit=True)
+
+
+def glass(name, lit):
+    def draw(p):
+        ramp = GLASS[name]
+        for y in range(N):
+            for x in range(N):
+                rib = (x + y) % 8 < 2
+                c = ramp[(1 if rib else 2)] if lit else ramp[0 if rib else 1]
+                if (x % 16, y % 16) in ((3, 3), (4, 3), (3, 4)):
+                    c = ramp[3] if lit else ramp[2]
+                p.dot(x, y, c, c if lit else None)
+    return draw
+
+
+def spark(p):
+    for y in range(N):
+        for x in range(N):
+            c = (232, 252, 255) if (x * 3 + y) % 7 < 3 else (90, 196, 255)
+            p.glow(x, y, c)
+
+
+def soot(p):
+    w = Wave(p.r, most=3)
+    fill(p, [(10, 9, 12), (20, 18, 22), (32, 30, 36), (52, 50, 58), (84, 82, 92)], lambda x, y: 1.6 + 1.4 * w(x, y), 0.5)
+
+
+def steel(p):
+    w = Wave(p.r)
+    fill(p, [(52, 56, 68), (96, 102, 118), (144, 152, 168), (192, 200, 214), (236, 240, 248)], lambda x, y: 2.6 + 0.6 * w(x, y), 0.2)
+
+
+def steam(p):
+    w = Wave(p.r, most=3)
+    fill(p, [(120, 118, 128), (150, 148, 158), (182, 180, 190), (212, 212, 220), (240, 240, 246)], lambda x, y: 2.6 + 1.2 * w(x, y), 0.15)
+
+
 MATERIALS = [iron, rusty, brass, wood, acid, dark, gold, vine]
+YARD = [hot, glass("red", True), glass("blue", True), glass("amber", True), glass("green", True), glass("violet", True), spark, soot,
+        glass("red", False), glass("blue", False), glass("amber", False), glass("green", False), glass("violet", False), steel, steam]
 PICTURES = [rune, emblem, scuffs, leaves, arrow, ember, flesh(FLESH), flesh(PLUM), broth(CHERRY), broth(AZURE), broth(PLUM), splat, shade, gullet]
 
 
 def main():
     px = [[None] * SIDE for _ in range(SIDE)]
     lit = [[None] * SIDE for _ in range(SIDE)]
-    for (row, draws) in ((3, MATERIALS), (6, PICTURES)):
+    for (row, draws) in ((3, MATERIALS), (4, YARD), (6, PICTURES)):
         for i, draw in enumerate(draws):
             p = Pic(random.Random(7000 + row * 40 + i))
             draw(p)
