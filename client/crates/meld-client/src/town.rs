@@ -72,11 +72,12 @@ pub(crate) enum Tile {
     Notices,
     Crystal,
     CrystalDoor,
+    Bloom,
 }
 
 use Tile::*;
 
-const ALL: usize = CrystalDoor as usize + 1;
+const ALL: usize = Bloom as usize + 1;
 
 impl Tile {
     const fn size(self) -> (u32, u32) {
@@ -938,6 +939,33 @@ impl Town {
         self.block(v(-3.4, 0.0, -3.7), v(3.4, 0.0, 3.1));
     }
 
+    /// What the city puts up round the Sunken Garden for whoever has beaten it (DG-121).
+    fn garden_in_bloom(&mut self) {
+        let v = Vec3::new;
+        for s in [-1.0_f32, 1.0] {
+            self.post(s * 2.25, -4.5, 0.62, 0.62, 0.0, 3.5, Pale, Coping);
+            self.picture(v(s * 2.25 - 0.45, 1.35, -4.14), RIGHT * 0.9, UP * 1.9, BannerRed);
+            self.brazier(s * 2.6, 4.0, 0.0);
+        }
+        self.slab(v(-2.75, 3.5, -4.85), v(2.75, 3.9, -4.15), Pale, Coping, 1.0);
+        self.slab(v(-1.45, 3.9, -4.7), v(1.45, 5.35, -4.3), Pale, Coping, 1.0);
+        self.picture(v(-1.3, 3.97, -4.27), RIGHT * 2.6, UP * 1.3, Laurel);
+        const CLUMPS: i32 = 18;
+        for i in 0..CLUMPS {
+            let a = (i as f32 + 0.5) / CLUMPS as f32 * std::f32::consts::TAU;
+            let (x, z) = (a.sin() * 4.15, a.cos() * 4.15);
+            // The stair is on that side.
+            if z > 3.2 {
+                continue;
+            }
+            for (at, way) in [(v(x - 0.5, 0.0, z), RIGHT), (v(x + 0.5, 0.0, z), -RIGHT)] {
+                self.picture(at, way, UP, Bloom);
+            }
+        }
+        self.glow(v(0.0, 2.4, 1.0), AMBER, 1.6, 12.0);
+        self.glow(v(0.0, 4.6, -2.8), AMBER, 0.8, 8.0);
+    }
+
     /// What the city is built round, with a light in it that nobody has seen the bottom of.
     fn wound(&mut self) {
         self.disc(2.0, 0.42, Wound);
@@ -1102,6 +1130,14 @@ pub(crate) fn thin_the_crystal(
     }
 }
 
+const GARDEN: Vec2 = Vec2::new(14.2, 13.0);
+
+fn bloom() -> Town {
+    let mut t = Town::new();
+    t.placed(GARDEN.x, GARDEN.y, 0.0, Town::garden_in_bloom);
+    t
+}
+
 pub(crate) fn plan() -> Town {
     let mut t = Town::new();
     t.pave();
@@ -1121,7 +1157,7 @@ pub(crate) fn plan() -> Town {
     t.placed(-18.8, 9.0, 0.0, Town::charterhouse);
     t.placed(TOWER.x, TOWER.y, 0.0, Town::crystal_tower);
     t.placed(-14.2, 14.6, 0.0, Town::underfold);
-    t.placed(14.2, 13.0, 0.0, Town::sunken_garden);
+    t.placed(GARDEN.x, GARDEN.y, 0.0, Town::sunken_garden);
     for (x, z, lean) in [(-5.2, 6.2, 1.0), (5.2, 6.2, -1.0), (-5.2, -5.4, 1.0), (5.2, -5.4, -1.0), (-3.4, -14.0, 1.0), (3.4, -14.0, -1.0), (-3.9, -24.5, 1.0), (3.9, -24.5, -1.0), (11.0, -8.2, 1.0)] {
         t.placed(x, z, 0.0, |t| t.lamp_post(lean));
     }
@@ -1205,26 +1241,7 @@ pub(crate) fn raise(
         Transform::default(),
         bevy::light::NotShadowCaster,
     ));
-    for (i, g) in town.glows.iter().enumerate() {
-        commands.spawn((
-            crate::CityScene,
-            TownGlow { phase: roll(i as u32, 4), power: g.power * GLOW },
-            PointLight { color: g.color, intensity: g.power * GLOW, range: g.range, shadow_maps_enabled: false, ..default() },
-            Transform::from_translation(g.at),
-        ));
-    }
-    for (i, at) in town.fires.iter().enumerate() {
-        commands.spawn((
-            crate::CityScene,
-            TownFire { phase: roll(i as u32, 5), frame: 0 },
-            Mesh3d(wa.sprite_quad.clone()),
-            MeshMaterial3d(kit.flame(0)),
-            Transform::from_translation(*at + Vec3::Y * 0.42).with_scale(Vec3::splat(1.0 / 2.2)),
-            hd2d::Billboard,
-            hd2d::NoShadowEver,
-            bevy::light::NotShadowCaster,
-        ));
-    }
+    light(&mut commands, &wa, &kit, town);
     let puff = mats.add(StandardMaterial {
         base_color: Color::srgba(0.42, 0.40, 0.44, 0.20),
         base_color_texture: Some(weather.dot.clone()),
@@ -1250,6 +1267,60 @@ pub(crate) fn raise(
     if let Some(t) = fresh {
         commands.insert_resource(Streets(t));
     }
+}
+
+fn light(commands: &mut Commands, wa: &WorldAssets, kit: &WallKit, town: &Town) {
+    for (i, g) in town.glows.iter().enumerate() {
+        commands.spawn((
+            crate::CityScene,
+            TownGlow { phase: roll(i as u32, 4), power: g.power * GLOW },
+            PointLight { color: g.color, intensity: g.power * GLOW, range: g.range, shadow_maps_enabled: false, ..default() },
+            Transform::from_translation(g.at),
+        ));
+    }
+    for (i, at) in town.fires.iter().enumerate() {
+        commands.spawn((
+            crate::CityScene,
+            TownFire { phase: roll(i as u32, 5), frame: 0 },
+            Mesh3d(wa.sprite_quad.clone()),
+            MeshMaterial3d(kit.flame(0)),
+            Transform::from_translation(*at + Vec3::Y * 0.42).with_scale(Vec3::splat(1.0 / 2.2)),
+            hd2d::Billboard,
+            hd2d::NoShadowEver,
+            bevy::light::NotShadowCaster,
+        ));
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct Bloomed;
+
+/// The Sunken Garden once this account has beaten it. What it owns can arrive after the town
+/// does, so it is asked for as long as the garden is bare.
+pub(crate) fn dress_the_garden(
+    mut commands: Commands,
+    unlocks: Res<crate::UnlocksRes>,
+    assets: Res<AssetServer>,
+    wa: Option<Res<WorldAssets>>,
+    streets: Option<Res<Streets>>,
+    kit: Res<WallKit>,
+    up: Query<(), With<Bloomed>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
+    let (Some(wa), Some(_)) = (wa, streets) else { return };
+    if !up.is_empty() || !meld_proto::delves::first_delve_done(&unlocks.owned) {
+        return;
+    }
+    let t = bloom();
+    light(&mut commands, &wa, &kit, &t);
+    commands.spawn((
+        crate::CityScene,
+        Bloomed,
+        Mesh3d(meshes.add(mesh_of(&t))),
+        MeshMaterial3d(mats.add(stone(&assets))),
+        Transform::default(),
+    ));
 }
 
 /// The town's one material.
@@ -1357,7 +1428,7 @@ const TILES: [Tile; ALL] = [
     WallBrace, WallBraceBack, Clad, Planks, Timber, Window, WindowDim, WindowDark, WindowStone, WindowShop, RoundWindow,
     Slate, SlateMoss, Clay, Verdigris, Brick, Brass, Iron, AwningRed, AwningTeal, Grille, Crate, Flasks, Names, Ivy,
     Lantern, Straw, Target, Wound, Pool, Ember, Stair, Furnace, Laurel, Door, BannerRed, BannerTeal, Vault, Notices,
-    Crystal, CrystalDoor,
+    Crystal, CrystalDoor, Bloom,
 ];
 
 #[cfg(test)]
@@ -1506,6 +1577,23 @@ mod tests {
         assert!(behind_the_crystal(Vec3::new(mid.x, 1.1, mid.y - 8.0), eye(mid.x, mid.y - 8.0)));
         assert!(!behind_the_crystal(Vec3::new(mid.x, 1.1, TOWER.y + 2.0), eye(mid.x, TOWER.y + 2.0)), "in front of it");
         assert!(!behind_the_crystal(Vec3::new(0.0, 1.1, -8.0), eye(0.0, -8.0)), "across town");
+    }
+
+    #[test]
+    fn a_beaten_garden_changes_how_it_looks_and_nothing_else() {
+        let t = bloom();
+        assert!(t.blocks.is_empty(), "it bars the way in");
+        assert!(plan().glows.len() + t.glows.len() <= 26 && t.idx.len() / 3 < 2_000);
+        let d = CITY_DISTRICTS.iter().find(|d| d.label.contains("Garden")).unwrap();
+        assert!(Vec2::new(d.x, d.z).distance(GARDEN) < 6.0, "it is dressed somewhere else");
+        let up = crate::city::TOWN_PITCH.to_radians();
+        let z = d.z + d.radius * 0.5;
+        let chest = Vec3::new(d.x, city_ground_height(d.x, z).max(0.0) + 1.1, z);
+        let hides = |f: &[u32; 3]| {
+            let [a, b, c] = f.map(|i| Vec3::from(t.pos[i as usize]));
+            crosses(chest, Vec3::new(0.0, up.sin(), up.cos()), a, b, c)
+        };
+        assert!(!t.idx.as_chunks::<3>().0.iter().any(hides), "it hides whoever arrives");
     }
 
     #[test]

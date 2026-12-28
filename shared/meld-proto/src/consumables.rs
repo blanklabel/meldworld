@@ -640,6 +640,15 @@ pub fn recipes_consuming(item_kind: &str) -> Vec<&'static RecipeDef> {
         .collect()
 }
 
+/// Whether anybody in `party` would get anything out of this.
+pub fn is_of_use(def: &ConsumableDef, party: &[CharacterClass]) -> bool {
+    match (def.only_class, def.effect) {
+        (Some(class), _) => party.contains(&class),
+        (None, ConsumableEffect::Adrenaline) => party.contains(&CharacterClass::Hunter),
+        (None, _) => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

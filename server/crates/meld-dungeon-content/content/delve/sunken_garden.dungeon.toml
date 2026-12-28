@@ -22,6 +22,9 @@
 # level-10 bar lands on floor 3, the floor built to hold it, rather than before the first
 # boss; floor 3 pays in full and its packs stand again while you work the loops. Floors 5-6
 # pay over it, because the climb to level 20 is long at the ordinary rate.
+#
+# `supplies` is what a new party can use there and has no money to buy: a guard before the
+# first boss, and a way to raise the fallen from floor 4, where the bosses begin to kill.
 
 name  = "sunken_garden"
 biome = "forest"
@@ -57,6 +60,7 @@ levels = [1, 2]
 chests = 1
 nodes = 2
 xp_percent = 60
+supplies = ["bloom_salve"]
 grid = """
 #####################################################   
 #...................................................#   
@@ -83,6 +87,7 @@ nodes = 2
 traps = 2
 xp_percent = 80
 beat_boss = true
+supplies = ["bloom_salve", "bulwark_tonic"]
 grid = """
 ##########################################                  
 #........................................#                  
@@ -111,6 +116,7 @@ nodes = 3
 traps = 3
 xp_percent = 100
 reach_level = 10
+supplies = ["bloom_salve", "mending_draught"]
 grid = """
 ##############################################################      
 #............................................................#      
@@ -150,6 +156,7 @@ nodes = 1
 traps = 2
 xp_percent = 100
 beat_boss = true
+supplies = ["bloom_salve", "waking_salt"]
 grid = """
 ################################    #####################     
 #..............................#    #.......#.....#.....#     
@@ -173,6 +180,7 @@ chests = 2
 nodes = 2
 traps = 4
 xp_percent = 200
+supplies = ["bloom_salve", "clarity_draught"]
 grid = """
 #################################################################
 #...............................................#...............#
@@ -222,6 +230,7 @@ nodes = 2
 traps = 5
 xp_percent = 200
 reach_level = 20
+supplies = ["bloom_salve", "mending_draught", "waking_salt"]
 grid = """
 #################################################################
 #.......................#...............................#.......#

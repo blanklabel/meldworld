@@ -253,6 +253,8 @@ struct RawFloor {
     #[serde(default)]
     health_percent: Option<u32>,
     #[serde(default)]
+    supplies: Vec<String>,
+    #[serde(default)]
     shop: bool,
     #[serde(default)]
     continues: bool,
@@ -574,6 +576,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
             xp_percent: f.xp_percent,
             attack_percent: f.attack_percent,
             health_percent: f.health_percent,
+            supplies: f.supplies.clone(),
             shop: f.shop,
             continues: f.continues,
             goals: crate::model::FloorGoals {

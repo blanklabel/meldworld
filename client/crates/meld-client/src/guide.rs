@@ -1,9 +1,9 @@
 //! Tansy, who talks a new player through the first delve: the face its lessons are said with,
-//! and the ones that stop a fight until they are answered (`DG-104`, `DG-111`).
+//! and the ones that stop a fight until they are answered (`DG-104`, `DG-111`, `DG-120`).
 
 use super::*;
 
-use crate::battle::results_showing;
+use crate::battle::{packs_round, results_showing};
 use crate::delve_coach::{coaching, DelveCoach, Lesson, HURT};
 use crate::goal_hud::SALVE;
 use crate::world_render::WorldAssets;
@@ -48,6 +48,8 @@ pub(crate) enum Stop {
     /// The creatures came up behind the party, or the party behind them: any order answers it.
     Ambushed,
     Surprised,
+    /// More than one pack stands round the party: any order answers it.
+    Surrounded,
 }
 
 #[derive(Default)]
@@ -66,7 +68,7 @@ impl FightLesson {
         match self.stop {
             None => true,
             Some(Stop::Drink) => mends(kind),
-            Some(Stop::Windup | Stop::Ambushed | Stop::Surprised) => self.age >= LOOK_SECS,
+            Some(Stop::Windup | Stop::Ambushed | Stop::Surprised | Stop::Surrounded) => self.age >= LOOK_SECS,
         }
     }
 
@@ -137,6 +139,26 @@ const SURPRISED: &str = "You took them by surprise, so you get to act first. Cre
                          walking: wait for one to turn away, come up behind it, and you can do this again. Now, make \
                          it count.";
 
+/// The most packs one fight can have round a party (`worldgen.delve_pile_in_packs`, and the first).
+const SIDES: usize = 4;
+
+fn about_being_surrounded(battle: &BattleData) -> String {
+    let packs = match packs_round(battle).len() {
+        n if n >= SIDES => "Four packs have you surrounded, one on every side, and that is as bad as it gets.".to_string(),
+        n => format!("You're surrounded: {n} packs at once, and it can be as many as four, one on every side."),
+    };
+    format!(
+        "{packs} Your back row has no cover now, and whoever is behind you hits half as hard again. Finish one pack \
+         first: when only one is left, you can face it. Next time, fight away from other creatures. Any that \
+         are chasing you will join in."
+    )
+}
+
+fn is_surrounded(battle: &BattleData) -> bool {
+    let caught = |c: &CombatantView| c.hp > 0 && c.statuses.iter().any(|s| s == meld_proto::statuses::SURROUNDED);
+    battle.your_ids.iter().filter_map(|h| battle.view(h)).any(caught)
+}
+
 fn badly_hurt(battle: &BattleData) -> Option<&CombatantView> {
     let share = |c: &CombatantView| c.hp as f32 / c.max_hp.max(1) as f32;
     let ours = battle.your_ids.iter().filter_map(|h| battle.view(h));
@@ -152,11 +174,13 @@ fn due(battle: &BattleData, bag: &RunBackpack, knows: impl Fn(Lesson) -> bool) -
     let warn = |h: &str| !knows(Lesson::Windup) && about_the_windup(battle, h).is_some();
     let drink = |h: &str| !knows(Lesson::Heal) && has_one(h) && badly_hurt(battle).is_some();
     let jump = the_jump(battle).filter(|s| !knows(s.lesson()));
-    let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| jump.is_some() || warn(h) || drink(h));
+    let round = Some(Stop::Surrounded).filter(|s| !knows(s.lesson()) && is_surrounded(battle));
+    let any = jump.or(round);
+    let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| any.is_some() || warn(h) || drink(h));
     let stop = battle.active.as_deref().and_then(|h| match () {
         _ if warn(h) => Some(Stop::Windup),
         _ if drink(h) => Some(Stop::Drink),
-        _ => jump,
+        _ => any,
     });
     (owed, stop)
 }
@@ -220,6 +244,7 @@ impl Stop {
             Stop::Drink => Lesson::Heal,
             Stop::Ambushed => Lesson::Ambush,
             Stop::Surprised => Lesson::Surprise,
+            Stop::Surrounded => Lesson::Surrounded,
         }
     }
 }
@@ -228,6 +253,30 @@ impl Stop {
 pub(crate) fn put_the_fight_lesson_away(mut run: ResMut<TutorialRun>) {
     let answered = std::mem::take(&mut run.lesson).answered;
     run.lesson.answered = answered;
+}
+
+/// The party in the middle and the four sides a pack can stand on, those that are there lit.
+fn who_is_where(p: &mut ChildSpawnerCommands, round: &std::collections::HashSet<usize>) {
+    const NICHE: f32 = 40.0;
+    let row = || Node { column_gap: Val::Px(4.0), justify_content: JustifyContent::Center, ..default() };
+    let side = |r: &mut ChildSpawnerCommands, at: usize| {
+        let here = round.contains(&at);
+        r.spawn(glass::niche(NICHE, here)).with_children(|n| {
+            if here {
+                crate::icons::spawn_icon(n, None, "ui_skull", NICHE - 14.0);
+            }
+        });
+    };
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), margin: UiRect::top(Val::Px(12.0)), ..default() })
+        .with_children(|map| {
+            map.spawn(row()).with_children(|r| side(r, 2));
+            map.spawn(row()).with_children(|r| {
+                side(r, 0);
+                r.spawn(glass::niche(NICHE, false)).with_children(|n| crate::icons::spawn_icon(n, None, "ui_party", NICHE - 14.0));
+                side(r, 1);
+            });
+            map.spawn(row()).with_children(|r| side(r, 3));
+        });
 }
 
 #[derive(Component)]
@@ -247,7 +296,9 @@ pub(crate) fn fight_lesson_card(
         Stop::Drink => about_the_salve(&battle, hero),
         Stop::Ambushed => Some(AMBUSHED.into()),
         Stop::Surprised => Some(SURPRISED.into()),
+        Stop::Surrounded => Some(about_being_surrounded(&battle)),
     });
+    let round = (run.lesson.stop == Some(Stop::Surrounded)).then(|| packs_round(&battle));
     if *shown == line && root_q.is_empty() == line.is_none() {
         return;
     }
@@ -264,7 +315,12 @@ pub(crate) fn fight_lesson_card(
         ))
         .with_children(|root| {
             root.spawn(glass::panel_capped(Val::Px(460.0), Val::Vw(70.0)))
-                .with_children(|p| speak(p, wa.as_deref(), line, 15.0));
+                .with_children(|p| {
+                    speak(p, wa.as_deref(), line, 15.0);
+                    if let Some(round) = round {
+                        who_is_where(p, &round);
+                    }
+                });
         });
 }
 
@@ -374,5 +430,29 @@ mod tests {
         assert!(lesson.lets(QueuedKind::Attack) && lesson.lets(QueuedKind::Defend));
         lesson.ordered(QueuedKind::Defend);
         assert_eq!(lesson.answered, [Stop::Windup]);
+    }
+
+    #[test]
+    fn being_surrounded_is_explained_once_and_counts_the_packs() {
+        let round = |fronts: &[&str]| {
+            let mut f = fight(100, &[], None);
+            f.combatants.retain(|c| !c.id.starts_with('m'));
+            for (i, front) in fronts.iter().enumerate() {
+                f.combatants.push(body(&format!("m{i}"), "Thornback Boar", 80, &[front]));
+            }
+            if fronts.len() > 1 {
+                f.combatants[0].statuses.push(meld_proto::statuses::SURROUNDED.into());
+            }
+            f
+        };
+        let bag = RunBackpack::default();
+        let two = round(&["front:0", "front:1"]);
+        assert_eq!(due(&two, &bag, |_| false), (true, Some(Stop::Surrounded)));
+        assert_eq!(due(&two, &bag, |l| l == Lesson::Surrounded), (false, None));
+        assert_eq!(due(&round(&["front:0"]), &bag, |_| false), (false, None));
+        assert!(about_being_surrounded(&two).contains("2 packs") && about_being_surrounded(&two).contains("as many as four"));
+        assert!(about_being_surrounded(&round(&["front:0", "front:1", "front:2", "front:3"])).starts_with("Four packs"));
+        let jumped = BattleData { opening: "ambush".into(), ..round(&["front:0", "front:1"]) };
+        assert_eq!(due(&jumped, &bag, |_| false).1, Some(Stop::Ambushed), "one thing at a time");
     }
 }

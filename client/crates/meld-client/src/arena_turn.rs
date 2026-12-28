@@ -29,11 +29,12 @@ fn smooth(t: f32) -> f32 {
 }
 
 impl Turn {
-    /// The packs on every side but this one are gone: 0 is the party's left, 1 its right.
+    /// The packs on every side but this one are gone: 0 is the party's left, 1 its right, 3 behind it.
     pub(crate) fn face_side(&mut self, side: usize) {
         let by = match side {
             0 => 1,
             1 => -1,
+            3 => 2,
             _ => return,
         };
         *self = Self { quarters: self.quarters + by, from: self.yaw(), t: 0.0 };
@@ -150,7 +151,7 @@ mod tests {
 
     #[test]
     fn the_pack_that_is_left_ends_up_straight_ahead() {
-        for (side, stands) in [(0, Vec3::NEG_X), (1, Vec3::X), (2, Vec3::NEG_Z)] {
+        for (side, stands) in [(0, Vec3::NEG_X), (1, Vec3::X), (2, Vec3::NEG_Z), (3, Vec3::Z)] {
             for before in [0, 1, -1] {
                 let mut turn = Turn { quarters: before, from: before as f32 * FRAC_PI_2, t: 1.0 };
                 let pack = turn.place(stands * 7.0);
