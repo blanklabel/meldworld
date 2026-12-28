@@ -338,6 +338,7 @@ DG-100, [`proposals/ometus-floor.md`](../proposals/ometus-floor.md). Whatever is
 - **The Late One** swings for nothing. `late_turns` of its own turns later the blow lands for `late_hit`, or `late_guarded` on a hero who is guarding, which also leaves the Late One staggered. It lands whatever has become of the one who swung it. `late:<left>/12` on the hero counts it down.
 - **The Undone** is whole again the first time it falls below `undoes_below`, even from a blow that would have killed it. It wears `undoes` until then.
 - **What he has seen.** Each fight on the floor adds up what the heroes did: blows, guards and the rest. In his fight the first of his moments counts the commonest as every hero's last turn, and all fight long it is worth `foreseen_less` less on him: blows do less to him, or a guard keeps less off (`foreseen` on him). Winning a fight with no more than `clean_repeats` of its turns repeated clears the count.
+- **Measured** (tier-10 gear, starting on this floor at level 111 nearly unhurt, one player with four kinds of party, 40 runs each): 8 of 40 finish it when they know its rule and 3 of 40 when they do not. A fight then leaves 88% of the party's health instead of 65%. With a Psyker 5 of 10 finish, with each of the other three parties 1 of 10. `delve_sim`'s `heeds` is the player who knows.
 
 ### The Gathering: the floor behind the crack
 
