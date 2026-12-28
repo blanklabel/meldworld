@@ -742,9 +742,7 @@ pub(crate) fn city_input(
     unlocks: Res<crate::UnlocksRes>,
     (rename, predive, lobby): (Res<HeroRename>, Res<tutorial_predive::TutorialPreDive>, Res<LobbyData>),
 ) {
-    // The welcome tour has its own keyboard handler (`tutorial::tour_keyboard`)
-    // reading the same Enter/Space keys to advance its steps — without this
-    // guard, pressing Enter to step the tour would ALSO fire a dive here.
+    // The welcome tour is modal and has its own keyboard handler (`tutorial::tour_keyboard`).
     if tutorial.town_step.is_some() {
         return;
     }
@@ -754,20 +752,14 @@ pub(crate) fn city_input(
         return;
     }
     // The Drill Yard is modal and full of text fields, so town hotkeys are off while
-    // it is open: `T` is a tutorial dive and `Enter` is a dive, and both sit in the
-    // middle of the alphabet you type a hero's name out of. Autoplay never opens the
+    // it is open: `T` is a tutorial dive, and it sits in the middle of the alphabet you
+    // type a hero's name out of. Autoplay never opens the
     // yard (`prompt_party_if_unset` skips it), so its dive path is untouched.
     if city.party_open || rename.slot.is_some() {
         return;
     }
-    // ⚠️ **THE OPEN INVENTORY OWNS THE KEYBOARD, AND ITS OWN TOGGLE IS THE WAY OUT.**
-    // This block used to sit BELOW the dive, which made ENTER inside the storage chest a
-    // dive: the overlay's own ENTER (equip a row, commit a rename) fell through to the
-    // `dive` read a few lines down and dropped the player into a descent out of the middle
-    // of their inventory. Reported from play. Handled here, above the dive, so [V] (and [E]
-    // at the chest) can still close it, and every town hotkey below — ENTER/E dive, [C]
-    // co-op, [T] tutorial dive, the counter's digits — is off while it is open, the same
-    // way the Drill Yard and the tour take the keyboard above.
+    // The open inventory owns the keyboard. Its own toggle ([V], or [E] at the chest) still
+    // closes it, and every town hotkey below is off.
     if keys.just_pressed(KeyCode::KeyV)
         || (keys.just_pressed(KeyCode::KeyE)
             && city.near.is_some_and(|i| matches!(CITY_DISTRICTS[i].action, CityAction::Vault)))
@@ -810,8 +802,7 @@ pub(crate) fn city_input(
         CityAction::Delve(key) => Some(key),
         _ => None,
     });
-    let delve = (keys.just_pressed(KeyCode::Enter) && !city.any_counter_open())
-        || (keys.just_pressed(KeyCode::KeyE) && at_delve.is_some());
+    let delve = keys.just_pressed(KeyCode::KeyE) && at_delve.is_some();
     if delve
         && !world
         && at_delve == Some(meld_proto::delves::DEEP)
@@ -1255,7 +1246,7 @@ pub(crate) fn district_prompt(d: &District) -> String {
         // you have to already know — and standing at the gate about to leave is exactly the
         // moment a player wants it and the one place nothing mentioned it. Reported from
         // play as there being no way to change gear or fill a bag before departing.
-        CityAction::Delve(_) => "[G] gear    [E]/[ENTER] descend",
+        CityAction::Delve(_) => "[G] gear    [E] descend",
     };
     format!("{} - {}    {key}", d.label, d.purpose)
 }
@@ -1423,7 +1414,7 @@ mod tests {
         assert!(prompt.contains("[E] locked") && !prompt.contains("ENTER"), "{prompt}");
         assert!(WORLD_LOCKED.contains("The Underfold"), "the lock points at the way out");
         let delve = CITY_DISTRICTS.iter().find(|d| matches!(d.action, CityAction::Delve(_)));
-        assert!(delve.is_some_and(|d| district_prompt(d).contains("[ENTER]")), "ENTER delves");
+        assert!(delve.is_some_and(|d| district_prompt(d).contains("[E] descend")));
     }
 
     #[test]
@@ -1611,6 +1602,33 @@ mod tests {
             };
             tap(app, key);
         }
+    }
+
+    #[test]
+    fn enter_never_starts_a_delve_and_e_at_a_mouth_does() {
+        let mut app = yard_app();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_state::<Screen>()
+            .insert_resource(Autoplay(false))
+            .insert_resource(CityIdle(false))
+            .init_resource::<Overlay>()
+            .init_resource::<OverlayTab>()
+            .init_resource::<InventoryData>()
+            .init_resource::<CraftData>()
+            .init_resource::<MainMenu>()
+            .init_resource::<Tutorial>()
+            .init_resource::<CounterPick>()
+            .init_resource::<tutorial_predive::TutorialPreDive>()
+            .init_resource::<LobbyData>()
+            .add_systems(Update, city_input);
+        let mouth = CITY_DISTRICTS.iter().position(|d| {
+            matches!(d.action, CityAction::Delve(k) if k == meld_proto::delves::FIRST)
+        });
+        app.world_mut().insert_resource(CityUi { near: mouth, ..default() });
+        tap(&mut app, KeyCode::Enter);
+        assert!(!app.world().resource::<Session>().entered, "Enter went down");
+        tap(&mut app, KeyCode::KeyE);
+        assert!(app.world().resource::<Session>().entered, "[E] at the mouth did not");
     }
 
     /// DG-63: gear is one press away in town, on the hero it was asked for.
@@ -1924,7 +1942,7 @@ impl CounterRow {
     pub(crate) fn item(self, kind: impl Into<String>) -> Self {
         self.of(Art::Item(kind.into()))
     }
-    fn under(mut self, section: Option<(String, Option<Art>)>) -> Self {
+    pub(crate) fn under(mut self, section: Option<(String, Option<Art>)>) -> Self {
         self.section = section;
         self
     }
@@ -4519,7 +4537,7 @@ pub(crate) fn render_travel_column(
             let lit = shown(crate::tutorial::TAP_ACTION_BAR_STEP);
             col.spawn(list(lit)).with_children(|foot| {
                 for (act, name, key) in [
-                    (CityAct::Dive, "Delve", "Enter"),
+                    (CityAct::Dive, "Delve", ""),
                     (CityAct::Gear, "Gear", "G"),
                     (CityAct::Coop, "Co-op", "C"),
                     (CityAct::Quit, "Exit game", ""),

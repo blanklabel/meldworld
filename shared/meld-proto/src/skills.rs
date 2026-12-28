@@ -1379,6 +1379,15 @@ pub fn skills_for_class_at(class: &str, level: i32) -> Vec<&'static SkillDef> {
         .collect()
 }
 
+/// What a hero of `class` learned going from level `before` to `after`, aspects included. A
+/// version already superseded by the end of the same climb is left out.
+pub fn learned_between(class: &str, before: i32, after: i32) -> Vec<&'static SkillDef> {
+    let new = skills_for_class(class).into_iter().filter(|s| s.unlock > before && s.unlock <= after);
+    let new: Vec<&SkillDef> = new.collect();
+    let superseded: Vec<&str> = new.iter().filter_map(|s| s.upgrades).collect();
+    new.into_iter().filter(|s| !superseded.contains(&s.key)).collect()
+}
+
 /// The aspects that deepen `key`, in unlock order — the rows a manifestation opens onto.
 pub fn aspects_of(key: &str) -> Vec<&'static SkillDef> {
     let mut v: Vec<&SkillDef> = SKILLS.iter().filter(|s| s.requires == Some(key)).collect();
@@ -1511,6 +1520,20 @@ pub fn name_at_rank(key: &str, rank: i32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_climb_teaches_every_ability_it_passes_and_no_other() {
+        let keys = |class, from, to| super::learned_between(class, from, to).iter().map(|s| s.key).collect::<Vec<_>>();
+        assert_eq!(keys("explorer", 4, 5), ["field_dressing"]);
+        assert_eq!(keys("explorer", 4, 20), ["field_dressing", "misdirection", "stable_ground"]);
+        assert!(keys("explorer", 5, 9).is_empty());
+        assert!(keys("psyker", 4, 5).contains(&"gravity"), "an aspect is learned too");
+        assert_eq!(keys("shifter", 34, 35), ["mug"]);
+        assert!(!keys("shifter", 9, 35).contains(&"steal"), "a version never held");
+        for s in super::SKILLS.iter().filter(|s| s.unlock > 1) {
+            let new = super::learned_between(s.class, s.unlock - 1, s.unlock);
+            assert!(new.iter().any(|n| n.key == s.key), "{} is never announced", s.key);
+        }
+    }
 
     /// A description has to answer "what does this DO". Fluff-only rows shipped for a long
     /// time — Trailblaze's said "a solid strike that costs nothing to make" and never

@@ -126,7 +126,7 @@ pub(crate) fn render_town_tour(
                     1 => spawn_welcome_page(
                         p,
                         Some("Controls"),
-                        "WASD moves you, [E] interacts with a district, [Enter] dives. Every control here is also listed in the pause menu — nothing here is hidden.",
+                        "WASD moves you, [E] interacts with a district and goes down a delve, [Enter] accepts. Every control here is also listed in the pause menu — nothing here is hidden.",
                         tutorial.skip_checked,
                         1,
                     ),

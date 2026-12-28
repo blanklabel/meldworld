@@ -160,6 +160,7 @@ pub(crate) fn pump_net(
                 backpack.pouch_capacity = capacity;
             }
             ServerMsg::Party { heroes, synergies, combos, abilities, ability_costs, ability_knocks, cut_off } => {
+                session.can_disarm = heroes.iter().any(|h| h.class_key == "shifter" && h.hp > 0);
                 roster.heroes = heroes;
                 // A party message with an empty roster is a formation/rename echo;
                 // don't let it wipe the depth lines the full roster carried.
@@ -537,6 +538,11 @@ pub(crate) fn pump_net(
                 battle.windups.clear();
                 battle.stopped.clear();
                 battle.spectating = spectating;
+                if !spectating {
+                    session.channeling = false;
+                    session.extracting = false;
+                    session.channel_fill_ms = 0;
+                }
                 // NOBODY is being commanded yet. The command panel is raised by a hero's
                 // gauge filling (`pick_active`), and pointing it at hero 1 before the bell
                 // put an unusable menu on screen for the whole opening grace beat.

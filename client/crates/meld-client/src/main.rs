@@ -46,6 +46,8 @@ mod boss_scene;
 mod stray; // DG-87: the crack a slime goes through, and the one that follows you home
 mod allfather; // DG-87: the shapes he piles himself into, and the slimes on their way home
 mod stature;
+mod arena_turn; // the view turning to whatever pack is left
+mod status_row; // the icons of what each fighter is under, landing, sliding and leaving
 mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked
@@ -53,6 +55,7 @@ mod battle_rings; // each combatant's health, painted on the ground at its feet
 mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
+mod deaths; // how a creature comes apart, and every boss in its own way
 mod graves; // DG-63: a dead hero's headstone and the soul that leaves it
 mod headstone;
 mod ground_tiles; // the ground's tiles, stacked into one texture array
@@ -455,8 +458,6 @@ fn main() {
         .add_plugins(MaterialPlugin::<threats::ThreatMat>::default())
         .add_plugins(MaterialPlugin::<ring_digits::RingDigitDecal>::default())
         .add_plugins(MaterialPlugin::<battle_radial::CommandWheel>::default())
-        // GPU particles, for the one tier of battle VFX a quad cannot do: a felled body
-        // coming apart. See `battle_fx::DeathBurst`.
         .add_plugins(bevy_hanabi::HanabiPlugin)
         .add_plugins(MaterialPlugin::<battle_fx::AbilityFx>::default())
         .add_plugins(MaterialPlugin::<battle_fx::ScreenWash>::default())
@@ -506,6 +507,7 @@ fn main() {
         .init_resource::<DungeonSceneRes>()
         .init_resource::<floor_map::FloorMap>()
         .init_resource::<graves::Graves>()
+        .init_resource::<deaths::Deaths>()
         .init_resource::<graves::Shades>()
         .init_resource::<delve_fog::FogOfWar>()
         .init_resource::<delve_walls::WallKit>()
@@ -517,6 +519,7 @@ fn main() {
         .init_resource::<LoginBg>()
         .init_resource::<BattleMenu>()
         .init_resource::<BattleCam>()
+        .init_resource::<arena_turn::Stood>()
         .init_resource::<PartyView>()
         .insert_resource(BattleFeel::from_flags())
         .insert_resource(crate::feel::WorldFeel::from_flags())
@@ -565,6 +568,7 @@ fn main() {
         .init_resource::<PartyRoster>()
         .init_resource::<PerksRes>()
         .init_resource::<LevelUpQueue>()
+        .init_resource::<status_row::StatusRows>()
         .init_resource::<UnlocksRes>()
         .init_resource::<Tutorial>()
         .init_resource::<TutorialRun>()
@@ -590,7 +594,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -1114,6 +1118,7 @@ fn main() {
                     despawn::<trapped_room::Rigged>,
                     despawn::<trapped_room::Warning>,
                     despawn::<graves::Grave>,
+                    (despawn::<deaths::DeathPart>, deaths::forget_deaths),
                 ),
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
@@ -1121,11 +1126,7 @@ fn main() {
                 despawn::<battle_radial::AutoChipRoot>,
                 despawn::<HitFxRoot>,
                 despawn::<BattleActor>,
-                // Floating status badges (regen/barrier/…) are rebuilt each frame by
-                // `render_status_icons`, which only runs in Battle. Without this, the
-                // last frame's badges (e.g. a lingering Regen heart) orphan onto the
-                // overworld and never clear. Tear them down on battle exit.
-                despawn::<StatusIconLayer>,
+                (despawn::<StatusIconLayer>, despawn::<status_row::BadgeSign>, status_row::forget_status_rows, arena_turn::forget),
                 (despawn::<BattleIntroRoot>, despawn::<guide::FightLessonRoot>),
                 // The elemental VFX (`battle_fx`): the bursts and the camera-locked wash
                 // quad go with the marker; `reset_battle_fx` clears the QUEUE, which the
@@ -1168,14 +1169,22 @@ fn main() {
                 (
                     // A felled body LEAVES rather than popping: marked before the roster
                     // is recomputed (or the rebuild tears it down on the frame it fell),
-                    // then collapsed inward over half a second. Grouped as one element to
+                    // then taken apart (`deaths`). Grouped as one element to
                     // stay under Bevy's 20-arg tuple cap, like the nesting above.
                     (
-                        battle::mark_dying.before(sync_battle_actors),
-                        battle::advance_dissolve,
+                        (deaths::mock_deaths, deaths::mark_dying).chain().before(sync_battle_actors),
+                        deaths::come_apart
+                            .after(sync_battle_actors)
+                            .before(battle_camera)
+                            .before(hd2d::BillboardSet),
                         battle_fx::spawn_hit_sparks,
                     ),
-                    sync_battle_actors,
+                    (
+                        arena_turn::mock_turn.before(sync_battle_actors),
+                        sync_battle_actors,
+                        arena_turn::walk_to_places.after(sync_battle_actors).before(hd2d::BillboardSet),
+                        arena_turn::turn_the_view.after(sync_battle_actors).before(battle_camera),
+                    ),
                     battle_click_target,
                     highlight_target,
                     highlight_active_turn,
@@ -1188,11 +1197,15 @@ fn main() {
                     hd2d::animate_chars.after(sync_battle_actors),
                     hd2d::place_billboards.after(sync_battle_actors),
                     hd2d::billboard.in_set(hd2d::BillboardSet).after(sync_battle_actors),
-                    render_status_icons,
+                    (status_row::mock_ails, status_row::move_status_rows, status_row::draw_status_rows, status_row::read_a_badge)
+                        .chain()
+                        .after(battle_camera)
+                        .after(sync_battle_actors)
+                        .before(render_hit_fx),
                     update_condition_rims,
                     // The fight's own results screen — drawn here, over the battle
                     // it belongs to, and it is what returns you to the overworld.
-                    render_loot_report,
+                    render_loot_report.run_if(deaths::all_at_rest),
                     // …and how it OPENED, at the other end of the same fight.
                     render_opening_card,
                     render_watch_banner,
@@ -1228,7 +1241,6 @@ fn main() {
             Update,
             (
                 battle_fx::spawn_ability_fx,
-                battle_fx::spawn_death_bursts,
                 battle_fx::spawn_state_fx,
                 battle_fx::advance_death_bursts,
                 battle_fx::advance_ability_fx,
@@ -1526,6 +1538,8 @@ struct Session {
     /// what to draw by parsing prose back out of a label is a rule that breaks the day
     /// somebody rewords it.
     extracting: bool,
+    /// Whether a Shifter of ours is standing: traps are offered to nobody else.
+    can_disarm: bool,
     /// Milliseconds one fill of the channel bar takes (from `run.channel_started`).
     /// 0 = nothing to draw.
     channel_fill_ms: u64,
@@ -1565,6 +1579,7 @@ impl Default for Session {
             channeling: false,
             channel_fill_ms: 0,
             extracting: false,
+            can_disarm: false,
             status: String::new(),
             // A diverse default so newcomers see a spread of classes at once.
             party: vec![
@@ -1970,6 +1985,10 @@ struct LevelUpQueue {
 /// Marker for the immediate-mode level-up screen root.
 #[derive(Component)]
 struct LevelUpRoot;
+
+/// The level-up card's button.
+#[derive(Component)]
+struct LevelUpOn;
 
 /// CL-1: what the account owns, plus a queue of unlocks still to announce.
 /// `owned` is the server's full set on every message, so the client never has to

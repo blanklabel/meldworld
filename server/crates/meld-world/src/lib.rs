@@ -1094,7 +1094,7 @@ pub fn roll_chest_loot(
     seed: u64,
     promised: Insurance,
 ) -> CreatureLoot {
-    roll_loot(balance, distance, monster_count, 1.0, seed, Some(promised), &[])
+    roll_loot(balance, distance, monster_count, 1.0, seed, Promise::Lid(promised), &[])
 }
 
 /// The weapon in the guided dive's starter chest: a common main-hand piece one of `classes`
@@ -1114,7 +1114,7 @@ pub fn starter_gear(
     // `Insured` is only how the roll is made to yield a piece; the tier is set below.
     let mut gear = (0..2000u64)
         .filter_map(|i| {
-            roll_loot(balance, distance, 1, 1.0, seed.wrapping_add(i), Some(Insurance::Insured), &[])
+            roll_loot(balance, distance, 1, 1.0, seed.wrapping_add(i), Promise::Lid(Insurance::Insured), &[])
                 .gear
         })
         .find(|g| {
@@ -1134,7 +1134,7 @@ pub fn roll_creature_loot(
     loot_mult: f64,
     seed: u64,
 ) -> CreatureLoot {
-    roll_loot(balance, distance, monster_count, loot_mult, seed, None, &[])
+    roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Nothing, &[])
 }
 
 /// Most of the gear is for one of `party` (class keys); the rest stays open, so a haul can
@@ -1147,7 +1147,39 @@ pub fn roll_party_loot(
     seed: u64,
     party: &[&str],
 ) -> CreatureLoot {
-    roll_loot(balance, distance, monster_count, loot_mult, seed, None, party)
+    roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Nothing, party)
+}
+
+/// The gear an innkeeper between floors has for sale (DG-109), which may be none.
+pub fn innkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
+    let w = &balance.worldgen;
+    let mut rng = Rng(seed);
+    if rng.unit() >= w.delve_shop_gear_chance {
+        return Vec::new();
+    }
+    (0..=rng.below(w.delve_shop_gear_most))
+        .filter_map(|_| roll_loot(balance, distance, 1, 1.0, rng.next_u64(), Promise::Piece, party).gear)
+        .collect()
+}
+
+/// What is known of a drop's gear before it is rolled.
+#[derive(Clone, Copy)]
+enum Promise {
+    Nothing,
+    /// A chest's lid says which kind; only the marked ones are sure to hold a piece.
+    Lid(Insurance),
+    /// A plain piece, for certain.
+    Piece,
+}
+
+impl Promise {
+    fn kind(self) -> Option<Insurance> {
+        match self {
+            Promise::Nothing => None,
+            Promise::Lid(kind) => Some(kind),
+            Promise::Piece => Some(Insurance::Standard),
+        }
+    }
 }
 
 fn roll_loot(
@@ -1156,7 +1188,7 @@ fn roll_loot(
     monster_count: i32,
     loot_mult: f64,
     seed: u64,
-    promised: Option<Insurance>,
+    promised: Promise,
     party: &[&str],
 ) -> CreatureLoot {
     let mut rng = Rng(seed);
@@ -1190,7 +1222,7 @@ fn roll_loot(
     // A promised piece is not rolled for — the lid already said it is in there. The
     // `rng.unit()` is still drawn so the stream past here is identical either way.
     let wanted = rng.unit() < (gear_drop_chance_at(balance, distance) * loot_mult.max(0.0)).min(1.0);
-    let gear = if wanted || matches!(promised, Some(p) if p != Insurance::Standard) {
+    let gear = if wanted || matches!(promised, Promise::Piece | Promise::Lid(Insurance::Insured | Insurance::Ephemeral)) {
         let tier = sc.tier(distance) as i32;
         let a_cfg = &balance.affix;
         let floor_tier = sc.tier(balance.world_scaling.red_chest_floor_distance) as i32;
@@ -1287,7 +1319,7 @@ fn roll_loot(
         let spike = loot_mult > 1.0;
         // The draw happens either way, so forcing the tier cannot shift the stream.
         let roll = rng.unit();
-        let insurance = promised.unwrap_or({
+        let insurance = promised.kind().unwrap_or({
             if spike && roll < l.ephemeral_gear_chance {
                 Insurance::Ephemeral
             } else if spike && roll < l.ephemeral_gear_chance + l.permanent_gear_chance {
@@ -14226,6 +14258,21 @@ mod tests {
     // A field station is a PLACE: it lands where its builder stands, only one to a
     // spot, and it can only be worked from that spot and that elevation. Everything
     // about who may build one lives in the server; this is the world's half.
+    #[test]
+    fn an_innkeeper_has_gear_as_often_on_the_first_floor_as_on_the_last() {
+        let b = Balance::load_default().unwrap();
+        for distance in [12, 125, 1200] {
+            let shops: Vec<_> = (0..400).map(|s| innkeepers_gear(&b, distance, s, &["hunter"])).collect();
+            let some = shops.iter().filter(|g| !g.is_empty()).count() as f64 / 400.0;
+            assert!((some - b.worldgen.delve_shop_gear_chance).abs() < 0.08, "d{distance}: {some}");
+            assert!(shops.iter().all(|g| g.len() <= b.worldgen.delve_shop_gear_most));
+            let all: Vec<_> = shops.iter().flatten().collect();
+            assert!(all.iter().all(|g| g.insurance == Insurance::Standard));
+            let names: std::collections::HashSet<_> = all.iter().map(|g| &g.name).collect();
+            assert!(names.len() > 20, "d{distance}: the same few pieces everywhere");
+        }
+    }
+
     #[test]
     fn a_station_lands_where_you_stand_and_is_worked_from_there() {
         let b = Balance::load_default().unwrap();

@@ -643,6 +643,7 @@ pub struct UnlockLine {
 pub struct HeroLevelUpLine {
     pub name: String,
     pub class_key: String,
+    pub level_before: i32,
     pub level: i32,
     pub max_hp: (i32, i32),
     pub str_: (i32, i32),
@@ -3713,6 +3714,8 @@ impl Inner {
                             .map(|h| HeroLevelUpLine {
                                 name: h["name"].as_str().unwrap_or("Hero").to_string(),
                                 class_key: h["class_key"].as_str().unwrap_or("explorer").to_string(),
+                                // Unsaid, the hero is taken to have learned nothing.
+                                level_before: h["level_before"].as_i64().filter(|b| *b > 0).or(h["level"].as_i64()).unwrap_or(1) as i32,
                                 level: h["level"].as_i64().unwrap_or(1) as i32,
                                 max_hp: pair(h, "max_hp"),
                                 str_: pair(h, "str"),
@@ -4600,6 +4603,11 @@ fn spawn_inventory_fetch(base: String, token: String, tx: mpsc::Sender<InvPayloa
             let _ = tx.send((chits, materials, gear, pending));
         });
     });
+}
+
+/// A found or offered piece, as the menus read one.
+pub fn loot_line(g: &meld_proto::common::LootGear) -> GearLine {
+    serde_json::to_value(g).map(|v| gear_line(&v)).unwrap_or_default()
 }
 
 fn gear_line(g: &Value) -> GearLine {

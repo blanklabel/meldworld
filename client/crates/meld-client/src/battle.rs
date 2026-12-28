@@ -102,79 +102,9 @@ pub(crate) struct BattleActor {
     pub(crate) dying: bool,
 }
 
-/// How long a felled body takes to leave the arena, in seconds.
-///
-/// Short enough that it never holds up the next turn, long enough to read as the body
-/// going somewhere rather than being switched off. The death burst it plays alongside
-/// outlives it deliberately: the motes are what is left after the body has gone.
-pub(crate) const DISSOLVE_SECS: f32 = 0.5;
-
-/// How far into its dissolve a body is, in seconds.
+/// A body that is coming apart ([`crate::deaths`]).
 #[derive(Component)]
-pub(crate) struct Dissolving(pub(crate) f32);
-
-/// **MARK A FALLEN BODY BEFORE THE ARENA IS REBUILT.** Ordered before
-/// [`sync_battle_actors`], because that function's roster is "the living plus whatever is
-/// still dissolving" — a body that has died but not yet been marked belongs to neither
-/// group, and the rebuild would tear it down on the frame it fell.
-pub(crate) fn mark_dying(
-    mut commands: Commands,
-    battle: Res<BattleData>,
-    mut actors: Query<(Entity, &mut BattleActor), Without<Dissolving>>,
-) {
-    for (e, mut actor) in &mut actors {
-        let fallen = battle
-            .combatants
-            .iter()
-            .any(|c| c.id == actor.id && !c.is_player && c.hp <= 0 && !growing_back(&battle, c));
-        if fallen {
-            actor.dying = true;
-            commands.entity(e).insert(Dissolving(0.0));
-        }
-    }
-}
-
-/// **A BODY IS SUCKED AWAY RATHER THAN SWITCHED OFF.** It collapses inward and lifts as it
-/// goes, fading out, and its actor is despawned when there is nothing left.
-///
-/// Creatures only: a fallen hero can be raised, so it leaves a headstone ([`crate::graves`]).
-///
-/// ⚠️ **The material has to stop being MASKED for this to be visible at all.** A sprite
-/// billboard is `AlphaMode::Mask(0.5)`, which is a cutout: lowering `base_color`'s alpha
-/// does nothing until it crosses the threshold and then the whole body vanishes at once —
-/// a pop wearing a fade's clothes. Switched to `Blend` for the dissolve, on the actor's own
-/// material, which `spawn_hero_actor`/`spawn_enemy_actor` allocate per body.
-pub(crate) fn advance_dissolve(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    mut actors: Query<(Entity, &mut Dissolving, &mut Transform, Option<&Children>)>,
-    quads: Query<&SpriteQuad>,
-) {
-    let dt = time.delta_secs();
-    for (e, mut d, mut tf, kids) in &mut actors {
-        d.0 += dt;
-        let t = (d.0 / DISSOLVE_SECS).clamp(0.0, 1.0);
-        if t >= 1.0 {
-            commands.entity(e).despawn();
-            continue;
-        }
-        // Collapsing inward and lifting: the body is drawn INTO nothing rather than
-        // falling over, which is what separates a death from a knockdown at a glance.
-        let shrink = 1.0 - t * t;
-        tf.scale = Vec3::new(shrink.max(0.02), shrink.max(0.02), 1.0);
-        tf.translation.y += dt * 1.4;
-        // Fade every billboard this body owns, its condition rim included — a rim left at
-        // full alpha over a vanishing body is the aura outliving the creature.
-        let alpha = 1.0 - t;
-        for k in kids.into_iter().flatten() {
-            let Ok(sq) = quads.get(*k) else { continue };
-            let Some(mut m) = mats.get_mut(&sq.mat) else { continue };
-            m.alpha_mode = AlphaMode::Blend;
-            m.base_color = m.base_color.with_alpha(alpha);
-        }
-    }
-}
+pub(crate) struct Dissolving;
 
 /// The floating diamond marker over an enemy, carrying the enemy id it belongs to
 /// and the resting height above that enemy's head. Hidden until that enemy is the
@@ -367,7 +297,7 @@ fn stage_of(battle: &BattleData, caught: bool) -> Stage {
 }
 
 /// Which pack a creature came in with. The one that opened the fight is 0.
-fn front_of(c: &CombatantView) -> usize {
+pub(crate) fn front_of(c: &CombatantView) -> usize {
     c.statuses.iter().find_map(|s| s.strip_prefix("front:")?.parse().ok()).unwrap_or(0)
 }
 
@@ -380,6 +310,14 @@ fn surrounded(battle: &BattleData) -> bool {
 /// Left, right, up the room, and round again: never between the player and the party.
 fn side_of(front: usize) -> usize {
     front % 3
+}
+
+fn toward_side(side: usize) -> Vec2 {
+    match side {
+        0 => Vec2::NEG_X,
+        1 => Vec2::X,
+        _ => Vec2::NEG_Y,
+    }
 }
 
 /// Where the `i`-th of `n` bodies in one rank on `side` stands round a party in the middle,
@@ -846,8 +784,8 @@ pub(crate) fn sync_battle_actors(
     mut rings: ResMut<Assets<crate::battle_rings::FeetRing>>,
     mut banked: ResMut<Assets<crate::battle_rings::ResourceRing>>,
     digits: Option<Res<crate::ring_digits::DigitAtlas>>,
-    mut bcam: ResMut<BattleCam>,
-    q: Query<(Entity, &BattleActor)>,
+    (mut bcam, mut stood): (ResMut<BattleCam>, ResMut<crate::arena_turn::Stood>),
+    q: Query<(Entity, &BattleActor, &Transform)>,
 ) {
     let Some(wa) = wa else { return };
     // ⚠️ **AN ACTOR'S PLACE DEPENDS ON HOW MANY THERE ARE, so patching newcomers in around
@@ -883,12 +821,12 @@ pub(crate) fn sync_battle_actors(
     // the dead outright is the other failure: the body would pop out of existence on the
     // frame it fell, which is the thing the burst exists to stop.
     //
-    // So the roster is every hero, the living creatures and whatever is still dissolving, and `mark_dying` (which
-    // runs before this) is what puts a fallen body in the second group. The two halves agree
+    // So the roster is every hero, the living creatures and whatever is still dissolving, and `deaths::mark_dying`
+    // (which runs before this) is what puts a fallen body in the second group. The two halves agree
     // by construction: while a body dissolves both sets hold it, and the frame its actor is
     // despawned both sets lose it.
     let dissolving: HashSet<&str> =
-        q.iter().filter(|(_, a)| a.dying).map(|(_, a)| a.id.as_str()).collect();
+        q.iter().filter(|(_, a, _)| a.dying).map(|(_, a, _)| a.id.as_str()).collect();
     let live: HashSet<(&str, &str)> = battle
         .combatants
         .iter()
@@ -896,14 +834,21 @@ pub(crate) fn sync_battle_actors(
         .map(|c| (c.id.as_str(), class_of(c)))
         .collect();
     let have: HashSet<(&str, &str)> =
-        q.iter().map(|(_, a)| (a.id.as_str(), a.class.as_str())).collect();
+        q.iter().map(|(_, a, _)| (a.id.as_str(), a.class.as_str())).collect();
     let foes_left = battle.combatants.iter().any(|c| !c.is_player && c.hp > 0);
     let caught = if foes_left { surrounded(&battle) } else { bcam.caught };
     if live == have && (caught == bcam.caught || !dissolving.is_empty()) {
         return;
     }
+    let standing = || battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0).map(front_of);
+    if bcam.caught && !caught {
+        bcam.turn.face_side(standing().min().map_or(2, side_of));
+    }
     bcam.caught = caught;
-    for (ent, _) in &q {
+    let turn = bcam.turn;
+    let on_a_road = |id: &str| battle.view(id).is_some_and(crate::allfather::is_little);
+    stood.0 = q.iter().filter(|(_, a, _)| !on_a_road(&a.id)).map(|(_, a, t)| (a.id.clone(), t.translation)).collect();
+    for (ent, ..) in &q {
         commands.entity(ent).despawn();
     }
     // Split combatants: my heroes, each ally player's heroes (grouped by owner,
@@ -947,15 +892,13 @@ pub(crate) fn sync_battle_actors(
         // The up-screen row is the one cropped to a bust so it tucks behind cleanly.
         let x = (i as f32 - (n - 1.0) * 0.5) * 2.7;
         let z = stage.south + if back { stage.behind } else { 0.0 };
-        let facing = match x {
-            x if caught && x < 0.0 => Vec2::new(-1.0, 0.0),
-            _ if caught => Vec2::new(1.0, 0.0),
-            _ => Vec2::new(0.0, -1.0),
-        };
+        // The server counts every other pack as behind them (`behind_damage_mult`).
+        let facing = if caught { toward_side(standing().min().map_or(2, side_of)) } else { Vec2::NEG_Y };
+        let (root, facing) = turn.seat((Vec3::new(x, 0.0, z), facing));
         // Full sprites for everyone: the head→torso "bust" crop dropped the legs +
         // shadow, so cropped heroes read as floating torsos ("hovering"). Render
         // the whole body grounded instead.
-        spawn_hero_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), &battle, c, Vec3::new(x, 0.0, z), facing, false);
+        spawn_hero_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), &battle, c, root, facing, false);
     }
     // Allies fill the remaining edges; a rare 4th+ party reuses the north edge.
     let edges = [PartyEdge::North, PartyEdge::West, PartyEdge::East];
@@ -963,7 +906,7 @@ pub(crate) fn sync_battle_actors(
         let edge = edges[gi.min(edges.len() - 1)];
         let heroes = &allies[owner];
         for (i, c) in heroes.iter().enumerate() {
-            let (root, facing) = edge.slot(i, heroes.len(), &stage);
+            let (root, facing) = turn.seat(edge.slot(i, heroes.len(), &stage));
             spawn_hero_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), &battle, c, root, facing, false);
         }
     }
@@ -981,7 +924,7 @@ pub(crate) fn sync_battle_actors(
     let (h, gap) = (stage.foe, stage.gap);
     // On a road of their own ([`crate::allfather::walk_them_home`]), so they push nobody along.
     for c in little {
-        let at = (Vec3::new(0.0, 0.0, stage.middle), Vec2::new(0.0, 1.0));
+        let at = turn.seat((Vec3::new(0.0, 0.0, stage.middle), Vec2::new(0.0, 1.0)));
         spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, at, h);
     }
     if caught {
@@ -989,7 +932,7 @@ pub(crate) fn sync_battle_actors(
             let side = side_of(front_of(c));
             let rank = |j: &usize| rear[*j] == rear[i] && side_of(front_of(enemies[*j])) == side;
             let (n, at) = ((0..enemies.len()).filter(rank).count(), (0..i).filter(rank).count());
-            let seat = seat_round(side, rear[i], at, n);
+            let seat = turn.seat(seat_round(side, rear[i], at, n));
             spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, seat, h);
         }
         return;
@@ -1008,7 +951,7 @@ pub(crate) fn sync_battle_actors(
             (front_n, fi - 1, 0.0, 0.0)
         };
         let x = (idx as f32 - (n.max(1) as f32 - 1.0) * 0.5 + inset) * gap;
-        spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, (Vec3::new(x, 0.0, cz + z_off), Vec2::new(0.0, 1.0)), h);
+        spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, turn.seat((Vec3::new(x, 0.0, cz + z_off), Vec2::new(0.0, 1.0))), h);
     }
 }
 
@@ -1135,12 +1078,13 @@ pub(crate) fn highlight_target(
         }
         let body = bodies.iter().find(|(b, _)| b.id == d.id);
         let (hero, at) = (body.is_some_and(|(b, _)| !b.class.is_empty()), body.map(|(_, gt)| gt.translation()));
-        let (hang, forward) = cam.single().ok().zip(at).map_or((d.base_y, 0.0), |((cam, cam_tf), at)| {
-            hang_below(d.base_y, |y| {
+        let (hang, forward, near) = cam.single().ok().zip(at).map_or((d.base_y, 0.0, Vec3::Z), |((cam, cam_tf), at)| {
+            let (hang, forward) = hang_below(d.base_y, |y| {
                 cam.world_to_viewport(cam_tf, at + Vec3::Y * y).is_ok_and(|p| p.y > bar + GEM_ROOM)
-            })
+            });
+            (hang, forward, cam_tf.back().with_y(0.0).normalize_or(Vec3::Z))
         });
-        tf.translation.z = forward;
+        (tf.translation.x, tf.translation.z) = (near.x * forward, near.z * forward);
         // The cursor's orb bobs, spins and sits full size; the others hold still and small, so
         // "these are your options" and "this is the one" are two states and not two brightnesses.
         if on {
@@ -1925,10 +1869,11 @@ pub(crate) struct BattleCam {
     at: Option<Vec2>,
     /// Whether the arena is laid out round a party caught in the middle.
     caught: bool,
+    pub(crate) turn: crate::arena_turn::Turn,
 }
 impl Default for BattleCam {
     fn default() -> Self {
-        BattleCam { zoom: 1.0, at: None, caught: false }
+        BattleCam { zoom: 1.0, at: None, caught: false, turn: default() }
     }
 }
 
@@ -1995,7 +1940,7 @@ pub(crate) fn battle_camera(
     >,
 ) {
     let stage = stage_of(&battle, bcam.caught);
-    let tops: Vec<Vec3> = bodies.iter().map(|(t, r)| t.translation + Vec3::Y * r.0).collect();
+    let tops: Vec<Vec3> = bodies.iter().map(|(t, r)| bcam.turn.unplace(t.translation) + Vec3::Y * r.0).collect();
     let bar = window.single().map_or(0.0, |w| crate::turn_order::bar_bottom(&battle) / w.height().max(1.0));
     let want = Vec2::new(stage.camera, stage.aim);
     let want = stature::make_room(want, stage.south + stage.behind, &tops, bar, look.fov.to_radians());
@@ -2018,7 +1963,7 @@ pub(crate) fn battle_camera(
         // hero, and impossible once a wheel is, since a ground ring centred on a body has a
         // FRONT and the front had nowhere to go. Aiming nearer the party lifts the whole
         // formation; the extra height and distance keep the creature line in frame.
-        *t = battle_view(dist, at.y);
+        *t = bcam.turn.swing(battle_view(dist, at.y));
         // A HEAVY BLOW MOVES THE WHOLE FRAME. Applied AFTER `looking_at` and to the
         // translation only, so the camera is displaced rather than re-aimed — rotating it
         // swings the whole arena and reads as the world moving, not as an impact.
@@ -2026,7 +1971,8 @@ pub(crate) fn battle_camera(
         if fx.shake > 0.0 {
             let s = fx.shake * feel.cam_shake;
             let e = time.elapsed_secs() * feel.cam_shake_hz;
-            t.translation.x += (e).sin() * s;
+            let right = t.right();
+            t.translation += right * (e).sin() * s;
             t.translation.y += (e * 1.7).cos() * s * 0.6;
         }
         t.translation += unrest.jolt(time.elapsed_secs()) * 0.7;
@@ -3829,8 +3775,7 @@ pub(crate) fn render_ring_labels(
 /// camera (see `render_ring_labels`).
 const RING_TEXT_LIFT: f32 = 0.031;
 
-/// Full-screen, non-interactive layer holding the floating status-effect icons that
-/// hover over each afflicted combatant. Rebuilt every frame like [`render_enemy_panel`].
+/// Full-screen, non-interactive layer holding the icons of [`crate::status_row`].
 #[derive(Component)]
 pub(crate) struct StatusIconLayer;
 
@@ -4011,28 +3956,6 @@ pub(crate) const STATUS_BADGE: f32 = crate::icons::BADGE * 2.0;
 /// How far above a body's feet its badges ride.
 pub(crate) const BADGES_UP: f32 = 2.55;
 
-fn over_its_face(reach: Option<&Reach>) -> bool {
-    reach.is_some_and(|r| r.0 > BADGES_UP)
-}
-
-/// Gap between two badges in a body's condition row.
-const STATUS_BADGE_GAP: f32 = 3.0;
-
-/// How many conditions a body draws before the row is cut short.
-///
-/// A cap rather than no cap because the row is centred on the sprite and grows in BOTH
-/// directions: past this it is wider than the creature it belongs to and starts overlapping
-/// its neighbours in a five-body pack, which is the point at which showing everything stops
-/// telling you anything. The order `status_effects` returns is debuffs first, so what
-/// survives the cut is what is being done TO the body.
-const STATUS_BADGES_MAX: usize = 5;
-
-/// How wide a row of `n` badges is, gaps included.
-fn badge_row_width(n: usize) -> f32 {
-    let n = n.max(1) as f32;
-    n * STATUS_BADGE + (n - 1.0) * STATUS_BADGE_GAP
-}
-
 /// What a body is under: each one's picture on the item sheet, and what it is called.
 pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static str)> {
     let has = |name: &str| statuses.iter().any(|s| s == name);
@@ -4136,112 +4059,6 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
     v
 }
 
-/// A small nerdfont status icon floating over each combatant that carries an active
-/// effect (poison / burn debuffs, barrier / regen / evasion buffs). When a combatant
-/// carries several, the glyph cycles one-at-a-time on a 1.5 s timer so a single icon
-/// always reads cleanly. Projected from the arena each frame like [`render_enemy_panel`],
-/// so the effect reads on the creature itself.
-pub(crate) fn render_status_icons(
-    mut commands: Commands,
-    battle: Res<BattleData>,
-    time: Res<Time>,
-    cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    actors: Query<(&BattleActor, &GlobalTransform, Option<&Reach>)>,
-    existing: Query<Entity, With<StatusIconLayer>>,
-    cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
-    actors_moved: Query<(), (With<BattleActor>, Changed<GlobalTransform>)>,
-    words: Res<crate::boss_words::BossWords>,
-    mut last_phase: Local<(usize, bool)>,
-) {
-    // Which effect shows this instant when a combatant carries several (1.5 s each).
-    let speaking = words.speaking();
-    let phase = ((time.elapsed_secs() / 1.5) as usize, speaking);
-    // Rebuild on change, not on frame — see `render_enemy_panel`.
-    if !(existing.is_empty()
-        || battle.is_changed()
-        || phase != *last_phase
-        || !cam_moved.is_empty()
-        || !actors_moved.is_empty())
-    {
-        return;
-    }
-    *last_phase = phase;
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-    let Some((cam, cam_tf)) = cam_q.iter().next() else { return };
-    let bar = crate::turn_order::bar_bottom(&battle);
-    commands
-        .spawn((
-            StatusIconLayer,
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-        ))
-        .with_children(|p| {
-            for c in battle.combatants.iter().filter(|c| c.hp > 0) {
-                let effects = status_effects(&c.statuses);
-                if effects.is_empty() {
-                    continue;
-                }
-                let Some((actor, gt, reach)) = actors.iter().find(|(a, ..)| a.id == c.id) else { continue };
-                // A boss's line is drawn across badge height (~2.55 world units up), so wear them beside the head.
-                let aside = speaking && !actor.class.is_empty();
-                let up = if aside {
-                    hd2d::sprite_head_y(hd2d::SPRITE_QUAD_HEIGHT * hd2d::HERO_SPRITE_SCALE)
-                } else {
-                    BADGES_UP
-                };
-                let Ok(head) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * up)
-                else {
-                    continue;
-                };
-                // **EVERY CONDITION AT ONCE.** Cycling one badge at a time makes a body
-                // carrying two look exactly like a body carrying one — a target that was
-                // blazed and then misdirected reads as only misdirected, which is precisely
-                // the pair a player sets up on purpose and then has to verify. The row is
-                // centred on the sprite's head so it still reads as belonging to that body.
-                let shown = &effects[..effects.len().min(STATUS_BADGES_MAX)];
-                let row_w = badge_row_width(shown.len());
-                let at = if aside {
-                    head - Vec2::new(row_w + STATUS_BADGE, 0.0)
-                } else {
-                    head - Vec2::new(row_w * 0.5, STATUS_BADGE + 6.0)
-                };
-                let at = if at.y < bar || over_its_face(reach) {
-                    let (out, up) = match reach {
-                        _ if crate::allfather::is_him(c) => crate::allfather::SHOULDER,
-                        r if over_its_face(r) => (1.1, 1.2),
-                        _ => (0.0, 1.2),
-                    };
-                    let Ok(beside) = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::new(-out, up, 0.0)) else {
-                        continue;
-                    };
-                    beside - Vec2::new(row_w + STATUS_BADGE * 1.4, STATUS_BADGE * 0.5)
-                } else {
-                    at
-                };
-                p.spawn(Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(at.x),
-                    top: Val::Px(at.y),
-                    width: Val::Px(row_w),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::Center,
-                    column_gap: Val::Px(STATUS_BADGE_GAP),
-                    ..default()
-                })
-                .with_children(|row| {
-                    for (kind, _) in shown {
-                        row.spawn(crate::icons::badge(kind, STATUS_BADGE));
-                    }
-                });
-            }
-        });
-}
-
 /// Start a fading flash for any hero whose ATB just filled (rising edge into
 /// `ready`) and age out the running ones — the "your turn is up" pop that
 /// [`party_cell`] renders on the ATB bar. Frozen in the static mockup.
@@ -4339,6 +4156,7 @@ pub(crate) fn render_hit_fx(
     heads: Query<&TargetDiamond>,
     existing: Query<Entity, With<HitFxRoot>>,
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
+    rows: Res<crate::status_row::StatusRows>,
     words: Res<crate::boss_words::BossWords>,
 ) {
     // Rebuild on change, not on frame — see `render_enemy_panel`. `HitFx` changes every
@@ -4448,18 +4266,7 @@ pub(crate) fn render_hit_fx(
                 .combatants
                 .iter()
                 .filter(|c| !c.is_player && c.hp > 0)
-                .filter_map(|c| {
-                    let worn = status_effects(&c.statuses).len().min(STATUS_BADGES_MAX);
-                    let (cam, cam_tf) = cam?;
-                    let (_, gt, reach) = actors.iter().find(|(a, ..)| a.id == c.id).filter(|_| worn > 0)?;
-                    if over_its_face(reach) {
-                        return None;
-                    }
-                    let at = cam.world_to_viewport(cam_tf, gt.translation() + Vec3::Y * BADGES_UP).ok()?;
-                    let row = Vec2::new(badge_row_width(worn), STATUS_BADGE + 6.0);
-                    let at = at - Vec2::new(row.x * 0.5, row.y);
-                    (at.y >= bar).then(|| Rect::from_corners(at, at + row))
-                })
+                .filter_map(|c| rows.rect(&c.id))
                 .collect();
             for c in hitfx.callouts.iter().filter(|c| !shown(c)) {
                 let alpha = if c.flashing {

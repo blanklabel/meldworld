@@ -191,8 +191,6 @@ pub struct PackStep {
     pub sight: f64,
     /// Ticks it stands still after reaching a wander goal.
     pub rest_ticks: u64,
-    /// How close behind a party that another pack catches it must be to join in.
-    pub heels: f64,
     /// How close it comes to a fight that has no room for it yet.
     pub hold: f64,
     /// How far somebody sitting down sees: a chair, or a guest at their dinner.
@@ -304,6 +302,8 @@ pub struct DungeonInstance {
     traps: HashMap<Id, TrapState>,
     /// Chest ids already looted (DG-5/C) — a chest opens once.
     opened_chests: HashSet<Id>,
+    /// Gear a player has bought: the shop, who, and which row (DG-109).
+    sold: HashSet<(Id, Id, usize)>,
     /// When each beaten pack of a delve fell (wall-clock ms), until it stands again.
     fallen: HashMap<Id, u64>,
     /// When each timer's clock STARTED, in world ticks (DG-10). Absent until its
@@ -402,6 +402,7 @@ impl DungeonInstance {
                 .map(|(id, _)| (id.clone(), TrapState::Armed))
                 .collect(),
             opened_chests: HashSet::new(),
+            sold: HashSet::new(),
             fallen: HashMap::new(),
             found_traps: HashSet::new(),
             seed: 0,
@@ -642,6 +643,14 @@ impl DungeonInstance {
     /// already looted / not a chest).
     pub fn is_opened(&self, id: &str) -> bool {
         self.opened_chests.contains(id)
+    }
+
+    pub fn is_sold(&self, vendor: &str, player: &str, row: usize) -> bool {
+        self.sold.contains(&(vendor.to_string(), player.to_string(), row))
+    }
+
+    pub fn sell(&mut self, vendor: &str, player: &str, row: usize) {
+        self.sold.insert((vendor.to_string(), player.to_string(), row));
     }
 
     pub fn open_chest(&mut self, id: &str) -> bool {
@@ -940,17 +949,15 @@ impl DungeonInstance {
         dist
     }
 
-    /// Where a summoned pack heads this tick: straight at the nearest player it has a
-    /// clear line to, or else one cell down the walk toward the nearest player on its floor.
-    fn summoned_goal(
+    /// The way to the nearest of `near`: straight at one in plain sight, or else one cell down
+    /// the walk to them, if that is no more than `furthest` cells.
+    fn way_to(
         &self,
         body: &PackBody,
-        quarry: &[Quarry],
-        pile_in: bool,
+        near: Vec<Position>,
+        furthest: f64,
         fields: &mut HashMap<usize, HashMap<(usize, usize), u32>>,
     ) -> Option<Position> {
-        let near: Vec<Position> =
-            quarry.iter().filter(|q| q.floor == body.floor && (pile_in || !q.fighting)).map(|q| q.pos).collect();
         let direct = near
             .iter()
             .filter(|p| self.in_sight(body.floor, body.pos, **p))
@@ -963,7 +970,7 @@ impl DungeonInstance {
         }
         let field = fields.entry(body.floor).or_insert_with(|| self.walk_field(body.floor, &near));
         let (x, y) = cell_of(body.pos)?;
-        let here = *field.get(&(x, y))?;
+        let here = *field.get(&(x, y)).filter(|d| f64::from(**d) <= furthest)?;
         [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)]
             .into_iter()
             .filter_map(|(dx, dy)| {
@@ -1523,6 +1530,7 @@ impl DungeonInstance {
             .map(|(id, _)| id.clone())
             .collect();
         let mut fields = HashMap::new();
+        let mut to_a_fight = HashMap::new();
         for id in ids {
             let body = self.packs[&id];
             if id == STRAY {
@@ -1536,17 +1544,24 @@ impl DungeonInstance {
             }
             let sits = self.sits(&id);
             let seen = if body.summoned {
-                self.summoned_goal(&body, quarry, cfg.waves_pile_in, &mut fields)
+                let near = |q: &&Quarry| q.floor == body.floor && (cfg.waves_pile_in || !q.fighting);
+                self.way_to(&body, quarry.iter().filter(near).map(|q| q.pos).collect(), f64::INFINITY, &mut fields)
             } else {
                 quarry
                 .iter()
-                .filter(|q| q.floor == body.floor && (!q.fighting || body.hunting))
+                .filter(|q| q.floor == body.floor && !q.fighting)
                 .map(|q| (q, q.pos.distance_to(&body.pos)))
                 .filter(|(q, d)| *d <= if sits && !body.hunting { cfg.seated_sight } else { cfg.sight } * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
-                .filter(|(q, d)| !q.fighting || *d <= cfg.heels)
                 .filter(|(q, _)| q.pos.distance_to(&body.home) <= cfg.chase_leash)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(q, _)| q.pos)
+                .or_else(|| {
+                    // Whoever it was after is held up by another pack, so it knows where they are.
+                    let fights = quarry.iter().filter(|q| q.fighting && q.floor == body.floor);
+                    let near: Vec<Position> = fights.map(|q| q.pos).collect();
+                    let in_reach = near.iter().any(|p| p.distance_to(&body.home) <= cfg.chase_leash);
+                    (body.hunting && in_reach).then(|| self.way_to(&body, near, cfg.chase_leash, &mut to_a_fight))?
+                })
             };
             let mut next = body;
             next.hunting = seen.is_some() || body.summoned;
@@ -3313,7 +3328,7 @@ mod delve_tests {
     }
 
     fn walk() -> PackStep {
-        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, seated_sight: 2.0, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, hold: 1.2, seated_sight: 2.0, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
     }
 
     /// The Underfold with the hidden floor beside it, and who stands where on the slime's.
@@ -3660,6 +3675,36 @@ mod delve_tests {
         let now = d.pack(&id).unwrap();
         let gap = now.pos.distance_to(&at);
         assert!(now.hunting && gap <= walk().hold && gap > walk().hold - 0.4, "it stands {gap} off");
+    }
+
+    #[test]
+    fn a_pack_after_you_comes_round_the_corner_to_your_fight() {
+        let d0 = stair(9);
+        let (mut round, mut too_far) = (0, 0);
+        let walk_most = walk().chase_leash;
+        for (id, b) in packs(&d0) {
+            let grid = &d0.def().grids[b.floor];
+            let cells = (0..grid.width).flat_map(|x| (0..grid.height).map(move |y| cell_center(x, y)));
+            let hidden = cells
+                .filter(|at| (4.0..8.0).contains(&at.distance_to(&b.pos)) && d0.walkable(b.floor, *at))
+                .map(|at| (at, d0.walk_field(b.floor, &[at]).get(&cell_of(b.pos).unwrap()).copied()))
+                .find(|(at, walk)| walk.is_some_and(|w| (f64::from(w) - walk_most).abs() > 2.0) && !d0.in_sight(b.floor, b.pos, *at));
+            let Some((at, Some(far))) = hidden else { continue };
+            let in_reach = f64::from(far) <= walk_most;
+            for after_you in [true, false] {
+                let mut d = stair(9);
+                d.stand_pack(&id, b.pos, after_you);
+                let fight = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: true }];
+                let others: HashSet<Id> = d.packs.keys().filter(|k| **k != id).cloned().collect();
+                let came = (0..400).any(|now| {
+                    d.step_packs(now, 0.1, &walk(), &fight, &others);
+                    d.packs[&id].hunting && d.packs[&id].pos.distance_to(&at) <= walk().hold
+                });
+                assert_eq!(came, after_you && in_reach, "{id} to a fight {far} steps off");
+            }
+            if in_reach { round += 1 } else { too_far += 1 }
+        }
+        assert!(round > 3 && too_far > 0, "{round} came round a corner, {too_far} had too far to walk");
     }
 
     #[test]

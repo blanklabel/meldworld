@@ -37,6 +37,9 @@ pub(crate) fn delve_counter(stock: &ShopStock) -> CounterView {
             .iter()
             .enumerate()
             .map(|(i, r)| {
+                if let Some(g) = r.gear.as_deref() {
+                    return for_sale(i, g, r.price, stock.chits, stock.rows[..i].iter().all(|r| r.gear.is_none()));
+                }
                 let about = match meld_proto::consumables::consumable(&r.item_kind) {
                     Some(c) => c.description.to_string(),
                     None if r.item_kind == INN_REST => "Every hero back to full, the fallen raised.".into(),
@@ -49,11 +52,37 @@ pub(crate) fn delve_counter(stock: &ShopStock) -> CounterView {
                     .saying(vec![about])
                     .priced(r.price, 1)
                     .committed_by(if r.item_kind == INN_REST { "Rest" } else { "Buy" });
-                if r.price > stock.chits { row.dim(format!("{} chits short", r.price - stock.chits)) } else { row }
+                within_reach(row, r.price, stock.chits)
             })
             .collect(),
         ..default()
     }
+}
+
+fn within_reach(row: CounterRow, price: i64, chits: i64) -> CounterRow {
+    if price > chits { row.dim(format!("{} chits short", price - chits)) } else { row }
+}
+
+/// A piece of gear on the shelf (DG-109).
+fn for_sale(i: usize, g: &meld_proto::common::LootGear, price: i64, chits: i64, first: bool) -> CounterRow {
+    let piece = meld_client::net::loot_line(g);
+    let (name, picture) = crate::icons::piece(&piece, None);
+    let stat = match g.slot.as_str() {
+        "main_hand" => "attack",
+        "accessory" => "speed",
+        _ => "defense",
+    };
+    let mut lines = vec![format!("+{} {stat}", crate::overlays::gear_slot_stat(&piece))];
+    lines.extend(g.affixes.iter().map(|a| a.describe()));
+    lines.push(format!("For the {}.", crate::class_display(&g.class_key)));
+    let row = CounterRow::new((i + 1).to_string(), name)
+        .tile()
+        .item(picture)
+        .under(first.then(|| ("Gear".to_string(), None)))
+        .saying(lines)
+        .priced(price, 1)
+        .committed_by("Buy");
+    within_reach(row, price, chits)
 }
 
 fn buy(net: &NetRes, stock: &ShopStock, i: usize) {
@@ -170,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_row_names_the_item_and_says_when_it_is_out_of_reach() {
-        let row = |kind: &str, price| ShopRow { item_kind: kind.into(), price };
+        let row = |kind: &str, price| ShopRow { item_kind: kind.into(), price, gear: None };
         let stock = ShopStock {
             chits: 30,
             rows: vec![row("bloom_salve", 31), row("waking_salt", 30), row(INN_REST, 300)],
@@ -181,5 +210,29 @@ mod tests {
         assert!(v.rows[1].enabled && v.rows[1].name == "Waking Salt" && v.rows[1].unit_price == 30);
         assert_eq!((v.rows[2].name.as_str(), v.rows[2].verb.as_str()), ("Rest at the inn", "Rest"));
         assert!(v.rows.iter().all(|r| !r.describe[0].is_empty()), "a thing that does not say what it does");
+    }
+
+    #[test]
+    fn gear_on_the_shelf_says_what_it_gives_and_who_can_wear_it() {
+        let g: meld_proto::common::LootGear = serde_json::from_value(serde_json::json!({
+            "gear_id": "g", "name": "Rare Ashfall Bow", "rarity": "rare", "slot": "main_hand",
+            "class_key": "hunter", "insurance": "red", "tier": 2, "atk_bonus": 9,
+            "base_max_durability": 50, "max_durability": 50, "family": "bow",
+        }))
+        .expect("a piece");
+        let stock = ShopStock {
+            chits: 400,
+            rows: vec![
+                ShopRow { item_kind: INN_REST.into(), price: 300, gear: None },
+                ShopRow { item_kind: "gear:0".into(), price: 600, gear: Some(Box::new(g.clone())) },
+                ShopRow { item_kind: "gear:1".into(), price: 400, gear: Some(Box::new(g)) },
+            ],
+            entity_id: String::new(),
+        };
+        let v = delve_counter(&stock);
+        let words = v.rows[1].describe.join(" ");
+        assert!(words.contains("+9 attack") && words.contains("Hunter"), "{words}");
+        assert!(!v.rows[1].enabled && v.rows[2].enabled);
+        assert!(v.rows[1].section.is_some() && v.rows[2].section.is_none(), "one heading for all of it");
     }
 }
