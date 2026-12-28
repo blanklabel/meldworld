@@ -102,7 +102,8 @@ pub struct Grid {
     #[serde(default)]
     pub health_percent: Option<u32>,
     /// The supplies this floor hands out (DG-118): one of each in every chest on it, and one
-    /// now and then from a fight. Absent, only the ordinary rolls.
+    /// from a fight, in place of the crafting materials either would leave (DG-124). Absent,
+    /// only the ordinary rolls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supplies: Vec<String>,
     /// A shop floor (DG-33, CANON D27): a safe stop between floors with a vendor, no

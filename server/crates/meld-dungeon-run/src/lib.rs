@@ -502,12 +502,14 @@ impl DungeonInstance {
 
     /// Give every floor of a delve its elites: one for each `packs_each` packs and never fewer
     /// than one, among the half of them furthest from where the party comes in. Creatures made
-    /// for one boss's floor are only asked where nothing ordinary lives.
+    /// for one boss's floor are only asked where nothing ordinary lives, and nobody is on the
+    /// hidden floor, where each slime has a part of its own.
     pub fn with_elites(mut self, packs_each: usize) -> Self {
         if !self.def.delve {
             return self;
         }
-        let floors = (0..self.def.grids.len()).filter(|&f| !self.def.grids[f].continues);
+        let hidden = self.def.hidden_floor();
+        let floors = (0..self.def.grids.len()).filter(|&f| !self.def.grids[f].continues && Some(f) != hidden);
         let drawn = floors
             .flat_map(|first| {
                 let span = self.def.floor_span(first);

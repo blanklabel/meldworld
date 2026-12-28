@@ -14864,11 +14864,13 @@ impl WorldActor {
         let mut chits_delta = 0i64;
         if let Some(l) = &reward.rolled {
             chits_delta += l.chits;
-            changes.extend(material_stacks(l).into_iter().map(|item| wr::BackpackChange {
-                item,
-                delta: "added".to_string(),
-                cause: "chest".to_string(),
-            }));
+            if reward.supplies.is_empty() {
+                changes.extend(material_stacks(l).into_iter().map(|item| wr::BackpackChange {
+                    item,
+                    delta: "added".to_string(),
+                    cause: "chest".to_string(),
+                }));
+            }
             if !l.potion.is_empty() {
                 let potion = ItemStack {
                     item_id: new_id(),
@@ -16949,7 +16951,7 @@ impl WorldActor {
                         inst.arena.seed ^ hash_str(pid) ^ now_ms(),
                     )
                     .at_share(pay_share, inst.arena.seed ^ hash_str(pid) ^ now_ms());
-                    let materials = material_stacks(&loot);
+                    let materials = if floor_supplies.is_empty() { material_stacks(&loot) } else { Vec::new() };
                     let potion = supplies::from_a_fight(
                         &floor_supplies,
                         loot.potion,
@@ -22013,16 +22015,22 @@ mod delve_tests {
 
     #[test]
     fn a_chest_in_the_garden_holds_its_floors_supplies() {
-        let (w, key) = descend_into("sunken_garden");
+        let (mut w, key) = descend_into("sunken_garden");
         let d = &w.dungeons[&key];
-        let mut seen = 0;
+        let mut chests = Vec::new();
         for p in &d.def().placements {
             let Some(reward) = dungeon_chest_reward(d, &w.balance, &p.id, "p1", &[]) else { continue };
             assert_eq!(reward.supplies, d.def().grids[p.floor].supplies);
             assert!(reward.supplies.iter().any(|k| k == "bloom_salve"), "floor {}", p.floor + 1);
-            seen += 1;
+            chests.push(p.id.clone());
         }
-        assert!(seen > 5);
+        assert!(chests.len() > 5);
+        for id in chests.iter().filter(|id| w.dungeons[&key].chest_openable(id)).cloned().collect::<Vec<_>>() {
+            w.loot_dungeon_chest("p1", key, &id, 0);
+        }
+        let bag = &w.run.run_mut("p1").expect("run").backpack;
+        assert!(bag.iter().any(|i| i.item_kind == "bloom_salve"));
+        assert!(!bag.iter().any(|i| meld_proto::materials::is_material(&i.item_kind)), "{bag:?}");
     }
 
     #[test]
@@ -22046,6 +22054,9 @@ mod delve_tests {
                 .map(|c| c.item.item_kind)
                 .collect();
             assert_eq!(found.len(), 1, "{}: {found:?}", p.id);
+            let bag = &w.run.run_mut("p1").expect("run").backpack;
+            let stuff = bag.iter().find(|i| meld_proto::materials::is_material(&i.item_kind));
+            assert!(stuff.is_none(), "{stuff:?} is no use down here");
             let held = meld_proto::consumables::consumable(&found[0]).expect("a supply");
             assert!(meld_proto::consumables::is_of_use(held, &[CharacterClass::Explorer]), "{found:?}");
             let bag = &w.run.run_mut("p1").expect("run").backpack;
@@ -24218,8 +24229,7 @@ mod delve_tests {
             let floor = go_aside(&mut w, key);
             meet(&mut w, key, floor, cast);
             let met = w.battles[0].battle.wire_combatants().1;
-            let names = met.iter().map(|f| f.monster_kind.as_deref().unwrap());
-            assert!(names.eq(foes.iter().copied()) || cast == "learner" && met.len() == 1 && met[0].statuses.contains(&"enc:elite".into()), "{met:?}");
+            assert_eq!(met.iter().map(|f| f.monster_kind.as_deref().unwrap()).collect::<Vec<_>>(), foes);
             let role = |i: usize, r: &str| met[i].statuses.contains(&format!("pack:{r}"));
             assert!(cast == "learner" || (role(0, "leader") && (1..4).all(|i| role(i, "minion"))), "{met:?}");
         }

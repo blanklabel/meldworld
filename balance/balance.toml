@@ -914,8 +914,9 @@ potion_drop_chance = 0.18
 # [TUNABLE]
 potion_weight_per_tier_below = 0.65
 # DG-118: on a delve floor that lists `supplies`, how often a won fight that dropped no potion
-# gives one of them instead. [TUNABLE]
-supply_drop_chance = 0.5
+# gives one of them. Simulated at 0, 0.5 and 1 (DG-124), it did not change how far anybody got.
+# [TUNABLE]
+supply_drop_chance = 1.0
 # Of the gear a REWARD-SPIKE encounter drops (elite / gatekeeper / undead rite /
 # chest — anything carrying a `loot_mult`), the fraction that is PERMANENT (blue):
 # it survives death and wears down instead of burning. Ordinary creatures never drop
