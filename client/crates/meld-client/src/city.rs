@@ -188,8 +188,8 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
         label: "The Crystal Tower",
         kind: "library",
         purpose: "what each thing is, and all you have killed",
-        x: 20.6,
-        z: 11.6,
+        x: 20.8,
+        z: 13.4,
         radius: 3.0,
         action: CityAction::Library,
     },
@@ -305,7 +305,7 @@ pub(crate) const CITY_FOLK: &[(&str, f32, f32, f32, bool)] = &[
     ("npc_townsfolk_gnome", -5.0, 11.4, 170.0, true),
     ("npc_child", 2.4, 13.8, 200.0, true),
     ("npc_beggar", -9.0, 13.0, 90.0, true),
-    ("npc_cartographer", 19.4, 10.9, 0.0, false),
+    ("npc_cartographer", 19.2, 12.5, 0.0, false),
 ];
 
 /// The city HUD (2D overlay over the walkable scene): identity + live Vault line

@@ -70,17 +70,19 @@ pub(crate) enum Tile {
     BannerTeal,
     Vault,
     Notices,
+    Crystal,
+    CrystalDoor,
 }
 
 use Tile::*;
 
-const ALL: usize = Notices as usize + 1;
+const ALL: usize = CrystalDoor as usize + 1;
 
 impl Tile {
     const fn size(self) -> (u32, u32) {
         match self {
             Furnace | Laurel => (2, 1),
-            Door | BannerRed | BannerTeal => (1, 2),
+            Door | BannerRed | BannerTeal | CrystalDoor => (1, 2),
             Vault | Notices => (2, 2),
             _ => (1, 1),
         }
@@ -743,31 +745,67 @@ impl Town {
     }
 
     /// The Crystal Tower: the Archivists' library, a stone foot under a tall shard of lit crystal.
+    /// The way in, the light it throws and the ground it takes up. The crystal is [`crystal`]'s.
     fn crystal_tower(&mut self) {
         let v = Vec3::new;
-        self.slab(v(-2.3, -SKIRT, -3.4), v(2.3, 2.7, 0.0), StoneBig, Coping, 1.0);
-        for x in [-2.1, 2.1] {
-            self.post(x, 0.1, 0.5, 0.5, 0.0, 2.9, Pale, Coping);
+        self.picture(v(-0.85, 0.0, 0.05), RIGHT * 1.4, UP * 2.8, CrystalDoor);
+        self.glow(v(-0.15, 2.2, 1.8), TEAL, 1.2, 9.0);
+        self.glow(v(HEART.x, 9.0, 2.5), TEAL, 2.4, 22.0);
+        let half = HEART_R * 0.5;
+        self.block(v(HEART.x - half, 0.0, HEART.z * 2.0), v(HEART.x + half, 0.0, 0.1));
+        self.block(v(HEART.x - HEART_R, 0.0, HEART.z * 1.5), v(HEART.x + HEART_R, 0.0, HEART.z * 0.5));
+        for (foot, r, _, _) in SHARDS {
+            self.block(foot - v(r, 0.0, r), foot + v(r, 0.0, r));
         }
-        self.picture(v(-0.65, 0.0, 0.04), RIGHT * 1.3, UP * 1.95, Door);
-        for x in [-1.75, 0.95] {
-            self.picture(v(x, 0.8, 0.04), RIGHT * 0.8, UP * 1.0, WindowStone);
-        }
-        self.slab(v(-1.75, 2.7, -3.0), v(1.75, 3.1, -0.3), Pale, Coping, 1.0);
-        let shard = |t: &mut Self, x: f32, z: f32, wide: f32, foot: f32, tall: f32, tip: f32| {
-            let half = wide * 0.5;
-            t.slab(v(x - half, foot, z - half), v(x + half, foot + tall, z + half), Wound, Wound, 1.25);
-            t.spire(Vec2::new(x - half, z - half), Vec2::new(x + half, z + half), foot + tall, tip, Wound, 0.0);
+    }
+
+    /// One six-sided crystal with a flat side to the front, `tall` to its point.
+    fn shard(&mut self, foot: Vec3, r: f32, tall: f32, lean: Vec3, seed: u32) {
+        let body = tall - r * 2.2;
+        let ring = |y: f32, k: usize| {
+            let a = (30.0 + 60.0 * k as f32).to_radians();
+            let wide = r * (1.0 + 0.16 * ((y - 3.0) / (tall * 0.5)).clamp(0.0, 1.0));
+            foot + Vec3::new(a.sin() * wide, y, a.cos() * wide) + lean * (y.max(0.0) / tall)
         };
-        shard(self, 0.0, -1.65, 1.7, 3.1, 4.4, 2.6);
-        shard(self, -1.15, -1.0, 0.7, 3.1, 1.5, 1.1);
-        shard(self, 1.2, -2.1, 0.8, 3.1, 2.3, 1.3);
-        for x in [-0.95, 0.95] {
-            self.lantern(v(x, 2.2, 0.3), 0.28);
+        let across = r.ceil().max(1.0);
+        let on = |k: usize, s: f32, y: f32| ring(y, k).lerp(ring(y, k + 1), s);
+        // Each side is broken into slanting planes, and light catches the breaks.
+        let rows = (r * 1.3).ceil() as u32;
+        for k in 0..6 {
+            let side = seed + k as u32 * 97;
+            let plane = 0.62 + 0.5 * roll(side, 1);
+            let slant = (roll(side, 2) - 0.5).signum() * (0.5 + roll(side, 3)) * r;
+            let at = |s: f32, y: f32| (y + slant * (s - 0.5)).clamp(-SKIRT, body);
+            let (mut y, mut row) = (-SKIRT - slant.abs(), 0);
+            while y < body + slant.abs() * 0.5 {
+                let up = y + if y < SEEN { 1.0 } else { 6.0 };
+                let cut = plane * (0.70 + 0.62 * roll(side + row / rows * 13, 4));
+                let light = |y: f32| cut * (0.66 + 0.44 * (y / 14.0).clamp(0.0, 1.0));
+                let (lo, hi) = (light(y), light(up));
+                for i in 0..across as u32 {
+                    let (s, e) = (i as f32 / across, (i + 1) as f32 / across);
+                    let turn = roll(side + i * 31, row + 9) < 0.5;
+                    let part = if turn { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 1.0] };
+                    let p = [on(k, s, at(s, y)), on(k, e, at(e, y)), on(k, e, at(e, up)), on(k, s, at(s, up))];
+                    self.quad(p, Crystal, part, [lo, lo, hi, hi]);
+                }
+                let out = (on(k, 1.0, y) - on(k, 0.0, y)).cross(UP).normalize_or_zero() * 0.02;
+                let glint = |t: &mut Self, p: [Vec3; 4], light: f32| t.quad(p.map(|p| p + out), CrystalDoor, [0.09, 1.2, 0.16, 1.3], [light; 4]);
+                if row % rows == 0 && y > 0.5 {
+                    let thick = 0.05;
+                    let p = [on(k, 0.0, at(0.0, y)), on(k, 1.0, at(1.0, y)), on(k, 1.0, at(1.0, y + thick)), on(k, 0.0, at(0.0, y + thick))];
+                    glint(self, p, 1.1);
+                }
+                let edge = (0.08 / r).max(0.012);
+                for (s, e) in [(0.0, edge), (1.0 - edge, 1.0)] {
+                    glint(self, [on(k, s, at(s, y)), on(k, e, at(e, y)), on(k, e, at(e, up)), on(k, s, at(s, up))], 1.5);
+                }
+                y = up;
+                row += 1;
+            }
+            let point = foot + lean + Vec3::new(r * 0.2, tall, 0.0);
+            self.quad([ring(body, k), ring(body, k + 1), point, point], Crystal, [0.0, 0.0, 1.0, 1.0], [plane * 1.25; 4]);
         }
-        self.glow(v(0.0, 6.2, 0.9), TEAL, 1.6, 13.0);
-        self.glow(v(0.0, 1.9, 1.8), TEAL, 0.9, 8.0);
-        self.block(v(-2.35, 0.0, -3.4), v(2.35, 0.0, 0.35));
     }
 
     fn wall_of_names(&mut self) {
@@ -954,7 +992,6 @@ impl Town {
             (-14.4, 5.2, 2, Slate, false),
             (-8.0, 5.4, 3, Clay, true),
             (-2.2, 5.2, 2, Slate, false),
-            (3.6, 5.2, 3, Slate, true),
         ] {
             row(self, 21.4, z, -90.0, h(w, floors, roof, along, None, z > -10.0));
         }
@@ -995,6 +1032,77 @@ impl Town {
     }
 }
 
+/// Where the front of the Crystal Tower is.
+const TOWER: Vec2 = Vec2::new(21.2, 11.5);
+/// The middle of the great crystal from there, and how far out its corners are.
+const HEART: Vec3 = Vec3::new(0.95, 0.0, -3.3);
+const HEART_R: f32 = 3.81;
+/// So tall that its point is never in the picture.
+const HEART_TALL: f32 = 80.0;
+/// Above this nobody sees the crystal close to, so it is cut coarser.
+const SEEN: f32 = 26.0;
+/// The crystals round its foot: where, how wide, how tall and which way they lean.
+const SHARDS: [(Vec3, f32, f32, Vec3); 10] = [
+    (Vec3::new(-1.15, 0.0, 0.05), 0.30, 3.5, Vec3::new(-0.35, 0.0, 0.1)),
+    (Vec3::new(0.9, 0.0, 0.15), 0.28, 2.8, Vec3::new(0.3, 0.0, 0.2)),
+    (Vec3::new(-1.95, 0.0, -1.2), 0.75, 6.2, Vec3::new(-0.9, 0.0, 0.3)),
+    (Vec3::new(3.4, 0.0, -0.7), 0.8, 7.6, Vec3::new(0.9, 0.0, 0.5)),
+    (Vec3::new(4.8, 0.0, -2.8), 1.2, 14.0, Vec3::new(2.2, 0.0, 0.2)),
+    (Vec3::new(4.5, 0.0, -5.2), 0.9, 9.0, Vec3::new(1.6, 0.0, -0.4)),
+    (Vec3::new(0.2, 0.0, -7.4), 0.9, 8.0, Vec3::new(-0.8, 0.0, -0.4)),
+    (Vec3::new(2.2, 0.0, -8.2), 1.4, 18.0, Vec3::new(0.6, 0.0, -1.2)),
+    (Vec3::new(4.4, 0.0, -7.8), 1.0, 9.0, Vec3::new(1.2, 0.0, -0.5)),
+    (Vec3::new(1.9, 0.0, -10.2), 0.8, 6.5, Vec3::new(-0.5, 0.0, -0.6)),
+];
+
+/// What the Crystal Tower is made of. It is seen through, so it is drawn apart from the town.
+fn crystal() -> Town {
+    let mut t = Town::new();
+    t.placed(TOWER.x, TOWER.y, 0.0, |t| {
+        t.shard(HEART, HEART_R, HEART_TALL, Vec3::ZERO, 7001);
+        for (i, (foot, r, tall, lean)) in SHARDS.into_iter().enumerate() {
+            t.shard(foot, r, tall, lean, 7100 + i as u32 * 211);
+        }
+    });
+    t
+}
+
+/// Whether the great crystal is between somebody's `chest` and the camera at `eye`.
+fn behind_the_crystal(chest: Vec3, eye: Vec3) -> bool {
+    let mid = TOWER + Vec2::new(HEART.x, HEART.z);
+    (-4..=4).any(|i| {
+        let z = mid.y + i as f32 * 0.25 * HEART.z.abs();
+        let t = (z - chest.z) / (eye.z - chest.z);
+        (0.0..=1.0).contains(&t) && (chest.x + (eye.x - chest.x) * t - mid.x).abs() < HEART_R + 0.6
+    })
+}
+
+/// How solid the crystal is drawn, and how solid with somebody behind it.
+const CLEAR: f32 = 0.84;
+const THIN: f32 = 0.34;
+
+#[derive(Component)]
+pub(crate) struct Crystals;
+
+/// Let whoever walks behind the crystal be seen through it.
+pub(crate) fn thin_the_crystal(
+    time: Res<Time>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    cam: Query<&Transform, With<Camera3d>>,
+    who: Query<&Transform, (With<crate::CityPlayer>, Without<Camera3d>)>,
+    crystals: Query<&MeshMaterial3d<StandardMaterial>, With<Crystals>>,
+) {
+    let (Ok(cam), Some(me), Ok(mat)) = (cam.single(), who.iter().next(), crystals.single()) else { return };
+    let to = if behind_the_crystal(me.translation + Vec3::Y * 1.1, cam.translation) { THIN } else { CLEAR };
+    let Some(now) = mats.get(&mat.0).map(|m| m.base_color.alpha()) else { return };
+    if now != to {
+        let step = time.delta_secs() * 1.8;
+        if let Some(mut m) = mats.get_mut(&mat.0) {
+            m.base_color.set_alpha(now + (to - now).clamp(-step, step));
+        }
+    }
+}
+
 pub(crate) fn plan() -> Town {
     let mut t = Town::new();
     t.pave();
@@ -1012,7 +1120,7 @@ pub(crate) fn plan() -> Town {
     t.placed(15.4, 3.2, 0.0, |t| t.glow(Vec3::new(0.0, 2.6, 1.6), AMBER, 1.9, 13.0));
     t.placed(-15.4, 2.0, 0.0, Town::forge);
     t.placed(-18.8, 9.0, 0.0, Town::charterhouse);
-    t.placed(21.2, 9.9, 0.0, Town::crystal_tower);
+    t.placed(TOWER.x, TOWER.y, 0.0, Town::crystal_tower);
     t.placed(-14.2, 14.6, 0.0, Town::underfold);
     t.placed(14.2, 13.0, 0.0, Town::sunken_garden);
     for (x, z, lean) in [(-5.2, 6.2, 1.0), (5.2, 6.2, -1.0), (-5.2, -5.4, 1.0), (5.2, -5.4, -1.0), (-3.4, -14.0, 1.0), (3.4, -14.0, -1.0), (-3.9, -24.5, 1.0), (3.9, -24.5, -1.0), (11.0, -8.2, 1.0)] {
@@ -1073,7 +1181,7 @@ pub(crate) fn raise(
     mut kit: ResMut<WallKit>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    mut made: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    mut made: Local<Option<[(Handle<Mesh>, Handle<StandardMaterial>); 2]>>,
 ) {
     let Some(wa) = wa else { return };
     kit.wear(AIR, &wa, &mut mats);
@@ -1083,12 +1191,21 @@ pub(crate) fn raise(
         (None, Some(s)) => &s.0,
         (None, None) => return,
     };
-    let (mesh, stone) = made
+    let [(mesh, stone), (crystals, ice)] = made
         .get_or_insert_with(|| {
-            (meshes.add(mesh_of(town)), mats.add(stone(&assets)))
+            [(meshes.add(mesh_of(town)), mats.add(stone(&assets))), (meshes.add(mesh_of(&crystal())), mats.add(ice(&assets)))]
         })
         .clone();
     commands.spawn((crate::CityScene, Mesh3d(mesh), MeshMaterial3d(stone), Transform::default()));
+    // Its shadow would put half the square in the dark.
+    commands.spawn((
+        crate::CityScene,
+        Crystals,
+        Mesh3d(crystals),
+        MeshMaterial3d(ice),
+        Transform::default(),
+        bevy::light::NotShadowCaster,
+    ));
     for (i, g) in town.glows.iter().enumerate() {
         commands.spawn((
             crate::CityScene,
@@ -1146,6 +1263,18 @@ fn stone(assets: &AssetServer) -> StandardMaterial {
         perceptual_roughness: 1.0,
         reflectance: 0.15,
         ..default()
+    }
+}
+
+/// What the Crystal Tower is made of: lit from inside, and seen through.
+fn ice(assets: &AssetServer) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgba(1.0, 1.0, 1.0, CLEAR),
+        emissive: LinearRgba::rgb(0.30, 0.30, 0.30),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.18,
+        reflectance: 0.7,
+        ..stone(assets)
     }
 }
 
@@ -1229,6 +1358,7 @@ const TILES: [Tile; ALL] = [
     WallBrace, WallBraceBack, Clad, Planks, Timber, Window, WindowDim, WindowDark, WindowStone, WindowShop, RoundWindow,
     Slate, SlateMoss, Clay, Verdigris, Brick, Brass, Iron, AwningRed, AwningTeal, Grille, Crate, Flasks, Names, Ivy,
     Lantern, Straw, Target, Wound, Pool, Ember, Stair, Furnace, Laurel, Door, BannerRed, BannerTeal, Vault, Notices,
+    Crystal, CrystalDoor,
 ];
 
 #[cfg(test)]
@@ -1302,9 +1432,11 @@ mod tests {
         for d in CITY_DISTRICTS {
             let z = d.z + d.radius * 0.5;
             let chest = Vec3::new(d.x, city_ground_height(d.x, z).max(0.0) + 1.1, z);
-            for f in t.idx.as_chunks::<3>().0 {
-                let [a, b, c] = f.map(|i| Vec3::from(t.pos[i as usize]));
-                assert!(!crosses(chest, to_camera, a, b, c), "{} is hidden at {a}", d.label);
+            for t in [&t, &crystal()] {
+                for f in t.idx.as_chunks::<3>().0 {
+                    let [a, b, c] = f.map(|i| Vec3::from(t.pos[i as usize]));
+                    assert!(!crosses(chest, to_camera, a, b, c), "{} is hidden at {a}", d.label);
+                }
             }
         }
     }
@@ -1363,6 +1495,18 @@ mod tests {
         let t = outside();
         assert!(!t.pos.iter().any(|p| p[0].abs() < 2.0 && (0.4..2.6).contains(&p[1]) && p[2] > -8.0), "something is in the gateway");
         assert!(t.idx.len() / 3 < 10_000, "{} triangles", t.idx.len() / 3);
+    }
+
+    #[test]
+    fn the_crystal_dwarfs_the_town_and_hides_nobody_for_long() {
+        let top = |t: &Town| t.pos.iter().map(|p| p[1]).fold(0.0, f32::max);
+        assert!(top(&crystal()) > 4.0 * top(&plan()), "{} over {}", top(&crystal()), top(&plan()));
+        assert!(crystal().idx.len() / 3 < 8_000, "{} triangles", crystal().idx.len() / 3);
+        let mid = TOWER + Vec2::new(HEART.x, HEART.z);
+        let eye = |x: f32, z: f32| Vec3::new(x, 14.0, z + 28.0);
+        assert!(behind_the_crystal(Vec3::new(mid.x, 1.1, mid.y - 8.0), eye(mid.x, mid.y - 8.0)));
+        assert!(!behind_the_crystal(Vec3::new(mid.x, 1.1, TOWER.y + 2.0), eye(mid.x, TOWER.y + 2.0)), "in front of it");
+        assert!(!behind_the_crystal(Vec3::new(0.0, 1.1, -8.0), eye(0.0, -8.0)), "across town");
     }
 
     #[test]

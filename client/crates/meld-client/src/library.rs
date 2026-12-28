@@ -39,7 +39,7 @@ const FIGHTING: &[(&str, &str, &str)] = &[
     ("order_item", "Item", "Drink or throw something from that hero's own pouch. You can pour a potion into somebody else."),
     ("order_defend", "Defend", "The next blow on you lands for half, and your next turn comes sooner."),
     ("order_flee", "Flee", "Get everyone out. It can fail, and you drop some of what you carry."),
-    ("ui_party", "Front and back", "In the back row, blades and fists do half as much to you and you do half as much with yours. Spells ignore rows. With enemies on two sides, the back row has no cover."),
+    ("ui_party", "Front and back", "In the back row, blades and fists do half as much to you and you do half as much with yours. Spells ignore rows. With enemies on two sides, the back row has no cover and those behind hit harder."),
     ("ail_steadied", "Weak and strong", "Hit something with what it is weak to and it stops in its tracks for a moment. Hit it with what it shrugs off and it speeds up."),
     ("order_skill", "Good blows", "A crit throws its target back along the turn bar. Five turns in a row that crit or find a weakness, and that hero goes again at once."),
     ("waking_salt", "Dying", "A hero at zero is not dead yet. They go on falling, and healing that lifts them back above zero saves them. After that, only something that raises the dead will."),

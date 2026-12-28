@@ -4,7 +4,9 @@
 built (`DG-105`, `DG-106`).
 
 The Archivists' library is a district of the Last City where a player looks things up. It is a
-counter like the others, on the east side of the square, and everything in it is for reading.
+counter like the others, on the east side of the square, and everything in it is for reading. The
+tower is one crystal, far taller than anything else in town: its top is never in the picture, and it
+thins for whoever walks behind it.
 
 ## Its pages
 
