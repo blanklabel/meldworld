@@ -795,6 +795,15 @@ impl Fighter {
         }
     }
 
+    /// The HP the screen is told. A creature that left has none: it is no longer there.
+    fn hp_shown(&self) -> i32 {
+        if self.alive || self.kind == CombatantKind::Player {
+            self.hp
+        } else {
+            self.hp.min(0)
+        }
+    }
+
     fn to_wire(&self) -> WireCombatant {
         WireCombatant {
             combatant_id: self.combatant_id.clone(),
@@ -802,7 +811,7 @@ impl Fighter {
             player_id: self.player_id.clone(),
             monster_kind: self.monster_kind.clone(),
             level: self.level,
-            hp: self.hp,
+            hp: self.hp_shown(),
             max_hp: self.max_hp,
             gauge: self.gauge,
             statuses: self.build_wire_statuses(),
@@ -1857,7 +1866,7 @@ impl Battle {
     pub fn gauge_state(&self) -> Vec<(Id, f64, i32, Vec<String>)> {
         self.fighters
             .iter()
-            .map(|f| (f.combatant_id.clone(), f.gauge, f.hp, f.build_wire_statuses()))
+            .map(|f| (f.combatant_id.clone(), f.gauge, f.hp_shown(), f.build_wire_statuses()))
             .collect()
     }
 
@@ -1871,7 +1880,7 @@ impl Battle {
             (
                 f.combatant_id.as_str(),
                 f.gauge,
-                f.hp,
+                f.hp_shown(),
                 f.statuses_cache.as_slice(),
             )
         })
@@ -12805,6 +12814,8 @@ mod tests {
         swing(&mut battle, "b", "foe", "3");
         assert!(!battle.fighters[w].alive);
         assert_eq!((battle.fighters[0].hp, battle.fighters[1].hp), (30, 30));
+        assert!(battle.fighters[w].hp > 0);
+        assert!(battle.gauge_state()[w].2 == 0 && battle.gauge_views().nth(w).unwrap().2 == 0 && battle.fighters[w].to_wire().hp == 0, "still drawn standing there");
         assert!(!battle.fighters[0].statuses.iter().any(|s| s == SERVED));
     }
 

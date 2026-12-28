@@ -3704,7 +3704,7 @@ mod tests {
 
     #[test]
     fn auto_battle_keeps_its_manners_at_slakes_table() {
-        use crate::battle::{mind_manners, Order};
+        use crate::battle::mind_manners;
         let strike = |t: &str| Order { kind: QueuedKind::Attack, target: Some(t.into()) };
         let mut b = battle();
         b.combatants[3] = cv("m1", false, 100, 100, &["plate:1:2"]);

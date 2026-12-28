@@ -23371,6 +23371,11 @@ mod delve_tests {
             let _ = w.start_dungeon_battle("p1", key, fight);
             let kinds: Vec<String> = w.battles[0].battle.wire_combatants().1.iter().filter_map(|f| f.monster_kind.clone()).collect();
             assert_eq!(kinds, [cast, with, with]);
+            let fight = &mut w.battles[0].battle;
+            fight.tick();
+            let worn = fight.gauge_state()[1..].iter().flat_map(|g| g.3.clone()).collect::<Vec<_>>();
+            let shows = |t: &str| worn.iter().any(|s| s.starts_with(t));
+            assert_eq!((shows("plate:"), shows("courses:")), (cast == "waiter", cast == "guest"), "{worn:?}");
         }
     }
 
