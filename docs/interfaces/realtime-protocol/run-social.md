@@ -220,7 +220,7 @@ What a delve shop's vendor sells and at what price, and the chits the player car
 | Field | Type | Required | Nullable | Default | Description |
 |-------|------|----------|----------|---------|-------------|
 | entity_id | string | Yes | No | — | The vendor asked. |
-| rows | array of `{item_kind, price}` | Yes | No | — | The stock, in `delve_shop_stock` order. |
+| rows | array of `{item_kind, price, gear?}` | Yes | No | — | The stock, in `delve_shop_stock` order, then any gear for sale (DG-109). A row with `gear` (a `LootGear`) is that one piece; its `item_kind` is only the name to buy it by, and it leaves the stock once bought. |
 | chits | integer (i64) | Yes | No | — | Chits carried this dive, after any purchase. |
 
 **Example**

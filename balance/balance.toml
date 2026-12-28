@@ -960,6 +960,7 @@ gear_atk_jitter = 0.4
 # does not survive a bad week. `masterwork` (the "of Masterwork" affix) lifts a piece
 # clear of the band, to 4-6.
 # [TUNABLE]
+boss_gear_min_tier = 1           # DG-111: a boss's piece is never weaker than this tier [TUNABLE]
 gear_base_durability = 80
 gear_durability_jitter = 0.35
 
@@ -1628,6 +1629,11 @@ rare_weight = 0.28               # base P(Rare) on a standard drop
 epic_weight = 0.09
 legendary_weight = 0.02
 rarity_shift_per_2_tiers = 0.10  # spec §4: every 2 tiers, non-common weights +10%, common -10% [TUNABLE]
+# DG-111: a boss always leaves a piece and never a common one. Its odds at level 1 and at
+# `boss_best_level`, climbing evenly between; the rest is rare. [TUNABLE]
+boss_epic_chance = [0.22, 0.45]
+boss_legendary_chance = [0.05, 0.16]
+boss_best_level = 100
 rare_mult = 1.5                  # stat-bonus multiplier vs a Common piece
 epic_mult = 2.3
 legendary_mult = 3.6

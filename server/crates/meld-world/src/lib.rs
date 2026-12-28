@@ -787,6 +787,8 @@ pub struct CreatureLoot {
     /// A `meld_proto::consumables` key, or empty for no potion (GR-8). Drawn from a
     /// **separate** RNG sub-stream, so it cannot shift any other roll in this function.
     pub potion: &'static str,
+    /// The gear is a boss's, which it always leaves (DG-111).
+    pub sure: bool,
 }
 
 impl CreatureLoot {
@@ -844,7 +846,7 @@ impl CreatureLoot {
         let share = share.max(0.0);
         let mut rng = Rng(seed ^ 0x5EC0_4D71_3E5A_11AD);
         let mut kept = || rng.unit() < share;
-        let (gear, potion) = (self.gear.filter(|_| kept()), if kept() { self.potion } else { "" });
+        let (gear, potion) = (self.gear.filter(|_| kept() || self.sure), if kept() { self.potion } else { "" });
         let materials = self
             .materials
             .into_iter()
@@ -857,6 +859,7 @@ impl CreatureLoot {
             materials,
             gear,
             potion,
+            sure: self.sure,
         }
     }
 }
@@ -1210,6 +1213,19 @@ pub fn roll_party_loot(
     roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Nothing, party)
 }
 
+/// What a boss pays (DG-111): always a piece, never a common one, and likelier an epic or a
+/// legendary the higher its level.
+pub fn roll_boss_loot(
+    balance: &Balance,
+    distance: i64,
+    monster_count: i32,
+    loot_mult: f64,
+    seed: u64,
+    party: &[&str],
+) -> CreatureLoot {
+    roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Boss, party)
+}
+
 /// The gear an innkeeper between floors has for sale (DG-109), which may be none.
 pub fn innkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
     let w = &balance.worldgen;
@@ -1223,19 +1239,21 @@ pub fn innkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&st
 }
 
 /// What is known of a drop's gear before it is rolled.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Promise {
     Nothing,
     /// A chest's lid says which kind; only the marked ones are sure to hold a piece.
     Lid(Insurance),
     /// A plain piece, for certain.
     Piece,
+    /// A piece for certain, from the bosses' own odds.
+    Boss,
 }
 
 impl Promise {
     fn kind(self) -> Option<Insurance> {
         match self {
-            Promise::Nothing => None,
+            Promise::Nothing | Promise::Boss => None,
             Promise::Lid(kind) => Some(kind),
             Promise::Piece => Some(Insurance::Standard),
         }
@@ -1279,8 +1297,9 @@ fn roll_loot(
     // A promised piece is not rolled for — the lid already said it is in there. The
     // `rng.unit()` is still drawn so the stream past here is identical either way.
     let wanted = rng.unit() < (gear_drop_chance_at(balance, distance) * loot_mult.max(0.0)).min(1.0);
-    let gear = if wanted || matches!(promised, Promise::Piece | Promise::Lid(Insurance::Insured | Insurance::Ephemeral)) {
-        let tier = sc.tier(distance) as i32;
+    let gear = if wanted || matches!(promised, Promise::Piece | Promise::Boss | Promise::Lid(Insurance::Insured | Insurance::Ephemeral)) {
+        let least = if promised == Promise::Boss { l.boss_gear_min_tier } else { 0 };
+        let tier = (sc.tier(distance) as i32).max(least);
         let a_cfg = &balance.affix;
         let floor_tier = sc.tier(balance.world_scaling.red_chest_floor_distance) as i32;
         // The six item categories of the 7-slot loadout (Epic GR spec §5):
@@ -1342,6 +1361,12 @@ fn roll_loot(
             w_epic *= k;
             w_leg *= k;
         }
+        if promised == Promise::Boss {
+            let up = (f64::from(sc.mlevel(distance)) / f64::from(gr.boss_best_level.max(1))).clamp(0.0, 1.0);
+            let at = |[low, high]: [f64; 2]| low + (high - low) * up;
+            (w_epic, w_leg) = (at(gr.boss_epic_chance), at(gr.boss_legendary_chance));
+            w_rare = 1.0 - w_epic - w_leg;
+        }
         let u = rng.unit();
         let (rarity, rarity_mult) = if u < w_leg {
             ("legendary", gr.legendary_mult)
@@ -1373,7 +1398,7 @@ fn roll_loot(
         // The tier is rolled BEFORE the stat because it scales it. Only a reward-spike
         // encounter (`loot_mult > 1` — a champion, gatekeeper, rite or chest, and
         // nothing else) can yield the two special tiers; trash always drops standard.
-        let spike = loot_mult > 1.0;
+        let spike = loot_mult > 1.0 || promised == Promise::Boss;
         // The draw happens either way, so forcing the tier cannot shift the stream.
         let roll = rng.unit();
         let insurance = promised.kind().unwrap_or({
@@ -1427,7 +1452,7 @@ fn roll_loot(
         // AD-1 chase tiers. A unique replaces the drop wholesale — its slot, name,
         // affixes and drawback are authored, not rolled — and only a reward spike
         // (elite / Gatekeeper / boss, `loot_mult > 1`) can produce one.
-        let spiked = loot_mult > 1.0;
+        let spiked = spike;
         let unique_def = (tier >= a_cfg.unique_min_tier
             && (spiked || !a_cfg.unique_requires_spike)
             && rng.unit() < a_cfg.unique_chance)
@@ -1540,6 +1565,7 @@ fn roll_loot(
         materials: vec![(material, material_qty)],
         gear,
         potion,
+        sure: promised == Promise::Boss,
     }
 }
 
@@ -16434,6 +16460,32 @@ mod tests {
             .filter(|&s| roll_creature_loot(&b, d, 1, b.encounters.gatekeeper_loot_mult, s).gear.is_some())
             .count();
         assert!(boss_gear >= 20, "a gatekeeper almost always drops gear: {boss_gear}/24");
+    }
+
+    /// DG-111.
+    #[test]
+    fn a_boss_always_leaves_a_piece_and_a_better_one_the_higher_its_level() {
+        let b = Balance::load_default().unwrap();
+        let mult = b.encounters.gatekeeper_loot_mult;
+        let far = |level: i32| (f64::from(level) * b.world_scaling.mlevel_divisor) as i64;
+        let mut last = (0.0, 0.0, 0.0);
+        for level in [3, 25, 50, 100] {
+            let n = 2000;
+            let (mut epic, mut legendary, mut power) = (0, 0, 0);
+            for seed in 0..n {
+                let loot = roll_boss_loot(&b, far(level), 1, mult, seed, &["explorer"]).at_share(0.1, seed);
+                let g = loot.gear.unwrap_or_else(|| panic!("nothing from a level {level} boss"));
+                assert_ne!(g.rarity, "common");
+                assert!(g.tier >= b.loot.boss_gear_min_tier);
+                epic += i32::from(g.rarity == "epic");
+                legendary += i32::from(g.rarity == "legendary");
+                power += g.atk_bonus + g.def_bonus + g.spd_bonus;
+            }
+            let now = [epic, legendary, power].map(|x| f64::from(x) / n as f64);
+            println!("level {level}: epic {:.2} legendary {:.2} power {:.1}", now[0], now[1], now[2]);
+            assert!(now[0] > last.0 && now[1] > last.1 && now[2] > last.2, "level {level}: {now:?} after {last:?}");
+            last = (now[0], now[1], now[2]);
+        }
     }
 
     #[test]

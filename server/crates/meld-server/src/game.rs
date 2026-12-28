@@ -16863,8 +16863,11 @@ impl WorldActor {
                         _ => 1.0,
                     })
                     .fold(delve_pay.map_or(1.0, |p| p.loot_mult), f64::max);
+                let boss_fell = dungeon_boss.is_some()
+                    || monster_ids.iter().filter_map(|id| inst.arena.monster_by_id(id)).any(|m| !m.boss_kind.is_empty());
+                let roll = if boss_fell { meld_world::roll_boss_loot } else { meld_world::roll_party_loot };
                 for (pid, run_level, _xp) in &runs_snapshot {
-                    let loot = meld_world::roll_party_loot(
+                    let loot = roll(
                         &balance,
                         loot_distance,
                         monster_count,
@@ -22217,6 +22220,22 @@ mod delve_tests {
         let (_, effects) = w.handle_battle_end(&id, BattleOutcome::Victory);
         let felled = |e: &&WorldEffect| matches!(e, WorldEffect::Hunt { fact: HuntFact::Felled { .. }, .. });
         assert_eq!(effects.iter().filter(felled).count(), 1, "the body counted as a kill");
+    }
+
+    #[test]
+    fn beating_the_briarlord_always_leaves_a_piece() {
+        for go in 0..12 {
+            let (mut w, _) = descend_into("sunken_garden");
+            w.drop_to_floor(&["p1".to_string()], "1:boss");
+            w.battle_immune_until.clear();
+            w.step_delve_packs(1, 0.1);
+            let id = w.battles.first().expect("the boss").battle_id.clone();
+            assert!(w.battles[0].dungeon.as_ref().unwrap().boss.is_some());
+            w.handle_battle_end(&id, BattleOutcome::Victory);
+            let got = &w.run.run_mut("p1").unwrap().looted_gear;
+            assert_eq!(got.len(), 1, "go {go}");
+            assert_ne!(got[0].rarity, "common");
+        }
     }
 
     /// DG-103: what a won delve fight pays is cut from who fell and the floor they fell on.
