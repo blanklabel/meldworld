@@ -2066,6 +2066,11 @@ pub fn cast_kind(cast: Option<&str>, biome: &str, index: usize) -> &'static str 
         Some("signalman") => "rail_hound",
         Some("boiler") if index == 0 => "boiler",
         Some("boiler") => "cog_sentry",
+        Some("triplet") => "triplet",
+        Some("taken") if index == 0 => "taken",
+        Some("taken") => ["bloat_carrier", "spore_midwife"][(index - 1) % 2],
+        Some("sower") if index == 0 => "sower",
+        Some("sower") => "rot_grub",
         _ => dungeon_creature_kind(biome, index),
     }
 }

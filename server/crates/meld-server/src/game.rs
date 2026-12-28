@@ -3204,6 +3204,33 @@ fn railway_tag(r: &meld_dungeon_run::railway::Railway, id: &str, kind: &ObjectKi
     Some(format!("device:{key}:{state}"))
 }
 
+fn cradle_seasons(b: &Balance) -> meld_dungeon_run::cradle::Seasons {
+    let c = &b.cradle;
+    meld_dungeon_run::cradle::Seasons {
+        cap_rest_ticks: c.cap_rest_ticks,
+        cap_swell_ticks: c.cap_swell_ticks,
+        cap_open_ticks: c.cap_open_ticks,
+        cap_reach: c.cap_reach,
+        bed_ticks: c.bed_ticks,
+        glow_ticks: c.glow_ticks,
+        glow_reach: c.glow_reach,
+    }
+}
+
+/// How something that grows on Nestiph's floor is sent.
+fn cradle_tag(c: &meld_dungeon_run::cradle::Cradle, id: &str, at: (usize, usize), kind: &ObjectKind, b: &Balance) -> Option<String> {
+    let (key, state) = match kind {
+        ObjectKind::Cap => ("cap", c.cap(id, &cradle_seasons(b))? as u8),
+        ObjectKind::Softbed => ("softbed", u8::from(c.softbed_waits())),
+        ObjectKind::Bed => ("bed", c.bed(id)? as u8),
+        ObjectKind::Heart => ("heart", u8::from(c.root_is_dead())),
+        ObjectKind::Dark => ("dark", u8::from(c.parted(at))),
+        ObjectKind::Glow => ("glowcap", u8::from(c.glow_is_home())),
+        _ => return None,
+    };
+    Some(format!("device:{key}:{state}"))
+}
+
 /// What the slimes going home are sent as. Never gold: that is the one that leads down.
 fn slime_kind(hue: u8) -> &'static str {
     ["slimeling_red", "slimeling_blue", "slimeling_green", "slimeling_teal", "slimeling_violet"][usize::from(hue) % 5]
@@ -4446,6 +4473,63 @@ impl WorldActor {
         out
     }
 
+    /// Who in dungeon `key` its floor can do things to, and the packs it cannot: those in a fight.
+    fn free_and_fighting(&self, key: u64, wall: u64) -> (HashSet<String>, HashSet<String>) {
+        let free = self.dungeons[&key]
+            .occupants()
+            .map(|(pid, _)| pid)
+            .filter(|pid| {
+                self.battle_of_player(pid).is_none()
+                    && !self.is_reading(pid)
+                    && !self.battle_immune_until.get(*pid).is_some_and(|until| *until > wall)
+            })
+            .cloned()
+            .collect();
+        let fights = self.battles.iter().filter_map(|b| b.dungeon.as_ref()).filter(|db| db.key == key);
+        (free, fights.flat_map(|db| db.cleared.iter().cloned()).collect())
+    }
+
+    /// One tick of what grows on Nestiph's floor (DG-96).
+    fn step_cradle(&mut self, now: u64) -> Vec<Outgoing> {
+        use meld_dungeon_run::cradle::Mishap;
+        let (cfg, wall) = (cradle_seasons(&self.balance), now_ms());
+        let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.cradle().is_some()).map(|(k, _)| *k).collect();
+        let mut out = Vec::new();
+        for key in keys {
+            let (free, frozen) = self.free_and_fighting(key, wall);
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            let floor = d.cradle().map(|c| c.floor);
+            for what in d.step_cradle(now, &cfg, &free, &frozen) {
+                if let Mishap::LaidDown(..) = what {
+                    let resting: Vec<String> = self.dungeons[&key]
+                        .occupants()
+                        .filter(|(pid, o)| Some(o.floor) == floor && free.contains(*pid))
+                        .map(|(pid, _)| pid.clone())
+                        .collect();
+                    for pid in resting {
+                        out.push(self.heal_party(&pid, self.balance.cradle.softbed_heals));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Every living hero of `pid`'s gets `share` of its max HP back.
+    fn heal_party(&mut self, pid: &str, share: f64) -> Outgoing {
+        let full: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
+        for (hp, max) in self.hero_hp.get_mut(pid).into_iter().flatten().zip(full).filter(|(hp, _)| **hp > 0) {
+            *hp = (*hp + (f64::from(max) * share).round() as i32).min(max);
+        }
+        self.tell_party(pid)
+    }
+
+    fn tell_party(&self, pid: &str) -> Outgoing {
+        let (synergies, combos) = self.party_depth(pid);
+        let heroes = self.party_views(pid);
+        out_msg(pid, &wr::Party { heroes, synergies, combos, abilities: self.party_ability_views(pid), cut_off: self.cut_off() })
+    }
+
     /// One tick of Termina's railway (DG-95): the train, the plates and whoever is on them.
     fn step_railway(&mut self, now: u64, dt: f64) -> Vec<Outgoing> {
         use meld_dungeon_run::railway::Mishap;
@@ -4454,18 +4538,7 @@ impl WorldActor {
         let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.railway().is_some()).map(|(k, _)| *k).collect();
         let mut out = Vec::new();
         for key in keys {
-            let free: HashSet<String> = self.dungeons[&key]
-                .occupants()
-                .map(|(pid, _)| pid)
-                .filter(|pid| {
-                    self.battle_of_player(pid).is_none()
-                        && !self.is_reading(pid)
-                        && !self.battle_immune_until.get(*pid).is_some_and(|until| *until > wall)
-                })
-                .cloned()
-                .collect();
-            let fights = self.battles.iter().filter_map(|b| b.dungeon.as_ref()).filter(|db| db.key == key);
-            let frozen: HashSet<String> = fights.flat_map(|db| db.cleared.iter().cloned()).collect();
+            let (free, frozen) = self.free_and_fighting(key, wall);
             let Some(d) = self.dungeons.get_mut(&key) else { continue };
             let hits = d.step_railway(now, dt, &cfg, &free, &frozen);
             for what in hits {
@@ -5159,17 +5232,7 @@ impl WorldActor {
         let full: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
         self.hero_hp.insert(pid.to_string(), full);
         self.hero_afflictions.remove(pid);
-        let (synergies, combos) = self.party_depth(pid);
-        vec![out_msg(
-            pid,
-            &wr::Party {
-                heroes: self.party_views(pid),
-                synergies,
-                combos,
-                abilities: self.party_ability_views(pid),
-                cut_off: self.cut_off(),
-            },
-        )]
+        vec![self.tell_party(pid)]
     }
 
     /// Trade at a delve shop's vendor (DG-33): what it sells, and a purchase when one is
@@ -5777,6 +5840,30 @@ impl WorldActor {
                     }
                 }
             }
+            if let Some(c) = d.cradle().filter(|c| c.floor == floor) {
+                for ((x, y), sides, alive) in c.strands().into_iter().filter(|(c, ..)| known(c.0, c.1)) {
+                    let at = Position::new(x as f64 + 0.5, y as f64 + 0.5);
+                    entities.push(dungeon_prop(format!("droot-{x}-{y}"), at, &format!("device:strand_{sides}:{}", u8::from(alive))));
+                }
+                let light = c.carrier(&cradle_seasons(&self.balance));
+                for (who, o) in d.occupants().filter(|(_, o)| o.floor == floor) {
+                    if c.has_spores(who) {
+                        entities.push(dungeon_prop(format!("dspores-{who}"), o.pos, "about:spores:10"));
+                    }
+                    if let Some((_, left)) = light.filter(|(bearer, _)| bearer == who) {
+                        entities.push(dungeon_prop(format!("dlight-{who}"), o.pos, &format!("about:light:{}", (left * 10.0).ceil() as u8)));
+                    }
+                }
+                for (id, b) in d.packs().filter(|(id, b)| b.floor == floor && !d.is_active(id)) {
+                    let (cx, cy) = cell_under(b.pos);
+                    if seen(cx, cy) && c.pack_has_spores(id) {
+                        entities.push(dungeon_prop(format!("dspores-{id}"), b.pos, "about:spores:10"));
+                    }
+                    if seen(cx, cy) && c.has_risen(id) {
+                        entities.push(dungeon_prop(format!("drisen-{id}"), b.pos, "about:risen:10"));
+                    }
+                }
+            }
             if let Some(grid) = def.grids.get(floor) {
                 for y in 0..grid.height {
                     for x in 0..grid.width {
@@ -5794,7 +5881,10 @@ impl WorldActor {
                             continue;
                         }
                         let Some(id) = &cell.object else { continue };
-                        if let Some(tag) = def.objects.get(id).and_then(|k| device_tag(k, d.is_active(id), d.is_open(id))) {
+                        let root = matches!(def.objects.get(id), Some(ObjectKind::Gate { .. })) && d.cradle().is_some_and(|c| c.floor == floor);
+                        if root {
+                            entities.push(dungeon_prop(format!("ddevice-{id}-{x}-{y}"), pos, &format!("device:root:{}", u8::from(d.is_open(id)))));
+                        } else if let Some(tag) = def.objects.get(id).and_then(|k| device_tag(k, d.is_active(id), d.is_open(id))) {
                             entities.push(dungeon_prop(format!("ddevice-{id}-{x}-{y}"), pos, &tag));
                         }
                         match def.objects.get(id) {
@@ -5957,6 +6047,11 @@ impl WorldActor {
                                     _ => ("dsplat", "device:splat:0"),
                                 };
                                 entities.push(dungeon_prop(format!("{name}-{id}"), pos, tag));
+                            }
+                            Some(k) if k.is_growth() => {
+                                if let Some(tag) = d.cradle().and_then(|c| cradle_tag(c, id, (x, y), k, &self.balance)) {
+                                    entities.push(dungeon_prop(format!("dgrown-{id}"), pos, &tag));
+                                }
                             }
                             Some(k) if k.is_railway() => {
                                 if let Some(tag) = d.railway().and_then(|r| railway_tag(r, id, k, d.is_active(id), &self.balance)) {
@@ -6757,7 +6852,7 @@ impl WorldActor {
                     let id = format!("dspawn-{cleared_id}-{i}");
                     let kind = meld_world::cast_kind(Some(cast), biome, i);
                     let mut m = meld_world::MonsterSpawn::at_depth(balance, id, kind, *at, seed.wrapping_add(i as u64));
-                    let hers = matches!(cast, "winder" | "signalman" | "boiler");
+                    let hers = matches!(cast, "winder" | "signalman" | "boiler" | "taken" | "sower");
                     if kind == meld_world::STRAY_KIND || (hers && i > 0) {
                         m.encounter_class = "minion".to_string();
                     }
@@ -6816,7 +6911,11 @@ impl WorldActor {
             distance: drawn.iter().map(|(at, _)| *at).max().unwrap_or(eff_dist),
             count: base_bodies as i32,
             loot_mult: 1.0,
-            share: balance.worldgen.delve_return_pay_share.clamp(0.0, 1.0).powi(times as i32),
+            share: if d.cradle().is_some_and(|c| c.has_risen(cleared_id)) {
+                0.0
+            } else {
+                balance.worldgen.delve_return_pay_share.clamp(0.0, 1.0).powi(times as i32)
+            },
         };
         (enemies, Some(pay))
     }
@@ -7130,6 +7229,19 @@ impl WorldActor {
         }
         if boss_kind == Some("termina") && inst.dungeons.get(&key).and_then(|d| d.railway()).is_some_and(|r| r.winder_at_large()) {
             battle_ref.wind_tighter(balance.railway.cogwright_wound);
+        }
+        if boss_kind == Some("nestiph") && inst.dungeons.get(&key).is_some_and(|d| d.cradle().is_some_and(|c| c.growing_for_her(|p| d.is_active(p)))) {
+            battle_ref.feed_her(balance.cradle.pods_fed_mult);
+        }
+        if let Some(c) = inst.dungeons.get_mut(&key).and_then(|d| d.cradle_mut()) {
+            if c.pack_sheds_spores(cleared_id) {
+                battle_ref.pack_breathed_in();
+            }
+            for p in party.iter().map(|p| p.0.as_str()).collect::<HashSet<_>>() {
+                if c.shed_spores(p) {
+                    battle_ref.breathed_in(p);
+                }
+            }
         }
         if let Some((_, room)) = rigged {
             battle_ref.hold_in(room, &balance.rooms);
@@ -11598,6 +11710,15 @@ impl WorldActor {
 
         let more_of_the_pack = self.pack_meets_joiners(battle_id, &joiners);
         let names = self.hero_names.clone();
+        let breathed: Vec<String> = joiners
+            .iter()
+            .filter(|p| {
+                let key = self.dungeon_of(p).map(|(key, _)| key);
+                let c = key.and_then(|k| self.dungeons.get_mut(&k)).and_then(|d| d.cradle_mut());
+                c.is_some_and(|c| c.shed_spores(p))
+            })
+            .cloned()
+            .collect();
         // Apply to the target battle slot, then extract what messaging needs.
         let (encounter_class, mut allies, enemies, joined_pc, grown_enemies) = {
             let slot = self.battle_by_id_mut(battle_id).unwrap();
@@ -11618,6 +11739,9 @@ impl WorldActor {
                 slot.combatant_player.insert(k, v);
             }
             name_heroes(&mut slot.battle, &add_player_combatants, &names);
+            for who in &breathed {
+                slot.battle.breathed_in(who);
+            }
             for (k, v) in add_player_combatants {
                 slot.player_combatants.insert(k, v);
             }
@@ -14646,6 +14770,7 @@ impl WorldActor {
         self.reveal_delves();
         out.extend(self.step_gathering(now, dt));
         out.extend(self.step_railway(now, dt));
+        out.extend(self.step_cradle(now));
         out.extend(self.step_delve_packs(now, dt));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure
@@ -15779,17 +15904,16 @@ impl WorldActor {
     }
 
     fn trial_arrivals(&mut self, battle_id: &str) -> Vec<Outgoing> {
-        let Some((called_by, joining_enemies)) =
-            self.battle_by_id_mut(battle_id).and_then(|s| s.battle.take_trial_arrivals())
-        else {
-            return Vec::new();
-        };
+        let Some(slot) = self.battle_by_id_mut(battle_id) else { return Vec::new() };
+        let sown = slot.battle.take_grown();
+        let sown = meld_battle::growth::sower_of(&sown).map(|s| (s, sown));
+        let arrived: Vec<_> = slot.battle.take_trial_arrivals().into_iter().chain(sown).collect();
         let members = self.audience_of_battle(battle_id);
-        let battle_id = battle_id.to_string();
-        broadcast(
-            members.iter().map(String::as_str),
-            &wb::Reinforcements { battle_id, called_by, joining_enemies, another_pack: false },
-        )
+        let tell = |(called_by, joining_enemies)| {
+            let battle_id = battle_id.to_string();
+            broadcast(members.iter().map(String::as_str), &wb::Reinforcements { battle_id, called_by, joining_enemies, another_pack: false })
+        };
+        arrived.into_iter().flat_map(tell).collect()
     }
 
     fn apply_pilfer(&mut self, thief: &str, victim_combatant: &str) -> Vec<Outgoing> {
@@ -23133,6 +23257,122 @@ mod delve_tests {
             assert!(names.contains(&format!("device:{want}")), "{want} is never sent: {names:?}");
         }
         assert!(names.contains("train:engine") && names.contains("train:car"));
+    }
+
+    fn in_her_garden() -> (WorldActor, u64) {
+        let (mut w, key) = descend_together_into(1, "still_point");
+        stand_aside(&mut w, key, 1, |_| Some((5, 21)));
+        (w, key)
+    }
+
+    fn grown(w: &WorldActor, key: u64, want: impl Fn(&ObjectKind) -> bool) -> Vec<(String, (usize, usize))> {
+        let def = w.dungeons[&key].def();
+        let here = def.placements.iter().filter(|p| p.floor == 1 && def.objects.get(&p.id).is_some_and(&want));
+        here.map(|p| (p.id.clone(), (p.x, p.y))).collect()
+    }
+
+    fn fight_in_her_garden(w: &mut WorldActor, key: u64, id: &str, boss: Option<&str>) {
+        let (biome, eff_dist) = (w.dungeons[&key].def().floor_biome(1).to_string(), w.dungeons[&key].effective_distance(1));
+        let fight = DungeonFight { cleared_id: id, boss_kind: boss, count: 3, biome: &biome, eff_dist, floor: 1, opening: meld_battle::Opening::Rolled };
+        let _ = w.start_dungeon_battle("p1", key, fight);
+    }
+
+    fn worn(w: &WorldActor, token: &str) -> (usize, usize) {
+        let (allies, foes) = w.battles[0].battle.wire_combatants();
+        let n = |side: &[meld_proto::common::Combatant]| side.iter().filter(|c| c.statuses.iter().any(|s| s == token)).count();
+        (n(&allies), n(&foes))
+    }
+
+    #[test]
+    fn a_soft_bed_heals_the_living_and_what_it_raises_pays_nothing() {
+        let (mut w, key) = in_her_garden();
+        let pack = grown(&w, key, |k| matches!(k, ObjectKind::Spawn { .. }))[0].0.clone();
+        let bed = grown(&w, key, |k| *k == ObjectKind::Softbed)[0].1;
+        let full: Vec<i32> = w.party_views("p1").iter().map(|h| h.max_hp).collect();
+        let heroes = w.hero_hp.get_mut("p1").unwrap();
+        heroes.iter_mut().for_each(|hp| *hp = 1);
+        if heroes.len() > 1 {
+            heroes[1] = 0;
+        }
+        stand_aside(&mut w, key, 1, |_| Some(bed));
+        assert!(w.step_cradle(1).is_empty(), "nothing to raise, so nothing given");
+        w.dungeons.get_mut(&key).unwrap().activate(&pack);
+        w.dungeons.get_mut(&key).unwrap().fell(&pack, 0);
+        stand_aside(&mut w, key, 1, |_| Some((5, 21)));
+        let _ = w.step_cradle(2);
+        stand_aside(&mut w, key, 1, |_| Some(bed));
+        let told = w.step_cradle(3);
+        assert!(told.iter().any(|o| o.msg_type == wr::Party::TYPE));
+        for (slot, hp) in w.hero_hp["p1"].iter().enumerate() {
+            let want = if slot == 1 { 0 } else { 1 + (f64::from(full[slot]) * w.balance.cradle.softbed_heals).round() as i32 };
+            assert_eq!(*hp, want, "hero {slot}");
+        }
+        assert!(!w.dungeons[&key].is_active(&pack));
+        let (biome, eff_dist) = (w.dungeons[&key].def().floor_biome(1).to_string(), 3000);
+        let fight = DungeonFight { cleared_id: &pack, boss_kind: None, count: 3, biome: &biome, eff_dist, floor: 1, opening: meld_battle::Opening::Rolled };
+        assert_eq!(w.muster_pack("p1", key, &fight, 1, 7).1.map(|p| p.share), Some(0.0));
+    }
+
+    #[test]
+    fn what_the_caps_breathed_goes_into_the_next_fight_and_no_further() {
+        let (mut w, key) = in_her_garden();
+        let caps = grown(&w, key, |k| *k == ObjectKind::Cap);
+        let packs = grown(&w, key, |k| matches!(k, ObjectKind::Spawn { .. }));
+        stand_aside(&mut w, key, 1, |_| Some(caps[0].1));
+        for now in 0..100 {
+            let _ = w.step_cradle(now);
+        }
+        assert!(w.dungeons[&key].cradle().unwrap().has_spores("p1"));
+        fight_in_her_garden(&mut w, key, &packs[0].0, None);
+        assert_eq!(worn(&w, meld_proto::statuses::SPORED), (1, 0));
+        w.battles.clear();
+        fight_in_her_garden(&mut w, key, &packs[1].0, None);
+        assert_eq!(worn(&w, meld_proto::statuses::SPORED), (0, 0));
+    }
+
+    #[test]
+    fn she_is_in_bloom_while_something_raised_is_up() {
+        for up in [false, true] {
+            let (mut w, key) = in_her_garden();
+            let pack = grown(&w, key, |k| matches!(k, ObjectKind::Spawn { .. }))[0].0.clone();
+            let bed = grown(&w, key, |k| *k == ObjectKind::Softbed)[0].1;
+            let her = grown(&w, key, |k| matches!(k, ObjectKind::Boss { .. }))[0].0.clone();
+            w.dungeons.get_mut(&key).unwrap().activate(&pack);
+            w.dungeons.get_mut(&key).unwrap().fell(&pack, 0);
+            stand_aside(&mut w, key, 1, |_| Some(bed));
+            let _ = w.step_cradle(1);
+            if !up {
+                w.dungeons.get_mut(&key).unwrap().activate(&pack);
+            }
+            fight_in_her_garden(&mut w, key, &her, Some("nestiph"));
+            assert_eq!(worn(&w, meld_proto::statuses::IN_BLOOM).1, usize::from(up));
+        }
+    }
+
+    #[test]
+    fn every_growth_on_her_floor_is_sent() {
+        let (mut w, key) = in_her_garden();
+        let mut names = HashSet::new();
+        let at = |want: ObjectKind| grown(&w, key, |k| *k == want).into_iter().map(|(_, c)| c).collect::<Vec<_>>();
+        let dark = at(ObjectKind::Dark);
+        let edge = dark.iter().max_by_key(|c| c.0).map(|c| (c.0 + 1, c.1)).unwrap();
+        let route: Vec<(usize, usize)> = [at(ObjectKind::Cap), at(ObjectKind::Glow), vec![edge], at(ObjectKind::Heart), at(ObjectKind::Bed), at(ObjectKind::Softbed), at(ObjectKind::Heart)].concat();
+        let mut now = 0;
+        for c in route {
+            stand_aside(&mut w, key, 1, |_| Some(c));
+            for _ in 0..12 {
+                now += 1;
+                w.tick_count += 1;
+                w.reveal_delves();
+                let _ = w.step_cradle(now);
+                let seen: wm::Snapshot = serde_json::from_str(w.dungeon_snapshot("p1", key, 1, 0).payload.get()).unwrap();
+                names.extend(seen.entities.into_iter().filter_map(|e| e.avatar_state));
+            }
+        }
+        for want in ["cap:0", "cap:1", "cap:2", "softbed:0", "bed:0", "bed:1", "bed:3", "heart:0", "heart:1", "root:0", "root:1", "dark:0", "dark:1", "glowcap:0", "glowcap:1", "strand_ew:1", "strand_ns:1"] {
+            assert!(names.contains(&format!("device:{want}")), "{want} is never sent: {names:?}");
+        }
+        assert!(names.contains("about:spores:10") && names.iter().any(|n| n.starts_with("about:light:")));
     }
 
     #[test]

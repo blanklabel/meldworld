@@ -375,6 +375,18 @@ pub enum ObjectKind {
     SignalBox,
     /// Where a Winder goes to ground.
     Den,
+    /// A cap that breathes spores over whoever is beside it as it opens (DG-96).
+    Cap,
+    /// A bed that heals the party lying down on it, and stands up the last pack they beat.
+    Softbed,
+    /// One of the beds that feed a floor's [`ObjectKind::Heart`]. Cut by stepping on it.
+    Bed,
+    /// Where the root across the way on is fed. Active once every bed is cut at once.
+    Heart,
+    /// One square of a growth that draws back from light.
+    Dark,
+    /// A cap that can be carried, and gives light for a while.
+    Glow,
 }
 
 impl ObjectKind {
@@ -432,6 +444,15 @@ impl ObjectKind {
                 | ObjectKind::Stray
                 | ObjectKind::Points
                 | ObjectKind::Signal
+                | ObjectKind::Bed
+        )
+    }
+
+    /// Part of Nestiph's floor, which works them itself.
+    pub fn is_growth(&self) -> bool {
+        matches!(
+            self,
+            ObjectKind::Cap | ObjectKind::Softbed | ObjectKind::Bed | ObjectKind::Heart | ObjectKind::Dark | ObjectKind::Glow
         )
     }
 
@@ -725,13 +746,16 @@ impl DungeonDef {
             .filter(move |p| p.floor == floor && matches!(self.objects.get(&p.id), Some(ObjectKind::Trap { .. })))
     }
 
-    /// What has to be worked for `id`, a buffer or a signal box, to go: every set of points on
-    /// the way to the one, every lamp of the other.
+    /// What has to be worked for `id`, a buffer, a signal box or a heart, to go: every set of
+    /// points on the way to the first, every lamp of the next, every bed of the last.
     pub fn worked_by(&self, id: &str) -> Vec<Id> {
         let Some(p) = self.placements_of(id).next() else { return Vec::new() };
         let on = |want: ObjectKind| self.placements.iter().filter(move |o| o.floor == p.floor && self.objects.get(&o.id) == Some(&want)).map(|o| o.id.clone());
         if self.objects.get(id) == Some(&ObjectKind::SignalBox) {
             return on(ObjectKind::Signal).collect();
+        }
+        if self.objects.get(id) == Some(&ObjectKind::Heart) {
+            return on(ObjectKind::Bed).collect();
         }
         let rail = &self.grids[p.floor].rail;
         let mut out = Vec::new();

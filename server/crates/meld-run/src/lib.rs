@@ -1067,13 +1067,26 @@ pub fn enemy_fighters(
             );
             f.faction = m.faction.clone();
             f.flees = m.flees;
-            let (g, r) = (&balance.gathering, &balance.railway);
+            let (g, r, c) = (&balance.gathering, &balance.railway, &balance.cradle);
             match m.monster_kind.as_str() {
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "shepherd" => f.gathers = Some(meld_battle::Gathers { every: g.shepherd_every_turns, at: g.shepherd_raises_at, wait: 0, machines: false }),
                 "signalman" => f.signals = Some(meld_battle::Signals { hit: r.signalman_hit, guarded: r.signalman_guarded }),
                 "winder" => f.gathers = Some(meld_battle::Gathers { every: r.winder_every_turns, at: r.winder_raises_at, wait: 0, machines: true }),
                 "boiler" => f.boils = Some(meld_battle::Boils { heat: 0, skills_per_hero: r.boiler_skills_per_hero, burst: r.boiler_burst, kin: r.boiler_burst_kin }),
+                "triplet" => f.regrows = Some(meld_battle::growth::Regrows { ticks: c.triplet_grows_ticks, to: c.triplet_grows_to, up_at: None }),
+                "taken" => f.spreads = true,
+                "sower" => {
+                    f.sows = Some(meld_battle::growth::Sows {
+                        every: c.sower_every_turns,
+                        wait: 0,
+                        most: c.sower_most,
+                        hatch_ticks: c.pod_hatches_ticks,
+                        pod_hp: c.pod_hp,
+                        grub_hp: c.grub_hp,
+                        grub_atk: c.grub_atk,
+                    })
+                }
                 _ => {}
             }
             // And the wound it walked in with (`CR-2`). Creature HP persists in the

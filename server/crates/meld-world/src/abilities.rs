@@ -163,6 +163,9 @@ fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "shepherd" => ("sit_on_it", "Sit On It!", Blunt),
         "signalman" => ("lamp_strike", "Clear the line!", Lightning),
         "boiler" => ("steam_jet", "Steam Jet!", Fire),
+        "triplet" => ("three_as_one", "All Together!", Blunt),
+        "taken" => ("breathe_out", "Breathe In!", Poison),
+        "sower" => ("root_lash", "Root Lash!", Blunt),
         "dune_wyrm" => ("breach", "Breach!", Earth),
         "sand_shade" => ("long_shadow", "Long Shadow!", Shadow),
         "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt),
@@ -839,6 +842,7 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "slake" => vec![(Celestial, 1.75), (Ice, 1.25), (Infernal, 0.0), (Mind, 0.5)],
         "allfather" => vec![(Poison, 0.25), (Fire, 1.25), (Ice, 1.25)],
         "slimeling" | "shepherd" => vec![(Fire, 1.5), (Ice, 1.5), (Poison, -1.0)],
+        "triplet" | "taken" | "sower" => vec![(Fire, 1.5), (Ice, 1.25), (Poison, -0.5)],
         "signalman" => vec![(Water, 1.5), (Lightning, 0.5), (Poison, 0.0)],
         "winder" => vec![(Lightning, 1.5), (Poison, 0.0)],
         "boiler" => vec![(Water, 1.75), (Ice, 1.5), (Fire, 0.25), (Poison, 0.0)],
@@ -950,7 +954,8 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         // It engulfs rather than bites: acid, not a point.
         "verdant_ooze" | "bog_ooze" | "slimeling" | "shepherd" => Poison,
         "learner" => Mind,
-        "signalman" | "winder" | "boiler" => Blunt,
+        "signalman" | "winder" | "boiler" | "triplet" | "sower" => Blunt,
+        "taken" => Slash,
         // Bosses (FS-4): a fang/claw/maw basic, flavored per identity.
         "gloamhound" | "sepulcher" | "hollowbishop" | "nestiph" | "ometus" => Shadow,
         "rustfang" | "ironmaw" | "weepingcolossus" | "allfather" => Blunt,
