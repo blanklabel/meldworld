@@ -321,6 +321,7 @@ CANON D28.
   - **The Signalman** lights the hero it will strike next. **The Boiler** heats with every skill used near it, cools with every turn that is not one, and bursts when full. **The Winder** sets a broken machine back on its feet, and runs if its fight ends with it still standing.
   - **A Winder that got away** makes for its den in the corner. Walked into on the way or there, it is done with. Still loose when her fight starts, it winds her Cogwright: `cogwright_wound` times the HP.
   - **In the floor's file**, `rail` lists the tracks corner by corner and what each set of points leads to. The content check proves that every track lies on open floor, that no train passes a way in or a boss, and that the points can be worked to open the gate.
+  - Measured (tier-4 gear, level 101, 30 runs each): 28 of 30 finish the floor with a Phoenix Guard and 25 of 30 without when they know its rules, 16 of 30 either way when they do not. A Signalman's fight then costs 25% of the party's health instead of 7%, a Boiler's 40% instead of 26%, a Winder's 32% instead of 20%. `delve_sim`'s `rails` and `machines` are the two kinds of player.
 - **To look at it:** `MELD_DELVE=underfold MELD_DELVE_FLOOR=d11` (to `d14`), with `:boss` to start beside the boss, `MELD_BATTLE=1 MELD_WORDS=<boss>[2-4]` for its moves, and `MELD_SCREEN=ending` for the ending.
 
 ### The Gathering: the floor behind the crack

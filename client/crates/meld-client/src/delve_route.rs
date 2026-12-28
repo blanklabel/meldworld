@@ -29,6 +29,8 @@ pub(crate) struct Route {
     met_on: Option<u32>,
     /// Sets of points lying the wrong way when they were last in view.
     levers: HashSet<Cell>,
+    /// Edges of the dark the party has stood on, which have nothing more to show it.
+    stood: HashSet<Cell>,
     /// Where it was last seen, until the party has looked there.
     last_seen: Option<Cell>,
 }
@@ -85,6 +87,7 @@ impl Route {
                 .filter(|&(x, y)| fog.at(x, y) >= 1)
                 .map(|(x, y)| (x as i32, y as i32)),
         );
+        self.stood.insert(at);
         // A drawn stair is named for the floor it leads down from.
         let way_down = format!("dstair-{floor}-stair-{floor}");
         let (mut stairs, mut packs) = (HashSet::new(), Vec::new());
@@ -146,7 +149,7 @@ impl Route {
         let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c) && !shut.contains(&c);
         let lever = |c: Cell| self.levers.contains(&c);
         let clear = |c: Cell| floor_at(c) && !packs.iter().any(|&p| near(c, p, PACK_BERTH));
-        let dark = |c: Cell| beside(c).iter().any(|n| !self.seen.contains(n));
+        let dark = |c: Cell| !self.stood.contains(&c) && beside(c).iter().any(|n| !self.seen.contains(n));
         let stair = |c: Cell| stairs.contains(&c);
         let to_lever = |c: Cell| lever(c) || floor_at(c);
         let steps = path(at, clear, stair)

@@ -59,7 +59,7 @@ look = "machine_works"
 levels = [101, 105]
 nodes = 2
 xp_percent = 1200
-attack_percent = 133
+attack_percent = 165
 beat_boss = true
 # Where the train runs, corner by corner. Rows count from the grid's first wall.
 rail = [
