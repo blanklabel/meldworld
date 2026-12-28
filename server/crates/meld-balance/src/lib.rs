@@ -736,13 +736,17 @@ pub struct Loot {
     pub gear_drop_chance: f64,
     /// Share of a player's gear drops made for a class they are fielding.
     pub party_gear_share: f64,
-    /// Shallowest distance a gear drop is possible at all (GR-8); below it, none.
+    /// Where the climb to the full gear chance begins (GR-8).
     pub gear_ramp_start_distance: i64,
     /// Fraction of `gear_drop_chance` in force at `gear_ramp_start_distance`, ramping
     /// to all of it at `WorldScaling::red_chest_floor_distance`.
     pub gear_ramp_start_mult: f64,
+    /// Fraction of `gear_drop_chance` at the hub, climbing to `gear_ramp_start_mult` (DG-103).
+    pub gear_hub_mult: f64,
     /// P(a felled encounter also drops a band-appropriate potion) (GR-8).
     pub potion_drop_chance: f64,
+    /// How likely a potion is next to one a tier stronger, in one drop pool (DG-103).
+    pub potion_weight_per_tier_below: f64,
     /// P(a won fight that dropped no potion gives one of its delve floor's `supplies`).
     pub supply_drop_chance: f64,
     /// Fraction of a reward-spike encounter's gear drops that are PERMANENT (blue).
@@ -762,6 +766,7 @@ pub struct Loot {
     pub gear_atk_jitter: f64,
     /// Mean max durability of a rolled piece; every drop jitters around it.
     pub gear_base_durability: i32,
+    pub boss_gear_min_tier: i32,
     /// ± fraction on each piece's durability roll, so no two drops wear out together.
     pub gear_durability_jitter: f64,
 }
@@ -1431,6 +1436,10 @@ pub struct GearRarity {
     /// Distance shift (spec §4): every 2 tiers, the non-common weights grow by
     /// this fraction (and Common, the remainder, shrinks to match).
     pub rarity_shift_per_2_tiers: f64,
+    /// A boss's odds at level 1 and at `boss_best_level` (DG-117).
+    pub boss_epic_chance: [f64; 2],
+    pub boss_legendary_chance: [f64; 2],
+    pub boss_best_level: i32,
     pub rare_mult: f64,
     pub epic_mult: f64,
     pub legendary_mult: f64,
@@ -1726,6 +1735,7 @@ pub struct WorldGen {
     pub delve_lantern_sight_mult: f64,
     /// Monsters added to each group, for every player in the party beyond the first.
     pub delve_coop_foes_per_player: i64,
+    pub delve_packs_per_elite: usize,
     /// The most monsters a delve group grows to.
     pub delve_coop_max_foes: i64,
     /// A boss gains this fraction of its health for every player beyond the first.
@@ -2222,14 +2232,9 @@ pub struct CreatureStats {
     /// Whether this creature flees a losing battle.
     #[serde(default)]
     pub flees: bool,
-    /// Item kind dropped as ground loot when this creature is felled by an
-    /// overworld skirmish (players walk over it to collect).
-    #[serde(default = "default_loot_kind")]
+    /// The trophy it leaves: what a won fight pays for it, what a thief takes off it, and
+    /// ground loot when another creature fells it.
     pub loot_kind: String,
-}
-
-fn default_loot_kind() -> String {
-    "monster_trophy".to_string()
 }
 
 #[derive(Debug, Clone, Deserialize)]

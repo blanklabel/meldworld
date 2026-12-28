@@ -551,6 +551,65 @@ pub const RECIPES: &[RecipeDef] = &[
         skill: "alchemy",
         min_level: 9,
     },
+    RecipeDef {
+        key: "clarity_draught",
+        name: "Clarity Draught",
+        inputs: &[("spore_pod", 1), ("bloom_herb", 1)],
+        output: "clarity_draught",
+        output_qty: 1,
+        skill: "alchemy",
+        min_level: 2,
+    },
+    RecipeDef {
+        key: "caltrops",
+        name: "Caltrops",
+        inputs: &[("boar_tusk", 2), ("heartoak_bark", 1)],
+        output: "caltrops",
+        output_qty: 1,
+        skill: "forging",
+        min_level: 2,
+    },
+    RecipeDef {
+        key: "francisca",
+        name: "Francisca",
+        inputs: &[("wyrm_scale", 2), ("dune_iron", 1)],
+        output: "francisca",
+        output_qty: 1,
+        skill: "forging",
+        min_level: 3,
+    },
+    RecipeDef {
+        key: "fire_pot",
+        name: "Fire Pot",
+        inputs: &[("ooze_core", 2), ("sun_salts", 1)],
+        output: "fire_pot",
+        output_qty: 1,
+        skill: "alchemy",
+        min_level: 3,
+    },
+    RecipeDef {
+        key: "plumbata",
+        name: "Plumbatae",
+        inputs: &[("golem_core", 1), ("glacier_tooth", 1), ("cinder_ore", 1)],
+        output: "plumbata",
+        output_qty: 1,
+        skill: "forging",
+        min_level: 5,
+    },
+    RecipeDef {
+        key: "panacea",
+        name: "Panacea",
+        inputs: &[
+            ("shade_essence", 1),
+            ("frost_pelt", 1),
+            ("frog_totem", 1),
+            ("venom_sac", 1),
+        ],
+        output: "panacea",
+        output_qty: 1,
+        skill: "alchemy",
+        min_level: 8,
+    },
     // --- The deep world's smelt line. ---
     RecipeDef {
         key: "brass_ingot",
@@ -803,7 +862,8 @@ mod tests {
     fn potions_credit_alchemy_and_metalwork_credits_forging() {
         // The rule, not a headcount: what a recipe MAKES decides which skill it grows.
         for r in RECIPES {
-            if is_consumable(r.output) {
+            let iron = consumable(r.output).is_some_and(|c| c.only_class == Some(CharacterClass::Smithwright));
+            if is_consumable(r.output) && !iron {
                 assert_eq!(r.skill, "alchemy", "{} is a potion", r.key);
             } else {
                 assert_eq!(r.skill, "forging", "{} is metalwork", r.key);

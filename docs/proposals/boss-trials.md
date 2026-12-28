@@ -16,6 +16,9 @@ hurts, each one after it hurts more, and a party that never works it out usually
 **Auto-battle must not answer one** (`DG-56`). If a party that only swings, uses its kit and heals
 usually gets through a move, the move is too simple. A test plays the client's own auto-battle
 against every row of the registry with every kind of party ([Auto-battle](#auto-battle)).
+Since bosses strike through their moves (DG-116) a party on auto-battle now and then heals or falls in
+a way that happens to answer one, so the test allows it one in five and no more. A party that learns a
+boss's moves late wins 78% as often as one that knows them, where it was over 80%.
 
 Before this, ten of the eleven bosses asked nothing of the player beyond curing dread.
 
@@ -26,7 +29,7 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
   boss is never armed. An unarmed fight draws no extra dice.
 - **Opens on the boss's own turn**, in place of an ability and ahead of a pending rebuke, never
   during a cast. It is not in the ability pool, so nothing about the rebuke changes.
-- **`Channel`** freezes the boss's gauge while the trial is open. **`Acts`** lets it keep fighting.
+- **The boss goes on attacking through its own move** (DG-116, owner's rule). In a **`Channel`** row it strikes plain blows on its turns and does nothing else until the trial closes; in an **`Acts`** row it fights on with its whole kit. Only a boss that has been cracked open stands still.
 - **Answered:** the boss's gauge empties and it is `staggered` until it next acts. This does not
   go through `deny_gauge`, so no rebuke is armed. A cast already in the air lands first.
 - **Missed:** paid once, when the window ends. Every cost to a hero is a share of its max HP. A
@@ -467,8 +470,8 @@ What the numbers say:
   miredrowned, where a party of pure damage kills the boss before the misses add up.
 - **Late learners nearly catch up** (76% against 82%), except against sepulcher 80, miredrowned and
   gloamhound 40, where two misses are most of what a party can afford.
-- **Answering makes most bosses easier than no trial at all**, because a channelling boss is not
-  attacking.
+- **Answering made most bosses easier than no trial at all**, because a channelling boss did not
+  attack. Since DG-116 it does, so every number in this section was measured against a gentler fight.
 - **Each boss has its own size** (`boss_hp_percent` in the delve file, AD-8). All were 18% of a
   gatekeeper. Gloamhound, ironmaw and miredrowned were the walls and shrank; the rest, but for
   Choirmother, grew until an unanswered move had time to cost something. At 26% sepulcher at 80

@@ -289,6 +289,76 @@ pub const MATERIALS: &[MaterialDef] = &[
         description: "Layered flat under the bog. Lift one sheet and the next is waiting.",
     },
 
+    MaterialDef {
+        key: "boar_tusk",
+        name: "Boar Tusk",
+        class: MaterialClass::Trophy,
+        tier: 0,
+        description: "Longer than it looked from the front.",
+    },
+    MaterialDef {
+        key: "spore_pod",
+        name: "Spore Pod",
+        class: MaterialClass::Trophy,
+        tier: 0,
+        description: "Shut tight. Keep it that way until you mean it.",
+    },
+    MaterialDef {
+        key: "ooze_core",
+        name: "Ooze Core",
+        class: MaterialClass::Trophy,
+        tier: 0,
+        description: "The one part of an ooze that stays where you put it.",
+    },
+    MaterialDef {
+        key: "wyrm_scale",
+        name: "Wyrm Scale",
+        class: MaterialClass::Trophy,
+        tier: 1,
+        description: "Sand has been trying to get through it for years.",
+    },
+    MaterialDef {
+        key: "shade_essence",
+        name: "Shade Essence",
+        class: MaterialClass::Trophy,
+        tier: 1,
+        description: "Cool in the hand. It casts a shadow with nothing in the way.",
+    },
+    MaterialDef {
+        key: "golem_core",
+        name: "Golem Core",
+        class: MaterialClass::Trophy,
+        tier: 2,
+        description: "What the rest of the stone was standing up for.",
+    },
+    MaterialDef {
+        key: "frost_pelt",
+        name: "Frost Pelt",
+        class: MaterialClass::Trophy,
+        tier: 3,
+        description: "The cold never got in, and now it will not come out.",
+    },
+    MaterialDef {
+        key: "glacier_tooth",
+        name: "Glacier Tooth",
+        class: MaterialClass::Trophy,
+        tier: 3,
+        description: "Grown a hair a year, for a very long time.",
+    },
+    MaterialDef {
+        key: "frog_totem",
+        name: "Frog Totem",
+        class: MaterialClass::Trophy,
+        tier: 4,
+        description: "Carved by somebody who had met one.",
+    },
+    MaterialDef {
+        key: "venom_sac",
+        name: "Venom Sac",
+        class: MaterialClass::Trophy,
+        tier: 4,
+        description: "Still full. Carry it upright.",
+    },
     // --- The Amber Wood (tier 0; the band already has its reagent and ore) ---
     MaterialDef {
         key: "stag_antler",
@@ -510,7 +580,7 @@ mod tests {
         }
         // One per band up to the mire, then THREE per deep band: the deep biomes are one
         // creature roster each rather than a shared one, so each species drops its own.
-        assert_eq!(materials_of_class(MaterialClass::Trophy).len(), 5 + 3 + 9);
+        assert_eq!(materials_of_class(MaterialClass::Trophy).len(), 5 + 3 + 9 + 10);
     }
 
     #[test]

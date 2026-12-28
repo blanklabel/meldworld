@@ -155,6 +155,8 @@ struct Cell {
     foreseen: bool,
     /// Bloom Salves in the bag to begin with.
     salves: i32,
+    /// The account opens its third slot on this run, so somebody joins it (DG-107).
+    joins: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -321,6 +323,11 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
 
 type CellAt = (usize, usize);
 
+/// What a foe is, without the word an elite wears before its name.
+fn kind_of(c: &Combatant) -> Option<&str> {
+    c.monster_kind.as_deref()?.rsplit(' ').next()
+}
+
 struct Sim<'a> {
     w: WorldActor,
     cell: &'a Cell,
@@ -344,8 +351,6 @@ struct Sim<'a> {
     path: Vec<CellAt>,
     stuck: u32,
     last_pos: (f64, f64),
-    /// Walking back up to an inn already passed.
-    going_back: bool,
     dressed_at: i32,
     leaving: bool,
     /// The fight in progress: the tick it began, the party's HP then, and whether a boss.
@@ -370,7 +375,6 @@ enum Aim {
     Pack,
     Boss,
     Down,
-    Up,
     Home,
     Look,
     /// A set of points lying the wrong way.
@@ -496,7 +500,6 @@ impl<'a> Sim<'a> {
             path: Vec::new(),
             stuck: 0,
             last_pos: (0.0, 0.0),
-            going_back: false,
             dressed_at: 0,
             leaving: false,
             fighting: None,
@@ -594,6 +597,28 @@ impl<'a> Sim<'a> {
             }
         }
         self.w.pending_effects.clear();
+        self.welcome();
+    }
+
+    fn welcome(&mut self) {
+        use meld_proto::unlocks::{unlock, Trigger, JOINERS};
+        let slot = self.classes.len();
+        if !self.cell.joins || slot != 2 || !self.w.battles.is_empty() || !self.w.company.is_empty() {
+            return;
+        }
+        let bar = |key: &str| match unlock(key).map(|u| u.trigger) {
+            Some(Trigger::HeroesAtLevel { level, .. }) => level,
+            _ => i32::MAX,
+        };
+        let best = self.levels().into_iter().max().unwrap_or(0);
+        let Some(joiner) = JOINERS.iter().find(|j| best >= bar(j.slot)) else { return };
+        let who = joiners::Company { joiner, name: "sim".into(), back_row: false };
+        self.w.company.insert(PID.into(), vec![who]);
+        self.w.reading_results.remove(PID);
+        self.w.seat_company();
+        self.classes = self.w.party_classes[PID].clone();
+        self.last_order.resize(self.classes.len(), 0);
+        self.turns_taken.resize(self.classes.len(), 0);
     }
 
     fn count_moves<'s>(&mut self, said: impl Iterator<Item = &'s str>) {
@@ -878,7 +903,6 @@ impl<'a> Sim<'a> {
 
     fn shop(&mut self, floor: usize, vendor: &str) {
         self.shopped.insert(floor);
-        self.going_back = false;
         let buy = |s: &mut Self, item: &str| {
             let had = s.run_ref().chits;
             let req = wr::Shop { entity_id: format!("dvendor-{vendor}"), item_kind: Some(item.into()), quantity: 1 };
@@ -991,9 +1015,6 @@ impl<'a> Sim<'a> {
         if grid.shop && !self.shopped.contains(&floor) {
             let at: Vec<CellAt> = here(|k| matches!(k, ObjectKind::Vendor)).map(|p| (p.x, p.y + 1)).collect();
             out.push((Aim::Vendor, at));
-        }
-        if self.going_back && !grid.shop {
-            out.push((Aim::Up, stairs(StairDir::Up)));
         }
         if self.leaving {
             let ways = def.exits.iter().filter(|p| p.floor == floor && seen(p.x, p.y)).map(|p| (p.x, p.y));
@@ -1414,18 +1435,7 @@ impl<'a> Sim<'a> {
                 Leave::FirstExit => true,
                 Leave::From(depth) => depth_of(def, floor) >= depth,
             };
-        let deepest = def.grids[..floor].iter().rev().find_map(|g| g.levels).map_or(1, |[_, hi]| hi);
-        let inn = self.w.balance.worldgen.delve_inn_chits_per_level * f64::from(deepest);
-        let back = floor > 0
-            && def.grids[floor - 1].shop
-            && hurt
-            && self.goal_now != "escape"
-            && self.run_ref().chits as f64 >= inn;
         self.leaving = leaving;
-        if back && !self.going_back {
-            self.going_back = true;
-            self.shopped.remove(&(floor - 1));
-        }
     }
 
     fn play(mut self) -> (Self, &'static str) {
@@ -1570,7 +1580,7 @@ struct Hero<'a> {
 impl Hero<'_> {
     /// Lower goes first: what it can stop, then what is about to act.
     fn sooner(&self, foe: &Combatant) -> u8 {
-        match foe.monster_kind.as_deref() {
+        match kind_of(foe) {
             Some("winder") if self.machines => return 0,
             Some("boiler") if self.machines => return 1,
             Some("Pod") if self.garden && foe.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::POD_TOKEN)) => return 1,
@@ -1818,7 +1828,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
     let fading = |c: &Combatant| c.statuses.iter().any(|s| s.starts_with("fading:"));
     let share = |c: &Combatant| if fading(c) { 0.0 } else { f64::from(c.hp) / f64::from(c.max_hp.max(1)) };
     let guard: Orders = (BattleActionKind::Defend, None, None, None);
-    let of_three = |c: &Combatant| h.garden && c.monster_kind.as_deref() == Some("triplet");
+    let of_three = |c: &Combatant| h.garden && kind_of(c) == Some("triplet");
     let low = foes.iter().filter(|c| of_three(c)).all(|c| f64::from(c.hp) < 0.35 * f64::from(c.max_hp));
     let levels = |c: &Combatant| of_three(c) && !low;
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
@@ -1887,7 +1897,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         f.hp > 0 && n == of && f.gauge > 0.5
     };
     let sits_tight = h.serves && (h.has("held") || foes.iter().any(|f| up_now(&f)));
-    let waiter = foes.iter().find(|f| f.hp > 0 && f.monster_kind.as_deref() == Some("waiter")).filter(|_| h.serves);
+    let waiter = foes.iter().find(|f| f.hp > 0 && kind_of(f) == Some("waiter")).filter(|_| h.serves);
     let order = rescue.or(answer).or(wake).or_else(|| (h.braces || sits_tight).then_some(guard.clone())).or_else(|| down
         .and_then(|c| h.mend(c, true).or_else(|| h.drink(&["waking_salt", "quintessence"], c)))
         .or_else(|| (share(worst) < 0.6 && !all_in).then(|| h.mend(worst, false)).flatten())

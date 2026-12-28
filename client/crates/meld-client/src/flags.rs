@@ -202,7 +202,7 @@ pub(crate) fn party_flag() -> Option<String> {
 /// `=coop3` fewer of them; `=surrounded`, `=surrounded3` and `=surrounded4` that many packs, from two; `=skills` opens
 /// the Skill page, which is the only one that draws a tooltip — an ability's prose and
 /// its magnitudes are otherwise unreachable in a screenshot without driving a fight.
-/// `=ailing` puts every condition on somebody.
+/// `=ailing` puts every condition on somebody; `=elite` makes the boar an elite.
 /// **A CAPTURE RUN HAS NOBODY LISTENING.** `MELD_MUTE=1` silences the music, and a run driving
 /// the screenshot file channel (`MELD_SHOT_CHANNEL`) is muted whether it asks or not.
 ///

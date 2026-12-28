@@ -52,6 +52,7 @@ mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked
 mod battle_rings; // each combatant's health, painted on the ground at its feet
+mod garden_first; // DG-115: "finish the garden first", at The Underfold's mouth
 mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
@@ -79,6 +80,7 @@ mod delve_looks; // DG-76: what each kind of delve floor is built from
 mod delve_floor; // DG-76: a delve's floor, and the water or lava on it
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
+mod joining; // somebody walking up to take a party slot
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
 mod delve_fog; // fog of war over a delve floor: black, remembered, in sight
 mod floor_map; // the corner map inside a delve: the floor plan, as it is walked
@@ -519,6 +521,8 @@ fn main() {
         .init_resource::<LoginBg>()
         .init_resource::<BattleMenu>()
         .init_resource::<BattleCam>()
+        .init_resource::<joining::Joining>()
+        .add_systems(OnExit(Screen::Overworld), (joining::forget, despawn::<joining::NewcomerSays>))
         .init_resource::<arena_turn::Stood>()
         .init_resource::<PartyView>()
         .insert_resource(BattleFeel::from_flags())
@@ -723,7 +727,7 @@ fn main() {
             )
                 .run_if(in_state(Screen::City)),
         )
-        .add_systems(Update, city::stroll_city_folk.run_if(in_state(Screen::City)))
+        .add_systems(Update, (city::stroll_city_folk, garden_first::card.before(city_input)).run_if(in_state(Screen::City)))
         .add_systems(
             Update,
             (group::render_group_card, group::answer_an_invitation).run_if(in_state(Screen::City)),
@@ -1061,7 +1065,13 @@ fn main() {
         // Optional "show the whole party" entourage that trails the lead avatar.
         .add_systems(
             Update,
-            (toggle_party_view, sync_party_followers, cull_stray_avatars)
+            (
+                toggle_party_view,
+                joining::come_along.before(sync_party_followers),
+                sync_party_followers,
+                joining::speak.after(sync_party_followers),
+                cull_stray_avatars,
+            )
                 .run_if(in_state(Screen::Overworld)),
         )
         // The storage chest (Vault-Deep) reuses the same tabbed inventory
@@ -2036,6 +2046,7 @@ struct Announce<'w> {
     coach: ResMut<'w, delve_coach::DelveCoach>,
     wardrobe: ResMut<'w, wardrobe::Wardrobe>,
     watching: ResMut<'w, spectate::Watching>,
+    joining: ResMut<'w, joining::Joining>,
 }
 
 /// Per-account onboarding popups: the town welcome tour and the first-dive
@@ -2874,6 +2885,8 @@ struct CityUi {
     hunts_open: bool,
     /// True while The Charterhouse is open (SOC-2).
     guild_open: bool,
+    /// True while the card at The Underfold's mouth is up (`garden_first`).
+    garden_first: bool,
     /// True while The Crystal Tower is open (DG-105), and which of its pages.
     library_open: bool,
     library_page: usize,
@@ -2910,6 +2923,7 @@ impl CityUi {
         self.board_open = false;
         self.hunts_open = false;
         self.guild_open = false;
+        self.garden_first = false;
         self.library_open = false;
         self.bounty_tab = false;
         self.notice.clear();
@@ -2923,6 +2937,7 @@ impl CityUi {
             || self.hunts_open
             || self.guild_open
             || self.library_open
+            || self.garden_first
     }
 }
 

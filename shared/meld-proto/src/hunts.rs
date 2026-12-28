@@ -59,12 +59,12 @@ impl HuntGoal {
     }
 
     /// Whether a run down a delve can ever raise this goal. A delve has no overworld
-    /// distance to stand at and promotes no Elites; its bosses are Gatekeepers.
+    /// distance to stand at; its bosses are Gatekeepers, and each floor has an Elite (DG-112).
     pub fn delve_can_finish(&self) -> bool {
         match self {
             HuntGoal::Depth { .. } | HuntGoal::ExtractFrom { .. } => false,
-            HuntGoal::FellClass { class, .. } => *class != "elite",
             HuntGoal::Fell { .. }
+            | HuntGoal::FellClass { .. }
             | HuntGoal::ClearDungeon { .. }
             | HuntGoal::ClearFloor { .. }
             | HuntGoal::EscapeFloor { .. }
