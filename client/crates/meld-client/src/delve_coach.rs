@@ -513,6 +513,12 @@ fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usiz
             "Go back down the Sunken Garden [{}]. Every run starts at level 1, with fresh Bloom Salves.",
             town_key("The Sunken Garden")
         ));
+        if unlocks.party_slots > 1 {
+            next.push(format!(
+                "Reach the last stand on floor {} to earn a party of four and open the Underfold.",
+                meld_proto::delves::LAST_STAND_FLOOR
+            ));
+        }
     }
     (earned, next)
 }
@@ -585,12 +591,16 @@ pub(crate) struct StairGoBtn;
 pub(crate) struct StairStayBtn;
 
 /// What the card says under its question.
-fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32) -> Vec<String> {
+fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32, party_slots: i32) -> Vec<String> {
     if ask.last_stand {
-        return vec![
+        let mut lines = vec![
             "Nobody has ever beaten what waits there, and there is no way back up.".into(),
             "You will fall. Everything you carry goes home with you.".into(),
         ];
+        if party_slots < 4 {
+            lines.push("Standing there earns you room for a party of four.".into());
+        }
+        return lines;
     }
     let (low, high) = ask.levels;
     let mut lines = vec![format!("Monsters there are level {low} to {high}.")];
@@ -625,6 +635,7 @@ pub(crate) fn stair_ask_card(
     net: NonSend<NetRes>,
     roster: Res<PartyRoster>,
     backpack: Res<RunBackpack>,
+    unlocks: Res<UnlocksRes>,
     mut dungeon: ResMut<world_render::DungeonSceneRes>,
     go_q: Query<(), (With<StairGoBtn>, Added<Pressed>)>,
     stay_q: Query<(), (With<StairStayBtn>, Added<Pressed>)>,
@@ -645,7 +656,7 @@ pub(crate) fn stair_ask_card(
         }
         return;
     };
-    let lines = stair_lines(ask, &roster.heroes, salves_held(&backpack));
+    let lines = stair_lines(ask, &roster.heroes, salves_held(&backpack), unlocks.party_slots);
     if !root_q.is_empty() && *shown == lines {
         return;
     }
@@ -778,8 +789,8 @@ mod tests {
         let some = own(&["class_explorer", "class_hunter", "party_slot_2"]);
         let (earned, next) = say(Lesson::Homecoming, &some, 2);
         assert!(earned.contains("the Hunter") && earned.contains("Second party slot"), "{earned}");
-        assert!(next.contains("Underfold [8]"), "{next}");
-        let done = own(&["class_explorer", "class_hunter", "class_resonant", "party_slot_2"]);
+        assert!(next.contains("Sunken Garden [9]") && next.contains("last stand on floor 7"), "{next}");
+        let done = own(&["class_explorer", "class_hunter", "class_resonant", "party_slot_2", "party_slot_4"]);
         let (earned, next) = say(Lesson::LastStand, &done, 2);
         assert!(earned.contains("the Resonant") && earned.contains("storage chest"), "{earned}");
         assert!(next.contains("Drill Yard") && next.contains("[G]") && next.contains("Underfold [8]"), "{next}");
@@ -799,14 +810,16 @@ mod tests {
     #[test]
     fn the_stair_says_what_is_down_there_and_what_shape_the_party_is_in() {
         let last = StairAsk { number: 7, levels: (20, 20), boss: true, last_stand: true };
-        let said = stair_lines(&last, &[hero(20, 100)], 1).join(" ");
+        let said = stair_lines(&last, &[hero(20, 100)], 1, 2).join(" ");
         assert!(said.contains("Nobody has ever beaten") && said.contains("goes home with you"), "{said}");
+        assert!(said.contains("party of four"), "{said}");
+        assert!(!stair_lines(&last, &[hero(20, 100)], 1, 4).join(" ").contains("party of four"), "already has it");
         let ask = StairAsk { number: 2, levels: (2, 5), boss: true, last_stand: false };
-        let said = stair_lines(&ask, &[hero(1, 30)], 1).join(" ");
+        let said = stair_lines(&ask, &[hero(1, 30)], 1, 1).join(" ");
         for want in ["level 2 to 5", "A boss", "only level 1", "30 of 100", "1 Bloom Salve left"] {
             assert!(said.contains(want), "{want}: {said}");
         }
-        let ready = stair_lines(&ask, &[hero(4, 100)], 3).join(" ");
+        let ready = stair_lines(&ask, &[hero(4, 100)], 3, 1).join(" ");
         assert!(!ready.contains("only") && !ready.contains("Heal"), "{ready}");
     }
 }

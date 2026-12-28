@@ -424,6 +424,27 @@ impl Db {
         )
         .execute(pool)
         .await?;
+        sqlx::query("CREATE TABLE IF NOT EXISTS steps_taken (step TEXT PRIMARY KEY, taken_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+            .execute(pool)
+            .await?;
+        // DG-98. Once and never again: from here on a player owns both of these on the way
+        // through the first delve, and a restart must not let them out of it early.
+        sqlx::query(
+            r#"
+            WITH first_time AS (
+                INSERT INTO steps_taken (step) VALUES ('dg98_keep_the_underfold_open')
+                ON CONFLICT DO NOTHING RETURNING step
+            )
+            INSERT INTO unlocks (player_id, unlock_key)
+            SELECT a.player_id, $1
+            FROM first_time, unlocks a JOIN unlocks b USING (player_id)
+            WHERE a.unlock_key = 'party_slot_2' AND b.unlock_key = 'class_hunter'
+            ON CONFLICT DO NOTHING
+            "#,
+        )
+        .bind(meld_proto::delves::OPEN_BEFORE)
+        .execute(pool)
+        .await?;
         // The Vanguard Board (roadmap P1-1, behaviors/endgame-seasons.md): the
         // per-season deepest-distance leaderboard. One row per (season, player):
         // that player's deepest run in the season. `achieved_at` is the tie-break.

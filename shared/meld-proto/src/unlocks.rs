@@ -71,6 +71,9 @@ pub enum Trigger {
     /// A full party wipe with at least `heroes` heroes in the party. The
     /// consolation prize for the worst night.
     PartyWipe { heroes: i32 },
+    /// The first delve's last fight begins, the one nobody can win. It gives every party slot
+    /// still missing, whatever they ask for: two friends with one hero each come out with four.
+    LastStand,
     /// A piece of gear is FORGED — the first time you made something instead of
     /// finding it. The Foundry notices people who make things.
     GearForged,
@@ -275,10 +278,10 @@ pub const UNLOCKS: &[UnlockDef] = &[
         key: "party_slot_4",
         name: "Fourth party slot",
         kind: UnlockKind::PartySlot(4),
-        trigger: Trigger::HeroesAtLevel { heroes: 3, level: 18 },
-        trigger_text: "Have three heroes at level 18 at the same time.",
-        banner: "A full march. Nothing out there is built for four of you.",
-        requires: Some("party_slot_3"),
+        trigger: Trigger::LastStand,
+        trigger_text: "Reach the last stand, at the bottom of the Sunken Garden.",
+        banner: "You stood where nobody wins. From now on there is room for three beside you.",
+        requires: None,
     },
     UnlockDef {
         key: "class_smithwright",
@@ -648,6 +651,7 @@ pub enum Milestone {
     SurvivedUndeadRite,
     Extracted,
     PartyWiped { heroes: i32 },
+    LastStand,
     GearForged,
     NodeExhausted,
     BossBeatenIn { look: &'static str },
@@ -666,8 +670,9 @@ pub fn granted_by(milestone: Milestone, owned: &[String]) -> Vec<&'static Unlock
     UNLOCKS
         .iter()
         .filter(|u| !owned.iter().any(|o| o == u.key))
-        .filter(|u| u.requires.is_none_or(|r| owned.iter().any(|o| o == r)))
+        .filter(|u| milestone == Milestone::LastStand || u.requires.is_none_or(|r| owned.iter().any(|o| o == r)))
         .filter(|u| match (u.trigger, milestone) {
+            (_, Milestone::LastStand) => matches!(u.kind, UnlockKind::PartySlot(_)),
             (
                 Trigger::HeroesAtLevel { heroes, level },
                 Milestone::HeroesReached { heroes: got, level: at },
@@ -940,15 +945,26 @@ mod tests {
             vec!["party_slot_3"]
         );
         owned.push("party_slot_3".to_string());
-        assert_eq!(
-            keys(granted_by(Milestone::HeroesReached { heroes: 3, level: 30 }, &owned)),
-            vec!["party_slot_4"]
-        );
+        assert!(keys(granted_by(Milestone::HeroesReached { heroes: 3, level: 30 }, &owned)).is_empty());
+        assert_eq!(keys(granted_by(Milestone::LastStand, &owned)), vec!["party_slot_4"]);
 
         // Re-reporting a cleared bar grants nothing: unlocks are permanent, not
         // repeatable.
         owned.push("party_slot_4".to_string());
         assert!(keys(granted_by(Milestone::HeroesReached { heroes: 3, level: 99 }, &owned)).is_empty());
+    }
+
+    #[test]
+    fn the_last_stand_leaves_everybody_with_four_slots_and_nothing_else() {
+        for had in [&["class_explorer"][..], &["party_slot_2"], &["party_slot_2", "party_slot_3"]] {
+            let mut owned: Vec<String> = had.iter().map(|k| k.to_string()).collect();
+            let got = granted_by(Milestone::LastStand, &owned);
+            assert!(got.iter().all(|u| matches!(u.kind, UnlockKind::PartySlot(_))), "{had:?}");
+            owned.extend(got.iter().map(|u| u.key.to_string()));
+            assert_eq!(party_slots(&owned), 4, "{had:?}");
+            assert!(owned.iter().any(|k| k == "party_slot_3"), "{had:?}: classes wait on the third by name");
+            assert!(granted_by(Milestone::LastStand, &owned).is_empty(), "{had:?}: twice");
+        }
     }
 
     #[test]

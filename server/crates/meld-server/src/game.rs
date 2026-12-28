@@ -7048,7 +7048,21 @@ impl WorldActor {
             ));
         }
         inst.battles.push(slot);
+        inst.reach_the_last_stand(&battle_id, &party_players);
         out
+    }
+
+    /// DG-98: counted when the fight begins, not when it is lost: somebody who quits a fight
+    /// that cannot be won has still reached it, and an unlock is not given to a closed session.
+    fn reach_the_last_stand(&mut self, battle_id: &str, players: &[String]) {
+        let there = |s: &BattleSlot| s.dungeon.as_ref().is_some_and(|d| self.is_last_stand(d));
+        if !self.battle_by_id(battle_id).is_some_and(there) {
+            return;
+        }
+        self.pending_effects.extend(players.iter().map(|p| WorldEffect::Milestone {
+            player_id: p.clone(),
+            milestone: meld_proto::unlocks::Milestone::LastStand,
+        }));
     }
 
     /// DG-3b(3/n): fix up dungeon state after a boss battle ends. Victory marks the
@@ -11466,6 +11480,7 @@ impl WorldActor {
             (slot.battle.encounter_class, allies, enemies, slot.player_combatants.clone(), grown_enemies)
         };
         inject_hero_names(&joined_pc, &self.hero_names, &mut allies);
+        self.reach_the_last_stand(battle_id, &joiners);
         for pid in &joiners {
             if let Some(a) = self.arena.avatar_mut(pid) {
                 a.state = "in_battle".to_string();
@@ -23107,6 +23122,7 @@ mod delve_tests {
                     bosses.iter().any(|b| meld_world::abilities::boss_faction(b) == Some("undead"))
                 }
                 Trigger::PacifistDepth { .. } => false,
+                Trigger::LastStand => defs.iter().any(|d| (0..d.grids.len()).any(|f| d.last_stand(f))),
                 Trigger::BossBeaten { boss } => bosses.contains(&boss),
                 Trigger::BossBeatenIn { look } => defs.iter().any(|d| {
                     let bosses = d.placements.iter().filter(|p| matches!(d.objects.get(&p.id), Some(ObjectKind::Boss { .. })));
@@ -23620,6 +23636,37 @@ grid = """
         assert!(board_posts(&mut w, "sunken_garden").is_empty());
     }
 
+    fn at_the_last_stand(w: &mut WorldActor) -> Vec<String> {
+        let reached = |e| match e {
+            WorldEffect::Milestone { player_id, milestone: meld_proto::unlocks::Milestone::LastStand } => Some(player_id),
+            _ => None,
+        };
+        std::mem::take(&mut w.pending_effects).into_iter().filter_map(reached).collect()
+    }
+
+    #[test]
+    fn whoever_joins_the_last_stand_has_reached_it_and_no_other_boss_counts() {
+        let (mut w, _) = descend_into("sunken_garden");
+        let p1 = ["p1".to_string()];
+        w.drop_to_floor(&p1, "3:boss");
+        w.battle_immune_until.clear();
+        w.step_delve_packs(1, 0.1);
+        assert_eq!(w.battles.len(), 1);
+        assert!(at_the_last_stand(&mut w).is_empty());
+        w.battles.clear();
+
+        w.drop_to_floor(&p1, "6:boss");
+        w.battle_immune_until.clear();
+        w.step_delve_packs(1, 0.1);
+        assert_eq!(at_the_last_stand(&mut w), ["p1"]);
+        w.party_classes.insert("p2".into(), vec![CharacterClass::Explorer]);
+        w.hero_hp.insert("p2".into(), vec![9999]);
+        let party = w.run.add_party(vec![("p2".into(), "p2".into(), CharacterClass::Explorer, "r2".into())]);
+        let id = w.battles[0].battle_id.clone();
+        w.join_battle("p2", party, &id);
+        assert_eq!(at_the_last_stand(&mut w), ["p2"]);
+    }
+
     #[test]
     fn the_garden_s_last_fight_cannot_be_won_left_or_robbed() {
         let (mut w, key) = descend_into("sunken_garden");
@@ -23645,7 +23692,7 @@ grid = """
         w.battle_immune_until.clear();
         w.step_delve_packs(1, 0.1);
         assert_eq!(w.battles.len(), 1);
-        w.pending_effects.clear();
+        assert_eq!(at_the_last_stand(&mut w), ["p1"], "before a blow is struck");
         let bid = w.battles[0].battle_id.clone();
         let (out, effects) = w.emit_battle_events(&bid, vec![BattleEvent::Ended { outcome: BattleOutcome::Defeat }]);
         assert!(!out.iter().any(|o| o.msg_type == wr::MemberResult::TYPE), "told once it is banked");

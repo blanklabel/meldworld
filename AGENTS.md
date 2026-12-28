@@ -522,6 +522,10 @@ must come down** — `every_hero_bar_lands_before_the_wall_it_exists_for` holds 
 and the cost side is documented rather than asserted because `meld-proto` has no
 `balance.toml` and must not grow a second copy of the level curve.
 
+**The fourth slot is not a level any more** (`DG-98`): the last stand on the Sunken Garden's floor 7
+gives it, with any slot still missing, and The Underfold is shut until then. So everybody reaches it
+able to bring four, and it makes no allowance for a party that brought fewer.
+
 **SO WHEN DO YOU REALLY NEED FOUR HEROES? MEASURED: AROUND d300 / LEVEL 24.**
 `party_size_sweep` plays the real encounter the world generates nearest a ring, at the level
 that depth grants, over FIVE worlds per cell — ungeared, no potions, attack-only, so read

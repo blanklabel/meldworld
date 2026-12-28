@@ -51,16 +51,24 @@ pub const BELOW_FROM: u32 = 11;
 /// The floor of the first delve, from 1, whose boss opens a wound only another hero closes.
 pub const FIRST_WASTING_FLOOR: u32 = 4;
 
-/// Not the Resonant: it needs a wipe, and a lone hero who never wipes would otherwise be
-/// held in the first delve for good.
-pub const FIRST_DELVE_EARNS: &[&str] = &["party_slot_2", "class_hunter"];
+/// The floor of the first delve, from 1, whose fight nobody can win.
+pub const LAST_STAND_FLOOR: u32 = 7;
+
+/// A full party. Going down with fewer is then a choice, so the deep delve makes no allowance
+/// for it (owner decision, 2026-12-27).
+pub const FIRST_DELVE_EARNS: &[&str] = &["party_slot_4"];
+
+/// Kept with an account's unlocks, though nothing earns it: the deep delve was open to this
+/// account while two slots and the Hunter were enough, and stays open.
+pub const OPEN_BEFORE: &str = "underfold_open";
 
 pub fn by_key(key: &str) -> Option<&'static Delve> {
     DELVES.iter().find(|d| d.key == key)
 }
 
 pub fn first_delve_done(owned: &[String]) -> bool {
-    FIRST_DELVE_EARNS.iter().all(|k| owned.iter().any(|o| o == k))
+    let owns = |k: &str| owned.iter().any(|o| o == k);
+    owns(OPEN_BEFORE) || FIRST_DELVE_EARNS.iter().all(|k| owns(k))
 }
 
 pub fn steer(owned: &[String]) -> &'static str {
@@ -85,6 +93,15 @@ mod tests {
         }
         assert_eq!(steer(&owned), DEEP);
         assert!(first_delve_done(&owned));
+    }
+
+    #[test]
+    fn two_slots_and_the_hunter_open_the_deep_delve_only_for_those_it_was_open_to() {
+        let mut owned: Vec<String> = ["class_explorer", "class_hunter", "party_slot_2"].map(String::from).to_vec();
+        assert_eq!(steer(&owned), FIRST);
+        owned.push(OPEN_BEFORE.into());
+        assert_eq!(steer(&owned), DEEP);
+        assert!(crate::unlocks::unlock(OPEN_BEFORE).is_none(), "nothing announces it");
     }
 
     #[test]

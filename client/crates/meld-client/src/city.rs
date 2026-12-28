@@ -1168,7 +1168,7 @@ pub(crate) fn delve_to_take(at: Option<&'static str>, owned: &[String]) -> &'sta
 }
 
 pub(crate) const DEEP_DELVE_LOCKED: &str =
-    "The Underfold opens once you have finished The Sunken Garden [9].";
+    "The Underfold opens once you have reached the last stand in The Sunken Garden [9].";
 
 /// Whether a DEV/QA flag is holding the town still for a capture, so a brand-new account
 /// (which every embedded run is) is not marched down the first delve out of the frame.
@@ -1186,8 +1186,8 @@ fn a_flag_holds_the_town() -> bool {
         || demo_flag()
 }
 
-/// Once per launch: a player who comes home part-way, to field the Hunter it just earned,
-/// is left in town to do so.
+/// Once per launch, and only while there is a single hero to send: after that the player has a
+/// party to choose first.
 pub(crate) fn send_a_new_account_down_the_first_delve(
     net: NonSend<NetRes>,
     unlocks: Res<crate::UnlocksRes>,
@@ -1204,6 +1204,7 @@ pub(crate) fn send_a_new_account_down_the_first_delve(
     if a_flag_holds_the_town()
         || lobby.in_lobby
         || session.entered
+        || unlocks.party_slots > 1
         || meld_proto::delves::first_delve_done(&unlocks.owned)
     {
         return;
