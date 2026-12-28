@@ -1853,17 +1853,22 @@ fn packs_beaten_by(player: Player, drop: &str, level: i32, gear: Gear, runs: usi
 
 /// The share of its HP a party has left after `boss`, over several fights; none if it fell.
 fn left_by(boss: &str, depth: usize, moves: Moves) -> f64 {
+    let fights = met(boss, depth, moves, 6);
+    fights.iter().map(|f| f.hp_out).sum::<f64>() / fights.len() as f64
+}
+
+fn met(boss: &str, depth: usize, moves: Moves, runs: usize) -> Vec<BossFight> {
     let cell = Cell {
         party: ["explorer", "hunter", "resonant", "shifter"].map(String::from).to_vec(),
         player: Player { moves, ..Player::default() },
-        runs: 6,
+        runs,
         boss: Some(boss.into()),
         fights: Some(1),
         ..party_at(&format!("d{depth}:boss"), depth as i32 * 10 - 5)
     };
     let fights: Vec<BossFight> = played(&cell).into_iter().flat_map(|r| r.bosses).collect();
     assert_eq!(fights.len(), cell.runs, "{boss} was not met");
-    fights.iter().map(|f| f.hp_out).sum::<f64>() / fights.len() as f64
+    fights
 }
 
 /// A lone hero, or a full party in epics, at one of the Sunken Garden's bosses.
@@ -1904,11 +1909,22 @@ fn leaving_a_boss_s_move_unanswered_costs_more_than_answering_it() {
     let def = meld_dungeon_content::by_name("underfold").expect("a delve");
     let tiers = def.boss_tiers.iter().enumerate();
     let drawn = tiers.flat_map(|(t, bosses)| bosses.iter().map(move |b| (b.as_str(), (t + 1) * 2)));
-    // DG-94: guarding against the Mire Drowned's flood does not pay yet.
     for (boss, depth) in drawn.chain([("ashenleviathan", 10)]).filter(|(b, _)| *b != "miredrowned") {
         let (heeded, unheeded) = (left_by(boss, depth, Moves::Answers), left_by(boss, depth, Moves::Ignores));
         assert!(heeded > unheeded, "{boss}: {heeded:.2} of the party's HP left, against {unheeded:.2} unanswered");
     }
+}
+
+/// DG-94: the flood asks a turn of every hero, so it pays in fights won.
+#[test]
+fn guarding_against_the_flood_pays() {
+    let won = |moves| met("miredrowned", 8, moves, 32).iter().filter(|f| f.won).count();
+    let (guarded, ignored) = std::thread::scope(|s| {
+        let guarded = s.spawn(|| won(Moves::Answers));
+        let ignored = won(Moves::Ignores);
+        (guarded.join().expect("a sample"), ignored)
+    });
+    assert!(guarded > ignored, "{guarded} of 32 won by guarding, {ignored} by ignoring it");
 }
 
 /// DG-67: the turn bar is worth reading.
