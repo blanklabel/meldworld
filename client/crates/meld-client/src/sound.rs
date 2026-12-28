@@ -19,6 +19,8 @@ use crate::*;
 
 /// A blow taking this share of a body's health is felt as well as heard.
 const HEAVY: f32 = 1.0 / 3.0;
+/// How loud a drip of Regen is beside a heal somebody spent a turn on. It comes every two seconds.
+const DRIP: f32 = 0.5;
 /// The share at which a health ring starts to boil, and a heart is heard.
 const LOW: f32 = 1.0 / 3.0;
 const STRIDE: f32 = 2.1;
@@ -305,9 +307,10 @@ fn resolved(battle: &BattleData, actor: &str, action: &str, ty: Option<DamageTyp
             sfx.play(Cue::Focus);
         }
     }
+    // Regen and a fade running out both arrive as a spent turn of whoever they happened to.
+    let drip = action == "defend" && cared && !hurt;
     match action {
-        // A fade running out arrives as the dying fighter's own spent turn.
-        "defend" if effects.iter().any(|e| is(e, "ko")) => {}
+        "defend" if drip || effects.iter().any(|e| is(e, "ko")) => {}
         "defend" => sfx.play(Cue::Guard),
         "item" if hurt => sfx.play(Cue::Throw),
         "item" => sfx.play(Cue::Drink),
@@ -323,7 +326,7 @@ fn resolved(battle: &BattleData, actor: &str, action: &str, ty: Option<DamageTyp
             sfx.play(Cue::Crit);
         }
     } else if cared {
-        sfx.play(Cue::Heal);
+        sfx.play_at(Cue::Heal, if drip { DRIP } else { 1.0 });
     }
     if weak {
         sfx.play(Cue::Weak);
@@ -795,6 +798,7 @@ mod tests {
         let b = fight();
         assert_eq!(act(&b, "h1", "skill", None, vec![effect("h2", "heal", 20, 100)]).asked(), [Cue::Heal]);
         assert_eq!(act(&b, "h1", "defend", None, vec![]).asked(), [Cue::Guard]);
+        assert_eq!(act(&b, "h1", "defend", None, vec![effect("h1", "heal", 2, 80)]).asked(), [Cue::Heal], "a drip of Regen");
         assert_eq!(act(&b, "h1", "item", None, vec![effect("h1", "heal", 20, 80)]).asked(), [Cue::Drink, Cue::Heal]);
         let bomb = act(&b, "h1", "item", Some(DamageType::Fire), vec![effect("m1", "damage", 9, 91)]);
         assert_eq!(bomb.asked(), [Cue::Throw, Cue::HitFire]);

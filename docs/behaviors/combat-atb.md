@@ -107,21 +107,21 @@ The same rule for heroes and creatures, resolved on the server's battle tick.
 2. From there it goes on falling, and the HP it had runs out. These are **one clock**: HP reaches 0 at the moment the fall reaches **minus its max HP**, and that is the death.
 3. The overkill, as a share of max HP, sets how long that takes: from `fade_ms_max` at none down to `fade_ms_min` at `fade_overkill_full` or more. **[TUNABLE]**
 4. More damage comes off the HP that is left and goes onto the fall at once, and whichever it brings nearer its end moves the clock. So a second blow always makes death come sooner. **A blow for all the HP left kills at once**, and so does one that reaches minus max HP: a blow for twice a full fighter's health kills with no fading at all.
-5. A fading fighter still acts. Its gauge fills at `fade_gauge_mult` **[TUNABLE]**, a rate and never a cap.
+5. **A fading hero still acts**, and so does a **boss**: the gauge fills at `fade_gauge_mult` **[TUNABLE]**, a rate and never a cap. **Any other creature is out of the fight** while it fades (DG-108): its gauge empties and stays empty, and a blow it was winding up is dropped (`interrupted`). Healed out of the fade, it fights again.
 6. **A heal has to dig the fighter out.** It climbs back up from where the fall has got to, and **saves** only if it ends **above zero**, with what is above zero as its HP. Less than that raises the fall and the HP left with it, which buys time. So a big heal, or a quick one, is what saves somebody hit hard.
 7. **Regen** saves only a fighter who is below zero by less than one drip. Further down it does nothing: it neither slows the fall nor holds anybody in it.
 8. That death is the only one there is: it is what counts a fall, charges durability, breaks a pack and decides who has won.
 
 What follows from it:
 
-- **Ending the fight.** A side has lost when its last fighter dies, not when its last fighter starts fading. A fight against nothing but fading creatures ends by itself, and they can still win it first. A party that is wholly paralysed loses, fading or not.
+- **Ending the fight.** A side has lost when its last fighter dies, not when its last fighter starts fading. A fight against nothing but fading creatures ends by itself, and only a boss among them can still win it first. A party that is wholly paralysed loses, fading or not.
 - **Poison and burns** can start a fade. They never restart one.
 - **Fleeing.** A fading hero can flee, or see the fight won, and leaves it with what HP is left. A skittish creature that is fading does not run. A creature still fading when the party leaves survives with what it had.
 - **Targets.** A creature picks by its own profile among the heroes that are not fading, and among all of them only if every one is. A party-wide blow lands on everybody. A blow whose target has gone looks for a creature that is not fading; care with no target goes to an ally that is.
 - **Bosses.** A fading boss is in Extremis whatever its HP. Its open trial is dropped with nobody paying for it, and it opens no other. A cast already in the air lands if the boss lives that long. A body it summoned counts as felled once it is fading, and a fading hero is not asked to answer a trial while another stands.
 - **Missing-HP effects** (Eradication) read the HP there is, so they grow as it drains.
 - **A mender's own price** can be paid below zero, and takes the mender further down. It never kills outright.
-- **Pack leaders** lead, and can still call, until they die.
+- **Pack leaders** lead until they die, but cannot call while fading.
 
 It rides `statuses` as `fading:<ms left>:<HP below zero>`, beside the `hp` that is left. It is neither an affliction nor a boon, so no cure lifts it. `status_applied` says `fading` when it starts and `saved` when a heal stops it.
 
@@ -200,6 +200,8 @@ The same rule for heroes and creatures.
    - **Heroes** are surrounded while creatures of two packs that came in separately are both standing.
    - **Creatures** are surrounded while heroes of two parties are both standing.
 4. It ends as soon as one side is clear, and cover comes back.
+5. **Enemies at the party's back hit harder** (DG-108). A surrounded party faces the earliest pack still standing. Anything a creature of another pack does to a hero does `behind_damage_mult` of its damage. **[TUNABLE]** When the pack they face is down they turn to the next one, and its blows are ordinary again. Heroes get nothing for standing behind a creature.
+   On screen the heroes stand facing that pack. When only one side is left, the camera swings round until it is straight ahead and everybody walks to their new places (UX-39, `arena_turn.rs`).
 
 A surrounded fighter wears `surrounded` in `statuses`. On screen, a back-row fighter without its cover wears a broken shield.
 

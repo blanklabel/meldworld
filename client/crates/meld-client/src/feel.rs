@@ -97,6 +97,27 @@ pub(crate) struct BattleFeel {
     /// How wide the rays round torches and the shafts overhead are drawn, 0 for none
     /// (`light_beams`).
     pub light_beams: f32,
+
+    /// Seconds the view and everybody in it take to turn to the pack that is left.
+    pub turn_ttl: f32,
+    /// Seconds a condition's icon takes to land over a head, and to leave (`status_row`).
+    pub badge_in_ttl: f32,
+    pub badge_out_ttl: f32,
+    /// How fast a row of them slides to a new place, per second.
+    pub badge_glide: f32,
+    /// Pixels of room the turn bar has to leave before a row it moved goes back over the head.
+    /// More than one of its rails, or a rail that comes and goes moves the row every time.
+    pub badge_slack: f32,
+
+    /// Seconds an ordinary creature takes to come apart (`deaths`).
+    pub death_secs: f32,
+    /// How much longer than written each boss takes over it, 1 for as written.
+    pub boss_death_pace: f32,
+    /// Seconds between the last of it and the results.
+    pub death_rest: f32,
+    /// How hard a death shakes the picture, and how much light it gives off.
+    pub death_shake: f32,
+    pub death_light: f32,
 }
 
 impl Default for BattleFeel {
@@ -140,6 +161,16 @@ impl Default for BattleFeel {
             ability_scene: 1.0,
             soft_focus: 1.0,
             light_beams: 1.0,
+            turn_ttl: 1.2,
+            badge_in_ttl: 0.24,
+            badge_out_ttl: 0.18,
+            badge_glide: 12.0,
+            badge_slack: 60.0,
+            death_secs: 1.1,
+            boss_death_pace: 1.0,
+            death_rest: 0.3,
+            death_shake: 0.8,
+            death_light: 900_000.0,
         }
     }
 }
@@ -198,6 +229,16 @@ impl BattleFeel {
                 "ability_scene" => self.ability_scene = v,
                 "soft_focus" => self.soft_focus = v,
                 "light_beams" => self.light_beams = v,
+                "turn_ttl" => self.turn_ttl = v,
+                "badge_in_ttl" => self.badge_in_ttl = v,
+                "badge_out_ttl" => self.badge_out_ttl = v,
+                "badge_glide" => self.badge_glide = v,
+                "badge_slack" => self.badge_slack = v,
+                "death_secs" => self.death_secs = v,
+                "boss_death_pace" => self.boss_death_pace = v,
+                "death_rest" => self.death_rest = v,
+                "death_shake" => self.death_shake = v,
+                "death_light" => self.death_light = v,
                 _ => warn!("MELD_FEEL: no such knob `{key}`"),
             }
         }
@@ -232,6 +273,11 @@ mod tests {
             ("wash_ttl", f.wash_ttl),
             ("shake_ttl", f.shake_ttl),
             ("opening_ttl", f.opening_ttl),
+            ("turn_ttl", f.turn_ttl),
+            ("badge_in_ttl", f.badge_in_ttl),
+            ("badge_out_ttl", f.badge_out_ttl),
+            ("death_secs", f.death_secs),
+            ("boss_death_pace", f.boss_death_pace),
         ] {
             assert!(ttl > 0.0, "{name} must be positive, got {ttl}");
         }

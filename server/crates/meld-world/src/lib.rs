@@ -1150,6 +1150,21 @@ pub fn roll_party_loot(
     roll_loot(balance, distance, monster_count, loot_mult, seed, None, party)
 }
 
+/// The gear an innkeeper between floors has for sale (DG-106), which may be none.
+pub fn innkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
+    let w = &balance.worldgen;
+    let mut rng = Rng(seed);
+    if rng.unit() >= w.delve_shop_gear_chance {
+        return Vec::new();
+    }
+    let piece = |rng: &mut Rng| {
+        (0..500).find_map(|_| {
+            roll_loot(balance, distance, 1, 1.0, rng.next_u64(), Some(Insurance::Standard), party).gear
+        })
+    };
+    (0..=rng.below(w.delve_shop_gear_most)).filter_map(|_| piece(&mut rng)).collect()
+}
+
 fn roll_loot(
     balance: &Balance,
     distance: i64,

@@ -646,6 +646,9 @@ gauge_guard_turns = 2
 # that could have been damage. Applied in `apply_damage_reaching`, the one point every hit
 # passes through, like the blaze bonus beside it. [TUNABLE]
 staggered_damage_mult = 1.35
+# DG-108: what a creature deals to a hero whose back is to it, while two packs have the
+# party between them. [TUNABLE]
+behind_damage_mult = 1.5
 # DG-37: a creature at or under these shares of its max HP is Injured, then in Extremis, and
 # the abilities gated on each come online. [TUNABLE]
 injured_hp_fraction = 0.5
@@ -1864,6 +1867,13 @@ delve_survive_pack_share = 0.15
 delve_shop_floors = 3
 delve_shop_stock = ["bloom_salve", "bulwark_tonic", "mending_draught", "clarity_draught", "waking_salt"]
 delve_shop_markup_per_depth = 0.25
+# DG-106 — some innkeepers have gear to sell too. A shop has any at all this often, and then
+# one to `delve_shop_gear_most` pieces, rolled as a chest on the floor above would roll them.
+# A common piece costs this many chits a level (the inn is 30); a rarer one costs as many
+# times more as `[gear_rarity]` makes it stronger. [TUNABLE]
+delve_shop_gear_chance = 0.6
+delve_shop_gear_most = 3
+delve_shop_gear_chits_per_level = 40.0
 # DG-36 — the shop floor no longer rests the party for nothing. Its vendor keeps an inn:
 # every hero to full and the fallen raised, for chits carried this dive. Priced off the
 # deepest monster level on the floor above, because a fight pays `chits_per_mlevel` per
