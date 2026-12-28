@@ -221,7 +221,8 @@ impl Battle {
 
     /// 1.0 in a fight without trials.
     pub(super) fn trial_damage_mult(&self, i: usize) -> f64 {
-        let Some(t) = self.trial.as_ref().filter(|t| !t.paying) else { return 1.0 };
+        let known = self.known_mult(i);
+        let Some(t) = self.trial.as_ref().filter(|t| !t.paying) else { return known };
         let rage = 1.0 + t.tune.rage_growth * self.rage_steps() as f64;
         // The first miss only costs itself.
         let held = f64::from(t.grudge.saturating_sub(1));
@@ -244,7 +245,7 @@ impl Battle {
         } else {
             1.0
         };
-        mult * rage
+        mult * rage * known
     }
 
     /// A Focus held on something else grinds a body down unasked.
@@ -588,6 +589,9 @@ impl Battle {
         let mark = mark.flatten();
         let bodies = match (row.bodies, template) {
             (Some(b), Some(mut f)) => {
+                if b.name == "Cogwright" {
+                    f.max_hp = ((f64::from(f.max_hp) * self.cogwright_mult).round() as i32).max(1);
+                }
                 let share = match row.watch {
                     Watch::Homeward => tune.homeward_hp_mult,
                     Watch::Homecoming => tune.homecoming_hp_mult,
@@ -1422,6 +1426,24 @@ mod tests {
             let events = defend(&mut alone, "h0");
             assert_eq!(said(&events, "trial_answered"), usize::from(n == b.boss_trials.lone_signals));
         }
+    }
+
+    #[test]
+    fn a_winder_that_got_away_makes_the_cogwright_tougher_and_nothing_else() {
+        let b = balance();
+        let climbs = |mult: Option<f64>| {
+            let mut battle = wounded("termina", party(3), &b);
+            if let Some(m) = mult {
+                battle.wind_tighter(m);
+            }
+            let boss = battle.fighters[at(&battle, "boss")].max_hp;
+            battle.tick();
+            let worn = battle.fighters[at(&battle, "boss")].statuses.iter().any(|s| s == "wound_up");
+            (battle.fighters[at(&battle, "boss-body-0")].max_hp, boss, worn)
+        };
+        let (plain, boss, worn) = climbs(None);
+        assert!(!worn);
+        assert_eq!(climbs(Some(2.0)), (plain * 2, boss, true));
     }
 
     #[test]

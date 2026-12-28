@@ -1,6 +1,6 @@
 # Floors 11 to 13: Termina's, Nestiph's and Slake's levels
 
-**Status:** proposed (2026-12-27). Asked for by the owner, after the All-Father's level
+**Status:** agreed; floor 11 is built (DG-95), 12 and 13 wait (2026-12-27). Asked for by the owner, after the All-Father's level
 (`the-gathering.md`): "make sure the 11 through 13 dungeons receive an equivalent treatment".
 
 Today each is a handful of hard packs, the ordinary traps and a boss, in rooms shaped for it. Nothing
@@ -27,7 +27,7 @@ The yard is a working railway, and a train really runs on it.
 |---|---|---|---|
 | **The Signalman** (creature) | Its lamp lights one hero. It strikes at that hero, hard. | The lit hero guards. | Her signals |
 | **The Winder** (creature) | Small, does not fight. Winds up broken machines and sets them back on their feet. | Break it first. | The Cogwright |
-| **The Boiler** (creature) | Runs hotter with every skill used near it, and bursts when it is full. | Plain blows, or finish it fast. | Not leaning on skills alone |
+| **The Boiler** (creature) | Runs hotter with every skill used near it, and bursts when it is full. | A plain blow or a guard cools it. Or finish it fast. | Not leaning on skills alone |
 | **The Train** (trap) | Comes down the track on a timetable and hits whoever is on it. | Lamps light down the line before it comes. Stand off the rails, or lead a pack onto them. | Her train |
 | **The Live Plates** (trap) | Floor plates that charge, spark climbing the posts beside them, and let go. | Cross just after they go. | Waiting for the moment |
 

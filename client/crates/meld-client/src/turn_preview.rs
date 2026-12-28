@@ -30,7 +30,8 @@ pub(crate) fn broken(c: &CombatantView) -> Option<f32> {
 
 /// It was stopped or knocked too lately to be stopped again.
 pub(crate) fn steady(c: &CombatantView) -> bool {
-    c.statuses.iter().any(|s| s == "gauge_guard")
+    let lamp = c.statuses.iter().any(|s| s == meld_proto::statuses::LAMP);
+    c.statuses.iter().any(|s| s == "gauge_guard") || lamp && broken(c).is_some()
 }
 
 /// Whether a plain blow late in its charge can send it back: not a boss, and once a turn.

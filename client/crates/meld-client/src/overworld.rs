@@ -2350,7 +2350,7 @@ pub(crate) fn sync_overworld_sprites(
             }
             EntityKind::Device if crate::echo_fx::spawn(&mut commands, &mut mats, &wa, id, e, world_pos(e.x, e.y, 0.0)) => {}
             EntityKind::Trap | EntityKind::Device => {
-                let what = Contraption::new(e.name.as_deref().unwrap_or(""), id, e.opened, e.sensed.faint_trap);
+                let what = Contraption::new(e.name.as_deref().unwrap_or(""), id, e.opened, e.sensed.faint_trap).with_state(e.radius);
                 commands.spawn((WorldEntity(id.clone()), what, Transform::from_translation(world_pos(e.x, e.y, 0.0)), Visibility::default()));
             }
         }

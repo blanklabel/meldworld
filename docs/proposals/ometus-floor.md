@@ -22,7 +22,7 @@ from three kinds of creature, and needs it by the time it reaches him.
 ## What he has already seen
 
 He counts what the party did most in its fights on his floor, and the first of his moments treats
-that as what each hero did last. A fight won with almost nothing done twice running makes him forget it.
+that as what each hero did last. It is also worth less on him for the whole fight. A fight won with almost nothing done twice running makes him forget it.
 So the party that learned the rule on the way meets the easier fight.
 
 ## Decisions

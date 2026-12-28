@@ -33,6 +33,8 @@ pub(super) struct Again {
     repeats: u32,
     swung: Vec<Swung>,
     foreseen: Option<Kind>,
+    /// What he has seen most, all fight long, and how much less it is worth on him.
+    known: Option<(Kind, f64)>,
 }
 
 /// What the heroes of a fight did with their turns.
@@ -68,10 +70,22 @@ impl Battle {
     }
 
     /// The boss has already seen the heroes do `kind` (an index into [`Habits::kinds`]), so his
-    /// first `Echo` counts it as what each of them did last.
-    pub fn foresee(&mut self, kind: usize) {
+    /// first `Echo` counts it as what each of them did last, and it is worth `less` on him
+    /// for as long as the fight goes on.
+    pub fn foresee(&mut self, kind: usize, less: f64) {
         self.again.foreseen = KINDS.get(kind).copied();
+        self.again.known = self.again.foreseen.map(|k| (k, less));
         self.show_again();
+    }
+
+    /// What is left of a blow landing on `i` in a fight with somebody who knew it was coming.
+    pub(super) fn known_mult(&self, i: usize) -> f64 {
+        let f = &self.fighters[i];
+        match self.again.known {
+            Some((Kind::Blow, less)) if !f.boss_kind.is_empty() => 1.0 - less,
+            Some((Kind::Guard, less)) if f.kind == CombatantKind::Player && (f.defending || f.braced) => 1.0 + less,
+            _ => 1.0,
+        }
     }
 
     /// Spent by the one trial it is for.
@@ -198,7 +212,7 @@ impl Battle {
             if self.fighters[i].undoes.is_some() {
                 want.push(UNDOES.to_string());
             }
-            if self.again.foreseen.is_some() && !self.fighters[i].boss_kind.is_empty() {
+            if self.again.known.is_some() && !self.fighters[i].boss_kind.is_empty() {
                 want.push(FORESEEN.to_string());
             }
             let f = &mut self.fighters[i];
@@ -312,6 +326,22 @@ mod tests {
             assert!(b.undo_all().is_empty());
             assert_eq!(b.fighters[i].hp, 40);
         }
+    }
+
+    #[test]
+    fn what_he_has_seen_is_worth_less_on_him_all_fight() {
+        let hit = |seen: Option<usize>| {
+            let mut e = foe("e", 100_000, 1);
+            e.boss_kind = "ometus".into();
+            let mut b = fight(vec![e]);
+            seen.into_iter().for_each(|k| b.foresee(k, 0.25));
+            let i = at(&b, "e");
+            assert_eq!(has(&b, "e", FORESEEN), seen.is_some());
+            b.again.foreseen = None;
+            b.apply_typed_damage(i, 1_000, DamageType::Slash);
+            100_000 - b.fighters[i].hp
+        };
+        assert_eq!((hit(None), hit(Some(0)), hit(Some(1))), (1_000, 750, 1_000));
     }
 
     #[test]

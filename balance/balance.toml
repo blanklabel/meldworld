@@ -2805,6 +2805,42 @@ aggression = "territorial"
 flees = false
 loot_kind = "arc_residue"
 
+[creature.signalman]        # DG-95: in no roster; lights one hero and strikes there
+base_hp = 210
+base_atk = 9
+base_def = 4
+speed_stat = 62
+xp_reward = 90
+encounter_class = "standard"
+faction = "construct"
+aggression = "passive"
+flees = false
+loot_kind = "sentry_cog"
+
+[creature.winder]           # DG-95: in no roster; never attacks, winds machines back up
+base_hp = 160
+base_atk = 2
+base_def = 4
+speed_stat = 90
+xp_reward = 60
+encounter_class = "standard"
+faction = "construct"
+aggression = "passive"
+flees = false
+loot_kind = "coupler_fang"
+
+[creature.boiler]           # DG-95: in no roster; heats with every skill, then bursts
+base_hp = 220
+base_atk = 10
+base_def = 7
+speed_stat = 30
+xp_reward = 96
+encounter_class = "standard"
+faction = "construct"
+aggression = "passive"
+flees = false
+loot_kind = "sentry_cog"
+
 [creature.dune_colossus]    # desert BRUISER — a slow, armoured wall that hits hard
 base_hp = 152
 base_atk = 13
@@ -3763,6 +3799,37 @@ late_guarded = 0.03
 late_turns = 1.0              # of its own, from the swing to the blow
 undoes_below = 0.45           # of its HP
 clean_repeats = 0.2           # win a fight with no more of its turns repeated than this and he forgets
+foreseen_less = 0.25          # what he has seen the party do most is worth this much less on him
+
+# Termina's floor runs on a railway (DG-95). Distances are in cells, times in ticks of 100 ms, and
+# hits are shares of the hero's max HP. [TUNABLE]
+[railway]
+every_ticks = 260             # from one train coming out of the tunnel to the next
+warn_ticks = 35               # its lamps and rails light this long before it gets there
+speed = 11.0                  # cells a second: nobody outruns it (a hero walks 6)
+cars = 5                      # the engine and what it pulls, a cell and a bit each
+reach = 0.85                  # how near its middle is under it
+hit = 0.34
+pack_left = 0.4               # what a pack it runs over has left of its HP
+live_rest_ticks = 22          # plates: quiet...
+live_charge_ticks = 14        # ...then filling, sparks climbing...
+live_fire_ticks = 3           # ...then letting go
+live_hit = 0.12
+live_pack_loses = 0.15        # of a pack's HP, each time
+signal_show_ticks = 7         # the signal box: each lamp in turn...
+signal_gap_ticks = 4
+signal_rest_ticks = 25        # ...then a wait, and again
+signal_wrong_ticks = 15       # all of them red after a wrong one
+winder_runs = 5.2             # cells a second, once its machines are all down
+winder_caught = 1.0
+signalman_hit = 0.55          # of the hero its lamp is on
+signalman_guarded = 0.0       # the same, if that hero stands in a guard; and it is staggered
+winder_every_turns = 1        # turns of its own between winding its machines back up
+winder_raises_at = 0.5        # of their HP
+boiler_skills_per_hero = 1.0  # skills used near a Boiler before it bursts, for each hero in the fight
+boiler_burst = 0.42           # of each hero's max HP, half that to one standing in a guard
+boiler_burst_kin = 0.15       # of each other creature's
+cogwright_wound = 1.5         # times the Cogwright's HP, if a Winder got away to her
 
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]

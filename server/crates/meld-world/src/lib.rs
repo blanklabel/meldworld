@@ -2065,6 +2065,12 @@ pub fn cast_kind(cast: Option<&str>, biome: &str, index: usize) -> &'static str 
         Some("late") => "late_one",
         Some("undone") => "undone",
         Some("hours") => ["undone", "late_one", "grey_echo"][index % 3],
+        Some("winder") if index == 0 => "winder",
+        Some("winder") => ["cog_sentry", "rail_hound"][(index - 1) % 2],
+        Some("signalman") if index == 0 => "signalman",
+        Some("signalman") => "rail_hound",
+        Some("boiler") if index == 0 => "boiler",
+        Some("boiler") => "cog_sentry",
         _ => dungeon_creature_kind(biome, index),
     }
 }

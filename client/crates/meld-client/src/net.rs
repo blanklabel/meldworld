@@ -2884,6 +2884,12 @@ impl Inner {
                     Some(s) if s.starts_with("shade:") => {
                         (EntityKind::Device, Some(format!("shade_{}", &s["shade:".len()..])), None)
                     }
+                    // A train's body, and its heading in degrees where a size would be.
+                    Some(s) if s.starts_with("train:") => {
+                        let (body, deg) = s["train:".len()..].split_once(':').unwrap_or((s, "0"));
+                        radius = deg.parse().unwrap_or(0.0);
+                        (EntityKind::Device, Some(format!("train_{body}")), None)
+                    }
                     Some(s) if s.starts_with("chest:") => {
                         let t = parse_chest_state(s);
                         opened = t.opened;

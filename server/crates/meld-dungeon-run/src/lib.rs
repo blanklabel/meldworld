@@ -27,6 +27,7 @@
 
 pub mod echoes;
 pub mod gathering;
+pub mod railway;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -351,6 +352,8 @@ pub struct DungeonInstance {
     alive: Option<gathering::Gathering>,
     /// Ometus's floor, where there is one.
     echoes: Option<echoes::Echoes>,
+    /// Termina's floor, where there is one.
+    railway: Option<railway::Railway>,
     /// What a pack has left of its HP, where the floor itself has hurt it.
     hurt: HashMap<Id, f64>,
     /// The last tick this was stepped.
@@ -428,6 +431,7 @@ impl DungeonInstance {
             crack_open: false,
             alive: gathering::Gathering::of(&def),
             echoes: echoes::Echoes::of(&def),
+            railway: railway::Railway::of(&def),
             hurt: HashMap::new(),
             ticked: 0,
             explored: HashMap::new(),
@@ -466,6 +470,9 @@ impl DungeonInstance {
             }
         }
         self.traps.retain(|id, _| !self.absent.contains(id));
+        if let Some(r) = &mut self.railway {
+            r.roll(seed);
+        }
         self
     }
 
@@ -1268,7 +1275,7 @@ impl DungeonInstance {
     /// ids that newly opened (for the driver to broadcast). No-op for non-emitters
     /// or an already-active id.
     pub fn activate(&mut self, id: &str) -> Vec<Id> {
-        let is_emitter = self.def.objects.get(id).is_some_and(|k| k.activates_on_reach());
+        let is_emitter = self.def.objects.get(id).is_some_and(|k| k.activates_on_reach() && !k.is_railway());
         if !is_emitter {
             return Vec::new();
         }
@@ -1307,6 +1314,10 @@ impl DungeonInstance {
         if self.activation_order.last().map(String::as_str) == Some(id) {
             return Vec::new();
         }
+        self.switch_on(id)
+    }
+
+    fn switch_on(&mut self, id: &str) -> Vec<Id> {
         self.activation_order.push(id.to_string());
         if self.activation_order.len() > ACTIVATION_LOG_CAP {
             self.activation_order.remove(0);
@@ -1731,6 +1742,41 @@ impl DungeonInstance {
         e.step(now, cfg, &people, &packs)
     }
 
+    /// Termina's floor of this dungeon, if it has one.
+    pub fn railway(&self) -> Option<&railway::Railway> {
+        self.railway.as_ref()
+    }
+
+    pub fn railway_mut(&mut self) -> Option<&mut railway::Railway> {
+        self.railway.as_mut()
+    }
+
+    /// One tick of the railway. It opens what it breaks through or solves itself; the rest is
+    /// for the driver. Nothing `frozen`, a pack in a fight, is run over.
+    pub fn step_railway(&mut self, now: u64, dt: f64, cfg: &railway::Timetable, free: &HashSet<String>, frozen: &HashSet<Id>) -> Vec<railway::Mishap> {
+        let Some(r) = &mut self.railway else { return Vec::new() };
+        let people: Vec<gathering::Near<'_>> = self
+            .occupants
+            .iter()
+            .filter(|(_, o)| o.floor == r.floor)
+            .map(|(p, o)| gathering::Near { player: p, pos: o.pos, free: free.contains(p) })
+            .collect();
+        let mut packs: Vec<(Id, Position)> = self
+            .packs
+            .iter()
+            .filter(|(id, b)| b.floor == r.floor && !self.active.contains(*id) && !frozen.contains(*id))
+            .map(|(id, b)| (id.clone(), b.pos))
+            .collect();
+        packs.sort_by(|a, b| a.0.cmp(&b.0));
+        let out = r.step(now, dt, cfg, &people, &packs);
+        for m in &out {
+            if let railway::Mishap::Through(id) | railway::Mishap::Solved(id) = m {
+                self.switch_on(id);
+            }
+        }
+        out
+    }
+
     /// The floor has hurt pack `id`: `cut` says what is left of it from what was. Thrown to
     /// `to`, if it was thrown.
     pub fn hurt_pack(&mut self, id: &str, cut: impl Fn(f64) -> f64, to: Option<(usize, usize)>) {
@@ -1834,7 +1880,9 @@ impl DungeonInstance {
             let at = Position { x: body.home.x + angle.cos() * dist, y: body.home.y + angle.sin() * dist };
             let (cx, cy) = cell_of(at)?;
             let centre = cell_center(cx, cy);
-            (self.walkable(body.floor, centre) && self.in_sight(body.floor, body.pos, centre)).then_some(centre)
+            // Nothing here stands about on a railway; a pack only crosses it after somebody.
+            let railed = self.def.grids[body.floor].rail.iter().any(|t| t.line.contains(&(cx, cy)));
+            (!railed && self.walkable(body.floor, centre) && self.in_sight(body.floor, body.pos, centre)).then_some(centre)
         })
     }
 

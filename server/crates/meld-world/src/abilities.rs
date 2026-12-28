@@ -164,6 +164,8 @@ fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "grey_echo" => ("same_again", "Same Again!", Shadow),
         "late_one" => ("long_ago", "Long Ago!", Blunt),
         "undone" => ("never_was", "Never Was!", Ethereal),
+        "signalman" => ("lamp_strike", "Clear the line!", Lightning),
+        "boiler" => ("steam_jet", "Steam Jet!", Fire),
         "dune_wyrm" => ("breach", "Breach!", Earth),
         "sand_shade" => ("long_shadow", "Long Shadow!", Shadow),
         "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt),
@@ -776,7 +778,7 @@ pub fn body_profile(body: Body) -> &'static [(DamageType, f64)] {
 pub fn creature_body(kind: &str) -> Body {
     match kind {
         "dune_colossus" | "glacier_maw" | "weepingcolossus" | "late_one" => Body::Rigid,
-        "magma_golem" | "ironmaw" | "rustfang" | "termina" => Body::Plated,
+        "magma_golem" | "ironmaw" | "rustfang" | "termina" | "signalman" | "boiler" => Body::Plated,
         // An ooze has nothing solid to swing at; that IS its defence.
         "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze"
         | "slimeling" | "shepherd" | "grey_echo" => {
@@ -843,6 +845,9 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "grey_echo" => vec![(Celestial, 1.75), (Mind, 1.25), (Shadow, 0.25)],
         "late_one" => vec![(Lightning, 1.5), (Ice, 1.25), (Poison, 0.0)],
         "undone" => vec![(Celestial, 1.5), (Fire, 1.25), (Shadow, 0.5)],
+        "signalman" => vec![(Water, 1.5), (Lightning, 0.5), (Poison, 0.0)],
+        "winder" => vec![(Lightning, 1.5), (Poison, 0.0)],
+        "boiler" => vec![(Water, 1.75), (Ice, 1.5), (Fire, 0.25), (Poison, 0.0)],
         "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Mind, 0.25), (Ethereal, 0.5), (Shadow, -0.25)],
         _ => vec![],
     }
@@ -953,6 +958,7 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         "learner" => Mind,
         "grey_echo" | "undone" => Shadow,
         "late_one" => Blunt,
+        "signalman" | "winder" | "boiler" => Blunt,
         // Bosses (FS-4): a fang/claw/maw basic, flavored per identity.
         "gloamhound" | "sepulcher" | "hollowbishop" | "nestiph" | "ometus" => Shadow,
         "rustfang" | "ironmaw" | "weepingcolossus" | "allfather" => Blunt,

@@ -30,6 +30,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     traps(d, &mut errs);
     skins(d, &mut errs);
     echoes(d, &mut errs);
+    rails(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -420,6 +421,63 @@ fn echoes(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
     }
 }
 
+/// Cells round a way in or a boss that a train keeps off.
+const RAIL_CLEAR: usize = 3;
+
+/// A railway runs over open floor from one tunnel to another, every set of points on it can be
+/// worked, and it leads to its buffer.
+fn rails(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for (floor, g) in d.grids.iter().enumerate() {
+        let here: Vec<(&Placement, &ObjectKind)> = d.placements.iter().filter(|p| p.floor == floor).filter_map(|p| Some((p, d.objects.get(&p.id)?))).collect();
+        let mut bad = |reason: String| errs.push(DungeonError::BadTable { id: format!("rail on floor {floor}"), reason });
+        let all = |want: ObjectKind| here.iter().filter(move |(_, k)| **k == want).map(|(p, _)| *p);
+        if g.rail.is_empty() {
+            if let Some(p) = [ObjectKind::Points, ObjectKind::Buffer, ObjectKind::Lamp].into_iter().find_map(|k| all(k).next()) {
+                bad(format!("{:?} has no railway", p.id));
+            }
+        } else {
+            let mut worked: Vec<&Id> = g.rail.iter().filter_map(|t| t.points.as_ref()).map(|(id, ..)| id).collect();
+            worked.sort();
+            let mut levers: Vec<&Id> = all(ObjectKind::Points).map(|p| &p.id).collect();
+            levers.sort();
+            if worked != levers {
+                bad(format!("its points are {worked:?} and the levers for them {levers:?}"));
+            }
+            for t in &g.rail {
+                let end = t.line[t.line.len() - 1];
+                if let Some((_, a, b)) = &t.points {
+                    if [a, b].into_iter().any(|n| g.rail[*n].line[0] != end) {
+                        bad(format!("what the points at {end:?} lead to does not start there"));
+                    }
+                }
+                if let Some(c) = t.line.iter().find(|&&(x, y)| x >= g.width || y >= g.height || g.at(x, y).tile != Tile::Floor) {
+                    bad(format!("it runs off the floor at {c:?}"));
+                }
+            }
+            let track: HashSet<(usize, usize)> = g.rail.iter().flat_map(|t| t.line.iter().copied()).collect();
+            let near = |p: &Placement, by: usize| track.iter().any(|&(x, y)| p.x.abs_diff(x).max(p.y.abs_diff(y)) <= by);
+            for (p, k) in &here {
+                match k {
+                    ObjectKind::Buffer | ObjectKind::Gate { .. } => {}
+                    ObjectKind::Boss { .. } | ObjectKind::Stair if near(p, RAIL_CLEAR) => bad(format!("a train passes too near {:?}", p.id)),
+                    _ if near(p, 0) => bad(format!("{:?} is on the track", p.id)),
+                    _ => {}
+                }
+            }
+            if d.entrances.iter().chain(&d.exits).any(|p| p.floor == floor && near(p, RAIL_CLEAR)) {
+                bad("a train passes too near a way in or out".into());
+            }
+            if all(ObjectKind::Buffer).count() > 1 || all(ObjectKind::Buffer).any(|p| d.worked_by(&p.id).is_empty()) {
+                bad("a buffer has to be somewhere the points can send a train".into());
+            }
+        }
+        let (boxes, signals) = (all(ObjectKind::SignalBox).count(), all(ObjectKind::Signal).count());
+        if boxes > 1 || (boxes == 1) != (signals >= 2) {
+            bad("a signal box and two or more signals come together".into());
+        }
+    }
+}
+
 /// Every floor cell walked to from `from` without entering `blocked`, never cutting a corner.
 fn reach(g: &Grid, from: (usize, usize), blocked: &HashSet<(usize, usize)>) -> HashSet<(usize, usize)> {
     let mut seen = HashSet::from([from]);
@@ -498,6 +556,8 @@ fn references(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
                         // A timer is named as a bare atom too — `timers()` above is what
                         // restricts WHO may name one.
                         | ObjectKind::Timer { .. }
+                        | ObjectKind::Buffer
+                        | ObjectKind::SignalBox
                 ),
                 RefKind::Key => matches!(target_kind, ObjectKind::Key),
                 RefKind::Boss => matches!(target_kind, ObjectKind::Boss { .. }),
@@ -748,6 +808,11 @@ fn solvable(d: &DungeonDef) -> Result<(), DungeonError> {
             }
         }
         for (id, kind) in &d.objects {
+            let goes = matches!(kind, ObjectKind::Buffer | ObjectKind::SignalBox) && !active.contains(id);
+            if goes && d.worked_by(id).iter().all(|w| active.contains(w)) {
+                active.insert(id.clone());
+                changed = true;
+            }
             if kind.is_barrier() && !open.contains(id) {
                 if let Some(c) = kind.condition() {
                     if c.eval(&active) {

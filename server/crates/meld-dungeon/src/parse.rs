@@ -266,6 +266,21 @@ struct RawFloor {
     survive: Option<u32>,
     #[serde(default)]
     clear: bool,
+    #[serde(default)]
+    rail: Vec<RawTrack>,
+}
+
+/// `line` is where it starts and every corner, as "x,y x,y".
+#[derive(Deserialize)]
+struct RawTrack {
+    name: String,
+    line: String,
+    #[serde(default)]
+    points: Option<String>,
+    #[serde(default)]
+    straight: Option<String>,
+    #[serde(default)]
+    thrown: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -386,6 +401,9 @@ enum KindTag {
     Stair,
     Teleporter,
     Living,
+    Points,
+    Buffer,
+    SignalBox,
 }
 
 /// Parse a `*.dungeon.toml` string into a [`DungeonDef`] (no semantic validation).
@@ -561,6 +579,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                 survive: f.survive,
                 clear: f.clear,
             },
+            rail: tracks(fidx, &f.rail)?,
         });
     }
 
@@ -587,6 +606,35 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         aside: raw.aside,
         beyond: None,
     })
+}
+
+fn tracks(floor: usize, raw: &[RawTrack]) -> Result<Vec<Track>, DungeonError> {
+    let bad = |t: &RawTrack, reason: String| DungeonError::BadTable { id: format!("rail {:?} on floor {floor}", t.name), reason };
+    raw.iter()
+        .map(|t| {
+            let corners: Option<Vec<(usize, usize)>> =
+                t.line.split_whitespace().map(|c| c.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))).collect();
+            let corners = corners.filter(|c| c.len() > 1).ok_or_else(|| bad(t, "a line is two or more corners, as \"x,y x,y\"".into()))?;
+            let mut line = vec![corners[0]];
+            for &(x, y) in &corners[1..] {
+                let mut at = line[line.len() - 1];
+                if (at.0 != x) == (at.1 != y) {
+                    return Err(bad(t, format!("it does not run straight to ({x}, {y})")));
+                }
+                while at != (x, y) {
+                    at = ((at.0 as i64 + (x as i64 - at.0 as i64).signum()) as usize, (at.1 as i64 + (y as i64 - at.1 as i64).signum()) as usize);
+                    line.push(at);
+                }
+            }
+            let named = |n: &str| raw.iter().position(|o| o.name == n).ok_or_else(|| bad(t, format!("there is no track {n:?}")));
+            let points = match (&t.points, &t.straight, &t.thrown) {
+                (Some(p), Some(a), Some(b)) => Some((p.clone(), named(a)?, named(b)?)),
+                (None, None, None) => None,
+                _ => return Err(bad(t, "points, straight and thrown come together".into())),
+            };
+            Ok(Track { line, points })
+        })
+        .collect()
 }
 
 fn cond(id: &str, s: &str) -> Result<Condition, DungeonError> {
@@ -652,7 +700,16 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
             "stone" => (KindTag::Living, ObjectKind::Stone),
             "bell" => (KindTag::Living, ObjectKind::Bell),
             "span" => (KindTag::Living, ObjectKind::Span),
-            _ => return Err(bad("only spawn, chest, node, trap, skin, drip, lump, twin, seal, stone, bell and span can be `*`")),
+            "lamp" => (KindTag::Living, ObjectKind::Lamp),
+            "live" => (KindTag::Living, ObjectKind::Live),
+            "signal" => (KindTag::Living, ObjectKind::Signal),
+            "den" => (KindTag::Living, ObjectKind::Den),
+            // Every square of one wide gate, waiting on the same thing.
+            "gate" => {
+                let on = toks.get(2).ok_or_else(|| bad("a `*` gate needs what opens it"))?;
+                (KindTag::Living, ObjectKind::Gate { when: Condition::Ref(on.to_string()) })
+            }
+            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, twin, seal, stone, bell and span can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,
@@ -677,6 +734,9 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
         "chest" => (KindTag::Chest, need_id()?, None, true),
         "node" => (KindTag::Node, need_id()?, None, true),
         "vendor" => (KindTag::Vendor, need_id()?, None, true),
+        "points" => (KindTag::Points, need_id()?, None, true),
+        "buffer" => (KindTag::Buffer, need_id()?, None, true),
+        "signal_box" => (KindTag::SignalBox, need_id()?, None, true),
         "plate" => {
             let momentary = match toks.get(2).copied() {
                 None | Some("momentary") => true,
@@ -732,6 +792,9 @@ fn register_object(objects: &mut BTreeMap<Id, ObjectKind>, e: &LegendEntry) -> R
         KindTag::Block => insert_once(objects, &e.id, ObjectKind::Block),
         KindTag::Node => insert_once(objects, &e.id, ObjectKind::Node),
         KindTag::Vendor => insert_once(objects, &e.id, ObjectKind::Vendor),
+        KindTag::Points => insert_once(objects, &e.id, ObjectKind::Points),
+        KindTag::Buffer => insert_once(objects, &e.id, ObjectKind::Buffer),
+        KindTag::SignalBox => insert_once(objects, &e.id, ObjectKind::SignalBox),
         KindTag::Teleporter => require(
             objects,
             &e.id,

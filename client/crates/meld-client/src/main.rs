@@ -4241,6 +4241,8 @@ impl HarvestPop {
                 "shade" => return format!("Your own ghost  {} HP", self.qty),
                 "stone" => return format!("Hit by a stone  {} HP", self.qty),
                 "span" => return format!("The bridge broke  {} HP", self.qty),
+                "train" => return format!("Hit by a train  {} HP", self.qty),
+                "live" => return format!("Shock  {} HP", self.qty),
                 _ => {}
             }
             let mut kind = self.kind.clone();

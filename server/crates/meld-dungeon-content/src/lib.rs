@@ -387,10 +387,27 @@ mod delve_tests {
         None
     }
 
+    /// `d` with what a train or a signal box opens standing open: the content check proves both.
+    fn worked(d: &DungeonDef) -> DungeonDef {
+        let mut d = d.clone();
+        let opens = |id: &str| matches!(d.objects.get(id), Some(ObjectKind::Buffer | ObjectKind::SignalBox));
+        let gone: HashSet<String> = d
+            .objects
+            .iter()
+            .filter(|(_, k)| k.is_barrier() && matches!(k.condition(), Some(Condition::Ref(id)) if opens(id)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for c in d.grids.iter_mut().flat_map(|g| g.cells.iter_mut()).filter(|c| c.object.as_ref().is_some_and(|id| gone.contains(id))) {
+            c.object = None;
+        }
+        d
+    }
+
     /// A pack walled off can never fall, and a floor that asks for all of them never opens.
     #[test]
     fn nothing_on_a_delve_floor_is_walled_off() {
         for d in delves() {
+            let d = &worked(d);
             for floor in 0..d.grids.len() {
                 let on: Vec<_> = d.placements.iter().filter(|p| p.floor == floor).collect();
                 for p in &on[1..] {

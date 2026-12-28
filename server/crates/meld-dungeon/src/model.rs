@@ -112,6 +112,18 @@ pub struct Grid {
     /// What opens this floor's way on: its stair down and its exits (DG-13, CANON D26).
     #[serde(default)]
     pub goals: FloorGoals,
+    /// The railway a train runs on (DG-95). Empty on every other floor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rail: Vec<Track>,
+}
+
+/// One length of a floor's railway (DG-95), cell by cell. The first is where the train comes in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Track {
+    pub line: Vec<(usize, usize)>,
+    /// The points at its end, and the tracks they lead to: as they lie, and thrown. A track with
+    /// none leaves by a tunnel, or runs into the floor's [`ObjectKind::Buffer`].
+    pub points: Option<(Id, usize, usize)>,
 }
 
 /// A floor's goals (DG-13, CANON D26). They stack: every one declared must hold.
@@ -360,6 +372,20 @@ pub enum ObjectKind {
     Bell,
     /// One square of a broken bridge.
     Span,
+    /// Throws one of the railway's sets of points, and throws it back (DG-95).
+    Points,
+    /// Where the railway stops. A train sent here goes through it, and that is what activates it.
+    Buffer,
+    /// A trackside signal, lit while a train is on its way.
+    Lamp,
+    /// A floor plate that fills with lightning and lets it go, over and over.
+    Live,
+    /// One lamp of the floor's signal box, pressed by standing at it.
+    Signal,
+    /// Shows its [`ObjectKind::Signal`]s in an order. Active once they are pressed in it.
+    SignalBox,
+    /// Where a Winder goes to ground.
+    Den,
 }
 
 impl ObjectKind {
@@ -389,6 +415,17 @@ impl ObjectKind {
         }
     }
 
+    /// The same object on a floor whose objects go by `name` of what they were called.
+    pub fn renamed(&self, name: &dyn Fn(&str) -> Id) -> ObjectKind {
+        let mut k = self.clone();
+        match &mut k {
+            ObjectKind::Door { when } | ObjectKind::Gate { when } | ObjectKind::Mover { when } => *when = when.renamed(name),
+            ObjectKind::Chest { when: Some(when), .. } => *when = when.renamed(name),
+            _ => {}
+        }
+        k
+    }
+
     /// An emitter that becomes active simply by being reached (lever/plate/key/
     /// pedestal/boss). Used by the solvability search's fixpoint.
     pub fn activates_on_reach(&self) -> bool {
@@ -404,6 +441,22 @@ impl ObjectKind {
                 // activate it on contact — contact starts the fight, victory clears it.
                 | ObjectKind::Spawn { .. }
                 | ObjectKind::Stray
+                | ObjectKind::Points
+                | ObjectKind::Signal
+        )
+    }
+
+    /// Part of a railway, which works them itself.
+    pub fn is_railway(&self) -> bool {
+        matches!(
+            self,
+            ObjectKind::Points
+                | ObjectKind::Buffer
+                | ObjectKind::Lamp
+                | ObjectKind::Live
+                | ObjectKind::Signal
+                | ObjectKind::SignalBox
+                | ObjectKind::Den
         )
     }
 }
@@ -434,6 +487,22 @@ pub enum Condition {
 }
 
 impl Condition {
+    /// The same condition over objects that go by `name` of what they were called.
+    pub fn renamed(&self, name: &dyn Fn(&str) -> Id) -> Condition {
+        let all = |cs: &[Condition]| cs.iter().map(|c| c.renamed(name)).collect();
+        match self {
+            Condition::Ref(id) => Condition::Ref(name(id)),
+            Condition::HasKey(id) => Condition::HasKey(name(id)),
+            Condition::BossDead(id) => Condition::BossDead(name(id)),
+            Condition::RoomClear(id) => Condition::RoomClear(name(id)),
+            Condition::Not(c) => Condition::Not(Box::new(c.renamed(name))),
+            Condition::All(cs) => Condition::All(all(cs)),
+            Condition::Any(cs) => Condition::Any(all(cs)),
+            Condition::Seq(ids) => Condition::Seq(ids.iter().map(|id| name(id)).collect()),
+            Condition::Count(n, cs) => Condition::Count(*n, all(cs)),
+        }
+    }
+
     /// Evaluate against the set of currently-active emitter ids. `has_key` /
     /// `boss_dead` / `room_clear` share the same id-membership space as `Ref`
     /// (a key is "active" once held, a boss once dead) — see the solvability search.
@@ -670,6 +739,24 @@ impl DungeonDef {
     /// The two plates that open the seals of `ring` on `floor`.
     pub fn twins_of(&self, floor: usize, ring: u8) -> impl Iterator<Item = &Placement> + '_ {
         self.placements.iter().filter(move |p| p.floor == floor && self.objects.get(&p.id) == Some(&ObjectKind::Twin { ring }))
+    }
+
+    /// What has to be worked for `id`, a buffer or a signal box, to go: every set of points on
+    /// the way to the one, every lamp of the other.
+    pub fn worked_by(&self, id: &str) -> Vec<Id> {
+        let Some(p) = self.placements_of(id).next() else { return Vec::new() };
+        let on = |want: ObjectKind| self.placements.iter().filter(move |o| o.floor == p.floor && self.objects.get(&o.id) == Some(&want)).map(|o| o.id.clone());
+        if self.objects.get(id) == Some(&ObjectKind::SignalBox) {
+            return on(ObjectKind::Signal).collect();
+        }
+        let rail = &self.grids[p.floor].rail;
+        let mut out = Vec::new();
+        let mut at = rail.iter().position(|t| t.points.is_none() && t.line.contains(&(p.x, p.y)));
+        while let Some(to) = at {
+            at = rail.iter().position(|t| t.points.as_ref().is_some_and(|(_, a, b)| *a == to || *b == to));
+            out.extend(at.and_then(|i| rail[i].points.as_ref()).map(|(id, ..)| id.clone()));
+        }
+        out
     }
 
     pub fn drips_on(&self, floor: usize) -> impl Iterator<Item = &Placement> + '_ {

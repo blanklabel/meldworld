@@ -1067,16 +1067,19 @@ pub fn enemy_fighters(
             );
             f.faction = m.faction.clone();
             f.flees = m.flees;
-            let g = &balance.gathering;
+            let (g, r) = (&balance.gathering, &balance.railway);
             match m.monster_kind.as_str() {
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
-                "shepherd" => f.gathers = Some(meld_battle::Gathers { every: g.shepherd_every_turns, at: g.shepherd_raises_at, wait: 0 }),
                 "grey_echo" => f.repays = Some(balance.echoes.echo_repays),
                 "late_one" => {
                     let e = &balance.echoes;
                     f.late = Some(meld_battle::Late { hit: e.late_hit, guarded: e.late_guarded, turns: e.late_turns });
                 }
                 "undone" => f.undoes = Some(balance.echoes.undoes_below),
+                "shepherd" => f.gathers = Some(meld_battle::Gathers { every: g.shepherd_every_turns, at: g.shepherd_raises_at, wait: 0, machines: false }),
+                "signalman" => f.signals = Some(meld_battle::Signals { hit: r.signalman_hit, guarded: r.signalman_guarded }),
+                "winder" => f.gathers = Some(meld_battle::Gathers { every: r.winder_every_turns, at: r.winder_raises_at, wait: 0, machines: true }),
+                "boiler" => f.boils = Some(meld_battle::Boils { heat: 0, skills_per_hero: r.boiler_skills_per_hero, burst: r.boiler_burst, kin: r.boiler_burst_kin }),
                 _ => {}
             }
             // And the wound it walked in with (`CR-2`). Creature HP persists in the

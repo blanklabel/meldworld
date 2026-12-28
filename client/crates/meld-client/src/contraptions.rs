@@ -36,6 +36,21 @@ const PLUM_BROTH: Tile = small(10);
 const SPLAT: Tile = small(11);
 const SHADE: Tile = small(12);
 const GULLET: Tile = small(13);
+const HOT: Tile = cap(8);
+const RED: Tile = cap(9);
+const BLUE: Tile = cap(10);
+const AMBER: Tile = cap(11);
+const GREEN: Tile = cap(12);
+const VIOLET: Tile = cap(13);
+const SPARK: Tile = cap(14);
+const SOOT: Tile = cap(15);
+const RED_DIM: Tile = cap(16);
+const BLUE_DIM: Tile = cap(17);
+const AMBER_DIM: Tile = cap(18);
+const GREEN_DIM: Tile = cap(19);
+const VIOLET_DIM: Tile = cap(20);
+const STEEL: Tile = cap(21);
+const STEAM: Tile = cap(22);
 
 /// Traps, which lie on the floor.
 pub(crate) const TRAPS: [&str; 6] = ["pit", "dart", "snare", "rune", "acid", "thorns"];
@@ -43,6 +58,12 @@ pub(crate) const TRAPS: [&str; 6] = ["pit", "dart", "snare", "rune", "acid", "th
 pub(crate) const SOFT: [&str; 9] = ["skin", "skin_plum", "gulp", "spout", "drip", "splat", "pool_red", "pool_blue", "pool_plum"];
 /// Puzzle pieces. Each is drawn at rest and at work.
 pub(crate) const PIECES: [&str; 8] = ["lever", "plate", "key", "pedestal", "block", "door", "gate", "mover"];
+/// Termina's railway (DG-95). Each may have more than two states.
+pub(crate) const YARD: [&str; 20] = [
+    "rail_ew", "rail_ns", "rail_ne", "rail_nw", "rail_se", "rail_sw", "tunnel_n", "tunnel_s", "tunnel_e", "tunnel_w",
+    "points", "lamp", "live", "signal_1", "signal_2", "signal_3", "signal_4", "signal_box", "den", "wreck",
+];
+pub(crate) const TRAINS: [&str; 2] = ["train_engine", "train_car"];
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -60,6 +81,7 @@ struct Made {
     /// What turns above it, and how high.
     turning: Option<(Shape, f32)>,
     living: Vec<(Shape, Life)>,
+    light: Option<(Vec3, Color, f32)>,
 }
 
 /// How a part of something alive moves.
@@ -75,6 +97,12 @@ enum Life {
     Fall { from: f32 },
     /// The shadow of that, which grows as it nears.
     Shade,
+    /// Goes up this high and starts again.
+    Climb { high: f32, every: f32, lag: f32 },
+    /// Here every other while.
+    Flicker { every: f32, odd: bool },
+    /// Smoke, rising from a place and trailing behind it.
+    Puff { at: [f32; 3], drift: f32, every: f32, lag: f32 },
 }
 
 impl Life {
@@ -103,6 +131,13 @@ impl Life {
             Life::Shade => {
                 let k = 1.0 + 0.2 * (t / 2.6 * TAU).sin() + 2.6 * down;
                 Transform::from_scale(v(k, 1.0, k))
+            }
+            Life::Climb { high, every, lag } => Transform::from_xyz(0.0, (t / every + lag).fract() * high, 0.0),
+            Life::Flicker { every, odd } => Transform::from_scale(Vec3::splat(f32::from(((t / every) as u32 % 2 == 1) == odd))),
+            Life::Puff { at, drift, every, lag } => {
+                let k = (t / every + lag).fract();
+                let size = (0.5 + k) * (1.0 - k * k * k);
+                Transform::from_translation(Vec3::from(at) + v(-drift * k, 0.7 * k, 0.0)).with_scale(Vec3::splat(size))
             }
         }
     }
@@ -180,6 +215,402 @@ fn curtain(s: &mut Shape, t: Tile) {
             }
         }
     }
+}
+
+/// The way a length of track goes across its cell: places along it, and which way is across.
+fn way(sides: &str) -> Vec<(Vec3, Vec3)> {
+    let side = |c: char| match c {
+        'n' => v(0.0, 0.0, -0.5),
+        's' => v(0.0, 0.0, 0.5),
+        'e' => v(0.5, 0.0, 0.0),
+        _ => v(-0.5, 0.0, 0.0),
+    };
+    let mut ends = sides.chars().map(side);
+    let (a, b) = (ends.next().unwrap_or_default(), ends.next().unwrap_or_default());
+    if (a + b).length() < 0.1 {
+        let across = (b - a).normalize().cross(Vec3::Y);
+        return vec![(a, across), (b, across)];
+    }
+    let corner = a + b;
+    let (from, to) = (a - corner, b - corner);
+    let turn = from.cross(to).y.signum() * FRAC_PI_2;
+    (0..=8).map(|i| Quat::from_rotation_y(turn * i as f32 / 8.0) * from).map(|r| (corner + r, r.normalize())).collect()
+}
+
+/// A bar laid along `path`, `off` to one side of it, from `y0` up to `y1`.
+fn bar(s: &mut Shape, path: &[(Vec3, Vec3)], off: f32, half: f32, [y0, y1]: [f32; 2], side: Tile, top: Tile) {
+    for pair in path.windows(2) {
+        let ((a, na), (b, nb)) = (pair[0], pair[1]);
+        let ahead = (b - a).normalize_or_zero();
+        // The normal of the path may point either way; `right` may not.
+        let right = |n: Vec3| if ahead.cross(Vec3::Y).dot(n) < 0.0 { -n } else { n };
+        let (ra, rb) = (right(na), right(nb));
+        let at = |p: Vec3, n: Vec3, r: Vec3, x: f32, y: f32| p + n * off + r * x + Vec3::Y * y;
+        let a_at = |x: f32, y: f32| at(a, na, ra, x, y);
+        let b_at = |x: f32, y: f32| at(b, nb, rb, x, y);
+        let long = a.distance(b).min(1.0);
+        let uv = [0.0, 0.0, long, 0.12];
+        s.quad([a_at(-half, y1), a_at(half, y1), b_at(half, y1), b_at(-half, y1)], top, uv, [1.0; 4]);
+        s.quad([a_at(half, y0), b_at(half, y0), b_at(half, y1), a_at(half, y1)], side, uv, [0.55, 0.55, 0.85, 0.85]);
+        s.quad([b_at(-half, y0), a_at(-half, y0), a_at(-half, y1), b_at(-half, y1)], side, uv, [0.55, 0.55, 0.85, 0.85]);
+    }
+}
+
+/// How far each rail is from the middle of its track.
+const GAUGE: f32 = 0.26;
+
+fn track(s: &mut Shape, sides: &str, hot: bool) {
+    let path = way(sides);
+    bar(s, &path, 0.0, 0.43, [0.0, 0.008], SOOT, SOOT);
+    let long: f32 = path.windows(2).map(|p| p[0].0.distance(p[1].0)).sum();
+    for i in 0..3 {
+        let mut left = long * (i as f32 + 0.5) / 3.0;
+        for p in path.windows(2) {
+            let (a, b) = (p[0].0, p[1].0);
+            let d = a.distance(b);
+            if left <= d {
+                let ahead = (b - a) / d;
+                let at = Transform::from_translation(a + ahead * left).with_rotation(Quat::from_rotation_y(ahead.x.atan2(ahead.z)));
+                s.at(at, |s| s.cuboid(Vec3::ZERO, v(0.78, 0.05, 0.15), WOOD, [0.95, 1.25]));
+                break;
+            }
+            left -= d;
+        }
+    }
+    let (side, top) = if hot { (HOT, HOT) } else { (IRON, STEEL) };
+    for off in [-GAUGE, GAUGE] {
+        bar(s, &path, off, 0.038, [0.03, 0.105], side, top);
+        if hot {
+            bar(s, &path, off, 0.085, [0.0, 0.05], HOT, HOT);
+        }
+    }
+}
+
+/// A disc on an axle that runs along z, seen from the side it faces.
+fn disc(s: &mut Shape, at: Vec3, r: f32, thick: f32, t: Tile, face: f32) {
+    let turn = Quat::from_rotation_x(FRAC_PI_2 * face);
+    s.at(Transform::from_translation(at).with_rotation(turn), |s| s.lathe(&[(-thick, r, 0.7), (thick, r, 1.0)], 10, t, 0.0, 0));
+}
+
+/// A cylinder lying along x.
+fn drum(s: &mut Shape, from: f32, to: f32, y: f32, r: f32, t: Tile) {
+    let turn = Transform::from_xyz(from, y, 0.0).with_rotation(Quat::from_rotation_z(-FRAC_PI_2));
+    s.at(turn, |s| s.lathe(&[(0.0, r, 0.8), (to - from, r, 1.0)], 12, t, 0.0, 0));
+}
+
+fn wheels(s: &mut Shape, xs: &[f32], r: f32) {
+    for &x in xs {
+        for side in [-1.0f32, 1.0] {
+            disc(s, v(x, r, side * 0.40), r, 0.05, IRON, side);
+            disc(s, v(x, r, side * 0.455), r * 0.45, 0.012, BRASS, side);
+        }
+    }
+}
+
+fn puffs(m: &mut Made, at: Vec3, drift: f32, r: f32, t: Tile) {
+    for i in 0..3 {
+        let mut puff = Shape::default();
+        puff.bulb(v(0.0, -r, 0.0), r, r * 1.8, t);
+        m.living.push((puff, Life::Puff { at: at.to_array(), drift, every: 0.9, lag: i as f32 / 3.0 }));
+    }
+}
+
+/// The engine, nose toward +x. Wrecked, its nose is stove in.
+fn engine(m: &mut Made, wrecked: bool) {
+    let s = &mut m.fit;
+    wheels(s, &[-0.36, 0.0, 0.34], 0.19);
+    s.cuboid(v(-0.02, 0.24, 0.0), v(1.20, 0.18, 0.66), IRON, [0.6, 0.9]);
+    s.cuboid(v(-0.02, 0.40, 0.0), v(1.24, 0.05, 0.86), BRASS, [0.7, 1.0]);
+    s.cuboid(v(-0.40, 0.44, 0.0), v(0.46, 0.84, 0.82), IRON, [0.6, 1.0]);
+    s.cuboid(v(-0.40, 1.28, 0.0), v(0.58, 0.09, 0.94), BRASS, [0.8, 1.0]);
+    for side in [-1.0f32, 1.0] {
+        let z = side * 0.416;
+        let (a, b) = (-0.40 - side * 0.14, -0.40 + side * 0.14);
+        s.quad([v(a, 0.84, z), v(b, 0.84, z), v(b, 1.14, z), v(a, 1.14, z)], RED, [0.0, 0.0, 0.3, 0.3], [1.0; 4]);
+        s.cuboid(v(-0.40, 0.84, z), v(0.035, 0.30, 0.02), IRON, [0.8, 1.0]);
+        s.cuboid(v(-0.40, 0.81, z), v(0.34, 0.035, 0.03), BRASS, [0.8, 1.0]);
+        s.cuboid(v(-0.40, 1.14, z), v(0.34, 0.035, 0.03), BRASS, [0.8, 1.0]);
+        let z = side * 0.34;
+        let (a, b) = (0.12 - side * 0.22, 0.12 + side * 0.22);
+        s.quad([v(a, 0.45, z), v(b, 0.45, z), v(b, 0.58, z), v(a, 0.58, z)], RED, [0.0, 0.0, 0.5, 0.15], [1.0; 4]);
+        for k in 0..4 {
+            s.cuboid(v(-0.04 + 0.11 * k as f32, 0.45, side * 0.35), v(0.03, 0.14, 0.02), IRON, [0.8, 1.0]);
+        }
+    }
+    let nose = if wrecked { 0.36 } else { 0.50 };
+    drum(s, -0.18, nose, 0.82, 0.33, IRON);
+    for x in [-0.10, 0.12, 0.34] {
+        drum(s, x, x + 0.06, 0.82, 0.35, BRASS);
+    }
+    s.lathe_at(v(0.02, 1.10, 0.0), &[(0.0, 0.13, 0.8), (0.11, 0.12, 1.0), (0.17, 0.0, 1.15)], 9, BRASS, 0.0, 0);
+    let lean = Quat::from_rotation_z(if wrecked { -0.55 } else { 0.0 });
+    s.at(Transform::from_xyz(0.28, 1.08, 0.0).with_rotation(lean), |s| {
+        s.lathe(&[(0.0, 0.11, 0.7), (0.34, 0.09, 0.9), (0.42, 0.17, 1.0), (0.52, 0.16, 1.05)], 9, IRON, 0.0, 0);
+        pool(s, 0.53, 0.12, SOOT, 0.5);
+    });
+    if wrecked {
+        for i in 0..11 {
+            let a = i as f32 / 11.0 * TAU;
+            let rim = v(nose, 0.82 + a.sin() * 0.27, a.cos() * 0.27);
+            let out = v(0.10 + 0.20 * crate::delve_air::roll(5, i), a.sin() * 0.16, a.cos() * 0.20);
+            s.shard(rim, rim + out, 0.08, 4, if i % 3 == 0 { BRASS } else { RUST });
+        }
+        disc_x(s, v(nose + 0.01, 0.82, 0.0), 0.26, SOOT);
+        for (i, (x, z, a)) in [(0.63, 0.30, 0.6f32), (0.68, -0.12, -0.9), (0.56, -0.34, 0.2), (0.66, 0.08, 1.8)].into_iter().enumerate() {
+            s.at(Transform::from_xyz(x, 0.02 + 0.01 * i as f32, z).with_rotation(Quat::from_rotation_y(a)), |s| s.cuboid(Vec3::ZERO, v(0.30, 0.05, 0.07), BRASS, [0.7, 1.0]));
+        }
+        puffs(m, v(0.42, 1.0, 0.0), 0.1, 0.17, STEAM);
+        puffs(m, v(0.05, 1.25, 0.2), -0.15, 0.11, STEAM);
+        return;
+    }
+    // A face: a brass ring, one lamp for an eye above, and a red mouth full of bars.
+    disc_x(s, v(0.505, 0.82, 0.0), 0.31, BRASS);
+    disc_x(s, v(0.520, 0.82, 0.0), 0.25, IRON);
+    s.quad([v(0.535, 0.62, 0.17), v(0.535, 0.62, -0.17), v(0.535, 0.80, -0.17), v(0.535, 0.80, 0.17)], RED, [0.0, 0.0, 0.4, 0.2], [1.0; 4]);
+    for k in 0..5 {
+        s.cuboid(v(0.545, 0.62, -0.14 + 0.07 * k as f32), v(0.02, 0.18, 0.024), STEEL, [0.8, 1.0]);
+    }
+    for side in [-1.0f32, 1.0] {
+        s.cuboid(v(0.54, 0.90, side * 0.12), v(0.04, 0.05, 0.09), SOOT, [1.0; 2]);
+    }
+    s.cuboid(v(0.50, 1.04, 0.0), v(0.16, 0.24, 0.24), BRASS, [0.8, 1.0]);
+    s.quad([v(0.584, 1.07, 0.09), v(0.584, 1.07, -0.09), v(0.584, 1.25, -0.09), v(0.584, 1.25, 0.09)], AMBER, [0.0, 0.0, 0.3, 0.3], [1.0; 4]);
+    s.bulb(v(0.50, 1.27, 0.0), 0.07, 0.09, AMBER);
+    for k in -3i32..=3 {
+        let z = k as f32 * 0.12;
+        let tip = v(0.86 - 0.05 * k.abs() as f32, 0.05, z * 1.15);
+        s.tube(&[v(0.54, 0.40, z * 0.8), tip], 0.028, 0.028, 4, BRASS);
+    }
+    let lip = [v(0.71, 0.06, -0.41), v(0.86, 0.06, 0.0), v(0.71, 0.06, 0.41)];
+    s.tube(&lip, 0.035, 0.035, 4, BRASS);
+    puffs(m, v(0.28, 1.66, 0.0), 0.55, 0.15, STEAM);
+    m.light = Some((v(0.95, 0.9, 0.0), Color::srgb(1.0, 0.55, 0.2), 30_000.0));
+}
+
+/// A disc facing +x.
+fn disc_x(s: &mut Shape, at: Vec3, r: f32, t: Tile) {
+    let turn = Quat::from_rotation_z(-FRAC_PI_2);
+    s.at(Transform::from_translation(at).with_rotation(turn), |s| pool(s, 0.0, r, t, 1.0));
+}
+
+/// A truck of coal and scrap, along x.
+fn truck(m: &mut Made) {
+    let s = &mut m.fit;
+    wheels(s, &[-0.32, 0.32], 0.17);
+    s.cuboid(v(0.0, 0.22, 0.0), v(1.10, 0.14, 0.66), IRON, [0.6, 0.9]);
+    for side in [-1.0f32, 1.0] {
+        s.cuboid(v(0.0, 0.36, side * 0.38), v(1.02, 0.40, 0.07), RUST, [0.65, 1.0]);
+        s.cuboid(v(side * 0.50, 0.36, 0.0), v(0.07, 0.40, 0.78), RUST, [0.65, 1.0]);
+        s.cuboid(v(0.0, 0.73, side * 0.40), v(1.08, 0.06, 0.08), IRON, [0.8, 1.0]);
+        for x in [-0.52f32, 0.0, 0.52] {
+            s.cuboid(v(x, 0.34, side * 0.40), v(0.08, 0.46, 0.07), IRON, [0.7, 1.0]);
+        }
+        s.tube(&[v(side * 0.54, 0.30, 0.0), v(side * 0.68, 0.30, 0.0)], 0.05, 0.05, 5, IRON);
+    }
+    for i in 0..11u32 {
+        let r = |k: u32| crate::delve_air::roll(11 + k, i);
+        s.rock(v(-0.38 + 0.076 * i as f32, 0.55 + 0.10 * r(0), 0.46 * r(1) - 0.23), 0.14 + 0.05 * r(2), 0.17, SOOT, i);
+    }
+    s.at(Transform::from_xyz(-0.16, 0.92, 0.02).with_rotation(Quat::from_rotation_x(-1.1)), |s| s.wheel(0.17, 0.05, 7, BRASS));
+    s.tube(&[v(0.05, 0.70, -0.2), v(0.42, 1.02, 0.12)], 0.045, 0.045, 6, RUST);
+    s.tube(&[v(0.18, 0.72, 0.22), v(0.36, 0.98, -0.16)], 0.03, 0.03, 5, STEEL);
+}
+
+/// Everything of Termina's but the track's own cells is made here too.
+fn yard(kind: &str, state: u8, wall: Option<f32>) -> Made {
+    let stone = stuff(0);
+    let mut m = Made::default();
+    if let Some(sides) = kind.strip_prefix("rail_") {
+        track(&mut m.fit, sides, state > 0);
+        return m;
+    }
+    let (st, fit) = (&mut m.stone, &mut m.fit);
+    match kind {
+        // Built with the wall to its north; the others are turned.
+        "tunnel_n" | "tunnel_e" | "tunnel_w" => {
+            fit.at(Transform::from_xyz(0.0, -0.006, 0.0), |s| track(s, "ns", false));
+            for side in [-1.0f32, 1.0] {
+                st.cuboid(v(side * 0.64, 0.0, -0.33), v(0.26, 1.64, 0.36), stone, [0.45, 1.0]);
+                for y in [0.10, 0.75, 1.40] {
+                    fit.cuboid(v(side * 0.64, y, -0.33), v(0.30, 0.09, 0.40), IRON, [0.7, 1.0]);
+                }
+                let corner = Transform::from_xyz(side * 0.45, 1.50, -0.31).with_rotation(Quat::from_rotation_z(side * 0.78));
+                st.at(corner, |s| s.cuboid(v(0.0, -0.09, 0.0), v(0.42, 0.18, 0.30), stone, [0.8, 1.0]));
+            }
+            st.cuboid(v(0.0, 1.64, -0.33), v(1.58, 0.24, 0.40), stone, [0.85, 1.05]);
+            fit.cuboid(v(0.0, 1.62, -0.11), v(1.04, 0.07, 0.04), IRON, [0.8, 1.0]);
+            fit.cuboid(v(0.0, 1.66, -0.11), v(0.20, 0.20, 0.05), BRASS, [0.8, 1.0]);
+            fit.quad([v(-0.52, 0.0, -0.46), v(0.52, 0.0, -0.46), v(0.52, 1.64, -0.46), v(-0.52, 1.64, -0.46)], DARK, [0.0, 0.0, 1.0, 1.0], [0.0; 4]);
+            fit.quad([v(-0.52, 0.11, -0.24), v(0.52, 0.11, -0.24), v(0.52, 0.11, -0.46), v(-0.52, 0.11, -0.46)], DARK, [0.0, 0.0, 1.0, 0.3], [0.0, 0.0, 0.0, 0.0]);
+        }
+        // To the south it would hide the yard, so only its foot stands.
+        "tunnel_s" => {
+            fit.at(Transform::from_xyz(0.0, -0.006, 0.0), |s| track(s, "ns", false));
+            for side in [-1.0f32, 1.0] {
+                st.cuboid(v(side * 0.64, 0.0, 0.33), v(0.26, 0.52, 0.36), stone, [0.45, 1.0]);
+                fit.cuboid(v(side * 0.64, 0.52, 0.33), v(0.30, 0.09, 0.40), BRASS, [0.7, 1.0]);
+            }
+            fit.quad([v(-0.52, 0.11, 0.50), v(0.52, 0.11, 0.50), v(0.52, 0.11, 0.20), v(-0.52, 0.11, 0.20)], DARK, [0.0, 0.0, 1.0, 0.3], [0.0; 4]);
+        }
+        // A throw lever with a disc as big as a head: amber and leftward, or blue and rightward.
+        "points" => {
+            let (lean, t) = if state > 0 { (1.0f32, BLUE) } else { (-1.0, AMBER) };
+            st.cuboid(v(0.0, 0.0, 0.05), v(0.66, 0.12, 0.40), stone, [0.5, 0.9]);
+            for k in 0..5 {
+                fit.cuboid(v(-0.26 + 0.13 * k as f32, 0.12, 0.24), v(0.13, 0.025, 0.06), if k % 2 == 0 { AMBER_DIM } else { SOOT }, [1.0; 2]);
+            }
+            let tip = v(lean * 0.46, 0.62, 0.16);
+            fit.tube(&[v(0.0, 0.12, 0.16), tip], 0.05, 0.045, 6, STEEL);
+            fit.bulb(tip - Vec3::Y * 0.07, 0.10, 0.17, RUST);
+            fit.cuboid(v(0.0, 0.12, -0.08), v(0.10, 0.80, 0.10), IRON, [0.7, 1.0]);
+            disc(fit, v(0.0, 1.14, -0.08), 0.37, 0.035, IRON, 1.0);
+            disc(fit, v(0.0, 1.14, -0.04), 0.31, 0.012, t, 1.0);
+            let z = -0.02;
+            let (x0, x1) = if lean > 0.0 { (-0.20, 0.02) } else { (-0.02, 0.20) };
+            fit.quad([v(x0, 1.09, z), v(x1, 1.09, z), v(x1, 1.19, z), v(x0, 1.19, z)], SOOT, [0.0, 0.0, 0.2, 0.1], [0.4; 4]);
+            let (top, low, point) = (v(0.0, 1.32, z), v(0.0, 0.96, z), v(lean * 0.24, 1.14, z));
+            let head = if lean > 0.0 { [low, point, top, top] } else { [point, low, top, top] };
+            fit.quad(head, SOOT, [0.0, 0.0, 0.3, 0.3], [0.4; 4]);
+        }
+        "lamp" => {
+            let t = if state > 0 { RED } else { RED_DIM };
+            st.lathe(&[(0.0, 0.22, 0.5), (0.12, 0.19, 0.9)], 8, stone, 0.0, 0);
+            fit.cuboid(v(0.0, 0.10, 0.0), v(0.11, 0.82, 0.11), IRON, [0.6, 1.0]);
+            for y in [0.30, 0.52] {
+                fit.cuboid(v(0.0, y, 0.0), v(0.13, 0.11, 0.13), STEAM, [0.8, 1.0]);
+            }
+            fit.cuboid(v(0.0, 0.90, 0.0), v(0.36, 0.34, 0.26), IRON, [0.7, 1.0]);
+            disc(fit, v(0.0, 1.07, 0.14), 0.13, 0.012, t, 1.0);
+            fit.cuboid(v(0.0, 1.22, 0.07), v(0.40, 0.04, 0.42), BRASS, [0.8, 1.0]);
+            fit.bulb(v(0.0, 1.25, -0.02), 0.11, 0.15, t);
+            if state > 0 {
+                m.light = Some((v(0.0, 1.3, 0.3), Color::srgb(1.0, 0.1, 0.08), 22_000.0));
+            }
+        }
+        // A plate and the post that feeds it: quiet, filling, letting go.
+        "live" => {
+            let face = if state == 2 { SPARK } else { BRASS };
+            st.cuboid(Vec3::ZERO, v(0.86, 0.03, 0.86), stone, [0.4, 0.8]);
+            fit.cuboid(v(0.0, 0.03, 0.0), v(0.70, 0.03, 0.70), face, [0.7, if state == 2 { 1.0 } else { 0.8 }]);
+            for x in [-0.27f32, 0.0, 0.27] {
+                for z in [-0.27f32, 0.0, 0.27] {
+                    fit.bulb(v(x, 0.055, z), 0.035, 0.03, IRON);
+                }
+            }
+            if state == 1 {
+                for (x, z, wide, deep) in [(0.0, 0.38, 0.80, 0.045), (0.0, -0.38, 0.80, 0.045), (0.38, 0.0, 0.045, 0.72), (-0.38, 0.0, 0.045, 0.72)] {
+                    fit.cuboid(v(x, 0.03, z), v(wide, 0.035, deep), BLUE_DIM, [1.0; 2]);
+                }
+            }
+            {
+                let x = -0.45;
+                fit.cuboid(v(x, 0.0, 0.0), v(0.14, 0.07, 0.14), IRON, [0.6, 0.9]);
+                fit.tube(&[v(x, 0.05, 0.0), v(x, 0.72, 0.0)], 0.045, 0.035, 6, IRON);
+                for y in [0.20, 0.38, 0.56] {
+                    fit.lathe_at(v(x, y, 0.0), &[(0.0, 0.085, 0.8), (0.045, 0.085, 1.0)], 8, BRASS, 0.0, 0);
+                }
+                fit.bulb(v(x, 0.68, 0.0), 0.08, 0.14, if state > 0 { SPARK } else { STEEL });
+                if state == 1 {
+                    for k in 0..2 {
+                        let mut bit = Shape::default();
+                        for (a, b) in [(v(-0.11, 0.05, 0.05), v(0.11, 0.11, 0.05)), (v(0.0, 0.0, 0.07), v(0.0, 0.17, 0.07))] {
+                            bit.shard(v(x, 0.0, 0.0) + a, v(x, 0.0, 0.0) + b, 0.022, 4, BLUE_DIM);
+                        }
+                        m.living.push((bit, Life::Climb { high: 0.62, every: 0.55, lag: k as f32 / 2.0 }));
+                    }
+                }
+            }
+            if state == 2 {
+                for (i, (y, z)) in [(0.74, 0.0), (0.46, 0.06), (0.14, 0.26), (0.13, -0.22), (0.62, -0.05), (0.12, 0.02)].into_iter().enumerate() {
+                    let mut arc = Shape::default();
+                    let jag: Vec<Vec3> = (0..=7)
+                        .map(|k| {
+                            let off = |a: u32| (crate::delve_air::roll(a + i as u32 * 7, k) - 0.5) * 0.26;
+                            let ends = f32::from(k > 0 && k < 7);
+                            let far = k as f32 / 7.0;
+                            v(-0.45 + 0.88 * far, y + (0.10 - y) * far * far + off(1).abs() * ends, z + off(2) * ends)
+                        })
+                        .collect();
+                    arc.tube(&jag, 0.028, 0.028, 4, SPARK);
+                    m.living.push((arc, Life::Flicker { every: 0.07, odd: i % 2 == 0 }));
+                }
+                m.light = Some((v(0.0, 0.8, 0.0), Color::srgb(0.4, 0.75, 1.0), 45_000.0));
+            }
+        }
+        // A pad and its lamp: each its own color and its own shape.
+        "signal_1" | "signal_2" | "signal_3" | "signal_4" => {
+            let n = kind.as_bytes()[kind.len() - 1] - b'1';
+            let (lit, dim, color) = [
+                (BLUE, BLUE_DIM, Color::srgb(0.15, 0.45, 1.0)),
+                (AMBER, AMBER_DIM, Color::srgb(1.0, 0.7, 0.05)),
+                (GREEN, GREEN_DIM, Color::srgb(0.15, 0.9, 0.3)),
+                (VIOLET, VIOLET_DIM, Color::srgb(0.7, 0.25, 1.0)),
+            ][n as usize];
+            let (t, color) = match state {
+                0 => (dim, None),
+                1 => (lit, Some(color)),
+                _ => (RED, Some(Color::srgb(1.0, 0.1, 0.08))),
+            };
+            let (sides, turn) = [(12, 0.0), (3, 0.0), (4, 0.0), (4, FRAC_PI_2 * 0.5)][n as usize];
+            st.cuboid(v(0.0, 0.0, 0.05), v(0.82, 0.03, 0.82), stone, [0.4, 0.75]);
+            fit.at(turned(0.03, turn).with_translation(v(0.0, 0.03, 0.08)), |s| {
+                s.lathe(&[(0.0, 0.40, 0.8), (0.015, 0.40, 1.0)], sides, BRASS, 0.0, 0);
+                s.lathe(&[(0.016, 0.32, 1.0), (0.022, 0.32, 1.0)], sides, t, 0.0, 0);
+            });
+            fit.cuboid(v(0.0, 0.0, -0.36), v(0.09, 0.66, 0.09), IRON, [0.6, 1.0]);
+            fit.at(turned(0.0, turn).with_translation(v(0.0, 0.66, -0.36)), |s| match n {
+                0 => s.bulb(Vec3::ZERO, 0.19, 0.34, t),
+                1 => s.lathe(&[(0.0, 0.25, 0.9), (0.40, 0.0, 1.2)], 3, t, 0.0, 0),
+                2 => s.cuboid(Vec3::ZERO, v(0.30, 0.30, 0.30), t, [0.85, 1.0]),
+                _ => s.lathe(&[(0.0, 0.0, 0.7), (0.20, 0.22, 1.0), (0.42, 0.0, 1.2)], 4, t, 0.0, 0),
+            });
+            m.light = color.map(|c| (v(0.0, 1.0, -0.1), c, 20_000.0));
+        }
+        "signal_box" => {
+            st.cuboid(Vec3::ZERO, v(0.80, 0.10, 0.50), stone, [0.5, 0.9]);
+            fit.cuboid(v(0.0, 0.10, -0.04), v(0.70, 0.52, 0.38), WOOD, [0.6, 1.0]);
+            for y in [0.16, 0.52] {
+                fit.cuboid(v(0.0, y, -0.04), v(0.73, 0.06, 0.41), IRON, [0.8, 1.0]);
+            }
+            fit.cuboid(v(0.0, 0.62, -0.04), v(0.78, 0.06, 0.46), BRASS, [0.8, 1.0]);
+            for k in 0..4 {
+                let x = -0.24 + 0.16 * k as f32;
+                let lean = if state > 0 { -0.12 } else { 0.12 };
+                let tip = v(x, 0.88, 0.08 + lean);
+                fit.tube(&[v(x, 0.66, 0.08), tip], 0.025, 0.022, 5, STEEL);
+                fit.bulb(tip - Vec3::Y * 0.03, 0.045, 0.08, RUST);
+            }
+            fit.cuboid(v(0.0, 0.68, -0.18), v(0.08, 0.40, 0.08), IRON, [0.7, 1.0]);
+            fit.bulb(v(0.0, 1.06, -0.18), 0.14, 0.24, if state > 0 { GREEN } else { GREEN_DIM });
+            if state > 0 {
+                m.light = Some((v(0.0, 1.3, 0.1), Color::srgb(0.15, 0.9, 0.3), 20_000.0));
+            }
+        }
+        // A hole at the foot of a wall, under a grate that something bent.
+        "den" => {
+            let back = wall.map_or(-0.22, |d| -d + 0.02);
+            st.at(Transform::from_xyz(0.0, 0.0, back), |s| {
+                s.cuboid(v(0.0, 0.0, 0.0), v(0.86, 0.46, 0.10), stone, [0.5, 0.95]);
+                s.cuboid(v(0.0, 0.46, 0.02), v(0.96, 0.09, 0.18), stone, [0.9, 1.05]);
+            });
+            let z = back + 0.056;
+            fit.quad([v(-0.32, 0.0, z), v(0.32, 0.0, z), v(0.32, 0.38, z), v(-0.32, 0.38, z)], DARK, [0.0, 0.0, 0.6, 0.4], [0.0; 4]);
+            fit.at(Transform::from_xyz(0.0, 0.0, back + 0.26), |s| pool(s, 0.012, 0.28, DARK, 0.2));
+            for i in 0..4 {
+                let x = -0.25 + 0.17 * i as f32;
+                let bent = [0.0, 0.02, 0.19, -0.03][i];
+                fit.tube(&[v(x, 0.40, back + 0.08), v(x + bent * 0.6, 0.27, back + 0.22 + bent.abs()), v(x + bent, 0.02, back + 0.20 + bent.abs() * 1.4)], 0.024, 0.024, 5, RUST);
+            }
+            if state > 0 {
+                for x in [-0.09f32, 0.09] {
+                    fit.cuboid(v(x, 0.15, z + 0.02), v(0.08, 0.065, 0.02), AMBER, [1.0; 2]);
+                }
+            }
+        }
+        "wreck" => engine(&mut m, true),
+        _ => {}
+    }
+    m
 }
 
 /// `wall` is how far off the face of the nearest wall is, toward -Z. A wall may be cut down to
@@ -534,6 +965,8 @@ pub(crate) struct Contraption {
     pub(crate) kind: String,
     /// At work: a lever thrown, a plate pressed, a way open.
     pub(crate) on: bool,
+    /// As `on`, for the railway's pieces that have a third state.
+    state: u8,
     /// A trap only guessed at: disturbed ground, and no more.
     pub(crate) faint: bool,
     pub(crate) seed: u32,
@@ -541,7 +974,16 @@ pub(crate) struct Contraption {
 
 impl Contraption {
     pub(crate) fn new(kind: &str, id: &str, on: bool, faint: bool) -> Self {
-        Self { kind: kind.to_string(), on, faint, seed: hash_pick(id, 4) as u32 }
+        let seed = if YARD.contains(&kind) { 0 } else { hash_pick(id, 4) as u32 };
+        Self { kind: kind.to_string(), on, state: u8::from(on), faint, seed }
+    }
+
+    /// `number` is what came after the kind's name, which only the railway's pieces count in.
+    pub(crate) fn with_state(mut self, number: f32) -> Self {
+        if YARD.contains(&self.kind.as_str()) {
+            self.state = number as u8;
+        }
+        self
     }
 }
 
@@ -568,27 +1010,33 @@ struct Ready {
     fit: Option<Handle<Mesh>>,
     turning: Option<(Handle<Mesh>, f32)>,
     living: Vec<(Handle<Mesh>, Life)>,
+    light: Option<(Vec3, Color, f32)>,
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct ContraptionKit {
-    /// By kind, whether it is at work, its number, and how many half cells off its wall is.
-    ready: HashMap<(String, bool, u32, u32), Ready>,
+    /// By kind, its state, its number, and how many half cells off its wall is.
+    ready: HashMap<(String, u8, u32, u32), Ready>,
     fittings: Handle<StandardMaterial>,
 }
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<ContraptionKit>()
-        .add_systems(Update, (refresh, build, turn, live).chain().after(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
+        .add_systems(Update, (refresh, build, drive, turn, live).chain().after(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
     if std::env::var_os("MELD_PIECES").is_some() {
         app.add_systems(Update, show_all.run_if(in_state(crate::Screen::Overworld)));
+        app.add_systems(Update, show_hers.before(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
     }
 }
 
 /// `MELD_PIECES=1`: every trap, and every puzzle piece at rest and at work, laid out round the
 /// player once they are standing on a floor. `MELD_PIECES=his`: only what is on the All-Father's.
+/// `MELD_PIECES=hers`: see [`show_hers`].
 fn show_all(mut commands: Commands, scene: Res<DungeonSceneRes>, session: Res<crate::Session>, who: Query<(&crate::WorldEntity, &Transform)>, mut done: Local<bool>) {
     let Some((_, me)) = who.iter().find(|(we, _)| we.0 == session.player_id).filter(|_| scene.active && !*done) else { return };
+    if std::env::var("MELD_PIECES").is_ok_and(|v| v == "hers") {
+        return;
+    }
     *done = true;
     let mut put = |kind: &str, on: bool, x: f32, z: f32| {
         let at = Vec3::new(me.translation.x.floor() + 0.5 + x, 0.0, me.translation.z.floor() + 0.5 + z);
@@ -612,12 +1060,94 @@ fn show_all(mut commands: Commands, scene: Res<DungeonSceneRes>, session: Res<cr
     }
 }
 
+/// Where a body is `s` cells round the mock's loop of track, and which way it heads in degrees.
+fn round_the_loop(s: f32) -> (Vec2, f32) {
+    let (half_w, half_h) = (LOOP.x * 0.5, LOOP.y * 0.5);
+    let (w, h, bend) = (LOOP.x - 1.0, LOOP.y - 1.0, FRAC_PI_2 * 0.5);
+    let mut s = s.rem_euclid(2.0 * (w + h) + 4.0 * bend);
+    // Clockwise from the start of the top side: each side, then the bend after it.
+    for (i, long) in [w, h, w, h].into_iter().enumerate() {
+        let turn = Vec2::from_angle(i as f32 * FRAC_PI_2);
+        let (along, out) = if i % 2 == 0 { (long * 0.5, half_h) } else { (long * 0.5, half_w) };
+        if s < long {
+            return (turn.rotate(Vec2::new(s - along, -out)), i as f32 * 90.0);
+        }
+        s -= long;
+        if s < bend {
+            let a = s / bend * FRAC_PI_2;
+            let corner = Vec2::new(along, -out + 0.5);
+            return (turn.rotate(corner + Vec2::new(a.sin(), -a.cos()) * 0.5), i as f32 * 90.0 + a.to_degrees());
+        }
+        s -= bend;
+    }
+    (Vec2::new(-w * 0.5, -half_h), 0.0)
+}
+
+/// The mock's loop, from the middle of one side's cells to the middle of the other's.
+const LOOP: Vec2 = Vec2::new(10.0, 3.0);
+
+/// `MELD_PIECES=hers`: Termina's yard round the player, a train running its loop and everything
+/// that changes changing, as snapshots would have it. No server needed for any of it.
+fn show_hers(time: Res<Time>, scene: Res<DungeonSceneRes>, session: Res<crate::Session>, mut world: ResMut<crate::Overworld>, mut home: Local<Option<Vec2>>) {
+    if !scene.active || !std::env::var("MELD_PIECES").is_ok_and(|v| v == "hers") {
+        return;
+    }
+    let Some(me) = world.entities.get(&session.player_id).cloned() else { return };
+    let home = *home.get_or_insert(Vec2::new(me.x.floor() + 0.5, me.y.floor() + 0.5));
+    let t = time.elapsed_secs();
+    let mut put = |id: String, kind: crate::net::EntityKind, name: &str, number: f32, at: Vec2| {
+        let mut e = me.clone();
+        (e.kind, e.name, e.radius, e.opened) = (kind, Some(name.to_string()), number, number == 1.0);
+        (e.x, e.y, e.player) = (home.x + at.x, home.y + at.y, None);
+        world.entities.insert(id, e);
+    };
+    use crate::net::EntityKind::{Device, Monster};
+    let middle = Vec2::new(0.0, -3.5);
+    let mut rails = |id: String, name: &str, at: Vec2, hot: bool| put(id, Device, name, f32::from(hot), middle + at);
+    let hot = (t / 3.0) as u32 % 2 == 1;
+    for x in -4..=4 {
+        rails(format!("hers-n{x}"), "rail_ew", Vec2::new(x as f32, -1.5), hot);
+        rails(format!("hers-s{x}"), "rail_ew", Vec2::new(x as f32, 1.5), false);
+    }
+    for y in [-0.5, 0.5] {
+        rails(format!("hers-w{y}"), "rail_ns", Vec2::new(-5.0, y), false);
+        rails(format!("hers-e{y}"), "rail_ns", Vec2::new(5.0, y), false);
+    }
+    for (name, x, y) in [("rail_se", -5.0, -1.5), ("rail_sw", 5.0, -1.5), ("rail_nw", 5.0, 1.5), ("rail_ne", -5.0, 1.5)] {
+        rails(format!("hers-{name}"), name, Vec2::new(x, y), hot && y < 0.0);
+    }
+    // A snapshot every tenth of a second, as the server sends them.
+    let run = (t * 10.0).floor() / 10.0 * 4.0;
+    for (k, name) in ["train_engine", "train_car", "train_car"].into_iter().enumerate() {
+        let (at, deg) = round_the_loop(run - k as f32 * 1.35);
+        put(format!("dtrain-{k}"), Device, name, deg.rem_euclid(360.0), middle + at);
+    }
+    let step = (t / 1.5) as u32 % 3;
+    let cycle = |k: u32| ((step + k) % 3) as f32;
+    let front = [
+        ("live", 0.0, -4.5, 0.9), ("live", 1.0, -3.0, 0.9), ("live", 2.0, -1.5, 0.9), ("live", cycle(0), 1.5, 0.9),
+        ("lamp", 0.0, 2.8, 0.6), ("lamp", 1.0, 3.7, 0.6), ("points", 0.0, 4.8, 0.6), ("points", 1.0, 6.0, 0.6),
+        ("signal_1", 1.0, -4.8, 2.4), ("signal_2", 1.0, -3.6, 2.4), ("signal_3", 1.0, -2.4, 2.4), ("signal_4", 1.0, -1.2, 2.4),
+        ("signal_1", 0.0, -4.8, 3.9), ("signal_2", 0.0, -3.6, 3.9), ("signal_3", 2.0, -2.4, 3.9), ("signal_4", cycle(1), -1.2, 3.9),
+        ("signal_box", 0.0, 0.3, 2.6), ("signal_box", 1.0, 1.5, 2.6), ("den", 0.0, 2.8, 2.6), ("den", 1.0, 4.0, 2.6),
+        ("wreck", 0.0, 6.8, 2.6),
+        ("tunnel_n", 0.0, -6.8, -3.5), ("tunnel_w", 0.0, -6.8, -1.6), ("tunnel_e", 0.0, -6.8, 0.6), ("tunnel_s", 0.0, -6.8, 2.6),
+    ];
+    for (i, (name, state, x, y)) in front.into_iter().enumerate() {
+        put(format!("hers-{i}"), Device, name, state, Vec2::new(x, y));
+    }
+    for (k, (name, x)) in [("signalman", -2.6), ("winder", 2.2), ("boiler", 3.8)].into_iter().enumerate() {
+        put(format!("hers-mob{k}"), Monster, name, 0.0, Vec2::new(x, -3.5));
+    }
+}
+
 /// Keep each as the server last said it was.
 fn refresh(world: Res<crate::Overworld>, mut all: Query<(&crate::WorldEntity, &mut Contraption)>) {
     for (we, mut c) in &mut all {
         let Some(e) = world.entities.get(&we.0) else { continue };
-        if (c.on, c.faint) != (e.opened, e.sensed.faint_trap) {
-            (c.on, c.faint) = (e.opened, e.sensed.faint_trap);
+        let state = if YARD.contains(&c.kind.as_str()) { e.radius as u8 } else { u8::from(e.opened) };
+        if (c.on, c.state, c.faint) != (e.opened, state, e.sensed.faint_trap) {
+            (c.on, c.state, c.faint) = (e.opened, state, e.sensed.faint_trap);
         }
     }
 }
@@ -667,17 +1197,38 @@ fn build(
             continue;
         }
         let kind = if c.faint { "" } else { c.kind.as_str() };
-        let wall = nearest_wall(tf.translation, |cell| stands(&solid, cell)).filter(|_| TRAPS.contains(&kind) && kind != "pit");
+        let leans = (TRAPS.contains(&kind) && kind != "pit") || kind == "den" || kind == "wreck";
+        // A den is only ever cut into the wall it touches.
+        let wall = leans.then(|| nearest_wall(tf.translation, |cell| stands(&solid, cell))).flatten().filter(|w| kind != "den" || w.1 < 1.0);
         let far = wall.map(|w| w.1);
-        let ready = kit.ready.entry((kind.to_string(), c.on, c.seed, far.map_or(0, |d| (d * 2.0) as u32))).or_insert_with(|| {
-            let m = make(kind, c.on, c.seed, far);
+        let ready = kit.ready.entry((kind.to_string(), c.state, c.seed, far.map_or(0, |d| (d * 2.0) as u32))).or_insert_with(|| {
+            let m = if TRAINS.contains(&kind) {
+                let mut m = Made::default();
+                if kind == "train_engine" {
+                    engine(&mut m, false);
+                } else {
+                    truck(&mut m);
+                }
+                m
+            } else if YARD.contains(&kind) {
+                yard(kind, c.state, far)
+            } else {
+                make(kind, c.on, c.seed, far)
+            };
             let mut mesh = |s: &Shape| (!s.is_empty()).then(|| shop.meshes.add(s.mesh()));
-            Ready { stone: mesh(&m.stone), fit: mesh(&m.fit), turning: m.turning.as_ref().and_then(|(s, y)| Some((mesh(s)?, *y))), living: m.living.iter().filter_map(|(s, l)| Some((mesh(s)?, *l))).collect() }
+            Ready { stone: mesh(&m.stone), fit: mesh(&m.fit), turning: m.turning.as_ref().and_then(|(s, y)| Some((mesh(s)?, *y))), living: m.living.iter().filter_map(|(s, l)| Some((mesh(s)?, *l))).collect(), light: m.light }
         });
         tf.rotation = match c.kind.as_str() {
             "door" | "gate" | "mover" | "skin" | "skin_plum" => across(tf.translation, |cell| if skins.contains(&cell) { 3 } else { stands(&solid, cell) as u8 }),
             "lever" | "block" | "plate" | "key" | "pedestal" => Quat::IDENTITY,
             k if SOFT.contains(&k) => Quat::IDENTITY,
+            // `drive` turns these.
+            k if TRAINS.contains(&k) => tf.rotation,
+            "tunnel_e" => Quat::from_rotation_y(-FRAC_PI_2),
+            "tunnel_w" => Quat::from_rotation_y(FRAC_PI_2),
+            "den" => Quat::from_rotation_y(wall.map_or(0.0, |(d, _)| (-d.x as f32).atan2(-d.y as f32))),
+            "wreck" => Quat::from_rotation_y(wall.map_or(-0.35, |(d, _)| (-d.y as f32).atan2(d.x as f32))),
+            k if YARD.contains(&k) => Quat::IDENTITY,
             _ => Quat::from_rotation_y(wall.map_or(c.seed as f32 * FRAC_PI_2, |(d, _)| (-d.x as f32).atan2(-d.y as f32))),
         };
         commands.entity(e).despawn_related::<Children>().insert(Built(c.clone(), look)).with_children(|p| {
@@ -692,6 +1243,9 @@ fn build(
             }
             for (mesh, life) in &ready.living {
                 p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Alive { life: *life, phase: if *life == Life::Skin { 0.0 } else { (c.seed % 97) as f32 * 0.37 }, down: f32::from(c.on) }));
+            }
+            if let Some((at, color, intensity)) = ready.light {
+                p.spawn((PointLight { color, intensity, range: 3.5, ..default() }, Transform::from_translation(at)));
             }
         });
     }
@@ -713,6 +1267,52 @@ fn across(at: Vec3, beside: impl Fn(IVec2) -> u8) -> Quat {
     let cell = cell_of(at);
     let walls = |way: IVec2| beside(cell + way) + beside(cell - way);
     Quat::from_rotation_y(if walls(IVec2::Y) > walls(IVec2::X) { FRAC_PI_2 } else { 0.0 })
+}
+
+/// Cells a second: `[railway]` sends a train this fast.
+const TRAIN_SPEED: f32 = 11.0;
+
+/// Where a train's body was last heard of, and when.
+#[derive(Component)]
+struct Rolling {
+    heard: Vec2,
+    since: f32,
+    drawn: Vec2,
+}
+
+/// A train is heard from ten times a second, so it is carried on between.
+#[allow(clippy::type_complexity)]
+fn drive(mut commands: Commands, time: Res<Time>, world: Res<crate::Overworld>, mut all: Query<(Entity, &crate::WorldEntity, &Contraption, &mut Transform, Option<&mut Rolling>)>) {
+    let (t, dt) = (time.elapsed_secs(), time.delta_secs());
+    for (entity, we, c, mut tf, rolling) in &mut all {
+        if !TRAINS.contains(&c.kind.as_str()) {
+            continue;
+        }
+        let Some(e) = world.entities.get(&we.0) else { continue };
+        let (heard, turn) = (Vec2::new(e.x, e.y), Quat::from_rotation_y(-e.radius.to_radians()));
+        let Some(mut rolling) = rolling else {
+            (tf.translation.x, tf.translation.z, tf.rotation) = (e.x, e.y, turn);
+            commands.entity(entity).insert(Rolling { heard, since: t, drawn: heard });
+            continue;
+        };
+        if rolling.heard != heard {
+            (rolling.heard, rolling.since) = (heard, t);
+        }
+        let ahead = Vec2::from_angle(e.radius.to_radians());
+        let waited = t - rolling.since;
+        let aim = heard + ahead * TRAIN_SPEED * if waited < 0.25 { waited.min(0.12) } else { 0.0 };
+        // Not from the transform, which the sprite path has just moved.
+        let was = rolling.drawn;
+        let at = if was.distance(aim) > 2.5 {
+            aim
+        } else {
+            let run = if waited < 0.12 { was + ahead * TRAIN_SPEED * dt } else { was };
+            run.lerp(aim, 1.0 - (-14.0 * dt).exp())
+        };
+        rolling.drawn = at;
+        (tf.translation.x, tf.translation.z) = (at.x, at.y);
+        tf.rotation = tf.rotation.slerp(turn, 1.0 - (-18.0 * dt).exp());
+    }
 }
 
 fn turn(time: Res<Time>, mut q: Query<(&Turning, &mut Transform)>) {
@@ -833,6 +1433,55 @@ mod tests {
         assert!(at(0.4).translation.y > 2.3 && at(0.4).scale.y > 0.7);
         assert!(at(0.75).translation.y < 2.0);
         assert_eq!(at(0.97).scale.y, 0.0);
+    }
+
+    #[test]
+    fn every_piece_of_the_yard_is_drawn_and_shows_its_state() {
+        let looks = |m: &Made| (size(m), m.living.len());
+        for kind in YARD {
+            let (lo, hi, faces) = size(&yard(kind, 0, None));
+            assert!(faces > 20 && faces < 2_000, "{kind} has {faces} triangles");
+            assert!(lo.x > -0.85 && lo.z > -0.85 && hi.x < 0.85 && hi.z < 0.85, "{kind} spreads from {lo} to {hi}");
+        }
+        for kind in ["points", "den"] {
+            let (a, b) = (yard(kind, 0, None), yard(kind, 1, None));
+            assert!(a.fit.mesh().attribute(Mesh::ATTRIBUTE_UV_0).map(|x| x.get_bytes().to_vec()) != b.fit.mesh().attribute(Mesh::ATTRIBUTE_UV_0).map(|x| x.get_bytes().to_vec()), "{kind}");
+        }
+        assert!(looks(&yard("live", 0, None)) != looks(&yard("live", 1, None)));
+        assert!(looks(&yard("live", 1, None)) != looks(&yard("live", 2, None)));
+    }
+
+    #[test]
+    fn every_length_of_track_ends_in_the_middle_of_the_sides_it_is_named_for() {
+        for sides in ["ew", "ns", "ne", "nw", "se", "sw"] {
+            let path = way(sides);
+            for (end, side) in [path[0], path[path.len() - 1]].into_iter().zip(sides.chars()) {
+                let want = match side {
+                    'n' => v(0.0, 0.0, -0.5),
+                    's' => v(0.0, 0.0, 0.5),
+                    'e' => v(0.5, 0.0, 0.0),
+                    _ => v(-0.5, 0.0, 0.0),
+                };
+                assert!(end.0.distance(want) < 1e-4, "rail_{sides} ends at {}", end.0);
+                let across = if want.x == 0.0 { end.1.x } else { end.1.z };
+                assert!(across.abs() > 0.999, "rail_{sides} meets its side askew");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_yard_counts_past_two() {
+        let of = |kind: &str| Contraption::new(kind, "a", false, false).with_state(2.0).state;
+        assert_eq!((of("live"), of("lever"), of("train_car")), (2, 0, 0));
+    }
+
+    #[test]
+    fn the_mocks_loop_is_one_unbroken_run() {
+        for i in 0..600 {
+            let s = i as f32 * 0.05;
+            let (a, b) = (round_the_loop(s).0, round_the_loop(s + 0.05).0);
+            assert!(a.distance(b) < 0.07 && a.x.abs() <= LOOP.x * 0.5 + 0.01, "jumps from {a} to {b}");
+        }
     }
 
     #[test]
