@@ -166,6 +166,9 @@ fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "undone" => ("never_was", "Never Was!", Ethereal),
         "signalman" => ("lamp_strike", "Clear the line!", Lightning),
         "boiler" => ("steam_jet", "Steam Jet!", Fire),
+        "triplet" => ("three_as_one", "All Together!", Blunt),
+        "taken" => ("breathe_out", "Breathe In!", Poison),
+        "sower" => ("root_lash", "Root Lash!", Blunt),
         "dune_wyrm" => ("breach", "Breach!", Earth),
         "sand_shade" => ("long_shadow", "Long Shadow!", Shadow),
         "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt),
@@ -194,7 +197,9 @@ fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "gilded_hound" => ("golden_maul", "Golden Maul!", Slash),
         _ => return None,
     };
-    Some(ability(key, callout, 3, 130, 30, 1, None, vec![dmg(Attack, 1.8, ty, SingleEnemy)]))
+    // The Taken is there for its spores, so it breathes them out all the time.
+    let (weight, cooldown) = if kind == "taken" { (9, 60) } else { (3, 130) };
+    Some(ability(key, callout, weight, cooldown, 30, 1, None, vec![dmg(Attack, 1.8, ty, SingleEnemy)]))
 }
 
 fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
@@ -786,7 +791,7 @@ pub fn creature_body(kind: &str) -> Body {
         }
         "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
         | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "nestiph"
-        | "slake" | "allfather" => {
+        | "slake" | "allfather" | "triplet" | "taken" | "sower" => {
             Body::Soft
         }
         _ => Body::Hide,
@@ -845,6 +850,7 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "grey_echo" => vec![(Celestial, 1.75), (Mind, 1.25), (Shadow, 0.25)],
         "late_one" => vec![(Lightning, 1.5), (Ice, 1.25), (Poison, 0.0)],
         "undone" => vec![(Celestial, 1.5), (Fire, 1.25), (Shadow, 0.5)],
+        "triplet" | "taken" | "sower" => vec![(Fire, 1.5), (Ice, 1.25), (Poison, -0.5)],
         "signalman" => vec![(Water, 1.5), (Lightning, 0.5), (Poison, 0.0)],
         "winder" => vec![(Lightning, 1.5), (Poison, 0.0)],
         "waiter" => vec![(Ice, 1.25), (Mind, 0.5)],
@@ -961,7 +967,8 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         "learner" => Mind,
         "grey_echo" | "undone" => Shadow,
         "late_one" => Blunt,
-        "signalman" | "winder" | "boiler" | "waiter" | "chair" | "guest" => Blunt,
+        "signalman" | "winder" | "boiler" | "triplet" | "sower" | "waiter" | "chair" | "guest" => Blunt,
+        "taken" => Slash,
         // Bosses (FS-4): a fang/claw/maw basic, flavored per identity.
         "gloamhound" | "sepulcher" | "hollowbishop" | "nestiph" | "ometus" => Shadow,
         "rustfang" | "ironmaw" | "weepingcolossus" | "allfather" => Blunt,

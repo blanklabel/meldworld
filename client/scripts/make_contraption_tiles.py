@@ -2,7 +2,8 @@
 """What traps and puzzle pieces are fitted with: `contraptions.png`, and `_glow.png` for what is lit.
 
 It is laid out as `make_delve_tiles.py` lays out a floor's own sheet, so `delve_build` can cut from
-it: eight materials in row 3 and sixteen pictures in rows 6 and 7. Their stone is the floor's own.
+it: materials from row 3, pictures in rows 6 and 7. Their stone is the floor's own, so rows 0 and 1
+are free for what grows on Nestiph's (DG-96).
 """
 import math
 import random
@@ -372,6 +373,101 @@ def cloud(p):
 
 PORTRAITS = [BIRD, FRUIT, CAKE, cloud]
 
+CAP = [(44, 24, 54), (78, 44, 88), (118, 70, 128), (160, 104, 166), (208, 160, 206)]
+BONE = [(74, 58, 58), (118, 98, 88), (164, 144, 124), (206, 190, 164), (240, 230, 206)]
+ROT = [(20, 14, 18), (38, 28, 28), (60, 46, 38), (88, 70, 50), (122, 104, 74)]
+SPROUT = [(28, 58, 34), (46, 94, 46), (78, 140, 62), (126, 190, 88), (190, 232, 138)]
+ROOT = [(38, 22, 22), (66, 40, 32), (100, 64, 44), (138, 94, 60), (180, 134, 88)]
+SAP = [(120, 50, 12), (196, 92, 16), (246, 148, 32), (255, 200, 84), (255, 238, 170)]
+HUSK = [(40, 38, 40), (66, 62, 62), (94, 90, 86), (124, 120, 112), (160, 156, 146)]
+PETAL = [(124, 74, 98), (176, 118, 138), (220, 170, 180), (244, 212, 212), (255, 244, 238)]
+MURK = [(8, 6, 14), (18, 12, 28), (32, 20, 46), (52, 32, 70), (84, 54, 104)]
+GLOW = [(14, 74, 92), (28, 138, 156), (72, 206, 210), (152, 244, 236), (226, 255, 250)]
+
+
+def capskin(ramp, lit=False):
+    """The top of a mushroom, with pale warts on it."""
+    def draw(p):
+        w = Wave(p.r, most=2)
+        fill(p, ramp, lambda x, y: 1.9 + 0.8 * w(x, y), 0.1, lit=lit)
+        for _ in range(9):
+            x, y, r = p.r.randrange(N), p.r.randrange(N), p.r.choice([1.2, 1.8, 2.5])
+            for dy in range(-3, 4):
+                for dx in range(-3, 4):
+                    if math.hypot(dx, dy) <= r:
+                        c = ramp[4] if lit else at(BONE, 3.4 if dx + dy < 0 else 2.4)
+                        p.dot((x + dx) % N, (y + dy) % N, c, c if lit else None)
+    return draw
+
+
+def gills(p):
+    fill(p, BONE, lambda x, y: (0.8, 2.2, 3.2, 2.4)[x % 4], 0.25)
+
+
+def grain(ramp, sap=None):
+    """Fibers running up it. `sap` is what shines between them."""
+    def draw(p):
+        w = Wave(p.r, most=2)
+        for y in range(N):
+            for x in range(N):
+                k = 2.1 + 0.9 * math.sin((x + 1.6 * w(x, y)) * 0.98) + 0.3 * w(y, x)
+                if sap and k < 1.55:
+                    c = at(sap, 1.6 + 2.2 * (1.55 - k))
+                    p.glow(x, y, c)
+                else:
+                    p.dot(x, y, at(ramp, k))
+    return draw
+
+
+def rot(p):
+    w = Wave(p.r, most=4)
+    fill(p, ROT, lambda x, y: 1.7 + 1.5 * w(x, y), 0.35)
+    for _ in range(26):
+        p.dot(p.r.randrange(N), p.r.randrange(N), p.r.choice([BONE[2], SPROUT[1], CAP[2]]))
+
+
+def sprout(p):
+    """New green, with small leaves turned every way."""
+    w = Wave(p.r, most=3)
+    fill(p, SPROUT, lambda x, y: 1.4 + 0.9 * w(x, y), 0.3)
+    for _ in range(34):
+        x, y, d = p.r.randrange(N), p.r.randrange(N), p.r.choice([1, -1])
+        for k, c in enumerate((3, 4, 3)):
+            p.dot((x + k) % N, (y + d * k) % N, SPROUT[c])
+
+
+def petal(p):
+    w = Wave(p.r, most=2)
+    fill(p, PETAL, lambda x, y: 2.8 + 0.9 * w(x, y) - (0.8 if (x + y) % 11 == 0 else 0), 0.15)
+
+
+def shine(ramp):
+    def draw(p):
+        w = Wave(p.r, most=2)
+        fill(p, ramp, lambda x, y: 2.8 + 1.0 * w(x, y), 0.1, lit=True)
+    return draw
+
+
+def murk(p):
+    """Black fur, that no light gets to the bottom of."""
+    w = Wave(p.r, most=4)
+    fill(p, MURK, lambda x, y: 1.3 + 1.1 * w(x, y) + (0.9 if (x * 5 + y * 3) % 13 == 0 else 0), 0.4)
+
+
+def blossom(p):
+    """A flower from above."""
+    for y in range(N):
+        for x in range(N):
+            dx, dy = x - 15.5, y - 15.5
+            d, a = math.hypot(dx, dy), math.atan2(dy, dx)
+            if d < 3.4:
+                p.glow(x, y, SAP[3 if dx + dy < 0 else 2])
+            elif d < 9 + 6 * abs(math.cos(a * 2.5)):
+                p.dot(x, y, at(PETAL, 1.6 + d * 0.17 - (1.2 if abs(math.sin(a * 2.5)) > 0.93 else 0)))
+
+
+GARDEN = [capskin(CAP), gills, grain(BONE), capskin(SPORE, True), rot, sprout, grain(ROOT), grain(ROOT, SAP),
+          petal, shine(SPORE), shine(SAP), capskin(GLOW, True), murk, grain(HUSK), blossom]
 MATERIALS = [iron, rusty, brass, wood, acid, dark, gold, vine]
 YARD = [hot, glass("red", True), glass("blue", True), glass("amber", True), glass("green", True), glass("violet", True), spark, soot,
         glass("red", False), glass("blue", False), glass("amber", False), glass("green", False), glass("violet", False), steel, steam]
@@ -381,7 +477,7 @@ PICTURES = [rune, emblem, scuffs, leaves, arrow, ember, flesh(FLESH), flesh(PLUM
 def main():
     px = [[None] * SIDE for _ in range(SIDE)]
     lit = [[None] * SIDE for _ in range(SIDE)]
-    for (row, draws) in ((1, FEAST), (2, PORTRAITS), (3, MATERIALS), (4, YARD), (6, PICTURES)):
+    for (row, draws) in ((0, GARDEN), (1, FEAST), (2, PORTRAITS), (3, MATERIALS), (4, YARD), (6, PICTURES)):
         for i, draw in enumerate(draws):
             p = Pic(random.Random(7000 + row * 40 + i))
             draw(p)

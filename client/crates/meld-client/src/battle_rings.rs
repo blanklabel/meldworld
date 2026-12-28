@@ -564,15 +564,16 @@ pub(crate) fn drive_rings(
     let eye = cam.iter().next().map(|t| t.translation);
     for (mut ring, gt, mut vis) in &mut q {
         let Some(c) = battle.view(&ring.id) else { continue };
-        // A body that is down has no health to report and no turn to take.
-        let want = if c.hp > 0 { Visibility::Inherited } else { Visibility::Hidden };
+        // A body that is down has no health to report and no turn to take, unless it is growing back.
+        let back = crate::battle::grown_back(&battle, c);
+        let want = if c.hp > 0 || back.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
             *vis = want;
         }
         // Below zero the ring turns over: what it measures is the fall still ahead, and what it
         // fills with is the fall so far.
         let left_ms = crate::fading_ms(&c.statuses);
-        let (target, _) = level_of(c);
+        let target = back.unwrap_or(level_of(c).0);
         let begins = left_ms.is_some() && !ring.fading;
         if ring.fading != left_ms.is_some() {
             ring.fading = left_ms.is_some();

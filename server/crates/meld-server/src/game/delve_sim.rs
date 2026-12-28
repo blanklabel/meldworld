@@ -100,6 +100,8 @@ struct Player {
     /// Whether it has worked out Termina's machines: the Winder first, then the Boiler, and
     /// plain blows beside one that is nearly full.
     machines: bool,
+    /// Whether it has worked out Nestiph's floor and what fights there.
+    garden: bool,
     /// Whether it keeps off Slake's carpets, takes one chest from his table, and seats his guests.
     manners: bool,
     /// Whether it has worked out his staff: one blow each for the Waiter, a guard in the
@@ -111,7 +113,7 @@ struct Player {
 
 impl Default for Player {
     fn default() -> Self {
-        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, heeds: true, reads: 10, rails: true, machines: true, manners: true, serves: true, harness: false }
+        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, heeds: true, reads: 10, rails: true, machines: true, garden: true, manners: true, serves: true, harness: false }
     }
 }
 
@@ -207,6 +209,8 @@ struct Report {
     traps_sprung: u32,
     /// What of the floor's own hurt it, and how often.
     hit_by: BTreeMap<String, u32>,
+    /// Boss fights begun with a pack that a soft bed raised still up.
+    in_bloom: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
     fights: Vec<(f64, f64, u32)>,
     /// What led each pack, its bodies, the share of the party's HP it took off them, and turns.
@@ -373,6 +377,8 @@ enum Aim {
     Errand,
     /// Ground no train or plate reaches, to wait on.
     Clear,
+    Bed,
+    Softbed,
 }
 
 impl<'a> Sim<'a> {
@@ -553,6 +559,10 @@ impl<'a> Sim<'a> {
         }
         self.w.step_delve_packs(t, self.tick_ms as f64 / 1000.0);
         let run_over = self.w.step_railway(t, self.tick_ms as f64 / 1000.0);
+        let had = |s: &Self| s.dungeon().and_then(|(d, _)| d.cradle()).is_some_and(|c| c.has_spores(PID));
+        let before = had(self);
+        self.w.step_cradle(t);
+        self.report.traps_sprung += u32::from(!before && had(self));
         let rolled = self.w.step_banquet(t);
         self.report.traps_sprung += run_over.iter().chain(&rolled).filter(|o| o.msg_type == wr::TrapSprung::TYPE).count() as u32;
         if self.w.battles.is_empty() {
@@ -656,6 +666,8 @@ impl<'a> Sim<'a> {
             hp_in: self.hp_share(),
             ..BossFight::default()
         };
+        let bloom = |f: &Combatant| f.statuses.iter().any(|s| s == meld_proto::statuses::IN_BLOOM);
+        self.report.in_bloom += u32::from(foes.iter().any(bloom));
         self.report.bosses.push(fight);
     }
 
@@ -750,6 +762,7 @@ impl<'a> Sim<'a> {
                 cut_off_from: if self.player.bar { self.w.balance.battle.cut_off_from } else { f64::INFINITY },
                 heeds: self.player.heeds,
                 machines: self.player.machines,
+                garden: self.player.garden,
                 serves: self.player.serves,
                 braces: self.player.bar
                     && foes.iter().any(|f| {
@@ -1007,6 +1020,22 @@ impl<'a> Sim<'a> {
                 out.push((Aim::Points, here(|k| matches!(k, ObjectKind::Points)).filter(|p| !r.is_thrown(&p.id)).map(|p| (p.x, p.y)).collect()));
             }
         }
+        if let Some(c) = d.cradle().filter(|c| c.floor == floor && !self.leaving) {
+            use meld_dungeon_run::cradle::Bed;
+            let knows = self.player.garden;
+            if knows {
+                let up = packs.iter().filter(|(id, _)| c.has_risen(id)).map(|(_, at)| *at).collect();
+                out.insert(0, (Aim::Pack, up));
+            }
+            if c.softbed_waits() && self.hp_share() < if knows { 0.4 } else { 0.95 } {
+                out.insert(0, (Aim::Softbed, here(|k| *k == ObjectKind::Softbed).map(|p| (p.x, p.y)).collect()));
+            }
+            let all = def.placements.iter().filter(|p| p.floor == floor && def.objects.get(&p.id) == Some(&ObjectKind::Bed));
+            if !fight && !(knows && all.clone().any(|p| !seen(p.x, p.y))) {
+                let standing = all.filter(|p| seen(p.x, p.y) && c.bed(&p.id) == Some(Bed::Standing));
+                out.push((Aim::Bed, standing.map(|p| (p.x, p.y)).collect()));
+            }
+        }
         if let Some(q) = d.banquet().filter(|q| q.floor == floor && self.player.manners && !fight && !self.leaving) {
             out.push((Aim::Errand, q.errands(PID).into_iter().filter(|c| seen(c.0, c.1)).collect()));
         }
@@ -1130,6 +1159,7 @@ impl<'a> Sim<'a> {
             }
         }
         shy.extend(def.placements.iter().filter(|p| p.floor == floor && def.objects.get(&p.id) == Some(&ObjectKind::Points)).map(|p| (p.x, p.y)));
+        shy.extend(def.placements.iter().filter(|p| p.floor == floor && def.objects.get(&p.id) == Some(&ObjectKind::Softbed)).map(|p| (p.x, p.y)));
         shy.extend(self.signs.iter().filter(|(f, _)| *f == floor).map(|(_, c)| *c));
         if self.player.manners {
             let red = |p: &&meld_dungeon_content::Placement| p.floor == floor && def.objects.get(&p.id) == Some(&ObjectKind::Runner);
@@ -1281,6 +1311,15 @@ impl<'a> Sim<'a> {
             if self.player.rails {
                 let soon = |c: CellAt| self.dungeon().and_then(|(d, _)| d.railway()).filter(|r| r.floor == floor).and_then(|r| r.due_at(c)).is_some_and(|t| t < 15);
                 if soon(*next) && !soon((me.x as usize, me.y as usize)) {
+                    break;
+                }
+            }
+            if self.player.garden {
+                use meld_dungeon_run::cradle::Cap;
+                let cfg = cradle_seasons(&self.w.balance);
+                let cap = |c: CellAt| self.dungeon().and_then(|(d, _)| d.cradle()).filter(|g| g.floor == floor).and_then(|g| g.breath_at(c, &cfg));
+                if cap(*next).is_some_and(|c| c != Cap::Shut) && cap((me.x as usize, me.y as usize)).is_none() {
+                    self.stuck = self.stuck.saturating_sub(1);
                     break;
                 }
             }
@@ -1518,6 +1557,7 @@ struct Hero<'a> {
     /// How far along a foe has to be to be worth sending back.
     cut_off_from: f64,
     machines: bool,
+    garden: bool,
     serves: bool,
     /// Something it cannot stop is wound up to hit it.
     braces: bool,
@@ -1530,6 +1570,7 @@ impl Hero<'_> {
         match foe.monster_kind.as_deref() {
             Some("winder") if self.machines => return 0,
             Some("boiler") if self.machines => return 1,
+            Some("Pod") if self.garden && foe.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::POD_TOKEN)) => return 1,
             Some("guest") if self.serves => return 0,
             Some("waiter") if self.serves => return 3,
             _ => {}
@@ -1755,10 +1796,13 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
     let fading = |c: &Combatant| c.statuses.iter().any(|s| s.starts_with("fading:"));
     let share = |c: &Combatant| if fading(c) { 0.0 } else { f64::from(c.hp) / f64::from(c.max_hp.max(1)) };
     let guard: Orders = (BattleActionKind::Defend, None, None, None);
+    let of_three = |c: &Combatant| h.garden && c.monster_kind.as_deref() == Some("triplet");
+    let low = foes.iter().filter(|c| of_three(c)).all(|c| f64::from(c.hp) < 0.35 * f64::from(c.max_hp));
+    let levels = |c: &Combatant| of_three(c) && !low;
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
     let (Some(worst), Some(weakest)) = (
         up.iter().min_by(|a, b| share(a).total_cmp(&share(b))),
-        foes.iter().filter(|c| c.hp > 0).min_by_key(|c| (fading(c), h.sooner(c), c.hp)),
+        foes.iter().filter(|c| c.hp > 0).min_by_key(|c| (fading(c), h.sooner(c), if levels(c) { -c.hp } else { c.hp })),
     ) else {
         return guard;
     };
@@ -1814,13 +1858,15 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
             _ => h.strike(&the_boss.combatant_id),
         })),
     };
+    let asleep = h.garden.then(|| wearing(mine, meld_proto::statuses::SPORED)).flatten();
+    let wake = asleep.filter(|id| *id != h.me.combatant_id).map(|id| h.blow(Some(id)));
     let up_now = |f: &&Combatant| {
         let (n, of) = f.statuses.iter().find_map(|s| s.strip_prefix("courses:")?.split_once(':')).unwrap_or(("0", "1"));
         f.hp > 0 && n == of && f.gauge > 0.5
     };
     let sits_tight = h.serves && (h.has("held") || foes.iter().any(|f| up_now(&f)));
     let waiter = foes.iter().find(|f| f.hp > 0 && f.monster_kind.as_deref() == Some("waiter")).filter(|_| h.serves);
-    let order = rescue.or(answer).or_else(|| (h.braces || sits_tight).then_some(guard.clone())).or_else(|| down
+    let order = rescue.or(answer).or(wake).or_else(|| (h.braces || sits_tight).then_some(guard.clone())).or_else(|| down
         .and_then(|c| h.mend(c, true).or_else(|| h.drink(&["waking_salt", "quintessence"], c)))
         .or_else(|| (share(worst) < 0.6 && !all_in).then(|| h.mend(worst, false)).flatten())
         .or_else(|| {

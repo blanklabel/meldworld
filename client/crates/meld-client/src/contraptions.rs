@@ -82,6 +82,9 @@ pub(crate) const FEAST: [&str; 21] = [
 pub(crate) const TABLE_HIGH: f32 = 0.62;
 pub(crate) const TRAINS: [&str; 2] = ["train_engine", "train_car"];
 
+#[path = "growths.rs"]
+mod growths;
+
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
@@ -104,7 +107,7 @@ struct Made {
 }
 
 fn counts(kind: &str) -> bool {
-    YARD.contains(&kind) || FEAST.contains(&kind)
+    YARD.contains(&kind) || FEAST.contains(&kind) || growths::is(kind)
 }
 
 /// How a part of something alive moves.
@@ -336,6 +339,13 @@ fn puffs(m: &mut Made, at: Vec3, drift: f32, r: f32, t: Tile) {
         puff.bulb(v(0.0, -r, 0.0), r, r * 1.8, t);
         m.living.push((puff, Life::Puff { at: at.to_array(), drift, every: 0.9, lag: i as f32 / 3.0 }));
     }
+}
+
+/// One lot of spores, rising from `at` and gone.
+fn puffs_up(m: &mut Made, at: Vec3, r: f32, t: Tile, every: f32, lag: f32) {
+    let mut puff = Shape::default();
+    puff.bulb(v(0.0, -r, 0.0), r, r * 1.8, t);
+    m.living.push((puff, Life::Puff { at: at.to_array(), drift: 0.0, every, lag }));
 }
 
 /// The engine, nose toward +x. Wrecked, its nose is stove in.
@@ -1282,7 +1292,7 @@ pub(crate) struct Contraption {
     pub(crate) kind: String,
     /// At work: a lever thrown, a plate pressed, a way open.
     pub(crate) on: bool,
-    /// As `on`, for the railway's pieces that have a third state.
+    /// As `on`, for pieces that have a third state.
     state: u8,
     /// A trap only guessed at: disturbed ground, and no more.
     pub(crate) faint: bool,
@@ -1291,7 +1301,8 @@ pub(crate) struct Contraption {
 
 impl Contraption {
     pub(crate) fn new(kind: &str, id: &str, on: bool, faint: bool) -> Self {
-        let seed = if YARD.contains(&kind) || (FEAST.contains(&kind) && !kind.starts_with("table")) || kind == "haze" { 0 } else { hash_pick(id, 4) as u32 };
+        let still = YARD.contains(&kind) || kind.starts_with("strand") || kind.starts_with("about") || (FEAST.contains(&kind) && !kind.starts_with("table")) || kind == "haze";
+        let seed = if still { 0 } else { hash_pick(id, 4) as u32 };
         Self { kind: kind.to_string(), on, state: u8::from(on), faint, seed }
     }
 
@@ -1350,7 +1361,7 @@ pub(crate) fn plugin(app: &mut App) {
 
 /// `MELD_PIECES=1`: every trap, and every puzzle piece at rest and at work, laid out round the
 /// player once they are standing on a floor. `MELD_PIECES=his`: only what is on the All-Father's.
-/// `MELD_PIECES=hers`: see [`show_hers`].
+/// `MELD_PIECES=hers`: see [`show_hers`]. `MELD_PIECES=grown`: Nestiph's, in every state.
 fn show_all(mut commands: Commands, scene: Res<DungeonSceneRes>, session: Res<crate::Session>, who: Query<(&crate::WorldEntity, &Transform)>, mut done: Local<bool>) {
     let Some((_, me)) = who.iter().find(|(we, _)| we.0 == session.player_id).filter(|_| scene.active && !*done) else { return };
     if std::env::var("MELD_PIECES").is_ok_and(|v| v == "hers") {
@@ -1361,6 +1372,13 @@ fn show_all(mut commands: Commands, scene: Res<DungeonSceneRes>, session: Res<cr
         let at = Vec3::new(me.translation.x.floor() + 0.5 + x, 0.0, me.translation.z.floor() + 0.5 + z);
         commands.spawn((Contraption::new(kind, &format!("{kind}{x}"), on, false), Transform::from_translation(at), Visibility::default()));
     };
+    if std::env::var("MELD_PIECES").is_ok_and(|v| v == "grown") {
+        for (kind, state, x, z) in growths::SHOWN {
+            let at = Vec3::new(me.translation.x.floor() + 0.5 + x, 0.0, me.translation.z.floor() + 0.5 + z);
+            commands.spawn((Contraption::new(kind, "", false, false).with_state(state as f32), Transform::from_translation(at), Visibility::default()));
+        }
+        return;
+    }
     if std::env::var("MELD_PIECES").is_ok_and(|v| v == "his") {
         for (i, kind) in ["skin", "skin", "skin", "skin", "skin", "skin_plum", "skin_plum", "skin_plum"].into_iter().enumerate() {
             put(kind, i == 3, i as f32 - 2.0 + if i > 4 { 0.6 } else { 0.0 }, -3.0);
@@ -1538,6 +1556,8 @@ fn build(
                 m
             } else if YARD.contains(&kind) {
                 yard(kind, c.state, far)
+            } else if growths::is(kind) {
+                growths::grow(kind, c.state, c.seed)
             } else if FEAST.contains(&kind) {
                 feast(kind, c.state, c.seed)
             } else if kind == "haze" {
@@ -1550,6 +1570,8 @@ fn build(
         });
         tf.rotation = match c.kind.as_str() {
             "door" | "gate" | "mover" | "skin" | "skin_plum" => across(tf.translation, |cell| if skins.contains(&cell) { 3 } else { stands(&solid, cell) as u8 }),
+            "root" => across(tf.translation, |cell| stands(&solid, cell) as u8),
+            k if growths::is(k) => Quat::IDENTITY,
             "lever" | "block" | "plate" | "key" | "pedestal" => Quat::IDENTITY,
             k if SOFT.contains(&k) => Quat::IDENTITY,
             // `drive` turns these.
@@ -1574,7 +1596,10 @@ fn build(
                 p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Transform::from_xyz(0.0, *y, 0.0), Turning(*y)));
             }
             for (mesh, life) in &ready.living {
-                p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Alive { life: *life, phase: if *life == Life::Skin { 0.0 } else { (c.seed % 97) as f32 * 0.37 }, down: f32::from(c.on) }));
+                let mut part = p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(fittings.clone()), Alive { life: *life, phase: if *life == Life::Skin { 0.0 } else { (c.seed % 97) as f32 * 0.37 }, down: f32::from(c.on) }));
+                if growths::carried(&c.kind) {
+                    part.insert(bevy::light::NotShadowCaster);
+                }
             }
             for (i, (mesh, life)) in ready.mist.iter().enumerate() {
                 p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mist.clone()), NotShadowCaster, crate::hd2d::NoShadowEver, Alive { life: *life, phase: i as f32 * 0.61, down: 0.0 }));
@@ -1708,10 +1733,10 @@ fn live(time: Res<Time>, of: Query<&Contraption>, mut parts: Query<(&mut Alive, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn size(m: &Made) -> (Vec3, Vec3, usize) {
+    pub(super) fn size(m: &Made) -> (Vec3, Vec3, usize) {
         let shapes = [Some(&m.stone), Some(&m.fit), m.turning.as_ref().map(|t| &t.0)].into_iter().chain(m.living.iter().chain(&m.mist).map(|l| Some(&l.0)));
         let (mut lo, mut hi, mut n) = (Vec3::MAX, Vec3::MIN, 0);
         for s in shapes.flatten().filter(|s| !s.is_empty()) {

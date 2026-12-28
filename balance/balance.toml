@@ -2841,6 +2841,42 @@ aggression = "passive"
 flees = false
 loot_kind = "sentry_cog"
 
+[creature.triplet]          # DG-96: in no roster; grows back while another of it stands
+base_hp = 105
+base_atk = 12
+base_def = 2
+speed_stat = 74
+xp_reward = 62
+encounter_class = "standard"
+faction = "fungal"
+aggression = "passive"
+flees = false
+loot_kind = "grub_fat"
+
+[creature.taken]            # DG-96: in no roster; its wind-up fills a hero with spores
+base_hp = 170
+base_atk = 13
+base_def = 2
+speed_stat = 72
+xp_reward = 84
+encounter_class = "standard"
+faction = "fungal"
+aggression = "passive"
+flees = false
+loot_kind = "midwife_cap"
+
+[creature.sower]            # DG-96: in no roster; plants pods that hatch
+base_hp = 210
+base_atk = 14
+base_def = 3
+speed_stat = 66
+xp_reward = 92
+encounter_class = "standard"
+faction = "fungal"
+aggression = "passive"
+flees = false
+loot_kind = "bloat_sac"
+
 [creature.waiter]           # DG-97: in no roster; waits to be struck once by each hero
 base_hp = 260
 base_atk = 6
@@ -3866,6 +3902,29 @@ boiler_skills_per_hero = 1.0  # skills used near a Boiler before it bursts, for 
 boiler_burst = 0.42           # of each hero's max HP, half that to one standing in a guard
 boiler_burst_kin = 0.15       # of each other creature's
 cogwright_wound = 1.5         # times the Cogwright's HP, if a Winder got away to her
+
+# Nestiph's floor of The Still Point (DG-96): what grows there and what fights there. Every
+# clock is longer for fewer than three. [TUNABLE]
+[cradle]
+cap_rest_ticks = 45           # caps: shut...
+cap_swell_ticks = 18          # ...then swelling, which is the warning...
+cap_open_ticks = 14           # ...then open, and breathing out
+cap_reach = 1.6
+bed_ticks = 100               # how long a cut bed lies cut, for three people or more
+softbed_heals = 0.6           # of each living hero's max HP
+glow_ticks = 260              # a cap carried off its stem shines this long
+glow_reach = 3.2
+triplet_grows_ticks = 60      # a fallen Triplet gets up after this...
+triplet_grows_to = 0.8        # ...with this share of its HP
+spores_turns = 6              # turns lost to spores nobody strikes out of you
+spores_wake = 0.02            # what that blow costs, never felling
+sower_every_turns = 1         # turns of its own between pods
+sower_most = 3                # pods and grubs of one Sower standing at once
+pod_hatches_ticks = 70
+pod_hp = 0.07                 # shares of the Sower's
+grub_hp = 0.5
+grub_atk = 2.2
+pods_fed_mult = 0.2           # of the time Nestiph's pods take, while something raised is still up
 
 # Slake's floor (DG-97), what is on offer there, and what fights on it. Hits are shares of max HP;
 # a turn is 47-61 ticks at base speed. [TUNABLE]

@@ -1067,7 +1067,7 @@ pub fn enemy_fighters(
             );
             f.faction = m.faction.clone();
             f.flees = m.flees;
-            let (g, r, q) = (&balance.gathering, &balance.railway, &balance.banquet);
+            let (g, r, c, q) = (&balance.gathering, &balance.railway, &balance.cradle, &balance.banquet);
             match m.monster_kind.as_str() {
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "grey_echo" => f.repays = Some(balance.echoes.echo_repays),
@@ -1080,6 +1080,19 @@ pub fn enemy_fighters(
                 "signalman" => f.signals = Some(meld_battle::Signals { hit: r.signalman_hit, guarded: r.signalman_guarded }),
                 "winder" => f.gathers = Some(meld_battle::Gathers { every: r.winder_every_turns, at: r.winder_raises_at, wait: 0, machines: true }),
                 "boiler" => f.boils = Some(meld_battle::Boils { heat: 0, skills_per_hero: r.boiler_skills_per_hero, burst: r.boiler_burst, kin: r.boiler_burst_kin }),
+                "triplet" => f.regrows = Some(meld_battle::growth::Regrows { ticks: c.triplet_grows_ticks, to: c.triplet_grows_to, up_at: None }),
+                "taken" => f.spreads = true,
+                "sower" => {
+                    f.sows = Some(meld_battle::growth::Sows {
+                        every: c.sower_every_turns,
+                        wait: 0,
+                        most: c.sower_most,
+                        hatch_ticks: c.pod_hatches_ticks,
+                        pod_hp: c.pod_hp,
+                        grub_hp: c.grub_hp,
+                        grub_atk: c.grub_atk,
+                    })
+                }
                 "waiter" => f.waits = Some(meld_battle::Waits { patience: q.waiter_patience_turns, heal: q.waiter_heal, spill: q.waiter_spill, waited: 0, struck: 0 }),
                 "chair" => f.holds = Some(meld_battle::Holds { squeeze: q.chair_squeeze, guards: q.chair_guards, who: None, stood: 0 }),
                 "guest" => {

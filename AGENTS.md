@@ -1990,7 +1990,7 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   nobody, so putting loot on can be tried.
 - **Traps and puzzle pieces are [`contraptions.rs`](client/crates/meld-client/src/contraptions.rs)**,
   cut from the floor's own stone and joined to the nearest wall. `trap:<kind>:hidden` is one only a
-  Shifter is sent (DG-81): run with a Shifter in `MELD_PARTY` to see it, without one to be hit by it. `MELD_PIECES=1` lays every one of them out round the player. `MELD_PIECES=his` lays out the All-Father's own (DG-89), which are alive (`Life`). `MELD_PIECES=hers` lays out Termina's railway with a train going round it (DG-95).
+  Shifter is sent (DG-81): run with a Shifter in `MELD_PARTY` to see it, without one to be hit by it. `MELD_PIECES=1` lays every one of them out round the player. `MELD_PIECES=his` lays out the All-Father's own (DG-89), which are alive (`Life`). `MELD_PIECES=hers` lays out Termina's railway with a train going round it (DG-95). `MELD_PIECES=grown` lays out what is on Nestiph's floor (DG-96, `growths.rs`).
 - **Ometus's floor (DG-100) repeats whatever is done on it**: ghosts, stones, two-plate gates and a bell's bridge
   (`meld_dungeon_run::echoes`, drawn by `echo_fx.rs`), and three creatures (`meld_battle::again`). Go there with
   `MELD_DELVE=underfold MELD_DELVE_FLOOR=d14:<x>,<y>`: bridge `70,38`, stones `13,60`, plate `10,24`. `delve_sim`'s `heeds`
