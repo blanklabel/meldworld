@@ -1748,7 +1748,7 @@ fn delve_walls(world: &Overworld) -> HashSet<(i64, i64)> {
     world
         .entities
         .iter()
-        .filter(|(id, e)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)) || (id.starts_with("dskin-") && !e.opened))
+        .filter(|(id, e)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)) || (id.starts_with("dskin-") && !e.opened) || crate::echo_fx::shuts(id, e))
         .map(|(_, e)| (e.x.floor() as i64, e.y.floor() as i64))
         .collect()
 }
@@ -2348,6 +2348,7 @@ pub(crate) fn sync_overworld_sprites(
                     0.85,
                 );
             }
+            EntityKind::Device if crate::echo_fx::spawn(&mut commands, &mut mats, &wa, id, e, world_pos(e.x, e.y, 0.0)) => {}
             EntityKind::Trap | EntityKind::Device => {
                 let what = Contraption::new(e.name.as_deref().unwrap_or(""), id, e.opened, e.sensed.faint_trap);
                 commands.spawn((WorldEntity(id.clone()), what, Transform::from_translation(world_pos(e.x, e.y, 0.0)), Visibility::default()));

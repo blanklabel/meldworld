@@ -295,12 +295,13 @@ impl Echoes {
         out
     }
 
-    /// The nearest square to `at` that can be stood on.
+    /// The nearest square to `at` that can be stood on, out from under every stone if there is one.
     fn beside(&self, at: (f64, f64)) -> Option<Cell> {
         let (x, y) = cell(at);
-        let round = (y.saturating_sub(4)..=y + 4).flat_map(|cy| (x.saturating_sub(4)..=x + 4).map(move |cx| (cx, cy)));
+        let round = (y.saturating_sub(6)..=y + 6).flat_map(|cy| (x.saturating_sub(6)..=x + 6).map(move |cx| (cx, cy)));
         let free = round.filter(|c| self.ground.contains(c) && !self.shut(*c) && !self.span.contains(c));
-        free.min_by(|a, b| apart(at, centre(*a)).total_cmp(&apart(at, centre(*b))).then(a.cmp(b)))
+        let hung = |c: &Cell| self.stones.iter().any(|(_, s)| s == c);
+        free.min_by(|a, b| hung(a).cmp(&hung(b)).then(apart(at, centre(*a)).total_cmp(&apart(at, centre(*b)))).then(a.cmp(b)))
     }
 
     fn meet(&mut self, now: u64, cfg: &Pace, people: &[Near<'_>], packs: &[(Id, Position)]) -> Vec<Mishap> {

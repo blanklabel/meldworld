@@ -642,7 +642,7 @@ pub(crate) fn spawn_enemy_actor(
     let creature_frames = if boss_frames.is_some() || summoned.is_some() {
         None
     } else {
-        let kind = crate::overworld::creature_kind(&c.name);
+        let kind = crate::echo_fx::kind_of(&c.statuses, crate::overworld::creature_kind(&c.name));
         wa.creature_frames(&kind, Rank::in_a_fight(&c.statuses), Some(seen_as(&c.statuses, &c.id)))
     };
     let one = creature_frames.is_some().then(|| individual(seen_as(&c.statuses, &c.id)));
@@ -3813,6 +3813,18 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
             .unwrap_or(0)
     };
     let mut v = Vec::new();
+    if has(meld_proto::statuses::AGAIN) {
+        v.push(("ail_again", "Echoed"));
+    }
+    if statuses.iter().any(|s| s.starts_with(meld_proto::statuses::LATE_TOKEN)) {
+        v.push(("ail_late", "Struck late"));
+    }
+    if has(meld_proto::statuses::UNDOES) {
+        v.push(("ail_undoes", "Mends once"));
+    }
+    if has(meld_proto::statuses::FORESEEN) {
+        v.push(("ail_foreseen", "Has seen you"));
+    }
     // Debuffs first (the ones you most need to notice), then buffs.
     // A blazed target takes more from EVERY ally, so it has to be visible on the creature
     // — the whole value of the Explorer's opener is the party knowing where to swing.
@@ -4507,10 +4519,10 @@ mod pack_tests {
     fn every_condition_has_a_picture_of_its_own() {
         let all = [
             "web", "marked", "distracted", "hasted", "poison", "wasting", "burn", "barrier:5", "regen:3", "evasion:20",
-            "row:back", "surrounded", "braced", "steadied",
+            "row:back", "surrounded", "braced", "steadied", "again", "late:3/12", "undoes", "foreseen",
         ];
         let shown = status_effects(&all.map(str::to_string));
-        assert_eq!(shown.len(), 13, "{shown:?}");
+        assert_eq!(shown.len(), 17, "{shown:?}");
         let mut seen = Vec::new();
         for (kind, label) in shown {
             let pixels = crate::icons::pixels(kind);

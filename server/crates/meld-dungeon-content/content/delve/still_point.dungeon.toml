@@ -233,7 +233,7 @@ levels = [116, 120]
 chests = 3
 nodes = 2
 xp_percent = 1200
-attack_percent = 155
+attack_percent = 230
 beat_boss = true
 grid = """
                                                                                                   

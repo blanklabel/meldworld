@@ -2878,7 +2878,11 @@ impl Inner {
                         let rest = &s["device:".len()..];
                         let (kind, on) = rest.rsplit_once(':').unwrap_or((rest, "0"));
                         opened = on == "1";
+                        radius = on.parse().unwrap_or(0.0);
                         (EntityKind::Device, Some(kind.to_string()), None)
+                    }
+                    Some(s) if s.starts_with("shade:") => {
+                        (EntityKind::Device, Some(format!("shade_{}", &s["shade:".len()..])), None)
                     }
                     Some(s) if s.starts_with("chest:") => {
                         let t = parse_chest_state(s);

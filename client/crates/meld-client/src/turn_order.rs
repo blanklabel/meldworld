@@ -685,7 +685,7 @@ fn icon_image(wa: &WorldAssets, c: &CombatantView) -> (Handle<Image>, bool) {
     {
         return (frames.idle[0].clone(), true);
     }
-    let kind = crate::overworld::creature_kind(&c.name);
+    let kind = crate::echo_fx::kind_of(&c.statuses, crate::overworld::creature_kind(&c.name));
     let (rank, id) = (Rank::in_a_fight(&c.statuses), seen_as(&c.statuses, &c.id));
     match wa.creature_frames(&kind, rank, Some(id)) {
         Some(frames) => (frames.idle[0].clone(), true),

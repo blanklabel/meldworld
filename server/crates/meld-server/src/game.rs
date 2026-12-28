@@ -3171,6 +3171,13 @@ fn slime_kind(hue: u8) -> &'static str {
     ["slimeling_red", "slimeling_blue", "slimeling_green", "slimeling_teal", "slimeling_violet"][usize::from(hue) % 5]
 }
 
+/// Which hero's shape the `i`-th body of a group is: the one it will have in the fight.
+fn echo_of(cast: Option<&str>, i: usize, party: &[impl AsRef<str>]) -> String {
+    let nth = (0..i).filter(|&b| meld_world::cast_kind(cast, "", b) == "grey_echo").count();
+    let class = party.get(nth % party.len().max(1)).map_or("explorer", AsRef::as_ref);
+    format!("grey_echo_{class}")
+}
+
 fn echo_pace(b: &Balance) -> meld_dungeon_run::echoes::Pace {
     let e = &b.echoes;
     meld_dungeon_run::echoes::Pace {
@@ -5848,6 +5855,7 @@ impl WorldActor {
                                 for i in 0..n {
                                     let index = cast.map_or_else(|| d.roster_index(id, i), |_| i);
                                     let kind = meld_world::cast_kind(cast, def.floor_biome(floor), index);
+                                    let kind = if kind == "grey_echo" { echo_of(cast, i, &party_keys(&self.party_classes, pid)) } else { kind.to_string() };
                                     // Fanned around the cell rather than stacked on its
                                     // centre: `count` bodies drawn at one point read as
                                     // ONE creature, which is the whole fact the party
@@ -23274,6 +23282,26 @@ mod delve_tests {
         };
         assert!(foreseen(false));
         assert!(!foreseen(true));
+    }
+
+    #[test]
+    fn an_echo_is_the_same_hero_on_the_map_and_in_the_fight() {
+        let (mut w, key, floor) = on_his_floor();
+        w.party_classes.insert("p1".into(), vec![CharacterClass::Hunter, CharacterClass::Psyker]);
+        let (id, _) = cells_on(&w, key, floor, |k| matches!(k, ObjectKind::Spawn { cast: Some(c), .. } if c == "echo"))[0].clone();
+        let at = w.dungeons[&key].pack(&id).unwrap().pos;
+        stand_aside(&mut w, key, floor, |_| Some((at.x as usize, at.y as usize)));
+        let seen = w.dungeon_snapshot("p1", key, floor, 0).payload.get().to_string();
+        for now in 0..50 {
+            if w.battles.is_empty() {
+                let _ = w.step_delve_packs(now, 0.1);
+            }
+        }
+        let met = w.battles[0].battle.wire_combatants().1;
+        for (i, class) in ["hunter", "psyker", "hunter"].iter().enumerate() {
+            assert!(seen.contains(&format!("mob:grey_echo_{class}")), "{seen}");
+            assert!(met[i].statuses.contains(&format!("wears:{class}")), "{:?}", met[i].statuses);
+        }
     }
 
     #[test]

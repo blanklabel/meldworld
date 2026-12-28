@@ -100,6 +100,10 @@ ail_poison
 ail_burn
 ail_barrier
 ail_regen
+ail_again
+ail_late
+ail_undoes
+ail_foreseen
 ail_evasion
 drowned_temple_attack
 drowned_temple_skill
