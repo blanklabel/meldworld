@@ -506,7 +506,7 @@ impl Battle {
         }]
     }
 
-    fn able(&self) -> Vec<usize> {
+    pub(crate) fn able(&self) -> Vec<usize> {
         (0..self.fighters.len()).filter(|i| self.can_answer(*i)).collect()
     }
 
@@ -996,7 +996,8 @@ impl Battle {
             }
             Missed::PaidOnTheWay => Vec::new(),
             Missed::HealsTheBoss | Missed::HungersOrGorges => {
-                let raw = self.scaled_to(boss, tune.missed_heal);
+                let more = if o.row.missed == Missed::HungersOrGorges { self.feast_mult } else { 1.0 };
+                let raw = self.scaled_to(boss, tune.missed_heal * more);
                 let raw = self.trial_tires(boss, raw);
                 self.apply_heal(boss, raw)
             }
@@ -1503,6 +1504,25 @@ mod tests {
         strike(&mut battle, "h0");
         assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
         assert!(battle.fighters.iter().filter(|f| f.kind == CombatantKind::Player).all(|f| f.hp < f.max_hp));
+    }
+
+    #[test]
+    fn a_greedy_party_feeds_him_twice_as_well() {
+        let b = balance();
+        let gained = |mult: Option<f64>| {
+            let mut battle = facing("slake", party(4), &b);
+            if let Some(m) = mult {
+                battle.lay_it_on(m);
+            }
+            battle.tick();
+            let i = at(&battle, "boss");
+            strike_all(&mut battle, &["h0", "h1", "h2", "h3"]);
+            battle.fighters[i].hp = 5_000;
+            strike(&mut battle, "h0");
+            (battle.fighters[i].hp - 5_000, battle.fighters[i].statuses.iter().any(|s| s == meld_proto::statuses::GREEDY))
+        };
+        let (plain, greedy) = (gained(None), gained(Some(2.0)));
+        assert!(greedy.0 > plain.0 && !plain.1 && greedy.1, "{plain:?} {greedy:?}");
     }
 
     /// Nobody acts until the first body is home, or until `ticks` have gone.
