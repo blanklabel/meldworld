@@ -126,7 +126,7 @@ pub(crate) fn mark_dying(
         let fallen = battle
             .combatants
             .iter()
-            .any(|c| c.id == actor.id && !c.is_player && c.hp <= 0);
+            .any(|c| c.id == actor.id && !c.is_player && c.hp <= 0 && !growing_back(&battle, c));
         if fallen {
             actor.dying = true;
             commands.entity(e).insert(Dissolving(0.0));
@@ -892,7 +892,7 @@ pub(crate) fn sync_battle_actors(
     let live: HashSet<(&str, &str)> = battle
         .combatants
         .iter()
-        .filter(|c| in_the_arena(c, &dissolving))
+        .filter(|c| in_the_arena(c, &dissolving) || growing_back(&battle, c))
         .map(|c| (c.id.as_str(), class_of(c)))
         .collect();
     let have: HashSet<(&str, &str)> =
@@ -913,7 +913,7 @@ pub(crate) fn sync_battle_actors(
     let mut allies: HashMap<String, Vec<&CombatantView>> = HashMap::new();
     let mut enemies: Vec<&CombatantView> = Vec::new();
     let mut little: Vec<&CombatantView> = Vec::new();
-    for c in battle.combatants.iter().filter(|c| in_the_arena(c, &dissolving)) {
+    for c in battle.combatants.iter().filter(|c| in_the_arena(c, &dissolving) || growing_back(&battle, c)) {
         if crate::allfather::is_little(c) {
             little.push(c);
         } else if !c.is_player {
@@ -1349,6 +1349,7 @@ pub(crate) fn drive_battle_facing(
         let stance = match battle.view(&ba.id) {
             // A bent copy of each of his pictures reaches the screen a frame late, and he has dozens.
             Some(c) if crate::allfather::is_him(c) => Stance::Stand,
+            Some(c) if growing_back(&battle, c) => Stance::Stand,
             Some(c) if c.hp <= 0 || is_fading(c) => Stance::Slump,
             _ if hitfx.last_hurt(&ba.id) < feel.recoil_ttl => Stance::Flinch,
             _ => Stance::Stand,
@@ -1409,6 +1410,16 @@ pub(crate) fn animate_battle_actors(
     for (quad, mut tf, s, player) in &mut q {
         let swells = battle.view(&s.id).and_then(|c| heat_of(&c.statuses).or_else(|| courses_of(&c.statuses)));
         let heat = swells.filter(|_| battle.alive(&s.id));
+        let grown = battle.view(&s.id).and_then(|c| grown_to(&battle, c));
+        if let Some(size) = grown {
+            let (scale, y) = *cold.entry(quad).or_insert((tf.scale, tf.translation.y));
+            let now = tf.scale.x / scale.x;
+            let to = now + (size - now) * (1.0 - (-time.delta_secs() * if size < now { 9.0 } else { 3.0 }).exp());
+            if (to - now).abs() > 0.001 {
+                tf.scale = scale * to;
+                tf.translation.y = y * to;
+            }
+        }
         if let Some((now, at)) = heat {
             let (scale, y) = *cold.entry(quad).or_insert((tf.scale, tf.translation.y));
             let swell = 1.0 + HEAT_SWELL * heat_fill(now, at);
@@ -1435,6 +1446,13 @@ pub(crate) fn animate_battle_actors(
         } else {
             LinearRgba::BLACK
         };
+        if battle.view(&s.id).is_some_and(|c| growing_back(&battle, c)) {
+            let beat = 0.5 + 0.5 * ((time.elapsed_secs() * 4.0).sin() * 8.0).round() / 8.0;
+            let g = 0.10 + 0.35 * beat;
+            set_sprite_colors(&mut mats, &s.mat, Color::srgb(0.72, 1.0, 0.62), LinearRgba::rgb(g * 0.55, g, g * 0.35));
+            (tf.translation.x, tf.translation.z) = (0.0, 0.0);
+            continue;
+        }
         // KO: gray the sprite, drop any hit motion — reads as "downed".
         if battle.view(&s.id).map(|c| c.hp <= 0).unwrap_or(false) {
             let c = s.base.to_srgba();
@@ -1493,8 +1511,10 @@ pub(crate) fn animate_battle_actors(
         // facing, not about who hit you — and the attacker's aim is not a fact the victim's
         // sprite has any access to.
         // Lost in a boss's song, a hero sways to it.
-        let sway = if song && wears(meld_proto::trials::MARK_TOKEN) { (time.elapsed_secs() * 2.6).sin() * 0.16 } else { 0.0 };
-        let brimming = heat.is_some_and(|(now, at)| now + 1 >= at);
+        let spored = wears(meld_proto::statuses::SPORED);
+        let sway = if spored || song && wears(meld_proto::trials::MARK_TOKEN) { (time.elapsed_secs() * 2.6).sin() * 0.16 } else { 0.0 };
+        let hatching = battle.view(&s.id).and_then(|c| tenths(&c.statuses, meld_proto::statuses::POD_TOKEN));
+        let brimming = heat.is_some_and(|(now, at)| now + 1 >= at) || hatching.is_some_and(|t| t >= 8);
         let rattle = if brimming { (time.elapsed_secs() * 47.0).sin() * 0.06 } else { 0.0 };
         let off = toward * lunge - s.forward * recoil + perp * shake + Vec3::X * (sway + rattle);
         if tf.translation.x != off.x || tf.translation.z != off.z {
@@ -1533,6 +1553,13 @@ pub(crate) fn animate_battle_actors(
         // otherwise the base tint, warmed toward angry red by the rage fraction.
         let own = battle.view(&s.id).and_then(|c| learned_hue(&c.statuses)).unwrap_or(s.base);
         let own = heat.map_or(own, |(now, at)| lerp_color(own, Color::srgb(2.2, 0.3, 0.15), heat_fill(now, at) * 0.8));
+        let own = if spored {
+            lerp_color(own, Color::srgb(0.62, 1.35, 0.32), 0.6)
+        } else if !battle.alive(&s.id) && grown.is_some() {
+            lerp_color(own, Color::srgb(0.34, 0.62, 0.26), 0.75)
+        } else {
+            own
+        };
         let (base, emissive) = if hit_age < feel.white_ttl {
             (
                 lerp_color(own, Color::srgb(2.6, 2.6, 2.6), 1.0 - hit_age / feel.white_ttl),
@@ -1593,6 +1620,59 @@ fn heat_fill(now: u32, at: u32) -> f32 {
     (now as f32 / at.max(1) as f32).min(1.0)
 }
 
+/// How far along `token` says something is, out of ten.
+fn tenths(statuses: &[String], token: &str) -> Option<u32> {
+    statuses.iter().find_map(|s| s.strip_prefix(token))?.parse().ok()
+}
+
+const TRIPLET: &str = "triplet";
+
+/// Whether a creature that is down will be up again: a Triplet, while another stands.
+pub(crate) fn growing_back(battle: &BattleData, c: &CombatantView) -> bool {
+    let of = |c: &CombatantView| c.name.eq_ignore_ascii_case(TRIPLET);
+    let coming = tenths(&c.statuses, meld_proto::statuses::REGROW_TOKEN).is_some();
+    c.hp <= 0 && !c.is_player && (coming || of(c)) && battle.combatants.iter().any(|o| of(o) && o.hp > 0)
+}
+
+/// How much of itself a body that is down has grown back.
+pub(crate) fn grown_back(battle: &BattleData, c: &CombatantView) -> Option<f32> {
+    let up = || tenths(&c.statuses, meld_proto::statuses::REGROW_TOKEN).unwrap_or(0) as f32 / 10.0;
+    growing_back(battle, c).then(up)
+}
+
+/// The size a body that grows is drawn at: a Triplet on its way back up, or a pod on its way open.
+fn grown_to(battle: &BattleData, c: &CombatantView) -> Option<f32> {
+    if let Some(t) = tenths(&c.statuses, meld_proto::statuses::POD_TOKEN) {
+        return Some(0.55 + 0.06 * t as f32);
+    }
+    if !c.name.eq_ignore_ascii_case(TRIPLET) {
+        return None;
+    }
+    Some(grown_back(battle, c).map_or(1.0, |up| 0.4 + 0.6 * up))
+}
+
+/// Auto-battle's answer to spores: whoever can strike soonest wakes a friend who has them.
+pub(crate) fn answer_spores(battle: &mut BattleData) {
+    let spored = |c: &CombatantView| c.statuses.iter().any(|s| s == meld_proto::statuses::SPORED);
+    let asleep: Vec<String> = battle.combatants.iter().filter(|c| c.is_player && c.hp > 0 && spored(c)).map(|c| c.id.clone()).collect();
+    for friend in asleep {
+        let aimed = |o: &Order| o.target.as_deref() == Some(&friend) && matches!(o.kind, QueuedKind::Attack);
+        if battle.queued.iter().any(|(h, o)| battle.alive(h) && aimed(o)) {
+            continue;
+        }
+        let soonest = battle
+            .your_ids
+            .iter()
+            .filter_map(|h| battle.view(h))
+            .filter(|c| c.hp > 0 && c.id != friend && !spored(c) && !c.statuses.iter().any(|s| s == "class:psyker"))
+            .max_by(|a, b| a.gauge.total_cmp(&b.gauge))
+            .map(|c| c.id.clone());
+        if let Some(h) = soonest {
+            battle.queued.insert(h, Order { kind: QueuedKind::Attack, target: Some(friend) });
+        }
+    }
+}
+
 /// Auto-battle's answer to a lamp: the lit hero's next order is a guard.
 pub(crate) fn answer_lamps(battle: &mut BattleData) {
     let lit: Vec<String> = battle.your_ids.iter().filter(|h| battle.alive(h) && is_lit(battle, h)).cloned().collect();
@@ -1647,6 +1727,52 @@ mod railway_tests {
         assert_eq!(heat_of(&["heat:2:6".to_string()]), Some((2, 6)));
         assert_eq!(heat_of(&[]), None);
         assert!(status_effects(&["heat:0:6".to_string()]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod garden_tests {
+    use super::*;
+
+    fn body(id: &str, name: &str, hp: i32, tokens: &[&str]) -> CombatantView {
+        CombatantView {
+            id: id.into(),
+            name: name.into(),
+            hp,
+            max_hp: 100,
+            gauge: 0.0,
+            is_player: name == "Hero",
+            player_id: (name == "Hero").then(|| "me".into()),
+            level: 1,
+            statuses: tokens.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_triplet_that_is_down_stays_in_the_arena_until_they_all_are() {
+        let mut b = BattleData { combatants: vec![body("a", "Triplet", 0, &["regrow:4"]), body("b", "Triplet", 50, &[]), body("c", "Bog Ooze", 0, &[])], ..default() };
+        assert!(growing_back(&b, &b.combatants[0]) && !growing_back(&b, &b.combatants[1]) && !growing_back(&b, &b.combatants[2]));
+        let small = grown_to(&b, &b.combatants[0]).unwrap();
+        assert!(small < 0.7 && grown_to(&b, &b.combatants[1]) == Some(1.0));
+        b.combatants[0].statuses = vec!["regrow:8".into()];
+        assert!(grown_to(&b, &b.combatants[0]).unwrap() > small);
+        b.combatants[1].hp = 0;
+        assert!(!growing_back(&b, &b.combatants[0]));
+    }
+
+    #[test]
+    fn auto_battle_wakes_a_friend_with_the_hero_that_can_soonest_and_only_one() {
+        let mut b = BattleData {
+            combatants: vec![body("h1", "Hero", 50, &["spored"]), body("h2", "Hero", 50, &[]), body("h3", "Hero", 50, &[]), body("m", "Taken", 90, &[])],
+            your_ids: ["h1", "h2", "h3"].map(String::from).to_vec(),
+            ..default()
+        };
+        b.combatants[2].gauge = 0.8;
+        answer_spores(&mut b);
+        answer_spores(&mut b);
+        let aimed: Vec<_> = b.queued.iter().map(|(h, o)| (h.as_str(), o.target.as_deref())).collect();
+        assert_eq!(aimed, [("h3", Some("h1"))]);
+        assert_eq!((taken_ally(&b, "h2"), taken_ally(&b, "h1")), (Some("h1"), None));
     }
 }
 
@@ -2040,6 +2166,10 @@ pub(crate) fn targets_for(battle: &BattleData, hero: &str, side: Side) -> Vec<(S
 
 pub(crate) fn taken_ally<'a>(battle: &'a BattleData, hero: &str) -> Option<&'a str> {
     use meld_proto::trials::{open_on, Watch, MARK_TOKEN};
+    let spored = |c: &&CombatantView| c.is_player && c.hp > 0 && c.id != hero && c.statuses.iter().any(|s| s == meld_proto::statuses::SPORED);
+    if let Some(c) = battle.combatants.iter().find(spored) {
+        return Some(c.id.as_str());
+    }
     battle.combatants.iter().find(|c| !c.is_player && c.hp > 0 && open_on(&c.statuses) == Some(Watch::Wake))?;
     let wears = |c: &&CombatantView| c.is_player && c.hp > 0 && c.id != hero && c.statuses.iter().any(|s| s == MARK_TOKEN);
     battle.combatants.iter().find(wears).map(|c| c.id.as_str())
@@ -2689,6 +2819,7 @@ pub(crate) fn menu_keyboard(
         }
         if rehearsing.is_none() {
             answer_lamps(&mut battle);
+            answer_spores(&mut battle);
             mind_manners(&mut battle);
             answer_fades(&mut battle, |slot| held_potions(&backpack, slot));
         }
@@ -3916,6 +4047,12 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
     if has(meld_proto::statuses::WOUND_UP) {
         v.push(("ail_wound_up", "Wound up"));
     }
+    if has(meld_proto::statuses::SPORED) {
+        v.push(("ail_spored", "Spores"));
+    }
+    if has(meld_proto::statuses::IN_BLOOM) {
+        v.push(("ail_in_bloom", "In bloom"));
+    }
     if has(meld_proto::statuses::HELD) {
         v.push(("ail_held", "Held"));
     }
@@ -4626,9 +4763,10 @@ mod pack_tests {
         let all = [
             "web", "marked", "distracted", "hasted", "poison", "wasting", "burn", "barrier:5", "regen:3", "evasion:20",
             "row:back", "surrounded", "braced", "steadied", "lit", "heat:1:3", "wound_up",
+            "spored", "in_bloom",
         ];
         let shown = status_effects(&all.map(str::to_string));
-        assert_eq!(shown.len(), 16, "{shown:?}");
+        assert_eq!(shown.len(), 18, "{shown:?}");
         let mut seen = Vec::new();
         for (kind, label) in shown {
             let pixels = crate::icons::pixels(kind);

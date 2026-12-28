@@ -83,6 +83,18 @@ pub const GREEDY: &str = "greedy";
 /// Worn by Termina when a Winder got away to her.
 pub const WOUND_UP: &str = "wound_up";
 
+/// Full of spores (DG-96): its turns are lost until somebody strikes it.
+pub const SPORED: &str = "spored";
+
+/// `regrow:<tenths>`: a Triplet that fell, and how much of its HP it has grown back.
+pub const REGROW_TOKEN: &str = "regrow:";
+
+/// `pod:<tenths>`: a Sower's pod, and how near it is to hatching.
+pub const POD_TOKEN: &str = "pod:";
+
+/// Worn by Nestiph while something raised on her floor is still up.
+pub const IN_BLOOM: &str = "in_bloom";
+
 /// Whether `name` is an affliction — and therefore whether it needs curing rather than
 /// waiting out. Unknown conditions are treated as BOONS, because the failure mode matters:
 /// a new boon mistaken for an affliction becomes permanent and breaks every fight, while a

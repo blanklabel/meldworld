@@ -25,6 +25,7 @@
 //! let _ = spawn;
 //! ```
 
+pub mod cradle;
 pub mod banquet;
 pub mod gathering;
 pub mod railway;
@@ -354,6 +355,8 @@ pub struct DungeonInstance {
     alive: Option<gathering::Gathering>,
     /// Termina's floor, where there is one.
     railway: Option<railway::Railway>,
+    /// Nestiph's floor, where there is one.
+    cradle: Option<cradle::Cradle>,
     /// Slake's floor, where there is one.
     banquet: Option<banquet::Banquet>,
     /// What a pack has left of its HP, where the floor itself has hurt it.
@@ -434,6 +437,7 @@ impl DungeonInstance {
             crack_open: false,
             alive: gathering::Gathering::of(&def),
             railway: railway::Railway::of(&def),
+            cradle: cradle::Cradle::of(&def),
             banquet: banquet::Banquet::of(&def),
             hurt: HashMap::new(),
             ticked: 0,
@@ -525,6 +529,9 @@ impl DungeonInstance {
         self.fallen.remove(id);
         self.active.remove(id);
         self.hurt.remove(id);
+        if let Some(c) = &mut self.cradle {
+            c.stood_up(id);
+        }
         // Or beating it again straight away would read as a repeated press.
         self.activation_order.retain(|other| other != id);
         let Some(&b) = self.packs.get(id) else { return };
@@ -1143,6 +1150,7 @@ impl DungeonInstance {
                 Some(k) if k.is_barrier() => self.open.contains(id),
                 // Its authored cell is ordinary floor once it has been pushed off.
                 Some(ObjectKind::Skin { .. }) => self.skin_parted(floor, x, y),
+                Some(ObjectKind::Dark) => self.dark_parted(floor, x, y),
                 _ => true,
             },
         }
@@ -1290,7 +1298,7 @@ impl DungeonInstance {
     /// ids that newly opened (for the driver to broadcast). No-op for non-emitters
     /// or an already-active id.
     pub fn activate(&mut self, id: &str) -> Vec<Id> {
-        let is_emitter = self.def.objects.get(id).is_some_and(|k| k.activates_on_reach() && !k.is_railway() && !k.is_banquet());
+        let is_emitter = self.def.objects.get(id).is_some_and(|k| k.activates_on_reach() && !k.is_railway() && !k.is_growth() && !k.is_banquet());
         if !is_emitter {
             return Vec::new();
         }
@@ -1380,7 +1388,11 @@ impl DungeonInstance {
             c.referenced(&mut named);
             named.iter().any(|(other, _)| other == id)
         });
-        let floor = self.def.placements.iter().find(|p| p.id == id).map(|p| self.def.last_level(p.floor));
+        let at = self.def.placements.iter().find(|p| p.id == id).map(|p| p.floor);
+        if let Some(c) = self.cradle.as_mut().filter(|c| pack && at == Some(c.floor)) {
+            c.beaten(id);
+        }
+        let floor = at.map(|f| self.def.last_level(f));
         let cleared = floor.is_some_and(|f| self.def.floor_goals(f).clear);
         let once = self.banquet.as_ref().is_some_and(|b| b.is_under_the_table(id));
         if self.def.delve && pack && !waited_on && !cleared && !once {
@@ -1445,6 +1457,11 @@ impl DungeonInstance {
                 ((mix(self.seed, id, DRAW_OF_RIGGING) >> 11) as f64 / (1u64 << 53) as f64) < chance(kind)
             })
             .collect()
+    }
+
+    /// Every pack in the dungeon that walks, beaten or not.
+    pub fn packs(&self) -> impl Iterator<Item = (&Id, &PackBody)> {
+        self.packs.iter()
     }
 
     /// The body of delve pack `id`, if it is one.
@@ -1690,6 +1707,7 @@ impl DungeonInstance {
             .and_then(|id| self.def.objects.get(id).map(|k| (id, k)))
             .is_some_and(|(id, k)| {
                 (k.is_barrier() && !self.open.contains(id)) || (matches!(k, ObjectKind::Skin { .. }) && !self.skin_parted(floor, x, y))
+                    || (*k == ObjectKind::Dark && !self.dark_parted(floor, x, y))
             })
     }
 
@@ -1760,6 +1778,60 @@ impl DungeonInstance {
             }
         }
         out
+    }
+
+    /// Nestiph's floor of this dungeon, if it has one.
+    pub fn cradle(&self) -> Option<&cradle::Cradle> {
+        self.cradle.as_ref()
+    }
+
+    pub fn cradle_mut(&mut self) -> Option<&mut cradle::Cradle> {
+        self.cradle.as_mut()
+    }
+
+    pub fn dark_parted(&self, floor: usize, x: usize, y: usize) -> bool {
+        self.cradle.as_ref().is_some_and(|c| c.floor == floor && c.parted((x, y)))
+    }
+
+    /// One tick of what grows on Nestiph's floor. It opens the root and raises the pack itself;
+    /// the rest is for the driver. No pack `frozen` in a fight is breathed on.
+    pub fn step_cradle(&mut self, now: u64, cfg: &cradle::Seasons, free: &HashSet<String>, frozen: &HashSet<Id>) -> Vec<cradle::Mishap> {
+        let Some(c) = &mut self.cradle else { return Vec::new() };
+        let people: Vec<gathering::Near<'_>> = self
+            .occupants
+            .iter()
+            .filter(|(_, o)| o.floor == c.floor)
+            .map(|(p, o)| gathering::Near { player: p, pos: o.pos, free: free.contains(p) })
+            .collect();
+        let packs: Vec<(Id, Position)> = self
+            .packs
+            .iter()
+            .filter(|(id, b)| b.floor == c.floor && !self.active.contains(*id) && !frozen.contains(*id))
+            .map(|(id, b)| (id.clone(), b.pos))
+            .collect();
+        let out = c.step(now, cfg, &people, &packs);
+        for m in &out {
+            match m {
+                cradle::Mishap::Withered(heart) => {
+                    self.switch_on(heart);
+                }
+                cradle::Mishap::LaidDown(_, pack) => self.raise(pack),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Stand pack `id` up as it was, for nothing.
+    fn raise(&mut self, id: &str) {
+        let was = self.returns(id);
+        self.stand_up(id);
+        if let Some(b) = self.packs.get_mut(id) {
+            b.returns = was;
+        }
+        if let Some(c) = &mut self.cradle {
+            c.raised(id);
+        }
     }
 
     /// Whether pack `id` is a chair or a guest, who stay where they were put.

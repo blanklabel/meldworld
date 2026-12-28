@@ -65,6 +65,7 @@ pub struct Balance {
     pub forms: Forms,
     pub gathering: Gathering,
     pub railway: Railway,
+    pub cradle: Cradle,
     pub banquet: Banquet,
 }
 
@@ -117,6 +118,30 @@ pub struct Railway {
     pub boiler_burst: f64,
     pub boiler_burst_kin: f64,
     pub cogwright_wound: f64,
+}
+
+/// Nestiph's floor, and what fights on it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Cradle {
+    pub cap_rest_ticks: u64,
+    pub cap_swell_ticks: u64,
+    pub cap_open_ticks: u64,
+    pub cap_reach: f64,
+    pub bed_ticks: u64,
+    pub softbed_heals: f64,
+    pub glow_ticks: u64,
+    pub glow_reach: f64,
+    pub triplet_grows_ticks: u64,
+    pub triplet_grows_to: f64,
+    pub spores_turns: u32,
+    pub spores_wake: f64,
+    pub sower_every_turns: u32,
+    pub sower_most: usize,
+    pub pod_hatches_ticks: u64,
+    pub pod_hp: f64,
+    pub grub_hp: f64,
+    pub grub_atk: f64,
+    pub pods_fed_mult: f64,
 }
 
 /// Slake's floor, and what fights on it.

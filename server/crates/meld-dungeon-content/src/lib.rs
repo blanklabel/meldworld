@@ -387,14 +387,16 @@ mod delve_tests {
         None
     }
 
-    /// `d` with what a floor's own puzzle opens standing open: the content check proves both.
+    /// `d` with what a floor's own puzzle opens standing open, and the dark drawn back: the
+    /// content check proves them all.
     fn worked(d: &DungeonDef) -> DungeonDef {
         let mut d = d.clone();
-        let opens = |id: &str| matches!(d.objects.get(id), Some(ObjectKind::Buffer | ObjectKind::SignalBox | ObjectKind::Table | ObjectKind::Seating));
+        let opens = |id: &str| matches!(d.objects.get(id), Some(ObjectKind::Buffer | ObjectKind::SignalBox | ObjectKind::Heart | ObjectKind::Table | ObjectKind::Seating));
         let gone: HashSet<String> = d
             .objects
             .iter()
             .filter(|(_, k)| k.is_barrier() && matches!(k.condition(), Some(Condition::Ref(id)) if opens(id)))
+            .chain(d.objects.iter().filter(|(_, k)| **k == ObjectKind::Dark))
             .map(|(id, _)| id.clone())
             .collect();
         for c in d.grids.iter_mut().flat_map(|g| g.cells.iter_mut()).filter(|c| c.object.as_ref().is_some_and(|id| gone.contains(id))) {

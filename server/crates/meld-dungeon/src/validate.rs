@@ -30,6 +30,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     traps(d, &mut errs);
     skins(d, &mut errs);
     rails(d, &mut errs);
+    growths(d, &mut errs);
     banquets(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
@@ -429,6 +430,95 @@ fn rails(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
     }
 }
 
+/// Cells round a way in or a boss that no cap breathes on.
+const CAPS_CLEAR: usize = 3;
+
+/// A root has a heart and beds to feed it, and a dark growth has a light to carry to it and
+/// something behind it. That the way on needs neither a softbed nor the dark is `solvable`'s.
+fn growths(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for (floor, g) in d.grids.iter().enumerate() {
+        let on = |want: ObjectKind| d.placements.iter().filter(move |p| p.floor == floor && d.objects.get(&p.id) == Some(&want));
+        let mut bad = |reason: String| errs.push(DungeonError::BadTable { id: format!("growth on floor {floor}"), reason });
+        let (hearts, beds) = (on(ObjectKind::Heart).count(), on(ObjectKind::Bed).count());
+        if hearts > 1 || (hearts == 1) != (beds >= 2) {
+            bad("a heart and two or more beds come together".into());
+        }
+        let near = |p: &Placement| on(ObjectKind::Cap).any(|c| c.x.abs_diff(p.x).max(c.y.abs_diff(p.y)) <= CAPS_CLEAR);
+        let arrivals = d.entrances.iter().chain(&d.exits).filter(|p| p.floor == floor);
+        let kept = d.placements.iter().filter(|p| p.floor == floor && matches!(d.objects.get(&p.id), Some(ObjectKind::Boss { .. } | ObjectKind::Stair)));
+        if let Some(p) = arrivals.chain(kept).find(|p| near(p)) {
+            bad(format!("a cap breathes too near {:?}", p.id));
+        }
+        let (dark, glows) = (on(ObjectKind::Dark).count(), on(ObjectKind::Glow).count());
+        if (dark > 0) != (glows > 0) {
+            bad("a dark growth and a glowing cap come together".into());
+        }
+        let Some(glow) = on(ObjectKind::Glow).next() else { continue };
+        let shut: HashSet<(usize, usize)> = on(ObjectKind::Dark).map(|p| (p.x, p.y)).collect();
+        let lit = reach(g, (glow.x, glow.y), &shut);
+        let behind = |p: &&Placement| !lit.contains(&(p.x, p.y));
+        let chest = |p: &&Placement| matches!(d.objects.get(&p.id), Some(ObjectKind::Chest { .. }));
+        if !d.placements.iter().filter(|p| p.floor == floor).filter(chest).any(|p| behind(&p)) {
+            bad("a dark growth with no chest behind it".into());
+        }
+    }
+}
+
+/// The fewest cells walked from cutting a first bed on `floor` to cutting the last of them.
+pub fn bed_round(d: &DungeonDef, floor: usize) -> Option<usize> {
+    let g = d.grids.get(floor)?;
+    let at = |want: ObjectKind| d.placements.iter().filter(move |p| p.floor == floor && d.objects.get(&p.id) == Some(&want)).map(|p| (p.x, p.y));
+    let beds: Vec<(usize, usize)> = at(ObjectKind::Bed).collect();
+    let shut = walls_of(d, floor);
+    let far: Vec<_> = beds.iter().map(|b| steps_round(g, *b, &shut)).collect();
+    fn walk(at: usize, left: &[usize], leg: &dyn Fn(usize, usize) -> Option<usize>) -> Option<usize> {
+        if left.is_empty() {
+            return Some(0);
+        }
+        left.iter()
+            .filter_map(|&n| {
+                let rest: Vec<usize> = left.iter().copied().filter(|m| *m != n).collect();
+                Some(leg(at, n)? + walk(n, &rest, leg)?)
+            })
+            .min()
+    }
+    let leg = |a: usize, b: usize| far[a].get(&beds[b]).copied();
+    (0..beds.len()).filter_map(|i| walk(i, &(0..beds.len()).filter(|n| *n != i).collect::<Vec<_>>(), &leg)).min()
+}
+
+/// The cells walked from the nearest glowing cap on `floor` to its dark growth.
+pub fn glow_walk(d: &DungeonDef, floor: usize) -> Option<usize> {
+    let g = d.grids.get(floor)?;
+    let at = |want: ObjectKind| d.placements.iter().filter(move |p| p.floor == floor && d.objects.get(&p.id) == Some(&want)).map(|p| (p.x, p.y));
+    let shut = walls_of(d, floor);
+    let edge = |far: &std::collections::HashMap<(usize, usize), usize>| {
+        at(ObjectKind::Dark).flat_map(|(x, y)| [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))]).filter_map(|c| far.get(&c).copied()).min()
+    };
+    at(ObjectKind::Glow).filter_map(|c| edge(&steps_round(g, c, &shut))).min()
+}
+
+/// What nobody walks over on the way: shut barriers, the dark, and softbeds.
+fn walls_of(d: &DungeonDef, floor: usize) -> HashSet<(usize, usize)> {
+    let wall = |k: &ObjectKind| k.is_barrier() || matches!(k, ObjectKind::Dark | ObjectKind::Softbed);
+    d.placements.iter().filter(|p| p.floor == floor && d.objects.get(&p.id).is_some_and(wall)).map(|p| (p.x, p.y)).collect()
+}
+
+/// Steps from `from` to every floor cell, square by square, without entering `blocked`.
+fn steps_round(g: &Grid, from: (usize, usize), blocked: &HashSet<(usize, usize)>) -> std::collections::HashMap<(usize, usize), usize> {
+    let mut far = std::collections::HashMap::from([(from, 0)]);
+    let mut queue = VecDeque::from([from]);
+    while let Some((x, y)) = queue.pop_front() {
+        let n = far[&(x, y)] + 1;
+        for c in [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))] {
+            if c.0 < g.width && c.1 < g.height && g.at(c.0, c.1).tile == Tile::Floor && !blocked.contains(&c) && !far.contains_key(&c) {
+                far.insert(c, n);
+                queue.push_back(c);
+            }
+        }
+    }
+    far
+}
+
 /// Slake's floor (DG-97): a table with a pack under it for every chest but the first, and
 /// somewhere to leave something; as many dishes as seats; and floor to walk on beside every
 /// carpet, clear of the boss and the ways in.
@@ -562,6 +652,7 @@ fn references(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
                         | ObjectKind::Timer { .. }
                         | ObjectKind::Buffer
                         | ObjectKind::SignalBox
+                        | ObjectKind::Heart
                         | ObjectKind::Table
                         | ObjectKind::Seating
                 ),
@@ -814,7 +905,7 @@ fn solvable(d: &DungeonDef) -> Result<(), DungeonError> {
             }
         }
         for (id, kind) in &d.objects {
-            let goes = matches!(kind, ObjectKind::Buffer | ObjectKind::SignalBox | ObjectKind::Seating) && !active.contains(id);
+            let goes = matches!(kind, ObjectKind::Buffer | ObjectKind::SignalBox | ObjectKind::Heart | ObjectKind::Seating) && !active.contains(id);
             if goes && d.worked_by(id).iter().all(|w| active.contains(w)) {
                 active.insert(id.clone());
                 changed = true;
@@ -989,7 +1080,7 @@ fn walkable(d: &DungeonDef, (f, x, y): Node, open: &HashSet<Id>) -> bool {
             // guessing generously would certify a route nobody can walk. So the gate
             // proves the dungeon solvable with nothing moved, and a block can only add
             // options on top of that. See `ObjectKind::Block`.
-            Some(ObjectKind::Block | ObjectKind::Lump { .. } | ObjectKind::Skin { plum: true }) => false,
+            Some(ObjectKind::Block | ObjectKind::Lump { .. } | ObjectKind::Skin { plum: true } | ObjectKind::Dark | ObjectKind::Softbed) => false,
             _ => true, // levers/plates/keys/traps/bosses/chests/stairs are walkable
         },
     }

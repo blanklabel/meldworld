@@ -404,6 +404,7 @@ enum KindTag {
     Points,
     Buffer,
     SignalBox,
+    Heart,
     Table,
     Platter,
     Seating,
@@ -700,6 +701,11 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
             "live" => (KindTag::Living, ObjectKind::Live),
             "signal" => (KindTag::Living, ObjectKind::Signal),
             "den" => (KindTag::Living, ObjectKind::Den),
+            "cap" => (KindTag::Living, ObjectKind::Cap),
+            "softbed" => (KindTag::Living, ObjectKind::Softbed),
+            "bed" => (KindTag::Living, ObjectKind::Bed),
+            "dark" => (KindTag::Living, ObjectKind::Dark),
+            "glow" => (KindTag::Living, ObjectKind::Glow),
             "runner" => (KindTag::Living, ObjectKind::Runner),
             "censer" => (KindTag::Living, ObjectKind::Censer),
             "dish" => (KindTag::Living, ObjectKind::Dish),
@@ -709,7 +715,7 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
                 let on = toks.get(2).ok_or_else(|| bad("a `*` gate needs what opens it"))?;
                 (KindTag::Living, ObjectKind::Gate { when: Condition::Ref(on.to_string()) })
             }
-            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, runner, censer, dish and seat can be `*`")),
+            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, cap, softbed, bed, dark, glow, runner, censer, dish and seat can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,
@@ -737,6 +743,7 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
         "points" => (KindTag::Points, need_id()?, None, true),
         "buffer" => (KindTag::Buffer, need_id()?, None, true),
         "signal_box" => (KindTag::SignalBox, need_id()?, None, true),
+        "heart" => (KindTag::Heart, need_id()?, None, true),
         "table" => (KindTag::Table, need_id()?, None, true),
         "platter" => (KindTag::Platter, need_id()?, None, true),
         "seating" => (KindTag::Seating, need_id()?, None, true),
@@ -798,6 +805,7 @@ fn register_object(objects: &mut BTreeMap<Id, ObjectKind>, e: &LegendEntry) -> R
         KindTag::Points => insert_once(objects, &e.id, ObjectKind::Points),
         KindTag::Buffer => insert_once(objects, &e.id, ObjectKind::Buffer),
         KindTag::SignalBox => insert_once(objects, &e.id, ObjectKind::SignalBox),
+        KindTag::Heart => insert_once(objects, &e.id, ObjectKind::Heart),
         KindTag::Table => insert_once(objects, &e.id, ObjectKind::Table),
         KindTag::Platter => insert_once(objects, &e.id, ObjectKind::Platter),
         KindTag::Seating => insert_once(objects, &e.id, ObjectKind::Seating),
