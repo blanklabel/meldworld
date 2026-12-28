@@ -16,6 +16,9 @@ hurts, each one after it hurts more, and a party that never works it out usually
 **Auto-battle must not answer one** (`DG-56`). If a party that only swings, uses its kit and heals
 usually gets through a move, the move is too simple. A test plays the client's own auto-battle
 against every row of the registry with every kind of party ([Auto-battle](#auto-battle)).
+Since bosses strike through their moves (DG-116) a party on auto-battle now and then heals or falls in
+a way that happens to answer one, so the test allows it one in five and no more. A party that learns a
+boss's moves late wins 78% as often as one that knows them, where it was over 80%.
 
 Before this, ten of the eleven bosses asked nothing of the player beyond curing dread.
 
