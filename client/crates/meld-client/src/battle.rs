@@ -1349,6 +1349,7 @@ pub(crate) fn drive_battle_facing(
         let stance = match battle.view(&ba.id) {
             // A bent copy of each of his pictures reaches the screen a frame late, and he has dozens.
             Some(c) if crate::allfather::is_him(c) => Stance::Stand,
+            Some(c) if growing_back(&battle, c) => Stance::Stand,
             Some(c) if c.hp <= 0 || is_fading(c) => Stance::Slump,
             _ if hitfx.last_hurt(&ba.id) < feel.recoil_ttl => Stance::Flinch,
             _ => Stance::Stand,
@@ -1444,6 +1445,13 @@ pub(crate) fn animate_battle_actors(
         } else {
             LinearRgba::BLACK
         };
+        if battle.view(&s.id).is_some_and(|c| growing_back(&battle, c)) {
+            let beat = 0.5 + 0.5 * ((time.elapsed_secs() * 4.0).sin() * 8.0).round() / 8.0;
+            let g = 0.10 + 0.35 * beat;
+            set_sprite_colors(&mut mats, &s.mat, Color::srgb(0.72, 1.0, 0.62), LinearRgba::rgb(g * 0.55, g, g * 0.35));
+            (tf.translation.x, tf.translation.z) = (0.0, 0.0);
+            continue;
+        }
         // KO: gray the sprite, drop any hit motion — reads as "downed".
         if battle.view(&s.id).map(|c| c.hp <= 0).unwrap_or(false) {
             let c = s.base.to_srgba();
@@ -1616,6 +1624,12 @@ pub(crate) fn growing_back(battle: &BattleData, c: &CombatantView) -> bool {
     c.hp <= 0 && !c.is_player && (coming || of(c)) && battle.combatants.iter().any(|o| of(o) && o.hp > 0)
 }
 
+/// How much of itself a body that is down has grown back.
+pub(crate) fn grown_back(battle: &BattleData, c: &CombatantView) -> Option<f32> {
+    let up = || tenths(&c.statuses, meld_proto::statuses::REGROW_TOKEN).unwrap_or(0) as f32 / 10.0;
+    growing_back(battle, c).then(up)
+}
+
 /// The size a body that grows is drawn at: a Triplet on its way back up, or a pod on its way open.
 fn grown_to(battle: &BattleData, c: &CombatantView) -> Option<f32> {
     if let Some(t) = tenths(&c.statuses, meld_proto::statuses::POD_TOKEN) {
@@ -1624,8 +1638,7 @@ fn grown_to(battle: &BattleData, c: &CombatantView) -> Option<f32> {
     if !c.name.eq_ignore_ascii_case(TRIPLET) {
         return None;
     }
-    let up = tenths(&c.statuses, meld_proto::statuses::REGROW_TOKEN).unwrap_or(0) as f32;
-    Some(if growing_back(battle, c) { 0.22 + 0.05 * up } else { 1.0 })
+    Some(grown_back(battle, c).map_or(1.0, |up| 0.4 + 0.6 * up))
 }
 
 /// Auto-battle's answer to spores: whoever can strike soonest wakes a friend who has them.
@@ -1697,8 +1710,8 @@ mod garden_tests {
         let mut b = BattleData { combatants: vec![body("a", "Triplet", 0, &["regrow:4"]), body("b", "Triplet", 50, &[]), body("c", "Bog Ooze", 0, &[])], ..default() };
         assert!(growing_back(&b, &b.combatants[0]) && !growing_back(&b, &b.combatants[1]) && !growing_back(&b, &b.combatants[2]));
         let small = grown_to(&b, &b.combatants[0]).unwrap();
-        assert!(small < 0.5 && grown_to(&b, &b.combatants[1]) == Some(1.0));
-        b.combatants[0].statuses = vec!["regrow:9".into()];
+        assert!(small < 0.7 && grown_to(&b, &b.combatants[1]) == Some(1.0));
+        b.combatants[0].statuses = vec!["regrow:8".into()];
         assert!(grown_to(&b, &b.combatants[0]).unwrap() > small);
         b.combatants[1].hp = 0;
         assert!(!growing_back(&b, &b.combatants[0]));

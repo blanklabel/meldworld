@@ -71,7 +71,7 @@ pub const WOUND_UP: &str = "wound_up";
 /// Full of spores (DG-96): its turns are lost until somebody strikes it.
 pub const SPORED: &str = "spored";
 
-/// `regrow:<tenths>`: a Triplet that fell, and how far it is from getting up.
+/// `regrow:<tenths>`: a Triplet that fell, and how much of its HP it has grown back.
 pub const REGROW_TOKEN: &str = "regrow:";
 
 /// `pod:<tenths>`: a Sower's pod, and how near it is to hatching.

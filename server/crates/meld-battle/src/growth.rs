@@ -265,8 +265,8 @@ impl Battle {
             if f.spored > 0 {
                 want.push(SPORED.to_string());
             }
-            if let Some((at, of)) = f.regrows.and_then(|r| r.up_at) {
-                want.push(format!("{REGROW_TOKEN}{}", share(at, of)));
+            if let Some((to, (at, of))) = f.regrows.and_then(|r| Some((r.to, r.up_at?))) {
+                want.push(format!("{REGROW_TOKEN}{}", (share(at, of) as f64 * to).round()));
             }
             if let Some(h) = f.hatches {
                 want.push(format!("{POD_TOKEN}{}", share(h.at, h.of)));
