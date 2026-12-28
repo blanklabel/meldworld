@@ -906,6 +906,9 @@ gear_ramp_start_mult = 0.15
 # not to brew — and holds the trophy line behind the depth it was authored for.
 # [TUNABLE]
 potion_drop_chance = 0.18
+# DG-118: on a delve floor that lists `supplies`, how often a won fight that dropped no potion
+# gives one of them instead. [TUNABLE]
+supply_drop_chance = 0.5
 # Of the gear a REWARD-SPIKE encounter drops (elite / gatekeeper / undead rite /
 # chest — anything carrying a `loot_mult`), the fraction that is PERMANENT (blue):
 # it survives death and wears down instead of burning. Ordinary creatures never drop
@@ -1920,13 +1923,13 @@ delve_falling_secs = 30
 delve_flee_below = 0.6
 delve_flee_speed = 3.0
 # DG-57, DG-110: a pack that was running a party down when another caught it keeps coming and
-# joins that fight from a side of its own: `delve_pile_in_packs` a fight, each only once no
-# more than `delve_pile_in_max_foes` creatures would be standing (one more for each player past
-# the first). It hits for `delve_pile_in_attack_percent` of its attack. The point is that
-# pulling one pack at a time is the way to play. A survive floor's waves do the same or wait
-# their turn. [TUNABLE]
-delve_pile_in_packs = 2
-delve_pile_in_max_foes = 8
+# joins that fight from a side of its own: `delve_pile_in_packs` a fight, so the party can have
+# one on every side (DG-119), each only once no more than `delve_pile_in_max_foes` creatures
+# would be standing (one more for each player past the first). It hits for
+# `delve_pile_in_attack_percent` of its attack. The point is that pulling one pack at a time is
+# the way to play. A survive floor's waves do the same or wait their turn. [TUNABLE]
+delve_pile_in_packs = 3
+delve_pile_in_max_foes = 12
 delve_pile_in_attack_percent = 100
 delve_waves_pile_in = false
 # A floor is big, and a snapshot that carried all of it was 80-160 KB, ten times a second,

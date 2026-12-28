@@ -39,10 +39,20 @@ const FIGHTING: &[(&str, &str, &str)] = &[
     ("order_item", "Item", "Drink or throw something from that hero's own pouch. You can pour a potion into somebody else."),
     ("order_defend", "Defend", "The next blow on you lands for half, and your next turn comes sooner."),
     ("order_flee", "Flee", "Get everyone out. It can fail, and you drop some of what you carry."),
-    ("ui_party", "Front and back", "In the back row, blades and fists do half as much to you and you do half as much with yours. Spells ignore rows. With enemies on two sides, the back row has no cover and those behind hit harder."),
+    ("ui_party", "Front and back", "In the back row, blades and fists do half as much to you and you do half as much with yours. Spells ignore rows."),
+    ("ail_held", "Surrounded", "Creatures that are chasing you join the fight you are in, each pack from a side of its own, up to four at once. While two or more are round you the back row has no cover, and those behind you hit half as hard again. Finish one pack at a time."),
     ("ail_steadied", "Weak and strong", "Hit something with what it is weak to and it stops in its tracks for a moment. Hit it with what it shrugs off and it speeds up."),
     ("order_skill", "Good blows", "A crit throws its target back along the turn bar. Five turns in a row that crit or find a weakness, and that hero goes again at once."),
     ("waking_salt", "Dying", "A hero at zero is not dead yet. They go on falling, and healing that lifts them back above zero saves them. After that, only something that raises the dead will."),
+];
+
+/// What opens the way on from a delve's floor.
+const GOALS: &[(&str, &str, &str)] = &[
+    ("ui_crown", "Beat the boss", "Find the floor's boss and beat it. Nothing else opens the way on."),
+    ("ui_party", "Reach a level", "One hero has to reach the level it names. Beaten creatures come back after a while, but pay less each time."),
+    ("ui_skull", "Clear the floor", "Beat every pack on the floor. The number still standing is under the map."),
+    ("ui_clock", "Hold out", "Stay alive until the clock runs out, and the way on opens."),
+    ("ui_stairs", "Get out in time", "The way on is open, but the floor is coming down. Reach it before the clock does."),
 ];
 
 /// A condition: the names it goes by, what it is called, its picture, and what it does.
@@ -150,10 +160,12 @@ fn under(name: &str, mut rows: Vec<CounterRow>) -> Vec<CounterRow> {
 
 fn fighting() -> Vec<CounterRow> {
     let how = FIGHTING.iter().map(|(art, name, says)| page_row(name, item(art), vec![says.to_string()]));
+    let goals = GOALS.iter().map(|(art, name, says)| page_row(name, item(art), vec![says.to_string()]));
     let rooms = meld_proto::rooms::ROOMS
         .iter()
         .map(|r| page_row(r.name, item(room_mark(r.key)), vec![r.warning.to_string()]));
     let mut rows = under("In a fight", how.collect());
+    rows.extend(under("Floor goals", goals.collect()));
     rows.extend(under("Trapped rooms", rooms.collect()));
     rows
 }

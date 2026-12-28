@@ -198,6 +198,7 @@ The same rule for heroes and creatures.
 2. It pays for that: the back row's own physical blows do `back_row_attack_mult` of their damage, unless the weapon reaches. **[TUNABLE]**
 3. **Whoever is surrounded has no cover** (DG-62). The back row takes physical blows in full and nobody steps in front of it. It still pays for standing back.
    - **Heroes** are surrounded while creatures of two packs that came in separately are both standing.
+     Up to four packs can be round them (DG-119), one on each side: left, right, ahead, and behind, on the camera's side.
    - **Creatures** are surrounded while heroes of two parties are both standing.
 4. It ends as soon as one side is clear, and cover comes back.
 5. **Enemies at the party's back hit harder** (DG-108). A surrounded party faces the earliest pack still standing. Anything a creature of another pack does to a hero does `behind_damage_mult` of its damage. **[TUNABLE]** When the pack they face is down they turn to the next one, and its blows are ordinary again. Heroes get nothing for standing behind a creature.

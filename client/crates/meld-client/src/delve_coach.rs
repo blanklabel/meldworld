@@ -13,7 +13,7 @@ use super::*;
 use crate::goal_hud::{salves_held, who_drinks};
 use crate::tutorial::COACHING_Z;
 use meld_client::net::HeroLine;
-use meld_proto::realtime::world::StairAsk;
+use meld_proto::realtime::world::{FloorGoal, StairAsk};
 
 /// Under the goal line, which stands at `goal_hud::GOAL_TOP`.
 const CAPTION_TOP: f32 = 88.0;
@@ -43,6 +43,8 @@ pub(crate) enum Lesson {
     Exit,
     Stair,
     Goal,
+    /// The goal that asks for a level, which wants a way to go about it as well.
+    GoalLevel,
     Walk,
     /// The explainer over the first fight, and the cards after the first trip home, the
     /// first defeat and the last stand. Never captions, so `Sight` never offers them.
@@ -54,10 +56,11 @@ pub(crate) enum Lesson {
     Windup,
     Ambush,
     Surprise,
+    Surrounded,
 }
 
 impl Lesson {
-    const ALL: [Lesson; 20] = [
+    const ALL: [Lesson; 22] = [
         Lesson::Heal,
         Lesson::Wound,
         Lesson::Boss,
@@ -70,6 +73,7 @@ impl Lesson {
         Lesson::Exit,
         Lesson::Stair,
         Lesson::Goal,
+        Lesson::GoalLevel,
         Lesson::Walk,
         Lesson::Fight,
         Lesson::Homecoming,
@@ -78,6 +82,7 @@ impl Lesson {
         Lesson::Windup,
         Lesson::Ambush,
         Lesson::Surprise,
+        Lesson::Surrounded,
     ];
 
     /// Its name on the account (`onboarding::LESSONS`).
@@ -95,6 +100,7 @@ impl Lesson {
             Lesson::Exit => "exit",
             Lesson::Stair => "stair",
             Lesson::Goal => "goal",
+            Lesson::GoalLevel => "goal_level",
             Lesson::Walk => "walk",
             Lesson::Fight => "fight",
             Lesson::Homecoming => "homecoming",
@@ -103,6 +109,7 @@ impl Lesson {
             Lesson::Windup => "windup",
             Lesson::Ambush => "ambush",
             Lesson::Surprise => "surprise",
+            Lesson::Surrounded => "surrounded",
         }
     }
 
@@ -118,6 +125,7 @@ impl Lesson {
                 | Lesson::Exit
                 | Lesson::Stair
                 | Lesson::Goal
+                | Lesson::GoalLevel
         )
     }
 }
@@ -193,7 +201,8 @@ pub(crate) struct Sight {
     trap: bool,
     stair: bool,
     exit: bool,
-    way_on_shut: bool,
+    /// What the floor still wants before its way on opens.
+    goal: Option<FloorGoal>,
 }
 
 impl Sight {
@@ -210,10 +219,11 @@ impl Sight {
             Lesson::Gather => self.node,
             Lesson::Exit => self.exit,
             Lesson::Stair => self.stair,
-            Lesson::Goal => self.way_on_shut,
+            Lesson::Goal => self.goal.is_some(),
+            Lesson::GoalLevel => self.goal.as_ref().is_some_and(|g| g.reach_level.is_some()),
             Lesson::Walk => true,
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => false,
-            Lesson::Windup | Lesson::Ambush | Lesson::Surprise => false,
+            Lesson::Windup | Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded => false,
         }
     }
 
@@ -268,11 +278,33 @@ impl Sight {
             Lesson::Stair => "The stairs down. Each floor is harder than the last, so step on \
                               only when you are healed. You will be asked first."
                 .into(),
-            Lesson::Goal => "This floor's way on is shut. Under the map, top right, is what opens it."
-                .into(),
+            Lesson::Goal => format!(
+                "Most floors have a goal, and the way on stays shut until it is met. {} You'll find \
+                 it under the map, top right, with what is left to do.",
+                self.goal.as_ref().map(what_it_wants).unwrap_or_default()
+            ),
+            Lesson::GoalLevel => {
+                let level = self.goal.as_ref().and_then(|g| g.reach_level).unwrap_or_default();
+                format!(
+                    "This floor's goal is a level: its way on opens once ONE of your heroes is level \
+                     {level}. Fighting is how you get there. Beaten creatures come back after a while, \
+                     but they pay less each time, so look for new ones first."
+                )
+            }
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => String::new(),
-            Lesson::Windup | Lesson::Ambush | Lesson::Surprise => String::new(),
+            Lesson::Windup | Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded => String::new(),
         }
+    }
+}
+
+/// What a floor's goal asks for, in a sentence.
+fn what_it_wants(g: &FloorGoal) -> String {
+    match g {
+        FloorGoal { boss_beaten: Some(false), .. } => "Here it is a boss: find it and beat it.".into(),
+        FloorGoal { reach_level: Some(level), .. } => format!("Here it is a level: get one hero to level {level}."),
+        FloorGoal { packs_left: Some(_), .. } => "Here it is to beat every pack on the floor.".into(),
+        FloorGoal { survive_ms: Some(_), .. } => "Here it is to stay alive until the clock runs out.".into(),
+        _ => String::new(),
     }
 }
 
@@ -373,7 +405,7 @@ pub(crate) fn coach_the_delve(
                 .map(|h| h.name.clone()),
             upgrade: crate::goal_hud::unworn_upgrade(&roster.heroes, &found.gear, &vault.gear),
             wasting: dungeon.floor + 1 == meld_proto::delves::FIRST_WASTING_FLOOR,
-            way_on_shut: goal.is_some_and(|g| !g.way_on_open),
+            goal: goal.filter(|g| !g.way_on_open).cloned(),
             ..default()
         };
         look_around(&world, me, &mut sight);
@@ -789,6 +821,28 @@ mod tests {
         assert!(!BattleIntroStep::Attack.can_be_shown(&battle), "nobody is being asked for an order");
         battle.active = Some("h1".into());
         assert!(BattleIntroStep::Attack.can_be_shown(&battle));
+    }
+
+    #[test]
+    fn a_floors_goal_is_explained_by_what_it_asks_for() {
+        let shut = |g: FloorGoal| Sight { goal: Some(g), ..default() };
+        let boss = shut(FloorGoal { boss_beaten: Some(false), ..default() });
+        let level = shut(FloorGoal { reach_level: Some(10), ..default() });
+        for (sight, says) in [
+            (&boss, "a boss"),
+            (&level, "level 10"),
+            (&shut(FloorGoal { packs_left: Some(3), ..default() }), "every pack"),
+            (&shut(FloorGoal { survive_ms: Some(1), ..default() }), "stay alive"),
+        ] {
+            assert!(sight.applies(Lesson::Goal) && sight.say(Lesson::Goal).contains(says), "{says}");
+        }
+        let mut coach = DelveCoach::recalling(&["walk".into()]);
+        assert_eq!(coach.next(&boss, 0.1), Some(Lesson::Goal));
+        coach.learn(Lesson::Goal);
+        assert_eq!(coach.next(&boss, 0.1), None);
+        assert_eq!(coach.next(&level, 0.1), Some(Lesson::GoalLevel), "how to go about it is its own lesson");
+        assert!(level.say(Lesson::GoalLevel).contains("level 10"));
+        assert_eq!(coach.next(&Sight::default(), 0.1), None, "a floor with nothing to do says nothing");
     }
 
     #[test]
