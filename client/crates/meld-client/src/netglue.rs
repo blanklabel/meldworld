@@ -137,6 +137,7 @@ pub(crate) fn pump_net(
             ResMut<WorldListData>,
             ResMut<crate::world_fx::WorldFx>,
             (ResMut<crate::sound::Ears>, ResMut<crate::sfx::Sfx>),
+            ResMut<crate::library::BestiaryData>,
         ),
     ),
     mut roster: ResMut<PartyRoster>,
@@ -144,7 +145,7 @@ pub(crate) fn pump_net(
     state: Res<State<Screen>>,
     mut next: ResMut<NextState<Screen>>,
 ) {
-    let (world_path, world_frame, terrain, report, perks, hero_names, loadouts, run_gear, world_web, dungeon_scene, vanguard, shop, notice, clock, craft, (explored, station, heat, pops, hunts, bounties, tell, battle_fx, opening_card, descent, sky, world_list, world_fx, (ears, sfx))) = &mut world_res;
+    let (world_path, world_frame, terrain, report, perks, hero_names, loadouts, run_gear, world_web, dungeon_scene, vanguard, shop, notice, clock, craft, (explored, station, heat, pops, hunts, bounties, tell, battle_fx, opening_card, descent, sky, world_list, world_fx, (ears, sfx), bestiary)) = &mut world_res;
     net.0.poll();
     while let Some(msg) = net.0.try_recv() {
         crate::sound::heard(&msg, &battle, craft, clock.elapsed_secs_f64(), ears, sfx);
@@ -561,6 +562,7 @@ pub(crate) fn pump_net(
                 if !spectating && !walked_in {
                     opening_card.raise(&opening);
                 }
+                battle.opening = opening;
                 reset_menu(&mut menu);
                 let over_results = crate::overlays::a_new_fight_begins(report, &mut announce.levelup);
                 if *state.get() != Screen::Battle || over_results {
@@ -1067,6 +1069,10 @@ pub(crate) fn pump_net(
                 net.0.fetch_recipes();
             }
             ServerMsg::WorldList { worlds } => world_list.worlds = worlds,
+            ServerMsg::Bestiary(beasts) => {
+                bestiary.beasts = beasts;
+                bestiary.loaded = true;
+            }
             ServerMsg::DelveBoards(boards) => {
                 if boards.world_mode_open {
                     net.0.fetch_vanguard();

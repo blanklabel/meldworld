@@ -1490,6 +1490,12 @@ its keys and a district past the end of them would silently have none.
 The walk-up prompt is `name - purpose  [E] <verb>` (`district_prompt`), and every counter carries
 a `subtitle` under its title.
 
+**The Crystal Tower is where a player looks things up** (`DG-105`,
+[`library.rs`](client/crates/meld-client/src/library.rs)): fighting, conditions, supplies, materials,
+classes, and a bestiary of what the account has killed (`DG-106`, `GET /v1/bestiary`). Its pages read
+the registries, so a new item is there with no more work; a new condition needs a row in `CONDITIONS`,
+and a test fails until it has one. Never list, count or hint at a creature that has not been killed.
+
 **The three-column convention.** ⚠️ **IT FIXES THE HORIZONTAL AXIS AND, UNTIL `PT-7`, LEFT
 THE VERTICAL ONE FREE — WHICH IS THE SAME BUG.** A cascade screen centres its columns row,
 and the row is as tall as its tallest column, so a detail column describing whatever is

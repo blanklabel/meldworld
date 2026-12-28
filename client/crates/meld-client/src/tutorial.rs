@@ -102,6 +102,7 @@ pub(crate) fn render_town_tour(
             || city.board_open
             || city.hunts_open
             || city.guild_open
+            || city.library_open
             || session.entered)
     {
         return;

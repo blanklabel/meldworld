@@ -191,7 +191,7 @@ pub(crate) fn drink_a_salve(
             SalveRoot,
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(274.0),
+                left: Val::Px(crate::chat::BESIDE_THE_BUTTON),
                 bottom: Val::Px(14.0),
                 ..default()
             },

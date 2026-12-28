@@ -106,6 +106,8 @@ enum WorldEffect {
         player_id: String,
         fact: HuntFact,
     },
+    /// DG-106: what a won fight killed, for the player's bestiary.
+    Slain { player_id: String, creatures: Vec<String> },
     /// AD-6: a delve floor was finished, for the delve boards.
     DelveFloor {
         player_id: String,
@@ -183,6 +185,11 @@ enum HuntFact {
     FloorCleared { mark: DelveMark, escape: bool },
     /// Home from a delve, `mark.depth` the deepest floor finished.
     DelveExtracted(DelveMark),
+}
+
+/// The name the bestiary keeps a body under: a boss's own, not the creature it is built on.
+fn bestiary_key(m: &meld_world::MonsterSpawn) -> String {
+    if m.boss_kind.is_empty() { m.monster_kind.clone() } else { m.boss_kind.clone() }
 }
 
 /// How far down which delve, and how long into the run, in world ticks.
@@ -284,6 +291,8 @@ enum DbWrite {
     /// The session already decided this is worth writing, so the DB call is a store
     /// rather than a second ruling.
     HuntProgress(String, String, i32, i32),
+    /// DG-106: (player, each creature or boss killed and how many).
+    Slain(String, Vec<(String, i32)>),
     /// SOC-6: renown a player has earned for the guild they are in.
     Renown(String, i64),
     /// A bounty's mark was felled: (player, bounty id). The reward is still taken at the
@@ -509,6 +518,13 @@ async fn run_db_writer(
                 if let Ok(uid) = Uuid::parse_str(&pid) {
                     if let Err(e) = db.credit_hunt(uid, &key, delta, target).await {
                         tracing::error!("hunt credit failed for {pid}: {e}");
+                    }
+                }
+            }
+            DbWrite::Slain(pid, kills) => {
+                if let Ok(uid) = Uuid::parse_str(&pid) {
+                    if let Err(e) = db.record_kills(uid, &kills).await {
+                        tracing::error!("bestiary write failed for {pid}: {e}");
                     }
                 }
             }
@@ -2133,6 +2149,8 @@ struct DungeonBattle {
     /// What a hunt counts when this fight is won, `(monster_kind, encounter_class)` per
     /// body, for the same reason.
     felled: Vec<(String, String)>,
+    /// The same bodies by the name the bestiary keeps them under.
+    slain: Vec<String>,
     /// Which boss it is against, if beating that one is kept (`meld_proto::bosses::leaves_a_keepsake`).
     major: Option<&'static str>,
     grows: Option<CoopGrowth>,
@@ -7279,6 +7297,7 @@ impl WorldActor {
         }
         if let Some(db) = slot.dungeon.as_mut() {
             db.felled.extend(spawns.iter().skip(met).map(|m| (m.monster_kind.clone(), m.encounter_class.clone())));
+            db.slain.extend(spawns.iter().skip(met).map(bestiary_key));
             if let Some(CoopGrowth { by: GrowBy::Bodies { met, .. }, .. }) = db.grows.as_mut() {
                 *met = spawns.len();
             }
@@ -7320,6 +7339,7 @@ impl WorldActor {
         if let Some(db) = slot.dungeon.as_mut() {
             db.cleared.push(id.to_string());
             db.felled.extend(spawns.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())));
+            db.slain.extend(spawns.iter().map(bestiary_key));
             db.pay = match (db.pay, pay) {
                 (Some(a), Some(b)) => Some(a.and(b)),
                 (a, b) => a.or(b),
@@ -7586,6 +7606,7 @@ impl WorldActor {
                     if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
                 }),
                 felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
+                slain: enemies.iter().map(bestiary_key).collect(),
                 major: boss_kind.and_then(meld_proto::bosses::leaves_a_keepsake),
                 grows,
             }),
@@ -8838,6 +8859,15 @@ impl GameState {
                 WorldEffect::SmithJob(job) => self.open_heat(*job),
                 WorldEffect::SendHome(bank) => self.sent_home.push(*bank),
                 WorldEffect::Hunt { player_id, fact } => self.credit_feat(&player_id, &fact),
+                WorldEffect::Slain { player_id, creatures } => {
+                    let mut kills: std::collections::BTreeMap<String, i32> = Default::default();
+                    for c in creatures {
+                        *kills.entry(c).or_default() += 1;
+                    }
+                    if !kills.is_empty() {
+                        let _ = self.db_writes.send(DbWrite::Slain(player_id, kills.into_iter().collect()));
+                    }
+                }
                 WorldEffect::DelveFloor { player_id, delve, posting, last_floor } => {
                     let _ = self.db_writes.send(DbWrite::DelveFloor(player_id, delve, posting, last_floor));
                 }
@@ -16673,6 +16703,7 @@ impl WorldActor {
                 // AD-4 reads the same carcasses: what a hunt counts is the creature's
                 // OWN kind and class, taken before the encounter leaves the arena.
                 let mut felled: Vec<(String, String)> = Vec::new();
+                let mut slain: Vec<String> = Vec::new();
                 for id in &monster_ids {
                     match inst.arena.monster_by_id(id).map(|m| m.encounter_class.as_str()) {
                         Some("elite") | Some("gatekeeper") => felled_champion = true,
@@ -16681,6 +16712,7 @@ impl WorldActor {
                     }
                     if let Some(m) = inst.arena.monster_by_id(id) {
                         felled.push((m.monster_kind.clone(), m.encounter_class.clone()));
+                        slain.push(bestiary_key(m));
                         // AD-4: a felled MARK finishes its contract, and it finishes it
                         // for its owner only — whoever else was swinging, the contract has
                         // one name on it.
@@ -16695,6 +16727,7 @@ impl WorldActor {
                 }
                 if let Some(d) = inst.battles[bidx].dungeon.as_ref() {
                     felled.extend(d.felled.iter().cloned());
+                    slain.extend(d.slain.iter().cloned());
                 }
                 for r in inst.run.runs.iter().filter(|r| bp.contains(&r.party_id)) {
                     if dungeon_boss.is_some() {
@@ -16703,6 +16736,7 @@ impl WorldActor {
                             fact: HuntFact::DungeonCleared,
                         });
                     }
+                    effects.push(WorldEffect::Slain { player_id: r.player_id.clone(), creatures: slain.clone() });
                     for (creature, class) in &felled {
                         effects.push(WorldEffect::Hunt {
                             player_id: r.player_id.clone(),
@@ -23301,7 +23335,12 @@ mod delve_tests {
         hunts_for_beating_in(w, key, id)
     }
 
-    fn hunts_for_beating_in(mut w: WorldActor, key: u64, id: &str) -> Vec<HuntFact> {
+    fn hunts_for_beating_in(w: WorldActor, key: u64, id: &str) -> Vec<HuntFact> {
+        let effects = effects_of_beating(w, key, id).into_iter();
+        effects.filter_map(|e| if let WorldEffect::Hunt { fact, .. } = e { Some(fact) } else { None }).collect()
+    }
+
+    fn effects_of_beating(mut w: WorldActor, key: u64, id: &str) -> Vec<WorldEffect> {
         let (floor, x, y) = {
             let p = w.dungeons[&key].def().placements.iter().find(|p| p.id == id).expect("placed");
             (p.floor, p.x, p.y)
@@ -23312,14 +23351,32 @@ mod delve_tests {
             }
         }
         let bid = w.battles.first().unwrap_or_else(|| panic!("{id}: no fight")).battle_id.clone();
-        let (_, effects) = w.handle_battle_end(&bid, BattleOutcome::Victory);
-        effects
-            .into_iter()
-            .filter_map(|e| match e {
-                WorldEffect::Hunt { fact, .. } => Some(fact),
+        w.handle_battle_end(&bid, BattleOutcome::Victory).1
+    }
+
+    /// DG-106: the bestiary gets every body of a won fight, and a boss under its own name.
+    #[test]
+    fn a_won_fight_is_written_in_the_bestiary() {
+        let slain = |id: &str| {
+            let (w, key) = descend();
+            let effects = effects_of_beating(w, key, id);
+            let bodies = effects.iter().filter(|e| matches!(e, WorldEffect::Hunt { fact: HuntFact::Felled { .. }, .. })).count();
+            let mut told = effects.into_iter().filter_map(|e| match e {
+                WorldEffect::Slain { creatures, .. } => Some(creatures),
                 _ => None,
-            })
-            .collect()
+            });
+            let creatures = told.next().expect("nothing was written");
+            assert!(told.next().is_none(), "one player, one entry");
+            assert_eq!(creatures.len(), bodies, "{creatures:?}");
+            creatures
+        };
+        let (w, key) = descend();
+        let (x, y) = pack_on(&w, key, 0);
+        let pack = w.dungeons[&key].def().placements.iter().find(|p| (p.floor, p.x, p.y) == (0, x, y));
+        let pack = slain(&pack.expect("a pack").id);
+        assert!(!pack.is_empty() && !pack.iter().any(|c| meld_proto::bosses::is_boss(c)), "{pack:?}");
+        let boss = slain("B1");
+        assert_eq!(boss.iter().filter(|c| meld_proto::bosses::sprite_is_loadable(c)).count(), 1, "{boss:?}");
     }
 
     /// DG-24: a dungeon's monsters count toward the board's hunts by their own kind and

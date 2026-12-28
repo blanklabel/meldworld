@@ -70,6 +70,11 @@ async fn board(base: &str, http: &reqwest::Client, token: &str) -> Vec<Value> {
     v["data"].as_array().cloned().unwrap_or_default()
 }
 
+async fn bestiary(base: &str, http: &reqwest::Client, token: &str) -> Vec<Value> {
+    let v: Value = http.get(format!("{base}/v1/bestiary")).bearer_auth(token).send().await.unwrap().json().await.unwrap();
+    v["data"].as_array().cloned().unwrap_or_default()
+}
+
 /// One test rather than two: both halves want a freshly-migrated server, and two of
 /// them booting at the same instant race each other's `CREATE TABLE` (Postgres answers
 /// with a duplicate-key on `pg_type`).
@@ -78,7 +83,7 @@ async fn the_board_posts_refuses_what_nobody_earned_and_counts_a_real_kill() {
     let addr = start_server().await;
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
-    let (token, ticket, _player_id) = fresh_player(&base, &http).await;
+    let (token, ticket, player_id) = fresh_player(&base, &http).await;
 
     let rows = board(&base, &http, &token).await;
     assert_eq!(
@@ -131,6 +136,9 @@ async fn the_board_posts_refuses_what_nobody_earned_and_counts_a_real_kill() {
         .await
         .unwrap();
     assert_eq!(res.status(), 404);
+
+    assert_eq!(bestiary(&base, &http, &token).await, Vec::<Value>::new());
+    assert_eq!(http.get(format!("{base}/v1/bestiary")).send().await.unwrap().status(), 401);
 
     // The board is the caller's own: reading it needs a session.
     let res = http.get(format!("{base}/v1/hunts")).send().await.unwrap();
@@ -311,6 +319,25 @@ async fn the_board_posts_refuses_what_nobody_earned_and_counts_a_real_kill() {
     let bloom = rows.iter().find(|r| r["key"] == json!("cull_the_bloom")).unwrap();
     assert_eq!(bloom["progress"], json!(1), "the felled stalker never reached the board");
     assert_eq!(bloom["claimable"], json!(false), "one of eight is not a finished hunt");
+
+    let mut book = Vec::new();
+    for _ in 0..25 {
+        book = bestiary(&base, &http, &token).await;
+        if !book.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(book.len(), 1, "{book:?}");
+    assert_eq!((&book[0]["creature"], &book[0]["killed"]), (&json!("forest_bloom_stalker"), &json!(1)));
+
+    // A second fight adds to the count: the write is an upsert, and only Postgres runs it.
+    let db_url = std::env::var("MELD_DATABASE_URL").unwrap();
+    let db = meld_db::Db::connect(&db_url, 4).await.unwrap();
+    let me = uuid::Uuid::parse_str(&player_id).unwrap();
+    db.record_kills(me, &[("forest_bloom_stalker".into(), 2), ("bog_ooze".into(), 1)]).await.unwrap();
+    let counts = db.get_bestiary(me).await.unwrap();
+    assert_eq!(counts, [("bog_ooze".to_string(), 1), ("forest_bloom_stalker".to_string(), 3)]);
 
     // A hunt the kill has nothing to do with stays where it was: the board counts the
     // creature's own kind, not "something died".

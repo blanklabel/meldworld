@@ -57,7 +57,8 @@ staffed by people.
 
 ## The Archivists
 
-The library order — wizards — housed in the **Crystal Tower**. **Stub.**
+The library order — wizards — housed in the **Crystal Tower**, where anyone may look a thing up
+and where whatever a party kills is written down. **Stub.**
 
 ## Artificing
 

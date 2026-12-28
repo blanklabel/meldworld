@@ -251,6 +251,30 @@ pub struct DelveBoardsResponse {
     pub guilds: crate::guilds::Standings,
 }
 
+/// One creature or boss the player has killed (DG-106). One they have not is never sent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BeastView {
+    pub creature: String,
+    pub killed: i32,
+    pub boss: bool,
+    /// The biomes it lives in. Empty for one that belongs to a place of its own.
+    pub lives_in: Vec<String>,
+    pub hurt_by: Vec<crate::enums::DamageType>,
+    pub shrugs_off: Vec<crate::enums::DamageType>,
+    /// What does nothing to it at all.
+    pub immune_to: Vec<crate::enums::DamageType>,
+    /// What mends it.
+    pub healed_by: Vec<crate::enums::DamageType>,
+    /// What it shouts as it winds up its heavy blow. Empty for one that has none.
+    pub winds_up: String,
+}
+
+/// `GET /v1/bestiary`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BestiaryResponse {
+    pub data: Vec<BeastView>,
+}
+
 /// One row on the Hunt Board (`GET /v1/hunts`) — roadmap AD-4.
 ///
 /// Progress and the reward are both the server's answer: the client draws the row it

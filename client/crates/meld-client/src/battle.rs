@@ -3311,7 +3311,7 @@ fn battle_intro_text(step: BattleIntroStep) -> &'static str {
         BattleIntroStep::TurnBar => {
             "The bar across the top is who acts next. Icons slide right as they charge (foes \
              above the line, your party below) and act when they reach GO. This fight waits \
-             while you read; no other one will."
+             while you read. Others won't, unless I stop them."
         }
         BattleIntroStep::Rings => {
             "The ring at each fighter's feet is its health: green is what is left, red is what \
