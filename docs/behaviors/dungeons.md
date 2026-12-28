@@ -217,7 +217,13 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 
 Measured for DG-99, which made the packs of floors five to eight hit 8% harder and those of nine and ten 11%, after a healer's revive began to work (QA-1) and the early fights got shorter (DG-93).
 
-The party matters, and is meant to, but the gap is wide: geared, Phoenix Guard, Hunter, Resonant, Psyker finished 19 of 20, Explorer, Hunter, Resonant, Phoenix Guard 10 of 20, and the one with a Shifter 1 of 20.
+**The party matters, and is meant to: there are good parties and bad ones** (DG-101). A class is lifted when it drags any party down, and a strong one is left strong. The Shifter was lifted that way (its Will grows by one and a half a level, not one) and so was the Explorer (Field Dressing heals 14%, not 12%). Field Dressing has to stay under `wasting_dot_fraction`, or a lone Explorer outlasts the boss that asks for a healer. The tables above were measured before that, with all four heroes in the front row. With the Resonant and the Psyker in the back row, runs that cleared floor 10:
+
+| Party | Ungeared before | Ungeared now | Geared before | Geared now |
+|---|---|---|---|---|
+| Phoenix Guard, Hunter, Resonant, Psyker | 22 of 33 | unchanged | not measured | unchanged |
+| Explorer, Hunter, Resonant, Phoenix Guard | 9 of 130 | 18 of 110 | 8 of 16 | 9 of 12 |
+| Explorer, Hunter, Resonant, Shifter | 2 of 50 | 7 of 80 | 0 of 9 | 10 of 24 |
 
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors, and a player leaves it with a party of four (`DG-98`):
 

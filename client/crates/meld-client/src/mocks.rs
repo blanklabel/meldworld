@@ -92,7 +92,7 @@ pub(crate) fn mock_battle_setup(
     // `MELD_BATTLE=skills` opens the page it lives on.
     for (key, effect) in [
         ("trailblaze", "1.15× damage · marked: every ally deals 120% to it for 6s"),
-        ("field_dressing", "heals 12% of the target's max HP"),
+        ("field_dressing", "heals 14% of the target's max HP"),
         ("misdirection", "1.1× damage · 50% of its turn · distracted for 6s"),
         ("stable_ground", "Barrier for 12% of each ally's max HP (decays 2 per turn)"),
     ] {
