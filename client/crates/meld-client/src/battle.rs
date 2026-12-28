@@ -4,6 +4,7 @@
 //! here is every page that is a LIST — skills, items, targets, a Psyker's manifestations.
 //! Extracted from `main.rs` during the module reorg.
 
+use meld_proto::abilities::{Tell, Told};
 use bevy::ui_widgets::Button;
 use bevy::picking::hover::Hovered;
 use bevy::ui::Pressed;
@@ -4273,9 +4274,12 @@ pub(crate) fn render_hit_fx(
 
             // Monster ability shout bubbles (spec §3/§6): a channeling
             // telegraph flashes for its whole window; an instant callout fades.
-            // A wind-up with somebody in mind is drawn on the floor (`threats`).
+            // Whatever `threats` draws on the floor needs no words, but one for the whole party
+            // keeps its shout.
+            let drawn = |who: &str| battle.view(who).is_some_and(|c| Told::read(&c.statuses).is_some_and(|t| t.tell != Tell::Jaws));
             let shown = |c: &&Callout| {
-                c.flashing && battle.windups.iter().any(|w| w.who == c.combatant_id && w.target.is_some())
+                c.flashing
+                    && battle.windups.iter().any(|w| w.who == c.combatant_id && (w.target.is_some() || drawn(&w.who)))
             };
             let mut said: Vec<Rect> = battle
                 .combatants

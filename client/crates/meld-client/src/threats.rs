@@ -1,33 +1,43 @@
-//! A creature's wind-up, drawn on the floor between it and the hero it is for (`threat.wesl`).
+//! A creature's wind-up, drawn on the floor (`threat.wesl`): a mark that shows what answers it,
+//! and a crack running to whoever it is for.
 
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
+use meld_client::net::CombatantView;
+use meld_proto::abilities::{Tell, Told};
 
 use crate::battle_fx::{BattleFx, BattleFxRoot};
 use crate::battle_rings::CombatantRing;
-use crate::turn_preview::{broken, steady};
-use crate::BattleData;
+use crate::turn_preview::{broken, burst_by_aiming};
+use crate::{BattleData, BattleMenu};
 
-/// Half the width of the fissure's quad and half the side of the jaws', as `threat.wesl` has them.
+/// Half the width of the crack's quad and half the side of a mark's, as `threat.wesl` has them.
 const HALF_WIDTH: f32 = 0.9;
-const JAW_REACH: f32 = 2.0;
+const REACH: f32 = 2.2;
 /// Clear of the health rings at both ends.
 const RING_EDGE: f32 = 0.95;
+/// Clear of the eye as well.
+const EYE_EDGE: f32 = 2.15;
 const LIFT: f32 = 0.05;
 const SHATTER_SECS: f32 = 0.55;
 const LANDING_SECS: f32 = 0.28;
+/// Plates come off this many to the second.
+const PLATES_OFF: f32 = 5.0;
 
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone, Default)]
 pub(crate) struct ThreatMat {
-    /// `(how far along, how close to breaking, seconds, seed)`.
+    /// `(how far along, how much is broken, seconds, seed)`.
     #[uniform(100)]
     pub(crate) params: Vec4,
-    /// `(kind, length, cannot be stopped, how it is ending)`.
+    /// `(0 the crack or 1 the mark, length, tell, how it is ending)`.
     #[uniform(100)]
     pub(crate) shape: Vec4,
+    /// `(plates left, plates it had, the hero guards, it is aimed at)`.
+    #[uniform(100)]
+    pub(crate) more: Vec4,
 }
 
 impl Material for ThreatMat {
@@ -70,21 +80,63 @@ impl Ending {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Piece {
+    Crack,
+    Mark,
+}
+
 #[derive(Component)]
 pub(crate) struct Threat {
     who: String,
-    target: String,
-    jaws: bool,
+    /// Who it is for. A mark round the creature itself has nobody.
+    target: Option<String>,
+    tell: Tell,
+    piece: Piece,
     ending: Ending,
 }
 
-/// Where the fissure's quad lies: its middle, which way it runs, and how long it is.
-fn run_between(from: Vec3, to: Vec3) -> (Vec3, Quat, f32) {
+fn number(tell: Tell) -> f32 {
+    match tell {
+        Tell::Jaws => 0.0,
+        Tell::Plates => 1.0,
+        Tell::Eye => 2.0,
+        Tell::Swell => 3.0,
+    }
+}
+
+fn guards(c: &CombatantView) -> bool {
+    c.statuses.iter().any(|s| s == "braced")
+}
+
+/// What is drawn for one wind-up: jaws round everybody it is for, the other marks round the
+/// creature, and a crack if it is for one hero.
+fn pieces(battle: &BattleData, who: &str, target: Option<&str>) -> Vec<(Tell, Piece, Option<String>)> {
+    let Some(told) = battle.view(who).and_then(|c| Told::read(&c.statuses)) else { return Vec::new() };
+    let up = |id: &&str| battle.view(id).is_some_and(|c| c.hp > 0);
+    let target = target.filter(up).map(str::to_string);
+    let mut out = Vec::new();
+    if target.is_some() {
+        out.push((told.tell, Piece::Crack, target.clone()));
+    }
+    match (told.tell, target) {
+        (Tell::Jaws, Some(t)) => out.push((Tell::Jaws, Piece::Mark, Some(t))),
+        (Tell::Jaws, None) => {
+            let heroes = battle.combatants.iter().filter(|c| c.is_player && c.hp > 0);
+            out.extend(heroes.map(|c| (Tell::Jaws, Piece::Mark, Some(c.id.clone()))));
+        }
+        (tell, _) => out.push((tell, Piece::Mark, None)),
+    }
+    out
+}
+
+/// Where the crack's quad lies: its middle, which way it runs, and how long it is.
+fn run_between(from: Vec3, to: Vec3, clear: f32) -> (Vec3, Quat, f32) {
     let flat = Vec3::new(to.x - from.x, 0.0, to.z - from.z);
     let way = flat.normalize_or(Vec3::Z);
-    let (a, b) = (from + way * RING_EDGE, to - way * RING_EDGE);
+    let (a, b) = (from + way * clear, to - way * RING_EDGE);
     let turn = Quat::from_rotation_y((-way.z).atan2(way.x)) * Quat::from_rotation_x(-FRAC_PI_2);
-    ((a + b) * 0.5, turn, (flat.length() - RING_EDGE * 2.0).max(0.4))
+    ((a + b) * 0.5, turn, (flat.length() - clear - RING_EDGE).max(0.4))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -92,6 +144,7 @@ pub(crate) fn drive_threats(
     mut commands: Commands,
     time: Res<Time>,
     battle: Res<BattleData>,
+    menu: Res<BattleMenu>,
     mut fx: ResMut<BattleFx>,
     mut mats: ResMut<Assets<ThreatMat>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -100,21 +153,23 @@ pub(crate) fn drive_threats(
     mut threats: Query<(Entity, &mut Threat, &mut Transform, &MeshMaterial3d<ThreatMat>)>,
 ) {
     let standing = |id: &str| battle.view(id).is_some_and(|c| c.hp > 0);
-    let up = battle.windups.iter().filter_map(|w| Some((w, w.target.as_ref().filter(|t| standing(t))?)));
-    for (w, target) in up {
-        if threats.iter().any(|(_, t, ..)| t.who == w.who && t.target == *target && t.ending == Ending::Not) {
-            continue;
-        }
-        let quad = quad.get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0)));
-        let seed = w.who.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into())) % 97;
-        for jaws in [false, true] {
+    for w in &battle.windups {
+        for (tell, piece, target) in pieces(&battle, &w.who, w.target.as_deref()) {
+            let same = |t: &Threat| t.who == w.who && t.target == target && t.piece == piece && t.tell == tell;
+            if threats.iter().any(|(_, t, ..)| same(t) && t.ending == Ending::Not) {
+                continue;
+            }
+            let quad = quad.get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0)));
+            let seed = w.who.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into())) % 97;
+            let plates = battle.view(&w.who).and_then(|c| Told::read(&c.statuses)).map_or(0.0, |t| t.of.into());
             let mat = mats.add(ThreatMat {
                 params: Vec4::new(0.0, 0.0, 0.0, seed as f32 / 97.0),
-                shape: Vec4::new(f32::from(jaws), 1.0, 0.0, 0.0),
+                shape: Vec4::new(f32::from(piece == Piece::Mark), 1.0, number(tell), 0.0),
+                more: Vec4::new(plates, plates, 0.0, 0.0),
             });
             commands.spawn((
                 BattleFxRoot,
-                Threat { who: w.who.clone(), target: target.clone(), jaws, ending: Ending::Not },
+                Threat { who: w.who.clone(), target, tell, piece, ending: Ending::Not },
                 Mesh3d(quad.clone()),
                 MeshMaterial3d(mat),
                 (bevy::light::NotShadowCaster, crate::hd2d::NoShadowEver),
@@ -125,21 +180,25 @@ pub(crate) fn drive_threats(
     let at = |id: &str| rings.iter().find(|(r, _)| r.id == id).map(|(_, tf)| tf.translation());
     for (e, mut threat, mut tf, mat) in &mut threats {
         let w = battle.windups.iter().find(|w| w.who == threat.who);
-        let turned = w.is_some_and(|w| w.target.as_ref() != Some(&threat.target));
-        if threat.ending == Ending::Not && (turned || !standing(&threat.target)) {
+        let hero = threat.target.clone();
+        // Jaws for everybody stay put while the wind-up names nobody.
+        let turned = hero.is_some() && w.is_some_and(|w| w.target.is_some() && w.target != hero);
+        if threat.ending == Ending::Not && (turned || hero.as_deref().is_some_and(|h| !standing(h))) {
             commands.entity(e).despawn();
             continue;
         }
+        let guarded = threat.tell == Tell::Jaws && hero.as_deref().and_then(|h| battle.view(h)).is_some_and(guards);
         if threat.ending == Ending::Not && w.is_none() {
-            let felled = battle.view(&threat.who).is_none_or(|c| c.hp <= 0);
+            let felled = !standing(&threat.who);
             let stopped = felled || battle.stopped.contains(&threat.who);
-            threat.ending = if stopped { Ending::Shattered(0.0) } else { Ending::Landed(0.0) };
-            if stopped {
+            let bitten = guarded && threat.piece == Piece::Mark;
+            threat.ending = if stopped || bitten { Ending::Shattered(0.0) } else { Ending::Landed(0.0) };
+            if felled || (stopped && threat.tell != Tell::Swell) {
                 fx.shake = fx.shake.max(0.45);
             }
         }
         threat.ending = threat.ending.older(time.delta_secs());
-        let (Some(from), Some(to)) = (at(&threat.who), at(&threat.target)) else {
+        let (Some(from), Some(to)) = (at(&threat.who), at(hero.as_deref().unwrap_or(&threat.who))) else {
             commands.entity(e).despawn();
             continue;
         };
@@ -147,11 +206,11 @@ pub(crate) fn drive_threats(
             commands.entity(e).despawn();
             continue;
         }
-        let (middle, turn, len) = run_between(from, to);
-        *tf = if threat.jaws {
+        let (middle, turn, len) = run_between(from, to, if threat.tell == Tell::Eye { EYE_EDGE } else { RING_EDGE });
+        *tf = if threat.piece == Piece::Mark {
             Transform::from_xyz(to.x, to.y + LIFT, to.z)
                 .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-                .with_scale(Vec3::new(JAW_REACH * 2.0, JAW_REACH * 2.0, 1.0))
+                .with_scale(Vec3::new(REACH * 2.0, REACH * 2.0, 1.0))
         } else {
             Transform::from_translation(middle + Vec3::Y * LIFT)
                 .with_rotation(turn)
@@ -166,7 +225,11 @@ pub(crate) fn drive_threats(
             }
             if let Some(c) = battle.view(&threat.who).filter(|_| threat.ending == Ending::Not) {
                 m.params.y = broken(c).unwrap_or(0.0);
-                m.shape.z = f32::from(steady(c));
+                if let Some(told) = Told::read(&c.statuses) {
+                    m.more.x = (m.more.x - PLATES_OFF * time.delta_secs()).max(told.left.into());
+                }
+                m.more.z = f32::from(guarded);
+                m.more.w = f32::from(burst_by_aiming(&battle, &menu, &threat.who));
             }
         }
     }
@@ -179,7 +242,7 @@ mod tests {
     #[test]
     fn it_runs_from_the_creature_to_the_hero_and_lies_flat() {
         let (from, to) = (Vec3::new(-2.0, 0.1, -5.0), Vec3::new(3.0, 0.1, 4.0));
-        let (middle, turn, len) = run_between(from, to);
+        let (middle, turn, len) = run_between(from, to, RING_EDGE);
         let tip = middle + turn * Vec3::X * len * 0.5;
         assert!((tip.distance(to) - RING_EDGE).abs() < 1e-3, "{tip}");
         assert!((turn * Vec3::Z).distance(Vec3::Y) < 1e-3, "it faces up");
@@ -189,7 +252,41 @@ mod tests {
     fn the_shader_has_the_same_sizes() {
         let src = include_str!("../assets/shaders/threat.wesl");
         assert!(src.contains(&format!("HALF_WIDTH: f32 = {HALF_WIDTH:?};")));
-        assert!(src.contains(&format!("JAW_REACH: f32 = {JAW_REACH:?};")));
+        for (name, tell) in ["JAWS", "PLATES", "EYE", "SWELL"].into_iter().zip(Tell::ALL) {
+            assert!(src.contains(&format!("const {name}: f32 = {:?};", number(tell))), "{name}");
+        }
+        assert!(src.contains(&format!("REACH: f32 = {REACH:?};")));
+    }
+
+    fn fight(tell: &str) -> BattleData {
+        let body = |id: &str, hp, statuses: &[&str]| CombatantView {
+            id: id.into(),
+            name: id.into(),
+            hp,
+            max_hp: 10,
+            gauge: 0.0,
+            is_player: id.starts_with('h'),
+            player_id: None,
+            level: 1,
+            statuses: statuses.iter().map(|s| s.to_string()).collect(),
+        };
+        BattleData {
+            combatants: vec![body("h1", 10, &[]), body("h2", 0, &[]), body("h3", 10, &[]), body("m", 10, &[tell])],
+            ..default()
+        }
+    }
+
+    #[test]
+    fn jaws_are_round_whoever_has_to_guard_and_every_other_mark_is_round_the_creature() {
+        let one = pieces(&fight("tell:jaws"), "m", Some("h1"));
+        assert_eq!(one, [(Tell::Jaws, Piece::Crack, Some("h1".into())), (Tell::Jaws, Piece::Mark, Some("h1".into()))]);
+        let all = pieces(&fight("tell:jaws"), "m", None);
+        assert_eq!(all.iter().map(|(_, _, t)| t.as_deref()).collect::<Vec<_>>(), [Some("h1"), Some("h3")], "the standing");
+        for (token, tell) in [("tell:plates:3:4", Tell::Plates), ("tell:eye", Tell::Eye), ("tell:swell", Tell::Swell)] {
+            assert_eq!(pieces(&fight(token), "m", None), [(tell, Piece::Mark, None)]);
+            assert_eq!(pieces(&fight(token), "m", Some("h1")).len(), 2, "and a crack to the hero it is for");
+        }
+        assert!(pieces(&fight("winding:0"), "m", None).is_empty(), "nothing answers it");
     }
 
     #[test]

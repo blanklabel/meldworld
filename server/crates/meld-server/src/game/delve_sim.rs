@@ -9,6 +9,7 @@
 //! delve_sim::plan -- --ignored --nocapture` plays every cell of a plan and writes one line
 //! a run.
 
+use meld_proto::abilities::{Tell, Told};
 use super::*;
 use meld_dungeon_content::DungeonDef;
 use meld_dungeon_run::cell_center;
@@ -88,8 +89,8 @@ struct Player {
     /// Whether support rows (a party Barrier, a haste) are used in the big fights.
     buffs: bool,
     moves: Moves,
-    /// Whether it plays the turn bar: a wind-up it can stop, or a creature about to act, comes
-    /// before the weakest foe, and whoever a wind-up it cannot stop is for guards (DG-67).
+    /// Whether it plays the turn bar: a creature about to act comes before the weakest foe, and
+    /// each wind-up gets the answer it asks for (DG-67, DG-123).
     bar: bool,
     /// Ticks spent reading a boss's line before the next order, when it is going to be answered.
     reads: u64,
@@ -769,7 +770,7 @@ impl<'a> Sim<'a> {
                 braces: self.player.bar
                     && foes.iter().any(|f| {
                         f.hp > 0
-                            && wound_up(f) == Some(false)
+                            && wound_up(f) == Some(Tell::Jaws)
                             && self.wound_up_for.get(&f.combatant_id) == Some(&mine[slot].combatant_id)
                     }),
             };
@@ -1561,7 +1562,7 @@ struct Hero<'a> {
     machines: bool,
     garden: bool,
     serves: bool,
-    /// Something it cannot stop is wound up to hit it.
+    /// Jaws are closing on it.
     braces: bool,
     heeds: bool,
 }
@@ -1580,7 +1581,8 @@ impl Hero<'_> {
         let held = foe.statuses.iter().any(|s| s == "cut_off" || s.starts_with("boss:"));
         match wound_up(foe) {
             _ if self.cut_off_from.is_infinite() => 0,
-            Some(true) => 0,
+            Some(Tell::Plates | Tell::Eye) => 0,
+            Some(Tell::Swell) => 9,
             None if !held && (self.cut_off_from..1.0).contains(&foe.gauge) => 1,
             _ => 2,
         }
@@ -1632,6 +1634,25 @@ impl Hero<'_> {
             return self.blow(foes.iter().filter(up).min_by_key(|f| f.hp).map(|f| f.combatant_id.clone()));
         }
         order
+    }
+
+    /// Strikes nothing that is swollen: somebody else instead, or whoever is hurt is seen to.
+    fn hands_off(&self, order: Orders, worst: &Combatant, foes: &[Combatant]) -> Orders {
+        let swollen = |f: &Combatant| f.hp > 0 && wound_up(f) == Some(Tell::Swell);
+        if self.cut_off_from.is_infinite() || !foes.iter().any(swollen) {
+            return order;
+        }
+        let key = order.1.as_deref().map(|k| k.rsplit(':').next().unwrap_or(k));
+        let wide = key.is_some_and(|k| skills::target_of(k) == Target::AllEnemies);
+        let at_it = order.3.as_ref().is_some_and(|t| foes.iter().any(|f| f.combatant_id == *t && swollen(f)));
+        if !wide && !at_it {
+            return order;
+        }
+        match foes.iter().filter(|f| f.hp > 0 && !swollen(f)).min_by_key(|f| (self.sooner(f), f.hp)) {
+            Some(f) => self.kit_of(&f.combatant_id, &[Target::Enemy]),
+            None if worst.hp * 10 < worst.max_hp * 9 => self.mend(worst, false).unwrap_or_else(|| self.blow(None)),
+            None => self.blow(None),
+        }
     }
 
     fn drink(&self, kinds: &[&str], on: &Combatant) -> Option<Orders> {
@@ -1716,10 +1737,9 @@ impl Hero<'_> {
     }
 }
 
-/// Whether it is winding something up, and if so whether that can still be stopped.
-fn wound_up(c: &Combatant) -> Option<bool> {
-    let wears = |t: &str| c.statuses.iter().any(|s| s.starts_with(t));
-    wears("winding:").then(|| !wears("gauge_guard"))
+/// What it is winding up asks for.
+fn wound_up(c: &Combatant) -> Option<Tell> {
+    Told::read(&c.statuses).map(|t| t.tell)
 }
 
 fn wearing(of: &[Combatant], token: &str) -> Option<String> {
@@ -1903,6 +1923,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
             }
         });
     let order = if h.heeds { h.not_again(order, mine, foes) } else { order };
+    let order = h.hands_off(order, worst, foes);
     let at_a_foe = match &order {
         (BattleActionKind::Attack, ..) | (BattleActionKind::Skill, None, ..) => true,
         (_, Some(k), ..) => {

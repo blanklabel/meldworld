@@ -9,7 +9,7 @@
 
 use meld_proto::abilities::{
     AbilityEffect, AbilityEffectKind, AbilityTarget, Condition, MonsterAbility, ScalingBase,
-    StealTargetKind,
+    StealTargetKind, Tell,
 };
 use Condition::{Extremis, Injured};
 use meld_proto::enums::{DamageType, TargetProfile};
@@ -96,6 +96,7 @@ fn ability(
         when,
         min_level,
         form: None,
+        tell: None,
         effects,
     }
 }
@@ -105,6 +106,7 @@ fn only_as(form: Form, a: MonsterAbility) -> MonsterAbility {
 }
 
 use meld_proto::abilities::Form;
+use Tell::{Eye, Jaws, Plates, Swell};
 use AbilityTarget::{AllEnemies, MonsterGroup, SelfCast, SingleEnemy};
 // No glob import: `DamageType::None` would shadow `Option::None`.
 use DamageType::{
@@ -148,58 +150,61 @@ pub fn creature_abilities(kind: &str) -> Vec<MonsterAbility> {
 }
 
 /// The one heavy blow every ordinary creature knows from level 1, always wound up so a party
-/// can stop it or brace for it from its first fight. Last in the pool and no rarer than the
+/// can answer it from its first fight. How is its [`Tell`]: mouths and coils are guarded
+/// against, stone and hide take a lot of hitting, whoever takes aim is put off by a crit, and
+/// what is swollen or live is best not touched. Last in the pool and no rarer than the
 /// opener, so a creature's rarest ability, which is its rebuke, stays what its own kit says.
 /// Its size is measured (`delve_sim`): a party that plays the bar beats as many packs as before
 /// there were wind-ups, or more, and one that ignores it beats fewer.
 pub fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
-    let (key, callout, ty) = match kind {
-        "forest_bloom_stalker" => ("briar_pounce", "Briar Pounce!", Slash),
-        "thornback_boar" => ("thorn_charge", "Thorn Charge!", Pierce),
-        "sporeling" => ("spore_swell", "Spore Swell!", Poison),
-        "verdant_ooze" => ("engulf", "Engulf!", Poison),
-        "slimeling" => ("big_bounce", "Big Bounce!", Blunt),
-        "learner" => ("long_look", "Long Look!", Mind),
-        "shepherd" => ("sit_on_it", "Sit On It!", Blunt),
-        "grey_echo" => ("same_again", "Same Again!", Shadow),
-        "late_one" => ("long_ago", "Long Ago!", Blunt),
-        "undone" => ("never_was", "Never Was!", Ethereal),
-        "signalman" => ("lamp_strike", "Clear the line!", Lightning),
-        "boiler" => ("steam_jet", "Steam Jet!", Fire),
-        "triplet" => ("three_as_one", "All Together!", Blunt),
-        "taken" => ("breathe_out", "Breathe In!", Poison),
-        "sower" => ("root_lash", "Root Lash!", Blunt),
-        "dune_wyrm" => ("breach", "Breach!", Earth),
-        "sand_shade" => ("long_shadow", "Long Shadow!", Shadow),
-        "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt),
-        "cinder_imp" => ("fire_pitch", "Fire Pitch!", Fire),
-        "magma_golem" => ("slag_hammer", "Slag Hammer!", Blunt),
-        "ember_wisp" => ("kindle", "Kindle!", Fire),
-        "frost_lurker" => ("icicle_drop", "Icicle Drop!", Ice),
-        "ice_revenant" => ("frozen_verdict", "Frozen Verdict!", Ice),
-        "glacier_maw" => ("deep_bite", "Deep Bite!", Blunt),
-        "bog_serpent" => ("coil_and_strike", "Coil and Strike!", Pierce),
-        "myconid" => ("uproot", "Uproot!", Blunt),
-        "bog_stinger" => ("dive_sting", "Dive Sting!", Pierce),
-        "bog_ooze" => ("swallow", "Swallow!", Poison),
-        "frog_tribesman" => ("leaping_club", "Leaping Club!", Blunt),
-        "amber_stag" => ("antler_rush", "Antler Rush!", Pierce),
-        "tinder_wolf" => ("ember_lunge", "Ember Lunge!", Fire),
-        "leaf_rook" => ("razor_dive", "Razor Dive!", Slash),
-        "cog_sentry" => ("piston_slam", "Piston Slam!", Blunt),
-        "rail_hound" => ("rail_charge", "Rail Charge!", Pierce),
-        "arc_phantom" => ("arc_surge", "Arc Surge!", Lightning),
-        "rot_grub" => ("bile_burst", "Bile Burst!", Poison),
-        "bloat_carrier" => ("rupture", "Rupture!", Poison),
-        "spore_midwife" => ("birthing_scream", "Birthing Scream!", Mind),
-        "velvet_lure" => ("velvet_grasp", "Velvet Grasp!", Mind),
-        "thorn_paramour" => ("last_embrace", "Last Embrace!", Pierce),
-        "gilded_hound" => ("golden_maul", "Golden Maul!", Slash),
+    let (key, callout, ty, tell) = match kind {
+        "forest_bloom_stalker" => ("briar_pounce", "Briar Pounce!", Slash, Eye),
+        "thornback_boar" => ("thorn_charge", "Thorn Charge!", Pierce, Plates),
+        "sporeling" => ("spore_swell", "Spore Swell!", Poison, Swell),
+        "verdant_ooze" => ("engulf", "Engulf!", Poison, Jaws),
+        "slimeling" => ("big_bounce", "Big Bounce!", Blunt, Swell),
+        "learner" => ("long_look", "Long Look!", Mind, Eye),
+        "shepherd" => ("sit_on_it", "Sit On It!", Blunt, Plates),
+        "grey_echo" => ("same_again", "Same Again!", Shadow, Jaws),
+        "late_one" => ("long_ago", "Long Ago!", Blunt, Jaws),
+        "undone" => ("never_was", "Never Was!", Ethereal, Eye),
+        "signalman" => ("lamp_strike", "Clear the line!", Lightning, Jaws),
+        "boiler" => ("steam_jet", "Steam Jet!", Fire, Plates),
+        "triplet" => ("three_as_one", "All Together!", Blunt, Plates),
+        "taken" => ("breathe_out", "Breathe In!", Poison, Jaws),
+        "sower" => ("root_lash", "Root Lash!", Blunt, Plates),
+        "dune_wyrm" => ("breach", "Breach!", Earth, Jaws),
+        "sand_shade" => ("long_shadow", "Long Shadow!", Shadow, Eye),
+        "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt, Plates),
+        "cinder_imp" => ("fire_pitch", "Fire Pitch!", Fire, Swell),
+        "magma_golem" => ("slag_hammer", "Slag Hammer!", Blunt, Plates),
+        "ember_wisp" => ("kindle", "Kindle!", Fire, Swell),
+        "frost_lurker" => ("icicle_drop", "Icicle Drop!", Ice, Eye),
+        "ice_revenant" => ("frozen_verdict", "Frozen Verdict!", Ice, Plates),
+        "glacier_maw" => ("deep_bite", "Deep Bite!", Blunt, Jaws),
+        "bog_serpent" => ("coil_and_strike", "Coil and Strike!", Pierce, Jaws),
+        "myconid" => ("uproot", "Uproot!", Blunt, Plates),
+        "bog_stinger" => ("dive_sting", "Dive Sting!", Pierce, Eye),
+        "bog_ooze" => ("swallow", "Swallow!", Poison, Jaws),
+        "frog_tribesman" => ("leaping_club", "Leaping Club!", Blunt, Eye),
+        "amber_stag" => ("antler_rush", "Antler Rush!", Pierce, Plates),
+        "tinder_wolf" => ("ember_lunge", "Ember Lunge!", Fire, Jaws),
+        "leaf_rook" => ("razor_dive", "Razor Dive!", Slash, Eye),
+        "cog_sentry" => ("piston_slam", "Piston Slam!", Blunt, Plates),
+        "rail_hound" => ("rail_charge", "Rail Charge!", Pierce, Plates),
+        "arc_phantom" => ("arc_surge", "Arc Surge!", Lightning, Swell),
+        "rot_grub" => ("bile_burst", "Bile Burst!", Poison, Swell),
+        "bloat_carrier" => ("rupture", "Rupture!", Poison, Swell),
+        "spore_midwife" => ("birthing_scream", "Birthing Scream!", Mind, Eye),
+        "velvet_lure" => ("velvet_grasp", "Velvet Grasp!", Mind, Jaws),
+        "thorn_paramour" => ("last_embrace", "Last Embrace!", Pierce, Jaws),
+        "gilded_hound" => ("golden_maul", "Golden Maul!", Slash, Jaws),
         _ => return None,
     };
     // The Taken is there for its spores, so it breathes them out all the time.
     let (weight, cooldown) = if kind == "taken" { (9, 60) } else { (3, 130) };
-    Some(ability(key, callout, weight, cooldown, 30, 1, None, vec![dmg(Attack, 1.8, ty, SingleEnemy)]))
+    let blow = vec![dmg(Attack, 1.8, ty, SingleEnemy)];
+    Some(MonsterAbility { tell: Some(tell), ..ability(key, callout, weight, cooldown, 30, 1, None, blow) })
 }
 
 fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
@@ -1177,6 +1182,20 @@ mod tests {
             assert_eq!(early.len(), 1, "{kind}");
             let rarest = authored_abilities(kind).iter().map(|a| a.weight).min().unwrap_or(3);
             assert!(early[0].weight >= rarest, "{kind}'s wind-up became its rebuke");
+        }
+    }
+
+    /// A new player meets every kind of wind-up on the first delve's floors, and a deeper floor
+    /// never asks the same thing of a party all the way down.
+    #[test]
+    fn every_biome_asks_for_more_than_one_answer() {
+        for biome in ["forest", "desert", "ashfall", "tundra", "mire"] {
+            let tells: std::collections::HashSet<_> = crate::creatures_for_biome(biome)
+                .iter()
+                .map(|k| heavy_windup(k).expect("a wind-up").tell())
+                .collect();
+            let least = if biome == "forest" { 4 } else { 2 };
+            assert!(tells.len() >= least, "{biome}: {tells:?}");
         }
     }
 
