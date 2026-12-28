@@ -6,9 +6,10 @@
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-use crate::delve_build::{cap, ground, small, stuff, Shape, Tile};
+use crate::delve_build::{cap, ground, small, stuff, tile, Shape, Tile};
 use crate::delve_looks::resolve;
 use crate::delve_walls::{WallKit, Workshop};
 use crate::overworld::hash_pick;
@@ -51,6 +52,15 @@ const GREEN_DIM: Tile = cap(19);
 const VIOLET_DIM: Tile = cap(20);
 const STEEL: Tile = cap(21);
 const STEAM: Tile = cap(22);
+const VELVET: Tile = tile(0, 1, 1);
+const LINEN: Tile = tile(1, 1, 1);
+const HEAP: Tile = tile(2, 1, 1);
+const GLAZE: Tile = tile(3, 1, 1);
+const ICING: Tile = tile(4, 1, 1);
+const TONGUE: Tile = tile(5, 1, 1);
+const SILVER: Tile = tile(6, 1, 1);
+const WINE: Tile = tile(7, 1, 1);
+const CLOUD: Tile = tile(3, 2, 1);
 
 /// Traps, which lie on the floor.
 pub(crate) const TRAPS: [&str; 6] = ["pit", "dart", "snare", "rune", "acid", "thorns"];
@@ -63,6 +73,13 @@ pub(crate) const YARD: [&str; 20] = [
     "rail_ew", "rail_ns", "rail_ne", "rail_nw", "rail_se", "rail_sw", "tunnel_n", "tunnel_s", "tunnel_e", "tunnel_w",
     "points", "lamp", "live", "signal_1", "signal_2", "signal_3", "signal_4", "signal_box", "den", "wreck",
 ];
+/// What is on offer on Slake's floor (DG-97). Each may have more than two states.
+pub(crate) const FEAST: [&str; 21] = [
+    "runner_n", "runner_m", "runner_s", "runner_n_tip", "runner_m_tip", "runner_s_tip", "censer", "table", "table_w", "table_e",
+    "platter", "dish_1", "dish_2", "dish_3", "seat_1", "seat_2", "seat_3", "seating", "carried_1", "carried_2", "carried_3",
+];
+/// How high the table stands, for what is set on it.
+pub(crate) const TABLE_HIGH: f32 = 0.62;
 pub(crate) const TRAINS: [&str; 2] = ["train_engine", "train_car"];
 
 #[path = "growths.rs"]
@@ -84,7 +101,13 @@ struct Made {
     /// What turns above it, and how high.
     turning: Option<(Shape, f32)>,
     living: Vec<(Shape, Life)>,
+    /// What can be seen through.
+    mist: Vec<(Shape, Life)>,
     light: Option<(Vec3, Color, f32)>,
+}
+
+fn counts(kind: &str) -> bool {
+    YARD.contains(&kind) || FEAST.contains(&kind) || growths::is(kind)
 }
 
 /// How a part of something alive moves.
@@ -623,6 +646,300 @@ fn yard(kind: &str, state: u8, wall: Option<f32>) -> Made {
     m
 }
 
+fn roast(s: &mut Shape) {
+    s.at(Transform::from_scale(v(1.35, 1.0, 1.0)), |s| s.bulb(v(0.0, 0.01, 0.0), 0.17, 0.24, GLAZE));
+    for side in [-1.0f32, 1.0] {
+        let end = v(0.33, 0.24, side * 0.11);
+        s.tube(&[v(0.12, 0.10, side * 0.09), v(0.24, 0.15, side * 0.12), end], 0.075, 0.03, 6, GLAZE);
+        s.bulb(end - Vec3::Y * 0.03, 0.045, 0.08, LINEN);
+        s.bulb(v(-0.20, 0.0, side * 0.15), 0.07, 0.10, VINE);
+    }
+}
+
+fn fruit(s: &mut Shape) {
+    for (i, (y, r, n)) in [(0.0, 0.16, 6), (0.13, 0.09, 4), (0.26, 0.0, 1)].into_iter().enumerate() {
+        for k in 0..n {
+            s.bulb(round(k as f32 / n as f32 * TAU + i as f32 * 0.5, r, y), 0.085, 0.17, HEAP);
+        }
+    }
+    s.bulb(v(0.22, 0.0, 0.10), 0.09, 0.16, GREEN_DIM);
+    s.shard(v(0.0, 0.40, 0.0), v(0.10, 0.50, 0.04), 0.035, 4, VINE);
+}
+
+fn cake(s: &mut Shape) {
+    for (y, r, high) in [(0.0, 0.24, 0.14), (0.14, 0.17, 0.12), (0.26, 0.10, 0.11)] {
+        s.lathe_at(v(0.0, y, 0.0), &[(0.0, r, 0.8), (high, r, 1.05), (high + 0.012, r * 0.94, 1.1)], 10, ICING, 0.0, 0);
+    }
+    s.bulb(v(0.0, 0.37, 0.0), 0.05, 0.10, RED);
+}
+
+/// One of the three dishes the guests are painted with, on its plate.
+fn plated(s: &mut Shape, n: usize) {
+    s.lathe(&[(0.0, 0.15, 0.7), (0.02, 0.29, 0.95), (0.045, 0.31, 1.1)], 12, GOLD, 0.0, 0);
+    s.at(Transform::from_xyz(0.0, 0.05, 0.0), |s| match n {
+        1 => roast(s),
+        2 => fruit(s),
+        _ => cake(s),
+    });
+}
+
+fn goblet(s: &mut Shape, at: Vec3) {
+    s.lathe_at(at, &[(0.0, 0.055, 0.8), (0.015, 0.02, 0.8), (0.09, 0.02, 0.9), (0.12, 0.055, 1.0), (0.20, 0.065, 1.1)], 7, GOLD, 0.0, 0);
+    s.at(Transform::from_translation(at), |s| pool(s, 0.20, 0.054, WINE, 1.0));
+}
+
+fn candle(s: &mut Shape, at: Vec3, high: f32, lit: bool) {
+    s.lathe_at(at, &[(0.0, 0.032, 0.8), (high, 0.030, 1.05)], 6, LINEN, 0.0, 0);
+    if lit {
+        s.bulb(at + Vec3::Y * high, 0.034, 0.11, EMBER);
+    }
+}
+
+/// A square of carpet, `side` being which long edge of it this is. It ripples, and then it is
+/// plainly a tongue.
+fn carpet(m: &mut Made, side: char, tip: bool, state: u8) {
+    let (z0, z1) = (if side == 'n' { -0.42 } else { -0.5 }, if side == 's' { 0.42 } else { 0.5 });
+    let end = if tip { 0.34 } else { 0.5 };
+    let (high, face) = [(0.0, VELVET), (0.10, VELVET), (0.20, TONGUE)][usize::from(state.min(2))];
+    let mut s = Shape::default();
+    let y = |x: f32| 0.022 + high * (0.5 - 0.5 * ((x + 0.5) * 2.0 * TAU).cos());
+    let steps = if state == 0 { 2 } else { 16 };
+    for i in 0..steps {
+        let at = |k: usize| -0.5 + (end + 0.5) * k as f32 / steps as f32;
+        let (a, b) = (at(i), at(i + 1));
+        let shade = if state == 0 { 1.0 } else { 0.72 + 0.5 * ((a + b) * 0.5 * 2.0 * TAU).sin().abs() };
+        let mut strip = |z0: f32, z1: f32, up: f32, t: Tile| {
+            let p = [v(a, y(a) + up, z1), v(b, y(b) + up, z1), v(b, y(b) + up, z0), v(a, y(a) + up, z0)];
+            s.quad(p, t, [a + 0.5, z0 + 0.5, b + 0.5, z1 + 0.5], [shade; 4]);
+        };
+        strip(z0, z1, 0.0, face);
+        if state < 2 && side == 'n' {
+            strip(z0, z0 + 0.09, 0.006, GOLD);
+        }
+        if state < 2 && side == 's' {
+            strip(z1 - 0.09, z1, 0.006, GOLD);
+        }
+    }
+    if tip {
+        let r = [0.055, 0.09, 0.22][usize::from(state.min(2))];
+        s.tube(&[v(end, r, z0 + 0.02), v(end + 0.02, r, 0.0), v(end, r, z1 - 0.02)], r, r, 8, TONGUE);
+    }
+    match state {
+        0 => m.fit = s,
+        1 => m.living.push((s, Life::Breath { wide: 0.0, high: 0.75, every: 0.5 })),
+        _ => m.living.push((s, Life::Breath { wide: 0.0, high: 0.4, every: 0.22 })),
+    }
+}
+
+/// A length of the table: far more on it than anybody could eat, and less for every chest
+/// `taken` off it.
+fn table(m: &mut Made, end: &str, taken: u8, seed: u32) {
+    let r = |i: u32| crate::delve_air::roll(seed, i);
+    let s = &mut m.fit;
+    let (x, wide) = match end {
+        "w" => (0.14, 0.72),
+        "e" => (-0.14, 0.72),
+        _ => (0.0, 1.0),
+    };
+    s.cuboid(v(x, 0.0, 0.0), v(wide, TABLE_HIGH, 1.28), LINEN, [0.42, 1.0]);
+    s.slab(v(x - wide * 0.5, TABLE_HIGH + 0.006, 0.26), Vec3::X, Vec3::NEG_Z, [wide, 0.52], VELVET, [1.0; 2]);
+    for k in 0..4 {
+        let at = x - wide * 0.5 + wide * (k as f32 + 0.5) / 4.0;
+        s.at(Transform::from_xyz(at, TABLE_HIGH - 0.17, 0.645), |s| s.bulb(Vec3::ZERO, 0.03, 0.09, GOLD));
+        let (a, b) = (at - wide * 0.125, at + wide * 0.125);
+        s.quad([v(a, TABLE_HIGH - 0.07, 0.646), v(at, TABLE_HIGH - 0.14, 0.646), v(b, TABLE_HIGH - 0.07, 0.646), v(at, TABLE_HIGH, 0.646)], VELVET, [0.0, 0.0, 0.25, 0.2], [1.0; 4]);
+    }
+    let left = 1.0 - 0.24 * f32::from(taken);
+    let back = v(x, TABLE_HIGH, -0.40);
+    let heap = (0.72 + 0.30 * r(2)) * left;
+    s.lathe_at(back, &[(0.0, 0.37, 0.7), (0.40 * heap, 0.35, 0.95), (0.78 * heap, 0.22, 1.05), (heap, 0.11, 1.15)], 9, HEAP, 0.14, seed);
+    s.at(Transform::from_translation(back + v(0.0, heap - 0.05, 0.02)).with_scale(Vec3::splat(1.25)).with_rotation(Quat::from_rotation_y(r(1) * 2.0 - 1.0)), |s| match seed % 3 {
+        _ if taken > 1 => {}
+        0 => roast(s),
+        1 => cake(s),
+        _ => fruit(s),
+    });
+    if end.is_empty() {
+        for (i, x) in [-0.36f32, 0.36].into_iter().enumerate() {
+            s.bulb(v(x, TABLE_HIGH, 0.48), 0.09, 0.13, [GLAZE, HEAP, ICING][(seed as usize + i) % 3]);
+        }
+        goblet(s, v(0.12 * (r(4) * 2.0 - 1.0), TABLE_HIGH, 0.52));
+        // What there was no room for.
+        for i in 0..3 {
+            s.bulb(v(0.9 * r(10 + i) - 0.45, 0.0, 0.70 + 0.08 * r(20 + i)), 0.055, 0.10, [HEAP, GLAZE, GREEN_DIM][i as usize]);
+        }
+    } else {
+        for dx in [-0.15f32, 0.0, 0.15] {
+            candle(s, v(x + dx, TABLE_HIGH, 0.34), 0.40 - dx.abs(), true);
+        }
+        s.lathe_at(v(x, TABLE_HIGH, 0.34), &[(0.0, 0.22, 0.8), (0.04, 0.21, 1.1)], 9, GOLD, 0.0, 0);
+        // A stand of cakes, higher than anybody could reach.
+        s.lathe_at(v(x, TABLE_HIGH, -0.02), &[(0.0, 0.12, 0.7), (0.04, 0.03, 0.9), (1.02, 0.025, 1.0)], 7, GOLD, 0.0, 0);
+        for (i, (y, r)) in [(0.10, 0.31), (0.42, 0.25), (0.72, 0.19), (0.98, 0.12)].into_iter().enumerate().take(4 - usize::from(taken.min(3))) {
+            s.lathe_at(v(x, TABLE_HIGH + y, -0.02), &[(0.0, r * 0.9, 0.7), (0.03, r, 1.1)], 10, GOLD, 0.0, 0);
+            let round_it = 6 - i as u32;
+            for k in 0..round_it {
+                let at = v(x, 0.0, -0.02) + round(k as f32 / round_it as f32 * TAU, r * 0.68, TABLE_HIGH + y + 0.03);
+                s.lathe_at(at, &[(0.0, 0.065, 0.8), (0.07, 0.065, 1.0), (0.12, 0.02, 1.15)], 6, if k % 2 == 0 { ICING } else { GLAZE }, 0.0, 0);
+            }
+        }
+        m.light = Some((v(x, 1.5, 0.5), Color::srgb(1.0, 0.72, 0.38), 60_000.0));
+    }
+    if taken > 1 {
+        s.at(Transform::from_xyz(x, TABLE_HIGH + 0.008, 0.44), |s| pool(s, 0.0, 0.17, WINE, 1.0));
+        let z = 0.652;
+        s.quad([v(x - 0.03, 0.1, z), v(x + 0.06, 0.1, z), v(x + 0.11, TABLE_HIGH, z), v(x - 0.09, TABLE_HIGH, z)], WINE, [0.2, 0.0, 0.5, 0.6], [1.0; 4]);
+    }
+    // Something is under the cloth, until it has all been brought out.
+    if taken < 3 && end.is_empty() && seed.is_multiple_of(2) {
+        s.quad([v(-0.17, 0.0, 0.65), v(0.17, 0.0, 0.65), v(0.08, 0.24, 0.65), v(-0.08, 0.24, 0.65)], DARK, [0.0, 0.0, 0.4, 0.3], [0.0; 4]);
+        let mut eyes = Shape::default();
+        for dx in [-0.045f32, 0.045] {
+            eyes.quad([v(dx - 0.022, 0.10, 0.656), v(dx + 0.022, 0.10, 0.656), v(dx + 0.022, 0.14, 0.656), v(dx - 0.022, 0.14, 0.656)], AMBER, [0.0, 0.0, 0.1, 0.1], [1.0; 4]);
+        }
+        m.living.push((eyes, Life::Flicker { every: 1.7, odd: true }));
+    }
+}
+
+/// What a dish is brought under.
+fn cover(s: &mut Shape) {
+    s.lathe(&[(0.0, 0.45, 0.75), (0.16, 0.42, 0.95), (0.30, 0.28, 1.1), (0.38, 0.05, 1.15)], 14, SILVER, 0.0, 0);
+    s.lathe(&[(0.0, 0.47, 0.8), (0.04, 0.47, 1.0)], 14, GOLD, 0.0, 0);
+    s.bulb(v(0.0, 0.37, 0.0), 0.055, 0.10, GOLD);
+}
+
+/// Everything that is on offer.
+fn feast(kind: &str, state: u8, seed: u32) -> Made {
+    let mut m = Made::default();
+    if let Some(edge) = kind.strip_prefix("runner_") {
+        carpet(&mut m, edge.chars().next().unwrap_or('m'), edge.ends_with("_tip"), state);
+        return m;
+    }
+    if let Some(end) = kind.strip_prefix("table") {
+        table(&mut m, end.trim_start_matches('_'), state, seed);
+        return m;
+    }
+    let n = kind.rsplit_once('_').and_then(|(_, n)| n.parse::<usize>().ok()).unwrap_or(0);
+    let (st, fit) = (&mut m.stone, &mut m.fit);
+    match kind {
+        "censer" => {
+            for i in 0..3 {
+                let a = i as f32 / 3.0 * TAU;
+                fit.tube(&[round(a, 0.34, 0.0), round(a, 0.13, 0.32), round(a, 0.24, 0.62)], 0.035, 0.03, 5, GOLD);
+                fit.bulb(round(a, 0.34, 0.0), 0.06, 0.09, GOLD);
+            }
+            fit.lathe_at(v(0.0, 0.46, 0.0), &[(0.0, 0.10, 0.6), (0.08, 0.27, 0.9), (0.20, 0.33, 1.1)], 12, GOLD, 0.0, 0);
+            fit.at(Transform::from_xyz(0.0, 0.665, 0.0), |s| pool(s, 0.0, 0.29, VIOLET, 0.9));
+            for i in 0..5 {
+                fit.bulb(round(i as f32 * 1.3, 0.16, 0.64), 0.06, 0.09, ICING);
+            }
+            for i in 0..4 {
+                let mut puff = Shape::default();
+                puff.at(Transform::from_rotation(Quat::from_rotation_x(0.9)), |s| lay(s, 0.0, 0.34, CLOUD, 1.0));
+                m.mist.push((puff, Life::Puff { at: [0.0, 0.85, 0.0], drift: 0.25, every: 2.6, lag: i as f32 / 4.0 }));
+            }
+            m.light = Some((v(0.0, 1.1, 0.2), Color::srgb(1.0, 0.45, 0.70), 40_000.0));
+        }
+        // Shut, held open for something to be put on it, and with something on it.
+        "platter" => {
+            st.cuboid(Vec3::ZERO, v(0.86, 0.10, 0.86), stuff(0), [0.5, 0.95]);
+            fit.lathe_at(v(0.0, 0.10, 0.0), &[(0.0, 0.26, 0.6), (0.10, 0.11, 0.8), (0.34, 0.10, 0.9), (0.44, 0.24, 1.0)], 10, GOLD, 0.0, 0);
+            fit.lathe_at(v(0.0, 0.54, 0.0), &[(0.0, 0.36, 0.7), (0.03, 0.52, 0.95), (0.07, 0.55, 1.1)], 14, SILVER, 0.0, 0);
+            match state {
+                0 => fit.at(Transform::from_xyz(0.0, 0.61, 0.0), cover),
+                1 => {
+                    let mut lid = Shape::default();
+                    cover(&mut lid);
+                    m.turning = Some((lid, 1.25));
+                    fit.at(Transform::from_xyz(0.0, 0.615, 0.0), |s| pool(s, 0.0, 0.40, AMBER, 1.0));
+                    m.light = Some((v(0.0, 1.05, 0.2), Color::srgb(1.0, 0.75, 0.30), 90_000.0));
+                    return m;
+                }
+                _ => {
+                    for i in 0..26u32 {
+                        let a = i as f32 * 2.4;
+                        let far = 0.34 * (1.0 - i as f32 / 30.0);
+                        let at = round(a, far, 0.60 + 0.011 * i as f32);
+                        fit.lathe_at(at, &[(0.0, 0.085, 0.8), (0.03, 0.085, 1.1)], 7, GOLD, 0.0, 0);
+                    }
+                    fit
+                }
+            };
+        }
+        "dish_1" | "dish_2" | "dish_3" => {
+            st.cuboid(Vec3::ZERO, v(0.62, 0.10, 0.62), stuff(0), [0.5, 0.95]);
+            fit.lathe_at(v(0.0, 0.10, 0.0), &[(0.0, 0.24, 0.6), (0.08, 0.13, 0.8), (0.32, 0.11, 0.9), (0.42, 0.27, 1.0)], 10, GOLD, 0.0, 0);
+            fit.lathe_at(v(0.0, 0.52, 0.0), &[(0.0, 0.30, 0.8), (0.05, 0.33, 1.0), (0.09, 0.27, 1.1)], 12, VELVET, 0.0, 0);
+            if state > 0 {
+                fit.at(Transform::from_xyz(0.0, 0.62, 0.0), |s| plated(s, n));
+                m.light = Some((v(0.0, 1.3, 0.4), Color::srgb(1.0, 0.80, 0.45), 26_000.0));
+            }
+        }
+        "carried_1" | "carried_2" | "carried_3" => {
+            fit.at(Transform::from_xyz(0.0, CARRIED_HIGH, 0.0), |s| plated(s, n));
+        }
+        // An empty seat, and who it is for.
+        "seat_1" | "seat_2" | "seat_3" => {
+            for (x, z) in [(-0.34f32, -0.30f32), (0.34, -0.30), (-0.34, 0.30), (0.34, 0.30)] {
+                fit.lathe_at(v(x, 0.0, z), &[(0.0, 0.07, 0.6), (0.06, 0.04, 0.8), (0.28, 0.05, 1.0)], 6, GOLD, 0.0, 0);
+            }
+            fit.cuboid(v(0.0, 0.26, 0.0), v(0.84, 0.08, 0.74), GOLD, [0.7, 1.0]);
+            fit.cuboid(v(0.0, 0.34, 0.04), v(0.72, 0.09, 0.62), VELVET, [0.7, 1.05]);
+            fit.cuboid(v(0.0, 0.34, -0.33), v(0.86, 0.62, 0.10), GOLD, [0.7, 1.05]);
+            fit.cuboid(v(0.0, 0.42, -0.27), v(0.70, 0.46, 0.05), VELVET, [0.7, 1.0]);
+            for side in [-1.0f32, 1.0] {
+                fit.cuboid(v(side * 0.39, 0.34, 0.02), v(0.09, 0.24, 0.62), GOLD, [0.7, 1.0]);
+                candle(fit, v(side * 0.39, 0.96, -0.33), 0.16, state > 0);
+            }
+            fit.cuboid(v(0.0, 0.96, -0.36), v(0.70, 0.70, 0.05), GOLD, [0.7, 1.0]);
+            fit.quad([v(-0.33, 0.98, -0.33), v(0.33, 0.98, -0.33), v(0.33, 1.64, -0.33), v(-0.33, 1.64, -0.33)], tile(n.saturating_sub(1), 2, 1), [0.0, 0.0, 1.0, 1.0], [1.0; 4]);
+            if state > 0 {
+                fit.at(Transform::from_xyz(0.0, 0.44, 0.10).with_scale(Vec3::splat(0.85)), |s| plated(s, n));
+                m.light = Some((v(0.0, 1.2, 0.5), Color::srgb(1.0, 0.72, 0.38), 40_000.0));
+            }
+        }
+        "seating" => {
+            fit.lathe(&[(0.0, 0.30, 0.6), (0.06, 0.28, 0.9), (0.12, 0.06, 0.8), (0.80, 0.05, 1.0)], 10, GOLD, 0.0, 0);
+            fit.bulb(v(0.0, 0.36, 0.0), 0.09, 0.16, GOLD);
+            for (x, y) in [(-0.34f32, 0.84f32), (0.0, 1.0), (0.34, 0.84)] {
+                fit.tube(&[v(0.0, 0.66, 0.0), v(x * 0.8, 0.68, 0.0), v(x, y, 0.0)], 0.032, 0.028, 6, GOLD);
+                fit.lathe_at(v(x, y, 0.0), &[(0.0, 0.05, 0.8), (0.04, 0.09, 1.1)], 8, GOLD, 0.0, 0);
+                candle(fit, v(x, y + 0.04, 0.0), 0.20, state > 0);
+            }
+            if state > 0 {
+                m.light = Some((v(0.0, 1.5, 0.3), Color::srgb(1.0, 0.75, 0.40), 80_000.0));
+            }
+        }
+        _ => {}
+    }
+    m
+}
+
+/// Over the head of whoever is carrying it.
+const CARRIED_HIGH: f32 = 1.3;
+
+/// A cloud of perfume `reach` across from its middle, with what glitters in it going the way
+/// it leads, toward +x.
+fn haze(reach: f32) -> Made {
+    let mut m = Made::default();
+    // Laid in sheets, so that it is fog and not balls of it.
+    for i in 0..34u32 {
+        let r = |k: u32| crate::delve_air::roll(77 + k, i);
+        let (a, far) = if i < 15 { (i as f32 / 15.0 * TAU, reach * 0.78) } else { (i as f32 * 2.4, reach * (0.10 + 0.50 * r(1))) };
+        let mut sheet = Shape::default();
+        let at = Transform::from_translation(round(a, far, 0.07 + 0.70 * r(2))).with_rotation(Quat::from_rotation_y(r(3) * TAU));
+        sheet.at(at, |s| lay(s, 0.0, 0.62 + 0.30 * r(4), CLOUD, 1.0));
+        m.mist.push((sheet, Life::Breath { wide: 0.08, high: 0.4, every: 3.0 + 2.0 * r(5) }));
+    }
+    for i in 0..10u32 {
+        let mut mote = Shape::default();
+        mote.shard(v(-0.06, 0.0, 0.0), v(0.07, 0.0, 0.0), 0.03, 4, AMBER);
+        let z = (crate::delve_air::roll(91, i) - 0.5) * reach;
+        m.living.push((mote, Life::Puff { at: [-reach * 0.55, 0.25, z], drift: -reach * 1.2, every: 2.4, lag: i as f32 / 10.0 }));
+    }
+    m
+}
+
 /// `wall` is how far off the face of the nearest wall is, toward -Z. A wall may be cut down to
 /// [`crate::delve_walls::LOW`], so nothing on one stands higher than that.
 fn make(kind: &str, on: bool, seed: u32, wall: Option<f32>) -> Made {
@@ -984,21 +1301,18 @@ pub(crate) struct Contraption {
 
 impl Contraption {
     pub(crate) fn new(kind: &str, id: &str, on: bool, faint: bool) -> Self {
-        let seed = if YARD.contains(&kind) || kind.starts_with("strand") || kind.starts_with("about") { 0 } else { hash_pick(id, 4) as u32 };
+        let still = YARD.contains(&kind) || kind.starts_with("strand") || kind.starts_with("about") || (FEAST.contains(&kind) && !kind.starts_with("table")) || kind == "haze";
+        let seed = if still { 0 } else { hash_pick(id, 4) as u32 };
         Self { kind: kind.to_string(), on, state: u8::from(on), faint, seed }
     }
 
-    /// `number` is what came after the kind's name. Most kinds only ever say 0 or 1.
+    /// `number` is what came after the kind's name, which only some kinds count in.
     pub(crate) fn with_state(mut self, number: f32) -> Self {
         if counts(&self.kind) {
             self.state = number as u8;
         }
         self
     }
-}
-
-fn counts(kind: &str) -> bool {
-    YARD.contains(&kind) || growths::is(kind)
 }
 
 /// How far off a wall can be and still be the one a trap comes out of, in cells.
@@ -1024,6 +1338,7 @@ struct Ready {
     fit: Option<Handle<Mesh>>,
     turning: Option<(Handle<Mesh>, f32)>,
     living: Vec<(Handle<Mesh>, Life)>,
+    mist: Vec<(Handle<Mesh>, Life)>,
     light: Option<(Vec3, Color, f32)>,
 }
 
@@ -1032,11 +1347,12 @@ pub(crate) struct ContraptionKit {
     /// By kind, its state, its number, and how many half cells off its wall is.
     ready: HashMap<(String, u8, u32, u32), Ready>,
     fittings: Handle<StandardMaterial>,
+    mist: Handle<StandardMaterial>,
 }
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<ContraptionKit>()
-        .add_systems(Update, (refresh, build, drive, turn, live).chain().after(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
+        .add_systems(Update, (refresh, build, drive, waft, turn, live).chain().after(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
     if std::env::var_os("MELD_PIECES").is_some() {
         app.add_systems(Update, show_all.run_if(in_state(crate::Screen::Overworld)));
         app.add_systems(Update, show_hers.before(crate::overworld::sync_overworld_sprites).run_if(in_state(crate::Screen::Overworld)));
@@ -1208,8 +1524,15 @@ fn build(
             reflectance: 0.3,
             ..default()
         });
+        kit.mist = shop.mats.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.52, 0.72, 0.42),
+            base_color_texture: Some(picture("fx/contraptions.png")),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        });
     }
-    let fittings = kit.fittings.clone();
+    let (fittings, mist) = (kit.fittings.clone(), kit.mist.clone());
     let skins: Vec<IVec2> = all.iter().filter(|(_, c, ..)| c.kind.starts_with("skin")).map(|(_, _, tf, _)| cell_of(tf.translation)).collect();
     for (e, c, mut tf, was) in &mut all {
         // A skin lies down by itself: see `live`.
@@ -1235,11 +1558,15 @@ fn build(
                 yard(kind, c.state, far)
             } else if growths::is(kind) {
                 growths::grow(kind, c.state, c.seed)
+            } else if FEAST.contains(&kind) {
+                feast(kind, c.state, c.seed)
+            } else if kind == "haze" {
+                haze(HAZE_REACH)
             } else {
                 make(kind, c.on, c.seed, far)
             };
             let mut mesh = |s: &Shape| (!s.is_empty()).then(|| shop.meshes.add(s.mesh()));
-            Ready { stone: mesh(&m.stone), fit: mesh(&m.fit), turning: m.turning.as_ref().and_then(|(s, y)| Some((mesh(s)?, *y))), living: m.living.iter().filter_map(|(s, l)| Some((mesh(s)?, *l))).collect(), light: m.light }
+            Ready { stone: mesh(&m.stone), fit: mesh(&m.fit), turning: m.turning.as_ref().and_then(|(s, y)| Some((mesh(s)?, *y))), living: m.living.iter().filter_map(|(s, l)| Some((mesh(s)?, *l))).collect(), mist: m.mist.iter().filter_map(|(s, l)| Some((mesh(s)?, *l))).collect(), light: m.light }
         });
         tf.rotation = match c.kind.as_str() {
             "door" | "gate" | "mover" | "skin" | "skin_plum" => across(tf.translation, |cell| if skins.contains(&cell) { 3 } else { stands(&solid, cell) as u8 }),
@@ -1253,7 +1580,9 @@ fn build(
             "tunnel_w" => Quat::from_rotation_y(FRAC_PI_2),
             "den" => Quat::from_rotation_y(wall.map_or(0.0, |(d, _)| (-d.x as f32).atan2(-d.y as f32))),
             "wreck" => Quat::from_rotation_y(wall.map_or(-0.35, |(d, _)| (-d.y as f32).atan2(d.x as f32))),
-            k if YARD.contains(&k) => Quat::IDENTITY,
+            k if counts(k) => Quat::IDENTITY,
+            // `waft` turns it.
+            "haze" => tf.rotation,
             _ => Quat::from_rotation_y(wall.map_or(c.seed as f32 * FRAC_PI_2, |(d, _)| (-d.x as f32).atan2(-d.y as f32))),
         };
         commands.entity(e).despawn_related::<Children>().insert(Built(c.clone(), look)).with_children(|p| {
@@ -1271,6 +1600,9 @@ fn build(
                 if growths::carried(&c.kind) {
                     part.insert(bevy::light::NotShadowCaster);
                 }
+            }
+            for (i, (mesh, life)) in ready.mist.iter().enumerate() {
+                p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mist.clone()), NotShadowCaster, crate::hd2d::NoShadowEver, Alive { life: *life, phase: i as f32 * 0.61, down: 0.0 }));
             }
             if let Some((at, color, intensity)) = ready.light {
                 p.spawn((PointLight { color, intensity, range: 3.5, ..default() }, Transform::from_translation(at)));
@@ -1343,6 +1675,28 @@ fn drive(mut commands: Commands, time: Res<Time>, world: Res<crate::Overworld>, 
     }
 }
 
+/// `[banquet] haze_reach`.
+const HAZE_REACH: f32 = 3.2;
+
+/// Perfume blows toward what is on offer, and a dish goes with whoever has it, as they are drawn
+/// and not as they were last heard of.
+#[allow(clippy::type_complexity)]
+fn waft(time: Res<Time>, world: Res<crate::Overworld>, mut all: Query<(&crate::WorldEntity, &Contraption, &mut Transform)>, who: Query<(&crate::WorldEntity, &Transform), Without<Contraption>>) {
+    for (we, c, mut tf) in &mut all {
+        if let Some(pid) = we.0.strip_prefix("dcarried-") {
+            if let Some((_, at)) = who.iter().find(|(w, _)| w.0 == pid) {
+                (tf.translation.x, tf.translation.z) = (at.translation.x, at.translation.z);
+            }
+        } else if c.kind == "haze" {
+            let Some([x, y, ..]) = world.entities.get(&we.0).and_then(|e| e.sensed.leads) else { continue };
+            let to = Vec2::new(x as f32 / 100.0 - tf.translation.x, y as f32 / 100.0 - tf.translation.z);
+            if to.length() > 0.2 {
+                tf.rotation = tf.rotation.slerp(Quat::from_rotation_y((-to.y).atan2(to.x)), 1.0 - (-3.0 * time.delta_secs()).exp());
+            }
+        }
+    }
+}
+
 fn turn(time: Res<Time>, mut q: Query<(&Turning, &mut Transform)>) {
     let t = time.elapsed_secs();
     for (what, mut tf) in &mut q {
@@ -1383,7 +1737,7 @@ pub(super) mod tests {
     use super::*;
 
     pub(super) fn size(m: &Made) -> (Vec3, Vec3, usize) {
-        let shapes = [Some(&m.stone), Some(&m.fit), m.turning.as_ref().map(|t| &t.0)].into_iter().chain(m.living.iter().map(|l| Some(&l.0)));
+        let shapes = [Some(&m.stone), Some(&m.fit), m.turning.as_ref().map(|t| &t.0)].into_iter().chain(m.living.iter().chain(&m.mist).map(|l| Some(&l.0)));
         let (mut lo, mut hi, mut n) = (Vec3::MAX, Vec3::MIN, 0);
         for s in shapes.flatten().filter(|s| !s.is_empty()) {
             let mesh = s.mesh();
@@ -1480,6 +1834,29 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn everything_on_offer_is_drawn_keeps_to_its_square_and_shows_its_state() {
+        for kind in FEAST {
+            for (state, seed) in [(0, 0), (1, 1), (2, 2), (3, 3)] {
+                let (lo, hi, faces) = size(&feast(kind, state, seed));
+                assert!((3..2_000).contains(&faces), "{kind} has {faces} triangles");
+                assert!(lo.x > -0.85 && lo.z > -0.85 && hi.x < 0.85 && hi.z < 0.85, "{kind} spreads from {lo} to {hi}");
+            }
+            if !kind.starts_with("carried") && kind != "censer" {
+                assert!(size(&feast(kind, 0, 1)) != size(&feast(kind, 1, 1)), "{kind} does not show its state");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cloud_is_drawn_as_far_as_it_reaches() {
+        let all = include_str!("../../../../balance/balance.toml");
+        let reach: f32 = all.lines().find_map(|l| l.strip_prefix("haze_reach =")?.split('#').next()?.trim().parse().ok()).unwrap();
+        assert_eq!(HAZE_REACH, reach);
+        let (lo, hi, _) = size(&haze(HAZE_REACH));
+        assert!(lo.x < -reach * 0.9 && hi.x > reach * 0.9 && hi.x < reach * 1.15, "from {lo} to {hi}");
+    }
+
+    #[test]
     fn every_length_of_track_ends_in_the_middle_of_the_sides_it_is_named_for() {
         for sides in ["ew", "ns", "ne", "nw", "se", "sw"] {
             let path = way(sides);
@@ -1498,9 +1875,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn only_the_yard_counts_past_two() {
+    fn only_some_kinds_count_past_two() {
         let of = |kind: &str| Contraption::new(kind, "a", false, false).with_state(2.0).state;
-        assert_eq!((of("live"), of("lever"), of("train_car")), (2, 0, 0));
+        assert_eq!((of("live"), of("platter"), of("lever"), of("train_car")), (2, 2, 0, 0));
     }
 
     #[test]

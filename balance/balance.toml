@@ -2841,6 +2841,42 @@ aggression = "passive"
 flees = false
 loot_kind = "bloat_sac"
 
+[creature.waiter]           # DG-97: in no roster; waits to be struck once by each hero
+base_hp = 260
+base_atk = 6
+base_def = 5
+speed_stat = 58
+xp_reward = 88
+encounter_class = "standard"
+faction = "construct"
+aggression = "passive"
+flees = false
+loot_kind = "velvet_strand"
+
+[creature.chair]            # DG-97: in no roster; holds one hero
+base_hp = 230
+base_atk = 9
+base_def = 6
+speed_stat = 60
+xp_reward = 90
+encounter_class = "standard"
+faction = "construct"
+aggression = "passive"
+flees = false
+loot_kind = "velvet_strand"
+
+[creature.guest]            # DG-97: in no roster; eats, and then gets up
+base_hp = 250
+base_atk = 12
+base_def = 4
+speed_stat = 52
+xp_reward = 94
+encounter_class = "standard"
+faction = "construct"
+aggression = "passive"
+flees = false
+loot_kind = "velvet_strand"
+
 [creature.dune_colossus]    # desert BRUISER — a slow, armoured wall that hits hard
 base_hp = 152
 base_atk = 13
@@ -3824,6 +3860,33 @@ pod_hp = 0.07                 # shares of the Sower's
 grub_hp = 0.5
 grub_atk = 2.2
 pods_fed_mult = 0.2           # of the time Nestiph's pods take, while something raised is still up
+
+# Slake's floor (DG-97), what is on offer there, and what fights on it. Hits are shares of max HP;
+# a turn is 47-61 ticks at base speed. [TUNABLE]
+[banquet]
+runner_tastes_ticks = 12      # somebody stands on the carpet this long...
+runner_ripple_ticks = 12      # ...it ripples...
+runner_roll_ticks = 5         # ...and rolls up with whoever is on it
+runner_rest_ticks = 30
+roll_hit = 0.14
+roll_pack_loses = 0.25        # of a pack's HP
+haze_reach = 3.2              # cells from its middle
+haze_drift = 3.0              # how wide a round it drifts
+haze_round_ticks = 240
+haze_pull = 0.75              # against a hero's own 1.0: walking straight against it is slow, not hopeless
+refused_hit = 0.2             # for bringing a guest somebody else's dish
+seated_sight = 2.6            # how near a chair or a guest lets anybody come
+waiter_patience_turns = 6     # turns of his own he waits before he throws the plate over
+waiter_heal = 0.22            # of each hero's HP, when he sets it down
+waiter_spill = 0.5            # of each hero's; half to one standing in a guard
+chair_squeeze = 0.38          # of the held hero's, each of its turns
+chair_guards = 1              # how many of its turns the held hero has to stand in a guard
+guest_courses = 3             # courses it eats before it gets up
+guest_course_heals = 0.2      # of its own HP
+guest_course_hit = 0.17       # of each hero's, for every course eaten; half to one in a guard
+guest_leaves_at = 0.55        # it goes, once its HP is under this
+platter_chits = 200           # left on the platter by a party with nothing else to leave
+greedy_feast = 3.0            # times what Slake heals from being struck too often, if a party was greedy
 
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]

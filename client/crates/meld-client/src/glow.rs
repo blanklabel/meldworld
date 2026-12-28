@@ -52,6 +52,7 @@ pub const GLOWS: &[(&str, Glow)] = &[
     ("triplet", Glow { hue: (72.0, 100.0), least_sat: 0.60, least_val: 0.85, heat: 2.2, throws: None }),
     ("taken", Glow { hue: (72.0, 100.0), least_sat: 0.60, least_val: 0.85, heat: 2.6, throws: Some(([0.55, 1.0, 0.35], 24_000.0)) }),
     ("sower", Glow { hue: (32.0, 100.0), least_sat: 0.60, least_val: 0.85, heat: 2.2, throws: Some(([0.55, 1.0, 0.35], 20_000.0)) }),
+    ("chair", Glow { hue: (38.0, 50.0), least_sat: 0.68, least_val: 0.98, heat: 2.2, throws: None }),
     ("gilded_hound", Glow { hue: (340.0, 12.0), least_sat: 0.62, least_val: 0.80, heat: 2.4, throws: None }),
 ];
 

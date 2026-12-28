@@ -387,11 +387,11 @@ mod delve_tests {
         None
     }
 
-    /// `d` with what a train, a signal box or a withered root opens standing open, and the dark
-    /// drawn back: the content check proves them all.
+    /// `d` with what a floor's own puzzle opens standing open, and the dark drawn back: the
+    /// content check proves them all.
     fn worked(d: &DungeonDef) -> DungeonDef {
         let mut d = d.clone();
-        let opens = |id: &str| matches!(d.objects.get(id), Some(ObjectKind::Buffer | ObjectKind::SignalBox | ObjectKind::Heart));
+        let opens = |id: &str| matches!(d.objects.get(id), Some(ObjectKind::Buffer | ObjectKind::SignalBox | ObjectKind::Heart | ObjectKind::Table | ObjectKind::Seating));
         let gone: HashSet<String> = d
             .objects
             .iter()

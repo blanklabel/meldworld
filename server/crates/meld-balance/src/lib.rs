@@ -66,6 +66,7 @@ pub struct Balance {
     pub gathering: Gathering,
     pub railway: Railway,
     pub cradle: Cradle,
+    pub banquet: Banquet,
 }
 
 /// The All-Father's floor.
@@ -141,6 +142,34 @@ pub struct Cradle {
     pub grub_hp: f64,
     pub grub_atk: f64,
     pub pods_fed_mult: f64,
+}
+
+/// Slake's floor, and what fights on it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Banquet {
+    pub runner_tastes_ticks: u64,
+    pub runner_ripple_ticks: u64,
+    pub runner_roll_ticks: u64,
+    pub runner_rest_ticks: u64,
+    pub roll_hit: f64,
+    pub roll_pack_loses: f64,
+    pub haze_reach: f64,
+    pub haze_drift: f64,
+    pub haze_round_ticks: u64,
+    pub haze_pull: f64,
+    pub refused_hit: f64,
+    pub seated_sight: f64,
+    pub waiter_patience_turns: u32,
+    pub waiter_heal: f64,
+    pub waiter_spill: f64,
+    pub chair_squeeze: f64,
+    pub chair_guards: u32,
+    pub guest_courses: u32,
+    pub guest_course_heals: f64,
+    pub guest_course_hit: f64,
+    pub guest_leaves_at: f64,
+    pub platter_chits: i64,
+    pub greedy_feast: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

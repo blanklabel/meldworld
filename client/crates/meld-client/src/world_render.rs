@@ -682,6 +682,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("briarling_pack_leader", 6),
     ("briarling_piper", 6),
     ("briarling_thistleback", 6),
+    ("chair", 8),
     ("cinder_imp", 8),
     ("cinder_imp_dog", 8),
     ("cinder_imp_fire_mage", 8),
@@ -722,6 +723,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("glacier_maw_cub", 8),
     ("glacier_maw_frostjaw", 8),
     ("glacier_maw_pack_leader", 8),
+    ("guest", 8),
     ("ice_revenant", 8),
     ("ice_revenant_pack_leader", 8),
     ("ice_revenant_shieldbound", 8),
@@ -788,6 +790,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("verdant_ooze_blopper", 8),
     ("verdant_ooze_healer", 8),
     ("verdant_ooze_pack_leader", 8),
+    ("waiter", 8),
     ("winder", 8),
 ];
 

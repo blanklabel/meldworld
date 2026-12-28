@@ -256,6 +256,122 @@ def steam(p):
     w = Wave(p.r, most=3)
     fill(p, [(120, 118, 128), (150, 148, 158), (182, 180, 190), (212, 212, 220), (240, 240, 246)], lambda x, y: 2.6 + 1.2 * w(x, y), 0.15)
 
+# Slake's table (DG-97).
+VELVET = [(46, 6, 20), (92, 12, 32), (146, 22, 46), (196, 44, 62), (236, 98, 96)]
+CREAM = [(132, 112, 104), (178, 158, 140), (216, 200, 176), (242, 230, 206), (255, 250, 236)]
+GLAZE = [(60, 24, 12), (112, 50, 20), (170, 88, 32), (220, 140, 56), (252, 206, 116)]
+GRAPES = [(36, 12, 54), (70, 26, 98), (112, 50, 146), (162, 94, 194), (222, 170, 240)]
+ICING = [(150, 56, 92), (206, 98, 134), (242, 154, 178), (255, 204, 212), (255, 240, 240)]
+TONGUE = [(112, 20, 48), (174, 44, 72), (224, 86, 104), (248, 142, 146), (255, 212, 206)]
+PLATE = [(70, 72, 92), (122, 128, 152), (176, 184, 206), (220, 226, 240), (255, 255, 255)]
+
+
+def velvet(p):
+    """Damask: gold lozenges on crimson, each with a flower in it."""
+    w = Wave(p.r)
+    fill(p, VELVET, lambda x, y: 2.2 + 0.6 * w(x, y))
+    for y in range(N):
+        for x in range(N):
+            d = abs((x + 0.5) % 16 - 8) + abs((y + 0.5) % 16 - 8)
+            if 7.4 < d < 8.6:
+                p.dot(x, y, GOLD[2 if (x + y) % 3 else 3])
+            elif d < 2.2:
+                p.dot(x, y, GOLD[4 if d < 1.2 else 3])
+
+
+def linen(p):
+    w = Wave(p.r)
+    fill(p, CREAM, lambda x, y: 2.6 + 0.5 * w(x, y) - (0.8 if x % 8 == 7 else 0) + (0.5 if x % 8 == 2 else 0), 0.1)
+
+
+def heaped(ramps, r):
+    """Round things piled on one another."""
+    def draw(p):
+        p.rect(0, 0, N, N, ramps[0][0])
+        for _ in range(int(900 / (r * r))):
+            x, y, ramp = p.r.randrange(N), p.r.randrange(N), p.r.choice(ramps)
+            for dy in range(-int(r) - 1, int(r) + 2):
+                for dx in range(-int(r) - 1, int(r) + 2):
+                    d = math.hypot(dx, dy)
+                    if d <= r:
+                        k = 4 if math.hypot(dx + r * 0.4, dy + r * 0.4) < r * 0.33 else 0.6 if d > r - 0.8 else 2.6 - (dx + dy) * 0.5 / r
+                        p.dot((x + dx) % N, (y + dy) % N, at(ramp, k))
+    return draw
+
+
+def glazed(p):
+    w = Wave(p.r, most=3)
+    fill(p, GLAZE, lambda x, y: 2.3 + 1.2 * w(x, y) + (1.2 if (x + y * 2) % 13 == 0 else 0), 0.2)
+
+
+def icing(p):
+    w = Wave(p.r, most=2)
+    fill(p, ICING, lambda x, y: 2.8 + 0.7 * w(x, y) + (0.9 if y % 11 < 2 else 0), 0.1)
+    for x, y in ((4, 6), (15, 6), (26, 6), (9, 17), (21, 17), (4, 28), (15, 28), (26, 28)):
+        for dx, dy, k in ((0, 0, 4), (1, 0, 3), (0, 1, 3), (1, 1, 2)):
+            p.dot(x + dx, y + dy, CHERRY[k - 1])
+
+
+def tongue(p):
+    """What the carpet is."""
+    w = Wave(p.r, most=3)
+    for y in range(N):
+        for x in range(N):
+            k = 2.2 + 0.9 * w(x, y) + (1.1 if (x * 5 + y * 3) % 17 == 0 else 0) - (1.2 if y in (15, 16) else 0)
+            p.dot(x, y, at(TONGUE, k, 2), at(TONGUE, k * 0.35, 2))
+
+
+def silver(p):
+    w = Wave(p.r)
+    fill(p, PLATE, lambda x, y: 2.5 + 0.9 * w(x, y), 0.1)
+
+
+def wine(p):
+    w = Wave(p.r, most=3)
+    fill(p, VELVET, lambda x, y: 2.3 + 1.2 * w(x, y), 0.05, lit=True)
+
+
+def framed(shapes):
+    """A painting of one dish, in a gold frame."""
+    def draw(p):
+        p.rect(0, 0, N, N, (26, 16, 30))
+        for i in range(3):
+            for k in range(i, N - i):
+                for x, y in ((k, i), (k, N - 1 - i), (i, k), (N - 1 - i, k)):
+                    c = GOLD[[2, 4, 1][i]]
+                    p.dot(x, y, c, tuple(v // 4 for v in c))
+        for cx, cy, rx, ry, ramp in shapes:
+            for y in range(4, N - 4):
+                for x in range(4, N - 4):
+                    dx, dy = (x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry
+                    d = dx * dx + dy * dy
+                    if d <= 1:
+                        k = 4 if (dx + 0.4) ** 2 + (dy + 0.4) ** 2 < 0.12 else 2.9 - (dx + dy) * 0.9
+                        c = at(ramp, k)
+                        p.dot(x, y, c, tuple(v // 3 for v in c))
+    return draw
+
+
+PLATED = (16, 25, 10.5, 2.4, GOLD)
+BIRD = framed([PLATED, (15, 19, 8, 5.6, GLAZE), (23.5, 16, 2.4, 4.2, GLAZE), (24.5, 11.5, 1.8, 1.8, CREAM), (9, 22.6, 2, 2, MOSS), (21, 23, 2, 2, MOSS)])
+FRUIT = framed([PLATED, *[(x, y, 3.2, 3.2, GRAPES) for x, y in ((9, 21), (14.5, 21), (20, 21), (12, 16), (17.5, 16), (14.5, 11))], (24, 20, 3, 3.4, MOSS), (17, 7.6, 3.2, 1.4, MOSS)])
+CAKE = framed([PLATED, (16, 20.5, 9, 4, ICING), (16, 15.5, 6.6, 3.6, ICING), (16, 11, 4.2, 3.2, ICING), (16, 7, 1.9, 1.9, CHERRY)])
+FEAST = [velvet, linen, heaped([GRAPES, GRAPES, MOSS, CHERRY], 3.4), glazed, icing, tongue, silver, wine]
+
+
+def cloud(p):
+    """Perfume from above: solid in the middle, and thinning out in dots."""
+    w = Wave(p.r, most=3)
+    order = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+    for y in range(N):
+        for x in range(N):
+            far = math.hypot(x - 15.5, y - 15.5) / 15.5
+            much = 1.25 - far * 1.35 + 0.35 * w(x, y)
+            if far < 0.98 and much > (order[y % 4][x % 4] + 0.5) / 16:
+                p.dot(x, y, at(PLATE, 2.6 + 1.2 * much))
+
+
+PORTRAITS = [BIRD, FRUIT, CAKE, cloud]
 
 CAP = [(44, 24, 54), (78, 44, 88), (118, 70, 128), (160, 104, 166), (208, 160, 206)]
 BONE = [(74, 58, 58), (118, 98, 88), (164, 144, 124), (206, 190, 164), (240, 230, 206)]
@@ -361,7 +477,7 @@ PICTURES = [rune, emblem, scuffs, leaves, arrow, ember, flesh(FLESH), flesh(PLUM
 def main():
     px = [[None] * SIDE for _ in range(SIDE)]
     lit = [[None] * SIDE for _ in range(SIDE)]
-    for (row, draws) in ((0, GARDEN), (3, MATERIALS), (4, YARD), (6, PICTURES)):
+    for (row, draws) in ((0, GARDEN), (1, FEAST), (2, PORTRAITS), (3, MATERIALS), (4, YARD), (6, PICTURES)):
         for i, draw in enumerate(draws):
             p = Pic(random.Random(7000 + row * 40 + i))
             draw(p)

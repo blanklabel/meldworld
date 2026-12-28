@@ -57,9 +57,31 @@ pub fn slide(
     from
 }
 
+/// The way somebody goes who means to go `want` through perfume, `toward` being the way to what
+/// is on offer (DG-97). Standing still, nobody is moved.
+pub fn turned(want: (f64, f64), toward: (f64, f64), pull: f64) -> (f64, f64) {
+    let (much, far) = (want.0.hypot(want.1).min(1.0), toward.0.hypot(toward.1));
+    if much < 1e-6 || far < 0.2 {
+        return want;
+    }
+    let to = (want.0 + toward.0 / far * pull * much, want.1 + toward.1 / far * pull * much);
+    let long = to.0.hypot(to.1).max(much);
+    (to.0 / long * much, to.1 / long * much)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perfume_turns_whoever_walks_and_slows_whoever_walks_against_it() {
+        assert_eq!(turned((0.0, 0.0), (5.0, 0.0), 0.7), (0.0, 0.0));
+        let across = turned((0.0, 1.0), (5.0, 0.0), 0.7);
+        assert!(across.0 > 0.4 && across.1 > 0.4 && across.0.hypot(across.1) < 1.0 + 1e-9, "{across:?}");
+        let against = turned((-1.0, 0.0), (5.0, 0.0), 0.7);
+        assert!(against.0 < -0.2 && against.0 > -0.5, "{against:?}");
+        assert_eq!(turned((1.0, 0.0), (5.0, 0.0), 0.7), (1.0, 0.0));
+    }
 
     /// A wall along column 3, with a one-cell doorway in row 5.
     fn open(x: i64, y: i64) -> bool {

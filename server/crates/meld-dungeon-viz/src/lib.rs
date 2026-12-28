@@ -168,12 +168,19 @@ fn style(kind: &ObjectKind, dir: Option<StairDir>) -> (&'static str, &'static st
         ObjectKind::Signal => ("i", "#c8a415"),
         ObjectKind::SignalBox => ("I", "#c8a415"),
         ObjectKind::Den => ("n", "#a05fb4"),
-        ObjectKind::Cap => ("P", "#9b5a86"),
+        ObjectKind::Cap => ("C", "#9b5a86"),
         ObjectKind::Softbed => ("u", "#b98a5a"),
         ObjectKind::Bed => ("@", "#a8324a"),
-        ObjectKind::Heart => ("%", "#a8324a"),
+        ObjectKind::Heart => ("v", "#a8324a"),
         ObjectKind::Dark => ("#", "#3a2b45"),
         ObjectKind::Glow => ("g", "#3fb08a"),
+        ObjectKind::Runner => ("=", "#c0392b"),
+        ObjectKind::Censer => ("%", "#b0568f"),
+        ObjectKind::Table => ("t", "#148f77"),
+        ObjectKind::Platter => ("p", "#c9a227"),
+        ObjectKind::Dish => ("f", "#e08a1e"),
+        ObjectKind::Seat => ("h", "#8a5a2b"),
+        ObjectKind::Seating => ("H", "#8a5a2b"),
         ObjectKind::Stair => match dir {
             Some(StairDir::Up) => ("▲", "#2d6cdf"),
             _ => ("▼", "#2d6cdf"),
@@ -203,7 +210,7 @@ fn collect_markers(def: &DungeonDef) -> HashMap<(usize, usize, usize), Marker> {
 /// The legend's rows. Module-scope so `every_marker_kind_is_in_the_legend` can hold it
 /// against [`style`] — a hand-written list beside a `match` is a list the next variant
 /// gets left off, and a marker with no legend row is a symbol the reader cannot decode.
-const ITEMS: [(&str, &str, &str); 42] = [
+const ITEMS: [(&str, &str, &str); 49] = [
     ("IN", "#3aa35a", "entrance"),
     ("OUT", "#c0392b", "exit"),
     ("▼", "#2d6cdf", "stairs down"),
@@ -240,12 +247,19 @@ const ITEMS: [(&str, &str, &str); 42] = [
     ("i", "#c8a415", "signal"),
     ("I", "#c8a415", "signal box"),
     ("n", "#a05fb4", "den"),
-    ("P", "#9b5a86", "breathing cap"),
+    ("C", "#9b5a86", "breathing cap"),
     ("u", "#b98a5a", "soft bed"),
     ("@", "#a8324a", "root bed"),
-    ("%", "#a8324a", "root heart"),
+    ("v", "#a8324a", "root heart"),
     ("#", "#3a2b45", "dark growth"),
     ("g", "#3fb08a", "glowing cap"),
+    ("=", "#c0392b", "carpet that rolls"),
+    ("%", "#b0568f", "perfume"),
+    ("t", "#148f77", "laid table"),
+    ("p", "#c9a227", "platter"),
+    ("f", "#e08a1e", "dish"),
+    ("h", "#8a5a2b", "seat"),
+    ("H", "#8a5a2b", "seating plan"),
 ];
 
 fn draw_legend(out: &mut String, x: usize, y: usize, w: usize) -> usize {
@@ -325,6 +339,13 @@ mod tests {
             (Heart, None),
             (Dark, None),
             (Glow, None),
+            (Runner, None),
+            (Censer, None),
+            (Table, None),
+            (Platter, None),
+            (Dish, None),
+            (Seat, None),
+            (Seating, None),
         ];
         // ⚠️ EXHAUSTIVENESS WITNESS. `every` above is itself a hand-written list — the
         // exact shape this test exists to police — so the compiler is made to police it:
@@ -335,7 +356,8 @@ mod tests {
                 | Gate { .. } | Boss { .. } | Spawn { .. } | Chest { .. } | Stair
                 | Block | Mover { .. } | Timer { .. } | Teleporter { .. } | Node | Vendor | Stray | Crack | Skin { .. } | Drip | Lump { .. }
                 | Points | Buffer | Lamp | Live | Signal | SignalBox | Den
-                | Cap | Softbed | Bed | Heart | Dark | Glow => {}
+                | Cap | Softbed | Bed | Heart | Dark | Glow
+                | Runner | Censer | Table | Platter | Dish | Seat | Seating => {}
             }
         }
         for want in [
@@ -343,6 +365,7 @@ mod tests {
             "Chest", "Node", "Vendor", "Stair", "Teleporter", "Block", "Mover", "Timer", "Stray", "Crack", "Skin", "Drip", "Lump",
             "Points", "Buffer", "Lamp", "Live", "Signal", "SignalBox", "Den",
             "Cap", "Softbed", "Bed", "Heart", "Dark", "Glow",
+            "Runner", "Censer", "Table", "Platter", "Dish", "Seat", "Seating",
         ] {
             assert!(
                 every.iter().any(|(k, _)| format!("{k:?}").starts_with(want)),

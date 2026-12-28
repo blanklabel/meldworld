@@ -405,6 +405,9 @@ enum KindTag {
     Buffer,
     SignalBox,
     Heart,
+    Table,
+    Platter,
+    Seating,
 }
 
 /// Parse a `*.dungeon.toml` string into a [`DungeonDef`] (no semantic validation).
@@ -703,12 +706,16 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
             "bed" => (KindTag::Living, ObjectKind::Bed),
             "dark" => (KindTag::Living, ObjectKind::Dark),
             "glow" => (KindTag::Living, ObjectKind::Glow),
+            "runner" => (KindTag::Living, ObjectKind::Runner),
+            "censer" => (KindTag::Living, ObjectKind::Censer),
+            "dish" => (KindTag::Living, ObjectKind::Dish),
+            "seat" => (KindTag::Living, ObjectKind::Seat),
             // Every square of one wide gate, waiting on the same thing.
             "gate" => {
                 let on = toks.get(2).ok_or_else(|| bad("a `*` gate needs what opens it"))?;
                 (KindTag::Living, ObjectKind::Gate { when: Condition::Ref(on.to_string()) })
             }
-            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, cap, softbed, bed, dark and glow can be `*`")),
+            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, cap, softbed, bed, dark, glow, runner, censer, dish and seat can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,
@@ -737,6 +744,9 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
         "buffer" => (KindTag::Buffer, need_id()?, None, true),
         "signal_box" => (KindTag::SignalBox, need_id()?, None, true),
         "heart" => (KindTag::Heart, need_id()?, None, true),
+        "table" => (KindTag::Table, need_id()?, None, true),
+        "platter" => (KindTag::Platter, need_id()?, None, true),
+        "seating" => (KindTag::Seating, need_id()?, None, true),
         "plate" => {
             let momentary = match toks.get(2).copied() {
                 None | Some("momentary") => true,
@@ -796,6 +806,9 @@ fn register_object(objects: &mut BTreeMap<Id, ObjectKind>, e: &LegendEntry) -> R
         KindTag::Buffer => insert_once(objects, &e.id, ObjectKind::Buffer),
         KindTag::SignalBox => insert_once(objects, &e.id, ObjectKind::SignalBox),
         KindTag::Heart => insert_once(objects, &e.id, ObjectKind::Heart),
+        KindTag::Table => insert_once(objects, &e.id, ObjectKind::Table),
+        KindTag::Platter => insert_once(objects, &e.id, ObjectKind::Platter),
+        KindTag::Seating => insert_once(objects, &e.id, ObjectKind::Seating),
         KindTag::Teleporter => require(
             objects,
             &e.id,

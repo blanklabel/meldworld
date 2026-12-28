@@ -26,6 +26,7 @@
 //! ```
 
 pub mod cradle;
+pub mod banquet;
 pub mod gathering;
 pub mod railway;
 
@@ -193,6 +194,8 @@ pub struct PackStep {
     pub heels: f64,
     /// How close it comes to a fight that has no room for it yet.
     pub hold: f64,
+    /// How far somebody sitting down sees: a chair, or a guest at their dinner.
+    pub seated_sight: f64,
     /// Whether a survive floor's waves close on a party already fighting.
     pub waves_pile_in: bool,
     pub flight: Flight,
@@ -354,6 +357,8 @@ pub struct DungeonInstance {
     railway: Option<railway::Railway>,
     /// Nestiph's floor, where there is one.
     cradle: Option<cradle::Cradle>,
+    /// Slake's floor, where there is one.
+    banquet: Option<banquet::Banquet>,
     /// What a pack has left of its HP, where the floor itself has hurt it.
     hurt: HashMap<Id, f64>,
     /// The last tick this was stepped.
@@ -382,7 +387,8 @@ impl DungeonInstance {
             depth_step,
             opened_at: 0,
             group: 0,
-            active: HashSet::new(),
+            // What is under a table's cloth is not standing until it is brought out.
+            active: (0..def.grids.len()).filter_map(|f| def.laid_table(f)).flat_map(|t| t.under).collect(),
             activation_order: Vec::new(),
             open: HashSet::new(),
             occupants: HashMap::new(),
@@ -432,6 +438,7 @@ impl DungeonInstance {
             alive: gathering::Gathering::of(&def),
             railway: railway::Railway::of(&def),
             cradle: cradle::Cradle::of(&def),
+            banquet: banquet::Banquet::of(&def),
             hurt: HashMap::new(),
             ticked: 0,
             explored: HashMap::new(),
@@ -472,6 +479,9 @@ impl DungeonInstance {
         self.traps.retain(|id, _| !self.absent.contains(id));
         if let Some(r) = &mut self.railway {
             r.roll(seed);
+        }
+        if let Some(b) = &mut self.banquet {
+            b.roll(seed);
         }
         self
     }
@@ -635,6 +645,17 @@ impl DungeonInstance {
             return false;
         }
         self.opened_chests.insert(id.to_string());
+        match self.banquet.as_mut().and_then(|b| b.took(id)) {
+            Some(banquet::Taken::Welcome(table)) => {
+                self.switch_on(&table);
+            }
+            Some(banquet::Taken::Woke(pack)) => {
+                if let Some(home) = self.packs.get(&pack).map(|b| b.home) {
+                    self.stand_pack(&pack, home, true);
+                }
+            }
+            None => {}
+        }
         true
     }
 
@@ -1027,6 +1048,7 @@ impl DungeonInstance {
         let prev_arrived = occ.arrived_on;
         let mag = (dx * dx + dy * dy).sqrt();
         let (nx, ny) = if mag > 1.0 { (dx / mag, dy / mag) } else { (dx, dy) };
+        let (nx, ny) = self.led(floor, cur, (nx, ny));
         let full = Position { x: cur.x + nx * step, y: cur.y + ny * step };
         // DG-10: walking into a block SHOVES it, and only then do we ask whether the cell
         // is walkable — so the push and the step into the vacated cell are one move rather
@@ -1119,7 +1141,7 @@ impl DungeonInstance {
         }
         // A block blocks where it STANDS, not where it was authored — it is the one thing
         // down here that moves, so the grid cell is only its starting point.
-        if self.block_at(floor, x, y).is_some() {
+        if self.block_at(floor, x, y).is_some() || self.banquet.as_ref().is_some_and(|b| b.floor == floor && b.is_table((x, y))) {
             return false;
         }
         match &cell.object {
@@ -1276,7 +1298,7 @@ impl DungeonInstance {
     /// ids that newly opened (for the driver to broadcast). No-op for non-emitters
     /// or an already-active id.
     pub fn activate(&mut self, id: &str) -> Vec<Id> {
-        let is_emitter = self.def.objects.get(id).is_some_and(|k| k.activates_on_reach() && !k.is_railway() && !k.is_growth());
+        let is_emitter = self.def.objects.get(id).is_some_and(|k| k.activates_on_reach() && !k.is_railway() && !k.is_growth() && !k.is_banquet());
         if !is_emitter {
             return Vec::new();
         }
@@ -1372,7 +1394,8 @@ impl DungeonInstance {
         }
         let floor = at.map(|f| self.def.last_level(f));
         let cleared = floor.is_some_and(|f| self.def.floor_goals(f).clear);
-        if self.def.delve && pack && !waited_on && !cleared {
+        let once = self.banquet.as_ref().is_some_and(|b| b.is_under_the_table(id));
+        if self.def.delve && pack && !waited_on && !cleared && !once {
             self.fallen.insert(id.to_string(), now_ms);
         }
     }
@@ -1504,6 +1527,7 @@ impl DungeonInstance {
                 self.packs.insert(id, next);
                 continue;
             }
+            let sits = self.sits(&id);
             let seen = if body.summoned {
                 self.summoned_goal(&body, quarry, cfg.waves_pile_in, &mut fields)
             } else {
@@ -1511,7 +1535,7 @@ impl DungeonInstance {
                 .iter()
                 .filter(|q| q.floor == body.floor && (!q.fighting || body.hunting))
                 .map(|q| (q, q.pos.distance_to(&body.pos)))
-                .filter(|(q, d)| *d <= cfg.sight * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
+                .filter(|(q, d)| *d <= if sits && !body.hunting { cfg.seated_sight } else { cfg.sight } * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
                 .filter(|(q, d)| !q.fighting || *d <= cfg.heels)
                 .filter(|(q, _)| q.pos.distance_to(&body.home) <= cfg.chase_leash)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -1539,7 +1563,7 @@ impl DungeonInstance {
                         next.goal = None;
                         next.rest_until = now + cfg.rest_ticks;
                     }
-                    if next.goal.is_none() && now >= next.rest_until {
+                    if next.goal.is_none() && now >= next.rest_until && !sits {
                         next.goal = self.wander_goal(&id, &body, now, cfg.leash);
                     }
                     (next.goal, cfg.wander_speed)
@@ -1554,7 +1578,8 @@ impl DungeonInstance {
                     let open = |x: i64, y: i64| {
                         x >= 0 && y >= 0 && self.walkable(floor, cell_center(x as usize, y as usize))
                     };
-                    let (x, y) = meld_proto::delve::slide((body.pos.x, body.pos.y), (dx / dist * step, dy / dist * step), open);
+                    let way = self.led(floor, body.pos, (dx / dist, dy / dist));
+                    let (x, y) = meld_proto::delve::slide((body.pos.x, body.pos.y), (way.0 * step, way.1 * step), open);
                     let moved = Position { x, y };
                     next.facing = (dx / dist, dy / dist);
                     if moved.distance_to(&body.pos) < step * 0.1 && seen.is_none() {
@@ -1809,6 +1834,59 @@ impl DungeonInstance {
         }
     }
 
+    /// Whether pack `id` is a chair or a guest, who stay where they were put.
+    fn sits(&self, id: &str) -> bool {
+        matches!(self.def.objects.get(id), Some(ObjectKind::Spawn { cast: Some(c), .. }) if c == "chair" || c == "guest")
+    }
+
+    /// Which way somebody at `at` goes who means to go `want`: another, where perfume hangs.
+    fn led(&self, floor: usize, at: Position, want: (f64, f64)) -> (f64, f64) {
+        let led = self.banquet.as_ref().filter(|b| b.floor == floor).and_then(|b| b.led(at));
+        led.map_or(want, |(toward, pull)| meld_proto::delve::turned(want, toward, pull))
+    }
+
+    /// Slake's floor of this dungeon, if it has one.
+    pub fn banquet(&self) -> Option<&banquet::Banquet> {
+        self.banquet.as_ref()
+    }
+
+    pub fn banquet_mut(&mut self) -> Option<&mut banquet::Banquet> {
+        self.banquet.as_mut()
+    }
+
+    /// One tick of Slake's floor. It opens what it opens itself; the rest is for the driver.
+    /// Nothing `frozen`, a pack in a fight, is rolled up.
+    pub fn step_banquet(&mut self, now: u64, cfg: &banquet::Service, free: &HashSet<String>, frozen: &HashSet<Id>) -> Vec<banquet::Mishap> {
+        let Some(mut b) = self.banquet.take() else { return Vec::new() };
+        let floor = b.floor;
+        let people: Vec<gathering::Near<'_>> = self
+            .occupants
+            .iter()
+            .filter(|(_, o)| o.floor == floor)
+            .map(|(p, o)| gathering::Near { player: p, pos: o.pos, free: free.contains(p) })
+            .collect();
+        let mut packs: Vec<(Id, Position)> = self
+            .packs
+            .iter()
+            .filter(|(id, b)| b.floor == floor && !self.active.contains(*id) && !frozen.contains(*id))
+            .map(|(id, b)| (id.clone(), b.pos))
+            .collect();
+        packs.sort_by(|a, b| a.0.cmp(&b.0));
+        let chests = self.def.placements.iter().filter(|p| {
+            p.floor == floor && matches!(self.def.objects.get(&p.id), Some(ObjectKind::Chest { .. })) && self.is_present(&p.id) && !self.is_opened(&p.id)
+        });
+        let offers: Vec<(f64, f64)> = chests.map(|p| gathering::centre((p.x, p.y))).chain(packs.iter().map(|(_, at)| (at.x, at.y))).collect();
+        let sees = |a: (f64, f64), z: (f64, f64)| self.in_sight(floor, Position::new(a.0, a.1), Position::new(z.0, z.1));
+        let out = b.step(now, cfg, &people, &packs, &offers, &sees);
+        self.banquet = Some(b);
+        for m in &out {
+            if let banquet::Mishap::Seated(id) = m {
+                self.switch_on(id);
+            }
+        }
+        out
+    }
+
     /// The floor has hurt pack `id`: `cut` says what is left of it from what was. Thrown to
     /// `to`, if it was thrown.
     pub fn hurt_pack(&mut self, id: &str, cut: impl Fn(f64) -> f64, to: Option<(usize, usize)>) {
@@ -1914,7 +1992,8 @@ impl DungeonInstance {
             let centre = cell_center(cx, cy);
             // Nothing here stands about on a railway; a pack only crosses it after somebody.
             let railed = self.def.grids[body.floor].rail.iter().any(|t| t.line.contains(&(cx, cy)));
-            (!railed && self.walkable(body.floor, centre) && self.in_sight(body.floor, body.pos, centre)).then_some(centre)
+            let red = self.banquet.as_ref().is_some_and(|b| b.floor == body.floor && b.is_carpet((cx, cy)));
+            (!railed && !red && self.walkable(body.floor, centre) && self.in_sight(body.floor, body.pos, centre)).then_some(centre)
         })
     }
 
@@ -3194,7 +3273,7 @@ mod delve_tests {
     }
 
     fn walk() -> PackStep {
-        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, heels: 4.0, hold: 1.2, seated_sight: 2.0, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
     }
 
     /// The Underfold with the hidden floor beside it, and who stands where on the slime's.

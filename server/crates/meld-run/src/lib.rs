@@ -1067,7 +1067,7 @@ pub fn enemy_fighters(
             );
             f.faction = m.faction.clone();
             f.flees = m.flees;
-            let (g, r, c) = (&balance.gathering, &balance.railway, &balance.cradle);
+            let (g, r, c, q) = (&balance.gathering, &balance.railway, &balance.cradle, &balance.banquet);
             match m.monster_kind.as_str() {
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "shepherd" => f.gathers = Some(meld_battle::Gathers { every: g.shepherd_every_turns, at: g.shepherd_raises_at, wait: 0, machines: false }),
@@ -1086,6 +1086,11 @@ pub fn enemy_fighters(
                         grub_hp: c.grub_hp,
                         grub_atk: c.grub_atk,
                     })
+                }
+                "waiter" => f.waits = Some(meld_battle::Waits { patience: q.waiter_patience_turns, heal: q.waiter_heal, spill: q.waiter_spill, waited: 0, struck: 0 }),
+                "chair" => f.holds = Some(meld_battle::Holds { squeeze: q.chair_squeeze, guards: q.chair_guards, who: None, stood: 0 }),
+                "guest" => {
+                    f.dines = Some(meld_battle::Dines { courses: q.guest_courses, heals: q.guest_course_heals, hit: q.guest_course_hit, leaves_at: q.guest_leaves_at, eaten: 0 });
                 }
                 _ => {}
             }
