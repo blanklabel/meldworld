@@ -1,6 +1,6 @@
 # Floors 11 to 13: Termina's, Nestiph's and Slake's levels
 
-**Status:** agreed; floor 11 is built (DG-95), 12 and 13 wait (2026-12-27). Asked for by the owner, after the All-Father's level
+**Status:** agreed; floors 11 (DG-95) and 13 (DG-97) are built, 12 waits (2026-12-27). Asked for by the owner, after the All-Father's level
 (`the-gathering.md`): "make sure the 11 through 13 dungeons receive an equivalent treatment".
 
 Today each is a handful of hard packs, the ordinary traps and a boss, in rooms shaped for it. Nothing

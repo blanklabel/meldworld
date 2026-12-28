@@ -1007,7 +1007,7 @@ pub(crate) fn overworld_input(
     match target {
         Interact::JoinFight => net.0.send(ClientCmd::JoinBattle),
         Interact::Harvest { entity_id, .. } => net.0.send(ClientCmd::Harvest { entity_id }),
-        Interact::OpenChest { entity_id, .. } => net.0.send(ClientCmd::OpenChest { entity_id }),
+        Interact::OpenChest { entity_id, .. } | Interact::LeaveSomething { entity_id } => net.0.send(ClientCmd::OpenChest { entity_id }),
         Interact::EnterDungeon { entity_id } => net.0.send(ClientCmd::EnterDungeon { entity_id }),
         Interact::MendStructure { entity_id, .. } => {
             net.0.send(ClientCmd::RepairStructure { entity_id })
@@ -1057,6 +1057,8 @@ pub(crate) enum Interact {
     DisarmTrap { entity_id: String, kind: String },
     /// Trade with a delve shop's vendor (DG-33).
     Shop { entity_id: String },
+    /// Put something back on Slake's platter (DG-97).
+    LeaveSomething { entity_id: String },
     Extract,
 }
 
@@ -1076,6 +1078,7 @@ impl Interact {
             }
             Interact::DisarmTrap { kind, .. } => format!("Disarm the {kind} trap"),
             Interact::Shop { .. } => "Trade with the vendor".into(),
+            Interact::LeaveSomething { .. } => "Leave something".into(),
             Interact::MendStructure { name, hp_pct, .. } => {
                 let what = meld_proto::structures::structure(name)
                     .map(|d| d.name)
@@ -1098,7 +1101,8 @@ impl Interact {
             | Interact::UseStation { entity_id, .. }
             | Interact::MendStructure { entity_id, .. }
             | Interact::DisarmTrap { entity_id, .. }
-            | Interact::Shop { entity_id } => Some(entity_id),
+            | Interact::Shop { entity_id }
+            | Interact::LeaveSomething { entity_id } => Some(entity_id),
             Interact::JoinFight | Interact::Extract => None,
         }
     }
@@ -1189,6 +1193,7 @@ pub(crate) fn interact_target(world: &Overworld, session: &Session) -> Option<In
             }),
             EntityKind::Portal if !is_walked_out_of(id) => Some(Interact::Extract),
             EntityKind::Vendor => Some(Interact::Shop { entity_id: id.clone() }),
+            EntityKind::Device if e.name.as_deref() == Some("platter") && e.opened => Some(Interact::LeaveSomething { entity_id: id.clone() }),
             // A trap is reached from BESIDE it, never from on top: stepping onto the cell
             // is what springs it (`spring_trap` fires on the move), so the reach check is
             // the whole affordance. Only a revealed trap is ever in the snapshot, so this
@@ -1748,9 +1753,42 @@ fn delve_walls(world: &Overworld) -> HashSet<(i64, i64)> {
     world
         .entities
         .iter()
-        .filter(|(id, e)| ["dwall-", "ddoor-", "dblock-"].iter().any(|p| id.starts_with(p)) || (id.starts_with("dskin-") && !e.opened) || crate::echo_fx::shuts(id, e))
+        .filter(|(id, e)| ["dwall-", "ddoor-", "dblock-", "dtable-"].iter().any(|p| id.starts_with(p)) || (id.starts_with("dskin-") && !e.opened) || crate::echo_fx::shuts(id, e))
         .map(|(_, e)| (e.x.floor() as i64, e.y.floor() as i64))
         .collect()
+}
+
+/// Every cloud of perfume in sight: its middle, where it leads, how far it reaches, its pull.
+fn hazes(world: &Overworld) -> Vec<((f64, f64), [f64; 4])> {
+    let all = world.entities.values();
+    all.filter_map(|e| Some(((e.x.into(), e.y.into()), e.sensed.leads?.map(|n| f64::from(n) / 100.0)))).collect()
+}
+
+/// The way somebody at `from` goes who means to go `want`, as `Banquet::led` has it.
+fn led(hazes: &[((f64, f64), [f64; 4])], from: (f64, f64), want: (f64, f64)) -> (f64, f64) {
+    let far = |at: (f64, f64)| (at.0 - from.0).hypot(at.1 - from.1);
+    let near = hazes.iter().filter(|(at, [_, _, reach, _])| far(*at) <= *reach).min_by(|a, b| far(a.0).total_cmp(&far(b.0)));
+    match near {
+        // One with nothing in sight of it leads nowhere, and says so by naming its own middle.
+        Some((at, [x, y, _, pull])) if (at.0 - x).hypot(at.1 - y) > 0.02 => meld_proto::delve::turned(want, (x - from.0, y - from.1), *pull),
+        _ => want,
+    }
+}
+
+#[cfg(test)]
+mod haze_tests {
+    use super::led;
+
+    #[test]
+    fn perfume_bends_a_step_only_inside_it_and_only_toward_something() {
+        let cloud = [((0.0, 0.0), [0.0, 9.0, 3.2, 0.75])];
+        let (x, y) = led(&cloud, (1.0, 0.0), (1.0, 0.0));
+        assert!(x > 0.1 && y > 0.3, "({x}, {y})");
+        assert_eq!(led(&cloud, (4.0, 0.0), (1.0, 0.0)), (1.0, 0.0));
+        assert_eq!(led(&cloud, (1.0, 0.0), (0.0, 0.0)), (0.0, 0.0));
+        let nowhere = [((0.0, 0.0), [0.0, 0.0, 3.2, 0.75])];
+        assert_eq!(led(&nowhere, (1.0, 0.0), (1.0, 0.0)), (1.0, 0.0));
+    }
 }
 
 /// A delve's passages are tight, so its heroes and stairways are drawn smaller (DG-11).
@@ -1967,6 +2005,7 @@ pub(crate) fn sync_overworld_sprites(
     let ground_moved = *last_epoch != epoch;
     *last_epoch = epoch;
     let walls = (dungeon.active && dungeon.delve).then(|| delve_walls(&world));
+    let hazes = if walls.is_some() { hazes(&world) } else { Vec::new() };
     for (entity, we, mut tf, settled) in &mut q {
         let Some(e) = world.entities.get(&we.0) else {
             commands.entity(entity).despawn();
@@ -2074,7 +2113,9 @@ pub(crate) fn sync_overworld_sprites(
                             Some(walls) => {
                                 let open = |x: i64, y: i64| !walls.contains(&(x, y));
                                 let at = moves.fold((f64::from(e.x), f64::from(e.y)), |p, d| {
-                                    meld_proto::delve::slide(p, (d.x.into(), d.y.into()), open)
+                                    let long = f64::from(d.length()).max(1e-9);
+                                    let to = led(&hazes, p, (f64::from(d.x) / long, f64::from(d.y) / long));
+                                    meld_proto::delve::slide(p, (to.0 * long, to.1 * long), open)
                                 });
                                 (at.0 as f32, at.1 as f32)
                             }
@@ -2105,7 +2146,9 @@ pub(crate) fn sync_overworld_sprites(
                             let mut lean = k;
                             if heading != Vec2::ZERO && pace > 0.5 {
                                 let open = |x: i64, y: i64| !walls.contains(&(x, y));
-                                let by = heading * pace * time.delta_secs().min(0.05);
+                                let here = (f64::from(tf.translation.x), f64::from(tf.translation.z));
+                                let to = led(&hazes, here, (heading.x.into(), heading.y.into()));
+                                let by = Vec2::new(to.0 as f32, to.1 as f32) * pace * time.delta_secs().min(0.05);
                                 let (x, z) = meld_proto::delve::slide(
                                     (f64::from(tf.translation.x), f64::from(tf.translation.z)),
                                     (f64::from(by.x), f64::from(by.y)),
@@ -2475,13 +2518,20 @@ pub(crate) fn sync_chests(
     let _t = crate::world_render::Spike::new("sync_chests");
     use std::collections::HashSet;
     let mut present: HashSet<String> = HashSet::new();
-    let stand = |e: &OwEntity| world_pos(e.x, e.y, e.level as f32 * STEP_HEIGHT);
+    let stand = |e: &OwEntity| {
+        let on_a_table = world.entities.get(&format!("dtable-{}", e.x.floor())).is_some_and(|t| (t.y - e.y).abs() < 0.3);
+        world_pos(e.x, e.y, e.level as f32 * STEP_HEIGHT + if on_a_table { crate::contraptions::TABLE_HIGH } else { 0.0 })
+    };
     let epoch = crate::world_render::terrain_epoch();
     let ground_moved = std::mem::replace(&mut *last_epoch, epoch) != epoch;
     for (entity, ce, mut at, settled) in &mut existing {
         match world.entities.get(&ce.id) {
             Some(e) if e.kind == EntityKind::Chest && e.opened == ce.opened => {
                 present.insert(ce.id.clone()); // up to date, keep
+                // A table can come into sight after what is on it.
+                if e.level == 0 && stand(e).y > at.translation.y + 0.3 {
+                    at.translation = stand(e);
+                }
                 if ground_moved {
                     at.translation = stand(e);
                     if let Some(s) = settled {
@@ -4538,6 +4588,16 @@ pub(crate) mod tests {
         world.entities.remove("dchest-vault");
         world.entities.insert("res-1".into(), ent(EntityKind::Resource, 1.0, 0.0));
 
+        // Slake's platter asks for something only while something is owed.
+        let mut platter = ent(EntityKind::Device, 0.4, 0.0);
+        platter.name = Some("platter".into());
+        world.entities.insert("dplatter-t".into(), platter.clone());
+        assert!(matches!(interact_target(&world, &session), Some(Interact::Harvest { .. })));
+        platter.opened = true;
+        world.entities.insert("dplatter-t".into(), platter);
+        assert!(matches!(interact_target(&world, &session), Some(Interact::LeaveSomething { entity_id }) if entity_id == "dplatter-t"));
+        world.entities.remove("dplatter-t");
+
         // A closer portal wins over the node.
         world.entities.insert("portal".into(), ent(EntityKind::Portal, 0.2, 0.0));
         assert!(matches!(interact_target(&world, &session), Some(Interact::Extract)));
@@ -5548,7 +5608,9 @@ pub(crate) fn do_interact(
     match interact_target(world, session) {
         Some(Interact::JoinFight) => net.send(ClientCmd::JoinBattle),
         Some(Interact::Harvest { entity_id, .. }) => net.send(ClientCmd::Harvest { entity_id }),
-        Some(Interact::OpenChest { entity_id, .. }) => net.send(ClientCmd::OpenChest { entity_id }),
+        Some(Interact::OpenChest { entity_id, .. } | Interact::LeaveSomething { entity_id }) => {
+            net.send(ClientCmd::OpenChest { entity_id })
+        }
         Some(Interact::EnterDungeon { entity_id }) => {
             net.send(ClientCmd::EnterDungeon { entity_id })
         }

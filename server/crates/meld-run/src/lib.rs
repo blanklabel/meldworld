@@ -1067,7 +1067,7 @@ pub fn enemy_fighters(
             );
             f.faction = m.faction.clone();
             f.flees = m.flees;
-            let (g, r) = (&balance.gathering, &balance.railway);
+            let (g, r, q) = (&balance.gathering, &balance.railway, &balance.banquet);
             match m.monster_kind.as_str() {
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "grey_echo" => f.repays = Some(balance.echoes.echo_repays),
@@ -1080,6 +1080,11 @@ pub fn enemy_fighters(
                 "signalman" => f.signals = Some(meld_battle::Signals { hit: r.signalman_hit, guarded: r.signalman_guarded }),
                 "winder" => f.gathers = Some(meld_battle::Gathers { every: r.winder_every_turns, at: r.winder_raises_at, wait: 0, machines: true }),
                 "boiler" => f.boils = Some(meld_battle::Boils { heat: 0, skills_per_hero: r.boiler_skills_per_hero, burst: r.boiler_burst, kin: r.boiler_burst_kin }),
+                "waiter" => f.waits = Some(meld_battle::Waits { patience: q.waiter_patience_turns, heal: q.waiter_heal, spill: q.waiter_spill, waited: 0, struck: 0 }),
+                "chair" => f.holds = Some(meld_battle::Holds { squeeze: q.chair_squeeze, guards: q.chair_guards, who: None, stood: 0 }),
+                "guest" => {
+                    f.dines = Some(meld_battle::Dines { courses: q.guest_courses, heals: q.guest_course_heals, hit: q.guest_course_hit, leaves_at: q.guest_leaves_at, eaten: 0 });
+                }
                 _ => {}
             }
             // And the wound it walked in with (`CR-2`). Creature HP persists in the

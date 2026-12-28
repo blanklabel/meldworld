@@ -80,6 +80,21 @@ pub const LAMP: &str = "lamp";
 /// `heat:<now>:<at>`: a Boiler bursts when the first reaches the second.
 pub const HEAT_TOKEN: &str = "heat:";
 
+/// `plate:<blows>:<of>`: how many heroes have struck a Waiter, and how many he waits for (DG-97).
+pub const PLATE_TOKEN: &str = "plate:";
+
+/// This hero has struck a Waiter who is still waiting. A second blow from them spills it.
+pub const SERVED: &str = "served";
+
+/// A Chair has hold of this hero.
+pub const HELD: &str = "held";
+
+/// `courses:<eaten>:<of>`: a Guest gets up once the first reaches the second.
+pub const COURSES_TOKEN: &str = "courses:";
+
+/// Worn by Slake when the party took too much from his table.
+pub const GREEDY: &str = "greedy";
+
 /// Worn by Termina when a Winder got away to her.
 pub const WOUND_UP: &str = "wound_up";
 

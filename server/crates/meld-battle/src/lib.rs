@@ -17,7 +17,7 @@ use meld_proto::enums::{
     BattleActionKind, BattleOutcome, CombatantKind, DamageType, EffectKind, EncounterClass,
     ModifierFlag, PackRole, TargetProfile,
 };
-use meld_proto::statuses::{FADING, HEAT_TOKEN, LAMP, LIT, WOUND_UP};
+use meld_proto::statuses::{COURSES_TOKEN, FADING, GREEDY, HEAT_TOKEN, HELD, LAMP, LIT, PLATE_TOKEN, SERVED, WOUND_UP};
 use meld_proto::Id;
 
 mod again;
@@ -73,6 +73,39 @@ pub struct Boils {
     pub skills_per_hero: f64,
     pub burst: f64,
     pub kin: f64,
+}
+
+/// The Waiter's plate (DG-97). Shares are of each hero's max HP.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Waits {
+    /// Of his own turns, before he throws it over himself.
+    pub patience: u32,
+    pub heal: f64,
+    pub spill: f64,
+    pub waited: u32,
+    /// Who has struck him, a bit for each fighter.
+    pub struck: u64,
+}
+
+/// The Chair's (DG-97).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Holds {
+    pub squeeze: f64,
+    /// Of its turns the held hero has to be found in a guard.
+    pub guards: u32,
+    pub who: Option<usize>,
+    pub stood: u32,
+}
+
+/// The Guest's dinner (DG-97).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dines {
+    pub courses: u32,
+    pub heals: f64,
+    /// Of each hero's max HP, for every course eaten.
+    pub hit: f64,
+    pub leaves_at: f64,
+    pub eaten: u32,
 }
 
 /// A combatant inside a battle. `atk`/`def`/`max_hp` are already world-scaled
@@ -356,6 +389,9 @@ pub struct Fighter {
     pub undoes: Option<f64>,
     pub signals: Option<Signals>,
     pub boils: Option<Boils>,
+    pub waits: Option<Waits>,
+    pub holds: Option<Holds>,
+    pub dines: Option<Dines>,
     /// The [`DamageType`] this fighter's basic attack carries. Creature kinds
     /// and hero classes each have a typed basic swing; defaults untyped.
     pub basic_attack_type: DamageType,
@@ -541,6 +577,9 @@ impl Fighter {
             undoes: None,
             signals: None,
             boils: None,
+            waits: None,
+            holds: None,
+            dines: None,
             basic_attack_type: DamageType::None,
             target_profile: TargetProfile::Weakest,
             form: None,
@@ -773,6 +812,15 @@ impl Fighter {
         }
     }
 
+    /// The HP the screen is told. A creature that left has none: it is no longer there.
+    fn hp_shown(&self) -> i32 {
+        if self.alive || self.kind == CombatantKind::Player {
+            self.hp
+        } else {
+            self.hp.min(0)
+        }
+    }
+
     fn to_wire(&self) -> WireCombatant {
         WireCombatant {
             combatant_id: self.combatant_id.clone(),
@@ -780,7 +828,7 @@ impl Fighter {
             player_id: self.player_id.clone(),
             monster_kind: self.monster_kind.clone(),
             level: self.level,
-            hp: self.hp,
+            hp: self.hp_shown(),
             max_hp: self.max_hp,
             gauge: self.gauge,
             statuses: self.build_wire_statuses(),
@@ -1097,6 +1145,8 @@ pub struct Battle {
     pending_events: Vec<Event>,
     winder_got_away: bool,
     cogwright_mult: f64,
+    /// Times what Slake heals from being struck too often.
+    feast_mult: f64,
     pub battle_id: Id,
     pub encounter_class: EncounterClass,
     fighters: Vec<Fighter>,
@@ -1503,6 +1553,7 @@ impl Battle {
             pending_events: Vec::new(),
             winder_got_away: false,
             cogwright_mult: 1.0,
+            feast_mult: 1.0,
             fighters,
             trial: None,
             again: again::Again::default(),
@@ -1836,7 +1887,7 @@ impl Battle {
     pub fn gauge_state(&self) -> Vec<(Id, f64, i32, Vec<String>)> {
         self.fighters
             .iter()
-            .map(|f| (f.combatant_id.clone(), f.gauge, f.hp, f.build_wire_statuses()))
+            .map(|f| (f.combatant_id.clone(), f.gauge, f.hp_shown(), f.build_wire_statuses()))
             .collect()
     }
 
@@ -1850,7 +1901,7 @@ impl Battle {
             (
                 f.combatant_id.as_str(),
                 f.gauge,
-                f.hp,
+                f.hp_shown(),
                 f.statuses_cache.as_slice(),
             )
         })
@@ -2430,6 +2481,7 @@ impl Battle {
             )?;
         }
         self.seen_actions.insert(action_id.clone());
+        let aimed_at = target_ids.clone().unwrap_or_default();
 
         let mut events = Vec::new();
         // Start-of-turn upkeep (DoT tick, Regen heal, Barrier decay) fires
@@ -2528,6 +2580,11 @@ impl Battle {
         self.trial_note_turn(i, (!scrambled).then_some(order), &mut res);
         let fled = res.flee_success == Some(true);
         let skilled = action == BattleActionKind::Skill && res.action != BattleActionKind::Defend;
+        let mut blows = self.struck_by(i, &res);
+        // What a held Focus goes on doing is not another blow.
+        if self.fighters[i].class_key == "psyker" {
+            blows.retain(|t| aimed_at.contains(&self.fighters[*t].combatant_id) || self.fighters[*t].waits.is_none_or(|w| w.struck & (1 << i) == 0));
+        }
         events.push(Event::Resolved(self.stamped(res)));
         // A resolver may have reported something only the server can settle (a
         // Shifter picking a pocket); hand it up alongside the resolution.
@@ -2543,6 +2600,7 @@ impl Battle {
             } else {
                 self.cool_boilers();
             }
+            self.wait_on(i, &blows, &mut events);
             self.check_terminal(&mut events);
             self.settle_trial(&mut events);
             self.show_trial();
@@ -5536,6 +5594,15 @@ impl Battle {
         if self.fighters[actor_i].gathers.is_some_and(|g| g.machines) {
             return self.wind_turn(actor_i);
         }
+        if let Some(w) = self.fighters[actor_i].waits {
+            return self.waiter_turn(actor_i, w);
+        }
+        if let Some(h) = self.fighters[actor_i].holds {
+            return Some(self.chair_turn(actor_i, h));
+        }
+        if let Some(d) = self.fighters[actor_i].dines {
+            return Some(self.guest_turn(actor_i, d));
+        }
         // THE REBUKE. Its turn was taken, so this one is its signature — not a rolled action,
         // and not gated on the cooldown: the cooldown is what paces a boss's own rhythm, and
         // this is the fight answering an interruption. Consumed whether or not it fires, so a
@@ -7113,8 +7180,197 @@ impl Battle {
         }
     }
 
+    /// Slake heals `mult` times as much from being struck too often (DG-97).
+    pub fn lay_it_on(&mut self, mult: f64) {
+        self.feast_mult = mult;
+        for f in self.fighters.iter_mut().filter(|f| f.boss_kind == "slake") {
+            if !f.statuses.iter().any(|s| s == GREEDY) {
+                f.statuses.push(GREEDY.to_string());
+            }
+        }
+    }
+
+    fn a_turn_of(&self, i: usize, callout: Option<&str>, ty: Option<DamageType>, effects: Vec<ResolvedEffect>) -> Resolution {
+        let hurt = effects.iter().any(|e| e.kind == EffectKind::Damage);
+        Resolution {
+            ability: None,
+            damage_type: ty.filter(|_| hurt),
+            callout_text: callout.map(str::to_string),
+            action_id: None,
+            actor_id: self.fighters[i].combatant_id.clone(),
+            action: BattleActionKind::Skill,
+            auto: true,
+            flee_success: None,
+            effects,
+        }
+    }
+
+    /// `share` of every hero's HP, and half of it from one standing in a guard.
+    fn over_everyone(&mut self, share: f64) -> Vec<ResolvedEffect> {
+        let here: Vec<usize> = (0..self.fighters.len()).filter(|&k| self.fighters[k].kind == CombatantKind::Player && self.there_at(k, self.tick_count)).collect();
+        here.into_iter()
+            .flat_map(|k| {
+                let guarded = self.fighters[k].defending || self.fighters[k].braced;
+                self.trial_hit(k, if guarded { share * 0.5 } else { share })
+            })
+            .collect()
+    }
+
+    /// The creatures hero `i` hurt with `res`.
+    fn struck_by(&self, i: usize, res: &Resolution) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for e in res.effects.iter().filter(|e| e.kind == EffectKind::Damage && e.amount.is_some_and(|n| n != 0)) {
+            let of = self.idx(&e.target_id).filter(|&t| t != i && self.fighters[t].kind == CombatantKind::Monster && !out.contains(&t));
+            out.extend(of);
+        }
+        out
+    }
+
+    /// What a hero's blows do to a waiter's plate and a guest's appetite.
+    fn wait_on(&mut self, hero: usize, blows: &[usize], events: &mut Vec<Event>) {
+        for &t in blows {
+            let f = &self.fighters[t];
+            if !f.alive || f.fade.is_some() || !self.any_player_alive() {
+                continue;
+            }
+            let res = if let Some(mut w) = f.waits {
+                if w.struck & (1 << hero) != 0 {
+                    self.spill(t, w)
+                } else {
+                    w.struck |= 1 << hero;
+                    self.fighters[t].waits = Some(w);
+                    if self.able().iter().any(|k| w.struck & (1 << k) == 0) {
+                        continue;
+                    }
+                    self.set_down(t, w)
+                }
+            } else if f.dines.is_some_and(|d| f64::from(f.hp) < d.leaves_at * f64::from(f.max_hp)) {
+                self.bolt(t)
+            } else {
+                continue;
+            };
+            events.push(Event::Resolved(self.stamped(res)));
+        }
+        if !self.any_player_alive() && !self.ended {
+            self.ended = true;
+            events.push(Event::Ended { outcome: BattleOutcome::Defeat });
+        }
+    }
+
+    /// He sets the plate down, everybody eats, and he is done.
+    fn set_down(&mut self, i: usize, w: Waits) -> Resolution {
+        let mut effects = Vec::new();
+        for k in (0..self.fighters.len()).filter(|&k| self.fighters[k].kind == CombatantKind::Player).collect::<Vec<_>>() {
+            if self.there_at(k, self.tick_count) {
+                let raw = self.scaled_to(k, w.heal);
+                effects.extend(self.apply_heal(k, raw));
+            }
+        }
+        let mut res = self.bolt(i);
+        effects.append(&mut res.effects);
+        Resolution { effects, callout_text: Some("Enjoy.".to_string()), ..res }
+    }
+
+    fn spill(&mut self, i: usize, w: Waits) -> Resolution {
+        self.fighters[i].waits = Some(Waits { waited: 0, struck: 0, ..w });
+        let effects = self.over_everyone(w.spill);
+        self.a_turn_of(i, Some("CRASH!"), Some(DamageType::Fire), effects)
+    }
+
+    /// He only waits, and not for ever.
+    fn waiter_turn(&mut self, i: usize, mut w: Waits) -> Option<Resolution> {
+        self.reset_gauge(i);
+        w.waited += 1;
+        if w.waited >= w.patience {
+            return Some(self.spill(i, w));
+        }
+        self.fighters[i].waits = Some(w);
+        None
+    }
+
+    fn chair_turn(&mut self, i: usize, mut h: Holds) -> Resolution {
+        self.reset_gauge(i);
+        let held = h.who.filter(|&t| self.there_at(t, self.tick_count) && self.fighters[t].fade.is_none());
+        let Some(t) = held else {
+            let able = self.able();
+            let free: Vec<usize> = able.iter().copied().filter(|&k| !self.fighters.iter().any(|f| f.alive && f.holds.is_some_and(|o| o.who == Some(k)))).collect();
+            let from = if free.is_empty() { able } else { free };
+            let n = (self.next_rand_unit() * from.len() as f64) as usize;
+            let who = from.get(n.min(from.len().saturating_sub(1))).copied();
+            self.fighters[i].holds = Some(Holds { who, stood: 0, ..h });
+            let effects = who.map(|t| self.mark(t, HELD)).into_iter().collect();
+            self.show_machines();
+            return self.a_turn_of(i, Some("Do sit."), None, effects);
+        };
+        if self.fighters[t].defending || self.fighters[t].braced {
+            h.stood += 1;
+            let mut effects = vec![self.mark(t, "guarded")];
+            if h.stood >= h.guards {
+                h.who = None;
+                if self.fighters[i].gauge_guard_turns == 0 {
+                    let guard = self.gauge_guard_turns;
+                    let f = &mut self.fighters[i];
+                    f.staggered = true;
+                    f.gauge_guard_turns = guard;
+                    f.statuses.push(GAUGE_GUARD_STATUS.to_string());
+                    effects.push(self.mark(i, "staggered"));
+                }
+            }
+            self.fighters[i].holds = Some(h);
+            self.show_machines();
+            return self.a_turn_of(i, None, None, effects);
+        }
+        self.fighters[i].holds = Some(Holds { stood: 0, ..h });
+        let effects = self.trial_hit(t, h.squeeze);
+        self.a_turn_of(i, None, Some(DamageType::Blunt), effects)
+    }
+
+    fn guest_turn(&mut self, i: usize, d: Dines) -> Resolution {
+        self.reset_gauge(i);
+        if d.eaten < d.courses {
+            self.fighters[i].dines = Some(Dines { eaten: d.eaten + 1, ..d });
+            let raw = self.scaled_to(i, d.heals);
+            let effects = self.mend(i, raw);
+            return self.a_turn_of(i, Some("*chomp*"), None, effects);
+        }
+        self.fighters[i].dines = Some(Dines { eaten: 0, ..d });
+        let effects = self.over_everyone(d.hit * f64::from(d.eaten));
+        self.a_turn_of(i, Some("MORE!"), Some(DamageType::Blunt), effects)
+    }
+
+    /// Puts what is on offer, and who has had some, on the wire.
+    fn show_banquet(&mut self) {
+        let all = &self.fighters;
+        if !all.iter().any(|f| f.waits.is_some() || f.holds.is_some() || f.dines.is_some()) {
+            return;
+        }
+        let able = self.able();
+        let all = &self.fighters;
+        let served = all.iter().filter(|f| f.alive).filter_map(|f| f.waits).fold(0u64, |n, w| n | w.struck);
+        let held: Vec<usize> = all.iter().filter(|f| f.alive).filter_map(|f| f.holds.and_then(|h| h.who)).collect();
+        for (i, f) in self.fighters.iter_mut().enumerate() {
+            let mut want: Vec<String> = Vec::new();
+            if f.alive {
+                want.extend((f.kind == CombatantKind::Player && served & (1 << i) != 0).then(|| SERVED.to_string()));
+                want.extend(held.contains(&i).then(|| HELD.to_string()));
+                want.extend(f.waits.map(|w| {
+                    let had = able.iter().filter(|&k| w.struck & (1 << k) != 0).count();
+                    format!("{PLATE_TOKEN}{had}:{}", able.len())
+                }));
+                want.extend(f.dines.map(|d| format!("{COURSES_TOKEN}{}:{}", d.eaten, d.courses)));
+            }
+            let ours = |s: &str| s == SERVED || s == HELD || s.starts_with(PLATE_TOKEN) || s.starts_with(COURSES_TOKEN);
+            let now: Vec<&String> = f.statuses.iter().filter(|s| ours(s)).collect();
+            if now != want.iter().collect::<Vec<_>>() {
+                f.statuses.retain(|s| !ours(s));
+                f.statuses.extend(want);
+            }
+        }
+    }
+
     /// Puts what the floor's machines are doing on the wire.
     fn show_machines(&mut self) {
+        self.show_banquet();
         let lit: Vec<usize> = self
             .fighters
             .iter()
@@ -12549,6 +12805,136 @@ mod tests {
         order(&mut battle, "a", BattleActionKind::Skill, "1");
         order(&mut battle, "b", BattleActionKind::Skill, "2");
         assert_eq!((battle.fighters[0].hp, battle.fighters[1].hp), (40, 40));
+    }
+
+    fn dinner(mut foe: Fighter, set: impl Fn(&mut Fighter)) -> (Battle, usize) {
+        let b = balance();
+        set(&mut foe);
+        let party = ["a", "b"].map(|id| {
+            let mut p = player(id, 1);
+            p.class_key = "explorer".into();
+            p
+        });
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, party.into(), vec![foe, monster("kin", 5000, 1)], &b, 7);
+        battle.skip_opening();
+        let i = battle.idx("foe").unwrap();
+        (battle, i)
+    }
+
+    fn swing(battle: &mut Battle, hero: &str, at: &str, id: &str) -> Vec<Event> {
+        let i = battle.idx(hero).unwrap();
+        battle.fighters[i].awaiting = true;
+        battle.fighters[i].gauge = 1.0;
+        battle.submit(hero, id.into(), BattleActionKind::Attack, Some(vec![at.into()]), None, None).unwrap()
+    }
+
+    fn waiter() -> (Battle, usize) {
+        dinner(monster("foe", 5000, 1), |f| f.waits = Some(Waits { patience: 3, heal: 0.5, spill: 0.5, waited: 0, struck: 0 }))
+    }
+
+    #[test]
+    fn a_waiter_struck_once_by_each_hero_sets_his_plate_down_and_goes() {
+        let (mut battle, w) = waiter();
+        for f in &mut battle.fighters[..2] {
+            f.hp = 10;
+        }
+        swing(&mut battle, "a", "foe", "1");
+        assert!(battle.fighters[w].statuses.contains(&"plate:1:2".to_string()), "{:?}", battle.fighters[w].statuses);
+        assert!(battle.fighters[0].statuses.iter().any(|s| s == SERVED) && !battle.fighters[1].statuses.iter().any(|s| s == SERVED));
+        swing(&mut battle, "a", "kin", "2");
+        assert!(battle.fighters[w].alive, "a blow at somebody else is no blow at him");
+        swing(&mut battle, "b", "foe", "3");
+        assert!(!battle.fighters[w].alive);
+        assert_eq!((battle.fighters[0].hp, battle.fighters[1].hp), (30, 30));
+        assert!(battle.fighters[w].hp > 0);
+        assert!(battle.gauge_state()[w].2 == 0 && battle.gauge_views().nth(w).unwrap().2 == 0 && battle.fighters[w].to_wire().hp == 0, "still drawn standing there");
+        assert!(!battle.fighters[0].statuses.iter().any(|s| s == SERVED));
+    }
+
+    #[test]
+    fn a_waiter_struck_twice_by_one_hero_throws_it_over_everybody_and_starts_again() {
+        let (mut battle, w) = waiter();
+        battle.fighters[1].braced = true;
+        swing(&mut battle, "a", "foe", "1");
+        swing(&mut battle, "a", "foe", "2");
+        assert_eq!((battle.fighters[0].hp, battle.fighters[1].hp), (20, 30), "a guard halves it");
+        assert!(battle.fighters[w].alive && battle.fighters[w].statuses.contains(&"plate:0:2".to_string()));
+    }
+
+    #[test]
+    fn a_waiter_nobody_serves_loses_patience() {
+        let (mut battle, w) = waiter();
+        let mut events = Vec::new();
+        assert!(battle.take_monster_turn(w, &mut events).is_none());
+        assert!(battle.take_monster_turn(w, &mut events).is_none());
+        assert_eq!(battle.fighters[0].hp, 40);
+        assert!(battle.take_monster_turn(w, &mut events).is_some());
+        assert_eq!(battle.fighters[0].hp, 20);
+    }
+
+    #[test]
+    fn a_fallen_hero_is_not_waited_for() {
+        let (mut battle, w) = waiter();
+        battle.fall(1);
+        swing(&mut battle, "a", "foe", "1");
+        assert!(!battle.fighters[w].alive);
+    }
+
+    #[test]
+    fn a_chair_squeezes_the_hero_it_holds_until_they_are_found_in_a_guard() {
+        let (mut battle, c) = dinner(monster("foe", 5000, 1), |f| f.holds = Some(Holds { squeeze: 0.25, guards: 1, who: None, stood: 0 }));
+        let mut events = Vec::new();
+        battle.take_monster_turn(c, &mut events);
+        let t = battle.fighters[c].holds.unwrap().who.expect("somebody");
+        let held = |b: &Battle| b.fighters[t].statuses.iter().any(|s| s == HELD);
+        assert!(held(&battle));
+        battle.fighters[1 - t].braced = true;
+        battle.take_monster_turn(c, &mut events);
+        assert_eq!((battle.fighters[t].hp, battle.fighters[1 - t].hp), (30, 40));
+        battle.fighters[t].braced = true;
+        battle.take_monster_turn(c, &mut events);
+        assert_eq!(battle.fighters[t].hp, 30);
+        assert!(!held(&battle) && battle.fighters[c].staggered);
+    }
+
+    #[test]
+    fn a_broken_chair_holds_nobody() {
+        let (mut battle, c) = dinner(monster("foe", 5000, 1), |f| f.holds = Some(Holds { squeeze: 0.25, guards: 1, who: None, stood: 0 }));
+        battle.take_monster_turn(c, &mut Vec::new());
+        battle.fall(c);
+        battle.show_machines();
+        assert!(!battle.fighters.iter().any(|f| f.statuses.iter().any(|s| s == HELD)));
+    }
+
+    fn guest() -> (Battle, usize) {
+        dinner(monster("foe", 1000, 1), |f| f.dines = Some(Dines { courses: 2, heals: 0.1, hit: 0.2, leaves_at: 0.5, eaten: 0 }))
+    }
+
+    #[test]
+    fn a_guest_left_to_eat_gets_up_and_hits_for_every_course() {
+        let (mut battle, g) = guest();
+        battle.fighters[g].hp = 600;
+        battle.fighters[1].braced = true;
+        let mut events = Vec::new();
+        for eaten in 1..=2 {
+            battle.take_monster_turn(g, &mut events);
+            battle.show_machines();
+            assert_eq!((battle.fighters[0].hp, battle.fighters[g].hp), (40, 600 + 100 * eaten));
+            assert!(battle.fighters[g].statuses.contains(&format!("courses:{eaten}:2")));
+        }
+        battle.take_monster_turn(g, &mut events);
+        assert_eq!((battle.fighters[0].hp, battle.fighters[1].hp), (24, 32));
+    }
+
+    #[test]
+    fn a_guest_hurt_early_leaves() {
+        let (mut battle, g) = guest();
+        battle.fighters[g].hp = 800;
+        swing(&mut battle, "a", "foe", "1");
+        assert!(battle.fighters[g].alive);
+        battle.fighters[g].hp = 501;
+        swing(&mut battle, "b", "foe", "2");
+        assert!(!battle.fighters[g].alive && battle.fighters[g].hp > 0);
     }
 
     #[test]

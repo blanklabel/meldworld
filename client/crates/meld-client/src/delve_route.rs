@@ -93,7 +93,7 @@ impl Route {
         let (mut stairs, mut packs) = (HashSet::new(), Vec::new());
         let follow = crate::flags::follow_flag();
         let mut stray = None;
-        let (mut rails, mut shut) = (HashSet::new(), HashSet::new());
+        let (mut rails, mut shut, mut red) = (HashSet::new(), HashSet::new(), HashSet::new());
         for (id, e) in &world.entities {
             let cell = (e.x.floor() as i32, e.y.floor() as i32);
             match e.kind {
@@ -110,6 +110,12 @@ impl Route {
                 }
                 EntityKind::Device if id.starts_with("drail-") && e.radius > 0.5 => {
                     rails.insert(cell);
+                }
+                EntityKind::Device if id.starts_with("dtable-") => {
+                    self.walls.insert(cell);
+                }
+                EntityKind::Device if e.name.as_deref().is_some_and(|n| n.starts_with("runner_")) => {
+                    red.insert(cell);
                 }
                 // A way out ends the run, so it is walked round like a wall.
                 EntityKind::Obstacle | EntityKind::Portal => {
@@ -148,7 +154,7 @@ impl Route {
         }
         let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c) && !shut.contains(&c);
         let lever = |c: Cell| self.levers.contains(&c);
-        let clear = |c: Cell| floor_at(c) && !packs.iter().any(|&p| near(c, p, PACK_BERTH));
+        let clear = |c: Cell| floor_at(c) && !red.contains(&c) && !packs.iter().any(|&p| near(c, p, PACK_BERTH));
         let dark = |c: Cell| !self.stood.contains(&c) && beside(c).iter().any(|n| !self.seen.contains(n));
         let stair = |c: Cell| stairs.contains(&c);
         let to_lever = |c: Cell| lever(c) || floor_at(c);

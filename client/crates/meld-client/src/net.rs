@@ -325,6 +325,8 @@ pub struct Sensed {
     pub faint_trap: bool,
     /// A trap only a Shifter can see (DG-81).
     pub hidden_trap: bool,
+    /// Where perfume leads, how far it reaches and how hard it pulls, in hundredths (DG-97).
+    pub leads: Option<[i32; 4]>,
 }
 
 /// One saved party composition (PT-2).
@@ -2883,6 +2885,11 @@ impl Inner {
                     }
                     Some(s) if s.starts_with("shade:") => {
                         (EntityKind::Device, Some(format!("shade_{}", &s["shade:".len()..])), None)
+                    }
+                    Some(s) if s.starts_with("haze:") => {
+                        let mut n = s["haze:".len()..].split(':').map(|n| n.parse::<f64>().map_or(0, |n| (n * 100.0).round() as i32));
+                        sensed.leads = Some(std::array::from_fn(|_| n.next().unwrap_or(0)));
+                        (EntityKind::Device, Some("haze".to_string()), None)
                     }
                     // A train's body, and its heading in degrees where a size would be.
                     Some(s) if s.starts_with("train:") => {

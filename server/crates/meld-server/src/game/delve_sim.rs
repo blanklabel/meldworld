@@ -100,13 +100,18 @@ struct Player {
     /// Whether it has worked out Termina's machines: the Winder first, then the Boiler, and
     /// plain blows beside one that is nearly full.
     machines: bool,
+    /// Whether it keeps off Slake's carpets, takes one chest from his table, and seats his guests.
+    manners: bool,
+    /// Whether it has worked out his staff: one blow each for the Waiter, a guard in the
+    /// Chair, and the Guest sent off first.
+    serves: bool,
     /// Orders as `mcp`'s `auto_battle` gives them, to check this against fights it played.
     harness: bool,
 }
 
 impl Default for Player {
     fn default() -> Self {
-        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, heeds: true, reads: 10, rails: true, machines: true, harness: false }
+        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, heeds: true, reads: 10, rails: true, machines: true, manners: true, serves: true, harness: false }
     }
 }
 
@@ -364,6 +369,8 @@ enum Aim {
     /// A set of points lying the wrong way.
     Points,
     Winder,
+    /// A dish, or the guest it is for.
+    Errand,
     /// Ground no train or plate reaches, to wait on.
     Clear,
 }
@@ -546,7 +553,8 @@ impl<'a> Sim<'a> {
         }
         self.w.step_delve_packs(t, self.tick_ms as f64 / 1000.0);
         let run_over = self.w.step_railway(t, self.tick_ms as f64 / 1000.0);
-        self.report.traps_sprung += run_over.iter().filter(|o| o.msg_type == wr::TrapSprung::TYPE).count() as u32;
+        let rolled = self.w.step_banquet(t);
+        self.report.traps_sprung += run_over.iter().chain(&rolled).filter(|o| o.msg_type == wr::TrapSprung::TYPE).count() as u32;
         if self.w.battles.is_empty() {
             self.w.reveal_delves();
             self.w.apply_overworld_regen(self.tick_ms as f64 / 1000.0);
@@ -742,6 +750,7 @@ impl<'a> Sim<'a> {
                 cut_off_from: if self.player.bar { self.w.balance.battle.cut_off_from } else { f64::INFINITY },
                 heeds: self.player.heeds,
                 machines: self.player.machines,
+                serves: self.player.serves,
                 braces: self.player.bar
                     && foes.iter().any(|f| {
                         f.hp > 0
@@ -977,9 +986,10 @@ impl<'a> Sim<'a> {
         let me = o.pos;
         if !escape && !self.leaving {
             let near = here(|k| matches!(k, ObjectKind::Chest { .. }))
-                .filter(|p| d.is_present(&p.id) && d.chest_openable(&p.id))
+                .filter(|p| d.is_present(&p.id) && d.chest_openable(&p.id) && !self.leaves_be(&p.id))
                 .filter(|p| self.player.route == Route::Clear || cell_center(p.x, p.y).distance_to(&me) < 14.0)
-                .map(|p| (p.x, p.y))
+                // One on a table is opened from in front of it.
+                .map(|p| (p.x, p.y + usize::from(d.banquet().is_some_and(|q| q.is_on_the_table(&p.id)))))
                 .collect();
             out.push((Aim::Chest, near));
         }
@@ -996,6 +1006,9 @@ impl<'a> Sim<'a> {
             if !fight && r.wreck().is_none() {
                 out.push((Aim::Points, here(|k| matches!(k, ObjectKind::Points)).filter(|p| !r.is_thrown(&p.id)).map(|p| (p.x, p.y)).collect()));
             }
+        }
+        if let Some(q) = d.banquet().filter(|q| q.floor == floor && self.player.manners && !fight && !self.leaving) {
+            out.push((Aim::Errand, q.errands(PID).into_iter().filter(|c| seen(c.0, c.1)).collect()));
         }
         let look = (Aim::Look, frontier(d, floor));
         let ways_on: Vec<CellAt> = if floor + 1 == def.grids.len() {
@@ -1071,6 +1084,12 @@ impl<'a> Sim<'a> {
         out
     }
 
+    /// A chest its manners tell it to leave on the table.
+    fn leaves_be(&self, chest: &str) -> bool {
+        let q = self.dungeon().and_then(|(d, _)| d.banquet());
+        self.player.manners && q.is_some_and(|q| q.taken() > 0 && q.is_on_the_table(chest))
+    }
+
     /// Steps along the shortest explored way to the nearest cell of the best thing wanted.
     fn plan(&mut self) -> Option<Aim> {
         let aim = self.plan_round(&HashSet::new());
@@ -1112,6 +1131,10 @@ impl<'a> Sim<'a> {
         }
         shy.extend(def.placements.iter().filter(|p| p.floor == floor && def.objects.get(&p.id) == Some(&ObjectKind::Points)).map(|p| (p.x, p.y)));
         shy.extend(self.signs.iter().filter(|(f, _)| *f == floor).map(|(_, c)| *c));
+        if self.player.manners {
+            let red = |p: &&meld_dungeon_content::Placement| p.floor == floor && def.objects.get(&p.id) == Some(&ObjectKind::Runner);
+            shy.extend(def.placements.iter().filter(red).map(|p| (p.x, p.y)));
+        }
         shy.remove(&start);
         let (width, height) = (grid.width, grid.height);
         let mut from: Vec<u32> = vec![u32::MAX; width * height];
@@ -1181,6 +1204,7 @@ impl<'a> Sim<'a> {
                 matches!(kind(p), Some(ObjectKind::Chest { .. }))
                     && d.is_present(&p.id)
                     && d.chest_openable(&p.id)
+                    && !self.leaves_be(&p.id)
                     && self.goal_now != "escape"
             })
             .map(|p| p.id.clone());
@@ -1494,6 +1518,7 @@ struct Hero<'a> {
     /// How far along a foe has to be to be worth sending back.
     cut_off_from: f64,
     machines: bool,
+    serves: bool,
     /// Something it cannot stop is wound up to hit it.
     braces: bool,
     heeds: bool,
@@ -1505,6 +1530,8 @@ impl Hero<'_> {
         match foe.monster_kind.as_deref() {
             Some("winder") if self.machines => return 0,
             Some("boiler") if self.machines => return 1,
+            Some("guest") if self.serves => return 0,
+            Some("waiter") if self.serves => return 3,
             _ => {}
         }
         let held = foe.statuses.iter().any(|s| s == "cut_off" || s.starts_with("boss:"));
@@ -1787,7 +1814,13 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
             _ => h.strike(&the_boss.combatant_id),
         })),
     };
-    let order = rescue.or(answer).or_else(|| h.braces.then_some(guard.clone())).or_else(|| down
+    let up_now = |f: &&Combatant| {
+        let (n, of) = f.statuses.iter().find_map(|s| s.strip_prefix("courses:")?.split_once(':')).unwrap_or(("0", "1"));
+        f.hp > 0 && n == of && f.gauge > 0.5
+    };
+    let sits_tight = h.serves && (h.has("held") || foes.iter().any(|f| up_now(&f)));
+    let waiter = foes.iter().find(|f| f.hp > 0 && f.monster_kind.as_deref() == Some("waiter")).filter(|_| h.serves);
+    let order = rescue.or(answer).or_else(|| (h.braces || sits_tight).then_some(guard.clone())).or_else(|| down
         .and_then(|c| h.mend(c, true).or_else(|| h.drink(&["waking_salt", "quintessence"], c)))
         .or_else(|| (share(worst) < 0.6 && !all_in).then(|| h.mend(worst, false)).flatten())
         .or_else(|| {
@@ -1802,6 +1835,15 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
             Some((BattleActionKind::Skill, Some(row.key.to_string()), None, None))
         }))
         .unwrap_or_else(|| {
+            if let Some(w) = waiter {
+                return if !h.has("served") {
+                    h.blow(Some(w.combatant_id.clone()))
+                } else if weakest.combatant_id == w.combatant_id {
+                    guard.clone()
+                } else {
+                    h.kit_of(&weakest.combatant_id, &[Target::Enemy])
+                };
+            }
             let nearly = |c: &Combatant| {
                 let heat = c.statuses.iter().find_map(|s| s.strip_prefix("heat:")?.split_once(':'));
                 heat.and_then(|(now, at)| Some(at.parse::<i32>().ok()? - now.parse::<i32>().ok()? <= 2)).unwrap_or(false)

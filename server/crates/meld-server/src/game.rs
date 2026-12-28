@@ -3204,6 +3204,43 @@ fn railway_tag(r: &meld_dungeon_run::railway::Railway, id: &str, kind: &ObjectKi
     Some(format!("device:{key}:{state}"))
 }
 
+fn service(b: &Balance) -> meld_dungeon_run::banquet::Service {
+    let q = &b.banquet;
+    meld_dungeon_run::banquet::Service {
+        runner_tastes_ticks: q.runner_tastes_ticks,
+        runner_ripple_ticks: q.runner_ripple_ticks,
+        runner_roll_ticks: q.runner_roll_ticks,
+        runner_rest_ticks: q.runner_rest_ticks,
+        haze_reach: q.haze_reach,
+        haze_drift: q.haze_drift,
+        haze_round_ticks: q.haze_round_ticks,
+        haze_pull: q.haze_pull,
+    }
+}
+
+/// How what is laid out on Slake's floor is sent, bar what moves.
+fn banquet_tag(q: &meld_dungeon_run::banquet::Banquet, id: &str, at: (usize, usize), kind: &ObjectKind, b: &Balance) -> Option<String> {
+    let (key, state) = match kind {
+        ObjectKind::Runner => {
+            let (tip, side) = q.edge(at)?;
+            (format!("runner_{side}{}", if tip { "_tip" } else { "" }), q.doing(at, &service(b))? as u8)
+        }
+        ObjectKind::Censer => ("censer".to_string(), 0),
+        ObjectKind::Platter => ("platter".to_string(), if q.greedy() { 1 } else if q.left() > 0 { 2 } else { 0 }),
+        ObjectKind::Dish => {
+            let (n, there) = q.dish(id)?;
+            (format!("dish_{}", n + 1), u8::from(there))
+        }
+        ObjectKind::Seat => {
+            let (n, served) = q.seat(id)?;
+            (format!("seat_{}", n + 1), u8::from(served))
+        }
+        ObjectKind::Seating => ("seating".to_string(), u8::from(q.is_seated())),
+        _ => return None,
+    };
+    Some(format!("device:{key}:{state}"))
+}
+
 /// What the slimes going home are sent as. Never gold: that is the one that leads down.
 fn slime_kind(hue: u8) -> &'static str {
     ["slimeling_red", "slimeling_blue", "slimeling_green", "slimeling_teal", "slimeling_violet"][usize::from(hue) % 5]
@@ -4527,6 +4564,93 @@ impl WorldActor {
         out
     }
 
+    /// One tick of Slake's floor (DG-97): the carpets, the perfume and the seating.
+    fn step_banquet(&mut self, now: u64) -> Vec<Outgoing> {
+        use meld_dungeon_run::banquet::Mishap;
+        let (q, wall, barren) = (self.balance.banquet.clone(), now_ms(), barren_world());
+        let cfg = service(&self.balance);
+        let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.banquet().is_some()).map(|(k, _)| *k).collect();
+        let mut out = Vec::new();
+        for key in keys {
+            let free: HashSet<String> = self.dungeons[&key]
+                .occupants()
+                .map(|(pid, _)| pid)
+                .filter(|pid| {
+                    self.battle_of_player(pid).is_none()
+                        && !self.is_reading(pid)
+                        && !self.battle_immune_until.get(*pid).is_some_and(|until| *until > wall)
+                })
+                .cloned()
+                .collect();
+            let fights = self.battles.iter().filter_map(|b| b.dungeon.as_ref()).filter(|db| db.key == key);
+            let frozen: HashSet<String> = fights.flat_map(|db| db.cleared.iter().cloned()).collect();
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            for what in d.step_banquet(now, &cfg, &free, &frozen) {
+                match what {
+                    Mishap::PackRolled(id, to) if !barren => {
+                        if let Some(d) = self.dungeons.get_mut(&key) {
+                            d.hurt_pack(&id, |left| (left - q.roll_pack_loses).max(0.1_f64.min(left)), Some(to));
+                        }
+                    }
+                    Mishap::Rolled(pid, (x, y)) => {
+                        let to = meld_dungeon_run::cell_center(x, y);
+                        let Some(d) = self.dungeons.get_mut(&key) else { continue };
+                        let Some(floor) = d.occupant(&pid).map(|o| o.floor) else { continue };
+                        d.set_pos(&pid, floor, to);
+                        let seq = self.arena.avatar(&pid).map(|a| a.last_input_seq).unwrap_or(0);
+                        out.push(out_msg(&pid, &wm::PositionCorrection { position: to, last_input_seq: seq }));
+                        out.extend(self.hurt_party(&pid, "carpet", q.roll_hit));
+                    }
+                    Mishap::Refused(pid) => out.extend(self.hurt_party(&pid, "guest", q.refused_hit)),
+                    Mishap::PackRolled(..) | Mishap::Seated(_) => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// Something is left on Slake's platter: the newest piece found and not worn, or else the
+    /// newest stack in the bag, or else chits.
+    fn leave_on_the_platter(&mut self, pid: &str, seq: u32) -> Vec<Outgoing> {
+        let radius = self.balance.world.interaction_radius_tiles;
+        let fee = self.balance.banquet.platter_chits;
+        let Some((key, floor)) = self.dungeon_of(pid) else {
+            return vec![error(pid, ErrorCode::InvalidState, "Not in a dungeon.", Some(seq))];
+        };
+        let near = self.dungeons.get(&key).and_then(|d| {
+            let q = d.banquet().filter(|q| q.floor == floor)?;
+            let (x, y) = q.platter()?;
+            let o = d.occupant(pid)?;
+            (o.pos.distance_to(&meld_dungeon_run::cell_center(x, y)) <= radius).then(|| q.greedy())
+        });
+        match near {
+            None => return vec![error(pid, ErrorCode::OutOfRange, "Nothing in reach.", Some(seq))],
+            Some(false) => return vec![error(pid, ErrorCode::InvalidState, "Nothing is owed.", Some(seq))],
+            Some(true) => {}
+        }
+        let Some(r) = self.run.run_mut(pid) else { return Vec::new() };
+        let (mut changes, mut chits_delta, mut gear) = (Vec::new(), 0, None);
+        if let Some(i) = r.looted_gear.iter().rposition(|g| g.equipped_hero_slot.is_none()) {
+            r.looted_gear.remove(i);
+            gear = Some(r.looted_gear.clone());
+        } else if let Some(i) = r.backpack.iter().rposition(|s| s.item_kind != "town_portal") {
+            let item = r.backpack.remove(i);
+            changes.push(wr::BackpackChange { item, delta: "removed".to_string(), cause: "platter".to_string() });
+        } else if r.chits > 0 {
+            chits_delta = -r.chits.min(fee);
+            r.chits += chits_delta;
+        } else {
+            return vec![error(pid, ErrorCode::InvalidState, "Nothing to leave.", Some(seq))];
+        }
+        if let Some(q) = self.dungeons.get_mut(&key).and_then(|d| d.banquet_mut()) {
+            q.leave();
+        }
+        match gear {
+            Some(gear) => vec![out_msg(pid, &wr::RunGear { gear })],
+            None => vec![out_msg(pid, &wr::BackpackUpdate { changes, chits_delta, gear_added: Vec::new() })],
+        }
+    }
+
     /// One tick of Ometus's floor (DG-100).
     fn step_echoes(&mut self, now: u64) -> Vec<Outgoing> {
         use meld_dungeon_run::echoes::Mishap;
@@ -4598,6 +4722,7 @@ impl WorldActor {
             rest_ticks: w.delve_pack_rest_ticks,
             heels: w.delve_pile_in_tiles,
             hold: w.delve_pack_touch_tiles * 0.9,
+            seated_sight: self.balance.banquet.seated_sight,
             waves_pile_in: w.delve_waves_pile_in,
             flight: meld_dungeon_run::Flight {
                 shaking_secs: w.delve_shaking_secs,
@@ -5870,6 +5995,28 @@ impl WorldActor {
                     }
                 }
             }
+            if let Some(q) = d.banquet().filter(|q| q.floor == floor) {
+                for (i, h) in q.hazes().iter().enumerate() {
+                    let at = Position::new(h.at.0, h.at.1);
+                    let (cx, cy) = cell_under(at);
+                    if known(cx, cy) {
+                        let (tx, ty) = h.toward.unwrap_or(h.at);
+                        let (reach, pull) = (self.balance.banquet.haze_reach, self.balance.banquet.haze_pull);
+                        entities.push(dungeon_prop(format!("dhaze-{i}"), at, &format!("haze:{tx:.2}:{ty:.2}:{reach}:{pull}")));
+                    }
+                }
+                for (who, n) in q.carried() {
+                    if let Some(o) = d.occupant(who).filter(|o| o.floor == floor) {
+                        entities.push(dungeon_prop(format!("dcarried-{who}"), o.pos, &format!("device:carried_{}:1", n + 1)));
+                    }
+                }
+                let cells = q.table().map_or(&[][..], |t| &t.cells);
+                for (i, &(x, y)) in cells.iter().enumerate().filter(|(_, c)| known(c.0, c.1)) {
+                    let end = if i == 0 { "_w" } else if i + 1 == cells.len() { "_e" } else { "" };
+                    let at = Position::new(x as f64 + 0.5, y as f64 + 0.5);
+                    entities.push(dungeon_prop(format!("dtable-{x}"), at, &format!("device:table{end}:{}", q.taken().min(3))));
+                }
+            }
             if let Some(grid) = def.grids.get(floor) {
                 for y in 0..grid.height {
                     for x in 0..grid.width {
@@ -6066,6 +6213,12 @@ impl WorldActor {
                             Some(k) if k.is_railway() => {
                                 if let Some(tag) = d.railway().and_then(|r| railway_tag(r, id, k, d.is_active(id), &self.balance)) {
                                     entities.push(dungeon_prop(format!("drw-{id}"), pos, &tag));
+                                }
+                            }
+                            Some(k) if k.is_banquet() => {
+                                if let Some(tag) = d.banquet().and_then(|q| banquet_tag(q, id, (x, y), k, &self.balance)) {
+                                    let name = if *k == ObjectKind::Platter { "dplatter" } else { "dbq" };
+                                    entities.push(dungeon_prop(format!("{name}-{id}"), pos, &tag));
                                 }
                             }
                             Some(ObjectKind::Stair) => {
@@ -6862,7 +7015,7 @@ impl WorldActor {
                     let id = format!("dspawn-{cleared_id}-{i}");
                     let kind = meld_world::cast_kind(Some(cast), biome, i);
                     let mut m = meld_world::MonsterSpawn::at_depth(balance, id, kind, *at, seed.wrapping_add(i as u64));
-                    let hers = matches!(cast, "winder" | "signalman" | "boiler");
+                    let hers = matches!(cast, "winder" | "signalman" | "boiler" | "waiter" | "chair" | "guest");
                     if kind == meld_world::STRAY_KIND || (hers && i > 0) {
                         m.encounter_class = "minion".to_string();
                     }
@@ -7240,6 +7393,9 @@ impl WorldActor {
         }
         if boss_kind == Some("termina") && inst.dungeons.get(&key).and_then(|d| d.railway()).is_some_and(|r| r.winder_at_large()) {
             battle_ref.wind_tighter(balance.railway.cogwright_wound);
+        }
+        if boss_kind == Some("slake") && inst.dungeons.get(&key).and_then(|d| d.banquet()).is_some_and(|q| q.greedy()) {
+            battle_ref.lay_it_on(balance.banquet.greedy_feast);
         }
         if let Some((_, room)) = rigged {
             battle_ref.hold_in(room, &balance.rooms);
@@ -14430,6 +14586,9 @@ impl WorldActor {
 
     /// are granted verbatim. Reuses the run-backpack banking of `handle_open_chest`.
     fn open_dungeon_chest(&mut self, pid: &str, entity_id: &str, seq: u32) -> (Vec<Outgoing>, Vec<WorldEffect>) {
+        if entity_id.starts_with("dplatter-") {
+            return (self.leave_on_the_platter(pid, seq), Vec::new());
+        }
         let chest_id = entity_id.strip_prefix("dchest-").unwrap_or(entity_id).to_string();
         let radius = self.balance.world.interaction_radius_tiles;
         let Some((key, _floor)) = self.dungeon_of(pid) else {
@@ -14757,6 +14916,7 @@ impl WorldActor {
         out.extend(self.step_gathering(now, dt));
         out.extend(self.step_echoes(now));
         out.extend(self.step_railway(now, dt));
+        out.extend(self.step_banquet(now));
         out.extend(self.step_delve_packs(now, dt));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure
@@ -23250,6 +23410,115 @@ mod delve_tests {
             assert!(names.contains(&format!("device:{want}")), "{want} is never sent: {names:?}");
         }
         assert!(names.contains("train:engine") && names.contains("train:car"));
+    }
+
+    fn at_his_table(at: (usize, usize)) -> (WorldActor, u64) {
+        let (mut w, key) = descend_together_into(1, "still_point");
+        stand_aside(&mut w, key, 2, |_| Some(at));
+        (w, key)
+    }
+
+    fn there_of(w: &WorldActor, key: u64, want: impl Fn(&ObjectKind) -> bool) -> Vec<(String, (usize, usize))> {
+        let def = w.dungeons[&key].def();
+        let here = def.placements.iter().filter(|p| p.floor == 2 && def.objects.get(&p.id).is_some_and(&want));
+        here.map(|p| (p.id.clone(), (p.x, p.y))).collect()
+    }
+
+    #[test]
+    fn his_carpet_rolls_a_player_back_to_its_end_and_tells_them_so() {
+        let (mut w, key) = at_his_table((25, 18));
+        let before = w.hero_hp["p1"].clone();
+        let max: Vec<i32> = w.party_views("p1").iter().map(|h| h.max_hp).collect();
+        let got: Vec<Outgoing> = (0..60).flat_map(|now| w.step_banquet(now)).collect();
+        assert!(got.iter().any(|o| o.msg_type == wm::PositionCorrection::TYPE));
+        for (slot, hp) in w.hero_hp["p1"].iter().enumerate() {
+            assert_eq!(before[slot] - hp, (f64::from(max[slot]) * w.balance.banquet.roll_hit).round() as i32);
+        }
+        assert_eq!(w.dungeons[&key].occupant("p1").unwrap().pos.x as usize, 14);
+    }
+
+    #[test]
+    fn he_eats_better_after_a_greedy_party_until_they_leave_something() {
+        let (mut w, key) = at_his_table((43, 17));
+        let greedy_fight = |w: &mut WorldActor| {
+            let def = w.dungeons[&key].def().clone();
+            let him = def.placements.iter().find(|p| p.floor == 2 && matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. }))).unwrap().id.clone();
+            let (biome, eff_dist) = (def.floor_biome(2).to_string(), w.dungeons[&key].effective_distance(2));
+            let fight = DungeonFight { cleared_id: &him, boss_kind: Some("slake"), count: 1, biome: &biome, eff_dist, floor: 2, opening: meld_battle::Opening::Rolled };
+            let _ = w.start_dungeon_battle("p1", key, fight);
+            let shown = w.battles[0].battle.wire_combatants().1.iter().any(|f| f.statuses.iter().any(|s| s == meld_proto::statuses::GREEDY));
+            w.battles.clear();
+            shown
+        };
+        let chests = there_of(&w, key, |k| matches!(k, ObjectKind::Chest { .. }));
+        let table = w.dungeons[&key].def().laid_table(2).unwrap().chests;
+        let open = |w: &mut WorldActor, n: usize| {
+            let (id, at) = chests.iter().find(|(id, _)| *id == table[n]).unwrap();
+            stand_aside(w, key, 2, |_| Some(*at));
+            let _ = w.open_dungeon_chest("p1", &format!("dchest-{id}"), 1);
+        };
+        open(&mut w, 0);
+        assert!(!greedy_fight(&mut w), "the first is free");
+        open(&mut w, 1);
+        assert!(greedy_fight(&mut w));
+        let (id, at) = there_of(&w, key, |k| *k == ObjectKind::Platter)[0].clone();
+        let bag = |w: &WorldActor| {
+            let r = w.run.runs.iter().find(|r| r.player_id == "p1").unwrap();
+            r.backpack.len() + r.looted_gear.len()
+        };
+        let had = bag(&w);
+        let _ = w.open_dungeon_chest("p1", &format!("dplatter-{id}"), 1);
+        assert_eq!(bag(&w), had, "it was left from across the room");
+        stand_aside(&mut w, key, 2, |_| Some(at));
+        let _ = w.open_dungeon_chest("p1", &format!("dplatter-{id}"), 1);
+        assert_eq!(bag(&w), had - 1);
+        assert!(!greedy_fight(&mut w));
+        let _ = w.open_dungeon_chest("p1", &format!("dplatter-{id}"), 1);
+        assert_eq!(bag(&w), had - 1, "nothing more is owed");
+    }
+
+    #[test]
+    fn his_guests_fight_as_they_were_built_to() {
+        for (cast, with) in [("waiter", "velvet_lure"), ("chair", "thorn_paramour"), ("guest", "gilded_hound")] {
+            let (mut w, key) = at_his_table((25, 16));
+            let pack = there_of(&w, key, |k| matches!(k, ObjectKind::Spawn { cast: Some(c), .. } if c == cast))[0].0.clone();
+            let def = w.dungeons[&key].def().clone();
+            let (biome, eff_dist) = (def.floor_biome(2).to_string(), w.dungeons[&key].effective_distance(2));
+            let fight = DungeonFight { cleared_id: &pack, boss_kind: None, count: 3, biome: &biome, eff_dist, floor: 2, opening: meld_battle::Opening::Rolled };
+            let _ = w.start_dungeon_battle("p1", key, fight);
+            let kinds: Vec<String> = w.battles[0].battle.wire_combatants().1.iter().filter_map(|f| f.monster_kind.clone()).collect();
+            assert_eq!(kinds, [cast, with, with]);
+            let fight = &mut w.battles[0].battle;
+            fight.tick();
+            let worn = fight.gauge_state()[1..].iter().flat_map(|g| g.3.clone()).collect::<Vec<_>>();
+            let shows = |t: &str| worn.iter().any(|s| s.starts_with(t));
+            assert_eq!((shows("plate:"), shows("courses:")), (cast == "waiter", cast == "guest"), "{worn:?}");
+        }
+    }
+
+    #[test]
+    fn everything_on_his_floor_is_sent() {
+        let (mut w, key) = at_his_table((25, 16));
+        let mut names = HashSet::new();
+        for (now, at) in [(25, 16), (43, 16), (53, 16), (47, 30), (55, 5), (16, 5), (45, 9)].into_iter().enumerate() {
+            stand_aside(&mut w, key, 2, |_| Some(at));
+            for t in 0..12 {
+                w.tick_count += 1;
+                w.reveal_delves();
+                let _ = w.step_banquet((now * 12 + t) as u64);
+                w.dungeons.get_mut(&key).unwrap().set_pos("p1", 2, meld_dungeon_run::cell_center(at.0, at.1));
+            }
+            let all = serde_json::from_str::<wm::Snapshot>(w.dungeon_snapshot("p1", key, 2, 0).payload.get()).expect("snapshot").entities;
+            names.extend(all.iter().filter_map(|e| Some(e.avatar_state.as_deref()?.rsplit_once(':')?.0.to_string())));
+        }
+        for want in ["runner_n", "runner_m", "runner_s", "runner_n_tip", "censer", "table", "table_w", "table_e", "platter", "dish_1", "seat_1", "seat_3", "seating"] {
+            assert!(names.contains(&format!("device:{want}")), "{want} is never sent: {names:?}");
+        }
+        assert!(names.iter().any(|n| n.starts_with("haze:")), "{names:?}");
+        let dish = there_of(&w, key, |k| *k == ObjectKind::Dish)[0].1;
+        stand_aside(&mut w, key, 2, |_| Some(dish));
+        let _ = w.step_banquet(500);
+        assert!(w.dungeon_snapshot("p1", key, 2, 0).payload.get().contains("device:carried_1:1"));
     }
 
     #[test]
