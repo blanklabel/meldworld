@@ -64,8 +64,8 @@ struct Open {
     last_knock: Option<(u64, Option<usize>)>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Kind {
     Blow,
     Guard,
     Neither,
@@ -112,7 +112,7 @@ impl Order<'_> {
         }
     }
 
-    fn kind(&self, psyker: bool) -> Kind {
+    pub(super) fn kind(&self, psyker: bool) -> Kind {
         let holds = psyker && self.ability(true).is_none() && self.action == BattleActionKind::Skill;
         if self.action == BattleActionKind::Defend {
             Kind::Guard
@@ -317,6 +317,7 @@ impl Battle {
         if self.fighters[i].kind != CombatantKind::Player {
             return;
         }
+        self.note_again(i, order.as_ref(), res);
         let guards = order.as_ref().is_some_and(|o| o.action == BattleActionKind::Defend);
         let Some(t) = self.trial.as_mut() else { return };
         let boss = t.boss;
@@ -628,6 +629,7 @@ impl Battle {
         } else {
             Vec::new()
         };
+        let seen = if row.watch == Watch::Echo { self.take_foreseen(&able) } else { HashMap::new() };
         let mut open = Open {
             row,
             began_at: now,
@@ -640,7 +642,7 @@ impl Battle {
             roads,
             got_home: 0,
             fed_at: now,
-            last: HashMap::new(),
+            last: seen,
             heroes: able.len(),
             need: match row.watch {
                 Watch::Brace => (f64::from(self.fighters[boss].max_hp) * tune.brace_hp_share).max(1.0),
@@ -1001,12 +1003,17 @@ impl Battle {
     }
 
     /// Share of max HP: rank and armour do not soften it, a Barrier does.
-    fn trial_hit(&mut self, hero: usize, share: f64) -> Vec<ResolvedEffect> {
+    pub(super) fn trial_hit(&mut self, hero: usize, share: f64) -> Vec<ResolvedEffect> {
         let raw = self.scaled_to(hero, share).max(self.min_damage);
         self.trial.iter_mut().for_each(|t| t.paying = true);
         let effects = self.apply_damage_reaching(hero, raw, false);
         self.trial.iter_mut().for_each(|t| t.paying = false);
         effects
+    }
+
+    /// Whether an open `Echo` has just seen hero `i` strike.
+    pub(super) fn echo_minds(&self, i: usize) -> bool {
+        self.opened().is_some_and(|o| o.row.watch == Watch::Echo && o.last.get(&i) == Some(&Kind::Blow))
     }
 
     /// Bodies die with the boss, or the fight would outlive it.

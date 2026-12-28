@@ -56,6 +56,21 @@ pub const SEEN_TOKEN: &str = "seen:";
 /// What a Learner has learned to shrug off: a damage type (DG-89).
 pub const LEARNED_TOKEN: &str = "learned:";
 
+/// On a hero whose last turn was a blow, where a second one running will cost it (DG-100).
+pub const AGAIN: &str = "again";
+
+/// `wears:<class>`, on an Echo: the hero it is a copy of.
+pub const WEARS_TOKEN: &str = "wears:";
+
+/// `late:<left>/<of>`, on the hero a blow already swung is still on its way to.
+pub const LATE_TOKEN: &str = "late:";
+
+/// Worn by one that has yet to go back to how it began.
+pub const UNDOES: &str = "undoes";
+
+/// Worn by Ometus when he came to the fight having seen what the party does most.
+pub const FORESEEN: &str = "foreseen";
+
 /// Whether `name` is an affliction — and therefore whether it needs curing rather than
 /// waiting out. Unknown conditions are treated as BOONS, because the failure mode matters:
 /// a new boon mistaken for an affliction becomes permanent and breaks every fight, while a

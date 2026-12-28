@@ -2054,12 +2054,17 @@ pub fn stand_together(group: &mut [MonsterSpawn]) {
 pub const STRAY_KIND: &str = "slimeling";
 
 /// Who the `index`-th body of a room spawn is: the cast it names, or whatever lives in `biome`.
-/// The Shepherd's little ones are the same slimes the All-Father is made of (DG-89).
+/// The Shepherd's little ones are the same slimes the All-Father is made of (DG-89), and `hours`
+/// is one of each of what lives on Ometus's floor (DG-100).
 pub fn cast_kind(cast: Option<&str>, biome: &str, index: usize) -> &'static str {
     match cast {
         Some("learner") => "learner",
         Some("shepherd") if index == 0 => "shepherd",
         Some("shepherd") => STRAY_KIND,
+        Some("echo") => "grey_echo",
+        Some("late") => "late_one",
+        Some("undone") => "undone",
+        Some("hours") => ["undone", "late_one", "grey_echo"][index % 3],
         _ => dungeon_creature_kind(biome, index),
     }
 }

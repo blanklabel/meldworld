@@ -3171,6 +3171,24 @@ fn slime_kind(hue: u8) -> &'static str {
     ["slimeling_red", "slimeling_blue", "slimeling_green", "slimeling_teal", "slimeling_violet"][usize::from(hue) % 5]
 }
 
+fn echo_pace(b: &Balance) -> meld_dungeon_run::echoes::Pace {
+    let e = &b.echoes;
+    meld_dungeon_run::echoes::Pace {
+        shade_ticks: e.shade_ticks,
+        shade_gap: e.shade_gap,
+        shade_waits: e.shade_waits,
+        shade_meets: e.shade_meets,
+        shade_again_ticks: e.shade_again_ticks,
+        twin_reach: e.twin_reach,
+        stone_hang_ticks: e.stone_hang_ticks,
+        stone_shiver_ticks: e.stone_shiver_ticks,
+        stone_lie_ticks: e.stone_lie_ticks,
+        stone_lands: e.stone_lands,
+        bell_reach: e.bell_reach,
+        span_ticks: e.span_ticks,
+    }
+}
+
 fn dungeon_prop(entity_id: String, position: Position, tag: &str) -> wm::SnapshotEntity {
     wm::SnapshotEntity {
         entity_id,
@@ -4408,6 +4426,64 @@ impl WorldActor {
         out
     }
 
+    /// One tick of Ometus's floor (DG-100).
+    fn step_echoes(&mut self, now: u64) -> Vec<Outgoing> {
+        use meld_dungeon_run::echoes::Mishap;
+        let (e, wall, barren) = (self.balance.echoes.clone(), now_ms(), barren_world());
+        let cfg = echo_pace(&self.balance);
+        let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.echoes().is_some()).map(|(k, _)| *k).collect();
+        let mut out = Vec::new();
+        for key in keys {
+            let free: HashSet<String> = self.dungeons[&key]
+                .occupants()
+                .map(|(pid, _)| pid)
+                .filter(|pid| {
+                    self.battle_of_player(pid).is_none()
+                        && !self.is_reading(pid)
+                        && !self.battle_immune_until.get(*pid).is_some_and(|until| *until > wall)
+                })
+                .cloned()
+                .collect();
+            let fights = self.battles.iter().filter_map(|b| b.dungeon.as_ref()).filter(|db| db.key == key);
+            let frozen: HashSet<String> = fights.flat_map(|db| db.cleared.iter().cloned()).collect();
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            for what in d.step_echoes(now, &cfg, &free, &frozen) {
+                match what {
+                    Mishap::Met(pid) => out.extend(self.hurt_party(&pid, "shade", e.shade_hit)),
+                    Mishap::Struck(pid, to) => {
+                        out.extend(self.throw_to(&pid, key, to));
+                        out.extend(self.hurt_party(&pid, "stone", e.stone_hit));
+                    }
+                    Mishap::Fell(pid, to) => {
+                        out.extend(self.throw_to(&pid, key, to));
+                        out.extend(self.hurt_party(&pid, "span", e.span_hit));
+                    }
+                    Mishap::PackMet(id) if !barren => {
+                        if let Some(d) = self.dungeons.get_mut(&key) {
+                            d.hurt_pack(&id, |left| (left - e.shade_pack_loses).max(e.pack_left.min(left)), None);
+                        }
+                    }
+                    Mishap::PackStruck(id, to) if !barren => {
+                        if let Some(d) = self.dungeons.get_mut(&key) {
+                            d.hurt_pack(&id, |left| (left - e.stone_pack_loses).max(e.pack_left.min(left)), Some(to));
+                        }
+                    }
+                    Mishap::PackMet(_) | Mishap::PackStruck(..) | Mishap::Opened(_) => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// Stand `pid` on another square of the floor they are on.
+    fn throw_to(&mut self, pid: &str, key: u64, (x, y): (usize, usize)) -> Vec<Outgoing> {
+        let to = meld_dungeon_run::cell_center(x, y);
+        let Some(floor) = self.dungeons.get(&key).and_then(|d| d.occupant(pid)).map(|o| o.floor) else { return Vec::new() };
+        self.dungeons.get_mut(&key).into_iter().for_each(|d| d.set_pos(pid, floor, to));
+        let seq = self.arena.avatar(pid).map(|a| a.last_input_seq).unwrap_or(0);
+        vec![out_msg(pid, &wm::PositionCorrection { position: to, last_input_seq: seq })]
+    }
+
     /// Move every delve pack one tick and start the fights the ones that reached a player
     /// hold (DG-19). A player in a fight, or just out of one, is neither seen nor touched.
     fn step_delve_packs(&mut self, now: u64, dt: f64) -> Vec<Outgoing> {
@@ -5179,6 +5255,15 @@ impl WorldActor {
             .dungeon_of(pid)
             .and_then(|(key, floor)| self.dungeons.get(&key).filter(|d| d.def().delve).map(|d| d.def().place_of(floor).0))
             .map(|number| w.delve_trap_hp_share + w.delve_trap_hp_share_per_floor * number.saturating_sub(1) as f64);
+        self.strike_party(pid, &hit.kind, share, flat)
+    }
+
+    /// Take `share` of each hero's max HP from `pid`'s party.
+    fn hurt_party(&mut self, pid: &str, kind: &str, share: f64) -> Vec<Outgoing> {
+        self.strike_party(pid, kind, Some(share), 0)
+    }
+
+    fn strike_party(&mut self, pid: &str, kind: &str, share: Option<f64>, flat: i32) -> Vec<Outgoing> {
         let max_hp: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
         let cost = |slot: usize| match (share, max_hp.get(slot)) {
             (Some(share), Some(max)) => ((f64::from(*max) * share).round() as i32).max(1),
@@ -5204,7 +5289,7 @@ impl WorldActor {
             }
             None => return Vec::new(),
         };
-        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: hit.kind.clone(), hp_lost: worst })];
+        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: kind.to_string(), hp_lost: worst })];
         out.extend(self.charge_non_battle_falls(&fell));
         if wiped {
             out.extend(self.world_death(pid));
@@ -5606,6 +5691,16 @@ impl WorldActor {
                     ..Default::default()
                 });
             }
+            let pace = echo_pace(&self.balance);
+            for (whose, at, facing) in d.echoes().filter(|e| e.floor == floor).iter().flat_map(|e| e.shades(&pace)) {
+                let (cx, cy) = cell_under(at);
+                if seen(cx, cy) {
+                    let class = self.walks_as(whose).unwrap_or_else(|| "explorer".to_string());
+                    let mut shade = dungeon_prop(format!("dshade-{whose}"), at, &format!("shade:{class}"));
+                    shade.velocity = wm::Velocity { x: facing.0, y: facing.1 };
+                    entities.push(shade);
+                }
+            }
             // CL-4: a bench the party raised on this floor, in the tag the open world uses,
             // so the client draws it and offers its work the same way.
             for st in self.arena.stations.iter().filter(|s| !s.spent() && s.delve == Some((key, floor))) {
@@ -5816,6 +5911,17 @@ impl WorldActor {
                             Some(ObjectKind::Lump { red }) => {
                                 let kind = if *red { "pool_red" } else { "pool_blue" };
                                 entities.push(dungeon_prop(format!("dbed-{id}"), pos, &format!("device:{kind}:0")));
+                            }
+                            Some(k @ (ObjectKind::Twin { .. } | ObjectKind::Seal { .. } | ObjectKind::Stone | ObjectKind::Bell | ObjectKind::Span)) => {
+                                let Some(e) = d.echoes() else { continue };
+                                let (what, state) = match k {
+                                    ObjectKind::Twin { ring } => ("twin", if e.is_open(*ring) { 2 } else { u8::from(e.twin(id).is_some_and(|t| t.0)) }),
+                                    ObjectKind::Seal { ring } => ("seal", u8::from(e.is_open(*ring))),
+                                    ObjectKind::Stone => ("stone", e.stone((x, y), &pace) as u8),
+                                    ObjectKind::Bell => ("bell", u8::from(e.whole())),
+                                    _ => ("span", if !e.whole() { 0 } else { 1 + u8::from(e.span_left(&pace) < 0.4) }),
+                                };
+                                entities.push(dungeon_prop(format!("d{what}-{id}"), pos, &format!("device:{what}:{state}")));
                             }
                             Some(ObjectKind::Drip) if seen(x, y) => {
                                 use meld_dungeon_run::gathering::Drip;
@@ -6635,6 +6741,10 @@ impl WorldActor {
             m.max_hp = of(m.max_hp, grid.and_then(|g| g.health_percent));
             m.hp = m.max_hp;
         }
+        let left = delve.map_or(1.0, |d| d.pack_left(cleared_id));
+        for m in enemies.iter_mut().filter(|_| left < 1.0) {
+            m.hp = ((f64::from(m.max_hp) * left).round() as i32).max(1);
+        }
         let (Some(d), Some(met)) = (delve, in_delve) else {
             return (enemies, None);
         };
@@ -6984,6 +7094,11 @@ impl WorldActor {
             let told = inst.dungeons.get(&key).and_then(|d| d.alive()?.told(|who| d.is_active(who)));
             if let Some(ty) = told {
                 battle_ref.teach(ty);
+            }
+        }
+        if boss_kind.is_some() && boss_kind == meld_proto::bosses::MAJOR.last().copied() {
+            if let Some(kind) = inst.dungeons.get(&key).and_then(|d| d.echoes()?.knows()) {
+                battle_ref.foresee(kind);
             }
         }
         if let Some((_, room)) = rigged {
@@ -14473,6 +14588,7 @@ impl WorldActor {
         out.extend(self.tick_floor_goals(now, &mut effects));
         self.reveal_delves();
         out.extend(self.step_gathering(now, dt));
+        out.extend(self.step_echoes(now));
         out.extend(self.step_delve_packs(now, dt));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure
@@ -15365,6 +15481,12 @@ impl WorldActor {
                         if let (Some(g), None, Some(who)) = (here, &b.boss, b.cleared.first()) {
                             g.tell(who.clone(), ty);
                         }
+                    }
+                    let habits = self.battle_by_id(battle_id).map(|s| s.battle.habits());
+                    if let (Some(b), Some(h)) = (dctx.as_ref().filter(|b| b.boss.is_none()), habits) {
+                        let clean = outcome == BattleOutcome::Victory && h.repeated() <= self.balance.echoes.clean_repeats;
+                        let here = self.dungeons.get_mut(&b.key).and_then(|d| d.echoes_mut()).filter(|e| e.floor == b.floor);
+                        here.into_iter().for_each(|e| e.watched(h.kinds, clean));
                     }
                     let members = if dctx.is_some() {
                         self.fighters_of_battle(battle_id)
@@ -22979,6 +23101,179 @@ mod delve_tests {
             plum.iter().any(|(_, (x, y))| w.dungeons[&key].skin_parted(floor, *x, *y))
         });
         assert!(opened);
+    }
+
+    /// p1 alone at the top of Ometus's floor.
+    fn on_his_floor() -> (WorldActor, u64, usize) {
+        let (mut w, key) = descend_together_into(1, "underfold");
+        let floor = w.dungeons[&key].echoes().expect("his floor").floor;
+        stand_aside(&mut w, key, floor, |d| meld_dungeon_run::echoes::Echoes::way_in(d.def(), floor));
+        (w, key, floor)
+    }
+
+    fn cells_on(w: &WorldActor, key: u64, floor: usize, want: impl Fn(&ObjectKind) -> bool) -> Vec<(String, (usize, usize))> {
+        let def = w.dungeons[&key].def();
+        let here = def.placements.iter().filter(|p| p.floor == floor && def.objects.get(&p.id).is_some_and(&want));
+        here.map(|p| (p.id.clone(), (p.x, p.y))).collect()
+    }
+
+    /// Walks p1 to `to` at a hero's pace, waiting out whatever is only in the way for a while,
+    /// and says how long it took and what the floor did about it.
+    fn walk_there(w: &mut WorldActor, key: u64, floor: usize, now: &mut u64, to: (usize, usize)) -> (u64, Vec<Outgoing>) {
+        let from = *now;
+        let mut told = Vec::new();
+        let def = w.dungeons[&key].def().clone();
+        let grid = &def.grids[floor];
+        let shut = |w: &WorldActor, c: (usize, usize)| {
+            let kind = grid.at(c.0, c.1).object.as_ref().and_then(|id| def.objects.get(id));
+            grid.at(c.0, c.1).tile != meld_dungeon_content::Tile::Floor
+                || w.dungeons[&key].echoes().unwrap().sealed(c)
+                || matches!(kind, Some(ObjectKind::Boss { .. })) && c != to
+        };
+        let mut far = HashMap::from([(to, 0)]);
+        let mut queue = std::collections::VecDeque::from([to]);
+        while let Some(at) = queue.pop_front() {
+            for n in [(at.0 + 1, at.1), (at.0 - 1, at.1), (at.0, at.1 + 1), (at.0, at.1 - 1)] {
+                if !shut(w, n) && !far.contains_key(&n) {
+                    far.insert(n, far[&at] + 1);
+                    queue.push_back(n);
+                }
+            }
+        }
+        while *now < from + 3_000 {
+            let at = w.dungeons[&key].occupant("p1").expect("still there").pos;
+            let cell = (at.x as usize, at.y as usize);
+            if cell == to && at.distance_to(&meld_dungeon_run::cell_center(to.0, to.1)) < 0.3 {
+                return (*now - from, told);
+            }
+            let next = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .map(|(x, y)| (cell.0.wrapping_add_signed(x), cell.1.wrapping_add_signed(y)))
+                .into_iter()
+                .filter(|c| far.contains_key(c))
+                .min_by_key(|c| far[c])
+                .filter(|_| cell != to)
+                .unwrap_or(to);
+            let goal = meld_dungeon_run::cell_center(next.0, next.1);
+            let away = at.distance_to(&goal).max(0.01);
+            w.dungeons.get_mut(&key).unwrap().try_move("p1", (goal.x - at.x) / away, (goal.y - at.y) / away, away.min(0.6));
+            *now += 1;
+            told.extend(w.step_echoes(*now));
+        }
+        panic!("never got from {:?} to {to:?}", w.dungeons[&key].occupant("p1").map(|o| o.pos));
+    }
+
+    fn stand_still(w: &mut WorldActor, now: &mut u64, ticks: u64) -> Vec<Outgoing> {
+        (0..ticks)
+            .flat_map(|_| {
+                *now += 1;
+                w.step_echoes(*now)
+            })
+            .collect()
+    }
+
+    fn sprung(told: &[Outgoing], what: &str) -> usize {
+        told.iter().filter(|o| o.payload.get().contains(&format!("\"kind\":\"{what}\""))).count()
+    }
+
+    #[test]
+    fn a_lone_player_gets_to_ometus_by_standing_where_their_ghost_is_not() {
+        let (mut w, key, floor) = on_his_floor();
+        let mut now = 0;
+        for ring in [1, 2] {
+            let twins = cells_on(&w, key, floor, |k| *k == ObjectKind::Twin { ring });
+            assert_eq!(twins.len(), 2);
+            walk_there(&mut w, key, floor, &mut now, twins[0].1);
+            assert!(!w.dungeons[&key].echoes().unwrap().is_open(ring), "one of them was enough");
+            walk_there(&mut w, key, floor, &mut now, twins[1].1);
+            stand_still(&mut w, &mut now, 90);
+            assert!(w.dungeons[&key].echoes().unwrap().is_open(ring), "ring {ring} is shut to one player");
+        }
+        let him = cells_on(&w, key, floor, |k| matches!(k, ObjectKind::Boss { .. }))[0].1;
+        walk_there(&mut w, key, floor, &mut now, (him.0, him.1 + 2));
+        assert!(now < 2_400, "it took {now} ticks");
+    }
+
+    #[test]
+    fn walking_back_into_your_own_footsteps_hurts_and_standing_still_does_not() {
+        for (back, met) in [(true, 1), (false, 0)] {
+            let (mut w, key, floor) = on_his_floor();
+            let (mut now, from) = (0, w.dungeons[&key].occupant("p1").unwrap().pos);
+            let (x, y) = (from.x as usize, from.y as usize);
+            let (_, mut told) = walk_there(&mut w, key, floor, &mut now, (x + 11, y));
+            told.extend(stand_still(&mut w, &mut now, 100));
+            if back {
+                told.extend(walk_there(&mut w, key, floor, &mut now, (x, y)).1);
+            }
+            assert_eq!(sprung(&told, "shade"), met);
+            let seen = w.dungeon_snapshot("p1", key, floor, now as i64).payload.get().to_string();
+            assert!(back || seen.contains("dshade-p1"), "{seen}");
+        }
+    }
+
+    #[test]
+    fn a_hanging_stone_falls_on_whoever_is_under_it_and_throws_them_clear() {
+        let (mut w, key, floor) = on_his_floor();
+        let (_, at) = cells_on(&w, key, floor, |k| *k == ObjectKind::Stone)[0].clone();
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, meld_dungeon_run::cell_center(at.0, at.1));
+        let before: i32 = w.hero_hp["p1"].iter().sum();
+        let (mut now, mut told) = (0, Vec::new());
+        while sprung(&told, "stone") == 0 {
+            assert!(now < 100, "it never fell");
+            told.extend(stand_still(&mut w, &mut now, 1));
+        }
+        assert!(w.hero_hp["p1"].iter().sum::<i32>() < before);
+        let pos = w.dungeons[&key].occupant("p1").unwrap().pos;
+        assert!(!w.dungeons[&key].echoes().unwrap().shut((pos.x as usize, pos.y as usize)), "left inside it");
+        let rises = (0..100).any(|_| {
+            stand_still(&mut w, &mut now, 1);
+            !w.dungeons[&key].echoes().unwrap().shut(at)
+        });
+        assert!(rises);
+    }
+
+    #[test]
+    fn the_bridge_is_there_for_whoever_rings_and_runs_and_nobody_is_stranded() {
+        let (mut w, key, floor) = on_his_floor();
+        let bells = cells_on(&w, key, floor, |k| *k == ObjectKind::Bell);
+        let span = cells_on(&w, key, floor, |k| *k == ObjectKind::Span);
+        let near = bells.iter().min_by_key(|(_, c)| c.0).unwrap().1;
+        let far = bells.iter().max_by_key(|(_, c)| c.0).unwrap().1;
+        let mut now = 0;
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, meld_dungeon_run::cell_center(near.0, near.1 + 4));
+        stand_still(&mut w, &mut now, 1);
+        assert!(w.dungeons[&key].echoes().unwrap().shut(span[0].1));
+        for (from, to) in [(near, far), (far, near)] {
+            walk_there(&mut w, key, floor, &mut now, from);
+            let (_, told) = walk_there(&mut w, key, floor, &mut now, to);
+            assert_eq!(sprung(&told, "span"), 0, "it broke under somebody who did not stop");
+            stand_still(&mut w, &mut now, 200);
+        }
+        let middle = span[span.len() / 2].1;
+        let mut told = walk_there(&mut w, key, floor, &mut now, middle).1;
+        told.extend(stand_still(&mut w, &mut now, 200));
+        assert!(sprung(&told, "span") >= 1);
+        let pos = w.dungeons[&key].occupant("p1").unwrap().pos;
+        assert!(!span.iter().any(|(_, c)| *c == (pos.x as usize, pos.y as usize)));
+    }
+
+    #[test]
+    fn he_has_seen_what_the_party_did_most_unless_it_won_without_repeating_itself() {
+        let foreseen = |clean: bool| {
+            let (mut w, key, floor) = on_his_floor();
+            for kind in [[6, 0, 0], if clean { [3, 3, 0] } else { [6, 1, 0] }].iter().enumerate() {
+                w.dungeons.get_mut(&key).unwrap().echoes_mut().unwrap().watched(*kind.1, clean && kind.0 == 1);
+            }
+            let him = cells_on(&w, key, floor, |k| matches!(k, ObjectKind::Boss { .. }))[0].1;
+            for step in [1, 0] {
+                if w.battles.is_empty() {
+                    walk_up_to(&mut w, key, floor, him.0 - step, him.1);
+                }
+            }
+            let him = w.battles[0].battle.wire_combatants().1.into_iter().find(|f| f.statuses.iter().any(|s| s == "boss:ometus"));
+            him.expect("him").statuses.iter().any(|s| s == meld_proto::statuses::FORESEEN)
+        };
+        assert!(foreseen(false));
+        assert!(!foreseen(true));
     }
 
     #[test]

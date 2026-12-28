@@ -645,7 +645,14 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
             "skin" => (KindTag::Living, ObjectKind::Skin { plum: toks.get(2) == Some(&"plum") }),
             "drip" => (KindTag::Living, ObjectKind::Drip),
             "lump" => (KindTag::Living, ObjectKind::Lump { red: toks.get(2) == Some(&"red") }),
-            _ => return Err(bad("only spawn, chest, node, trap, skin, drip and lump can be `*`")),
+            what @ ("twin" | "seal") => {
+                let ring = toks.get(2).and_then(|n| n.parse().ok()).ok_or_else(|| bad("which ring does it open? `twin * 1`"))?;
+                (KindTag::Living, if what == "twin" { ObjectKind::Twin { ring } } else { ObjectKind::Seal { ring } })
+            }
+            "stone" => (KindTag::Living, ObjectKind::Stone),
+            "bell" => (KindTag::Living, ObjectKind::Bell),
+            "span" => (KindTag::Living, ObjectKind::Span),
+            _ => return Err(bad("only spawn, chest, node, trap, skin, drip, lump, twin, seal, stone, bell and span can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,

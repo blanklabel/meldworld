@@ -64,6 +64,36 @@ pub struct Balance {
     pub boss_trials: BossTrials,
     pub forms: Forms,
     pub gathering: Gathering,
+    pub echoes: Echoes,
+}
+
+/// Ometus's floor.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Echoes {
+    pub shade_ticks: u64,
+    pub shade_gap: f64,
+    pub shade_waits: u64,
+    pub shade_meets: f64,
+    pub shade_again_ticks: u64,
+    pub shade_hit: f64,
+    pub shade_pack_loses: f64,
+    pub twin_reach: f64,
+    pub stone_hang_ticks: u64,
+    pub stone_shiver_ticks: u64,
+    pub stone_lie_ticks: u64,
+    pub stone_lands: f64,
+    pub stone_hit: f64,
+    pub stone_pack_loses: f64,
+    pub bell_reach: f64,
+    pub span_ticks: u64,
+    pub span_hit: f64,
+    pub pack_left: f64,
+    pub echo_repays: f64,
+    pub late_hit: f64,
+    pub late_guarded: f64,
+    pub late_turns: f64,
+    pub undoes_below: f64,
+    pub clean_repeats: f64,
 }
 
 /// The All-Father's floor.

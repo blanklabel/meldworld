@@ -1071,6 +1071,12 @@ pub fn enemy_fighters(
             match m.monster_kind.as_str() {
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "shepherd" => f.gathers = Some(meld_battle::Gathers { every: g.shepherd_every_turns, at: g.shepherd_raises_at, wait: 0 }),
+                "grey_echo" => f.repays = Some(balance.echoes.echo_repays),
+                "late_one" => {
+                    let e = &balance.echoes;
+                    f.late = Some(meld_battle::Late { hit: e.late_hit, guarded: e.late_guarded, turns: e.late_turns });
+                }
+                "undone" => f.undoes = Some(balance.echoes.undoes_below),
                 _ => {}
             }
             // And the wound it walked in with (`CR-2`). Creature HP persists in the

@@ -161,6 +161,9 @@ fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "slimeling" => ("big_bounce", "Big Bounce!", Blunt),
         "learner" => ("long_look", "Long Look!", Mind),
         "shepherd" => ("sit_on_it", "Sit On It!", Blunt),
+        "grey_echo" => ("same_again", "Same Again!", Shadow),
+        "late_one" => ("long_ago", "Long Ago!", Blunt),
+        "undone" => ("never_was", "Never Was!", Ethereal),
         "dune_wyrm" => ("breach", "Breach!", Earth),
         "sand_shade" => ("long_shadow", "Long Shadow!", Shadow),
         "dune_colossus" => ("stone_heave", "Stone Heave!", Blunt),
@@ -772,11 +775,11 @@ pub fn body_profile(body: Body) -> &'static [(DamageType, f64)] {
 /// case of a living thing with skin, and the safest default for a new creature.
 pub fn creature_body(kind: &str) -> Body {
     match kind {
-        "dune_colossus" | "glacier_maw" | "weepingcolossus" => Body::Rigid,
+        "dune_colossus" | "glacier_maw" | "weepingcolossus" | "late_one" => Body::Rigid,
         "magma_golem" | "ironmaw" | "rustfang" | "termina" => Body::Plated,
         // An ooze has nothing solid to swing at; that IS its defence.
         "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze"
-        | "slimeling" | "shepherd" => {
+        | "slimeling" | "shepherd" | "grey_echo" => {
             Body::Amorphous
         }
         "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
@@ -837,6 +840,9 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "slake" => vec![(Celestial, 1.75), (Ice, 1.25), (Infernal, 0.0), (Mind, 0.5)],
         "allfather" => vec![(Poison, 0.25), (Fire, 1.25), (Ice, 1.25)],
         "slimeling" | "shepherd" => vec![(Fire, 1.5), (Ice, 1.5), (Poison, -1.0)],
+        "grey_echo" => vec![(Celestial, 1.75), (Mind, 1.25), (Shadow, 0.25)],
+        "late_one" => vec![(Lightning, 1.5), (Ice, 1.25), (Poison, 0.0)],
+        "undone" => vec![(Celestial, 1.5), (Fire, 1.25), (Shadow, 0.5)],
         "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Mind, 0.25), (Ethereal, 0.5), (Shadow, -0.25)],
         _ => vec![],
     }
@@ -945,6 +951,8 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         // It engulfs rather than bites: acid, not a point.
         "verdant_ooze" | "bog_ooze" | "slimeling" | "shepherd" => Poison,
         "learner" => Mind,
+        "grey_echo" | "undone" => Shadow,
+        "late_one" => Blunt,
         // Bosses (FS-4): a fang/claw/maw basic, flavored per identity.
         "gloamhound" | "sepulcher" | "hollowbishop" | "nestiph" | "ometus" => Shadow,
         "rustfang" | "ironmaw" | "weepingcolossus" | "allfather" => Blunt,

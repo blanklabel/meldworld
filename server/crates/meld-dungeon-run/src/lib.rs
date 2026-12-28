@@ -25,6 +25,7 @@
 //! let _ = spawn;
 //! ```
 
+pub mod echoes;
 pub mod gathering;
 
 use std::collections::{HashMap, HashSet};
@@ -348,6 +349,10 @@ pub struct DungeonInstance {
     crack_open: bool,
     /// The All-Father's floor, where there is one.
     alive: Option<gathering::Gathering>,
+    /// Ometus's floor, where there is one.
+    echoes: Option<echoes::Echoes>,
+    /// What a pack has left of its HP, where the floor itself has hurt it.
+    hurt: HashMap<Id, f64>,
     /// The last tick this was stepped.
     ticked: u64,
     /// The cells the group has seen, by floor (DG-20). Shared by everyone in this copy.
@@ -422,6 +427,8 @@ impl DungeonInstance {
             road_home: road_home(&def),
             crack_open: false,
             alive: gathering::Gathering::of(&def),
+            echoes: echoes::Echoes::of(&def),
+            hurt: HashMap::new(),
             ticked: 0,
             explored: HashMap::new(),
             blocks: def
@@ -504,6 +511,7 @@ impl DungeonInstance {
     fn stand_up(&mut self, id: &str) {
         self.fallen.remove(id);
         self.active.remove(id);
+        self.hurt.remove(id);
         // Or beating it again straight away would read as a repeated press.
         self.activation_order.retain(|other| other != id);
         let Some(&b) = self.packs.get(id) else { return };
@@ -1104,6 +1112,9 @@ impl DungeonInstance {
         if self.block_at(floor, x, y).is_some() {
             return false;
         }
+        if self.echoes_on(floor).is_some_and(|e| e.shut((x, y))) {
+            return false;
+        }
         match &cell.object {
             None => true,
             Some(id) => match self.def.objects.get(id) {
@@ -1642,7 +1653,7 @@ impl DungeonInstance {
             return true;
         }
         let cell = grid.at(x, y);
-        if cell.tile != Tile::Floor {
+        if cell.tile != Tile::Floor || self.echoes_on(floor).is_some_and(|e| e.sealed((x, y))) {
             return true;
         }
         cell.object
@@ -1685,6 +1696,55 @@ impl DungeonInstance {
             .collect();
         let his_end = self.def.bosses_on(g.floor).all(|b| self.active.contains(b));
         g.step(now, dt, cfg, &people, his_end, &mut self.blocks)
+    }
+
+    /// Ometus's floor of this dungeon, if it has one.
+    pub fn echoes(&self) -> Option<&echoes::Echoes> {
+        self.echoes.as_ref()
+    }
+
+    pub fn echoes_mut(&mut self) -> Option<&mut echoes::Echoes> {
+        self.echoes.as_mut()
+    }
+
+    fn echoes_on(&self, floor: usize) -> Option<&echoes::Echoes> {
+        self.echoes.as_ref().filter(|e| e.floor == floor)
+    }
+
+    /// One tick of Ometus's floor. Nothing `frozen`, a pack in a fight, is touched.
+    pub fn step_echoes(&mut self, now: u64, cfg: &echoes::Pace, free: &HashSet<String>, frozen: &HashSet<Id>) -> Vec<echoes::Mishap> {
+        let Some(e) = &mut self.echoes else { return Vec::new() };
+        let mut people: Vec<gathering::Near<'_>> = self
+            .occupants
+            .iter()
+            .filter(|(_, o)| o.floor == e.floor)
+            .map(|(p, o)| gathering::Near { player: p, pos: o.pos, free: free.contains(p) })
+            .collect();
+        people.sort_by(|a, b| a.player.cmp(b.player));
+        let mut packs: Vec<(Id, Position)> = self
+            .packs
+            .iter()
+            .filter(|(id, b)| b.floor == e.floor && !self.active.contains(*id) && !frozen.contains(*id))
+            .map(|(id, b)| (id.clone(), b.pos))
+            .collect();
+        packs.sort_by(|a, b| a.0.cmp(&b.0));
+        e.step(now, cfg, &people, &packs)
+    }
+
+    /// The floor has hurt pack `id`: `cut` says what is left of it from what was. Thrown to
+    /// `to`, if it was thrown.
+    pub fn hurt_pack(&mut self, id: &str, cut: impl Fn(f64) -> f64, to: Option<(usize, usize)>) {
+        let left = cut(self.pack_left(id));
+        self.hurt.insert(id.to_string(), left);
+        if let (Some(b), Some((x, y))) = (self.packs.get_mut(id), to) {
+            b.pos = cell_center(x, y);
+            b.goal = None;
+        }
+    }
+
+    /// What pack `id` has left of its HP, from 0 to 1.
+    pub fn pack_left(&self, id: &str) -> f64 {
+        self.hurt.get(id).copied().unwrap_or(1.0)
     }
 
     /// The cells seen from `from` within `radius` (DG-20). A cell is seen when the line to
