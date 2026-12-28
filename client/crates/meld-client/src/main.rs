@@ -4236,6 +4236,11 @@ impl HarvestPop {
     /// What the floater says. The icon goes in front of this, never instead of it.
     pub fn label(&self) -> String {
         if self.is_harm() {
+            match self.kind.as_str() {
+                "train" => return format!("Hit by a train  {} HP", self.qty),
+                "live" => return format!("Shock  {} HP", self.qty),
+                _ => {}
+            }
             let mut kind = self.kind.clone();
             if let Some(first) = kind.get_mut(..1) {
                 first.make_ascii_uppercase();

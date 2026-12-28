@@ -46,6 +46,9 @@ pub const GLOWS: &[(&str, Glow)] = &[
     ("amber_stag", Glow { hue: (18.0, 50.0), least_sat: 0.70, least_val: 0.84, heat: 2.0, throws: None }),
     ("sand_shade", Glow { hue: (20.0, 50.0), least_sat: 0.38, least_val: 0.90, heat: 1.2, throws: None }),
     ("bloat_carrier", Glow { hue: (38.0, 62.0), least_sat: 0.45, least_val: 0.72, heat: 2.0, throws: None }),
+    ("signalman", Glow { hue: (340.0, 12.0), least_sat: 0.62, least_val: 0.80, heat: 2.6, throws: Some(([1.0, 0.16, 0.12], 45_000.0)) }),
+    ("winder", Glow { hue: (170.0, 200.0), least_sat: 0.55, least_val: 0.80, heat: 2.2, throws: None }),
+    ("boiler", Glow { hue: (18.0, 52.0), least_sat: 0.76, least_val: 0.90, heat: 2.4, throws: Some((FIRE, 50_000.0)) }),
     ("gilded_hound", Glow { hue: (340.0, 12.0), least_sat: 0.62, least_val: 0.80, heat: 2.4, throws: None }),
 ];
 

@@ -192,9 +192,10 @@ pub fn join(mut upper: DungeonDef, lower: &DungeonDef) -> DungeonDef {
         let mut g = g.clone();
         g.biome = Some(lower.floor_biome(at).to_string());
         g.cells.iter_mut().filter_map(|c| c.object.as_mut()).for_each(|id| *id = below(id));
+        g.rail.iter_mut().filter_map(|t| t.points.as_mut()).for_each(|(id, ..)| *id = below(id));
         g
     }));
-    upper.objects.extend(lower.objects.iter().map(|(id, k)| (below(id), k.clone())));
+    upper.objects.extend(lower.objects.iter().map(|(id, k)| (below(id), k.renamed(&below))));
     upper.placements.extend(lower.placements.iter().map(sunk));
     upper.exits.extend(lower.exits.iter().map(|p| Placement { floor: p.floor + last + 1, ..p.clone() }));
 

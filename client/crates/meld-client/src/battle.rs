@@ -1380,7 +1380,8 @@ pub(crate) fn animate_battle_actors(
     // rather than at the direction its own row happens to face. Disjoint from the sprite
     // query below: an actor ROOT carries `BattleActor`, its billboard child `SpriteQuad`.
     actors: Query<(&BattleActor, &Transform, Option<&CharSprite>), Without<SpriteQuad>>,
-    mut q: Query<(&mut Transform, &SpriteQuad, Has<PlayerGlowSprite>)>,
+    mut q: Query<(Entity, &mut Transform, &SpriteQuad, Has<PlayerGlowSprite>)>,
+    mut cold: Local<std::collections::HashMap<Entity, (Vec3, f32)>>,
 ) {
     // Actor id → where it stands, resolved once rather than per sprite.
     let at: std::collections::HashMap<&str, Vec3> =
@@ -1405,7 +1406,16 @@ pub(crate) fn animate_battle_actors(
     let song = words.moment().is_some_and(|m| m.kind == crate::boss_words::Kind::Song && m.over.is_none());
     let want = if words.speaker().is_some() { 1.0 } else { 0.0 };
     *lit += (want - *lit) * (1.0 - (-time.delta_secs() * 5.0).exp());
-    for (mut tf, s, player) in &mut q {
+    for (quad, mut tf, s, player) in &mut q {
+        let heat = battle.view(&s.id).and_then(|c| heat_of(&c.statuses)).filter(|_| battle.alive(&s.id));
+        if let Some((now, at)) = heat {
+            let (scale, y) = *cold.entry(quad).or_insert((tf.scale, tf.translation.y));
+            let swell = 1.0 + HEAT_SWELL * heat_fill(now, at);
+            if tf.scale != scale * swell {
+                tf.scale = scale * swell;
+                tf.translation.y = y * swell;
+            }
+        }
         let wears = |t: &str| battle.view(&s.id).is_some_and(|c| c.statuses.iter().any(|s| s.starts_with(t)));
         let glow = if player {
             LinearRgba::rgb(dark * 1.15, dark * 1.035, dark * 0.805)
@@ -1483,7 +1493,9 @@ pub(crate) fn animate_battle_actors(
         // sprite has any access to.
         // Lost in a boss's song, a hero sways to it.
         let sway = if song && wears(meld_proto::trials::MARK_TOKEN) { (time.elapsed_secs() * 2.6).sin() * 0.16 } else { 0.0 };
-        let off = toward * lunge - s.forward * recoil + perp * shake + Vec3::X * sway;
+        let brimming = heat.is_some_and(|(now, at)| now + 1 >= at);
+        let rattle = if brimming { (time.elapsed_secs() * 47.0).sin() * 0.06 } else { 0.0 };
+        let off = toward * lunge - s.forward * recoil + perp * shake + Vec3::X * (sway + rattle);
         if tf.translation.x != off.x || tf.translation.z != off.z {
             tf.translation.x = off.x;
             tf.translation.z = off.z;
@@ -1519,6 +1531,7 @@ pub(crate) fn animate_battle_actors(
         // White impact flash on the instant of a hit (brighter than base → blooms);
         // otherwise the base tint, warmed toward angry red by the rage fraction.
         let own = battle.view(&s.id).and_then(|c| learned_hue(&c.statuses)).unwrap_or(s.base);
+        let own = heat.map_or(own, |(now, at)| lerp_color(own, Color::srgb(2.2, 0.3, 0.15), heat_fill(now, at) * 0.8));
         let (base, emissive) = if hit_age < feel.white_ttl {
             (
                 lerp_color(own, Color::srgb(2.6, 2.6, 2.6), 1.0 - hit_age / feel.white_ttl),
@@ -1556,6 +1569,42 @@ fn learned_hue(statuses: &[String]) -> Option<Color> {
         D::None => return None,
     };
     Some(Color::srgb(r, g, b))
+}
+
+const HEAT_SWELL: f32 = 0.18;
+
+/// A Boiler's `heat:<now>:<at>`.
+fn heat_of(statuses: &[String]) -> Option<(u32, u32)> {
+    let (now, at) = statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::HEAT_TOKEN))?.split_once(':')?;
+    Some((now.parse().ok()?, at.parse().ok()?))
+}
+
+fn heat_fill(now: u32, at: u32) -> f32 {
+    (now as f32 / at.max(1) as f32).min(1.0)
+}
+
+/// Auto-battle's answer to a lamp: the lit hero's next order is a guard.
+pub(crate) fn answer_lamps(battle: &mut BattleData) {
+    let lit: Vec<String> = battle.your_ids.iter().filter(|h| battle.alive(h) && is_lit(battle, h)).cloned().collect();
+    for h in lit {
+        battle.queued.insert(h, Order { kind: QueuedKind::Defend, target: None });
+    }
+}
+
+fn is_lit(battle: &BattleData, h: &str) -> bool {
+    battle.view(h).is_some_and(|c| c.statuses.iter().any(|s| s == meld_proto::statuses::LIT))
+}
+
+#[cfg(test)]
+mod railway_tests {
+    use super::{heat_of, status_effects};
+
+    #[test]
+    fn the_machines_of_the_line_read_off_the_wire() {
+        assert_eq!(heat_of(&["heat:2:6".to_string()]), Some((2, 6)));
+        assert_eq!(heat_of(&[]), None);
+        assert!(status_effects(&["heat:0:6".to_string()]).is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -2596,6 +2645,7 @@ pub(crate) fn menu_keyboard(
             battle.queued.insert(h, order);
         }
         if rehearsing.is_none() {
+            answer_lamps(&mut battle);
             answer_fades(&mut battle, |slot| held_potions(&backpack, slot));
         }
         return;
@@ -3813,6 +3863,15 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
             .unwrap_or(0)
     };
     let mut v = Vec::new();
+    if has(meld_proto::statuses::LIT) {
+        v.push(("ail_lit", "Lit"));
+    }
+    if heat_of(statuses).is_some_and(|(now, _)| now > 0) {
+        v.push(("ail_heat", "Hot"));
+    }
+    if has(meld_proto::statuses::WOUND_UP) {
+        v.push(("ail_wound_up", "Wound up"));
+    }
     // Debuffs first (the ones you most need to notice), then buffs.
     // A blazed target takes more from EVERY ally, so it has to be visible on the creature
     // — the whole value of the Explorer's opener is the party knowing where to swing.
@@ -4507,10 +4566,10 @@ mod pack_tests {
     fn every_condition_has_a_picture_of_its_own() {
         let all = [
             "web", "marked", "distracted", "hasted", "poison", "wasting", "burn", "barrier:5", "regen:3", "evasion:20",
-            "row:back", "surrounded", "braced", "steadied",
+            "row:back", "surrounded", "braced", "steadied", "lit", "heat:1:3", "wound_up",
         ];
         let shown = status_effects(&all.map(str::to_string));
-        assert_eq!(shown.len(), 13, "{shown:?}");
+        assert_eq!(shown.len(), 16, "{shown:?}");
         let mut seen = Vec::new();
         for (kind, label) in shown {
             let pixels = crate::icons::pixels(kind);

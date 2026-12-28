@@ -64,6 +64,7 @@ pub struct Balance {
     pub boss_trials: BossTrials,
     pub forms: Forms,
     pub gathering: Gathering,
+    pub railway: Railway,
 }
 
 /// The All-Father's floor.
@@ -84,6 +85,37 @@ pub struct Gathering {
     pub learner_mult: f64,
     pub shepherd_every_turns: u32,
     pub shepherd_raises_at: f64,
+}
+
+/// Termina's floor, and what fights on it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Railway {
+    pub every_ticks: u64,
+    pub warn_ticks: u64,
+    pub speed: f64,
+    pub cars: usize,
+    pub reach: f64,
+    pub hit: f64,
+    pub pack_left: f64,
+    pub live_rest_ticks: u64,
+    pub live_charge_ticks: u64,
+    pub live_fire_ticks: u64,
+    pub live_hit: f64,
+    pub live_pack_loses: f64,
+    pub signal_show_ticks: u64,
+    pub signal_gap_ticks: u64,
+    pub signal_rest_ticks: u64,
+    pub signal_wrong_ticks: u64,
+    pub winder_runs: f64,
+    pub winder_caught: f64,
+    pub signalman_hit: f64,
+    pub signalman_guarded: f64,
+    pub winder_every_turns: u32,
+    pub winder_raises_at: f64,
+    pub boiler_skills_per_hero: f64,
+    pub boiler_burst: f64,
+    pub boiler_burst_kin: f64,
+    pub cogwright_wound: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

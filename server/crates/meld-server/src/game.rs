@@ -3166,6 +3166,44 @@ fn device_tag(kind: &ObjectKind, active: bool, open: bool) -> Option<String> {
     Some(format!("device:{key}:{}", u8::from(on)))
 }
 
+fn railway_timetable(b: &Balance) -> meld_dungeon_run::railway::Timetable {
+    let r = &b.railway;
+    meld_dungeon_run::railway::Timetable {
+        every_ticks: r.every_ticks,
+        warn_ticks: r.warn_ticks,
+        speed: r.speed,
+        cars: r.cars,
+        reach: r.reach,
+        live_rest_ticks: r.live_rest_ticks,
+        live_charge_ticks: r.live_charge_ticks,
+        live_fire_ticks: r.live_fire_ticks,
+        signal_show_ticks: r.signal_show_ticks,
+        signal_gap_ticks: r.signal_gap_ticks,
+        signal_rest_ticks: r.signal_rest_ticks,
+        signal_wrong_ticks: r.signal_wrong_ticks,
+        winder_runs: r.winder_runs,
+        winder_caught: r.winder_caught,
+    }
+}
+
+/// How a piece of the railway that stands still is sent.
+fn railway_tag(r: &meld_dungeon_run::railway::Railway, id: &str, kind: &ObjectKind, active: bool, b: &Balance) -> Option<String> {
+    let cfg = railway_timetable(b);
+    let (key, state) = match kind {
+        ObjectKind::Points => ("points".to_string(), u8::from(r.is_thrown(id))),
+        ObjectKind::Lamp => ("lamp".to_string(), u8::from(r.lamp_lit(id, cfg.warn_ticks))),
+        ObjectKind::Live => ("live".to_string(), r.live(id, &cfg)? as u8),
+        ObjectKind::Signal => {
+            let (n, how) = r.signal(id, &cfg)?;
+            (format!("signal_{n}"), how as u8)
+        }
+        ObjectKind::SignalBox => ("signal_box".to_string(), u8::from(active)),
+        ObjectKind::Den => ("den".to_string(), u8::from(r.den_is_full())),
+        _ => return None,
+    };
+    Some(format!("device:{key}:{state}"))
+}
+
 /// What the slimes going home are sent as. Never gold: that is the one that leads down.
 fn slime_kind(hue: u8) -> &'static str {
     ["slimeling_red", "slimeling_blue", "slimeling_green", "slimeling_teal", "slimeling_violet"][usize::from(hue) % 5]
@@ -4408,6 +4446,62 @@ impl WorldActor {
         out
     }
 
+    /// One tick of Termina's railway (DG-95): the train, the plates and whoever is on them.
+    fn step_railway(&mut self, now: u64, dt: f64) -> Vec<Outgoing> {
+        use meld_dungeon_run::railway::Mishap;
+        let (r, wall, barren) = (self.balance.railway.clone(), now_ms(), barren_world());
+        let cfg = railway_timetable(&self.balance);
+        let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.railway().is_some()).map(|(k, _)| *k).collect();
+        let mut out = Vec::new();
+        for key in keys {
+            let free: HashSet<String> = self.dungeons[&key]
+                .occupants()
+                .map(|(pid, _)| pid)
+                .filter(|pid| {
+                    self.battle_of_player(pid).is_none()
+                        && !self.is_reading(pid)
+                        && !self.battle_immune_until.get(*pid).is_some_and(|until| *until > wall)
+                })
+                .cloned()
+                .collect();
+            let fights = self.battles.iter().filter_map(|b| b.dungeon.as_ref()).filter(|db| db.key == key);
+            let frozen: HashSet<String> = fights.flat_map(|db| db.cleared.iter().cloned()).collect();
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            let hits = d.step_railway(now, dt, &cfg, &free, &frozen);
+            for what in hits {
+                match what {
+                    Mishap::RanOver(id, to) if !barren => {
+                        if let Some(d) = self.dungeons.get_mut(&key) {
+                            d.hurt_pack(&id, |left| left.min(r.pack_left), Some(to));
+                        }
+                    }
+                    Mishap::PackShocked(id) if !barren => {
+                        if let Some(d) = self.dungeons.get_mut(&key) {
+                            d.hurt_pack(&id, |left| (left - r.live_pack_loses).max(r.pack_left.min(left)), None);
+                        }
+                    }
+                    Mishap::Struck(pid, (x, y)) => {
+                        let to = meld_dungeon_run::cell_center(x, y);
+                        let Some(floor) = self.dungeons.get_mut(&key).and_then(|d| {
+                            let floor = d.occupant(&pid)?.floor;
+                            d.set_pos(&pid, floor, to);
+                            Some(floor)
+                        }) else {
+                            continue;
+                        };
+                        tracing::debug!(player = %pid, floor, "run over by the train");
+                        let seq = self.arena.avatar(&pid).map(|a| a.last_input_seq).unwrap_or(0);
+                        out.push(out_msg(&pid, &wm::PositionCorrection { position: to, last_input_seq: seq }));
+                        out.extend(self.hurt_party(&pid, "train", r.hit));
+                    }
+                    Mishap::Shocked(pid) => out.extend(self.hurt_party(&pid, "live", r.live_hit)),
+                    Mishap::RanOver(..) | Mishap::PackShocked(_) | Mishap::Through(_) | Mishap::Solved(_) | Mishap::WinderCaught(_) => {}
+                }
+            }
+        }
+        out
+    }
+
     /// Move every delve pack one tick and start the fights the ones that reached a player
     /// hold (DG-19). A player in a fight, or just out of one, is neither seen nor touched.
     fn step_delve_packs(&mut self, now: u64, dt: f64) -> Vec<Outgoing> {
@@ -5179,6 +5273,15 @@ impl WorldActor {
             .dungeon_of(pid)
             .and_then(|(key, floor)| self.dungeons.get(&key).filter(|d| d.def().delve).map(|d| d.def().place_of(floor).0))
             .map(|number| w.delve_trap_hp_share + w.delve_trap_hp_share_per_floor * number.saturating_sub(1) as f64);
+        self.strike_party(pid, &hit.kind, share, flat)
+    }
+
+    /// Take `share` of each hero's max HP from `pid`'s party.
+    fn hurt_party(&mut self, pid: &str, kind: &str, share: f64) -> Vec<Outgoing> {
+        self.strike_party(pid, kind, Some(share), 0)
+    }
+
+    fn strike_party(&mut self, pid: &str, kind: &str, share: Option<f64>, flat: i32) -> Vec<Outgoing> {
         let max_hp: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
         let cost = |slot: usize| match (share, max_hp.get(slot)) {
             (Some(share), Some(max)) => ((f64::from(*max) * share).round() as i32).max(1),
@@ -5204,7 +5307,7 @@ impl WorldActor {
             }
             None => return Vec::new(),
         };
-        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: hit.kind.clone(), hp_lost: worst })];
+        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: kind.to_string(), hp_lost: worst })];
         out.extend(self.charge_non_battle_falls(&fell));
         if wiped {
             out.extend(self.world_death(pid));
@@ -5645,6 +5748,35 @@ impl WorldActor {
                     entities.push(dungeon_prop(format!("dhome-{road}-{}", w.id), at, &format!("mob:{}:hostile", slime_kind(w.hue))));
                 }
             }
+            if let Some(r) = d.railway().filter(|r| r.floor == floor) {
+                let warn = self.balance.railway.warn_ticks;
+                let mid = |(x, y): (usize, usize)| Position::new(x as f64 + 0.5, y as f64 + 0.5);
+                for (c, shape, soon) in r.track(warn).into_iter().filter(|(c, ..)| known(c.0, c.1)) {
+                    entities.push(dungeon_prop(format!("drail-{}-{}", c.0, c.1), mid(c), &format!("device:rail_{shape}:{}", u8::from(soon))));
+                }
+                for (c, side) in r.tunnels().into_iter().filter(|(c, _)| known(c.0, c.1)) {
+                    entities.push(dungeon_prop(format!("dtunnel-{}-{}", c.0, c.1), mid(c), &format!("device:tunnel_{side}:0")));
+                }
+                let turned = |f: (f64, f64)| f.1.atan2(f.0).to_degrees().round() as i32;
+                for (k, car) in r.cars(self.balance.railway.cars).into_iter().enumerate() {
+                    let at = Position::new(car.pos.0, car.pos.1);
+                    let (cx, cy) = cell_under(at);
+                    if known(cx, cy) {
+                        let what = if k == 0 { "engine" } else { "car" };
+                        entities.push(dungeon_prop(format!("dtrain-{k}"), at, &format!("train:{what}:{}", turned(car.facing))));
+                    }
+                }
+                if let Some(w) = r.wreck() {
+                    entities.push(dungeon_prop("dwreck".to_string(), Position::new(w.pos.0, w.pos.1), "device:wreck:0"));
+                }
+                if let Some((at, _)) = r.winder() {
+                    let at = Position::new(at.0, at.1);
+                    let (cx, cy) = cell_under(at);
+                    if seen(cx, cy) {
+                        entities.push(dungeon_prop("dloose-winder".to_string(), at, "mob:winder:hostile"));
+                    }
+                }
+            }
             if let Some(grid) = def.grids.get(floor) {
                 for y in 0..grid.height {
                     for x in 0..grid.width {
@@ -5825,6 +5957,11 @@ impl WorldActor {
                                     _ => ("dsplat", "device:splat:0"),
                                 };
                                 entities.push(dungeon_prop(format!("{name}-{id}"), pos, tag));
+                            }
+                            Some(k) if k.is_railway() => {
+                                if let Some(tag) = d.railway().and_then(|r| railway_tag(r, id, k, d.is_active(id), &self.balance)) {
+                                    entities.push(dungeon_prop(format!("drw-{id}"), pos, &tag));
+                                }
                             }
                             Some(ObjectKind::Stair) => {
                                 entities.push(dungeon_prop(
@@ -6620,7 +6757,8 @@ impl WorldActor {
                     let id = format!("dspawn-{cleared_id}-{i}");
                     let kind = meld_world::cast_kind(Some(cast), biome, i);
                     let mut m = meld_world::MonsterSpawn::at_depth(balance, id, kind, *at, seed.wrapping_add(i as u64));
-                    if kind == meld_world::STRAY_KIND {
+                    let hers = matches!(cast, "winder" | "signalman" | "boiler");
+                    if kind == meld_world::STRAY_KIND || (hers && i > 0) {
                         m.encounter_class = "minion".to_string();
                     }
                     m
@@ -6634,6 +6772,10 @@ impl WorldActor {
             m.atk = of(m.atk, grid.and_then(|g| g.attack_percent));
             m.max_hp = of(m.max_hp, grid.and_then(|g| g.health_percent));
             m.hp = m.max_hp;
+        }
+        let left = delve.map_or(1.0, |d| d.pack_left(cleared_id));
+        for m in enemies.iter_mut().filter(|_| left < 1.0) {
+            m.hp = ((f64::from(m.max_hp) * left).round() as i32).max(1);
         }
         let (Some(d), Some(met)) = (delve, in_delve) else {
             return (enemies, None);
@@ -6985,6 +7127,9 @@ impl WorldActor {
             if let Some(ty) = told {
                 battle_ref.teach(ty);
             }
+        }
+        if boss_kind == Some("termina") && inst.dungeons.get(&key).and_then(|d| d.railway()).is_some_and(|r| r.winder_at_large()) {
+            battle_ref.wind_tighter(balance.railway.cogwright_wound);
         }
         if let Some((_, room)) = rigged {
             battle_ref.hold_in(room, &balance.rooms);
@@ -14500,6 +14645,7 @@ impl WorldActor {
         out.extend(self.tick_floor_goals(now, &mut effects));
         self.reveal_delves();
         out.extend(self.step_gathering(now, dt));
+        out.extend(self.step_railway(now, dt));
         out.extend(self.step_delve_packs(now, dt));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure
@@ -15391,6 +15537,14 @@ impl WorldActor {
                         let here = self.dungeons.get_mut(&b.key).and_then(|d| d.alive_mut()).filter(|g| g.floor == b.floor);
                         if let (Some(g), None, Some(who)) = (here, &b.boss, b.cleared.first()) {
                             g.tell(who.clone(), ty);
+                        }
+                    }
+                    let ran = self.battle_by_id(battle_id).is_some_and(|s| s.battle.winder_got_away());
+                    if let (BattleOutcome::Victory, true, Some(b)) = (outcome, ran, &dctx) {
+                        let from = self.fighters_of_battle(battle_id).into_iter().find_map(|p| Some(self.dungeons.get(&b.key)?.occupant(&p)?.pos));
+                        let here = self.dungeons.get_mut(&b.key).and_then(|d| d.railway_mut()).filter(|r| r.floor == b.floor);
+                        if let (Some(r), Some(from)) = (here, from) {
+                            r.loose(from);
                         }
                     }
                     let members = if dctx.is_some() {
@@ -22890,6 +23044,95 @@ mod delve_tests {
         assert!((30..60).all(|now| w.step_gathering(now, 0.1).is_empty()));
         let seen = w.dungeon_snapshot("p1", key, floor, 0).payload.get().to_string();
         assert!(seen.contains(&format!("dsplat-{id}")) && !seen.contains(&format!("ddrip-{id}")));
+    }
+
+    fn on_her_floor(at: (usize, usize)) -> (WorldActor, u64) {
+        let (mut w, key) = descend_together_into(1, "still_point");
+        stand_aside(&mut w, key, 0, |_| Some(at));
+        (w, key)
+    }
+
+    fn sent(w: &WorldActor, key: u64) -> Vec<wm::SnapshotEntity> {
+        serde_json::from_str::<wm::Snapshot>(w.dungeon_snapshot("p1", key, 0, 0).payload.get()).expect("snapshot").entities
+    }
+
+    #[test]
+    fn a_train_costs_whoever_stands_in_front_of_it_and_puts_them_down_beside_the_line() {
+        let (mut w, key) = on_her_floor((7, 17));
+        let before = w.hero_hp["p1"].clone();
+        let max: Vec<i32> = w.party_views("p1").iter().map(|h| h.max_hp).collect();
+        let mut got = Vec::new();
+        let mut lit = false;
+        for now in 0..200 {
+            lit |= sent(&w, key).iter().any(|e| e.entity_id == "drail-7-17" && e.avatar_state.as_deref() == Some("device:rail_ns:1"));
+            assert!(got.is_empty() || lit, "it came with no warning");
+            got.extend(w.step_railway(now, 0.1));
+        }
+        assert!(got.iter().any(|o| o.msg_type == wm::PositionCorrection::TYPE), "the client was never told");
+        for (slot, hp) in w.hero_hp["p1"].iter().enumerate() {
+            let cost = (f64::from(max[slot]) * w.balance.railway.hit).round() as i32;
+            assert_eq!(before[slot] - hp, cost);
+        }
+        let at = w.dungeons[&key].occupant("p1").unwrap().pos;
+        assert_ne!(at.x as usize, 7);
+    }
+
+    #[test]
+    fn a_pack_a_train_went_over_starts_its_next_fight_hurt() {
+        let (mut w, key) = on_her_floor((12, 17));
+        let def = w.dungeons[&key].def().clone();
+        let pack = def.placements.iter().find(|p| p.floor == 0 && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { cast: Some(c), .. }) if c == "signalman")).unwrap().id.clone();
+        let left = w.balance.railway.pack_left;
+        w.dungeons.get_mut(&key).unwrap().hurt_pack(&pack, |was| was.min(left), Some((12, 17)));
+        let (biome, eff_dist) = (def.floor_biome(0).to_string(), w.dungeons[&key].effective_distance(0));
+        let fight = DungeonFight { cleared_id: &pack, boss_kind: None, count: 3, biome: &biome, eff_dist, floor: 0, opening: meld_battle::Opening::Rolled };
+        let _ = w.start_dungeon_battle("p1", key, fight);
+        for f in w.battles[0].battle.wire_combatants().1 {
+            let share = f64::from(f.hp) / f64::from(f.max_hp);
+            assert!((share - left).abs() < 0.02, "{} at {share}", f.combatant_id);
+        }
+    }
+
+    #[test]
+    fn her_cogwright_is_wound_tighter_while_a_winder_is_loose() {
+        for loose in [false, true] {
+            let (mut w, key) = on_her_floor((66, 17));
+            if loose {
+                w.dungeons.get_mut(&key).unwrap().railway_mut().unwrap().loose(meld_dungeon_run::cell_center(20, 27));
+                assert!(w.dungeons[&key].railway().unwrap().winder_at_large());
+            }
+            let def = w.dungeons[&key].def().clone();
+            let her = def.placements.iter().find(|p| p.floor == 0 && matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. }))).unwrap().id.clone();
+            let (biome, eff_dist) = (def.floor_biome(0).to_string(), w.dungeons[&key].effective_distance(0));
+            let fight = DungeonFight { cleared_id: &her, boss_kind: Some("termina"), count: 1, biome: &biome, eff_dist, floor: 0, opening: meld_battle::Opening::Rolled };
+            let _ = w.start_dungeon_battle("p1", key, fight);
+            let shown = w.battles[0].battle.wire_combatants().1.iter().any(|f| f.statuses.iter().any(|s| s == meld_proto::statuses::WOUND_UP));
+            assert_eq!(shown, loose);
+        }
+    }
+
+    #[test]
+    fn every_piece_of_her_railway_is_sent() {
+        let (mut w, key) = on_her_floor((31, 12));
+        let mut names = HashSet::new();
+        for at in [(31, 3), (59, 14), (43, 24), (4, 32), (40, 32)] {
+            stand_aside(&mut w, key, 0, |_| Some(at));
+            for now in 0..160 {
+                w.tick_count += 1;
+                w.reveal_delves();
+                let _ = w.step_railway(now, 0.1);
+                w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, meld_dungeon_run::cell_center(at.0, at.1));
+                if now % 8 != 0 {
+                    continue;
+                }
+                let of = |t: &str| t.rsplit_once(':').map(|(k, _)| k.to_string());
+                names.extend(sent(&w, key).iter().filter_map(|e| of(e.avatar_state.as_deref()?)));
+            }
+        }
+        for want in ["rail_ew", "rail_ns", "rail_sw", "tunnel_n", "tunnel_s", "points", "lamp", "live", "signal_1", "signal_4", "signal_box", "den"] {
+            assert!(names.contains(&format!("device:{want}")), "{want} is never sent: {names:?}");
+        }
+        assert!(names.contains("train:engine") && names.contains("train:car"));
     }
 
     #[test]
