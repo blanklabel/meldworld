@@ -651,6 +651,9 @@ impl Fighter {
         if !self.boss_kind.is_empty() {
             v.push(format!("boss:{}", self.boss_kind));
         }
+        if self.unbeatable {
+            v.push(meld_proto::statuses::UNBEATABLE.to_string());
+        }
         if let Some((ty, _)) = self.learns.and_then(|l| l.was) {
             v.push(format!("{}{}", meld_proto::statuses::LEARNED_TOKEN, ty.to_wire()));
         }
@@ -10942,6 +10945,8 @@ mod tests {
         let hero = player("h1", 60);
         let mut bt = Battle::new("b".into(), EncounterClass::Standard, vec![hero], vec![boss], &b, 7);
         let (h, m) = (bt.idx("h1").unwrap(), bt.idx("m1").unwrap());
+        let told = |f: &Fighter| f.build_wire_statuses().iter().any(|s| s == meld_proto::statuses::UNBEATABLE);
+        assert!(told(&bt.fighters[m]) && !told(&bt.fighters[h]));
         for _ in 0..3 {
             bt.apply_damage(m, 1_000_000);
         }

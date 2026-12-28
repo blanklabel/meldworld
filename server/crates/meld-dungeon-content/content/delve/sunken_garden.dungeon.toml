@@ -312,7 +312,6 @@ wasting = true
 # The end of the garden: nothing kills it and nobody leaves. Losing here sends the haul home
 # (`WorldActor::is_last_stand`).
 [boss.B3]
-sprite = "gloamhound"
+sprite = "pyrewarden"
 on_enter_spawn = true
-wasting = true
 unbeatable = true

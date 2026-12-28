@@ -7478,6 +7478,10 @@ impl WorldActor {
                 };
                 m.wasting = boss_wasting;
                 m.unbeatable = unbeatable;
+                if unbeatable {
+                    m.expects_parties = balance.worldgen.delve_unbeatable_parties;
+                    m.speed_stat = (f64::from(m.speed_stat) * balance.worldgen.delve_unbeatable_speed_mult).round() as i32;
+                }
                 m.trial = in_delve && mark.is_none() && !boss_wasting && !unbeatable;
                 if let Some(pct) = boss_hp_percent {
                     m.max_hp = (i64::from(m.max_hp) * i64::from(pct) / 100).max(1) as i32;

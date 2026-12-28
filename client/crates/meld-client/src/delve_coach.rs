@@ -57,10 +57,12 @@ pub(crate) enum Lesson {
     Ambush,
     Surprise,
     Surrounded,
+    /// The boss nobody beats.
+    Unbeatable,
 }
 
 impl Lesson {
-    const ALL: [Lesson; 22] = [
+    const ALL: [Lesson; 23] = [
         Lesson::Heal,
         Lesson::Wound,
         Lesson::Boss,
@@ -83,6 +85,7 @@ impl Lesson {
         Lesson::Ambush,
         Lesson::Surprise,
         Lesson::Surrounded,
+        Lesson::Unbeatable,
     ];
 
     /// Its name on the account (`onboarding::LESSONS`).
@@ -110,6 +113,7 @@ impl Lesson {
             Lesson::Ambush => "ambush",
             Lesson::Surprise => "surprise",
             Lesson::Surrounded => "surrounded",
+            Lesson::Unbeatable => "unbeatable",
         }
     }
 
@@ -158,6 +162,12 @@ impl DelveCoach {
 
     pub(crate) fn knows(&self, lesson: Lesson) -> bool {
         self.learned.contains(&lesson)
+    }
+
+    /// Taught on this run, and so to the end of it: meeting the last boss finishes the garden, which
+    /// is what `coaching` goes by.
+    pub(crate) fn sees_it_through(&self) -> bool {
+        self.owned_before.is_some()
     }
 
     /// Starting from what the account has already learned.
@@ -223,7 +233,7 @@ impl Sight {
             Lesson::GoalLevel => self.goal.as_ref().is_some_and(|g| g.reach_level.is_some()),
             Lesson::Walk => true,
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => false,
-            Lesson::Windup | Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded => false,
+            Lesson::Windup | Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded | Lesson::Unbeatable => false,
         }
     }
 
@@ -292,7 +302,7 @@ impl Sight {
                 )
             }
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => String::new(),
-            Lesson::Windup | Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded => String::new(),
+            Lesson::Windup | Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded | Lesson::Unbeatable => String::new(),
         }
     }
 }
@@ -597,6 +607,13 @@ fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usiz
     (earned, next)
 }
 
+/// What Tansy says of the fight nobody wins, and of what any other fall costs.
+const YOU_WERE_MEANT_TO_FALL: &str = "Don't feel bad: nobody beats that one, and you were always going to fall. This \
+                                      once, everything you carried came home with you. Normally it doesn't. Fall \
+                                      anywhere else and you lose all that the run found: supplies, gear and chits. \
+                                      The gear you brought from town comes back, but every fall wears it down. So \
+                                      from now on, take a way home before a fight goes wrong.";
+
 /// After the first trip home and the first defeat, the run summary says what they earned.
 /// Redrawn when an unlock lands: the server settles those after the run has ended.
 pub(crate) fn what_next_card(
@@ -604,6 +621,7 @@ pub(crate) fn what_next_card(
     end: Res<EndInfo>,
     unlocks: Res<UnlocksRes>,
     coach: Res<DelveCoach>,
+    wa: Option<Res<world_render::WorldAssets>>,
     slot_q: Query<(Entity, Has<Children>), With<WhatNextSlot>>,
     mut shown: Local<Vec<String>>,
 ) {
@@ -630,6 +648,9 @@ pub(crate) fn what_next_card(
             ..default()
         })
         .with_children(|p| {
+            if lesson == Lesson::LastStand {
+                crate::guide::speak(p, wa.as_deref(), YOU_WERE_MEANT_TO_FALL, 15.0);
+            }
             for (title, lines) in [("What you earned", earned), ("What to do next", next)] {
                 p.spawn(glass::text(title, 18.0, glass::TITLE));
                 for line in lines {
@@ -902,6 +923,8 @@ mod tests {
         unlocks.owned.extend(meld_proto::delves::FIRST_DELVE_EARNS.iter().map(|k| k.to_string()));
         assert!(!coaching(&delve, &unlocks));
         assert!(!coaching(&delve, &UnlocksRes::default()), "not before the server has answered");
+        let taught = DelveCoach { owned_before: Some(Vec::new()), ..default() };
+        assert!(taught.sees_it_through() && !DelveCoach::default().sees_it_through());
     }
 
     #[test]

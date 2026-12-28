@@ -1,5 +1,5 @@
 //! Tansy, who talks a new player through the first delve: the face its lessons are said with,
-//! and the ones that stop a fight until they are answered (`DG-104`, `DG-111`, `DG-120`).
+//! and the ones that stop a fight until they are answered (`DG-104`, `DG-111`, `DG-120`, `DG-125`).
 
 use super::*;
 
@@ -50,6 +50,8 @@ pub(crate) enum Stop {
     Surprised,
     /// More than one pack stands round the party: any order answers it.
     Surrounded,
+    /// The boss nobody beats: any order answers it.
+    Unbeatable,
 }
 
 #[derive(Default)]
@@ -68,7 +70,7 @@ impl FightLesson {
         match self.stop {
             None => true,
             Some(Stop::Drink) => mends(kind),
-            Some(Stop::Windup | Stop::Ambushed | Stop::Surprised | Stop::Surrounded) => self.age >= LOOK_SECS,
+            Some(Stop::Windup | Stop::Ambushed | Stop::Surprised | Stop::Surrounded | Stop::Unbeatable) => self.age >= LOOK_SECS,
         }
     }
 
@@ -154,6 +156,19 @@ fn about_being_surrounded(battle: &BattleData) -> String {
     )
 }
 
+fn about_the_unbeatable(foe: &CombatantView) -> String {
+    format!(
+        "Oh no. That's the {}, and it's a crazy strong boss! Nobody has ever beaten it, and there's no \
+         running from it. It will knock you down, and soon. That's all right: this one time, everything \
+         you carry goes home with you. So hit it with the best you have!",
+        foe.name
+    )
+}
+
+fn unbeatable(battle: &BattleData) -> Option<&CombatantView> {
+    battle.combatants.iter().find(|c| c.statuses.iter().any(|s| s == meld_proto::statuses::UNBEATABLE))
+}
+
 fn is_surrounded(battle: &BattleData) -> bool {
     let caught = |c: &CombatantView| c.hp > 0 && c.statuses.iter().any(|s| s == meld_proto::statuses::SURROUNDED);
     battle.your_ids.iter().filter_map(|h| battle.view(h)).any(caught)
@@ -167,6 +182,11 @@ fn badly_hurt(battle: &BattleData) -> Option<&CombatantView> {
 
 /// Whether a lesson is waiting for a hero to be able to act, and what to stop for now.
 fn due(battle: &BattleData, bag: &RunBackpack, knows: impl Fn(Lesson) -> bool) -> (bool, Option<Stop>) {
+    // This fight is meant to be lost, and soon: past the warning, nothing in it is worth stopping for.
+    if unbeatable(battle).is_some() {
+        let owed = !knows(Lesson::Unbeatable);
+        return (owed, (owed && battle.active.is_some()).then_some(Stop::Unbeatable));
+    }
     let has_one = |h: &str| {
         let slot = battle.your_ids.iter().position(|id| id == h);
         slot.is_some_and(|s| bag.pouch(s).iter().any(|(kind, n)| kind == SALVE && *n > 0))
@@ -199,7 +219,7 @@ pub(crate) fn teach_in_the_fight(
     mut menu: ResMut<BattleMenu>,
     mut run: ResMut<TutorialRun>,
 ) {
-    let taught = coaching(&dungeon, &unlocks);
+    let taught = coaching(&dungeon, &unlocks) || coach.sees_it_through();
     if !run.lesson.answered.is_empty() {
         for stop in std::mem::take(&mut run.lesson.answered) {
             if taught {
@@ -245,6 +265,7 @@ impl Stop {
             Stop::Ambushed => Lesson::Ambush,
             Stop::Surprised => Lesson::Surprise,
             Stop::Surrounded => Lesson::Surrounded,
+            Stop::Unbeatable => Lesson::Unbeatable,
         }
     }
 }
@@ -297,6 +318,7 @@ pub(crate) fn fight_lesson_card(
         Stop::Ambushed => Some(AMBUSHED.into()),
         Stop::Surprised => Some(SURPRISED.into()),
         Stop::Surrounded => Some(about_being_surrounded(&battle)),
+        Stop::Unbeatable => unbeatable(&battle).map(about_the_unbeatable),
     });
     let round = (run.lesson.stop == Some(Stop::Surrounded)).then(|| packs_round(&battle));
     if *shown == line && root_q.is_empty() == line.is_none() {
@@ -454,5 +476,16 @@ mod tests {
         assert!(about_being_surrounded(&round(&["front:0", "front:1", "front:2", "front:3"])).starts_with("Four packs"));
         let jumped = BattleData { opening: "ambush".into(), ..round(&["front:0", "front:1"]) };
         assert_eq!(due(&jumped, &bag, |_| false).1, Some(Stop::Ambushed), "one thing at a time");
+    }
+
+    #[test]
+    fn the_boss_nobody_beats_is_owned_up_to_before_anything_else() {
+        let last = BattleData { opening: "ambush".into(), ..fight(20, &["boss:pyrewarden", meld_proto::statuses::UNBEATABLE], Some("h1")) };
+        let bag = salves(0);
+        assert_eq!(due(&last, &bag, |_| false), (true, Some(Stop::Unbeatable)));
+        assert_eq!(due(&last, &bag, |l| l == Lesson::Unbeatable), (false, None), "and the fight is not stopped again");
+        assert_ne!(due(&fight(100, &["boss:pyrewarden"], None), &bag, |_| false).1, Some(Stop::Unbeatable));
+        let said = about_the_unbeatable(unbeatable(&last).unwrap());
+        assert!(said.contains("crazy strong boss") && said.contains("goes home with you"), "{said}");
     }
 }

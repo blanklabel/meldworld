@@ -2197,7 +2197,7 @@ fn the_garden_s_last_fight_ends_every_party_soon_enough() {
         for r in garden_boss(7, level, Moves::Learns, party, gear) {
             let f = &r.bosses[0];
             assert!(!f.won && r.end == "died");
-            assert!((30.0..480.0).contains(&f.secs), "{} heroes stood {:.0}s", party.len(), f.secs);
+            assert!((20.0..120.0).contains(&f.secs), "{} heroes stood {:.0}s", party.len(), f.secs);
         }
     }
 }

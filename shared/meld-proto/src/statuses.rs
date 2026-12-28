@@ -50,6 +50,9 @@ pub const SAVED: &str = "saved";
 /// Enemies stand on two or more sides of this fighter's side, so its back row has no cover.
 pub const SURROUNDED: &str = "surrounded";
 
+/// Nothing kills it: the boss of the garden's last floor.
+pub const UNBEATABLE: &str = "unbeatable";
+
 /// `seen:<entity id>`: which body on the map this creature is, so it looks the same in the fight.
 pub const SEEN_TOKEN: &str = "seen:";
 

@@ -1718,6 +1718,9 @@ pub struct WorldGen {
     pub delve_coop_boss_hp_per_player: f64,
     /// How many levels over its floor an unbeatable boss stands.
     pub delve_unbeatable_levels_over: u32,
+    /// It goes wide as often as a boss sized for this many parties.
+    pub delve_unbeatable_parties: u8,
+    pub delve_unbeatable_speed_mult: f64,
     pub dungeon_dark_lantern_mult: f64,
     pub dungeon_disarm_dex_divisor: f64,
     pub dungeon_disarm_shifter_bonus: f64,
