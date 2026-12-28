@@ -910,4 +910,69 @@ grid = """
         let errs = check_time_limits(&d, 3.0);
         assert!(errs.iter().any(|e| matches!(e, DungeonError::BadGoal { floor: 0, .. })), "{errs:?}");
     }
+
+    fn yard(edit: &[(&str, &str)]) -> Result<DungeonDef, Vec<DungeonError>> {
+        let mut text = r##"
+name = "yard"
+biome = "ashfall"
+
+[legend]
+P = "points P1"
+U = "buffer BUF"
+G = "gate * BUF"
+m = "lamp *"
+i = "signal *"
+I = "signal_box BOX"
+1 = "boss B1"
+
+[[floor]]
+rail = [
+    { name = "in", line = "10,1 10,4", points = "P1", straight = "out", thrown = "gate" },
+    { name = "out", line = "10,4 10,8" },
+    { name = "gate", line = "10,4 16,4" },
+]
+grid = """
+###########################
+#.........................#
+#....P..m.................#
+#..............G##########
+#>............UG..........#
+#..............G.......1<.#
+#....i.i......I###########
+#.........................#
+#.........................#
+###########################
+"""
+
+[boss.B1]
+sprite = "termina"
+"##
+        .to_string();
+        for (from, to) in edit {
+            assert!(text.contains(from), "{from}");
+            text = text.replacen(from, to, 1);
+        }
+        parse_and_validate(&text)
+    }
+
+    #[test]
+    fn a_railway_has_to_work() {
+        let fine = yard(&[]).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(fine.worked_by("BUF"), ["P1"]);
+        assert_eq!(fine.grids[0].rail[2].line.len(), 7);
+        for (why, edit) in [
+            ("through a wall", ("10,4 10,8", "10,4 10,9")),
+            ("no lever for its points", ("#....P", "#.....")),
+            ("the lever is on the line", ("#....P..m..", "#.......m.P")),
+            ("a lamp is on the line", ("#....P..m..", "#....P....m")),
+            ("past the way in", ("10,1 10,4", "4,1 4,4")),
+            ("the points lead somewhere that starts elsewhere", ("10,4 10,8", "11,4 11,8")),
+            ("a signal box with nothing to press", ("i.i", "...")),
+            ("signals with no box", ("..I#", "..##")),
+            ("no such track", ("thrown = \"gate\"", "thrown = \"gat\"")),
+            ("not a straight run", ("10,4 10,8", "10,4 12,8")),
+        ] {
+            assert!(yard(&[edit]).is_err(), "{why}");
+        }
+    }
 }

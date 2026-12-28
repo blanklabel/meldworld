@@ -27,6 +27,8 @@ pub(crate) struct Route {
     heading: Option<Vec2>,
     /// The floor the slime was met on: its crack leads down, and the one below leads back.
     met_on: Option<u32>,
+    /// Sets of points lying the wrong way when they were last in view.
+    levers: HashSet<Cell>,
     /// Where it was last seen, until the party has looked there.
     last_seen: Option<Cell>,
 }
@@ -88,9 +90,24 @@ impl Route {
         let (mut stairs, mut packs) = (HashSet::new(), Vec::new());
         let follow = crate::flags::follow_flag();
         let mut stray = None;
+        let (mut rails, mut shut) = (HashSet::new(), HashSet::new());
         for (id, e) in &world.entities {
             let cell = (e.x.floor() as i32, e.y.floor() as i32);
             match e.kind {
+                EntityKind::Obstacle if id.starts_with("ddoor-") => {
+                    shut.insert(cell);
+                }
+                EntityKind::Device if id.starts_with("drw-") && e.name.as_deref() == Some("points") => {
+                    self.walls.insert(cell);
+                    if e.radius < 0.5 {
+                        self.levers.insert(cell);
+                    } else {
+                        self.levers.remove(&cell);
+                    }
+                }
+                EntityKind::Device if id.starts_with("drail-") && e.radius > 0.5 => {
+                    rails.insert(cell);
+                }
                 // A way out ends the run, so it is walked round like a wall.
                 EntityKind::Obstacle | EntityKind::Portal => {
                     self.walls.insert(cell);
@@ -126,14 +143,20 @@ impl Route {
         if let Some(cell) = self.last_seen {
             stairs = HashSet::from([cell]);
         }
-        let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c);
+        let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c) && !shut.contains(&c);
+        let lever = |c: Cell| self.levers.contains(&c);
         let clear = |c: Cell| floor_at(c) && !packs.iter().any(|&p| near(c, p, PACK_BERTH));
         let dark = |c: Cell| beside(c).iter().any(|n| !self.seen.contains(n));
         let stair = |c: Cell| stairs.contains(&c);
+        let to_lever = |c: Cell| lever(c) || floor_at(c);
         let steps = path(at, clear, stair)
             .or_else(|| path(at, floor_at, stair))
+            .or_else(|| path(at, to_lever, lever))
             .or_else(|| path(at, clear, dark))
             .or_else(|| path(at, floor_at, dark))?;
+        if rails.contains(&steps[0]) && !rails.contains(&at) {
+            return None;
+        }
         let next = Vec2::new(steps[0].0 as f32 + 0.5, steps[0].1 as f32 + 0.5);
         (next - Vec2::new(me.x, me.y)).try_normalize()
     }

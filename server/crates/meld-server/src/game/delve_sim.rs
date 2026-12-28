@@ -93,13 +93,18 @@ struct Player {
     bar: bool,
     /// Ticks spent reading a boss's line before the next order, when it is going to be answered.
     reads: u64,
+    /// Whether it lets a train go by before it crosses, and runs down a Winder that got away.
+    rails: bool,
+    /// Whether it has worked out Termina's machines: the Winder first, then the Boiler, and
+    /// plain blows beside one that is nearly full.
+    machines: bool,
     /// Orders as `mcp`'s `auto_battle` gives them, to check this against fights it played.
     harness: bool,
 }
 
 impl Default for Player {
     fn default() -> Self {
-        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, reads: 10, harness: false }
+        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, reads: 10, rails: true, machines: true, harness: false }
     }
 }
 
@@ -193,6 +198,8 @@ struct Report {
     traps_sprung: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
     fights: Vec<(f64, f64, u32)>,
+    /// What led each pack, its bodies, the share of the party's HP it took off them, and turns.
+    packs: Vec<(String, usize, f64, u32)>,
     /// Packs that joined a fight already going.
     piled: usize,
     bosses: Vec<BossFight>,
@@ -325,6 +332,8 @@ struct Sim<'a> {
     leaving: bool,
     /// The fight in progress: the tick it began, the party's HP then, and whether a boss.
     fighting: Option<(u64, f64, bool, u32)>,
+    /// Who leads the pack in the fight, how many came, and the HP it has taken so far.
+    facing: (String, usize, i32),
     moves_met: HashSet<(&'static str, Watch)>,
     /// The boss's move now open, and whether this player answers it.
     move_now: Option<((&'static str, Watch), bool)>,
@@ -343,6 +352,11 @@ enum Aim {
     Up,
     Home,
     Look,
+    /// A set of points lying the wrong way.
+    Points,
+    Winder,
+    /// Ground no train or plate reaches, to wait on.
+    Clear,
 }
 
 impl<'a> Sim<'a> {
@@ -458,6 +472,7 @@ impl<'a> Sim<'a> {
             dressed_at: 0,
             leaving: false,
             fighting: None,
+            facing: Default::default(),
             moves_met: HashSet::new(),
             move_now: None,
             wound_up_for: HashMap::new(),
@@ -508,6 +523,8 @@ impl<'a> Sim<'a> {
         let mut effects = Vec::new();
         self.w.tick_floor_goals(t, &mut effects);
         self.w.step_delve_packs(t, self.tick_ms as f64 / 1000.0);
+        let run_over = self.w.step_railway(t, self.tick_ms as f64 / 1000.0);
+        self.report.traps_sprung += run_over.iter().filter(|o| o.msg_type == wr::TrapSprung::TYPE).count() as u32;
         if self.w.battles.is_empty() {
             self.w.reveal_delves();
             self.w.apply_overworld_regen(self.tick_ms as f64 / 1000.0);
@@ -577,10 +594,17 @@ impl<'a> Sim<'a> {
                 self.note_boss();
             }
             self.path.clear();
+            let foes = self.w.battles[0].battle.wire_combatants().1;
+            self.facing = (foes[0].monster_kind.clone().unwrap_or_default(), foes.len(), 0);
         }
+        let hp = |s: &Self| s.w.battles.first().map(|b| b.battle.wire_combatants().0.iter().map(|c| c.hp.max(0)).collect::<Vec<_>>());
+        let before = hp(self);
         self.tick();
         self.watch_moves();
         self.command();
+        if let (Some(was), Some(is)) = (before, hp(self)) {
+            self.facing.2 += was.iter().zip(&is).map(|(a, b)| (a - b).max(0)).sum::<i32>();
+        }
         if self.w.battles.is_empty() {
             self.after_fight();
         }
@@ -613,6 +637,11 @@ impl<'a> Sim<'a> {
         let hp = if alive { self.hp_share() } else { 0.0 };
         self.report.fights.push((hp, secs, self.report.turns - turns_then));
         self.move_now = None;
+        if !boss {
+            let whole: i32 = self.health().iter().map(|h| h.1).sum();
+            let (led, bodies, took) = std::mem::take(&mut self.facing);
+            self.report.packs.push((led, bodies, f64::from(took) / f64::from(whole.max(1)), self.report.turns - turns_then));
+        }
         if boss {
             let fallen = if alive { self.health().iter().filter(|(hp, _)| *hp <= 0).count() } else { self.classes.len() };
             if let Some(f) = self.report.bosses.last_mut() {
@@ -689,6 +718,7 @@ impl<'a> Sim<'a> {
                 turn: self.turns_taken[slot],
                 buffs: self.player.buffs,
                 cut_off_from: if self.player.bar { self.w.balance.battle.cut_off_from } else { f64::INFINITY },
+                machines: self.player.machines,
                 braces: self.player.bar
                     && foes.iter().any(|f| {
                         f.hp > 0
@@ -933,6 +963,14 @@ impl<'a> Sim<'a> {
         if fight {
             out.push((Aim::Pack, packs.iter().map(|(_, c)| *c).collect()));
         }
+        if let Some(r) = d.railway().filter(|r| r.floor == floor) {
+            if self.player.rails {
+                out.insert(0, (Aim::Winder, r.winder_at().into_iter().filter(|c| seen(c.0, c.1)).collect()));
+            }
+            if !fight && r.wreck().is_none() {
+                out.push((Aim::Points, here(|k| matches!(k, ObjectKind::Points)).filter(|p| !r.is_thrown(&p.id)).map(|p| (p.x, p.y)).collect()));
+            }
+        }
         let look = (Aim::Look, frontier(d, floor));
         let ways_on: Vec<CellAt> = if floor + 1 == def.grids.len() {
             def.exits.iter().filter(|p| p.floor == floor && seen(p.x, p.y)).map(|p| (p.x, p.y)).collect()
@@ -952,6 +990,16 @@ impl<'a> Sim<'a> {
         }
         if !grid.shop {
             out.push((Aim::Pack, packs.iter().map(|(_, c)| *c).collect()));
+        }
+        if d.railway().is_some_and(|r| r.floor == floor) {
+            let bad = |(x, y): CellAt| {
+                let plate = grid.at(x, y).object.as_ref().is_some_and(|id| def.objects.get(id) == Some(&ObjectKind::Live));
+                plate || grid.rail.iter().flat_map(|t| &t.line).any(|&(a, b)| a.abs_diff(x).max(b.abs_diff(y)) <= 1)
+            };
+            if bad((me.x as usize, me.y as usize)) {
+                let cells = (0..grid.height).flat_map(|y| (0..grid.width).map(move |x| (x, y)));
+                out.push((Aim::Clear, cells.filter(|&c| seen(c.0, c.1) && d.walkable(floor, cell_center(c.0, c.1)) && !bad(c)).collect()));
+            }
         }
         out.retain(|(_, at)| !at.is_empty());
         out
@@ -984,6 +1032,7 @@ impl<'a> Sim<'a> {
                 }
             }
         }
+        shy.extend(def.placements.iter().filter(|p| p.floor == floor && def.objects.get(&p.id) == Some(&ObjectKind::Points)).map(|p| (p.x, p.y)));
         shy.extend(self.signs.iter().filter(|(f, _)| *f == floor).map(|(_, c)| *c));
         shy.remove(&start);
         let (width, height) = (grid.width, grid.height);
@@ -1098,8 +1147,14 @@ impl<'a> Sim<'a> {
             if aim == Some(Aim::Boss) && self.path.len() < 12 {
                 self.tend_to(0.8);
             }
-            if aim.is_none() {
+            // With the points thrown there is a train to wait for.
+            let waits = self.dungeon().and_then(|(d, _)| d.railway()).is_some_and(|r| r.floor == floor && r.wreck().is_none());
+            if aim.is_none() && !waits {
                 self.stuck += 1;
+            }
+            if aim.is_none() && waits {
+                self.tick();
+                return;
             }
         }
         for _ in 0..2 {
@@ -1116,6 +1171,12 @@ impl<'a> Sim<'a> {
                 self.path.pop();
             }
             let Some(next) = self.path.last() else { break };
+            if self.player.rails {
+                let soon = |c: CellAt| self.dungeon().and_then(|(d, _)| d.railway()).filter(|r| r.floor == floor).and_then(|r| r.due_at(c)).is_some_and(|t| t < 15);
+                if soon(*next) && !soon((me.x as usize, me.y as usize)) {
+                    break;
+                }
+            }
             let to = cell_center(next.0, next.1);
             let (dx, dy) = (to.x - me.x, to.y - me.y);
             let len = dx.hypot(dy).max(1e-9);
@@ -1328,6 +1389,7 @@ struct Hero<'a> {
     buffs: bool,
     /// How far along a foe has to be to be worth sending back.
     cut_off_from: f64,
+    machines: bool,
     /// Something it cannot stop is wound up to hit it.
     braces: bool,
 }
@@ -1335,6 +1397,11 @@ struct Hero<'a> {
 impl Hero<'_> {
     /// Lower goes first: what it can stop, then what is about to act.
     fn sooner(&self, foe: &Combatant) -> u8 {
+        match foe.monster_kind.as_deref() {
+            Some("winder") if self.machines => return 0,
+            Some("boiler") if self.machines => return 1,
+            _ => {}
+        }
         let held = foe.statuses.iter().any(|s| s == "cut_off" || s.starts_with("boss:"));
         match wound_up(foe) {
             _ if self.cut_off_from.is_infinite() => 0,
@@ -1603,7 +1670,17 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
             let row = *h.rows(&[Target::Party]).first()?;
             Some((BattleActionKind::Skill, Some(row.key.to_string()), None, None))
         }))
-        .unwrap_or_else(|| h.kit(&weakest.combatant_id));
+        .unwrap_or_else(|| {
+            let nearly = |c: &Combatant| {
+                let heat = c.statuses.iter().find_map(|s| s.strip_prefix("heat:")?.split_once(':'));
+                heat.and_then(|(now, at)| Some(at.parse::<i32>().ok()? - now.parse::<i32>().ok()? <= 2)).unwrap_or(false)
+            };
+            if h.machines && foes.iter().any(|f| f.hp > 0 && nearly(f)) {
+                h.attack(&weakest.combatant_id)
+            } else {
+                h.kit(&weakest.combatant_id)
+            }
+        });
     let at_a_foe = match &order {
         (BattleActionKind::Attack, ..) | (BattleActionKind::Skill, None, ..) => true,
         (_, Some(k), ..) => {

@@ -17,7 +17,7 @@ use meld_proto::enums::{
     BattleActionKind, BattleOutcome, CombatantKind, DamageType, EffectKind, EncounterClass,
     ModifierFlag, PackRole, TargetProfile,
 };
-use meld_proto::statuses::FADING;
+use meld_proto::statuses::{FADING, HEAT_TOKEN, LAMP, LIT, WOUND_UP};
 use meld_proto::Id;
 
 mod fade;
@@ -54,6 +54,23 @@ pub struct Gathers {
     /// The share of its HP each gets back up with.
     pub at: f64,
     pub wait: u32,
+    /// The Winder's (DG-95): any machine on its side, and it runs once none is left standing.
+    pub machines: bool,
+}
+
+/// Shares of the lit hero's max HP (DG-95).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Signals {
+    pub hit: f64,
+    pub guarded: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Boils {
+    pub heat: u32,
+    pub skills_per_hero: f64,
+    pub burst: f64,
+    pub kin: f64,
 }
 
 /// A combatant inside a battle. `atk`/`def`/`max_hp` are already world-scaled
@@ -327,6 +344,8 @@ pub struct Fighter {
     pub learns: Option<Learns>,
     /// The Shepherd's (DG-89): it puts its fallen little ones back on their feet.
     pub gathers: Option<Gathers>,
+    pub signals: Option<Signals>,
+    pub boils: Option<Boils>,
     /// The [`DamageType`] this fighter's basic attack carries. Creature kinds
     /// and hero classes each have a typed basic swing; defaults untyped.
     pub basic_attack_type: DamageType,
@@ -506,6 +525,8 @@ impl Fighter {
             hurt_by: None,
             learns: None,
             gathers: None,
+            signals: None,
+            boils: None,
             basic_attack_type: DamageType::None,
             target_profile: TargetProfile::Weakest,
             form: None,
@@ -1057,6 +1078,8 @@ pub struct Battle {
     /// resolver deep in the call tree can report a fact without threading a return
     /// value through every signature between here and there.
     pending_events: Vec<Event>,
+    winder_got_away: bool,
+    cogwright_mult: f64,
     pub battle_id: Id,
     pub encounter_class: EncounterClass,
     fighters: Vec<Fighter>,
@@ -1460,6 +1483,8 @@ impl Battle {
             battle_id,
             encounter_class,
             pending_events: Vec::new(),
+            winder_got_away: false,
+            cogwright_mult: 1.0,
             fighters,
             trial: None,
             room: None,
@@ -2103,7 +2128,10 @@ impl Battle {
                 let Some(w) = self.fighters[i].channel.take() else { continue };
                 let upkeep = self.start_of_turn(i);
                 if self.fighters[i].alive {
-                    let mut res = self.resolve_ability(i, w.ability, w.aim, &mut events);
+                    let mut res = match self.fighters[i].signals {
+                        Some(lamp) => self.signal_strike(i, w.aim, lamp),
+                        None => self.resolve_ability(i, w.ability, w.aim, &mut events),
+                    };
                     prepend_effects(&mut res, upkeep);
                     events.push(Event::Resolved(self.stamped(res)));
                 } else if !upkeep.is_empty() {
@@ -2289,6 +2317,7 @@ impl Battle {
     /// including the opening grace, where nothing moves and the cache would otherwise
     /// still be the empty vector every `Fighter` is born with.
     fn refresh_all_wire_statuses(&mut self) {
+        self.show_machines();
         for f in &mut self.fighters {
             f.refresh_wire_statuses();
         }
@@ -2475,6 +2504,7 @@ impl Battle {
         prepend_effects(&mut res, upkeep);
         self.trial_note_turn(i, (!scrambled).then_some(order), &mut res);
         let fled = res.flee_success == Some(true);
+        let skilled = action == BattleActionKind::Skill && res.action != BattleActionKind::Defend;
         events.push(Event::Resolved(self.stamped(res)));
         // A resolver may have reported something only the server can settle (a
         // Shifter picking a pocket); hand it up alongside the resolution.
@@ -2485,10 +2515,16 @@ impl Battle {
                 outcome: BattleOutcome::Fled,
             });
         } else {
+            if skilled {
+                self.heat_boilers(&mut events);
+            } else {
+                self.cool_boilers();
+            }
             self.check_terminal(&mut events);
             self.settle_trial(&mut events);
             self.show_trial();
         }
+        self.show_machines();
         Ok(events)
     }
 
@@ -5328,22 +5364,7 @@ impl Battle {
             let f = &self.fighters[actor_i];
             let low = (f.hp as f64) < (f.max_hp as f64) * self.creature_flee_hp_fraction;
             if low && f.max_hp > 0 {
-                self.fighters[actor_i].alive = false; // leaves the field
-                self.reset_gauge(actor_i);
-                return Some(Resolution { ability: None, damage_type: None, callout_text: None,
-                    action_id: None,
-                    actor_id: self.fighters[actor_i].combatant_id.clone(),
-                    action: BattleActionKind::Flee,
-                    auto: true,
-                    flee_success: Some(true),
-                    effects: vec![ResolvedEffect { modifier_flag: None,
-                        target_id: self.fighters[actor_i].combatant_id.clone(),
-                        kind: EffectKind::StatusApplied,
-                        amount: None,
-                        status: Some("fled".to_string()),
-                        hp_after: self.fighters[actor_i].hp,
-                    }],
-                });
+                return Some(self.bolt(actor_i));
             }
         }
 
@@ -5479,6 +5500,15 @@ impl Battle {
         if let Ok(turn) = self.begin_trial(actor_i, events) {
             return turn;
         }
+        if self.fighters[actor_i].signals.is_some() {
+            if self.light_lamp(actor_i, events) {
+                return None;
+            }
+            return self.resolve_monster_turn(actor_i);
+        }
+        if self.fighters[actor_i].gathers.is_some_and(|g| g.machines) {
+            return self.wind_turn(actor_i);
+        }
         // THE REBUKE. Its turn was taken, so this one is its signature — not a rolled action,
         // and not gated on the cooldown: the cooldown is what paces a boss's own rhythm, and
         // this is the fight answering an interruption. Consumed whether or not it fires, so a
@@ -5600,6 +5630,13 @@ impl Battle {
         for i in 0..self.fighters.len() {
             let Some(w) = self.fighters[i].channel.filter(|_| self.fighters[i].alive) else { continue };
             if w.aim.is_none_or(|t| self.there_at(t, w.lands_at)) {
+                continue;
+            }
+            if self.fighters[i].signals.is_some() {
+                self.fighters[i].channel = None;
+                if !self.aim_lamp(i, events) {
+                    self.show_machines();
+                }
                 continue;
             }
             let next = self.pick_weakest_hostile(i).filter(|&t| self.there_at(t, w.lands_at));
@@ -6135,6 +6172,7 @@ impl Battle {
     fn strain(&mut self, t: usize, dmg: i32, crit: bool) {
         let need = (self.fighters[t].max_hp as f64 * self.windup_break_fraction).max(1.0);
         let steady = self.fighters[t].gauge_guard_turns > 0 || !self.fighters[t].boss_kind.is_empty();
+        let steady = steady || self.fighters[t].signals.is_some();
         let Some(w) = self.fighters[t].channel.as_mut() else { return };
         if steady {
             return;
@@ -6546,6 +6584,9 @@ impl Battle {
             return false;
         }
         if self.fighters[target_i].channel.is_some() {
+            if self.fighters[target_i].signals.is_some() {
+                return self.delay_lamp(target_i, amount.unwrap_or(1.0));
+            }
             return self.interrupt(target_i);
         }
         let before = self.fighters[target_i].gauge;
@@ -6810,7 +6851,8 @@ impl Battle {
         let down: Vec<usize> = (0..self.fighters.len())
             .filter(|&k| {
                 let f = &self.fighters[k];
-                f.kind == of.kind && f.pack_role == PackRole::Minion && f.faction == of.faction && !f.alive && f.hp <= 0
+                let theirs = g.machines || f.pack_role == PackRole::Minion;
+                k != i && f.kind == of.kind && theirs && f.faction == of.faction && !f.alive && f.hp <= 0
             })
             .collect();
         if down.is_empty() {
@@ -6822,14 +6864,256 @@ impl Battle {
         Some(Resolution {
             ability: None,
             damage_type: None,
-            callout_text: Some("UP, LITTLE ONES!".to_string()),
+            callout_text: Some(if g.machines { "*click click click*" } else { "UP, LITTLE ONES!" }.to_string()),
             action_id: None,
             actor_id: self.fighters[i].combatant_id.clone(),
             action: BattleActionKind::Skill,
             auto: true,
             flee_success: None,
-            effects: down.into_iter().flat_map(|k| self.raise_fallen(k, g.at)).collect(),
+            effects: down
+                .into_iter()
+                .flat_map(|k| {
+                    if let Some(b) = self.fighters[k].boils.as_mut() {
+                        b.heat = 0;
+                    }
+                    self.raise_fallen(k, g.at)
+                })
+                .collect(),
         })
+    }
+
+    /// Leaves the field, as a skittish creature does.
+    fn bolt(&mut self, i: usize) -> Resolution {
+        self.fighters[i].alive = false;
+        self.reset_gauge(i);
+        Resolution {
+            ability: None,
+            damage_type: None,
+            callout_text: None,
+            action_id: None,
+            actor_id: self.fighters[i].combatant_id.clone(),
+            action: BattleActionKind::Flee,
+            auto: true,
+            flee_success: Some(true),
+            effects: vec![ResolvedEffect { status: Some("fled".to_string()), ..self.mark(i, "fled") }],
+        }
+    }
+
+    /// Never attacks: it runs when it is the last, and otherwise winds up what is down.
+    fn wind_turn(&mut self, i: usize) -> Option<Resolution> {
+        let side = &self.fighters[i].faction;
+        let alone = !self.fighters.iter().enumerate().any(|(k, f)| {
+            k != i && f.alive && f.kind == CombatantKind::Monster && &f.faction == side && !f.gathers.is_some_and(|g| g.machines)
+        });
+        if alone && self.fighters[i].fade.is_none() {
+            self.winder_got_away = true;
+            return Some(self.bolt(i));
+        }
+        let up = self.gather_up(i);
+        if up.is_none() {
+            self.reset_gauge(i);
+        }
+        up
+    }
+
+    /// Whether a Winder has run from this fight (DG-95).
+    pub fn winder_got_away(&self) -> bool {
+        self.winder_got_away
+    }
+
+    /// Termina's Cogwright climbs out of this fight with `mult` times the HP.
+    pub fn wind_tighter(&mut self, mult: f64) {
+        self.cogwright_mult = mult;
+        for f in self.fighters.iter_mut().filter(|f| f.boss_kind == "termina") {
+            if !f.statuses.iter().any(|s| s == WOUND_UP) {
+                f.statuses.push(WOUND_UP.to_string());
+            }
+        }
+    }
+
+    /// Who the lamp may fall on for a blow landing on `lands_at`: an unlit hero first.
+    fn lamp_picks(&mut self, lands_at: u64) -> Option<usize> {
+        let able: Vec<usize> = (0..self.fighters.len())
+            .filter(|&k| {
+                let f = &self.fighters[k];
+                f.kind == CombatantKind::Player && f.fade.is_none() && self.there_at(k, lands_at)
+            })
+            .collect();
+        let dark: Vec<usize> =
+            able.iter().copied().filter(|&k| !self.fighters.iter().any(|f| f.alive && f.signals.is_some() && f.channel.is_some_and(|w| w.aim == Some(k)))).collect();
+        let from = if dark.is_empty() { able } else { dark };
+        if from.is_empty() {
+            return None;
+        }
+        let n = (self.next_rand_unit() * from.len() as f64) as usize;
+        Some(from[n.min(from.len() - 1)])
+    }
+
+    /// Lights a hero, to strike one of the Signalman's own turns from now.
+    fn light_lamp(&mut self, i: usize, events: &mut Vec<Event>) -> bool {
+        let lit = self.aim_lamp(i, events);
+        if lit {
+            self.reset_gauge(i);
+        }
+        lit
+    }
+
+    fn aim_lamp(&mut self, i: usize, events: &mut Vec<Event>) -> bool {
+        if self.fighters[i].abilities.is_empty() {
+            return false;
+        }
+        let lands_at = self.tick_count + self.charge_ticks(i, 1.0).max(self.windup_ticks_min);
+        let Some(aim) = self.lamp_picks(lands_at) else { return false };
+        self.fighters[i].channel = Some(Windup { ability: 0, lands_at, aim: Some(aim), taken: 0, broken_pct: 0 });
+        events.extend(self.wind_up_of(i));
+        self.show_machines();
+        true
+    }
+
+    fn delay_lamp(&mut self, i: usize, share: f64) -> bool {
+        let later = self.charge_ticks(i, share);
+        let guard = self.gauge_guard_turns;
+        let f = &mut self.fighters[i];
+        let Some(w) = f.channel.as_mut() else { return false };
+        w.lands_at += later;
+        f.gauge_guard_turns = guard;
+        if !f.statuses.iter().any(|s| s == GAUGE_GUARD_STATUS) {
+            f.statuses.push(GAUGE_GUARD_STATUS.to_string());
+        }
+        let told = self.wind_up_of(i);
+        self.pending_events.extend(told);
+        true
+    }
+
+    fn signal_strike(&mut self, i: usize, aim: Option<usize>, lamp: Signals) -> Resolution {
+        let mut effects = Vec::new();
+        if let Some(t) = aim.filter(|&t| self.there_at(t, self.tick_count)) {
+            let guarded = self.fighters[t].defending || self.fighters[t].braced;
+            let share = if guarded { lamp.guarded } else { lamp.hit };
+            if share > 0.0 {
+                effects.extend(self.trial_hit(t, share));
+            }
+            if guarded {
+                effects.push(self.mark(t, "guarded"));
+                if self.fighters[i].gauge_guard_turns == 0 {
+                    let guard = self.gauge_guard_turns;
+                    let f = &mut self.fighters[i];
+                    f.gauge = 0.0;
+                    f.staggered = true;
+                    f.gauge_guard_turns = guard;
+                    f.statuses.push(GAUGE_GUARD_STATUS.to_string());
+                    effects.push(self.mark(i, "staggered"));
+                }
+            }
+        }
+        self.show_machines();
+        let hurt = effects.iter().any(|e| e.kind == EffectKind::Damage);
+        Resolution {
+            ability: None,
+            damage_type: hurt.then_some(DamageType::Lightning),
+            callout_text: None,
+            action_id: None,
+            actor_id: self.fighters[i].combatant_id.clone(),
+            action: BattleActionKind::Skill,
+            auto: true,
+            flee_success: None,
+            effects,
+        }
+    }
+
+    /// How many skills a Boiler in this fight takes to burst.
+    fn boils_at(&self, per_hero: f64) -> u32 {
+        let heroes = self.fighters.iter().filter(|f| f.kind == CombatantKind::Player).count();
+        ((per_hero * heroes as f64).ceil() as u32).max(2)
+    }
+
+    /// Any hero's turn without a skill lets one off the boil a little.
+    fn cool_boilers(&mut self) {
+        for b in self.fighters.iter_mut().filter(|f| f.alive).filter_map(|f| f.boils.as_mut()) {
+            b.heat = b.heat.saturating_sub(1);
+        }
+        self.show_machines();
+    }
+
+    fn heat_boilers(&mut self, events: &mut Vec<Event>) {
+        for i in 0..self.fighters.len() {
+            if !self.fighters[i].alive || self.fighters[i].fade.is_some() || !self.any_player_alive() {
+                continue;
+            }
+            let Some(mut b) = self.fighters[i].boils else { continue };
+            b.heat += 1;
+            self.fighters[i].boils = Some(b);
+            if b.heat >= self.boils_at(b.skills_per_hero) {
+                let res = self.burst(i, b);
+                events.push(Event::Resolved(self.stamped(res)));
+            }
+        }
+        if !self.any_player_alive() && !self.ended {
+            self.ended = true;
+            events.push(Event::Ended { outcome: BattleOutcome::Defeat });
+        }
+    }
+
+    fn burst(&mut self, i: usize, b: Boils) -> Resolution {
+        let side = self.fighters[i].faction.clone();
+        let mut effects = Vec::new();
+        for k in 0..self.fighters.len() {
+            let f = &self.fighters[k];
+            if k == i || !f.alive || f.away || f.phased_until > self.tick_count {
+                continue;
+            }
+            let share = match f.kind {
+                CombatantKind::Player if f.defending || f.braced => b.burst * 0.5,
+                CombatantKind::Player => b.burst,
+                _ if f.faction == side => b.kin,
+                _ => continue,
+            };
+            effects.extend(self.trial_hit(k, share));
+        }
+        self.fighters[i].unbeatable = false;
+        effects.extend(self.fall(i));
+        Resolution {
+            ability: None,
+            damage_type: Some(DamageType::Fire),
+            callout_text: Some("BOOM!".to_string()),
+            action_id: None,
+            actor_id: self.fighters[i].combatant_id.clone(),
+            action: BattleActionKind::Skill,
+            auto: true,
+            flee_success: None,
+            effects,
+        }
+    }
+
+    /// Puts what the floor's machines are doing on the wire.
+    fn show_machines(&mut self) {
+        let lit: Vec<usize> = self
+            .fighters
+            .iter()
+            .filter(|f| f.alive && f.signals.is_some())
+            .filter_map(|f| f.channel.and_then(|w| w.aim))
+            .collect();
+        for i in 0..self.fighters.len() {
+            let at = self.fighters[i].boils.map(|b| (b.heat, self.boils_at(b.skills_per_hero)));
+            let f = &mut self.fighters[i];
+            let on = f.alive && lit.contains(&i);
+            if on != f.statuses.iter().any(|s| s == LIT) {
+                f.statuses.retain(|s| s != LIT);
+                if on {
+                    f.statuses.push(LIT.to_string());
+                }
+            }
+            if f.signals.is_some() && !f.statuses.iter().any(|s| s == LAMP) {
+                f.statuses.push(LAMP.to_string());
+            }
+            if let Some((now, at)) = at {
+                let token = format!("{HEAT_TOKEN}{now}:{at}");
+                if !f.statuses.contains(&token) {
+                    f.statuses.retain(|s| !s.starts_with(HEAT_TOKEN));
+                    f.statuses.push(token);
+                }
+            }
+        }
     }
 
     /// Physical damage — the default path. A blow with no declared type is a weapon
@@ -12011,7 +12295,7 @@ mod tests {
         let b = balance();
         let mut lead = monster("lead", 400, 1);
         lead.pack_role = PackRole::Leader;
-        lead.gathers = Some(Gathers { every: 2, at: 0.5, wait: 0 });
+        lead.gathers = Some(Gathers { every: 2, at: 0.5, wait: 0, machines: false });
         let mut little = monster("little", 100, 1);
         little.pack_role = PackRole::Minion;
         let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![player("h", 1)], vec![lead, little], &b, 7);
@@ -12034,6 +12318,207 @@ mod tests {
         }
     }
 
+    fn signal_fight(seed: u64) -> (Battle, usize) {
+        let b = balance();
+        let mut man = monster("man", 1000, 60);
+        man.signals = Some(Signals { hit: 0.5, guarded: 0.0 });
+        man.abilities = vec![MonsterAbility {
+            form: None,
+            ability_kind: "lamp_strike".into(),
+            callout_text: "Clear the line!".into(),
+            weight: 1,
+            cooldown_ticks: 0,
+            telegraph_ticks: 1,
+            when: None,
+            min_level: 1,
+            effects: Vec::new(),
+        }];
+        let party = vec![player("a", 1), player("b", 1)];
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, party, vec![man], &b, seed);
+        battle.skip_opening();
+        let i = battle.idx("man").unwrap();
+        (battle, i)
+    }
+
+    /// Lights a hero and returns who, leaving the blow one tick from landing.
+    fn light(battle: &mut Battle, man: usize) -> usize {
+        let mut events = Vec::new();
+        assert!(battle.take_monster_turn(man, &mut events).is_none());
+        assert!(matches!(events.last(), Some(Event::TelegraphStarted { target_id: Some(_), .. })), "{events:?}");
+        let w = battle.fighters[man].channel.unwrap();
+        battle.tick_count = w.lands_at - 1;
+        w.aim.unwrap()
+    }
+
+    fn lit(battle: &Battle, i: usize) -> bool {
+        battle.fighters[i].to_wire().statuses.iter().any(|s| s == LIT)
+    }
+
+    #[test]
+    fn the_lit_hero_who_guards_takes_nothing_and_staggers_the_signalman() {
+        let (mut battle, man) = signal_fight(7);
+        let hero = light(&mut battle, man);
+        assert!(lit(&battle, hero) && !lit(&battle, 1 - hero));
+        battle.fighters[hero].braced = true;
+        battle.tick();
+        assert_eq!(battle.fighters[hero].hp, 40);
+        assert!(battle.fighters[man].staggered && !lit(&battle, hero));
+    }
+
+    #[test]
+    fn only_the_lit_heros_own_guard_answers_the_lamp() {
+        let (mut battle, man) = signal_fight(7);
+        let hero = light(&mut battle, man);
+        battle.fighters[1 - hero].braced = true;
+        battle.fighters[1 - hero].defending = true;
+        battle.tick();
+        assert_eq!((battle.fighters[hero].hp, battle.fighters[1 - hero].hp), (20, 40));
+        assert!(!battle.fighters[man].staggered);
+    }
+
+    #[test]
+    fn damage_does_not_stop_the_lamp_and_a_knock_only_delays_it() {
+        let (mut battle, man) = signal_fight(7);
+        light(&mut battle, man);
+        battle.strain(man, 900, true);
+        let before = battle.fighters[man].channel.expect("still coming").lands_at;
+        assert!(battle.deny_gauge(man, None));
+        assert!(battle.fighters[man].channel.unwrap().lands_at > before);
+        assert!(!battle.deny_gauge(man, None), "held off twice");
+    }
+
+    #[test]
+    fn guarding_cannot_hold_the_signalman_down_for_good() {
+        let (mut battle, man) = signal_fight(7);
+        let mut staggers = Vec::new();
+        for _ in 0..4 {
+            let hero = light(&mut battle, man);
+            battle.fighters[hero].braced = true;
+            battle.tick();
+            staggers.push(battle.fighters[man].staggered);
+        }
+        assert!(staggers.contains(&true) && staggers.contains(&false), "{staggers:?}");
+    }
+
+    #[test]
+    fn the_lamp_moves_off_a_hero_who_leaves_and_goes_out_with_the_signalman() {
+        let (mut battle, man) = signal_fight(7);
+        let hero = light(&mut battle, man);
+        battle.fall(hero);
+        battle.tick();
+        assert!(lit(&battle, 1 - hero) && !lit(&battle, hero));
+        battle.fall(man);
+        battle.show_machines();
+        assert!(!lit(&battle, 1 - hero));
+    }
+
+    fn winder_fight(others: Vec<Fighter>) -> Battle {
+        let b = balance();
+        let mut winder = monster("winder", 60, 60);
+        winder.gathers = Some(Gathers { every: 1, at: 0.5, wait: 0, machines: true });
+        let mut foes = vec![winder];
+        foes.extend(others);
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![player("h", 1)], foes, &b, 7);
+        battle.skip_opening();
+        battle
+    }
+
+    #[test]
+    fn a_winder_winds_up_the_dead_and_not_the_one_that_ran() {
+        let mut battle = winder_fight(vec![monster("dead", 100, 1), monster("ran", 100, 1), monster("up", 100, 1)]);
+        let (w, dead, ran) = (battle.idx("winder").unwrap(), battle.idx("dead").unwrap(), battle.idx("ran").unwrap());
+        battle.fighters[ran].alive = false;
+        battle.fall(dead);
+        let mut events = Vec::new();
+        assert!(battle.take_monster_turn(w, &mut events).is_some());
+        assert_eq!((battle.fighters[dead].alive, battle.fighters[dead].hp, battle.fighters[ran].alive), (true, 50, false));
+        battle.fall(dead);
+        assert!(battle.take_monster_turn(w, &mut events).is_none(), "it waits a turn");
+        assert!(battle.take_monster_turn(w, &mut events).is_some());
+        assert!(!battle.winder_got_away());
+    }
+
+    #[test]
+    fn a_winder_left_alone_runs_and_the_fight_is_won() {
+        let mut battle = winder_fight(vec![monster("dead", 100, 1)]);
+        let dead = battle.idx("dead").unwrap();
+        battle.fall(dead);
+        let events: Vec<Event> = (0..400).flat_map(|_| battle.tick()).collect();
+        assert!(events.iter().any(|e| matches!(e, Event::Ended { outcome: BattleOutcome::Victory })), "{events:?}");
+        assert!(battle.winder_got_away() && !battle.fighters[dead].alive);
+    }
+
+    #[test]
+    fn a_winder_that_was_broken_did_not_get_away() {
+        let mut battle = winder_fight(vec![monster("up", 100, 1)]);
+        let w = battle.idx("winder").unwrap();
+        battle.fall(w);
+        for _ in 0..50 {
+            battle.tick();
+        }
+        assert!(!battle.winder_got_away());
+    }
+
+    fn boiler_fight() -> (Battle, usize, usize) {
+        let b = balance();
+        let mut boiler = monster("boiler", 1000, 1);
+        boiler.boils = Some(Boils { heat: 0, skills_per_hero: 1.0, burst: 0.5, kin: 0.5 });
+        let party = ["a", "b"].map(|id| {
+            let mut p = player(id, 1);
+            p.class_key = "explorer".into();
+            p
+        });
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, party.into(), vec![boiler, monster("kin", 200, 1)], &b, 7);
+        battle.skip_opening();
+        let (boiler, kin) = (battle.idx("boiler").unwrap(), battle.idx("kin").unwrap());
+        (battle, boiler, kin)
+    }
+
+    fn order(battle: &mut Battle, hero: &str, action: BattleActionKind, id: &str) {
+        let i = battle.idx(hero).unwrap();
+        battle.fighters[i].awaiting = true;
+        battle.fighters[i].gauge = 1.0;
+        let skill = (action == BattleActionKind::Skill).then(|| "trailblaze".to_string());
+        battle.submit(hero, id.into(), action, Some(vec!["kin".into()]), skill, None).unwrap();
+    }
+
+    #[test]
+    fn a_boiler_bursts_on_skills_and_a_guard_halves_it() {
+        let (mut battle, boiler, kin) = boiler_fight();
+        order(&mut battle, "a", BattleActionKind::Attack, "1");
+        order(&mut battle, "b", BattleActionKind::Defend, "2");
+        order(&mut battle, "a", BattleActionKind::Skill, "3");
+        assert!(battle.fighters[boiler].statuses.contains(&"heat:1:2".to_string()), "{:?}", battle.fighters[boiler].statuses);
+        assert!(battle.fighters[boiler].alive);
+        let before = battle.fighters[kin].hp;
+        order(&mut battle, "a", BattleActionKind::Skill, "4");
+        assert!(!battle.fighters[boiler].alive);
+        assert_eq!((battle.fighters[0].hp, battle.fighters[1].hp), (20, 30));
+        assert!(before - battle.fighters[kin].hp >= 100);
+    }
+
+    #[test]
+    fn a_plain_blow_or_a_guard_cools_a_boiler() {
+        let (mut battle, boiler, _) = boiler_fight();
+        let heat = |b: &Battle| b.fighters[boiler].statuses.iter().find(|s| s.starts_with("heat:")).cloned().unwrap();
+        for turn in 0..6 {
+            order(&mut battle, "a", BattleActionKind::Skill, &format!("s{turn}"));
+            assert_eq!(heat(&battle), "heat:1:2");
+            order(&mut battle, "b", if turn % 2 == 0 { BattleActionKind::Attack } else { BattleActionKind::Defend }, &format!("p{turn}"));
+            assert_eq!(heat(&battle), "heat:0:2");
+        }
+        assert!(battle.fighters[boiler].alive);
+    }
+
+    #[test]
+    fn a_broken_boiler_does_not_burst() {
+        let (mut battle, boiler, _) = boiler_fight();
+        battle.fall(boiler);
+        order(&mut battle, "a", BattleActionKind::Skill, "1");
+        order(&mut battle, "b", BattleActionKind::Skill, "2");
+        assert_eq!((battle.fighters[0].hp, battle.fighters[1].hp), (40, 40));
+    }
+
     #[test]
     fn only_something_left_standing_and_hurt_has_got_away() {
         let b = balance();
@@ -12050,7 +12535,7 @@ mod tests {
     fn a_shepherd_leaves_one_that_ran_away_alone() {
         let b = balance();
         let mut lead = monster("lead", 400, 1);
-        lead.gathers = Some(Gathers { every: 2, at: 0.5, wait: 0 });
+        lead.gathers = Some(Gathers { every: 2, at: 0.5, wait: 0, machines: false });
         let mut ran = monster("ran", 100, 1);
         ran.pack_role = PackRole::Minion;
         ran.alive = false;

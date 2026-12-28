@@ -56,6 +56,18 @@ pub const SEEN_TOKEN: &str = "seen:";
 /// What a Learner has learned to shrug off: a damage type (DG-89).
 pub const LEARNED_TOKEN: &str = "learned:";
 
+/// The Signalman's lamp is on this hero (DG-95).
+pub const LIT: &str = "lit";
+
+/// Worn by a Signalman: nothing stops its blow.
+pub const LAMP: &str = "lamp";
+
+/// `heat:<now>:<at>`: a Boiler bursts when the first reaches the second.
+pub const HEAT_TOKEN: &str = "heat:";
+
+/// Worn by Termina when a Winder got away to her.
+pub const WOUND_UP: &str = "wound_up";
+
 /// Whether `name` is an affliction — and therefore whether it needs curing rather than
 /// waiting out. Unknown conditions are treated as BOONS, because the failure mode matters:
 /// a new boon mistaken for an affliction becomes permanent and breaks every fight, while a

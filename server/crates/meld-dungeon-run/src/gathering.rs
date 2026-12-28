@@ -33,19 +33,19 @@ pub struct Road {
     set_out: u32,
 }
 
-fn centre((x, y): Cell) -> (f64, f64) {
+pub(crate) fn centre((x, y): Cell) -> (f64, f64) {
     (x as f64 + 0.5, y as f64 + 0.5)
 }
 
-fn cell((x, y): (f64, f64)) -> Cell {
+pub(crate) fn cell((x, y): (f64, f64)) -> Cell {
     (x.max(0.0) as usize, y.max(0.0) as usize)
 }
 
-fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(crate) fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-fn steps(from: Cell, open: impl Fn(Cell) -> bool) -> HashMap<Cell, usize> {
+pub(crate) fn steps(from: Cell, open: impl Fn(Cell) -> bool) -> HashMap<Cell, usize> {
     let mut out = HashMap::from([(from, 0)]);
     let mut queue = VecDeque::from([from]);
     while let Some((x, y)) = queue.pop_front() {
@@ -128,7 +128,7 @@ impl Road {
 }
 
 /// The neighbour nearest home, round corners rather than through them.
-fn next(left: &HashMap<Cell, usize>, (x, y): Cell) -> Option<Cell> {
+pub(crate) fn next(left: &HashMap<Cell, usize>, (x, y): Cell) -> Option<Cell> {
     let here = *left.get(&(x, y))?;
     let has = |c: &Cell| left.contains_key(c);
     let mut best = (here, (x, y));

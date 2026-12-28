@@ -587,6 +587,9 @@ impl Battle {
         let mark = mark.flatten();
         let bodies = match (row.bodies, template) {
             (Some(b), Some(mut f)) => {
+                if b.name == "Cogwright" {
+                    f.max_hp = ((f64::from(f.max_hp) * self.cogwright_mult).round() as i32).max(1);
+                }
                 let share = match row.watch {
                     Watch::Homeward => tune.homeward_hp_mult,
                     Watch::Homecoming => tune.homecoming_hp_mult,
@@ -1001,7 +1004,7 @@ impl Battle {
     }
 
     /// Share of max HP: rank and armour do not soften it, a Barrier does.
-    fn trial_hit(&mut self, hero: usize, share: f64) -> Vec<ResolvedEffect> {
+    pub(super) fn trial_hit(&mut self, hero: usize, share: f64) -> Vec<ResolvedEffect> {
         let raw = self.scaled_to(hero, share).max(self.min_damage);
         self.trial.iter_mut().for_each(|t| t.paying = true);
         let effects = self.apply_damage_reaching(hero, raw, false);
@@ -1415,6 +1418,24 @@ mod tests {
             let events = defend(&mut alone, "h0");
             assert_eq!(said(&events, "trial_answered"), usize::from(n == b.boss_trials.lone_signals));
         }
+    }
+
+    #[test]
+    fn a_winder_that_got_away_makes_the_cogwright_tougher_and_nothing_else() {
+        let b = balance();
+        let climbs = |mult: Option<f64>| {
+            let mut battle = wounded("termina", party(3), &b);
+            if let Some(m) = mult {
+                battle.wind_tighter(m);
+            }
+            let boss = battle.fighters[at(&battle, "boss")].max_hp;
+            battle.tick();
+            let worn = battle.fighters[at(&battle, "boss")].statuses.iter().any(|s| s == "wound_up");
+            (battle.fighters[at(&battle, "boss-body-0")].max_hp, boss, worn)
+        };
+        let (plain, boss, worn) = climbs(None);
+        assert!(!worn);
+        assert_eq!(climbs(Some(2.0)), (plain * 2, boss, true));
     }
 
     #[test]
