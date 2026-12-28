@@ -20,6 +20,7 @@
 # `attack_percent` is how hard the floor's packs hit against the usual; bosses are left
 # out of it. It climbs from the fifth floor because a healer learns to raise the fallen.
 # The last floor's packs hit less than the ninth's: their kind already strikes everybody.
+# `health_percent` is how much health those packs have, which is how long they take to kill.
 
 name  = "underfold"
 biome = "forest"
@@ -208,7 +209,8 @@ chests = 2
 nodes = 3
 traps = 7
 xp_percent = 300
-attack_percent = 110
+attack_percent = 126
+health_percent = 65
 beat_boss = true
 grid = """
                                                                                                                          
@@ -306,7 +308,8 @@ chests = 2
 nodes = 3
 traps = 6
 xp_percent = 425
-attack_percent = 118
+attack_percent = 136
+health_percent = 65
 grid = """
                                                                                                                          
                                                                                                                          
@@ -405,7 +408,8 @@ chests = 2
 nodes = 2
 traps = 1
 xp_percent = 425
-attack_percent = 118
+attack_percent = 136
+health_percent = 65
 grid = """
                              #############                             
                              #.c.......n.#                             
@@ -456,7 +460,8 @@ chests = 2
 nodes = 2
 traps = 1
 xp_percent = 425
-attack_percent = 118
+attack_percent = 136
+health_percent = 65
 grid = """
                                                                            
  ###############                                                           
@@ -508,7 +513,8 @@ chests = 2
 nodes = 3
 traps = 9
 xp_percent = 1120
-attack_percent = 122
+attack_percent = 140
+health_percent = 70
 beat_boss = true
 grid = """
                                                                                                                          
@@ -605,7 +611,8 @@ chests = 2
 nodes = 3
 traps = 10
 xp_percent = 1440
-attack_percent = 144
+attack_percent = 165
+health_percent = 75
 grid = """
                                                                                                                          
                                                                                                                          
@@ -701,7 +708,8 @@ chests = 2
 nodes = 3
 traps = 11
 xp_percent = 1430
-attack_percent = 159
+attack_percent = 183
+health_percent = 80
 beat_boss = true
 grid = """
                                                                                                                          
