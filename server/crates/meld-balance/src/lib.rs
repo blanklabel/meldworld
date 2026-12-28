@@ -2225,7 +2225,7 @@ pub struct PlayerStats {
     pub str_per_level: i32,
     pub mnd_per_level: i32,
     pub dex_per_level: i32,
-    pub wll_per_level: i32,
+    pub wll_per_level: f64,
     /// Elemental/psychic resistance at level 1 — `base_def`'s counterpart, grown by Mnd.
     #[serde(default)]
     pub base_ward: i32,
@@ -2240,7 +2240,7 @@ impl PlayerStats {
             self.str + self.str_per_level * steps,
             self.mnd + self.mnd_per_level * steps,
             self.dex + self.dex_per_level * steps,
-            self.wll + self.wll_per_level * steps,
+            self.wll + (self.wll_per_level * f64::from(steps)).round() as i32,
         )
     }
 }
