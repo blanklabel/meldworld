@@ -418,8 +418,7 @@ impl PlayerRun {
         self.hero_levels.get(slot).copied().unwrap_or(self.run_level)
     }
 
-    /// How many of the player's heroes are at or above `level` — what the party-slot
-    /// unlock rules count ("two heroes at 20").
+    /// How many of the player's heroes are at or above `level`.
     pub fn heroes_at_level(&self, level: i32) -> usize {
         self.hero_levels.iter().filter(|l| **l >= level).count()
     }
