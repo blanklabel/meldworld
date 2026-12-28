@@ -397,7 +397,7 @@ pub(crate) const BOSSES: &[Death] = &[
         secs: 3.0,
         stirs: &[(0.25, 2.3, Stir::Rise(-1.0)), (0.25, 2.3, Stir::Slump(0.14))],
         acts: &[
-            Act { take: Take::Under(0.30), extra: true, from: 0.0, over: 0.5, flat: 0.75, fall: 3.0, drag: 1.3, hues: &[(0.0, 0.0, Hue::Hot([0.10, 0.62, 0.52], 0.0))], live: 2.0, fade: 0.45, floor: Floor::Pool(0.35), ..LOOSE },
+            Act { take: Take::Under(0.36), extra: true, piece: 3.0, from: 0.0, over: 0.6, flat: 0.75, fall: 3.0, drag: 1.3, hues: &[(0.0, 0.0, Hue::Hot([0.35, 1.9, 1.6], 0.0))], live: 1.9, fade: 0.45, floor: Floor::Pool(0.35), ..LOOSE },
             Act { take: Take::Some(0.07), extra: true, piece: 3.0, order: Order::Any, from: 0.6, over: 1.5, up: 0.45, sway: 0.05, hues: &[(0.0, 0.0, Hue::Hot([0.7, 1.7, 1.2], 0.6))], live: 0.35, fade: 0.2, floor: Floor::None, ..LOOSE },
             Act { take: Take::Some(0.45), order: Order::Down, from: 0.3, over: 1.4, ragged: 0.2, fall: 1.8, hues: &[(-0.2, 0.3, Hue::Ash([0.34, 0.62, 0.45]))], floor: Floor::Pool(0.5), live: 0.55, fade: 0.4, ..LOOSE },
             Act { from: 2.55, over: 0.1, fall: 1.0, floor: Floor::None, live: 0.1, fade: 0.2, ..LOOSE },
