@@ -334,7 +334,7 @@ fn does(kind: &str, statuses: &[String]) -> String {
         }
         "ail_greedy" => "You took too much from his table, so he heals more.",
         "ail_blazed" => "Takes more damage from everyone.",
-        "ail_no_cover" => "Enemies on more than one side. The back row takes blows in full.",
+        "ail_no_cover" => "Enemies on more than one side. The back row takes blows in full, and those behind hit harder.",
         "ail_distracted" => "Misses more often, and the party can get away.",
         "ail_haste" => "Its turns come faster.",
         "ail_braced" => "Guarding. Its next turn comes sooner.",

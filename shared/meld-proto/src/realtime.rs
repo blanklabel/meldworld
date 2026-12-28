@@ -1787,7 +1787,7 @@ pub mod run {
     pub struct ShopRow {
         pub item_kind: String,
         pub price: i64,
-        /// The piece on this row, if it is gear (DG-106). `item_kind` is then only the
+        /// The piece on this row, if it is gear (DG-109). `item_kind` is then only the
         /// row's own name, to buy it by.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub gear: Option<Box<LootGear>>,

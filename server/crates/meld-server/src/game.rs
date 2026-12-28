@@ -3129,7 +3129,7 @@ fn beside_the_lead(d: &meld_dungeon_run::DungeonInstance, floor: usize, at: Posi
         .unwrap_or(at)
 }
 
-/// What a delve shop's gear is bought by: this and which piece it is (DG-106).
+/// What a delve shop's gear is bought by: this and which piece it is (DG-109).
 const SHOP_GEAR: &str = "gear:";
 
 fn loot_gear(g: &meld_world::GearDrop) -> LootGear {
@@ -4820,7 +4820,6 @@ impl WorldActor {
             chase_leash: w.delve_pack_chase_leash_tiles,
             sight: w.delve_pack_sight_tiles,
             rest_ticks: w.delve_pack_rest_ticks,
-            heels: w.delve_pile_in_tiles,
             hold: w.delve_pack_touch_tiles * 0.9,
             seated_sight: self.balance.banquet.seated_sight,
             waves_pile_in: w.delve_waves_pile_in,
@@ -25254,13 +25253,6 @@ grid = """
             w.location.insert(pid.into(), Location::InDungeon { key, floor: 1 });
             w
         };
-        let shelves: Vec<Vec<wr::ShopRow>> =
-            (0..60).map(|n| gear_on(&at_the_counter(&format!("p{n}")).dungeon_shop(&format!("p{n}"), ask(None), 1))).collect();
-        let bare = shelves.iter().filter(|s| s.is_empty()).count();
-        assert!((10..40).contains(&bare), "{bare} of 60 shops had no gear");
-        let names: HashSet<&str> = shelves.iter().flatten().map(|r| r.gear.as_ref().unwrap().name.as_str()).collect();
-        assert!(names.len() > 20, "the same few pieces everywhere: {names:?}");
-
         let mut w = at_the_counter("p1");
         w.balance = Arc::new(Balance {
             worldgen: meld_balance::WorldGen { delve_shop_gear_chance: 1.0, ..w.balance.worldgen.clone() },

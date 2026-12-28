@@ -102,80 +102,9 @@ pub(crate) struct BattleActor {
     pub(crate) dying: bool,
 }
 
-/// How long a felled body takes to leave the arena, in seconds.
-///
-/// Short enough that it never holds up the next turn, long enough to read as the body
-/// going somewhere rather than being switched off. The death burst it plays alongside
-/// outlives it deliberately: the motes are what is left after the body has gone.
-pub(crate) const DISSOLVE_SECS: f32 = 0.5;
-
-/// How far into its dissolve a body is, in seconds.
+/// A body that is coming apart ([`crate::deaths`]).
 #[derive(Component)]
-pub(crate) struct Dissolving(pub(crate) f32);
-
-/// **MARK A FALLEN BODY BEFORE THE ARENA IS REBUILT.** Ordered before
-/// [`sync_battle_actors`], because that function's roster is "the living plus whatever is
-/// still dissolving" — a body that has died but not yet been marked belongs to neither
-/// group, and the rebuild would tear it down on the frame it fell.
-pub(crate) fn mark_dying(
-    mut commands: Commands,
-    battle: Res<BattleData>,
-    mut actors: Query<(Entity, &mut BattleActor), Without<Dissolving>>,
-) {
-    for (e, mut actor) in &mut actors {
-        let fallen = battle
-            .combatants
-            .iter()
-            .any(|c| c.id == actor.id && !c.is_player && c.hp <= 0 && !growing_back(&battle, c));
-        if fallen {
-            actor.dying = true;
-            commands.entity(e).insert(Dissolving(0.0));
-        }
-    }
-}
-
-/// **A BODY IS SUCKED AWAY RATHER THAN SWITCHED OFF.** It collapses inward and lifts as it
-/// goes, fading out, and its actor is despawned when there is nothing left.
-///
-/// Creatures only: a fallen hero can be raised, so it leaves a headstone ([`crate::graves`]).
-///
-/// ⚠️ **The material has to stop being MASKED for this to be visible at all.** A sprite
-/// billboard is `AlphaMode::Mask(0.5)`, which is a cutout: lowering `base_color`'s alpha
-/// does nothing until it crosses the threshold and then the whole body vanishes at once —
-/// a pop wearing a fade's clothes. Switched to `Blend` for the dissolve, on the actor's own
-/// material, which `spawn_hero_actor`/`spawn_enemy_actor` allocate per body.
-pub(crate) fn advance_dissolve(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    mut actors: Query<(Entity, &mut Dissolving, &mut Transform, Option<&Children>)>,
-    quads: Query<&SpriteQuad>,
-) {
-    let dt = time.delta_secs();
-    for (e, mut d, mut tf, kids) in &mut actors {
-        d.0 += dt;
-        if let Some(h) = crate::flags::death_flag().and_then(|f| f.split_once('@').and_then(|(_, t)| t.parse().ok())) { d.0 = h; }
-        let t = (d.0 / DISSOLVE_SECS).clamp(0.0, 1.0);
-        if t >= 1.0 {
-            commands.entity(e).despawn();
-            continue;
-        }
-        // Collapsing inward and lifting: the body is drawn INTO nothing rather than
-        // falling over, which is what separates a death from a knockdown at a glance.
-        let shrink = 1.0 - t * t;
-        tf.scale = Vec3::new(shrink.max(0.02), shrink.max(0.02), 1.0);
-        tf.translation.y += dt * 1.4;
-        // Fade every billboard this body owns, its condition rim included — a rim left at
-        // full alpha over a vanishing body is the aura outliving the creature.
-        let alpha = 1.0 - t;
-        for k in kids.into_iter().flatten() {
-            let Ok(sq) = quads.get(*k) else { continue };
-            let Some(mut m) = mats.get_mut(&sq.mat) else { continue };
-            m.alpha_mode = AlphaMode::Blend;
-            m.base_color = m.base_color.with_alpha(alpha);
-        }
-    }
-}
+pub(crate) struct Dissolving;
 
 /// The floating diamond marker over an enemy, carrying the enemy id it belongs to
 /// and the resting height above that enemy's head. Hidden until that enemy is the
@@ -892,8 +821,8 @@ pub(crate) fn sync_battle_actors(
     // the dead outright is the other failure: the body would pop out of existence on the
     // frame it fell, which is the thing the burst exists to stop.
     //
-    // So the roster is every hero, the living creatures and whatever is still dissolving, and `mark_dying` (which
-    // runs before this) is what puts a fallen body in the second group. The two halves agree
+    // So the roster is every hero, the living creatures and whatever is still dissolving, and `deaths::mark_dying`
+    // (which runs before this) is what puts a fallen body in the second group. The two halves agree
     // by construction: while a body dissolves both sets hold it, and the frame its actor is
     // despawned both sets lose it.
     let dissolving: HashSet<&str> =
@@ -913,7 +842,7 @@ pub(crate) fn sync_battle_actors(
     }
     let standing = || battle.combatants.iter().filter(|c| !c.is_player && c.hp > 0).map(front_of);
     if bcam.caught && !caught {
-        bcam.turn.to_side(standing().min().map_or(2, side_of));
+        bcam.turn.face_side(standing().min().map_or(2, side_of));
     }
     bcam.caught = caught;
     let turn = bcam.turn;

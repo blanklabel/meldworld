@@ -168,13 +168,13 @@ pub(crate) struct Death {
 
 const PLAIN: Death = Death { key: "", secs: 1.0, stirs: &[], acts: &[], jolts: &[], lights: &[], clock: &[] };
 
-const FIRE: Hue = Hue::Hot([6.5, 2.0, 0.35], 1.3);
+const FIRE: Hue = Hue::Hot([4.6, 1.05, 0.10], 1.1);
 const CHAR: Hue = Hue::Ash([0.30, 0.26, 0.26]);
 const GOLD: Hue = Hue::Hot([4.6, 3.2, 1.1], 0.8);
 const ARC: Hue = Hue::Hot([1.0, 2.6, 5.0], 1.4);
 const BONE: Hue = Hue::Ash([1.25, 1.18, 1.0]);
 const DUST: Hue = Hue::Ash([0.86, 0.84, 0.82]);
-const RUST: Hue = Hue::Ash([1.05, 0.48, 0.24]);
+const RUST: Hue = Hue::Ash([0.74, 0.29, 0.12]);
 
 const TEAR: Death = Death {
     key: "tear",
@@ -186,7 +186,7 @@ const CRUMBLE: Death = Death {
     stirs: &[(0.0, 0.2, Stir::Tremble(0.012))],
     acts: &[
         Act { take: Take::Some(0.22), extra: true, order: Order::Down, from: 0.12, over: 0.32, flat: 0.5, up: 0.3, drag: 2.0, hues: &[(0.0, 0.0, DUST)], live: 0.22, fade: 0.3, floor: Floor::None, ..LOOSE },
-        Act { piece: 10.0, order: Order::Down, from: 0.08, over: 0.26, ragged: 0.05, flat: 0.45, spread: 0.12, fall: 6.0, spin: 0.35, floor: Floor::Hard(0.22), live: 0.5, fade: 0.14, ..LOOSE },
+        Act { piece: 10.0, order: Order::Down, from: 0.08, over: 0.26, ragged: 0.05, flat: 0.45, spread: 0.12, fall: 6.0, spin: 0.35, floor: Floor::Hard(0.22), live: 0.46, fade: 0.14, ..LOOSE },
     ],
     jolts: &[(0.3, 0.3)],
     ..PLAIN
@@ -307,11 +307,11 @@ pub(crate) const BOSSES: &[Death] = &[
     // Rust climbs it, then its plates drop off one after another, and the rest is powder.
     Death {
         key: "rustfang",
-        secs: 3.2,
+        secs: 3.4,
         stirs: &[(0.0, 2.1, Stir::Tremble(0.006))],
         acts: &[
             Act { take: Take::Some(0.62), piece: 26.0, order: Order::Slabs(5.0), from: 0.7, over: 1.3, flat: 0.25, fall: 5.5, spin: 0.22, hues: &[(-0.6, 0.4, RUST)], floor: Floor::Hard(0.24), live: 0.75, fade: 0.25, ..LOOSE },
-            Act { order: Order::Down, from: 2.0, over: 0.35, ragged: 0.1, spread: 0.2, fall: 3.2, hues: &[(-1.0, 0.6, RUST)], floor: Floor::Pool(0.3), live: 0.25, fade: 0.35, ..LOOSE },
+            Act { order: Order::Slabs(5.0), from: 0.95, over: 1.35, ragged: 0.14, spread: 0.2, fall: 3.2, hues: &[(-0.8, 0.5, RUST)], floor: Floor::Pool(0.3), live: 0.5, fade: 0.35, ..LOOSE },
         ],
         jolts: &[(1.05, 0.35), (1.35, 0.35), (1.7, 0.4), (2.0, 0.4), (2.35, 0.65)],
         ..PLAIN
@@ -319,7 +319,7 @@ pub(crate) const BOSSES: &[Death] = &[
     // She leaves the floor, others come out of her to either side, and all of them waltz up and away.
     Death {
         key: "choirmother",
-        secs: 3.4,
+        secs: 3.6,
         stirs: &[(0.0, 1.0, Stir::Rise(0.28))],
         acts: &[
             Act { take: Take::Some(0.4), extra: true, from: 0.35, over: 0.05, side: 0.75, drag: 1.0, up: 0.08, hues: &[(0.0, 0.0, Hue::Hot([0.9, 1.0, 1.5], 0.25))], live: 1.1, fade: 0.8, floor: Floor::None, ..LOOSE },
@@ -335,9 +335,9 @@ pub(crate) const BOSSES: &[Death] = &[
         secs: 2.8,
         stirs: &[(0.0, 1.2, Stir::Swell(0.16)), (0.0, 1.2, Stir::Tremble(0.014))],
         acts: &[
-            Act { take: Take::Some(0.7), extra: true, order: Order::Outward, from: 1.2, over: 0.12, out: 1.9, up: 0.7, spread: 0.5, drag: 1.7, sway: 0.07, hues: &[(0.0, 0.0, Hue::Hot([6.0, 2.3, 0.5], 1.2))], live: 0.5, fade: 0.8, floor: Floor::None, ..LOOSE },
-            Act { take: Take::Under(0.06), extra: true, from: 1.2, over: 0.02, flat: 2.6, drag: 1.4, hues: &[(0.0, 0.0, Hue::Hot([5.0, 1.8, 0.4], 1.4))], live: 0.4, fade: 0.4, floor: Floor::None, ..LOOSE },
-            Act { piece: 14.0, order: Order::Outward, from: 1.2, over: 0.06, out: 2.2, up: 1.5, fall: 5.0, spin: 1.5, spread: 0.3, hues: &[(-1.1, 0.9, Hue::Hot([4.2, 1.5, 0.35], 0.0)), (0.35, 0.5, CHAR)], floor: Floor::Hard(0.35), live: 0.95, fade: 0.4, ..LOOSE },
+            Act { take: Take::Some(0.7), extra: true, order: Order::Outward, from: 1.2, over: 0.12, out: 1.9, up: 0.7, spread: 0.5, drag: 1.7, sway: 0.07, hues: &[(0.0, 0.0, Hue::Hot([5.0, 1.2, 0.12], 1.0))], live: 0.5, fade: 0.8, floor: Floor::None, ..LOOSE },
+            Act { take: Take::Under(0.06), extra: true, from: 1.2, over: 0.02, flat: 2.6, drag: 1.4, hues: &[(0.0, 0.0, Hue::Hot([4.4, 1.0, 0.10], 1.2))], live: 0.4, fade: 0.4, floor: Floor::None, ..LOOSE },
+            Act { piece: 14.0, order: Order::Outward, from: 1.2, over: 0.06, out: 2.2, up: 1.5, fall: 5.0, spin: 1.5, spread: 0.3, hues: &[(-1.1, 0.9, Hue::Hot([3.0, 0.62, 0.05], 0.0)), (0.35, 0.5, CHAR)], floor: Floor::Hard(0.35), live: 0.95, fade: 0.4, ..LOOSE },
         ],
         jolts: &[(0.4, 0.2), (0.8, 0.3), (1.2, 1.0)],
         lights: &[(0.2, 0.35, [1.0, 0.5, 0.2], 0.7), (0.6, 0.35, [1.0, 0.5, 0.2], 1.1), (1.15, 1.1, [1.0, 0.55, 0.2], 3.4)],
@@ -346,7 +346,7 @@ pub(crate) const BOSSES: &[Death] = &[
     // It goes to bone from the feet up, stands there, and falls in a clatter.
     Death {
         key: "sepulcher",
-        secs: 2.6,
+        secs: 2.8,
         acts: &[
             Act { piece: 11.0, order: Order::Up, from: 1.25, over: 0.4, fall: 7.0, spread: 0.32, spin: 0.7, hues: &[(-1.2, 0.0, BONE)], floor: Floor::Hard(0.45), live: 0.8, fade: 0.25, ..LOOSE },
         ],
@@ -395,19 +395,19 @@ pub(crate) const BOSSES: &[Death] = &[
     Death {
         key: "miredrowned",
         secs: 3.0,
-        stirs: &[(0.0, 2.2, Stir::Rise(-1.05)), (0.0, 2.2, Stir::Slump(0.18))],
+        stirs: &[(0.25, 2.3, Stir::Rise(-1.0)), (0.25, 2.3, Stir::Slump(0.14))],
         acts: &[
-            Act { take: Take::Under(0.10), extra: true, from: 0.05, over: 0.5, flat: 0.75, drag: 1.3, hues: &[(0.0, 0.0, Hue::Ash([0.30, 0.55, 0.42]))], live: 1.9, fade: 0.45, floor: Floor::Hard(0.0), ..LOOSE },
+            Act { take: Take::Under(0.30), extra: true, from: 0.0, over: 0.5, flat: 0.75, fall: 3.0, drag: 1.3, hues: &[(0.0, 0.0, Hue::Hot([0.10, 0.62, 0.52], 0.0))], live: 2.0, fade: 0.45, floor: Floor::Pool(0.35), ..LOOSE },
             Act { take: Take::Some(0.07), extra: true, piece: 3.0, order: Order::Any, from: 0.6, over: 1.5, up: 0.45, sway: 0.05, hues: &[(0.0, 0.0, Hue::Hot([0.7, 1.7, 1.2], 0.6))], live: 0.35, fade: 0.2, floor: Floor::None, ..LOOSE },
             Act { take: Take::Some(0.45), order: Order::Down, from: 0.3, over: 1.4, ragged: 0.2, fall: 1.8, hues: &[(-0.2, 0.3, Hue::Ash([0.34, 0.62, 0.45]))], floor: Floor::Pool(0.5), live: 0.55, fade: 0.4, ..LOOSE },
-            Act { from: 2.2, over: 0.1, fall: 1.0, floor: Floor::None, live: 0.1, fade: 0.2, ..LOOSE },
+            Act { from: 2.55, over: 0.1, fall: 1.0, floor: Floor::None, live: 0.1, fade: 0.2, ..LOOSE },
         ],
         ..PLAIN
     },
     // It burns down from the horns to a shape of ash, and the wind has that.
     Death {
         key: "ashenleviathan",
-        secs: 3.4,
+        secs: 3.6,
         acts: &[
             Act { take: Take::Some(0.22), extra: true, order: Order::Down, from: 0.15, over: 1.2, up: 0.6, spread: 0.2, sway: 0.07, drag: 0.6, hues: &[(0.0, 0.0, FIRE)], live: 0.3, fade: 0.6, floor: Floor::None, ..LOOSE },
             Act { order: Order::Down, from: 1.9, over: 0.8, ragged: 0.12, side: 0.3, push: 1.9, up: 0.16, spread: 0.14, sway: 0.04, hues: &[(-1.85, 0.05, FIRE), (-1.6, 0.1, Hue::Ash([0.62, 0.60, 0.62]))], live: 0.2, fade: 0.45, floor: Floor::None, ..LOOSE },
@@ -505,7 +505,7 @@ pub(crate) const BOSSES: &[Death] = &[
     // Its cap comes off whole and sails up in spores, and the body goes to milk.
     Death {
         key: "vatmother",
-        secs: 3.2,
+        secs: 3.4,
         stirs: &[(0.0, 0.4, Stir::Slump(0.12))],
         acts: &[
             Act { take: Take::Over(0.70), extra: true, order: Order::Any, from: 0.45, over: 1.3, up: 0.25, spread: 0.35, drag: 0.7, sway: 0.10, hues: &[(0.0, 0.0, Hue::Hot([1.9, 1.5, 0.8], 0.4))], live: 0.4, fade: 0.6, floor: Floor::None, ..LOOSE },
@@ -970,6 +970,8 @@ struct Remains {
     lit: Handle<Mesh>,
     hot: Handle<Mesh>,
     lamp: Entity,
+    /// Frames they have been drawn for.
+    shown: u32,
     /// World units to a body height.
     tall: f32,
     /// The slant a billboard's normals fan out by, against how far across the art a chip is.
@@ -1033,7 +1035,7 @@ pub(crate) fn mark_dying(
         if deaths.still_going(&actor.id, &feel) {
             if !marked {
                 actor.dying = true;
-                commands.entity(e).insert(Dissolving(0.0));
+                commands.entity(e).insert(Dissolving);
             }
         } else if marked {
             commands.entity(e).despawn();
@@ -1066,8 +1068,12 @@ pub(crate) fn come_apart(
         if going.remains.is_none() {
             going.remains = remains(&mut commands, going.death, quad, *root, *tf, &mut images, &mut meshes, &mut mats, &actor.id);
         }
-        if going.remains.is_some() {
-            shown.set_if_neq(Visibility::Hidden);
+        // The body stays until its pieces are certain to have reached the screen.
+        if let Some(remains) = &mut going.remains {
+            remains.shown += 1;
+            if remains.shown > 2 {
+                shown.set_if_neq(Visibility::Hidden);
+            }
         }
         // Its lights and what is on the floor under it go once there is little left standing.
         if going.age > length(going.death, &feel) * 0.4 {
@@ -1142,18 +1148,11 @@ fn remains(
         emissive_texture: Some(glow),
         ..was.clone()
     };
-    let hot_mat = StandardMaterial { unlit: true, emissive: LinearRgba::BLACK, ..hd2d::sprite_material(Color::WHITE, both) };
+    let hot_mat = hot_material(both);
 
     let at = Vec3::new(root.translation.x + tf.translation.x, root.translation.y, root.translation.z + tf.translation.z);
     let place = Transform::from_translation(at + tf.rotation * Vec3::X * aside).with_rotation(tf.rotation);
-    let empty = || Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    let mut mesh = || {
-        let mut m = empty();
-        Drawn::with_room(chips.len()).fill(&mut m);
-        m.insert_indices(Indices::U32((0..chips.len() as u32).flat_map(|i| [0, 1, 2, 2, 1, 3].map(|c| i * 4 + c)).collect()));
-        meshes.add(m)
-    };
-    let (lit, hot) = (mesh(), mesh());
+    let (lit, hot) = (meshes.add(blank_mesh(chips.len())), meshes.add(blank_mesh(chips.len())));
     let part = || (DeathPart(id.to_string()), place, hd2d::Billboard, NoFrustumCulling);
     commands.spawn((part(), Mesh3d(lit.clone()), MeshMaterial3d(mats.add(lit_mat))));
     commands.spawn((part(), Mesh3d(hot.clone()), MeshMaterial3d(mats.add(hot_mat)), NotShadowCaster, hd2d::NoShadowEver));
@@ -1161,10 +1160,21 @@ fn remains(
         .spawn((
             DeathPart(id.to_string()),
             PointLight { intensity: 0.0, range: 14.0, shadow_maps_enabled: false, ..default() },
-            Transform::from_translation(at + Vec3::new(0.0, tall * 0.6, 1.4)),
+            Transform::from_translation(at + Vec3::new(0.0, tall * 0.7, 0.35)),
         ))
         .id();
-    Some(Remains { chips, lit, hot, lamp, tall, wide })
+    Some(Remains { chips, lit, hot, lamp, shown: 0, tall, wide })
+}
+
+pub(crate) fn blank_mesh(chips: usize) -> Mesh {
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    Drawn::with_room(chips).fill(&mut m);
+    m.insert_indices(Indices::U32((0..chips as u32).flat_map(|i| [0, 1, 2, 2, 1, 3].map(|c| i * 4 + c)).collect()));
+    m
+}
+
+pub(crate) fn hot_material(art: Handle<Image>) -> StandardMaterial {
+    StandardMaterial { unlit: true, ..hd2d::sprite_material(Color::WHITE, art) }
 }
 
 struct Drawn {
@@ -1280,10 +1290,6 @@ pub(crate) fn mock_deaths(
         *clock = 0.0;
         *turn += 1;
     }
-}
-
-pub(crate) fn old() -> bool {
-    std::env::var("MELD_OLD_DEATH").is_ok()
 }
 
 

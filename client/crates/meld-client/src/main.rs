@@ -456,8 +456,6 @@ fn main() {
         .add_plugins(MaterialPlugin::<threats::ThreatMat>::default())
         .add_plugins(MaterialPlugin::<ring_digits::RingDigitDecal>::default())
         .add_plugins(MaterialPlugin::<battle_radial::CommandWheel>::default())
-        // GPU particles, for the one tier of battle VFX a quad cannot do: a felled body
-        // coming apart. See `battle_fx::DeathBurst`.
         .add_plugins(bevy_hanabi::HanabiPlugin)
         .add_plugins(MaterialPlugin::<battle_fx::AbilityFx>::default())
         .add_plugins(MaterialPlugin::<battle_fx::ScreenWash>::default())
@@ -593,7 +591,7 @@ fn main() {
         .init_resource::<GearHold>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_death_burst, battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -1162,13 +1160,11 @@ fn main() {
                 (
                     // A felled body LEAVES rather than popping: marked before the roster
                     // is recomputed (or the rebuild tears it down on the frame it fell),
-                    // then collapsed inward over half a second. Grouped as one element to
+                    // then taken apart (`deaths`). Grouped as one element to
                     // stay under Bevy's 20-arg tuple cap, like the nesting above.
                     (
-                        battle::mark_dying.before(sync_battle_actors).run_if(deaths::old),
-                        battle::advance_dissolve.run_if(deaths::old),
-                        (deaths::mock_deaths, deaths::mark_dying.run_if(not(deaths::old))).chain().before(sync_battle_actors),
-                        deaths::come_apart.run_if(not(deaths::old))
+                        (deaths::mock_deaths, deaths::mark_dying).chain().before(sync_battle_actors),
+                        deaths::come_apart
                             .after(sync_battle_actors)
                             .before(battle_camera)
                             .before(hd2d::BillboardSet),
@@ -1236,7 +1232,6 @@ fn main() {
             Update,
             (
                 battle_fx::spawn_ability_fx,
-                battle_fx::spawn_death_bursts,
                 battle_fx::spawn_state_fx,
                 battle_fx::advance_death_bursts,
                 battle_fx::advance_ability_fx,

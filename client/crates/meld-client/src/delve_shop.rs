@@ -63,7 +63,7 @@ fn within_reach(row: CounterRow, price: i64, chits: i64) -> CounterRow {
     if price > chits { row.dim(format!("{} chits short", price - chits)) } else { row }
 }
 
-/// A piece of gear on the shelf (DG-106).
+/// A piece of gear on the shelf (DG-109).
 fn for_sale(i: usize, g: &meld_proto::common::LootGear, price: i64, chits: i64, first: bool) -> CounterRow {
     let piece = meld_client::net::loot_line(g);
     let (name, picture) = crate::icons::piece(&piece, None);

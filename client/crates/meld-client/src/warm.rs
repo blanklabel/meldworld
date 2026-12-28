@@ -90,7 +90,7 @@ pub(crate) fn fill(
         ..default()
     };
     let sprite = hd2d::sprite_material(Color::WHITE, tex.clone());
-    let falling = StandardMaterial { alpha_mode: AlphaMode::Blend, ..sprite.clone() };
+    let chips = &on.meshes.add(crate::deaths::blank_mesh(1));
     let stone = StandardMaterial { base_color_texture: Some(tex.clone()), ..default() };
     let quad = &wa.sprite_quad;
     let card = &on.meshes.add(Rectangle::new(1.0, 1.0));
@@ -105,8 +105,9 @@ pub(crate) fn fill(
     let digit = ring_digits::RingDigitDecal { glyph: tex.clone() };
     waiting.0.extend([
         worn(&wa.wall_mesh, &mut on.standard, stone),
+        worn(chips, &mut on.standard, sprite.clone()),
+        worn(chips, &mut on.standard, crate::deaths::hot_material(tex.clone())),
         worn(quad, &mut on.standard, sprite),
-        worn(quad, &mut on.standard, falling),
         worn(quad, &mut on.standard, sheer(0.0)),
         worn(quad, &mut on.standard, sheer(-1.0)),
         worn(&wa.shadow_mesh, &mut on.standard, hd2d::contact_shadow_material()),

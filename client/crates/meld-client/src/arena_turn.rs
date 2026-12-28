@@ -30,7 +30,7 @@ fn smooth(t: f32) -> f32 {
 
 impl Turn {
     /// The packs on every side but this one are gone: 0 is the party's left, 1 its right.
-    pub(crate) fn to_side(&mut self, side: usize) {
+    pub(crate) fn face_side(&mut self, side: usize) {
         let by = match side {
             0 => 1,
             1 => -1,
@@ -154,7 +154,7 @@ mod tests {
             for before in [0, 1, -1] {
                 let mut turn = Turn { quarters: before, from: before as f32 * FRAC_PI_2, t: 1.0 };
                 let pack = turn.place(stands * 7.0);
-                turn.to_side(side);
+                turn.face_side(side);
                 assert!(pack.normalize().distance(turn.place(Vec3::NEG_Z)) < 1e-4, "side {side} from {before}");
                 assert!(turn.unplace(pack).distance(Vec3::NEG_Z * 7.0) < 1e-3);
                 for _ in 0..120 {
@@ -169,11 +169,11 @@ mod tests {
     #[test]
     fn the_camera_never_jumps_even_when_turned_again_half_way() {
         let mut turn = Turn::default();
-        turn.to_side(0);
+        turn.face_side(0);
         let mut was = turn.yaw();
         for i in 0..200 {
             if i == 30 {
-                turn.to_side(1);
+                turn.face_side(1);
             }
             turn.tick(DT, 1.2);
             assert!((turn.yaw() - was).abs() < 0.06, "frame {i}: {was} to {}", turn.yaw());
