@@ -319,6 +319,7 @@ pub(crate) fn first_run_popup(
     mut tutorial: ResMut<Tutorial>,
     mut in_run: Local<bool>,
     dismiss_q: Query<(), (With<FirstRunDismissBtn>, Added<Pressed>)>,
+    wa: Option<Res<crate::world_render::WorldAssets>>,
     root_q: Query<Entity, With<FirstRunPopupRoot>>,
 ) {
     // Same rule as the town tour above, and the same predicate: autoplay takes no
@@ -357,6 +358,12 @@ pub(crate) fn first_run_popup(
                     .with_children(|p| {
                         p.spawn(glass::text("Before You Dive", 20.0, glass::TITLE));
                         p.spawn(glass::divider());
+                        crate::guide::speak(
+                            p,
+                            wa.as_deref(),
+                            "I'm a gardener of the Open Flower, and I look after what is left of this place. I'll tell you what things are as you come to them.",
+                            15.0,
+                        );
                         for line in [
                             "It is hard on purpose, and hardest now. You start with a few Bloom Salves to heal with; good gear is what makes it easier.",
                             "Push as deep as you dare — gear and chits are the reward for the fights you win.",

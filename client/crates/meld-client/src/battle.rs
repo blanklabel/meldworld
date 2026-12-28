@@ -2008,6 +2008,10 @@ pub(crate) fn queue_order(
     menu: &mut BattleMenu,
     tutorial_run: &mut TutorialRun,
 ) {
+    if !tutorial_run.lesson.lets(kind) {
+        return;
+    }
+    tutorial_run.lesson.ordered(kind);
     battle.queued.insert(hero.to_string(), Order { kind, target });
     // No `.or_else(|| Some(hero))`: the hero that just ordered is exactly the one that no
     // longer has anything to do, and holding focus on it kept the panel up for a frame
@@ -2035,7 +2039,7 @@ pub(crate) fn begin_order(
     // through (`select_entry`'s Attack/Defend/Skill/Item/Hold/Flee arms all
     // call it), so guarding here alone also covers the Target/Revoke pages,
     // which only ever open from inside this function.
-    if tutorial_run.battle_intro.is_some() {
+    if tutorial_run.battle_intro.is_some() || !tutorial_run.lesson.lets(kind) {
         return;
     }
     match order_side(kind) {
@@ -2745,7 +2749,7 @@ pub(crate) fn menu_keyboard(
     // intents with no human reaction delay. Not past the guided dive's explainer, which holds
     // every other order until it has been read.
     let autoplay = autoplay.0 && !crate::flags::auto_battle_flag();
-    if autoplay || (auto.0 && tutorial_run.battle_intro.is_none()) {
+    if autoplay || (auto.0 && tutorial_run.battle_intro.is_none() && !tutorial_run.lesson.owed) {
         let rehearsing = crate::flags::trials_flag().filter(|_| autoplay);
         let idle: Vec<String> = battle
             .your_ids
@@ -3343,6 +3347,7 @@ pub(crate) fn battle_intro_card(
     mut commands: Commands,
     tutorial_run: Res<TutorialRun>,
     battle: Res<BattleData>,
+    wa: Option<Res<WorldAssets>>,
     root_q: Query<Entity, With<BattleIntroRoot>>,
 ) {
     let Some(step) = tutorial_run.battle_intro.filter(|s| s.can_be_shown(&battle)) else {
@@ -3374,14 +3379,14 @@ pub(crate) fn battle_intro_card(
             },
         ))
         .with_children(|root| {
-            root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(420.0)))
+            root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(460.0)))
                 .with_children(|p| {
                     p.spawn(glass::text(
                         format!("Your First Fight   {} / {}", at + 1, BATTLE_INTRO_SEQUENCE.len()),
                         12.0,
                         glass::DIM,
                     ));
-                    p.spawn(glass::text(battle_intro_text(step), 15.0, glass::TEXT));
+                    crate::guide::speak(p, wa.as_deref(), battle_intro_text(step), 15.0);
                     p.spawn(Node {
                         flex_direction: FlexDirection::Row,
                         column_gap: Val::Px(12.0),
@@ -4100,7 +4105,7 @@ pub(crate) fn auto_battle_toggle(
 
 /// Age floating hit numbers; drop the expired. Frozen in the static mockup so
 /// the seeded feedback stays on screen.
-pub(crate) fn advance_hit_fx(time: Res<Time>, feel: Res<BattleFeel>, mut hitfx: ResMut<HitFx>) {
+pub(crate) fn advance_hit_fx(time: Res<Time>, feel: Res<BattleFeel>, run: Res<TutorialRun>, mut hitfx: ResMut<HitFx>) {
     if battle_mockup_flag() {
         return;
     }
@@ -4115,7 +4120,7 @@ pub(crate) fn advance_hit_fx(time: Res<Time>, feel: Res<BattleFeel>, mut hitfx: 
     }
     hitfx.items.retain(|h| h.age < feel.hit_ttl);
     for c in &mut hitfx.callouts {
-        c.age += dt;
+        c.age += run.lesson.pass(dt);
     }
     hitfx.callouts.retain(|c| c.age < c.ttl);
     hitfx.acts.retain(|_, a| {

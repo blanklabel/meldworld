@@ -97,6 +97,7 @@ mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
+mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
 mod group; // the co-op group between dives: its card in town, invitations
 mod guild_house;
 mod guild_stores;
@@ -901,10 +902,16 @@ fn main() {
         // The first delve: its lessons, its first fight's explainer, and its stairs.
         .add_systems(
             Update,
-            (delve_coach::coach_the_delve, delve_coach::stair_ask_card).run_if(in_state(Screen::Overworld)),
+            (delve_coach::coach_the_delve, delve_coach::say_the_lesson, delve_coach::stair_ask_card).chain().run_if(in_state(Screen::Overworld)),
         )
         .add_systems(OnEnter(Screen::Battle), delve_coach::explain_the_first_fight)
-        .add_systems(OnExit(Screen::Battle), delve_coach::put_the_explainer_away)
+        .add_systems(OnExit(Screen::Battle), (delve_coach::put_the_explainer_away, guide::put_the_fight_lesson_away))
+        .add_systems(
+            Update,
+            (guide::teach_in_the_fight.after(validate_active).before(menu_keyboard), guide::fight_lesson_card)
+                .chain()
+                .run_if(in_state(Screen::Battle)),
+        )
         .add_systems(Update, (delve_coach::hold_the_fight_while_reading, delve_coach::save_the_lessons))
         .add_systems(Update, delve_coach::what_next_card.run_if(in_state(Screen::Ended)))
         // Not gated by screen: a fight starting is one of the ways the Equip step ends.
@@ -1118,7 +1125,7 @@ fn main() {
                 despawn::<HitFxRoot>,
                 despawn::<BattleActor>,
                 (despawn::<StatusIconLayer>, despawn::<status_row::BadgeSign>, status_row::forget_status_rows, arena_turn::forget),
-                despawn::<BattleIntroRoot>,
+                (despawn::<BattleIntroRoot>, despawn::<guide::FightLessonRoot>),
                 // The elemental VFX (`battle_fx`): the bursts and the camera-locked wash
                 // quad go with the marker; `reset_battle_fx` clears the QUEUE, which the
                 // marker cannot reach — a cast queued on the frame the fight ended would
@@ -2107,6 +2114,7 @@ struct TutorialRun {
     /// (and swallowing normal battle input); `None` once it's finished, skipped,
     /// or this isn't the tutorial's first fight.
     battle_intro: Option<BattleIntroStep>,
+    lesson: guide::FightLesson,
     /// True while the "What's in a Chest?" explainer is actually showing.
     chest_explain: bool,
     /// True once that explainer has been shown at all — never re-armed, so a

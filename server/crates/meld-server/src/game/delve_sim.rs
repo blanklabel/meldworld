@@ -123,6 +123,8 @@ struct Cell {
     name: String,
     delve: String,
     party: Vec<String>,
+    /// The classes standing in the back row.
+    back: Vec<String>,
     gear: Gear,
     player: Player,
     /// How the earlier runs of `Gear::AfterRuns` were played.
@@ -406,7 +408,7 @@ impl<'a> Sim<'a> {
         let whole = meld_run::starting_hp(&classes, level, balance);
         let hp = whole.iter().map(|h| (f64::from(*h) * cell.hp.unwrap_or(1.0)).round() as i32).collect();
         w.hero_hp.insert(PID.into(), hp);
-        w.hero_rows.insert(PID.into(), vec![false; classes.len()]);
+        w.hero_rows.insert(PID.into(), cell.party.iter().map(|c| cell.back.contains(c)).collect());
         w.gear_bonuses.insert(PID.into(), gear);
         let r = w.run.run_mut(PID).expect("run");
         r.pouches = vec![Vec::new(); classes.len()];

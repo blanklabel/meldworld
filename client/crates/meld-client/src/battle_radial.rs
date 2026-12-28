@@ -297,6 +297,9 @@ pub(crate) struct Slot {
     pub(crate) key: &'static str,
 }
 
+/// The Item order's row, which the guide points at.
+pub(crate) const ITEM: usize = 2;
+
 /// The five verbs around the wheel, **laid out on the battlefield rather than on a list**.
 ///
 /// The wheel lies on the ground the fight is happening on, so its bearings mean something: the
@@ -516,7 +519,8 @@ pub(crate) fn rebuild_radial_menu(
     let active_id = battle.active.clone().unwrap_or_default();
     // The cursor rides the signature so the caption's prose follows the highlighted chip.
     let style = worn.0.on(Part::Icons);
-    let sig = format!("{show}|{active_id}|{}|{:?}|{style}", menu.cursor, tutorial_run.battle_intro);
+    let asks = tutorial_run.lesson.stop;
+    let sig = format!("{show}|{active_id}|{}|{:?}|{asks:?}|{style}", menu.cursor, tutorial_run.battle_intro);
     if sig == *last_sig && (existing.is_empty() == !show) {
         return;
     }
@@ -555,9 +559,10 @@ pub(crate) fn rebuild_radial_menu(
     let explained = match tutorial_run.battle_intro {
         Some(BattleIntroStep::Attack) => Some(0),
         Some(BattleIntroStep::Defend) => Some(1),
-        Some(BattleIntroStep::Item) => Some(2),
+        Some(BattleIntroStep::Item) => Some(ITEM),
         Some(BattleIntroStep::Skill) => Some(3),
         Some(BattleIntroStep::Flee) => Some(4),
+        _ if asks == Some(crate::guide::Stop::Drink) => Some(ITEM),
         _ => None,
     };
 

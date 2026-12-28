@@ -756,7 +756,7 @@ explorer_trailblaze_mult = 1.15
 explorer_mark_damage_mult = 1.2   # damage taken by a blazed target, from anyone
 explorer_mark_ticks = 60          # ~6s at the 100ms tick — the party has to follow the trail
 # Field Dressing (Traveler, L2): a modest self/ally heal as a fraction of max HP.
-explorer_field_dressing_fraction = 0.12
+explorer_field_dressing_fraction = 0.14
 # Misdirection (Scout, L5): an ordinary blow plus a small ATB-gauge steal.
 #
 # ⚠️ **ITS DAMAGE IS DELIBERATELY PLAIN, and the drain is deliberately small.** What this row
@@ -3169,7 +3169,7 @@ wll = 7
 str_per_level = 2
 mnd_per_level = 0
 dex_per_level = 3
-wll_per_level = 1
+wll_per_level = 1.5
 
 # Phoenix Guard: the tankiest class. Most HP + armour of any hero and the slowest
 # gauge (deliberate, rooted), with no Dex (a wall, not a dodger). Front-row.
