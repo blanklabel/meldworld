@@ -2281,7 +2281,7 @@ pub(crate) fn sync_overworld_sprites(
                     } else {
                         Color::srgb(1.2, 1.15, 1.1)
                     };
-                    let tint = one.dye(tint);
+                    let tint = world_render::elite_glow(e.encounter_class.as_deref(), one.dye(tint));
                     spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint, default());
                     continue;
                 }
@@ -2649,12 +2649,10 @@ pub(crate) fn spawn_player_avatar(
 /// single static billboard — so a dungeon boss breathes and turns like a hero. A
 /// bigger `scale` makes it loom; its only light is what burns in its own body.
 #[allow(clippy::too_many_arguments)]
-/// How big a pack member draws on the OVERWORLD. The battle arena has the same rule in
-/// `battle::pack_scale`, but reads it off the combatant `statuses` (`pack:leader`); out
-/// in the world the same fact rides `encounter_class`, which was already on the snapshot
-/// and unused. Same numbers, so a creature does not change size when the fight starts.
+/// How big a creature draws for how it stands among its own, on the map and in a fight.
 pub(crate) fn pack_scale_for(encounter_class: Option<&str>) -> f32 {
     match encounter_class {
+        Some("elite") => 1.5,
         Some("leader") => 1.3,
         Some("minion") => 0.75,
         _ => 1.0,

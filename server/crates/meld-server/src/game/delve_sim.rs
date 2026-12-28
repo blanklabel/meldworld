@@ -343,8 +343,6 @@ struct Sim<'a> {
     path: Vec<CellAt>,
     stuck: u32,
     last_pos: (f64, f64),
-    /// Walking back up to an inn already passed.
-    going_back: bool,
     dressed_at: i32,
     leaving: bool,
     /// The fight in progress: the tick it began, the party's HP then, and whether a boss.
@@ -369,7 +367,6 @@ enum Aim {
     Pack,
     Boss,
     Down,
-    Up,
     Home,
     Look,
     /// A set of points lying the wrong way.
@@ -495,7 +492,6 @@ impl<'a> Sim<'a> {
             path: Vec::new(),
             stuck: 0,
             last_pos: (0.0, 0.0),
-            going_back: false,
             dressed_at: 0,
             leaving: false,
             fighting: None,
@@ -877,7 +873,6 @@ impl<'a> Sim<'a> {
 
     fn shop(&mut self, floor: usize, vendor: &str) {
         self.shopped.insert(floor);
-        self.going_back = false;
         let buy = |s: &mut Self, item: &str| {
             let had = s.run_ref().chits;
             let req = wr::Shop { entity_id: format!("dvendor-{vendor}"), item_kind: Some(item.into()), quantity: 1 };
@@ -990,9 +985,6 @@ impl<'a> Sim<'a> {
         if grid.shop && !self.shopped.contains(&floor) {
             let at: Vec<CellAt> = here(|k| matches!(k, ObjectKind::Vendor)).map(|p| (p.x, p.y + 1)).collect();
             out.push((Aim::Vendor, at));
-        }
-        if self.going_back && !grid.shop {
-            out.push((Aim::Up, stairs(StairDir::Up)));
         }
         if self.leaving {
             let ways = def.exits.iter().filter(|p| p.floor == floor && seen(p.x, p.y)).map(|p| (p.x, p.y));
@@ -1413,18 +1405,7 @@ impl<'a> Sim<'a> {
                 Leave::FirstExit => true,
                 Leave::From(depth) => depth_of(def, floor) >= depth,
             };
-        let deepest = def.grids[..floor].iter().rev().find_map(|g| g.levels).map_or(1, |[_, hi]| hi);
-        let inn = self.w.balance.worldgen.delve_inn_chits_per_level * f64::from(deepest);
-        let back = floor > 0
-            && def.grids[floor - 1].shop
-            && hurt
-            && self.goal_now != "escape"
-            && self.run_ref().chits as f64 >= inn;
         self.leaving = leaving;
-        if back && !self.going_back {
-            self.going_back = true;
-            self.shopped.remove(&(floor - 1));
-        }
     }
 
     fn play(mut self) -> (Self, &'static str) {

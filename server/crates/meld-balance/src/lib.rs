@@ -1719,6 +1719,7 @@ pub struct WorldGen {
     pub delve_lantern_sight_mult: f64,
     /// Monsters added to each group, for every player in the party beyond the first.
     pub delve_coop_foes_per_player: i64,
+    pub delve_packs_per_elite: usize,
     /// The most monsters a delve group grows to.
     pub delve_coop_max_foes: i64,
     /// A boss gains this fraction of its health for every player beyond the first.

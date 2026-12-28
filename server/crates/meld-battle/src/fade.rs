@@ -5,7 +5,7 @@
 use meld_proto::enums::{CombatantKind, EffectKind};
 use meld_proto::statuses::{FADING, SAVED};
 
-use crate::{Battle, Fighter, Resolution, ResolvedEffect, INTERRUPTED_STATUS};
+use crate::{Battle, Event, Fighter, INTERRUPTED_STATUS, Resolution, ResolvedEffect, prepend_effects};
 
 /// One clock. `Fighter::hp` is written from it, so it is the life left and never 0 before the
 /// death.
@@ -26,8 +26,9 @@ impl Fighter {
         Some((left.ceil() as i64, f.below.floor() as i32))
     }
 
-    /// A creature going down is out of the fight. A boss is not: its last stand is part of it.
-    pub(super) fn helpless(&self) -> bool {
+    /// A creature going down hurts nobody: it can still mend, shield or curse. A boss goes on
+    /// as it was, since its last stand is part of the fight.
+    pub(super) fn past_striking(&self) -> bool {
         self.fade.is_some() && self.kind != CombatantKind::Player && self.boss_kind.is_empty()
     }
 
@@ -91,13 +92,53 @@ impl Battle {
         f.fade = Some(Fade { life: f64::from(f.hp), room, below, per_ms: room / ms.max(self.tick_ms) });
         let mut out = vec![self.mark(i, FADING)];
         let f = &mut self.fighters[i];
-        if f.helpless() {
+        let blow = f.channel.is_some_and(|w| f.signals.is_some() || f.abilities[w.ability].hurts());
+        if f.past_striking() && blow {
+            f.channel = None;
             f.gauge = 0.0;
-            if f.channel.take().is_some() {
-                out.push(self.mark(i, INTERRUPTED_STATUS));
-            }
+            out.push(self.mark(i, INTERRUPTED_STATUS));
         }
         out
+    }
+
+    /// The turn of a creature going down: whatever it knows that hurts nobody, or nothing.
+    pub(super) fn fading_turn(&mut self, i: usize, events: &mut Vec<Event>) {
+        let upkeep = self.start_of_turn(i);
+        let mut done = None;
+        if self.fighters[i].alive {
+            let f = &self.fighters[i];
+            let (condition, now) = (f.condition(), self.tick_count);
+            let ready = |idx: &usize| f.ability_ready_at.get(idx).is_none_or(|at| *at <= now);
+            let kind: Vec<(usize, f64)> = f
+                .abilities
+                .iter()
+                .enumerate()
+                .filter(|(idx, a)| !a.hurts() && a.min_level <= f.level && self.in_form(i, a) && ready(idx))
+                .filter(|(_, a)| a.when.is_none_or(|w| condition >= Some(w)))
+                .map(|(idx, a)| (idx, f64::from(a.weight.max(1))))
+                .collect();
+            let mut roll = self.next_rand_unit() * kind.iter().map(|(_, w)| w).sum::<f64>();
+            let pick = kind.iter().find(|(_, w)| {
+                roll -= w;
+                roll < 0.0
+            });
+            match pick {
+                Some((idx, _)) => {
+                    self.active_actor = Some(i);
+                    done = self.begin_ability(i, *idx, events);
+                    self.active_actor = None;
+                }
+                None => self.reset_gauge(i),
+            }
+        }
+        match done {
+            Some(mut res) => {
+                prepend_effects(&mut res, upkeep);
+                events.push(Event::Resolved(self.stamped(res)));
+            }
+            None if !upkeep.is_empty() => events.push(Event::Resolved(self.upkeep_only(i, upkeep))),
+            None => {}
+        }
     }
 
     pub(super) fn fade_tick(&mut self, i: usize) -> Option<Resolution> {
@@ -447,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_boss_goes_on_fighting_as_it_fades() {
+    fn only_a_boss_goes_on_striking_as_it_fades() {
         for (boss, end) in [("", BattleOutcome::Victory), ("briarlord", BattleOutcome::Defeat)] {
             let mut m = foe("m");
             (m.atk, m.boss_kind) = (5000, boss.into());
@@ -464,6 +505,51 @@ mod tests {
     }
 
     #[test]
+    fn a_creature_going_down_still_charges_and_does_only_what_hurts_nobody() {
+        let knows = |kind: AbilityEffectKind, target, status: Option<&str>| MonsterAbility {
+            ability_kind: format!("{kind:?}"),
+            callout_text: format!("{kind:?}"),
+            weight: 10,
+            cooldown_ticks: 1,
+            telegraph_ticks: 0,
+            when: None,
+            min_level: 1,
+            form: None,
+            effects: vec![AbilityEffect {
+                effect_kind: kind,
+                scaling_base: Some(ScalingBase::MaxHp),
+                coefficient: Some(0.2),
+                damage_type: Some(DamageType::Slash),
+                target,
+                status_name: status.map(str::to_string),
+                duration_ticks: status.map(|_| 20),
+                steal_target_kind: None,
+            }],
+        };
+        let bite = knows(AbilityEffectKind::Damage, AbilityTarget::SingleEnemy, None);
+        let venom = knows(AbilityEffectKind::Status, AbilityTarget::SingleEnemy, Some("poison"));
+        let web = knows(AbilityEffectKind::Status, AbilityTarget::SingleEnemy, Some("web"));
+        for (book, does) in [(vec![bite.clone(), venom.clone()], false), (vec![bite, venom, web], true)] {
+            let mut m = fighter("m", CombatantKind::Monster, 60);
+            (m.atk, m.abilities) = (5000, book);
+            let mut battle = fight(vec![hero("h")], vec![m, foe("n")]);
+            let i = at(&battle, "m");
+            battle.fighters[i].gauge = 0.99;
+            kill(&mut battle, "m", 100, 0);
+            assert!(battle.fighters[i].gauge > 0.98, "it keeps the ground it had");
+            let mut said = Vec::new();
+            for _ in 0..70 {
+                said.extend(battle.tick().into_iter().filter_map(|e| match e {
+                    Event::Resolved(r) if r.actor_id == "m" => r.callout_text,
+                    _ => None,
+                }));
+            }
+            assert_eq!(battle.combatant_hp("h"), Some(100), "it hurt somebody");
+            assert_eq!(said.iter().any(|s| s == "Status"), does, "{said:?}");
+        }
+    }
+
+    #[test]
     fn a_creature_that_is_healed_out_of_a_fade_fights_again() {
         let mut battle = fight(vec![hero("h")], vec![fighter("m", CombatantKind::Monster, 60)]);
         kill(&mut battle, "m", 90, 0);
@@ -471,7 +557,7 @@ mod tests {
         for _ in 0..20 {
             battle.tick();
         }
-        assert_eq!((battle.fighters[i].gauge, battle.combatant_hp("h")), (0.0, Some(100)));
+        assert_eq!(battle.combatant_hp("h"), Some(100));
         battle.apply_heal(i, 100);
         for _ in 0..400 {
             battle.tick();

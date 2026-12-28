@@ -526,24 +526,17 @@ pub(crate) fn spawn_hero_actor(
 /// The leader is the "one big spider", its minions the "little ones" — the shape the
 /// `[encounters]` stat multipliers already assume but nothing drew.
 pub(crate) fn pack_scale(statuses: &[String]) -> f32 {
-    if statuses.iter().any(|s| s == "pack:leader") {
-        1.3
-    } else if statuses.iter().any(|s| s == "pack:minion") {
-        0.75
-    } else {
-        1.0
-    }
+    crate::overworld::pack_scale_for(standing(statuses))
 }
 
 /// A pack member's name says which one it is, so two rows of the same species with very
 /// different health read as a hierarchy instead of a glitch.
 pub(crate) fn pack_label(name: &str, statuses: &[String]) -> String {
-    if statuses.iter().any(|s| s == "pack:leader") {
-        format!("{name} (leader)")
-    } else if statuses.iter().any(|s| s == "pack:minion") {
-        format!("{name} (runt)")
-    } else {
-        name.to_string()
+    match standing(statuses) {
+        Some("elite") => format!("{name} (elite)"),
+        Some("leader") => format!("{name} (leader)"),
+        Some("minion") => format!("{name} (runt)"),
+        _ => name.to_string(),
     }
 }
 
@@ -600,7 +593,7 @@ pub(crate) fn spawn_enemy_actor(
             .unwrap_or(0),
     );
     let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
-    let base_tint = one.map_or(base_tint, |o| o.dye(base_tint));
+    let base_tint = one.map_or(base_tint, |o| elite_glow(standing(&c.statuses), o.dye(base_tint)));
     let (root, base_tint) = match boss_key {
         Some(meld_proto::bosses::HIDDEN) => {
             let nearer = if root.z < -4.0 { crate::allfather::NEARER } else { 0.0 };
@@ -4613,6 +4606,12 @@ mod pack_tests {
         assert!(pack_scale(&minion) < pack_scale(&lone));
         assert_eq!(pack_scale(&lone), 1.0, "a lone creature is the reference size");
 
+        let elite = vec!["enc:elite".to_string(), "pack:leader".to_string()];
+        assert!(pack_scale(&elite) > pack_scale(&leader));
+        assert_eq!(pack_label("myconid brute", &elite), "myconid brute (elite)");
+        assert_eq!(Rank::in_a_fight(&elite), Rank::on_the_map(Some("elite")));
+        assert_ne!(elite_glow(standing(&elite), Color::WHITE), Color::WHITE);
+        assert_eq!(elite_glow(standing(&leader), Color::WHITE), Color::WHITE);
         assert_eq!(pack_label("myconid brute", &leader), "myconid brute (leader)");
         assert_eq!(pack_label("myconid brute", &minion), "myconid brute (runt)");
         assert_eq!(

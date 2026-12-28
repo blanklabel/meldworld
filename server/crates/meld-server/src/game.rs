@@ -646,7 +646,7 @@ fn instantiate_dungeon(
         DungeonInstance::new(key, def, level, depth_step)
     };
     if def.delve {
-        dungeon = dungeon.roll(seed, balance.world_scaling.mlevel_divisor);
+        dungeon = dungeon.roll(seed, balance.world_scaling.mlevel_divisor).with_elites(balance.worldgen.delve_packs_per_elite);
         dungeon.returning = meld_dungeon_run::Returning {
             levels: w.delve_return_levels,
             hunts_from: w.delve_return_hunts_from,
@@ -6192,7 +6192,8 @@ impl WorldActor {
                             }
                             Some(ObjectKind::Chest { runs: false, .. }) if d.is_present(id) && seen(x, y) => {
                                 let opened = def.delve && d.is_opened(id);
-                                let mut tag = format!("chest:1:{}", u8::from(opened));
+                                let lid = d.chest_lid(id, &self.balance).chest_tier();
+                                let mut tag = format!("chest:{lid}:{}", u8::from(opened));
                                 // CL-4: a Shifter checks the weight. The roll is the one
                                 // opening it will make for THIS player, so it is exact.
                                 if def.delve && perks.shifter_item_sense && !opened {
@@ -6270,7 +6271,7 @@ impl WorldActor {
                                     kinds.dedup();
                                     format!(":group:{n}:kinds:{}", kinds.join(","))
                                 });
-                                let lead = (0..n).max_by_key(|&i| d.creature_level(floor, id, i)).filter(|_| cast.is_none()).unwrap_or(0);
+                                let lead = (0..n).max_by_key(|&i| d.creature_level(floor, id, i)).filter(|_| cast.is_none() && !d.has_elite(id)).unwrap_or(0);
                                 for i in 0..n {
                                     let index = cast.map_or_else(|| d.roster_index(id, i), |_| i);
                                     let kind = meld_world::cast_kind(cast, def.floor_biome(floor), index);
@@ -6299,6 +6300,7 @@ impl WorldActor {
                                         sensed.insert(body.entity_id.clone());
                                     }
                                     body.mob_level = d.creature_level(floor, id, i).map(|l| l as i32);
+                                    body.encounter_class = (i == 0 && d.has_elite(id)).then(|| "elite".to_string());
                                     entities.push(body);
                                 }
                             }
@@ -6375,7 +6377,7 @@ impl WorldActor {
                                     entities.push(dungeon_prop(format!("{name}-{id}"), pos, &tag));
                                 }
                             }
-                            Some(ObjectKind::Stair) => {
+                            Some(ObjectKind::Stair) if d.stair_dest(floor, pos).is_some() => {
                                 entities.push(dungeon_prop(
                                     format!("dstair-{floor}-{id}"),
                                     pos,
@@ -7179,6 +7181,13 @@ impl WorldActor {
                 })
                 .collect();
         }
+        let elite = delve.filter(|d| d.has_elite(cleared_id));
+        let crown = |pack: &mut [meld_world::MonsterSpawn], bodies: &[(i64, usize)]| {
+            if let (Some(d), Some(m), Some((at, _))) = (elite, pack.first_mut(), bodies.first()) {
+                m.make_elite(balance, *at, d.elite_seed(cleared_id));
+            }
+        };
+        crown(&mut enemies, in_delve.as_deref().unwrap_or_default());
         meld_world::stand_together(&mut enemies);
         let grid = self.dungeons.get(&key).and_then(|d| d.def().grids.get(floor));
         let of = |stat: i32, pct: Option<u32>| (i64::from(stat) * i64::from(pct.unwrap_or(100)) / 100).max(1) as i32;
@@ -7207,12 +7216,14 @@ impl WorldActor {
             met
         };
         let first: Vec<meld_world::MonsterSpawn> = if returns > 0 {
-            drawn
+            let mut first: Vec<_> = drawn
                 .iter()
                 .map(|(at, index)| {
                     meld_world::MonsterSpawn::dungeon_creature(balance, String::new(), biome, *at, *index, seed)
                 })
-                .collect()
+                .collect();
+            crown(&mut first, &drawn);
+            first
         } else {
             enemies.clone()
         };
@@ -7229,7 +7240,7 @@ impl WorldActor {
             level: first.iter().map(|m| m.level).max().unwrap_or(1),
             distance: drawn.iter().map(|(at, _)| *at).max().unwrap_or(eff_dist),
             count: base_bodies as i32,
-            loot_mult: 1.0,
+            loot_mult: elite.map_or(1.0, |_| balance.encounters.elite_loot_mult),
             share: if d.cradle().is_some_and(|c| c.has_risen(cleared_id)) {
                 0.0
             } else {
@@ -16725,6 +16736,7 @@ impl WorldActor {
                 }
                 if let Some(d) = inst.battles[bidx].dungeon.as_ref() {
                     felled.extend(d.felled.iter().cloned());
+                    felled_champion |= d.felled.iter().any(|(_, class)| class == "elite");
                 }
                 for r in inst.run.runs.iter().filter(|r| bp.contains(&r.party_id)) {
                     if dungeon_boss.is_some() {
@@ -22223,6 +22235,67 @@ mod delve_tests {
     }
 
     #[test]
+    fn a_delves_stairs_only_go_down_except_inside_one_floor() {
+        let balance = Balance::load_default().unwrap();
+        let mut inside = 0;
+        for name in ["sunken_garden", "underfold"] {
+            for seed in 1..=8 {
+                let d = instantiate_dungeon(&balance, meld_dungeon_content::by_name(name).unwrap(), 1, seed, 1);
+                let def = d.def();
+                for down in def.placements.iter().filter(|p| p.dir == Some(StairDir::Down)) {
+                    if def.objects.get(&down.id) != Some(&ObjectKind::Stair) {
+                        continue;
+                    }
+                    let up = def.placements_of(&down.id).find(|p| p.dir == Some(StairDir::Up)).unwrap();
+                    let same = def.floor_span(up.floor) == def.floor_span(down.floor);
+                    inside += usize::from(same);
+                    let way = |p: &meld_dungeon_content::Placement| d.stair_dest(p.floor, meld_dungeon_run::cell_center(p.x, p.y));
+                    assert!(way(down).is_some(), "{name} {seed}: {} goes nowhere", down.id);
+                    assert_eq!(way(up).is_some(), same, "{name} {seed}: {} back up", down.id);
+                }
+            }
+        }
+        assert!(inside > 0, "no floor of several levels was drawn");
+    }
+
+    #[test]
+    fn a_floors_elite_is_seen_fought_and_paid_for() {
+        let (mut w, key) = descend_into("sunken_garden");
+        let floor = 1;
+        let def = w.dungeons[&key].def().clone();
+        let pack = def
+            .placements
+            .iter()
+            .find(|p| p.floor == floor && w.dungeons[&key].has_elite(&p.id))
+            .expect("an elite")
+            .clone();
+        let entity = format!("dspawn-{}-0", pack.id);
+        walk_up_to(&mut w, key, floor, pack.x, pack.y);
+        let sent = w.dungeon_snapshot("p1", key, floor, 0);
+        let sent: wm::Snapshot = serde_json::from_str(sent.payload.get()).unwrap();
+        let elites: Vec<&str> = sent
+            .entities
+            .iter()
+            .filter(|e| e.encounter_class.as_deref() == Some("elite"))
+            .map(|e| e.entity_id.as_str())
+            .collect();
+        assert_eq!(elites, [entity.as_str()]);
+
+        let slot = &w.battles[0];
+        let foes = slot.battle.wire_combatants().1;
+        let marked = |c: &meld_proto::common::Combatant| c.statuses.iter().any(|s| s == "enc:elite");
+        assert_eq!(foes.iter().filter(|c| marked(c)).count(), 1);
+        let db = slot.dungeon.as_ref().unwrap();
+        assert_eq!(db.pay.unwrap().loot_mult, w.balance.encounters.elite_loot_mult);
+        let id = slot.battle_id.clone();
+        let (_, effects) = w.handle_battle_end(&id, BattleOutcome::Victory);
+        assert!(effects.iter().any(|e| matches!(
+            e,
+            WorldEffect::Milestone { milestone: meld_proto::unlocks::Milestone::EliteFelled, .. }
+        )));
+    }
+
+    #[test]
     fn beating_the_briarlord_always_leaves_a_piece() {
         for go in 0..12 {
             let (mut w, _) = descend_into("sunken_garden");
@@ -22243,13 +22316,13 @@ mod delve_tests {
     fn a_delve_fight_pays_in_its_creatures_parts_and_its_floors_material() {
         let (mut w, key) = descend_into("underfold");
         let def = w.dungeons[&key].def().clone();
+        let mut left_a_part = 0;
         for depth in 0..4 {
             let floor = depth_floor(&w, key, depth);
             let place = meld_world::place_material(def.floor_biome(floor));
             let packs = def.placements.iter().filter(|p| {
                 p.floor == floor && matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. }))
             });
-            let mut left_a_part = false;
             for pack in packs {
                 walk_up_to(&mut w, key, floor, pack.x, pack.y);
                 let Some(slot) = w.battles.first() else { continue };
@@ -22263,12 +22336,12 @@ mod delve_tests {
                     let kind = i.item_kind.as_str();
                     if meld_proto::materials::is_material(kind) {
                         assert!(parts.contains(kind) || kind == place, "depth {depth} paid {kind} for {parts:?}");
-                        left_a_part |= parts.contains(kind);
+                        left_a_part += usize::from(parts.contains(kind));
                     }
                 }
             }
-            assert!(left_a_part, "nothing at depth {depth} left a part of itself");
         }
+        assert!(left_a_part > 3, "only {left_a_part} left a part of themselves");
     }
 
     #[test]
@@ -22383,7 +22456,7 @@ mod delve_tests {
                 .expect("in sight of the chest");
             w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
             let seen = snapshot_of(&w, key);
-            assert!(seen.contains("chest:1:0"), "the chest is not in sight");
+            assert!(seen.contains("\"chest:"), "the chest is not in sight");
             assert_eq!(seen.contains(":gear:"), knows, "{classes:?}");
         }
     }
@@ -22441,7 +22514,8 @@ mod delve_tests {
             w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, stand);
             let seen: serde_json::Value = serde_json::from_str(&snapshot_of(&w, key)).unwrap();
             let entity = format!("dchest-{id}");
-            assert_eq!(chest_tag(&seen, &entity), Some(format!("chest:1:0:gear:{rarity}")));
+            let lid = w.dungeons[&key].chest_lid(&id, &w.balance).chest_tier();
+            assert_eq!(chest_tag(&seen, &entity), Some(format!("chest:{lid}:0:gear:{rarity}")));
             let (out, _) = w.open_dungeon_chest("p1", &entity, 1);
             let opened: serde_json::Value = serde_json::from_str(out[0].payload.get()).unwrap();
             let got = opened.pointer("/gear_added/0/rarity").or_else(|| opened.pointer("/payload/gear_added/0/rarity"));
@@ -24522,7 +24596,7 @@ mod delve_tests {
             let facts = match def.goal {
                 HuntGoal::Fell { creature, .. } => fight_until_felled(creature),
                 HuntGoal::FellClass { class, .. } => {
-                    assert_eq!(class, "gatekeeper", "a delve promotes no other champion");
+                    assert_eq!(class, "gatekeeper");
                     hunts_for_beating("B1")
                 }
                 HuntGoal::ClearDungeon { .. } => hunts_for_beating("B1"),

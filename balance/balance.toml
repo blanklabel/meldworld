@@ -1960,6 +1960,7 @@ delve_lantern_sight_mult = 0.5
 # group, up to the cap, and a boss, being one body, gains health instead. What a fight pays
 # each hero does not change, so more players is harder, not richer. [TUNABLE]
 delve_coop_foes_per_player = 1
+delve_packs_per_elite = 20      # DG-112: one elite for each this many packs on a floor, never fewer than one [TUNABLE]
 delve_coop_max_foes = 8
 delve_coop_boss_hp_per_player = 1.0
 # A boss authored `unbeatable` (the Sunken Garden's last) stands this many levels over its

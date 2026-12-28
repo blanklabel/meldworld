@@ -81,7 +81,7 @@ pub(crate) struct District {
     pub(crate) z: f32,
     /// Radius the avatar must be within to interact.
     pub(crate) radius: f32,
-    action: CityAction,
+    pub(crate) action: CityAction,
 }
 
 /// Where the bridge out of town is fenced off while world mode is locked: the first ground
@@ -453,10 +453,12 @@ pub(crate) fn city_action_buttons(
     mut exit: MessageWriter<AppExit>,
     unlocks: Res<crate::UnlocksRes>,
     lobby: Res<LobbyData>,
+    mut city: ResMut<CityUi>,
 ) {
     for btn in &q {
         match btn.0 {
             CityAct::Dive if lobby.in_lobby => next.set(Screen::Lobby),
+            CityAct::Dive if crate::garden_first::barred(city.near, &unlocks.owned) => city.garden_first = true,
             CityAct::Dive => {
                 if !session.entered {
                     session.entered = true;
@@ -743,7 +745,7 @@ pub(crate) fn city_input(
     // it is open: `T` is a tutorial dive, and it sits in the middle of the alphabet you
     // type a hero's name out of. Autoplay never opens the
     // yard (`prompt_party_if_unset` skips it), so its dive path is untouched.
-    if city.party_open || rename.slot.is_some() {
+    if city.party_open || city.garden_first || rename.slot.is_some() {
         return;
     }
     // The open inventory owns the keyboard. Its own toggle ([V], or [E] at the chest) still
@@ -791,12 +793,8 @@ pub(crate) fn city_input(
         _ => None,
     });
     let delve = keys.just_pressed(KeyCode::KeyE) && at_delve.is_some();
-    if delve
-        && !world
-        && at_delve == Some(meld_proto::delves::DEEP)
-        && !meld_proto::delves::first_delve_done(&unlocks.owned)
-    {
-        city.notice = DEEP_DELVE_LOCKED.to_string();
+    if delve && !world && crate::garden_first::barred(city.near, &unlocks.owned) {
+        city.garden_first = true;
         return;
     }
     if lobby.in_lobby && (world || delve) && !session.entered {
@@ -1158,9 +1156,6 @@ pub(crate) fn delve_to_take(at: Option<&'static str>, owned: &[String]) -> &'sta
     at.unwrap_or_else(|| meld_proto::delves::steer(owned))
 }
 
-pub(crate) const DEEP_DELVE_LOCKED: &str =
-    "The Underfold opens once you have reached the last stand in The Sunken Garden [9].";
-
 /// Whether a DEV/QA flag is holding the town still for a capture, so a brand-new account
 /// (which every embedded run is) is not marched down the first delve out of the frame.
 fn a_flag_holds_the_town() -> bool {
@@ -1432,7 +1427,6 @@ mod tests {
         let owned: Vec<String> = FIRST_DELVE_EARNS.iter().map(|k| k.to_string()).collect();
         assert_eq!(delve_to_take(None, &owned), DEEP, "steered on once the first is done");
         assert_eq!(delve_to_take(Some(FIRST), &owned), FIRST, "the mouth you stand at wins");
-        assert!(DEEP_DELVE_LOCKED.contains("The Sunken Garden [9]"));
     }
 
     #[test]
@@ -1458,7 +1452,8 @@ mod tests {
     /// actually went wrong: one of the two helpers knowing about a flag the other does not.
     #[test]
     fn every_town_panel_can_be_closed() {
-        let panels: [(&str, fn(&mut CityUi)); 5] = [
+        let panels: [(&str, fn(&mut CityUi)); 6] = [
+            ("garden first", |c| c.garden_first = true),
             ("shop", |c| c.shop_open = true),
             ("craft", |c| c.craft_open = true),
             ("board", |c| c.board_open = true),
@@ -4700,6 +4695,7 @@ pub(crate) fn travel_click(
     mut city: ResMut<CityUi>,
     mut craft: ResMut<CraftData>,
     mut pick: ResMut<CounterPick>,
+    unlocks: Res<crate::UnlocksRes>,
     mut player: Query<&mut Transform, With<CityPlayer>>,
 ) {
     let Ok(mut tf) = player.single_mut() else { return };
@@ -4710,6 +4706,10 @@ pub(crate) fn travel_click(
         // told about; a chip that takes you to a shop and does not open it is a door you
         // have to knock on twice for no reason.
         if city.near == Some(btn.0) {
+            if crate::garden_first::barred(city.near, &unlocks.owned) {
+                city.garden_first = true;
+                continue;
+            }
             toggle_district(btn.0, &mut city, &net, &mut craft, &mut pick);
             continue;
         }

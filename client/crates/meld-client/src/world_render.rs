@@ -849,15 +849,30 @@ pub(crate) enum Rank {
 impl Rank {
     pub(crate) fn on_the_map(encounter_class: Option<&str>) -> Rank {
         match encounter_class {
-            Some("leader") => Rank::Leader,
+            Some("leader" | "elite") => Rank::Leader,
             Some("minion") => Rank::Minion,
             _ => Rank::Alone,
         }
     }
 
     pub(crate) fn in_a_fight(statuses: &[String]) -> Rank {
-        Rank::on_the_map(statuses.iter().find_map(|s| s.strip_prefix("pack:")))
+        Rank::on_the_map(standing(statuses))
     }
+}
+
+/// The word for how a creature in a fight stands among its own, the same one it has on the map.
+pub(crate) fn standing(statuses: &[String]) -> Option<&str> {
+    let elite = statuses.iter().any(|s| s == "enc:elite").then_some("elite");
+    elite.or_else(|| statuses.iter().find_map(|s| s.strip_prefix("pack:")))
+}
+
+/// An elite is lit like embers, so it is known across a room (DG-112).
+pub(crate) fn elite_glow(standing: Option<&str>, tint: Color) -> Color {
+    if standing != Some("elite") {
+        return tint;
+    }
+    let c = tint.to_srgba();
+    Color::srgb(c.red * 1.35, c.green * 0.72, c.blue * 0.45)
 }
 
 /// What sets one creature apart from the next of its kind. It comes from its id on the map, so

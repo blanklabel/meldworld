@@ -37,7 +37,8 @@ use std::sync::Arc;
 use meld_balance::Balance;
 use meld_dungeon_content::{ChestItem, ChestLoot, DungeonDef, Id, ObjectKind, StairDir, Tile, CRACK, STRAY};
 use meld_proto::common::Position;
-use meld_world::{place_material, roll_party_loot, CreatureLoot};
+use meld_proto::enums::Insurance;
+use meld_world::{cast_kind, place_material, roll_party_chest, CreatureLoot, STRAY_KIND};
 
 /// A unique id for a live dungeon subinstance. Minted by the driver (DG-3b) — the
 /// engine never generates one, so many fresh copies of the same dungeon coexist
@@ -129,6 +130,11 @@ const DRAW_OF_LOOT: u64 = u64::MAX;
 const DRAW_OF_RIGGING: u64 = u64::MAX - 1;
 /// Whether a trap gives no sign of itself.
 const DRAW_OF_HIDING: u64 = u64::MAX - 2;
+
+/// Which of a floor's packs has its elite, and that elite's twist (DG-112).
+const DRAW_OF_ELITE: u64 = u64::MAX - 3;
+/// What colour a chest is.
+const DRAW_OF_LID: u64 = u64::MAX - 4;
 
 /// A stable draw from a copy's seed, an object id and the stream of draws wanted.
 fn mix(seed: u64, id: &str, stream: u64) -> u64 {
@@ -327,6 +333,8 @@ pub struct DungeonInstance {
     seed: u64,
     /// Chests, nodes and traps that sat this run out (DG-11). Hidden, and inert.
     absent: HashSet<Id>,
+    /// The packs an elite leads, at least one to a floor (DG-112).
+    elites: HashSet<Id>,
     /// Units already taken from each gathering node.
     gathered: HashMap<Id, i32>,
     /// Distance per monster level, for turning a floor's `levels` into the effective
@@ -407,6 +415,7 @@ impl DungeonInstance {
             found_traps: HashSet::new(),
             seed: 0,
             absent: HashSet::new(),
+            elites: HashSet::new(),
             gathered: HashMap::new(),
             level_distance: 0.0,
             returning: Returning::default(),
@@ -489,6 +498,74 @@ impl DungeonInstance {
             b.roll(seed);
         }
         self
+    }
+
+    /// Give every floor of a delve its elites: one for each `packs_each` packs and never fewer
+    /// than one, among the half of them furthest from where the party comes in. Creatures made
+    /// for one boss's floor are only asked where nothing ordinary lives.
+    pub fn with_elites(mut self, packs_each: usize) -> Self {
+        if !self.def.delve {
+            return self;
+        }
+        let floors = (0..self.def.grids.len()).filter(|&f| !self.def.grids[f].continues);
+        let drawn = floors
+            .flat_map(|first| {
+                let span = self.def.floor_span(first);
+                let packs = |ordinary: bool| -> (usize, Vec<&Id>) {
+                    let mut found: Vec<(f64, &Id)> = self
+                        .def
+                        .placements
+                        .iter()
+                        .filter(|p| span.contains(&p.floor))
+                        .filter(|p| match self.def.objects.get(&p.id) {
+                            Some(ObjectKind::Spawn { cast, .. }) => {
+                                let leads = cast_kind(cast.as_deref(), self.def.floor_biome(p.floor), 0);
+                                cast.is_none() == ordinary && leads != STRAY_KIND
+                            }
+                            _ => false,
+                        })
+                        .map(|p| ((p.floor - first) as f64 + self.depth_into(p.floor, &p.id).unwrap_or(0.0), &p.id))
+                        .collect();
+                    found.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+                    let all = found.len();
+                    (all, found.into_iter().skip(all / 2).map(|(_, id)| id).collect())
+                };
+                let (mut all, mut from) = packs(true);
+                if from.is_empty() {
+                    (all, from) = packs(false);
+                }
+                from.sort_by_key(|id| mix(self.seed, id, DRAW_OF_ELITE));
+                from.into_iter().take((all / packs_each.max(1)).max(1)).cloned().collect::<Vec<Id>>()
+            })
+            .collect();
+        self.elites = drawn;
+        self
+    }
+
+    /// Whether the first body of pack `id` is this floor's elite.
+    pub fn has_elite(&self, id: &str) -> bool {
+        self.elites.contains(id)
+    }
+
+    pub fn elite_seed(&self, id: &str) -> u64 {
+        mix(self.seed, id, DRAW_OF_ELITE)
+    }
+
+    /// What colour chest `id` is, and so which kind of piece is sure to be in it: blue is
+    /// insured, red is ephemeral, and the rest promise nothing (DG-113).
+    pub fn chest_lid(&self, id: &str, balance: &Balance) -> Insurance {
+        if !matches!(self.def.objects.get(id), Some(ObjectKind::Chest { loot: ChestLoot::Rolled | ChestLoot::Hybrid(_), .. })) {
+            return Insurance::Standard;
+        }
+        let l = &balance.loot;
+        let roll = mix(self.descent_seed, id, DRAW_OF_LID) as f64 / u64::MAX as f64;
+        if roll < l.ephemeral_gear_chance {
+            Insurance::Ephemeral
+        } else if roll < l.ephemeral_gear_chance + l.permanent_gear_chance {
+            Insurance::Insured
+        } else {
+            Insurance::Standard
+        }
     }
 
     /// Whether object `id` is part of this run — false only for a chest, node or trap that
@@ -2255,7 +2332,7 @@ impl DungeonInstance {
         let effective_distance = self.effective_distance(floor);
         let place = place_material(self.def.floor_biome(floor));
         let roll = || {
-            roll_party_loot(balance, effective_distance, richness, loot_mult, seed, party)
+            roll_party_chest(balance, effective_distance, richness, loot_mult, seed, self.chest_lid(chest_id, balance), party)
                 .cut_from::<&str>(balance, place, &[], seed)
         };
         let (rolled, authored) = match loot {
@@ -2299,8 +2376,8 @@ fn build_stair_links(def: &DungeonDef) -> HashMap<(usize, usize, usize), (usize,
             // search's own link map (`meld_dungeon::validate::stair_links`). If the gate
             // walked a pad in a direction the runtime refuses, it would certify an exit
             // reachable by a route nobody can take — in a space with no Town Portal.
-            let one_way =
-                matches!(def.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true, .. }));
+            let one_way = def.no_way_back(id)
+                || matches!(def.objects.get(*id), Some(ObjectKind::Teleporter { one_way: true, .. }));
             if !one_way {
                 links.insert((to.floor, to.x, to.y), (from.floor, from.x, from.y));
             }
@@ -3949,6 +4026,57 @@ mod delve_tests {
             assert!(by_depth[0].1 <= lo + (hi - lo) / 2, "floor {floor}: the nearest fight is not near the bottom");
             assert_eq!(by_depth.last().unwrap().1, hi, "floor {floor}: the furthest fight is not at the top");
             assert!(by_depth.windows(2).all(|w| w[0].1 <= w[1].1), "floor {floor}: a level falls going in");
+        }
+    }
+
+    #[test]
+    fn every_floor_with_a_pack_on_it_has_an_elite() {
+        for def in meld_dungeon_content::delves() {
+            for seed in 0..40 {
+                let d = DungeonInstance::new(1, def, 0, 25).roll(seed, 12.5).with_elites(20);
+                for first in (0..def.grids.len()).filter(|&f| !def.grids[f].continues) {
+                    let span = def.floor_span(first);
+                    let packs: Vec<&Id> = def
+                        .placements
+                        .iter()
+                        .filter(|p| span.contains(&p.floor))
+                        .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+                        .map(|p| &p.id)
+                        .collect();
+                    let elites = packs.iter().filter(|id| d.has_elite(id)).count();
+                    if seed == 0 {
+                        println!("{} grid {first} depth {}: {} packs, {elites} elite", def.name, def.depth_of(first), packs.len());
+                    }
+                    assert_eq!(elites, if packs.is_empty() { 0 } else { (packs.len() / 20).max(1) }, "{} grid {first} seed {seed}", def.name);
+                }
+            }
+        }
+    }
+
+    /// DG-113: a run's chests come in every colour, and each holds what its colour says.
+    #[test]
+    fn a_red_or_blue_chest_holds_a_piece_of_its_own_kind() {
+        let b = Balance::load_default().unwrap();
+        for def in meld_dungeon_content::delves().filter(|d| d.name != "gathering") {
+            let mut seen: HashMap<Insurance, usize> = HashMap::new();
+            for seed in 0..60 {
+                let mut d = DungeonInstance::new(1, def, 0, 25);
+                d.descent_seed = seed;
+                let d = d.roll(seed, 12.5);
+                for (id, _) in def.objects.iter().filter(|(id, k)| {
+                    d.is_present(id) && matches!(k, ObjectKind::Chest { loot: ChestLoot::Rolled | ChestLoot::Hybrid(_), .. })
+                }) {
+                    let lid = d.chest_lid(id, &b);
+                    let gear = d.resolve_chest(id, &b, 6, 1.0, seed).unwrap().rolled.unwrap().gear;
+                    match gear {
+                        Some(g) => assert_eq!(g.insurance, lid, "{} {id}", def.name),
+                        None => assert_eq!(lid, Insurance::Standard, "{} {id} is empty", def.name),
+                    }
+                    *seen.entry(lid).or_default() += 1;
+                }
+            }
+            println!("{}: {seen:?} in 60 runs", def.name);
+            assert!(seen.len() == 3 || seen.is_empty(), "{}: {seen:?}", def.name);
         }
     }
 

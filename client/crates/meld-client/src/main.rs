@@ -52,6 +52,7 @@ mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked
 mod battle_rings; // each combatant's health, painted on the ground at its feet
+mod garden_first; // DG-115: "finish the garden first", at The Underfold's mouth
 mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
@@ -721,7 +722,7 @@ fn main() {
             )
                 .run_if(in_state(Screen::City)),
         )
-        .add_systems(Update, city::stroll_city_folk.run_if(in_state(Screen::City)))
+        .add_systems(Update, (city::stroll_city_folk, garden_first::card.before(city_input)).run_if(in_state(Screen::City)))
         .add_systems(
             Update,
             (group::render_group_card, group::answer_an_invitation).run_if(in_state(Screen::City)),
@@ -2870,6 +2871,8 @@ struct CityUi {
     hunts_open: bool,
     /// True while The Charterhouse is open (SOC-2).
     guild_open: bool,
+    /// True while the card at The Underfold's mouth is up (`garden_first`).
+    garden_first: bool,
     /// Which side of the Bounty Board is facing you: the posted hunts, or the Den's own
     /// contracts. One district, two boards — the same flip the counter uses for buy/sell.
     bounty_tab: bool,
@@ -2903,13 +2906,14 @@ impl CityUi {
         self.board_open = false;
         self.hunts_open = false;
         self.guild_open = false;
+        self.garden_first = false;
         self.bounty_tab = false;
         self.notice.clear();
     }
 
     /// Whether any counter currently owns the screen.
     pub(crate) fn any_counter_open(&self) -> bool {
-        self.shop_open || self.craft_open || self.board_open || self.hunts_open || self.guild_open
+        self.shop_open || self.craft_open || self.board_open || self.hunts_open || self.guild_open || self.garden_first
     }
 }
 

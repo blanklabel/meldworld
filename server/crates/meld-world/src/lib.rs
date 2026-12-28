@@ -1157,7 +1157,20 @@ pub fn roll_chest_loot(
     seed: u64,
     promised: Insurance,
 ) -> CreatureLoot {
-    roll_loot(balance, distance, monster_count, 1.0, seed, Promise::Lid(promised), &[])
+    roll_party_chest(balance, distance, monster_count, 1.0, seed, promised, &[])
+}
+
+/// [`roll_chest_loot`], suited to `party` as a won fight is.
+pub fn roll_party_chest(
+    balance: &Balance,
+    distance: i64,
+    monster_count: i32,
+    loot_mult: f64,
+    seed: u64,
+    promised: Insurance,
+    party: &[&str],
+) -> CreatureLoot {
+    roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Lid(promised), party)
 }
 
 /// The weapon in the guided dive's starter chest: a common main-hand piece one of `classes`
@@ -2404,6 +2417,17 @@ impl MonsterSpawn {
         self.atk = atk.max(1);
         self.xp_reward = xp.max(0);
         self.encounter_class = class.to_string();
+    }
+
+    /// Make this body its floor's elite (DG-112): the open world's champion, still the creature
+    /// it was. The twist waits for `elite_min_distance`, since flat armour on a level-2 body is
+    /// more than a new hero can cut.
+    pub fn make_elite(&mut self, balance: &Balance, distance: i64, seed: u64) {
+        let e = &balance.encounters;
+        self.promote(e.elite_hp_mult, e.elite_atk_mult, e.elite_xp_mult, "elite");
+        if distance >= e.elite_min_distance {
+            self.apply_affix(seed);
+        }
     }
 
     fn promote(&mut self, hp_mult: f64, atk_mult: f64, xp_mult: f64, class: &str) {

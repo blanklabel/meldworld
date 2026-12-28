@@ -259,7 +259,7 @@ impl Sight {
                              fall down here instead, you lose what this run found."
                 .into(),
             Lesson::Stair => "The stairs down. Each floor is harder than the last, so step on \
-                              only when you are healed. You will be asked first."
+                              only when you are healed: there is no way back up. You will be asked first."
                 .into(),
             Lesson::Goal => "This floor's way on is shut. Under the map, top right, is what opens it."
                 .into(),
@@ -658,6 +658,7 @@ fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32, party_slots: i3
         1 => "You have 1 Bloom Salve left.".into(),
         n => format!("You have {n} Bloom Salves left."),
     });
+    lines.push("There is no way back up.".into());
     lines
 }
 

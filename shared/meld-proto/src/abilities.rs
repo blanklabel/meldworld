@@ -185,6 +185,17 @@ impl Form {
 }
 
 impl MonsterAbility {
+    /// Whether it is an attack: it takes health, now or a little at a time, or robs somebody.
+    pub fn hurts(&self) -> bool {
+        self.effects.iter().any(|e| match e.effect_kind {
+            AbilityEffectKind::Damage | AbilityEffectKind::Steal => true,
+            AbilityEffectKind::Status => {
+                e.status_name.as_deref().is_some_and(|n| crate::statuses::WEARS_DOWN.contains(&n))
+            }
+            AbilityEffectKind::Heal | AbilityEffectKind::AtbManipulation => false,
+        })
+    }
+
     /// Does this ability land on the WHOLE party rather than one hero?
     ///
     /// The distinction is the one that decides whether an encounter scales with its

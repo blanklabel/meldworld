@@ -923,6 +923,9 @@ fn delve_directions(def: &meld_proto::hunts::HuntDef) -> String {
                 })
                 .collect()
         }
+        HuntGoal::FellClass { class: "elite", .. } => {
+            delves.iter().map(|(named, _)| format!("{} has one on every floor", named.name)).collect()
+        }
         HuntGoal::ClearDungeon { .. } | HuntGoal::FellClass { .. } => delves
             .iter()
             .map(|(named, d)| {
