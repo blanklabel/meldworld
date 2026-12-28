@@ -20446,7 +20446,7 @@ mod sharding_tests {
     #[tokio::test]
     async fn what_a_player_wears_is_back_on_when_they_log_in_again() {
         let (mut g, mut rxs, ids) = router(1).await;
-        let account = g.db.register("orla", "pw").await.unwrap().player_id;
+        let account = g.db.register("orla", &Uuid::new_v4().to_string()).await.unwrap().player_id;
         let earned = vec!["style_drowned_temple".to_string()];
         g.db.grant_unlocks(account, &earned).await.unwrap();
         let mut worn = Wearing::default();

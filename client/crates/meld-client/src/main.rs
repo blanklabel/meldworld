@@ -7,7 +7,7 @@
 //! extract-or-die loop returns to (see docs/proposals/last-city.md).
 //!
 //! Config: `MELD_SERVER` (default `http://127.0.0.1:8080`) and `MELD_NAME`
-//! (default a random guest name).
+//! (default a random guest name), with `MELD_PASSWORD` to come back to the same account.
 
 // Two clippy lints fire on essentially every Bevy system in this crate and neither is
 // telling us anything: a system's parameters ARE its dependency list (`too_many_arguments`

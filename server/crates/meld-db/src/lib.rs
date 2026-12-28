@@ -5067,22 +5067,28 @@ mod tests {
         Db::connect("memory://test", 4).await.unwrap()
     }
 
+    /// A password nobody wrote down.
+    fn made_up() -> String {
+        Uuid::new_v4().to_string()
+    }
+
     #[tokio::test]
     async fn register_seeds_account_and_login_roundtrips() {
         let db = mem().await;
-        let p = db.register("alice", "pw").await.unwrap();
+        let password = made_up();
+        let p = db.register("alice", &password).await.unwrap();
         assert_eq!(p.username, "alice");
 
         // Dup username → Conflict.
         assert!(matches!(
-            db.register("alice", "other").await,
+            db.register("alice", &made_up()).await,
             Err(DbError::Conflict)
         ));
 
         // Correct password logs in; wrong password / unknown user do not.
-        assert_eq!(db.verify_login("alice", "pw").await.unwrap().unwrap().player_id, p.player_id);
-        assert!(db.verify_login("alice", "nope").await.unwrap().is_none());
-        assert!(db.verify_login("ghost", "pw").await.unwrap().is_none());
+        assert_eq!(db.verify_login("alice", &password).await.unwrap().unwrap().player_id, p.player_id);
+        assert!(db.verify_login("alice", &made_up()).await.unwrap().is_none());
+        assert!(db.verify_login("ghost", &password).await.unwrap().is_none());
 
         // Seeded: 4 hero names, 3 skills, a starter weapon equipped to hero 0
         // plus the rest of the 6-category starter kit backfilled for all 4
@@ -5113,7 +5119,7 @@ mod tests {
     #[tokio::test]
     async fn vault_banking_and_crafting() {
         let db = mem().await;
-        let p = db.register("bob", "pw").await.unwrap().player_id;
+        let p = db.register("bob", &made_up()).await.unwrap().player_id;
 
         db.bank_extraction(p, &[("iron".into(), 3), ("wood".into(), 2)], 50)
             .await
@@ -5155,7 +5161,7 @@ mod tests {
                 .unwrap_or(0)
         }
         let db = mem().await;
-        let p = db.register("seller", "pw").await.unwrap().player_id;
+        let p = db.register("seller", &made_up()).await.unwrap().player_id;
         db.bank_extraction(p, &[("bog_ichor".into(), 5)], 0).await.unwrap();
 
         let paid = db
@@ -5237,7 +5243,7 @@ mod tests {
     #[tokio::test]
     async fn equip_rules_and_death_durability() {
         let db = mem().await;
-        let p = db.register("carol", "pw").await.unwrap().player_id;
+        let p = db.register("carol", &made_up()).await.unwrap().player_id;
         let starter = db.get_gear(p).await.unwrap()[0].gear_id;
 
         // A second main-hand; equipping it to the same hero (0) conflicts with
@@ -5318,7 +5324,7 @@ mod tests {
     #[tokio::test]
     async fn the_three_gear_tiers_are_lost_in_three_different_ways() {
         let db = mem().await;
-        let p = db.register("tiers", "correct-horse-battery").await.unwrap().player_id;
+        let p = db.register("tiers", &made_up()).await.unwrap().player_id;
         let piece = |name: &str| LootedGear {
             insurance: meld_proto::Insurance::Standard,
             gear_id: Uuid::now_v7(),
@@ -5477,7 +5483,7 @@ mod tests {
     #[tokio::test]
     async fn two_accessories_but_only_one_of_everything_else() {
         let db = mem().await;
-        let p = db.register("erin", "pw").await.unwrap().player_id;
+        let p = db.register("erin", &made_up()).await.unwrap().player_id;
         let ring = |name: &str| LootedGear {
             insurance: meld_proto::Insurance::Standard,
             gear_id: Uuid::now_v7(),
@@ -5534,7 +5540,7 @@ mod tests {
     #[tokio::test]
     async fn a_hero_name_stays_on_its_own_slot_across_a_gap() {
         let db = mem().await;
-        let p = db.register("gappy", "pw").await.unwrap().player_id;
+        let p = db.register("gappy", &made_up()).await.unwrap().player_id;
         // Reach past the seeded slots so the table genuinely has a hole in it.
         db.set_hero_name(p, 7, "Tail").await.unwrap();
         let names = db.get_hero_names(p).await.unwrap();
@@ -5551,7 +5557,7 @@ mod tests {
     #[tokio::test]
     async fn hero_rename_and_skill_xp() {
         let db = mem().await;
-        let p = db.register("dave", "pw").await.unwrap().player_id;
+        let p = db.register("dave", &made_up()).await.unwrap().player_id;
         db.set_hero_name(p, 1, "Gandalf").await.unwrap();
         assert_eq!(db.get_hero_names(p).await.unwrap()[1], "Gandalf");
         db.add_skill_xp(p, "alchemy", 12).await.unwrap();
@@ -5563,7 +5569,7 @@ mod tests {
     #[tokio::test]
     async fn hero_formation_persists() {
         let db = mem().await;
-        let p = db.register("nell", "pw").await.unwrap().player_id;
+        let p = db.register("nell", &made_up()).await.unwrap().player_id;
         // Seeded slots default to the front row (all false), aligned with the names.
         assert_eq!(db.get_hero_rows(p).await.unwrap(), vec![false, false, false, false]);
         db.set_hero_row(p, 2, true).await.unwrap();
@@ -6012,7 +6018,7 @@ mod tests {
     #[tokio::test]
     async fn a_hero_gains_nothing_from_gear_its_class_cannot_wear() {
         let db = mem().await;
-        let p = db.register("gr5", "pw").await.unwrap().player_id;
+        let p = db.register("gr5", &made_up()).await.unwrap().player_id;
         // Hero 0 is a Resonant (staff only); hero 3 an Explorer (spear is legal).
         let classes: Vec<String> = ["resonant", "phoenix_guard", "psyker", "explorer"]
             .iter()
@@ -6083,7 +6089,7 @@ mod tests {
     async fn equip_is_refused_with_the_reason_once_a_hero_has_a_class() {
         use meld_proto::equipment::Legality;
         let db = mem().await;
-        let p = db.register("gr7", "pw").await.unwrap().player_id;
+        let p = db.register("gr7", &made_up()).await.unwrap().player_id;
         // Hero 0 is a Resonant (staff, robes); hero 1 an Explorer.
         db.set_hero_class(p, 0, "resonant").await.unwrap();
         db.set_hero_class(p, 1, "explorer").await.unwrap();
@@ -6155,7 +6161,7 @@ mod tests {
     #[tokio::test]
     async fn a_hero_with_no_recorded_class_is_never_locked_out() {
         let db = mem().await;
-        let p = db.register("gr7b", "pw").await.unwrap().player_id;
+        let p = db.register("gr7b", &made_up()).await.unwrap().player_id;
         let staff = LootedGear {
             insurance: meld_proto::Insurance::Standard,
             gear_id: Uuid::now_v7(),
@@ -6268,7 +6274,7 @@ mod tests {
     #[tokio::test]
     async fn a_hero_fall_burns_only_that_heros_ephemeral_rows() {
         let db = mem().await;
-        let p = db.register("faller", "pw").await.unwrap().player_id;
+        let p = db.register("faller", &made_up()).await.unwrap().player_id;
         let piece = |name: &str, ins: meld_proto::Insurance| LootedGear {
             insurance: ins,
             gear_id: Uuid::now_v7(),
@@ -6310,7 +6316,7 @@ mod tests {
     #[tokio::test]
     async fn the_apothecary_takes_chits_and_never_bills_for_nothing() {
         let db = mem().await;
-        let p = db.register("shopper", "pw").await.unwrap().player_id;
+        let p = db.register("shopper", &made_up()).await.unwrap().player_id;
         // Bank some chits the way an extraction would.
         db.bank_extraction(p, &[], 100).await.unwrap();
         assert_eq!(db.get_vault(p).await.unwrap().0, 100);
@@ -6348,8 +6354,8 @@ mod tests {
         // holding a stranger's id (a hand-edited row, a copied database) equips
         // nothing: the item is simply not found for this player.
         let db = mem().await;
-        let mine = db.register("lo_mine", "correct-horse-battery").await.unwrap().player_id;
-        let theirs = db.register("lo_theirs", "correct-horse-battery").await.unwrap().player_id;
+        let mine = db.register("lo_mine", &made_up()).await.unwrap().player_id;
+        let theirs = db.register("lo_theirs", &made_up()).await.unwrap().player_id;
 
         let blade = LootedGear {
             insurance: meld_proto::Insurance::Standard,
@@ -6407,7 +6413,7 @@ mod tests {
     #[tokio::test]
     async fn a_potion_craft_credits_alchemy_and_a_forge_craft_credits_forging() {
         let db = mem().await;
-        let p = db.register("brewer", "pw").await.unwrap().player_id;
+        let p = db.register("brewer", &made_up()).await.unwrap().player_id;
         db.bank_extraction(
             p,
             &[("bloom_herb".into(), 4), ("dune_iron".into(), 1), ("sun_salts".into(), 1)],
@@ -6451,7 +6457,7 @@ mod tests {
     #[tokio::test]
     async fn the_forge_charges_atomically_and_repair_never_overshoots() {
         let db = mem().await;
-        let p = db.register("smith", "pw").await.unwrap().player_id;
+        let p = db.register("smith", &made_up()).await.unwrap().player_id;
         db.bank_extraction(p, &[("dune_iron".into(), 10)], 500).await.unwrap();
         let piece = LootedGear {
             insurance: meld_proto::Insurance::Standard,
@@ -6540,7 +6546,7 @@ mod tests {
     #[tokio::test]
     async fn a_class_best_only_ever_climbs() {
         let db = mem().await;
-        let p = db.register("recorder", "pw").await.unwrap().player_id;
+        let p = db.register("recorder", &made_up()).await.unwrap().player_id;
         assert!(db.get_class_bests(p).await.unwrap().is_empty());
 
         // A new record sticks…
@@ -6576,8 +6582,8 @@ mod tests {
     #[tokio::test]
     async fn what_is_worn_is_kept_per_account() {
         let db = mem().await;
-        let p = db.register("orla", "pw").await.unwrap().player_id;
-        let q = db.register("bel", "pw").await.unwrap().player_id;
+        let p = db.register("orla", &made_up()).await.unwrap().player_id;
+        let q = db.register("bel", &made_up()).await.unwrap().player_id;
         db.set_wearing(p, "first").await.unwrap();
         db.set_wearing(p, "second").await.unwrap();
         assert_eq!(db.get_wearing(p).await.unwrap(), "second");
@@ -6587,7 +6593,7 @@ mod tests {
     #[tokio::test]
     async fn unlocks_are_permanent_idempotent_and_start_with_the_explorer() {
         let db = mem().await;
-        let p = db.register("orla", "pw").await.unwrap().player_id;
+        let p = db.register("orla", &made_up()).await.unwrap().player_id;
         // A brand-new account owns the starting set even with no rows written —
         // an account made before unlocks existed must not be locked out.
         assert_eq!(db.get_unlocks(p).await.unwrap(), vec!["class_explorer".to_string()]);
@@ -6609,7 +6615,7 @@ mod tests {
         assert_eq!(meld_proto::unlocks::party_slots(&owned), 2);
 
         // And they are per account: another player's night is not yours.
-        let q = db.register("bel", "pw").await.unwrap().player_id;
+        let q = db.register("bel", &made_up()).await.unwrap().player_id;
         assert_eq!(db.get_unlocks(q).await.unwrap(), vec!["class_explorer".to_string()]);
     }
 }

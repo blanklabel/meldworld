@@ -45,7 +45,7 @@ async fn register_login_me_and_enumeration_safety() {
     let client = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("mazer_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let password = "correct-horse-battery";
+    let password = meld_qa::password();
     let body = serde_json::json!({ "username": username, "password": password });
 
     // Register.
@@ -108,7 +108,7 @@ async fn register_login_me_and_enumeration_safety() {
         .unwrap();
     let wrong = client
         .post(format!("{base}/v1/auth/login"))
-        .json(&serde_json::json!({ "username": username, "password": "wrong-password-here" }))
+        .json(&serde_json::json!({ "username": username, "password": format!("not-{password}") }))
         .send()
         .await
         .unwrap();

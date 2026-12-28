@@ -1,6 +1,7 @@
 # Postgres for MELDWORLD (CANON.md D18). The server runs against it via:
+#   export MELD_PGPASSWORD=$(openssl rand -hex 16)   # once; keep it for as long as the volume
 #   docker compose up -d
-#   MELD_DATABASE_URL=postgres://meld:meld@localhost:5432/meldworld cargo run -p meld-server
+#   MELD_DATABASE_URL=postgres://meld:$MELD_PGPASSWORD@localhost:5432/meldworld cargo run -p meld-server
 #
 # Containerizing the server itself (full `docker compose up` per BUILD-PLAN M0.5)
 # is a follow-up; the tested local path today is qa/scripts/local_pg.sh.
@@ -9,7 +10,7 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: meld
-      POSTGRES_PASSWORD: meld
+      POSTGRES_PASSWORD: ${MELD_PGPASSWORD:?make one with openssl rand -hex 16}
       POSTGRES_DB: meldworld
     ports:
       - "5432:5432"

@@ -44,8 +44,8 @@ fn hash(mut x: u64) -> u32 {
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     ((x ^ (x >> 31)) & 0xFFFF_FFFF) as u32
 }
-fn cell_hash(cx: i32, cz: i32, salt: u32) -> u32 {
-    hash(((cx as u32 as u64) << 32) ^ (cz as u32 as u64) ^ ((salt as u64) << 20))
+fn cell_hash(cx: i32, cz: i32) -> u32 {
+    hash(((cx as u32 as u64) << 32) ^ (cz as u32 as u64))
 }
 
 /// Which biome this ground is, by the SAME decomposition the ground shader paints with.
@@ -144,7 +144,7 @@ pub(crate) fn update_ambient_scatter(
             continue; // still covering the same cell — nothing to recompute
         }
         blade.last = Some(cell);
-        let h = cell_hash(cell.0, cell.1, 1);
+        let h = cell_hash(cell.0, cell.1);
         let wx = cell.0 as f32 * SPACING + ((h & 0xFF) as f32 / 255.0 - 0.5) * SPACING * 0.9;
         let wz = cell.1 as f32 * SPACING + (((h >> 8) & 0xFF) as f32 / 255.0 - 0.5) * SPACING * 0.9;
         // Grass does not grow on the sea — same predicate the ground detail uses, so the

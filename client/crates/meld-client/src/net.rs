@@ -24,7 +24,11 @@ use meld_proto::RawEnvelope;
 pub use meld_proto::realtime::lobby::Place;
 use serde_json::{json, Value};
 
-pub const GUEST_PASSWORD: &str = "meld-guest-password";
+/// A password for an account nobody types one for: `MELD_PASSWORD`, to come back to the same
+/// `MELD_NAME`, or else one made up on the spot.
+pub fn guest_password() -> String {
+    std::env::var("MELD_PASSWORD").unwrap_or_else(|_| uuid::Uuid::new_v4().to_string())
+}
 
 /// Commands sent from Bevy into the network layer.
 pub enum ClientCmd {

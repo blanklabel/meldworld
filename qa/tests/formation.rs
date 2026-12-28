@@ -75,7 +75,7 @@ async fn dive_and_read_back_row(addr: &str, ticket: &str, set_back: Option<bool>
 
 async fn login(addr: &str, http: &reqwest::Client, username: &str) -> (String, String) {
     let base = format!("http://{addr}");
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     let login: Value = http
         .post(format!("{base}/v1/auth/login"))
         .json(&body)
@@ -97,7 +97,7 @@ async fn formation_persists_and_reloads() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("fm_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201

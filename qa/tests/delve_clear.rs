@@ -77,7 +77,7 @@ async fn play(ending: Ending) {
     let base = format!("http://{addr}");
     let http = reqwest::Client::new();
     let username = format!("dc_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     let reg = http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap();
     assert_eq!(reg.status(), 201);
     let login: Value = http

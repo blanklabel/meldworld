@@ -61,7 +61,7 @@ async fn drinking_an_insight_mote_actually_grants_xp() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("im_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap();
     let login: Value = http
         .post(format!("{base}/v1/auth/login"))

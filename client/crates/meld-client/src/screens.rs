@@ -450,7 +450,7 @@ pub(crate) fn join_input(
         session.connecting = true;
         session.username = std::env::var("MELD_NAME")
             .unwrap_or_else(|_| format!("guest{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
-        session.password = net::GUEST_PASSWORD.to_string();
+        session.password = net::guest_password();
         session.status = "connecting...".to_string();
         net.0.send(ClientCmd::Connect {
             username: session.username.clone(),

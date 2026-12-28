@@ -36,7 +36,7 @@ async fn the_apothecary_sells_the_basics_and_recipes_brew_potions() {
     let http = reqwest::Client::new();
     let base = format!("http://{addr}");
     let username = format!("ap_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201
@@ -159,7 +159,7 @@ async fn the_way_home_is_on_the_shelf_once_world_mode_opens() {
     let base = format!("http://{}", start_server(true).await);
     let http = reqwest::Client::new();
     let username = format!("ap_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201

@@ -44,7 +44,7 @@ async fn start_server() -> String {
 /// Register + log in a fresh account, returning `(token, ticket, player_id)`.
 async fn account(http: &reqwest::Client, base: &str, prefix: &str) -> (String, String, String) {
     let username = format!("{prefix}{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-    let body = json!({ "username": username, "password": "correct-horse-battery" });
+    let body = json!({ "username": username, "password": meld_qa::password() });
     assert_eq!(
         http.post(format!("{base}/v1/auth/register")).json(&body).send().await.unwrap().status(),
         201
