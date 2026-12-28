@@ -103,6 +103,11 @@ ail_regen
 ail_lit
 ail_heat
 ail_wound_up
+ail_held
+ail_plate
+ail_served
+ail_courses
+ail_greedy
 ail_evasion
 drowned_temple_attack
 drowned_temple_skill

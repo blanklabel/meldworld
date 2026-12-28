@@ -1407,7 +1407,8 @@ pub(crate) fn animate_battle_actors(
     let want = if words.speaker().is_some() { 1.0 } else { 0.0 };
     *lit += (want - *lit) * (1.0 - (-time.delta_secs() * 5.0).exp());
     for (quad, mut tf, s, player) in &mut q {
-        let heat = battle.view(&s.id).and_then(|c| heat_of(&c.statuses)).filter(|_| battle.alive(&s.id));
+        let swells = battle.view(&s.id).and_then(|c| heat_of(&c.statuses).or_else(|| courses_of(&c.statuses)));
+        let heat = swells.filter(|_| battle.alive(&s.id));
         if let Some((now, at)) = heat {
             let (scale, y) = *cold.entry(quad).or_insert((tf.scale, tf.translation.y));
             let swell = 1.0 + HEAT_SWELL * heat_fill(now, at);
@@ -1575,7 +1576,16 @@ const HEAT_SWELL: f32 = 0.18;
 
 /// A Boiler's `heat:<now>:<at>`.
 fn heat_of(statuses: &[String]) -> Option<(u32, u32)> {
-    let (now, at) = statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::HEAT_TOKEN))?.split_once(':')?;
+    out_of(statuses, meld_proto::statuses::HEAT_TOKEN)
+}
+
+/// How much a Guest has eaten, `courses:<eaten>:<of>`.
+fn courses_of(statuses: &[String]) -> Option<(u32, u32)> {
+    out_of(statuses, meld_proto::statuses::COURSES_TOKEN)
+}
+
+fn out_of(statuses: &[String], token: &str) -> Option<(u32, u32)> {
+    let (now, at) = statuses.iter().find_map(|s| s.strip_prefix(token))?.split_once(':')?;
     Some((now.parse().ok()?, at.parse().ok()?))
 }
 
@@ -1588,6 +1598,39 @@ pub(crate) fn answer_lamps(battle: &mut BattleData) {
     let lit: Vec<String> = battle.your_ids.iter().filter(|h| battle.alive(h) && is_lit(battle, h)).cloned().collect();
     for h in lit {
         battle.queued.insert(h, Order { kind: QueuedKind::Defend, target: None });
+    }
+}
+
+/// Auto-battle's manners at Slake's table (DG-97): a hero in a chair's grip guards, one who has
+/// struck a Waiter leaves him be, and a Guest is sent off before it is done eating.
+pub(crate) fn mind_manners(battle: &mut BattleData) {
+    use meld_proto::statuses::{HELD, PLATE_TOKEN, SERVED};
+    let wears = |c: &CombatantView, t: &str| c.statuses.iter().any(|s| s == t);
+    let foes: Vec<(String, bool, bool)> = battle
+        .combatants
+        .iter()
+        .filter(|c| !c.is_player && c.hp > 0)
+        .map(|c| (c.id.clone(), c.statuses.iter().any(|s| s.starts_with(PLATE_TOKEN)), courses_of(&c.statuses).is_some()))
+        .collect();
+    let waiting = foes.iter().any(|f| f.1);
+    let guest = foes.iter().find(|f| f.2).map(|f| f.0.clone());
+    let heroes: Vec<(String, bool, bool)> =
+        battle.your_ids.iter().filter(|h| battle.alive(h)).filter_map(|h| battle.view(h).map(|c| (h.clone(), wears(c, HELD), wears(c, SERVED)))).collect();
+    for (h, held, served) in heroes {
+        let guard = Order { kind: QueuedKind::Defend, target: None };
+        let Some(order) = battle.queued.get(&h).cloned() else { continue };
+        let harms = order_side(order.kind) == Some(Side::Enemy);
+        let sweeps = matches!(order.kind, QueuedKind::Focus(..))
+            || matches!(order.kind, QueuedKind::Skill(k) if meld_proto::skills::target_of(k) == meld_proto::skills::Target::AllEnemies);
+        if held {
+            battle.queued.insert(h, guard);
+        } else if served && waiting && (harms || sweeps) {
+            let other = foes.iter().find(|f| f.2).or_else(|| foes.iter().find(|f| !f.1));
+            let order = other.map_or(guard, |f| Order { kind: if harms && !sweeps { order.kind } else { QueuedKind::Attack }, target: Some(f.0.clone()) });
+            battle.queued.insert(h, order);
+        } else if let Some(g) = guest.clone().filter(|_| harms) {
+            battle.queued.insert(h, Order { target: Some(g), ..order });
+        }
     }
 }
 
@@ -2646,6 +2689,7 @@ pub(crate) fn menu_keyboard(
         }
         if rehearsing.is_none() {
             answer_lamps(&mut battle);
+            mind_manners(&mut battle);
             answer_fades(&mut battle, |slot| held_potions(&backpack, slot));
         }
         return;
@@ -3871,6 +3915,21 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
     }
     if has(meld_proto::statuses::WOUND_UP) {
         v.push(("ail_wound_up", "Wound up"));
+    }
+    if has(meld_proto::statuses::HELD) {
+        v.push(("ail_held", "Held"));
+    }
+    if statuses.iter().any(|s| s.starts_with(meld_proto::statuses::PLATE_TOKEN)) {
+        v.push(("ail_plate", "Waiting"));
+    }
+    if has(meld_proto::statuses::SERVED) {
+        v.push(("ail_served", "Served"));
+    }
+    if courses_of(statuses).is_some_and(|(now, _)| now > 0) {
+        v.push(("ail_courses", "Well fed"));
+    }
+    if has(meld_proto::statuses::GREEDY) {
+        v.push(("ail_greedy", "Greedy"));
     }
     // Debuffs first (the ones you most need to notice), then buffs.
     // A blazed target takes more from EVERY ally, so it has to be visible on the creature

@@ -774,7 +774,7 @@ pub fn body_profile(body: Body) -> &'static [(DamageType, f64)] {
 /// case of a living thing with skin, and the safest default for a new creature.
 pub fn creature_body(kind: &str) -> Body {
     match kind {
-        "dune_colossus" | "glacier_maw" | "weepingcolossus" => Body::Rigid,
+        "dune_colossus" | "glacier_maw" | "weepingcolossus" | "chair" => Body::Rigid,
         "magma_golem" | "ironmaw" | "rustfang" | "termina" | "signalman" | "boiler" => Body::Plated,
         // An ooze has nothing solid to swing at; that IS its defence.
         "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze"
@@ -841,6 +841,9 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "slimeling" | "shepherd" => vec![(Fire, 1.5), (Ice, 1.5), (Poison, -1.0)],
         "signalman" => vec![(Water, 1.5), (Lightning, 0.5), (Poison, 0.0)],
         "winder" => vec![(Lightning, 1.5), (Poison, 0.0)],
+        "waiter" => vec![(Ice, 1.25), (Mind, 0.5)],
+        "chair" => vec![(Fire, 1.5), (Poison, 0.0), (Mind, 0.0)],
+        "guest" => vec![(Poison, 1.5), (Ice, 1.25)],
         "boiler" => vec![(Water, 1.75), (Ice, 1.5), (Fire, 0.25), (Poison, 0.0)],
         "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Mind, 0.25), (Ethereal, 0.5), (Shadow, -0.25)],
         _ => vec![],
@@ -950,7 +953,7 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         // It engulfs rather than bites: acid, not a point.
         "verdant_ooze" | "bog_ooze" | "slimeling" | "shepherd" => Poison,
         "learner" => Mind,
-        "signalman" | "winder" | "boiler" => Blunt,
+        "signalman" | "winder" | "boiler" | "waiter" | "chair" | "guest" => Blunt,
         // Bosses (FS-4): a fang/claw/maw basic, flavored per identity.
         "gloamhound" | "sepulcher" | "hollowbishop" | "nestiph" | "ometus" => Shadow,
         "rustfang" | "ironmaw" | "weepingcolossus" | "allfather" => Blunt,

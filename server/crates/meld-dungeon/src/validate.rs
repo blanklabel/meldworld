@@ -30,6 +30,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     traps(d, &mut errs);
     skins(d, &mut errs);
     rails(d, &mut errs);
+    banquets(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -428,6 +429,59 @@ fn rails(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
     }
 }
 
+/// Slake's floor (DG-97): a table with a pack under it for every chest but the first, and
+/// somewhere to leave something; as many dishes as seats; and floor to walk on beside every
+/// carpet, clear of the boss and the ways in.
+fn banquets(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for (floor, g) in d.grids.iter().enumerate() {
+        let here: Vec<(&Placement, &ObjectKind)> = d.placements.iter().filter(|p| p.floor == floor).filter_map(|p| Some((p, d.objects.get(&p.id)?))).collect();
+        let all = |want: ObjectKind| here.iter().filter(move |(_, k)| **k == want).map(|(p, _)| *p);
+        let mut bad = |reason: String| errs.push(DungeonError::BadTable { id: format!("banquet on floor {floor}"), reason });
+        let tables = all(ObjectKind::Table).count();
+        if tables != all(ObjectKind::Platter).count() || tables > 1 {
+            bad("one table and one platter come together".into());
+        }
+        if let Some(t) = d.laid_table(floor) {
+            if t.chests.len() < 2 || t.under.len() + 1 != t.chests.len() {
+                bad(format!("the table has {} chests on it and {} packs under it", t.chests.len(), t.under.len()));
+            }
+            if g.chests.is_some() {
+                bad("a floor with a table cannot leave chests out".into());
+            }
+            let off = |c: &(usize, usize)| c.0 >= g.width || c.1 >= g.height || g.at(c.0, c.1).tile != Tile::Floor;
+            let other = here.iter().any(|(p, _)| t.cells.contains(&(p.x, p.y)) && !t.chests.contains(&p.id));
+            if t.cells.iter().any(off) || other || here.iter().any(|(p, _)| t.chests.contains(&p.id) && !t.cells.contains(&(p.x, p.y))) {
+                bad("the table needs a clear row of floor, with its chests along it".into());
+            }
+        }
+        let (seatings, seats, dishes) = (all(ObjectKind::Seating).count(), all(ObjectKind::Seat).count(), all(ObjectKind::Dish).count());
+        if seats != dishes || seatings > 1 || (seatings == 1) != (seats >= 2) {
+            bad(format!("a seating of {seats} seats for {dishes} dishes"));
+        }
+        let away = |p: &Placement| {
+            let apart = |o: &Placement| p.x.abs_diff(o.x).max(p.y.abs_diff(o.y));
+            let near_door = d.entrances.iter().chain(&d.exits).any(|o| o.floor == floor && apart(o) <= TRAP_CLEAR_OF_DOOR);
+            !near_door
+                && !here.iter().any(|(o, k)| match k {
+                    ObjectKind::Boss { .. } => apart(o) <= TRAP_CLEAR_OF_BOSS,
+                    ObjectKind::Stair => apart(o) <= TRAP_CLEAR_OF_DOOR,
+                    _ => false,
+                })
+        };
+        if let Some(p) = all(ObjectKind::Runner).chain(all(ObjectKind::Censer)).find(|p| !away(p)) {
+            bad(format!("{:?} is too near a boss or a way in or out", p.id));
+        }
+        let carpet: HashSet<(usize, usize)> = all(ObjectKind::Runner).map(|p| (p.x, p.y)).collect();
+        let ends: Vec<(usize, usize)> =
+            d.entrances.iter().chain(&d.exits).filter(|p| p.floor == floor).chain(here.iter().map(|(p, _)| *p)).map(|p| (p.x, p.y)).filter(|c| !carpet.contains(c)).collect();
+        let Some(&from) = ends.first().filter(|_| !carpet.is_empty()) else { continue };
+        let (open, clear) = (reach(g, from, &HashSet::new()), reach(g, from, &carpet));
+        if let Some((x, y)) = ends.into_iter().find(|c| open.contains(c) && !clear.contains(c)) {
+            bad(format!("a carpet is the only way to ({x}, {y})"));
+        }
+    }
+}
+
 /// Every floor cell walked to from `from` without entering `blocked`, never cutting a corner.
 fn reach(g: &Grid, from: (usize, usize), blocked: &HashSet<(usize, usize)>) -> HashSet<(usize, usize)> {
     let mut seen = HashSet::from([from]);
@@ -508,6 +562,8 @@ fn references(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
                         | ObjectKind::Timer { .. }
                         | ObjectKind::Buffer
                         | ObjectKind::SignalBox
+                        | ObjectKind::Table
+                        | ObjectKind::Seating
                 ),
                 RefKind::Key => matches!(target_kind, ObjectKind::Key),
                 RefKind::Boss => matches!(target_kind, ObjectKind::Boss { .. }),
@@ -758,7 +814,7 @@ fn solvable(d: &DungeonDef) -> Result<(), DungeonError> {
             }
         }
         for (id, kind) in &d.objects {
-            let goes = matches!(kind, ObjectKind::Buffer | ObjectKind::SignalBox) && !active.contains(id);
+            let goes = matches!(kind, ObjectKind::Buffer | ObjectKind::SignalBox | ObjectKind::Seating) && !active.contains(id);
             if goes && d.worked_by(id).iter().all(|w| active.contains(w)) {
                 active.insert(id.clone());
                 changed = true;

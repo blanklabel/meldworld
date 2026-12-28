@@ -375,6 +375,22 @@ pub enum ObjectKind {
     SignalBox,
     /// Where a Winder goes to ground.
     Den,
+    /// One square of a red carpet that is a tongue (DG-97). It rolls whoever is on it back to
+    /// the end nearest the way in.
+    Runner,
+    /// Where a cloud of perfume hangs, and drifts round.
+    Censer,
+    /// A laid table. The chests near it are on it and the packs near it under its cloth. The
+    /// first chest taken activates it, and each one after that brings a pack out.
+    Table,
+    /// Where something can be left, by a party that took too much from the table.
+    Platter,
+    /// A dish somebody here is waiting for, carried one at a time.
+    Dish,
+    /// An empty seat, under a portrait of who sits there and what they eat.
+    Seat,
+    /// Active once every [`ObjectKind::Seat`] on its floor has the dish it is painted with.
+    Seating,
 }
 
 impl ObjectKind {
@@ -432,6 +448,23 @@ impl ObjectKind {
                 | ObjectKind::Stray
                 | ObjectKind::Points
                 | ObjectKind::Signal
+                | ObjectKind::Table
+                | ObjectKind::Dish
+                | ObjectKind::Seat
+        )
+    }
+
+    /// Part of Slake's floor, which works them itself.
+    pub fn is_banquet(&self) -> bool {
+        matches!(
+            self,
+            ObjectKind::Runner
+                | ObjectKind::Censer
+                | ObjectKind::Table
+                | ObjectKind::Platter
+                | ObjectKind::Dish
+                | ObjectKind::Seat
+                | ObjectKind::Seating
         )
     }
 
@@ -612,6 +645,18 @@ pub enum RefKind {
     Any,
 }
 
+/// Cells from a [`ObjectKind::Table`] that its chests and its packs stand within.
+pub const TABLE_REACH: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaidTable {
+    pub id: Id,
+    /// Where it stands: the row its chests are on, and a cell past either end.
+    pub cells: Vec<(usize, usize)>,
+    pub chests: Vec<Id>,
+    pub under: Vec<Id>,
+}
+
 /// A fully parsed dungeon, ready to validate (and, later, to place at runtime).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DungeonDef {
@@ -733,6 +778,9 @@ impl DungeonDef {
         if self.objects.get(id) == Some(&ObjectKind::SignalBox) {
             return on(ObjectKind::Signal).collect();
         }
+        if self.objects.get(id) == Some(&ObjectKind::Seating) {
+            return on(ObjectKind::Dish).chain(on(ObjectKind::Seat)).collect();
+        }
         let rail = &self.grids[p.floor].rail;
         let mut out = Vec::new();
         let mut at = rail.iter().position(|t| t.points.is_none() && t.line.contains(&(p.x, p.y)));
@@ -741,6 +789,27 @@ impl DungeonDef {
             out.extend(at.and_then(|i| rail[i].points.as_ref()).map(|(id, ..)| id.clone()));
         }
         out
+    }
+
+    /// `floor`'s laid table: the chests on it and the packs under it, each from west to east.
+    pub fn laid_table(&self, floor: usize) -> Option<LaidTable> {
+        let here = || self.placements.iter().filter(move |p| p.floor == floor);
+        let table = here().find(|p| self.objects.get(&p.id) == Some(&ObjectKind::Table))?;
+        let near = |want: fn(&ObjectKind) -> bool| {
+            let mut found: Vec<&Placement> =
+                here().filter(|p| p.x.abs_diff(table.x).max(p.y.abs_diff(table.y)) <= TABLE_REACH && self.objects.get(&p.id).is_some_and(want)).collect();
+            found.sort_by_key(|p| (p.x, p.y));
+            found.into_iter().map(|p| p.id.clone()).collect()
+        };
+        let chests: Vec<Id> = near(|k| matches!(k, ObjectKind::Chest { .. }));
+        let on: Vec<(usize, usize)> = here().filter(|p| chests.contains(&p.id)).map(|p| (p.x, p.y)).collect();
+        let (first, last) = (on.iter().min().copied().unwrap_or((table.x, table.y)), on.iter().max().copied().unwrap_or((table.x, table.y)));
+        Some(LaidTable {
+            id: table.id.clone(),
+            cells: (first.0.saturating_sub(1)..=last.0 + 1).map(|x| (x, first.1)).collect(),
+            chests,
+            under: near(|k| matches!(k, ObjectKind::Spawn { .. })),
+        })
     }
 
     pub fn drips_on(&self, floor: usize) -> impl Iterator<Item = &Placement> + '_ {

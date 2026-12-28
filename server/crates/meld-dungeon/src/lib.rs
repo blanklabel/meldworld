@@ -24,7 +24,7 @@ mod validate;
 
 pub use error::DungeonError;
 pub use model::{
-    Cell, ChestItem, ChestLoot, Condition, DungeonDef, FloorGoals, Grid, Id, ObjectKind, Placement,
+    Cell, ChestItem, ChestLoot, Condition, DungeonDef, FloorGoals, Grid, Id, LaidTable, ObjectKind, Placement,
     RefKind, StairDir, Tile,
 };
 pub use parse::{parse_condition, parse_str};
@@ -974,5 +974,71 @@ sprite = "termina"
         ] {
             assert!(yard(&[edit]).is_err(), "{why}");
         }
+    }
+
+    fn dining_room(edit: &[(&str, &str)]) -> Result<DungeonDef, Vec<DungeonError>> {
+        let mut text = r##"
+name = "dining_room"
+biome = "ashfall"
+
+[legend]
+"=" = "runner *"
+"~" = "censer *"
+"%" = "table T"
+c = "chest *"
+p = "spawn * 2"
+g = "gate * T"
+o = "platter O"
+f = "dish *"
+j = "seat *"
+k = "seating PLAN"
+E = "chest served"
+
+[[floor]]
+grid = """
+######################
+#.......p%.#.........#
+#......c.c.#..f...f..#
+#..........g.........#
+#>.....===.g....~...<#
+#..........g.........#
+#..........#..j.k.j..#
+#..........#...E..o..#
+######################
+"""
+
+[chest.served]
+loot = "rolled"
+when = "PLAN"
+"##
+        .to_string();
+        for (from, to) in edit {
+            assert!(text.contains(from), "{from}");
+            text = text.replacen(from, to, 1);
+        }
+        parse_and_validate(&text)
+    }
+
+    #[test]
+    fn a_banquet_has_to_work() {
+        let fine = dining_room(&[("....~...<", "~.......<")]).unwrap_or_else(|e| panic!("{e:?}"));
+        let t = fine.laid_table(0).unwrap();
+        assert_eq!((t.chests.len(), t.under.len()), (2, 1));
+        assert_eq!(fine.worked_by("PLAN").len(), 4);
+        for (why, edit) in [
+            ("nothing under the cloth", ("p%", ".%")),
+            ("a table that runs into the wall", ("c.c.#", ".c.c#")),
+            ("nowhere to leave anything", ("..o..", ".....")),
+            ("a guest with no dish", ("..f...f", "......f")),
+            ("guests and nobody to say they are fed", ("j.k.j", "j...j")),
+            ("a floor that may leave a chest out", ("[[floor]]", "[[floor]]\nchests = 1")),
+            ("a carpet at the way in", (">.....===", ">..===...")),
+        ] {
+            assert!(dining_room(&[("....~...<", "~.......<"), edit]).is_err(), "{why}");
+        }
+        assert!(dining_room(&[]).is_err(), "perfume at the way out");
+        let wall = [("....~...<", "~.......<"), ("#.......p", "#...=...p"), ("#......c", "#...=..c"), ("#..........g..", "#...=......g.."), (">.....===.", ">...=....."), ("#..........g..", "#...=......g.."), ("#..........#..j", "#...=......#..j"), ("#..........#...E", "#...=......#...E")];
+        let crossed = dining_room(&wall).unwrap_err();
+        assert!(format!("{crossed:?}").contains("only way"), "{crossed:?}");
     }
 }
