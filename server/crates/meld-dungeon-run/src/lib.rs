@@ -2186,13 +2186,15 @@ pub enum TrapState {
 pub struct TrapHit {
     pub kind: String,
     pub severity: i64,
+    /// Whoever was disarming it set it off.
+    pub fumbled: bool,
 }
 
 /// The result of an attempted disarm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisarmOutcome {
-    /// The check passed — the trap is now inert.
-    Disarmed,
+    /// The check passed, and this kind of trap is now inert.
+    Disarmed(String),
     /// The check failed — the trap fired.
     Sprung(TrapHit),
     /// This trap is authored `disarmable = false`; you must route around it.
@@ -2221,7 +2223,7 @@ impl DungeonInstance {
         match self.def.objects.get(&id) {
             Some(ObjectKind::Trap { kind, .. }) => {
                 let hit =
-                    TrapHit { kind: kind.clone(), severity: self.effective_distance(floor) };
+                    TrapHit { kind: kind.clone(), severity: self.effective_distance(floor), fumbled: false };
                 // Finding it the hard way still counts as finding it.
                 self.found_traps.insert(id);
                 Some(hit)
@@ -2305,9 +2307,9 @@ impl DungeonInstance {
         self.found_traps.insert(id.clone());
         if unit(splitmix64(&mut s)) < p {
             self.traps.insert(id, TrapState::Disarmed);
-            DisarmOutcome::Disarmed
+            DisarmOutcome::Disarmed(kind)
         } else {
-            DisarmOutcome::Sprung(TrapHit { kind, severity: self.effective_distance(floor) })
+            DisarmOutcome::Sprung(TrapHit { kind, severity: self.effective_distance(floor), fumbled: true })
         }
     }
 }
@@ -3390,7 +3392,7 @@ grid = """
             .find(|s| {
                 let mut d = DungeonInstance::new(1, def, 0, 0);
                 let got = d.attempt_disarm(tf, tp, dex, is_shifter, div, bonus, *s);
-                matches!(got, DisarmOutcome::Disarmed) == want_disarm
+                matches!(got, DisarmOutcome::Disarmed(_)) == want_disarm
             })
             .unwrap()
     }
@@ -3401,7 +3403,7 @@ grid = """
         let (tf, tp) = cell(def, "T1");
         let seed = seed_for(def, 100_000, false, 100.0, 0.0, true);
         let mut d = DungeonInstance::new(1, def, 0, 0);
-        assert_eq!(d.attempt_disarm(tf, tp, 100_000, false, 100.0, 0.0, seed), DisarmOutcome::Disarmed);
+        assert!(matches!(d.attempt_disarm(tf, tp, 100_000, false, 100.0, 0.0, seed), DisarmOutcome::Disarmed(_)));
         assert_eq!(d.trap_state("T1"), Some(TrapState::Disarmed));
         assert!(d.spring_trap(tf, tp).is_none(), "a disarmed trap no longer fires");
         assert_eq!(
@@ -3434,7 +3436,7 @@ grid = """
                     let mut d = DungeonInstance::new(1, def, 0, 0);
                     matches!(
                         d.attempt_disarm(tf, tp, 10, shifter, 100.0, 0.5, *s),
-                        DisarmOutcome::Disarmed
+                        DisarmOutcome::Disarmed(_)
                     )
                 })
                 .count()

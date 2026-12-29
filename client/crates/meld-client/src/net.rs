@@ -391,6 +391,7 @@ pub struct TerrainSectionView {
 }
 
 /// One resolved effect for hit feedback (a damage or heal on a combatant).
+#[derive(Clone)]
 pub struct HitEffect {
     pub target: String,
     pub kind: String,
@@ -709,7 +710,7 @@ impl Default for PerksLine {
 }
 
 /// A hero row for the party screen (name/class/level/stats live here, not battle).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct HeroLine {
     pub name: String,
     pub class_key: String,
@@ -1075,7 +1076,8 @@ pub enum ServerMsg {
     /// A harvest channel paid out one tick's worth.
     Harvested { kind: String, qty: i32 },
     /// A trap went off under the party, taking up to `hp_lost` from one hero.
-    TrapSprung { kind: String, hp_lost: i32 },
+    TrapSprung { kind: String, hp_lost: i32, fumbled: bool },
+    TrapDisarmed { kind: String },
     /// A field station answered: what the smith did (or would not), and the jobs left.
     SmithResult { message: String, ok: bool, uses_left: i32 },
     /// The heat is open: strike on the yellow. `bands` are fractions of the bar.
@@ -3453,6 +3455,10 @@ impl Inner {
             "run.trap_sprung" => self.out.push_back(ServerMsg::TrapSprung {
                 kind: raw.payload["kind"].as_str().unwrap_or("").to_string(),
                 hp_lost: raw.payload["hp_lost"].as_i64().unwrap_or(0) as i32,
+                fumbled: raw.payload["fumbled"].as_bool().unwrap_or(false),
+            }),
+            "run.trap_disarmed" => self.out.push_back(ServerMsg::TrapDisarmed {
+                kind: raw.payload["kind"].as_str().unwrap_or("").to_string(),
             }),
             "run.gear" => {
                 let gear: Vec<GearLine> = raw.payload["gear"]

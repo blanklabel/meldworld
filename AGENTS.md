@@ -2534,7 +2534,7 @@ art that `client/scripts/pour_allfather.py` fits to the game and pours out of hi
 **A WIND-UP SHOWS WHAT ANSWERS IT, AND A CREATURE ABOUT TO ACT CAN BE SENT BACK** (`DG-67`,
 `DG-123`, `combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1
 (`abilities::heavy_windup`), of one of four kinds (`Tell`): **jaws** want that hero to Defend,
-**plates** want a number of hits, an **eye** wants a crit, and a **swollen** creature wants leaving
+**plates** each stop one whole hit and break, an **eye** wants a crit, and a **swollen** creature wants leaving
 alone. A knock stops any of them. What no blow can stop, a boss's or the one after a stopped one, is
 told as jaws, so jaws always mean Defend. The rules are `meld_battle::tells` and the numbers
 `[windups]`; a new creature needs a kind, and `every_biome_asks_for_more_than_one_answer` holds the

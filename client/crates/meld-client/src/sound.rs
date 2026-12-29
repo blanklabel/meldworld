@@ -84,6 +84,7 @@ fn word_cue(word: &str, friendly: bool) -> Option<Cue> {
     }
     Some(match name {
         "dodge" => Cue::Miss,
+        statuses::BLOCKED => Cue::PlateHit,
         "surge" => Cue::Surge,
         "counter" => Cue::Counter,
         "recoil" => Cue::Knock,
@@ -139,7 +140,7 @@ impl Ears {
 
 /// Every message passes here once, before the game takes it in, so `battle` still holds each
 /// body as it was.
-pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now: f64, ears: &mut Ears, sfx: &mut Sfx) {
+pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now: f64, beat: f32, ears: &mut Ears, sfx: &mut Sfx) {
     match msg {
         ServerMsg::BattleStarted { spectating: false, opening, .. } => {
             ears.called.clear();
@@ -162,7 +163,22 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
         ServerMsg::Reinforcements { .. } => sfx.play(Cue::Notice),
         ServerMsg::CombatantsJoined { combatants } if combatants.iter().any(|c| c.is_player) => sfx.play(Cue::Joined),
         ServerMsg::ActionResolved { actor, action, damage_type, effects, .. } => {
-            resolved(battle, actor, action, *damage_type, effects, sfx)
+            let second = effects.iter().position(|e| e.status.as_deref() == Some(statuses::OTHER_HAND));
+            let (first, second) = effects.split_at(second.unwrap_or(effects.len()));
+            let stopped = |e: &HitEffect| e.status.as_deref() == Some(statuses::BLOCKED);
+            let blow = |e: &&HitEffect| e.kind.eq_ignore_ascii_case("damage") || stopped(e);
+            let now: Vec<HitEffect> = first.iter().chain(second.iter().skip(1).filter(|e| !blow(e))).cloned().collect();
+            resolved(battle, actor, action, *damage_type, &now, sfx);
+            if second.iter().any(stopped) {
+                sfx.play_in(Cue::PlateHit, beat);
+            }
+            let mut landed = second.iter().filter(blow).filter(|e| e.amount.unwrap_or(0) > 0).peekable();
+            if landed.peek().is_some() {
+                sfx.play_in(hit_cue(damage_type.unwrap_or(DamageType::None)), beat);
+                if landed.any(|e| e.crit) {
+                    sfx.play_in(Cue::Crit, beat);
+                }
+            }
         }
         ServerMsg::RoomPulse { room, effects, .. } => {
             resolved(battle, "", "", meld_proto::rooms::room(room).map(|r| r.element), effects, sfx)
@@ -725,7 +741,7 @@ mod tests {
     fn act(battle: &BattleData, actor: &str, action: &str, ty: Option<DamageType>, effects: Vec<HitEffect>) -> Sfx {
         let msg = ServerMsg::ActionResolved { actor: actor.into(), action: action.into(), callout: None, damage_type: ty, ability: None, effects };
         let mut sfx = Sfx::default();
-        heard(&msg, battle, &CraftData::default(), 0.0, &mut Ears::default(), &mut sfx);
+        heard(&msg, battle, &CraftData::default(), 0.0, 0.2, &mut Ears::default(), &mut sfx);
         sfx
     }
 
@@ -794,6 +810,20 @@ mod tests {
     }
 
     #[test]
+    fn a_second_blade_is_heard_after_the_first() {
+        let b = fight();
+        let mut crit = effect("m1", "damage", 9, 80);
+        crit.crit = true;
+        let two = vec![effect("m1", "damage", 9, 89), word("m1", statuses::OTHER_HAND), crit];
+        let sfx = act(&b, "h1", "attack", Some(DamageType::Slash), two);
+        assert_eq!(sfx.asked(), [hit_cue(DamageType::Slash)]);
+        assert_eq!(sfx.later(), [hit_cue(DamageType::Slash), Cue::Crit]);
+        let stone = vec![word("m1", statuses::BLOCKED), word("m1", statuses::OTHER_HAND), word("m1", statuses::BLOCKED)];
+        let sfx = act(&b, "h1", "attack", Some(DamageType::Slash), stone);
+        assert_eq!((sfx.asked(), sfx.later()), (&[Cue::PlateHit][..], vec![Cue::PlateHit]));
+    }
+
+    #[test]
     fn care_guarding_and_the_bag_do_not_sound_like_blows() {
         let b = fight();
         assert_eq!(act(&b, "h1", "skill", None, vec![effect("h2", "heal", 20, 100)]).asked(), [Cue::Heal]);
@@ -838,7 +868,7 @@ mod tests {
 
     fn tell(ears: &mut Ears, now: f64, msg: ServerMsg) -> Sfx {
         let mut sfx = Sfx::default();
-        heard(&msg, &fight(), &CraftData::default(), now, ears, &mut sfx);
+        heard(&msg, &fight(), &CraftData::default(), now, 0.2, ears, &mut sfx);
         sfx
     }
 

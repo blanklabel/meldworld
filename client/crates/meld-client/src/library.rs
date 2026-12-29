@@ -34,7 +34,7 @@ const FIGHTING: &[(&str, &str, &str)] = &[
     ("ui_clock", "The turn bar", "Everyone's face slides along the bar at the top. Whoever reaches the end acts, and nobody waits for anybody else."),
     ("ui_skull", "Heavy blows", "A creature takes its time over a big blow, and the mark on the floor says what stops it. A crack runs to whoever it is for. Any skill that knocks a creature back stops all of them."),
     ("order_defend", "Teeth", "They close round a hero's feet, and hitting the creature won't help. That hero should Defend: the bite barely hurts, and the creature is left wide open. A boss's still does half."),
-    ("order_attack", "Stone plates", "Every hit knocks one off, big or small, and the blow gets weaker with each. Break them all and there is no blow."),
+    ("order_attack", "Stone plates", "Each one stops a whole hit, big or small, and breaks. Its blow gets weaker with each. Break them all and there is no blow. Creatures further down have more."),
     ("order_skill", "An open eye", "One critical hit shuts it. The wider it opens, the likelier your hits are to be critical."),
     ("ail_poison", "Swollen, with thorns", "Leave it alone. It bursts on whoever hits it. If nobody does, it goes flat by itself and is left wide open."),
     ("ui_crown", "Hurt bosses", "A creature's health ring turns yellow at half and orange near the end. A boss has a new move for each, and the orange one falls on the whole party."),

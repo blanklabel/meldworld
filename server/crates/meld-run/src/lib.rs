@@ -758,6 +758,10 @@ pub fn party_fighters(
             // these, which is what makes a ward roll a build rather than a stat.
             f.barrier += bonus.barrier;
             f.regen += bonus.regen;
+            f.twin = meld_proto::equipment::strikes_twice(
+                *class,
+                bonus.main_hand.as_deref().and_then(meld_proto::equipment::ItemFamily::from_wire),
+            );
             // What the weapon IS, read off the equipped main hand: a bow reaches past a
             // front rank where a sword does not, and an arrow PIERCES where a sword cuts —
             // which is what makes armour weight a loadout decision instead of a table.

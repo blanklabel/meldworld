@@ -306,36 +306,120 @@ pub(crate) fn delta_label(slot: &str, delta: GearDelta) -> (String, Color) {
     }
 }
 
-/// The loot card's word on one drop: which hero gains most by wearing it. `None` when
-/// there is nothing to say (no party known, or already worn).
-fn drop_hint(
+/// The hero who gains most by wearing a drop, and what they gain. `None` when nobody in the
+/// party can, or somebody already does.
+fn best_wearer(
     g: &GearLine,
     heroes: &[meld_client::net::HeroLine],
     vault: &[GearLine],
     run: &[GearLine],
-) -> Option<(String, Color)> {
-    if heroes.is_empty() {
+) -> Option<(usize, GearDelta)> {
+    if g.equipped_hero_slot.is_some() {
         return None;
     }
-    let mut able = heroes
+    let both_hands = |i: usize, class: &str| wearing("main_hand", i, Some(class), vault, run).into_iter().any(two_handed);
+    heroes
         .iter()
         .enumerate()
         .filter(|(_, h)| gear_block_reason(g, Some(&h.class_key)).is_none())
-        .peekable();
-    if able.peek().is_none() {
-        return Some(("no one in the party can wear it".to_string(), glass::DIM));
-    }
-    let (hero, delta) = able
-        .filter_map(|(i, h)| {
-            gear_delta(g, i, Some(&h.class_key), vault, run).map(|d| (h, d))
-        })
+        .filter(|(i, h)| g.slot != "off_hand" || !both_hands(*i, &h.class_key))
+        .filter_map(|(i, h)| gear_delta(g, i, Some(&h.class_key), vault, run).map(|d| (i, d)))
+        .rev()
         .max_by_key(|(_, d)| match d {
             GearDelta::Free => gear_slot_stat(g),
             GearDelta::Change(n) => *n,
-        })?;
-    let (words, color) = delta_label(&g.slot, delta);
-    Some((format!("{}: {words}", hero.name), color))
+        })
 }
+
+/// One piece on the results card.
+#[derive(Hash)]
+struct Drop {
+    name: String,
+    insurance: &'static str,
+    icon: String,
+    words: Option<(String, Said)>,
+    offer: Option<Offer>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Said {
+    Good,
+    Bad,
+    Plain,
+}
+
+impl Said {
+    fn ink(self) -> Color {
+        match self {
+            Said::Good => glass::GOOD,
+            Said::Bad => glass::WARN,
+            Said::Plain => glass::DIM,
+        }
+    }
+}
+
+/// Which piece goes on whom when "Equip it now" is pressed.
+#[derive(Component, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Offer {
+    gear_id: String,
+    hero_slot: usize,
+    better: bool,
+}
+
+/// What the card says of each piece, and what it offers to do with it. Two drops of one name are
+/// two pieces: the newest is told apart from the one before it.
+fn drops(report: &LootReport, run: &[GearLine], inv: &InventoryData, heroes: &[meld_client::net::HeroLine]) -> Vec<Drop> {
+    let mut taken: Vec<&str> = Vec::new();
+    // Unsaid until the Vault loadout is known, rather than calling a filled slot empty.
+    let known = (inv.loaded || !inv.gear.is_empty()) && !heroes.is_empty();
+    let mut out = Vec::new();
+    for (name, ins) in &report.gear {
+        let piece = run.iter().rev().find(|g| g.name == *name && !taken.contains(&g.gear_id.as_str()));
+        taken.extend(piece.map(|g| g.gear_id.as_str()));
+        let (mut words, mut offer) = (None, None);
+        if let Some(g) = piece.filter(|_| known) {
+            let wearer = g.equipped_hero_slot.and_then(|slot| heroes.get(slot));
+            let could = |h: &meld_client::net::HeroLine| gear_block_reason(g, Some(&h.class_key)).is_none();
+            if let Some(h) = wearer {
+                words = Some((format!("{} is wearing it", h.name), Said::Good));
+            } else if let Some((slot, delta)) = best_wearer(g, heroes, &inv.gear, run) {
+                let better = matches!(delta, GearDelta::Free) || matches!(delta, GearDelta::Change(n) if n > 0);
+                let said = match delta {
+                    _ if better => Said::Good,
+                    GearDelta::Change(0) => Said::Plain,
+                    _ => Said::Bad,
+                };
+                words = Some((format!("{}: {}", heroes[slot].name, delta_label(&g.slot, delta).0), said));
+                offer = report.gate_return.then(|| Offer { gear_id: g.gear_id.clone(), hero_slot: slot, better });
+            } else if !heroes.iter().any(could) {
+                words = Some(("no one in the party can wear it".to_string(), Said::Plain));
+            }
+        }
+        let icon = piece.map_or("ui_bag".to_string(), |g| crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight));
+        out.push(Drop { name: name.clone(), insurance: ins.label(), icon, words, offer });
+    }
+    out
+}
+
+/// "Equip it now" on the results of a fight, or [E] for the first piece offered.
+pub(crate) fn equip_now(
+    net: Option<NonSend<NetRes>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    pressed: Query<&Offer, Added<Pressed>>,
+    offers: Query<(&Offer, &OfferNo)>,
+    mut report: ResMut<LootReport>,
+) {
+    let by_key = || offers.iter().find(|(_, n)| n.0 == 0).filter(|_| keys.just_pressed(KeyCode::KeyE)).map(|(o, _)| o);
+    let Some(o) = pressed.iter().next().or_else(by_key).filter(|_| report.active) else { return };
+    if let Some(net) = net {
+        net.0.send(ClientCmd::EquipLoot { gear_id: o.gear_id.clone(), hero_slot: Some(o.hero_slot as i32) });
+    }
+    // Long enough to read who has it on.
+    report.elapsed = LOOT_REPORT_DURATION - 2.0;
+}
+
+#[derive(Component)]
+pub(crate) struct OfferNo(usize);
 
 /// A floating box near the cursor with an item's full stat breakdown while
 /// hovering it in the Equip picker — the row text alone only shows the one
@@ -650,11 +734,13 @@ pub(crate) struct LootReportRoot;
 
 /// Seconds the loot report stays up before auto-dismissing.
 pub(crate) const LOOT_REPORT_DURATION: f32 = 4.0;
+/// The same, while it offers something better than what is worn.
+const LOOT_OFFER_DURATION: f32 = 12.0;
 
 /// Immediate-mode: a glass banner top-center showing XP/chits/items gained
 /// from a battle victory or a treasure chest, auto-dismissing after a few
-/// seconds (or immediately on Escape). A pure display — no buttons to
-/// preserve across frames — so it's cheap to rebuild every tick while active.
+/// seconds (or immediately on Escape). Drawn again only when what it says changes, or its
+/// buttons would never live long enough to be pressed.
 /// (Dismissing on any click was considered but dropped: a click here would
 /// also fall through to overworld movement/avatar-click handling with no way
 /// to consume it.)
@@ -726,12 +812,19 @@ pub(crate) fn render_loot_report(
     run_gear: Res<RunGearData>,
     inv: Res<InventoryData>,
     roster: Res<PartyRoster>,
+    autoplay: Option<Res<Autoplay>>,
+    over: Query<&Hovered, With<Offer>>,
+    mut drawn: Local<u64>,
 ) {
+    let rows = if report.active { drops(&report, &run_gear.gear, &inv, &roster.heroes) } else { Vec::new() };
     if report.active {
-        report.elapsed += time.delta_secs();
+        if !over.iter().any(Hovered::get) {
+            report.elapsed += time.delta_secs();
+        }
+        let choosing = !autoplay.is_some_and(|a| a.0) && rows.iter().any(|r| r.offer.as_ref().is_some_and(|o| o.better));
         // Rolls off on its own — a tally you already know the shape of should not
         // ask for a keypress. Space/Enter just hurry it along.
-        let dismissed = report.elapsed > LOOT_REPORT_DURATION
+        let dismissed = report.elapsed > if choosing { LOOT_OFFER_DURATION } else { LOOT_REPORT_DURATION }
             || keys.just_pressed(KeyCode::Escape)
             || keys.just_pressed(KeyCode::Space)
             || keys.just_pressed(KeyCode::Enter);
@@ -751,6 +844,16 @@ pub(crate) fn render_loot_report(
             }
         }
     }
+    let key = glass::redraw_key(&(
+        report.active,
+        (&report.title, report.xp, report.chits, &report.xp_bonuses),
+        (&report.items, &report.worn, &rows),
+        wa.is_some(),
+    ));
+    if *drawn == key && existing.is_empty() != report.active {
+        return;
+    }
+    *drawn = key;
     for e in &existing {
         commands.entity(e).despawn();
     }
@@ -821,26 +924,24 @@ pub(crate) fn render_loot_report(
                         });
                     }
                 });
-                for (name, ins) in &report.gear {
-                    let piece = run_gear.gear.iter().rev().find(|g| g.name == *name);
+                let mut offered = 0;
+                for (drop, (_, ins)) in rows.iter().zip(&report.gear) {
                     p.spawn(line()).with_children(|row| {
-                        let kind = piece.map_or("ui_bag".to_string(), |g| {
-                            crate::icons::gear_kind(&g.slot, &g.family, &g.armor_weight)
-                        });
-                        crate::icons::spawn_icon(row, wa.as_deref(), &kind, 34.0);
-                        row.spawn(glass::text(name.clone(), 18.0, rarity_color(name)));
+                        crate::icons::spawn_icon(row, wa.as_deref(), &drop.icon, 34.0);
+                        row.spawn(glass::text(drop.name.clone(), 18.0, rarity_color(&drop.name)));
                         // The word is on the row (`GR-6`): this is the last thing read before
                         // deciding what to carry back out, and a phone cannot hover.
                         if *ins != Insurance::Standard {
                             row.spawn(glass::text(ins.label(), 14.0, insurance_color(*ins)));
                         }
-                        // Unsaid until the Vault loadout is known, rather than calling a
-                        // filled slot empty.
-                        let hint = piece
-                            .filter(|_| inv.loaded || !inv.gear.is_empty())
-                            .and_then(|g| drop_hint(g, &roster.heroes, &inv.gear, &run_gear.gear));
-                        if let Some((words, color)) = hint {
-                            row.spawn(glass::text(words, 14.0, color));
+                        if let Some((words, said)) = &drop.words {
+                            row.spawn(glass::text(words.clone(), 14.0, said.ink()));
+                        }
+                        if let Some(offer) = &drop.offer {
+                            row.spawn((Button, offer.clone(), OfferNo(offered), glass::chip(offer.better))).with_children(|b| {
+                                b.spawn(glass::text(if offered == 0 { "[E] Equip it now" } else { "Equip it now" }, 14.0, glass::TEXT));
+                            });
+                            offered += 1;
                         }
                     });
                 }
@@ -1603,6 +1704,65 @@ mod the_fight_finishes_on_its_own_screen {
         app.init_resource::<InventoryData>();
         app.init_resource::<PartyRoster>();
         app
+    }
+
+    fn found(id: &str, name: &str, atk: i32) -> GearLine {
+        GearLine { gear_id: id.into(), name: name.into(), slot: "main_hand".into(), atk_bonus: atk, max_durability: 100, ..default() }
+    }
+
+    fn with_drops(names: &[&str], run: Vec<GearLine>) -> App {
+        let gear = names.iter().map(|n| (n.to_string(), Insurance::Standard)).collect();
+        let mut app = arena(LootReport { elapsed: 0.0, gear, ..victory(true) }, LevelUpQueue::default());
+        let hero = |name: &str| meld_client::net::HeroLine { name: name.into(), class_key: "explorer".into(), ..default() };
+        app.world_mut().resource_mut::<PartyRoster>().heroes = vec![hero("Ada"), hero("Bram")];
+        app.world_mut().resource_mut::<InventoryData>().loaded = true;
+        app.world_mut().resource_mut::<RunGearData>().gear = run;
+        app.add_systems(Update, (equip_now, render_loot_report).chain());
+        app.update();
+        app
+    }
+
+    fn offers(app: &mut App) -> Vec<Offer> {
+        app.world_mut().query::<&Offer>().iter(app.world()).cloned().collect()
+    }
+
+    #[test]
+    fn a_fight_s_drop_can_be_put_on_from_the_card() {
+        let mut app = with_drops(&["Blade"], vec![found("g1", "Blade", 3)]);
+        assert_eq!(offers(&mut app), [Offer { gear_id: "g1".into(), hero_slot: 0, better: true }]);
+        let button = app.world_mut().query_filtered::<Entity, With<Offer>>().single(app.world()).unwrap();
+        app.update();
+        assert!(app.world().get_entity(button).is_ok(), "a button redrawn every frame is never pressed");
+        app.world_mut().resource_mut::<LootReport>().elapsed = LOOT_REPORT_DURATION + 1.0;
+        app.update();
+        assert!(app.world().resource::<LootReport>().active, "it waits for an answer");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
+        app.update();
+        app.world_mut().resource_mut::<RunGearData>().gear[0].equipped_hero_slot = Some(0);
+        app.update();
+        assert!(offers(&mut app).is_empty());
+        assert!(said(&mut app).iter().any(|l| l == "Ada is wearing it"));
+        app.world_mut().resource_mut::<LootReport>().elapsed = LOOT_REPORT_DURATION + 1.0;
+        app.update();
+        assert!(!app.world().resource::<LootReport>().active);
+    }
+
+    #[test]
+    fn two_drops_of_one_name_are_two_offers() {
+        let mut app = with_drops(&["Blade", "Blade"], vec![found("g1", "Blade", 3), found("g2", "Blade", 3)]);
+        let mut ids: Vec<String> = offers(&mut app).into_iter().map(|o| o.gear_id).collect();
+        ids.sort();
+        assert_eq!(ids, ["g1", "g2"]);
+        assert_eq!(said(&mut app).iter().filter(|l| l.starts_with("[E]")).count(), 1);
+    }
+
+    #[test]
+    fn nothing_is_offered_for_a_hand_a_big_weapon_has_taken() {
+        let mut spear = found("spear", "Spear", 5);
+        (spear.family, spear.equipped_hero_slot) = ("spear".into(), Some(0));
+        let shield = GearLine { slot: "off_hand".into(), def_bonus: 2, ..found("s", "Shield", 0) };
+        let mut app = with_drops(&["Shield"], vec![spear, shield]);
+        assert_eq!(offers(&mut app).iter().map(|o| o.hero_slot).collect::<Vec<_>>(), [1]);
     }
 
     /// The tally times out, somebody levelled — so the walk out is handed on rather than

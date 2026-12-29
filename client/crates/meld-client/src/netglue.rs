@@ -136,7 +136,7 @@ pub(crate) fn pump_net(
             ResMut<crate::world_render::Sky>,
             ResMut<WorldListData>,
             ResMut<crate::world_fx::WorldFx>,
-            (ResMut<crate::sound::Ears>, ResMut<crate::sfx::Sfx>),
+            (ResMut<crate::sound::Ears>, ResMut<crate::sfx::Sfx>, Res<crate::feel::BattleFeel>),
             ResMut<crate::library::BestiaryData>,
         ),
     ),
@@ -145,10 +145,10 @@ pub(crate) fn pump_net(
     state: Res<State<Screen>>,
     mut next: ResMut<NextState<Screen>>,
 ) {
-    let (world_path, world_frame, terrain, report, perks, hero_names, loadouts, run_gear, world_web, dungeon_scene, vanguard, shop, notice, clock, craft, (explored, station, heat, pops, hunts, bounties, tell, battle_fx, opening_card, descent, sky, world_list, world_fx, (ears, sfx), bestiary)) = &mut world_res;
+    let (world_path, world_frame, terrain, report, perks, hero_names, loadouts, run_gear, world_web, dungeon_scene, vanguard, shop, notice, clock, craft, (explored, station, heat, pops, hunts, bounties, tell, battle_fx, opening_card, descent, sky, world_list, world_fx, (ears, sfx, feel), bestiary)) = &mut world_res;
     net.0.poll();
     while let Some(msg) = net.0.try_recv() {
-        crate::sound::heard(&msg, &battle, craft, clock.elapsed_secs_f64(), ears, sfx);
+        crate::sound::heard(&msg, &battle, craft, clock.elapsed_secs_f64(), feel.other_hand, ears, sfx);
         match msg {
             ServerMsg::Backpack { items, chits, gear } => {
                 backpack.items = items;
@@ -631,8 +631,8 @@ pub(crate) fn pump_net(
                 report.raise("SPOILS", None, 0, items, Vec::new());
             }
             ServerMsg::TurnReady { combatant_id } => {
-                // A hero's gauge filled; it can now act (its queued order fires).
-                battle.ready.insert(combatant_id);
+                // Said again when an order is refused, which is then no longer in flight.
+                battle.turn_is(combatant_id);
             }
             ServerMsg::Telegraph { combatant_id, text, lands_in, target } => {
                 battle.stopped.remove(&combatant_id);
@@ -677,7 +677,7 @@ pub(crate) fn pump_net(
                     {
                         battle_fx.deaths.push(e.target.clone());
                     }
-                    push_hit_fx(&mut hitfx, &e, true);
+                    push_hit_fx(&mut hitfx, &e, true, 0.0);
                 }
             }
             ServerMsg::ActionResolved {
@@ -735,15 +735,21 @@ pub(crate) fn pump_net(
                 // apocalypse do not draw the same thing. Collected here because this is
                 // where the authoritative numbers are; the arena's transforms are a frame
                 // away, which is why the cast is QUEUED rather than spawned.
-                let mut struck: Vec<(String, i32, i32)> = Vec::new();
+                let mut struck: [Vec<(String, i32, i32)>; 2] = default();
+                let mut hand = 0;
                 // …and who it MENDED, which is the other half. `queue_mend` draws care in
                 // its own shape — a column, not an impact — because a slash or a plume over
                 // an ally the healer just tended reads as the healer attacking them.
                 let mut mended: Vec<String> = Vec::new();
                 // A crit should LOOK like one — the number already says so, and text alone
                 // being the loudest feedback in a fight is the thing this closes.
-                let mut crit = false;
+                let mut crit = [false; 2];
+                let mut blocked = None;
                 for e in effects {
+                    if e.status.as_deref() == Some(meld_proto::statuses::OTHER_HAND) {
+                        hand = 1;
+                        continue;
+                    }
                     // Reflect the authoritative HP immediately + spawn feedback.
                     if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == e.target) {
                         c.hp = e.hp_after;
@@ -754,16 +760,20 @@ pub(crate) fn pump_net(
                     {
                         mended.push(e.target.clone());
                     }
+                    if e.status.as_deref() == Some(meld_proto::statuses::BLOCKED) {
+                        did_damage = true;
+                        blocked.get_or_insert_with(|| e.target.clone());
+                    }
                     if e.kind.eq_ignore_ascii_case("damage") && e.amount.unwrap_or(0) > 0 {
                         did_damage = true;
-                        crit |= e.crit;
+                        crit[hand] |= e.crit;
                         let max = battle
                             .combatants
                             .iter()
                             .find(|c| c.id == e.target)
                             .map(|c| c.max_hp)
                             .unwrap_or(0);
-                        struck.push((e.target.clone(), e.amount.unwrap_or(0), max));
+                        struck[hand].push((e.target.clone(), e.amount.unwrap_or(0), max));
                     }
                     // A FELLED BODY COMES APART. The arena stops drawing it the moment
                     // `hp > 0` goes false, so without this the thing you have been hitting
@@ -776,7 +786,7 @@ pub(crate) fn pump_net(
                     {
                         battle_fx.deaths.push(e.target.clone());
                     }
-                    push_hit_fx(&mut hitfx, &e, show_elements);
+                    push_hit_fx(&mut hitfx, &e, show_elements, hand as f32 * feel.other_hand);
                 }
                 // A damaging action makes its actor lunge in to strike — AT the body it
                 // hit. The first target rather than a centroid: an all-enemy blast has no
@@ -784,24 +794,20 @@ pub(crate) fn pump_net(
                 // motion nobody reads as aimed at anything.
                 if did_damage {
                     hitfx.acts.insert(actor.clone(), 0.0);
-                    if let Some((first, _, _)) = struck.first() {
+                    if hand > 0 {
+                        hitfx.twice.insert(actor.clone());
+                    } else {
+                        hitfx.twice.remove(&actor);
+                    }
+                    if let Some(first) = struck.iter().flatten().next().map(|s| &s.0).or(blocked.as_ref()) {
                         hitfx.act_target.insert(actor.clone(), first.clone());
                     }
                 }
                 // …and throws its element over everyone it hit. An IMMUNE hit is
                 // deliberately not in `struck` (it did 0), so "your fire did nothing"
                 // reads as the number it is rather than as a fireball that worked.
-                crate::battle_fx::queue_cast(battle_fx, damage_type, &struck, crit);
-                // …and the body throws off sparks in its own lineage's colour. Per TARGET
-                // rather than per cast: an all-enemy blow lands on four different creatures
-                // and each one should burst in what IT is made of.
-                //
-                // ⚠️ `crit` is the RESOLUTION's flag, so a sweep that crit on one body
-                // draws the heavy spray on all of them. That is the same granularity the
-                // wire carries (`HitEffect::crit` is per effect, but `queue_cast` already
-                // folds it) and is worth knowing if per-body crits ever matter here.
-                for (id, _, _) in &struck {
-                    battle_fx.sparks.push((id.clone(), crit));
+                for (i, (struck, crit)) in struck.iter().zip(crit).enumerate() {
+                    crate::battle_fx::queue_cast(battle_fx, damage_type, struck, crit, i as f32 * feel.other_hand);
                 }
                 // A mend only lifts the screen when the action did NOTHING else: an
                 // ability that damages and heals (the Resonant's Transfuse pays out of its
@@ -1074,7 +1080,13 @@ pub(crate) fn pump_net(
                     }
                 }
             }
-            ServerMsg::TrapSprung { kind, hp_lost } => pops.stung(&kind, hp_lost),
+            ServerMsg::TrapSprung { kind, hp_lost, fumbled } => {
+                pops.stung(&kind, hp_lost);
+                if fumbled {
+                    pops.say("Your Shifter slipped");
+                }
+            }
+            ServerMsg::TrapDisarmed { kind } => pops.say(&format!("{} trap disarmed", crate::world_render::title_case(&kind))),
             ServerMsg::Harvested { kind, qty } => {
                 announce.coach.learn(crate::delve_coach::Lesson::Gather);
                 pops.banked(&kind, qty);

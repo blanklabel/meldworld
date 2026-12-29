@@ -1833,7 +1833,7 @@ delve_trap_hp_share_per_floor = 0.015
 #
 # The divisor is sized against Dex, not level: a hero's Dex runs ~8 at level 1 to ~60 deep,
 # so 120 puts a fresh party near the 0.05 floor and a deep one around 0.5 — a coin-flip you
-# think about. The Shifter's bonus is deliberately LARGER than anything levelling buys, or
+# think about. A Shifter starts at two in three and is at the ceiling by level 11. Its bonus is deliberately LARGER than anything levelling buys, or
 # the class whose fantasy this is would just be a slightly better rogue. [TUNABLE]
 # DG-10 — an UNLIT floor. How far the party can see on one, in dungeon CELLS, before the
 # Explorer's lantern is added on top. Enforced as a server-side CULL (the client is never
@@ -1988,7 +1988,7 @@ delve_meet_elite_left = 0.8
 # but not so generously that a dark floor stops being dark for everyone else. [TUNABLE]
 dungeon_dark_lantern_mult = 1.6
 dungeon_disarm_dex_divisor = 120.0
-dungeon_disarm_shifter_bonus = 0.35
+dungeon_disarm_shifter_bonus = 0.55
 # WG-4: crossing this far WEST of the hub (behind spawn) returns you to Last City —
 # the safe anchor is always just to the west. Negative = behind the origin.
 # ⚠️ MUST stay outside `coast::NECK_REACH`, or the peninsula is invisible. It was -20
@@ -3922,8 +3922,11 @@ hits = 2.0
 jaws_notice_ticks = 20
 jaws_ticks_max = 90
 jaws_guarded = 0.5               # of what a guard already leaves
-# PLATES: this many blows, of any size. Each that lands takes its share off the blow.
-plates = 4
+# PLATES: each takes one blow whole, of any size, and its share off what is coming. One more for
+# every so many of the creature's levels, up to the most.
+plates = 3
+plates_every_levels = 12
+plates_most = 7
 plates_ticks = 60
 # The EYE: added to the chance of a crit on it, from when it opens to when it strikes.
 eye_ticks = 45

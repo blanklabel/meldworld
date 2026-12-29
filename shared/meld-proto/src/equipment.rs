@@ -268,6 +268,11 @@ pub fn weapon_families(class: CharacterClass) -> &'static [ItemFamily] {
     }
 }
 
+/// A Shifter fights with a blade in each hand, unless it is holding something to throw.
+pub fn strikes_twice(class: CharacterClass, main_hand: Option<ItemFamily>) -> bool {
+    class == CharacterClass::Shifter && !main_hand.is_some_and(ItemFamily::reaches_past_the_front)
+}
+
 /// What a class holds before it finds anything: the starting kit is one unlabelled weapon
 /// for everybody. A Hunter starts on the sword they are drawn with, not the bow they can find.
 pub fn starter_weapon(class: CharacterClass) -> Option<ItemFamily> {
@@ -1036,6 +1041,17 @@ mod tests {
             assert!(!weapon_families(c).is_empty(), "{c:?} has no weapon");
             assert!(!armor_weights(c).is_empty(), "{c:?} has no armor");
         }
+    }
+
+    #[test]
+    fn only_a_shifter_with_its_blades_out_strikes_twice() {
+        for f in [None, Some(ItemFamily::Dagger), starter_weapon(CharacterClass::Shifter)] {
+            assert!(strikes_twice(CharacterClass::Shifter, f), "{f:?}");
+        }
+        for f in [ItemFamily::Sling, ItemFamily::ThrownSpear] {
+            assert!(!strikes_twice(CharacterClass::Shifter, Some(f)), "{f:?}");
+        }
+        assert!(!strikes_twice(CharacterClass::Hunter, Some(ItemFamily::Sword)));
     }
 
     #[test]

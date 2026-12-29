@@ -70,7 +70,8 @@ impl Battle {
         let now = self.tick_count;
         let mut w = Windup::new(idx, now, now + ticks.max(shout).max(self.windup_ticks_min), aim, tell);
         if tell == Some(Tell::Plates) {
-            w.plates = self.windups.plates;
+            let more = self.fighters[i].level.max(1) / self.windups.plates_every_levels.max(1);
+            w.plates = (i32::from(self.windups.plates) + more).min(self.windups.plates_most.into()) as u8;
         }
         self.fighters[i].channel = Some(w);
     }
@@ -105,18 +106,29 @@ impl Battle {
         self.windups.eye_crit_first + (self.windups.eye_crit_last - self.windups.eye_crit_first) * gone
     }
 
+    /// A standing plate takes a blow whole and breaks, and stops the rest of that blow too. What
+    /// burns or bleeds it is already behind them.
+    pub(super) fn plate_takes(&mut self, t: usize) -> Option<Vec<ResolvedEffect>> {
+        self.active_actor.filter(|&by| by != t)?;
+        let first = !self.plates_hit.contains(&t);
+        let w = self.fighters[t].channel.as_mut().filter(|w| w.tell == Some(Tell::Plates))?;
+        if first {
+            w.broken = (w.broken + 1).min(w.plates);
+            let last = w.broken == w.plates;
+            self.plates_hit.push(t);
+            if last {
+                self.interrupt(t);
+            }
+        }
+        Some(if first { vec![self.mark(t, BLOCKED)] } else { Vec::new() })
+    }
+
     /// One blow by `by` on something winding up, however many times it landed.
     pub(super) fn strain(&mut self, by: usize, t: usize, crit: bool) {
         // What a held Focus goes on doing is not another blow.
         let held = self.fighters[by].focus_max > 0 && !self.aimed_at.contains(&self.fighters[t].combatant_id);
         let Some(w) = self.fighters[t].channel.as_mut() else { return };
         match w.tell {
-            Some(Tell::Plates) => {
-                w.broken = (w.broken + 1).min(w.plates);
-                if w.broken == w.plates {
-                    self.interrupt(t);
-                }
-            }
             Some(Tell::Eye) if crit => {
                 self.interrupt(t);
             }

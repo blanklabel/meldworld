@@ -63,11 +63,13 @@ fn creature(battle: &Battle) -> &Fighter {
 
 fn hit(battle: &mut Battle, amount: i32, crit: bool) -> Resolution {
     let m = battle.idx("m").unwrap();
-    let mut effects = battle.apply_damage(m, amount);
-    if crit {
-        effects[0].status = Some("crit".into());
-    }
     let h = battle.idx("h0").unwrap();
+    battle.active_actor = Some(h);
+    let mut effects = battle.apply_damage(m, amount);
+    battle.active_actor = None;
+    if let Some(e) = effects.iter_mut().find(|e| crit && e.kind == EffectKind::Damage) {
+        e.status = Some("crit".into());
+    }
     let res = battle.resolution(h, BattleActionKind::Attack, None, effects);
     battle.stamped(res)
 }
@@ -161,11 +163,52 @@ fn plates_count_blows_and_not_what_they_weigh() {
     let all = battle.windups.plates;
     assert!(all >= 3, "a lot of hits");
     for left in (1..all).rev() {
-        assert_eq!(said(&hit(&mut battle, 200, true), INTERRUPTED_STATUS), 0);
+        let res = hit(&mut battle, 200, true);
+        assert_eq!((said(&res, INTERRUPTED_STATUS), said(&res, BLOCKED)), (0, 1));
         assert_eq!(told(&battle), Some(Told { tell: Tell::Plates, left, of: all }));
     }
     assert_eq!(said(&hit(&mut battle, 1, false), INTERRUPTED_STATUS), 1);
+    assert_eq!(creature(&battle).hp, 1000, "every one of them was stopped");
+    hit(&mut battle, 10, false);
+    assert!(creature(&battle).hp < 1000, "nothing left to hide behind");
     assert_eq!(let_it_land(&mut battle, at), [0]);
+}
+
+#[test]
+fn a_creature_further_down_has_more_plates() {
+    let mut battle = facing(1, Tell::Plates);
+    let mut plates = |level| {
+        let m = battle.idx("m").unwrap();
+        battle.fighters[m].level = level;
+        battle.start_wind_up(m, 0);
+        battle.fighters[m].channel.unwrap().plates
+    };
+    let seen: Vec<u8> = [1, 10, 20, 40, 80, 120].map(&mut plates).to_vec();
+    assert!(seen.is_sorted() && seen[0] < seen[2] && seen[2] < seen[4], "{seen:?}");
+    assert_eq!((seen[0], seen[5]), (battle.windups.plates, battle.windups.plates_most));
+}
+
+#[test]
+fn poison_is_behind_the_plates_already() {
+    let mut battle = facing(1, Tell::Plates);
+    wind_up(&mut battle);
+    let m = battle.idx("m").unwrap();
+    battle.apply_typed_damage(m, 30, DamageType::Poison);
+    assert!(creature(&battle).hp < 1000);
+    assert_eq!(told(&battle).unwrap().left, battle.windups.plates);
+}
+
+#[test]
+fn each_of_a_shifter_s_blades_breaks_a_plate() {
+    let mut battle = facing(1, Tell::Plates);
+    let h = battle.idx("h0").unwrap();
+    battle.fighters[h].twin = true;
+    wind_up(&mut battle);
+    battle.active_actor = Some(h);
+    let res = battle.resolve_attack(h, "m", None).unwrap();
+    battle.active_actor = None;
+    assert_eq!(said(&battle.stamped(res), BLOCKED), 2);
+    assert_eq!((told(&battle).unwrap().left, creature(&battle).hp), (battle.windups.plates - 2, 1000));
 }
 
 #[test]
@@ -182,8 +225,10 @@ fn one_turn_is_one_blow_however_often_it_lands() {
     let mut battle = facing(1, Tell::Plates);
     wind_up(&mut battle);
     let m = battle.idx("m").unwrap();
+    battle.active_actor = Some(0);
     let mut effects = battle.apply_damage(m, 5);
     effects.extend(battle.apply_damage(m, 5));
+    battle.active_actor = None;
     let res = battle.resolution(0, BattleActionKind::Skill, None, effects);
     battle.stamped(res);
     assert_eq!(told(&battle).unwrap().left, battle.windups.plates - 1);
@@ -440,4 +485,27 @@ fn a_guard_ends_with_a_failed_flee_or_a_lost_turn() {
     battle.fighters[0].defending = true;
     battle.resolve_flee(0, None);
     assert!(!battle.fighters[0].defending);
+}
+
+#[test]
+fn a_bar_is_never_shown_full_before_an_order_will_be_taken() {
+    let b = Balance::load_default().unwrap();
+    let party = (0..4)
+        .map(|i| Fighter::new(format!("h{i}"), CombatantKind::Player, Some("p".into()), None, 1, 400, 20, 0, 90 + i * 10))
+        .collect();
+    let m = Fighter::new("m".into(), CombatantKind::Monster, None, Some("boar".into()), 1, 1000, 20, 0, 60);
+    let mut battle = Battle::new("b".into(), EncounterClass::Standard, party, vec![m], &b, 7);
+    battle.open(Opening::Surprise);
+    assert!(battle.fighters.iter().any(|f| f.gauge >= 1.0), "a surprise hands somebody a turn");
+    let mut taken = 0;
+    for tick in 0..200 {
+        battle.tick();
+        let full: Vec<String> = battle.gauge_views().filter(|v| v.1 >= 1.0 && v.0 != "m").map(|v| v.0.to_string()).collect();
+        for who in full {
+            let order = battle.submit(&who, format!("{tick}{who}"), BattleActionKind::Attack, Some(vec!["m".into()]), None, None);
+            assert!(order.is_ok(), "{who} at {tick}: {order:?}");
+            taken += 1;
+        }
+    }
+    assert!(taken > 4);
 }

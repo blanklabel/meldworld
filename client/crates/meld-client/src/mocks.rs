@@ -554,7 +554,7 @@ pub(crate) fn mock_fading(
             modifier: None,
             status: status.map(str::to_string),
         };
-        crate::battle::push_hit_fx(&mut hitfx, &e, false);
+        crate::battle::push_hit_fx(&mut hitfx, &e, false, 0.0);
     };
     if now < *was {
         say("damage", (c.max_hp as f32 * (HP_LEFT + OVERKILL)) as i32, None);
@@ -699,7 +699,7 @@ pub(crate) fn mock_battle_fx(
             ("wight".to_string(), 21, 48),
             ("h3".to_string(), 14, 40),
         ],
-        false,
+        false, 0.0,
     );
 }
 
