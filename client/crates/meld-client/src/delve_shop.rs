@@ -4,7 +4,7 @@ use super::*;
 
 use bevy::ui::Pressed;
 use crate::city::{CounterCloseButton, CounterCommitButton, CounterPick, CounterRow, CounterRowButton, CounterView};
-use meld_proto::keepers::{Keeper, ELITE_TROPHY};
+use meld_proto::keepers::Keeper;
 use meld_proto::realtime::run::{ShopRow, ShopStock};
 
 pub(crate) fn face(keeper: Keeper) -> &'static str {
@@ -22,10 +22,10 @@ fn greeting(keeper: Keeper) -> &'static str {
     match keeper {
         Keeper::Innkeeper => "A bed is for whoever is still standing. The fallen cost extra.",
         Keeper::Apothecary => "Everything here is safe to drink. Mostly.",
-        Keeper::Shopkeeper => "Picked up a floor or two above. It was only lying there.",
+        Keeper::Shopkeeper => "Picked up a floor or two above. It was only lying there. I'll look at what you found, too.",
         Keeper::Smith => "Hand it over. It'll hold for this dive.",
         Keeper::Bounties => "One at a time. I pay when it's done, on your way down.",
-        Keeper::Trader => "Not chits. Trophies, off elites. Red gear is gone when you see the city, or when whoever wears it falls.",
+        Keeper::Trader => "Not chits. Eyes, off elites. Any will do. Then you get what you get.",
     }
 }
 
@@ -48,18 +48,34 @@ pub(crate) fn delve_counter(stock: &ShopStock) -> CounterView {
     let keeper = Keeper::from_wire(&stock.keeper).unwrap_or(Keeper::Innkeeper);
     let mut says = vec![greeting(keeper).to_string()];
     if keeper == Keeper::Trader {
-        let many = if stock.trophies == 1 { "trophy" } else { "trophies" };
-        says.push(format!("You carry {} elite {many}.", stock.trophies));
+        says.push(format!("You carry {}.", eyes(stock.trophies)));
     }
+    let mut rows: Vec<CounterRow> = stock.rows.iter().enumerate().map(|(i, r)| counter_row(i, r, stock)).collect();
+    if let Some(i) = stock.rows.iter().position(sells) {
+        rows[i].section = Some(("What you found".into(), None));
+        if i > 0 {
+            rows[0].section = Some(("For sale".into(), None));
+        }
+    }
+    let nothing = if rows.is_empty() { "There is nothing left to have here." } else { "Pick something." };
     CounterView {
         title: keeper.title().into(),
         keeper: face(keeper),
         purse: (keeper != Keeper::Trader).then_some(stock.chits),
-        rows: stock.rows.iter().enumerate().map(|(i, r)| counter_row(i, r, stock)).collect(),
-        detail: vec!["There is nothing left to have here.".into()],
+        rows,
+        detail: vec![nothing.into()],
         says,
         ..default()
     }
+}
+
+/// Whether the player is the one selling.
+fn sells(r: &ShopRow) -> bool {
+    r.item_kind.starts_with("sell:")
+}
+
+fn eyes(n: i32) -> String {
+    if n == 1 { "1 eye".into() } else { format!("{n} eyes") }
 }
 
 fn counter_row(i: usize, r: &ShopRow, stock: &ShopStock) -> CounterRow {
@@ -77,15 +93,20 @@ fn counter_row(i: usize, r: &ShopRow, stock: &ShopStock) -> CounterRow {
     if r.pays > 0 {
         row = row.tagged(format!("pays {}", r.pays));
     }
+    if r.item_kind.starts_with("drawn:") {
+        row = row.tagged("yours");
+    }
+    row.count = r.count;
+    row.thing = Some(r.item_kind.clone());
     if r.trophies > 0 {
-        row = row.tagged(format!("{} {}", r.trophies, if r.trophies == 1 { "trophy" } else { "trophies" }));
-        row.needs = vec![(ELITE_TROPHY.into(), stock.trophies, r.trophies)];
+        row = row.tagged(eyes(r.trophies));
+        row.needs = vec![("elite_eye".into(), stock.trophies, r.trophies)];
     }
     let short = (r.trophies - stock.trophies).max(0);
     if !r.blocked.is_empty() {
         row.dim(r.blocked.clone())
     } else if short > 0 {
-        row.dim(format!("{short} elite {} short", if short == 1 { "trophy" } else { "trophies" }))
+        row.dim(format!("{} short", eyes(short)))
     } else if r.price > stock.chits {
         row.dim(format!("{} chits short", r.price - stock.chits))
     } else {
@@ -103,7 +124,7 @@ fn piece_on_the_shelf(key: String, g: &meld_proto::common::LootGear) -> CounterR
 }
 
 fn buy(net: &NetRes, stock: &ShopStock, i: usize) {
-    let Some(row) = stock.rows.get(i) else { return };
+    let Some(row) = stock.rows.get(i).filter(|r| r.blocked.is_empty()) else { return };
     net.0.send(ClientCmd::Shop {
         entity_id: stock.entity_id.clone(),
         item_kind: Some(row.item_kind.clone()),
@@ -141,6 +162,7 @@ pub(crate) fn delve_shop_input(
         Added<Pressed>,
     >,
     rows: Query<(&CounterRowButton, &UiGlobalTransform)>,
+    mut seen: Local<Option<String>>,
 ) {
     let Some(stock) = dungeon.shop.clone() else { return };
     let in_reach = match (world.entities.get(&session.player_id), world.entities.get(&stock.entity_id)) {
@@ -175,8 +197,21 @@ pub(crate) fn delve_shop_input(
             return;
         }
     }
-    if spend {
-        buy(&net, &stock, pick.row.unwrap_or(0));
+    let view = delve_counter(&stock);
+    let drawn = stock.rows.first().map(|r| &r.item_kind).filter(|k| k.starts_with("drawn:"));
+    if drawn.is_some() && *seen != drawn.cloned() {
+        pick.pick(0);
+    }
+    *seen = drawn.cloned();
+    let mut at = pick.clone();
+    at.follow(&view);
+    if let Some(i) = crate::counter_panel::focus(&view, &at).filter(|_| spend) {
+        at.pick(i);
+        at.follow(&view);
+        buy(&net, &stock, i);
+    }
+    if *pick != at {
+        *pick = at;
     }
 }
 
@@ -192,8 +227,8 @@ pub(crate) fn render_delve_shop(
         glass::redraw_key(&(
             &s.entity_id,
             (s.chits, s.trophies),
-            pick.row,
-            s.rows.iter().map(|r| (&r.item_kind, r.price, &r.blocked)).collect::<Vec<_>>(),
+            (pick.row, pick.emptied()),
+            s.rows.iter().map(|r| (&r.item_kind, r.price, &r.blocked, r.pays)).collect::<Vec<_>>(),
         ))
     });
     if *shown == key && (key.is_none() || !existing.is_empty()) {
@@ -251,10 +286,25 @@ mod tests {
         let v = delve_counter(&stock(Keeper::Trader, 1_000_000, 2, vec![red(2), red(3)]));
         assert_eq!(v.purse, None);
         assert!(v.rows[0].enabled && !v.rows[1].enabled);
-        assert_eq!(v.rows[1].blocked, "1 elite trophy short");
-        assert!(v.says.iter().any(|l| l == "You carry 2 elite trophies."));
+        assert_eq!(v.rows[1].blocked, "1 eye short");
+        assert!(v.says.iter().any(|l| l == "You carry 2 eyes."));
         let words = v.rows[0].describe.join(" ");
         assert!(words.contains("Attack +9") && words.contains("For a Hunter"), "{words}");
+    }
+
+    #[test]
+    fn what_the_player_found_is_kept_apart_from_the_shelf() {
+        let sell = |k: &str, n| ShopRow { name: k.into(), icon: k.into(), verb: "Sell".into(), pays: 30, count: n, ..row(&format!("sell:{k}"), 0) };
+        let v = delve_counter(&stock(Keeper::Shopkeeper, 0, 0, vec![row("bloom_salve", 31), sell("bloom_herb", 6), sell("bog_myrrh", 1)]));
+        let heads: Vec<_> = v.rows.iter().map(|r| r.section.as_ref().map(|s| s.0.as_str())).collect();
+        assert_eq!(heads, [Some("For sale"), Some("What you found"), None]);
+        assert!(v.rows[1].enabled && v.rows[1].count == 6 && v.rows[1].tag == "pays 30");
+        assert!(!v.rows[0].enabled, "selling needs no chits, buying does");
+    }
+
+    #[test]
+    fn an_eye_is_named_after_whose_it_was() {
+        assert_eq!(crate::icons::display_name("eye_of_thornback_boar"), "Eye of the Thornback Boar");
     }
 
     #[test]

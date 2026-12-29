@@ -178,7 +178,7 @@ Try to disarm a dungeon trap in reach (DG-4). A Dex check, using the nimblest he
 
 ### `run.shop` (C2S)
 
-Trade with one of the people on a delve's shop floor (DG-33, DG-142, CANON D27). With no `item_kind` it only asks what they have; with one it takes `quantity` of that row, paid from the chits carried this dive (`PlayerRun.chits`, lost on death), or in elite trophies at the red trader's. Either way the answer is a `run.shop_stock`.
+Trade with one of the people on a delve's shop floor (DG-33, DG-142, CANON D27). With no `item_kind` it only asks what they have; with one it takes `quantity` of that row, paid from the chits carried this dive (`PlayerRun.chits`, lost on death), or in the eyes of elites at the red trader's. A row the shopkeeper would buy (`sell:<gear id or material>`) goes the other way: the thing out, the chits in. Either way the answer is a `run.shop_stock`.
 
 **Source:** [`behaviors/dungeons.md`](../../behaviors/dungeons.md) §The Underfold.
 **Direction:** C2S — sent by a player standing at a vendor on a shop floor.
@@ -222,9 +222,9 @@ What one of the people on a delve's shop floor has, and what the player carries 
 | keeper | string | No | No | "" | `innkeeper`, `apothecary`, `shopkeeper`, `smith`, `bounties` or `trader` (`meld_proto::keepers`). |
 | rows | array | Yes | No | — | See below. |
 | chits | integer (i64) | Yes | No | — | Chits carried this dive, after any purchase. |
-| trophies | integer (i32) | No | No | 0 | Elite trophies carried. |
+| trophies | integer (i32) | No | No | 0 | Eyes of elites carried, of every kind. |
 
-A row is `{item_kind, price, trophies, verb, name, icon, about, blocked, pays, gear}`. `item_kind` is what to ask for it by. `price` is in chits; `trophies` is the price at the red trader's, whose chit prices are 0. `name`, `icon` and `about` are empty where `item_kind` is an item, which has its own. `blocked` is why it cannot be had now, or empty. `pays` is what a bounty is worth. `gear` is a `LootGear`, on a row that is one piece, which leaves the stock once bought.
+A row is `{item_kind, price, trophies, verb, name, icon, about, blocked, pays, count, gear}`. `item_kind` is what to ask for it by. `price` is in chits; `trophies` is the price at the red trader's, whose chit prices are 0. `name`, `icon` and `about` are empty where `item_kind` is an item, which has its own. `blocked` is why it cannot be had now, or empty. `pays` is what a bounty is worth, or what the shopkeeper gives for the thing. `count` is how many of a material that is for. The first row after a draw at the red trader's is the piece drawn (`drawn:<gear id>`), only to be looked at. `gear` is a `LootGear`, on a row that is one piece, which leaves the stock once bought.
 
 **Example**
 

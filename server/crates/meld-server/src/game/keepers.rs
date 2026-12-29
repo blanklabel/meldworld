@@ -1,7 +1,7 @@
 //! The people who work a delve's shop floors, and what each of them sells (DG-142).
 
 use super::*;
-use meld_proto::keepers::{Keeper, ELITE_TROPHY};
+use meld_proto::keepers::{eye_of, whose_eye, Keeper};
 
 /// Insured gear a hero wears that has worn down, as of the last read of the Vault.
 #[derive(Clone, Debug)]
@@ -59,6 +59,9 @@ enum Ware {
     Mend { gear_id: String, points: i32 },
     Edge { hero: usize, atk: i32 },
     Bounty(Job),
+    Draw(usize),
+    SellPiece(String),
+    SellStock(String),
 }
 
 fn row(kind: impl Into<String>, verb: &str, price: i64) -> wr::ShopRow {
@@ -77,13 +80,22 @@ pub(super) fn is_in(d: &DungeonInstance, balance: &Balance, vendor: &str) -> boo
     }
 }
 
-fn carried(r: &meld_run::PlayerRun, kind: &str) -> i32 {
-    r.backpack.iter().filter(|s| s.item_kind == kind).map(|s| s.quantity).sum()
+/// What an elite of `kind` leaves (DG-144).
+pub(super) fn eye(kind: &str, quantity: i32) -> ItemStack {
+    ItemStack { item_id: new_id(), item_kind: eye_of(kind), quantity, insurance: None }
 }
 
-fn take(r: &mut meld_run::PlayerRun, kind: &str, mut n: i32) -> Vec<wr::BackpackChange> {
+fn is_eye(kind: &str) -> bool {
+    whose_eye(kind).is_some()
+}
+
+fn carried(r: &meld_run::PlayerRun, what: impl Fn(&str) -> bool) -> i32 {
+    r.backpack.iter().filter(|s| what(&s.item_kind)).map(|s| s.quantity).sum()
+}
+
+fn take(r: &mut meld_run::PlayerRun, what: impl Fn(&str) -> bool, mut n: i32) -> Vec<wr::BackpackChange> {
     let mut changes = Vec::new();
-    for s in r.backpack.iter_mut().filter(|s| s.item_kind == kind) {
+    for s in r.backpack.iter_mut().filter(|s| what(&s.item_kind)) {
         let from = s.quantity.min(n);
         if from > 0 {
             s.quantity -= from;
@@ -117,7 +129,7 @@ impl WorldActor {
         };
         let (keeper, floor) = (*keeper, p.floor);
         let mut wares = self.wares(pid, d, keeper, &vendor, floor);
-        let mut out = Vec::new();
+        let (mut out, mut drew) = (Vec::new(), None);
         if let Some(kind) = req.item_kind {
             let Some(i) = wares.iter().position(|(r, _)| r.item_kind == kind) else {
                 return vec![error(pid, ErrorCode::NotFound, "Not for sale here.", Some(seq))];
@@ -131,15 +143,21 @@ impl WorldActor {
                 return refuse(&row.blocked);
             }
             let (cost, trophies) = (row.price * i64::from(req.quantity), row.trophies);
+            if let Ware::Draw(n) = ware {
+                drew = self.draw_red(pid, d, &vendor, floor, *n);
+                if drew.is_none() {
+                    return refuse("Nothing here for you.");
+                }
+            }
             let Some(r) = self.run.run_mut(pid) else { return refuse("Not in a run.") };
             if r.chits < cost {
                 return refuse("Not enough chits.");
             }
-            if carried(r, ELITE_TROPHY) < trophies {
-                return refuse("Not enough elite trophies.");
+            if carried(r, is_eye) < trophies {
+                return refuse("Not enough eyes of elites.");
             }
             r.chits -= cost;
-            let mut bought = wr::BackpackUpdate { changes: take(r, ELITE_TROPHY, trophies), chits_delta: -cost, gear_added: Vec::new() };
+            let mut bought = wr::BackpackUpdate { changes: take(r, is_eye, trophies), chits_delta: -cost, gear_added: Vec::new() };
             let mut after = Vec::new();
             let (row, ware) = wares.swap_remove(i);
             match ware {
@@ -171,6 +189,23 @@ impl WorldActor {
                     edges[hero].atk += atk;
                     self.mark_sold(key, &vendor, pid, hero);
                 }
+                Ware::Draw(n) => {
+                    r.looted_gear.extend(drew.clone());
+                    bought.gear_added.extend(drew.clone());
+                    after.push(out_msg(pid, &wr::RunGear { gear: r.looted_gear.clone() }));
+                    self.mark_sold(key, &vendor, pid, n);
+                }
+                Ware::SellPiece(gear_id) => {
+                    r.looted_gear.retain(|g| g.gear_id != gear_id);
+                    r.chits += row.pays;
+                    bought.chits_delta = row.pays;
+                    after.push(out_msg(pid, &wr::RunGear { gear: r.looted_gear.clone() }));
+                }
+                Ware::SellStock(material) => {
+                    bought.changes = take(r, |k| k == material, row.count);
+                    r.chits += row.pays;
+                    bought.chits_delta = row.pays;
+                }
                 Ware::Bounty(job) => {
                     self.floor_jobs.insert(pid.to_string(), job);
                 }
@@ -180,8 +215,14 @@ impl WorldActor {
             wares = self.dungeons.get(&key).map(|d| self.wares(pid, d, keeper, &vendor, floor)).unwrap_or_default();
         }
         let (chits, trophies) =
-            self.run.runs.iter().find(|r| r.player_id == pid).map_or((0, 0), |r| (r.chits, carried(r, ELITE_TROPHY)));
-        let rows = wares.into_iter().map(|(r, _)| r).collect();
+            self.run.runs.iter().find(|r| r.player_id == pid).map_or((0, 0), |r| (r.chits, carried(r, is_eye)));
+        let drawn = drew.map(|g| {
+            let mut r = row(format!("drawn:{}", g.gear_id), "", 0);
+            r.gear = Some(Box::new(g));
+            r.blocked = "It is yours. Put it on from the menu.".into();
+            r
+        });
+        let rows = drawn.into_iter().chain(wares.into_iter().map(|(r, _)| r)).collect();
         out.push(out_msg(pid, &wr::ShopStock { entity_id: req.entity_id, keeper: keeper.wire().into(), rows, chits, trophies }));
         out
     }
@@ -237,18 +278,19 @@ impl WorldActor {
                     r.gear = Some(Box::new(loot_gear(g)));
                     (r, Ware::Piece(n))
                 })
+                .chain(self.for_the_shopkeeper(pid))
                 .collect()
             }
             Keeper::Trader => {
-                let gear = meld_world::traders_gear(b, above, d.chest_seed(vendor, pid), &keys);
-                let gear = gear.iter().enumerate().filter(|(n, _)| !d.is_sold(vendor, pid, *n));
-                gear.map(|(n, g)| {
-                    let mut r = row(format!("gear:{n}"), "Trade", 0);
-                    r.trophies = k.trophies_for(&g.rarity);
-                    r.gear = Some(Box::new(loot_gear(g)));
-                    (r, Ware::Piece(n))
-                })
-                .collect()
+                let n = (0..).find(|n| !d.is_sold(vendor, pid, *n)).unwrap_or(0);
+                let mut r = row("draw", "Draw", 0);
+                r.name = "A red piece".into();
+                r.icon = "red_draw".into();
+                r.about = "You see what it is once it is yours. It is always for one of your heroes, and it is gone \
+                           when you see the city, however you get there, or when whoever wears it falls."
+                    .into();
+                r.trophies = k.trader_eyes;
+                vec![(r, Ware::Draw(n))]
             }
             Keeper::Smith => {
                 let worn = self.worn_down.get(pid).map_or(&[][..], Vec::as_slice);
@@ -276,6 +318,37 @@ impl WorldActor {
             }
             Keeper::Bounties => self.jobs_on_offer(pid, d, floor).into_iter().map(|(r, job)| (r, Ware::Bounty(job))).collect(),
         }
+    }
+
+    /// What `pid` found that the shopkeeper would buy (DG-143), at the Broker's prices before
+    /// anybody haggles.
+    fn for_the_shopkeeper(&self, pid: &str) -> Vec<(wr::ShopRow, Ware)> {
+        let (sale, material) = (&self.balance.gear_sale, &self.balance.material);
+        let Some(run) = self.run.runs.iter().find(|r| r.player_id == pid) else { return Vec::new() };
+        let brought = self.brought.get(pid).map_or(&[][..], Vec::as_slice);
+        let gear = run.looted_gear.iter().filter(|g| g.equipped_hero_slot.is_none()).map(|g| {
+            let mut r = row(format!("sell:{}", g.gear_id), "Sell", 0);
+            let left = f64::from(g.max_durability) / f64::from(g.base_max_durability.max(1));
+            r.pays = sale.price(sale.worth(g.atk_bonus + g.def_bonus + g.spd_bonus, g.affixes.len()), left, material, 1);
+            r.gear = Some(Box::new(g.clone()));
+            (r, Ware::SellPiece(g.gear_id.clone()))
+        });
+        let stock = meld_proto::materials::MATERIALS.iter().filter_map(|m| {
+            let banked = brought.iter().filter(|(k, _)| k == m.key).map(|(_, n)| n).sum::<i32>();
+            let count = carried(run, |k| k == m.key) - banked;
+            let mut r = row(format!("sell:{}", m.key), "Sell", 0);
+            (r.name, r.icon, r.about) = (m.name.into(), m.key.into(), format!("{} Sells all {count}.", m.description));
+            (r.count, r.pays) = (count, material.sale_price(m.tier, m.class.wire(), 1) * i64::from(count));
+            (count > 0).then_some((r, Ware::SellStock(m.key.into())))
+        });
+        gear.chain(stock).collect()
+    }
+
+    fn draw_red(&self, pid: &str, d: &DungeonInstance, vendor: &str, floor: usize, n: usize) -> Option<LootGear> {
+        let deepest = d.def().grids[..floor].iter().rev().find_map(|g| g.levels).map_or(1, |[_, hi]| hi);
+        let keys = party_keys(&self.party_classes, pid);
+        let seed = d.chest_seed(vendor, &format!("{pid}:{n}"));
+        meld_world::traders_draw(&self.balance, d.distance_for_level(deepest), seed, &keys).as_ref().map(loot_gear)
     }
 
     /// What there is to be paid for on the floor under shop floor `shop`.
@@ -516,6 +589,7 @@ grid = """
         assert!(ask(&mut w, Keeper::Shopkeeper, Some(&want.item_kind), 1).is_none(), "no gear on credit");
         purse(&mut w, want.price * 2);
         let left = ask(&mut w, Keeper::Shopkeeper, Some(&want.item_kind), 1).unwrap().rows;
+        let left: Vec<_> = left.iter().filter(|r| r.verb == "Buy").collect();
         assert_eq!(left.len(), shelf.len() - 1, "it is off the shelf");
         assert!(ask(&mut w, Keeper::Shopkeeper, Some(&want.item_kind), 1).is_none(), "and cannot be bought twice");
         let r = w.run.run_mut("p1").unwrap();
@@ -524,19 +598,62 @@ grid = """
     }
 
     #[test]
-    fn the_red_trader_takes_elite_trophies_and_never_chits() {
+    fn the_red_trader_takes_the_eyes_of_any_elites_and_gives_a_red_piece_nobody_saw_coming() {
         let (mut w, _) = at(Keeper::Trader);
         purse(&mut w, 1_000_000);
-        let want = ask(&mut w, Keeper::Trader, None, 1).unwrap().rows[0].clone();
-        assert!(want.price == 0 && want.trophies > 0);
-        assert_eq!(want.gear.as_ref().unwrap().insurance, meld_proto::enums::Insurance::Ephemeral);
-        let trophies = |n: i32| ItemStack { item_id: new_id(), item_kind: ELITE_TROPHY.into(), quantity: n, insurance: None };
-        w.run.run_mut("p1").unwrap().backpack.push(trophies(want.trophies - 1));
-        assert!(ask(&mut w, Keeper::Trader, Some(&want.item_kind), 1).is_none(), "one short, however rich");
-        w.run.run_mut("p1").unwrap().backpack.push(trophies(3));
-        let after = ask(&mut w, Keeper::Trader, Some(&want.item_kind), 1).expect("traded");
-        assert_eq!((after.trophies, after.chits), (2, 1_000_000), "taken from more than one stack");
-        assert_eq!(w.run.run_mut("p1").unwrap().looted_gear.len(), 1);
+        let [draw] = &ask(&mut w, Keeper::Trader, None, 1).unwrap().rows[..] else { panic!("one thing to do here") };
+        assert!(draw.price == 0 && draw.trophies == w.balance.delve_keepers.trader_eyes && draw.gear.is_none());
+        let cost = draw.trophies;
+        let give = |w: &mut WorldActor, kind: &str, n: i32| w.run.run_mut("p1").unwrap().backpack.push(eye(kind, n));
+        give(&mut w, "bog_stinger", cost - 1);
+        assert!(ask(&mut w, Keeper::Trader, Some("draw"), 1).is_none(), "one short, however rich");
+        give(&mut w, "dune_wyrm", cost * 11);
+
+        let mut got = std::collections::HashSet::new();
+        for go in 1..=10 {
+            let after = ask(&mut w, Keeper::Trader, Some("draw"), 1).expect("a draw");
+            assert_eq!((after.trophies, after.chits), (cost - 1 + cost * (11 - go), 1_000_000));
+            let shown = after.rows[0].gear.as_ref().expect("shown what it was");
+            assert!(!after.rows[0].blocked.is_empty() && after.rows[1].item_kind == "draw");
+            assert_eq!(shown.insurance, meld_proto::enums::Insurance::Ephemeral);
+            let mine = &w.run.run_mut("p1").unwrap().looted_gear;
+            assert_eq!((mine.len() as i32, &mine.last().unwrap().gear_id), (go, &shown.gear_id));
+            got.insert(shown.name.clone());
+        }
+        assert!(got.len() > 5, "the same piece again and again: {got:?}");
+    }
+
+    #[test]
+    fn the_shopkeeper_buys_what_was_found_and_nothing_anybody_is_wearing() {
+        let (mut w, _) = at(Keeper::Shopkeeper);
+        let shelf = ask(&mut w, Keeper::Shopkeeper, None, 1).unwrap().rows;
+        assert!(shelf.iter().all(|r| r.verb == "Buy"), "nothing found, nothing to sell");
+        let spent = shelf[0].price;
+        purse(&mut w, spent);
+        ask(&mut w, Keeper::Shopkeeper, Some(&shelf[0].item_kind), 1).unwrap();
+        let herbs = |n| ItemStack { item_id: new_id(), item_kind: "bloom_herb".into(), quantity: n, insurance: None };
+        let r = w.run.run_mut("p1").unwrap();
+        r.backpack.extend([herbs(1), herbs(7), eye("dune_wyrm", 2)]);
+        r.looted_gear[0].equipped_hero_slot = Some(0);
+        w.brought.insert("p1".into(), vec![("bloom_herb".into(), 3)]);
+        let selling = |s: wr::ShopStock| s.rows.into_iter().filter(|r| r.verb == "Sell").collect::<Vec<_>>();
+        let worn = selling(ask(&mut w, Keeper::Shopkeeper, None, 1).unwrap());
+        let [stock] = &worn[..] else { panic!("only the herbs: {worn:?}") };
+        assert_eq!((stock.count, stock.name.as_str()), (5, "Bloom Herb"));
+
+        w.run.run_mut("p1").unwrap().looted_gear[0].equipped_hero_slot = None;
+        let both = selling(ask(&mut w, Keeper::Shopkeeper, None, 1).unwrap());
+        let piece = both.iter().find(|r| r.gear.is_some()).expect("the piece");
+        assert!(piece.pays > 0 && piece.pays * 2 < spent, "sold back for {} of {spent}", piece.pays);
+        for r in [stock, piece] {
+            let had = chits(&mut w);
+            ask(&mut w, Keeper::Shopkeeper, Some(&r.item_kind), 1).expect("sold");
+            assert_eq!(chits(&mut w), had + r.pays);
+            assert!(ask(&mut w, Keeper::Shopkeeper, Some(&r.item_kind), 1).is_none(), "sold twice");
+        }
+        let r = w.run.run_mut("p1").unwrap();
+        assert!(r.looted_gear.is_empty());
+        assert_eq!((carried(r, is_eye), carried(r, |k| k == "bloom_herb")), (2, 3), "what came from the Vault stays");
     }
 
     #[test]

@@ -224,8 +224,10 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
         }
         ServerMsg::DelveShop(s) => {
             let was = ears.counter.replace((s.entity_id.clone(), s.chits));
-            if was.is_some_and(|(id, chits)| id == s.entity_id && s.chits < chits) {
-                sfx.play(Cue::Buy);
+            match was.filter(|(id, _)| *id == s.entity_id).map(|(_, chits)| s.chits.cmp(&chits)) {
+                Some(std::cmp::Ordering::Less) => sfx.play(Cue::Buy),
+                Some(std::cmp::Ordering::Greater) => sfx.play(Cue::Coins),
+                _ => {}
             }
         }
         ServerMsg::InventoryData { chits, gear, .. } => {
