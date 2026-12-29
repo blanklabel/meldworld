@@ -11,8 +11,10 @@ use bevy::ui::Pressed;
 use super::*;
 
 use crate::goal_hud::{salves_held, who_drinks};
+use crate::overlays::{insurance_color, insurance_of};
 use crate::tutorial::COACHING_Z;
 use meld_client::net::HeroLine;
+use meld_proto::enums::Insurance;
 use meld_proto::realtime::world::{FloorGoal, StairAsk};
 
 /// Under the goal line, which stands at `goal_hud::GOAL_TOP`.
@@ -45,6 +47,8 @@ pub(crate) enum Lesson {
     /// The floor with an innkeeper, and what is sold there.
     Inn,
     Exit,
+    /// The three kinds of gear, and when each is lost.
+    Gear,
     Stair,
     Goal,
     /// The goal that asks for a level, which wants a way to go about it as well.
@@ -71,7 +75,7 @@ pub(crate) enum Lesson {
 }
 
 impl Lesson {
-    const ALL: [Lesson; 29] = [
+    const ALL: [Lesson; 30] = [
         Lesson::Heal,
         Lesson::Help,
         Lesson::Wound,
@@ -84,6 +88,7 @@ impl Lesson {
         Lesson::Gather,
         Lesson::Inn,
         Lesson::Exit,
+        Lesson::Gear,
         Lesson::Stair,
         Lesson::Goal,
         Lesson::GoalLevel,
@@ -118,6 +123,7 @@ impl Lesson {
             Lesson::Gather => "gather",
             Lesson::Inn => "inn",
             Lesson::Exit => "exit",
+            Lesson::Gear => "gear",
             Lesson::Stair => "stair",
             Lesson::Goal => "goal",
             Lesson::GoalLevel => "goal_level",
@@ -150,12 +156,24 @@ impl Lesson {
                 | Lesson::Trap
                 | Lesson::Inn
                 | Lesson::Exit
+                | Lesson::Gear
                 | Lesson::Stair
                 | Lesson::Goal
                 | Lesson::GoalLevel
         )
     }
+
+    fn read_secs(self) -> f32 {
+        if self == Lesson::Gear { 2.0 * READ_SECS } else { READ_SECS }
+    }
 }
+
+/// Each kind of gear by the chest it comes in, and when it is lost.
+const GEAR_KINDS: [(&str, Insurance, &str, &str); 3] = [
+    ("chest_normal", Insurance::Standard, "Normal", "Lost if the party falls while a hero wears it."),
+    ("chest_blue", Insurance::Insured, "Blue", "Once it's home, falling never takes it. It wears down each time its wearer falls, and the Forge can mend it."),
+    ("chest_red", Insurance::Ephemeral, "Red", "The strongest, but only for this trip. It burns up when you go home, or when its wearer falls. Wear it now!"),
+];
 
 #[derive(Resource, Default)]
 pub(crate) struct DelveCoach {
@@ -203,7 +221,7 @@ impl DelveCoach {
     fn next(&mut self, sight: &Sight, dt: f32) -> Option<Lesson> {
         if let Some(l) = self.showing.filter(|l| l.read_only() && sight.applies(*l)) {
             self.shown_for += dt;
-            if self.shown_for >= READ_SECS {
+            if self.shown_for >= l.read_secs() {
                 self.learn(l);
             }
         }
@@ -238,6 +256,8 @@ pub(crate) struct Sight {
     stair: bool,
     inn: bool,
     exit: bool,
+    /// A blue or a red piece has been found.
+    special_gear: bool,
     /// What the floor still wants before its way on opens.
     goal: Option<FloorGoal>,
 }
@@ -257,6 +277,7 @@ impl Sight {
             Lesson::Gather => self.node,
             Lesson::Inn => self.inn,
             Lesson::Exit => self.exit || self.inn,
+            Lesson::Gear => self.special_gear || self.inn,
             Lesson::Stair => self.stair,
             Lesson::Goal => self.goal.is_some(),
             Lesson::GoalLevel => self.goal.as_ref().is_some_and(|g| g.reach_level.is_some()),
@@ -325,6 +346,10 @@ impl Sight {
             Lesson::Exit => "There's a way home here. Look for them at inns; in the garden this is the only one. Step onto it to \
                              leave with everything you carry, or go on down for more. This is your \
                              chance: fall further down, and you lose what this run found."
+                .into(),
+            Lesson::Gear => "Gear comes in three kinds, and the color of a chest tells you which is inside. \
+                             Whatever the kind, what you find down here is lost if the party falls before \
+                             you get it home."
                 .into(),
             Lesson::Stair => "The stairs down. Each floor is harder than the last, so step on \
                               only when you are healed: there is no way back up. You will be asked first."
@@ -463,6 +488,7 @@ pub(crate) fn coach_the_delve(
             room_for_more: unlocks.party_slots < 4,
             goal: goal.filter(|g| !g.way_on_open).cloned(),
             inn: goal.is_some_and(|g| g.shop),
+            special_gear: found.gear.iter().any(|g| insurance_of(&g.insurance) != Insurance::Standard),
             ..default()
         };
         if dungeon.shop.is_some() {
@@ -515,9 +541,27 @@ pub(crate) fn say_the_lesson(
             },
         ))
         .with_children(|root| {
-            root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(540.0)))
-                .with_children(|p| crate::guide::speak(p, wa.as_deref(), line, 16.0));
+            root.spawn(glass::panel_capped(Val::Percent(70.0), Val::Px(540.0))).with_children(|p| {
+                crate::guide::speak(p, wa.as_deref(), line, 16.0);
+                if coach.showing == Some(Lesson::Gear) {
+                    gear_kinds(p, wa.as_deref());
+                }
+            });
         });
+}
+
+fn gear_kinds(p: &mut ChildSpawnerCommands, wa: Option<&world_render::WorldAssets>) {
+    for (chest, kind, name, fate) in GEAR_KINDS {
+        p.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, ..default() }).with_children(|row| {
+            crate::icons::spawn_icon(row, wa, chest, 48.0);
+            row.spawn(Node { flex_direction: FlexDirection::Column, flex_basis: Val::Px(0.0), flex_grow: 1.0, ..default() })
+                .with_children(|words| {
+                    let color = if kind == Insurance::Standard { glass::TITLE } else { insurance_color(kind) };
+                    words.spawn(glass::text(name, 16.0, color));
+                    words.spawn(glass::text(fate, 15.0, glass::TEXT));
+                });
+        });
+    }
 }
 
 /// The first fight of a coached delve plays the battle explainer.
@@ -925,7 +969,19 @@ mod tests {
         assert!(inn.say(Lesson::Inn).contains("innkeeper"));
         assert_eq!(coach.next(&inn, READ_SECS), Some(Lesson::Exit), "wherever on the floor the party stands");
         assert!(inn.say(Lesson::Exit).contains("the only one"));
+        assert_eq!(coach.next(&inn, READ_SECS), Some(Lesson::Gear), "whatever has been found so far");
+        assert_eq!(coach.next(&inn, READ_SECS), Some(Lesson::Gear), "it is the longest to read");
         assert_eq!(coach.next(&inn, READ_SECS), None);
+    }
+
+    #[test]
+    fn the_first_blue_or_red_piece_has_the_kinds_explained() {
+        let mut coach = DelveCoach::recalling(&["walk".into()]);
+        assert_eq!(coach.next(&Sight { special_gear: true, ..default() }, 0.1), Some(Lesson::Gear));
+        for (chest, kind, ..) in GEAR_KINDS {
+            assert!(include_str!("../assets/ui/items.txt").lines().any(|k| k == chest), "{chest}");
+            assert_eq!(chest.trim_start_matches("chest_"), ["normal", "blue", "", "red"][kind.chest_tier() as usize]);
+        }
     }
 
     #[test]
