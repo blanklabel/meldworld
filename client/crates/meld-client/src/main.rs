@@ -2957,10 +2957,18 @@ impl CityUi {
     }
 }
 
-/// Which way the counter is facing: `false` = what it sells, `true` = what it buys.
+/// Which way the counter is facing.
 /// UI state, so it lives apart from [`ShopData`], which holds only the server's answer.
 #[derive(Resource, Default)]
-pub(crate) struct ShopSelling(pub bool);
+pub(crate) struct ShopSelling(pub ShopSide);
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) enum ShopSide {
+    #[default]
+    Buy,
+    SellMaterials,
+    SellGear,
+}
 
 /// The recipe book and the Forge's own selection, for the Forge & Alembic (MS-1).
 #[derive(Resource, Default)]
@@ -2977,7 +2985,7 @@ pub(crate) struct CraftData {
     pub bench: usize,
     /// The last thing the workshop said — a made item, or why it refused.
     pub last: String,
-    /// Whether the counter is turned around to the REPAIR side.
+    /// Which side of the counter is turned to you.
     ///
     /// Repair had no screen of its own: the smith's bench held ONE piece at a time, cycled
     /// with left/right, and `[P]` mended whatever happened to be sitting on it. So the
@@ -2986,7 +2994,15 @@ pub(crate) struct CraftData {
     /// whole Vault one piece at a time, and the key was printed on the side you were
     /// already on. It is a side of the counter now, listing every piece that can take a
     /// repair with its durability, which is the same shape the Broker's Buy/Sell pair has.
-    pub repair_tab: bool,
+    pub side: ForgeSide,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) enum ForgeSide {
+    #[default]
+    Make,
+    Repair,
+    BreakDown,
 }
 
 /// The slots the Forge half cycles through, in loadout order.

@@ -761,6 +761,7 @@ mod tests {
             unique_key: String::new(),
             set_key: String::new(),
             reroll_cost: 0,
+            ..Default::default()
         }
     }
 

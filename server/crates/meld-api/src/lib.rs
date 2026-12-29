@@ -7,6 +7,7 @@
 //! against the same state.
 
 mod guilds;
+mod selling;
 pub mod tokens;
 
 use std::sync::Arc;
@@ -78,6 +79,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/crafting/forge", post(forge))
         .route("/v1/vault/gear/:gear_id/reroll", post(reroll))
         .route("/v1/vault/gear/:gear_id/repair", post(repair))
+        .route("/v1/vault/gear/:gear_id/sell", post(selling::sell))
+        .route("/v1/vault/gear/:gear_id/break-down", post(selling::break_down))
         .route("/v1/vendors/apothecary", get(vendor_stock))
         .route("/v1/vendors/apothecary/buy", post(vendor_buy))
         .route("/v1/vendors/requisition", get(requisition_stock))
@@ -2393,6 +2396,8 @@ fn gear_view(st: &ApiState, g: meld_db::GearRow) -> GearView {
         unique_key: g.unique_key,
         set_key: g.set_key,
         reroll_cost: st.balance.forge.reroll_materials(g.tier),
+        sale_chits: 0,
+        parts: None,
     }
 }
 
@@ -2405,7 +2410,8 @@ async fn vault_gear(State(st): State<ApiState>, headers: HeaderMap) -> Result<Re
     }
     match st.db.get_gear(player_id).await {
         Ok(rows) => {
-            let data = rows.into_iter().map(|g| gear_view(&st, g)).collect();
+            let level = skill_level(&st, player_id, "mercantile").await?;
+            let data = rows.into_iter().map(|g| selling::quoted(&st, g, level)).collect();
             Ok((StatusCode::OK, Json(GearListResponse { data })).into_response())
         }
         Err(e) => Err(ApiReject::internal(e)),

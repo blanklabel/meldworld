@@ -3390,6 +3390,93 @@ impl Db {
         }
     }
 
+    /// `false`, and nothing changes, when it is worn, gone, or no longer as it was priced.
+    pub async fn part_with_gear(
+        &self,
+        player_id: Uuid,
+        piece: &GearRow,
+        chits: i64,
+        parts: Option<(&str, i32)>,
+        skill: (&str, i64),
+    ) -> Result<bool, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let mut tx = pool.begin().await?;
+                let gone = sqlx::query(
+                    "DELETE FROM gear
+                     WHERE gear_id = $1 AND owner_player_id = $2 AND equipped_hero_slot IS NULL
+                       AND max_durability = $3 AND affixes = $4",
+                )
+                .bind(piece.gear_id)
+                .bind(player_id)
+                .bind(piece.max_durability)
+                .bind(&piece.affixes)
+                .execute(&mut *tx)
+                .await?;
+                if gone.rows_affected() == 0 {
+                    tx.rollback().await?;
+                    return Ok(false);
+                }
+                if chits > 0 {
+                    sqlx::query(
+                        "INSERT INTO vaults (player_id, chits) VALUES ($1, $2)
+                         ON CONFLICT (player_id) DO UPDATE SET chits = vaults.chits + $2",
+                    )
+                    .bind(player_id)
+                    .bind(chits)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                if let Some((kind, qty)) = parts {
+                    sqlx::query(
+                        "INSERT INTO vault_items (player_id, item_kind, quantity) VALUES ($1, $2, $3)
+                         ON CONFLICT (player_id, item_kind)
+                         DO UPDATE SET quantity = vault_items.quantity + $3",
+                    )
+                    .bind(player_id)
+                    .bind(kind)
+                    .bind(qty)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                if skill.1 > 0 {
+                    sqlx::query(
+                        "INSERT INTO meld_skills (player_id, skill_kind, xp) VALUES ($1, $3, $2)
+                         ON CONFLICT (player_id, skill_kind) DO UPDATE SET xp = meld_skills.xp + $2",
+                    )
+                    .bind(player_id)
+                    .bind(skill.1)
+                    .bind(skill.0)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                tx.commit().await?;
+                Ok(true)
+            }
+            Backend::Mem(m) => {
+                let mut m = m.lock().unwrap();
+                let there = m.gear.get(&piece.gear_id).is_some_and(|g| {
+                    g.owner_player_id == player_id
+                        && g.equipped_hero_slot.is_none()
+                        && g.max_durability == piece.max_durability
+                        && g.affixes == piece.affixes
+                });
+                if !there {
+                    return Ok(false);
+                }
+                m.gear.remove(&piece.gear_id);
+                *m.chits.entry(player_id).or_insert(0) += chits.max(0);
+                if let Some((kind, qty)) = parts {
+                    *m.vault_items.entry((player_id, kind.to_string())).or_insert(0) += qty;
+                }
+                if skill.1 > 0 {
+                    *m.skills.entry((player_id, skill.0.to_string())).or_insert(0) += skill.1;
+                }
+                Ok(true)
+            }
+        }
+    }
+
     /// Withdraw `qty` of `item_kind` from the Vault (storage chest) into the
     /// player's pending-backpack queue — staged to seed their *next* run's
     /// Backpack (`form_run` drains + clears it at dive time). Atomic: fails with
@@ -5266,6 +5353,41 @@ mod tests {
             Some(40)
         );
         assert_eq!(db.get_vault(p).await.unwrap(), (100, vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_piece_is_given_up_once_and_only_when_nobody_wears_it() {
+        let db = mem().await;
+        let [p, other] = [
+            db.register("strips", &made_up()).await.unwrap().player_id,
+            db.register("watches", &made_up()).await.unwrap().player_id,
+        ];
+        db.ensure_starter_gear(p, 1).await.unwrap();
+        let find = |id| {
+            let db = &db;
+            async move { db.get_gear_by_id(p, id).await.unwrap() }
+        };
+        let id = db.get_gear(p).await.unwrap()[0].gear_id;
+        let worn = find(id).await.unwrap();
+        let give = |who, piece: GearRow| {
+            let db = &db;
+            async move {
+                db.part_with_gear(who, &piece, 30, Some(("dune_ingot", 2)), ("forging", 8)).await.unwrap()
+            }
+        };
+        assert!(!give(p, worn.clone()).await, "sold off somebody's back");
+
+        db.set_equipped(p, id, None).await.unwrap();
+        let bare = find(id).await.unwrap();
+        assert!(!give(other, bare.clone()).await, "sold somebody else's");
+        let mended_since = GearRow { max_durability: bare.max_durability - 1, ..bare.clone() };
+        assert!(!give(p, mended_since).await, "sold at a price for another state");
+        assert_eq!(db.get_vault(p).await.unwrap(), (0, vec![]));
+
+        assert!(give(p, bare.clone()).await);
+        assert!(find(id).await.is_none());
+        assert!(!give(p, bare).await, "sold twice");
+        assert_eq!(db.get_vault(p).await.unwrap(), (30, vec![("dune_ingot".to_string(), 2)]));
     }
 
     #[tokio::test]

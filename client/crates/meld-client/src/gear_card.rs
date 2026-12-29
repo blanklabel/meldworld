@@ -266,6 +266,13 @@ fn wear_line(g: &GearLine) -> String {
     format!("Condition {} of {}", g.max_durability, g.base_max_durability)
 }
 
+/// Its numbers on one line, then the rest of what it does, for a counter's slip.
+pub(crate) fn in_words(g: &GearLine) -> Vec<String> {
+    let of = eq::class_from_key(&g.class_key);
+    let numbers: Vec<String> = stats(g, of).iter().filter(|s| s.1 != 0).map(|(stat, n, _)| format!("{stat} {n:+}")).collect();
+    std::iter::once(numbers.join(", ")).chain(also(g, of)).collect()
+}
+
 /// `g` in the hand: its picture, its numbers and what each is for, and the rest of what it does.
 pub(crate) fn card(
     col: &mut ChildSpawnerCommands,
@@ -286,7 +293,7 @@ pub(crate) fn card(
         Beside::Worn => "Wearing it".into(),
         Beside::Room => "There is room for it".into(),
         Beside::Nobody if g.class_key.is_empty() => "For anyone".into(),
-        Beside::Nobody => format!("For a {}", class_display(&g.class_key)),
+        Beside::Nobody => for_whom(&g.class_key),
     };
     col.spawn((glass::text(against, 14.0, glass::DIM), TextLayout::justify(Justify::Center)));
     let theirs = match beside {
@@ -406,6 +413,12 @@ pub(crate) fn in_hand(
 
 fn category_of(slot: &str) -> &'static str {
     crate::GEAR_CATEGORIES.into_iter().find(|c| *c == slot).unwrap_or("accessory")
+}
+
+pub(crate) fn for_whom(class_key: &str) -> String {
+    let class = class_display(class_key);
+    let an = if class.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+    format!("For {an} {class}")
 }
 
 #[cfg(test)]

@@ -117,6 +117,18 @@ pub struct GearView {
     /// it rides the row rather than being re-derived by every client.
     #[serde(default)]
     pub reroll_cost: i32,
+    /// `DG-139`: what the Broker pays for it today. `0` for the starting kit.
+    #[serde(default)]
+    pub sale_chits: i64,
+    /// What breaking it down leaves, if anything.
+    #[serde(default)]
+    pub parts: Option<GearParts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GearParts {
+    pub item_kind: String,
+    pub quantity: i32,
 }
 
 /// `GET /v1/vault/gear` response.

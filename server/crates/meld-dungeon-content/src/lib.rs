@@ -903,6 +903,11 @@ mod drawn_delve_tests {
                 assert!(!d.grids[f].goals.any());
                 gaps.insert(depths(&d).iter().filter(|x| **x < f).count());
             }
+            let after: Vec<usize> = shops.iter().map(|f| depths(&d).iter().filter(|x| *x < f).count()).collect();
+            assert!(
+                (1..=3).contains(&after[0]) && (4..=6).contains(&after[1]) && (7..=9).contains(&after[2]),
+                "seed {seed}: one shop in each third, not after floors {after:?}"
+            );
         }
         assert_eq!(gaps.len(), n - 1, "every gap between floors gets a shop in some run");
     }

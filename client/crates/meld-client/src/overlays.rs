@@ -1069,6 +1069,7 @@ mod equip_ux_tests {
             unique_key: String::new(),
             set_key: String::new(),
             reroll_cost: 3,
+            ..Default::default()
         }
     }
 
@@ -1269,6 +1270,7 @@ mod gear_delta_tests {
             unique_key: String::new(),
             set_key: String::new(),
             reroll_cost: 0,
+            ..Default::default()
         }
     }
 
