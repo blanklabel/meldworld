@@ -1621,7 +1621,7 @@ fn grown_to(battle: &BattleData, c: &CombatantView) -> Option<f32> {
     Some(grown_back(battle, c).map_or(1.0, |up| 0.4 + 0.6 * up))
 }
 
-/// Auto-battle's answer to spores: whoever can strike soonest wakes a friend who has them.
+/// Auto-battle's answer to spores: whoever's turn it is wakes a friend who has them.
 pub(crate) fn answer_spores(battle: &mut BattleData) {
     let spored = |c: &CombatantView| c.statuses.iter().any(|s| s == meld_proto::statuses::SPORED);
     let asleep: Vec<String> = battle.combatants.iter().filter(|c| c.is_player && c.hp > 0 && spored(c)).map(|c| c.id.clone()).collect();
@@ -1630,22 +1630,20 @@ pub(crate) fn answer_spores(battle: &mut BattleData) {
         if battle.queued.iter().any(|(h, o)| battle.alive(h) && aimed(o)) {
             continue;
         }
-        let soonest = battle
-            .your_ids
-            .iter()
+        let free = battle
+            .on_auto()
             .filter_map(|h| battle.view(h))
-            .filter(|c| c.hp > 0 && c.id != friend && !spored(c) && !c.statuses.iter().any(|s| s == "class:psyker"))
-            .max_by(|a, b| a.gauge.total_cmp(&b.gauge))
+            .find(|c| c.id != friend && !spored(c) && !c.statuses.iter().any(|s| s == "class:psyker"))
             .map(|c| c.id.clone());
-        if let Some(h) = soonest {
+        if let Some(h) = free {
             battle.queued.insert(h, Order { kind: QueuedKind::Attack, target: Some(friend) });
         }
     }
 }
 
-/// Auto-battle's answer to a lamp: the lit hero's next order is a guard.
+/// Auto-battle's answer to a lamp: the lit hero guards.
 pub(crate) fn answer_lamps(battle: &mut BattleData) {
-    let lit: Vec<String> = battle.your_ids.iter().filter(|h| battle.alive(h) && is_lit(battle, h)).cloned().collect();
+    let lit: Vec<String> = battle.on_auto().filter(|h| is_lit(battle, h)).cloned().collect();
     for h in lit {
         battle.queued.insert(h, Order { kind: QueuedKind::Defend, target: None });
     }
@@ -1665,7 +1663,7 @@ pub(crate) fn mind_manners(battle: &mut BattleData) {
     let waiting = foes.iter().any(|f| f.1);
     let guest = foes.iter().find(|f| f.2).map(|f| f.0.clone());
     let heroes: Vec<(String, bool, bool)> =
-        battle.your_ids.iter().filter(|h| battle.alive(h)).filter_map(|h| battle.view(h).map(|c| (h.clone(), wears(c, HELD), wears(c, SERVED)))).collect();
+        battle.on_auto().filter_map(|h| battle.view(h).map(|c| (h.clone(), wears(c, HELD), wears(c, SERVED)))).collect();
     for (h, held, served) in heroes {
         let guard = Order { kind: QueuedKind::Defend, target: None };
         let Some(order) = battle.queued.get(&h).cloned() else { continue };
@@ -1737,7 +1735,9 @@ mod garden_tests {
             your_ids: ["h1", "h2", "h3"].map(String::from).to_vec(),
             ..default()
         };
-        b.combatants[2].gauge = 0.8;
+        answer_spores(&mut b);
+        assert!(b.queued.is_empty(), "nobody's turn has come");
+        b.by_auto.insert("h3".into());
         answer_spores(&mut b);
         answer_spores(&mut b);
         let aimed: Vec<_> = b.queued.iter().map(|(h, o)| (h.as_str(), o.target.as_deref())).collect();
@@ -2039,6 +2039,7 @@ pub(crate) fn queue_order(
     }
     tutorial_run.lesson.ordered(kind);
     battle.queued.insert(hero.to_string(), Order { kind, target });
+    battle.by_auto.remove(hero);
     // No `.or_else(|| Some(hero))`: the hero that just ordered is exactly the one that no
     // longer has anything to do, and holding focus on it kept the panel up for a frame
     // showing a menu that could not be used.
@@ -2238,9 +2239,7 @@ fn is_rescue(kind: QueuedKind) -> bool {
     }
 }
 
-/// Auto-battle queues a hero's next order the moment it acts, so a fade that starts later has
-/// to change orders already given: one healer for each fading ally, any other heal for whoever
-/// is most hurt by now, and nobody swings at a creature that is fading while another stands.
+/// Auto-battle drops what it was doing for a fading ally: one healer for each of them.
 pub(crate) fn answer_fades(battle: &mut BattleData, pouch: impl Fn(usize) -> Vec<(String, i32)>) {
     let fading: Vec<String> = battle
         .combatants
@@ -2263,13 +2262,9 @@ pub(crate) fn answer_fades(battle: &mut BattleData, pouch: impl Fn(usize) -> Vec
             .your_ids
             .iter()
             .enumerate()
-            .filter(|(_, h)| battle.alive(h) && !taken.contains(h))
+            .filter(|(_, h)| battle.by_auto.contains(*h) && battle.alive(h) && !taken.contains(h))
             .filter_map(|(slot, h)| Some((h, rescue(battle, h, &ally, &pouch(slot))?)))
-            .max_by(|(a, _), (b, _)| {
-                let soon = |h: &str| battle.view(h).map_or((false, 0.0), |c| (!is_fading(c), c.gauge));
-                let (a, b) = (soon(a), soon(b));
-                a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
-            })
+            .min_by_key(|(h, _)| battle.view(h).is_some_and(is_fading))
             .map(|(h, kind)| (h.clone(), kind));
         if let Some((h, kind)) = nearest {
             let target = order_side(kind).map(|_| ally.clone());
@@ -2277,23 +2272,52 @@ pub(crate) fn answer_fades(battle: &mut BattleData, pouch: impl Fn(usize) -> Vec
             taken.push(h);
         }
     }
-    let wasted: Vec<(String, QueuedKind)> = battle
-        .queued
-        .iter()
-        .filter(|(h, _)| battle.your_ids.contains(h))
-        .filter(|(_, o)| {
-            let fading = o.target.as_deref().and_then(|t| battle.view(t)).is_some_and(is_fading);
-            match order_side(o.kind) {
-                Some(Side::Enemy) => fading,
-                Some(Side::Ally) => !fading,
-                None => false,
-            }
-        })
-        .map(|(h, o)| (h.clone(), o.kind))
-        .collect();
-    for (h, kind) in wasted {
-        let target = default_target(battle, kind);
-        battle.queued.insert(h, Order { kind, target });
+}
+
+/// The server refuses a hero with dread any order aimed at an enemy, and hands the turn back.
+fn too_afraid(battle: &BattleData, h: &str, order: &Order) -> bool {
+    use meld_proto::skills::{target_of, Target};
+    if !battle.view(h).is_some_and(|c| c.statuses.iter().any(|s| s == "dread")) {
+        return false;
+    }
+    match order.kind {
+        QueuedKind::Attack => !order.target.as_deref().and_then(|t| battle.view(t)).is_some_and(|c| c.is_player && c.hp > 0),
+        QueuedKind::Skill(k) | QueuedKind::Focus(_, k) => matches!(target_of(k), Target::Enemy | Target::AllEnemies),
+        QueuedKind::Hold => true,
+        QueuedKind::Defend | QueuedKind::Item(_) | QueuedKind::Flee => false,
+    }
+}
+
+/// Auto-battle's orders for every hero whose turn it is. Nobody is ordered before then: what
+/// the last turn did has not come back yet, so the choice would be about the turn before.
+pub(crate) fn give_auto_orders(
+    battle: &mut BattleData,
+    rehearsing: Option<bool>,
+    pouch: impl Fn(usize) -> Vec<(String, i32)>,
+) {
+    let turn: Vec<String> =
+        battle.your_ids.iter().filter(|h| battle.alive(h) && commandable(battle, h)).cloned().collect();
+    let BattleData { by_auto, queued, .. } = battle;
+    by_auto.retain(|h| queued.contains_key(h));
+    by_auto.extend(turn.iter().cloned());
+    for h in &turn {
+        let order = rehearsing.and_then(|right| crate::trial_feed::rehearsed(battle, h, right));
+        let order = order.unwrap_or_else(|| {
+            let kind = autoplay_kind(battle, h);
+            Order { kind, target: default_target(battle, kind) }
+        });
+        battle.queued.insert(h.clone(), order);
+    }
+    if rehearsing.is_none() {
+        answer_lamps(battle);
+        answer_spores(battle);
+        mind_manners(battle);
+        answer_fades(battle, pouch);
+    }
+    for h in turn {
+        if battle.queued.get(&h).is_some_and(|o| too_afraid(battle, &h, o)) {
+            battle.queued.insert(h, Order { kind: QueuedKind::Defend, target: None });
+        }
     }
 }
 
@@ -2533,6 +2557,7 @@ pub(crate) fn auto_fire_queued(net: NonSend<NetRes>, mut battle: ResMut<BattleDa
         battle.acting.insert(hero.clone());
         battle.ready.remove(&hero);
         battle.queued.remove(&hero);
+        battle.by_auto.remove(&hero);
     }
 }
 
@@ -2777,29 +2802,13 @@ pub(crate) fn menu_keyboard(
     let autoplay = autoplay.0 && !crate::flags::auto_battle_flag();
     if autoplay || (auto.0 && tutorial_run.battle_intro.is_none() && !tutorial_run.lesson.owed) {
         let rehearsing = crate::flags::trials_flag().filter(|_| autoplay);
-        let idle: Vec<String> = battle
-            .your_ids
-            .iter()
-            .filter(|h| battle.alive(h) && !battle.queued.contains_key(*h))
-            // An order given early would be for the moment before the trial opened.
-            .filter(|h| rehearsing.is_none() || battle.ready.contains(*h))
-            .cloned()
-            .collect();
-        for h in idle {
-            let order = rehearsing.and_then(|right| crate::trial_feed::rehearsed(&battle, &h, right));
-            let order = order.unwrap_or_else(|| {
-                let kind = autoplay_kind(&battle, &h);
-                Order { kind, target: default_target(&battle, kind) }
-            });
-            battle.queued.insert(h, order);
-        }
-        if rehearsing.is_none() {
-            answer_lamps(&mut battle);
-            answer_spores(&mut battle);
-            mind_manners(&mut battle);
-            answer_fades(&mut battle, |slot| held_potions(&backpack, slot));
+        if battle.your_ids.iter().any(|h| battle.alive(h) && commandable(&battle, h)) {
+            give_auto_orders(&mut battle, rehearsing, |slot| held_potions(&backpack, slot));
         }
         return;
+    }
+    if !battle.by_auto.is_empty() {
+        battle.take_back_auto_orders();
     }
 
     // TAB switches which un-ordered, living hero the panel commands (skipping any

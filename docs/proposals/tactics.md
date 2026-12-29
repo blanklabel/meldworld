@@ -1,12 +1,12 @@
 # Tactics: making auto-battle better and controllable
 
-A design, nothing built yet (spike, 2026-12-22). Claims about today's auto come from reading the code. Those about timing are marked **(reasoned)** and need a test before anyone relies on them.
+A design (spike, 2026-12-22). TX-1 is built: orders are chosen on the hero's own turn, a frightened hero guards, and switching off takes back what auto had ordered. The rest is not. Claims about today's auto come from reading the code. Those about timing are marked **(reasoned)** and need a test before anyone relies on them.
 
 The delve simulator comes with DG-11. `battle.rs` and `main.rs` below are in `client/crates/meld-client/src/`. `lib.rs` is `server/crates/meld-battle/src/lib.rs`.
 
 ## The short version
 
-- Auto plays badly for reasons that have nothing to do with a missing screen. It decides each order one turn too early, four of the ten classes only ever swing, and nobody drinks, raises, cures or guards. Fix those first.
+- Auto plays badly for reasons that have nothing to do with a missing screen. Four of the ten classes only ever swing, and nobody drinks, raises, cures or guards. Fix those first.
 - Then add two layers: a **party stance** changed with one key in a fight, and an optional **rule list per hero** ("when this, do that, to them"), first match wins. Good defaults mean nobody has to open the screen.
 - Decide orders on the client, with the rules engine as plain code in `meld-proto`, so the game, the simulator and the test bots all run the same thing. The server stays in charge and learns nothing new except how to store the rules.
 - Tactics never see a boss's special move. Finding out what a boss wants stays the player's job.
@@ -20,25 +20,22 @@ Auto is one on/off flag (`AutoBattle(bool)`, main.rs:2850). When on, the client 
 
 | Problem | Where |
 |---|---|
-| **Orders are chosen a whole gauge early.** Auto refills a hero's order as soon as the last one is sent, because it only checks "alive and nothing queued", not "it is this hero's turn". The effects of the last action have not come back yet, so every choice is about the turn before. **(reasoned)** | battle.rs:2126-2149; statuses arrive with the gauge update, netglue.rs ~728 |
 | Never drinks, raises the fallen, cures, guards or flees. | battle.rs:1688 |
 | Never uses a party skill, an all-enemy skill or a once-a-fight call, at any level. | the per-class functions below |
 | Hits the first living enemy in the list, not the most hurt or the marked one. | battle.rs:1665 |
 | Two healers both pick the same wounded ally. | battle.rs:1665 |
-| **A frightened hero gets stuck.** The engine refuses any order aimed at an enemy while a hero has dread, then hands the turn back. Auto sends the same attack again, and again, until the 15-second auto-guard. **(reasoned)** | lib.rs:2135-2162; `TurnReady`, netglue.rs:543 |
 | All or nothing. While auto is on, the keyboard branch returns early, so no hero can be ordered by key. | battle.rs:2149 |
-| Switching off does not clear orders already queued, so up to one more auto order per hero still goes out. | battle.rs:2814, 3933 |
 | Not remembered between sessions. | main.rs:404 |
 
 ### Per class
 
 | Class | What it does | What it wastes | Where |
 |---|---|---|---|
-| Explorer | Marks an unmarked target, else swings | Marks twice in a row (decided early). Never heals, distracts, shields, hastes, or calls Now | main.rs:2127 |
+| Explorer | Marks an unmarked target, else swings | Never heals, distracts, shields, hastes, or calls Now | main.rs:2127 |
 | Hunter | Below 40% health Second Wind; from level 20 only Frenzy and Attack | Never uses Snare, Crushing Blow (35), Apex Predator (50), Iron Lung or Pin the Prey. Skill keys and costs are written by hand | main.rs:2089, 2106 |
-| Psyker | Holds the attack Foci that beat the most packs in the simulator (AD-10), reinforces to two, then keeps aiming the best of them | Never raises a ward or an aspect. Decided early, it casts a Focus it already holds, and that turn does nothing | `psyker_autoplay_op` in main.rs; lib.rs:3824 |
+| Psyker | Holds the attack Foci that beat the most packs in the simulator (AD-10), reinforces to two, then keeps aiming the best of them | Never raises a ward or an aspect | `psyker_autoplay_op` in main.rs; lib.rs:3824 |
 | Resonant | Transfuse if anyone is under 70%, else swings | Pays its own health for every heal. Never Regen Boon, Ward, Mend All, Revitalize or Sanctuary | main.rs:2066 |
-| Shifter | Flicker if it has no evasion, else Backstab | Flickers twice (decided early). Still asks for Backstab after Assassinate replaces it at 50. Never Steal, Ransack or Grand Larceny | main.rs:2149 |
+| Shifter | Flicker if it has no evasion, else Backstab | Still asks for Backstab after Assassinate replaces it at 50. Never Steal, Ransack or Grand Larceny | main.rs:2149 |
 | Phoenix Guard | The newest single-target strike | From 10 to 49 that is Holy Censure every turn. Its gauge knock bounces while the target is guarded, and each one that lands arms a boss's rebuke (lib.rs:6284). From 50 it is Eradication, which is weak on a healthy target | main.rs:2158 |
 | Smithwright, Keeper, Iron Hull, Rift Knight | **Attack, always** | The whole kit. Worst for the Keeper, whose damage comes from Mind and not from its swing | battle.rs:1688, the `_ =>` arm |
 

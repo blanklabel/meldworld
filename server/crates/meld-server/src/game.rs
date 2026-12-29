@@ -12301,6 +12301,17 @@ impl WorldActor {
                 }
                 let (evout, eff) = self.emit_battle_events(&submit.battle_id, events);
                 out.extend(evout);
+                // A Psyker's free cast leaves the turn with it. The gauges go first, so the
+                // next order is chosen knowing about the Focus just raised.
+                let still_theirs = self
+                    .battle_by_id(&submit.battle_id)
+                    .filter(|slot| slot.battle.awaiting_turn(&actor_cid))
+                    .map(|slot| self.gauge_update_msgs(slot));
+                if let Some(gauges) = still_theirs {
+                    out.extend(gauges);
+                    let turn = meld_battle::Event::TurnReady { combatant_id: actor_cid.clone() };
+                    out.extend(self.emit_battle_events(&submit.battle_id, vec![turn]).0);
+                }
                 // The world can't apply Router-scoped effects (release-from-run
                 // touches sessions); hand them back to the Router to apply.
                 (out, eff)
@@ -19415,12 +19426,16 @@ mod watching_tests {
     }
 
     fn a_fight_and_a_bystander() -> WorldActor {
+        a_fight_for(CharacterClass::Explorer, 1)
+    }
+
+    fn a_fight_for(class: CharacterClass, level: i32) -> WorldActor {
         let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
         // The DB sink must outlive the world or every enqueue is a send error.
         std::mem::forget(rx);
         let p1 = w
             .run
-            .add_party(vec![("p1".into(), "p1".into(), CharacterClass::Explorer, "r1".into())]);
+            .add_party(vec![("p1".into(), "p1".into(), class, "r1".into())]);
         w.run
             .add_party(vec![("p2".into(), "p2".into(), CharacterClass::Explorer, "r2".into())]);
         w.arena.add_avatar("p1".into(), 5.0);
@@ -19431,6 +19446,7 @@ mod watching_tests {
                 a.position = at;
             }
         }
+        w.run.run_mut("p1").unwrap().hero_levels = vec![level];
         w.start_battle("p1", p1, 0);
         assert_eq!(w.battles.len(), 1, "the fixture did not start a fight");
         w
@@ -19550,6 +19566,36 @@ mod watching_tests {
              restores it to `ready` and the hero is locked out until the auto-act"
         );
         assert!(w.battles[0].battle.awaiting_turn(&cid), "the refusal ate the turn server-side");
+    }
+
+    /// The client holds a hero back until its gauge drops or `turn_ready` is said again, and a
+    /// free cast never drops the gauge.
+    #[test]
+    fn a_free_cast_hands_the_turn_back_with_the_new_focus_showing() {
+        let mut w = a_fight_for(CharacterClass::Psyker, 5);
+        let bid = w.battles[0].battle_id.clone();
+        let cid = w.battles[0].player_combatants["p1"][0].clone();
+        for _ in 0..500 {
+            w.battles[0].battle.tick();
+            if w.battles[0].battle.awaiting_turn(&cid) {
+                break;
+            }
+        }
+        let cast = |w: &mut WorldActor, id: &str, op: &str| {
+            let mut raw = env(wb::SubmitAction::TYPE);
+            raw.payload = serde_json::json!({
+                "battle_id": bid, "action_id": id, "actor_combatant_id": cid, "action": "skill", "skill_kind": op,
+            });
+            w.handle_submit("p1", raw).0
+        };
+        let out = cast(&mut w, "a1", "cast:gravity_well");
+        let turn = out.iter().position(|o| o.msg_type == wb::TurnReady::TYPE).expect("the turn was never handed back");
+        let gauges = out.iter().position(|o| o.msg_type == wb::GaugeUpdate::TYPE).expect("no fresh conditions");
+        assert!(gauges < turn, "asked before the Focus was shown");
+        assert!(sent(&out, "p1", wb::GaugeUpdate::TYPE).unwrap().to_string().contains("focus:gravity_well"));
+
+        let out = cast(&mut w, "a2", "reinforce:gravity_well");
+        assert!(sent(&out, "p1", wb::TurnReady::TYPE).is_none(), "a turn that was spent is not handed back");
     }
 
     /// You cannot watch and swing. Otherwise a player already fighting could open a
