@@ -1,8 +1,9 @@
 //! Tansy, who talks a new player through the first delve: the face its lessons are said with,
-//! and the ones that stop a fight until they are answered (`DG-104`, `DG-111`, `DG-120`, `DG-125`).
+//! and the ones that stop a fight until they are answered (`DG-104`, `DG-111`, `DG-120`, `DG-125`, `DG-129`).
 
 use crate::turn_preview::WindupView;
 use meld_proto::abilities::{Tell, Told};
+use meld_proto::enums::DamageType;
 use super::*;
 
 use crate::battle::{packs_round, results_showing};
@@ -54,6 +55,8 @@ pub(crate) enum Stop {
     Surrounded,
     /// The boss nobody beats: any order answers it.
     Unbeatable,
+    /// Somebody hit a creature with what it resists: any order answers it.
+    Resisted,
 }
 
 #[derive(Default)]
@@ -72,7 +75,7 @@ impl FightLesson {
         match self.stop {
             None => true,
             Some(Stop::Drink) => mends(kind),
-            Some(Stop::Windup(_) | Stop::Ambushed | Stop::Surprised | Stop::Surrounded | Stop::Unbeatable) => self.age >= LOOK_SECS,
+            Some(_) => self.age >= LOOK_SECS,
         }
     }
 
@@ -184,14 +187,45 @@ fn about_being_surrounded(battle: &BattleData) -> String {
 fn about_the_unbeatable(foe: &CombatantView) -> String {
     format!(
         "Oh no. That's the {}, and it's a crazy strong boss! Nobody has ever beaten it, and there's no \
-         running from it. It will knock you down, and soon. That's all right: this one time, everything \
-         you carry goes home with you. So hit it with the best you have!",
+         running from it. It will knock you down, and soon. That's all right: this time I'll pull you out, \
+         with everything you carry. So hit it with the best you have!",
         foe.name
     )
 }
 
 fn unbeatable(battle: &BattleData) -> Option<&CombatantView> {
     battle.combatants.iter().find(|c| c.statuses.iter().any(|s| s == meld_proto::statuses::UNBEATABLE))
+}
+
+/// What a hit of this kind is called when a creature shrugs it off.
+fn hits_of(kind: Option<DamageType>) -> &'static str {
+    match kind {
+        Some(DamageType::Slash) => "cuts",
+        Some(DamageType::Pierce) => "stabs",
+        Some(DamageType::Blunt) => "blunt blows",
+        Some(DamageType::Mind) => "blows to the mind",
+        Some(DamageType::Fire) => "fire",
+        Some(DamageType::Ice) => "ice",
+        Some(DamageType::Poison) => "poison",
+        Some(DamageType::Lightning) => "lightning",
+        _ => "hits like that",
+    }
+}
+
+/// The creature still standing that shrugged off our last such hit, and what it was hit with.
+fn shrugged_off(battle: &BattleData) -> Option<(&CombatantView, Option<DamageType>)> {
+    let (who, kind) = battle.shrugged_off.as_ref()?;
+    Some((battle.view(who).filter(|c| c.hp > 0 && !c.is_player)?, *kind))
+}
+
+fn about_the_resisted(battle: &BattleData) -> Option<String> {
+    let (foe, kind) = shrugged_off(battle)?;
+    let (name, hits) = (&foe.name, hits_of(kind));
+    Some(format!(
+        "The {name} resists {hits}. They hurt it less, and each one speeds it up: for a moment, its next turn \
+         comes sooner. A different weapon, or magic, may suit it better, and a hit it is weak to stops it in its \
+         tracks. If {hits} are all you have, keep going, but be ready for it."
+    ))
 }
 
 fn is_surrounded(battle: &BattleData) -> bool {
@@ -223,7 +257,8 @@ fn due(battle: &BattleData, bag: &RunBackpack, knows: impl Fn(Lesson) -> bool) -
     let drink = |h: &str| !knows(Lesson::Heal) && has_one(h) && badly_hurt(battle).is_some();
     let jump = the_jump(battle).filter(|s| !knows(s.lesson()));
     let round = Some(Stop::Surrounded).filter(|s| !knows(s.lesson()) && is_surrounded(battle));
-    let any = jump.or(round);
+    let shrug = Some(Stop::Resisted).filter(|s| !knows(s.lesson()) && shrugged_off(battle).is_some());
+    let any = jump.or(round).or(shrug);
     let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| any.is_some() || warn(h).is_some() || drink(h));
     let stop = battle.active.as_deref().and_then(|h| match warn(h) {
         Some(tell) => Some(Stop::Windup(tell)),
@@ -297,6 +332,7 @@ impl Stop {
             Stop::Surprised => Lesson::Surprise,
             Stop::Surrounded => Lesson::Surrounded,
             Stop::Unbeatable => Lesson::Unbeatable,
+            Stop::Resisted => Lesson::Resisted,
         }
     }
 }
@@ -350,6 +386,7 @@ pub(crate) fn fight_lesson_card(
         Stop::Surprised => Some(SURPRISED.into()),
         Stop::Surrounded => Some(about_being_surrounded(&battle)),
         Stop::Unbeatable => unbeatable(&battle).map(about_the_unbeatable),
+        Stop::Resisted => about_the_resisted(&battle),
     });
     let round = (run.lesson.stop == Some(Stop::Surrounded)).then(|| packs_round(&battle));
     if *shown == line && root_q.is_empty() == line.is_none() {
@@ -524,6 +561,25 @@ mod tests {
     }
 
     #[test]
+    fn a_resisted_hit_is_explained_once_and_after_the_mark_it_left_has_gone() {
+        let bag = RunBackpack::default();
+        let hit = |who: &str, kind| BattleData { shrugged_off: Some((who.into(), kind)), ..fight(100, &[], None) };
+        let cut = hit("m1", Some(DamageType::Slash));
+        assert_eq!(due(&cut, &bag, |_| false), (true, Some(Stop::Resisted)));
+        assert_eq!(due(&cut, &bag, |l| l == Lesson::Resisted), (false, None));
+        let said = about_the_resisted(&cut).unwrap();
+        assert!(said.contains("Thornback Boar resists cuts") && said.contains("speeds it up"), "{said}");
+        assert!(about_the_resisted(&hit("m1", None)).unwrap().contains("resists hits like that"));
+
+        let mut felled = hit("m1", Some(DamageType::Slash));
+        felled.combatants[2].hp = 0;
+        assert_eq!(due(&felled, &bag, |_| false), (false, None), "it is past hurrying");
+        assert_eq!(due(&hit("h2", None), &bag, |_| false), (false, None), "a hero of ours");
+        let jumped = BattleData { opening: "ambush".into(), ..cut };
+        assert_eq!(due(&jumped, &bag, |_| false).1, Some(Stop::Ambushed), "one thing at a time");
+    }
+
+    #[test]
     fn the_boss_nobody_beats_is_owned_up_to_before_anything_else() {
         let last = BattleData { opening: "ambush".into(), ..fight(20, &["boss:pyrewarden", meld_proto::statuses::UNBEATABLE], Some("h1")) };
         let bag = salves(0);
@@ -531,6 +587,6 @@ mod tests {
         assert_eq!(due(&last, &bag, |l| l == Lesson::Unbeatable), (false, None), "and the fight is not stopped again");
         assert_ne!(due(&fight(100, &["boss:pyrewarden"], None), &bag, |_| false).1, Some(Stop::Unbeatable));
         let said = about_the_unbeatable(unbeatable(&last).unwrap());
-        assert!(said.contains("crazy strong boss") && said.contains("goes home with you"), "{said}");
+        assert!(said.contains("crazy strong boss") && said.contains("pull you out"), "{said}");
     }
 }
