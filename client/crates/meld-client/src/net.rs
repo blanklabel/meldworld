@@ -143,6 +143,7 @@ pub enum ClientCmd {
     LessonLearned { lesson: &'static str },
     /// Wear a style on one part of the interface; answered with [`ServerMsg::Worn`].
     Wear { part: meld_proto::styles::Part, style: &'static str },
+    SetTactics(meld_proto::tactics::PartyTactics),
 }
 
 /// A render-ready combatant view for the battle screen.
@@ -880,6 +881,7 @@ pub enum ServerMsg {
     /// immediate `Connected` message, which fires before the load can land).
     OnboardingStatus { town_seen: bool, run_seen: bool, lessons: Vec<String> },
     Worn(meld_proto::styles::Wearing),
+    Tactics(meld_proto::tactics::PartyTactics),
     /// CL-1: what the account owns, plus anything just earned to announce.
     Unlocked {
         newly: Vec<UnlockLine>,
@@ -2882,6 +2884,9 @@ impl Inner {
             ClientCmd::Wear { part, style } => {
                 self.send_env(meld_proto::realtime::look::Wear::TYPE, json!({ "part": part, "style": style }))
             }
+            ClientCmd::SetTactics(tactics) => {
+                self.send_env(meld_proto::realtime::tactics::Set::TYPE, json!({ "tactics": tactics }))
+            }
             ClientCmd::Connect { .. } => {}
         }
     }
@@ -3741,6 +3746,11 @@ impl Inner {
             "look.worn" => {
                 if let Ok(w) = serde_json::from_value(raw.payload["wearing"].clone()) {
                     self.out.push_back(ServerMsg::Worn(w));
+                }
+            }
+            "tactics.kept" => {
+                if let Ok(t) = serde_json::from_value(raw.payload["tactics"].clone()) {
+                    self.out.push_back(ServerMsg::Tactics(t));
                 }
             }
             "onboarding.status" => {

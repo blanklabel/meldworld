@@ -18,6 +18,7 @@ use meld_client::hd2d::{self, CharSprite};
 use meld_client::net::{ClientCmd, CombatantView, HitEffect, Net};
 use meld_client::poses::Stance;
 
+use crate::tactics_panel::{AutoBattle, TacticsPanel};
 use crate::stature::{self, ArtSpan, Reach};
 use super::*;
 
@@ -2259,7 +2260,7 @@ fn field_of(battle: &BattleData) -> Field {
 /// yet, so the choice would be about the turn before.
 pub(crate) fn give_auto_orders(
     battle: &mut BattleData,
-    stance: tactics::Stance,
+    tactic: impl Fn(usize) -> tactics::Tactic,
     most: usize,
     rehearsing: Option<bool>,
     pouch: impl Fn(usize) -> Vec<(String, i32)>,
@@ -2270,7 +2271,7 @@ pub(crate) fn give_auto_orders(
     let turn: Vec<(usize, String)> = (0..all)
         .map(|n| (next + n) % all)
         .map(|slot| (slot, battle.your_ids[slot].clone()))
-        .filter(|(_, h)| battle.alive(h) && commandable(battle, h))
+        .filter(|(slot, h)| tactic(*slot).is_some() && battle.alive(h) && commandable(battle, h))
         .take(most)
         .collect();
     battle.auto_last = turn.last().map(|(slot, _)| *slot).or(battle.auto_last);
@@ -2281,6 +2282,7 @@ pub(crate) fn give_auto_orders(
     for (slot, h) in turn {
         let order = rehearsing.and_then(|right| crate::trial_feed::rehearsed(battle, &h, right));
         let order = order.unwrap_or_else(|| {
+            let stance = tactic(slot).unwrap_or_default();
             let habits = battle.view(&h).map(|v| tactics::habits(&hero_class(v), stance)).unwrap_or_default();
             let choice = field.order(&h, &pouch(slot), &cost, &habits);
             field.expect(&choice);
@@ -2310,8 +2312,13 @@ pub(crate) fn pick_active(battle: &BattleData) -> Option<String> {
     battle
         .your_ids
         .iter()
-        .find(|h| battle.alive(h) && commandable(battle, h))
+        .find(|h| asks(battle, h))
         .cloned()
+}
+
+/// A living hero who follows the player's orders and is waiting for one.
+pub(crate) fn asks(battle: &BattleData, hero: &str) -> bool {
+    battle.tactic(hero).is_none() && battle.alive(hero) && commandable(battle, hero)
 }
 
 /// Whether this hero can be given an order right now: the server's gauge says it owns a
@@ -2346,7 +2353,7 @@ pub(crate) fn next_commandable(battle: &BattleData) -> Option<String> {
     // switch that does nothing.
     (1..n)
         .map(|step| &ids[(start + step) % n])
-        .find(|h| battle.alive(h) && commandable(battle, h))
+        .find(|h| asks(battle, h))
         .cloned()
 }
 
@@ -2427,10 +2434,10 @@ fn command_for_order(
 /// whenever the active hero is gone or already has a queued order, so focus follows
 /// the ATB. Frozen while the Target picker is open (the pending actor owns the turn),
 /// but for who there is to pick.
-/// Whether auto-battle has the party now. Not past the first fight's explainer, or a lesson that
-/// is owed, which hold every order until they have been read.
-pub(crate) fn auto_drives(auto: &AutoBattle, run: &TutorialRun) -> bool {
-    auto.on && run.battle_intro.is_none() && !run.lesson.owed
+/// The tactics the party fights by now. Everybody waits for the player while the first fight's
+/// explainer is up or a lesson is owed, which hold every order until they have been read.
+pub(crate) fn in_force(auto: &AutoBattle, run: &TutorialRun) -> tactics::PartyTactics {
+    if run.battle_intro.is_none() && !run.lesson.owed { auto.party } else { Default::default() }
 }
 
 pub(crate) fn validate_active(
@@ -2439,15 +2446,12 @@ pub(crate) fn validate_active(
     mut battle: ResMut<BattleData>,
     mut menu: ResMut<BattleMenu>,
 ) {
-    if auto_drives(&auto, &run) {
-        if battle.active.is_some() {
-            battle.active = None;
-            reset_menu(&mut menu);
-        }
-        return;
+    let now = in_force(&auto, &run);
+    if battle.tactics != now {
+        battle.tactics = now;
     }
     if menu.level == MenuLevel::Target {
-        let aiming = menu.pending.clone().filter(|(hero, _)| battle.alive(hero));
+        let aiming = menu.pending.clone().filter(|(hero, _)| battle.alive(hero) && battle.tactic(hero).is_none());
         // Whoever joined or fell while the player was choosing changes who can be chosen.
         let rows = aiming
             .and_then(|(hero, kind)| Some(aimable(&battle, &hero, kind, order_side(kind)?)))
@@ -2466,11 +2470,12 @@ pub(crate) fn validate_active(
     }
     let prev = battle.active.clone();
     let needs_repick = match &battle.active {
-        Some(a) => !(battle.your_ids.contains(a) && battle.alive(a) && commandable(&battle, a)),
+        Some(a) => !(battle.your_ids.contains(a) && asks(&battle, a)),
         None => true,
     };
-    if needs_repick {
-        battle.active = pick_active(&battle);
+    let next = if needs_repick { pick_active(&battle) } else { prev.clone() };
+    if next != prev {
+        battle.active = next;
     }
     // If focus jumped to a different hero (or vanished), drop any half-open sub-page
     // so the panel shows the new hero's root instead of a stale one.
@@ -2751,7 +2756,7 @@ pub(crate) fn results_showing(report: &LootReport, lu: &LevelUpQueue) -> bool {
 pub(crate) fn menu_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     autoplay: Res<Autoplay>,
-    auto: Res<AutoBattle>,
+    (mut auto, panel): (ResMut<AutoBattle>, Res<TacticsPanel>),
     backpack: Res<RunBackpack>,
     report: Res<LootReport>,
     levelup: Res<LevelUpQueue>,
@@ -2772,24 +2777,40 @@ pub(crate) fn menu_keyboard(
     // The command menu keys off the *active hero's* class — a mixed party is
     // commanded hero by hero.
     let class = battle.active_class();
-    // AUTO-BATTLE: available to every party from the first fight (see [`AutoBattle`]).
-    // It gives one order at a time with a beat between, so that it is no quicker than a person
+    // AUTO-BATTLE: every hero with a tactic of their own fights by it (TX-4). It gives one order at a time with a beat between, so that it is no quicker than a person
     // (TX-3). `MELD_AUTOPLAY` plays the same way with no beat.
     let autoplay = autoplay.0 && !crate::flags::auto_battle_flag();
-    if autoplay || auto_drives(&auto, &tutorial_run) {
+    let tactics = battle.tactics;
+    let tactic = |slot: usize| tactics.of(slot).or(autoplay.then_some(tactics::Stance::Steady));
+    let waiting = battle.your_ids.iter().enumerate().any(|(slot, h)| tactic(slot).is_some() && battle.alive(h) && commandable(&battle, h));
+    if waiting {
         let rehearsing = crate::flags::trials_flag().filter(|_| autoplay);
         let now = time.elapsed();
-        let due = autoplay || now >= battle.auto_from;
-        if due && battle.your_ids.iter().any(|h| battle.alive(h) && commandable(&battle, h)) {
+        if autoplay || now >= battle.auto_from {
             battle.auto_from = now + std::time::Duration::from_millis(tactics::BEAT_MS);
             let most = if autoplay { usize::MAX } else { 1 };
             let cost = |key: &str| roster.adrenaline_cost(key).unwrap_or(0);
-            give_auto_orders(&mut battle, auto.stance, most, rehearsing, |slot| held_potions(&backpack, slot), cost);
+            give_auto_orders(&mut battle, tactic, most, rehearsing, |slot| held_potions(&backpack, slot), cost);
         }
+    }
+    if autoplay {
         return;
     }
-    if !battle.by_auto.is_empty() {
+    if battle.by_auto.iter().any(|h| battle.tactic(h).is_none()) {
         battle.take_back_auto_orders();
+    }
+    if panel.open {
+        return;
+    }
+
+    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
+    // A list on screen has the numbers first.
+    if battle.active.is_none() || (menu.level == MenuLevel::Root && class != "psyker") {
+        let theirs = (0..battle.your_ids.len().min(4)).find(|i| keys.just_pressed(digits[*i]) && battle.tactics.of(*i).is_some());
+        if let Some(slot) = theirs {
+            auto.party.set(Some(slot), None);
+            return;
+        }
     }
 
     // TAB switches which un-ordered, living hero the panel commands (skipping any
@@ -2817,8 +2838,6 @@ pub(crate) fn menu_keyboard(
         return;
     }
 
-    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
-
     // Root of a MARTIAL hero: the five verbs arced around that hero's own body
     // (`battle_radial`). ←/→ run the cursor ALONG the arc and Enter picks it; the letters
     // still fire a verb outright. (Indices match `menu_entries`' Root order: 0 Attack,
@@ -2828,7 +2847,7 @@ pub(crate) fn menu_keyboard(
         for (i, key) in digits.iter().enumerate() {
             if i < battle.your_ids.len() && keys.just_pressed(*key) {
                 let h = battle.your_ids[i].clone();
-                if battle.alive(&h) && commandable(&battle, &h) {
+                if asks(&battle, &h) {
                     battle.active = Some(h);
                     reset_menu(&mut menu);
                 }
@@ -2960,7 +2979,7 @@ pub(crate) fn party_select_click(
         pick = Some(cell.id.clone());
     }
     if let Some(id) = pick {
-        if battle.your_ids.contains(&id) && battle.alive(&id) && commandable(&battle, &id) {
+        if battle.your_ids.contains(&id) && asks(&battle, &id) {
             battle.active = Some(id);
             reset_menu(&mut menu);
         }
@@ -2977,7 +2996,6 @@ pub(crate) fn party_select_click(
 pub(crate) fn rebuild_command_menu(
     mut commands: Commands,
     battle: Res<BattleData>,
-    auto: Res<AutoBattle>,
     backpack: Res<RunBackpack>,
     report: Res<LootReport>,
     levelup: Res<LevelUpQueue>,
@@ -3001,12 +3019,9 @@ pub(crate) fn rebuild_command_menu(
         && menu.level != MenuLevel::Target;
     let level = menu.level;
     let active_id = battle.active.clone().unwrap_or_default();
-    // Include the dynamic row count so re-opening a Target page (same level) rebuilds,
-    // and the auto-battle state so the tap toggle's label refreshes when it flips.
     let sig = format!(
-        "{show}|{active_id}|{level:?}|{}|{}|{:?}|{:?}",
+        "{show}|{active_id}|{level:?}|{}|{:?}|{:?}",
         menu.rows.len(),
-        auto.on,
         tutorial_run.step,
         tutorial_run.battle_intro
     );
@@ -3351,7 +3366,8 @@ fn battle_intro_text(step: BattleIntroStep) -> &'static str {
              Enter strikes, Esc backs out."
         }
         BattleIntroStep::Auto => {
-            "Press T for auto-battle: your heroes fight on their own until you press T again."
+            "Press T for auto-battle: your heroes fight on their own until you press T again. Press G \
+             to choose how each of them fights."
         }
     }
 }
@@ -3463,19 +3479,6 @@ pub(crate) fn battle_intro_keyboard(
         battle_intro_advance(&mut tutorial_run);
     } else if keys.just_pressed(KeyCode::Escape) {
         tutorial_run.battle_intro = None;
-    }
-}
-
-/// Toggle auto-battle from its tap button (the keyboard [T] path is
-/// `auto_battle_toggle`). Marks the command menu dirty so the label rebuilds.
-pub(crate) fn auto_battle_click(
-    q: Query<(), (With<AutoBattleButton>, Added<Pressed>)>,
-    mut auto: ResMut<AutoBattle>,
-    mut menu: ResMut<BattleMenu>,
-) {
-    if !q.is_empty() {
-        auto.on = !auto.on;
-        menu.dirty = true;
     }
 }
 
@@ -4107,30 +4110,6 @@ pub(crate) fn advance_atb_flash(
     }
 }
 
-/// Toggle auto-battle with T on the battle screen. **Every party has it, from the first
-/// fight** — see [`AutoBattle`] for why the Phoenix Guard gate this used to carry was
-/// wrong.
-pub(crate) fn auto_battle_toggle(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut auto: ResMut<AutoBattle>,
-) {
-    if keys.just_pressed(KeyCode::KeyT) {
-        auto.on = !auto.on;
-    }
-}
-
-/// [G], or a click on it, plays the party the next way round. Only while auto-battle is on: it
-/// changes nothing about an order given by hand.
-pub(crate) fn next_stance(
-    keys: Res<ButtonInput<KeyCode>>,
-    clicked: Query<(), (With<StanceButton>, Added<Pressed>)>,
-    mut auto: ResMut<AutoBattle>,
-) {
-    if auto.on && (keys.just_pressed(KeyCode::KeyG) || !clicked.is_empty()) {
-        auto.stance = auto.stance.next();
-    }
-}
-
 /// Age floating hit numbers; drop the expired. Frozen in the static mockup so
 /// the seeded feedback stays on screen.
 pub(crate) fn advance_hit_fx(time: Res<Time>, feel: Res<BattleFeel>, run: Res<TutorialRun>, mut hitfx: ResMut<HitFx>) {
@@ -4179,7 +4158,6 @@ pub(crate) fn render_hit_fx(
     hitfx: Res<HitFx>,
     battle: Res<BattleData>,
     feel: Res<BattleFeel>,
-    auto: Res<AutoBattle>,
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     actors: Query<(&BattleActor, &GlobalTransform, Option<&Reach>)>,
@@ -4195,7 +4173,6 @@ pub(crate) fn render_hit_fx(
         || hitfx.is_changed()
         || battle.is_changed()
         || feel.is_changed()
-        || auto.is_changed()
         || !cam_moved.is_empty())
     {
         return;
@@ -4343,7 +4320,7 @@ pub(crate) fn render_hit_fx(
             // ⚠️ **AUTO-BATTLE IS ONE CONTROL, IN ONE PLACE.** A passive top-right readout
             // lived here for as long as the toggle was buried in a panel that came and went
             // with a hero's turn — it was the only way to make the feature discoverable. The
-            // toggle is its own corner chip now (`battle_radial::rebuild_auto_chip`), up the
+            // toggle is its own corner chip now (`tactics_panel::draw_in_the_fight`), up the
             // whole fight, so this second copy was the same state stated twice in two corners,
             // which is how they end up disagreeing.
         });

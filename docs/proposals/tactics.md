@@ -1,13 +1,13 @@
 # Tactics: making auto-battle better and controllable
 
-A design (spike, 2026-12-22). TX-1 is built: orders are chosen on the hero's own turn, a frightened hero guards, and switching off takes back what auto had ordered. TX-2 is built: `meld_proto::tactics` holds one engine and each class's habits, and the client runs it. TX-3 and TX-5 are built: auto gives one order every 0.7 seconds (`tactics::BEAT_MS`), the party has four stances, and the simulator plays with both (`Player::auto` in delve_sim.rs). The screen and saving are not. Claims about today's auto come from reading the code. Those about timing are marked **(reasoned)** and need a test before anyone relies on them.
+A design (spike, 2026-12-22). TX-1 is built: orders are chosen on the hero's own turn, a frightened hero guards, and switching off takes back what auto had ordered. TX-2 is built: `meld_proto::tactics` holds one engine and each class's habits, and the client runs it. TX-3 and TX-5 are built: auto gives one order every 0.7 seconds (`tactics::BEAT_MS`), there are four stances, and the simulator plays with both (`Player::auto` in delve_sim.rs). TX-4 is built the way Dragon Quest does it (Don, 2026-12-29): every hero has a tactic of their own, one of the stances or "Follow orders", and they are saved with the account. The rule lists and their screen are not. Claims about today's auto come from reading the code. Those about timing are marked **(reasoned)** and need a test before anyone relies on them.
 
 The delve simulator comes with DG-11. `battle.rs` and `main.rs` below are in `client/crates/meld-client/src/`. `lib.rs` is `server/crates/meld-battle/src/lib.rs`.
 
 ## The short version
 
 - Auto played badly for reasons that had nothing to do with a missing screen. Those came first and are fixed.
-- Then add two layers: a **party stance** changed with one key in a fight, and an optional **rule list per hero** ("when this, do that, to them"), first match wins. Good defaults mean nobody has to open the screen.
+- Then add two layers: a **stance** for each hero, changed in a fight or from the menu, and an optional **rule list per hero** ("when this, do that, to them"), first match wins. Good defaults mean nobody has to open the screen.
 - Decide orders on the client, with the rules engine as plain code in `meld-proto`, so the game, the simulator and the test bots all run the same thing. The server stays in charge and learns nothing new except how to store the rules.
 - Tactics never see a boss's special move. Finding out what a boss wants stays the player's job.
 - Auto waits a short beat between orders, so an attentive player stays ahead.
@@ -42,7 +42,7 @@ The common lesson: the presets are what most people use, and the list is for the
 
 ### 1. The model: a stance and a rule list
 
-**Stance** is for the whole party, one press, four choices:
+**Stance** is how a hero plays when auto-battle gives its orders. Each hero has their own, and the ones Dragon Quest uses are the pattern:
 
 | Stance | Heals below | Potions | Once-a-fight calls | Shielding |
 |---|---|---|---|---|
@@ -128,12 +128,14 @@ The disconnect row decides it. The spec says a leaver's heroes only guard, or th
 
 ### 3. Manual and auto together
 
-- Auto becomes per hero. **[T]** still switches the whole party.
-- **Take one turn:** with auto on, press the hero's number, or click them. That hero waits, the wheel opens, you give one order, and they go back to auto. Everyone else carries on.
-- **Keep one hero:** press the same number again. They stay manual until you press it once more. This is how someone plays their favourite and lets the rest run.
-- If you take a hero and give no order, the 15-second auto-guard applies as it does now.
-- Taking a hero, or switching auto off, throws away their unsent auto order.
-- A small mark in the hero's ring shows auto or manual. No words.
+Built, in `tactics_panel.rs`. It follows Dragon Quest's tactics:
+
+- **Every hero has one tactic:** Follow orders (the player chooses each move, and what a new account starts with), Steady, All out, Careful or Save strength.
+- **[G]** in a fight opens a table of heroes and tactics, with a row for everyone. The menu's **Tactics** page is the same table. The fight does not wait for it.
+- **[T]** puts everybody on Follow orders, and pressed again gives each hero back the tactic they had.
+- A hero's **number** takes that hero back in the middle of a fight. The others fight on.
+- Taking a hero back throws away their unsent auto order.
+- A hero on Follow orders who is given none guards after 15 seconds, as before.
 - A boss's special move changes none of this (DG-49).
 
 ### 4. Bosses' special moves
@@ -165,7 +167,7 @@ If the second fails, make the beat longer before making auto stupider. A hero do
 
 ### 6. The screen
 
-**In the dungeon:** a "Tactics" row in the main menu. **In town:** a Tactics chip in the Drill Yard. One drawing function serves both. In a fight there is no screen: only the stance, on the corner chip beside auto, changed with **[G]** (free in battle today).
+**In the dungeon:** a "Tactics" row in the main menu. **In town:** a Tactics chip in the Drill Yard. One drawing function serves both. In a fight there is only the tactics table (section 3).
 
 Three columns, using `glass::columns_fixed` so nothing jumps while the cursor moves:
 
@@ -193,7 +195,8 @@ Three columns, using `glass::columns_fixed` so nothing jumps while the cursor mo
 ### 7. Saving
 
 - **Per account**, by hero slot and class. Change slot 2 from Hunter to Keeper and back, and the Hunter's lines are still there.
-- Stored as small JSON with word keys, one row per slot and class, plus the stance. The server checks size and shape and never runs it.
+- Built for the tactics: `players.tactics`, one word per hero slot, sent on `tactics.kept` and saved on `tactics.set`. An unknown word is a hero on Follow orders. The rest of this section is for the rule lists.
+- Stored as small JSON with word keys, one row per slot and class. The server checks size and shape and never runs it.
 - **An unknown word is skipped, kept and shown dim**, never an error. A later version may rename a skill, and nobody should lose their list for it.
 - **With saved parties:** saving a party also stores its stance and lines; loading puts them back. `party_loadouts` gained its gear column this way (meld-db/src/lib.rs:396). Renaming must not take a fresh snapshot, the trap that endpoint already avoids.
 - **Sharing:** not in the first release. Word keys make a paste-in code easy later.
