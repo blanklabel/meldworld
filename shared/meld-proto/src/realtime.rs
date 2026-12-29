@@ -500,6 +500,9 @@ pub mod world {
         /// That boss cannot be beaten: whoever goes down loses there, and keeps their haul.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub last_stand: bool,
+        /// The floor the player stands on has a way home, and none below it has.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub last_way_home: bool,
     }
     impl Message for StairAsk {
         const TYPE: &'static str = "world.stair_ask";
@@ -2559,7 +2562,7 @@ pub mod onboarding {
     /// Everything the first delve explains once per account, by key. The server keeps no
     /// other, so a client cannot fill an account with words of its own.
     pub const LESSONS: &[&str] = &[
-        "heal", "help", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "exit",
+        "heal", "help", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "inn", "exit",
         "stair", "goal", "goal_level", "walk", "fight", "homecoming", "defeat", "last_stand", "jaws",
         "plates", "eye", "swell", "ambush", "surprise", "surrounded", "unbeatable",
         "resisted",

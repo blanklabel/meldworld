@@ -42,6 +42,8 @@ pub(crate) enum Lesson {
     Equip,
     Chest,
     Gather,
+    /// The floor with an innkeeper, and what is sold there.
+    Inn,
     Exit,
     Stair,
     Goal,
@@ -69,7 +71,7 @@ pub(crate) enum Lesson {
 }
 
 impl Lesson {
-    const ALL: [Lesson; 28] = [
+    const ALL: [Lesson; 29] = [
         Lesson::Heal,
         Lesson::Help,
         Lesson::Wound,
@@ -80,6 +82,7 @@ impl Lesson {
         Lesson::Equip,
         Lesson::Chest,
         Lesson::Gather,
+        Lesson::Inn,
         Lesson::Exit,
         Lesson::Stair,
         Lesson::Goal,
@@ -113,6 +116,7 @@ impl Lesson {
             Lesson::Equip => "equip",
             Lesson::Chest => "chest",
             Lesson::Gather => "gather",
+            Lesson::Inn => "inn",
             Lesson::Exit => "exit",
             Lesson::Stair => "stair",
             Lesson::Goal => "goal",
@@ -144,6 +148,7 @@ impl Lesson {
                 | Lesson::Creature
                 | Lesson::Room
                 | Lesson::Trap
+                | Lesson::Inn
                 | Lesson::Exit
                 | Lesson::Stair
                 | Lesson::Goal
@@ -231,6 +236,7 @@ pub(crate) struct Sight {
     room: Option<&'static meld_proto::rooms::RoomDef>,
     trap: bool,
     stair: bool,
+    inn: bool,
     exit: bool,
     /// What the floor still wants before its way on opens.
     goal: Option<FloorGoal>,
@@ -249,7 +255,8 @@ impl Sight {
             Lesson::Equip => self.upgrade.is_some(),
             Lesson::Chest => self.chest,
             Lesson::Gather => self.node,
-            Lesson::Exit => self.exit,
+            Lesson::Inn => self.inn,
+            Lesson::Exit => self.exit || self.inn,
             Lesson::Stair => self.stair,
             Lesson::Goal => self.goal.is_some(),
             Lesson::GoalLevel => self.goal.as_ref().is_some_and(|g| g.reach_level.is_some()),
@@ -311,8 +318,13 @@ impl Sight {
             Lesson::Wound => "This boss's bite keeps bleeding until ANOTHER hero heals it. Keep \
                               somebody who can mend on their feet."
                 .into(),
-            Lesson::Exit => "A way home. Step onto it to leave with everything you carry. If you \
-                             fall down here instead, you lose what this run found."
+            Lesson::Inn => "An inn! Nothing fights in here, so catch your breath. Stand next to the \
+                            innkeeper and press [E]. For the chits you found down here you can rest, \
+                            which heals everybody and raises the fallen, and buy salves and sometimes gear."
+                .into(),
+            Lesson::Exit => "There's a way home here, and in the garden it's the only one. Step onto it to \
+                             leave with everything you carry, or go on down for more. This is your \
+                             chance: fall further down, and you lose what this run found."
                 .into(),
             Lesson::Stair => "The stairs down. Each floor is harder than the last, so step on \
                               only when you are healed: there is no way back up. You will be asked first."
@@ -450,8 +462,12 @@ pub(crate) fn coach_the_delve(
             wasting: dungeon.floor + 1 == meld_proto::delves::FIRST_WASTING_FLOOR,
             room_for_more: unlocks.party_slots < 4,
             goal: goal.filter(|g| !g.way_on_open).cloned(),
+            inn: goal.is_some_and(|g| g.shop),
             ..default()
         };
+        if dungeon.shop.is_some() {
+            coach.learn(Lesson::Inn);
+        }
         look_around(&world, me, &mut sight);
         // A run starts on a way out: how to walk comes before how to leave.
         sight.exit &= coach.learned.contains(&Lesson::Walk);
@@ -665,7 +681,7 @@ const I_PULLED_YOU_OUT: &str = "Don't feel bad: nobody beats that one. This time
                                 everything you were carrying. Normally there's nobody to do that. Fall anywhere else \
                                 and all you found on the way down is gone: supplies, chits and gear, even what you had \
                                 put on. The gear you brought from town comes back with you, but it takes a beating, and \
-                                the Forge has to mend it. So take a way home before a fight goes wrong.";
+                                the Forge has to mend it. So when you find a way home, think hard about taking it.";
 
 /// After the first trip home and the first defeat, the run summary says what they earned.
 /// Redrawn when an unlock lands: the server settles those after the run has ended.
@@ -773,6 +789,9 @@ fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32, opens_the_deep:
         n => format!("You have {n} Bloom Salves left."),
     });
     lines.push("There is no way back up.".into());
+    if ask.last_way_home {
+        lines.push("The way home is on this floor. There isn't another one further down.".into());
+    }
     lines
 }
 
@@ -899,6 +918,17 @@ mod tests {
     }
 
     #[test]
+    fn the_inn_is_explained_and_then_the_way_home_from_it() {
+        let mut coach = DelveCoach::recalling(&["walk".into()]);
+        let inn = Sight { inn: true, ..default() };
+        assert_eq!(coach.next(&inn, 0.1), Some(Lesson::Inn));
+        assert!(inn.say(Lesson::Inn).contains("innkeeper"));
+        assert_eq!(coach.next(&inn, READ_SECS), Some(Lesson::Exit), "wherever on the floor the party stands");
+        assert!(inn.say(Lesson::Exit).contains("the only one"));
+        assert_eq!(coach.next(&inn, READ_SECS), None);
+    }
+
+    #[test]
     fn a_floors_goal_is_explained_by_what_it_asks_for() {
         let shut = |g: FloorGoal| Sight { goal: Some(g), ..default() };
         let boss = shut(FloorGoal { boss_beaten: Some(false), ..default() });
@@ -985,16 +1015,19 @@ mod tests {
 
     #[test]
     fn the_stair_says_what_is_down_there_and_what_shape_the_party_is_in() {
-        let last = StairAsk { number: 6, levels: (30, 30), boss: true, last_stand: true };
+        let last = StairAsk { number: 6, levels: (30, 30), boss: true, last_stand: true, ..default() };
         let said = stair_lines(&last, &[hero(20, 100)], 1, true).join(" ");
         assert!(said.contains("Nobody has ever beaten") && said.contains("goes home with you"), "{said}");
         assert!(said.contains("Underfold"), "{said}");
         assert!(!stair_lines(&last, &[hero(20, 100)], 1, false).join(" ").contains("Underfold"), "already open");
-        let ask = StairAsk { number: 2, levels: (2, 5), boss: true, last_stand: false };
+        let ask = StairAsk { number: 2, levels: (2, 5), boss: true, ..default() };
         let said = stair_lines(&ask, &[hero(1, 30)], 1, true).join(" ");
         for want in ["level 2 to 5", "A boss", "only level 1", "30 of 100", "1 Bloom Salve left"] {
             assert!(said.contains(want), "{want}: {said}");
         }
+        assert!(!said.contains("way home"), "{said}");
+        let leaving_the_inn = StairAsk { last_way_home: true, ..ask.clone() };
+        assert!(stair_lines(&leaving_the_inn, &[hero(4, 100)], 1, true).join(" ").contains("There isn't another one"));
         let ready = stair_lines(&ask, &[hero(4, 100)], 3, true).join(" ");
         assert!(!ready.contains("only") && !ready.contains("Heal"), "{ready}");
     }

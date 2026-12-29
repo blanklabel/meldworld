@@ -371,7 +371,7 @@ pub(crate) fn first_run_popup(
                             "Death is real, and it will happen. You lose this run's gear and level — never your account, classes, or Vault.",
                             "Every run starts fresh at hero level 1. What you loot from monsters is what keeps you alive further down.",
                             "New classes and party slots are earned permanently by playing — they're never lost to a bad run.",
-                            "Only what you get home is kept: walk onto a marked way out, the exit past a floor's boss or the door you came in by. No Town Portal works down here.",
+                            "Only what you get home is kept: there is one way home, at the inn under floor 3. No Town Portal works down here.",
                         ] {
                             p.spawn(glass::text(line, 14.0, glass::TEXT));
                         }
