@@ -297,8 +297,8 @@ pub enum ObjectKind {
     /// A gathering node (DG-11). Like a spawn it names no content: the material comes
     /// from the biome of the floor it stands on. It never blocks the way.
     Node,
-    /// A shopkeeper (DG-33): sells to whoever stands at them for the chits they carry.
-    Vendor,
+    /// Somebody with a counter on a shop floor (DG-33, DG-142).
+    Vendor(meld_proto::keepers::Keeper),
     /// A stair linking two floors. Its two endpoints (a `Down` on floor `n`, an
     /// `Up` on floor `n+1`) share this id; the direction lives on each
     /// [`Placement`], so both endpoints register the same `Stair` kind.

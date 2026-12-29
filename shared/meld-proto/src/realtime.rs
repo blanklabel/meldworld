@@ -1805,8 +1805,14 @@ pub mod run {
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct ShopStock {
         pub entity_id: Id,
+        /// Whose counter it is, as `keepers::Keeper` puts it.
+        #[serde(default)]
+        pub keeper: String,
         pub rows: Vec<ShopRow>,
         pub chits: i64,
+        /// Elite trophies carried, which the red trader takes and nobody else does.
+        #[serde(default)]
+        pub trophies: i32,
     }
     impl Message for ShopStock {
         const TYPE: &'static str = "run.shop_stock";
@@ -1816,10 +1822,29 @@ pub mod run {
     /// rather than putting anything in the pack.
     pub const INN_REST: &str = "inn_rest";
 
-    #[derive(Debug, Clone, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
     pub struct ShopRow {
         pub item_kind: String,
         pub price: i64,
+        /// Paid in elite trophies instead (DG-142).
+        #[serde(default)]
+        pub trophies: i32,
+        /// The word on the button.
+        #[serde(default)]
+        pub verb: String,
+        /// Empty where `item_kind` is an item, which has a name, a picture and words of its own.
+        #[serde(default)]
+        pub name: String,
+        #[serde(default)]
+        pub icon: String,
+        #[serde(default)]
+        pub about: String,
+        /// Why it cannot be had, if it cannot.
+        #[serde(default)]
+        pub blocked: String,
+        /// Chits a bounty is worth.
+        #[serde(default)]
+        pub pays: i64,
         /// The piece on this row, if it is gear (DG-109). `item_kind` is then only the
         /// row's own name, to buy it by.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1894,6 +1919,9 @@ pub mod run {
         pub falls: u32,
         pub traps_sprung: u32,
         pub traps_disarmed: u32,
+        /// What a bounty on this floor paid: nothing if it was not done.
+        #[serde(default)]
+        pub bounty: Option<i64>,
         /// Somebody standing has next to nothing left.
         pub close: bool,
         pub quick: bool,

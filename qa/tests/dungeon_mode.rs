@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 async fn start_server() -> String {
     let db_url = std::env::var("MELD_DATABASE_URL")
         .expect("set MELD_DATABASE_URL (see qa/scripts/local_pg.sh)");
-    std::env::set_var("MELD_DELVE_FLOOR", "shop");
+    std::env::set_var("MELD_DELVE_FLOOR", "shop:shopkeeper");
     let mut balance = meld_balance::Balance::load_default().unwrap();
     balance.battle.party_size_per_player = 1;
     // No fights: the bot only walks to the way out.

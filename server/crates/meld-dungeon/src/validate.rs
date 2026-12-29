@@ -120,7 +120,7 @@ fn shops(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         let shop = d.grids.get(p.floor).is_some_and(|g| g.shop);
         let bad = |reason: &str| DungeonError::BadShop { floor: p.floor, reason: reason.into() };
         match kind {
-            Some(ObjectKind::Vendor) if !shop => errs.push(bad("a vendor stands only on a shop floor")),
+            Some(ObjectKind::Vendor(_)) if !shop => errs.push(bad("a vendor stands only on a shop floor")),
             Some(ObjectKind::Spawn { .. } | ObjectKind::Boss { .. }) if shop => {
                 errs.push(bad("a shop floor is safe, so nothing fights on it"))
             }
@@ -133,7 +133,7 @@ fn shops(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
             errs.push(bad("a shop floor has no goal"));
         }
         let vendors =
-            d.placements.iter().any(|p| p.floor == floor && matches!(d.objects.get(&p.id), Some(ObjectKind::Vendor)));
+            d.placements.iter().any(|p| p.floor == floor && matches!(d.objects.get(&p.id), Some(ObjectKind::Vendor(_))));
         if !vendors {
             errs.push(bad("a shop floor needs a vendor"));
         }

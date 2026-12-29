@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use meld_proto::keepers::Keeper;
+
+const SHOPS_AT: [Keeper; 2] = [Keeper::Innkeeper, Keeper::Apothecary];
 
 /// How far a player goes out of their way for a fight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
@@ -349,7 +352,7 @@ struct Sim<'a> {
     /// Packs beaten once already, so a respawn is not hunted again.
     beaten: HashSet<String>,
     beating: HashSet<String>,
-    shopped: HashSet<usize>,
+    shopped: HashSet<String>,
     /// Traps it knows of and walks round: (floor, cell).
     signs: HashSet<(usize, CellAt)>,
     looted: usize,
@@ -918,19 +921,26 @@ impl<'a> Sim<'a> {
         }
     }
 
-    fn shop(&mut self, floor: usize, vendor: &str) {
-        self.shopped.insert(floor);
+    fn shop(&mut self, vendor: &str, keeper: Keeper) {
+        self.shopped.insert(vendor.to_string());
         let buy = |s: &mut Self, item: &str| {
             let had = s.run_ref().chits;
             let req = wr::Shop { entity_id: format!("dvendor-{vendor}"), item_kind: Some(item.into()), quantity: 1 };
             s.w.dungeon_shop(PID, req, 0);
             s.run_ref().chits < had
         };
+        if keeper == Keeper::Innkeeper {
+            let fallen: Vec<usize> = (0..self.classes.len()).filter(|i| self.health()[*i].0 <= 0).collect();
+            for hero in fallen {
+                buy(self, &format!("raise:{hero}"));
+            }
+        }
         let hurt = self.health().iter().any(|(hp, whole)| f64::from(*hp) < 0.8 * f64::from(*whole));
-        if hurt && buy(self, wr::INN_REST) {
+        if keeper == Keeper::Innkeeper && hurt && buy(self, wr::INN_REST) {
             self.report.inn_rests += 1;
         }
-        for (item, want) in [("waking_salt", 2), ("bloom_salve", 2 * self.classes.len() as i32), ("clarity_draught", 2)] {
+        let potions = if keeper == Keeper::Apothecary { usize::MAX } else { 0 };
+        for (item, want) in [("waking_salt", 2), ("bloom_salve", 2 * self.classes.len() as i32), ("clarity_draught", 2)].into_iter().take(potions) {
             while self.holds(item) < want && buy(self, item) {}
         }
         self.tend();
@@ -1029,8 +1039,11 @@ impl<'a> Sim<'a> {
             .map(|p| (p.x, p.y))
             .collect();
         let mut out = Vec::new();
-        if grid.shop && !self.leaving && !self.shopped.contains(&floor) {
-            let at: Vec<CellAt> = here(|k| matches!(k, ObjectKind::Vendor)).map(|p| (p.x, p.y + 1)).collect();
+        let at: Vec<CellAt> = here(|k| matches!(k, ObjectKind::Vendor(k) if SHOPS_AT.contains(k)))
+            .filter(|p| !self.shopped.contains(&p.id))
+            .map(|p| (p.x, p.y + 1))
+            .collect();
+        if !self.leaving && !at.is_empty() {
             out.push((Aim::Vendor, at));
         }
         if self.leaving {
@@ -1264,8 +1277,11 @@ impl<'a> Sim<'a> {
             .placements
             .iter()
             .filter(near)
-            .find(|p| matches!(kind(p), Some(ObjectKind::Vendor)))
-            .map(|p| p.id.clone());
+            .filter(|p| !self.shopped.contains(&p.id))
+            .find_map(|p| match kind(p) {
+                Some(ObjectKind::Vendor(k)) if SHOPS_AT.contains(k) => Some((p.id.clone(), *k)),
+                _ => None,
+            });
         let chest = d
             .def()
             .placements
@@ -1279,8 +1295,8 @@ impl<'a> Sim<'a> {
                     && self.goal_now != "escape"
             })
             .map(|p| p.id.clone());
-        if let Some(v) = vendor.filter(|_| !self.shopped.contains(&floor)) {
-            self.shop(floor, &v);
+        if let Some((v, keeper)) = vendor {
+            self.shop(&v, keeper);
             self.path.clear();
         }
         if let Some(c) = chest {
@@ -2106,7 +2122,7 @@ async fn sample(cell: &Cell, balance: &Arc<Balance>, arena: &Arena, n: usize) ->
                     let _ = sim.w.db_writes.send(DbWrite::BurnEphemeral(PID.into()));
                 }
                 drop(sim);
-                run_db_writer(account.db.clone(), balance.clone(), meld_api::Dirty::new(), readdress(rx, account.uid)).await;
+                run_db_writer(account.db.clone(), balance.clone(), meld_api::Dirty::new(), meld_api::Dirty::new(), readdress(rx, account.uid)).await;
             }
             out
         }

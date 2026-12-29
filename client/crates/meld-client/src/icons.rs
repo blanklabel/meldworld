@@ -276,7 +276,7 @@ mod tests {
             .chain(CONSUMABLES.iter().map(|c| c.key))
             .chain(SLOTS.iter().copied())
             .chain(families)
-            .chain(["chits", "town_portal", meld_proto::realtime::run::INN_REST]);
+            .chain(["chits", "town_portal", meld_proto::realtime::run::INN_REST, meld_proto::keepers::ELITE_TROPHY]);
         for kind in kinds {
             assert!(sprite_key(kind).is_some() || cell(kind).is_some(), "{kind} has no picture");
         }

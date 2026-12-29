@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use crate::error::DungeonError;
 use crate::model::*;
+use meld_proto::keepers::Keeper;
 
 // ---------------------------------------------------------------------------
 // Condition grammar
@@ -401,7 +402,7 @@ enum KindTag {
     Block,
     Chest,
     Node,
-    Vendor,
+    Vendor(Keeper),
     Stair,
     Teleporter,
     Living,
@@ -752,7 +753,12 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
         "block" => (KindTag::Block, need_id()?, None, true),
         "chest" => (KindTag::Chest, need_id()?, None, true),
         "node" => (KindTag::Node, need_id()?, None, true),
-        "vendor" => (KindTag::Vendor, need_id()?, None, true),
+        "vendor" => {
+            let who = toks.get(2).and_then(|k| Keeper::from_wire(k)).ok_or_else(|| {
+                bad("a vendor needs a trade: innkeeper|apothecary|shopkeeper|smith|bounties|trader")
+            })?;
+            (KindTag::Vendor(who), need_id()?, None, true)
+        }
         "points" => (KindTag::Points, need_id()?, None, true),
         "buffer" => (KindTag::Buffer, need_id()?, None, true),
         "signal_box" => (KindTag::SignalBox, need_id()?, None, true),
@@ -814,7 +820,7 @@ fn register_object(objects: &mut BTreeMap<Id, ObjectKind>, e: &LegendEntry) -> R
         KindTag::Stair => insert_once(objects, &e.id, ObjectKind::Stair),
         KindTag::Block => insert_once(objects, &e.id, ObjectKind::Block),
         KindTag::Node => insert_once(objects, &e.id, ObjectKind::Node),
-        KindTag::Vendor => insert_once(objects, &e.id, ObjectKind::Vendor),
+        KindTag::Vendor(who) => insert_once(objects, &e.id, ObjectKind::Vendor(who)),
         KindTag::Points => insert_once(objects, &e.id, ObjectKind::Points),
         KindTag::Buffer => insert_once(objects, &e.id, ObjectKind::Buffer),
         KindTag::SignalBox => insert_once(objects, &e.id, ObjectKind::SignalBox),
