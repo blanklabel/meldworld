@@ -2594,7 +2594,7 @@ pub mod onboarding {
     /// other, so a client cannot fill an account with words of its own.
     pub const LESSONS: &[&str] = &[
         "heal", "help", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "inn", "exit",
-        "stair", "goal", "goal_level", "walk", "fight", "homecoming", "defeat", "last_stand", "jaws",
+        "gear", "stair", "goal", "goal_level", "walk", "fight", "homecoming", "defeat", "last_stand", "jaws",
         "plates", "eye", "swell", "ambush", "surprise", "surrounded", "unbeatable",
         "resisted",
     ];

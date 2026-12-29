@@ -481,6 +481,17 @@ def spark(c):
     return d
 
 
+def lidded(wood, band):
+    def draw(p):
+        p.poly([(2, 12), (22, 12), (22, 21), (2, 21)], wood)
+        p.poly([(2, 11), (4, 5), (20, 5), (22, 11)], wood)
+        p.line(2, 12, 22, 12, 2, band)
+        for x in (6, 18):
+            p.line(x, 6, x, 20, 2, band)
+        p.poly([(10, 10), (14, 10), (14, 16), (10, 16)], band)
+    return draw
+
+
 def ward(p):
     shell((92, 120, 190))(p)
     p.ball(12, 13, 3, 3, (222, 176, 96))
@@ -1020,6 +1031,7 @@ ITEMS = {
     "ui_crown": crown, "ui_stairs": stairs, "ui_portal": portal, "ui_clock": glasspic, "ui_done": tick,
     "order_attack": order_attack, "order_skill": order_skill, "order_item": order_item, "order_defend": order_defend,
     "order_flee": order_flee,
+    "chest_normal": lidded(HAFT, STEEL), "chest_blue": lidded((62, 112, 196), GOLD), "chest_red": lidded((190, 48, 52), GOLD),
     **AILS,
     **{f"{style}_{verb}": draw for style, look in LOOKS.items() for verb, draw in look["icons"].items()},
 }

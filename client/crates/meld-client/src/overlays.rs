@@ -573,12 +573,12 @@ pub(crate) fn rarity_color(name: &str) -> Color {
     }
 }
 
-/// The colour an insurance tier is spoken in, wherever it is spoken. Amber for Ephemeral
-/// because it is a warning, blue for Insured because it is a reassurance, and the neutral
+/// The colour an insurance tier is spoken in, wherever it is spoken. Red for Ephemeral, like
+/// the chest it comes in, blue for Insured because it is a reassurance, and the neutral
 /// dim for Standard — which is why Standard is usually left unsaid instead of coloured.
 pub(crate) fn insurance_color(ins: Insurance) -> Color {
     match ins {
-        Insurance::Ephemeral => Color::srgb(0.98, 0.62, 0.35),
+        Insurance::Ephemeral => Color::srgb(1.0, 0.45, 0.42),
         // Insured is worth calling out too — it is the tier that survives a wipe, and a
         // player choosing what to risk should be able to see which is which.
         Insurance::Insured => Color::srgb(0.55, 0.75, 0.98),
