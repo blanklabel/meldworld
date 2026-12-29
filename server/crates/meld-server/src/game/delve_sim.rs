@@ -801,6 +801,7 @@ impl<'a> Sim<'a> {
                 pouch: &pouch,
                 turn: self.turns_taken[slot],
                 buffs: self.player.buffs,
+                foes: &foes,
                 cut_off_from: if self.player.bar { self.w.balance.battle.cut_off_from } else { f64::INFINITY },
                 heeds: self.player.heeds,
                 machines: self.player.machines,
@@ -1581,6 +1582,7 @@ struct Hero<'a> {
     pouch: &'a [String],
     turn: u32,
     buffs: bool,
+    foes: &'a [Combatant],
     /// How far along a foe has to be to be worth sending back.
     cut_off_from: f64,
     machines: bool,
@@ -1722,10 +1724,23 @@ impl Hero<'_> {
                 });
             return (BattleActionKind::Skill, op, None, aim);
         }
-        match rows.first() {
+        let best = if self.class == "shifter" { self.theft_or_blade(&rows, at) } else { rows.first().copied() };
+        match best {
             Some(s) => (BattleActionKind::Skill, Some(s.key.to_string()), None, aim),
             None => self.attack(at),
         }
+    }
+
+    /// A Shifter's thefts take a turn away and hurt little or not at all: one is for a creature
+    /// winding up, and the blade is for everything else.
+    fn theft_or_blade(&self, rows: &[&'static skills::SkillDef], at: &str) -> Option<&'static skills::SkillDef> {
+        let up = || self.foes.iter().filter(|f| f.hp > 0);
+        let stops = up().any(|f| f.combatant_id == at && wound_up(f).is_some_and(|t| t != Tell::Swell));
+        let wide = rows.iter().find(|s| s.target == Target::AllEnemies && up().count() >= 2);
+        let one = rows.iter().filter(|s| s.target == Target::Enemy);
+        let blade = |s: &&&skills::SkillDef| ["backstab", "assassinate"].contains(&s.key);
+        let single = one.clone().find(|s| blade(s) != stops).or_else(|| one.clone().next());
+        wide.or(single).copied()
     }
 
     /// The Focus a Psyker sends for a plain blow.

@@ -102,6 +102,13 @@ pub const PERKS: &[PerkDef] = &[
         text: "can tell whether an unopened delve chest holds gear, and how rare",
     },
     PerkDef {
+        key: "shifter_light_feet",
+        class: "shifter",
+        name: "Light Feet",
+        venue: Venue::Both,
+        text: "monsters and delve packs notice the party from a shorter range",
+    },
+    PerkDef {
         key: "shifter_door_sense",
         class: "shifter",
         name: "Door Sense",

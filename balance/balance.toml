@@ -2545,6 +2545,9 @@ rift_knight_recall_at = 1              # run level at which loose loot comes to 
 rift_knight_recall_radius_base = 9.0   # …from this far
 rift_knight_recall_radius_per_level = 0.9
 rift_knight_unambushed_at = 3          # run level from which nothing ambushes the party
+# The Shifter's Light Feet (DG-127): the same again, and the strongest in the party counts.
+shifter_aggro_reduction_per_level = 0.04
+shifter_aggro_mult_floor = 0.4
 phoenix_guard_aggro_reduction_per_level = 0.04
 phoenix_guard_aggro_mult_floor = 0.4   # mobs never fully ignore an Phoenix Guard party
 phoenix_guard_trample_radius = 0.0     # stretch: trample obstacles this small (0 = off)
