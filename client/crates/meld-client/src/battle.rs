@@ -2804,7 +2804,7 @@ pub(crate) fn menu_keyboard(
     }
 
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
-    // A hero's number takes that hero back from auto-battle. A list on screen has the numbers first.
+    // A list on screen has the numbers first.
     if battle.active.is_none() || (menu.level == MenuLevel::Root && class != "psyker") {
         let theirs = (0..battle.your_ids.len().min(4)).find(|i| keys.just_pressed(digits[*i]) && battle.tactics.of(*i).is_some());
         if let Some(slot) = theirs {
@@ -3019,7 +3019,6 @@ pub(crate) fn rebuild_command_menu(
         && menu.level != MenuLevel::Target;
     let level = menu.level;
     let active_id = battle.active.clone().unwrap_or_default();
-    // Include the dynamic row count so re-opening a Target page (same level) rebuilds.
     let sig = format!(
         "{show}|{active_id}|{level:?}|{}|{:?}|{:?}",
         menu.rows.len(),
