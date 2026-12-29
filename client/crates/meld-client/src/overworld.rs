@@ -5275,6 +5275,7 @@ mod station_tests {
             def_bonus: 0,
             spd_bonus: 0,
             reroll_cost: 3 + 2 * tier,
+            ..Default::default()
         }
     }
 

@@ -186,6 +186,8 @@ Ephemeral concerns are documented in the realtime protocol spec, not here. Hando
 | GET | `/v1/crafting/recipes` | List crafting recipes (the built path; the spec calls this `/v1/recipes`) | [crafting-meld.md](http-api/crafting-meld.md) |
 | POST | `/v1/crafting/forge` | Forge a piece from refined stock + optional trophy catalyst | [crafting-meld.md](http-api/crafting-meld.md) |
 | POST | `/v1/vault/gear/{gear_id}/reroll` | Re-draw a piece's affixes | [vault-gear.md](http-api/vault-gear.md) |
+| POST | `/v1/vault/gear/{gear_id}/sell` | Sell a piece to the Broker | [crafting-meld.md](http-api/crafting-meld.md#selling-and-breaking-down-gear) |
+| POST | `/v1/vault/gear/{gear_id}/break-down` | Take a piece apart for refined stock | [crafting-meld.md](http-api/crafting-meld.md#selling-and-breaking-down-gear) |
 | POST | `/v1/vault/materials/{item_kind}/withdraw` | Withdraw materials from the Vault | — *undocumented* |
 | GET | `/v1/vendors/apothecary` | The Apothecary's stock | — *undocumented* |
 | POST | `/v1/vendors/apothecary/buy` | Buy a consumable | — *undocumented* |

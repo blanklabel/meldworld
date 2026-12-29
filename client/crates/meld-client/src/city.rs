@@ -1889,6 +1889,8 @@ pub(crate) enum Shape {
 pub(crate) struct CounterRow {
     pub(crate) key: String,
     pub(crate) name: String,
+    /// Which piece of gear it is, where two may share a name.
+    pub(crate) thing: Option<String>,
     /// The one fact worth knowing next to the name: whose it is, what it adds.
     pub(crate) sub: String,
     pub(crate) shape: Shape,
@@ -1979,6 +1981,9 @@ impl CounterRow {
     }
     /// Which thing this is, whatever row it is on. An anvil row is renamed by what it makes.
     fn id(&self) -> &str {
+        if let Some(thing) = &self.thing {
+            return thing;
+        }
         self.action.filter(|a| *a != "repair_one").unwrap_or(&self.name)
     }
     /// A switch: the same action, run on the press rather than on a confirm.
@@ -2134,19 +2139,35 @@ impl CounterView {
 
 /// The Apothecary's counter: the shelf and the Requisition's plain gear on the buy side,
 /// the Broker's quotes on the sell side.
-pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, selling: bool) -> CounterView {
+pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, side: ShopSide) -> CounterView {
+    let selling = side != ShopSide::Buy;
     let mut v = CounterView {
         title: if selling { "The Broker".into() } else { shop.vendor.clone() },
         keeper: if selling { "npc_broker" } else { "npc_apothecary_keeper" },
         purse: Some(inv.chits),
         nav: vec![
-            CounterTab::tab("Buy", !selling, "buy"),
-            CounterTab::tab("Sell", selling, "sell"),
+            CounterTab::tab("Buy", side == ShopSide::Buy, "buy"),
+            CounterTab::tab("Sell materials", side == ShopSide::SellMaterials, "sell"),
+            CounterTab::tab("Sell gear", side == ShopSide::SellGear, "sell_gear"),
         ],
         ..default()
     };
     if !shop.loaded {
         v.detail = vec!["The Apothecary is unpacking crates...".into()];
+        return v;
+    }
+    if side == ShopSide::SellGear {
+        for g in unwanted_gear(inv) {
+            let paid = if g.sale_chits > 0 { format!("{} chits", g.sale_chits) } else { "nothing".into() };
+            let mut row = gear_row(g, inv).tagged(paid).priced(g.sale_chits, 1).committed_by("Sell");
+            if g.sale_chits == 0 {
+                row.describe.push("The Broker gives nothing for training gear, but will take it.".into());
+            }
+            v.rows.push(unless_worn(row, g));
+        }
+        if v.rows.is_empty() {
+            v.detail.push("No gear to spare. What a hero is wearing has to come off first.".into());
+        }
         return v;
     }
     if selling {
@@ -2745,11 +2766,12 @@ fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, ac
 pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView {
     let mut v = CounterView {
         title: "The Forge & Alembic".into(),
-        keeper: if craft.repair_tab { "npc_master_smith" } else { "npc_alembic_keeper" },
+        keeper: if craft.side == ForgeSide::Make { "npc_alembic_keeper" } else { "npc_master_smith" },
         purse: Some(inv.chits),
         nav: vec![
-            CounterTab::tab("Make", !craft.repair_tab, "workshop"),
-            CounterTab::tab("Repair", craft.repair_tab, "repair_tab"),
+            CounterTab::tab("Make", craft.side == ForgeSide::Make, "workshop"),
+            CounterTab::tab("Repair", craft.side == ForgeSide::Repair, "repair_tab"),
+            CounterTab::tab("Break down", craft.side == ForgeSide::BreakDown, "break_down"),
         ],
         ..default()
     };
@@ -2757,9 +2779,16 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
         v.detail = vec!["The Forge & Alembic are warming up...".into()];
         return v;
     }
-    if craft.repair_tab {
-        repair_side(&mut v, inv);
-        return v;
+    match craft.side {
+        ForgeSide::Make => {}
+        ForgeSide::Repair => {
+            repair_side(&mut v, inv);
+            return v;
+        }
+        ForgeSide::BreakDown => {
+            break_down_side(&mut v, inv);
+            return v;
+        }
     }
     if craft.recipes.is_empty() {
         v.detail = vec!["No recipes known.".into()];
@@ -2914,6 +2943,47 @@ fn repair_side(v: &mut CounterView, inv: &InventoryData) {
     }
     if v.rows.is_empty() {
         v.detail = vec!["Nothing in the Vault takes a repair. Only insured gear wears down.".into()];
+    }
+}
+
+/// The gear a player might part with, junk first. What a hero is wearing is left out, unless it
+/// is broken: then it is listed, and says why it cannot go yet.
+pub(crate) fn unwanted_gear(inv: &InventoryData) -> Vec<&GearLine> {
+    let worn = |g: &GearLine| g.equipped_hero_slot.is_some();
+    let mut v: Vec<&GearLine> = inv.gear.iter().filter(|g| !worn(g) || g.max_durability <= 0).collect();
+    v.sort_by_key(|g| (worn(g), g.max_durability > 0, g.sale_chits, g.name.clone(), g.gear_id.clone()));
+    v
+}
+
+fn gear_row(g: &GearLine, inv: &InventoryData) -> CounterRow {
+    let (name, kind) = crate::icons::piece(g, inv.wearer(g));
+    let mut row = CounterRow::new("", name).item(kind).saying(crate::gear_card::in_words(g));
+    row.thing = Some(g.gear_id.clone());
+    row.wear = Some((g.max_durability, g.base_max_durability));
+    row.sub = match (g.max_durability, g.class_key.as_str()) {
+        (..=0, _) => "Broken".into(),
+        (_, "") => String::new(),
+        (_, class) => crate::gear_card::for_whom(class),
+    };
+    row
+}
+
+fn unless_worn(row: CounterRow, g: &GearLine) -> CounterRow {
+    if g.equipped_hero_slot.is_some() { row.dim("Somebody is wearing it. Take it off first.") } else { row }
+}
+
+fn break_down_side(v: &mut CounterView, inv: &InventoryData) {
+    for g in unwanted_gear(inv) {
+        let Some((kind, n)) = &g.parts else { continue };
+        let mut row = gear_row(g, inv)
+            .tagged(format!("{n} {}", crate::icons::display_name(kind)))
+            .committed_by("Break it down");
+        row.describe.push("It is gone for good, and this is what is left of it:".into());
+        row.pays = vec![(kind.clone(), i64::from(*n))];
+        v.rows.push(unless_worn(row, g));
+    }
+    if v.rows.is_empty() {
+        v.detail = vec!["Nothing to take apart. What a hero is wearing has to come off first.".into()];
     }
 }
 
@@ -3087,7 +3157,7 @@ mod shop_tests {
             price_chits: 12,
         });
         let inv = InventoryData { chits: 100, loaded: true, ..Default::default() };
-        let v = shop_view(&shop, &inv, false);
+        let v = shop_view(&shop, &inv, ShopSide::Buy);
         let row = &v.rows[0];
         assert!(
             row.describe.iter().any(|l| l.contains("Restores a chunk")),
@@ -3104,7 +3174,7 @@ mod shop_tests {
     fn the_amount_offered_is_what_you_can_afford() {
         let mut shop = ShopData { loaded: true, ..Default::default() };
         shop.items.push(line("bloom_salve", "Bloom Salve", 10));
-        let v = shop_view(&shop, &InventoryData { chits: 35, loaded: true, ..Default::default() }, false);
+        let v = shop_view(&shop, &InventoryData { chits: 35, loaded: true, ..Default::default() }, ShopSide::Buy);
         assert_eq!(v.rows[0].max_qty, 3, "35 chits buys three at 10c");
         assert!(v.rows[0].countable);
 
@@ -3112,7 +3182,7 @@ mod shop_tests {
         let v = shop_view(
             &shop,
             &InventoryData { chits: 100_000, loaded: true, ..Default::default() },
-            false,
+            ShopSide::Buy,
         );
         assert_eq!(v.rows[0].max_qty, BUY_QTY_CAP, "must not offer past what buy accepts");
     }
@@ -3131,7 +3201,7 @@ mod shop_tests {
             materials: vec![("bog_myrrh".to_string(), 7)],
             ..Default::default()
         };
-        let v = shop_view(&shop, &inv, true);
+        let v = shop_view(&shop, &inv, ShopSide::SellMaterials);
         let row = &v.rows[0];
         assert_eq!(row.verb, "Sell");
         assert_eq!(row.max_qty, 7, "you can sell what you hold");
@@ -3254,8 +3324,8 @@ mod shop_tests {
         };
         let board = overworld_board();
         for (name, v) in [
-            ("shop/buy", shop_view(&shop, &inv, false)),
-            ("shop/sell", shop_view(&shop, &inv, true)),
+            ("shop/buy", shop_view(&shop, &inv, ShopSide::Buy)),
+            ("shop/sell", shop_view(&shop, &inv, ShopSide::SellMaterials)),
             ("forge", craft_view(&craft, &inv)),
             ("wall", wall_view(&board)),
         ] {
@@ -3300,12 +3370,12 @@ mod shop_tests {
         let hunts = HuntBoardData { loaded: true, hunts: vec![], ..Default::default() };
         let bounties = BountyData { loaded: true, ..Default::default() };
         // Every action a tab may name, and the arm of `counter_click` that answers it.
-        const HANDLED: [&str; 8] =
-            ["buy", "sell", "hunts", "bounties", "workshop", "repair_tab", DELVE_TABS[0], GUILD_TAB];
-        let mending = CraftData { loaded: true, repair_tab: true, ..Default::default() };
+        const HANDLED: [&str; 10] =
+            ["buy", "sell", "sell_gear", "hunts", "bounties", "workshop", "repair_tab", "break_down", DELVE_TABS[0], GUILD_TAB];
+        let mending = CraftData { loaded: true, side: ForgeSide::Repair, ..Default::default() };
         for (name, v) in [
-            ("shop/buy", shop_view(&shop, &inv, false)),
-            ("shop/sell", shop_view(&shop, &inv, true)),
+            ("shop/buy", shop_view(&shop, &inv, ShopSide::Buy)),
+            ("shop/sell", shop_view(&shop, &inv, ShopSide::SellMaterials)),
             ("forge", craft_view(&craft, &inv)),
             // The repair side draws its own nav, and a side reachable only from the other
             // side is exactly the shape that shipped the Den unreachable.
@@ -3368,7 +3438,7 @@ mod shop_tests {
     /// select what to repair.
     #[test]
     fn the_repair_side_lists_every_mendable_piece_worst_first() {
-        let craft = CraftData { loaded: true, repair_tab: true, ..Default::default() };
+        let craft = CraftData { loaded: true, side: ForgeSide::Repair, ..Default::default() };
         let mut inv = InventoryData::default();
         let piece = |name: &str, ins: &str, dur: i32, base: i32| GearLine {
             gear_id: name.into(),
@@ -3389,6 +3459,7 @@ mod shop_tests {
             unique_key: String::new(),
             set_key: String::new(),
             reroll_cost: 3,
+            ..Default::default()
         };
         inv.gear = vec![
             piece("Scuffed", "insured", 38, 40),
@@ -3410,6 +3481,56 @@ mod shop_tests {
         // …and the durability is on the row, which is the whole question being asked.
         assert!(text.contains("38/40"), "{text}");
         assert!(text.contains("BROKEN"), "a broken piece did not say so: {text}");
+    }
+
+    fn spare(id: &str, dur: i32, chits: i64, worn: Option<usize>) -> GearLine {
+        GearLine {
+            gear_id: id.into(),
+            name: "Rare Ashfall Blade".into(),
+            slot: "main_hand".into(),
+            class_key: "hunter".into(),
+            max_durability: dur,
+            base_max_durability: 40,
+            atk_bonus: 4,
+            sale_chits: chits,
+            parts: Some(("dune_ingot".into(), 2)),
+            equipped_hero_slot: worn,
+            ..Default::default()
+        }
+    }
+
+    /// DG-139: "I can't sell broken things or even equipment".
+    #[test]
+    fn gear_nobody_is_wearing_can_be_sold_and_broken_down() {
+        let shop = ShopData { loaded: true, ..Default::default() };
+        let apart = CraftData { loaded: true, side: ForgeSide::BreakDown, ..Default::default() };
+        let kit = GearLine { gear_id: "kit".into(), name: "Novice Vest".into(), sale_chits: 0, parts: None, ..spare("", 100, 0, None) };
+        let inv = InventoryData {
+            gear: vec![spare("good", 40, 90, None), spare("worn", 40, 90, Some(0)), spare("broken", 0, 22, None), spare("both", 0, 22, Some(1)), kit],
+            ..Default::default()
+        };
+        let named = |v: &CounterView| v.rows.iter().map(|r| (r.thing.clone().unwrap(), r.enabled)).collect::<Vec<_>>();
+        let want = |ids: &[(&str, bool)]| ids.iter().map(|(i, on)| (i.to_string(), *on)).collect::<Vec<_>>();
+        let sold = shop_view(&shop, &inv, ShopSide::SellGear);
+        assert_eq!(named(&sold), want(&[("broken", true), ("kit", true), ("good", true), ("both", false)]));
+        assert_eq!(sold.rows[0].unit_price, 22);
+        let stripped = craft_view(&apart, &inv);
+        assert_eq!(named(&stripped), want(&[("broken", true), ("good", true), ("both", false)]));
+        assert_eq!(stripped.rows[0].pays, vec![("dune_ingot".to_string(), 2)]);
+    }
+
+    /// Two pieces of one name: the second press after a sale must not sell the other.
+    #[test]
+    fn selling_one_of_two_alike_leaves_the_other_out_of_hand() {
+        let shop = ShopData { loaded: true, ..Default::default() };
+        let mut inv = InventoryData { gear: vec![spare("a", 40, 90, None), spare("b", 40, 90, None)], ..Default::default() };
+        let mut pick = CounterPick::default();
+        pick.pick(0);
+        pick.follow(&shop_view(&shop, &inv, ShopSide::SellGear));
+        inv.gear.remove(0);
+        pick.follow(&shop_view(&shop, &inv, ShopSide::SellGear));
+        assert_eq!(pick.row, None);
+        assert!(pick.emptied());
     }
 
     /// Only a counter that PRICES something has an amount to step, which is why
@@ -3439,15 +3560,15 @@ mod shop_tests {
     fn the_shelf_prices_every_row_and_flags_what_you_cannot_afford() {
         let mut shop = ShopData::default();
         let mut inv = InventoryData::default();
-        assert!(shop_view(&shop, &inv, false).flat().contains("unpacking"));
+        assert!(shop_view(&shop, &inv, ShopSide::Buy).flat().contains("unpacking"));
 
         shop.loaded = true;
-        assert!(shop_view(&shop, &inv, false).flat().contains("nothing on the shelf"));
+        assert!(shop_view(&shop, &inv, ShopSide::Buy).flat().contains("nothing on the shelf"));
 
         shop.vendor = "The Apothecary".into();
         shop.items = vec![line("bloom_salve", "Bloom Salve", 25), line("town_portal", "Town Portal", 60)];
         inv.chits = 30;
-        let text = shop_view(&shop, &inv, false).flat();
+        let text = shop_view(&shop, &inv, ShopSide::Buy).flat();
         assert!(text.contains("The Apothecary"), "{text}");
         assert!(text.contains("[1] Bloom Salve |  |  25c"), "{text}");
         // 30 chits buys the salve but not the portal, and the row says so BEFORE the
@@ -3562,9 +3683,9 @@ mod shop_tests {
         ];
 
         // Nothing in the Vault → it says so rather than showing an empty list.
-        let empty = shop_view(&shop, &inv, true).flat();
+        let empty = shop_view(&shop, &inv, ShopSide::SellMaterials).flat();
         assert!(empty.contains("nothing in the Vault it wants"), "{empty}");
-        assert!(shop_view(&shop, &inv, true).rows.is_empty(), "no rows to press");
+        assert!(shop_view(&shop, &inv, ShopSide::SellMaterials).rows.is_empty(), "no rows to press");
 
         inv.chits = 12;
         inv.materials = vec![
@@ -3572,7 +3693,7 @@ mod shop_tests {
             ("bog_ichor".to_string(), 2),
             ("mystery_rock".to_string(), 9), // not a material the Broker quotes
         ];
-        let text = shop_view(&shop, &inv, true).flat();
+        let text = shop_view(&shop, &inv, ShopSide::SellMaterials).flat();
         assert!(text.contains("The Broker"), "{text}");
         // Richest first, with the stack you hold and the price each.
         assert!(text.contains("[1] Bog Ichor |  |  66c x2"), "{text}");
@@ -3585,7 +3706,7 @@ mod shop_tests {
 
         // The buy side advertises the other half too.
         shop.items = vec![line("bloom_salve", "Bloom Salve", 25)];
-        assert!(shop_view(&shop, &inv, false).flat().contains("  Sell"));
+        assert!(shop_view(&shop, &inv, ShopSide::Buy).flat().contains("  Sell"));
     }
 
     fn bench_piece(id: &str, name: &str, dur: i32, base: i32) -> GearLine {
@@ -3619,6 +3740,7 @@ mod shop_tests {
             def_bonus: 0,
             spd_bonus: 0,
             reroll_cost: 3 + 2 * tier,
+            ..Default::default()
         }
     }
 
@@ -3849,13 +3971,13 @@ mod shop_tests {
             spd: 0,
         }];
         inv.chits = 300;
-        let text = shop_view(&shop, &inv, false).flat();
+        let text = shop_view(&shop, &inv, ShopSide::Buy).flat();
         // Items keep [1]-[4]; gear starts on the key after them, so a row's number
         // never moves when the shelf is short.
         assert!(text.contains("[1] Bloom Salve"), "{text}");
         assert!(text.contains("[5] Issued Warblade"), "{text}");
         // Pressing the row buys the piece drawn on it, though only one supply stands before it.
-        let row = shop_view(&shop, &inv, false).rows.iter().position(|r| r.name == "Issued Warblade").unwrap();
+        let row = shop_view(&shop, &inv, ShopSide::Buy).rows.iter().position(|r| r.name == "Issued Warblade").unwrap();
         assert_eq!(gear_on_row(&shop, row).map(|g| g.name.as_str()), Some("Issued Warblade"));
         // What the piece DOES is on the row — a price with no stat is not a decision.
         assert!(text.contains("+3 atk"), "{text}");
@@ -3863,7 +3985,7 @@ mod shop_tests {
 
         // …and when it does not, the row says so before a keypress is spent.
         inv.chits = 10;
-        assert!(shop_view(&shop, &inv, false).flat().contains("220c (dim: 210 chits short)"));
+        assert!(shop_view(&shop, &inv, ShopSide::Buy).flat().contains("220c (dim: 210 chits short)"));
     }
 }
 
@@ -5076,7 +5198,7 @@ pub(crate) fn counter_click(
 
 /// Each counter opens on the row it was last left on.
 fn remember_row(row: usize, city: &CityUi, craft: &mut CraftData, hunts: &mut HuntBoardData) {
-    if city.craft_open && !craft.repair_tab && row < craft.recipes.len() {
+    if city.craft_open && craft.side == ForgeSide::Make && row < craft.recipes.len() {
         craft.cursor = row;
     }
     if city.hunts_open && !city.bounty_tab && row < hunts.hunts.len() {
@@ -5107,10 +5229,12 @@ fn turn_counter(
     pick: &mut CounterPick,
 ) {
     match action {
-        "buy" => selling.0 = false,
-        "sell" => selling.0 = true,
-        "workshop" => craft.repair_tab = false,
-        "repair_tab" => craft.repair_tab = true,
+        "buy" => selling.0 = ShopSide::Buy,
+        "sell" => selling.0 = ShopSide::SellMaterials,
+        "sell_gear" => selling.0 = ShopSide::SellGear,
+        "workshop" => craft.side = ForgeSide::Make,
+        "repair_tab" => craft.side = ForgeSide::Repair,
+        "break_down" => craft.side = ForgeSide::BreakDown,
         "hunts" => city.bounty_tab = false,
         "bounties" => {
             city.bounty_tab = true;
@@ -5231,7 +5355,7 @@ pub(crate) fn counter_keys(
         remember_row(row, &city, &mut craft, &mut hunts);
         return;
     }
-    if city.craft_open && !craft.repair_tab {
+    if city.craft_open && craft.side == ForgeSide::Make {
         let named = [
             (KeyCode::KeyS, "slot"),
             (KeyCode::KeyC, "quench"),
@@ -5313,7 +5437,7 @@ fn commit_counter_pick(
     let Some(idx) = pick.row else { return };
     let qty = std::mem::replace(&mut pick.qty, 1).max(1);
     if city.craft_open {
-        if let Some(r) = craft.recipes.get(idx).filter(|_| !craft.repair_tab) {
+        if let Some(r) = craft.recipes.get(idx).filter(|_| craft.side == ForgeSide::Make) {
             if r.craftable {
                 net.0.craft(r.recipe.clone());
                 craft.last = format!("working {}...", r.name);
@@ -5323,7 +5447,13 @@ fn commit_counter_pick(
         // The REPAIR side's rows are the repairable pieces themselves, in `repairable_gear`
         // order — the same call the view listed them with, so the piece picked and the
         // piece mended cannot be two different things.
-        if craft.repair_tab {
+        if craft.side == ForgeSide::BreakDown {
+            if let Some(gear_id) = craft_view(craft, inv).rows.get(idx).and_then(|r| r.thing.clone()) {
+                net.0.break_down_gear(gear_id);
+            }
+            return;
+        }
+        if craft.side == ForgeSide::Repair {
             if let Some(g) = repairable_gear(inv).get(idx) {
                 if g.base_max_durability > g.max_durability {
                     craft.last = format!("heating {}...", crate::icons::piece(g, inv.wearer(g)).0);
@@ -5357,7 +5487,13 @@ fn commit_counter_pick(
         return;
     }
     if city.shop_open {
-        if selling.0 {
+        if selling.0 == ShopSide::SellGear {
+            let rows = shop_view(shop, inv, selling.0).rows;
+            if let Some((row, gear_id)) = rows.get(idx).and_then(|r| Some((r, r.thing.clone()?))) {
+                net.0.sell_gear(gear_id);
+                city.notice = format!("Sold {} for {} chits", row.name, row.unit_price);
+            }
+        } else if selling.0 == ShopSide::SellMaterials {
             if let Some((kind, price)) = sellable(shop, inv).get(idx) {
                 net.0.sell_material(kind.clone(), qty);
                 city.notice = format!("Sold {qty} {} for {} chits", crate::icons::display_name(kind), price * i64::from(qty));

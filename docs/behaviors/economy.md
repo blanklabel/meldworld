@@ -124,6 +124,7 @@ Chits is a conserved 64-bit integer quantity. Every chits mutation is classified
 | S1 | Monster kill chits drops | Battle loot rolls (server-authoritative), banked on extraction |
 | S2 | World loot drops (chests, containers) | Overworld loot rolls, banked on extraction |
 | S3 | **Broker material buyback** | `POST /v1/vendors/broker/sell` — the NPC that buys crafting materials out of the Vault at `[material] sale_*`, scaled by the seller's Mercantile level |
+| S6 | **Gear buyback** | `POST /v1/vault/gear/{gear_id}/sell` — the Broker again, for any piece nobody is wearing, at `[gear_sale]` times what is left of its durability (`DG-139`). Always far under what the plainest piece costs to buy |
 | S4 | **Hunt Board payouts** | `POST /v1/hunts/:key/claim` — the once-per-account reward for a completed hunt, `[hunt] reward_chits_*` scaled by the hunt's tier (AD-4, [hunt-board.md](hunt-board.md)) |
 | S5 | **Bounty payouts** | `POST /v1/bounties/{id}/claim` — the Den's generated contracts, `[bounty] reward_chits_*` scaled by hunter rank (AD-4, [hunt-board.md](hunt-board.md)). Bounded by `active_slots` × the expiry window, and each contract pays once. |
 

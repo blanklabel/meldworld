@@ -165,7 +165,7 @@ Three permanent non-combat skills per player, levels **1–99**: `forging`, `mer
 | Skill | XP source |
 |-------|-----------|
 | `forging` | Successfully combining extracted raw materials (crafting). |
-| `mercantile` | Successfully completing player contracts, or selling items at stalls. **Shipped source:** selling a material stack to the Broker (`POST /v1/vendors/broker/sell`) — stalls and contracts are unbuilt, so until `EC-1` this is Mercantile's only XP anywhere. |
+| `mercantile` | Successfully completing player contracts, or selling items at stalls. **Shipped source:** selling to the Broker: a material stack (`POST /v1/vendors/broker/sell`) or a piece of gear (`POST /v1/vault/gear/{gear_id}/sell`) — stalls and contracts are unbuilt, so until `EC-1` this is Mercantile's only XP anywhere. |
 | `alchemy` | Extracting rare plants and monster parts. Also every potion craft (`POST /v1/crafting/craft` — a potion credits Alchemy, only metalwork credits Forging). |
 
 XP amounts per action and the level curve are content-table values **[TUNABLE]** (not specified in GDD/CANON). No XP is granted for failed crafts, cancelled contracts, or unsold stall listings ("successfully" is load-bearing in GDD §4.1).

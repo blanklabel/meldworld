@@ -38,6 +38,7 @@ pub struct Balance {
     pub affix: Affix,
     pub meld: Meld,
     pub material: Material,
+    pub gear_sale: GearSale,
     pub hunt: Hunt,
     pub release: Release,
     pub bounty: Bounty,
@@ -1531,10 +1532,36 @@ impl Material {
             "refined" => self.sale_refined_mult,
             _ => 1.0,
         };
-        let haggle = (self.sale_haggle_pct_per_level * (mercantile_level.max(1) - 1) as f64)
-            .min(self.sale_haggle_max_pct)
-            / 100.0;
-        (((self.sale_base_chits as f64) * band * class * (1.0 + haggle)).round() as i64).max(1)
+        (((self.sale_base_chits as f64) * band * class * self.haggle(mercantile_level)).round() as i64).max(1)
+    }
+
+    fn haggle(&self, mercantile_level: i32) -> f64 {
+        let better = self.sale_haggle_pct_per_level * (mercantile_level.max(1) - 1) as f64;
+        1.0 + better.min(self.sale_haggle_max_pct) / 100.0
+    }
+}
+
+/// `DG-139`: what a piece of gear fetches at the Broker and what comes out of it at the Forge.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GearSale {
+    pub base_chits: f64,
+    pub chits_per_stat: f64,
+    pub chits_per_affix: f64,
+    pub broken_worth: f64,
+    pub parts_max: i32,
+    pub parts_forging_xp: i64,
+}
+
+impl GearSale {
+    /// What the piece is worth whole, before anybody haggles.
+    pub fn worth(&self, stats: i32, affixes: usize) -> f64 {
+        self.base_chits + self.chits_per_stat * f64::from(stats.max(0)) + self.chits_per_affix * affixes as f64
+    }
+
+    /// What the Broker pays. `left` is the share of its durability a piece still has.
+    pub fn price(&self, worth: f64, left: f64, haggler: &Material, mercantile_level: i32) -> i64 {
+        let wear = self.broken_worth + (1.0 - self.broken_worth) * left.clamp(0.0, 1.0);
+        ((worth * wear * haggler.haggle(mercantile_level)).round() as i64).max(1)
     }
 }
 

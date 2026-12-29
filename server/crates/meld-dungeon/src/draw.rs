@@ -48,7 +48,8 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// shared over the floor's levels by where there is room. Everything else comes with the floor. A boss floor keeps
 /// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, a clear, or
 /// no goal at all (DG-36), and stands its boss's arena round it (FS-4). A shop
-/// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors. A
+/// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors, one in
+/// each equal stretch of the run (DG-140). A
 /// floor of several levels (DG-35) moves as one and is judged at its last level.
 pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
     let floors: Vec<usize> = (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues).collect();
@@ -68,7 +69,10 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
     }
     let mut gaps: Vec<usize> = (0..n.saturating_sub(1)).collect();
     shuffle(&mut gaps, &mut rng);
-    gaps.truncate(if shop.is_some() { rules.shop_floors as usize } else { 0 });
+    let stretches = if shop.is_some() { rules.shop_floors as usize } else { 0 };
+    let stretch = |gap: usize| gap * stretches / gaps.len();
+    let gaps: Vec<usize> =
+        (0..stretches).filter_map(|s| gaps.iter().copied().find(|g| stretch(*g) == s)).collect();
 
     let mut seq: Vec<(usize, Option<usize>)> = Vec::new();
     for (depth, &from) in order.iter().enumerate() {

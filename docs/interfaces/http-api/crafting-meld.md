@@ -120,13 +120,34 @@ keeps the stack and earns nothing.
 **Response** — `200 OK`: `{sold, quantity, unit_price, earned_chits, mercantile_level}`.
 
 **Errors** — 400 `validation_error` (`quantity` outside 1–999, or `item_kind` is not
-a **material** — the Broker does not buy potions, portals or gear); 409 `conflict`
+a **material** — the Broker does not buy potions or portals, and gear has a call of its own, below); 409 `conflict`
 (the Vault does not hold that many).
 
 Price: `sale_base_chits × sale_growth_per_tier^tier × (sale_trophy_mult if trophy) ×
 (1 + haggle)`, where `haggle = min(sale_haggle_pct_per_level × (level−1),
 sale_haggle_max_pct)`. This is a **floor price** by design — see
 [economy.md](../../behaviors/economy.md) source S3.
+
+### Selling and breaking down gear
+
+`DG-139`. Every row of `GET /v1/vault/gear` carries `sale_chits`, what the Broker pays the
+caller for it now, and `parts` (`{item_kind, quantity}` or null), what the Forge gets out of it.
+
+`POST /v1/vault/gear/{gear_id}/sell` — the piece out, chits in, Mercantile XP earned.
+**Response** — `200 OK`: `{sold, gear_id, earned_chits}`.
+
+`POST /v1/vault/gear/{gear_id}/break-down` — the piece out, refined stock in, Forging XP earned.
+**Response** — `200 OK`: `{broke_down, gear_id, parts}`.
+
+**Errors, both** — 404 `not_found` (not the caller's, or already gone); 409 `conflict`
+(somebody is wearing it, it changed since it was priced, or there is nothing in it to keep).
+
+`[gear_sale]` sets the numbers. A piece is worth `base_chits`, plus `chits_per_stat` for each
+point of attack, defence and speed, plus `chits_per_affix` for each affix. The Broker pays that
+times what is left of its durability, down to `broken_worth` for a broken one, and haggling helps
+as it does with materials. Its parts are the best refined stock it is worth at least two of (one,
+for the plainest), never more than `parts_max`, and wear does not lessen them. The starting kit is
+handed out again whenever a place is empty, so it sells for nothing and leaves nothing.
 
 ---
 

@@ -452,6 +452,9 @@ pub struct GearLine {
     /// scaled to the piece's tier (`[forge] reroll_material_per_tier`). 0 on run
     /// loot, which is not in the Vault for a smith to work on.
     pub reroll_cost: i32,
+    /// What the Broker pays for it, and what the Forge gets out of it (`DG-139`).
+    pub sale_chits: i64,
+    pub parts: Option<(String, i32)>,
 }
 
 /// One row on a town vendor's shelf (EC-2) — the server prices and describes it.
@@ -1390,6 +1393,16 @@ impl Net {
         self.0.borrow_mut().sell_material(item_kind, qty);
     }
 
+    /// Sell a piece of gear to the Broker, then refresh the Vault.
+    pub fn sell_gear(&self, gear_id: String) {
+        self.0.borrow_mut().part_with_gear(gear_id, "sell");
+    }
+
+    /// Break a piece of gear down at the Forge, then refresh the Vault.
+    pub fn break_down_gear(&self, gear_id: String) {
+        self.0.borrow_mut().part_with_gear(gear_id, "break-down");
+    }
+
     /// Kick off an authenticated GET of the recipe book (MS-1).
     pub fn fetch_recipes(&self) {
         self.0.borrow_mut().fetch_recipes();
@@ -2147,6 +2160,23 @@ impl Inner {
         self.inv_rx = Some(irx);
         ehttp::fetch(req, move |res| {
             let _ = tx.send(repair_reply_text(&res));
+            spawn_inventory_fetch(base, token, itx);
+        });
+    }
+
+    fn part_with_gear(&mut self, gear_id: String, how: &str) {
+        if self.session_token.is_empty() || gear_id.is_empty() {
+            return;
+        }
+        let (base, token) = (self.base.clone(), self.session_token.clone());
+        let mut req = ehttp::Request::post(format!("{base}/v1/vault/gear/{gear_id}/{how}"), Vec::new());
+        req.headers.insert("Authorization", format!("Bearer {token}"));
+        let (tx, rx) = mpsc::channel();
+        self.craft_rx = Some(rx);
+        let (itx, irx) = mpsc::channel();
+        self.inv_rx = Some(irx);
+        ehttp::fetch(req, move |res| {
+            let _ = tx.send(parted_reply_text(&res));
             spawn_inventory_fetch(base, token, itx);
         });
     }
@@ -3490,6 +3520,7 @@ impl Inner {
                         def_bonus: g["def_bonus"].as_i64().unwrap_or(0) as i32,
                         spd_bonus: g["spd_bonus"].as_i64().unwrap_or(0) as i32,
                         reroll_cost: g["reroll_cost"].as_i64().unwrap_or(0) as i32,
+                        ..Default::default()
                     })
                     .collect();
                 if let Some(before) = self.worn_before_best.take() {
@@ -4474,6 +4505,24 @@ pub fn reroll_line(v: &Value) -> String {
 
 /// A repair's reply as one line. It bills only for what it actually restored, so the
 /// number is worth showing.
+fn parted_reply_text(res: &Result<ehttp::Response, String>) -> String {
+    let Some(v) = reply_json(res) else {
+        return "nobody answered".to_string();
+    };
+    if let Some(msg) = v["error"]["message"].as_str() {
+        return msg.to_string();
+    }
+    match (v["sold"].as_str(), v["broke_down"].as_str()) {
+        (Some(name), _) => format!("Sold {name} for {} chits", v["earned_chits"].as_i64().unwrap_or(0)),
+        (_, Some(name)) => {
+            let kind = v["parts"]["item_kind"].as_str().unwrap_or_default();
+            let what = meld_proto::materials::material(kind).map_or(kind, |m| m.name);
+            format!("{name} came apart into {} {what}", v["parts"]["quantity"].as_i64().unwrap_or(1))
+        }
+        _ => String::new(),
+    }
+}
+
 fn repair_reply_text(res: &Result<ehttp::Response, String>) -> String {
     let Some(v) = reply_json(res) else {
         return "the smith did not answer".to_string();
@@ -4649,6 +4698,10 @@ fn gear_line(g: &Value) -> GearLine {
         def_bonus: g["def_bonus"].as_i64().unwrap_or(0) as i32,
         spd_bonus: g["spd_bonus"].as_i64().unwrap_or(0) as i32,
         reroll_cost: g["reroll_cost"].as_i64().unwrap_or(0) as i32,
+        sale_chits: g["sale_chits"].as_i64().unwrap_or(0),
+        parts: g["parts"]["item_kind"]
+            .as_str()
+            .map(|kind| (kind.to_string(), g["parts"]["quantity"].as_i64().unwrap_or(1) as i32)),
     }
 }
 

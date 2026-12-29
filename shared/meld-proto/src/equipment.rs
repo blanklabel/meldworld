@@ -273,6 +273,11 @@ pub fn strikes_twice(class: CharacterClass, main_hand: Option<ItemFamily>) -> bo
     class == CharacterClass::Shifter && !main_hand.is_some_and(ItemFamily::reaches_past_the_front)
 }
 
+/// Whether a piece is the kit every hero is handed for nothing, as often as a place is empty.
+pub fn is_starting_kit(name: &str, class_key: &str, tier: i32) -> bool {
+    tier == 0 && class_key.is_empty() && name.starts_with("Novice ")
+}
+
 /// What a class holds before it finds anything: the starting kit is one unlabelled weapon
 /// for everybody. A Hunter starts on the sword they are drawn with, not the bow they can find.
 pub fn starter_weapon(class: CharacterClass) -> Option<ItemFamily> {

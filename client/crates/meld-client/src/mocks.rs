@@ -995,6 +995,7 @@ pub(crate) fn mock_overlay_setup(
                 def_bonus: 0,
                 spd_bonus: 0,
                 reroll_cost: 3,
+                ..Default::default()
             },
             GearLine {
                 gear_id: "mock-legendary".into(),
@@ -1034,6 +1035,7 @@ pub(crate) fn mock_overlay_setup(
                 def_bonus: 11,
                 spd_bonus: 0,
                 reroll_cost: 3,
+                ..Default::default()
             },
             GearLine {
                 gear_id: "mock-plate".into(),
@@ -1054,6 +1056,7 @@ pub(crate) fn mock_overlay_setup(
                 def_bonus: 6,
                 spd_bonus: 0,
                 reroll_cost: 3,
+                ..Default::default()
             },
             GearLine {
                 gear_id: "mock-weapon".into(),
@@ -1074,6 +1077,7 @@ pub(crate) fn mock_overlay_setup(
                 def_bonus: 0,
                 spd_bonus: 0,
                 reroll_cost: 3,
+                ..Default::default()
             },
             GearLine {
                 gear_id: "mock-accessory".into(),
@@ -1094,6 +1098,7 @@ pub(crate) fn mock_overlay_setup(
                 def_bonus: 0,
                 spd_bonus: 1,
                 reroll_cost: 9,
+                ..Default::default()
             },
         ];
         // Seed the run readouts that moved off the HUD into the Status tab, and open

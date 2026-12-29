@@ -2017,6 +2017,7 @@ mod tests {
             unique_key: String::new(),
             set_key: String::new(),
             reroll_cost: 3,
+            ..Default::default()
         };
         let shield = piece("shield-1", "off_hand", "shield", Some(1));
         let spear = piece("spear-1", "main_hand", "spear", None);
