@@ -66,6 +66,7 @@ pub struct Balance {
     pub gathering: Gathering,
     pub railway: Railway,
     pub windups: Windups,
+    pub floor_score: FloorScore,
     pub cradle: Cradle,
     pub banquet: Banquet,
     pub echoes: Echoes,
@@ -137,6 +138,32 @@ pub struct Windups {
     pub eye_crit_last: f64,
     pub swell_ticks: u64,
     pub swell_bursts_ticks: u64,
+}
+
+/// How a delve floor is scored, and what the score is worth.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FloorScore {
+    pub played_points: f64,
+    pub played_whole: f64,
+    pub trade_points: f64,
+    pub trade_worst: f64,
+    pub trade_best: f64,
+    pub fall_points: f64,
+    pub each_fall: f64,
+    pub trap_points: f64,
+    pub each_sprung: f64,
+    pub each_disarmed: f64,
+    pub quick_earns: f64,
+    pub slow_costs: f64,
+    pub quick_secs_per_pack: [f64; 2],
+    pub slow_secs_per_pack: [f64; 2],
+    pub quick_clock: [f64; 2],
+    pub slow_clock: [f64; 2],
+    pub grades: [f64; 4],
+    pub pays_least: f64,
+    pub pays_most: f64,
+    pub close_hp: f64,
+    pub clean_hp: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1691,11 +1718,9 @@ pub struct WorldGen {
     /// DG-36: a shop's inn rests the party for this many chits per level of the deepest
     /// monster on the floor above it.
     pub delve_inn_chits_per_level: f64,
-    /// DG-36: beating a floor pays every standing hero this share of their next level. An
-    /// escape floor pays `delve_floor_clear_escape_floor` of it for a party that made it
-    /// with no time to spare, rising to all of it for one that left at once.
+    /// DG-36: beating a floor pays every standing hero this share of their next level, times
+    /// what its [`FloorScore`] is worth.
     pub delve_floor_clear_levels: f64,
-    pub delve_floor_clear_escape_floor: f64,
     /// A delve fight starts when a foe is within this many cells, with floor between.
     pub delve_fight_reach: i64,
     /// DG-19: how fast a delve pack wanders and chases, in cells a second.

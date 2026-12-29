@@ -1896,12 +1896,9 @@ delve_shop_gear_chits_per_level = 40.0
 # level per creature: at 30 a level the inn costs about the chits of six fights on the
 # floor that wore the party down, whatever the depth. [TUNABLE]
 delve_inn_chits_per_level = 30.0
-# DG-36 — beating a floor pays each standing hero `delve_floor_clear_levels` of their next
-# level. On an escape floor the payout runs from `delve_floor_clear_escape_floor` of that,
-# for a party that made the way on as the clock ran out, to all of it for one that left at
-# once: the faster you are out, the more the floor pays. [TUNABLE]
+# DG-36 — beating a floor pays each standing hero this much of their next level, times what
+# its score is worth (`[floor_score]`). [TUNABLE]
 delve_floor_clear_levels = 1.5
-delve_floor_clear_escape_floor = 0.25
 # A delve's passages are five cells wide, so a fight starts from two cells off and a
 # monster in the middle of one cannot be walked round. Never through a wall. [TUNABLE]
 delve_fight_reach = 2
@@ -3935,6 +3932,32 @@ eye_crit_last = 0.85
 # SWOLLEN: goes flat after this long, or bursts this soon after it is struck.
 swell_ticks = 40
 swell_bursts_ticks = 4
+
+# How a delve floor went, out of a hundred (DG-137). [TUNABLE]
+[floor_score]
+played_points = 40            # packs beaten: all of it for `played_whole` of the floor's
+played_whole = 0.5
+trade_points = 30             # damage dealt against damage taken, for as much as was played
+trade_worst = 0.5             # nothing for this share dealt or less...
+trade_best = 0.92             # ...and all of it from here
+fall_points = 15
+each_fall = 5
+trap_points = 10              # half to begin with
+each_sprung = 2.5
+each_disarmed = 2.5
+# An ordinary time counts for nothing. A very quick one earns a little, always less than playing
+# would, and a very long one costs. From the first of each pair to the second.
+quick_earns = 8
+slow_costs = 15
+quick_secs_per_pack = [12.0, 5.0]
+slow_secs_per_pack = [75.0, 150.0]
+quick_clock = [0.6, 0.9]      # of the clock left, on a floor with one
+slow_clock = [0.2, 0.0]
+grades = [88.0, 72.0, 52.0, 32.0]   # S, A, B and C from here; D under that
+pays_least = 0.5              # of `delve_floor_clear_levels`, for no points...
+pays_most = 1.25              # ...and for all of them
+close_hp = 0.2                # somebody standing has less than this left: a narrow escape
+clean_hp = 0.25               # of the party's HP, over the whole floor
 
 # Termina's floor runs on a railway (DG-95). Distances are in cells, times in ticks of 100 ms, and
 # hits are shares of the hero's max HP. [TUNABLE]

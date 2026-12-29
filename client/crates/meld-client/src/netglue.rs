@@ -136,7 +136,7 @@ pub(crate) fn pump_net(
             ResMut<crate::world_render::Sky>,
             ResMut<WorldListData>,
             ResMut<crate::world_fx::WorldFx>,
-            (ResMut<crate::sound::Ears>, ResMut<crate::sfx::Sfx>, Res<crate::feel::BattleFeel>),
+            (ResMut<crate::sound::Ears>, ResMut<crate::sfx::Sfx>, Res<crate::feel::BattleFeel>, ResMut<crate::quips::Quips>),
             ResMut<crate::library::BestiaryData>,
         ),
     ),
@@ -145,7 +145,7 @@ pub(crate) fn pump_net(
     state: Res<State<Screen>>,
     mut next: ResMut<NextState<Screen>>,
 ) {
-    let (world_path, world_frame, terrain, report, perks, hero_names, loadouts, run_gear, world_web, dungeon_scene, vanguard, shop, notice, clock, craft, (explored, station, heat, pops, hunts, bounties, tell, battle_fx, opening_card, descent, sky, world_list, world_fx, (ears, sfx, feel), bestiary)) = &mut world_res;
+    let (world_path, world_frame, terrain, report, perks, hero_names, loadouts, run_gear, world_web, dungeon_scene, vanguard, shop, notice, clock, craft, (explored, station, heat, pops, hunts, bounties, tell, battle_fx, opening_card, descent, sky, world_list, world_fx, (ears, sfx, feel, quips), bestiary)) = &mut world_res;
     net.0.poll();
     while let Some(msg) = net.0.try_recv() {
         crate::sound::heard(&msg, &battle, craft, clock.elapsed_secs_f64(), feel.other_hand, ears, sfx);
@@ -1085,6 +1085,11 @@ pub(crate) fn pump_net(
                 if fumbled {
                     pops.say("Your Shifter slipped");
                 }
+            }
+            ServerMsg::FloorBeaten(sheet) => {
+                let went = crate::quips::Went { close: sheet.close, fallen: sheet.falls > 0, quick: sheet.quick, clean: sheet.clean };
+                report.raise(&format!("Floor {} beaten", sheet.floor), Some(sheet.xp), 0, Vec::new(), Vec::new());
+                report.floor = Some(FloorCard::of(&sheet, quips.next(went, crate::quips::roll(clock.elapsed_secs_f64()))));
             }
             ServerMsg::TrapDisarmed { kind } => pops.say(&format!("{} trap disarmed", crate::world_render::title_case(&kind))),
             ServerMsg::Harvested { kind, qty } => {

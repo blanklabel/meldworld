@@ -736,6 +736,7 @@ pub(crate) struct LootReportRoot;
 pub(crate) const LOOT_REPORT_DURATION: f32 = 4.0;
 /// The same, while it offers something better than what is worn.
 const LOOT_OFFER_DURATION: f32 = 12.0;
+const FLOOR_CARD_DURATION: f32 = 8.0;
 
 /// Immediate-mode: a glass banner top-center showing XP/chits/items gained
 /// from a battle victory or a treasure chest, auto-dismissing after a few
@@ -824,7 +825,12 @@ pub(crate) fn render_loot_report(
         let choosing = !autoplay.is_some_and(|a| a.0) && rows.iter().any(|r| r.offer.as_ref().is_some_and(|o| o.better));
         // Rolls off on its own — a tally you already know the shape of should not
         // ask for a keypress. Space/Enter just hurry it along.
-        let dismissed = report.elapsed > if choosing { LOOT_OFFER_DURATION } else { LOOT_REPORT_DURATION }
+        let stays = match report.floor {
+            _ if choosing => LOOT_OFFER_DURATION,
+            Some(_) => FLOOR_CARD_DURATION,
+            None => LOOT_REPORT_DURATION,
+        };
+        let dismissed = report.elapsed > stays
             || keys.just_pressed(KeyCode::Escape)
             || keys.just_pressed(KeyCode::Space)
             || keys.just_pressed(KeyCode::Enter);
@@ -846,7 +852,7 @@ pub(crate) fn render_loot_report(
     }
     let key = glass::redraw_key(&(
         report.active,
-        (&report.title, report.xp, report.chits, &report.xp_bonuses),
+        (&report.title, &report.floor, report.xp, report.chits, &report.xp_bonuses),
         (&report.items, &report.worn, &rows),
         wa.is_some(),
     ));
@@ -888,6 +894,10 @@ pub(crate) fn render_loot_report(
             card.entry::<Node>().and_modify(|mut n| n.align_items = AlignItems::Center);
             card.with_children(|p| {
                 p.spawn(glass::text(report.title.clone(), 28.0, glass::TITLE));
+                if let Some(floor) = &report.floor {
+                    p.spawn((glass::text(floor.quip, 18.0, glass::TEXT), TextLayout::justify(Justify::Center)));
+                    score_sheet(p, floor);
+                }
                 let line = || Node {
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
@@ -900,8 +910,12 @@ pub(crate) fn render_loot_report(
                         t.spawn(glass::text(format!("+{xp} XP"), 18.0, glass::TEXT));
                         t.spawn(Node { width: Val::Px(12.0), ..default() });
                     }
-                    crate::icons::spawn_icon(t, wa.as_deref(), "chits", 28.0);
-                    t.spawn(glass::text(format!("+{}", report.chits), 18.0, glass::TITLE));
+                    if report.floor.is_none() {
+                        crate::icons::spawn_icon(t, wa.as_deref(), "chits", 28.0);
+                        t.spawn(glass::text(format!("+{}", report.chits), 18.0, glass::TITLE));
+                    } else {
+                        t.spawn(glass::text("each", 18.0, glass::DIM));
+                    }
                 });
                 // Why it is that number: punching up pays more and farming ground you have
                 // outgrown pays less, and neither can be learned from a total.
@@ -955,6 +969,27 @@ pub(crate) fn render_loot_report(
 }
 
 const HAUL_W: f32 = 104.0;
+
+/// The grade, big, and beside it what it was given for.
+fn score_sheet(p: &mut ChildSpawnerCommands, floor: &FloorCard) {
+    let ink = match floor.grade.as_str() {
+        "S" => glass::TITLE,
+        "A" | "B" => glass::GOOD,
+        "C" => glass::TEXT,
+        _ => glass::WARN,
+    };
+    p.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(28.0), flex_shrink: 0.0, ..default() }).with_children(|row| {
+        row.spawn(glass::text(floor.grade.clone(), 64.0, ink));
+        row.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(230.0), row_gap: Val::Px(3.0), ..default() }).with_children(|col| {
+            for (what, came_to) in &floor.lines {
+                col.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|l| {
+                    l.spawn(glass::text(*what, 15.0, glass::DIM));
+                    l.spawn(glass::text(came_to.clone(), 15.0, glass::TEXT));
+                });
+            }
+        });
+    });
+}
 
 /// Who fell, what it wore off their kit, and what burned with them.
 pub(crate) fn fallen(p: &mut ChildSpawnerCommands, worn: &[(String, i32, Vec<String>)], wa: Option<&WorldAssets>) {
@@ -1553,7 +1588,7 @@ mod gear_delta_tests {
 mod report_cost_tests {
     use super::*;
 
-    fn card_lines(report: LootReport) -> Vec<String> {
+    pub(super) fn card_lines(report: LootReport) -> Vec<String> {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
         app.init_state::<Screen>();
@@ -1586,6 +1621,7 @@ mod report_cost_tests {
             elapsed: 0.0,
             gate_return: false,
             boss: false,
+            floor: None,
         });
         assert!(
             lines.iter().any(|l| l.contains("Kestrel") && l.contains("30") && l.is_ascii()),
@@ -1611,6 +1647,7 @@ mod report_cost_tests {
             elapsed: 4.0,
             gate_return: true,
             boss: false,
+            floor: None,
         };
         card.raise("TREASURE!", None, 12, vec![], vec![]);
         assert!(card.worn.is_empty(), "the chest inherited the last fight's bill");
@@ -1635,6 +1672,7 @@ mod report_cost_tests {
             elapsed: 0.0,
             gate_return: false,
             boss: false,
+            floor: None,
         });
         assert!(
             !lines.iter().any(|l| l.contains("kit worn")),
@@ -1681,6 +1719,7 @@ mod the_fight_finishes_on_its_own_screen {
             elapsed: LOOT_REPORT_DURATION + 1.0,
             gate_return: gate,
             boss: false,
+            floor: None,
         }
     }
 
@@ -1745,6 +1784,32 @@ mod the_fight_finishes_on_its_own_screen {
         app.world_mut().resource_mut::<LootReport>().elapsed = LOOT_REPORT_DURATION + 1.0;
         app.update();
         assert!(!app.world().resource::<LootReport>().active);
+    }
+
+    #[test]
+    fn a_floor_beaten_shows_its_grade_what_it_was_for_and_something_silly() {
+        let sheet = meld_proto::realtime::run::FloorBeaten {
+            floor: 3,
+            grade: "B".into(),
+            points: 61,
+            xp: 240,
+            dealt: 1520,
+            taken: 310,
+            secs: 245,
+            packs: 20,
+            beaten: 9,
+            falls: 1,
+            traps_sprung: 2,
+            traps_disarmed: 4,
+            close: false,
+            quick: false,
+            clean: false,
+        };
+        let floor = Some(FloorCard::of(&sheet, "Down is the new up."));
+        let lines = report_cost_tests::card_lines(LootReport { floor, xp: Some(240), elapsed: 0.0, ..victory(false) });
+        for want in ["B", "Down is the new up.", "9 of 20", "1520", "310", "4:05", "Traps set off", "Traps disarmed", "+240 XP"] {
+            assert!(lines.iter().any(|l| l == want), "{want} is not on {lines:?}");
+        }
     }
 
     #[test]

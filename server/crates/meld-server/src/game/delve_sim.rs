@@ -176,6 +176,8 @@ struct Floor {
     /// Share of the party's HP the boss took, and hero turns spent on it.
     boss_cost: Option<f64>,
     done: bool,
+    /// What the player was told of it on beating it.
+    sheet: Option<wr::FloorBeaten>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -1385,6 +1387,11 @@ impl<'a> Sim<'a> {
                 },
             );
             self.report.traps_sprung += out.iter().filter(|o| o.msg_type == wr::TrapSprung::TYPE).count() as u32;
+            if let Some(told) = out.iter().find(|o| o.msg_type == wr::FloorBeaten::TYPE) {
+                if let Some(f) = self.report.floors.last_mut() {
+                    f.sheet = serde_json::from_str(told.payload.get()).ok();
+                }
+            }
         }
         self.tick();
         if (me.x - self.last_pos.0).hypot(me.y - self.last_pos.1) < 0.05 {

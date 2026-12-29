@@ -34,6 +34,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 mod chat;
+mod floor_score;
 mod groups;
 mod guilds;
 mod joiners;
@@ -2293,6 +2294,7 @@ struct WorldActor {
     stair_askers: HashSet<String>,
     /// Those asked about the stair they are still standing on, so it is asked once, and when.
     stair_asked: HashMap<String, u64>,
+    floor_tally: HashMap<String, floor_score::Tally>,
     /// Players reading the battle explainer, and when their fight stops waiting for them.
     reading_until: HashMap<String, u64>,
     snap_baseline: HashMap<String, SnapBaseline>,
@@ -4415,6 +4417,7 @@ impl WorldActor {
         for pid in party {
             d.take_stair(pid, floor, pos);
             self.location.insert(pid.clone(), Location::InDungeon { key, floor });
+            self.floor_tally.insert(pid.clone(), floor_score::Tally::new(self.tick_count));
             // The client learns of the floor only out of a fight; a first-tick fight drew on the overworld.
             if at_boss || !two.is_empty() {
                 self.battle_immune_until.insert(pid.clone(), now_ms() + BESIDE_BOSS_GRACE_MS);
@@ -5258,6 +5261,7 @@ impl WorldActor {
             d.enter(pid);
         }
         self.location.insert(pid.to_string(), Location::InDungeon { key, floor: 0 });
+        self.begin_floor(pid);
         if let Some(a) = self.arena.avatar_mut(pid) {
             a.state = "in_dungeon".to_string();
         }
@@ -5378,7 +5382,12 @@ impl WorldActor {
                 self.pending_effects.push(WorldEffect::Hunt { player_id: pid.to_string(), fact });
             }
             self.post_delve_floor(pid, key, floor);
-            return self.pay_floor_clear(pid, key, floor);
+            let paid = self.pay_floor_clear(pid, key, floor);
+            self.begin_floor(pid);
+            return paid;
+        }
+        if final_floor != floor && self.dungeons.get(&key).is_some_and(|d| d.def().grids[floor].shop) {
+            self.begin_floor(pid);
         }
         if self.delve_walks_into(key, final_floor, final_pos, dir) {
             self.battle_immune_until.remove(pid);
@@ -5445,21 +5454,10 @@ impl WorldActor {
     }
 
     /// Beating a delve floor pays every standing hero a share of their next level (DG-36,
-    /// CANON D27). An escape floor pays more the more of its clock was left.
+    /// CANON D27), more the better the floor went (DG-137).
     fn pay_floor_clear(&mut self, pid: &str, key: u64, floor: usize) -> Vec<Outgoing> {
-        let tick_ms = self.balance.battle.tick_ms.max(1);
-        let w = &self.balance.worldgen;
-        let Some(d) = self.dungeons.get(&key) else { return Vec::new() };
-        let goals = d.def().floor_goals(floor);
-        let speed = match (goals.time_limit, d.clock_left(floor, self.tick_count, tick_ms)) {
-            (Some(secs), Some(left)) => {
-                let limit = (u64::from(secs) * 1000).div_ceil(tick_ms).max(1);
-                let base = w.delve_floor_clear_escape_floor.clamp(0.0, 1.0);
-                base + (1.0 - base) * (left as f64 / limit as f64).clamp(0.0, 1.0)
-            }
-            _ => 1.0,
-        };
-        let share = w.delve_floor_clear_levels * speed;
+        let (mut sheet, pays) = self.floor_sheet(pid, key, floor);
+        let share = self.balance.worldgen.delve_floor_clear_levels * pays;
         let standing: Vec<usize> = match self.hero_hp.get(pid) {
             Some(hp) => (0..hp.len()).filter(|&i| hp[i] > 0).collect(),
             None => (0..self.party_classes.get(pid).map_or(1, |c| c.len().max(1))).collect(),
@@ -5472,6 +5470,7 @@ impl WorldActor {
         for slot in standing {
             let before = r.hero_level(slot);
             let xp = (meld_run::xp_to_next(before, &balance) as f64 * share).round() as i64;
+            sheet.xp = sheet.xp.max(xp);
             if r.award_hero_xp(slot, 1, size, xp, &balance) > 0 {
                 raised.push((slot, before, r.hero_level(slot)));
             }
@@ -5480,7 +5479,7 @@ impl WorldActor {
         for &(slot, _, _) in &raised {
             self.cure_on_level_up(pid, slot);
         }
-        let mut out = Vec::new();
+        let mut out = vec![out_msg(pid, &sheet)];
         if !raised.is_empty() {
             let heroes = self.hero_level_ups(pid, &raised);
             out.push(out_msg(pid, &wr::LevelUp { new_run_level: new, levels_gained: new - old, heroes }));
@@ -5626,6 +5625,7 @@ impl WorldActor {
     /// effective distance) scales the base `[worldgen] dungeon_trap_damage`; in a delve it
     /// is a share of each hero's own max HP, growing with the floor (DG-47).
     fn apply_trap_hit(&mut self, pid: &str, hit: &TrapHit) -> Vec<Outgoing> {
+        self.note_trap(pid, false);
         let w = &self.balance.worldgen;
         let div = self.balance.world_scaling.stat_mult_base_divisor.max(1.0);
         let flat = (w.dungeon_trap_damage as f64 * (1.0 + hit.severity as f64 / div)).round() as i32;
@@ -5647,7 +5647,7 @@ impl WorldActor {
             (Some(share), Some(max)) => ((f64::from(*max) * share).round() as i32).max(1),
             _ => flat,
         };
-        let mut worst = 0;
+        let (mut worst, mut lost) = (0, 0);
         // Who the trap put DOWN, not merely who it hurt — each of those owes the
         // durability tax on its own kit (GR-2), whether or not the party survived.
         let mut fell: Vec<(String, i32)> = Vec::new();
@@ -5658,6 +5658,7 @@ impl WorldActor {
                         let before = *h;
                         *h = (*h - cost(slot)).max(0);
                         worst = worst.max(before - *h);
+                        lost += i64::from(before - *h);
                         if *h == 0 {
                             fell.push((pid.to_string(), slot as i32));
                         }
@@ -5667,6 +5668,7 @@ impl WorldActor {
             }
             None => return Vec::new(),
         };
+        self.note_hurt(pid, lost, fell.len());
         let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: kind.to_string(), hp_lost: worst, fumbled })];
         out.extend(self.charge_non_battle_falls(&fell));
         if wiped {
@@ -5691,6 +5693,7 @@ impl WorldActor {
     /// they were the last one in it.
     fn off_the_floor(&mut self, pid: &str) {
         let Some(Location::InDungeon { key, .. }) = self.location.remove(pid) else { return };
+        self.floor_tally.remove(pid);
         let Some(d) = self.dungeons.get_mut(&key) else { return };
         d.remove(pid);
         if d.is_empty() {
@@ -9779,6 +9782,7 @@ impl GameState {
                 delta_players: HashSet::new(),
                 stair_askers: HashSet::new(),
                 stair_asked: HashMap::new(),
+                floor_tally: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -14836,7 +14840,10 @@ impl WorldActor {
         };
         use meld_dungeon_run::DisarmOutcome;
         match outcome {
-            DisarmOutcome::Disarmed(kind) => vec![out_msg(pid, &wr::TrapDisarmed { kind })],
+            DisarmOutcome::Disarmed(kind) => {
+                self.note_trap(pid, true);
+                vec![out_msg(pid, &wr::TrapDisarmed { kind })]
+            }
             DisarmOutcome::Sprung(hit) => self.apply_trap_hit(pid, &hit),
             DisarmOutcome::NotDisarmable => {
                 vec![error(pid, ErrorCode::InvalidState, "This one cannot be disarmed — go around it.", Some(seq))]
@@ -16034,6 +16041,7 @@ impl WorldActor {
                     // `insight` status and this side pays it. Without this the mote
                     // was drunk, consumed, and did nothing at all.
                     out.extend(self.bank_insight(battle_id, &res));
+                    self.note_blows(battle_id, Some(&res.actor_id), &res.effects);
                     // A successful flee is the other way past a creature, so the board
                     // counts it rather than hiding it — running is a tactic, not a failure.
                     if res.flee_success == Some(true) {
@@ -16051,6 +16059,7 @@ impl WorldActor {
                     out.extend(broadcast(members.iter().map(String::as_str), &msg));
                 }
                 BattleEvent::RoomPulse { room, effects, next_ms } => {
+                    self.note_blows(battle_id, None, &effects);
                     let members = self.audience_of_battle(battle_id);
                     out.extend(broadcast(
                         members.iter().map(String::as_str),
@@ -16098,6 +16107,9 @@ impl WorldActor {
                     effects.extend(beff);
                     if let Some(d) = dctx {
                         if outcome == BattleOutcome::Victory {
+                            for pid in &members {
+                                self.note_beaten(pid, d.cleared.len());
+                            }
                             // AD-4: and if the door was keeping someone's MARK, the
                             // contract is finished — for its owner, whoever else swung.
                             if !d.bounty.is_empty() {
@@ -18553,6 +18565,7 @@ mod shifting_lands_tests {
                 delta_players: HashSet::new(),
                 stair_askers: HashSet::new(),
                 stair_asked: HashMap::new(),
+                floor_tally: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -21900,7 +21913,7 @@ mod delve_tests {
                             }
                         }
                         if d.def().last_level(floor) == floor && !d.def().grids[floor].shop {
-                            let slowest = if goals.time_limit.is_some() { w.delve_floor_clear_escape_floor } else { 1.0 };
+                            let slowest = balance.floor_score.pays_least;
                             for slot in 0..heroes {
                                 let next = meld_run::xp_to_next(run.hero_level(slot), &balance) as f64;
                                 let paid = (next * w.delve_floor_clear_levels * slowest).round() as i64;
@@ -25583,6 +25596,42 @@ grid = """
         w.dungeon_move("p1", &intent)
     }
 
+    #[test]
+    fn a_fight_and_a_trap_both_go_on_the_floor_s_sheet() {
+        let (mut w, key) = above_a_shop();
+        w.begin_floor("p1");
+        let (x, y) = (3, 1);
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, meld_dungeon_run::cell_center(x, y));
+        let fight = DungeonFight {
+            cleared_id: "none",
+            boss_kind: None,
+            count: 1,
+            biome: "forest",
+            eff_dist: 0,
+            floor: 0,
+            opening: meld_battle::Opening::Rolled,
+        };
+        let _ = w.start_dungeon_battle("p1", key, fight);
+        let slot = &w.battles[0];
+        let (id, hero) = (slot.battle_id.clone(), slot.player_combatants["p1"][0].clone());
+        let blow = |target: &str, n: i32, kind| meld_battle::ResolvedEffect {
+            target_id: target.into(),
+            kind,
+            amount: Some(n),
+            status: None,
+            hp_after: 0,
+            modifier_flag: None,
+        };
+        w.note_blows(&id, Some(&hero), &[blow("foe", 30, EffectKind::Damage), blow("foe", 12, EffectKind::Damage)]);
+        w.note_blows(&id, Some("foe"), &[blow(&hero, 7, EffectKind::Damage), blow(&hero, 0, EffectKind::Ko)]);
+        w.battles.clear();
+        let _ = w.apply_trap_hit("p1", &TrapHit { kind: "dart".into(), severity: 0, fumbled: false });
+        let (sheet, _) = w.floor_sheet("p1", key, 0);
+        assert_eq!((sheet.dealt, sheet.falls), (42, 1));
+        assert!(sheet.taken > 7 && sheet.traps_sprung == 1, "the trap is on it too");
+        assert_eq!(w.floor_sheet("p1", key, 0).0.dealt, 0, "the next floor starts from nothing");
+    }
+
     /// DG-36: beating a floor pays each standing hero a share of their next level, once,
     /// and reaching the shop below it rests nobody for free.
     #[test]
@@ -25599,8 +25648,12 @@ grid = """
         let r = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
         assert_eq!((r.hero_levels[0], r.hero_xp[0]), (5, 0), "the fallen earn nothing");
         let paid = |i: usize| xp_total(r.hero_levels[i], r.hero_xp[i], &w.balance) - xp_total(5, 0, &w.balance);
-        let want = (meld_run::xp_to_next(5, &w.balance) as f64 * share).round() as i64;
-        assert!((1..4).all(|i| paid(i) == want), "each standing hero gets {share} of a level");
+        let sheet = out.iter().find(|o| o.msg_type == wr::FloorBeaten::TYPE).expect("told how it went");
+        let sheet: wr::FloorBeaten = serde_json::from_str(sheet.payload.get()).expect("sheet");
+        assert!((1..4).all(|i| paid(i) == sheet.xp), "each standing hero gets what the sheet says");
+        let whole = meld_run::xp_to_next(5, &w.balance) as f64 * share;
+        let s = &w.balance.floor_score;
+        assert!((whole * s.pays_least..=whole * s.pays_most).contains(&(sheet.xp as f64)));
         let before = r.hero_xp.clone();
         let _ = step_east(&mut w, key, 0, 4, 1);
         let r = w.run.runs.iter().find(|r| r.player_id == "p1").expect("run");
@@ -25657,11 +25710,6 @@ grid = """
         };
         let (fast, slow, last) = (pay_after(0), pay_after(50), pay_after(100));
         assert!(fast > slow && slow > last, "{fast} > {slow} > {last}");
-        let b = meld_balance::Balance::load_default().expect("balance");
-        let base = xp_total(5, 0, &b);
-        let full = (fast - base) as f64;
-        let floor = (last - base) as f64 / full;
-        assert!((floor - b.worldgen.delve_floor_clear_escape_floor).abs() < 0.01, "made it on the bell: {floor}");
     }
 
     /// DG-36: the inn rests the party for chits, priced off the floor above.
