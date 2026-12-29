@@ -1241,19 +1241,22 @@ pub fn roll_boss_loot(
 
 /// The gear a shopkeeper between floors has for sale (DG-109).
 pub fn shopkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
-    for_sale(balance, distance, seed, party, balance.worldgen.delve_shop_gear_most, Promise::Piece)
-}
-
-/// What the red trader has (DG-142): gear that is gone when the dive is over.
-pub fn traders_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
-    for_sale(balance, distance, seed, party, balance.delve_keepers.trader_most, Promise::Lid(Insurance::Ephemeral))
-}
-
-fn for_sale(balance: &Balance, distance: i64, seed: u64, party: &[&str], most: usize, what: Promise) -> Vec<GearDrop> {
     let mut rng = Rng(seed);
-    (0..=rng.below(most))
-        .filter_map(|_| roll_loot(balance, distance, 1, 1.0, rng.next_u64(), what, party).gear)
+    (0..=rng.below(balance.worldgen.delve_shop_gear_most))
+        .filter_map(|_| roll_loot(balance, distance, 1, 1.0, rng.next_u64(), Promise::Piece, party).gear)
         .collect()
+}
+
+/// What the red trader has (DG-142): gear that is gone when the dive is over, so all of it is
+/// for somebody in the party.
+pub fn traders_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
+    const TRIES: usize = 40;
+    let mut rng = Rng(seed);
+    let red = Promise::Lid(Insurance::Ephemeral);
+    let mut one = || roll_loot(balance, distance, 1, 1.0, rng.next_u64(), red, party).gear;
+    let mut suits = |_| (0..TRIES).filter_map(|_| one()).find(|g| party.contains(&g.class_key.as_str()));
+    let count = Rng(seed ^ 0x7_2ADE).below(balance.delve_keepers.trader_most);
+    (0..=count).filter_map(&mut suits).collect()
 }
 
 /// What is known of a drop's gear before it is rolled.
@@ -14402,7 +14405,8 @@ mod tests {
                 assert!(shops.iter().all(|g| (1..=most).contains(&g.len())), "d{distance} {kind:?}");
                 let all: Vec<_> = shops.iter().flatten().collect();
                 assert!(all.iter().all(|g| g.insurance == kind), "d{distance} {kind:?}");
-                assert!(kind != Insurance::Ephemeral || all.iter().all(|g| b.delve_keepers.trophies_for(&g.rarity) > 0));
+                let fair = |g: &GearDrop| b.delve_keepers.trophies_for(&g.rarity) > 0 && g.class_key == "hunter";
+                assert!(kind != Insurance::Ephemeral || all.iter().all(|g| fair(g)));
                 let names: std::collections::HashSet<_> = all.iter().map(|g| &g.name).collect();
                 assert!(names.len() > 20, "d{distance} {kind:?}: the same few pieces everywhere");
             }
