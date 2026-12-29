@@ -21,7 +21,7 @@ use meld_proto::equipment::GearBonus;
 use meld_proto::common::{Combatant, ItemStack, LootGear, Position};
 use meld_proto::enums::*;
 use meld_proto::realtime::{
-    battle as wb, chat as wc, lobby as wl, look as wk, movement as wm, onboarding as wo, run as wr,
+    battle as wb, chat as wc, lobby as wl, look as wk, tactics as tk, movement as wm, onboarding as wo, run as wr,
     session as ws, world as ww, Message,
 };
 use meld_proto::styles::Wearing;
@@ -305,6 +305,8 @@ enum DbWrite {
     ChatBlock(String, String, bool),
     /// What a player's interface wears now: (player, `styles::Wearing` as JSON).
     Wearing(String, String),
+    /// Who gives each hero its orders: (player, `tactics::PartyTactics` as JSON).
+    Tactics(String, String),
     /// Credit progress toward one posted hunt: (player, hunt key, delta, target).
     /// The session already decided this is worth writing, so the DB call is a store
     /// rather than a second ruling.
@@ -476,6 +478,13 @@ async fn run_db_writer(
                 if let Ok(uid) = Uuid::parse_str(&pid) {
                     if let Err(e) = db.set_wearing(uid, &wearing).await {
                         tracing::error!("wearing persist failed for {pid}: {e}");
+                    }
+                }
+            }
+            DbWrite::Tactics(pid, tactics) => {
+                if let Ok(uid) = Uuid::parse_str(&pid) {
+                    if let Err(e) = db.set_tactics(uid, &tactics).await {
+                        tracing::error!("tactics persist failed for {pid}: {e}");
                     }
                 }
             }
@@ -8914,6 +8923,7 @@ impl GameState {
             wo::RunSeen::TYPE => self.handle_onboarding_run_seen(player_id, raw.seq),
             wo::LessonLearned::TYPE => self.handle_lesson_learned(player_id, raw),
             wk::Wear::TYPE => self.handle_wear(player_id, raw),
+            tk::Set::TYPE => self.handle_tactics(player_id, raw),
             wr::BeginExtraction::TYPE => {
                 let (out, eff) = match self.world_of_mut(player_id) {
                     Some(w) => w.handle_begin_extraction(player_id, raw),
@@ -10689,6 +10699,16 @@ impl GameState {
             }
         }
         vec![out_msg(player_id, &wk::Worn { wearing: s.wearing.clone() })]
+    }
+
+    fn handle_tactics(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
+        let Ok(req) = serde_json::from_value::<tk::Set>(raw.payload) else {
+            return vec![error(player_id, ErrorCode::ValidationError, "bad tactics.set", Some(raw.seq))];
+        };
+        if let Ok(saved) = serde_json::to_string(&req.tactics) {
+            let _ = self.db_writes.send(DbWrite::Tactics(player_id.to_string(), saved));
+        }
+        Vec::new()
     }
 
     fn handle_lobby_start(&mut self, player_id: &str, seq: u32) -> Vec<Outgoing> {
@@ -13222,6 +13242,10 @@ impl GameState {
                         s.wearing = wearing;
                     }
                     self.dispatch(vec![out_msg(&pid, &inventory), out_msg(&pid, &worn)]);
+                }
+                if let Ok(saved) = self.db.get_tactics(uid).await {
+                    let tactics = meld_proto::tactics::PartyTactics::read(&saved);
+                    self.dispatch(vec![out_msg(&pid, &tk::Kept { tactics })]);
                 }
                 self.load_hunt_board(&pid).await;
                 self.load_chat_blocks(&pid, uid).await;
@@ -20651,6 +20675,28 @@ mod sharding_tests {
         assert_eq!((now.on(Part::Wheel), now.on(Part::Menu)), ("drowned_temple", "timber"));
         let Ok(DbWrite::Wearing(_, saved)) = writes.try_recv() else { panic!("not saved") };
         assert_eq!(Wearing::read(&saved, &["style_drowned_temple".into()]), now);
+    }
+
+    #[tokio::test]
+    async fn a_party_s_tactics_are_saved_and_back_at_the_next_login() {
+        use meld_proto::tactics::{PartyTactics, Stance};
+        let (mut g, mut rxs, ids) = router(1).await;
+        let (tx, mut writes) = mpsc::unbounded_channel();
+        g.db_writes = tx;
+        let want = PartyTactics { heroes: [None, Some(Stance::Careful), Some(Stance::AllOut), None] };
+        let payload = serde_json::to_value(tk::Set { tactics: want }).unwrap();
+        g.handle_tactics(&ids[0], RawEnvelope { msg_type: tk::Set::TYPE.into(), seq: 1, ts: 0, payload });
+        let Ok(DbWrite::Tactics(_, saved)) = writes.try_recv() else { panic!("not saved") };
+
+        let account = g.db.register("orla", &Uuid::new_v4().to_string()).await.unwrap().player_id;
+        g.db.set_tactics(account, &saved).await.unwrap();
+        let session = g.sessions.remove(&ids[0]).unwrap();
+        g.sessions.insert(account.to_string(), session);
+        g.pending_hero_load.push(account.to_string());
+        g.flush_hero_loads().await;
+        let sent = std::iter::from_fn(|| rxs[0].try_recv().ok()).find(|m| m.contains(tk::Kept::TYPE)).expect("never told");
+        let raw: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(serde_json::from_value::<PartyTactics>(raw["payload"]["tactics"].clone()).unwrap(), want);
     }
 
     #[tokio::test]

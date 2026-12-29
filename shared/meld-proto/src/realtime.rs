@@ -2657,6 +2657,33 @@ pub mod look {
     }
 }
 
+// ----------------------------------------------------------------- tactics ---
+
+/// Who gives each of the caller's heroes its orders in a fight (`crate::tactics`). The client
+/// gives them; the server only remembers.
+pub mod tactics {
+    use super::*;
+    use crate::tactics::PartyTactics;
+
+    /// C2S. Keep these with the account. Not answered: a late answer would undo a newer choice.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Set {
+        pub tactics: PartyTactics,
+    }
+    impl Message for Set {
+        const TYPE: &'static str = "tactics.set";
+    }
+
+    /// S2C. What this account last set, once after connecting.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Kept {
+        pub tactics: PartyTactics,
+    }
+    impl Message for Kept {
+        const TYPE: &'static str = "tactics.kept";
+    }
+}
+
 // -------------------------------------------------------------------- lobby ---
 
 /// A co-op group (SOC-1): up to four players who form up by code or by invitation, ready

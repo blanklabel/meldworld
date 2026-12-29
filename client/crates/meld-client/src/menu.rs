@@ -30,6 +30,7 @@ pub(crate) enum MenuSection {
     Equipment,
     Materials,
     Party,
+    Tactics,
     Map,
     Quests,
     Guide,
@@ -39,9 +40,10 @@ pub(crate) enum MenuSection {
 
 impl MenuSection {
     /// The rows of the nav.
-    pub(crate) const ALL: [MenuSection; 7] = [
+    pub(crate) const ALL: [MenuSection; 8] = [
         MenuSection::Items,
         MenuSection::Party,
+        MenuSection::Tactics,
         MenuSection::Map,
         MenuSection::Quests,
         MenuSection::Guide,
@@ -66,6 +68,7 @@ impl MenuSection {
         match self {
             MenuSection::Items | MenuSection::Equipment | MenuSection::Materials => "ui_bag",
             MenuSection::Party => "ui_party",
+            MenuSection::Tactics => "sword",
             MenuSection::Map => "ui_map",
             MenuSection::Quests => "ui_skull",
             MenuSection::Guide => "ui_guide",
@@ -80,6 +83,7 @@ impl MenuSection {
             MenuSection::Equipment => "Equipment",
             MenuSection::Materials => "Materials",
             MenuSection::Party => "Party",
+            MenuSection::Tactics => "Tactics",
             MenuSection::Map => "Map",
             MenuSection::Quests => "Quests",
             MenuSection::Guide => "Guide",
@@ -155,7 +159,8 @@ const GUIDE: [(&str, &[(&str, &str)]); 3] = [
             ("[N]", "ask the bench in reach for its boon"),
             ("[C] / [I] / tap yourself", "this menu"),
             ("[P]", "show the party behind you"),
-            ("[G]", "in town, your heroes' gear"),
+            ("[G]", "in town, your heroes' gear. In a fight, their tactics"),
+            ("[T]", "in a fight, auto-battle on or off"),
         ],
     ),
     (
@@ -617,6 +622,7 @@ pub(crate) fn column_len(
             if field { heroes * 2 } else { heroes }
         }
         (Some(MenuSection::Party), None) => party_lines(roster, names).len(),
+        (Some(MenuSection::Tactics), None) => crate::tactics_panel::rows(party_lines(roster, names).len()),
         (Some(MenuSection::Items), None) if place != Place::Town => inventory_potions(backpack).len().max(1),
         (section @ Some(MenuSection::Items | MenuSection::Materials), None) => packable(section, inv, place).len().max(1),
         (Some(MenuSection::Equipment), None) => ledger(&inv.gear, &run_gear.gear).len(),
@@ -663,6 +669,7 @@ pub(crate) fn render_main_menu(
         Res<HuntBoardData>,
         Res<State<Screen>>,
         Res<crate::wardrobe::Wardrobe>,
+        Res<crate::tactics_panel::AutoBattle>,
     ),
     wa: Option<Res<WorldAssets>>,
     (ground, dungeon, floor_map, rename): (
@@ -681,6 +688,7 @@ pub(crate) fn render_main_menu(
         || inv.is_changed()
         || run_gear.is_changed()
         || roster.is_changed()
+        || reads.10.is_changed()
         || hero_names.is_changed()
         || stats.is_changed()
         || backpack.is_changed()
@@ -852,6 +860,11 @@ pub(crate) fn render_main_menu(
                         }
                         MenuSection::Quests => {
                             quest_column(col, &reads.7, bounties, place, wa);
+                        }
+                        MenuSection::Tactics => {
+                            let names: Vec<String> = party_lines(&roster, &hero_names).into_iter().map(|h| h.name).collect();
+                            let cursor = (depth == 1).then_some(menu.cursor);
+                            crate::tactics_panel::table(col, &reads.10.party, &names, cursor, wa);
                         }
                         MenuSection::Look => {
                             crate::wardrobe::look_column(col, &reads.9, &unlocks.owned, menu.cursor, depth == 1);
@@ -1564,7 +1577,7 @@ pub(crate) fn main_menu_input(
     net: NonSend<NetRes>,
     mut notice: ResMut<Notice>,
     clock: Res<Time>,
-    (mut volumes, mut worn): (ResMut<crate::volume::Volumes>, ResMut<crate::wardrobe::Wardrobe>),
+    (mut volumes, mut worn, mut auto): (ResMut<crate::volume::Volumes>, ResMut<crate::wardrobe::Wardrobe>, ResMut<crate::tactics_panel::AutoBattle>),
     (screen, dungeon, run_gear): (Res<State<Screen>>, Res<crate::world_render::DungeonSceneRes>, Res<RunGearData>),
 ) {
     // The key that finished a rename this frame was for the name, not for the menu.
@@ -1577,6 +1590,9 @@ pub(crate) fn main_menu_input(
         menu.settle(&sections);
     }
     if crate::volume::sound_keys(&keys, &menu, &mut volumes) {
+        return;
+    }
+    if crate::tactics_panel::menu_keys(&keys, &menu, &mut auto, party_lines(&roster, &hero_names).len()) {
         return;
     }
     if let Some(change) = crate::wardrobe::look_keys(&keys, &menu, &worn, &unlocks.owned) {
@@ -1604,7 +1620,7 @@ pub(crate) fn main_menu_input(
     } else if step != 0 {
         menu.cursor = along(menu.cursor, len);
     }
-    let left_sound = menu.section == Some(MenuSection::Sound) && keys.just_pressed(KeyCode::Backspace);
+    let left_sound = matches!(menu.section, Some(MenuSection::Sound | MenuSection::Tactics)) && keys.just_pressed(KeyCode::Backspace);
     if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ArrowLeft) || left_sound {
         // A category picker is a step of its own: close it before the column.
         if picker.category.is_some() {
@@ -2076,6 +2092,7 @@ mod tests {
             MenuSection::Equipment,
             MenuSection::Materials,
             MenuSection::Party,
+            MenuSection::Tactics,
             MenuSection::Map,
             MenuSection::Guide,
             MenuSection::Look,

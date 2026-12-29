@@ -105,8 +105,6 @@ fn word_cue(word: &str, friendly: bool) -> Option<Cue> {
 /// What [`heard`] has to remember between messages to tell news from a restatement.
 #[derive(Resource, Default)]
 pub(crate) struct Ears {
-    /// Nobody is choosing orders, so nobody needs calling to.
-    auto: bool,
     floor: Option<(u32, (u32, u32, u32))>,
     way_on: Option<(u32, u32, bool)>,
     /// Chits in the Vault, and what is worn out of it.
@@ -150,7 +148,7 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
                 _ => Cue::FightStart,
             });
         }
-        ServerMsg::TurnReady { combatant_id } if !ears.auto && battle.your_ids.contains(combatant_id) => {
+        ServerMsg::TurnReady { combatant_id } if battle.your_ids.contains(combatant_id) && battle.tactic(combatant_id).is_none() => {
             if !ears.called.contains(combatant_id) {
                 ears.called.push(combatant_id.clone());
                 sfx.play(Cue::TurnReady);
@@ -455,13 +453,8 @@ pub(crate) fn hear_cards(
     mut sfx: ResMut<Sfx>,
     levels: Res<LevelUpQueue>,
     unlocks: Res<UnlocksRes>,
-    auto: Res<AutoBattle>,
-    mut ears: ResMut<Ears>,
     mut was: Local<(Option<String>, Option<String>)>,
 ) {
-    if ears.auto != auto.on {
-        ears.auto = auto.on;
-    }
     let level = levels.current.as_ref().map(|h| format!("{} {}", h.name, levels.pending.len()));
     if level != was.0 {
         if level.is_some() {
@@ -887,8 +880,6 @@ mod tests {
         assert_eq!(tell(&mut ears, 0.0, ready("h1")).asked(), [Cue::TurnReady], "the next turn");
         tell(&mut ears, 0.0, gauge(0.1));
         assert!(tell(&mut ears, 0.0, ready("ally")).asked().is_empty(), "somebody else's hero");
-        ears.auto = true;
-        assert!(tell(&mut ears, 0.0, ready("h1")).asked().is_empty(), "auto-battle is choosing");
     }
 
     #[test]

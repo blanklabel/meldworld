@@ -248,7 +248,6 @@ mod tests {
     fn a_boss_opening_a_trial_takes_nothing_from_the_player() {
         let mut app = App::new();
         app.insert_resource(fight("pyrewarden", &["trial:no_strikes", "trial_clock:12/12"]))
-            .insert_resource(crate::AutoBattle { on: true, ..default() })
             .init_resource::<BossWords>()
             .add_systems(Update, feed_boss_words);
         app.world_mut()
@@ -257,7 +256,6 @@ mod tests {
             .insert("h".into(), Order { kind: QueuedKind::Attack, target: None });
         app.update();
         assert!(app.world().resource::<BossWords>().input.is_some(), "no trial opened");
-        assert!(app.world().resource::<crate::AutoBattle>().on, "auto-battle was switched off");
         assert_eq!(app.world().resource::<BattleData>().queued.len(), 1, "an order was thrown away");
     }
 
