@@ -349,6 +349,10 @@ pub(crate) struct PaneButton {
 #[derive(Component)]
 pub(crate) struct MainMenuRoot;
 
+/// What column two is a list of, so a redraw of the same list stays where it was scrolled to.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub(crate) struct MainList(MenuSection, Option<&'static str>);
+
 /// Column one, which has room under the nav rows for the guided dive's instruction.
 #[derive(Component)]
 pub(crate) struct MenuNavColumn;
@@ -364,7 +368,7 @@ pub(crate) fn close_menu(
     mut overlay: ResMut<Overlay>,
     mut picker: ResMut<EquipPicker>,
     mut rename: ResMut<HeroRename>,
-    roots: Query<Entity, Or<(With<MainMenuRoot>, With<crate::overlays::GearTooltipRoot>)>>,
+    roots: Query<Entity, With<MainMenuRoot>>,
 ) {
     overlay.kind = None;
     picker.category = None;
@@ -583,6 +587,7 @@ pub(crate) fn column_len(
     inv: &InventoryData,
     backpack: &RunBackpack,
     picker: &EquipPicker,
+    run_gear: &RunGearData,
     place: Place,
 ) -> usize {
     match (menu.section, menu.pane) {
@@ -596,8 +601,11 @@ pub(crate) fn column_len(
                 .unwrap_or(0)
         }
         (Some(MenuSection::Party), Some(MenuPane::Equipment)) => match picker.category {
-            // The picker's own rows are counted by the equip flow that owns them.
-            Some(_) => 0,
+            Some(cat) => {
+                let heroes = party_lines(roster, names);
+                let class = heroes.get(menu.member).map(|h| h.class_key.as_str()).filter(|c| !c.is_empty());
+                crate::gear_card::candidates(inv, run_gear, cat, menu.member, class).len()
+            }
             // The six slots plus the "Equip best" row under them.
             None => GEAR_CATEGORIES.len() + 1,
         },
@@ -611,9 +619,7 @@ pub(crate) fn column_len(
         (Some(MenuSection::Party), None) => party_lines(roster, names).len(),
         (Some(MenuSection::Items), None) if place != Place::Town => inventory_potions(backpack).len().max(1),
         (section @ Some(MenuSection::Items | MenuSection::Materials), None) => packable(section, inv, place).len().max(1),
-        // Every piece the player holds, worn or spare, in one list. Reading only — putting
-        // something ON belongs to the hero it goes on, which is the Party column.
-        (Some(MenuSection::Equipment), None) => 0,
+        (Some(MenuSection::Equipment), None) => ledger(&inv.gear, &run_gear.gear).len(),
         (Some(MenuSection::Map), None) => map_rows(backpack, &[], place).len(),
         // Reading only — the cursor has nothing to land on.
         (Some(MenuSection::Guide), None) => 0,
@@ -666,6 +672,7 @@ pub(crate) fn render_main_menu(
         Res<HeroRename>,
     ),
     existing: Query<Entity, With<MainMenuRoot>>,
+    lists: Query<(&MainList, &ScrollPosition)>,
 ) {
     if !(overlay.is_changed()
         || menu.is_changed()
@@ -707,6 +714,8 @@ pub(crate) fn render_main_menu(
     let place = Place::of(reads.8.get(), &dungeon);
     let pane = menu.pane.or((menu.section == Some(MenuSection::Party)).then_some(MenuPane::Equipment));
     let wa = wa.as_deref();
+    let picking = picker.category.filter(|_| depth == 2 && pane == Some(MenuPane::Equipment)).zip(heroes.get(member));
+    let on_offer = picking.map_or_else(Vec::new, |(cat, h)| crate::gear_card::candidates(&inv, &run_gear, cat, member, class_of(h)));
 
     commands
         .spawn((MainMenuRoot, GlobalZIndex(MENU_Z), glass::scrim()))
@@ -735,8 +744,11 @@ pub(crate) fn render_main_menu(
                     return;
                 };
                 // A page that opens nothing beside it gets the whole window.
-                let alone = !matches!(section, MenuSection::Party | MenuSection::Map | MenuSection::Items);
-                cols.spawn(glass::column(if alone { glass::COL_WIDE } else { glass::COL_MAIN })).with_children(|col| {
+                let alone = !matches!(section, MenuSection::Party | MenuSection::Map | MenuSection::Items | MenuSection::Equipment);
+                let list = MainList(section, picking.map(|(cat, _)| cat));
+                let scrolled = lists.iter().find(|(l, _)| **l == list).map_or_else(ScrollPosition::default, |(_, s)| s.clone());
+                let width = glass::column(if alone { glass::COL_WIDE } else { glass::COL_MAIN });
+                cols.spawn((width, list, crate::city::CounterList, scrolled)).with_children(|col| {
                     if MenuSection::TABS.contains(&section) {
                         col.spawn(Node { column_gap: Val::Px(6.0), flex_shrink: 0.0, ..default() }).with_children(|tabs| {
                             for tab in MenuSection::TABS {
@@ -785,7 +797,7 @@ pub(crate) fn render_main_menu(
                             }
                         }
                         MenuSection::Equipment => {
-                            equipment_ledger(col, &inv.gear, &run_gear.gear, &heroes, wa);
+                            equipment_ledger(col, &inv.gear, &run_gear.gear, &heroes, menu.cursor, wa);
                         }
                         MenuSection::Materials => {
                             col.spawn(glass::tag()).insert(Node {
@@ -884,6 +896,15 @@ pub(crate) fn render_main_menu(
                                 glass::DIM,
                             ));
                         }
+                        MenuSection::Party if picking.is_some() => {
+                            let (cat, hero) = picking.expect("checked");
+                            let who = (member, class_of(hero));
+                            let held = (inv.gear.as_slice(), run_gear.gear.as_slice());
+                            crate::counter_panel::heading(col, &format!("{}, {}", gear_category_label(cat), hero.name), Some(&Art::Class(hero.class_key.clone())), wa);
+                            crate::gear_card::shelf(col, &on_offer, menu.cursor, who, held, wa);
+                            col.spawn(Node { flex_grow: 1.0, ..default() });
+                            col.spawn((Button, PickerBackButton, glass::chip(false))).with_child(glass::text("Back  [Esc]", 18.0, glass::TEXT));
+                        }
                         MenuSection::Party => {
                             for (i, h) in heroes.iter().enumerate() {
                                 let lit = member == i;
@@ -901,6 +922,22 @@ pub(crate) fn render_main_menu(
                 if menu.section == Some(MenuSection::Map) {
                     cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|col| {
                         map_actions(col, &menu, &backpack, &roster, place, wa);
+                    });
+                    return;
+                }
+                if menu.section == Some(MenuSection::Equipment) {
+                    cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|col| {
+                        if let Some((g, found)) = ledger(&inv.gear, &run_gear.gear).get(menu.cursor) {
+                            let wearer = g.equipped_hero_slot.and_then(|slot| heroes.get(slot)).and_then(class_of);
+                            crate::gear_card::card(col, (*g, *found), crate::gear_card::Beside::Nobody, wearer, wa);
+                        }
+                    });
+                    return;
+                }
+                if let Some((_, hero)) = picking {
+                    cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|col| {
+                        let held = (inv.gear.as_slice(), run_gear.gear.as_slice());
+                        crate::gear_card::in_hand(col, on_offer.get(menu.cursor), (member, class_of(hero)), held, wa);
                     });
                     return;
                 }
@@ -1008,7 +1045,6 @@ pub(crate) fn render_main_menu(
                             hero,
                             &inv,
                             &run_gear,
-                            &picker,
                             depth,
                             menu.cursor,
                             notice.live(clock.elapsed_secs_f64()).filter(|_| place != Place::Town),
@@ -1360,8 +1396,11 @@ pub(crate) fn map_legend(
     )
 }
 
-/// Column three's Equipment body: the hero with the six slots round them, or, once a slot is
-/// opened, everything that could go in it.
+fn class_of(h: &meld_client::net::HeroLine) -> Option<&str> {
+    (!h.class_key.is_empty()).then_some(h.class_key.as_str())
+}
+
+/// Column three's Equipment body: the hero with the six slots round them.
 #[allow(clippy::too_many_arguments)]
 fn equipment_pane(
     col: &mut ChildSpawnerCommands,
@@ -1369,14 +1408,13 @@ fn equipment_pane(
     hero: &meld_client::net::HeroLine,
     inv: &InventoryData,
     run_gear: &RunGearData,
-    picker: &EquipPicker,
     depth: u8,
     cursor: usize,
     notice: Option<&str>,
     wa: Option<&WorldAssets>,
 ) {
-    let class = (!hero.class_key.is_empty()).then_some(hero.class_key.as_str());
-    let Some(cat) = picker.category else {
+    let class = class_of(hero);
+    {
         let slot = |side: &mut ChildSpawnerCommands, i: usize| {
             let cat = GEAR_CATEGORIES[i];
             let mut worn = crate::overlays::wearing(cat, member, class, &inv.gear, &run_gear.gear);
@@ -1426,140 +1464,70 @@ fn equipment_pane(
         if let Some(text) = notice {
             col.spawn(glass::text(text, 14.0, glass::TEXT));
         }
-        return;
-    };
-    crate::counter_panel::heading(col, gear_category_label(cat), Some(&Art::Class(hero.class_key.clone())), wa);
-    let held = (inv.gear.as_slice(), run_gear.gear.as_slice());
-    for (source, pool) in [(GearSource::Vault, &inv.gear), (GearSource::RunLoot, &run_gear.gear)] {
-        for g in category_gear(pool, cat, member, class) {
-            gear_row(col, g, member, source, class, held, wa);
-        }
     }
-    col.spawn(Node { justify_content: JustifyContent::SpaceBetween, margin: UiRect::top(Val::Px(8.0)), flex_shrink: 0.0, ..default() }).with_children(|b| {
-        b.spawn((Button, PickerBackButton, glass::chip(false))).with_child(glass::text("Back", 18.0, glass::TEXT));
-        b.spawn((Button, PickerUnequipButton { category: cat, member }, glass::chip_warn(false)))
-            .with_child(glass::text("Take off", 18.0, glass::WARN));
-    });
 }
 
 const SLOT_W: f32 = 104.0;
 
-/// Every piece the party holds, worn or spare, in one place. Reading only: putting something
-/// on is a decision about one hero, so it stays with the hero.
+/// Every piece the party holds, slot by slot with what is worn first, and whether it was found
+/// on this dive.
+fn ledger<'a>(vault: &'a [GearLine], run_loot: &'a [GearLine]) -> Vec<(&'a GearLine, bool)> {
+    let mut all: Vec<_> = vault.iter().map(|g| (g, false)).chain(run_loot.iter().map(|g| (g, true))).collect();
+    let slot = |g: &GearLine| GEAR_CATEGORIES.iter().position(|c| *c == g.slot).unwrap_or(GEAR_CATEGORIES.len());
+    all.sort_by(|(a, _), (b, _)| {
+        (slot(a), a.equipped_hero_slot.is_none(), &a.name).cmp(&(slot(b), b.equipped_hero_slot.is_none(), &b.name))
+    });
+    all
+}
+
+/// Everything the party holds, in one place. Pressing a piece says what it does; putting it on
+/// is a decision about one hero, so that stays with the hero.
 fn equipment_ledger(
     col: &mut ChildSpawnerCommands,
     vault: &[GearLine],
     run_loot: &[GearLine],
     heroes: &[meld_client::net::HeroLine],
+    cursor: usize,
     wa: Option<&WorldAssets>,
 ) {
-    if vault.is_empty() && run_loot.is_empty() {
+    let all = ledger(vault, run_loot);
+    if all.is_empty() {
         col.spawn(glass::text("No equipment yet.", 16.0, glass::DIM));
-        return;
     }
-    for cat in GEAR_CATEGORIES {
-        // This dive's loot is lost if the party falls, so it has to say which it is.
-        let mut rows: Vec<(&GearLine, bool)> = vault
-            .iter()
-            .map(|g| (g, false))
-            .chain(run_loot.iter().map(|g| (g, true)))
-            .filter(|(g, _)| g.slot == cat)
-            .collect();
-        if rows.is_empty() {
-            continue;
+    for (at, &(g, this_dive)) in all.iter().enumerate() {
+        if at == 0 || all[at - 1].0.slot != g.slot {
+            crate::counter_panel::heading(col, gear_category_label(&g.slot), None, wa);
         }
-        rows.sort_by(|(a, _), (b, _)| {
-            b.equipped_hero_slot
-                .is_some()
-                .cmp(&a.equipped_hero_slot.is_some())
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        crate::counter_panel::heading(col, gear_category_label(cat), None, wa);
-        for (g, this_dive) in rows {
-            let broken = g.max_durability <= 0;
-            let wearer = g.equipped_hero_slot.and_then(|slot| Some((slot, heroes.get(slot)?)));
-            let (name, kind) = crate::icons::piece(g, wearer.map(|(_, h)| h.class_key.as_str()));
-            col.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() }).with_children(|b| {
-                crate::icons::spawn_icon(b, wa, &kind, 30.0);
-                b.spawn(glass::text(name, 14.0, if broken { glass::DIM } else { rarity_color(&g.name) }));
-                let adds = gear_slot_stat(g);
-                if adds > 0 {
-                    b.spawn(glass::text(format!("+{adds}"), 14.0, glass::TEXT));
-                }
-                if this_dive {
-                    b.spawn(glass::text("this dive", 14.0, glass::WARN));
-                }
-                b.spawn(Node { flex_grow: 1.0, ..default() });
-                let on = |slot: usize, h: &meld_client::net::HeroLine| {
-                    let worn = crate::overlays::wearing(cat, slot, Some(&h.class_key), vault, run_loot);
-                    broken || worn.iter().any(|w| w.gear_id == g.gear_id)
-                };
-                if let Some((_, h)) = wearer.filter(|(slot, h)| on(*slot, h)) {
-                    Art::Class(h.class_key.clone()).draw(b, wa, 32.0);
-                }
-                if broken {
-                    b.spawn(glass::text("BROKEN", 14.0, glass::WARN));
-                } else {
-                    crate::counter_panel::bar(b, g.max_durability, g.base_max_durability);
-                }
-            });
+        let broken = g.max_durability <= 0;
+        let wearer = g.equipped_hero_slot.and_then(|slot| Some((slot, heroes.get(slot)?)));
+        let (name, kind) = crate::icons::piece(g, wearer.map(|(_, h)| h.class_key.as_str()));
+        let mut row = col.spawn((Button, crate::gear_card::GearRow { gear_id: g.gear_id.clone(), at }, glass::row_chip(at == cursor)));
+        if at == cursor {
+            row.insert(crate::city::CurrentRow);
         }
-    }
-}
-
-/// One candidate in the equip picker. A piece the class cannot wear is dim and says why.
-#[allow(clippy::too_many_arguments)]
-fn gear_row(
-    col: &mut ChildSpawnerCommands,
-    g: &GearLine,
-    member: usize,
-    source: GearSource,
-    class: Option<&str>,
-    // (Vault, this run's loot), for what the piece would be measured against.
-    held: (&[GearLine], &[GearLine]),
-    wa: Option<&WorldAssets>,
-) {
-    let blocked = gear_block_reason(g, class);
-    let (vault, run) = held;
-    let theirs = g.equipped_hero_slot == Some(member);
-    let worn = theirs && crate::overlays::wearing(&g.slot, member, class, vault, run).iter().any(|w| w.gear_id == g.gear_id);
-    let (own_pool, put_down) = match source {
-        GearSource::Vault => (vault, crate::overlays::found_in_the_way(g, member, class, vault, run)),
-        GearSource::RunLoot => (run, Vec::new()),
-    };
-    let delta = blocked
-        .is_none()
-        .then(|| crate::overlays::gear_delta(g, member, class, vault, run))
-        .flatten();
-    col.spawn((
-        Button,
-        GearButton {
-            gear_id: g.gear_id.clone(),
-            source,
-            target_hero_slot: member,
-            blocked: blocked.is_some(),
-            // GR-5: a two-hander puts the off-hand away first.
-            free_first: off_hand_in_the_way(own_pool, g, member),
-            put_down,
-            banked_on: theirs,
-        },
-        glass::row_chip(worn),
-    ))
-    .with_children(|b| {
-        crate::icons::spawn_icon(b, wa, &crate::icons::piece(g, class).1, 40.0);
-        b.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }).with_children(|t| {
-            let tint = if blocked.is_some() { glass::DIM } else { rarity_color(&g.name) };
-            t.spawn(glass::text(crate::icons::piece(g, class).0, 14.0, tint));
-            let (words, color) = match (blocked, delta) {
-                (Some(why), _) => (why.to_string(), glass::WARN),
-                (None, Some(delta)) => crate::overlays::delta_label(&g.slot, delta),
-                (None, None) if worn => ("worn".to_string(), glass::DIM),
-                (None, None) => ("Set aside".to_string(), glass::DIM),
+        row.with_children(|b| {
+            crate::icons::spawn_icon(b, wa, &kind, 30.0);
+            b.spawn((
+                Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() },
+                glass::text(name, 14.0, if broken { glass::DIM } else { rarity_color(&g.name) }),
+            ));
+            if this_dive {
+                b.spawn(glass::text("this dive", 14.0, glass::WARN));
+            }
+            let on = |slot: usize, h: &meld_client::net::HeroLine| {
+                let worn = crate::overlays::wearing(&g.slot, slot, Some(&h.class_key), vault, run_loot);
+                broken || worn.iter().any(|w| w.gear_id == g.gear_id)
             };
-            t.spawn(glass::text(words, 14.0, color));
+            if let Some((_, h)) = wearer.filter(|(slot, h)| on(*slot, h)) {
+                Art::Class(h.class_key.clone()).draw(b, wa, 32.0);
+            }
+            if broken {
+                b.spawn(glass::text("BROKEN", 14.0, glass::WARN));
+            } else {
+                crate::counter_panel::bar(b, g.max_durability, g.base_max_durability);
+            }
         });
-        b.spawn(glass::text(format!("+{}", gear_slot_stat(g)), 18.0, glass::TEXT));
-    });
+    }
 }
 
 /// A gear category's display name.
@@ -1597,7 +1565,7 @@ pub(crate) fn main_menu_input(
     mut notice: ResMut<Notice>,
     clock: Res<Time>,
     (mut volumes, mut worn): (ResMut<crate::volume::Volumes>, ResMut<crate::wardrobe::Wardrobe>),
-    (screen, dungeon): (Res<State<Screen>>, Res<crate::world_render::DungeonSceneRes>),
+    (screen, dungeon, run_gear): (Res<State<Screen>>, Res<crate::world_render::DungeonSceneRes>, Res<RunGearData>),
 ) {
     // The key that finished a rename this frame was for the name, not for the menu.
     if overlay.kind != Some(OverlayKind::Inventory) || rename.slot.is_some() || rename.is_changed() {
@@ -1616,7 +1584,7 @@ pub(crate) fn main_menu_input(
         return;
     }
     let len =
-        column_len(&menu, &roster, &hero_names, &inv, &backpack, &picker, place).max(1);
+        column_len(&menu, &roster, &hero_names, &inv, &backpack, &picker, &run_gear, place).max(1);
     if keys.just_pressed(KeyCode::Tab) {
         if let Some(at) = MenuSection::TABS.iter().position(|t| Some(*t) == menu.section) {
             menu.open_tab(MenuSection::TABS[(at + 1) % MenuSection::TABS.len()]);
@@ -1640,7 +1608,7 @@ pub(crate) fn main_menu_input(
     if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ArrowLeft) || left_sound {
         // A category picker is a step of its own: close it before the column.
         if picker.category.is_some() {
-            picker.category = None;
+            picker.close(&mut menu);
         } else if keys.just_pressed(KeyCode::Escape) && menu.pane != Some(MenuPane::UseOn) {
             overlay.kind = None;
         } else {
@@ -1720,7 +1688,7 @@ pub(crate) fn main_menu_input(
             }
             2 if menu.pane == Some(MenuPane::Equipment) && picker.category.is_none() => {
                 match GEAR_CATEGORIES.get(menu.cursor).copied() {
-                    Some(cat) => picker.category = Some(cat),
+                    Some(cat) => picker.open(cat, &mut menu),
                     // The row under the six slots: ask the server to dress this hero.
                     None => net.0.equip_best(menu.member),
                 }
@@ -2176,6 +2144,7 @@ mod tests {
             &InventoryData::default(),
             &RunBackpack::default(),
             &EquipPicker::default(),
+            &RunGearData::default(),
             Place::World,
         );
         assert_eq!(len, 0);
@@ -2258,7 +2227,6 @@ mod map_row_tests {
     fn a_slot_pressed_beside_the_party_opens_the_hero_it_belongs_to() {
         let mut app = App::new();
         app.init_resource::<EquipPicker>()
-            .init_resource::<OverlayCursor>()
             .init_resource::<MainMenu>()
             .init_resource::<EquipSelection>()
             .add_systems(Update, crate::overlays::category_button_click);

@@ -1686,7 +1686,7 @@ mod tests {
 
     /// **A RENAME WRITES THE LOCAL COPY, OR IN TOWN IT WRITES NOTHING THE PLAYER SEES.**
     /// The server answers a run-less rename with an empty roster, which is exactly when
-    /// `hero_name_at` reads [`AccountHeroNames`] — so a path that only sends the message
+    /// the party's names are read from [`AccountHeroNames`] — so a path that only sends the message
     /// watches the card revert. Held on the shared commit, because the menu's own [R] took
     /// the other path for as long as both existed.
     #[test]
@@ -4348,7 +4348,7 @@ pub(crate) fn loadout_buttons(
 ///
 /// ⚠️ **THE LOCAL WRITE IS NOT AN OPTIMISATION; IN TOWN IT IS THE ONLY THING THAT LANDS.**
 /// A rename with no run behind it is answered with an EMPTY roster — there is no party to
-/// describe yet — and `hero_name_at` falls back to [`AccountHeroNames`] exactly then, so a
+/// describe yet — and the names fall back to [`AccountHeroNames`] exactly then, so a
 /// path that only sends the message watches the card snap straight back to the old name.
 /// The Drill Yard did this and the menu's own [R] did not, which is why the same action
 /// stuck in one place and did nothing in the other. One function, so a third screen that
@@ -4800,17 +4800,18 @@ pub(crate) struct CurrentRow;
 /// Walking the rows with the keys brings the one they are on into view.
 pub(crate) fn keep_row_in_view(
     mut list: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<CounterList>>,
-    row: Query<(&CounterRowButton, &ComputedNode, &UiGlobalTransform), With<CurrentRow>>,
+    row: Query<(AnyOf<(&CounterRowButton, &crate::gear_card::GearRow)>, &ComputedNode, &UiGlobalTransform), With<CurrentRow>>,
     mut last: Local<Option<usize>>,
 ) {
     let (Ok((frame, at, mut scroll)), Ok((index, chip, chip_at))) = (list.single_mut(), row.single()) else {
         *last = None;
         return;
     };
-    if *last == Some(index.0) || chip.size().y <= 0.0 || frame.size().y <= 0.0 {
+    let index = index.0.map(|b| b.0).or(index.1.map(|r| r.at));
+    if *last == index || chip.size().y <= 0.0 || frame.size().y <= 0.0 {
         return;
     }
-    *last = Some(index.0);
+    *last = index;
     let by = out_of_view(chip_at.translation.y - at.translation.y, chip.size().y, frame.size().y) * chip.inverse_scale_factor();
     if by != 0.0 {
         scroll.0.y = (scroll.0.y + by).max(0.0);

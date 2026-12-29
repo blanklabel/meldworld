@@ -747,13 +747,6 @@ pub fn party_fighters(
             let mut entries = bonus.modifiers.clone();
             entries.extend(weight_modifiers(&bonus.armor_weights, balance));
             f.damage_modifiers = fold_damage_modifiers(&entries);
-            // AD-3: a branded weapon types the hero's basic swing, so a party can
-            // finally exploit a creature's elemental weakness instead of only
-            // resisting its attacks. Creature profiles already existed; heroes had
-            // no way to answer them.
-            if let Some(el) = bonus.brand.as_deref().and_then(meld_proto::enums::DamageType::from_wire) {
-                f.basic_attack_type = el;
-            }
             // AD-1 ward affixes: the hero walks into the fight already holding
             // these, which is what makes a ward roll a build rather than a stat.
             f.barrier += bonus.barrier;
@@ -777,6 +770,10 @@ pub fn party_fighters(
                 if let Some(dt) = fam.damage_type() {
                     f.basic_attack_type = dt;
                 }
+            }
+            // Last, or the weapon family's own kind of hit would overwrite the brand (AD-3).
+            if let Some(el) = bonus.brand.as_deref().and_then(meld_proto::enums::DamageType::from_wire) {
+                f.basic_attack_type = el;
             }
             if bonus.evasion > 0 {
                 f.evasion += bonus.evasion as f64 / 100.0;
@@ -2653,7 +2650,7 @@ mod tests {
             "p".into(),
             "c".into(),
             CharacterClass::Explorer,
-            GearBonus { brand: Some("FIRE".into()), ..Default::default() },
+            GearBonus { brand: Some("FIRE".into()), main_hand: Some("sword".into()), ..Default::default() },
         )];
         let f1 = party_fighters(&branded, &runs, &b, &[]).pop().unwrap();
         assert_eq!(f1.basic_attack_type, DamageType::Fire);

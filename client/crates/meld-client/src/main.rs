@@ -62,6 +62,7 @@ mod headstone;
 mod ground_tiles; // the ground's tiles, stacked into one texture array
 mod floor_fall; // an escape floor shaking, then falling, as its clock runs out
 mod goal_entrance; // each floor goal comes down in its own way, then goes under the map
+mod gear_card; // UX-44: what a piece of gear does, in plain words
 mod goal_hud; // the dive screen's next goal, and the party's levels
 mod delve_coach; // the first delve's coaching, and the question at its stairs
 mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
@@ -537,7 +538,6 @@ fn main() {
         .init_resource::<MainMenu>()
         .init_resource::<EquipSelection>()
         .init_resource::<EquipPicker>()
-        .init_resource::<OverlayCursor>()
         .init_resource::<InventoryData>()
         .init_resource::<RunGearData>()
         .init_resource::<goal_hud::XpGains>()
@@ -595,7 +595,6 @@ fn main() {
         .insert_resource(bevy::render::error_handler::RenderErrorHandler(render_error_policy))
         .init_resource::<LootReport>()
         .init_resource::<battle::BattleOpening>()
-        .init_resource::<GearHold>()
         .add_systems(
             Startup,
             ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
@@ -994,7 +993,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                gear_click,
+                (gear_click.after(menu::MenuKeys), gear_row_click, city::keep_row_in_view),
                 formation_click,
                 main_menu_input.in_set(menu::MenuKeys),
                 withdraw_click,
@@ -1055,10 +1054,6 @@ fn main() {
                 category_button_click,
                 picker_unequip_click,
                 picker_back_click,
-                // Before the render, so a hold that crosses the threshold this frame opens
-                // the panel on THIS frame rather than the next one.
-                track_gear_hold,
-                render_gear_tooltip,
             )
                 .run_if(in_state(Screen::Overworld)),
         )
@@ -1092,16 +1087,12 @@ fn main() {
                 main_menu_input.in_set(menu::MenuKeys),
                 main_menu_click,
                 menu::equip_best_click,
-                gear_click,
+                (gear_click.after(menu::MenuKeys), gear_row_click),
                 formation_click,
                 withdraw_click,
                 category_button_click,
                 picker_unequip_click,
                 picker_back_click,
-                // Before the render, so a hold that crosses the threshold this frame opens
-                // the panel on THIS frame rather than the next one.
-                track_gear_hold,
-                render_gear_tooltip,
             )
                 .run_if(in_state(Screen::City)),
         )
@@ -2561,14 +2552,6 @@ struct EquipSelection {
     hero_slot: usize,
 }
 
-/// Keyboard cursor position within the active overlay tab's navigable row
-/// list (see `equip_tab_rows`) — Up/Down move it, Left/Right switch tabs
-/// (and reset it), Space activates whatever it's on.
-#[derive(Resource, Default)]
-struct OverlayCursor {
-    index: usize,
-}
-
 /// Where a piece of gear in the Equip tab comes from — the caller's permanent
 /// Vault (equip persists to the account, HTTP, next-dive-only) or this run's
 /// not-yet-banked loot (equip is run-scoped, WS, effective immediately). Each
@@ -2587,21 +2570,27 @@ struct EquipPicker {
     category: Option<&'static str>,
 }
 
+impl EquipPicker {
+    /// Open a slot's shelf with what is worn in hand: the cursor walks the shelf while it is open.
+    fn open(&mut self, category: &'static str, menu: &mut MainMenu) {
+        self.category = Some(category);
+        menu.cursor = 0;
+    }
+
+    /// Back to the hero, with the cursor on the slot that was open.
+    fn close(&mut self, menu: &mut MainMenu) {
+        if let Some(cat) = self.category.take() {
+            menu.cursor = GEAR_CATEGORIES.iter().position(|c| *c == cat).unwrap_or(0);
+        }
+    }
+}
+
 /// This run's not-yet-banked loot gear (mirrors `run.gear` snapshots from the
 /// server) — separate from `InventoryData.gear`, which is the permanent
 /// Vault. Both feed the Equip tab; see `GearSource`.
 #[derive(Resource, Default)]
 struct RunGearData {
     gear: Vec<GearLine>,
-}
-
-/// The display name for hero slot `i`, from whichever source `hero_count` used.
-fn hero_name_at(roster: &PartyRoster, names: &AccountHeroNames, i: usize) -> Option<String> {
-    if !roster.heroes.is_empty() {
-        roster.heroes.get(i).map(|h| h.name.clone())
-    } else {
-        names.names.get(i).cloned()
-    }
 }
 
 /// Why this hero may not wear this item, in the words the player sees. `None`
@@ -3568,26 +3557,13 @@ struct HitFxRoot;
 /// Immediate-mode root for an overworld overlay (inventory / level-up).
 #[derive(Component)]
 struct OverlayRoot;
-/// A clickable gear row in the Equip tab's picker screen: clicking equips it
-/// to the hero the picker was opened for — over HTTP for a Vault item, over
-/// WS for run-loot (see `GearSource`) — and closes back to the main screen.
-///
-/// "Already worn" is NOT carried here: it is the chip's own spawned fill
-/// (`glass::chip(worn)`) and `glass::ChipBase` restores it, so the highlight cannot
-/// disagree with the state that drew it. It used to be a field this system re-derived a
-/// colour from every time a chip went back to rest, which is why a worn piece came back
-/// transparent the first time the cursor crossed it.
+/// "Put on", for the piece in hand: over HTTP for a Vault item, over WS for run loot
+/// ([`GearSource`]).
 #[derive(Component)]
 struct GearButton {
     gear_id: String,
     source: GearSource,
-    /// Hero slot this row equips to when clicked (whichever hero the picker
-    /// was opened for).
     target_hero_slot: usize,
-    /// Set when this hero's class may not wear the item (GR-5): the row renders
-    /// dim with the reason and a press does nothing, so the player is told the
-    /// rule instead of being handed a server refusal.
-    blocked: bool,
     /// The off-hand item that has to come off first for this (two-handed) item.
     free_first: Option<String>,
     /// Found pieces that would keep a stored one set aside, so they come off with the press.
