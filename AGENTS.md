@@ -2526,6 +2526,7 @@ boss>[@<seconds>]` shows one, and `!` after the name brings the results up behin
 
 **BEATING OMETUS BEATS THE GAME** (`DG-84`, CANON D28). Under the Underfold's tenth floor the same
 run can go on down The Still Point: Termina, Nestiph, Slake, Ometus, with a way home after each.
+Above it, the only ways home are at the shops (`DG-138`): never put an exit on another floor.
 `bosses::MAJOR` is the order, `Trigger::BossBeaten { boss }` is how anything asks who beat which,
 and `ending.rs` is what the client shows. Tune those floors by playing them (`delve_sim`), since a
 party gets there hurt and at whatever level ten floors left it.

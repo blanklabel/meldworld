@@ -1029,7 +1029,7 @@ impl<'a> Sim<'a> {
             .map(|p| (p.x, p.y))
             .collect();
         let mut out = Vec::new();
-        if grid.shop && !self.shopped.contains(&floor) {
+        if grid.shop && !self.leaving && !self.shopped.contains(&floor) {
             let at: Vec<CellAt> = here(|k| matches!(k, ObjectKind::Vendor)).map(|p| (p.x, p.y + 1)).collect();
             out.push((Aim::Vendor, at));
         }
@@ -1439,7 +1439,7 @@ impl<'a> Sim<'a> {
         self.path = path;
     }
 
-    /// Choices made at a boss's door home, and when a fight has gone badly.
+    /// Choices made at a way home, and when a fight has gone badly.
     fn reconsider(&mut self) {
         let Some((d, floor)) = self.dungeon() else { return };
         let def = d.def();

@@ -322,7 +322,7 @@ impl Sight {
                             innkeeper and press [E]. For the chits you found down here you can rest, \
                             which heals everybody and raises the fallen, and buy salves and sometimes gear."
                 .into(),
-            Lesson::Exit => "There's a way home here, and in the garden it's the only one. Step onto it to \
+            Lesson::Exit => "There's a way home here. Look for them at inns; in the garden this is the only one. Step onto it to \
                              leave with everything you carry, or go on down for more. This is your \
                              chance: fall further down, and you lose what this run found."
                 .into(),

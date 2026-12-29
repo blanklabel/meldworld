@@ -24889,7 +24889,8 @@ mod delve_tests {
                     if w.dungeons[&key].def().ways_home(floor).next().is_none() {
                         let stair = stair_down(&w, key, floor);
                         step_onto(&mut w, "p1", key, floor, stair);
-                        floor += 1;
+                        let d = w.dungeons[&key].def();
+                        floor = (floor + 1..d.grids.len()).find(|f| d.ways_home(*f).next().is_some()).expect("a way home");
                     }
                     let exit = exit_of(&w, key, floor);
                     step_onto(&mut w, "p1", key, floor, exit);
@@ -25461,6 +25462,21 @@ grid = """
         let posts = board_posts(&mut w, "underfold");
         assert_eq!(posts.len(), 1, "{posts:?}");
         assert_eq!((posts[0].1.depth, posts[0].1.ticks, posts[0].2), (2, 500, true));
+    }
+
+    #[test]
+    fn beating_the_tenth_floor_finishes_the_underfold_before_the_shop_under_it() {
+        let (mut w, key) = descend_into("underfold");
+        let floor = beat_depth(&mut w, key, 10);
+        let stair = stair_down(&w, key, floor);
+        step_onto(&mut w, "p1", key, floor, stair);
+        let posts = board_posts(&mut w, "underfold");
+        assert_eq!(posts.iter().map(|p| (p.1.depth, p.2)).collect::<Vec<_>>(), [(10, true)]);
+        let shop = floor + 1;
+        assert!(w.dungeons[&key].def().grids[shop].shop);
+        let home = exit_of(&w, key, shop);
+        step_onto(&mut w, "p1", key, shop, home);
+        assert_eq!(w.harvest_extractions(now_ms()).len(), 1, "and it leads home");
     }
 
     fn gather_on_floor_one(w: &mut WorldActor, key: u64) {

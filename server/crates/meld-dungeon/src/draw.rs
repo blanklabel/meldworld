@@ -3,6 +3,7 @@
 
 use crate::model::{DungeonDef, FloorGoals, ObjectKind, Placement, StairDir, Tile};
 use crate::validate::fastest_walk;
+use std::collections::HashSet;
 
 /// The derived numbers behind a drawn goal. Coefficients, so they come from balance.
 #[derive(Debug, Clone, Copy)]
@@ -21,7 +22,7 @@ pub struct DrawRules {
     pub survive_wave_secs: u32,
     pub survive_wave_packs: u32,
     pub survive_pack_share: f64,
-    /// How many shop floors stand between a run's floors, at gaps the seed picks.
+    /// How many shop floors stand between a run's floors, one in each equal stretch of it.
     pub shop_floors: u32,
 }
 
@@ -48,11 +49,13 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// shared over the floor's levels by where there is room. Everything else comes with the floor. A boss floor keeps
 /// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, a clear, or
 /// no goal at all (DG-36), and stands its boss's arena round it (FS-4). A shop
-/// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors. A
+/// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors, spread
+/// out because they hold the ways home, and one authored last stays under everything. A
 /// floor of several levels (DG-35) moves as one and is judged at its last level.
 pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
     let floors: Vec<usize> = (0..def.grids.len()).filter(|f| !def.grids[*f].shop && !def.grids[*f].continues).collect();
-    let shop = (0..def.grids.len()).find(|f| def.grids[*f].shop);
+    let foot = def.grids.len().checked_sub(1).filter(|f| def.grids[*f].shop);
+    let shop = (0..def.grids.len()).find(|f| def.grids[*f].shop && Some(*f) != foot);
     let n = floors.len();
     let mut rng = seed ^ 0xD27D_27D2_7D27_D27D;
     let mut order = floors.clone();
@@ -68,15 +71,18 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
     }
     let mut gaps: Vec<usize> = (0..n.saturating_sub(1)).collect();
     shuffle(&mut gaps, &mut rng);
-    gaps.truncate(if shop.is_some() { rules.shop_floors as usize } else { 0 });
+    let stretch = |gap: usize| gap * rules.shop_floors as usize / gaps.len();
+    let mut stretches = HashSet::new();
+    let shops: HashSet<usize> = gaps.iter().copied().filter(|g| stretches.insert(stretch(*g))).collect();
 
     let mut seq: Vec<(usize, Option<usize>)> = Vec::new();
     for (depth, &from) in order.iter().enumerate() {
         seq.extend(def.floor_span(from).map(|level| (level, Some(depth))));
-        if let Some(shop) = shop.filter(|_| gaps.contains(&depth)) {
+        if let Some(shop) = shop.filter(|_| shops.contains(&depth)) {
             seq.push((shop, None));
         }
     }
+    seq.extend(foot.map(|foot| (foot, None)));
 
     let mut out = def.clone();
     out.grids = seq
@@ -123,10 +129,8 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
         g.cells[p.y * w + p.x].object = Some(id.clone());
         p.id = id;
     }
-    if let Some(shop) = shop {
-        for p in def.placements.iter().filter(|p| p.floor == shop && !is_stair(p)) {
-            out.objects.remove(&p.id);
-        }
+    for p in def.placements.iter().filter(|p| def.grids[p.floor].shop && !is_stair(p)) {
+        out.objects.remove(&p.id);
     }
     out.entrances = copied(&def.entrances);
     out.exits = copied(&def.exits);
@@ -179,8 +183,8 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
 }
 
 /// `upper` with `lower`'s floors hung under it (CANON D28): a stair beside the way home off
-/// `upper`'s last floor comes out where `lower` is entered. A party that beats the last floor
-/// goes home or goes on down, in one run.
+/// `upper`'s last grid comes out where `lower` is entered. A party that gets that far goes home
+/// or goes on down, in one run.
 pub fn join(mut upper: DungeonDef, lower: &DungeonDef) -> DungeonDef {
     let last = upper.grids.len() - 1;
     let below = |id: &str| format!("below-{id}");
@@ -217,7 +221,8 @@ pub const CRACK: &str = "crack";
 const DEEP_ENOUGH: std::ops::RangeInclusive<usize> = 7..=9;
 
 /// `upper` with `lower`'s one floor hung beside one of its deep ones (DG-87), and the slime
-/// that knows the way. Not beside a floor with a clock: following it takes time.
+/// that knows the way. Not beside a floor with a clock: following it takes time. `lower`'s own
+/// way home is left off: the way out is back up the crack (DG-138).
 pub fn join_aside(mut upper: DungeonDef, lower: &DungeonDef, seed: u64) -> DungeonDef {
     let mut rng = seed ^ 0xA11F_A74E_12A1_1FA7;
     let Some(door) = lower.entrances.first() else { return upper };
@@ -243,7 +248,6 @@ pub fn join_aside(mut upper: DungeonDef, lower: &DungeonDef, seed: u64) -> Dunge
     upper.grids.push(g);
     upper.objects.extend(lower.objects.iter().map(|(id, k)| (beside(id), k.clone())));
     upper.placements.extend(lower.placements.iter().map(|p| Placement { id: beside(&p.id), floor: at, ..p.clone() }));
-    upper.exits.extend(lower.exits.iter().map(|p| Placement { floor: at, ..p.clone() }));
 
     upper.objects.insert(STRAY.to_string(), ObjectKind::Stray);
     upper.objects.insert(CRACK.to_string(), ObjectKind::Crack);

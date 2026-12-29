@@ -164,7 +164,7 @@ fn goals(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         if !goals.any() {
             continue;
         }
-        if d.way_on(floor).next().is_none() {
+        if g.aside_of.is_none() && d.way_on(floor).next().is_none() {
             errs.push(bad("the floor has no stair down or exit for a goal to open"));
         }
         if goals.beat_boss && d.bosses_on(floor).next().is_none() {
