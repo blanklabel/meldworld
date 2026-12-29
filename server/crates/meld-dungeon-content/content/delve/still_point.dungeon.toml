@@ -70,7 +70,12 @@ C = "stair S3 down"
 L = "stair S3 up"
 D = "stair S4 down"
 M = "stair S4 up"
-V = "vendor V1"
+V = "vendor V1 innkeeper"
+"[" = "vendor V2 shopkeeper"
+"{" = "vendor V3 apothecary"
+"}" = "vendor V4 smith"
+"?" = "vendor V5 bounties"
+"|" = "vendor V6 trader"
 1 = "boss B1"
 2 = "boss B2"
 3 = "boss B3"
@@ -257,14 +262,15 @@ shop = true
 biome = "seraphic_oubliette"
 look = "still_point"
 grid = """
-###############
-#.............#
-#......V......#
-#.............#
-#L...........D#
-#.............#
-#.............#
-###############
+#####################
+#...................#
+#...V......{.....[..#
+#...................#
+#L.................D#
+#...................#
+#...}......?.....|..#
+#...................#
+#####################
 """
 
 [[floor]]

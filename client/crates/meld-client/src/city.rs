@@ -2092,6 +2092,7 @@ pub(crate) struct CounterView {
     pub(crate) nav: Vec<CounterTab>,
     pub(crate) rows: Vec<CounterRow>,
     pub(crate) detail: Vec<String>,
+    pub(crate) says: Vec<String>,
 }
 
 impl CounterView {
@@ -3066,6 +3067,7 @@ mod shop_tests {
             nav: Vec::new(),
             rows: names.iter().map(|n| CounterRow::new("", n.to_string()).item(n.to_string())).collect(),
             detail: Vec::new(),
+            says: vec![],
         }
     }
 

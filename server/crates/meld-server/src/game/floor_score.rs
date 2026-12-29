@@ -169,6 +169,7 @@ impl WorldActor {
             falls: t.falls,
             traps_sprung: t.traps_sprung,
             traps_disarmed: t.traps_disarmed,
+            bounty: None,
             close: lowest.fold(1.0, f64::min) < s.close_hp,
             quick: sc.time >= 0.5,
             clean: t.falls == 0 && (t.taken as f64) < s.clean_hp * party_hp as f64,

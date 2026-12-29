@@ -1,3 +1,4 @@
+elite_trophy
 chits
 town_portal
 inn_rest

@@ -39,6 +39,7 @@ pub struct Balance {
     pub meld: Meld,
     pub material: Material,
     pub gear_sale: GearSale,
+    pub delve_keepers: DelveKeepers,
     pub hunt: Hunt,
     pub release: Release,
     pub bounty: Bounty,
@@ -1484,6 +1485,17 @@ pub struct GearRarity {
     pub class_signature_mult: f64,
 }
 
+impl GearRarity {
+    pub fn mult(&self, rarity: &str) -> f64 {
+        match rarity {
+            "legendary" => self.legendary_mult,
+            "epic" => self.epic_mult,
+            "rare" => self.rare_mult,
+            _ => 1.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Meld {
     pub xp_per_level: i64,
@@ -1538,6 +1550,33 @@ impl Material {
     fn haggle(&self, mercantile_level: i32) -> f64 {
         let better = self.sale_haggle_pct_per_level * (mercantile_level.max(1) - 1) as f64;
         1.0 + better.min(self.sale_haggle_max_pct) / 100.0
+    }
+}
+
+/// DG-142: what the people on a delve's shop floors ask and give.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DelveKeepers {
+    pub raise_chits_per_level: f64,
+    pub edge_chits_per_level: f64,
+    pub edge_attack_per_level: f64,
+    pub trader_chance: f64,
+    pub trader_most: usize,
+    pub trader_trophies: [i32; 3],
+    pub job_most_elites: u32,
+    pub job_packs_share: f64,
+    pub job_elites_chits_per_level: f64,
+    pub job_packs_chits_per_level: f64,
+    pub job_nobody_falls_chits_per_level: f64,
+}
+
+impl DelveKeepers {
+    pub fn trophies_for(&self, rarity: &str) -> i32 {
+        let [rare, epic, legendary] = self.trader_trophies;
+        match rarity {
+            "legendary" => legendary,
+            "epic" => epic,
+            _ => rare,
+        }
     }
 }
 
@@ -1739,7 +1778,6 @@ pub struct WorldGen {
     pub delve_shop_floors: u32,
     pub delve_shop_stock: Vec<String>,
     pub delve_shop_markup_per_depth: f64,
-    pub delve_shop_gear_chance: f64,
     pub delve_shop_gear_most: usize,
     pub delve_shop_gear_chits_per_level: f64,
     /// DG-36: a shop's inn rests the party for this many chits per level of the deepest

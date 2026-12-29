@@ -307,7 +307,7 @@ mod tests {
             g.credit_feat(&p.id.to_string(), &beaten);
         }
         g.db_writes = mpsc::unbounded_channel().0;
-        run_db_writer(g.db.clone(), g.balance.clone(), g.guild_dirty.clone(), rx).await;
+        run_db_writer(g.db.clone(), g.balance.clone(), g.gear_dirty.clone(), g.guild_dirty.clone(), rx).await;
         pass(&mut g).await;
         let worth = 4 * g.balance.guild.renown_per_floor;
         for p in [&mut anna, &mut bert] {

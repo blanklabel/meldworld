@@ -127,6 +127,7 @@ fn keeper_side(side: &mut ChildSpawnerCommands, view: &CounterView, wa: Option<&
                 });
             });
         }
+        slip(side, &view.says);
         for (i, t) in view.nav.iter().enumerate() {
             if t.action.is_none() {
                 side.spawn((glass::text(t.label.clone(), 14.0, glass::DIM), TextLayout::justify(Justify::Center)));
@@ -235,7 +236,7 @@ fn goods(line: &mut ChildSpawnerCommands, i: usize, r: &CounterRow, on: bool, wa
                 }
                 (0, _) => {
                     let (have, need) = r.needs.iter().fold((true, 0), |(ok, n), (_, h, w)| (ok && h >= w, n + w));
-                    let word = if need == 0 { r.tag.clone() } else if have { "ready".into() } else { "short".into() };
+                    let word = if need == 0 || !r.tag.is_empty() { r.tag.clone() } else if have { "ready".into() } else { "short".into() };
                     t.spawn(glass::text(word, 14.0, if have { glass::INK_GOOD } else { glass::INK_WARN }));
                 }
                 (price, _) => {
