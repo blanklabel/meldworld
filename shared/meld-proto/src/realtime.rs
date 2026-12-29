@@ -1874,6 +1874,35 @@ pub mod run {
         const TYPE: &'static str = "run.trap_sprung";
     }
 
+    /// S2C: the caller has beaten a delve floor (DG-137): how it went and what it paid. Any
+    /// [`LevelUp`] it brought follows.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct FloorBeaten {
+        pub floor: u32,
+        /// `S`, `A`, `B`, `C` or `D`.
+        pub grade: String,
+        /// Of a hundred.
+        pub points: i32,
+        /// The most any one hero was paid.
+        pub xp: i64,
+        pub dealt: i64,
+        pub taken: i64,
+        pub secs: i64,
+        /// Packs on the floor, and how many were beaten. A boss is one.
+        pub packs: u32,
+        pub beaten: u32,
+        pub falls: u32,
+        pub traps_sprung: u32,
+        pub traps_disarmed: u32,
+        /// Somebody standing has next to nothing left.
+        pub close: bool,
+        pub quick: bool,
+        pub clean: bool,
+    }
+    impl Message for FloorBeaten {
+        const TYPE: &'static str = "run.floor_beaten";
+    }
+
     /// S2C: the caller's Shifter made a trap safe (DG-134).
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct TrapDisarmed {

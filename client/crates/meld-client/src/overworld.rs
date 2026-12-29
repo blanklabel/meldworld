@@ -2239,6 +2239,7 @@ pub(crate) fn sync_overworld_sprites(
                     if dungeon.active && dungeon.delve { (0.55, 0.75) } else { (1.0, 1.0) };
                 if let Some(frames) = wa.boss_frames(boss_key) {
                     let scale = boss_shrink
+                        * crate::stature::size_of(boss_key)
                         * match e.encounter_class.as_deref() {
                             Some("gatekeeper") => 2.6,
                             _ => 2.0,
@@ -2263,7 +2264,7 @@ pub(crate) fn sync_overworld_sprites(
                 let rank = Rank::on_the_map(e.encounter_class.as_deref());
                 if let Some(frames) = wa.creature_frames(&kind, rank, Some(id)) {
                     let one = individual(id);
-                    let scale = 2.0 * shrink * pack_scale_for(e.encounter_class.as_deref()) * one.size;
+                    let scale = 2.0 * shrink * crate::stature::size_among(&kind, e.encounter_class.as_deref()) * one.size;
                     let tint = if e.battling {
                         Color::srgb(1.4, 0.75, 0.55)
                     } else {
@@ -2665,6 +2666,7 @@ pub(crate) fn spawn_boss_char(
             WorldEntity(id.to_string()),
             Transform::from_translation(root),
             Visibility::default(),
+            crate::stature::Head(span.head_y(scale * hd2d::SPRITE_QUAD_HEIGHT)),
             CharSprite::new(frames.clone(), mat.clone(), root),
         ))
         .with_children(|p| {
@@ -3239,7 +3241,7 @@ pub(crate) fn update_mob_nameplates(
     look: Res<hd2d::Look>,
     cam_q: WorldCamera,
     root_q: Query<Entity, With<NameplateRoot>>,
-    mob_q: Query<(&WorldEntity, &GlobalTransform)>,
+    mob_q: Query<(&WorldEntity, &GlobalTransform, Option<&crate::stature::Head>)>,
     mut plates: Query<(Entity, &Nameplate, &mut Node)>,
 ) {
     let intel = perks.0.hunter_intel;
@@ -3271,7 +3273,7 @@ pub(crate) fn update_mob_nameplates(
     }
     let mut wanted: Vec<Want> = Vec::new();
     {
-        for (we, gtf) in &mob_q {
+        for (we, gtf, tall) in &mob_q {
             let Some(ent) = world.entities.get(&we.0) else {
                 continue;
             };
@@ -3299,7 +3301,7 @@ pub(crate) fn update_mob_nameplates(
                 }
             }
             // Project a point above the mob's head to the screen.
-            let head = gtf.translation() + Vec3::Y * if ent.player.is_some() { HERO_HEAD } else { 2.6 };
+            let head = gtf.translation() + Vec3::Y * if ent.player.is_some() { HERO_HEAD } else { tall.map_or(2.6, |t| (t.0 + 0.5).max(2.1)) };
             // ⚠️ BEHIND THE CAMERA STILL PROJECTS. `world_to_viewport` returns `Ok` for a
             // point behind the viewer, with coordinates that land wherever the perspective
             // divide throws them — which is how a boss forty units behind the party ends up

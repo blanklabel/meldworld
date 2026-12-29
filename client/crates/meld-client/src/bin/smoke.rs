@@ -53,7 +53,7 @@ fn main() {
         while let Some(msg) = net.try_recv() {
             match msg {
                 // The headless bot has no HUD to pop a floater on.
-                ServerMsg::Harvested { .. } | ServerMsg::TrapSprung { .. } | ServerMsg::TrapDisarmed { .. } => {}
+                ServerMsg::Harvested { .. } | ServerMsg::TrapSprung { .. } | ServerMsg::TrapDisarmed { .. } | ServerMsg::FloorBeaten(_) => {}
                 // …and no sky to derive from the world clock (FS-5).
                 ServerMsg::SkyTick { .. } => {}
                 // …and no browser to render the world list into (SC-9).

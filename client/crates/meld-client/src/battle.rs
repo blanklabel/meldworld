@@ -576,7 +576,7 @@ pub(crate) fn spawn_enemy_actor(
     // otherwise renders at the same size in the battle view.
     let boss_key = c.statuses.iter().find_map(|s| s.strip_prefix("boss:"));
     let boss_frames = boss_key.and_then(|k| wa.boss_frames(k));
-    let h = if boss_frames.is_some() { h * 1.5 } else { h };
+    let h = boss_key.filter(|_| boss_frames.is_some()).map_or(h, |k| h * 1.5 * stature::size_of(k));
     let summoned = crate::boss_words::summoned_look(wa, &c.name, &c.id);
     let made = (c.name == crate::boss_words::COGWRIGHT).then_some("cogwright");
     let span = boss_key.or(made).map_or_else(ArtSpan::default, stature::span_of);
@@ -586,10 +586,10 @@ pub(crate) fn spawn_enemy_actor(
     // rank and file standing beside it. Only
     // reached when this is not a named boss: a boss overlays a host creature, and its own
     // set has to win over the host species'.
+    let kind = crate::echo_fx::kind_of(&c.statuses, crate::overworld::creature_kind(&c.name));
     let creature_frames = if boss_frames.is_some() || summoned.is_some() {
         None
     } else {
-        let kind = crate::echo_fx::kind_of(&c.statuses, crate::overworld::creature_kind(&c.name));
         wa.creature_frames(&kind, Rank::in_a_fight(&c.statuses), Some(seen_as(&c.statuses, &c.id)))
     };
     let one = creature_frames.is_some().then(|| individual(seen_as(&c.statuses, &c.id)));
@@ -597,7 +597,10 @@ pub(crate) fn spawn_enemy_actor(
     // A pack's leader and its minions are the SAME species at 1.7x and 0.45x HP, so
     // drawing them identically made a 3.8x health gap look broken. Size is the read the
     // balance table already assumes ("one big spider with four little ones").
-    let h = h * pack_scale(&c.statuses);
+    let h = match &creature_frames {
+        Some(_) => h * stature::size_among(&kind, standing(&c.statuses)),
+        None => h * pack_scale(&c.statuses),
+    };
     // PG-2: the same boss met deeper wears a darker palette (`boss_band:<n>`,
     // server-assigned from the level it is met at). Only a named boss has a band,
     // so an ordinary creature keeps the neutral tint.

@@ -117,6 +117,7 @@ mod trees; // the trees of Last City, in the same grain as its buildings
 mod contraptions;
 mod echo_fx;
 mod props;
+mod quips;
 mod wild_trees; // and those of the Shifting Lands, light enough for a forest
 mod trial_feed; // the server's news of a boss's trial, turned into what boss_words performs
 mod turn_order; // the charging line across the top of a fight: who goes next, both sides
@@ -526,6 +527,7 @@ fn main() {
         .add_systems(OnExit(Screen::Overworld), (joining::forget, despawn::<joining::NewcomerSays>))
         .init_resource::<arena_turn::Stood>()
         .init_resource::<PartyView>()
+        .init_resource::<quips::Quips>()
         .insert_resource(BattleFeel::from_flags())
         .insert_resource(crate::feel::WorldFeel::from_flags())
         .init_resource::<HitFx>()
@@ -3123,6 +3125,31 @@ struct LootReport {
     gate_return: bool,
     /// The fight had a named boss in it, which earns the bigger victory theme (`music.rs`).
     boss: bool,
+    floor: Option<FloorCard>,
+}
+
+/// How a delve floor went, on the card that pays for it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct FloorCard {
+    grade: String,
+    quip: &'static str,
+    /// What was counted, and what it came to.
+    lines: [(&'static str, String); 7],
+}
+
+impl FloorCard {
+    fn of(s: &meld_proto::realtime::run::FloorBeaten, quip: &'static str) -> Self {
+        let lines = [
+            ("Packs beaten", format!("{} of {}", s.beaten, s.packs)),
+            ("Damage dealt", s.dealt.to_string()),
+            ("Damage taken", s.taken.to_string()),
+            ("Time", format!("{}:{:02}", s.secs / 60, s.secs % 60)),
+            ("Falls", s.falls.to_string()),
+            ("Traps set off", s.traps_sprung.to_string()),
+            ("Traps disarmed", s.traps_disarmed.to_string()),
+        ];
+        FloorCard { grade: s.grade.clone(), quip, lines }
+    }
 }
 
 impl LootReport {
@@ -3153,6 +3180,7 @@ impl LootReport {
             elapsed: 0.0,
             gate_return: false,
             boss: false,
+            floor: None,
         };
     }
 }

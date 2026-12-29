@@ -1078,6 +1078,7 @@ pub enum ServerMsg {
     /// A trap went off under the party, taking up to `hp_lost` from one hero.
     TrapSprung { kind: String, hp_lost: i32, fumbled: bool },
     TrapDisarmed { kind: String },
+    FloorBeaten(wr::FloorBeaten),
     /// A field station answered: what the smith did (or would not), and the jobs left.
     SmithResult { message: String, ok: bool, uses_left: i32 },
     /// The heat is open: strike on the yellow. `bands` are fractions of the bar.
@@ -3457,6 +3458,11 @@ impl Inner {
                 hp_lost: raw.payload["hp_lost"].as_i64().unwrap_or(0) as i32,
                 fumbled: raw.payload["fumbled"].as_bool().unwrap_or(false),
             }),
+            "run.floor_beaten" => {
+                if let Ok(sheet) = serde_json::from_value(raw.payload) {
+                    self.out.push_back(ServerMsg::FloorBeaten(sheet));
+                }
+            }
             "run.trap_disarmed" => self.out.push_back(ServerMsg::TrapDisarmed {
                 kind: raw.payload["kind"].as_str().unwrap_or("").to_string(),
             }),
