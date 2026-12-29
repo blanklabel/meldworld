@@ -18,14 +18,28 @@ enum Ending {
     Die,
 }
 
-async fn start_server() -> String {
+impl Ending {
+    /// The garden's only way home is the inn under floor 3 (DG-130).
+    fn starts(self) -> (&'static str, &'static str, i64) {
+        match self {
+            Ending::WalkOut => ("d3:boss", "80", 3),
+            Ending::Die => ("d2:boss", "15", 2),
+        }
+    }
+}
+
+/// Where a dive starts is read from the environment, which both tests share.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn start_server(ending: Ending) -> String {
+    let (floor, level, _) = ending.starts();
     let db_url = std::env::var("MELD_DATABASE_URL")
         .expect("set MELD_DATABASE_URL (see qa/scripts/local_pg.sh)");
     for (k, v) in [
         ("MELD_SEED", "4242"),
         ("MELD_DELVE_SEED", "4242"),
-        ("MELD_DELVE_FLOOR", "d2:boss"),
-        ("MELD_START_LEVEL", "15"),
+        ("MELD_DELVE_FLOOR", floor),
+        ("MELD_START_LEVEL", level),
     ] {
         std::env::set_var(k, v);
     }
@@ -73,7 +87,9 @@ impl View {
 }
 
 async fn play(ending: Ending) {
-    let addr = start_server().await;
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let depth = ending.starts().2;
+    let addr = start_server(ending).await;
     let base = format!("http://{addr}");
     let http = reqwest::Client::new();
     let username = format!("dc_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
@@ -141,7 +157,7 @@ async fn play(ending: Ending) {
             _ = ticker.tick(), if in_delve && battle.is_empty() => {
                 let target = match (boss_beaten, ending) {
                     (false, _) => view.nearest("dboss-"),
-                    (true, Ending::WalkOut) => view.nearest("dexit-"),
+                    (true, Ending::WalkOut) => view.nearest("dexit-").or_else(|| view.nearest("dstair-")),
                     (true, Ending::Die) if !cleared => view.nearest("dstair-"),
                     (true, Ending::Die) => view.nearest("dspawn-"),
                 };
@@ -170,7 +186,7 @@ async fn play(ending: Ending) {
                         floor = p["floor"].as_i64().unwrap_or(floor);
                         view.seen.clear();
                     }
-                    "world.floor_goal" if p["floor"] == json!(1) => {
+                    "world.floor_goal" if p["floor"] == json!(depth - 1) => {
                         boss_beaten |= p["boss_beaten"] == json!(true);
                     }
                     "world.snapshot" => {
@@ -197,6 +213,11 @@ async fn play(ending: Ending) {
                         foes = ids("enemies");
                         down.clear();
                     }
+                    "battle.party_joined" => {
+                        for c in p["joining_allies"].as_array().into_iter().flatten() {
+                            mine.push(c["combatant_id"].as_str().unwrap().to_string());
+                        }
+                    }
                     "battle.gauge_update" => {
                         for c in p["combatants"].as_array().into_iter().flatten() {
                             if c["hp"].as_i64() == Some(0) {
@@ -207,6 +228,18 @@ async fn play(ending: Ending) {
                     "battle.turn_ready" => {
                         let actor = p["combatant_id"].as_str().unwrap_or_default().to_string();
                         if !mine.contains(&actor) {
+                            continue;
+                        }
+                        // Floor 3's boss leaves a wound that only another hero can close.
+                        if actor != mine[0] && !down.contains(&mine[0]) {
+                            send!("battle.submit_action", json!({
+                                "battle_id": battle,
+                                "action_id": uuid::Uuid::new_v4().to_string(),
+                                "action": "skill",
+                                "skill_kind": "transfuse",
+                                "item_id": null,
+                                "target_ids": [mine[0]]
+                            }));
                             continue;
                         }
                         // To die, the hero turns its own weapon on itself, a floor down.
@@ -265,11 +298,13 @@ async fn play(ending: Ending) {
     assert_eq!(row["claimable"], json!(true));
 
     let you = garden(&board)["deepest"]["you"].clone();
-    assert_eq!(you["depth"], json!(2));
+    assert_eq!(you["depth"], json!(depth));
     assert!(you["time_ms"].as_i64().unwrap() > 0 && you["time_ms"].as_i64().unwrap() < 240_000);
     assert_eq!(you["group_size"], json!(1));
-    assert_eq!(you["classes"], json!(["explorer"]));
-    assert!(garden(&board)["fastest"]["you"].is_null(), "floor 2 is not the bottom");
+    assert_eq!(you["classes"][0], json!("explorer"));
+    // Beating floor 3 is what finishes the garden on the boards.
+    let finished = !garden(&board)["fastest"]["you"].is_null();
+    assert_eq!(finished, ending == Ending::WalkOut, "{board}");
 
     let claim = format!("{base}/v1/hunts/{HUNT}/claim");
     let paid = http.post(&claim).bearer_auth(&token).send().await.unwrap();
