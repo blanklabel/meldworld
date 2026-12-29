@@ -2521,6 +2521,7 @@ pub mod onboarding {
         "heal", "help", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "exit",
         "stair", "goal", "goal_level", "walk", "fight", "homecoming", "defeat", "last_stand", "jaws",
         "plates", "eye", "swell", "ambush", "surprise", "surrounded", "unbeatable",
+        "resisted",
     ];
 
     /// C2S — the caller has learned one of [`LESSONS`]. Idempotent; an unknown key is dropped.
