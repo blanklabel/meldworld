@@ -19,9 +19,15 @@ pub(crate) fn autoplay_flag() -> bool {
     std::env::var("MELD_AUTOPLAY").is_ok()
 }
 /// With autoplay, enter the maze but **idle** at the hub instead of walking east —
-/// a stable overworld frame for screenshotting the world art. `MELD_IDLE`.
+/// a stable overworld frame for screenshotting the world art. `MELD_IDLE`,
+/// or `MELD_IDLE=<seconds>s` to walk on after that long.
 pub(crate) fn world_idle_flag() -> bool {
-    std::env::var("MELD_IDLE").is_ok() || std::env::var("MELD_DELVE_BOSS").is_ok()
+    static SINCE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let idle = std::env::var("MELD_IDLE").is_ok_and(|v| {
+        let secs = v.strip_suffix('s').and_then(|n| n.parse::<f32>().ok());
+        secs.is_none_or(|n| SINCE.get_or_init(std::time::Instant::now).elapsed().as_secs_f32() < n)
+    });
+    idle || std::env::var("MELD_DELVE_BOSS").is_ok()
 }
 
 /// With autoplay in a delve, look for the way down and take it instead of walking east —

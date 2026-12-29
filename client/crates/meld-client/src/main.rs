@@ -560,6 +560,7 @@ fn main() {
         .init_resource::<CraftData>()
         .init_resource::<ShopSelling>()
         .init_resource::<CounterPick>()
+        .init_resource::<delve_shop::Spin>()
         .init_resource::<overworld::HurtWash>()
         .init_resource::<ExploredMap>()
         .init_resource::<StationUi>()

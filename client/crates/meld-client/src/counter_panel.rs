@@ -225,7 +225,7 @@ fn goods(line: &mut ChildSpawnerCommands, i: usize, r: &CounterRow, on: bool, wa
                 art.draw(b, wa, 48.0);
             }
             b.spawn((
-                glass::text(r.name.clone(), 14.0, ink),
+                glass::text(r.name.clone(), 14.0, r.ink.unwrap_or(ink)),
                 TextLayout::justify(Justify::Center),
                 Node { min_height: Val::Px(36.0), ..default() },
             ));

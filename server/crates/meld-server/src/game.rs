@@ -977,6 +977,7 @@ fn dev_found(balance: &Balance, classes: &[CharacterClass]) -> Vec<LootGear> {
 
 /// `MELD_PURSE=<chits>` (testing only, and only where accounts live in memory): a dive starts
 /// with that much carried, the eyes of some elites and some herbs, so a shop floor has a customer.
+/// `MELD_HURT` with it starts the party hurt, with its second hero fallen.
 fn dev_purse(db: &Db) -> Option<i64> {
     std::env::var("MELD_PURSE").ok().filter(|_| db.in_memory())?.trim().parse().ok()
 }
@@ -2325,6 +2326,7 @@ struct WorldActor {
     worn_down: HashMap<String, Vec<keepers::WornPiece>>,
     /// What each player took out of the Vault for this dive, which a delve's shopkeeper will not buy.
     brought: HashMap<String, Vec<(String, i32)>>,
+    pulls: HashMap<String, keepers::Pulls>,
     /// Players reading the battle explainer, and when their fight stops waiting for them.
     reading_until: HashMap<String, u64>,
     snap_baseline: HashMap<String, SnapBaseline>,
@@ -9693,6 +9695,7 @@ impl GameState {
                 floor_jobs: HashMap::new(),
                 worn_down: HashMap::new(),
                 brought: HashMap::new(),
+                pulls: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -10168,7 +10171,12 @@ impl GameState {
             while names.len() < party_size {
                 names.push(generated_hero_name(pid, names.len()));
             }
-            let hp = meld_run::starting_hp(&comp, inst.run.base_run_level, &self.balance);
+            let mut hp = meld_run::starting_hp(&comp, inst.run.base_run_level, &self.balance);
+            if purse.is_some() && std::env::var("MELD_HURT").is_ok() {
+                for (i, h) in hp.iter_mut().enumerate() {
+                    *h = if i == 1 { 0 } else { *h / 3 };
+                }
+            }
             // Saved formation by slot, normalized to party size (missing = false).
             let mut rows = rows.unwrap_or_default();
             rows.truncate(party_size);
@@ -10189,7 +10197,7 @@ impl GameState {
                 r.looted_gear.extend(dev_found(&inst.balance, &comp));
                 if let Some(chits) = purse {
                     r.chits += chits;
-                    r.backpack.extend(["thornback_boar", "bog_stinger", "dune_wyrm"].map(|kind| keepers::eye(kind, 3)));
+                    r.backpack.extend(["thornback_boar", "bog_stinger", "dune_wyrm"].map(|kind| keepers::eye(kind, 5)));
                     r.backpack.push(ItemStack { item_id: new_id(), item_kind: "bloom_herb".into(), quantity: 6, insurance: None });
                 }
             }
@@ -10850,6 +10858,7 @@ impl WorldActor {
         self.building.remove(player_id);
         self.edges.remove(player_id);
         self.brought.remove(player_id);
+        self.pulls.remove(player_id);
         self.company.remove(player_id);
         self.seats.remove(player_id);
         self.met.retain(|(p, ..)| p != player_id);
@@ -18519,6 +18528,7 @@ mod shifting_lands_tests {
                 floor_jobs: HashMap::new(),
                 worn_down: HashMap::new(),
                 brought: HashMap::new(),
+                pulls: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),

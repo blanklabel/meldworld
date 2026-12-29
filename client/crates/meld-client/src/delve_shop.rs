@@ -4,6 +4,8 @@ use super::*;
 
 use bevy::ui::Pressed;
 use crate::city::{CounterCloseButton, CounterCommitButton, CounterPick, CounterRow, CounterRowButton, CounterView};
+use crate::icons::Art;
+use crate::sfx::Cue;
 use meld_proto::keepers::Keeper;
 use meld_proto::realtime::run::{ShopRow, ShopStock};
 
@@ -25,7 +27,7 @@ fn greeting(keeper: Keeper) -> &'static str {
         Keeper::Shopkeeper => "Picked up a floor or two above. It was only lying there. I'll look at what you found, too.",
         Keeper::Smith => "Hand it over. It'll hold for this dive.",
         Keeper::Bounties => "One at a time. I pay when it's done, on your way down.",
-        Keeper::Trader => "Not chits. Eyes, off elites. Any will do. Then you get what you get.",
+        Keeper::Trader => "An eye off an elite, and you may put your hand in. The Meld gives what it gives.",
     }
 }
 
@@ -44,11 +46,74 @@ const ROW_KEYS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
-pub(crate) fn delve_counter(stock: &ShopStock) -> CounterView {
+const PULLED: &str = "pulled:";
+const SPIN_SECS: f32 = 1.0;
+/// What goes by while the Meld makes up its mind.
+const REEL: [&str; 11] =
+    ["sword", "head", "bow", "legs", "accessory", "hammer", "robe", "shield", "globe", "chest", "dagger"];
+
+/// The wait between a pull at the red trader's and what came out of it (DG-146).
+#[derive(Resource, Default)]
+pub(crate) struct Spin {
+    counter: Option<String>,
+    known: std::collections::HashSet<String>,
+    /// What the last pull brought out.
+    last: std::collections::HashSet<String>,
+    secs: Option<f32>,
+}
+
+impl Spin {
+    /// Which picture is up. They go by slower and slower.
+    fn face(&self) -> Option<usize> {
+        let t = (self.secs? / SPIN_SECS).clamp(0.0, 1.0);
+        Some((t.powf(0.5) * 2.0 * REEL.len() as f32) as usize)
+    }
+
+    /// Take in what is on the counter. True when a pull has just been made at it.
+    fn look(&mut self, stock: &ShopStock) -> bool {
+        let out = stock.rows.iter().filter(|r| r.item_kind.starts_with(PULLED)).map(|r| r.item_kind.clone());
+        let new: std::collections::HashSet<_> = out.filter(|k| !self.known.contains(k)).collect();
+        if self.counter.as_ref() != Some(&stock.entity_id) {
+            *self = Spin { counter: Some(stock.entity_id.clone()), known: new, ..default() };
+            return false;
+        }
+        if new.is_empty() {
+            return false;
+        }
+        self.known.extend(new.iter().cloned());
+        (self.last, self.secs) = (new, Some(0.0));
+        true
+    }
+
+    /// The best of the last pull, once it has stopped turning.
+    fn prize<'a>(&self, stock: &'a ShopStock) -> Option<&'a meld_proto::common::LootGear> {
+        const BEST_LAST: [&str; 4] = ["common", "rare", "epic", "legendary"];
+        let came = stock.rows.iter().filter(|r| self.secs.is_none() && self.last.contains(&r.item_kind));
+        came.filter_map(|r| r.gear.as_deref()).max_by_key(|g| BEST_LAST.iter().position(|b| *b == g.rarity))
+    }
+}
+
+/// A pull that has been made shows what came out of it, on the button that makes the next.
+fn pulled_from(mut row: CounterRow, stock: &ShopStock, spin: &Spin) -> CounterRow {
+    if let Some(face) = spin.face() {
+        row.sub = "The Meld turns...".into();
+        row.art = Some(Art::Item(REEL[face % REEL.len()].into()));
+    } else if let Some(g) = spin.prize(stock) {
+        let piece = piece_on_the_shelf(String::new(), g);
+        (row.sub, row.art, row.describe) = (piece.name, piece.art, piece.describe);
+        row.verb = "Pull again".into();
+    }
+    row
+}
+
+pub(crate) fn delve_counter(stock: &ShopStock, spin: &Spin) -> CounterView {
     let keeper = Keeper::from_wire(&stock.keeper).unwrap_or(Keeper::Innkeeper);
     let mut says = vec![greeting(keeper).to_string()];
     if keeper == Keeper::Trader {
         says.push(format!("You carry {}.", eyes(stock.trophies)));
+        if stock.luck > 0 && spin.secs.is_none() {
+            says.push(format!("It owes you. Epics and better are {}% likelier.", stock.luck));
+        }
     }
     let mut rows: Vec<CounterRow> = stock.rows.iter().enumerate().map(|(i, r)| counter_row(i, r, stock)).collect();
     if let Some(i) = stock.rows.iter().position(sells) {
@@ -56,6 +121,18 @@ pub(crate) fn delve_counter(stock: &ShopStock) -> CounterView {
         if i > 0 {
             rows[0].section = Some(("For sale".into(), None));
         }
+    }
+    for (row, r) in rows.iter_mut().zip(&stock.rows).filter(|(_, r)| r.item_kind.starts_with("pull_") || r.item_kind == "pull") {
+        if (r.count > 1) == (spin.last.len() > 1) {
+            *row = pulled_from(std::mem::take(row), stock, spin);
+        }
+        row.count = if r.count > 1 { r.count } else { 0 };
+    }
+    let turning = |r: &ShopRow| spin.secs.is_some() && spin.last.contains(&r.item_kind);
+    let mut shown = stock.rows.iter().map(|r| !turning(r));
+    rows.retain(|_| shown.next().unwrap_or(true));
+    if let Some(row) = rows.iter_mut().find(|r| r.thing.as_ref().is_some_and(|t| t.starts_with(PULLED))) {
+        row.section = Some(("Out of the Meld".into(), None));
     }
     let nothing = if rows.is_empty() { "There is nothing left to have here." } else { "Pick something." };
     CounterView {
@@ -93,8 +170,10 @@ fn counter_row(i: usize, r: &ShopRow, stock: &ShopStock) -> CounterRow {
     if r.pays > 0 {
         row = row.tagged(format!("pays {}", r.pays));
     }
-    if r.item_kind.starts_with("drawn:") {
-        row = row.tagged("yours");
+    if let Some(g) = r.gear.as_deref().filter(|_| r.item_kind.starts_with(PULLED)) {
+        row.ink = Some(crate::overlays::rarity_color(&row.name));
+        row.sub = std::mem::replace(&mut row.name, crate::overworld::class_display(&g.class_key));
+        row.tag = row.sub.split(' ').next().unwrap_or_default().to_string();
     }
     row.count = r.count;
     row.thing = Some(r.item_kind.clone());
@@ -162,7 +241,7 @@ pub(crate) fn delve_shop_input(
         Added<Pressed>,
     >,
     rows: Query<(&CounterRowButton, &UiGlobalTransform)>,
-    mut seen: Local<Option<String>>,
+    (time, mut spin, mut sfx): (Res<Time>, ResMut<Spin>, ResMut<crate::sfx::Sfx>),
 ) {
     let Some(stock) = dungeon.shop.clone() else { return };
     let in_reach = match (world.entities.get(&session.player_id), world.entities.get(&stock.entity_id)) {
@@ -197,12 +276,24 @@ pub(crate) fn delve_shop_input(
             return;
         }
     }
-    let view = delve_counter(&stock);
-    let drawn = stock.rows.first().map(|r| &r.item_kind).filter(|k| k.starts_with("drawn:"));
-    if drawn.is_some() && *seen != drawn.cloned() {
-        pick.pick(0);
+    if dungeon.is_changed() && spin.bypass_change_detection().look(&stock) {
+        spin.set_changed();
     }
-    *seen = drawn.cloned();
+    if let Some(secs) = spin.secs {
+        let was = spin.face();
+        spin.secs = Some(secs + time.delta_secs()).filter(|t| *t < SPIN_SECS && !spend);
+        spend = false;
+        if let Some(best) = spin.prize(&stock) {
+            sfx.play(match best.rarity.as_str() {
+                "legendary" => Cue::LevelUp,
+                "epic" => Cue::ChestOpen,
+                _ => Cue::Equip,
+            });
+        } else if spin.face() != was {
+            sfx.play(Cue::UiMove);
+        }
+    }
+    let view = delve_counter(&stock, &spin);
     let mut at = pick.clone();
     at.follow(&view);
     if let Some(i) = crate::counter_panel::focus(&view, &at).filter(|_| spend) {
@@ -218,7 +309,7 @@ pub(crate) fn delve_shop_input(
 pub(crate) fn render_delve_shop(
     mut commands: Commands,
     dungeon: Res<world_render::DungeonSceneRes>,
-    pick: Res<CounterPick>,
+    (pick, spin): (Res<CounterPick>, Res<Spin>),
     wa: Option<Res<WorldAssets>>,
     existing: Query<Entity, With<DelveShopRoot>>,
     mut shown: Local<Option<u64>>,
@@ -227,7 +318,7 @@ pub(crate) fn render_delve_shop(
         glass::redraw_key(&(
             &s.entity_id,
             (s.chits, s.trophies),
-            (pick.row, pick.emptied()),
+            (pick.row, pick.emptied(), spin.face()),
             s.rows.iter().map(|r| (&r.item_kind, r.price, &r.blocked, r.pays)).collect::<Vec<_>>(),
         ))
     });
@@ -240,7 +331,7 @@ pub(crate) fn render_delve_shop(
     }
     let Some(stock) = &dungeon.shop else { return };
     commands.spawn((DelveShopRoot, GlobalZIndex(60), crate::counter_panel::stage())).with_children(|stage| {
-        crate::counter_panel::draw(stage, &delve_counter(stock), &pick, default(), wa.as_deref());
+        crate::counter_panel::draw(stage, &delve_counter(stock, &spin), &pick, default(), wa.as_deref());
     });
 }
 
@@ -250,7 +341,7 @@ mod tests {
     use meld_proto::realtime::run::INN_REST;
 
     fn stock(keeper: Keeper, chits: i64, trophies: i32, rows: Vec<ShopRow>) -> ShopStock {
-        ShopStock { keeper: keeper.wire().into(), chits, trophies, rows, entity_id: String::new() }
+        ShopStock { keeper: keeper.wire().into(), chits, trophies, rows, ..Default::default() }
     }
 
     fn row(kind: &str, price: i64) -> ShopRow {
@@ -260,7 +351,7 @@ mod tests {
     #[test]
     fn a_row_names_the_item_and_says_when_it_is_out_of_reach() {
         let rest = ShopRow { verb: "Rest".into(), about: "A bed.".into(), ..row(INN_REST, 300) };
-        let v = delve_counter(&stock(Keeper::Apothecary, 30, 0, vec![row("bloom_salve", 31), row("waking_salt", 30), rest]));
+        let v = delve_counter(&stock(Keeper::Apothecary, 30, 0, vec![row("bloom_salve", 31), row("waking_salt", 30), rest]), &Spin::default());
         assert!(!v.rows[0].enabled && v.rows[0].blocked.contains("1 chits short"));
         assert!(v.rows[1].enabled && v.rows[1].name == "Waking Salt" && v.rows[1].unit_price == 30);
         assert_eq!((v.rows[2].name.as_str(), v.rows[2].verb.as_str()), ("Rest at the inn", "Rest"));
@@ -270,7 +361,7 @@ mod tests {
     #[test]
     fn what_cannot_be_had_says_why_in_the_servers_words() {
         let sharp = ShopRow { name: "Sharpen for Ada".into(), blocked: "As sharp as it gets here.".into(), ..row("edge:0", 5) };
-        let v = delve_counter(&stock(Keeper::Smith, 900, 0, vec![sharp]));
+        let v = delve_counter(&stock(Keeper::Smith, 900, 0, vec![sharp]), &Spin::default());
         assert!(!v.rows[0].enabled && v.rows[0].blocked == "As sharp as it gets here.");
     }
 
@@ -283,7 +374,7 @@ mod tests {
         }))
         .expect("a piece");
         let red = |n| ShopRow { trophies: n, gear: Some(Box::new(g.clone())), ..row("gear:0", 0) };
-        let v = delve_counter(&stock(Keeper::Trader, 1_000_000, 2, vec![red(2), red(3)]));
+        let v = delve_counter(&stock(Keeper::Trader, 1_000_000, 2, vec![red(2), red(3)]), &Spin::default());
         assert_eq!(v.purse, None);
         assert!(v.rows[0].enabled && !v.rows[1].enabled);
         assert_eq!(v.rows[1].blocked, "1 eye short");
@@ -295,7 +386,7 @@ mod tests {
     #[test]
     fn what_the_player_found_is_kept_apart_from_the_shelf() {
         let sell = |k: &str, n| ShopRow { name: k.into(), icon: k.into(), verb: "Sell".into(), pays: 30, count: n, ..row(&format!("sell:{k}"), 0) };
-        let v = delve_counter(&stock(Keeper::Shopkeeper, 0, 0, vec![row("bloom_salve", 31), sell("bloom_herb", 6), sell("bog_myrrh", 1)]));
+        let v = delve_counter(&stock(Keeper::Shopkeeper, 0, 0, vec![row("bloom_salve", 31), sell("bloom_herb", 6), sell("bog_myrrh", 1)]), &Spin::default());
         let heads: Vec<_> = v.rows.iter().map(|r| r.section.as_ref().map(|s| s.0.as_str())).collect();
         assert_eq!(heads, [Some("For sale"), Some("What you found"), None]);
         assert!(v.rows[1].enabled && v.rows[1].count == 6 && v.rows[1].tag == "pays 30");
@@ -305,6 +396,36 @@ mod tests {
     #[test]
     fn an_eye_is_named_after_whose_it_was() {
         assert_eq!(crate::icons::display_name("eye_of_thornback_boar"), "Eye of the Thornback Boar");
+    }
+
+    #[test]
+    fn a_pull_turns_for_a_while_and_then_shows_the_best_of_what_came_out() {
+        let piece = |id: &str, rarity: &str| {
+            let g = serde_json::json!({
+                "gear_id": id, "name": format!("{rarity} Bow"), "rarity": rarity, "slot": "main_hand",
+                "class_key": "hunter", "insurance": "red", "tier": 2, "atk_bonus": 9,
+                "base_max_durability": 50, "max_durability": 50, "family": "bow",
+            });
+            ShopRow { gear: Some(Box::new(serde_json::from_value(g).expect("a piece"))), ..row(&format!("pulled:{id}"), 0) }
+        };
+        let pull = || ShopRow { name: "Pull".into(), icon: "red_draw".into(), verb: "Pull".into(), trophies: 1, count: 2, ..row("pull", 0) };
+        let mut spin = Spin::default();
+        let before = stock(Keeper::Trader, 0, 9, vec![pull(), piece("old", "rare")]);
+        assert!(!spin.look(&before), "what was already out does not turn again");
+        assert_eq!(delve_counter(&before, &spin).rows.len(), 2);
+
+        let after = stock(Keeper::Trader, 0, 7, vec![pull(), piece("b", "epic"), piece("a", "rare"), piece("old", "rare")]);
+        assert!(spin.look(&after) && !spin.look(&after));
+        let v = delve_counter(&after, &spin);
+        assert_eq!(v.rows.len(), 2, "nothing is given away while it turns");
+        assert_ne!(v.rows[0].art, Some(Art::Item("red_draw".into())));
+
+        spin.secs = None;
+        let v = delve_counter(&after, &spin);
+        assert_eq!((v.rows.len(), v.rows[0].verb.as_str(), v.rows[0].sub.as_str()), (4, "Pull again", "epic Bow"));
+        assert!(v.rows[0].enabled && v.rows[0].name == "Pull");
+        assert_eq!((v.rows[1].name.as_str(), v.rows[1].tag.as_str(), v.rows[1].sub.as_str()), ("Hunter", "epic", "epic Bow"));
+        assert_eq!(v.rows[1].section.as_ref().map(|s| s.0.as_str()), Some("Out of the Meld"));
     }
 
     #[test]

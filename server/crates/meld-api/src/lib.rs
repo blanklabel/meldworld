@@ -127,7 +127,7 @@ async fn register(
     }
     match st.db.register(&req.username, &req.password).await {
         Ok(row) => {
-            fill_the_purse(&st.db, row.player_id).await.map_err(ApiReject::internal)?;
+            fill_the_purse(&st.db, &st.balance, row.player_id).await.map_err(ApiReject::internal)?;
             Ok((
                 StatusCode::CREATED,
                 Json(RegisterResponse {
@@ -146,8 +146,8 @@ async fn register(
 }
 
 /// `MELD_PURSE=<chits>`: a new account starts with that much, some of every material, both
-/// trades learned and every unlock, so the counters can be tested. Only where accounts live in memory.
-async fn fill_the_purse(db: &Db, player: Uuid) -> Result<(), DbError> {
+/// trades learned, every unlock, and an Explorer's worn-down insured armor, so the counters can be tested. Only where accounts live in memory.
+async fn fill_the_purse(db: &Db, balance: &meld_balance::Balance, player: Uuid) -> Result<(), DbError> {
     let Some(chits) = std::env::var("MELD_PURSE").ok().and_then(|n| n.parse().ok()) else { return Ok(()) };
     if !db.in_memory() {
         return Ok(());
@@ -158,6 +158,11 @@ async fn fill_the_purse(db: &Db, player: Uuid) -> Result<(), DbError> {
     for trade in ["forging", "alchemy"] {
         db.add_skill_xp(player, trade, 1_000_000).await?;
     }
+    let mut worn = crafted_row(&meld_world::rolled_gear(balance, 1, "rare", 0.0, "chest", "explorer", "forest", 7));
+    worn.insurance = meld_proto::Insurance::Insured;
+    worn.max_durability /= 2;
+    db.insert_looted_gear(player, std::slice::from_ref(&worn)).await?;
+    db.set_equipped(player, worn.gear_id, Some(0)).await?;
     let all: Vec<String> = meld_proto::unlocks::UNLOCKS.iter().map(|u| u.key.to_string()).collect();
     db.grant_unlocks(player, &all).await.map(drop)
 }

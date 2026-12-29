@@ -1831,7 +1831,8 @@ one hero beside one class, which is not a size at which a layout can be judged.
 `MELD_SCREEN=lobby|descend|died|extracted|field` opens on a full-screen card that otherwise takes
 a whole run to reach, and `MELD_INVENTORY=1 MELD_MENU=<page>` opens the menu on that page.
 **`MELD_PURSE=<chits>`** gives a new in-memory account that much money, some of every material,
-both trades and every unlock, so a counter has something to sell and buy.
+both trades and every unlock, so a counter has something to sell and buy. `MELD_HURT=1` with it
+starts a dive hurt, with the second hero fallen.
 **`<MELD_SHOT_CHANNEL>/meld-game-hands`** plays the game for you: put lines such as `press Buy`,
 `key Tab`, `hold W 2`, `type AB12`, `wait 1`, `shot 3`, `list` and `lint` in that file and they are done in order
 with the real mouse and keyboard ([`hands.rs`](client/crates/meld-client/src/hands.rs)). Use it on any
