@@ -43,6 +43,71 @@ pub(crate) fn span_of(boss: &str) -> ArtSpan {
         .map_or_else(ArtSpan::default, |&(_, foot, head, reach)| ArtSpan { foot, head, reach })
 }
 
+/// How big each kind stands beside the others (DG-136). Every picture is drawn to fill the same
+/// share of its frame, so without this a stag is as big as a wolf.
+const SIZES: &[(&str, f32)] = &[
+    ("amber_stag", 1.6),
+    ("arc_phantom", 1.1),
+    ("bloat_carrier", 1.35),
+    ("bog_ooze", 0.85),
+    ("bog_serpent", 1.2),
+    ("bog_stinger", 0.7),
+    ("briarling", 0.7),
+    ("cinder_imp", 0.7),
+    ("cog_sentry", 1.25),
+    ("dune_colossus", 1.75),
+    ("dune_wyrm", 1.5),
+    ("ember_wisp", 0.6),
+    ("forest_bloom_stalker", 1.1),
+    ("frog_tribesman", 0.85),
+    ("frost_lurker", 1.0),
+    ("gilded_hound", 0.95),
+    ("glacier_maw", 1.5),
+    ("ice_revenant", 1.25),
+    ("leaf_rook", 0.6),
+    ("magma_golem", 1.6),
+    ("myconid", 1.0),
+    ("rail_hound", 0.9),
+    ("rot_grub", 0.65),
+    ("sand_shade", 1.1),
+    ("spore_midwife", 1.1),
+    ("sporeling", 0.65),
+    ("thorn_paramour", 1.2),
+    ("thornback_boar", 0.95),
+    ("tinder_wolf", 0.85),
+    ("velvet_lure", 1.0),
+    ("verdant_ooze", 0.8),
+    // Bosses, on top of what every boss gets. The ones not here fill their picture already.
+    ("ashenleviathan", 1.5),
+    ("briarlord", 1.5),
+    ("choirmother", 1.55),
+    ("gloamhound", 1.25),
+    ("hollowbishop", 1.55),
+    ("ironmaw", 1.35),
+    ("miredrowned", 1.55),
+    ("pyrewarden", 1.55),
+    ("rustfang", 1.25),
+    ("sepulcher", 1.5),
+    ("twingolem", 1.55),
+    ("weepingcolossus", 1.9),
+];
+
+/// No ordinary creature stands smaller or bigger than this, whatever its place in the pack.
+const SMALLEST: f32 = 0.6;
+const BIGGEST: f32 = 2.1;
+
+pub(crate) fn size_of(kind: &str) -> f32 {
+    SIZES.iter().find(|(k, _)| *k == kind).map_or(1.0, |(_, size)| *size)
+}
+
+pub(crate) fn size_among(kind: &str, encounter_class: Option<&str>) -> f32 {
+    (size_of(kind) * crate::overworld::pack_scale_for(encounter_class)).clamp(SMALLEST, BIGGEST)
+}
+
+/// Where the top of a body on the map is, above its feet.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct Head(pub(crate) f32);
+
 impl ArtSpan {
     /// The middle of a quad `height` tall whose art stands on the ground.
     pub(crate) fn centre(self, height: f32) -> f32 {
@@ -149,7 +214,7 @@ mod tests {
         // Three rails, in a short window and a tall one.
         for bar in [139.0 / 720.0, 139.0 / 1440.0] {
             for key in boss_keys() {
-                let top = Vec3::new(0.0, Reach::of(span_of(key), 3.75).0, -4.5);
+                let top = Vec3::new(0.0, Reach::of(span_of(key), 3.75 * size_of(key)).0, -4.5);
                 let now = make_room(at, feet.z, &[top], bar, fov);
                 let view = battle_view(now.x, now.y);
                 assert!(down(&view, top, fov) >= bar, "{key} is behind the bar at {now}");
@@ -159,6 +224,42 @@ mod tests {
             }
             let boar = Vec3::new(0.0, Reach::of(ArtSpan::default(), 2.5).0, -4.5);
             assert_eq!(make_room(at, feet.z, &[boar], bar, fov), at, "an ordinary fight is framed as it was");
+        }
+    }
+
+    #[test]
+    fn every_kind_has_a_size_of_its_own() {
+        let kinds: Vec<&str> = crate::world_render::CREATURE_CHARS
+            .iter()
+            .filter_map(|(k, _)| k.strip_suffix("_pack_leader"))
+            .map(|k| if k.starts_with("myconid") { "myconid" } else { k })
+            .collect();
+        assert!(kinds.len() > 25);
+        for k in kinds {
+            assert!(SIZES.iter().any(|(s, _)| *s == k), "how big is a {k}?");
+        }
+    }
+
+    #[test]
+    fn big_things_are_big_and_small_ones_small() {
+        let up = |a: &str, b: &str, by: f32| assert!(size_of(a) >= size_of(b) * by, "a {a} beside a {b}");
+        up("amber_stag", "tinder_wolf", 1.7);
+        up("tinder_wolf", "leaf_rook", 1.15);
+        up("thornback_boar", "sporeling", 1.4);
+        up("dune_colossus", "sand_shade", 1.5);
+        up("magma_golem", "cinder_imp", 2.0);
+        up("glacier_maw", "frost_lurker", 1.4);
+        up("bloat_carrier", "rot_grub", 2.0);
+        up("cog_sentry", "rail_hound", 1.3);
+    }
+
+    /// In a fight, where a boss's picture is half as tall again as anything else's.
+    #[test]
+    fn a_boss_stands_over_the_biggest_creature_there_is() {
+        let tallest = ArtSpan::default().head_y(BIGGEST);
+        for key in boss_keys().filter(|k| !k.starts_with("allfather")) {
+            let tall = span_of(key).head_y(1.5 * size_of(key));
+            assert!(tall > tallest, "{key} is {tall} tall, and a creature can be {tallest}");
         }
     }
 }

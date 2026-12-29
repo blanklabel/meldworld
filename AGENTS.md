@@ -1388,8 +1388,8 @@ chunkier pixels beside it. See [`docs/asset-pipeline.md`](docs/asset-pipeline.md
 
 **A KIND IS SEVERAL LOOKS, AND EACH ANIMAL KEEPS ITS OWN** (`DG-88`,
 `world_render::creature_art_key`). Every set in `assets/creatures` that starts with a kind's name is
-one of its looks. A body is dealt one by its id on the map, with a size and shade of its own
-(`individual`), and the fight is told that id (`seen:<id>`), so what you walk up to is what you
+one of its looks. A body is dealt one by its id on the map, with a shade of its own and a size a little
+off its kind's (`individual`, and `stature::SIZES`, where every new kind needs a row: all the art fills its frame alike), and the fight is told that id (`seen:<id>`), so what you walk up to is what you
 fight. `_pack_leader` sets are for leaders, and young ones (`YOUNG`) are only ever minions. A kind
 needs two ordinary looks or more, and a test refuses the same picture twice:
 `client/scripts/make_creature_coats.py` recolors a set into another look. Sets nobody is wearing are
