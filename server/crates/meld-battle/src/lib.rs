@@ -2673,6 +2673,7 @@ impl Battle {
             self.show_again();
         }
         self.show_machines();
+        self.refresh_all_wire_statuses();
         Ok(events)
     }
 
@@ -4354,6 +4355,7 @@ impl Battle {
         let free = verb == "cast" && cast_landed && self.fighters[actor_i].free_casts > 0;
         if free {
             self.fighters[actor_i].free_casts -= 1;
+            self.fighters[actor_i].ready_tick = self.tick_count;
         } else {
             self.reset_gauge(actor_i);
         }
