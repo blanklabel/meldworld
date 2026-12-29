@@ -621,8 +621,11 @@ fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usiz
         next.push(format!("Go to the Drill Yard [{yard}] and add another hero to your party."));
     } else if unlocks.party_slots > 1 {
         next.push("You have room for a second hero. Beat the Briarlord on floor 2 to earn the Hunter.".into());
-    } else if let Some(level) = slot_level("party_slot_2") {
-        next.push(format!("Reach level {level} in one run to earn room for a second hero."));
+    } else {
+        next.push(format!(
+            "You're not the only one down there. Get to floor {} and you'll meet the first of them.",
+            meld_proto::delves::FIRST_WASTING_FLOOR
+        ));
     }
     match unlocks.party_slots {
         n @ 2..=3 if !meld_proto::delves::first_delve_done(owned) => {
@@ -946,7 +949,7 @@ mod tests {
         };
 
         let (earned, next) = say(Lesson::Defeat, &own(&["class_explorer"]), 0);
-        assert!(earned.contains("lost") && next.contains("level 10") && next.contains("Sunken Garden [9]"));
+        assert!(earned.contains("lost") && next.contains("floor 3") && next.contains("Sunken Garden [9]"));
         let (earned, next) = say(Lesson::Defeat, &own(&["class_explorer", "class_resonant"]), 0);
         assert!(earned.contains("the Resonant") && !next.contains("Drill Yard"), "no room for it: {next}");
         let (_, next) = say(Lesson::Homecoming, &own(&["class_explorer", "class_hunter"]), 2);
@@ -954,7 +957,7 @@ mod tests {
         let some = own(&["class_explorer", "class_hunter", "party_slot_2"]);
         let (earned, next) = say(Lesson::Homecoming, &some, 2);
         assert!(earned.contains("the Hunter") && earned.contains("Second party slot"), "{earned}");
-        assert!(next.contains("Sunken Garden [9]") && next.contains("last stand on floor 7") && next.contains("two more heroes"), "{next}");
+        assert!(next.contains("Sunken Garden [9]") && next.contains("last stand on floor 6") && next.contains("two more heroes"), "{next}");
         let done = own(&["class_explorer", "class_hunter", "class_resonant", "party_slot_2", "delve_underfold"]);
         let (earned, next) = say(Lesson::LastStand, &done, 2);
         assert!(earned.contains("the Resonant") && earned.contains("storage chest"), "{earned}");
@@ -967,6 +970,8 @@ mod tests {
         let mut unlocks = UnlocksRes { loaded: true, owned: vec!["class_explorer".into()], ..default() };
         assert!(coaching(&delve, &unlocks));
         assert!(!coaching(&world_render::DungeonSceneRes::default(), &unlocks), "not in town");
+        unlocks.owned.extend(["party_slot_2", "party_slot_3", "party_slot_4"].map(String::from));
+        assert!(coaching(&delve, &unlocks), "a party of four has still to meet the last boss");
         unlocks.owned.extend(meld_proto::delves::FIRST_DELVE_EARNS.iter().map(|k| k.to_string()));
         assert!(!coaching(&delve, &unlocks));
         assert!(!coaching(&delve, &UnlocksRes::default()), "not before the server has answered");
@@ -976,7 +981,7 @@ mod tests {
 
     #[test]
     fn the_stair_says_what_is_down_there_and_what_shape_the_party_is_in() {
-        let last = StairAsk { number: 7, levels: (20, 20), boss: true, last_stand: true };
+        let last = StairAsk { number: 6, levels: (30, 30), boss: true, last_stand: true };
         let said = stair_lines(&last, &[hero(20, 100)], 1, true).join(" ");
         assert!(said.contains("Nobody has ever beaten") && said.contains("goes home with you"), "{said}");
         assert!(said.contains("Underfold"), "{said}");

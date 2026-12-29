@@ -1294,6 +1294,7 @@ pub(crate) fn unlock_banner(
 
     let u = un.current.clone().unwrap();
     let more = un.pending.len();
+    let headline = meld_proto::unlocks::unlock(&u.key).map_or(u.name.clone(), |d| d.headline().to_string());
     for e in &existing {
         commands.entity(e).despawn();
     }
@@ -1336,7 +1337,7 @@ pub(crate) fn unlock_banner(
                 p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() })
                     .with_children(|col| {
                         col.spawn(glass::text(title, 14.0, glass::DIM));
-                        col.spawn(glass::text(u.name.clone(), 28.0, glass::TITLE));
+                        col.spawn(glass::text(headline, 28.0, glass::TITLE));
                         col.spawn(glass::text(u.banner.clone(), 14.0, glass::TEXT));
                         let next = if more > 0 { format!("[Space] next, {more} more") } else { "[Space] on".to_string() };
                         col.spawn(glass::text(next, 14.0, glass::DIM));

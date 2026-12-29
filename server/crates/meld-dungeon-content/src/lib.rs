@@ -541,7 +541,7 @@ mod first_delve_tests {
     #[test]
     fn its_floors_climb_gently_from_level_one() {
         let d = garden();
-        assert_eq!(d.grids.len(), 7);
+        assert_eq!(d.grids.len(), 6);
         let levels: Vec<[u32; 2]> = d
             .grids
             .iter()
@@ -580,19 +580,6 @@ mod first_delve_tests {
         assert!(has_exit(d, 1), "so a party can bank the boss and go home");
     }
 
-    /// Floor 3 holds the way on shut until the hero is at the second slot's bar, with an exit
-    /// beside the stair.
-    #[test]
-    fn the_level_gate_is_the_second_slot_bar() {
-        let slot2 = unlocks::unlock("party_slot_2").expect("slot 2 is an unlock");
-        let Trigger::HeroesAtLevel { heroes: 1, level } = slot2.trigger else {
-            panic!("slot 2 is earned by one hero reaching a level");
-        };
-        let d = garden();
-        assert_eq!(d.floor_goals(2).reach_level, Some(level as u32));
-        assert!(has_exit(d, 2), "a way home past the gate");
-    }
-
     #[test]
     fn the_second_floors_boss_earns_the_hunter_and_the_climb_stops_at_the_third_and_fourth_slots() {
         let d = garden();
@@ -606,7 +593,7 @@ mod first_delve_tests {
             .map(|p| p.floor)
             .collect();
         assert_eq!(on, [1]);
-        for (floor, slot) in [(4, "party_slot_3"), (5, "party_slot_4")] {
+        for (floor, slot) in [(3, "party_slot_3"), (4, "party_slot_4")] {
             let opens = unlocks::unlock(slot).unwrap().trigger;
             let Trigger::HeroesAtLevel { heroes: 1, level } = opens else { panic!("{opens:?}") };
             assert_eq!(d.floor_goals(floor).reach_level, Some(level as u32), "{slot}");
@@ -620,10 +607,10 @@ mod first_delve_tests {
         let d = garden();
         let meets: Vec<_> = d.grids.iter().map(|g| g.meet).collect();
         let (fight, trap, elite) = (Some(Meeting::Fight), Some(Meeting::Trap), Some(Meeting::Elite));
-        assert_eq!(meets, [None, None, None, fight, trap, elite, None]);
-        assert_eq!(bosses_on(d, 3).len(), 1);
+        assert_eq!(meets, [None, None, fight, elite, trap, None]);
+        assert_eq!(bosses_on(d, 2).len(), 1);
         assert!(d.grids[4].traps.is_some_and(|n| n > 0));
-        for floor in 3..6 {
+        for floor in 2..5 {
             assert!(d.floor_goals(floor).gates(), "a meeting missed on floor {floor} is made up for at its gate");
         }
     }
@@ -631,9 +618,9 @@ mod first_delve_tests {
     #[test]
     fn the_last_floor_ends_on_a_boss_with_a_way_home() {
         let d = garden();
-        assert_eq!(bosses_on(d, 3).len(), 1);
-        assert!(d.floor_goals(3).beat_boss);
-        assert!(has_exit(d, 3));
+        assert_eq!(bosses_on(d, 2).len(), 1);
+        assert!(d.floor_goals(2).beat_boss);
+        assert!(has_exit(d, 2));
         let resonant = unlocks::unlock("class_resonant").unwrap();
         assert!(matches!(resonant.trigger, Trigger::PartyWipe { heroes: 1 }));
         assert_eq!(resonant.requires, None, "a lone hero can earn it");
@@ -642,10 +629,10 @@ mod first_delve_tests {
     #[test]
     fn the_garden_ends_at_level_thirty_on_a_fight_nobody_can_win() {
         let d = garden();
-        assert_eq!(d.floor_goals(5).reach_level, Some(30));
-        assert_eq!((0..7).filter(|&f| d.last_stand(f as usize)).collect::<Vec<u32>>(), [delves::LAST_STAND_FLOOR - 1]);
-        assert!((4..7).all(|f| !has_exit(d, f)), "past floor 4 the only way is down");
-        assert_eq!(d.finishing_floor(), 3, "beating the healer boss is still what finishes it");
+        assert_eq!(d.floor_goals(4).reach_level, Some(30));
+        assert_eq!((0..6).filter(|&f| d.last_stand(f as usize)).collect::<Vec<u32>>(), [delves::LAST_STAND_FLOOR - 1]);
+        assert!((3..6).all(|f| !has_exit(d, f)), "past floor 3 the only way is down");
+        assert_eq!(d.finishing_floor(), 2, "beating the healer boss is still what finishes it");
         assert!(delves().filter(|d| d.name != "sunken_garden").all(|d| d.finishing_floor() == d.grids.len() - 1));
         // The client says what a boss's wound is by the floor it is on.
         let wasting = d.placements.iter().find(|p| {
@@ -677,7 +664,7 @@ mod drawn_delve_tests {
     #[test]
     fn only_the_underfold_is_drawn() {
         assert!(underfold().drawn);
-        assert!(!by_name("sunken_garden").unwrap().drawn, "its floor-3 gate earns slot 2");
+        assert!(!by_name("sunken_garden").unwrap().drawn, "each of its floors is one step of the lesson");
     }
 
     #[test]
@@ -766,7 +753,7 @@ mod drawn_delve_tests {
             assert_eq!(traps, std::iter::once(4).chain(7..=15).collect::<Vec<_>>(), "seed {seed}");
         }
         let garden = by_name("sunken_garden").unwrap();
-        assert_eq!(depths(garden).into_iter().map(|f| on(garden, f)).collect::<Vec<_>>(), [0, 2, 3, 2, 4, 5, 0]);
+        assert_eq!(depths(garden).into_iter().map(|f| on(garden, f)).collect::<Vec<_>>(), [0, 2, 2, 5, 4, 0]);
     }
 
     /// The hearth plains floor once walled off four rooms: a `clear` drawn there could not
