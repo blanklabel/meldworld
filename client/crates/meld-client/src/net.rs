@@ -2929,7 +2929,7 @@ impl Inner {
                     Some("portal") => (EntityKind::Portal, None, None),
                     Some("stair") => (EntityKind::Stair, None, None),
                     Some("crack") => (EntityKind::Crack, None, None),
-                    Some("vendor") => (EntityKind::Vendor, None, None),
+                    Some(s) if s.starts_with("vendor:") => (EntityKind::Vendor, Some(s["vendor:".len()..].to_string()), None),
                     Some(s) if s.starts_with("rigged:") => {
                         let rest = &s["rigged:".len()..];
                         let (room, r) = rest.rsplit_once(':').unwrap_or((rest, "0"));

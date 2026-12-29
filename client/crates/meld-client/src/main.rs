@@ -3150,12 +3150,12 @@ struct FloorCard {
     grade: String,
     quip: &'static str,
     /// What was counted, and what it came to.
-    lines: [(&'static str, String); 7],
+    lines: Vec<(&'static str, String)>,
 }
 
 impl FloorCard {
     fn of(s: &meld_proto::realtime::run::FloorBeaten, quip: &'static str) -> Self {
-        let lines = [
+        let mut lines = vec![
             ("Packs beaten", format!("{} of {}", s.beaten, s.packs)),
             ("Damage dealt", s.dealt.to_string()),
             ("Damage taken", s.taken.to_string()),
@@ -3164,6 +3164,9 @@ impl FloorCard {
             ("Traps set off", s.traps_sprung.to_string()),
             ("Traps disarmed", s.traps_disarmed.to_string()),
         ];
+        if let Some(pay) = s.bounty {
+            lines.push(("Bounty", if pay > 0 { format!("{pay} chits") } else { "not done".into() }));
+        }
         FloorCard { grade: s.grade.clone(), quip, lines }
     }
 }

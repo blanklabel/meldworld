@@ -2092,6 +2092,7 @@ pub(crate) struct CounterView {
     pub(crate) nav: Vec<CounterTab>,
     pub(crate) rows: Vec<CounterRow>,
     pub(crate) detail: Vec<String>,
+    pub(crate) says: Vec<String>,
 }
 
 impl CounterView {

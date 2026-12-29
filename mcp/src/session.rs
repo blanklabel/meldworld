@@ -909,7 +909,7 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
                 goal.push(format!("clear the floor: {n} packs left"));
             }
             if p["shop"].as_bool() == Some(true) {
-                goal.push("a SHOP: interact shop at the vendor to rest at the inn (inn_rest) or buy".to_string());
+                goal.push("a SHOP floor: interact shop at a dvendor-* (innkeeper, apothecary, shopkeeper, smith, bounties, trader) to see what they have, then buy by item_kind".to_string());
             }
             let hold = p["survive_ms"].is_u64();
             if let Some(ms) = p["remaining_ms"].as_u64() {

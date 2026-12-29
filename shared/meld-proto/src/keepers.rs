@@ -1,0 +1,52 @@
+//! Who works a shop between a delve's floors (DG-142).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Keeper {
+    /// Rests the party, and raises the fallen one at a time.
+    Innkeeper,
+    Apothecary,
+    Shopkeeper,
+    /// Mends what is worn down, and puts an edge on a weapon for the dive.
+    Smith,
+    /// A paid job on the next floor.
+    Bounties,
+    /// Red gear, for elite trophies and nothing else. Not always there.
+    Trader,
+}
+
+impl Keeper {
+    pub const ALL: [Keeper; 6] =
+        [Keeper::Innkeeper, Keeper::Apothecary, Keeper::Shopkeeper, Keeper::Smith, Keeper::Bounties, Keeper::Trader];
+
+    pub fn wire(self) -> &'static str {
+        match self {
+            Keeper::Innkeeper => "innkeeper",
+            Keeper::Apothecary => "apothecary",
+            Keeper::Shopkeeper => "shopkeeper",
+            Keeper::Smith => "smith",
+            Keeper::Bounties => "bounties",
+            Keeper::Trader => "trader",
+        }
+    }
+
+    pub fn from_wire(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.wire() == s)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Keeper::Innkeeper => "The Innkeeper",
+            Keeper::Apothecary => "The Apothecary",
+            Keeper::Shopkeeper => "The Shopkeeper",
+            Keeper::Smith => "The Smith",
+            Keeper::Bounties => "The Bounty Keeper",
+            Keeper::Trader => "The Red Trader",
+        }
+    }
+}
+
+/// What every elite leaves, and all the red trader takes.
+pub const ELITE_TROPHY: &str = "elite_trophy";

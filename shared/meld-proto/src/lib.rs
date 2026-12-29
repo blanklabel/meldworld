@@ -34,6 +34,7 @@ pub mod guilds;
 pub mod http;
 pub mod hubs;
 pub mod hunts;
+pub mod keepers;
 pub mod limits;
 pub mod looks;
 pub mod materials;

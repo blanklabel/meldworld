@@ -144,7 +144,7 @@ fn style(kind: &ObjectKind, dir: Option<StairDir>) -> (&'static str, &'static st
         ObjectKind::Spawn { .. } => ("M", "#a05fb4"),
         ObjectKind::Chest { .. } => ("$", "#148f77"),
         ObjectKind::Node => ("N", "#4f8f3a"),
-        ObjectKind::Vendor => ("V", "#c9a227"),
+        ObjectKind::Vendor(_) => ("V", "#c9a227"),
         // A timer has no cell and is never actually drawn (validation exempts it from
         // being placed) — but `style` matches the model, so it gets a face rather than an
         // `unreachable!()` panic sitting in a rendering path.
@@ -320,7 +320,7 @@ mod tests {
             (Spawn { count: 2, cast: None }, None),
             (Chest { when: None, loot: ChestLoot::Rolled, runs: false }, None),
             (Node, None),
-            (Vendor, None),
+            (Vendor(meld_proto::keepers::Keeper::Innkeeper), None),
             (Stair, Some(StairDir::Down)),
             (Stair, Some(StairDir::Up)),
             (Mover { when: Condition::Ref("x".into()) }, None),
@@ -369,7 +369,7 @@ mod tests {
             match k {
                 Lever | Plate { .. } | Key | Pedestal { .. } | Trap { .. } | Door { .. }
                 | Gate { .. } | Boss { .. } | Spawn { .. } | Chest { .. } | Stair
-                | Block | Mover { .. } | Timer { .. } | Teleporter { .. } | Node | Vendor | Stray | Crack | Skin { .. } | Drip | Lump { .. }
+                | Block | Mover { .. } | Timer { .. } | Teleporter { .. } | Node | Vendor(_) | Stray | Crack | Skin { .. } | Drip | Lump { .. }
                 | Twin { .. } | Seal { .. } | Stone | Bell | Span
                 | Points | Buffer | Lamp | Live | Signal | SignalBox | Den
                 | Cap | Softbed | Bed | Heart | Dark | Glow

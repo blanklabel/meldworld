@@ -1549,13 +1549,14 @@ mod the_fight_finishes_on_its_own_screen {
             falls: 1,
             traps_sprung: 2,
             traps_disarmed: 4,
+            bounty: Some(150),
             close: false,
             quick: false,
             clean: false,
         };
         let floor = Some(FloorCard::of(&sheet, "Down is the new up."));
         let lines = report_cost_tests::card_lines(LootReport { floor, xp: Some(240), elapsed: 0.0, ..victory(false) });
-        for want in ["B", "Down is the new up.", "9 of 20", "1520", "310", "4:05", "Traps set off", "Traps disarmed", "+240 XP"] {
+        for want in ["B", "Down is the new up.", "9 of 20", "1520", "310", "4:05", "Traps set off", "Traps disarmed", "150 chits", "+240 XP"] {
             assert!(lines.iter().any(|l| l == want), "{want} is not on {lines:?}");
         }
     }

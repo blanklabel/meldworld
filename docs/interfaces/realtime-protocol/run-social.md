@@ -178,7 +178,7 @@ Try to disarm a dungeon trap in reach (DG-4). A Dex check, using the nimblest he
 
 ### `run.shop` (C2S)
 
-Trade with a delve shop's vendor (DG-33, CANON D27). With no `item_kind` it only asks what the vendor sells; with one it buys `quantity` of it, paid from the chits carried this dive (`PlayerRun.chits`, lost on death). Either way the answer is a `run.shop_stock`.
+Trade with one of the people on a delve's shop floor (DG-33, DG-142, CANON D27). With no `item_kind` it only asks what they have; with one it takes `quantity` of that row, paid from the chits carried this dive (`PlayerRun.chits`, lost on death), or in elite trophies at the red trader's. Either way the answer is a `run.shop_stock`.
 
 **Source:** [`behaviors/dungeons.md`](../../behaviors/dungeons.md) §The Underfold.
 **Direction:** C2S — sent by a player standing at a vendor on a shop floor.
@@ -189,44 +189,47 @@ Trade with a delve shop's vendor (DG-33, CANON D27). With no `item_kind` it only
 | Field | Type | Required | Nullable | Default | Description |
 |-------|------|----------|----------|---------|-------------|
 | entity_id | string | Yes | No | — | The vendor's snapshot entity (`dvendor-<id>`; the bare id is accepted too). |
-| item_kind | string | No | Yes | null | What to buy. Absent or null asks for the stock. `inn_rest` rents the inn (DG-36): it rests the party instead of adding to the pack, one rest per message whatever `quantity` says. |
-| quantity | integer (i32) | No | No | 1 | How many, 1 to 99. |
+| item_kind | string | No | Yes | null | Which row to take, by the name it came with. Absent or null asks for the stock. |
+| quantity | integer (i32) | No | No | 1 | How many, 1 to 99. Only the Apothecary sells more than one at a time. |
 
 **Server validation**
 
 - Not in a dungeon → `invalid_state`.
 - No vendor by that id, on another floor, or farther than `interaction_radius_tiles` → `out_of_range`.
-- `item_kind` not in `[worldgen] delve_shop_stock` → `not_found`; `quantity` outside 1..=99 → `validation_error`.
-- The price times `quantity` is more than the chits carried → `invalid_state` ("Not enough chits."); nothing is spent.
+- No row of theirs by that name → `not_found`; a `quantity` they do not sell → `validation_error`.
+- The row says why it cannot be had (`blocked`) → `invalid_state`, in those words.
+- The price times `quantity` is more than the chits carried → `invalid_state` ("Not enough chits."), and the same for trophies; nothing is spent.
 
-**Results in** — a purchase sends `run.backpack_update` (the items `added` with cause `shop`, and a negative `chits_delta`), then `run.shop_stock`. A rest at the inn sends `run.backpack_update` with no changes and a negative `chits_delta`, then `run.party` (every hero at full HP, the fallen raised), then `run.shop_stock`.
-
-The stock's first row is always `inn_rest`, priced at `[worldgen] delve_inn_chits_per_level` times the deepest monster level on the floor above.
+**Results in** — a purchase sends `run.backpack_update` (the items `added` with cause `shop`, and a negative `chits_delta`), then `run.shop_stock`. A rest, or one hero raised, sends `run.party` between the two. A bounty is free to take and pays when the floor under the shop is finished, on `run.floor_beaten` (`bounty`: the chits, 0 if it was not done, absent if none was taken).
 
 **Example**
 
 ```json
-{"type": "run.shop", "seq": 531, "ts": 1783729161000, "payload": {"entity_id": "dvendor-V1@3", "item_kind": "bloom_salve", "quantity": 2}}
+{"type": "run.shop", "seq": 531, "ts": 1783729161000, "payload": {"entity_id": "dvendor-V3@3", "item_kind": "bloom_salve", "quantity": 2}}
 ```
 
 ---
 
 ### `run.shop_stock` (S2C)
 
-What a delve shop's vendor sells and at what price, and the chits the player carries (DG-33). Each price is the town price (`[consumable] price_<kind>`) times `1 + delve_shop_markup_per_depth × floors above the shop`, rounded.
+What one of the people on a delve's shop floor has, and what the player carries to pay with (DG-33, DG-142). Every price already includes the depth the shop stands at.
 
 **Payload**
 
 | Field | Type | Required | Nullable | Default | Description |
 |-------|------|----------|----------|---------|-------------|
-| entity_id | string | Yes | No | — | The vendor asked. |
-| rows | array of `{item_kind, price, gear?}` | Yes | No | — | The stock, in `delve_shop_stock` order, then any gear for sale (DG-109). A row with `gear` (a `LootGear`) is that one piece; its `item_kind` is only the name to buy it by, and it leaves the stock once bought. |
+| entity_id | string | Yes | No | — | Who was asked. |
+| keeper | string | No | No | "" | `innkeeper`, `apothecary`, `shopkeeper`, `smith`, `bounties` or `trader` (`meld_proto::keepers`). |
+| rows | array | Yes | No | — | See below. |
 | chits | integer (i64) | Yes | No | — | Chits carried this dive, after any purchase. |
+| trophies | integer (i32) | No | No | 0 | Elite trophies carried. |
+
+A row is `{item_kind, price, trophies, verb, name, icon, about, blocked, pays, gear}`. `item_kind` is what to ask for it by. `price` is in chits; `trophies` is the price at the red trader's, whose chit prices are 0. `name`, `icon` and `about` are empty where `item_kind` is an item, which has its own. `blocked` is why it cannot be had now, or empty. `pays` is what a bounty is worth. `gear` is a `LootGear`, on a row that is one piece, which leaves the stock once bought.
 
 **Example**
 
 ```json
-{"type": "run.shop_stock", "seq": 902, "ts": 1783729161050, "payload": {"entity_id": "dvendor-V1@3", "rows": [{"item_kind": "bloom_salve", "price": 44}, {"item_kind": "waking_salt", "price": 158}], "chits": 212}}
+{"type": "run.shop_stock", "seq": 902, "ts": 1783729161050, "payload": {"entity_id": "dvendor-V3@3", "keeper": "apothecary", "rows": [{"item_kind": "bloom_salve", "price": 44, "verb": "Buy"}, {"item_kind": "waking_salt", "price": 158, "verb": "Buy"}], "chits": 212, "trophies": 1}}
 ```
 
 ---

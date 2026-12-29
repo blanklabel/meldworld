@@ -557,6 +557,14 @@ def crown(p):
     p.ball(12, 15, 1.8, 1.8, (208, 70, 92))
 
 
+def elite_trophy(p):
+    p.poly([(4, 13), (20, 13), (18, 21), (12, 23), (6, 21)], (120, 74, 46))
+    p.poly([(9, 14), (3, 9), (2, 2), (6, 6), (11, 11)], BONE)
+    p.poly([(15, 14), (21, 9), (22, 2), (18, 6), (13, 11)], BONE)
+    p.ball(12, 13, 4.6, 5, (196, 48, 52))
+    p.ball(12, 13, 1.8, 2, (255, 206, 96), False)
+
+
 def stairs(p):
     for i in range(4):
         p.poly([(3 + i * 4.5, 5 + i * 4), (21, 5 + i * 4), (21, 9 + i * 4), (3 + i * 4.5, 9 + i * 4)], mix((176, 170, 186), (70, 62, 84), i / 3))
@@ -978,6 +986,7 @@ AILS = {
 
 
 ITEMS = {
+    "elite_trophy": elite_trophy,
     "chits": coin, "town_portal": scroll, "inn_rest": inn, "insight_mote": book,
     "bloom_salve": jar((206, 88, 104)), "ichor_salve": jar((106, 142, 62)), "waking_salt": pile((232, 236, 244)),
     "clarity_draught": flask((108, 190, 226)), "panacea": flask((244, 206, 96)), "elixir": flask((236, 108, 196)),

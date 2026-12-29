@@ -1065,6 +1065,7 @@ dependencies = [
 name = "meld-dungeon"
 version = "0.1.0"
 dependencies = [
+ "meld-proto",
  "serde",
  "thiserror 1.0.69",
  "toml",

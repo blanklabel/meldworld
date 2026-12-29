@@ -38,6 +38,7 @@ mod floor_score;
 mod groups;
 mod guilds;
 mod joiners;
+mod keepers;
 mod supplies;
 
 /// What one player forfeits when the party flees a fight: rolled per stack, so the
@@ -281,6 +282,8 @@ enum DbWrite {
     SkillXp(String, String, i64),
     /// Persist a hero rename: (player, slot, name).
     HeroRename(String, i16, String),
+    /// Mend a piece already paid for: (player, gear id, points).
+    MendGear(String, String, i32),
     /// Persist a hero's formation rank: (player, slot, back_row).
     HeroFormation(String, i16, bool),
     /// Record a class's best level ever reached: (player, class_key, level). XP is
@@ -339,6 +342,7 @@ enum DbWrite {
 async fn run_db_writer(
     db: Db,
     balance: Arc<Balance>,
+    gear_dirty: meld_api::Dirty,
     guild_dirty: meld_api::Dirty,
     mut rx: mpsc::UnboundedReceiver<DbWrite>,
 ) {
@@ -363,6 +367,7 @@ async fn run_db_writer(
                         Ok(_) => {}
                         Err(e) => tracing::error!("ephemeral burn failed for {pid} hero {slot}: {e}"),
                     }
+                    gear_dirty.mark(&uid);
                 }
             }
             DbWrite::Death(pid) => {
@@ -394,6 +399,14 @@ async fn run_db_writer(
                             tracing::error!("harvest skill xp failed for {pid}: {e}");
                         }
                     }
+                }
+            }
+            DbWrite::MendGear(pid, gear_id, points) => {
+                if let (Ok(uid), Ok(gid)) = (Uuid::parse_str(&pid), Uuid::parse_str(&gear_id)) {
+                    if let Err(e) = db.repair_gear(uid, gid, points, 0).await {
+                        tracing::error!("mending {gear_id} failed for {pid}: {e}");
+                    }
+                    gear_dirty.mark(&uid);
                 }
             }
             DbWrite::HeroRename(pid, slot, name) => {
@@ -583,7 +596,7 @@ pub fn spawn(
 ) -> GameHandle {
     let (tx, rx) = mpsc::channel(1024);
     let (db_tx, db_rx) = mpsc::unbounded_channel::<DbWrite>();
-    tokio::spawn(run_db_writer(db.clone(), balance.clone(), guild_dirty.clone(), db_rx));
+    tokio::spawn(run_db_writer(db.clone(), balance.clone(), gear_dirty.clone(), guild_dirty.clone(), db_rx));
     tokio::spawn(async move {
         GameState::new(balance, db, db_tx, worlds, gear_dirty, guild_dirty).run(rx).await;
     });
@@ -960,6 +973,12 @@ fn dev_found(balance: &Balance, classes: &[CharacterClass]) -> Vec<LootGear> {
         .flat_map(|(i, c)| slots.iter().enumerate().map(move |(j, s)| (meld_run::class_key(*c), *s, (i * 10 + j) as u64)))
         .map(|(class, slot, seed)| unworn(meld_world::rolled_gear(balance, tier, "rare", 0.0, slot, class, "forest", seed)))
         .collect()
+}
+
+/// `MELD_PURSE=<chits>` (testing only, and only where accounts live in memory): a dive starts
+/// with that much carried, and some elite trophies, so a shop floor has a customer.
+fn dev_purse(db: &Db) -> Option<i64> {
+    std::env::var("MELD_PURSE").ok().filter(|_| db.in_memory())?.trim().parse().ok()
 }
 
 /// `MELD_TOWN_PORTALS` — DEV/QA, the same idea for the way home. Kit is BOUGHT now
@@ -2302,6 +2321,8 @@ struct WorldActor {
     /// Those asked about the stair they are still standing on, so it is asked once, and when.
     stair_asked: HashMap<String, u64>,
     floor_tally: HashMap<String, floor_score::Tally>,
+    floor_jobs: HashMap<String, keepers::Job>,
+    worn_down: HashMap<String, Vec<keepers::WornPiece>>,
     /// Players reading the battle explainer, and when their fight stops waiting for them.
     reading_until: HashMap<String, u64>,
     snap_baseline: HashMap<String, SnapBaseline>,
@@ -3191,7 +3212,6 @@ fn beside_the_lead(d: &meld_dungeon_run::DungeonInstance, floor: usize, at: Posi
 }
 
 /// What a delve shop's gear is bought by: this and which piece it is (DG-109).
-const SHOP_GEAR: &str = "gear:";
 
 fn loot_gear(g: &meld_world::GearDrop) -> LootGear {
     LootGear {
@@ -4385,7 +4405,8 @@ impl WorldActor {
             return;
         };
         let here = |p: &&meld_dungeon_content::Placement| p.floor == floor;
-        let vendor = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Vendor)));
+        let keeper = meld_proto::keepers::Keeper::from_wire(beside).unwrap_or(meld_proto::keepers::Keeper::Innkeeper);
+        let vendor = d.def().placements.iter().filter(here).find(|p| d.def().objects.get(&p.id) == Some(&ObjectKind::Vendor(keeper)));
         let pad = |id: &str| matches!(d.def().objects.get(id), Some(ObjectKind::Teleporter { .. }));
         let stair = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Up) && !pad(&p.id));
         let boss = d.def().placements.iter().filter(here).find(|p| matches!(d.def().objects.get(&p.id), Some(ObjectKind::Boss { .. })));
@@ -5464,6 +5485,7 @@ impl WorldActor {
     /// CANON D27), more the better the floor went (DG-137).
     fn pay_floor_clear(&mut self, pid: &str, key: u64, floor: usize) -> Vec<Outgoing> {
         let (mut sheet, pays) = self.floor_sheet(pid, key, floor);
+        let bounty = self.settle_job(pid, &mut sheet);
         let share = self.balance.worldgen.delve_floor_clear_levels * pays;
         let standing: Vec<usize> = match self.hero_hp.get(pid) {
             Some(hp) => (0..hp.len()).filter(|&i| hp[i] > 0).collect(),
@@ -5487,6 +5509,7 @@ impl WorldActor {
             self.cure_on_level_up(pid, slot);
         }
         let mut out = vec![out_msg(pid, &sheet)];
+        out.extend(bounty);
         if !raised.is_empty() {
             let heroes = self.hero_level_ups(pid, &raised);
             out.push(out_msg(pid, &wr::LevelUp { new_run_level: new, levels_gained: new - old, heroes }));
@@ -5502,128 +5525,6 @@ impl WorldActor {
                 cut_off: self.cut_off(),
             },
         ));
-        out
-    }
-
-    /// A delve shop's inn rests the party that pays for it (DG-36, CANON D27): every hero
-    /// back to full, the fallen raised, whatever had hold of them gone.
-    fn rest_party(&mut self, pid: &str) -> Vec<Outgoing> {
-        let full: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
-        self.hero_hp.insert(pid.to_string(), full);
-        self.hero_afflictions.remove(pid);
-        vec![self.tell_party(pid)]
-    }
-
-    /// Trade at a delve shop's vendor (DG-33): what it sells, and a purchase when one is
-    /// asked for. Paid in the chits carried this dive, so what is spent here is no longer
-    /// at risk and what is bought is.
-    fn dungeon_shop(&mut self, pid: &str, req: wr::Shop, seq: u32) -> Vec<Outgoing> {
-        let vendor = req.entity_id.strip_prefix("dvendor-").unwrap_or(&req.entity_id).to_string();
-        let radius = self.balance.world.interaction_radius_tiles;
-        let w = &self.balance.worldgen;
-        let Some((key, _)) = self.dungeon_of(pid) else {
-            return vec![error(pid, ErrorCode::InvalidState, "Not in a dungeon.", Some(seq))];
-        };
-        if self.battle_of_player(pid).is_some() {
-            return vec![error(pid, ErrorCode::InvalidState, "Resolve the battle first.", Some(seq))];
-        }
-        let Some(d) = self.dungeons.get(&key) else {
-            return vec![error(pid, ErrorCode::InvalidState, "Not in a dungeon.", Some(seq))];
-        };
-        let placement = d
-            .def()
-            .placements
-            .iter()
-            .find(|p| p.id == vendor && matches!(d.def().objects.get(&p.id), Some(ObjectKind::Vendor)));
-        let near = match (placement, d.occupant(pid)) {
-            (Some(p), Some(o)) => {
-                o.floor == p.floor && o.pos.distance_to(&meld_dungeon_run::cell_center(p.x, p.y)) <= radius
-            }
-            _ => false,
-        };
-        let Some(p) = placement.filter(|_| near) else {
-            return vec![error(pid, ErrorCode::OutOfRange, "No vendor in reach.", Some(seq))];
-        };
-        let markup = 1.0 + w.delve_shop_markup_per_depth * d.depth_of_shop(p.floor) as f64;
-        let deepest = d.def().grids[..p.floor].iter().rev().find_map(|g| g.levels).map_or(1, |[_, hi]| hi);
-        let inn = (w.delve_inn_chits_per_level * f64::from(deepest)).round().max(1.0) as i64;
-        let on_the_shelf = |item_kind: String, price: i64| wr::ShopRow { item_kind, price, gear: None };
-        let mut rows: Vec<wr::ShopRow> = std::iter::once(on_the_shelf(wr::INN_REST.to_string(), inn))
-            .chain(w.delve_shop_stock.iter().filter_map(|k| {
-                let price = (self.balance.consumable.price(k)? as f64 * markup).round() as i64;
-                Some(on_the_shelf(k.clone(), price))
-            }))
-            .collect();
-        let party = party_keys(&self.party_classes, pid);
-        let above = d.distance_for_level(deepest);
-        let gear = meld_world::innkeepers_gear(&self.balance, above, d.chest_seed(&p.id, pid), &party);
-        rows.extend(gear.iter().enumerate().filter(|(n, _)| !d.is_sold(&vendor, pid, *n)).map(|(n, g)| {
-            let r = &self.balance.gear_rarity;
-            let worth = match g.rarity.as_str() {
-                "legendary" => r.legendary_mult,
-                "epic" => r.epic_mult,
-                "rare" => r.rare_mult,
-                _ => 1.0,
-            };
-            let price = (w.delve_shop_gear_chits_per_level * f64::from(deepest) * worth).round().max(1.0) as i64;
-            wr::ShopRow { item_kind: format!("{SHOP_GEAR}{n}"), price, gear: Some(Box::new(loot_gear(g))) }
-        }));
-        let mut out = Vec::new();
-        if req.item_kind.as_deref() == Some(wr::INN_REST) {
-            let Some(r) = self.run.run_mut(pid) else {
-                return vec![error(pid, ErrorCode::InvalidState, "Not in a run.", Some(seq))];
-            };
-            if r.chits < inn {
-                return vec![error(pid, ErrorCode::InvalidState, "Not enough chits.", Some(seq))];
-            }
-            r.chits -= inn;
-            out.push(out_msg(
-                pid,
-                &wr::BackpackUpdate { changes: Vec::new(), chits_delta: -inn, gear_added: Vec::new() },
-            ));
-            out.extend(self.rest_party(pid));
-        } else if let Some(kind) = req.item_kind {
-            let Some(row) = rows.iter().find(|r| r.item_kind == kind) else {
-                return vec![error(pid, ErrorCode::NotFound, "Not for sale here.", Some(seq))];
-            };
-            let most = if row.gear.is_some() { 1 } else { 99 };
-            if !(1..=most).contains(&req.quantity) {
-                return vec![error(pid, ErrorCode::ValidationError, "Buy between 1 and 99.", Some(seq))];
-            }
-            let cost = row.price * i64::from(req.quantity);
-            let Some(r) = self.run.run_mut(pid) else {
-                return vec![error(pid, ErrorCode::InvalidState, "Not in a run.", Some(seq))];
-            };
-            if r.chits < cost {
-                return vec![error(pid, ErrorCode::InvalidState, "Not enough chits.", Some(seq))];
-            }
-            r.chits -= cost;
-            let mut bought = wr::BackpackUpdate { changes: Vec::new(), chits_delta: -cost, gear_added: Vec::new() };
-            if let Some(piece) = row.gear.as_deref().cloned() {
-                r.looted_gear.push(piece.clone());
-                let gear = r.looted_gear.clone();
-                bought.gear_added.push(piece);
-                out.push(out_msg(pid, &bought));
-                out.push(out_msg(pid, &wr::RunGear { gear }));
-                let n = kind.strip_prefix(SHOP_GEAR).and_then(|n| n.parse().ok());
-                if let (Some(d), Some(n)) = (self.dungeons.get_mut(&key), n) {
-                    d.sell(&vendor, pid, n);
-                }
-                rows.retain(|r| r.item_kind != kind);
-            } else {
-                let item = ItemStack {
-                    item_id: new_id(),
-                    item_kind: kind,
-                    quantity: req.quantity,
-                    insurance: None,
-                };
-                r.backpack.push(item.clone());
-                bought.changes.push(wr::BackpackChange { item, delta: "added".to_string(), cause: "shop".to_string() });
-                out.push(out_msg(pid, &bought));
-            }
-        }
-        let chits = self.run.runs.iter().find(|r| r.player_id == pid).map_or(0, |r| r.chits);
-        out.push(out_msg(pid, &wr::ShopStock { entity_id: req.entity_id, rows, chits }));
         out
     }
 
@@ -5701,6 +5602,7 @@ impl WorldActor {
     fn off_the_floor(&mut self, pid: &str) {
         let Some(Location::InDungeon { key, .. }) = self.location.remove(pid) else { return };
         self.floor_tally.remove(pid);
+        self.floor_jobs.remove(pid);
         let Some(d) = self.dungeons.get_mut(&key) else { return };
         d.remove(pid);
         if d.is_empty() {
@@ -6265,8 +6167,8 @@ impl WorldActor {
                                     entities.push(dungeon_prop(format!("dnode-{id}"), pos, &tag));
                                 }
                             }
-                            Some(ObjectKind::Vendor) => {
-                                entities.push(dungeon_prop(format!("dvendor-{id}"), pos, "vendor"));
+                            Some(ObjectKind::Vendor(keeper)) if keepers::is_in(d, &self.balance, id) => {
+                                entities.push(dungeon_prop(format!("dvendor-{id}"), pos, &format!("vendor:{}", keeper.wire())));
                             }
                             Some(ObjectKind::Boss { sprite, .. }) if !d.is_active(id) && seen(x, y) => {
                                 // A dungeon boss carries its authored sprite in the KIND
@@ -9512,6 +9414,7 @@ impl GameState {
     }
 
     fn form_run(&mut self, dive: Dive) -> Vec<Outgoing> {
+        let purse = dev_purse(&self.db);
         let dungeon_mode = dive.dungeon_mode;
         let asked_delve = dive.delve.clone();
         let (party_ids, initiator, client_seq, wants_tutorial, wants_hub, wants_seed, admitting) =
@@ -9787,6 +9690,8 @@ impl GameState {
                 stair_askers: HashSet::new(),
                 stair_asked: HashMap::new(),
                 floor_tally: HashMap::new(),
+                floor_jobs: HashMap::new(),
+                worn_down: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -10280,6 +10185,11 @@ impl GameState {
             if let Some(r) = inst.run.run_mut(pid) {
                 r.pouches = vec![Vec::new(); comp.len()];
                 r.looted_gear.extend(dev_found(&inst.balance, &comp));
+                if let Some(chits) = purse {
+                    r.chits += chits;
+                    let trophies = meld_proto::keepers::ELITE_TROPHY.to_string();
+                    r.backpack.push(ItemStack { item_id: new_id(), item_kind: trophies, quantity: 9, insurance: None });
+                }
             }
             inst.party_classes.insert(pid.clone(), comp);
             inst.hero_hp.insert(pid.clone(), hp);
@@ -12586,6 +12496,20 @@ impl GameState {
                     if let Some(s) = self.sessions.get_mut(&pid) {
                         s.gear_bonuses = bonuses.clone();
                     }
+                    let gear = self.db.get_gear(uid).await.unwrap_or_default();
+                    let worn_down: Vec<keepers::WornPiece> = gear
+                        .into_iter()
+                        .filter(|g| meld_proto::enums::Insurance::from_wire(&g.insurance) == Some(meld_proto::enums::Insurance::Insured))
+                        .filter(|g| g.max_durability < g.base_max_durability)
+                        .filter_map(|g| {
+                            Some(keepers::WornPiece {
+                                hero: g.equipped_hero_slot? as usize,
+                                missing: g.base_max_durability - g.max_durability,
+                                gear_id: g.gear_id.to_string(),
+                                name: g.name,
+                            })
+                        })
+                        .collect();
                     // Keep the world-local mirror in lock-step for any player who is
                     // currently a member of the running world. This is what makes the
                     // world copy behaviour-identical to a live session read: gear only
@@ -12602,6 +12526,7 @@ impl GameState {
                                 w.party_classes.get(&pid).cloned().unwrap_or_default();
                             let bonuses = dress_for_dev(&w.balance, &classes, bonuses, dev_gear_tier());
                             w.gear_bonuses.insert(pid.clone(), bonuses);
+                            w.worn_down.insert(pid.clone(), worn_down);
                         }
                     }
                 }
@@ -16113,6 +16038,8 @@ impl WorldActor {
                         if outcome == BattleOutcome::Victory {
                             for pid in &members {
                                 self.note_beaten(pid, d.cleared.len());
+                                let elites = d.felled.iter().filter(|(_, class)| class == "elite").count();
+                                out.extend(self.note_job(pid, d.cleared.len(), elites));
                             }
                             // AD-4: and if the door was keeping someone's MARK, the
                             // contract is finished — for its owner, whoever else swung.
@@ -16845,6 +16772,7 @@ impl WorldActor {
                     felled_champion |= d.felled.iter().any(|(_, class)| class == "elite");
                     slain.extend(d.slain.iter().cloned());
                 }
+                let elites_felled = felled.iter().filter(|(_, class)| class == "elite").count() as i32;
                 for r in inst.run.runs.iter().filter(|r| bp.contains(&r.party_id)) {
                     if dungeon_boss.is_some() {
                         effects.push(WorldEffect::Hunt {
@@ -17016,7 +16944,8 @@ impl WorldActor {
                         quantity: 1,
                         insurance: None,
                     });
-                    let hoard: Vec<ItemStack> = if major == Some(meld_proto::bosses::HIDDEN) {
+                    let trophies = if pay_share >= 1.0 { elites_felled } else { 0 };
+                    let mut hoard: Vec<ItemStack> = if major == Some(meld_proto::bosses::HIDDEN) {
                         let stack = |k: &&str| ItemStack {
                             item_id: new_id(),
                             item_kind: k.to_string(),
@@ -17027,6 +16956,14 @@ impl WorldActor {
                     } else {
                         Vec::new()
                     };
+                    if trophies > 0 {
+                        hoard.push(ItemStack {
+                            item_id: new_id(),
+                            item_kind: meld_proto::keepers::ELITE_TROPHY.into(),
+                            quantity: trophies,
+                            insurance: None,
+                        });
+                    }
                     // Any gear drop becomes a wire LootGear with a fresh server id
                     // (base == max durability at creation).
                     let gear_drops: Vec<LootGear> = loot
@@ -18570,6 +18507,8 @@ mod shifting_lands_tests {
                 stair_askers: HashSet::new(),
                 stair_asked: HashMap::new(),
                 floor_tally: HashMap::new(),
+                floor_jobs: HashMap::new(),
+                worn_down: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -21509,7 +21448,7 @@ mod delve_tests {
     use super::*;
 
     /// A party of one standing inside The Underfold.
-    fn descend() -> (WorldActor, u64) {
+    pub(super) fn descend() -> (WorldActor, u64) {
         descend_into("underfold")
     }
 
@@ -25568,7 +25507,7 @@ delve = true
 [legend]
 A = "stair S1 down"
 J = "stair S1 up"
-V = "vendor V1"
+V = "vendor V1 innkeeper"
 [[floor]]
 levels = [1, 10]
 grid = """
@@ -25783,108 +25722,6 @@ grid = """
         let def = w.dungeons[&key].def();
         assert_eq!(scene.look, look_on_wire(def, 0, 0), "every level of a floor is the same place");
         assert!(meld_proto::looks::looks_of(&scene.theme).any(|l| l.key == scene.look), "{}", scene.look);
-    }
-
-    #[test]
-    fn the_inn_rests_the_party_for_chits() {
-        let (mut w, key) = above_a_shop();
-        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, meld_dungeon_run::cell_center(2, 1));
-        w.location.insert("p1".into(), Location::InDungeon { key, floor: 1 });
-        w.hero_hp.insert("p1".into(), vec![0, 1, 1, 1]);
-        w.hero_afflictions.insert("p1".into(), vec![vec!["poison".into()], vec![], vec![], vec![]]);
-        let price = (w.balance.worldgen.delve_inn_chits_per_level * 10.0).round() as i64;
-        let rest = wr::Shop { entity_id: "dvendor-V1".into(), item_kind: Some(wr::INN_REST.into()), quantity: 1 };
-        w.run.run_mut("p1").expect("run").chits = price - 1;
-        let broke = w.dungeon_shop("p1", rest.clone(), 1);
-        assert!(broke.iter().all(|o| o.msg_type != wr::Party::TYPE), "refused");
-        assert_eq!(w.hero_hp["p1"], vec![0, 1, 1, 1], "no rest on credit");
-        w.run.run_mut("p1").expect("run").chits = price + 5;
-        let out = w.dungeon_shop("p1", rest, 2);
-        assert!(out.iter().any(|o| o.msg_type == wr::Party::TYPE), "the roster says so");
-        let full: Vec<i32> = w.party_views("p1").iter().map(|h| h.max_hp).collect();
-        assert_eq!(w.hero_hp["p1"], full, "everyone full, the fallen raised");
-        assert!(!w.hero_afflictions.contains_key("p1"));
-        assert_eq!(w.run.run_mut("p1").unwrap().chits, 5);
-        assert!(w.run.run_mut("p1").unwrap().backpack.iter().all(|i| i.item_kind != wr::INN_REST));
-    }
-
-    #[test]
-    fn some_innkeepers_sell_gear_and_each_piece_only_once() {
-        let ask = |kind: Option<String>| wr::Shop { entity_id: "dvendor-V1".into(), item_kind: kind, quantity: 1 };
-        let gear_on = |out: &[Outgoing]| -> Vec<wr::ShopRow> {
-            let o = out.iter().find(|o| o.msg_type == wr::ShopStock::TYPE).expect("the stock");
-            let stock: wr::ShopStock = serde_json::from_str(o.payload.get()).expect("a shop stock");
-            stock.rows.into_iter().filter(|r| r.gear.is_some()).collect()
-        };
-        let at_the_counter = |pid: &str| {
-            let (mut w, key) = above_a_shop();
-            let d = w.dungeons.get_mut(&key).unwrap();
-            d.enter(pid);
-            d.set_pos(pid, 1, meld_dungeon_run::cell_center(2, 1));
-            w.location.insert(pid.into(), Location::InDungeon { key, floor: 1 });
-            w
-        };
-        let mut w = at_the_counter("p1");
-        w.balance = Arc::new(Balance {
-            worldgen: meld_balance::WorldGen { delve_shop_gear_chance: 1.0, ..w.balance.worldgen.clone() },
-            ..(*w.balance).clone()
-        });
-        let shelf = gear_on(&w.dungeon_shop("p1", ask(None), 1));
-        let seen = |rows: &[wr::ShopRow]| rows.iter().map(|r| (r.price, r.gear.as_ref().unwrap().name.clone())).collect::<Vec<_>>();
-        assert_eq!(seen(&gear_on(&w.dungeon_shop("p1", ask(None), 2))), seen(&shelf), "asking again changes nothing");
-
-        let want = shelf[0].clone();
-        w.run.run_mut("p1").expect("run").chits = want.price - 1;
-        w.dungeon_shop("p1", ask(Some(want.item_kind.clone())), 3);
-        assert!(w.run.run_mut("p1").unwrap().looted_gear.is_empty(), "no gear on credit");
-        w.run.run_mut("p1").expect("run").chits = want.price * 2;
-        let left = gear_on(&w.dungeon_shop("p1", ask(Some(want.item_kind.clone())), 4));
-        assert_eq!(left.len(), shelf.len() - 1, "it is off the shelf");
-        w.dungeon_shop("p1", ask(Some(want.item_kind.clone())), 5);
-        let r = w.run.run_mut("p1").unwrap();
-        assert_eq!((r.looted_gear.len(), r.chits), (1, want.price), "and cannot be bought twice");
-        assert_eq!(r.looted_gear[0].name, want.gear.unwrap().name);
-    }
-
-    /// DG-33: the vendor sells for the chits carried this dive, dearer with depth.
-    #[test]
-    fn the_vendor_sells_for_chits_carried_this_dive() {
-        let (mut w, key) = above_a_shop();
-        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, meld_dungeon_run::cell_center(2, 1));
-        w.location.insert("p1".into(), Location::InDungeon { key, floor: 1 });
-        w.run.run_mut("p1").expect("run").chits = 100;
-        let ask = |kind: Option<&str>, quantity: i32| wr::Shop {
-            entity_id: "dvendor-V1".into(),
-            item_kind: kind.map(str::to_string),
-            quantity,
-        };
-        let stock_of = |out: &[Outgoing]| -> wr::ShopStock {
-            let o = out.iter().find(|o| o.msg_type == wr::ShopStock::TYPE).expect("the stock");
-            serde_json::from_str(o.payload.get()).expect("a shop stock")
-        };
-        let stock = stock_of(&w.dungeon_shop("p1", ask(None, 1), 1));
-        let shelf = stock.rows.iter().filter(|r| r.gear.is_none()).count();
-        assert_eq!(shelf, w.balance.worldgen.delve_shop_stock.len() + 1, "the inn and the stock");
-        assert_eq!(stock.rows[0].item_kind, wr::INN_REST);
-        let markup = 1.0 + w.balance.worldgen.delve_shop_markup_per_depth;
-        let salve = stock.rows.iter().find(|r| r.item_kind == "bloom_salve").expect("salve");
-        let town = w.balance.consumable.price("bloom_salve").unwrap();
-        assert_eq!(salve.price, (town as f64 * markup).round() as i64);
-        assert!(salve.price > town, "a floor down is dearer than town");
-
-        let out = w.dungeon_shop("p1", ask(Some("bloom_salve"), 2), 2);
-        let left = 100 - 2 * salve.price;
-        assert_eq!(stock_of(&out).chits, left);
-        assert_eq!(w.run.run_mut("p1").unwrap().chits, left);
-        assert!(w.run.run_mut("p1").unwrap().backpack.iter().any(|i| i.item_kind == "bloom_salve" && i.quantity == 2));
-
-        let broke = w.dungeon_shop("p1", ask(Some("bloom_salve"), 99), 3);
-        assert!(broke.iter().all(|o| o.msg_type != wr::ShopStock::TYPE), "refused");
-        assert_eq!(w.run.run_mut("p1").unwrap().chits, left, "nothing spent on a refusal");
-
-        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 1, meld_dungeon_run::cell_center(11, 1));
-        let far = w.dungeon_shop("p1", ask(None, 1), 4);
-        assert!(far.iter().all(|o| o.msg_type != wr::ShopStock::TYPE), "out of reach");
     }
 
     /// DG-13: a floor clock that reaches zero with the party still on the floor is a TPK,

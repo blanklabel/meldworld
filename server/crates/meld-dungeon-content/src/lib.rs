@@ -313,11 +313,38 @@ mod delve_tests {
     }
 
     #[test]
-    fn the_underfold_has_one_shop_with_a_vendor_and_nothing_to_fight() {
+    fn every_trade_has_somebody_of_its_own_on_every_shop_floor() {
+        use meld_proto::keepers::Keeper;
+        for name in ["sunken_garden", "underfold", "still_point"] {
+            let d = by_name(name).expect("a delve");
+            for f in (0..d.grids.len()).filter(|f| d.grids[*f].shop) {
+                let people: Vec<_> = d
+                    .placements
+                    .iter()
+                    .filter(|p| p.floor == f)
+                    .filter_map(|p| match d.objects.get(&p.id) {
+                        Some(ObjectKind::Vendor(k)) => Some((*k, p.x as f64, p.y as f64)),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(people.len(), Keeper::ALL.len(), "{name}");
+                for k in Keeper::ALL {
+                    assert_eq!(people.iter().filter(|(who, ..)| *who == k).count(), 1, "{name}: {k:?}");
+                }
+                for (i, a) in people.iter().enumerate() {
+                    for b in &people[i + 1..] {
+                        assert!((a.1 - b.1).hypot(a.2 - b.2) >= 4.0, "{name}: {:?} and {:?} talk over each other", a.0, b.0);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_underfold_has_one_shop_and_nothing_to_fight_in_it() {
         let d = underfold();
         let shops: Vec<usize> = (0..d.grids.len()).filter(|f| d.grids[*f].shop).collect();
         assert_eq!(shops.len(), 1);
-        assert_eq!(on_floor(d, shops[0], |k| matches!(k, ObjectKind::Vendor)), 1);
         assert_eq!(on_floor(d, shops[0], |k| matches!(k, ObjectKind::Spawn { .. } | ObjectKind::Boss { .. })), 0);
         assert!(!d.grids[shops[0]].goals.any());
     }

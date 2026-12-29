@@ -80,7 +80,12 @@ I = "stair S9 down"
 R = "stair S9 up"
 T = "stair S10 down"
 U = "stair S10 up"
-V = "vendor V1"
+V = "vendor V1 innkeeper"
+"[" = "vendor V2 shopkeeper"
+"{" = "vendor V3 apothecary"
+"}" = "vendor V4 smith"
+"?" = "vendor V5 bounties"
+"|" = "vendor V6 trader"
 # DG-35: the desert floor's levels
 W = "stair S11 down"
 X = "stair S11 up"
@@ -195,14 +200,15 @@ grid = """
 shop = true
 biome = "forest"
 grid = """
-###############
-#.............#
-#......V......#
-#.............#
-#J...........T#
-#.............#
-#.............#
-###############
+#####################
+#...................#
+#...V......{.....[..#
+#...................#
+#J.................T#
+#...................#
+#...}......?.....|..#
+#...................#
+#####################
 """
 
 [[floor]]

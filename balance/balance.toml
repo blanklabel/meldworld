@@ -1669,6 +1669,22 @@ sale_haggle_max_pct = 60.0       # …capped here, so a master haggler is better
 
 # DG-139: selling a piece of gear to the Broker, and breaking one down at the Forge. A floor
 # like the materials' above: far under what the Requisition charges for its plainest piece.
+[delve_keepers]
+# DG-142 — the people on a delve's shop floors, over what `[worldgen] delve_shop_*` says. A
+# price "per level" is times the deepest monster level on the floor above, as the inn's is;
+# a bounty's is times the deepest level on the floor it is for. [TUNABLE]
+raise_chits_per_level = 15.0          # each fallen hero, back at full health
+edge_chits_per_level = 12.0           # a sharper weapon for one hero, once a shop…
+edge_attack_per_level = 0.3           # …about a tenth of what that hero hits for already
+trader_chance = 0.25                  # how often a shop floor has the red trader on it
+trader_most = 3                       # one to this many red pieces
+trader_trophies = [2, 3, 5]           # elite trophies for a rare, an epic, a legendary
+job_most_elites = 2                   # the most elites a bounty asks for
+job_packs_share = 0.6                 # of the floor's packs
+job_elites_chits_per_level = 30.0
+job_packs_chits_per_level = 40.0
+job_nobody_falls_chits_per_level = 25.0
+
 [gear_sale]
 base_chits = 12                  # any piece at all [TUNABLE]
 chits_per_stat = 2.0             # each point of attack, defence and speed
@@ -1886,22 +1902,21 @@ delve_survive_wave_secs = 90
 delve_survive_wave_packs = 2
 delve_survive_pack_share = 0.15
 # DG-33 — a drawn delve stands this many shop floors between its floors, at gaps its seed
-# picks. A shop floor is safe: nothing on it fights, and its vendor rents an inn (DG-36,
-# below) and sells `delve_shop_stock` for the chits the party carries, each
+# picks. A shop floor is safe: nothing on it fights. Its innkeeper rents beds (DG-36, below)
+# and its Apothecary sells `delve_shop_stock` for the chits the party carries, each
 # `delve_shop_markup_per_depth` dearer than town per floor above it: a shop after the
 # second floor charges 1.5x, after the eighth 3x. [TUNABLE]
 delve_shop_floors = 3
 delve_shop_stock = ["bloom_salve", "bulwark_tonic", "mending_draught", "clarity_draught", "waking_salt"]
 delve_shop_markup_per_depth = 0.25
-# DG-109 — some innkeepers have gear to sell too. A shop has any at all this often, and then
-# one to `delve_shop_gear_most` pieces, rolled as a chest on the floor above would roll them.
+# DG-109 — a shopkeeper has one to `delve_shop_gear_most` pieces of gear, rolled as a chest
+# on the floor above would roll them.
 # A common piece costs this many chits a level (the inn is 30); a rarer one costs as many
 # times more as `[gear_rarity]` makes it stronger. [TUNABLE]
-delve_shop_gear_chance = 0.6
 delve_shop_gear_most = 3
 delve_shop_gear_chits_per_level = 40.0
-# DG-36 — the shop floor no longer rests the party for nothing. Its vendor keeps an inn:
-# every hero to full and the fallen raised, for chits carried this dive. Priced off the
+# DG-36 — a night at the inn: every hero still standing to full, for chits carried this dive.
+# Raising the fallen is `[delve_keepers]` (DG-141). Priced off the
 # deepest monster level on the floor above, because a fight pays `chits_per_mlevel` per
 # level per creature: at 30 a level the inn costs about the chits of six fights on the
 # floor that wore the party down, whatever the depth. [TUNABLE]

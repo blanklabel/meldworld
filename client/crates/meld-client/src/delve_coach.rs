@@ -319,8 +319,8 @@ impl Sight {
                               somebody who can mend on their feet."
                 .into(),
             Lesson::Inn => "An inn! Nothing fights in here, so catch your breath. Stand next to the \
-                            innkeeper and press [E]. For the chits you found down here you can rest, \
-                            which heals everybody and raises the fallen, and buy salves and sometimes gear."
+                            innkeeper, or anybody else here, and press [E]. For the chits you found down here you can rest, raise the \
+                            fallen, buy potions and gear, or take a bounty on the next floor."
                 .into(),
             Lesson::Exit => "There's a way home here, and in the garden it's the only one. Step onto it to \
                              leave with everything you carry, or go on down for more. This is your \

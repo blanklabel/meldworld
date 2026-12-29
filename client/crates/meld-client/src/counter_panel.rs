@@ -127,6 +127,7 @@ fn keeper_side(side: &mut ChildSpawnerCommands, view: &CounterView, wa: Option<&
                 });
             });
         }
+        slip(side, &view.says);
         for (i, t) in view.nav.iter().enumerate() {
             if t.action.is_none() {
                 side.spawn((glass::text(t.label.clone(), 14.0, glass::DIM), TextLayout::justify(Justify::Center)));

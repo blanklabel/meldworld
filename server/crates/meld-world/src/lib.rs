@@ -1239,15 +1239,20 @@ pub fn roll_boss_loot(
     roll_loot(balance, distance, monster_count, loot_mult, seed, Promise::Boss, party)
 }
 
-/// The gear an innkeeper between floors has for sale (DG-109), which may be none.
-pub fn innkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
-    let w = &balance.worldgen;
+/// The gear a shopkeeper between floors has for sale (DG-109).
+pub fn shopkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
+    for_sale(balance, distance, seed, party, balance.worldgen.delve_shop_gear_most, Promise::Piece)
+}
+
+/// What the red trader has (DG-142): gear that is gone when the dive is over.
+pub fn traders_gear(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Vec<GearDrop> {
+    for_sale(balance, distance, seed, party, balance.delve_keepers.trader_most, Promise::Lid(Insurance::Ephemeral))
+}
+
+fn for_sale(balance: &Balance, distance: i64, seed: u64, party: &[&str], most: usize, what: Promise) -> Vec<GearDrop> {
     let mut rng = Rng(seed);
-    if rng.unit() >= w.delve_shop_gear_chance {
-        return Vec::new();
-    }
-    (0..=rng.below(w.delve_shop_gear_most))
-        .filter_map(|_| roll_loot(balance, distance, 1, 1.0, rng.next_u64(), Promise::Piece, party).gear)
+    (0..=rng.below(most))
+        .filter_map(|_| roll_loot(balance, distance, 1, 1.0, rng.next_u64(), what, party).gear)
         .collect()
 }
 
@@ -14386,17 +14391,21 @@ mod tests {
     // spot, and it can only be worked from that spot and that elevation. Everything
     // about who may build one lives in the server; this is the world's half.
     #[test]
-    fn an_innkeeper_has_gear_as_often_on_the_first_floor_as_on_the_last() {
+    fn a_shopkeeper_and_a_red_trader_always_have_something() {
         let b = Balance::load_default().unwrap();
         for distance in [12, 125, 1200] {
-            let shops: Vec<_> = (0..400).map(|s| innkeepers_gear(&b, distance, s, &["hunter"])).collect();
-            let some = shops.iter().filter(|g| !g.is_empty()).count() as f64 / 400.0;
-            assert!((some - b.worldgen.delve_shop_gear_chance).abs() < 0.08, "d{distance}: {some}");
-            assert!(shops.iter().all(|g| g.len() <= b.worldgen.delve_shop_gear_most));
-            let all: Vec<_> = shops.iter().flatten().collect();
-            assert!(all.iter().all(|g| g.insurance == Insurance::Standard));
-            let names: std::collections::HashSet<_> = all.iter().map(|g| &g.name).collect();
-            assert!(names.len() > 20, "d{distance}: the same few pieces everywhere");
+            for (kind, most, sold) in [
+                (Insurance::Standard, b.worldgen.delve_shop_gear_most, shopkeepers_gear as fn(&Balance, i64, u64, &[&str]) -> Vec<GearDrop>),
+                (Insurance::Ephemeral, b.delve_keepers.trader_most, traders_gear),
+            ] {
+                let shops: Vec<_> = (0..200).map(|s| sold(&b, distance, s, &["hunter"])).collect();
+                assert!(shops.iter().all(|g| (1..=most).contains(&g.len())), "d{distance} {kind:?}");
+                let all: Vec<_> = shops.iter().flatten().collect();
+                assert!(all.iter().all(|g| g.insurance == kind), "d{distance} {kind:?}");
+                assert!(kind != Insurance::Ephemeral || all.iter().all(|g| b.delve_keepers.trophies_for(&g.rarity) > 0));
+                let names: std::collections::HashSet<_> = all.iter().map(|g| &g.name).collect();
+                assert!(names.len() > 20, "d{distance} {kind:?}: the same few pieces everywhere");
+            }
         }
     }
 
