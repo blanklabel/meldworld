@@ -11,3 +11,6 @@ path = "src/bin/preview.rs"
 
 [dependencies]
 meld-dungeon-content = { path = "../meld-dungeon-content" }
+
+[dev-dependencies]
+meld-proto.workspace = true

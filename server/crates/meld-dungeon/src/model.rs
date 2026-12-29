@@ -893,7 +893,8 @@ impl DungeonDef {
     /// Whether the door the party came in by leads home. Not where every way home is at an inn
     /// (DG-130).
     pub fn door_leads_home(&self) -> bool {
-        !self.delve || self.exits.iter().any(|e| !self.grids[e.floor].shop)
+        let end = self.beyond.unwrap_or(self.grids.len());
+        !self.delve || self.exits.iter().any(|e| e.floor < end && !self.grids[e.floor].shop)
     }
 
     /// Every way home from `floor`.

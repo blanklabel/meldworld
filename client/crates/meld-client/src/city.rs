@@ -3067,6 +3067,7 @@ mod shop_tests {
             nav: Vec::new(),
             rows: names.iter().map(|n| CounterRow::new("", n.to_string()).item(n.to_string())).collect(),
             detail: Vec::new(),
+            says: vec![],
         }
     }
 

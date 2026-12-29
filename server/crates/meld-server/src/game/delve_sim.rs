@@ -1043,7 +1043,7 @@ impl<'a> Sim<'a> {
             .filter(|p| !self.shopped.contains(&p.id))
             .map(|p| (p.x, p.y + 1))
             .collect();
-        if !at.is_empty() {
+        if !self.leaving && !at.is_empty() {
             out.push((Aim::Vendor, at));
         }
         if self.leaving {
@@ -1455,7 +1455,7 @@ impl<'a> Sim<'a> {
         self.path = path;
     }
 
-    /// Choices made at a boss's door home, and when a fight has gone badly.
+    /// Choices made at a way home, and when a fight has gone badly.
     fn reconsider(&mut self) {
         let Some((d, floor)) = self.dungeon() else { return };
         let def = d.def();

@@ -1096,6 +1096,7 @@ name = "meld-dungeon-viz"
 version = "0.1.0"
 dependencies = [
  "meld-dungeon-content",
+ "meld-proto",
 ]
 
 [[package]]
