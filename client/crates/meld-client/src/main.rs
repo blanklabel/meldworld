@@ -496,7 +496,7 @@ fn main() {
         // Demo and autoplay are mutually exclusive; demo skips networking.
         // `?city` connects via the autoplay path but parks in the hub (see CityIdle).
         .insert_resource(Autoplay((autoplay_flag() || city_idle_flag()) && !demo_flag()))
-        .insert_resource(AutoBattle(flags::auto_battle_flag()))
+        .insert_resource(AutoBattle { on: flags::auto_battle_flag(), ..default() })
         .init_resource::<turn_order::TurnBarView>()
         .insert_resource(CityIdle(city_idle_flag()))
         .insert_resource(Demo {
@@ -1157,7 +1157,7 @@ fn main() {
                 validate_active,
                 auto_fire_queued,
                 auto_battle_toggle,
-                auto_battle_click,
+                (auto_battle_click, next_stance),
                 menu_keyboard,
                 menu_click,
                 party_select_click,
@@ -2184,6 +2184,9 @@ struct BattleData {
     queued: HashMap<String, Order>,
     /// The heroes whose queued order came from auto-battle and not from the player.
     by_auto: HashSet<String>,
+    /// The party slot auto-battle ordered last, and when it may order again.
+    auto_last: Option<usize>,
+    auto_from: std::time::Duration,
     /// The hero the command window is giving orders to.
     active: Option<String>,
     /// The skill kind each hero most recently fired. `battle.action_resolved` only
@@ -3166,7 +3169,11 @@ struct Autoplay(bool);
 /// comfort control is not a power: it queues exactly the orders a player could queue by
 /// hand, at the same speed the ATB allows.
 #[derive(Resource, Default)]
-struct AutoBattle(bool);
+struct AutoBattle {
+    on: bool,
+    /// How it plays (TX-5).
+    stance: meld_proto::tactics::Stance,
+}
 
 /// When true (`?city` / `MELD_CITY`), the client connects but parks in The Last City
 /// (the hub) instead of auto-diving — for screenshotting / iterating on the city.
@@ -3473,6 +3480,9 @@ struct MenuRow {
 /// The tappable auto-battle toggle in the command window (keyboard: T).
 #[derive(Component)]
 struct AutoBattleButton;
+
+#[derive(Component)]
+struct StanceButton;
 /// A clickable party HUD cell: tapping it makes that hero the one the command panel
 /// is giving orders to (if it's alive and hasn't locked an action yet). The
 /// touch-friendly way to pick WHICH ready hero to command.
@@ -3858,6 +3868,7 @@ mod tests {
         });
         b.combatants.insert(3, cv("m0", false, 50, 50, &[]));
         app.insert_resource(b);
+        app.init_resource::<AutoBattle>().init_resource::<TutorialRun>();
         app.add_systems(Update, crate::battle::validate_active);
         app.update();
         let menu = app.world().resource::<BattleMenu>();
@@ -4036,7 +4047,7 @@ mod tests {
     }
 
     fn auto(b: &mut BattleData) {
-        crate::battle::give_auto_orders(b, None, |_| Vec::new(), |_| 0);
+        crate::battle::give_auto_orders(b, Default::default(), usize::MAX, None, |_| Vec::new(), |_| 0);
     }
 
     fn told(b: &BattleData, h: &str) -> (QueuedKind, Option<String>) {
@@ -4070,12 +4081,59 @@ mod tests {
     }
 
     #[test]
+    fn nobody_is_asked_for_orders_between_auto_battle_s_beats() {
+        let mut app = App::new();
+        let mut b = battle();
+        b.turn_is("h1".into());
+        app.insert_resource(b).insert_resource(AutoBattle { on: true, ..default() });
+        app.init_resource::<TutorialRun>().init_resource::<BattleMenu>();
+        app.add_systems(Update, crate::battle::validate_active);
+        app.update();
+        assert_eq!(app.world().resource::<BattleData>().active, None);
+        app.world_mut().resource_mut::<AutoBattle>().on = false;
+        app.update();
+        assert_eq!(app.world().resource::<BattleData>().active.as_deref(), Some("h1"));
+    }
+
+    #[test]
+    fn g_changes_the_stance_only_while_auto_battle_is_on() {
+        let mut app = App::new();
+        app.init_resource::<AutoBattle>().init_resource::<ButtonInput<KeyCode>>();
+        app.add_systems(Update, crate::battle::next_stance);
+        let mut press = |on: bool| {
+            app.world_mut().resource_mut::<AutoBattle>().on = on;
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::KeyG);
+            app.update();
+            app.world().resource::<AutoBattle>().stance.name()
+        };
+        let seen = [press(false), press(true), press(true), press(true), press(true)];
+        assert_eq!(seen, ["Steady", "Careful", "Save strength", "All out", "Steady"]);
+    }
+
+    #[test]
+    fn auto_battle_gives_one_order_a_beat_and_everybody_gets_a_turn() {
+        let mut b = battle();
+        for h in ["h1", "h2"] {
+            b.turn_is(h.into());
+        }
+        let one = |b: &mut BattleData| {
+            crate::battle::give_auto_orders(b, Default::default(), 1, None, |_| Vec::new(), |_| 0);
+            let mut given: Vec<_> = b.queued.drain().map(|(h, _)| h).collect();
+            assert_eq!(given.len(), 1);
+            given.remove(0)
+        };
+        assert_eq!([one(&mut b), one(&mut b), one(&mut b)], ["h1", "h2", "h1"], "h1 is quick, and h2 still has a turn");
+    }
+
+    #[test]
     fn auto_battle_drinks_from_the_heros_own_pouch() {
         let mut b = battle();
         b.combatants[0] = cv("h1", true, 40, 40, &["class:phoenix_guard"]);
         b.turn_is("h1".into());
         let pouch = |slot| if slot == 0 { vec![("bloom_salve".into(), 1)] } else { Vec::new() };
-        crate::battle::give_auto_orders(&mut b, None, pouch, |_| 0);
+        crate::battle::give_auto_orders(&mut b, Default::default(), usize::MAX, None, pouch, |_| 0);
         assert_eq!(told(&b, "h1"), (QueuedKind::Item("bloom_salve"), Some("h2".into())));
     }
 

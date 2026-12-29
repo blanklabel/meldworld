@@ -1,6 +1,6 @@
 # Tactics: making auto-battle better and controllable
 
-A design (spike, 2026-12-22). TX-1 is built: orders are chosen on the hero's own turn, a frightened hero guards, and switching off takes back what auto had ordered. TX-2 is built: `meld_proto::tactics` holds one engine and each class's habits, and the client runs it. Stances, the pause between orders, the simulator's auto player, the screen and saving are not. Claims about today's auto come from reading the code. Those about timing are marked **(reasoned)** and need a test before anyone relies on them.
+A design (spike, 2026-12-22). TX-1 is built: orders are chosen on the hero's own turn, a frightened hero guards, and switching off takes back what auto had ordered. TX-2 is built: `meld_proto::tactics` holds one engine and each class's habits, and the client runs it. TX-3 and TX-5 are built: auto gives one order every 0.7 seconds (`tactics::BEAT_MS`), the party has four stances, and the simulator plays with both (`Player::auto` in delve_sim.rs). The screen and saving are not. Claims about today's auto come from reading the code. Those about timing are marked **(reasoned)** and need a test before anyone relies on them.
 
 The delve simulator comes with DG-11. `battle.rs` and `main.rs` below are in `client/crates/meld-client/src/`. `lib.rs` is `server/crates/meld-battle/src/lib.rs`.
 
@@ -22,7 +22,6 @@ Still true:
 |---|---|
 | All or nothing. While auto is on, no hero can be ordered by key. | `menu_keyboard` in battle.rs |
 | Not remembered between sessions. | `AutoBattle` in main.rs |
-| No pause between orders. | `give_auto_orders` in battle.rs |
 | Four healers with nobody to hurt anything can fight forever. | the Resonant's habits |
 
 ## What to borrow, what to avoid
@@ -45,14 +44,25 @@ The common lesson: the presets are what most people use, and the list is for the
 
 **Stance** is for the whole party, one press, four choices:
 
-| Stance | Heals below | Potions | Once-a-fight calls | Resource |
+| Stance | Heals below | Potions | Once-a-fight calls | Shielding |
 |---|---|---|---|---|
-| All out | 35% | to raise only | at once | spends as it comes |
-| Steady (default) | 60% | below 35% | elites and bosses | spends as it comes |
-| Careful | 75% | below 50% | elites and bosses | keeps a heal in hand; guards when hurt and nobody can heal |
-| Save strength | 60% | never | never | cheapest useful order |
+| All out | 15% | the dying, and to raise | at once | never |
+| Steady (default) | 35%, and each class's own line | below 35% | elites and bosses | as the class does |
+| Careful | 75% | below 50% | elites and bosses | whenever it can |
+| Save strength | 50% | the dying only | never | as the class does |
 
-"Heal first" from the brief is folded into Careful: as a fifth stance it would differ by one number. All four rows are starting values to be measured, not decided.
+They are in `Stance` in `shared/meld-proto/src/tactics.rs`. Measured in the delve simulator (about 12 Underfold runs a row, 2026-12-29), a party of Explorer, Hunter, Resonant and Phoenix Guard in good gear:
+
+| Who plays | Floors beaten | Seconds a fight | Health left after a fight | Potions a run |
+|---|---|---|---|---|
+| Somebody paying attention | 10.9 | 29 | 95% | 29 |
+| Swings only | 1.0 | 24 | 91% | 0 |
+| All out | 1.9 | 20 | 91% | 7 |
+| Steady | 3.6 | 21 | 95% | 15 |
+| Careful | 3.1 | 24 | 95% | 12 |
+| Save strength | 4.1 | 21 | 95% | 8 |
+
+The runs vary a lot, so read the order and not the numbers. All out had the shortest fights in all six setups tried, and Careful the most health left (or level with the most) in all six. `every_stance_is_good_at_its_own_thing_and_none_beats_paying_attention` holds that.
 
 **Rules** belong to one hero. Each line is WHEN, DO, TO. The first line that applies *and can be done right now* wins. Below the player's lines sit the class's own defaults, and below those a plain Attack, or a guard if attacking is refused. So a list can never leave a hero idle. At most six lines.
 
