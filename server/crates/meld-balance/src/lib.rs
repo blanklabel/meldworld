@@ -1560,24 +1560,12 @@ pub struct DelveKeepers {
     pub edge_chits_per_level: f64,
     pub edge_attack_per_level: f64,
     pub trader_chance: f64,
-    pub trader_most: usize,
-    pub trader_trophies: [i32; 3],
+    pub trader_eyes: i32,
     pub job_most_elites: u32,
     pub job_packs_share: f64,
     pub job_elites_chits_per_level: f64,
     pub job_packs_chits_per_level: f64,
     pub job_nobody_falls_chits_per_level: f64,
-}
-
-impl DelveKeepers {
-    pub fn trophies_for(&self, rarity: &str) -> i32 {
-        let [rare, epic, legendary] = self.trader_trophies;
-        match rarity {
-            "legendary" => legendary,
-            "epic" => epic,
-            _ => rare,
-        }
-    }
 }
 
 /// `DG-139`: what a piece of gear fetches at the Broker and what comes out of it at the Forge.

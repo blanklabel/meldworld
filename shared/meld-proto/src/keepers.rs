@@ -13,7 +13,7 @@ pub enum Keeper {
     Smith,
     /// A paid job on the next floor.
     Bounties,
-    /// Red gear, for elite trophies and nothing else. Not always there.
+    /// A red piece drawn blind, for the eyes of elites and nothing else. Not always there.
     Trader,
 }
 
@@ -48,5 +48,14 @@ impl Keeper {
     }
 }
 
-/// What every elite leaves, and all the red trader takes.
-pub const ELITE_TROPHY: &str = "elite_trophy";
+const EYE: &str = "eye_of_";
+
+/// What an elite of `kind` leaves (DG-144). The red trader takes the eye of any.
+pub fn eye_of(kind: &str) -> String {
+    format!("{EYE}{kind}")
+}
+
+/// Whose eye `item` is, if it is one.
+pub fn whose_eye(item: &str) -> Option<&str> {
+    item.strip_prefix(EYE)
+}
