@@ -566,6 +566,7 @@ pub(crate) fn pump_net(
                 battle.trial_news.clear();
                 battle.windups.clear();
                 battle.stopped.clear();
+                battle.shrugged_off = None;
                 battle.spectating = spectating;
                 if !spectating {
                     session.channeling = false;
@@ -700,6 +701,10 @@ pub(crate) fn pump_net(
                     hitfx.callouts.retain(|c| !(c.combatant_id == e.target && c.flashing));
                     battle.windups.retain(|w| w.who != e.target);
                     battle.stopped.insert(e.target.clone());
+                }
+                let resisted = effects.iter().find(|e| e.status.as_deref() == Some("steadied"));
+                if let Some(e) = resisted.filter(|_| battle.your_ids.contains(&actor)) {
+                    battle.shrugged_off = Some((e.target.clone(), damage_type));
                 }
                 // An instant monster ability's shout pops briefly over the
                 // arena (telegraphed ones already arrived via `Telegraph`).

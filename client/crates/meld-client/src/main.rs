@@ -2197,6 +2197,9 @@ struct BattleData {
     windups: Vec<turn_preview::WindupView>,
     /// Creatures whose last wind-up was stopped, until they next do something.
     stopped: HashSet<String>,
+    /// The last creature our side hit with something it resists, and with what. Kept because
+    /// `steadied` is often over before a hero's turn comes round.
+    shrugged_off: Option<(String, Option<meld_proto::enums::DamageType>)>,
     /// The room it is fought in, if that room strikes everyone (DG-55), and how often it has.
     room: Option<&'static meld_proto::rooms::RoomDef>,
     room_beats: u32,

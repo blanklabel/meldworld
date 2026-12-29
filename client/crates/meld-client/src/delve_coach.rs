@@ -64,10 +64,12 @@ pub(crate) enum Lesson {
     Surrounded,
     /// The boss nobody beats.
     Unbeatable,
+    /// A hit the creature resists.
+    Resisted,
 }
 
 impl Lesson {
-    const ALL: [Lesson; 27] = [
+    const ALL: [Lesson; 28] = [
         Lesson::Heal,
         Lesson::Help,
         Lesson::Wound,
@@ -95,6 +97,7 @@ impl Lesson {
         Lesson::Surprise,
         Lesson::Surrounded,
         Lesson::Unbeatable,
+        Lesson::Resisted,
     ];
 
     /// Its name on the account (`onboarding::LESSONS`).
@@ -127,6 +130,7 @@ impl Lesson {
             Lesson::Surprise => "surprise",
             Lesson::Surrounded => "surrounded",
             Lesson::Unbeatable => "unbeatable",
+            Lesson::Resisted => "resisted",
         }
     }
 
@@ -252,7 +256,7 @@ impl Sight {
             Lesson::Walk => true,
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => false,
             Lesson::Jaws | Lesson::Plates | Lesson::Eye | Lesson::Swell => false,
-            Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded | Lesson::Unbeatable => false,
+            Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded | Lesson::Unbeatable | Lesson::Resisted => false,
         }
     }
 
@@ -328,7 +332,7 @@ impl Sight {
             }
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => String::new(),
             Lesson::Jaws | Lesson::Plates | Lesson::Eye | Lesson::Swell => String::new(),
-            Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded | Lesson::Unbeatable => String::new(),
+            Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded | Lesson::Unbeatable | Lesson::Resisted => String::new(),
         }
     }
 }
@@ -657,11 +661,11 @@ fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usiz
 }
 
 /// What Tansy says of the fight nobody wins, and of what any other fall costs.
-const YOU_WERE_MEANT_TO_FALL: &str = "Don't feel bad: nobody beats that one, and you were always going to fall. This \
-                                      once, everything you carried came home with you. Normally it doesn't. Fall \
-                                      anywhere else and you lose all that the run found: supplies, gear and chits. \
-                                      The gear you brought from town comes back, but every fall wears it down. So \
-                                      from now on, take a way home before a fight goes wrong.";
+const I_PULLED_YOU_OUT: &str = "Don't feel bad: nobody beats that one. This time I pulled you out of there, safe, with \
+                                everything you were carrying. Normally there's nobody to do that. Fall anywhere else \
+                                and all you found on the way down is gone: supplies, chits and gear, even what you had \
+                                put on. The gear you brought from town comes back with you, but it takes a beating, and \
+                                the Forge has to mend it. So take a way home before a fight goes wrong.";
 
 /// After the first trip home and the first defeat, the run summary says what they earned.
 /// Redrawn when an unlock lands: the server settles those after the run has ended.
@@ -698,7 +702,7 @@ pub(crate) fn what_next_card(
         })
         .with_children(|p| {
             if lesson == Lesson::LastStand {
-                crate::guide::speak(p, wa.as_deref(), YOU_WERE_MEANT_TO_FALL, 15.0);
+                crate::guide::speak(p, wa.as_deref(), I_PULLED_YOU_OUT, 15.0);
             }
             for (title, lines) in [("What you earned", earned), ("What to do next", next)] {
                 p.spawn(glass::text(title, 18.0, glass::TITLE));

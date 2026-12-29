@@ -1516,7 +1516,14 @@ pub(crate) enum EndedAct {
 #[derive(Component)]
 pub(crate) struct EndedButton(pub(crate) EndedAct);
 
+/// How long the summary ignores a key after the last unlock card over it has gone: the same keys
+/// put those away, and one press too many would leave before what Tansy says there is read.
+const UNCOVERED_SECS: f32 = 1.5;
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ended_input(
+    time: Res<Time>,
+    mut uncovered: Local<Option<f32>>,
     keys: Res<ButtonInput<KeyCode>>,
     unlocks: Res<UnlocksRes>,
     end: Res<EndInfo>,
@@ -1535,7 +1542,15 @@ pub(crate) fn ended_input(
     }
     // An unlock banner over the summary takes the key.
     if unlocks.current.is_some() || !unlocks.pending.is_empty() {
+        *uncovered = Some(0.0);
         return;
+    }
+    if let Some(age) = uncovered.as_mut() {
+        *age += time.delta_secs();
+        if *age < UNCOVERED_SECS {
+            return;
+        }
+        *uncovered = None;
     }
     // Return to the hub — banked loot (or, on death, your insured blue gear) is
     // waiting there. `city_ui` re-fetches the Vault and re-arms the next dive.
@@ -1553,10 +1568,14 @@ pub(crate) fn ended_input(
 /// Tap handler for the Ended screen buttons — same effects as [`ended_input`].
 pub(crate) fn ended_buttons(
     q: Query<&EndedButton, Added<Pressed>>,
+    unlocks: Res<UnlocksRes>,
     mut session: ResMut<Session>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    if unlocks.current.is_some() || !unlocks.pending.is_empty() {
+        return;
+    }
     for btn in &q {
         match btn.0 {
             EndedAct::Continue => {
@@ -1573,6 +1592,47 @@ pub(crate) fn ended_buttons(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_key_that_put_an_unlock_card_away_does_not_leave_the_summary_under_it() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)))
+            .init_state::<Screen>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<UnlocksRes>()
+            .init_resource::<EndInfo>()
+            .init_resource::<ending::EndingClock>()
+            .init_resource::<Session>()
+            .add_message::<AppExit>()
+            .add_systems(Update, ended_input.run_if(in_state(Screen::Ended)));
+        app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Ended);
+        app.world_mut().resource_mut::<UnlocksRes>().pending.push_back(net::UnlockLine {
+            key: "delve_underfold".into(),
+            name: "The Underfold".into(),
+            kind: "delve".into(),
+            class_key: None,
+            slot: None,
+            trigger_text: String::new(),
+            banner: String::new(),
+        });
+        app.update();
+        app.world_mut().resource_mut::<UnlocksRes>().pending.clear();
+        let press = |app: &mut App| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::Space);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            app.update();
+            app.world().resource::<State<Screen>>().get().clone()
+        };
+        assert!(press(&mut app) == Screen::Ended, "one press too many");
+        for _ in 0..8 {
+            app.update();
+        }
+        assert!(press(&mut app) == Screen::City, "and then it leaves as ever");
+    }
+
     #[test]
     fn the_wait_is_named_after_where_you_are_going() {
         for d in meld_proto::delves::DELVES {

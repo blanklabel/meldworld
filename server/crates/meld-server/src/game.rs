@@ -16581,6 +16581,10 @@ impl WorldActor {
                 }));
             }
         }
+        // A fight nobody can win costs nobody their gear either (DG-129).
+        if last_stand {
+            falls.clear();
+        }
 
         // The same falls, shaped for the player rather than for the DB: what this fight
         // cost each of THEIR heroes, ready to ride out on `battle.ended`. Built here so
@@ -17244,7 +17248,7 @@ impl WorldActor {
                 if last_stand {
                     for r in inst.run.runs.iter_mut().filter(|r| bp.contains(&r.party_id)) {
                         r.result = Some(RunResult::Died);
-                        let worn = falls.iter().any(|(pid, ..)| *pid == r.player_id);
+                        let worn = inst.durability_charged.contains(&r.player_id);
                         let bank = Banked::take(r, RunResult::Died, members.clone(), worn);
                         effects.push(WorldEffect::SendHome(Box::new(bank)));
                     }
@@ -25375,6 +25379,39 @@ grid = """
         )));
         assert!(effects.iter().any(|e| matches!(e, WorldEffect::DelveFloor { posting, .. } if posting.depth == 6)));
         assert!(w.dungeon_of("p1").is_none());
+    }
+
+    /// Tansy tells the player so (`delve_coach::I_PULLED_YOU_OUT`).
+    #[test]
+    fn falling_wears_gear_down_everywhere_but_at_the_last_stand() {
+        for (floor, wears) in [(1, true), (5, false)] {
+            let (mut w, _) = descend_into("sunken_garden");
+            let (tx, mut writes) = mpsc::unbounded_channel();
+            w.db_writes = tx;
+            w.drop_to_floor(&["p1".to_string()], &format!("{floor}:boss"));
+            w.hero_hp.insert("p1".into(), vec![1]);
+            w.battle_immune_until.clear();
+            w.step_delve_packs(1, 0.1);
+            let bid = w.battles.first().expect("a fight").battle_id.clone();
+            let hero = w.battles[0].player_combatants["p1"][0].clone();
+            for _ in 0..2_000 {
+                if w.battles[0].battle.combatant_falls(&hero) > 0 {
+                    break;
+                }
+                let _ = w.battles[0].battle.tick();
+            }
+            assert_eq!(w.battles[0].battle.combatant_falls(&hero), 1, "floor {floor}: nobody fell");
+            let (out, effects) = w.handle_battle_end(&bid, BattleOutcome::Defeat);
+            let billed = std::iter::from_fn(|| writes.try_recv().ok()).any(|m| matches!(m, DbWrite::HeroFalls(..)));
+            assert_eq!(billed, wears, "floor {floor}");
+            let ended = super::watching_tests::sent(&out, "p1", wb::Ended::TYPE).expect("battle.ended");
+            assert_eq!(!ended["gear_worn"].as_array().expect("gear_worn").is_empty(), wears, "floor {floor}: {ended}");
+            let home = effects.iter().find_map(|e| match e {
+                WorldEffect::SendHome(b) => Some(b.worn),
+                _ => None,
+            });
+            assert_eq!(home, (!wears).then_some(false), "floor {floor}");
+        }
     }
 
     #[test]
