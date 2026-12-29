@@ -2,15 +2,12 @@ use meld_balance::Balance;
 use meld_battle::{Battle, Event, Opening};
 use meld_proto::enums::{BattleActionKind, CharacterClass};
 use meld_proto::skills::all_classes;
-use meld_proto::tactics::{habits, Act, Body, Choice, Field, Rule};
+use meld_proto::tactics::{habits, Act, Body, Choice, Field, Habits, Stance};
 use meld_run::{ability_effects::adrenaline_cost, build_battle, GearBonus, InstanceRun};
 
 fn field(battle: &Battle) -> Field {
     let (heroes, foes) = battle.wire_combatants();
-    let body = |hero: bool| {
-        move |c: meld_proto::common::Combatant| Body { id: c.combatant_id, hero, hp: c.hp, max_hp: c.max_hp, level: c.level, statuses: c.statuses }
-    };
-    Field::new(heroes.into_iter().map(body(true)).chain(foes.into_iter().map(body(false))))
+    Field::new(heroes.into_iter().map(|c| Body::of(c, true)).chain(foes.into_iter().map(|c| Body::of(c, false))))
 }
 
 fn send(battle: &mut Battle, id: &str, n: usize, order: &Choice) -> Result<Vec<Event>, meld_battle::Reject> {
@@ -26,7 +23,7 @@ fn send(battle: &mut Battle, id: &str, n: usize, order: &Choice) -> Result<Vec<E
     battle.submit(id, format!("a{n}"), action, on, skill, item)
 }
 
-fn fight(b: &Balance, classes: [CharacterClass; 4], level: i32, depth: f64, seed: u64, rules: impl Fn(&str) -> Vec<Rule>) -> bool {
+fn fight(b: &Balance, classes: [CharacterClass; 4], level: i32, depth: f64, seed: u64, rules: impl Fn(&str) -> Habits) -> bool {
     let mut runs = InstanceRun::new("i".into(), 0, b, 0);
     let ids = ["h0", "h1", "h2", "h3"];
     runs.add_party(vec![("p".into(), "u".into(), classes[0], "r".into())]);
@@ -73,12 +70,26 @@ fn every_order_auto_battle_gives_is_taken_and_no_class_does_better_by_only_swing
         let mut won = [0; 2];
         for level in [1, 5, 10, 20, 35, 50, 75, 100, 150, 200, 255] {
             for (depth, seed) in [(1.6, 1), (1.6, 2), (2.2, 3), (2.2, 4)] {
-                won[0] += fight(&b, party, level, depth, seed, habits) as i32;
-                won[1] += fight(&b, party, level, depth, seed, |_| Vec::new()) as i32;
+                won[0] += fight(&b, party, level, depth, seed, |c| habits(c, Stance::Steady)) as i32;
+                won[1] += fight(&b, party, level, depth, seed, |_| Habits::default()) as i32;
             }
         }
         assert!(won[0] + 3 >= won[1], "{class} on its habits won {} of 44, only swinging {}", won[0], won[1]);
         all = [all[0] + won[0], all[1] + won[1]];
     }
     assert!(all[0] > all[1] + 60, "{all:?}");
+}
+
+#[test]
+fn no_stance_gives_an_order_that_is_refused() {
+    let b = Balance::load_default().unwrap();
+    for class in all_classes() {
+        let class = meld_proto::equipment::class_from_key(&class).unwrap();
+        let party = [class, CharacterClass::Resonant, CharacterClass::Hunter, class];
+        for stance in Stance::ALL {
+            for level in [5, 35, 100, 255] {
+                fight(&b, party, level, 1.6, level as u64, |c| habits(c, stance));
+            }
+        }
+    }
 }

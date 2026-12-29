@@ -457,8 +457,8 @@ pub(crate) fn hear_cards(
     mut ears: ResMut<Ears>,
     mut was: Local<(Option<String>, Option<String>)>,
 ) {
-    if ears.auto != auto.0 {
-        ears.auto = auto.0;
+    if ears.auto != auto.on {
+        ears.auto = auto.on;
     }
     let level = levels.current.as_ref().map(|h| format!("{} {}", h.name, levels.pending.len()));
     if level != was.0 {

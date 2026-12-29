@@ -7,6 +7,7 @@
 //! It is never told that a boss's special move is open: finding out what a boss wants is the
 //! player's part of the game.
 
+use crate::common::Combatant;
 use crate::consumables::{consumable, ConsumableDef, ConsumableEffect};
 use crate::equipment::class_from_key;
 use crate::skills::{is_once_per_battle, skills_for_class, skills_for_class_at, Purpose, SkillDef, Target};
@@ -24,6 +25,10 @@ pub struct Body {
 }
 
 impl Body {
+    pub fn of(c: Combatant, hero: bool) -> Self {
+        Body { id: c.combatant_id, hero, hp: c.hp, max_hp: c.max_hp, level: c.level, statuses: c.statuses }
+    }
+
     fn wears(&self, status: &str) -> bool {
         self.statuses.iter().any(|s| s == status)
     }
@@ -114,15 +119,74 @@ const fn rule(when: When, act: Do) -> Rule {
     Rule { when, act }
 }
 
-/// What every class does before anything of its own.
-const FIRST: &[Rule] = &[
-    rule(When::AllyDown, Do::Raise),
-    rule(When::AllyBelow(1), Do::Heal),
-    rule(When::AllyBelow(1), Do::Potion),
-    rule(When::AllyBelow(35), Do::Heal),
-    rule(When::AllyBelow(35), Do::Potion),
-    rule(When::AllyAiling, Do::Cure),
-];
+/// How the whole party plays on auto (TX-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stance {
+    AllOut,
+    #[default]
+    Steady,
+    Careful,
+    Save,
+}
+
+impl Stance {
+    pub const ALL: [Stance; 4] = [Stance::AllOut, Stance::Steady, Stance::Careful, Stance::Save];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Stance::AllOut => "All out",
+            Stance::Steady => "Steady",
+            Stance::Careful => "Careful",
+            Stance::Save => "Save strength",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let at = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        Self::ALL[(at + 1) % Self::ALL.len()]
+    }
+
+    /// The health an ally drops below before it is healed, and before a bottle is spent on it.
+    fn mends_below(self) -> (i32, i32) {
+        match self {
+            Stance::AllOut => (15, 1),
+            Stance::Steady => (35, 35),
+            Stance::Careful => (75, 50),
+            Stance::Save => (50, 1),
+        }
+    }
+
+    /// What every class does before anything of its own.
+    fn first(self) -> Vec<Rule> {
+        let (heal, drink) = self.mends_below();
+        vec![
+            rule(When::AllyDown, Do::Raise),
+            rule(When::AllyBelow(1), Do::Heal),
+            rule(When::AllyBelow(1), Do::Potion),
+            rule(When::AllyBelow(heal), Do::Heal),
+            rule(When::AllyBelow(drink), Do::Potion),
+            rule(When::AllyAiling, Do::Cure),
+        ]
+    }
+
+    /// A class's own rule, as this stance has it.
+    fn bend(self, own: Rule) -> Option<Rule> {
+        let Rule { when, act } = own;
+        let when = match (self, act, when) {
+            (Stance::AllOut, Do::Heal | Do::Protect, _) | (Stance::Save, Do::Call, _) => return None,
+            (Stance::AllOut, Do::Call, _) | (Stance::Careful, Do::Protect, _) => When::Always,
+            (Stance::Careful, Do::Heal, When::AllyBelow(n)) => When::AllyBelow(n.max(75)),
+            (Stance::Careful, Do::Heal, When::MeBelow(n)) => When::MeBelow(n.max(75)),
+            _ => when,
+        };
+        Some(Rule { when, act })
+    }
+}
+
+/// How long auto-battle waits between one order and the next, for the whole party: a person
+/// giving every order by hand is no quicker.
+pub const BEAT_MS: u64 = 700;
 
 const EXPLORER: &[Rule] = &[
     rule(When::GreatFoe, Do::Call),
@@ -180,8 +244,8 @@ const RIFT_KNIGHT: &[Rule] = &[
 /// A class nobody has written habits for still fights.
 const ANYONE: &[Rule] = &[rule(When::Always, Do::BestBlow)];
 
-/// A class's own habits, in the order it thinks of them.
-pub fn habits(class: &str) -> Vec<Rule> {
+/// What a class does in `stance`, in the order it thinks of it.
+pub fn habits(class: &str, stance: Stance) -> Habits {
     let own = match class {
         "explorer" => EXPLORER,
         "hunter" => HUNTER,
@@ -195,7 +259,16 @@ pub fn habits(class: &str) -> Vec<Rule> {
         "rift_knight" => RIFT_KNIGHT,
         _ => ANYONE,
     };
-    [FIRST, own].concat()
+    let mut rules = stance.first();
+    rules.extend(own.iter().filter_map(|r| stance.bend(*r)));
+    Habits { rules, sparing: stance == Stance::Save }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Habits {
+    pub rules: Vec<Rule>,
+    /// Nothing that can only be used once is, save a bottle for somebody who is dying.
+    pub sparing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,12 +356,13 @@ impl Field {
 
     /// Hero `id`'s order. `pouch` is what it carries, and `cost` what an ability takes out of its
     /// Adrenaline, which only the server's own list knows.
-    pub fn order(&self, id: &str, pouch: &[(String, i32)], cost: impl Fn(&str) -> i32, rules: &[Rule]) -> Choice {
+    pub fn order(&self, id: &str, pouch: &[(String, i32)], cost: impl Fn(&str) -> i32, habits: &Habits) -> Choice {
         let Some(me) = self.bodies.iter().find(|b| b.id == id) else {
             return Choice::new(Act::Guard, None);
         };
-        let turn = Turn { field: self, me, pouch, cost: &cost };
-        rules
+        let turn = Turn { field: self, me, pouch, cost: &cost, sparing: habits.sparing };
+        habits
+            .rules
             .iter()
             .filter(|r| turn.applies(r.when))
             .find_map(|r| turn.carry_out(r))
@@ -319,6 +393,7 @@ struct Turn<'a> {
     me: &'a Body,
     pouch: &'a [(String, i32)],
     cost: &'a dyn Fn(&str) -> i32,
+    sparing: bool,
 }
 
 impl<'a> Turn<'a> {
@@ -383,7 +458,7 @@ impl<'a> Turn<'a> {
             .into_iter()
             .filter(|d| (self.cost)(d.key) <= self.me.number("adrenaline:"))
             .filter(|d| self.dares(d))
-            .filter(|d| !is_once_per_battle(d.key) || !self.me.wears(&format!("spent:{}", d.key)))
+            .filter(|d| !is_once_per_battle(d.key) || !(self.sparing || self.me.wears(&format!("spent:{}", d.key))))
     }
 
     fn known(&self) -> impl DoubleEndedIterator<Item = &'static SkillDef> + '_ {
@@ -454,7 +529,7 @@ impl<'a> Turn<'a> {
         if let Some(def) = def {
             return Some(Choice::new(Act::Skill(def.key), (def.target == Target::Ally).then_some(down)));
         }
-        let item = self.carried().find(|d| d.effect == ConsumableEffect::Revive)?;
+        let item = self.carried().find(|d| d.effect == ConsumableEffect::Revive && !self.sparing)?;
         Some(Choice::new(Act::Item(item.key), Some(down)))
     }
 
@@ -467,6 +542,9 @@ impl<'a> Turn<'a> {
                     return Some(Choice::new(Act::Skill(def.key), (def.target == Target::Ally).then_some(ill)));
                 }
             }
+        }
+        if self.sparing {
+            return None;
         }
         [(ConsumableEffect::Cleanse, Family::Mind), (ConsumableEffect::Panacea, Family::All)].into_iter().find_map(|(effect, family)| {
             let item = self.carried().find(|d| d.effect == effect)?;
@@ -610,8 +688,12 @@ mod tests {
     }
 
     fn order(bodies: &[Body], id: &str, pouch: &[(String, i32)]) -> Choice {
+        order_in(Stance::Steady, bodies, id, pouch)
+    }
+
+    fn order_in(stance: Stance, bodies: &[Body], id: &str, pouch: &[(String, i32)]) -> Choice {
         let class = bodies.iter().find(|b| b.id == id).unwrap().told("class:").unwrap().to_string();
-        Field::new(bodies.to_vec()).order(id, pouch, cost, &habits(&class))
+        Field::new(bodies.to_vec()).order(id, pouch, cost, &habits(&class, stance))
     }
 
     fn says(act: Act, on: Option<&str>) -> Choice {
@@ -646,8 +728,9 @@ mod tests {
         for class in all_classes() {
             for level in 1..=255 {
                 let mut skills = 0;
-                for bodies in fights(&class, level) {
-                    let got = order(&bodies, "a", &[("bloom_salve".into(), 1)]);
+                for (n, bodies) in fights(&class, level).into_iter().enumerate() {
+                    let stance = Stance::ALL[(n + level as usize) % 4];
+                    let got = order_in(stance, &bodies, "a", &[("bloom_salve".into(), 1)]);
                     let me = &bodies[0];
                     let on = got.target.as_deref().map(|t| bodies.iter().find(|b| b.id == t).expect("aimed at nobody"));
                     let key = match got.act {
@@ -714,6 +797,32 @@ mod tests {
     }
 
     #[test]
+    fn a_stance_decides_when_to_heal_when_to_drink_and_when_to_spend() {
+        let hurt = |class: &str, hp| [hero("a", class, 100, 100, &[]), hero("b", "hunter", 9, hp, &[]), foe("m", 100, &["enc:elite"])];
+        let at = |stance, class: &str, hp| {
+            order_in(stance, &hurt(class, hp), "a", &[("bloom_salve".into(), 1)]).act
+        };
+        let salve = Act::Item("bloom_salve");
+        for (stance, drinks_at) in [(Stance::AllOut, 0), (Stance::Steady, 30), (Stance::Careful, 45), (Stance::Save, 0)] {
+            for hp in [30, 45, 90] {
+                assert_eq!(at(stance, "shifter", hp) == salve, hp <= drinks_at, "{stance:?} at {hp}");
+            }
+            let mut dying = hurt("shifter", 80);
+            dying[1].statuses.push("fading:900:12".into());
+            assert_eq!(order_in(stance, &dying, "a", &[("bloom_salve".into(), 1)]).act, salve, "{stance:?} lets nobody die");
+        }
+        let heals = |stance, hp| matches!(at(stance, "resonant", hp), Act::Skill(k) if crate::skills::skill(k).unwrap().is_for(Purpose::Heal));
+        assert_eq!(Stance::ALL.map(|s| heals(s, 70)), [false, false, true, false]);
+        assert_eq!(Stance::ALL.map(|s| heals(s, 45)), [false, true, true, true]);
+        let calls = |stance, tough: &[&str]| {
+            let fight = [hero("a", "shifter", 100, 100, &["evasion:20"]), foe("m", 100, tough)];
+            matches!(order_in(stance, &fight, "a", &[]).act, Act::Skill(k) if is_once_per_battle(k))
+        };
+        assert_eq!(Stance::ALL.map(|s| calls(s, &[])), [true, false, false, false]);
+        assert_eq!(Stance::ALL.map(|s| calls(s, &["enc:elite"])), [true, true, true, false]);
+    }
+
+    #[test]
     fn an_affliction_is_lifted_by_what_lifts_it() {
         let fight = |class: &str, on: &str| [hero("a", class, 40, 100, &[]), hero("b", "hunter", 9, 100, &[on]), foe("m", 100, &[])];
         assert_eq!(order(&fight("keeper", "poison"), "a", &[]), says(Act::Skill("poultice"), Some("b")));
@@ -733,19 +842,19 @@ mod tests {
             foe("m", 100, &[]),
         ];
         let mut field = Field::new(fight);
-        let one = field.order("a", &[], cost, &habits("resonant"));
+        let one = field.order("a", &[], cost, &habits("resonant", Stance::Steady));
         assert_eq!(one, says(Act::Skill("transfuse"), Some("c")));
         field.expect(&one);
-        assert_eq!(field.order("b", &[], cost, &habits("keeper")), says(Act::Skill("poultice"), Some("d")));
+        assert_eq!(field.order("b", &[], cost, &habits("keeper", Stance::Steady)), says(Act::Skill("poultice"), Some("d")));
     }
 
     #[test]
     fn a_mark_is_not_laid_twice() {
         let mut field = Field::new([hero("a", "explorer", 1, 100, &[]), foe("m", 100, &[]), foe("n", 60, &[])]);
-        let first = field.order("a", &[], cost, &habits("explorer"));
+        let first = field.order("a", &[], cost, &habits("explorer", Stance::Steady));
         assert_eq!(first, says(Act::Skill("trailblaze"), Some("n")));
         field.expect(&first);
-        assert_eq!(field.order("a", &[], cost, &habits("explorer")), says(Act::Attack, Some("n")));
+        assert_eq!(field.order("a", &[], cost, &habits("explorer", Stance::Steady)), says(Act::Attack, Some("n")));
     }
 
     #[test]
@@ -756,8 +865,8 @@ mod tests {
             Field::new([me, foe("m", 100, &[])])
         };
         let price = |k: &str| if k == "frenzy" { 80 } else { 40 };
-        assert_eq!(fight("adrenaline:75").order("a", &[], price, &habits("hunter")).act, Act::Attack);
-        assert_eq!(fight("adrenaline:80").order("a", &[], price, &habits("hunter")).act, Act::Skill("frenzy"));
+        assert_eq!(fight("adrenaline:75").order("a", &[], price, &habits("hunter", Stance::Steady)).act, Act::Attack);
+        assert_eq!(fight("adrenaline:80").order("a", &[], price, &habits("hunter", Stance::Steady)).act, Act::Skill("frenzy"));
     }
 
     #[test]

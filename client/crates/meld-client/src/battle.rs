@@ -2254,21 +2254,26 @@ fn field_of(battle: &BattleData) -> Field {
     field
 }
 
-/// Auto-battle's orders for every hero whose turn it is. Nobody is ordered before then: what
-/// the last turn did has not come back yet, so the choice would be about the turn before.
+/// Auto-battle's orders for heroes whose turn it is, `most` of them at a time and whoever went
+/// longest ago first. Nobody is ordered before then: what the last turn did has not come back
+/// yet, so the choice would be about the turn before.
 pub(crate) fn give_auto_orders(
     battle: &mut BattleData,
+    stance: tactics::Stance,
+    most: usize,
     rehearsing: Option<bool>,
     pouch: impl Fn(usize) -> Vec<(String, i32)>,
     cost: impl Fn(&str) -> i32,
 ) {
-    let turn: Vec<(usize, String)> = battle
-        .your_ids
-        .iter()
-        .enumerate()
+    let all = battle.your_ids.len();
+    let next = battle.auto_last.map_or(0, |last| last + 1);
+    let turn: Vec<(usize, String)> = (0..all)
+        .map(|n| (next + n) % all)
+        .map(|slot| (slot, battle.your_ids[slot].clone()))
         .filter(|(_, h)| battle.alive(h) && commandable(battle, h))
-        .map(|(slot, h)| (slot, h.clone()))
+        .take(most)
         .collect();
+    battle.auto_last = turn.last().map(|(slot, _)| *slot).or(battle.auto_last);
     let BattleData { by_auto, queued, .. } = battle;
     by_auto.retain(|h| queued.contains_key(h));
     by_auto.extend(turn.iter().map(|(_, h)| h.clone()));
@@ -2276,7 +2281,7 @@ pub(crate) fn give_auto_orders(
     for (slot, h) in turn {
         let order = rehearsing.and_then(|right| crate::trial_feed::rehearsed(battle, &h, right));
         let order = order.unwrap_or_else(|| {
-            let habits = battle.view(&h).map(|v| tactics::habits(&hero_class(v))).unwrap_or_default();
+            let habits = battle.view(&h).map(|v| tactics::habits(&hero_class(v), stance)).unwrap_or_default();
             let choice = field.order(&h, &pouch(slot), &cost, &habits);
             field.expect(&choice);
             choice.into()
@@ -2422,7 +2427,25 @@ fn command_for_order(
 /// whenever the active hero is gone or already has a queued order, so focus follows
 /// the ATB. Frozen while the Target picker is open (the pending actor owns the turn),
 /// but for who there is to pick.
-pub(crate) fn validate_active(mut battle: ResMut<BattleData>, mut menu: ResMut<BattleMenu>) {
+/// Whether auto-battle has the party now. Not past the first fight's explainer, or a lesson that
+/// is owed, which hold every order until they have been read.
+pub(crate) fn auto_drives(auto: &AutoBattle, run: &TutorialRun) -> bool {
+    auto.on && run.battle_intro.is_none() && !run.lesson.owed
+}
+
+pub(crate) fn validate_active(
+    auto: Res<AutoBattle>,
+    run: Res<TutorialRun>,
+    mut battle: ResMut<BattleData>,
+    mut menu: ResMut<BattleMenu>,
+) {
+    if auto_drives(&auto, &run) {
+        if battle.active.is_some() {
+            battle.active = None;
+            reset_menu(&mut menu);
+        }
+        return;
+    }
     if menu.level == MenuLevel::Target {
         let aiming = menu.pending.clone().filter(|(hero, _)| battle.alive(hero));
         // Whoever joined or fell while the player was choosing changes who can be chosen.
@@ -2736,6 +2759,7 @@ pub(crate) fn menu_keyboard(
     mut menu: ResMut<BattleMenu>,
     mut battle: ResMut<BattleData>,
     mut tutorial_run: ResMut<TutorialRun>,
+    time: Res<Time>,
 ) {
     // The fight is already won/lost/fled — a results card is up, so no keyboard
     // shortcut should be able to queue another action behind it (see the matching
@@ -2749,15 +2773,18 @@ pub(crate) fn menu_keyboard(
     // commanded hero by hero.
     let class = battle.active_class();
     // AUTO-BATTLE: available to every party from the first fight (see [`AutoBattle`]).
-    // When toggled on it drives the same per-class defaults as `MELD_AUTOPLAY`, submitting
-    // intents with no human reaction delay. Not past the guided dive's explainer, which holds
-    // every other order until it has been read.
+    // It gives one order at a time with a beat between, so that it is no quicker than a person
+    // (TX-3). `MELD_AUTOPLAY` plays the same way with no beat.
     let autoplay = autoplay.0 && !crate::flags::auto_battle_flag();
-    if autoplay || (auto.0 && tutorial_run.battle_intro.is_none() && !tutorial_run.lesson.owed) {
+    if autoplay || auto_drives(&auto, &tutorial_run) {
         let rehearsing = crate::flags::trials_flag().filter(|_| autoplay);
-        if battle.your_ids.iter().any(|h| battle.alive(h) && commandable(&battle, h)) {
+        let now = time.elapsed();
+        let due = autoplay || now >= battle.auto_from;
+        if due && battle.your_ids.iter().any(|h| battle.alive(h) && commandable(&battle, h)) {
+            battle.auto_from = now + std::time::Duration::from_millis(tactics::BEAT_MS);
+            let most = if autoplay { usize::MAX } else { 1 };
             let cost = |key: &str| roster.adrenaline_cost(key).unwrap_or(0);
-            give_auto_orders(&mut battle, rehearsing, |slot| held_potions(&backpack, slot), cost);
+            give_auto_orders(&mut battle, auto.stance, most, rehearsing, |slot| held_potions(&backpack, slot), cost);
         }
         return;
     }
@@ -2979,7 +3006,7 @@ pub(crate) fn rebuild_command_menu(
     let sig = format!(
         "{show}|{active_id}|{level:?}|{}|{}|{:?}|{:?}",
         menu.rows.len(),
-        auto.0,
+        auto.on,
         tutorial_run.step,
         tutorial_run.battle_intro
     );
@@ -3447,7 +3474,7 @@ pub(crate) fn auto_battle_click(
     mut menu: ResMut<BattleMenu>,
 ) {
     if !q.is_empty() {
-        auto.0 = !auto.0;
+        auto.on = !auto.on;
         menu.dirty = true;
     }
 }
@@ -4088,7 +4115,19 @@ pub(crate) fn auto_battle_toggle(
     mut auto: ResMut<AutoBattle>,
 ) {
     if keys.just_pressed(KeyCode::KeyT) {
-        auto.0 = !auto.0;
+        auto.on = !auto.on;
+    }
+}
+
+/// [G], or a click on it, plays the party the next way round. Only while auto-battle is on: it
+/// changes nothing about an order given by hand.
+pub(crate) fn next_stance(
+    keys: Res<ButtonInput<KeyCode>>,
+    clicked: Query<(), (With<StanceButton>, Added<Pressed>)>,
+    mut auto: ResMut<AutoBattle>,
+) {
+    if auto.on && (keys.just_pressed(KeyCode::KeyG) || !clicked.is_empty()) {
+        auto.stance = auto.stance.next();
     }
 }
 

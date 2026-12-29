@@ -15,6 +15,7 @@ use meld_dungeon_content::DungeonDef;
 use meld_dungeon_run::cell_center;
 use meld_proto::{bosses, equipment};
 use meld_proto::skills::{self, Target};
+use meld_proto::tactics::{self, Act, Body, Choice, Field, Habits, Stance};
 use meld_proto::trials::{self, Answer, Watch};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -113,11 +114,21 @@ struct Player {
     serves: bool,
     /// Orders as `mcp`'s `auto_battle` gives them, to check this against fights it played.
     harness: bool,
+    /// The game's own auto-battle in this stance (TX-3), a beat between its orders. It never
+    /// answers a boss's move, so `moves` means nothing to it.
+    auto: Option<Stance>,
+    /// Auto-battle that knows no more than to swing.
+    swings: bool,
+}
+
+/// The game's auto-battle, left to it.
+fn on_auto(stance: Stance) -> Player {
+    Player { auto: Some(stance), pace: tactics::BEAT_MS / 100, moves: Moves::Ignores, ..Player::default() }
 }
 
 impl Default for Player {
     fn default() -> Self {
-        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, heeds: true, reads: 10, rails: true, machines: true, garden: true, manners: true, serves: true, harness: false }
+        Player { route: Route::Level, leave: Leave::Never, margin: 2, pace: 10, pause: 20, patience: 15, buffs: true, moves: Moves::Learns, bar: true, heeds: true, reads: 10, rails: true, machines: true, garden: true, manners: true, serves: true, harness: false, auto: None, swings: false }
     }
 }
 
@@ -221,6 +232,8 @@ struct Report {
     hit_by: BTreeMap<String, u32>,
     /// Boss fights begun with a pack that a soft bed raised still up.
     in_bloom: u32,
+    /// Bottles drunk in fights.
+    drunk: u32,
     /// Share of the party's HP left after each fight, in order, with its seconds and turns.
     fights: Vec<(f64, f64, u32)>,
     /// What led each pack, its bodies, the share of the party's HP it took off them, and turns.
@@ -819,11 +832,19 @@ impl<'a> Sim<'a> {
                             && self.wound_up_for.get(&f.combatant_id) == Some(&mine[slot].combatant_id)
                     }),
             };
-            let order = if self.player.harness {
+            let order = if let Some(stance) = self.player.auto {
+                let bodies = mine.iter().map(|c| (c, true)).chain(foes.iter().map(|c| (c, false)));
+                let field = Field::new(bodies.map(|(c, hero)| Body::of(c.clone(), hero)));
+                let habits = if self.player.swings { Habits::default() } else { tactics::habits(hero.class, stance) };
+                let held: Vec<(String, i32)> = pouch.iter().map(|k| (k.clone(), 1)).collect();
+                let cost = |k: &str| meld_run::ability_effects::adrenaline_cost(k, &self.w.balance).unwrap_or(0);
+                as_orders(field.order(&mine_ids[slot], &held, cost, &habits))
+            } else if self.player.harness {
                 harness_answers(&hero, heard, harness(&hero, &mine, &foes), &mine, &foes)
             } else {
                 choose(&hero, &mine, &foes, boss, secs, heard)
             };
+            self.report.drunk += u32::from(order.0 == BattleActionKind::Item);
             // One a song has just taken is refused, and the song spends its turn.
             let taken = asks(slot).is_some() && foes.iter().any(|f| trials::open_on(&f.statuses) == Some(Watch::Wake))
                 && wears(slot, trials::MARK_TOKEN);
@@ -1598,6 +1619,18 @@ fn frontier(d: &DungeonInstance, floor: usize) -> Vec<CellAt> {
 
 type Orders = (BattleActionKind, Option<String>, Option<String>, Option<String>);
 
+fn as_orders(c: Choice) -> Orders {
+    let skill = |k: String| (BattleActionKind::Skill, Some(k), None, c.target.clone());
+    match c.act {
+        Act::Attack => (BattleActionKind::Attack, None, None, c.target),
+        Act::Guard => (BattleActionKind::Defend, None, None, None),
+        Act::Skill(k) => skill(k.into()),
+        Act::Focus(verb, k) => skill(format!("{verb}:{k}")),
+        Act::Hold => skill("hold".into()),
+        Act::Item(k) => (BattleActionKind::Item, None, Some(k.into()), c.target),
+    }
+}
+
 struct Hero<'a> {
     me: &'a Combatant,
     class: &'a str,
@@ -2341,6 +2374,40 @@ fn playing_the_turn_bar_beats_ignoring_it() {
     };
     let (played, ignored) = (beaten(true), beaten(false));
     assert!(played > ignored, "{played:.2} of three floors' packs, against {ignored:.2} ignoring it");
+}
+
+/// TX-3, TX-5: each way of playing on auto is best at what it is for, all of them beat swinging,
+/// and somebody paying attention beats them all.
+#[test]
+fn every_stance_is_good_at_its_own_thing_and_none_beats_paying_attention() {
+    let ways = [on_auto(Stance::AllOut), on_auto(Stance::Steady), on_auto(Stance::Careful), on_auto(Stance::Save)];
+    let swings = Player { swings: true, ..on_auto(Stance::Steady) };
+    let parties = [["explorer", "hunter", "resonant", "phoenix_guard"], ["smithwright", "keeper", "iron_hull", "rift_knight"]];
+    let play = |player: Player| {
+        let mut all = Vec::new();
+        for (party, (drop, level)) in parties.iter().zip([("d3", 20), ("d6", 48)]) {
+            let party = party.map(String::from).to_vec();
+            all.extend(played(&Cell { party, player: player.clone(), runs: 10, fights: Some(8), salves: 6, ..party_at(drop, level) }));
+        }
+        let fights: Vec<_> = all.iter().flat_map(|r| r.fights.iter()).collect();
+        let each = |f: fn(&(f64, f64, u32)) -> f64| fights.iter().map(|x| f(x)).sum::<f64>() / fights.len() as f64;
+        let beaten = fights.len() - all.iter().filter(|r| r.end == "died").count();
+        let drunk = f64::from(all.iter().map(|r| r.drunk).sum::<u32>()) / fights.len() as f64;
+        assert_eq!(all.iter().map(|r| r.refused).sum::<u32>(), 0);
+        (beaten, each(|f| f.0), each(|f| f.1), drunk)
+    };
+    let (ways, swings, person) = std::thread::scope(|s| {
+        let ways = ways.map(|p| s.spawn(|| play(p)));
+        let swings = s.spawn(|| play(swings));
+        let person = play(Player::default());
+        (ways.map(|w| w.join().expect("a sample")), swings.join().expect("a sample"), person)
+    });
+    println!("{ways:.2?}\nswings {swings:.2?}\nperson {person:.2?}");
+    let [all_out, steady, careful, save] = ways;
+    assert!(ways.iter().all(|w| w.0 > swings.0 && w.0 <= person.0 + 8));
+    assert!(careful.1 > all_out.1, "Careful keeps the party healthier");
+    assert!(all_out.2 < careful.2, "All out is over sooner");
+    assert!(save.3 < steady.3 && save.3 < careful.3, "Save strength keeps the bottles");
 }
 
 /// DG-93: creature health outgrows an ungeared party between these two floors.
