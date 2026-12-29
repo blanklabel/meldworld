@@ -1350,8 +1350,7 @@ impl DungeonInstance {
     /// Is the player standing on an end-exit cell (→ back to the overworld entry)?
     pub fn at_exit(&self, floor: usize, pos: Position) -> bool {
         let Some((x, y)) = cell_of(pos) else { return false };
-        self.def.exits.iter().any(|e| e.floor == floor && e.x == x && e.y == y)
-            || self.def.entrances.iter().any(|e| e.floor == floor && e.x == x && e.y == y)
+        self.def.ways_home(floor).any(|e| (e.x, e.y) == (x, y))
     }
 
     /// Whether `player_id` is standing on a way out right now — an authored exit, or
@@ -2101,8 +2100,7 @@ impl DungeonInstance {
             .placements
             .iter()
             .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Stair | ObjectKind::Teleporter { .. })))
-            .chain(def.exits.iter())
-            .chain(def.entrances.iter())
+            .chain(def.ways_home(floor))
             .filter(|p| p.floor == floor && cell_center(p.x, p.y).distance_to(&from) <= radius)
             .map(|p| (p.x, p.y))
             .collect();
@@ -4165,7 +4163,7 @@ mod delve_tests {
             assert_eq!(def.traps_on(0).count(), 0, "nothing on the first floor");
             for (floor, grid) in def.grids.iter().enumerate().skip(1) {
                 let (here, gone): (Vec<_>, Vec<_>) = def.traps_on(floor).partition(|p| d.is_present(&p.id));
-                assert_eq!(Some(here.len()), grid.traps, "seed {seed} floor {floor}");
+                assert_eq!((!grid.shop).then_some(here.len()), grid.traps, "seed {seed} floor {floor}");
                 picked.insert(here.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
                 assert!(here.iter().all(|p| d.spring_trap(floor, cell_center(p.x, p.y)).is_some()));
                 for p in gone {

@@ -511,6 +511,7 @@ The player stands on an open stair down in a delve and has not been taken yet. N
 | levels | [integer, integer] | Yes | No | — | Lowest and highest creature level on that floor. |
 | boss | boolean | No | No | `false` | A boss stands on it. |
 | last_stand | boolean | No | No | `false` | That boss cannot be beaten: whoever goes down falls there, and keeps their haul. |
+| last_way_home | boolean | No | No | `false` | The floor the player stands on has a way home, and no floor below it has one. |
 
 ---
 

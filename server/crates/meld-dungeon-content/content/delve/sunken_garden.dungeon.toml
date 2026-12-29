@@ -2,10 +2,12 @@
 #
 # A new account has one Explorer and one party slot. This is where it earns the rest:
 #
-#   floors 1-2  survivable alone at level 1; a forgiving first boss with the way home
-#               behind it
-#   floor 3     the last way home, and a boss that asks for a healer: a whole boss's blows
+#   floors 1-2  survivable alone at level 1; a forgiving first boss
+#   floor 3     a boss that asks for a healer: a whole boss's blows
 #               on a cut pool of health. When the fight turns, a Resonant runs in to help.
+#   the inn     under floor 3, and no floor of its own: rest, trade, and the garden's only
+#               way home (DG-130). It waits until the party has wounds to rest and chits to
+#               rest them with.
 #   floors 4-5  the climb to level 30: mazes, with chests down some of the dead ends. On
 #               floor 4 a Hunter is already fighting the elite, which is the pack nearest
 #               the stair, and on floor 5 a Shifter stops the party short of a trap: four
@@ -43,6 +45,9 @@ B = "stair S2 down"
 K = "stair S2 up"
 C = "stair S3 down"
 L = "stair S3 up"
+R = "stair S6 down"
+U = "stair S6 up"
+V = "vendor V1"
 1 = "boss B1"
 2 = "boss B2"
 3 = "boss B3"
@@ -94,7 +99,7 @@ grid = """
 #........................................###..#..##..#      
 #.......##########################.......#.#..#..#...#      
 #.......#                        #...................###### 
-#.......#                        #...a..................<.# 
+#.......#                        #...a....................# 
 #.......#                        #............1...........# 
 #...w...#                        #......................B.# 
 #.......##########################...................###### 
@@ -123,13 +128,27 @@ grid = """
 #.............t...........a....#    #.......##...##.....#     
 #...........w..................######...................##### 
 #...........................................................# 
-#..K...............o...........................2..........<.# 
+#..K...............o...........................2............# 
 #...........................o.............................C.# 
 #...................w..........######...................##### 
 #.........t....n............c..#    #.......##...##.....#     
 #..............................#    #.......#.....#.....#     
 ################################    #####################     
                                                               
+"""
+
+[[floor]]
+shop = true
+grid = """
+###################
+#.................#
+#........V......<.#
+#.................#
+#.L...............#
+#.................#
+#...............R.#
+#.................#
+###################
 """
 
 [[floor]]
@@ -177,7 +196,7 @@ grid = """
 #.......#################.......#.......#################.......#
 #.......#...............................#.......................#
 #.......#...............................#.......................#
-#...L...#...p...............p...........#...................M...#
+#...U...#...p...............p...........#...................M...#
 #.......#...............................#.......................#
 #.......#...............................#.......................#
 #################################################################
