@@ -1758,10 +1758,10 @@ mod the_fight_finishes_on_its_own_screen {
 
     #[test]
     fn nothing_is_offered_for_a_hand_a_big_weapon_has_taken() {
-        let mut bow = found("bow", "Bow", 5);
-        (bow.family, bow.equipped_hero_slot) = ("bow".into(), Some(0));
+        let mut spear = found("spear", "Spear", 5);
+        (spear.family, spear.equipped_hero_slot) = ("spear".into(), Some(0));
         let shield = GearLine { slot: "off_hand".into(), def_bonus: 2, ..found("s", "Shield", 0) };
-        let mut app = with_drops(&["Shield"], vec![bow, shield]);
+        let mut app = with_drops(&["Shield"], vec![spear, shield]);
         assert_eq!(offers(&mut app).iter().map(|o| o.hero_slot).collect::<Vec<_>>(), [1]);
     }
 
