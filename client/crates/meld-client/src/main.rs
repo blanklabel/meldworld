@@ -2177,6 +2177,8 @@ struct BattleData {
     /// leaves (the gauge is still full), so the command panel flickers back up over a hero
     /// that is already swinging.
     acting: HashSet<String>,
+    /// What each hero was last sent to do. Means something only while it is in `acting`.
+    sent: HashMap<String, Order>,
     /// Per-hero queued order (action + chosen target); auto-fires the instant that
     /// hero is ready.
     queued: HashMap<String, Order>,
@@ -2409,136 +2411,6 @@ pub(crate) fn below_zero(statuses: &[String]) -> Option<(i32, i32)> {
     let (ms, below) = said.split_once(':').unwrap_or((said, "0"));
     let ms: i32 = ms.parse().ok()?;
     (ms > 0).then(|| (ms, below.parse().unwrap_or(0)))
-}
-
-/// Autoplay heuristic for a Resonant hero: mend the party (Transfuse) whenever any
-/// ally is meaningfully hurt, otherwise chip at the enemy.
-fn resonant_autoplay_op(battle: &BattleData) -> QueuedKind {
-    let wounded = battle.combatants.iter().any(|c| {
-        let low = (c.hp as f32 / c.max_hp.max(1) as f32) < 0.7;
-        c.is_player && c.hp > 0 && (low || fading_ms(&c.statuses).is_some())
-    });
-    if wounded {
-        QueuedKind::Skill("transfuse")
-    } else {
-        QueuedKind::Attack
-    }
-}
-
-/// Hunter kit catalog for AUTOPLAY: (wire kind, Adrenaline cost), a mirror of balance
-/// `[battle] hunter_*_cost`. The unlock level is NOT written here — it comes from
-/// `meld_proto::skills::unlock_level`, the same registry the server gates on.
-///
-/// ⚠️ It used to carry its own levels, and they had gone stale against the round `RUNGS`:
-/// `second_wind` 2 (really 5), `snare` 2 (really 10), `frenzy` 3 (really 20). Autoplay
-/// does not go through `menu_entries`, so nothing greyed those rows — it simply submitted
-/// a skill the hero had not learned, the server refused it, and (before the turn-back fix
-/// in `handle_submit`) the hero was uncommandable until the 15 s auto-defend. A Hunter on
-/// autoplay spent most of its fight locked out by its own kit. A hand-written level beside
-/// a registry that owns levels is a copy that will go stale; this is the repo's "never a
-/// list of ability keys" rule wearing a tuple.
-const HUNTER_SKILLS: [(&str, i32); 4] = [
-    ("power_strike", 40),
-    ("second_wind", 35),
-    ("snare", 30),
-    ("frenzy", 80),
-];
-
-/// The Adrenaline cost and registry unlock level of a Hunter autoplay row.
-fn hunter_skill(kind: &str) -> (i32, i32) {
-    let cost = HUNTER_SKILLS
-        .iter()
-        .find(|(k, _)| *k == kind)
-        .map(|(_, c)| *c)
-        .unwrap_or(i32::MAX);
-    (meld_proto::skills::unlock_level(kind), cost)
-}
-
-fn hunter_autoplay_op(view: &CombatantView) -> QueuedKind {
-    let adr = status_num(&view.statuses, "adrenaline:");
-    let (sw_lv, sw_cost) = hunter_skill("second_wind");
-    let hurt = (view.hp as f32) < 0.4 * view.max_hp.max(1) as f32;
-    if hurt && view.level >= sw_lv && adr >= sw_cost {
-        return QueuedKind::Skill("second_wind");
-    }
-    let (frenzy_lv, frenzy_cost) = hunter_skill("frenzy");
-    if view.level >= frenzy_lv {
-        // Save up, then unleash Frenzy.
-        return if adr >= frenzy_cost { QueuedKind::Skill("frenzy") } else { QueuedKind::Attack };
-    }
-    let (ps_lv, ps_cost) = hunter_skill("power_strike");
-    if view.level >= ps_lv && adr >= ps_cost {
-        return QueuedKind::Skill("power_strike");
-    }
-    QueuedKind::Attack // build Adrenaline
-}
-
-/// Blazes the creature the party is hitting before swinging, because the mark makes every
-/// ally hit it harder.
-fn explorer_autoplay_op(battle: &BattleData, view: &CombatantView) -> QueuedKind {
-    let opener = meld_proto::skills::skills_for_class_at("explorer", view.level)
-        .into_iter()
-        .filter(|s| s.target == meld_proto::skills::Target::Enemy)
-        .min_by_key(|s| s.unlock);
-    let Some(opener) = opener else {
-        return QueuedKind::Attack;
-    };
-    let kind = QueuedKind::Skill(opener.key);
-    let blazed = crate::battle::default_target(battle, kind)
-        .and_then(|t| battle.view(&t))
-        .is_none_or(|t| t.statuses.iter().any(|s| s == "marked"));
-    if blazed {
-        QueuedKind::Attack
-    } else {
-        kind
-    }
-}
-
-/// Autoplay heuristic for a Shifter hero: blink (Flicker) to stay slippery when it
-/// has none active and has leveled into it, otherwise stab with the armour-piercing
-/// Backstab (falling back to a plain Attack before the skill unlocks at L1).
-fn shifter_autoplay_op(view: &CombatantView) -> QueuedKind {
-    let has_evasion = status_num(&view.statuses, "evasion:") > 0;
-    if !has_evasion && view.level >= meld_proto::skills::unlock_level("flicker") {
-        return QueuedKind::Skill("flicker");
-    }
-    let best = view.level >= meld_proto::skills::unlock_level("assassinate");
-    QueuedKind::Skill(if best { "assassinate" } else { "backstab" })
-}
-
-/// The heaviest single strike it has learned that is not a once-a-fight call.
-fn phoenix_guard_autoplay_op(view: &CombatantView) -> QueuedKind {
-    meld_proto::skills::skills_for_class_at("phoenix_guard", view.level)
-        .into_iter()
-        .filter(|s| s.target == meld_proto::skills::Target::Enemy)
-        .filter(|s| !meld_proto::skills::is_once_per_battle(s.key))
-        .max_by_key(|s| s.unlock)
-        .map_or(QueuedKind::Attack, |s| QueuedKind::Skill(s.key))
-}
-
-/// The Foci auto-battle holds, best first, as measured in the delve simulator (AD-10). The two
-/// that only drain a gauge are left to a player, who can see when a turn is worth taking.
-const PSYKER_BLOWS: [&str; 7] = [
-    "reality_collapse", "mind_spike", "gravity_well", "thermal_flux", "matter_dissolution",
-    "kinetic_wave", "gravity_vortex",
-];
-
-/// Never revokes: a Focus the player raised before switching to auto stays up.
-fn psyker_autoplay_op(view: &CombatantView) -> QueuedKind {
-    let (max, foci) = parse_foci(&view.statuses);
-    let stacks = |k: &str| foci.iter().find(|(kind, _)| kind == k).map(|(_, n)| *n);
-    let known = || PSYKER_BLOWS.into_iter().filter(|k| view.level >= meld_proto::skills::unlock_level(k));
-    if foci.len() < max {
-        if let Some(k) = known().find(|k| stacks(k).is_none()) {
-            return QueuedKind::Focus("cast", k);
-        }
-    }
-    let held = || manifests().into_iter().filter_map(|d| Some((d.key, stacks(d.key)?)));
-    held()
-        .find(|(_, n)| *n < 2)
-        .map(|(k, _)| k)
-        .or_else(|| known().find(|k| stacks(k).is_some()))
-        .map_or(QueuedKind::Hold, |k| QueuedKind::Focus("reinforce", k))
 }
 
 /// Which overworld overlay screen is open (none/inventory/level-up).
@@ -3775,18 +3647,6 @@ mod tests {
         }
     }
 
-    /// DG-26: a Hunter on auto-battle spends the Adrenaline it banked. Its logic was filed
-    /// under the Explorer, which has none, so a Hunter only ever attacked.
-    #[test]
-    fn an_autoplaying_hunter_spends_its_adrenaline() {
-        let mut b = battle();
-        b.combatants[0] = cv("h1", true, 40, 40, &["class:hunter", "adrenaline:100", "adrenaline_max:100"]);
-        let QueuedKind::Skill(key) = crate::battle::autoplay_kind(&b, "h1") else {
-            panic!("a Hunter with a full bank only attacked");
-        };
-        assert_eq!(meld_proto::skills::skill_owner(key), Some("hunter"));
-    }
-
     #[test]
     fn auto_battle_keeps_its_manners_at_slakes_table() {
         use crate::battle::mind_manners;
@@ -3816,41 +3676,6 @@ mod tests {
         mind_manners(&mut b);
         assert_eq!(b.queued["h1"].target.as_deref(), Some("m2"), "a guest is sent off first");
         assert!(matches!(b.queued["h2"].kind, QueuedKind::Defend), "a hero in a chair's grip guards");
-    }
-
-    #[test]
-    fn auto_battle_only_orders_what_the_server_would_accept() {
-        use meld_proto::skills;
-        for class in skills::all_classes() {
-            let status = format!("class:{class}");
-            for level in 1..=255 {
-                for (hp, extra) in [(40, "adrenaline:0"), (40, "adrenaline:100"), (5, "adrenaline:100")] {
-                    let mut b = battle();
-                    b.combatants[0] = cv("h1", true, hp, 40, &[&status, extra, "focus_slots:12"]);
-                    b.combatants[0].level = level;
-                    let (QueuedKind::Skill(key) | QueuedKind::Focus(_, key)) = crate::battle::autoplay_kind(&b, "h1")
-                    else {
-                        continue;
-                    };
-                    assert_eq!(skills::skill_owner(key), Some(class.as_str()), "{class} at {level}: {key}");
-                    assert!(skills::is_unlocked(key, level), "{class} at {level}: {key}");
-                }
-            }
-        }
-    }
-
-    /// DG-26: on auto-battle an Explorer blazes the creature the party is hitting, then swings.
-    #[test]
-    fn an_autoplaying_explorer_blazes_then_swings() {
-        let mut b = battle();
-        let me = cv("h1", true, 40, 40, &["class:explorer"]);
-        let QueuedKind::Skill(key) = explorer_autoplay_op(&b, &me) else {
-            panic!("an Explorer facing an unmarked creature should open with its mark");
-        };
-        assert_eq!(meld_proto::skills::skill_owner(key), Some("explorer"));
-        let target = crate::battle::default_target(&b, QueuedKind::Skill(key)).unwrap();
-        b.combatants.iter_mut().find(|c| c.id == target).unwrap().statuses.push("marked".into());
-        assert_eq!(explorer_autoplay_op(&b, &me), QueuedKind::Attack, "already blazed");
     }
 
     /// **THE PANEL ONLY OPENS WHEN SOMEBODY IS WAITING ON YOU.** It used to fall back to
@@ -4111,7 +3936,6 @@ mod tests {
     #[test]
     fn auto_battle_orders_nobody_before_their_turn() {
         let mut b = battle();
-        let auto = |b: &mut BattleData| crate::battle::give_auto_orders(b, None, |_| Vec::new());
         auto(&mut b);
         assert!(b.queued.is_empty(), "nobody's gauge is full");
         b.turn_is("h2".into());
@@ -4125,11 +3949,11 @@ mod tests {
     #[test]
     fn an_explorer_on_auto_marks_a_creature_once() {
         let mut b = battle();
-        let auto = |b: &mut BattleData| crate::battle::give_auto_orders(b, None, |_| Vec::new());
+        b.combatants[1].hp = 40;
         b.turn_is("h1".into());
         auto(&mut b);
         let (kind, target) = told(&b, "h1");
-        assert!(matches!(kind, QueuedKind::Skill(_)), "the first turn blazes");
+        assert_eq!(kind, QueuedKind::Skill("trailblaze"));
         b.queued.clear();
         b.ready.clear();
         b.acting.insert("h1".into());
@@ -4143,7 +3967,6 @@ mod tests {
 
     #[test]
     fn a_frightened_hero_on_auto_guards_unless_it_can_help_a_friend() {
-        let auto = |b: &mut BattleData| crate::battle::give_auto_orders(b, None, |_| Vec::new());
         for class in meld_proto::skills::all_classes() {
             for level in [1, 50, 255] {
                 let mut b = battle();
@@ -4178,7 +4001,7 @@ mod tests {
         b.queued.insert("h1".into(), Order { kind: QueuedKind::Defend, target: None });
         b.turn_is("h1".into());
         b.turn_is("h2".into());
-        crate::battle::give_auto_orders(&mut b, None, |_| Vec::new());
+        auto(&mut b);
         assert_eq!(told(&b, "h1").0, QueuedKind::Defend, "auto wrote over the player's own order");
         assert!(b.queued.contains_key("h2"));
         b.take_back_auto_orders();
@@ -4196,40 +4019,47 @@ mod tests {
         assert_eq!(default_target(&b, QueuedKind::Attack).as_deref(), Some("m1"));
     }
 
+    fn auto(b: &mut BattleData) {
+        crate::battle::give_auto_orders(b, None, |_| Vec::new(), |_| 0);
+    }
+
     fn told(b: &BattleData, h: &str) -> (QueuedKind, Option<String>) {
         let o = b.queued.get(h).expect("no order");
         (o.kind, o.target.clone())
     }
 
     #[test]
-    fn auto_battle_drops_what_it_was_doing_to_save_a_fading_ally() {
-        let attack = || Order { kind: QueuedKind::Attack, target: Some("m1".into()) };
+    fn auto_battle_sends_one_healer_and_counts_orders_already_on_their_way() {
         let mut b = battle();
-        for h in ["h1", "h2"] {
-            b.queued.insert(h.into(), attack());
-            b.by_auto.insert(h.into());
-        }
-        crate::battle::answer_fades(&mut b, |_| Vec::new());
-        assert_eq!(told(&b, "h2").0, QueuedKind::Attack, "nobody is fading");
         b.combatants[0].statuses.push("fading:4000".into());
-        for _ in 0..3 {
-            crate::battle::answer_fades(&mut b, |_| Vec::new());
-            assert_eq!(told(&b, "h2"), (QueuedKind::Skill("transfuse"), Some("h1".into())));
-            assert_eq!(told(&b, "h1").0, QueuedKind::Attack, "one healer is enough");
-        }
+        b.combatants[1].hp = 40;
+        b.turn_is("h2".into());
+        auto(&mut b);
+        let heal = (QueuedKind::Skill("transfuse"), Some("h1".into()));
+        assert_eq!(told(&b, "h2"), heal);
+
+        let sent = b.queued.remove("h2").unwrap();
+        b.ready.clear();
+        b.acting.insert("h2".into());
+        b.sent.insert("h2".into(), sent);
+        b.your_ids.push("ally".into());
+        b.combatants[2] = cv("ally", true, 40, 40, &["class:resonant"]);
+        b.turn_is("ally".into());
+        auto(&mut b);
+        assert_eq!(told(&b, "ally").0, QueuedKind::Attack, "one healer is enough");
+        b.queued.clear();
+        b.acting.clear();
+        auto(&mut b);
+        assert_eq!(told(&b, "ally"), heal, "the heal landed and h1 is dying still");
     }
 
     #[test]
-    fn auto_battle_pours_a_potion_when_nobody_can_mend() {
+    fn auto_battle_drinks_from_the_heros_own_pouch() {
         let mut b = battle();
         b.combatants[0] = cv("h1", true, 40, 40, &["class:phoenix_guard"]);
-        b.combatants[1] = cv("h2", true, 12, 40, &["class:shifter", "fading:4000"]);
-        b.by_auto.insert("h1".into());
-        crate::battle::answer_fades(&mut b, |_| Vec::new());
-        assert!(b.queued.is_empty());
-        crate::battle::answer_fades(&mut b, |slot| {
-            if slot == 0 { vec![("bloom_salve".into(), 1)] } else { Vec::new() }
-        });
+        b.turn_is("h1".into());
+        let pouch = |slot| if slot == 0 { vec![("bloom_salve".into(), 1)] } else { Vec::new() };
+        crate::battle::give_auto_orders(&mut b, None, pouch, |_| 0);
         assert_eq!(told(&b, "h1"), (QueuedKind::Item("bloom_salve"), Some("h2".into())));
     }
 
@@ -4701,119 +4531,5 @@ mod harvest_pop_tests {
         app.update();
         app.update();
         assert_eq!(banners(&mut app), 1, "the unlock was swallowed by the fight");
-    }
-}
-
-#[cfg(test)]
-mod autoplay_tests {
-    use super::*;
-
-    fn psyker_with(level: i32, foci: &[&str]) -> CombatantView {
-        CombatantView {
-            id: "p".into(),
-            name: "P".into(),
-            hp: 40,
-            max_hp: 40,
-            gauge: 1.0,
-            is_player: true,
-            player_id: Some("me".into()),
-            level,
-            statuses: ["class:psyker"].iter().chain(foci).map(|s| s.to_string()).collect(),
-        }
-    }
-
-    #[test]
-    fn auto_battle_psyker_holds_the_foci_that_hurt() {
-        let op = |foci: &[&str]| psyker_autoplay_op(&psyker_with(20, foci));
-        assert_eq!(op(&["focus_slots:2"]), QueuedKind::Focus("cast", "mind_spike"));
-        assert_eq!(op(&["focus_slots:2", "focus:mind_spike:1"]), QueuedKind::Focus("cast", "gravity_well"));
-        assert_eq!(
-            op(&["focus_slots:2", "focus:mind_spike:2", "focus:gravity_well:2"]),
-            QueuedKind::Focus("reinforce", "mind_spike"),
-            "with nothing left to raise it aims at the creature the party is hitting"
-        );
-    }
-
-    #[test]
-    fn auto_battle_psyker_keeps_what_the_player_raised() {
-        let wards = ["focus_slots:2", "focus:kinetic_aegis:2", "focus:shield:2"];
-        assert_eq!(psyker_autoplay_op(&psyker_with(20, &wards)), QueuedKind::Hold);
-    }
-
-    #[test]
-    fn every_psyker_focus_that_strikes_is_ranked_or_left_to_the_player() {
-        use meld_proto::skills::{skills_for_class, Target};
-        let left: Vec<&str> = skills_for_class("psyker")
-            .into_iter()
-            .filter(|s| s.requires.is_none() && matches!(s.target, Target::Enemy | Target::AllEnemies))
-            .map(|s| s.key)
-            .filter(|k| !PSYKER_BLOWS.contains(k))
-            .collect();
-        assert_eq!(left, ["temporal_anchor", "dominate_mind"]);
-    }
-
-    /// **AUTOPLAY MUST NOT PRESS A SKILL THE HERO HAS NOT LEARNED.** It bypasses
-    /// `menu_entries` entirely, so nothing greys its rows — it just submits, and the server
-    /// refuses. `HUNTER_SKILLS` used to carry its own unlock levels and they had gone stale
-    /// against the round `RUNGS`: Second Wind at 2 (really 5), Snare at 2 (really 10),
-    /// Frenzy at 3 (really 20). So an autoplaying Hunter spent most of its fight submitting
-    /// locked abilities. The levels come from the registry now; this holds every row it
-    /// names to actually being that class's, and to being priced.
-    #[test]
-    fn auto_battle_shifter_uses_the_best_blade_it_has() {
-        for (level, blade) in [(1, "backstab"), (49, "backstab"), (50, "assassinate"), (120, "assassinate")] {
-            let view = CombatantView {
-                id: "s".into(),
-                name: "S".into(),
-                hp: 100,
-                max_hp: 100,
-                gauge: 1.0,
-                is_player: true,
-                player_id: Some("me".into()),
-                level,
-                statuses: vec!["class:shifter".into(), "evasion:40".into()],
-            };
-            assert_eq!(shifter_autoplay_op(&view), QueuedKind::Skill(blade), "at level {level}");
-        }
-    }
-
-    #[test]
-    fn the_autoplay_hunter_only_presses_rows_the_registry_agrees_it_has() {
-        for (key, cost) in HUNTER_SKILLS {
-            assert_eq!(
-                meld_proto::skills::skill_owner(key),
-                Some("hunter"),
-                "{key} is not a Hunter row"
-            );
-            let (unlock, c) = hunter_skill(key);
-            assert_eq!(unlock, meld_proto::skills::unlock_level(key), "{key} unlock is a copy");
-            assert_eq!(c, cost, "{key} price is not the table's");
-            assert!(unlock >= 1 && c > 0, "{key}: unlock {unlock}, cost {c}");
-        }
-        // The specific regression: a level-4 Hunter is not offered Second Wind however hurt
-        // it is and however much Adrenaline it is sitting on.
-        let hurt_hunter = |level: i32| CombatantView {
-            id: "h".into(),
-            name: "H".into(),
-            hp: 1,
-            max_hp: 100,
-            gauge: 1.0,
-            is_player: true,
-            player_id: Some("me".into()),
-            level,
-            statuses: vec!["class:hunter".into(), "adrenaline:100".into(), "adrenaline_max:100".into()],
-        };
-        for level in 1..meld_proto::skills::unlock_level("second_wind") {
-            assert_ne!(
-                hunter_autoplay_op(&hurt_hunter(level)),
-                QueuedKind::Skill("second_wind"),
-                "autoplay pressed Second Wind at level {level}, before the hero learns it"
-            );
-        }
-        assert_eq!(
-            hunter_autoplay_op(&hurt_hunter(meld_proto::skills::unlock_level("second_wind"))),
-            QueuedKind::Skill("second_wind"),
-            "a hurt Hunter that HAS learned Second Wind should use it"
-        );
     }
 }
