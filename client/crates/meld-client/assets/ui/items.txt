@@ -1,4 +1,5 @@
-elite_trophy
+elite_eye
+red_draw
 chits
 town_portal
 inn_rest

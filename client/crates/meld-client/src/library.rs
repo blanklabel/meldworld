@@ -211,7 +211,7 @@ fn supplies() -> Vec<CounterRow> {
     }
     let portal = page_row("Town Portal", item("town_portal"), vec!["Takes the party home from the Shifting Lands, with everything it is carrying. It does not work in a delve.".into()]);
     rows.extend(under("Going home", vec![portal.tile().tagged("way out")]));
-    let trophy = page_row("Elite Trophy", item(meld_proto::keepers::ELITE_TROPHY), vec!["Cut from every elite you beat. The red trader, who is on some shop floors of a delve, takes nothing else for red gear. What you bring home can be carried down again from the Vault-Deep.".into()]);
+    let trophy = page_row("Eye of an Elite", item("elite_eye"), vec!["Every elite you beat leaves one, named after it. The red trader, who is on some shop floors of a delve, takes a few of any kind and gives you a red piece you cannot see first. What you bring home can be carried down again from the Vault-Deep.".into()]);
     rows.extend(under("Trophies", vec![trophy.tile().tagged("trade")]));
     rows
 }

@@ -976,7 +976,7 @@ fn dev_found(balance: &Balance, classes: &[CharacterClass]) -> Vec<LootGear> {
 }
 
 /// `MELD_PURSE=<chits>` (testing only, and only where accounts live in memory): a dive starts
-/// with that much carried, and some elite trophies, so a shop floor has a customer.
+/// with that much carried, the eyes of some elites and some herbs, so a shop floor has a customer.
 fn dev_purse(db: &Db) -> Option<i64> {
     std::env::var("MELD_PURSE").ok().filter(|_| db.in_memory())?.trim().parse().ok()
 }
@@ -2323,6 +2323,8 @@ struct WorldActor {
     floor_tally: HashMap<String, floor_score::Tally>,
     floor_jobs: HashMap<String, keepers::Job>,
     worn_down: HashMap<String, Vec<keepers::WornPiece>>,
+    /// What each player took out of the Vault for this dive, which a delve's shopkeeper will not buy.
+    brought: HashMap<String, Vec<(String, i32)>>,
     /// Players reading the battle explainer, and when their fight stops waiting for them.
     reading_until: HashMap<String, u64>,
     snap_baseline: HashMap<String, SnapBaseline>,
@@ -9690,6 +9692,7 @@ impl GameState {
                 floor_tally: HashMap::new(),
                 floor_jobs: HashMap::new(),
                 worn_down: HashMap::new(),
+                brought: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -9925,6 +9928,7 @@ impl GameState {
                 continue;
             }
             let _ = self.db_writes.send(DbWrite::TakePendingBackpack(pid.clone(), materials.clone()));
+            inst.brought.insert(pid.clone(), materials.clone());
             if let Some(r) = inst.run.run_mut(pid) {
                 for (item_kind, quantity) in materials {
                     r.backpack.push(ItemStack {
@@ -10185,8 +10189,8 @@ impl GameState {
                 r.looted_gear.extend(dev_found(&inst.balance, &comp));
                 if let Some(chits) = purse {
                     r.chits += chits;
-                    let trophies = meld_proto::keepers::ELITE_TROPHY.to_string();
-                    r.backpack.push(ItemStack { item_id: new_id(), item_kind: trophies, quantity: 9, insurance: None });
+                    r.backpack.extend(["thornback_boar", "bog_stinger", "dune_wyrm"].map(|kind| keepers::eye(kind, 3)));
+                    r.backpack.push(ItemStack { item_id: new_id(), item_kind: "bloom_herb".into(), quantity: 6, insurance: None });
                 }
             }
             inst.party_classes.insert(pid.clone(), comp);
@@ -10845,6 +10849,7 @@ impl WorldActor {
         self.harvest.remove(player_id);
         self.building.remove(player_id);
         self.edges.remove(player_id);
+        self.brought.remove(player_id);
         self.company.remove(player_id);
         self.seats.remove(player_id);
         self.met.retain(|(p, ..)| p != player_id);
@@ -16781,7 +16786,8 @@ impl WorldActor {
                     felled_champion |= d.felled.iter().any(|(_, class)| class == "elite");
                     slain.extend(d.slain.iter().cloned());
                 }
-                let elites_felled = felled.iter().filter(|(_, class)| class == "elite").count() as i32;
+                let elites_felled: Vec<String> =
+                    felled.iter().filter(|(_, class)| class == "elite").map(|(kind, _)| kind.clone()).collect();
                 for r in inst.run.runs.iter().filter(|r| bp.contains(&r.party_id)) {
                     if dungeon_boss.is_some() {
                         effects.push(WorldEffect::Hunt {
@@ -16953,7 +16959,6 @@ impl WorldActor {
                         quantity: 1,
                         insurance: None,
                     });
-                    let trophies = if pay_share >= 1.0 { elites_felled } else { 0 };
                     let mut hoard: Vec<ItemStack> = if major == Some(meld_proto::bosses::HIDDEN) {
                         let stack = |k: &&str| ItemStack {
                             item_id: new_id(),
@@ -16965,13 +16970,8 @@ impl WorldActor {
                     } else {
                         Vec::new()
                     };
-                    if trophies > 0 {
-                        hoard.push(ItemStack {
-                            item_id: new_id(),
-                            item_kind: meld_proto::keepers::ELITE_TROPHY.into(),
-                            quantity: trophies,
-                            insurance: None,
-                        });
+                    if pay_share >= 1.0 {
+                        hoard.extend(elites_felled.iter().map(|kind| keepers::eye(kind, 1)));
                     }
                     // Any gear drop becomes a wire LootGear with a fresh server id
                     // (base == max durability at creation).
@@ -18518,6 +18518,7 @@ mod shifting_lands_tests {
                 floor_tally: HashMap::new(),
                 floor_jobs: HashMap::new(),
                 worn_down: HashMap::new(),
+                brought: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
                 obstacle_grid: StaticGrid::default(),
@@ -22480,6 +22481,8 @@ mod delve_tests {
         assert_eq!(elites, [entity.as_str()]);
 
         let slot = &w.battles[0];
+        let felled = &slot.dungeon.as_ref().unwrap().felled;
+        let elite_kind = felled.iter().find(|(_, class)| class == "elite").expect("an elite").0.clone();
         let foes = slot.battle.wire_combatants().1;
         let marked = |c: &meld_proto::common::Combatant| c.statuses.iter().any(|s| s == "enc:elite");
         assert_eq!(foes.iter().filter(|c| marked(c)).count(), 1);
@@ -22492,8 +22495,8 @@ mod delve_tests {
             WorldEffect::Milestone { milestone: meld_proto::unlocks::Milestone::EliteFelled, .. }
         )));
         let bag = &w.run.run_mut("p1").unwrap().backpack;
-        let trophies = bag.iter().filter(|i| i.item_kind == meld_proto::keepers::ELITE_TROPHY);
-        assert_eq!(trophies.map(|i| i.quantity).sum::<i32>(), 1);
+        let eyes: Vec<_> = bag.iter().filter_map(|i| meld_proto::keepers::whose_eye(&i.item_kind)).collect();
+        assert_eq!(eyes, [elite_kind.as_str()]);
     }
 
     #[test]

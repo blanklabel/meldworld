@@ -1826,7 +1826,7 @@ pub mod run {
     pub struct ShopRow {
         pub item_kind: String,
         pub price: i64,
-        /// Paid in elite trophies instead (DG-142).
+        /// Paid in the eyes of elites instead (DG-144).
         #[serde(default)]
         pub trophies: i32,
         /// The word on the button.
@@ -1842,9 +1842,12 @@ pub mod run {
         /// Why it cannot be had, if it cannot.
         #[serde(default)]
         pub blocked: String,
-        /// Chits a bounty is worth.
+        /// Chits this pays the player: a bounty done, or something sold.
         #[serde(default)]
         pub pays: i64,
+        /// How many of it there are, where that matters.
+        #[serde(default)]
+        pub count: i32,
         /// The piece on this row, if it is gear (DG-109). `item_kind` is then only the
         /// row's own name, to buy it by.
         #[serde(default, skip_serializing_if = "Option::is_none")]

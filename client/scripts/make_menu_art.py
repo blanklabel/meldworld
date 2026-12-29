@@ -568,12 +568,19 @@ def crown(p):
     p.ball(12, 15, 1.8, 1.8, (208, 70, 92))
 
 
-def elite_trophy(p):
-    p.poly([(4, 13), (20, 13), (18, 21), (12, 23), (6, 21)], (120, 74, 46))
-    p.poly([(9, 14), (3, 9), (2, 2), (6, 6), (11, 11)], BONE)
-    p.poly([(15, 14), (21, 9), (22, 2), (18, 6), (13, 11)], BONE)
-    p.ball(12, 13, 4.6, 5, (196, 48, 52))
-    p.ball(12, 13, 1.8, 2, (255, 206, 96), False)
+def elite_eye(p):
+    p.line(12, 19, 15, 23, 1.6, (168, 44, 52))
+    p.line(9, 18, 6, 22, 1.4, (168, 44, 52))
+    p.ball(12, 11, 9, 9, (232, 222, 200))
+    p.ball(12, 11, 5, 5.4, (214, 142, 40))
+    p.ball(12, 11, 1.7, 4.4, (24, 16, 22), False)
+
+
+def red_draw(p):
+    p.poly([(4, 21), (3, 13), (9, 8), (15, 8), (21, 13), (20, 21)], (178, 40, 48))
+    p.poly([(9, 8), (6, 3), (12, 5), (18, 3), (15, 8)], (208, 70, 66))
+    p.line(8, 8, 16, 8, 1.8, GOLD)
+    p.ball(12, 15, 3, 3.2, (60, 14, 24), False)
 
 
 def stairs(p):
@@ -997,7 +1004,7 @@ AILS = {
 
 
 ITEMS = {
-    "elite_trophy": elite_trophy,
+    "elite_eye": elite_eye, "red_draw": red_draw,
     "chits": coin, "town_portal": scroll, "inn_rest": inn, "insight_mote": book,
     "bloom_salve": jar((206, 88, 104)), "ichor_salve": jar((106, 142, 62)), "waking_salt": pile((232, 236, 244)),
     "clarity_draught": flask((108, 190, 226)), "panacea": flask((244, 206, 96)), "elixir": flask((236, 108, 196)),

@@ -16,7 +16,11 @@ const SHEET_ACROSS: usize = 12;
 pub(crate) const CELL: f32 = 24.0;
 
 fn cell(kind: &str) -> Option<Rect> {
-    let kind = if kind == meld_proto::realtime::run::INN_REST { "inn_rest" } else { kind };
+    let kind = match kind {
+        meld_proto::realtime::run::INN_REST => "inn_rest",
+        k if meld_proto::keepers::whose_eye(k).is_some() => "elite_eye",
+        k => k,
+    };
     let i = SHEET.lines().position(|k| k == kind)?;
     let at = Vec2::new((i % SHEET_ACROSS) as f32, (i / SHEET_ACROSS) as f32) * CELL;
     Some(Rect::from_corners(at, at + CELL))
@@ -140,7 +144,11 @@ pub(crate) fn display_name(kind: &str) -> String {
     if let Some(c) = meld_proto::consumables::consumable(kind) {
         return c.name.to_string();
     }
-    kind.split('_').map(crate::world_render::title_case).collect::<Vec<_>>().join(" ")
+    let words = |k: &str| k.split('_').map(crate::world_render::title_case).collect::<Vec<_>>().join(" ");
+    match meld_proto::keepers::whose_eye(kind) {
+        Some(whose) => format!("Eye of the {}", words(whose)),
+        None => words(kind),
+    }
 }
 
 pub(crate) fn spawn_icon(
@@ -276,7 +284,7 @@ mod tests {
             .chain(CONSUMABLES.iter().map(|c| c.key))
             .chain(SLOTS.iter().copied())
             .chain(families)
-            .chain(["chits", "town_portal", meld_proto::realtime::run::INN_REST, meld_proto::keepers::ELITE_TROPHY]);
+            .chain(["chits", "town_portal", meld_proto::realtime::run::INN_REST, "eye_of_thornback_boar", "red_draw"]);
         for kind in kinds {
             assert!(sprite_key(kind).is_some() || cell(kind).is_some(), "{kind} has no picture");
         }
