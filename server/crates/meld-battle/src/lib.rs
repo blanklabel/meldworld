@@ -702,6 +702,9 @@ impl Fighter {
             // Surfaced as a whole-percent dodge bonus for the client's status line.
             v.push(format!("evasion:{}", (self.evasion * 100.0).round() as i32));
         }
+        if self.atk_stacks > 0 {
+            v.push("tempered".to_string());
+        }
         if self.adrenaline_max > 0 {
             v.push(format!("adrenaline:{}", self.adrenaline));
             v.push(format!("adrenaline_max:{}", self.adrenaline_max));
@@ -800,6 +803,7 @@ impl Fighter {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.barrier.hash(&mut h);
         self.regen.hash(&mut h);
+        self.atk_stacks.hash(&mut h);
         ((self.evasion * 100.0).round() as i64).hash(&mut h);
         self.adrenaline.hash(&mut h);
         self.braced.hash(&mut h);

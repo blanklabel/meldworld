@@ -5,6 +5,7 @@
 //! Extracted from `main.rs` during the module reorg.
 
 use meld_proto::abilities::{Tell, Told};
+use meld_proto::tactics::{self, Act, Body, Choice, Field};
 use bevy::ui_widgets::Button;
 use bevy::picking::hover::Hovered;
 use bevy::ui::Pressed;
@@ -2094,7 +2095,10 @@ pub(crate) fn begin_order(
 fn raises(kind: QueuedKind) -> bool {
     match kind {
         QueuedKind::Item(k) => crate::item_effect(k) == Some(meld_proto::consumables::ConsumableEffect::Revive),
-        QueuedKind::Skill(k) => k == "revitalize",
+        QueuedKind::Skill(k) => {
+            use meld_proto::skills::{skill, Purpose, Target};
+            skill(k).is_some_and(|d| d.target == Target::Ally && d.is_for(Purpose::Raise))
+        }
         _ => false,
     }
 }
@@ -2205,87 +2209,49 @@ fn is_fading(c: &CombatantView) -> bool {
     crate::fading_ms(&c.statuses).is_some()
 }
 
-/// The heal hero `h` could land on `ally` with its next turn.
-fn rescue(battle: &BattleData, h: &str, ally: &str, pouch: &[(String, i32)]) -> Option<QueuedKind> {
-    use meld_proto::consumables::{consumable, ConsumableEffect};
-    let view = battle.view(h)?;
-    let class = hero_class(view);
-    let skill = match class.as_str() {
-        "resonant" => Some("transfuse"),
-        "explorer" => Some("field_dressing"),
-        "keeper" => Some("poultice"),
-        "hunter" if h == ally => {
-            let banked = crate::status_num(&view.statuses, "adrenaline:");
-            Some("second_wind").filter(|k| banked >= crate::hunter_skill(k).1)
-        }
-        _ => None,
+/// An order as the shared tactics read it, or nothing for one they never give.
+fn as_choice(order: &Order) -> Option<Choice> {
+    let act = match order.kind {
+        QueuedKind::Attack => Act::Attack,
+        QueuedKind::Defend => Act::Guard,
+        QueuedKind::Skill(k) => Act::Skill(k),
+        QueuedKind::Item(k) => Act::Item(k),
+        QueuedKind::Focus(verb, k) => Act::Focus(verb, k),
+        QueuedKind::Hold => Act::Hold,
+        QueuedKind::Flee => return None,
     };
-    let learned = |k: &&str| view.level >= meld_proto::skills::unlock_level(k);
-    skill.filter(learned).map(QueuedKind::Skill).or_else(|| {
-        pouch
-            .iter()
-            .filter(|(_, n)| *n > 0)
-            .filter_map(|(k, _)| consumable(k))
-            .find(|c| matches!(c.effect, ConsumableEffect::Heal | ConsumableEffect::FullHeal))
-            .map(|c| QueuedKind::Item(c.key))
-    })
+    Some(Choice { act, target: order.target.clone() })
 }
 
-fn is_rescue(kind: QueuedKind) -> bool {
-    match kind {
-        QueuedKind::Skill(k) => ["transfuse", "field_dressing", "poultice", "second_wind"].contains(&k),
-        QueuedKind::Item(_) => true,
-        _ => false,
-    }
-}
-
-/// Auto-battle drops what it was doing for a fading ally: one healer for each of them.
-pub(crate) fn answer_fades(battle: &mut BattleData, pouch: impl Fn(usize) -> Vec<(String, i32)>) {
-    let fading: Vec<String> = battle
-        .combatants
-        .iter()
-        .filter(|c| c.is_player && c.hp > 0 && is_fading(c))
-        .map(|c| c.id.clone())
-        .collect();
-    let mut taken: Vec<String> = Vec::new();
-    for ally in fading {
-        let coming = |h: &&String| {
-            battle.queued.get(*h).is_some_and(|o| {
-                is_rescue(o.kind) && (o.target.as_deref() == Some(&ally) || **h == ally && o.target.is_none())
-            })
+impl From<Choice> for Order {
+    fn from(c: Choice) -> Self {
+        let kind = match c.act {
+            Act::Attack => QueuedKind::Attack,
+            Act::Guard => QueuedKind::Defend,
+            Act::Skill(k) => QueuedKind::Skill(k),
+            Act::Item(k) => QueuedKind::Item(k),
+            Act::Focus(verb, k) => QueuedKind::Focus(verb, k),
+            Act::Hold => QueuedKind::Hold,
         };
-        if let Some(h) = battle.your_ids.iter().filter(|h| battle.alive(h)).find(coming) {
-            taken.push(h.clone());
-            continue;
-        }
-        let nearest = battle
-            .your_ids
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| battle.by_auto.contains(*h) && battle.alive(h) && !taken.contains(h))
-            .filter_map(|(slot, h)| Some((h, rescue(battle, h, &ally, &pouch(slot))?)))
-            .min_by_key(|(h, _)| battle.view(h).is_some_and(is_fading))
-            .map(|(h, kind)| (h.clone(), kind));
-        if let Some((h, kind)) = nearest {
-            let target = order_side(kind).map(|_| ally.clone());
-            battle.queued.insert(h.clone(), Order { kind, target });
-            taken.push(h);
-        }
+        Order { kind, target: c.target }
     }
 }
 
-/// The server refuses a hero with dread any order aimed at an enemy, and hands the turn back.
-fn too_afraid(battle: &BattleData, h: &str, order: &Order) -> bool {
-    use meld_proto::skills::{target_of, Target};
-    if !battle.view(h).is_some_and(|c| c.statuses.iter().any(|s| s == "dread")) {
-        return false;
+/// The fight as the shared tactics read it, with every order already given counted as done.
+fn field_of(battle: &BattleData) -> Field {
+    let mut field = Field::new(battle.combatants.iter().map(|c| Body {
+        id: c.id.clone(),
+        hero: c.is_player,
+        hp: c.hp,
+        max_hp: c.max_hp,
+        level: c.level,
+        statuses: c.statuses.clone(),
+    }));
+    let sent = battle.sent.iter().filter(|(h, _)| battle.acting.contains(*h)).map(|(_, o)| o);
+    for order in battle.queued.values().chain(sent).filter_map(as_choice) {
+        field.expect(&order);
     }
-    match order.kind {
-        QueuedKind::Attack => !order.target.as_deref().and_then(|t| battle.view(t)).is_some_and(|c| c.is_player && c.hp > 0),
-        QueuedKind::Skill(k) | QueuedKind::Focus(_, k) => matches!(target_of(k), Target::Enemy | Target::AllEnemies),
-        QueuedKind::Hold => true,
-        QueuedKind::Defend | QueuedKind::Item(_) | QueuedKind::Flee => false,
-    }
+    field
 }
 
 /// Auto-battle's orders for every hero whose turn it is. Nobody is ordered before then: what
@@ -2294,47 +2260,33 @@ pub(crate) fn give_auto_orders(
     battle: &mut BattleData,
     rehearsing: Option<bool>,
     pouch: impl Fn(usize) -> Vec<(String, i32)>,
+    cost: impl Fn(&str) -> i32,
 ) {
-    let turn: Vec<String> =
-        battle.your_ids.iter().filter(|h| battle.alive(h) && commandable(battle, h)).cloned().collect();
+    let turn: Vec<(usize, String)> = battle
+        .your_ids
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| battle.alive(h) && commandable(battle, h))
+        .map(|(slot, h)| (slot, h.clone()))
+        .collect();
     let BattleData { by_auto, queued, .. } = battle;
     by_auto.retain(|h| queued.contains_key(h));
-    by_auto.extend(turn.iter().cloned());
-    for h in &turn {
-        let order = rehearsing.and_then(|right| crate::trial_feed::rehearsed(battle, h, right));
+    by_auto.extend(turn.iter().map(|(_, h)| h.clone()));
+    let mut field = field_of(battle);
+    for (slot, h) in turn {
+        let order = rehearsing.and_then(|right| crate::trial_feed::rehearsed(battle, &h, right));
         let order = order.unwrap_or_else(|| {
-            let kind = autoplay_kind(battle, h);
-            Order { kind, target: default_target(battle, kind) }
+            let habits = battle.view(&h).map(|v| tactics::habits(&hero_class(v))).unwrap_or_default();
+            let choice = field.order(&h, &pouch(slot), &cost, &habits);
+            field.expect(&choice);
+            choice.into()
         });
-        battle.queued.insert(h.clone(), order);
+        battle.queued.insert(h, order);
     }
     if rehearsing.is_none() {
         answer_lamps(battle);
         answer_spores(battle);
         mind_manners(battle);
-        answer_fades(battle, pouch);
-    }
-    for h in turn {
-        if battle.queued.get(&h).is_some_and(|o| too_afraid(battle, &h, o)) {
-            battle.queued.insert(h, Order { kind: QueuedKind::Defend, target: None });
-        }
-    }
-}
-
-/// What auto-battle has hero `h` do: each class plays its own kit (the Psyker channels
-/// Foci, the Resonant mends, the Hunter spends Adrenaline), at the default target.
-pub(crate) fn autoplay_kind(battle: &BattleData, h: &str) -> QueuedKind {
-    let Some(view) = battle.view(h) else {
-        return QueuedKind::Attack;
-    };
-    match hero_class(view).as_str() {
-        "psyker" => psyker_autoplay_op(view),
-        "resonant" => resonant_autoplay_op(battle),
-        "shifter" => shifter_autoplay_op(view),
-        "explorer" => explorer_autoplay_op(battle, view),
-        "hunter" => hunter_autoplay_op(view),
-        "phoenix_guard" => phoenix_guard_autoplay_op(view),
-        _ => QueuedKind::Attack,
     }
 }
 
@@ -2555,6 +2507,7 @@ pub(crate) fn auto_fire_queued(net: NonSend<NetRes>, mut battle: ResMut<BattleDa
         // this hero is neither ready nor commandable for the frame or two in between (see
         // `BattleData::acting`).
         battle.acting.insert(hero.clone());
+        battle.sent.insert(hero.clone(), Order { kind: order.kind, target });
         battle.ready.remove(&hero);
         battle.queued.remove(&hero);
         battle.by_auto.remove(&hero);
@@ -2803,7 +2756,8 @@ pub(crate) fn menu_keyboard(
     if autoplay || (auto.0 && tutorial_run.battle_intro.is_none() && !tutorial_run.lesson.owed) {
         let rehearsing = crate::flags::trials_flag().filter(|_| autoplay);
         if battle.your_ids.iter().any(|h| battle.alive(h) && commandable(&battle, h)) {
-            give_auto_orders(&mut battle, rehearsing, |slot| held_potions(&backpack, slot));
+            let cost = |key: &str| roster.adrenaline_cost(key).unwrap_or(0);
+            give_auto_orders(&mut battle, rehearsing, |slot| held_potions(&backpack, slot), cost);
         }
         return;
     }

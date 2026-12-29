@@ -2793,6 +2793,12 @@ were all simply ABSENT for every other party, so most players never learned it e
 comfort control is not a power: it queues exactly the orders a player could queue by hand, at
 the speed the ATB already allows.
 
+**What auto does is [`meld_proto::tactics`](shared/meld-proto/src/tactics.rs)** (`TX-2`): one rule
+list per class, read top to bottom on that hero's own turn. It picks abilities by what they are for
+(`SkillDef::does`), so a new ability needs that tag and no other change, and
+`blows_are_what_they_say` holds each `Strike` number to the engine. It must never see a boss's
+`trial` tokens: finding out what a boss wants is the player's job.
+
 **A GUARD BUYS TEMPO AS WELL AS SKIN** (`UX-14`). Defending leaves a fighter **BRACED** —
 its gauge fills at `[battle] defend_haste_mult` from the moment it guards until its own next
 turn — because halving one incoming blow is a trade you make only when the alternative is

@@ -1,45 +1,29 @@
 # Tactics: making auto-battle better and controllable
 
-A design (spike, 2026-12-22). TX-1 is built: orders are chosen on the hero's own turn, a frightened hero guards, and switching off takes back what auto had ordered. The rest is not. Claims about today's auto come from reading the code. Those about timing are marked **(reasoned)** and need a test before anyone relies on them.
+A design (spike, 2026-12-22). TX-1 is built: orders are chosen on the hero's own turn, a frightened hero guards, and switching off takes back what auto had ordered. TX-2 is built: `meld_proto::tactics` holds one engine and each class's habits, and the client runs it. Stances, the pause between orders, the simulator's auto player, the screen and saving are not. Claims about today's auto come from reading the code. Those about timing are marked **(reasoned)** and need a test before anyone relies on them.
 
 The delve simulator comes with DG-11. `battle.rs` and `main.rs` below are in `client/crates/meld-client/src/`. `lib.rs` is `server/crates/meld-battle/src/lib.rs`.
 
 ## The short version
 
-- Auto plays badly for reasons that have nothing to do with a missing screen. Four of the ten classes only ever swing, and nobody drinks, raises, cures or guards. Fix those first.
+- Auto played badly for reasons that had nothing to do with a missing screen. Those came first and are fixed.
 - Then add two layers: a **party stance** changed with one key in a fight, and an optional **rule list per hero** ("when this, do that, to them"), first match wins. Good defaults mean nobody has to open the screen.
 - Decide orders on the client, with the rules engine as plain code in `meld-proto`, so the game, the simulator and the test bots all run the same thing. The server stays in charge and learns nothing new except how to store the rules.
 - Tactics never see a boss's special move. Finding out what a boss wants stays the player's job.
 - Auto waits a short beat between orders, so an attentive player stays ahead.
 
-## What auto does badly today
+## What was wrong with auto, and what still is
 
-Auto is one on/off flag (`AutoBattle(bool)`, main.rs:2850). When on, the client picks an order for each hero (`autoplay_kind`, battle.rs:1688) and a target (`default_target`, battle.rs:1665), and sends it as an ordinary order. The server does not know auto exists.
+Fixed by TX-1 and TX-2: orders chosen a turn early; four classes that only ever swung; nobody drinking, raising, curing or shielding; two healers on one ally; frightened heroes stuck. `auto_battle_plays_a_real_fight` fights every class at every rung in the real engine and holds that no order is refused.
 
-### For every class
+Still true:
 
 | Problem | Where |
 |---|---|
-| Never drinks, raises the fallen, cures, guards or flees. | battle.rs:1688 |
-| Never uses a party skill, an all-enemy skill or a once-a-fight call, at any level. | the per-class functions below |
-| Hits the first living enemy in the list, not the most hurt or the marked one. | battle.rs:1665 |
-| Two healers both pick the same wounded ally. | battle.rs:1665 |
-| All or nothing. While auto is on, the keyboard branch returns early, so no hero can be ordered by key. | battle.rs:2149 |
-| Not remembered between sessions. | main.rs:404 |
-
-### Per class
-
-| Class | What it does | What it wastes | Where |
-|---|---|---|---|
-| Explorer | Marks an unmarked target, else swings | Never heals, distracts, shields, hastes, or calls Now | main.rs:2127 |
-| Hunter | Below 40% health Second Wind; from level 20 only Frenzy and Attack | Never uses Snare, Crushing Blow (35), Apex Predator (50), Iron Lung or Pin the Prey. Skill keys and costs are written by hand | main.rs:2089, 2106 |
-| Psyker | Holds the attack Foci that beat the most packs in the simulator (AD-10), reinforces to two, then keeps aiming the best of them | Never raises a ward or an aspect | `psyker_autoplay_op` in main.rs; lib.rs:3824 |
-| Resonant | Transfuse if anyone is under 70%, else swings | Pays its own health for every heal. Never Regen Boon, Ward, Mend All, Revitalize or Sanctuary | main.rs:2066 |
-| Shifter | Flicker if it has no evasion, else Backstab | Still asks for Backstab after Assassinate replaces it at 50. Never Steal, Ransack or Grand Larceny | main.rs:2149 |
-| Phoenix Guard | The newest single-target strike | From 10 to 49 that is Holy Censure every turn. Its gauge knock bounces while the target is guarded, and each one that lands arms a boss's rebuke (lib.rs:6284). From 50 it is Eradication, which is weak on a healthy target | main.rs:2158 |
-| Smithwright, Keeper, Iron Hull, Rift Knight | **Attack, always** | The whole kit. Worst for the Keeper, whose damage comes from Mind and not from its swing | battle.rs:1688, the `_ =>` arm |
-
-The existing test (`auto_battle_only_orders_what_the_server_would_accept`, main.rs:3380) proves auto's orders are legal. Nothing tests that they are any good.
+| All or nothing. While auto is on, no hero can be ordered by key. | `menu_keyboard` in battle.rs |
+| Not remembered between sessions. | `AutoBattle` in main.rs |
+| No pause between orders. | `give_auto_orders` in battle.rs |
+| Four healers with nobody to hurt anything can fight forever. | the Resonant's habits |
 
 ## What to borrow, what to avoid
 
@@ -103,7 +87,7 @@ A stance fills in the defaults. A player's own lines are read first and a stance
 | Leader or boss | `pack:leader`, `boss:` |
 | Most hurt ally, Myself | `hp`, `max_hp` |
 
-One thing is missing from the code. The registry says who a skill lands on (`Target`) but not what it is *for*, which is why the simulator and `mcp` each keep a hand-written list of healing skills. "Heal" and "Protect" need a small purpose tag on `SkillDef` (shared/meld-proto/src/skills.rs:124).
+The registry says what a skill is *for* as well as who it lands on (`SkillDef::does`), the main thing first. The simulator and `mcp` still keep a hand-written list of healing skills.
 
 **Left out on purpose**, because the client does not know it or should not tell:
 
@@ -113,20 +97,7 @@ One thing is missing from the code. The registry says who a skill lands on (`Tar
 - *The enemy with the fewest health points.* Bodies a boss summons have the fewest, so this answers those special moves by accident. "Most hurt" uses the share of health instead.
 - *Anything about a boss's special move.* See section 4.
 
-**Defaults per class** (Steady), all built from the vocabulary above:
-
-| Class | In order |
-|---|---|
-| Explorer | mark if unmarked; party shield or haste against an elite or boss; heal below 50%; swing |
-| Hunter | self-heal below 40%; best blow it can pay for, all-enemy with three or more; swing |
-| Psyker | strongest attack Focus, then a ward, then its aspects; replaces a weaker Focus; reinforces; holds |
-| Resonant | raise; party heal if two are hurt; single heal; ward against an elite or boss; swing |
-| Shifter | best blow; Evasion when it has none and is below 75%; swing |
-| Phoenix Guard | Eradication below 50% health; knock only when the target is not guarded; Silvered Strike otherwise; party shield against a boss |
-| Smithwright | party shield or attack boost against an elite or boss; heal below 50%; its own strike |
-| Keeper | raise; heal; party regen in a long fight; its Mind-based strike, not a swing |
-| Iron Hull | Evasion when it has none; best blow |
-| Rift Knight | best blow; the dive when it is below 50% |
+**Defaults per class** are the rule lists in `shared/meld-proto/src/tactics.rs`. Every class first raises the fallen, heals or drinks below 35%, and cures.
 
 "Unmarked", "not guarded" and "has none" are built into the defaults, not offered as words on the screen: a rule that would repeat an effect already in place simply counts as "cannot be done now".
 

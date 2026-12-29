@@ -12,6 +12,7 @@
 //! - [`consumables`] — potions, what they do, and the recipes that make them (GR-4/MS-1).
 //! - [`materials`] — every crafting material and its class (reagent/ore/trophy) (MS-1).
 //! - [`trials`] — the timed test each named boss puts to the party (FS-4).
+//! - [`tactics`] — what a hero on auto-battle does with its turn (TX-2).
 //! - [`common`] — shared payload objects (`Position`, `ItemStack`, `Combatant`).
 //! - [`realtime`] — C2S/S2C message payloads by domain.
 //! - [`http`] — HTTP request/response DTOs.
@@ -46,6 +47,7 @@ pub mod statuses;
 pub mod structures;
 pub mod styles;
 pub mod synergies;
+pub mod tactics;
 pub mod coast;
 pub mod regions;
 pub mod rooms;
