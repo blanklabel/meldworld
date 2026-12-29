@@ -199,17 +199,7 @@ fn unbeatable(battle: &BattleData) -> Option<&CombatantView> {
 
 /// What a hit of this kind is called when a creature shrugs it off.
 fn hits_of(kind: Option<DamageType>) -> &'static str {
-    match kind {
-        Some(DamageType::Slash) => "cuts",
-        Some(DamageType::Pierce) => "stabs",
-        Some(DamageType::Blunt) => "blunt blows",
-        Some(DamageType::Mind) => "blows to the mind",
-        Some(DamageType::Fire) => "fire",
-        Some(DamageType::Ice) => "ice",
-        Some(DamageType::Poison) => "poison",
-        Some(DamageType::Lightning) => "lightning",
-        _ => "hits like that",
-    }
+    crate::gear_card::hits(kind.unwrap_or(DamageType::None))
 }
 
 /// The creature still standing that shrugged off our last such hit, and what it was hit with.

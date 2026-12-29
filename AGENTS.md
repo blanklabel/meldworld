@@ -952,6 +952,13 @@ it the day it is written rather than the day somebody remembers. Three states, n
 rest, hover and **held** (`CHIP_PRESS`) — a click that looks identical to arriving says
 nothing happened.
 
+**GEAR SAYS WHAT IT DOES IN PLAIN WORDS** (`UX-44`,
+[`gear_card.rs`](client/crates/meld-client/src/gear_card.rs)). Opening a slot works like a shop:
+pressing a piece takes it in hand, the right column says what it does and how it compares with what
+is worn, and only "Put on" changes anything. The Equipment list draws the same card. Its numbers are
+folded by the fight's own functions, so they cannot say something the fight does not do. A new affix
+needs a sentence in `affix`, and a test fails until it has one.
+
 **AND A CHIP IS A PROMISE THAT PRESSING IT DOES SOMETHING.** Two kinds of lie were live at
 once. A row that CANNOT ACT must be dim and say why *before* it is pressed: the anvil's
 `[F] forge from nothing refined` was `enabled` unconditionally, so an empty Vault got a

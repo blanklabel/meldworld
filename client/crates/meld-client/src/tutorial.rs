@@ -610,6 +610,7 @@ pub(crate) fn guide_equip(
         Query<(Entity, &CategoryButton)>,
         Query<Entity, With<PickerBackButton>>,
         Query<(Entity, &GearButton)>,
+        Query<(Entity, &crate::gear_card::GearRow)>,
     ),
     mut marked: Query<(Entity, &mut Outline), With<GuideMark>>,
     arrows: Query<(Entity, &GuideArrow)>,
@@ -623,7 +624,7 @@ pub(crate) fn guide_equip(
             let open = overlay.kind == Some(OverlayKind::Inventory);
             (weapon, member, equip_stage(open, &menu, &picker, member))
         });
-    let (nav, panes, categories, back, gear) = &buttons;
+    let (nav, panes, categories, back, gear, rows) = &buttons;
     let target = guiding.and_then(|(weapon, member, stage)| match stage {
         EquipStage::OpenMenu => None,
         EquipStage::Party => nav.iter().find(|(_, b)| b.0 == MenuSection::Party).map(|(e, _)| e),
@@ -637,7 +638,8 @@ pub(crate) fn guide_equip(
             categories.iter().find(|(_, b)| b.category == "main_hand").map(|(e, _)| e)
         }
         EquipStage::Pick => {
-            gear.iter().find(|(_, b)| b.gear_id == weapon.gear_id).map(|(e, _)| e)
+            let put_on = gear.iter().find(|(_, b)| b.gear_id == weapon.gear_id).map(|(e, _)| e);
+            put_on.or_else(|| rows.iter().find(|(_, r)| r.gear_id == weapon.gear_id).map(|(e, _)| e))
         }
     });
 
@@ -690,7 +692,7 @@ pub(crate) fn guide_equip(
         }
         EquipStage::MainHand if picker.category.is_some() => "Click Back.".to_string(),
         EquipStage::MainHand => "Click Main hand.".to_string(),
-        EquipStage::Pick => format!("Click {} to put it on.", weapon.name),
+        EquipStage::Pick => format!("Click {}, then Put on.", weapon.name),
     };
     let number = stage as u8 + 1;
     commands.entity(column).with_children(|col| {

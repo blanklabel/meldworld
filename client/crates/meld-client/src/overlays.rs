@@ -1,7 +1,6 @@
-//! Overworld overlays: the tabbed inventory/equip/status screen, gear tooltip,
+//! Overworld overlays: the tabbed inventory/equip/status screen,
 //! loot report, and the level-up (stat-gain) screen.
 //! Extracted from `main.rs` during the module reorg.
-
 
 use bevy::picking::hover::Hovered;
 use bevy::ui::Pressed;
@@ -122,7 +121,6 @@ pub(crate) fn render_overlay(
     tab: Res<OverlayTab>,
     equip_sel: Res<EquipSelection>,
     picker: Res<EquipPicker>,
-    cursor: Res<OverlayCursor>,
     inv: Res<InventoryData>,
     run_gear: Res<RunGearData>,
     prog: Res<ProgressData>,
@@ -141,7 +139,6 @@ pub(crate) fn render_overlay(
         || tab.is_changed()
         || equip_sel.is_changed()
         || picker.is_changed()
-        || cursor.is_changed()
         || inv.is_changed()
         || run_gear.is_changed()
         || prog.is_changed()
@@ -421,236 +418,42 @@ pub(crate) fn equip_now(
 #[derive(Component)]
 pub(crate) struct OfferNo(usize);
 
-/// A floating box near the cursor with an item's full stat breakdown while
-/// hovering it in the Equip picker — the row text alone only shows the one
-/// stat that slot cares about; this spells out tier/durability/insurance too.
-/// Immediate-mode like the overlay itself: rebuilt every frame, cheap since
-/// it's at most a handful of text nodes.
-#[derive(Component)]
-pub(crate) struct GearTooltipRoot;
-
-/// How long a gear row must be held before its detail opens.
-///
-/// A HOVER is how a mouse asks "what is this"; a phone has no hover at all, so the same
-/// question has to be a HOLD. Without it the insurance sentence — the one that says a piece
-/// burns when you reach the city — was literally unreachable on touch (`GR-6`), which is the
-/// worst possible thing for a warning to be. Short enough not to feel like a wait, long
-/// enough that a tap meant to EQUIP does not flash a panel on its way through.
-pub(crate) const GEAR_HOLD_SECS: f32 = 0.3;
-
-/// The row currently being held down, and for how long.
-#[derive(Resource, Default)]
-pub(crate) struct GearHold {
-    gear_id: String,
-    held: f32,
-}
-
-/// Accumulate the hold on whichever gear row is pressed. Releasing, or moving to another
-/// row, starts over — a hold is one continuous press on one thing.
-pub(crate) fn track_gear_hold(
-    time: Res<Time>,
-    pressed: Query<&GearButton, With<Pressed>>,
-    mut hold: ResMut<GearHold>,
-) {
-    match pressed.iter().next() {
-        Some(g) if g.gear_id == hold.gear_id => hold.held += time.delta_secs(),
-        Some(g) => {
-            hold.gear_id = g.gear_id.clone();
-            hold.held = 0.0;
-        }
-        None => {
-            hold.gear_id.clear();
-            hold.held = 0.0;
-        }
-    }
-}
-
-pub(crate) fn render_gear_tooltip(
-    mut commands: Commands,
-    windows: Query<&Window>,
-    hovered: Query<(&Hovered, Has<Pressed>, &GearButton, &GlobalTransform, &ComputedNode)>,
-    hold: Res<GearHold>,
-    inv: Res<InventoryData>,
-    run_gear: Res<RunGearData>,
-    roster: Res<PartyRoster>,
-    hero_names: Res<AccountHeroNames>,
-    existing: Query<Entity, With<GearTooltipRoot>>,
-) {
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-    // A mouse asks by hovering; a finger asks by holding. Hover wins when both are true
-    // (a desktop touchscreen reports a hover under the finger), and the two want DIFFERENT
-    // anchors: a cursor has somewhere to sit beside, a finger is already covering the row.
-    let hover = hovered.iter().find(|(h, pressed, ..)| h.get() && !pressed);
-    let holding = (hold.held >= GEAR_HOLD_SECS)
-        .then(|| {
-            hovered
-                .iter()
-                .find(|(_, pressed, g, ..)| *pressed && g.gear_id == hold.gear_id)
-        })
-        .flatten();
-    let Some((_, _, g, tf, node)) = hover.or(holding) else {
-        return;
-    };
-    let by_hover = hover.is_some();
-    let list = match g.source {
-        GearSource::Vault => &inv.gear,
-        GearSource::RunLoot => &run_gear.gear,
-    };
-    let Some(item) = list.iter().find(|it| it.gear_id == g.gear_id) else {
-        return;
-    };
-    let window = windows.iter().next();
-    let cursor = window.and_then(|w| w.cursor_position());
-    let pos = match (by_hover, cursor) {
-        // Beside the cursor, as before.
-        (true, Some(c)) => Vec2::new(c.x + 18.0, c.y + 18.0),
-        // A HELD row anchors to the row itself, and flips ABOVE it in the lower half of the
-        // screen — anchoring under the finger in a list near the bottom puts the panel off
-        // the edge, which reads as the hold not having worked.
-        _ => {
-            let (w, h) = window.map(|w| (w.width(), w.height())).unwrap_or((1280.0, 720.0));
-            // `GlobalTransform` on a UI node is its CENTRE in screen space.
-            let centre = tf.translation().truncate();
-            let size = node.size();
-            let below = centre.y + size.y / 2.0 + 8.0;
-            let x = (centre.x - size.x / 2.0).clamp(8.0, (w - 268.0).max(8.0));
-            if below > h * 0.55 {
-                // Above: the panel's own height is unknown before layout, so lift by a
-                // generous constant and let the clamp keep it on screen.
-                Vec2::new(x, (centre.y - size.y / 2.0 - 200.0).max(8.0))
-            } else {
-                Vec2::new(x, below)
-            }
-        }
-    };
-
-    let (dim, good) = (glass::DIM, glass::GOOD);
-    let stat_label = match item.slot.as_str() {
-        "main_hand" => "Attack",
-        "accessory" => "Speed",
-        _ => "Defense",
-    };
-    let ins = insurance_of(&item.insurance);
-    let ins_label = format!("{} - {}", ins.label(), ins.tooltip());
-
-    let dur = if item.max_durability <= 0 {
-        "BROKEN".to_string()
-    } else {
-        format!("{}/{}", item.max_durability, item.base_max_durability)
-    };
-    let class_label = if item.class_key.is_empty() {
-        "Any class".to_string()
-    } else {
-        class_display(&item.class_key)
-    };
-    // Ephemeral gets its own amber line rather than a word buried in a header:
-    // a player must never lose an item without having been told it was temporary.
-    let ins_color = insurance_color(ins);
-    let class_of = |slot: usize| inv.classes.get(slot).map(String::as_str).filter(|c| !c.is_empty());
-    let class = class_of(item.equipped_hero_slot.unwrap_or(g.target_hero_slot));
-    let mut lines: Vec<(String, Color)> = vec![
-        (crate::icons::piece(item, class).0, rarity_color(&item.name)),
-        (format!("{} | Tier {}", class_display(&item.slot), item.tier), dim),
-        (ins_label, ins_color),
-        (format!("Class: {class_label}"), dim),
-    ];
-    let note = wearable_note(item);
-    if !note.is_empty() {
-        lines.push((note, dim));
-    }
-    // AD-1: the affixes ARE the item. One line each, in their own colour, so a
-    // drop is read for what it does rather than for its stat number.
-    let affix_color = Color::srgb(0.72, 0.86, 1.0);
-    for a in &item.affixes {
-        lines.push((format!("  {}", a.describe()), affix_color));
-    }
-    // AD-1 chase tiers: a unique's cost is shown in warning red right under its
-    // upside, because a unique is a trade and both halves have to be visible.
-    if let Some(u) = meld_proto::uniques::unique(&item.unique_key) {
-        lines.push((format!("  {}", u.drawback.describe()), Color::srgb(0.95, 0.45, 0.45)));
-        lines.push((format!("  \"{}\"", u.flavour), Color::srgb(0.7, 0.66, 0.58)));
-    }
-    if let Some(set) = meld_proto::uniques::set(&item.set_key) {
-        lines.push((
-            format!("  {} set ({} pieces)", set.name, set.pieces_required),
-            Color::srgb(0.85, 0.75, 0.95),
-        ));
-    }
-    lines.push((format!("{stat_label}: +{}", gear_slot_stat(item)), good));
-    lines.push((format!("Durability: {dur}"), dim));
-    if let Some(slot) = item.equipped_hero_slot {
-        let who = hero_name_at(&roster, &hero_names, slot).unwrap_or_else(|| format!("Hero {}", slot + 1));
-        let on = wearing(&item.slot, slot, class, &inv.gear, &run_gear.gear).iter().any(|w| w.gear_id == item.gear_id);
-        lines.push(if on { (format!("Equipped - {who}"), good) } else { (format!("Set aside - {who}"), dim) });
-    }
-
-    commands
-        .spawn((
-            GearTooltipRoot,
-            GlobalZIndex(1000),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(pos.x),
-                top: Val::Px(pos.y),
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::all(Val::Px(14.0)),
-                row_gap: Val::Px(3.0),
-                max_width: Val::Px(300.0),
-                ..default()
-            },
-            glass::Skin::Sign.node(),
-        ))
-        .with_children(|t| {
-            for (i, (text, color)) in lines.into_iter().enumerate() {
-                t.spawn(glass::text(text, if i == 0 { 18.0 } else { 14.0 }, color));
-            }
-        });
-}
-
-/// Click / hover on the Equip tab picker's gear rows. A press equips the item
-/// to the hero the picker was opened for and closes back to the main screen;
-/// the server enforces the rules (one per hero+category, not broken), and a
-/// rejected change (409) is a silent no-op — the refresh re-shows the truth.
-/// `Added<Pressed>` makes each click fire exactly once.
+/// "Put on" for the piece in hand, by its button or by [Enter], and back to the hero. A change
+/// the server refuses is a silent no-op: the refresh shows what is true.
 pub(crate) fn gear_click(
     net: NonSend<NetRes>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut picker: ResMut<EquipPicker>,
-    mut cursor: ResMut<OverlayCursor>,
-    // No `BackgroundColor`: hovering is `glass::repaint_hovered_chips`'s job now, for every
-    // chip in the game. This arm used to restore its own idea of the rest colour, so a WORN
-    // piece lit gold, hovered blue and came back transparent.
-    rows: Query<&GearButton, Added<Pressed>>,
+    mut menu: ResMut<MainMenu>,
+    pressed: Query<&GearButton, Added<Pressed>>,
+    shown: Query<&GearButton>,
 ) {
-    for g in &rows {
-        if !g.gear_id.is_empty() && !g.blocked {
-            let target = Some(g.target_hero_slot);
-            let put_down = |id: &String| net.0.send(ClientCmd::EquipLoot { gear_id: id.clone(), hero_slot: None });
-            g.put_down.iter().for_each(put_down);
-            match g.source {
-                GearSource::Vault if g.banked_on => {}
-                GearSource::Vault => match &g.free_first {
-                    // Both hands: put the off-hand away first, rather than
-                    // bouncing the player off a 409 (GR-5).
-                    Some(off) => net.0.equip_gear_freeing(
-                        off.clone(),
-                        g.gear_id.clone(),
-                        g.target_hero_slot,
-                    ),
-                    None => net.0.equip_gear(g.gear_id.clone(), target),
-                },
-                GearSource::RunLoot => {
-                    g.free_first.iter().for_each(put_down);
-                    net.0.send(ClientCmd::EquipLoot {
-                        gear_id: g.gear_id.clone(),
-                        hero_slot: target.map(|s| s as i32),
-                    });
-                }
-            }
-            picker.category = None;
-            cursor.index = 0;
+    let by_key = keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]) && picker.category.is_some();
+    let Some(g) = pressed.iter().next().or_else(|| shown.iter().next().filter(|_| by_key)) else { return };
+    let target = Some(g.target_hero_slot);
+    let put_down = |id: &String| net.0.send(ClientCmd::EquipLoot { gear_id: id.clone(), hero_slot: None });
+    g.put_down.iter().for_each(put_down);
+    match g.source {
+        GearSource::Vault if g.banked_on => {}
+        GearSource::Vault => match &g.free_first {
+            // Both hands: put the off-hand away first, rather than
+            // bouncing the player off a 409 (GR-5).
+            Some(off) => net.0.equip_gear_freeing(off.clone(), g.gear_id.clone(), g.target_hero_slot),
+            None => net.0.equip_gear(g.gear_id.clone(), target),
+        },
+        GearSource::RunLoot => {
+            g.free_first.iter().for_each(put_down);
+            net.0.send(ClientCmd::EquipLoot { gear_id: g.gear_id.clone(), hero_slot: target.map(|s| s as i32) });
         }
+    }
+    picker.close(&mut menu);
+}
+
+/// A piece pressed on a shelf is the one in hand.
+pub(crate) fn gear_row_click(mut menu: ResMut<MainMenu>, rows: Query<&crate::gear_card::GearRow, Added<Pressed>>) {
+    if let Some(row) = rows.iter().next() {
+        menu.in_nav = false;
+        menu.cursor = row.at;
     }
 }
 
@@ -658,7 +461,6 @@ pub(crate) fn gear_click(
 /// screen for that category (nothing equips just by opening it).
 pub(crate) fn category_button_click(
     mut picker: ResMut<EquipPicker>,
-    mut cursor: ResMut<OverlayCursor>,
     mut menu: ResMut<MainMenu>,
     mut equip_sel: ResMut<EquipSelection>,
     rows: Query<&CategoryButton, Added<Pressed>>,
@@ -668,11 +470,9 @@ pub(crate) fn category_button_click(
         if menu.pane != Some(MenuPane::Equipment) || menu.member != c.member {
             menu.pane = Some(MenuPane::Equipment);
             menu.member = c.member;
-            menu.cursor = 0;
         }
         equip_sel.hero_slot = c.member;
-        picker.category = Some(c.category);
-        cursor.index = 0;
+        picker.open(c.category, &mut menu);
     }
 }
 
@@ -683,25 +483,23 @@ pub(crate) fn picker_unequip_click(
     inv: Res<InventoryData>,
     run_gear: Res<RunGearData>,
     mut picker: ResMut<EquipPicker>,
-    mut cursor: ResMut<OverlayCursor>,
+    mut menu: ResMut<MainMenu>,
     rows: Query<&PickerUnequipButton, Added<Pressed>>,
 ) {
     for u in &rows {
         unequip_category(&net.0, &inv, &run_gear, u.category, u.member);
-        picker.category = None;
-        cursor.index = 0;
+        picker.close(&mut menu);
     }
 }
 
 /// Click the picker screen's "back" row: closes it without changing anything.
 pub(crate) fn picker_back_click(
     mut picker: ResMut<EquipPicker>,
-    mut cursor: ResMut<OverlayCursor>,
+    mut menu: ResMut<MainMenu>,
     rows: Query<(), (With<PickerBackButton>, Added<Pressed>)>,
 ) {
     if !rows.is_empty() {
-        picker.category = None;
-        cursor.index = 0;
+        picker.close(&mut menu);
     }
 }
 
@@ -1176,57 +974,13 @@ fn new_abilities(
 /// Parse a gear row's insurance word, tolerating the stored chest colours.
 /// Anything unrecognized reads as Ephemeral — the cautious default, since the
 /// cost of wrongly believing an item is safe is losing it (GR-6).
-fn insurance_of(word: &str) -> Insurance {
+pub(crate) fn insurance_of(word: &str) -> Insurance {
     Insurance::from_wire(word).unwrap_or(Insurance::Ephemeral)
-}
-
-/// The one-line "who can wear this, and how many hands" note for the detail card
-/// (GR-5). Empty when the item carries no restriction.
-pub(crate) fn wearable_note(item: &GearLine) -> String {
-    use meld_proto::equipment as eq;
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(f) = eq::ItemFamily::from_wire(&item.family) {
-        parts.push(if f.hands() == 2 {
-            format!("{} (two-handed)", f.wire())
-        } else {
-            f.wire().to_string()
-        });
-    }
-    if let Some(w) = eq::ArmorWeight::from_wire(&item.armor_weight) {
-        parts.push(format!("{} armor", w.wire()));
-    }
-    if parts.is_empty() {
-        return String::new();
-    }
-    parts.join(" | ")
 }
 
 #[cfg(test)]
 mod gear_label_tests {
     use super::*;
-
-    fn line(insurance: &str, family: &str, weight: &str) -> GearLine {
-        GearLine {
-            gear_id: "g".into(),
-            name: "Test".into(),
-            slot: "main_hand".into(),
-            class_key: String::new(),
-            insurance: insurance.into(),
-            family: family.into(),
-            armor_weight: weight.into(),
-            tier: 1,
-            equipped_hero_slot: None,
-            max_durability: 10,
-            base_max_durability: 10,
-            atk_bonus: 1,
-            def_bonus: 0,
-            spd_bonus: 0,
-            affixes: Vec::new(),
-            unique_key: String::new(),
-            set_key: String::new(),
-            reroll_cost: 3,
-        }
-    }
 
     #[test]
     fn ephemeral_says_what_it_does_in_words() {
@@ -1254,14 +1008,6 @@ mod gear_label_tests {
         assert_eq!(insurance_of("???"), Insurance::Ephemeral);
     }
 
-    #[test]
-    fn wearable_note_calls_out_two_handed_and_weight() {
-        assert_eq!(wearable_note(&line("insured", "staff", "")), "staff (two-handed)");
-        assert_eq!(wearable_note(&line("insured", "dagger", "")), "dagger");
-        assert_eq!(wearable_note(&line("insured", "", "heavy")), "heavy armor");
-        // A plain stat stick claims nothing.
-        assert!(wearable_note(&line("insured", "", "")).is_empty());
-    }
 }
 
 #[cfg(test)]

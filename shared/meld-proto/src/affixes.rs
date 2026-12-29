@@ -264,7 +264,14 @@ impl Affix {
             "evasion" => format!("+{m}% Evasion at battle start"),
             "adrenaline_primed" => format!("start battle with {m} Adrenaline"),
             "focus_slot" => format!("+{m} Focus slot"),
-            "pace_setter" => format!("start battle with your gauge {m}% filled"),
+            "ward" => format!("+{m} ward"),
+            "element_power" => {
+                let el = self.element.clone().unwrap_or_else(|| "all".into());
+                format!("+{m}% {} damage dealt", el.to_lowercase())
+            }
+            "masterwork" => format!("+{m}% durability"),
+            "rooted_start" => format!("start battle with a Barrier worth {m}% of max HP"),
+            "pace_setter" | "breach_primed" => format!("start battle with your gauge {m}% filled"),
             "mender_regen" => format!("+{m}% of max HP to your innate Regen"),
             "runner_dodge" => format!("+{m}% dodge"),
             "undead_bane" => format!("+{m}% damage to undead"),
