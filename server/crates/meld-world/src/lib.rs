@@ -1247,14 +1247,13 @@ pub fn shopkeepers_gear(balance: &Balance, distance: i64, seed: u64, party: &[&s
         .collect()
 }
 
-/// One draw from the red trader (DG-144): gear that is gone when the dive is over, and so
-/// always for somebody in the party.
-pub fn traders_draw(balance: &Balance, distance: i64, seed: u64, party: &[&str]) -> Option<GearDrop> {
+/// One pull from the Meld at the red trader's (DG-146): gear that is gone when the dive is
+/// over, and so always for somebody in the party. `luck` over 1 makes the better kinds likelier.
+pub fn traders_pull(balance: &Balance, distance: i64, seed: u64, luck: f64, party: &[&str]) -> Option<GearDrop> {
     const TRIES: usize = 40;
     let mut rng = Rng(seed);
-    let red = Promise::Lid(Insurance::Ephemeral);
     (0..TRIES)
-        .filter_map(|_| roll_loot(balance, distance, 1, 1.0, rng.next_u64(), red, party).gear)
+        .filter_map(|_| roll_loot(balance, distance, 1, luck, rng.next_u64(), Promise::Pull, party).gear)
         .find(|g| party.contains(&g.class_key.as_str()))
 }
 
@@ -1268,6 +1267,8 @@ enum Promise {
     Piece,
     /// A piece for certain, from the bosses' own odds.
     Boss,
+    /// A red piece for certain, and never less than rare. Enough luck makes it a sure epic.
+    Pull,
 }
 
 impl Promise {
@@ -1275,6 +1276,7 @@ impl Promise {
         match self {
             Promise::Nothing | Promise::Boss => None,
             Promise::Lid(kind) => Some(kind),
+            Promise::Pull => Some(Insurance::Ephemeral),
             Promise::Piece => Some(Insurance::Standard),
         }
     }
@@ -1317,7 +1319,7 @@ fn roll_loot(
     // A promised piece is not rolled for — the lid already said it is in there. The
     // `rng.unit()` is still drawn so the stream past here is identical either way.
     let wanted = rng.unit() < (gear_drop_chance_at(balance, distance) * loot_mult.max(0.0)).min(1.0);
-    let gear = if wanted || matches!(promised, Promise::Piece | Promise::Boss | Promise::Lid(Insurance::Insured | Insurance::Ephemeral)) {
+    let gear = if wanted || matches!(promised, Promise::Piece | Promise::Boss | Promise::Pull | Promise::Lid(Insurance::Insured | Insurance::Ephemeral)) {
         let least = if promised == Promise::Boss { l.boss_gear_min_tier } else { 0 };
         let tier = (sc.tier(distance) as i32).max(least);
         let a_cfg = &balance.affix;
@@ -1385,6 +1387,12 @@ fn roll_loot(
             let up = (f64::from(sc.mlevel(distance)) / f64::from(gr.boss_best_level.max(1))).clamp(0.0, 1.0);
             let at = |[low, high]: [f64; 2]| low + (high - low) * up;
             (w_epic, w_leg) = (at(gr.boss_epic_chance), at(gr.boss_legendary_chance));
+            w_rare = 1.0 - w_epic - w_leg;
+        }
+        if promised == Promise::Pull {
+            let sure = (gr.epic_weight + gr.legendary_weight) * boost * depth_shift;
+            let k = boost * depth_shift / sure.max(1.0);
+            (w_epic, w_leg) = (gr.epic_weight * k, gr.legendary_weight * k);
             w_rare = 1.0 - w_epic - w_leg;
         }
         let u = rng.unit();
@@ -14409,11 +14417,14 @@ mod tests {
     fn a_draw_from_the_red_trader_is_red_and_for_the_party_and_never_the_same_for_long() {
         let b = Balance::load_default().unwrap();
         for distance in [12, 125, 1200] {
-            let all: Vec<_> = (0..400).map(|s| traders_draw(&b, distance, s, &["hunter"]).expect("a piece")).collect();
+            let all: Vec<_> = (0..400).map(|s| traders_pull(&b, distance, s, 1.0, &["hunter"]).expect("a piece")).collect();
             assert!(all.iter().all(|g| g.insurance == Insurance::Ephemeral && g.class_key == "hunter"), "d{distance}");
             let of = |f: fn(&GearDrop) -> String| all.iter().map(f).collect::<std::collections::HashSet<_>>().len();
             assert!(of(|g| g.name.clone()) > 20, "d{distance}: the same few pieces every time");
             assert!(of(|g| g.rarity.clone()) >= 3, "d{distance}: nothing to hope for");
+            let good = |luck| (0..400).filter_map(|s| traders_pull(&b, distance, s, luck, &["hunter"])).filter(|g| g.rarity != "rare").count();
+            assert!((good(1.0) * 2..400).contains(&good(3.0)), "d{distance}: luck does nothing");
+            assert_eq!(good(10.0), 400, "d{distance}: a long dry run never ends");
         }
     }
 

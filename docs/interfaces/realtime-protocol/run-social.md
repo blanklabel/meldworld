@@ -223,8 +223,9 @@ What one of the people on a delve's shop floor has, and what the player carries 
 | rows | array | Yes | No | — | See below. |
 | chits | integer (i64) | Yes | No | — | Chits carried this dive, after any purchase. |
 | trophies | integer (i32) | No | No | 0 | Eyes of elites carried, of every kind. |
+| luck | integer (i32) | No | No | 0 | At the red trader's: how much likelier an epic or better is than on a first pull, in percent more. |
 
-A row is `{item_kind, price, trophies, verb, name, icon, about, blocked, pays, count, gear}`. `item_kind` is what to ask for it by. `price` is in chits; `trophies` is the price at the red trader's, whose chit prices are 0. `name`, `icon` and `about` are empty where `item_kind` is an item, which has its own. `blocked` is why it cannot be had now, or empty. `pays` is what a bounty is worth, or what the shopkeeper gives for the thing. `count` is how many of a material that is for. The first row after a draw at the red trader's is the piece drawn (`drawn:<gear id>`), only to be looked at. `gear` is a `LootGear`, on a row that is one piece, which leaves the stock once bought.
+A row is `{item_kind, price, trophies, verb, name, icon, about, blocked, pays, count, gear}`. `item_kind` is what to ask for it by. `price` is in chits; `trophies` is the price at the red trader's, whose chit prices are 0. `name`, `icon` and `about` are empty where `item_kind` is an item, which has its own. `blocked` is why it cannot be had now, or empty. `pays` is what a bounty is worth, or what the shopkeeper gives for the thing. `count` is how many of a material that is for. At the red trader's, `pull` and `pull_handful` are followed by the pieces pulled at that counter this dive (`pulled:<gear id>`, the newest first), only to be looked at. `gear` is a `LootGear`, on a row that is one piece, which leaves the stock once bought.
 
 **Example**
 

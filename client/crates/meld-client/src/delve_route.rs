@@ -88,8 +88,10 @@ impl Route {
                 .map(|(x, y)| (x as i32, y as i32)),
         );
         self.stood.insert(at);
-        // A drawn stair is named for the floor it leads down from.
+        // A drawn stair is named for the floor it leads down from. An authored one (S6) is only
+        // sent if it goes down.
         let way_down = format!("dstair-{floor}-stair-{floor}");
+        let authored = format!("dstair-{floor}-S");
         let (mut stairs, mut packs) = (HashSet::new(), Vec::new());
         let follow = crate::flags::follow_flag();
         let mut stray = None;
@@ -118,10 +120,10 @@ impl Route {
                     red.insert(cell);
                 }
                 // A way out ends the run, so it is walked round like a wall.
-                EntityKind::Obstacle | EntityKind::Portal => {
+                EntityKind::Obstacle | EntityKind::Portal | EntityKind::Vendor => {
                     self.walls.insert(cell);
                 }
-                EntityKind::Stair if *id == way_down && !follow => {
+                EntityKind::Stair if (*id == way_down || id.starts_with(&authored)) && !follow => {
                     stairs.insert(cell);
                 }
                 EntityKind::Stair => {

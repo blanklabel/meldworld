@@ -1899,6 +1899,8 @@ pub(crate) struct CounterRow {
     pub(crate) faces: Vec<Art>,
     /// The state it is in, in a word: `on`, `3/8`, `floor 4`.
     pub(crate) tag: String,
+    /// The color its name is in, where that says something.
+    pub(crate) ink: Option<Color>,
     pub(crate) count: i32,
     pub(crate) enabled: bool,
     pub(crate) current: bool,

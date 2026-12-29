@@ -1802,7 +1802,7 @@ pub mod run {
 
     /// S2C — what a delve shop's vendor sells and at what price, and the chits the party
     /// carries (DG-33). Prices already include the depth the shop stands at.
-    #[derive(Debug, Clone, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
     pub struct ShopStock {
         pub entity_id: Id,
         /// Whose counter it is, as `keepers::Keeper` puts it.
@@ -1810,9 +1810,13 @@ pub mod run {
         pub keeper: String,
         pub rows: Vec<ShopRow>,
         pub chits: i64,
-        /// Elite trophies carried, which the red trader takes and nobody else does.
+        /// Eyes of elites carried, which the red trader takes and nobody else does.
         #[serde(default)]
         pub trophies: i32,
+        /// At the red trader's: how much likelier an epic or better is than on a first pull,
+        /// in percent more.
+        #[serde(default)]
+        pub luck: i32,
     }
     impl Message for ShopStock {
         const TYPE: &'static str = "run.shop_stock";
