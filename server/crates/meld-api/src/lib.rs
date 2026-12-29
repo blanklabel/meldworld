@@ -983,7 +983,14 @@ fn delve_directions(def: &meld_proto::hunts::HuntDef) -> String {
             .iter()
             .filter(|(named, _)| named.key == delve)
             .map(|(named, d)| {
-                if let Some(inn) = d.exits.iter().map(|e| e.floor).find(|f| !d.drawn && d.grids[*f].shop) {
+                if d.drawn && !d.door_leads_home() {
+                    let last = d.depth_of(d.finishing_floor());
+                    return format!(
+                        "The ways home from {} are at its shops, between different floors every run and always under depth {last}",
+                        named.name
+                    );
+                }
+                if let Some(inn) = d.exits.iter().map(|e| e.floor).find(|f| d.grids[*f].shop) {
                     return format!("The way home from {} is at its inn, under depth {}", named.name, d.depth_of(inn));
                 }
                 let ways = depths_where(d, |f| d.exits.iter().any(|e| e.floor == f));
