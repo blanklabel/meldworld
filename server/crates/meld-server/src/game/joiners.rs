@@ -698,7 +698,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_shifter_stops_the_party_short_of_a_trap_and_makes_it_safe() {
-        let (mut g, mut rx, key) = alone_in_the_garden(4, 20).await;
+        let (mut g, mut rx, key) = alone_in_the_garden(5, 20).await;
         g.sessions.get_mut("p0").unwrap().unlocks.as_mut().unwrap().push("party_slot_2".into());
         let w = g.world_of_mut("p0").unwrap();
         w.seats.get_mut("p0").unwrap().open.retain(|s| *s != "party_slot_2");
@@ -706,9 +706,9 @@ mod tests {
         assert_eq!(meet(&mut g), 0, "no trap near the stair");
         let w = g.world_of_mut("p0").unwrap();
         let d = &w.dungeons[&key];
-        let armed = |p: &&meld_dungeon_content::Placement| p.floor == 4 && d.trap_state(&p.id) == Some(meld_dungeon_run::TrapState::Armed);
+        let armed = |p: &&meld_dungeon_content::Placement| p.floor == 5 && d.trap_state(&p.id) == Some(meld_dungeon_run::TrapState::Armed);
         let trap = d.def().placements.iter().find(armed).expect("a trap").clone();
-        stand(w, key, 4, Position::new(trap.x as f64 + 2.5, trap.y as f64 + 0.5));
+        stand(w, key, 5, Position::new(trap.x as f64 + 2.5, trap.y as f64 + 0.5));
         assert_eq!(meet(&mut g), 1);
         let w = g.world_of("p0").unwrap();
         assert_eq!(w.party_classes["p0"][2..], [CharacterClass::Shifter]);
@@ -722,22 +722,22 @@ mod tests {
 
     #[tokio::test]
     async fn a_hunter_is_already_fighting_the_elite_and_joins_whoever_helps() {
-        let (mut g, _rx, key) = alone_in_the_garden(3, 10).await;
+        let (mut g, _rx, key) = alone_in_the_garden(4, 10).await;
         assert_eq!(meet(&mut g), 0);
         let w = g.world_of_mut("p0").unwrap();
-        let elite = w.dungeons[&key].elite_pack(3).expect("an elite").clone();
+        let elite = w.dungeons[&key].elite_pack(4).expect("an elite").clone();
         let (left, at) = (w.balance.worldgen.delve_meet_elite_left, w.dungeons[&key].pack(&elite).unwrap().pos);
         assert_eq!(w.dungeons[&key].pack_left(&elite), left, "worn down");
         assert!(w.dungeons[&key].pinned(&elite, w.tick_count + 1), "and kept busy where it is");
-        let beside = w.fighting_the_elite("p0", key, 3).expect("somebody").at;
+        let beside = w.fighting_the_elite("p0", key, 4).expect("somebody").at;
         assert!(beside.distance_to(&at) < 2.0);
-        stand(w, key, 3, beside);
-        let seen = |w: &WorldActor| w.dungeon_view("p0", key, 3, 0).entities.into_iter().find(|e| e.entity_id == BRAWLER);
+        stand(w, key, 4, beside);
+        let seen = |w: &WorldActor| w.dungeon_view("p0", key, 4, 0).entities.into_iter().find(|e| e.entity_id == BRAWLER);
         assert_eq!(seen(w).and_then(|e| e.player_class).as_deref(), Some("hunter"));
-        let held = w.dungeon_view("p0", key, 3, 0).entities.iter().any(|e| e.avatar_state.as_deref().is_some_and(|s| s.contains(":held")));
+        let held = w.dungeon_view("p0", key, 4, 0).entities.iter().any(|e| e.avatar_state.as_deref().is_some_and(|s| s.contains(":held")));
         assert!(!held, "nobody's telekinesis is holding it");
 
-        fight(&mut g, key, 3, &elite, false);
+        fight(&mut g, key, 4, &elite, false);
         assert_eq!(meet(&mut g), 1);
         let w = g.world_of("p0").unwrap();
         assert_eq!(w.party_classes["p0"][1..], [CharacterClass::Hunter]);
@@ -747,7 +747,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_meeting_that_never_came_about_is_made_up_for_at_the_gate() {
-        let (mut g, _rx, key) = alone_in_the_garden(4, 20).await;
+        let (mut g, _rx, key) = alone_in_the_garden(5, 20).await;
         assert_eq!(meet(&mut g), 0);
         g.world_of_mut("p0").unwrap().dungeons.get_mut(&key).unwrap().set_party_level("p0", 30);
         assert_eq!(meet(&mut g), 1);
@@ -757,12 +757,12 @@ mod tests {
 
     #[tokio::test]
     async fn an_account_with_every_place_open_meets_nobody() {
-        let (mut g, _rx, key) = alone_in_the_garden(3, 10).await;
+        let (mut g, _rx, key) = alone_in_the_garden(4, 10).await;
         let w = g.world_of_mut("p0").unwrap();
         let owned: Vec<String> = JOINERS.iter().map(|j| j.slot.to_string()).collect();
         w.seats.insert("p0".into(), Seats::of(Some(&owned), &[], None));
         w.dungeons.get_mut(&key).unwrap().set_party_level("p0", 20);
-        assert!(w.fighting_the_elite("p0", key, 3).is_none(), "a hero alone by choice stays alone");
+        assert!(w.fighting_the_elite("p0", key, 4).is_none(), "a hero alone by choice stays alone");
         assert_eq!(meet(&mut g), 0);
     }
 

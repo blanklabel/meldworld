@@ -890,6 +890,18 @@ impl DungeonDef {
             .any(|id| matches!(self.objects.get(id), Some(ObjectKind::Boss { unbeatable: true, .. })))
     }
 
+    /// Whether the door the party came in by leads home. Not where every way home is at an inn
+    /// (DG-130).
+    pub fn door_leads_home(&self) -> bool {
+        !self.delve || self.exits.iter().any(|e| !self.grids[e.floor].shop)
+    }
+
+    /// Every way home from `floor`.
+    pub fn ways_home(&self, floor: usize) -> impl Iterator<Item = &Placement> + '_ {
+        let door = self.entrances.iter().filter(|_| self.door_leads_home());
+        self.exits.iter().chain(door).filter(move |p| p.floor == floor)
+    }
+
     /// The deepest floor with a way out on it, which is the one that finishes the dungeon.
     /// Floors joined on below are past the end.
     pub fn finishing_floor(&self) -> usize {

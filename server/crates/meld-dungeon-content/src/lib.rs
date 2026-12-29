@@ -91,7 +91,7 @@ mod tests {
             }
         }
         let d = by_name(meld_proto::delves::FIRST).unwrap();
-        let climb = &d.grids[..d.grids.len() - 1];
+        let climb: Vec<_> = d.grids[..d.grids.len() - 1].iter().filter(|g| !g.shop).collect();
         for (i, g) in climb.iter().enumerate() {
             assert!(g.supplies.iter().any(|k| k == "bloom_salve"), "floor {} heals nobody", i + 1);
             for def in g.supplies.iter().filter_map(|k| consumable(k)) {
@@ -101,7 +101,7 @@ mod tests {
         let raises = |g: &meld_dungeon::Grid| {
             g.supplies.iter().filter_map(|k| consumable(k)).any(|c| c.effect == ConsumableEffect::Revive)
         };
-        assert!(climb.iter().any(raises), "nothing down there raises the fallen");
+        assert!(climb.iter().any(|g| raises(g)), "nothing down there raises the fallen");
     }
 
     #[test]
@@ -514,10 +514,6 @@ mod first_delve_tests {
             .unwrap_or(0)
     }
 
-    fn has_exit(d: &DungeonDef, floor: usize) -> bool {
-        d.exits.iter().any(|p| p.floor == floor)
-    }
-
     /// The two registries agree: every delve the client can offer is content the server
     /// can load, and every delve in content is one the town knows how to name.
     #[test]
@@ -541,9 +537,9 @@ mod first_delve_tests {
     #[test]
     fn its_floors_climb_gently_from_level_one() {
         let d = garden();
-        assert_eq!(d.grids.len(), 6);
-        let levels: Vec<[u32; 2]> = d
-            .grids
+        let floors: Vec<_> = d.grids.iter().filter(|g| !g.shop).collect();
+        assert_eq!(floors.len(), 6);
+        let levels: Vec<[u32; 2]> = floors
             .iter()
             .map(|g| g.levels.expect("levelled"))
             .collect();
@@ -565,7 +561,7 @@ mod first_delve_tests {
 
     /// Floor 2's boss is the first boss a new player meets, sized for one hero.
     #[test]
-    fn the_first_boss_is_a_small_one_with_a_way_home_behind_it() {
+    fn the_first_boss_is_a_small_one() {
         let d = garden();
         let bosses = bosses_on(d, 1);
         assert_eq!(bosses.len(), 1);
@@ -577,7 +573,6 @@ mod first_delve_tests {
             d.floor_goals(1).beat_boss,
             "and it stands between you and the way on"
         );
-        assert!(has_exit(d, 1), "so a party can bank the boss and go home");
     }
 
     #[test]
@@ -593,11 +588,23 @@ mod first_delve_tests {
             .map(|p| p.floor)
             .collect();
         assert_eq!(on, [1]);
-        for (floor, slot) in [(3, "party_slot_3"), (4, "party_slot_4")] {
+        for (floor, slot) in [(4, "party_slot_3"), (5, "party_slot_4")] {
             let opens = unlocks::unlock(slot).unwrap().trigger;
             let Trigger::HeroesAtLevel { heroes: 1, level } = opens else { panic!("{opens:?}") };
             assert_eq!(d.floor_goals(floor).reach_level, Some(level as u32), "{slot}");
         }
+    }
+
+    /// DG-130, owner's rule: the inn is the one chance to go home.
+    #[test]
+    fn the_only_way_home_is_at_the_inn_under_the_healer_boss() {
+        let d = garden();
+        let inns: Vec<usize> = (0..d.grids.len()).filter(|f| d.grids[*f].shop).collect();
+        assert_eq!(inns, [3]);
+        assert_eq!(d.depth_of(3), 3, "it is no floor of its own");
+        assert!((0..d.grids.len()).all(|f| (d.ways_home(f).count() > 0) == (f == 3)), "the door on floor 1 included");
+        let deep = by_name(delves::DEEP).unwrap();
+        assert!(deep.door_leads_home());
     }
 
     /// DG-126: three meetings, one for each place beside the first hero, all before the last
@@ -607,20 +614,19 @@ mod first_delve_tests {
         let d = garden();
         let meets: Vec<_> = d.grids.iter().map(|g| g.meet).collect();
         let (fight, trap, elite) = (Some(Meeting::Fight), Some(Meeting::Trap), Some(Meeting::Elite));
-        assert_eq!(meets, [None, None, fight, elite, trap, None]);
+        assert_eq!(meets, [None, None, fight, None, elite, trap, None]);
         assert_eq!(bosses_on(d, 2).len(), 1);
-        assert!(d.grids[4].traps.is_some_and(|n| n > 0));
-        for floor in 2..5 {
+        assert!(d.grids[5].traps.is_some_and(|n| n > 0));
+        for floor in [2, 4, 5] {
             assert!(d.floor_goals(floor).gates(), "a meeting missed on floor {floor} is made up for at its gate");
         }
     }
 
     #[test]
-    fn the_last_floor_ends_on_a_boss_with_a_way_home() {
+    fn the_third_floor_ends_on_a_boss_a_lone_hero_may_fall_to() {
         let d = garden();
         assert_eq!(bosses_on(d, 2).len(), 1);
         assert!(d.floor_goals(2).beat_boss);
-        assert!(has_exit(d, 2));
         let resonant = unlocks::unlock("class_resonant").unwrap();
         assert!(matches!(resonant.trigger, Trigger::PartyWipe { heroes: 1 }));
         assert_eq!(resonant.requires, None, "a lone hero can earn it");
@@ -629,10 +635,10 @@ mod first_delve_tests {
     #[test]
     fn the_garden_ends_at_level_thirty_on_a_fight_nobody_can_win() {
         let d = garden();
-        assert_eq!(d.floor_goals(4).reach_level, Some(30));
-        assert_eq!((0..6).filter(|&f| d.last_stand(f as usize)).collect::<Vec<u32>>(), [delves::LAST_STAND_FLOOR - 1]);
-        assert!((3..6).all(|f| !has_exit(d, f)), "past floor 3 the only way is down");
-        assert_eq!(d.finishing_floor(), 2, "beating the healer boss is still what finishes it");
+        assert_eq!(d.floor_goals(5).reach_level, Some(30));
+        let last: Vec<usize> = (0..d.grids.len()).filter(|&f| d.last_stand(f)).map(|f| d.depth_of(f)).collect();
+        assert_eq!(last, [delves::LAST_STAND_FLOOR as usize]);
+        assert_eq!(d.depth_of(d.finishing_floor()), 3, "beating the healer boss is still what finishes it");
         assert!(delves().filter(|d| d.name != "sunken_garden").all(|d| d.finishing_floor() == d.grids.len() - 1));
         // The client says what a boss's wound is by the floor it is on.
         let wasting = d.placements.iter().find(|p| {

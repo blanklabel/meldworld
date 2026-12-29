@@ -1613,7 +1613,14 @@ fn stair_ask(def: &meld_dungeon_content::DungeonDef, next: usize) -> ww::StairAs
         .placements
         .iter()
         .any(|p| p.floor == next && matches!(def.objects.get(&p.id), Some(ObjectKind::Boss { .. })));
-    ww::StairAsk { number: place_on_wire(def, next).0, levels: (low, high), boss, last_stand: def.last_stand(next) }
+    let home = |floors: std::ops::Range<usize>| def.exits.iter().any(|e| floors.contains(&e.floor));
+    ww::StairAsk {
+        number: place_on_wire(def, next).0,
+        levels: (low, high),
+        boss,
+        last_stand: def.last_stand(next),
+        last_way_home: next > 0 && home(next - 1..next) && !home(next..def.grids.len()),
+    }
 }
 
 /// What kind of place `grid` is built as. The levels of one floor are all of a kind.
@@ -6458,10 +6465,7 @@ impl WorldActor {
                 // Portal — was invisible, and a player who lost the thread had no
                 // marked way back to it.
                 for (n, e) in def
-                    .exits
-                    .iter()
-                    .chain(def.entrances.iter())
-                                        .filter(|e| e.floor == floor)
+                    .ways_home(floor)
                     .enumerate()
                     .filter(|(_, e)| known(e.x, e.y))
                 {
@@ -21870,7 +21874,7 @@ mod delve_tests {
 
     #[test]
     fn a_party_below_a_level_gate_is_never_paid_less_than_half() {
-        let shares = |level| meet_again(3, level, 4).iter().map(|m| m.1).collect::<Vec<_>>();
+        let shares = |level| meet_again(4, level, 4).iter().map(|m| m.1).collect::<Vec<_>>();
         assert_eq!(shares(19), [1.0, 0.5, 0.5, 0.5]);
         assert_eq!(shares(20), [1.0, 0.5, 0.25, 0.125]);
     }
@@ -24836,7 +24840,12 @@ mod delve_tests {
                 }
                 HuntGoal::ExtractCleared { delve, depth } => {
                     let (mut w, key) = descend_into(delve);
-                    let floor = beat_depth(&mut w, key, depth as usize);
+                    let mut floor = beat_depth(&mut w, key, depth as usize);
+                    if w.dungeons[&key].def().ways_home(floor).next().is_none() {
+                        let stair = stair_down(&w, key, floor);
+                        step_onto(&mut w, "p1", key, floor, stair);
+                        floor += 1;
+                    }
                     let exit = exit_of(&w, key, floor);
                     step_onto(&mut w, "p1", key, floor, exit);
                     let mut banked = w.harvest_extractions(now_ms());
@@ -25049,7 +25058,7 @@ grid = """
         let out = walk(&mut w, key, stair);
         assert_eq!((asked(&out), w.dungeon_of("p1").unwrap().1), (1, 0), "asked, and still up here");
         let ask: ww::StairAsk = serde_json::from_str(out[0].payload.get()).unwrap();
-        assert_eq!(ask, ww::StairAsk { number: 2, levels: (2, 5), boss: true, last_stand: false });
+        assert_eq!(ask, ww::StairAsk { number: 2, levels: (2, 5), boss: true, last_stand: false, last_way_home: false });
         assert_eq!(asked(&walk(&mut w, key, stair)), 0, "once for each time it is stepped on");
         walk(&mut w, key, (stair.0 - 1, stair.1));
         assert!(w.take_asked_stair("p1").is_empty(), "walking off was a no");
@@ -25290,7 +25299,7 @@ grid = """
         assert!(at_the_last_stand(&mut w).is_empty());
         w.battles.clear();
 
-        w.drop_to_floor(&p1, "5:boss");
+        w.drop_to_floor(&p1, "d6:boss");
         w.battle_immune_until.clear();
         w.step_delve_packs(1, 0.1);
         assert_eq!(at_the_last_stand(&mut w), ["p1"]);
@@ -25305,7 +25314,7 @@ grid = """
     #[test]
     fn the_garden_s_last_fight_cannot_be_won_left_or_robbed() {
         let (mut w, key) = descend_into("sunken_garden");
-        let floor = 5;
+        let floor = 6;
         w.drop_to_floor(&["p1".to_string()], &format!("{floor}"));
         let up = w.dungeons[&key]
             .def()
@@ -25352,7 +25361,7 @@ grid = """
     /// Tansy tells the player so (`delve_coach::I_PULLED_YOU_OUT`).
     #[test]
     fn falling_wears_gear_down_everywhere_but_at_the_last_stand() {
-        for (floor, wears) in [(1, true), (5, false)] {
+        for (floor, wears) in [("d2", true), ("d6", false)] {
             let (mut w, _) = descend_into("sunken_garden");
             let (tx, mut writes) = mpsc::unbounded_channel();
             w.db_writes = tx;

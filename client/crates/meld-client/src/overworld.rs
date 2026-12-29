@@ -1082,7 +1082,7 @@ impl Interact {
                 format!("Use the {bench} ({jobs} left)")
             }
             Interact::DisarmTrap { kind, .. } => format!("Disarm the {kind} trap"),
-            Interact::Shop { .. } => "Trade with the vendor".into(),
+            Interact::Shop { .. } => "Trade with the innkeeper".into(),
             Interact::LeaveSomething { .. } => "Leave something".into(),
             Interact::MendStructure { name, hp_pct, .. } => {
                 let what = meld_proto::structures::structure(name)

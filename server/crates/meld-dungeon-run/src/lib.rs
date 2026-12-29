@@ -923,6 +923,7 @@ impl DungeonInstance {
 
     fn finish_floor(&mut self, player: &str, floor: usize) -> bool {
         self.def.last_level(floor) == floor
+            && !self.def.grids[floor].shop
             && self.def.hidden_floor() != Some(floor)
             && self.way_on_open(player, floor)
             && self.cleared.insert((player.to_string(), floor))
@@ -1350,8 +1351,7 @@ impl DungeonInstance {
     /// Is the player standing on an end-exit cell (→ back to the overworld entry)?
     pub fn at_exit(&self, floor: usize, pos: Position) -> bool {
         let Some((x, y)) = cell_of(pos) else { return false };
-        self.def.exits.iter().any(|e| e.floor == floor && e.x == x && e.y == y)
-            || self.def.entrances.iter().any(|e| e.floor == floor && e.x == x && e.y == y)
+        self.def.ways_home(floor).any(|e| (e.x, e.y) == (x, y))
     }
 
     /// Whether `player_id` is standing on a way out right now — an authored exit, or
@@ -2101,8 +2101,7 @@ impl DungeonInstance {
             .placements
             .iter()
             .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Stair | ObjectKind::Teleporter { .. })))
-            .chain(def.exits.iter())
-            .chain(def.entrances.iter())
+            .chain(def.ways_home(floor))
             .filter(|p| p.floor == floor && cell_center(p.x, p.y).distance_to(&from) <= radius)
             .map(|p| (p.x, p.y))
             .collect();
@@ -4157,6 +4156,18 @@ mod delve_tests {
     }
 
     #[test]
+    fn going_home_from_an_inn_finishes_no_floor() {
+        let def = meld_dungeon_content::by_name("sunken_garden").unwrap();
+        let mut d = DungeonInstance::new(1, def, 0, 0);
+        let way = &def.exits[0];
+        d.enter("p1");
+        assert!(d.clears_floor("p1", 2, way.floor));
+        d.set_pos("p1", way.floor, cell_center(way.x, way.y));
+        assert!(d.at_exit_for("p1"));
+        assert_eq!((d.clears_by_exit("p1"), d.deepest_cleared("p1")), (None, 3));
+    }
+
+    #[test]
     fn a_descent_draws_its_traps_and_the_rest_are_only_floor() {
         let def = meld_dungeon_content::by_name("sunken_garden").unwrap();
         let mut picked = HashSet::new();
@@ -4165,7 +4176,7 @@ mod delve_tests {
             assert_eq!(def.traps_on(0).count(), 0, "nothing on the first floor");
             for (floor, grid) in def.grids.iter().enumerate().skip(1) {
                 let (here, gone): (Vec<_>, Vec<_>) = def.traps_on(floor).partition(|p| d.is_present(&p.id));
-                assert_eq!(Some(here.len()), grid.traps, "seed {seed} floor {floor}");
+                assert_eq!((!grid.shop).then_some(here.len()), grid.traps, "seed {seed} floor {floor}");
                 picked.insert(here.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
                 assert!(here.iter().all(|p| d.spring_trap(floor, cell_center(p.x, p.y)).is_some()));
                 for p in gone {
