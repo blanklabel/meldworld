@@ -456,6 +456,24 @@ impl Db {
         .bind(meld_proto::delves::OPEN_BEFORE)
         .execute(pool)
         .await?;
+        // DG-128. Once, for the same reason: a fourth slot earned from here on is filled on the
+        // way to the last stand, and says nothing about reaching it.
+        sqlx::query(
+            r#"
+            WITH first_time AS (
+                INSERT INTO steps_taken (step) VALUES ('dg128_four_slots_had_finished')
+                ON CONFLICT DO NOTHING RETURNING step
+            )
+            INSERT INTO unlocks (player_id, unlock_key)
+            SELECT u.player_id, $1
+            FROM first_time, unlocks u
+            WHERE u.unlock_key = 'party_slot_4'
+            ON CONFLICT DO NOTHING
+            "#,
+        )
+        .bind(meld_proto::delves::OPEN_BEFORE)
+        .execute(pool)
+        .await?;
         // The Vanguard Board (roadmap P1-1, behaviors/endgame-seasons.md): the
         // per-season deepest-distance leaderboard. One row per (season, player):
         // that player's deepest run in the season. `achieved_at` is the tie-break.

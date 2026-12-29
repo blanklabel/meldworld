@@ -2,7 +2,7 @@
 //!
 //! Plays that boss with the real engine, many times over, as the delve builds it: a lone
 //! Explorer must usually lose to it and an Explorer with a Resonant must usually win, at the
-//! level floor 3's gate lets a party through at.
+//! levels a new player gets to it at.
 //!
 //! The table: `cargo test -p meld-run --test healer_check -- --ignored --nocapture`.
 
@@ -11,7 +11,7 @@ use meld_proto::enums::{BattleActionKind, BattleOutcome, CharacterClass};
 use meld_run::{build_battle, GearBonus, InstanceRun, PartyMember};
 use CharacterClass::{Explorer, Hunter, Resonant};
 
-const BOSS_LEVEL: i32 = 14;
+const BOSS_LEVEL: i32 = 9;
 /// Enough fights that one lucky crit cannot move the answer.
 const FIGHTS: u64 = 60;
 
@@ -161,7 +161,7 @@ fn played(b: &Balance, classes: &[CharacterClass], level: i32, salves: u32, play
 fn the_last_garden_boss_is_beaten_with_a_healer_and_not_alone() {
     let b = Balance::load_default().unwrap();
     let boss = authored();
-    for level in [10, 12] {
+    for level in [6, 8] {
         let (alone, ..) = played(&b, &[Explorer], level, 3, Play::Attentive, boss);
         assert!(alone * 5 < FIGHTS, "a lone level-{level} Explorer won {alone} of {FIGHTS}");
         for play in [Play::Attentive, Play::Careless, Play::Auto] {
@@ -179,7 +179,7 @@ fn the_last_garden_boss_is_beaten_with_a_healer_and_not_alone() {
         assert!(untended * 5 < many, "two heroes and no healer won {untended} of {many}");
     }
     let (unbitten, ..) =
-        played(&b, &[Explorer], 12, 3, Play::Attentive, Boss { wasting: false, ..boss });
+        played(&b, &[Explorer], 8, 3, Play::Attentive, Boss { wasting: false, ..boss });
     assert!(unbitten * 2 > FIGHTS, "without the wound a lone hero won only {unbitten} of {FIGHTS}");
 }
 
@@ -200,7 +200,7 @@ fn table() {
             for play in [Play::Attentive, Play::Careless, Play::Auto] {
                 println!("wasting {wasting:?} hp {hp_percent}% {play:?}");
                 for (name, classes) in parties {
-                    let cells: Vec<String> = [(10, 0), (12, 0), (12, 3)]
+                    let cells: Vec<String> = [(6, 0), (8, 0), (8, 3)]
                         .iter()
                         .map(|(level, salves)| {
                             let (wins, left, turns) = played(&b, classes, *level, *salves, play, boss);

@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn it_names_both_delves_and_what_opens_the_second() {
         let all = lines().join(" ");
-        for said in ["The Sunken Garden", "The Underfold", "floor 7"] {
+        for said in ["The Sunken Garden", "The Underfold", "floor 6"] {
             assert!(all.contains(said), "{all}");
         }
     }

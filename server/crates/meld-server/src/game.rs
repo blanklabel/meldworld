@@ -21866,9 +21866,9 @@ mod delve_tests {
 
     #[test]
     fn a_party_below_a_level_gate_is_never_paid_less_than_half() {
-        let shares = |level| meet_again(2, level, 4).iter().map(|m| m.1).collect::<Vec<_>>();
-        assert_eq!(shares(9), [1.0, 0.5, 0.5, 0.5]);
-        assert_eq!(shares(10), [1.0, 0.5, 0.25, 0.125]);
+        let shares = |level| meet_again(3, level, 4).iter().map(|m| m.1).collect::<Vec<_>>();
+        assert_eq!(shares(19), [1.0, 0.5, 0.5, 0.5]);
+        assert_eq!(shares(20), [1.0, 0.5, 0.25, 0.125]);
     }
 
     /// A level gate keeps a floor shut until a hero is at its level, so what the floors down
@@ -25271,21 +25271,22 @@ grid = """
             got
         };
         assert_eq!(beaten(&mut w, 1), ["briarlord"]);
-        assert!(beaten(&mut w, 3).is_empty());
+        assert!(beaten(&mut w, 2).is_empty());
+        assert!(w.dungeons[&key].bosses_beaten(2), "there was one to beat");
     }
 
     #[test]
     fn whoever_joins_the_last_stand_has_reached_it_and_no_other_boss_counts() {
         let (mut w, _) = descend_into("sunken_garden");
         let p1 = ["p1".to_string()];
-        w.drop_to_floor(&p1, "3:boss");
+        w.drop_to_floor(&p1, "2:boss");
         w.battle_immune_until.clear();
         w.step_delve_packs(1, 0.1);
         assert_eq!(w.battles.len(), 1);
         assert!(at_the_last_stand(&mut w).is_empty());
         w.battles.clear();
 
-        w.drop_to_floor(&p1, "6:boss");
+        w.drop_to_floor(&p1, "5:boss");
         w.battle_immune_until.clear();
         w.step_delve_packs(1, 0.1);
         assert_eq!(at_the_last_stand(&mut w), ["p1"]);
@@ -25300,7 +25301,7 @@ grid = """
     #[test]
     fn the_garden_s_last_fight_cannot_be_won_left_or_robbed() {
         let (mut w, key) = descend_into("sunken_garden");
-        let floor = 6;
+        let floor = 5;
         w.drop_to_floor(&["p1".to_string()], &format!("{floor}"));
         let up = w.dungeons[&key]
             .def()
@@ -25340,14 +25341,14 @@ grid = """
             e,
             WorldEffect::Milestone { milestone: meld_proto::unlocks::Milestone::PartyWiped { .. }, .. }
         )));
-        assert!(effects.iter().any(|e| matches!(e, WorldEffect::DelveFloor { posting, .. } if posting.depth == 7)));
+        assert!(effects.iter().any(|e| matches!(e, WorldEffect::DelveFloor { posting, .. } if posting.depth == 6)));
         assert!(w.dungeon_of("p1").is_none());
     }
 
     #[test]
     fn an_ordinary_defeat_in_the_garden_still_costs_the_haul() {
         let (mut w, _) = descend_into("sunken_garden");
-        w.drop_to_floor(&["p1".to_string()], "3:boss");
+        w.drop_to_floor(&["p1".to_string()], "2:boss");
         w.battle_immune_until.clear();
         w.step_delve_packs(1, 0.1);
         let bid = w.battles.first().expect("a fight").battle_id.clone();
