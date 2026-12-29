@@ -204,6 +204,8 @@ A combatant's gauge reached 1.0; if it is a player, their 15 s action window ope
 
 **Example**
 
+Sent again when an order is refused, and after a Psyker's free cast (which does not end its turn). After a free cast a `battle.gauge_update` with the new Focus comes first.
+
 ```json
 {"type": "battle.turn_ready", "seq": 4210, "ts": 1783728114900, "payload": {"battle_id": "0197a600-0001-7abc-9def-0123456789ab", "combatant_id": "0197a600-00aa-7abc-9def-0123456789ab", "timeout_at": 1783728129900}}
 ```

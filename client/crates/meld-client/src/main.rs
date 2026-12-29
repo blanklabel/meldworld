@@ -2180,6 +2180,8 @@ struct BattleData {
     /// Per-hero queued order (action + chosen target); auto-fires the instant that
     /// hero is ready.
     queued: HashMap<String, Order>,
+    /// The heroes whose queued order came from auto-battle and not from the player.
+    by_auto: HashSet<String>,
     /// The hero the command window is giving orders to.
     active: Option<String>,
     /// The skill kind each hero most recently fired. `battle.action_resolved` only
@@ -2264,6 +2266,17 @@ fn order_side(kind: QueuedKind) -> Option<Side> {
 }
 
 impl BattleData {
+    /// The living heroes auto-battle is giving orders to this turn, in party order.
+    fn on_auto(&self) -> impl Iterator<Item = &String> {
+        self.your_ids.iter().filter(|h| self.by_auto.contains(*h) && self.alive(h))
+    }
+
+    fn take_back_auto_orders(&mut self) {
+        for h in std::mem::take(&mut self.by_auto) {
+            self.queued.remove(&h);
+        }
+    }
+
     fn turn_is(&mut self, hero: String) {
         self.acting.remove(&hero);
         self.ready.insert(hero);
@@ -3783,6 +3796,7 @@ mod tests {
         b.combatants[0] = cv("h1", true, 40, 40, &["served"]);
         for h in ["h1", "h2"] {
             b.queued.insert(h.into(), strike("m1"));
+            b.by_auto.insert(h.into());
         }
         mind_manners(&mut b);
         assert_eq!(b.queued["h1"].target.as_deref(), Some("m2"), "one who has struck him strikes somebody else");
@@ -3797,6 +3811,7 @@ mod tests {
         b.combatants[4] = cv("m2", false, 40, 100, &["courses:1:3"]);
         for h in ["h1", "h2"] {
             b.queued.insert(h.into(), strike("m1"));
+            b.by_auto.insert(h.into());
         }
         mind_manners(&mut b);
         assert_eq!(b.queued["h1"].target.as_deref(), Some("m2"), "a guest is sent off first");
@@ -4092,16 +4107,82 @@ mod tests {
         assert_eq!(menu.cursor, 0);
     }
 
-    /// Auto-battle orders a heal a turn early, so who is worst off can change under it.
+    /// TX-1: the order is chosen on the hero's own turn, from what is true by then.
     #[test]
-    fn auto_battle_heals_whoever_is_most_hurt_when_the_turn_comes() {
+    fn auto_battle_orders_nobody_before_their_turn() {
         let mut b = battle();
-        b.queued.insert("h2".into(), Order { kind: QueuedKind::Skill("transfuse"), target: Some("h1".into()) });
-        crate::battle::answer_fades(&mut b, |_| Vec::new());
-        assert_eq!(told(&b, "h2").1.as_deref(), Some("h2"));
-        b.combatants[2].hp = 3;
-        crate::battle::answer_fades(&mut b, |_| Vec::new());
-        assert_eq!(told(&b, "h2").1.as_deref(), Some("ally"));
+        let auto = |b: &mut BattleData| crate::battle::give_auto_orders(b, None, |_| Vec::new());
+        auto(&mut b);
+        assert!(b.queued.is_empty(), "nobody's gauge is full");
+        b.turn_is("h2".into());
+        b.acting.insert("h1".into());
+        b.ready.insert("h1".into());
+        auto(&mut b);
+        assert_eq!(told(&b, "h2").1.as_deref(), Some("h2"), "the most hurt is healed");
+        assert!(!b.queued.contains_key("h1"), "an order for h1 is already on its way");
+    }
+
+    #[test]
+    fn an_explorer_on_auto_marks_a_creature_once() {
+        let mut b = battle();
+        let auto = |b: &mut BattleData| crate::battle::give_auto_orders(b, None, |_| Vec::new());
+        b.turn_is("h1".into());
+        auto(&mut b);
+        let (kind, target) = told(&b, "h1");
+        assert!(matches!(kind, QueuedKind::Skill(_)), "the first turn blazes");
+        b.queued.clear();
+        b.ready.clear();
+        b.acting.insert("h1".into());
+        auto(&mut b);
+        assert!(b.queued.is_empty(), "the next order was chosen before the mark came back");
+        b.combatants.iter_mut().find(|c| Some(&c.id) == target.as_ref()).unwrap().statuses.push("marked".into());
+        b.turn_is("h1".into());
+        auto(&mut b);
+        assert_eq!(told(&b, "h1").0, QueuedKind::Attack);
+    }
+
+    #[test]
+    fn a_frightened_hero_on_auto_guards_unless_it_can_help_a_friend() {
+        let auto = |b: &mut BattleData| crate::battle::give_auto_orders(b, None, |_| Vec::new());
+        for class in meld_proto::skills::all_classes() {
+            for level in [1, 50, 255] {
+                let mut b = battle();
+                for c in &mut b.combatants {
+                    c.hp = c.max_hp;
+                }
+                b.combatants[0].statuses = vec![format!("class:{class}"), "adrenaline:100".into(), "focus_slots:4".into(), "dread".into()];
+                b.combatants[0].level = level;
+                b.turn_is("h1".into());
+                auto(&mut b);
+                let at_a_foe = match told(&b, "h1").0 {
+                    QueuedKind::Attack | QueuedKind::Hold => true,
+                    QueuedKind::Skill(k) | QueuedKind::Focus(_, k) => {
+                        use meld_proto::skills::{target_of, Target};
+                        matches!(target_of(k), Target::Enemy | Target::AllEnemies)
+                    }
+                    _ => false,
+                };
+                assert!(!at_a_foe, "{class} at {level} was sent at what frightens it");
+            }
+        }
+        let mut b = battle();
+        b.combatants[1].statuses.push("dread".into());
+        b.turn_is("h2".into());
+        auto(&mut b);
+        assert_eq!(told(&b, "h2").0, QueuedKind::Skill("transfuse"));
+    }
+
+    #[test]
+    fn switching_auto_off_takes_back_its_orders_and_leaves_the_players() {
+        let mut b = battle();
+        b.queued.insert("h1".into(), Order { kind: QueuedKind::Defend, target: None });
+        b.turn_is("h1".into());
+        b.turn_is("h2".into());
+        crate::battle::give_auto_orders(&mut b, None, |_| Vec::new());
+        assert_eq!(told(&b, "h1").0, QueuedKind::Defend, "auto wrote over the player's own order");
+        assert!(b.queued.contains_key("h2"));
+        b.take_back_auto_orders();
+        assert_eq!(b.queued.keys().collect::<Vec<_>>(), ["h1"]);
     }
 
     #[test]
@@ -4124,8 +4205,10 @@ mod tests {
     fn auto_battle_drops_what_it_was_doing_to_save_a_fading_ally() {
         let attack = || Order { kind: QueuedKind::Attack, target: Some("m1".into()) };
         let mut b = battle();
-        b.queued.insert("h1".into(), attack());
-        b.queued.insert("h2".into(), attack());
+        for h in ["h1", "h2"] {
+            b.queued.insert(h.into(), attack());
+            b.by_auto.insert(h.into());
+        }
         crate::battle::answer_fades(&mut b, |_| Vec::new());
         assert_eq!(told(&b, "h2").0, QueuedKind::Attack, "nobody is fading");
         b.combatants[0].statuses.push("fading:4000".into());
@@ -4141,21 +4224,13 @@ mod tests {
         let mut b = battle();
         b.combatants[0] = cv("h1", true, 40, 40, &["class:phoenix_guard"]);
         b.combatants[1] = cv("h2", true, 12, 40, &["class:shifter", "fading:4000"]);
+        b.by_auto.insert("h1".into());
         crate::battle::answer_fades(&mut b, |_| Vec::new());
         assert!(b.queued.is_empty());
         crate::battle::answer_fades(&mut b, |slot| {
             if slot == 0 { vec![("bloom_salve".into(), 1)] } else { Vec::new() }
         });
         assert_eq!(told(&b, "h1"), (QueuedKind::Item("bloom_salve"), Some("h2".into())));
-    }
-
-    #[test]
-    fn auto_battle_stops_hitting_a_creature_that_is_fading_while_another_stands() {
-        let mut b = battle();
-        b.queued.insert("h1".into(), Order { kind: QueuedKind::Attack, target: Some("m1".into()) });
-        b.combatants[3].statuses.push("fading:4000".into());
-        crate::battle::answer_fades(&mut b, |_| Vec::new());
-        assert_eq!(told(&b, "h1").1.as_deref(), Some("m2"));
     }
 
     #[test]
