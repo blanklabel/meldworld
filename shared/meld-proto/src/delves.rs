@@ -49,19 +49,16 @@ pub const BESIDE: Delve = Delve {
 pub const BELOW_FROM: u32 = 11;
 
 /// The floor of the first delve, from 1, whose boss opens a wound only another hero closes.
-pub const FIRST_WASTING_FLOOR: u32 = 4;
+pub const FIRST_WASTING_FLOOR: u32 = 3;
 
 /// The floor of the first delve, from 1, whose fight nobody can win.
-pub const LAST_STAND_FLOOR: u32 = 7;
+pub const LAST_STAND_FLOOR: u32 = 6;
 
 /// What opens the deep delve.
 pub const FIRST_DELVE_EARNS: &[&str] = &[crate::unlocks::DELVE_UNDERFOLD];
 
-/// The last stand gave this until DG-107, so whoever owns it had finished.
-const EARNED_BEFORE: &str = "party_slot_4";
-
 /// Kept with an account's unlocks, though nothing earns it: the deep delve was open to this
-/// account while two slots and the Hunter were enough, and stays open.
+/// account under an earlier rule (two slots and the Hunter, or all four slots), and stays open.
 pub const OPEN_BEFORE: &str = "underfold_open";
 
 pub fn by_key(key: &str) -> Option<&'static Delve> {
@@ -70,7 +67,7 @@ pub fn by_key(key: &str) -> Option<&'static Delve> {
 
 pub fn first_delve_done(owned: &[String]) -> bool {
     let owns = |k: &str| owned.iter().any(|o| o == k);
-    owns(OPEN_BEFORE) || owns(EARNED_BEFORE) || FIRST_DELVE_EARNS.iter().all(|k| owns(k))
+    owns(OPEN_BEFORE) || FIRST_DELVE_EARNS.iter().all(|k| owns(k))
 }
 
 pub fn steer(owned: &[String]) -> &'static str {
@@ -107,10 +104,9 @@ mod tests {
     }
 
     #[test]
-    fn whoever_finished_when_it_gave_four_slots_is_still_done() {
+    fn a_party_of_four_has_not_finished_until_it_reaches_the_last_stand() {
         let owned: Vec<String> = ["party_slot_2", "party_slot_3", "party_slot_4"].map(String::from).to_vec();
-        assert_eq!(steer(&owned), DEEP);
-        assert_eq!(steer(&owned[..2]), FIRST);
+        assert!(!first_delve_done(&owned), "all three join on the way down to it");
     }
 
     #[test]

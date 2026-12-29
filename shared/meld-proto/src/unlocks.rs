@@ -158,6 +158,17 @@ impl UnlockDef {
     pub fn is_secret(&self) -> bool {
         self.trigger == Trigger::BossBeaten { boss: crate::bosses::HIDDEN }
     }
+
+    /// The headline of its card (DG-128). `name` still says plainly what it is, for a list of
+    /// what is left to earn.
+    pub fn headline(&self) -> &'static str {
+        match self.kind {
+            UnlockKind::PartySlot(2) => "It's dangerous to go it alone",
+            UnlockKind::PartySlot(3) => "Three's company, too",
+            UnlockKind::PartySlot(4) => "Now it's a party",
+            _ => self.name,
+        }
+    }
 }
 
 /// Every unlock in the game, in the order a player is expected to earn them.
@@ -781,6 +792,14 @@ mod tests {
         assert_eq!(who("class_hunter", &[Explorer]), None);
     }
 
+    #[test]
+    fn each_party_slot_has_a_headline_of_its_own() {
+        let slots: Vec<&UnlockDef> = UNLOCKS.iter().filter(|u| matches!(u.kind, UnlockKind::PartySlot(_))).collect();
+        assert_eq!(slots.len(), 3);
+        assert!(slots.iter().all(|u| u.headline() != u.name));
+        assert_eq!(unlock("class_hunter").unwrap().headline(), "Hunter");
+    }
+
     /// The Pacifist is people who were never SEEN, not people who ran. A fled fight was
     /// still a fight taken, and `fights` is incremented when a battle is assembled rather
     /// than when it is won, so fleeing cannot launder a run into a quiet one.
@@ -991,13 +1010,13 @@ mod tests {
 
     #[test]
     fn the_last_stand_opens_the_underfold_and_gives_no_slot() {
-        for had in [&["class_explorer"][..], &["party_slot_2"], &["party_slot_2", "party_slot_3"]] {
+        for had in [&["class_explorer"][..], &["party_slot_2"], &["party_slot_2", "party_slot_3", "party_slot_4"]] {
             let mut owned: Vec<String> = had.iter().map(|k| k.to_string()).collect();
             assert_eq!(keys(granted_by(Milestone::LastStand, &owned)), vec![DELVE_UNDERFOLD], "{had:?}");
             owned.push(DELVE_UNDERFOLD.to_string());
             assert!(granted_by(Milestone::LastStand, &owned).is_empty(), "{had:?}: twice");
         }
-        assert!(granted_by(Milestone::LastStand, &["party_slot_4".to_string()]).is_empty(), "open to them already");
+        assert!(granted_by(Milestone::LastStand, &[crate::delves::OPEN_BEFORE.to_string()]).is_empty(), "open to them already");
     }
 
     #[test]

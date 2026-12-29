@@ -1977,7 +1977,7 @@ delve_unbeatable_speed_mult = 2.0
 # health, or the boss is under this share of its own. Somebody stops the party this many cells
 # short of a trap. And whoever is fighting the elite alone has worn its pack down to this. [TUNABLE]
 delve_meet_fight_hurt = 0.55
-delve_meet_fight_worn = 0.5
+delve_meet_fight_worn = 0.7
 delve_meet_trap_tiles = 2.6
 delve_meet_elite_left = 0.8
 # What each UNIT of the Explorer's lantern is worth down here, in cells: one unit is the

@@ -2239,7 +2239,7 @@ fn garden_boss(depth: usize, level: i32, moves: Moves, party: &[&str], gear: Gea
 fn the_garden_s_last_fight_ends_every_party_soon_enough() {
     let four = ["explorer", "hunter", "resonant", "phoenix_guard"];
     for (party, level, gear) in [(&four[..1], 30, Gear::None), (&four[..], 30, Gear::None), (&four[..], 30, Gear::Tier(6))] {
-        for r in garden_boss(7, level, Moves::Learns, party, gear) {
+        for r in garden_boss(6, level, Moves::Learns, party, gear) {
             let f = &r.bosses[0];
             assert!(!f.won && r.end == "died");
             assert!((20.0..120.0).contains(&f.secs), "{} heroes stood {:.0}s", party.len(), f.secs);
@@ -2260,11 +2260,11 @@ fn a_new_player_who_reaches_the_last_fight_has_four_heroes() {
         ..Cell::default()
     };
     let runs = played(&cell);
-    let there: Vec<&Report> = runs.iter().filter(|r| r.bosses.iter().any(|b| b.depth == 7)).collect();
+    let there: Vec<&Report> = runs.iter().filter(|r| r.bosses.iter().any(|b| b.depth == 6)).collect();
     assert!(there.len() >= 3, "{} of {} got there", there.len(), runs.len());
     for r in there {
         let came: Vec<(&str, usize, bool)> = r.joined.iter().map(|(c, d, f)| (c.as_str(), *d, *f)).collect();
-        assert_eq!(came, [("resonant", 4, true), ("shifter", 5, false), ("hunter", 6, true)]);
+        assert_eq!(came, [("resonant", 3, true), ("hunter", 4, true), ("shifter", 5, false)]);
     }
 }
 
