@@ -3671,6 +3671,10 @@ pub(crate) fn compute_perks(
                 out.keeper_free_unit_chance = p.keeper_whole_vein_chance as f32;
             }
         }
+        if has(CharacterClass::Shifter) {
+            let mult = 1.0 - p.shifter_aggro_reduction_per_level * lvl as f64;
+            out.shifter_aggro_mult = mult.max(p.shifter_aggro_mult_floor) as f32;
+        }
         // Phoenix Guard — bulwark (shrinks how close creatures chase this party).
         if has(CharacterClass::PhoenixGuard) {
             let mult = 1.0 - p.phoenix_guard_aggro_reduction_per_level * lvl as f64;
@@ -4921,8 +4925,7 @@ impl WorldActor {
             let quarry = free
                 .iter()
                 .map(|(pid, floor, pos)| {
-                    let p = self.perks_for(pid);
-                    let sight_mult = f64::from(p.phoenix_guard_aggro_mult.min(p.iron_hull_aggro_mult));
+                    let sight_mult = self.perks_for(pid).sight_mult();
                     meld_dungeon_run::Quarry { floor: *floor, pos: *pos, sight_mult, fighting: false }
                 });
             let engaged: Vec<(String, String, usize, Position)> = self
@@ -15221,12 +15224,7 @@ impl WorldActor {
             let ids: Vec<String> = self.run.runs.iter().map(|r| r.player_id.clone()).collect();
             ids.into_iter()
                 .map(|pid| {
-                    // The STRONGER of the two deterrents, not the last one written: a
-                    // party can field a Phoenix Guard and an Iron Hull monk at once, and
-                    // both orders shrink the same radius by their own doctrine.
-                    let perks = self.perks_for(&pid);
-                    let m = (perks.phoenix_guard_aggro_mult as f64)
-                        .min(perks.iron_hull_aggro_mult as f64);
+                    let m = self.perks_for(&pid).sight_mult();
                     (pid, m)
                 })
                 .collect()
@@ -18041,6 +18039,7 @@ mod crafter_perk_tests {
             "keeper_rooted" => p.keeper_field_regen_mult > 1.0,
             "phoenix_guard_bulwark" => p.phoenix_guard_aggro_mult < 1.0,
             "iron_hull_wake" => p.iron_hull_aggro_mult < 1.0,
+            "shifter_light_feet" => p.shifter_aggro_mult < 1.0,
             "iron_hull_listen" => p.iron_hull_listen_radius > 0.0 && p.iron_hull_hear_radius > 0.0,
             "rift_knight_recall" => p.rift_knight_recall_radius > 0.0,
             "rift_knight_unambushed" => p.rift_knight_unambushed,

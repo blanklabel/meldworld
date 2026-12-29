@@ -188,11 +188,11 @@ A dungeon file may declare `delve = true` (DG-11). A delve is still a hand-autho
 
 - **Explorer** (everywhere): the lantern widens the party's sight on a delve floor, and the map is the floor plan.
 - **Hunter**: in a delve, each pack's plate says **how many** stand in it and **which kinds**, and a boss's plate says what it is **weak to**, worst first. In the world it reads a creature's level, then its HP. Threat sense (flagging dangerous creatures from further off) works in the world.
-- **Shifter** (in a delve): senses **armed traps** nearby; senses the **stairs, pads and ways out** within `shifter_way_radius_*` cells, which go on the floor plan as explored before anyone has walked there; and can tell whether an **unopened chest holds gear and how rare**. The read is the opening the chest will make for that player, so it is exact. Sensing dungeon entrances works in the world.
+- **Shifter** (in a delve): senses **armed traps** nearby; senses the **stairs, pads and ways out** within `shifter_way_radius_*` cells, which go on the floor plan as explored before anyone has walked there; and can tell whether an **unopened chest holds gear and how rare**. The read is the opening the chest will make for that player, so it is exact. Sensing dungeon entrances works in the world. Its **Light Feet** (everywhere, `DG-127`) make packs see the party from a shorter range, as a Phoenix Guard's Bulwark does: only a pack that has noticed the party can join its fight, so fewer do.
 - **Psyker** (everywhere): pins a creature or a **delve pack** where it stands, within its hold radius and in sight. A pinned pack does not move, chase or wander until the pin runs out, and walking into it opens the fight as a **surprise**. The cooldown and the number of pins held are the overworld's. Mind Link works in the world.
 - **Resonant** (everywhere): regenerates its own HP between fights.
 - **Smithwright** and **Keeper** (everywhere): a field forge or alembic **can be raised on a delve floor**, at the hero's place on it, and anyone in the delve uses it as in the world. It stays on that floor, is drawn only there, and goes with the delve when the run ends; it is never saved with a world. Moving or a fight starting stops the setup channel. The Keeper's gathering bonus works on delve nodes and its still's regen field reaches whoever stands near it on the floor. Ore and reagent sense work in the world.
-- **Phoenix Guard** and **Iron Hull** (everywhere): packs see the party from a shorter range. An Iron Hull also **hears** packs within `iron_hull_hear_radius_*` cells: they are sent and drawn even out of sight and behind walls.
+- **Phoenix Guard** and **Iron Hull** (everywhere): packs see the party from a shorter range. With several such heroes the strongest counts; they do not add up. An Iron Hull also **hears** packs within `iron_hull_hear_radius_*` cells: they are sent and drawn even out of sight and behind walls.
 - **Rift Knight** (everywhere): **never ambushed**. A pack or creature that runs the party down opens an ordinary rolled fight instead. Its ledge-drop perk is gone (there are no ledges since terraced verticality was retired); pulling in ground loot works in the world.
 
 **The Underfold** (`content/delve/underfold.dungeon.toml`): ten floors, levels 1-10 down to 91-100, a boss on floors 2, 4, 6, 8 and 10 with an exit beyond each, and at least two routes through every floor. **Each run draws its floors** (CANON D27, `meld_dungeon::draw`): the first floor and the last stay where they are, and between them boss floors trade places with boss floors and the rest with the rest. Monster levels belong to the depth, and climb across each floor from where the party arrives (the entrance, or a stair down from above) to the fight furthest from it: the nearest pack is at the bottom of the floor's range and the furthest at its top (DG-38; they used to be drawn evenly, which put level-8 packs at the door of the first floor). The XP a depth pays belongs to it too: a smaller floor pays more for each monster. Every floor without a boss draws an escape clock (the fastest walk to the way on times `delve_escape_walk_mult`, plus `delve_escape_secs_per_pack` a pack), a level gate (`delve_reach_level_share` of the way through the floor's levels), a hold against waves of its own packs (`delve_survive_*`, see Floor goals), a clear, or no goal at all.
@@ -224,6 +224,19 @@ Measured for DG-99, which made the packs of floors five to eight hit 8% harder a
 | Phoenix Guard, Hunter, Resonant, Psyker | 22 of 33 | unchanged | not measured | unchanged |
 | Explorer, Hunter, Resonant, Phoenix Guard | 9 of 130 | 18 of 110 | 8 of 16 | 9 of 12 |
 | Explorer, Hunter, Resonant, Shifter | 2 of 50 | 7 of 80 | 0 of 9 | 10 of 24 |
+
+**A party needs somebody packs overlook** (`DG-127`). Once packs that had noticed a party began to join its fights (`DG-110`), a hero who keeps them from noticing became worth more than a strong one. The Guard has always done that and the Shifter did not: about 1.5 extra packs a run joined its party's fights on the third floor, against 0.2 for the Guard's. Light Feet gives the Shifter the same. The healer in the back row, runs that cleared each depth:
+
+| Party | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| With a Shifter, ungeared, before (48 runs) | 47 | 20 | 5 | 3 | 1 | 0 | 0 | 0 | 0 | 0 |
+| With a Shifter, ungeared, now (48) | 47 | 39 | 30 | 23 | 14 | 10 | 9 | 4 | 2 | 1 |
+| With a Phoenix Guard, ungeared (48) | 48 | 39 | 38 | 30 | 23 | 12 | 11 | 6 | 4 | 0 |
+| With a Shifter, geared by ten runs, before (12) | 11 | 8 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| With a Shifter, geared by ten runs, now (12) | 12 | 12 | 12 | 12 | 12 | 12 | 10 | 8 | 7 | 2 |
+| With a Phoenix Guard, geared by ten runs (12) | 12 | 12 | 12 | 12 | 12 | 11 | 10 | 8 | 8 | 2 |
+
+A little of the gain is the simulated player's: it used to spend every turn from level 10 to 20 on Steal, which hurts nothing, and now steals only from a creature that is winding up.
 
 **The Sunken Garden** (`content/delve/sunken_garden.dungeon.toml`, `DG-21`) is the first delve a player goes down, built so a lone level-1 Explorer can clear its early floors, and a player who gets to the end of it has a party of four (`DG-107`, `DG-126`). It is six floors and about seventeen minutes (`DG-128`; it was seven and twenty-eight):
 

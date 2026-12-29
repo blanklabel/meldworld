@@ -2144,6 +2144,8 @@ pub struct Perks {
     pub rift_knight_recall_radius_base: f32,
     pub rift_knight_recall_radius_per_level: f32,
     pub rift_knight_unambushed_at: i32,
+    pub shifter_aggro_reduction_per_level: f64,
+    pub shifter_aggro_mult_floor: f64,
     pub phoenix_guard_aggro_reduction_per_level: f64,
     /// Lowest the aggro multiplier can fall to (a floor so mobs never fully ignore).
     pub phoenix_guard_aggro_mult_floor: f64,
@@ -2334,5 +2336,6 @@ mod tests {
         assert!(b.perks.shifter_trap_radius_base > 0.0);
         assert!(b.perks.shifter_item_sense_at >= 1);
         assert!(b.perks.phoenix_guard_aggro_mult_floor > 0.0 && b.perks.phoenix_guard_aggro_mult_floor <= 1.0);
+        assert!(b.perks.shifter_aggro_mult_floor > 0.0 && b.perks.shifter_aggro_mult_floor <= 1.0);
     }
 }

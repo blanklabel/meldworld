@@ -2488,7 +2488,8 @@ fn shifter_autoplay_op(view: &CombatantView) -> QueuedKind {
     if !has_evasion && view.level >= meld_proto::skills::unlock_level("flicker") {
         return QueuedKind::Skill("flicker");
     }
-    QueuedKind::Skill("backstab")
+    let best = view.level >= meld_proto::skills::unlock_level("assassinate");
+    QueuedKind::Skill(if best { "assassinate" } else { "backstab" })
 }
 
 /// The heaviest single strike it has learned that is not a once-a-fight call.
@@ -4647,6 +4648,24 @@ mod autoplay_tests {
     /// Frenzy at 3 (really 20). So an autoplaying Hunter spent most of its fight submitting
     /// locked abilities. The levels come from the registry now; this holds every row it
     /// names to actually being that class's, and to being priced.
+    #[test]
+    fn auto_battle_shifter_uses_the_best_blade_it_has() {
+        for (level, blade) in [(1, "backstab"), (49, "backstab"), (50, "assassinate"), (120, "assassinate")] {
+            let view = CombatantView {
+                id: "s".into(),
+                name: "S".into(),
+                hp: 100,
+                max_hp: 100,
+                gauge: 1.0,
+                is_player: true,
+                player_id: Some("me".into()),
+                level,
+                statuses: vec!["class:shifter".into(), "evasion:40".into()],
+            };
+            assert_eq!(shifter_autoplay_op(&view), QueuedKind::Skill(blade), "at level {level}");
+        }
+    }
+
     #[test]
     fn the_autoplay_hunter_only_presses_rows_the_registry_agrees_it_has() {
         for (key, cost) in HUNTER_SKILLS {
