@@ -124,6 +124,7 @@ mod turn_order; // the charging line across the top of a fight: who goes next, b
 mod turn_preview; // what the blow being aimed, and the ones being wound up, will do to it
 mod tutorial; // onboarding: the town welcome tour + the first-dive briefing
 mod tutorial_predive; // the [T] guided dive's own pre-dive welcome + 4-class picker
+mod tactics_panel; // who gives each hero its orders, in a fight and on the menu's Tactics page
 mod wardrobe; // how the player's own interface looks, and the menu's Look page
 mod warm; // a delve's pipelines, built at launch instead of on first sight
 mod wild; // the rocks, roots, grass and flowers of the open world
@@ -496,7 +497,6 @@ fn main() {
         // Demo and autoplay are mutually exclusive; demo skips networking.
         // `?city` connects via the autoplay path but parks in the hub (see CityIdle).
         .insert_resource(Autoplay((autoplay_flag() || city_idle_flag()) && !demo_flag()))
-        .insert_resource(AutoBattle { on: flags::auto_battle_flag(), ..default() })
         .init_resource::<turn_order::TurnBarView>()
         .insert_resource(CityIdle(city_idle_flag()))
         .insert_resource(Demo {
@@ -1126,7 +1126,7 @@ fn main() {
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
                 despawn::<battle_radial::CommandWheelDisc>,
-                despawn::<battle_radial::AutoChipRoot>,
+                despawn::<tactics_panel::TacticsPanelRoot>,
                 despawn::<HitFxRoot>,
                 despawn::<BattleActor>,
                 (despawn::<StatusIconLayer>, despawn::<status_row::BadgeSign>, status_row::forget_status_rows, arena_turn::forget),
@@ -1156,9 +1156,7 @@ fn main() {
             (
                 validate_active,
                 auto_fire_queued,
-                auto_battle_toggle,
-                (auto_battle_click, next_stance),
-                menu_keyboard,
+                (menu_keyboard, tactics_panel::fight_keys).chain(),
                 menu_click,
                 party_select_click,
                 rebuild_command_menu,
@@ -1305,7 +1303,7 @@ fn main() {
                 battle_radial::rebuild_radial_menu,
                 battle_radial::drive_command_wheel,
                 battle_radial::follow_radial_menu,
-                battle_radial::rebuild_auto_chip,
+                tactics_panel::draw_in_the_fight,
                 battle_radial::style_radial,
                 // The `MELD_AIM` fixture: its own entry for the same arity reason, and here
                 // rather than at startup because the menu it opens is reset on the way in.
@@ -1398,6 +1396,7 @@ fn main() {
         .add_plugins(sound::SoundPlugin)
         .add_plugins((chat::plugin, guild_house::plugin, guild_flags::plugin))
         .add_plugins(wardrobe::WardrobePlugin)
+        .add_plugins(tactics_panel::TacticsPlugin)
         .add_plugins(announce_plugin)
         .add_systems(First, perf::begin.run_if(fps_on))
         .add_systems(Last, perf::log_frames.run_if(fps_on))
@@ -2038,6 +2037,7 @@ struct Announce<'w> {
     tutorial_run: ResMut<'w, TutorialRun>,
     coach: ResMut<'w, delve_coach::DelveCoach>,
     wardrobe: ResMut<'w, wardrobe::Wardrobe>,
+    auto: ResMut<'w, tactics_panel::AutoBattle>,
     watching: ResMut<'w, spectate::Watching>,
     joining: ResMut<'w, joining::Joining>,
 }
@@ -2184,6 +2184,8 @@ struct BattleData {
     queued: HashMap<String, Order>,
     /// The heroes whose queued order came from auto-battle and not from the player.
     by_auto: HashSet<String>,
+    /// Who gives each hero its orders right now, by place in the party.
+    tactics: meld_proto::tactics::PartyTactics,
     /// The party slot auto-battle ordered last, and when it may order again.
     auto_last: Option<usize>,
     auto_from: std::time::Duration,
@@ -2278,8 +2280,16 @@ impl BattleData {
 
     fn take_back_auto_orders(&mut self) {
         for h in std::mem::take(&mut self.by_auto) {
-            self.queued.remove(&h);
+            if self.tactic(&h).is_some() {
+                self.by_auto.insert(h);
+            } else {
+                self.queued.remove(&h);
+            }
         }
+    }
+
+    fn tactic(&self, hero: &str) -> meld_proto::tactics::Tactic {
+        self.your_ids.iter().position(|h| h == hero).and_then(|slot| self.tactics.of(slot))
     }
 
     fn turn_is(&mut self, hero: String) {
@@ -3160,24 +3170,6 @@ const PREDICT_MAX_REPLAY: usize = 8;
 #[derive(Resource)]
 struct Autoplay(bool);
 
-/// **AUTO-BATTLE, AND EVERY PARTY HAS IT FROM THE FIRST FIGHT.** When enabled, each
-/// un-ordered hero auto-queues its class default (the same per-class heuristics as
-/// `MELD_AUTOPLAY`) with no human reaction delay. Toggled with T on the battle screen, or
-/// by its tile in the command window.
-///
-/// ⚠️ It used to be gated on an Phoenix Guard standing in the line, which made the one
-/// convenience in the game that answers "I have fought this pack forty times" a reward for
-/// fielding one particular class — and the toggle, its keyboard hint and its tile were all
-/// simply absent for everyone else, so most players never learned the feature existed. A
-/// comfort control is not a power: it queues exactly the orders a player could queue by
-/// hand, at the same speed the ATB allows.
-#[derive(Resource, Default)]
-struct AutoBattle {
-    on: bool,
-    /// How it plays (TX-5).
-    stance: meld_proto::tactics::Stance,
-}
-
 /// When true (`?city` / `MELD_CITY`), the client connects but parks in The Last City
 /// (the hub) instead of auto-diving — for screenshotting / iterating on the city.
 #[derive(Resource)]
@@ -3484,8 +3476,6 @@ struct MenuRow {
 #[derive(Component)]
 struct AutoBattleButton;
 
-#[derive(Component)]
-struct StanceButton;
 /// A clickable party HUD cell: tapping it makes that hero the one the command panel
 /// is giving orders to (if it's alive and hasn't locked an action yet). The
 /// touch-friendly way to pick WHICH ready hero to command.
@@ -3871,7 +3861,7 @@ mod tests {
         });
         b.combatants.insert(3, cv("m0", false, 50, 50, &[]));
         app.insert_resource(b);
-        app.init_resource::<AutoBattle>().init_resource::<TutorialRun>();
+        app.init_resource::<tactics_panel::AutoBattle>().init_resource::<TutorialRun>();
         app.add_systems(Update, crate::battle::validate_active);
         app.update();
         let menu = app.world().resource::<BattleMenu>();
@@ -4050,7 +4040,7 @@ mod tests {
     }
 
     fn auto(b: &mut BattleData) {
-        crate::battle::give_auto_orders(b, Default::default(), usize::MAX, None, |_| Vec::new(), |_| 0);
+        crate::battle::give_auto_orders(b, |_| Some(Default::default()), usize::MAX, None, |_| Vec::new(), |_| 0);
     }
 
     fn told(b: &BattleData, h: &str) -> (QueuedKind, Option<String>) {
@@ -4083,36 +4073,70 @@ mod tests {
         assert_eq!(told(&b, "ally"), heal, "the heal landed and h1 is dying still");
     }
 
-    #[test]
-    fn nobody_is_asked_for_orders_between_auto_battle_s_beats() {
+    /// A fight with both heroes' turns up, and the keys that matter to auto-battle.
+    fn fight_with(heroes: [meld_proto::tactics::Tactic; 4]) -> App {
         let mut app = App::new();
         let mut b = battle();
-        b.turn_is("h1".into());
-        app.insert_resource(b).insert_resource(AutoBattle { on: true, ..default() });
-        app.init_resource::<TutorialRun>().init_resource::<BattleMenu>();
-        app.add_systems(Update, crate::battle::validate_active);
+        for h in ["h1", "h2"] {
+            b.turn_is(h.into());
+        }
+        let mut auto = tactics_panel::AutoBattle::default();
+        auto.party.heroes = heroes;
+        app.insert_resource(b).insert_resource(auto).insert_resource(Autoplay(false));
+        app.init_resource::<TutorialRun>().init_resource::<BattleMenu>().init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<tactics_panel::TacticsPanel>().init_resource::<RunBackpack>().init_resource::<LootReport>();
+        app.init_resource::<LevelUpQueue>().init_resource::<PartyRoster>().init_resource::<Time>();
+        app.add_systems(Update, (crate::battle::validate_active, crate::battle::menu_keyboard).chain());
+        app
+    }
+
+    fn press(app: &mut App, key: Option<KeyCode>) {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        key.into_iter().for_each(|k| keys.press(k));
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
         app.update();
-        assert_eq!(app.world().resource::<BattleData>().active, None);
-        app.world_mut().resource_mut::<AutoBattle>().on = false;
-        app.update();
-        assert_eq!(app.world().resource::<BattleData>().active.as_deref(), Some("h1"));
+    }
+
+    const STEADY: meld_proto::tactics::Tactic = Some(meld_proto::tactics::Stance::Steady);
+
+    #[test]
+    fn only_a_hero_who_follows_orders_is_asked_for_them() {
+        let mut app = fight_with([STEADY, None, None, None]);
+        press(&mut app, None);
+        let b = app.world().resource::<BattleData>();
+        assert_eq!(b.active.as_deref(), Some("h2"));
+        assert!(b.queued.contains_key("h1") && !b.queued.contains_key("h2"));
+
+        let mut app = fight_with([STEADY; 4]);
+        press(&mut app, None);
+        press(&mut app, None);
+        let b = app.world().resource::<BattleData>();
+        assert_eq!((b.active.as_deref(), b.queued.len()), (None, 2));
     }
 
     #[test]
-    fn g_changes_the_stance_only_while_auto_battle_is_on() {
-        let mut app = App::new();
-        app.init_resource::<AutoBattle>().init_resource::<ButtonInput<KeyCode>>();
-        app.add_systems(Update, crate::battle::next_stance);
-        let mut press = |on: bool| {
-            app.world_mut().resource_mut::<AutoBattle>().on = on;
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.reset_all();
-            keys.press(KeyCode::KeyG);
-            app.update();
-            app.world().resource::<AutoBattle>().stance.name()
-        };
-        let seen = [press(false), press(true), press(true), press(true), press(true)];
-        assert_eq!(seen, ["Steady", "Careful", "Save strength", "All out", "Steady"]);
+    fn a_hero_s_number_takes_them_back_while_the_rest_fight_on() {
+        let mut app = fight_with([STEADY; 4]);
+        press(&mut app, Some(KeyCode::Digit2));
+        press(&mut app, None);
+        let b = app.world().resource::<BattleData>();
+        assert_eq!(b.active.as_deref(), Some("h2"));
+        assert!(b.queued.contains_key("h1") && !b.queued.contains_key("h2"));
+        assert_eq!(app.world().resource::<tactics_panel::AutoBattle>().party.heroes, [STEADY, None, STEADY, STEADY]);
+        press(&mut app, Some(KeyCode::KeyD));
+        assert_eq!(told(app.world().resource::<BattleData>(), "h2").0, QueuedKind::Defend);
+    }
+
+    #[test]
+    fn an_order_auto_battle_gave_is_dropped_when_its_hero_is_taken_back() {
+        let mut app = fight_with([STEADY; 4]);
+        press(&mut app, None);
+        press(&mut app, None);
+        app.world_mut().resource_mut::<tactics_panel::AutoBattle>().party.set(Some(0), None);
+        press(&mut app, None);
+        let b = app.world().resource::<BattleData>();
+        assert!(!b.queued.contains_key("h1") && b.queued.contains_key("h2"));
     }
 
     #[test]
@@ -4122,7 +4146,7 @@ mod tests {
             b.turn_is(h.into());
         }
         let one = |b: &mut BattleData| {
-            crate::battle::give_auto_orders(b, Default::default(), 1, None, |_| Vec::new(), |_| 0);
+            crate::battle::give_auto_orders(b, |_| Some(Default::default()), 1, None, |_| Vec::new(), |_| 0);
             let mut given: Vec<_> = b.queued.drain().map(|(h, _)| h).collect();
             assert_eq!(given.len(), 1);
             given.remove(0)
@@ -4136,7 +4160,7 @@ mod tests {
         b.combatants[0] = cv("h1", true, 40, 40, &["class:phoenix_guard"]);
         b.turn_is("h1".into());
         let pouch = |slot| if slot == 0 { vec![("bloom_salve".into(), 1)] } else { Vec::new() };
-        crate::battle::give_auto_orders(&mut b, Default::default(), usize::MAX, None, pouch, |_| 0);
+        crate::battle::give_auto_orders(&mut b, |_| Some(Default::default()), usize::MAX, None, pouch, |_| 0);
         assert_eq!(told(&b, "h1"), (QueuedKind::Item("bloom_salve"), Some("h2".into())));
     }
 

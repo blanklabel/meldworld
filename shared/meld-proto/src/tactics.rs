@@ -119,7 +119,7 @@ const fn rule(when: When, act: Do) -> Rule {
     Rule { when, act }
 }
 
-/// How the whole party plays on auto (TX-5).
+/// How a hero plays when auto-battle gives its orders (TX-5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stance {
@@ -140,11 +140,6 @@ impl Stance {
             Stance::Careful => "Careful",
             Stance::Save => "Save strength",
         }
-    }
-
-    pub fn next(self) -> Self {
-        let at = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
-        Self::ALL[(at + 1) % Self::ALL.len()]
     }
 
     /// The health an ally drops below before it is healed, and before a bottle is spent on it.
@@ -181,6 +176,56 @@ impl Stance {
             _ => when,
         };
         Some(Rule { when, act })
+    }
+}
+
+/// One hero's tactic (TX-4): how it plays by itself, or `None` to follow the player's orders.
+pub type Tactic = Option<Stance>;
+
+/// Every tactic there is, in the order they are offered.
+pub const TACTICS: [Tactic; 5] =
+    [None, Some(Stance::Steady), Some(Stance::AllOut), Some(Stance::Careful), Some(Stance::Save)];
+
+pub fn tactic_name(tactic: Tactic) -> &'static str {
+    tactic.map_or("Follow orders", Stance::name)
+}
+
+pub fn tactic_about(tactic: Tactic) -> &'static str {
+    match tactic {
+        None => "You choose every move.",
+        Some(Stance::Steady) => "Fights with care, and keeps the big moves for big enemies.",
+        Some(Stance::AllOut) => "Uses the big moves right away and rarely heals.",
+        Some(Stance::Careful) => "Heals and drinks early, and shields whenever it can.",
+        Some(Stance::Save) => "Never uses the big moves, and saves potions for the dying.",
+    }
+}
+
+/// Each hero's tactic, by place in the party.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct PartyTactics {
+    pub heroes: [Tactic; 4],
+}
+
+impl PartyTactics {
+    /// What was saved. A word this build does not know is a hero who follows orders.
+    pub fn read(saved: &str) -> Self {
+        let mut kept = Self::default();
+        let words = serde_json::from_str::<serde_json::Value>(saved).unwrap_or_default();
+        for (at, hero) in kept.heroes.iter_mut().enumerate() {
+            *hero = serde_json::from_value(words["heroes"][at].clone()).unwrap_or_default();
+        }
+        kept
+    }
+
+    pub fn of(&self, slot: usize) -> Tactic {
+        self.heroes.get(slot).copied().flatten()
+    }
+
+    pub fn set(&mut self, slot: Option<usize>, tactic: Tactic) {
+        match slot {
+            Some(slot) => self.heroes.iter_mut().skip(slot).take(1).for_each(|h| *h = tactic),
+            None => self.heroes = [tactic; 4],
+        }
     }
 }
 
@@ -897,5 +942,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn saved_tactics_come_back_and_an_unknown_word_costs_one_hero_only() {
+        let mut party = PartyTactics::default();
+        party.set(None, Some(Stance::Careful));
+        party.set(Some(2), None);
+        party.set(Some(9), Some(Stance::Save));
+        assert_eq!(PartyTactics::read(&serde_json::to_string(&party).unwrap()), party);
+        let later = PartyTactics::read(r#"{"heroes":["all_out","juggle",null]}"#);
+        assert_eq!(later.heroes, [Some(Stance::AllOut), None, None, None]);
+        assert_eq!(PartyTactics::read(""), PartyTactics::default());
+    }
+
+    #[test]
+    fn every_stance_is_offered_once_and_says_what_it_does() {
+        assert_eq!(TACTICS.len(), Stance::ALL.len() + 1);
+        assert!(Stance::ALL.iter().all(|s| TACTICS.contains(&Some(*s))));
+        let said: std::collections::HashSet<_> = TACTICS.map(tactic_about).into();
+        assert_eq!(said.len(), TACTICS.len());
     }
 }

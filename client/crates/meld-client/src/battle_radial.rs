@@ -41,7 +41,6 @@ use bevy::shader::ShaderRef;
 
 use meld_client::glass;
 use meld_proto::styles::{Part, FIRST};
-use meld_proto::tactics::Stance;
 
 use super::*;
 
@@ -75,12 +74,6 @@ pub(crate) struct CommandWheelDisc {
 /// ring all at once.
 #[derive(Component)]
 pub(crate) struct RadialChip;
-
-/// The fixed chip holding the auto-battle toggle. Its own corner, because auto-battle is a
-/// decision about the whole FIGHT rather than about this hero's turn, and a menu attached to a
-/// hero is gone between turns — which is exactly when a player reaches for it.
-#[derive(Component)]
-pub(crate) struct AutoChipRoot;
 
 /// The band the wedges occupy, as a fraction of the wheel mesh's radius — mirrored from
 /// `command_wheel.wesl`, which cuts them, and held against it by test. The Rust side needs
@@ -997,59 +990,6 @@ pub(crate) fn follow_radial_menu(
                 node.top = Val::Px(y);
             }
         }
-    }
-}
-
-/// The auto-battle toggle, in its own corner for the whole fight — a decision about the FIGHT
-/// does not belong to one hero's turn, and it has to stay reachable in the beats where every
-/// hero has already committed and no menu is up at all.
-pub(crate) fn rebuild_auto_chip(
-    mut commands: Commands,
-    auto: Res<AutoBattle>,
-    report: Res<LootReport>,
-    levelup: Res<LevelUpQueue>,
-    battle: Res<BattleData>,
-    existing: Query<Entity, With<AutoChipRoot>>,
-    mut last: Local<Option<(bool, Stance)>>,
-    wa: Option<Res<crate::world_render::WorldAssets>>,
-) {
-    let want = (!battle.spectating && !crate::battle::results_showing(&report, &levelup)).then_some((auto.on, auto.stance));
-    if want == *last && want.is_some() == !existing.is_empty() {
-        return;
-    }
-    *last = want;
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-    let Some((on, stance)) = want else { return };
-    let label = if on { "Auto-battle: on [T]" } else { "Auto-battle: off [T]" };
-    let corner = Node {
-        position_type: PositionType::Absolute,
-        right: Val::Px(14.0),
-        bottom: Val::Px(14.0),
-        column_gap: Val::Px(8.0),
-        align_items: AlignItems::Stretch,
-        ..default()
-    };
-    commands.spawn((AutoChipRoot, corner)).with_children(|c| {
-        if on {
-            c.spawn((Button, StanceButton, glass::chip(true))).with_children(|b| {
-                crate::icons::spawn_icon(b, wa.as_deref(), stance_icon(stance), 24.0);
-                b.spawn(glass::text(format!("{} [G]", stance.name()), 15.0, glass::TEXT));
-            });
-        }
-        c.spawn((Button, AutoBattleButton, glass::chip(on))).with_children(|b| {
-            b.spawn(glass::text(label, 15.0, if on { glass::GOOD } else { glass::TEXT }));
-        });
-    });
-}
-
-fn stance_icon(stance: Stance) -> &'static str {
-    match stance {
-        Stance::AllOut => "sword",
-        Stance::Steady => "ui_party",
-        Stance::Careful => "shield",
-        Stance::Save => "ui_bag",
     }
 }
 

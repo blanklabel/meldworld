@@ -2797,9 +2797,12 @@ the speed the ATB already allows.
 list per class, read top to bottom on that hero's own turn. It picks abilities by what they are for
 (`SkillDef::does`), so a new ability needs that tag and no other change, and
 `blows_are_what_they_say` holds each `Strike` number to the engine. It must never see a boss's
-`trial` tokens: finding out what a boss wants is the player's job. [G] changes the party's **stance**
-(`TX-5`: All out, Steady, Careful, Save strength), and auto gives one order every `BEAT_MS`, so it is
-no quicker than a person.
+`trial` tokens: finding out what a boss wants is the player's job. Each hero has
+their own **tactic** (`TX-4`, [`tactics_panel.rs`](client/crates/meld-client/src/tactics_panel.rs)), as
+in Dragon Quest: Follow orders, or a stance (Steady, All out, Careful, Save strength). [G] opens the
+table in a fight, it is a page of the menu too, and [T] switches everybody. Ask `BattleData::tactic`
+who is on auto, never whether auto-battle is on. Auto gives one order every `BEAT_MS`, so it is no
+quicker than a person.
 
 **A GUARD BUYS TEMPO AS WELL AS SKIN** (`UX-14`). Defending leaves a fighter **BRACED** —
 its gauge fills at `[battle] defend_haste_mult` from the moment it guards until its own next

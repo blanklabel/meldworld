@@ -870,6 +870,7 @@ pub(crate) fn mock_overlay_setup(
             "guide" => (Some(MenuSection::Guide), None),
             "sound" => (Some(MenuSection::Sound), None),
             "look" => (Some(MenuSection::Look), None),
+            "tactics" => (Some(MenuSection::Tactics), None),
             "quests" => (Some(MenuSection::Quests), None),
             "party.abilities" => (Some(MenuSection::Party), Some(MenuPane::Abilities)),
             "party.equipment" => (Some(MenuSection::Party), Some(MenuPane::Equipment)),
