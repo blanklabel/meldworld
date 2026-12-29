@@ -313,13 +313,15 @@ mod delve_tests {
     }
 
     #[test]
-    fn the_underfold_has_one_shop_with_a_vendor_and_nothing_to_fight() {
+    fn the_underfold_s_two_shops_have_a_vendor_and_nothing_to_fight() {
         let d = underfold();
         let shops: Vec<usize> = (0..d.grids.len()).filter(|f| d.grids[*f].shop).collect();
-        assert_eq!(shops.len(), 1);
-        assert_eq!(on_floor(d, shops[0], |k| matches!(k, ObjectKind::Vendor)), 1);
-        assert_eq!(on_floor(d, shops[0], |k| matches!(k, ObjectKind::Spawn { .. } | ObjectKind::Boss { .. })), 0);
-        assert!(!d.grids[shops[0]].goals.any());
+        assert_eq!(shops.len(), 2, "one that is copied between floors, and one under the last");
+        for f in shops {
+            assert_eq!(on_floor(d, f, |k| matches!(k, ObjectKind::Vendor)), 1);
+            assert_eq!(on_floor(d, f, |k| matches!(k, ObjectKind::Spawn { .. } | ObjectKind::Boss { .. })), 0);
+            assert!(!d.grids[f].goals.any());
+        }
     }
 
     fn on_floor(d: &DungeonDef, floor: usize, want: impl Fn(&ObjectKind) -> bool) -> usize {
@@ -603,8 +605,6 @@ mod first_delve_tests {
         assert_eq!(inns, [3]);
         assert_eq!(d.depth_of(3), 3, "it is no floor of its own");
         assert!((0..d.grids.len()).all(|f| (d.ways_home(f).count() > 0) == (f == 3)), "the door on floor 1 included");
-        let deep = by_name(delves::DEEP).unwrap();
-        assert!(deep.door_leads_home());
     }
 
     /// DG-126: three meetings, one for each place beside the first hero, all before the last
@@ -737,7 +737,7 @@ mod drawn_delve_tests {
         let bosses: Vec<&str> = (from + 1..d.grids.len()).filter_map(|f| boss_on(&d, f)).collect();
         assert_eq!(bosses, meld_proto::bosses::MAJOR);
         let mut top = 0;
-        for f in (from..d.grids.len()).filter(|f| !d.grids[*f].shop) {
+        for f in (from + 1..d.grids.len()).filter(|f| !d.grids[*f].shop) {
             let home = d.exits.iter().any(|e| e.floor == f);
             let down = d.placements.iter().any(|p| p.floor == f && p.dir == Some(StairDir::Down));
             assert!(d.grids[f].goals.beat_boss && home, "floor {f}");
@@ -747,7 +747,25 @@ mod drawn_delve_tests {
             top = high;
         }
         let shops: Vec<usize> = (from..d.grids.len()).filter(|f| d.grids[*f].shop).collect();
-        assert_eq!(shops, [d.bottom().unwrap() - 1], "one last stop, before the last of them");
+        assert_eq!(shops, [from, d.bottom().unwrap() - 1], "a stop before the first of them and before the last");
+    }
+
+    /// DG-138, owner's rule: above the Still Point, a shop is the only chance to go home.
+    #[test]
+    fn the_underfold_s_ways_home_are_all_at_its_shops() {
+        let aside = by_name(underfold().aside.as_deref().unwrap()).unwrap();
+        for seed in 0..200 {
+            let d = join_aside(joined(seed), aside, seed);
+            let above = |f: &usize| *f < d.beyond.unwrap() || Some(*f) == d.hidden_floor();
+            for f in (0..d.grids.len()).filter(above) {
+                assert_eq!(d.ways_home(f).count(), usize::from(d.grids[f].shop), "seed {seed} floor {f}");
+            }
+            let after: Vec<usize> = (0..d.grids.len()).filter(above).filter(|f| d.grids[*f].shop).map(|f| d.depth_of(f)).collect();
+            assert!(
+                matches!(after[..], [1..=3, 4..=6, 7..=9, 10]),
+                "seed {seed}: ways home under floors {after:?}, so a party goes too long without one"
+            );
+        }
     }
 
     #[test]
@@ -875,10 +893,12 @@ mod drawn_delve_tests {
         for seed in 0..200 {
             let d = draw(base, seed, &RULES);
             let shops: Vec<usize> = (0..d.grids.len()).filter(|f| d.grids[*f].shop).collect();
-            assert_eq!(shops.len(), RULES.shop_floors as usize, "seed {seed}");
+            assert_eq!(shops.len(), RULES.shop_floors as usize + 1, "seed {seed}");
             assert_eq!(d.grids.len(), grids + shops.len());
-            for &f in &shops {
-                assert!(f > 0 && f + 1 < d.grids.len(), "a shop is between floors");
+            let (&foot, between) = shops.split_last().unwrap();
+            assert_eq!(foot + 1, d.grids.len(), "one stands under the last floor in every run");
+            for &f in between {
+                assert!(f > 0 && f + 1 < foot, "a shop is between floors");
                 assert!(!d.grids[f - 1].shop && !d.grids[f + 1].shop, "never two in a row");
                 assert!(!d.grids[f].goals.any());
                 gaps.insert(depths(&d).iter().filter(|x| **x < f).count());
@@ -959,10 +979,9 @@ mod drawn_delve_tests {
     #[test]
     fn a_harder_boss_is_only_met_deeper() {
         let base = underfold();
-        let n = base.grids.len();
         let top = base.boss_tiers.len() - 1;
         assert!(top >= 2, "a ladder with depth to it");
-        let last = boss_on(base, n - 1).unwrap();
+        let last = boss_on(base, *depths(base).last().unwrap()).unwrap();
         assert_eq!(tier_of(base, last), None, "the final boss is not in the draw");
         let mut met = std::collections::BTreeSet::new();
         let mut at_rank: Vec<std::collections::BTreeSet<String>> = vec![Default::default(); 4];
