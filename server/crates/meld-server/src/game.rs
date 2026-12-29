@@ -24840,7 +24840,12 @@ mod delve_tests {
                 }
                 HuntGoal::ExtractCleared { delve, depth } => {
                     let (mut w, key) = descend_into(delve);
-                    let floor = beat_depth(&mut w, key, depth as usize);
+                    let mut floor = beat_depth(&mut w, key, depth as usize);
+                    if w.dungeons[&key].def().ways_home(floor).next().is_none() {
+                        let stair = stair_down(&w, key, floor);
+                        step_onto(&mut w, "p1", key, floor, stair);
+                        floor += 1;
+                    }
                     let exit = exit_of(&w, key, floor);
                     step_onto(&mut w, "p1", key, floor, exit);
                     let mut banked = w.harvest_extractions(now_ms());

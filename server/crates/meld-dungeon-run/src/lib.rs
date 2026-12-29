@@ -923,6 +923,7 @@ impl DungeonInstance {
 
     fn finish_floor(&mut self, player: &str, floor: usize) -> bool {
         self.def.last_level(floor) == floor
+            && !self.def.grids[floor].shop
             && self.def.hidden_floor() != Some(floor)
             && self.way_on_open(player, floor)
             && self.cleared.insert((player.to_string(), floor))
@@ -4152,6 +4153,18 @@ mod delve_tests {
         }
         assert!(!d.take_from_node(&id, 3));
         assert_eq!(d.node_remaining(&id, 3), 0);
+    }
+
+    #[test]
+    fn going_home_from_an_inn_finishes_no_floor() {
+        let def = meld_dungeon_content::by_name("sunken_garden").unwrap();
+        let mut d = DungeonInstance::new(1, def, 0, 0);
+        let way = &def.exits[0];
+        d.enter("p1");
+        assert!(d.clears_floor("p1", 2, way.floor));
+        d.set_pos("p1", way.floor, cell_center(way.x, way.y));
+        assert!(d.at_exit_for("p1"));
+        assert_eq!((d.clears_by_exit("p1"), d.deepest_cleared("p1")), (None, 3));
     }
 
     #[test]
