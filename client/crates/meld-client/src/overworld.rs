@@ -5866,7 +5866,9 @@ pub(crate) fn update_action_hud(
                     let ink = if pop.is_harm() {
                         Color::srgba(1.0, 0.45, 0.38, a)
                     } else {
-                        crate::icons::spawn_icon(row, wa.as_deref(), &pop.kind, 20.0);
+                        if !pop.is_words() {
+                            crate::icons::spawn_icon(row, wa.as_deref(), &pop.kind, 20.0);
+                        }
                         Color::srgba(0.62, 0.98, 0.7, a)
                     };
                     row.spawn((

@@ -205,7 +205,7 @@ pub(crate) fn wear_his_shape(
         }
     }
 
-    let struck = hitfx.items.iter().filter(|h| h.target == him.id && h.text.starts_with('-')).map(|h| h.age).fold(9.0, f32::min);
+    let struck = hitfx.items.iter().filter(|h| h.target == him.id && h.age >= 0.0 && h.text.starts_with('-')).map(|h| h.age).fold(9.0, f32::min);
     let jolt = if step.is_some() { 0.05 * (s.pour * 21.0).sin() } else { 0.0 };
     let wobble = 0.016 * (t * 2.3).sin() + 0.075 * (-struck * 4.5).exp() * (struck * 23.0).sin() + jolt;
     let tall = step.map_or(stature(shown), |s| s.2) * (0.82 + 0.18 * s.hp);

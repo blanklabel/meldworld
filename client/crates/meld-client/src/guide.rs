@@ -121,7 +121,7 @@ fn about_the_windup(battle: &BattleData, hero: &str, tell: Tell) -> Option<Strin
                 )
             }
             Tell::Plates => format!(
-                "Look out! See the stone plates round the {name}'s feet? Every hit knocks one off, big or small, and \
+                "Look out! See the stone plates round the {name}'s feet? Each one stops a whole hit, big or small, and breaks. And \
                  its blow gets weaker with each. Break them all in time and there is no blow. Everybody hit it!"
             ),
             Tell::Eye => format!(
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn each_kind_of_wind_up_is_explained_once_to_whoever_is_up() {
         for (token, tell, says) in [
-            ("tell:plates:4:4", Tell::Plates, "Every hit"),
+            ("tell:plates:4:4", Tell::Plates, "stops a whole hit"),
             ("tell:eye", Tell::Eye, "critical"),
             ("tell:swell", Tell::Swell, "Don't touch"),
         ] {

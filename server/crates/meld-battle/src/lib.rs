@@ -17,7 +17,7 @@ use meld_proto::enums::{
     BattleActionKind, BattleOutcome, CombatantKind, DamageType, EffectKind, EncounterClass,
     ModifierFlag, PackRole, TargetProfile,
 };
-use meld_proto::statuses::{COURSES_TOKEN, FADING, GREEDY, HEAT_TOKEN, HELD, LAMP, LIT, PLATE_TOKEN, SERVED, WOUND_UP};
+use meld_proto::statuses::{BLOCKED, COURSES_TOKEN, FADING, GREEDY, HEAT_TOKEN, HELD, LAMP, LIT, OTHER_HAND, PLATE_TOKEN, SERVED, WOUND_UP};
 use meld_proto::Id;
 
 mod again;
@@ -134,6 +134,8 @@ pub struct Fighter {
     /// kin). Deliberately not paired with reach: a lash is long, not airborne, so sweeping a
     /// back rank runs into that rank's own protection.
     pub sweeps: bool,
+    /// Its blows land as two halves, one from each hand (DG-133).
+    pub twin: bool,
     /// This combatant's weapon reaches past a front rank (bow, sling, thrown spear), so its
     /// physical blows land on a back rank at full force. The MARTIAL answer to a rear: until
     /// now the rank was a caster's problem and a swordsman's wall.
@@ -561,6 +563,7 @@ impl Fighter {
             front: 0,
             reach: false,
             sweeps: false,
+            twin: false,
             surrounded: false,
             back_row: false,
             focus_max: 0,
@@ -1149,6 +1152,8 @@ pub struct Battle {
     last_damage_type: Option<DamageType>,
     /// Wind-ups stopped by the resolution in hand.
     stopped: Vec<usize>,
+    /// Whose plate the blow being struck has already met.
+    plates_hit: Vec<usize>,
     /// Events a resolver raised that are not the resolution itself — a Shifter's
     /// theft, say, which only the server can settle. `submit` drains this, so a
     /// resolver deep in the call tree can report a fact without threading a return
@@ -1225,6 +1230,8 @@ pub struct Battle {
     /// skill so `apply_damage` can prime a combo or cash one in without every
     /// skill arm having to know combos exist.
     active_skill: Option<String>,
+    /// The combo a Shifter's first blade set off, which its second shares.
+    other_hand_combo: Option<(usize, f64)>,
     /// Which fighter is acting right now (set alongside `active_skill`). `roll_dodge` reads
     /// it to find out whether the attacker is distracted.
     active_actor: Option<usize>,
@@ -1569,6 +1576,7 @@ impl Battle {
         let mut battle = Battle {
             last_damage_type: None,
             stopped: Vec::new(),
+            plates_hit: Vec::new(),
             battle_id,
             encounter_class,
             pending_events: Vec::new(),
@@ -1634,6 +1642,7 @@ impl Battle {
             consumable_potency_per_step: balance.consumable.potency_per_step,
             revive_hp_fraction: balance.consumable.revive_hp_fraction,
             active_skill: None,
+            other_hand_combo: None,
             active_actor: None,
             back_row_target_weight: balance.battle.back_row_target_weight,
             skill_power_mult: balance.battle.skill_power_mult,
@@ -1927,9 +1936,12 @@ impl Battle {
     /// cache current.
     pub fn gauge_views(&self) -> impl Iterator<Item = (&str, f64, i32, &[String])> {
         self.fighters.iter().map(|f| {
+            // Full means an order will be taken. A hero can fill up before that: in the opening
+            // beat of a surprise, or on the tick a streak hands them a turn.
+            let early = f.kind == CombatantKind::Player && !f.awaiting;
             (
                 f.combatant_id.as_str(),
-                f.gauge,
+                if early { f.gauge.min(0.999) } else { f.gauge },
                 f.hp_shown(),
                 f.statuses_cache.as_slice(),
             )
@@ -2730,6 +2742,51 @@ impl Battle {
         chance > 0.0 && self.next_rand_unit() < chance
     }
 
+    /// A blow of `whole`, as each hand lands it.
+    fn hands(&self, actor_i: usize, whole: i32) -> Vec<i32> {
+        if !self.fighters[actor_i].twin {
+            return vec![whole];
+        }
+        let second = whole / 2;
+        vec![whole - second, second.max(self.min_damage)]
+    }
+
+    fn other_hand(&mut self, target_i: usize) -> ResolvedEffect {
+        self.plates_hit.clear();
+        self.mark(target_i, OTHER_HAND)
+    }
+
+    /// A Shifter's blades on everyone in `targets`: all of them with one, then with the other.
+    fn blades(&mut self, actor_i: usize, targets: &[usize], mult: f64, pierce: f64) -> Vec<ResolvedEffect> {
+        let atk = self.phys_atk(actor_i, mult);
+        let blows: Vec<(usize, Vec<i32>)> = targets
+            .iter()
+            .map(|&t| {
+                let def = (self.fighters[t].def as f64 * (1.0 - pierce)).round() as i32;
+                (t, self.hands(actor_i, self.damage(atk, def, self.fighters[t].defending)))
+            })
+            .collect();
+        let mut effects = Vec::new();
+        for hand in 0..blows.first().map_or(0, |(_, b)| b.len()) {
+            let first = blows.iter().find(|(t, _)| self.fighters[*t].alive).map(|(t, _)| *t);
+            let Some(first) = first else { break };
+            if hand > 0 {
+                effects.push(self.other_hand(first));
+            }
+            for (t, b) in &blows {
+                if !self.fighters[*t].alive {
+                    continue;
+                }
+                match self.roll_dodge(*t) {
+                    Some(dodge) => effects.extend(dodge),
+                    None => effects.extend(self.apply_damage(*t, b[hand])),
+                }
+            }
+        }
+        self.other_hand_combo = None;
+        effects
+    }
+
     fn resolve_attack(
         &mut self,
         actor_i: usize,
@@ -2760,29 +2817,33 @@ impl Battle {
             .max(1.0) as i32;
         let def = self.fighters[target_i].def;
         let defending = self.fighters[target_i].defending;
-        let mut effects = match self.roll_dodge(target_i) {
-            Some(dodge) => dodge,
-            None => {
-                // A crit multiplies the blow and tags the Damage effect so the client
-                // pops "CRIT!". Basic attacks only (skills are already the big hits).
-                let base = self.damage(atk, def, defending);
-                let crit = self.roll_crit(actor_i, target_i);
-                let dmg = if crit {
-                    (base as f64 * self.crit_mult).round() as i32
-                } else {
-                    base
-                };
-                // Basic attacks are typed (class weapon flavour), so a monster's
-                // elemental profile bends them — weak/resist/immune/absorb.
-                let mut fx = self.apply_typed_damage(target_i, dmg, attack_type);
-                if crit {
-                    if let Some(e) = fx.iter_mut().find(|e| matches!(e.kind, EffectKind::Damage)) {
-                        e.status = Some("crit".to_string());
-                    }
+        let whole = self.damage(atk, def, defending);
+        let mut effects = Vec::new();
+        for (hand, base) in self.hands(actor_i, whole).into_iter().enumerate() {
+            if hand > 0 {
+                if !self.fighters[target_i].alive {
+                    break;
                 }
-                fx
+                effects.push(self.other_hand(target_i));
             }
-        };
+            if let Some(dodge) = self.roll_dodge(target_i) {
+                effects.extend(dodge);
+                continue;
+            }
+            // A crit multiplies the blow and tags the Damage effect so the client
+            // pops "CRIT!".
+            let crit = self.roll_crit(actor_i, target_i);
+            let dmg = if crit { (base as f64 * self.crit_mult).round() as i32 } else { base };
+            // Basic attacks are typed (class weapon flavour), so a monster's
+            // elemental profile bends them — weak/resist/immune/absorb.
+            let mut fx = self.apply_typed_damage(target_i, dmg, attack_type);
+            if crit {
+                if let Some(e) = fx.iter_mut().find(|e| matches!(e.kind, EffectKind::Damage)) {
+                    e.status = Some("crit".to_string());
+                }
+            }
+            effects.extend(fx);
+        }
         // SWEEP: a lash takes the rest of the target's RANK, in the target's own GROUP.
         // One rank of one group — the intersection of the two structures an encounter
         // already has, rather than a third one beside them. The primary target is resolved
@@ -4098,20 +4159,8 @@ impl Battle {
                 };
                 vec![target_i]
             };
-            let mut effects = Vec::new();
+            let mut effects = if mult > 0.0 { self.blades(actor_i, &targets, mult, 0.0) } else { Vec::new() };
             for target_i in targets {
-                if mult > 0.0 {
-                    let scaled = self.phys_atk(actor_i, mult);
-                    let def = self.fighters[target_i].def;
-                    let defending = self.fighters[target_i].defending;
-                    match self.roll_dodge(target_i) {
-                        Some(dodge) => effects.extend(dodge),
-                        None => {
-                            let dmg = self.damage(scaled, def, defending);
-                            effects.extend(self.apply_damage(target_i, dmg));
-                        }
-                    }
-                }
                 if self.fighters[target_i].alive {
                     self.deny_gauge(target_i, Some(drain));
                     effects.push(ResolvedEffect {
@@ -4158,8 +4207,6 @@ impl Battle {
                 Some(t) if self.fighters[t].alive => t,
                 _ => self.first_foe().ok_or(Reject::NotFound)?,
             };
-            // Grand Larceny works the whole room; everything else picks one mark.
-            let targets: Vec<usize> = vec![target_i];
             let (mult, pierce, drain) = match skill_kind {
                 Some("backstab") => (self.shifter_backstab_mult, self.shifter_backstab_pierce, 0.0),
                 Some("assassinate") => {
@@ -4167,29 +4214,10 @@ impl Battle {
                 }
                 _ => (self.shifter_ransack_mult, 0.0, self.shifter_ransack_drain),
             };
-            let mut effects = Vec::new();
-            for t in targets {
-                let defending = self.fighters[t].defending;
-                let scaled_atk = self.phys_atk(actor_i, mult);
-                let def = (self.fighters[t].def as f64 * (1.0 - pierce)).round() as i32;
-                match self.roll_dodge(t) {
-                    Some(dodge) => effects.extend(dodge),
-                    None => {
-                        let dmg = self.damage(scaled_atk, def, defending);
-                        effects.extend(self.apply_damage(t, dmg));
-                    }
-                }
-                if drain > 0.0 && self.fighters[t].alive {
-                    self.deny_gauge(t, Some(drain));
-                    effects.push(ResolvedEffect {
-                        modifier_flag: None,
-                        target_id: self.fighters[t].combatant_id.clone(),
-                        kind: EffectKind::StatusApplied,
-                        amount: None,
-                        status: Some("slowed".to_string()),
-                        hp_after: self.fighters[t].hp,
-                    });
-                }
+            let mut effects = self.blades(actor_i, &[target_i], mult, pierce);
+            if drain > 0.0 && self.fighters[target_i].alive {
+                self.deny_gauge(target_i, Some(drain));
+                effects.push(self.mark(target_i, "slowed"));
             }
             self.fighters[actor_i].defending = false;
             self.reset_gauge(actor_i);
@@ -6177,6 +6205,7 @@ impl Battle {
         res.damage_type = self.last_damage_type.take();
         self.answer_the_blow(&mut res);
         res.effects.extend(self.undo_all());
+        self.plates_hit.clear();
         for t in std::mem::take(&mut self.stopped) {
             let stopped = self.mark(t, INTERRUPTED_STATUS);
             res.effects.push(stopped);
@@ -6937,6 +6966,9 @@ impl Battle {
         // immune hit still records its type: "your fire did nothing" is a fire effect
         // and a fizzle, which is more legible than no effect at all.
         self.last_damage_type = Some(ty);
+        if let Some(taken) = self.plate_takes(target_i) {
+            return taken;
+        }
         let (mult, flag) = self.modifier_for(target_i, ty);
         match flag {
             Some(ModifierFlag::Immune) => vec![ResolvedEffect {
@@ -7512,6 +7544,9 @@ impl Battle {
         dmg: i32,
         physical: bool,
     ) -> Vec<ResolvedEffect> {
+        if let Some(taken) = self.plate_takes(target_i) {
+            return taken;
+        }
         // AD-2 combos: the skill resolving right now may be cashing in a primer
         // another hero left on this target, and may leave one of its own.
         let (dmg, combo_hit) = self.resolve_combo(target_i, dmg);
@@ -7797,6 +7832,10 @@ impl Battle {
                 // it repeatedly off a single setup turn.
                 self.fighters[target_i].timed_statuses.retain(|(n, _)| *n != token);
                 fired = Some(c.key);
+                let twin = self.active_actor.is_some_and(|a| self.fighters[a].twin);
+                self.other_hand_combo = twin.then_some((target_i, c.damage_mult));
+            } else if let Some((_, mult)) = self.other_hand_combo.filter(|(t, _)| *t == target_i) {
+                out = (dmg as f64 * mult).round() as i32;
             }
         }
         if let Some(c) = syn::combo_for_setup(&skill) {
@@ -11584,6 +11623,57 @@ mod tests {
             "evasion decays to 25%: {:?}",
             statuses_of(&battle, "s")
         );
+    }
+
+    #[test]
+    fn a_shifter_s_two_blades_add_up_to_one_blow() {
+        for skill in [None, Some("backstab"), Some("ransack"), Some("mug"), Some("assassinate"), Some("grand_larceny")] {
+            let hits = |twin: bool| -> (Vec<(Id, i32)>, usize) {
+                let mut s = leveled_player("s", 400, 100);
+                s.class_key = "shifter".into();
+                s.dex = -100;
+                s.twin = twin;
+                let foes = (0..2).map(|i| monster(&format!("m{i}"), 100_000, 1)).collect();
+                let mut b = Battle::new("b".into(), EncounterClass::Standard, vec![s], foes, &balance(), 7);
+                b.skip_opening();
+                b.crit_chance_base = 0.0;
+                let at = b.idx("s").unwrap();
+                (b.fighters[at].gauge, b.fighters[at].awaiting) = (1.0, true);
+                let kind = if skill.is_some() { BattleActionKind::Skill } else { BattleActionKind::Attack };
+                let ev = b.submit("s", "a".into(), kind, Some(vec!["m0".into()]), skill.map(str::to_string), None).unwrap();
+                let res = ev.iter().find_map(|e| match e { Event::Resolved(r) => Some(r), _ => None }).unwrap();
+                let dealt = res.effects.iter().filter(|e| e.kind == EffectKind::Damage);
+                let marks = res.effects.iter().filter(|e| e.status.as_deref() == Some(OTHER_HAND)).count();
+                (dealt.map(|e| (e.target_id.clone(), e.amount.unwrap())).collect(), marks)
+            };
+            let ((one, none), (two, marks)) = (hits(false), hits(true));
+            assert_eq!((none, marks, two.len()), (0, 1, one.len() * 2), "{skill:?}");
+            for (who, whole) in one {
+                let halves: Vec<i32> = two.iter().filter(|(t, _)| *t == who).map(|(_, n)| *n).collect();
+                assert_eq!(halves.iter().sum::<i32>(), whole, "{skill:?}");
+                assert!(halves[0] - halves[1] <= 1 && halves[1] > 0, "{skill:?} {halves:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn both_blades_share_a_combo_the_first_sets_off() {
+        let dealt = |twin: bool| {
+            let mut s = leveled_player("s", 400, 100);
+            (s.class_key, s.twin, s.atk) = ("shifter".into(), twin, 200);
+            let mut b = Battle::new("b".into(), EncounterClass::Standard, vec![s], vec![monster("m", 100_000, 1)], &balance(), 7);
+            b.skip_opening();
+            let m = b.idx("m").unwrap();
+            b.active_skill = Some("snare".into());
+            let _ = b.apply_damage(m, 1);
+            b.active_skill = None;
+            let (at, before) = (b.idx("s").unwrap(), b.fighters[m].hp);
+            (b.fighters[at].gauge, b.fighters[at].awaiting) = (1.0, true);
+            b.submit("s", "a".into(), BattleActionKind::Skill, Some(vec!["m".into()]), Some("backstab".into()), None).unwrap();
+            assert!(b.other_hand_combo.is_none());
+            before - b.fighters[m].hp
+        };
+        assert!((dealt(false) - dealt(true)).abs() <= 1, "{} and {}", dealt(false), dealt(true));
     }
 
     /// Ransack (Shifter) both damages and drains the surviving target's ATB gauge.

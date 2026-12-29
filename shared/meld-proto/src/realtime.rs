@@ -1863,9 +1863,21 @@ pub mod run {
     pub struct TrapSprung {
         pub kind: String,
         pub hp_lost: i32,
+        /// It went off in the hands of whoever was disarming it.
+        #[serde(default)]
+        pub fumbled: bool,
     }
     impl Message for TrapSprung {
         const TYPE: &'static str = "run.trap_sprung";
+    }
+
+    /// S2C: the caller's Shifter made a trap safe (DG-134).
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct TrapDisarmed {
+        pub kind: String,
+    }
+    impl Message for TrapDisarmed {
+        const TYPE: &'static str = "run.trap_disarmed";
     }
 
     /// C2S — raise a field workstation where the avatar stands (MS-1). Costs ore from

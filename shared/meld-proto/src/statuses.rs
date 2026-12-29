@@ -50,6 +50,12 @@ pub const FADING: &str = "fading";
 /// What the engine reports when a heal stops a fade.
 pub const SAVED: &str = "saved";
 
+/// What follows in a blow's effects is the other hand's.
+pub const OTHER_HAND: &str = "other_hand";
+
+/// A stone plate took the whole of a blow and broke.
+pub const BLOCKED: &str = "blocked";
+
 /// Enemies stand on two or more sides of this fighter's side, so its back row has no cover.
 pub const SURROUNDED: &str = "surrounded";
 

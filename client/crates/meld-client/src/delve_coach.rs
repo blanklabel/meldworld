@@ -278,7 +278,7 @@ impl Sight {
                 )
             }
             Lesson::Trap => "A trap. Walk around it. With a Shifter in your party you can stand \
-                             next to it and press [E] to disarm it, but a failed try sets it off."
+                             next to it and press [E] to disarm it. It mostly works, but a slip sets it off."
                 .into(),
             Lesson::Equip => {
                 let (item, hero) = self.upgrade.clone().unwrap_or_default();

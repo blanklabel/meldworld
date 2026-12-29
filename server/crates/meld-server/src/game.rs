@@ -5633,15 +5633,15 @@ impl WorldActor {
             .dungeon_of(pid)
             .and_then(|(key, floor)| self.dungeons.get(&key).filter(|d| d.def().delve).map(|d| d.def().place_of(floor).0))
             .map(|number| w.delve_trap_hp_share + w.delve_trap_hp_share_per_floor * number.saturating_sub(1) as f64);
-        self.strike_party(pid, &hit.kind, share, flat)
+        self.strike_party(pid, &hit.kind, share, flat, hit.fumbled)
     }
 
     /// Take `share` of each hero's max HP from `pid`'s party.
     fn hurt_party(&mut self, pid: &str, kind: &str, share: f64) -> Vec<Outgoing> {
-        self.strike_party(pid, kind, Some(share), 0)
+        self.strike_party(pid, kind, Some(share), 0, false)
     }
 
-    fn strike_party(&mut self, pid: &str, kind: &str, share: Option<f64>, flat: i32) -> Vec<Outgoing> {
+    fn strike_party(&mut self, pid: &str, kind: &str, share: Option<f64>, flat: i32, fumbled: bool) -> Vec<Outgoing> {
         let max_hp: Vec<i32> = self.party_views(pid).iter().map(|h| h.max_hp).collect();
         let cost = |slot: usize| match (share, max_hp.get(slot)) {
             (Some(share), Some(max)) => ((f64::from(*max) * share).round() as i32).max(1),
@@ -5667,7 +5667,7 @@ impl WorldActor {
             }
             None => return Vec::new(),
         };
-        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: kind.to_string(), hp_lost: worst })];
+        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: kind.to_string(), hp_lost: worst, fumbled })];
         out.extend(self.charge_non_battle_falls(&fell));
         if wiped {
             out.extend(self.world_death(pid));
@@ -14836,9 +14836,7 @@ impl WorldActor {
         };
         use meld_dungeon_run::DisarmOutcome;
         match outcome {
-            // The snapshot only ever reveals an ARMED trap, so the marker clearing on the
-            // next tick IS the feedback — no new message needed to say it worked.
-            DisarmOutcome::Disarmed => Vec::new(),
+            DisarmOutcome::Disarmed(kind) => vec![out_msg(pid, &wr::TrapDisarmed { kind })],
             DisarmOutcome::Sprung(hit) => self.apply_trap_hit(pid, &hit),
             DisarmOutcome::NotDisarmable => {
                 vec![error(pid, ErrorCode::InvalidState, "This one cannot be disarmed — go around it.", Some(seq))]
@@ -20042,7 +20040,7 @@ mod hero_fall_tax_tests {
     #[test]
     fn one_hero_falling_bills_that_hero_and_the_run_continues() {
         let (mut w, mut rx) = a_party_in_the_field(vec![1, 9_999, 9_999, 9_999]);
-        let out = w.apply_trap_hit("p1", &TrapHit { kind: "dart".into(), severity: 0 });
+        let out = w.apply_trap_hit("p1", &TrapHit { kind: "dart".into(), severity: 0, fumbled: false });
         let writes = drained(&mut rx);
         assert_eq!(
             falls_of(&writes),
@@ -20060,7 +20058,7 @@ mod hero_fall_tax_tests {
     #[test]
     fn a_wipe_is_every_hero_falling_and_nothing_more() {
         let (mut w, mut rx) = a_party_in_the_field(vec![1, 1, 1, 1]);
-        let _ = w.apply_trap_hit("p1", &TrapHit { kind: "pit".into(), severity: 0 });
+        let _ = w.apply_trap_hit("p1", &TrapHit { kind: "pit".into(), severity: 0, fumbled: false });
         let writes = drained(&mut rx);
         let mut slots: Vec<i32> = falls_of(&writes).into_iter().map(|(_, s, _)| s).collect();
         slots.sort();
@@ -20148,7 +20146,7 @@ mod hero_fall_tax_tests {
     #[test]
     fn a_hero_that_survives_the_blow_pays_nothing() {
         let (mut w, mut rx) = a_party_in_the_field(vec![9_999, 9_999, 9_999, 9_999]);
-        let _ = w.apply_trap_hit("p1", &TrapHit { kind: "dart".into(), severity: 0 });
+        let _ = w.apply_trap_hit("p1", &TrapHit { kind: "dart".into(), severity: 0, fumbled: false });
         let writes = drained(&mut rx);
         let charged = falls_of(&writes);
         assert!(charged.is_empty(), "nobody went down, yet gear was billed: {charged:?}");
@@ -21623,7 +21621,7 @@ mod delve_tests {
         let (id, at, room) = rigged_ground(&w.dungeons[&key], 0, &w.balance).swap_remove(0);
         let d = w.dungeons.get_mut(&key).unwrap();
         let done = d.attempt_disarm(0, at, 1000, true, 1.0, 1.0, 0);
-        assert_eq!(done, meld_dungeon_run::DisarmOutcome::Disarmed, "{}", room.key);
+        assert_eq!(done, meld_dungeon_run::DisarmOutcome::Disarmed(room.trap.to_string()), "{}", room.key);
         assert!(rigged_ground(&w.dungeons[&key], 0, &w.balance).iter().all(|g| g.0 != id));
     }
 
@@ -23225,6 +23223,40 @@ mod delve_tests {
     }
 
     #[test]
+    fn a_shifter_can_make_every_trap_of_both_delves_safe_and_is_told_so() {
+        for delve in ["sunken_garden", "underfold"] {
+            let (mut w, key) = descend_into(delve);
+            w.party_classes.insert("p1".into(), vec![CharacterClass::Shifter, CharacterClass::Explorer]);
+            let (mut tries, mut traps) = (0, 0);
+            for floor in 0..w.dungeons[&key].def().grids.len() {
+                let d = &w.dungeons[&key];
+                let here: Vec<_> = d.def().traps_on(floor).filter(|p| d.is_present(&p.id)).cloned().collect();
+                for p in here {
+                    let beside = meld_dungeon_run::cell_center(p.x - 1, p.y);
+                    w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, beside);
+                    w.location.insert("p1".into(), Location::InDungeon { key, floor });
+                    traps += 1;
+                    loop {
+                        w.hero_hp.insert("p1".into(), vec![99_999; 2]);
+                        w.tick_count += 1;
+                        tries += 1;
+                        let out = w.disarm_dungeon_trap("p1", &format!("dtrap-{}", p.id), 0);
+                        if out.iter().any(|o| o.msg_type == wr::TrapDisarmed::TYPE) {
+                            break;
+                        }
+                        let told = out.iter().find(|o| o.msg_type == wr::TrapSprung::TYPE).expect("told either way");
+                        assert!(serde_json::from_str::<wr::TrapSprung>(told.payload.get()).unwrap().fumbled);
+                    }
+                    assert_eq!(w.dungeons[&key].trap_state(&p.id), Some(meld_dungeon_run::TrapState::Disarmed));
+                    let snap = w.dungeon_snapshot("p1", key, floor, 0);
+                    assert!(!snap.payload.get().contains(&format!("\"dtrap-{}\"", p.id)), "{} is still drawn", p.id);
+                }
+            }
+            assert!(traps > 5 && tries < traps * 2, "{delve}: {tries} tries at {traps} traps");
+        }
+    }
+
+    #[test]
     fn the_first_delve_hides_no_trap() {
         let (mut w, key) = descend_into("sunken_garden");
         let mut always = (*w.balance).clone();
@@ -23350,7 +23382,7 @@ mod delve_tests {
         r.looted_gear[0].slot = "head".into();
         r.looted_gear.push(LootGear { equipped_hero_slot: None, ..piece("spare", Ephemeral) });
         w.hero_hp.insert("p1".into(), vec![1, 9999, 9999, 9999]);
-        let hit = TrapHit { kind: "spike".into(), severity: 0 };
+        let hit = TrapHit { kind: "spike".into(), severity: 0, fumbled: false };
         let out = w.apply_trap_hit("p1", &hit);
         assert!(out.iter().any(|o| o.msg_type == wr::RunGear::TYPE), "the loss is shown");
         let left: Vec<&str> = w.run.run_mut("p1").unwrap().looted_gear.iter().map(|g| g.gear_id.as_str()).collect();

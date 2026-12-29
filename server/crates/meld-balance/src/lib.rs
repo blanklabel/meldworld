@@ -129,6 +129,8 @@ pub struct Windups {
     pub jaws_ticks_max: u64,
     pub jaws_guarded: f64,
     pub plates: u8,
+    pub plates_every_levels: i32,
+    pub plates_most: u8,
     pub plates_ticks: u64,
     pub eye_ticks: u64,
     pub eye_crit_first: f64,

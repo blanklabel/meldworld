@@ -1324,6 +1324,18 @@ pub(crate) fn drive_battle_facing(
     }
 }
 
+/// How far in a striking body has stepped, `age` seconds into its blow.
+fn lunge_at(age: f32, twice: bool, feel: &BattleFeel) -> f32 {
+    let step = |age: f32| {
+        if (0.0..feel.lunge_ttl).contains(&age) {
+            (std::f32::consts::PI * age / feel.lunge_ttl).sin() * feel.lunge_distance
+        } else {
+            0.0
+        }
+    };
+    step(age).max(if twice { step(age - feel.other_hand) } else { 0.0 })
+}
+
 /// Give combat weight: struck sprites flash white + recoil (with a quick shake),
 /// attackers lunge in and back, and a downed combatant grays out. Drives each sprite
 /// *child* (leaving the actor root — and thus the walk-cycle logic + shadow — alone).
@@ -1439,11 +1451,7 @@ pub(crate) fn animate_battle_actors(
             0.0
         };
         // Lunge: step toward the foe and back (half-sine, peaks mid-window).
-        let lunge = if lunge_age < feel.lunge_ttl {
-            (std::f32::consts::PI * lunge_age / feel.lunge_ttl).sin() * feel.lunge_distance
-        } else {
-            0.0
-        };
+        let lunge = lunge_at(lunge_age, hitfx.twice.contains(&s.id), &feel);
         // A brief lateral shake right at the moment of impact.
         let shake = if hit_age < feel.white_ttl {
             (hit_age * feel.shake_hz).sin() * (1.0 - hit_age / feel.white_ttl) * feel.shake_distance
@@ -4138,10 +4146,12 @@ pub(crate) fn advance_hit_fx(time: Res<Time>, feel: Res<BattleFeel>, run: Res<Tu
         c.age += run.lesson.pass(dt);
     }
     hitfx.callouts.retain(|c| c.age < c.ttl);
-    hitfx.acts.retain(|_, a| {
+    let HitFx { acts, twice, .. } = &mut *hitfx;
+    acts.retain(|who, a| {
         *a += dt;
-        *a < feel.lunge_ttl
+        *a < feel.lunge_ttl + if twice.contains(who) { feel.other_hand } else { 0.0 }
     });
+    twice.retain(|who| acts.contains_key(who));
     // The aim dies with the lunge it belongs to, or the next swing inherits the last
     // one's direction until it happens to be overwritten.
     let lunging: Vec<String> = hitfx.acts.keys().cloned().collect();
@@ -4205,7 +4215,7 @@ pub(crate) fn render_hit_fx(
         .with_children(|p| {
             let cam = cam_q.iter().next();
             let bar = crate::turn_order::bar_bottom(&battle);
-            for hit in &hitfx.items {
+            for hit in hitfx.items.iter().filter(|h| h.age >= 0.0) {
                 let over_actor = cam.and_then(|(cam, cam_tf)| {
                     let (_, gt, _) = actors.iter().find(|(a, ..)| a.id == hit.target)?;
                     let head = gt.translation() + Vec3::Y * feel.number_height;
@@ -4375,7 +4385,7 @@ fn number_start(head: f32, stack: u8, (roof, floor): (f32, f32), climb: f32, ste
 /// Hunter has unlocked it reads WEAK!/RESIST!/IMMUNE!/ABSORB! — everyone else sees
 /// plain numbers (an immune hit still shows its 0). Reading what a creature is made of
 /// is the same trade as reading its level and its gauge.
-pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool) {
+pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool, wait: f32) {
     let modifier = if show_elements { e.modifier.as_deref() } else { None };
     let mut scale = 1.0;
     let (text, color) = match e.kind.to_lowercase().as_str() {
@@ -4423,6 +4433,7 @@ pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool)
                 scale = 1.45;
                 ("BLAZE!".to_string(), glass::TITLE)
             }
+            Some(meld_proto::statuses::BLOCKED) => ("BLOCKED".to_string(), Color::srgb(0.80, 0.74, 0.66)),
             Some("counter") => ("COUNTER!".to_string(), Color::srgb(0.65, 0.85, 1.0)),
             Some(meld_proto::statuses::FADING) => ("FADING".to_string(), Color::srgb(1.0, 0.35, 0.35)),
             Some(meld_proto::statuses::SAVED) => ("SAVED".to_string(), Color::srgb(0.5, 1.0, 0.6)),
@@ -4435,7 +4446,7 @@ pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool)
         target: e.target.clone(),
         text,
         color,
-        age: 0.0,
+        age: -wait,
         scale,
         stack,
     });
@@ -4444,6 +4455,35 @@ pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool)
 #[cfg(test)]
 mod number_tests {
     use super::*;
+
+    #[test]
+    fn two_blades_step_in_twice() {
+        let feel = BattleFeel::default();
+        let peaks = |twice| {
+            let at: Vec<f32> = (0..200).map(|i| lunge_at(i as f32 * 0.005, twice, &feel)).collect();
+            at.windows(3).filter(|w| w[1] > w[0] && w[1] >= w[2]).count()
+        };
+        assert_eq!((peaks(false), peaks(true)), (1, 2));
+        assert_eq!(lunge_at(f32::INFINITY, true, &feel), 0.0);
+    }
+
+    #[test]
+    fn the_second_blade_has_not_hurt_anybody_until_it_lands() {
+        let e = HitEffect {
+            target: "m".into(),
+            kind: "damage".into(),
+            amount: Some(5),
+            hp_after: 1,
+            crit: false,
+            modifier: None,
+            status: None,
+        };
+        let mut fx = HitFx::default();
+        push_hit_fx(&mut fx, &e, false, 0.2);
+        assert_eq!(fx.last_hurt("m"), f32::INFINITY);
+        fx.items[0].age += 0.2;
+        assert_eq!(fx.last_hurt("m"), 0.0);
+    }
 
     const CLIMB: f32 = 46.0;
     const STEP: f32 = 30.0;

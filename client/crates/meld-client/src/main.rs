@@ -1215,7 +1215,7 @@ fn main() {
                     update_condition_rims,
                     // The fight's own results screen — drawn here, over the battle
                     // it belongs to, and it is what returns you to the overworld.
-                    render_loot_report.run_if(deaths::all_at_rest),
+                    (equip_now, render_loot_report).chain().run_if(deaths::all_at_rest),
                     // …and how it OPENED, at the other end of the same fight.
                     render_opening_card,
                     render_watch_banner,
@@ -2268,6 +2268,11 @@ fn order_side(kind: QueuedKind) -> Option<Side> {
 }
 
 impl BattleData {
+    fn turn_is(&mut self, hero: String) {
+        self.acting.remove(&hero);
+        self.ready.insert(hero);
+    }
+
     /// The first named boss this fight brought, standing or down.
     fn boss(&self) -> Option<&str> {
         let foes = self.combatants.iter().filter(|c| !c.is_player);
@@ -2768,6 +2773,8 @@ struct HitFx {
     /// Kept beside `acts` and cleared with it, since it is only meaningful for the
     /// length of one lunge.
     act_target: HashMap<String, String>,
+    /// Whoever is striking with both hands, and so steps in twice.
+    twice: std::collections::HashSet<String>,
     /// Actor id → the animation clip to play once for a just-resolved action (its
     /// `attack` or a specific special). Consumed by `drive_battle_action_clips`,
     /// which hands it to the actor's `hd2d::CharSprite`.
@@ -2779,7 +2786,7 @@ struct HitFx {
 impl HitFx {
     /// Seconds since `id` was last hurt.
     fn last_hurt(&self, id: &str) -> f32 {
-        let hurt = self.items.iter().filter(|h| h.target == id && h.text.starts_with('-'));
+        let hurt = self.items.iter().filter(|h| h.target == id && h.age >= 0.0 && h.text.starts_with('-'));
         hurt.map(|h| h.age).fold(f32::INFINITY, f32::min)
     }
 
@@ -2827,6 +2834,7 @@ struct Hit {
     target: String,
     text: String,
     color: Color,
+    /// Below zero, it has yet to land.
     age: f32,
     /// Font-size multiplier — WEAK! hits pop bigger (screen-shaking flourish).
     scale: f32,
@@ -3834,6 +3842,15 @@ mod tests {
         assert_eq!(pick_active(&b).as_deref(), Some("h2"), "the hero whose turn came up");
     }
 
+    #[test]
+    fn a_refused_order_hands_the_wheel_back() {
+        let mut b = BattleData { your_ids: vec!["h1".into()], ..default() };
+        b.acting.insert("h1".into());
+        assert!(!battle::commandable(&b, "h1"));
+        b.turn_is("h1".into());
+        assert!(battle::commandable(&b, "h1"));
+    }
+
     /// A hero that has locked an order has nothing left to decide, and one whose order is
     /// mid-round-trip (`acting`) is already swinging — the panel must not reopen over
     /// either of them.
@@ -4313,7 +4330,7 @@ pub(crate) struct HarvestPop {
     /// sprite: "+1 Bog Myrrh" beside a picture of the bush you just pulled it off is the
     /// same read as the node in the world, and the label alone cannot recover the kind.
     pub kind: String,
-    /// Units banked; below zero, the HP a trap of this kind took.
+    /// Units banked; below zero, the HP a trap of this kind took; zero, and `kind` is the words.
     pub qty: i32,
     pub age: f32,
 }
@@ -4338,11 +4355,18 @@ impl HarvestPop {
             }
             return format!("{kind} trap  {} HP", self.qty);
         }
+        if self.is_words() {
+            return self.kind.clone();
+        }
         format!("+{} {}", self.qty, crate::icons::display_name(&self.kind))
     }
 
     pub fn is_harm(&self) -> bool {
         self.qty < 0
+    }
+
+    pub fn is_words(&self) -> bool {
+        self.qty == 0
     }
 }
 
@@ -4370,6 +4394,11 @@ impl HarvestPops {
             }
         }
         self.items.push(HarvestPop { kind: kind.to_string(), qty: qty.max(1), age: 0.0 });
+    }
+
+    /// Up for longer than a number, because it has to be read.
+    pub fn say(&mut self, words: &str) {
+        self.items.push(HarvestPop { kind: words.to_string(), qty: 0, age: -HARVEST_POP_TTL });
     }
 
     /// A trap went off.

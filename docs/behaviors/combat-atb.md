@@ -255,12 +255,24 @@ A surrounded fighter wears `surrounded` in `statuses`. On screen, a back-row fig
 
 ---
 
+## A Shifter's two blades (DG-133)
+
+A Shifter with blades in its hands strikes twice: a basic attack, Backstab, Assassinate, Ransack, Mug and Grand Larceny each land as two hits that add up to what one used to do. Each hit is dodged on its own, and in a basic attack each can be a critical. A combo the first hit sets off counts for both. With a sling or a thrown spear in the main hand it is still one hit. On the wire the status `other_hand` comes between the two in the list of effects, and the client shows the second a beat later.
+
+---
+
+## An order is only asked for when it will be taken (DG-132)
+
+A hero's gauge is sent as full only while the server will accept an order for them. In the opening beat after a surprise a hero can already have a full gauge, and is shown just short of it until the beat is over. A refused order sends `battle.turn_ready` again, and the client offers that hero's orders again at once.
+
+---
+
 ## Wind-ups and cutting in (DG-67)
 
 1. Every ordinary creature knows one heavy blow from level 1, and always winds it up. A wind-up lasts at least `windup_ticks_min` (3 s), whatever the ability says. While it is in the air the creature's gauge does not fill. If it is for one hero it names them when it starts and hits them; if they fall or leave the field first it turns on somebody else, and names them while they can still answer it. Whoever joins or starts watching mid-fight is told of every blow in the air. An ordinary creature's hits `[windups] hits` times as hard as its ability says.
 2. **What answers it depends on the creature** (`DG-123`, `abilities::heavy_windup`), and each kind is drawn its own way on the floor. All the numbers are in `[windups]`.
    - **Jaws** close round the feet of the hero they are for. No blow stops them. A guard leaves `jaws_guarded` of what a guard already lets through, and the creature is staggered. They land `jaws_notice_ticks` after that hero's next turn comes up, so there is always a turn to guard in. If that would take longer than `jaws_ticks_max`, they go for whoever acts soonest instead.
-   - **Plates** stand round the creature. Every hero's turn that hits it breaks one, however hard or often it lands, and each takes an equal share off the blow. With all `plates` gone the blow is stopped.
+   - **Plates** stand round the creature. Each stops one whole hit and breaks, however hard the hit was, and takes an equal share off the blow (`DG-135`). A skill that lands several times breaks one, but each of a Shifter's two blades breaks its own. Whatever else the hit does (a knock, a mark) still happens, and poison or fire already on the creature is not stopped. With all of them gone the blow is stopped. There are `plates` of them, and one more for every `plates_every_levels` of the creature's levels, up to `plates_most`. A stopped hit carries the effect status `blocked`.
    - **An eye** opens in front of the creature. Any critical hit on it stops the blow, and nothing else a hero lands does. Hits on it are more likely to be critical, by `eye_crit_first` as it opens and up to `eye_crit_last` as it strikes.
    - **Swollen** creatures want leaving alone. The first hero to strike one is hit by the blow `swell_bursts_ticks` later. If nobody has by `swell_ticks`, it goes flat: the turn is lost and it is staggered. What a Psyker already holds on it does not burst it.
    - A skill that knocks a turn back stops any of them.

@@ -267,6 +267,8 @@ pub(crate) struct BattleFx {
     pub(crate) called: Vec<crate::ability_scene::Called>,
     /// Bodies struck this frame as `(id, was it a crit)`, drained by [`spawn_hit_sparks`].
     pub(crate) sparks: Vec<(String, bool)>,
+    /// A second blade's cast and shake, and how long until it lands.
+    later: Vec<(f32, Cast, bool, f32)>,
     /// ONE unit quad, shared by every burst ever spawned, sized through the transform.
     ///
     /// A `Rectangle::new(scale, scale)` per burst allocates a mesh asset per target per
@@ -276,6 +278,24 @@ pub(crate) struct BattleFx {
 }
 
 impl BattleFx {
+    /// Per TARGET rather than per cast: an all-enemy blow lands on four different creatures
+    /// and each one should burst in what IT is made of.
+    fn land(&mut self, cast: Cast, crit: bool, shake: f32) {
+        self.shake = self.shake.max(shake);
+        self.sparks.extend(cast.targets.iter().map(|t| (t.clone(), crit)));
+        self.queue.push(cast);
+    }
+
+    fn wait_for_the_other_hand(&mut self, dt: f32) {
+        for (wait, cast, crit, shake) in std::mem::take(&mut self.later) {
+            if wait <= dt {
+                self.land(cast, crit, shake);
+            } else {
+                self.later.push((wait - dt, cast, crit, shake));
+            }
+        }
+    }
+
     /// A per-cast seed, so two fireballs on the same frame are not the same fireball.
     /// A counter rather than a random source: reproducible under `MELD_BATTLE`, which is
     /// the fixture every screenshot of this is taken through.
@@ -290,11 +310,14 @@ impl BattleFx {
 /// `hits` is `(target, damage, max_hp)` for every combatant the action actually damaged —
 /// a heal or a pure buff queues nothing, because those have their own tell (the sprite
 /// swell in [`react_to_conditions`]) and a burst over a healed ally reads as an attack.
+///
+/// `wait` seconds off for a second blade, which brings its sparks with it.
 pub(crate) fn queue_cast(
     fx: &mut BattleFx,
     ty: Option<DamageType>,
     hits: &[(String, i32, i32)],
     crit: bool,
+    wait: f32,
 ) {
     if hits.is_empty() {
         return;
@@ -328,14 +351,14 @@ pub(crate) fn queue_cast(
     let wide = hits.len() >= 3;
     // The camera feels the worst single blow, and a wide one harder. Capped at 1.0 by the
     // clamp; `max` rather than `+=` so a sweep resolving on one frame shakes once.
-    fx.shake = fx.shake.max((power * if wide { 1.0 } else { 0.6 }).clamp(0.0, 1.0));
-    fx.queue.push(Cast {
-        targets: hits.iter().map(|(t, _, _)| t.clone()).collect(),
-        element,
-        wide,
-        power,
-        strength: 1.0,
-    });
+    let shake = (power * if wide { 1.0 } else { 0.6 }).clamp(0.0, 1.0);
+    let targets = hits.iter().map(|(t, _, _)| t.clone()).collect();
+    let cast = Cast { targets, element, wide, power, strength: 1.0 };
+    if wait > 0.0 {
+        fx.later.push((wait, cast, crit, shake));
+    } else {
+        fx.land(cast, crit, shake);
+    }
 }
 
 /// Place this frame's queued bursts over their targets, and raise a wash behind a wide one.
@@ -449,6 +472,7 @@ pub(crate) fn advance_ability_fx(
     // same event that spawns a burst and lives about as long, so keeping the two together
     // means one place to look when the arena is jittering.
     fx.shake = (fx.shake - dt / feel.shake_ttl.max(1e-3)).max(0.0);
+    fx.wait_for_the_other_hand(dt);
     for (e, mut burst, mut tf, mat) in &mut q {
         burst.age += dt;
         if burst.age >= burst.ttl {
@@ -618,6 +642,7 @@ pub(crate) fn reset_battle_fx(mut fx: ResMut<BattleFx>) {
     // NEXT fight drew, over a body that is not there — the same trap as `queue` above.
     fx.deaths.clear();
     fx.sparks.clear();
+    fx.later.clear();
     fx.called.clear();
     fx.seed = 0;
     // A shake left running would follow the camera onto the overworld, where nothing is
@@ -1148,9 +1173,9 @@ mod tests {
     #[test]
     fn a_cast_that_damaged_nobody_draws_nothing() {
         let mut fx = BattleFx::default();
-        queue_cast(&mut fx, Some(DamageType::Fire), &[], false);
+        queue_cast(&mut fx, Some(DamageType::Fire), &[], false, 0.0);
         assert!(fx.queue.is_empty(), "an effect-less action queued a burst");
-        queue_cast(&mut fx, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
+        queue_cast(&mut fx, Some(DamageType::Fire), &[("a".into(), 40, 100)], false, 0.0);
         assert_eq!(fx.queue.len(), 1);
     }
 
@@ -1162,7 +1187,7 @@ mod tests {
             let mut fx = BattleFx::default();
             let hits: Vec<(String, i32, i32)> =
                 (0..n).map(|i| (format!("t{i}"), 10, 100)).collect();
-            queue_cast(&mut fx, Some(DamageType::Fire), &hits, false);
+            queue_cast(&mut fx, Some(DamageType::Fire), &hits, false, 0.0);
             fx.queue[0].wide
         };
         assert!(!hit(1), "a single-target hit washed the screen");
@@ -1181,10 +1206,11 @@ mod tests {
             Some(DamageType::Fire),
             &[("a".into(), 5, 100), ("b".into(), 5, 100), ("c".into(), 5, 100)],
             false,
+            0.0,
         );
         let chip = fx.queue[0].power;
         let mut fx2 = BattleFx::default();
-        queue_cast(&mut fx2, Some(DamageType::Fire), &[("a".into(), 80, 100)], false);
+        queue_cast(&mut fx2, Some(DamageType::Fire), &[("a".into(), 80, 100)], false, 0.0);
         assert!(
             fx2.queue[0].power > chip,
             "a chip on three bodies ({chip}) out-ranked a hit that took 80% of one"
@@ -1225,7 +1251,7 @@ mod tests {
         // And it must stay quieter than a blow, or the loudest thing on screen is the
         // healer rather than whatever is trying to kill you.
         let mut hit = BattleFx::default();
-        queue_cast(&mut hit, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
+        queue_cast(&mut hit, Some(DamageType::Fire), &[("a".into(), 40, 100)], false, 0.0);
         let blow = &hit.queue[0];
         assert!(
             one.power * one.strength < blow.power * blow.strength,
@@ -1240,7 +1266,7 @@ mod tests {
     fn a_crit_hits_harder_on_screen_too() {
         let mk = |crit: bool| {
             let mut fx = BattleFx::default();
-            queue_cast(&mut fx, Some(DamageType::Slash), &[("a".into(), 12, 100)], crit);
+            queue_cast(&mut fx, Some(DamageType::Slash), &[("a".into(), 12, 100)], crit, 0.0);
             (fx.queue[0].power, fx.shake)
         };
         let (plain, plain_shake) = mk(false);
@@ -1249,12 +1275,25 @@ mod tests {
         assert!(crit_shake > plain_shake, "a crit did not move the camera any harder");
     }
 
+    #[test]
+    fn a_second_blade_bursts_when_it_lands_and_not_before() {
+        let mut fx = BattleFx::default();
+        let hit = [("a".to_string(), 40, 100)];
+        queue_cast(&mut fx, None, &hit, false, 0.0);
+        queue_cast(&mut fx, None, &hit, true, 0.2);
+        assert_eq!((fx.queue.len(), fx.sparks.len()), (1, 1));
+        fx.wait_for_the_other_hand(0.1);
+        assert_eq!(fx.queue.len(), 1);
+        fx.wait_for_the_other_hand(0.11);
+        assert_eq!((fx.queue.len(), fx.sparks.last().unwrap().1), (2, true));
+    }
+
     /// The queue must not survive the fight it belongs to: a cast queued on the frame the
     /// battle ended would be drawn over whichever combatant reused that id next.
     #[test]
     fn the_queue_does_not_outlive_the_fight() {
         let mut fx = BattleFx::default();
-        queue_cast(&mut fx, Some(DamageType::Fire), &[("a".into(), 40, 100)], false);
+        queue_cast(&mut fx, Some(DamageType::Fire), &[("a".into(), 40, 100)], false, 0.0);
         let _ = fx.next_seed();
         fx.queue.clear();
         fx.seed = 0;
