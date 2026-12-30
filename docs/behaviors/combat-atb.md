@@ -285,6 +285,20 @@ A hero's gauge is sent as full only while the server will accept an order for th
 
 ---
 
+## The pack's mark (DG-155)
+
+Creatures that gang up share one mark and shout when it is set or moves. Whoever it is on carries `hunted` for as long as it holds, and a thin red ring with four points round it lies on the ground under them. It goes when they fall or when nobody who gangs up is left standing.
+
+---
+
+## Creatures that multiply (DG-169)
+
+1. **Slimes split.** An ordinary slime brought to `[multiplying] split_at` of its health comes apart into two, each with half of what was left and `split_atk` of its strength. A half can split again, `splits` times in all.
+2. **Fungus replicates.** A sporeling or myconid spends its second turn, and every `bud_every_turns`th after it, growing a copy with `bud_hp` of its health and `bud_atk` of its strength, `buds` times. A copy grows none of its own.
+3. Neither happens past `crowd` creatures standing, and no boss does either. What they add pays no more experience or loot.
+
+---
+
 ## Invariants
 
 1. **Server authority:** every gauge value, damage number, status application, flee roll, loot roll, and XP award is computed server-side; clients submit intents and render results.

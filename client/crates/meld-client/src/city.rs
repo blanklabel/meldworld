@@ -317,7 +317,7 @@ pub(crate) fn city_hud(
     mut inv: ResMut<InventoryData>,
     mut session: ResMut<Session>,
     mut city: ResMut<CityUi>,
-    mut heat: ResMut<crate::overworld::HeatUi>,
+    (mut heat, now): (ResMut<crate::smithy::Work>, Res<Time>),
     mut pick: ResMut<CounterPick>,
     mut unlocks: ResMut<UnlocksRes>,
     mut loadouts: ResMut<LoadoutData>,
@@ -386,17 +386,7 @@ pub(crate) fn city_hud(
         net.0.fetch_hunts();
     }
     if crate::flags::heat_preview_flag() {
-        // A plausible heat, laid out the way the server would for a mid-tier piece:
-        // three blows, bands in different places, so the bar can be read at a glance.
-        *heat = crate::overworld::HeatUi {
-            job_id: Some("preview".into()),
-            service: "reroll".into(),
-            strikes: 3,
-            sweep_ms: 1600,
-            bands: vec![(0.18, 0.40), (0.55, 0.72), (0.30, 0.48)],
-            struck: 0,
-            opened_at: 0.0,
-        };
+        *heat = crate::smithy::sample(now.elapsed_secs_f64());
     }
     city.shop_open = crate::flags::shop_preview_flag();
     if city.shop_open {
@@ -434,9 +424,6 @@ pub(crate) fn city_hud(
                     TextFont { font_size: FontSize::Px(18.0), ..default() },
                     TextColor(glass::TITLE),
                 ));
-                // The anvil's heat is struck here too, so the bar lives in the same
-                // panel the bench reads out of.
-                crate::overworld::spawn_heat_bar(panel);
             });
             // Full-screen overlay that holds per-district nameplates, positioned in
             // screen space by `render_district_nameplates` (mirrors the overworld's
@@ -785,7 +772,7 @@ pub(crate) fn city_input(
     }
     // Escape, the picker's back-out and the overlay's own rows belong to `menu_keys`
     // (overlays.rs), which is registered in the City too — so this system simply stops.
-    if overlay.kind == Some(OverlayKind::Inventory) {
+    if overlay.kind.is_some() {
         return;
     }
     let at_threshold = city
@@ -1103,7 +1090,6 @@ pub(crate) fn city_interact(players: Query<&Transform, With<CityPlayer>>, mut ci
 pub(crate) fn render_city(
     session: Res<Session>,
     city: Res<CityUi>,
-    heat: Res<crate::overworld::HeatUi>,
     notice: Res<Notice>,
     time: Res<Time>,
     overlay: Res<Overlay>,
@@ -1136,8 +1122,7 @@ pub(crate) fn render_city(
             .or_else(|| (city.craft_open && !craft.last.is_empty()).then(|| craft.last.clone()))
             .map(|said| capital(&said));
         let prompt = (!panel_open(&city, &overlay)).then_some(prompt);
-        let said = crate::overworld::heat_line(&heat, time.elapsed_secs_f64()).or(spoken);
-        let want = said.into_iter().chain(prompt).collect::<Vec<_>>().join("\n");
+        let want = spoken.into_iter().chain(prompt).collect::<Vec<_>>().join("\n");
         let show = if want.is_empty() { Display::None } else { Display::Flex };
         for mut node in &mut strip {
             if node.display != show {
@@ -1897,6 +1882,10 @@ pub(crate) struct CounterRow {
     pub(crate) section: Option<(String, Option<Art>)>,
     pub(crate) art: Option<Art>,
     pub(crate) faces: Vec<Art>,
+    /// The class of the hero wearing it.
+    pub(crate) whose: Option<String>,
+    /// How many of it the player already has, where it can be bought or made.
+    pub(crate) have: Option<i32>,
     /// The state it is in, in a word: `on`, `3/8`, `floor 4`.
     pub(crate) tag: String,
     /// The color its name is in, where that says something.
@@ -1944,6 +1933,16 @@ impl CounterRow {
     }
     pub(crate) fn under(mut self, section: Option<(String, Option<Art>)>) -> Self {
         self.section = section;
+        self
+    }
+    pub(crate) fn worn_by(mut self, class: Option<&str>) -> Self {
+        self.whose = class.map(str::to_string);
+        self
+    }
+    /// Says how many of it the player already has.
+    pub(crate) fn having(mut self, n: i32) -> Self {
+        self.have = Some(n);
+        self.sub = if n > 0 { format!("You have {n}") } else { "You have none".into() };
         self
     }
     pub(crate) fn tagged(mut self, tag: impl Into<String>) -> Self {
@@ -2213,7 +2212,7 @@ pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, side: ShopSide) ->
             .saying(vec![s.description.clone()])
             .priced(s.price_chits, within)
             .committed_by("Buy");
-        row.sub = in_the_vault(inv, &s.item_kind);
+        row = row.having(held(inv, &s.item_kind));
         v.rows.push(priced(row, s.price_chits));
     }
     // One shelf per class the account has earned, so all of it is drawn: the number keys run
@@ -2241,13 +2240,6 @@ pub(crate) fn shop_view(shop: &ShopData, inv: &InventoryData, side: ShopSide) ->
         v.rows.push(priced(row, g.price_chits));
     }
     v
-}
-
-fn in_the_vault(inv: &InventoryData, kind: &str) -> String {
-    match held(inv, kind) {
-        0 => String::new(),
-        n => format!("You have {n}"),
-    }
 }
 
 fn held(inv: &InventoryData, kind: &str) -> i32 {
@@ -2693,15 +2685,16 @@ pub(crate) fn best_stock(
 fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, action: &str) {
     match action {
         "slot" => craft.slot = (craft.slot + 1) % FORGE_SLOTS.len(),
+        "wearer" => craft.wearer = (craft.wearer + 1) % craft.classes.len().max(1),
+        "hired" => craft.hired = !craft.hired,
         "quench" => craft.catalyze = !craft.catalyze,
         "bench_next" => {
             if !inv.gear.is_empty() {
                 craft.bench = (craft.bench + 1) % inv.gear.len();
             }
         }
-        "forge" => {
-            // The anvil takes REFINED stock, so pick the best the Vault holds rather
-            // than making the player name it; same for the trophy if a quench is armed.
+        "make" | "forge" => {
+            // The deepest refined stock the Vault holds, and the same for a trophy to quench it in.
             match best_stock(inv, meld_proto::materials::MaterialClass::Refined) {
                 Some(material) => {
                     let catalyst = craft
@@ -2710,10 +2703,15 @@ fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, ac
                         .flatten();
                     if craft.catalyze && catalyst.is_none() {
                         craft.last = "no trophy in the Vault to quench it in".to_string();
+                        return;
+                    }
+                    let slot = FORGE_SLOTS[craft.slot].to_string();
+                    let class_key = for_class(craft).to_string();
+                    if action == "forge" {
+                        craft.last = format!("forging a {}...", slot.replace('_', " "));
+                        net.0.forge(slot, class_key, material, catalyst);
                     } else {
-                        let slot = FORGE_SLOTS[craft.slot];
-                        craft.last = format!("forging a {slot}...");
-                        net.0.forge(slot.to_string(), material, catalyst);
+                        net.0.send(ClientCmd::MakeGear { slot, class_key, material, catalyst: catalyst.unwrap_or_default() });
                     }
                 }
                 None => {
@@ -2721,20 +2719,12 @@ fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, ac
                 }
             }
         }
-        // Both services go over the REALTIME channel rather than straight to HTTP,
-        // because smithing is a heat now: the server answers with a bar to strike and
-        // grades the blows. The HTTP endpoints stay for API callers.
+        "repair_worn" => {
+            craft.last = "mending what you wear...".to_string();
+            net.0.repair_all(mendable_and_worn(inv).iter().map(|g| g.gear_id.clone()).collect());
+        }
         "repair" => match bench_gear(craft, inv) {
-            Some(g) => {
-                craft.last = format!("heating {}...", crate::icons::piece(g, inv.wearer(g)).0);
-                net.0.send(ClientCmd::SmithRequest {
-                    entity_id: String::new(),
-                    gear_id: g.gear_id.clone(),
-                    service: "repair".into(),
-                    material: String::new(),
-                    recipe: String::new(),
-                });
-            }
+            Some(g) => mend(net, craft, inv, g),
             None => craft.last = "nothing on the bench".to_string(),
         },
         "reroll" => {
@@ -2760,39 +2750,50 @@ fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, ac
     }
 }
 
-/// The Forge & Alembic: the recipe book with the cursor on one row, then the anvil and the
-/// bench as rows of their own. The server owns every gate, so a locked row says the level it
-/// wants and an unaffordable one says what it is missing — before a keypress is spent on it.
-///
-/// The whole book fits in `main` now rather than a five-row window, because a column has
-/// height where a status line had none.
-pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView {
-    let mut v = CounterView {
-        title: "The Forge & Alembic".into(),
-        keeper: if craft.side == ForgeSide::Make { "npc_alembic_keeper" } else { "npc_master_smith" },
-        purse: Some(inv.chits),
-        nav: vec![
-            CounterTab::tab("Make", craft.side == ForgeSide::Make, "workshop"),
-            CounterTab::tab("Repair", craft.side == ForgeSide::Repair, "repair_tab"),
-            CounterTab::tab("Break down", craft.side == ForgeSide::BreakDown, "break_down"),
-        ],
-        ..default()
+/// Who a new piece is for.
+fn for_class(craft: &CraftData) -> &'static str {
+    craft.classes.get(craft.wearer).or(craft.classes.first()).copied().unwrap_or("explorer")
+}
+
+/// Mend `g`: by hand, as a game the server opens, or left to the smith at the smith's price.
+fn mend(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, g: &GearLine) {
+    if craft.hired {
+        craft.last = format!("mending {}...", crate::icons::piece(g, inv.wearer(g)).0);
+        net.0.repair_gear(g.gear_id.clone());
+        return;
+    }
+    net.0.send(ClientCmd::SmithRequest {
+        entity_id: String::new(),
+        gear_id: g.gear_id.clone(),
+        service: "repair".into(),
+        material: String::new(),
+        recipe: String::new(),
+    });
+}
+
+/// What mending `g` costs and what comes back for it.
+fn mending(row: CounterRow, craft: &CraftData, inv: &InventoryData, g: &GearLine) -> CounterRow {
+    let gone = i64::from((g.base_max_durability - g.max_durability).max(0));
+    let (each, verb, says) = if craft.hired {
+        (craft.prices.smith_mend, "Pay the smith", "The smith puts all of it back while you wait.")
+    } else {
+        (
+            craft.prices.own_mend,
+            "Mend it yourself",
+            "Close each crack as it opens. The quicker you are, the more comes back, and a badly worn piece can come back better than it was.",
+        )
     };
-    if !craft.loaded {
-        v.detail = vec!["The Forge & Alembic are warming up...".into()];
-        return v;
+    let row = row.committed_by(verb).saying(vec![says.into()]).priced(gone * each, 1);
+    if gone == 0 {
+        row.dim("Good as new")
+    } else if inv.chits < gone * each {
+        row.dim("Not enough chits")
+    } else {
+        row
     }
-    match craft.side {
-        ForgeSide::Make => {}
-        ForgeSide::Repair => {
-            repair_side(&mut v, inv);
-            return v;
-        }
-        ForgeSide::BreakDown => {
-            break_down_side(&mut v, inv);
-            return v;
-        }
-    }
+}
+
+fn recipe_side(v: &mut CounterView, craft: &CraftData, inv: &InventoryData) {
     if craft.recipes.is_empty() {
         v.detail = vec!["No recipes known.".into()];
     }
@@ -2811,7 +2812,7 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
             .saying(vec![what])
             .committed_by(if r.skill == "forging" { "Forge" } else { "Brew" });
         row.count = r.output_quantity;
-        row.sub = in_the_vault(inv, &output);
+        row = row.having(held(inv, &output));
         row.needs = r.inputs.iter().map(|(kind, need)| (kind.clone(), held(inv, kind), *need)).collect();
         let short = row.needs.iter().any(|(_, have, need)| have < need);
         v.rows.push(if !r.craftable {
@@ -2823,17 +2824,57 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
             row
         });
     }
+}
+
+/// The Forge & Alembic: the recipe book, the anvil with the bench under it, mending, and breaking
+/// down, a page each. The server owns every gate, so a locked row says the level it wants and an
+/// unaffordable one says what it is missing — before a keypress is spent on it.
+pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView {
+    let mut v = CounterView {
+        title: "The Forge & Alembic".into(),
+        keeper: if craft.side == ForgeSide::Recipes { "npc_alembic_keeper" } else { "npc_master_smith" },
+        purse: Some(inv.chits),
+        nav: vec![
+            CounterTab::tab("Recipes", craft.side == ForgeSide::Recipes, "workshop"),
+            CounterTab::tab("Make gear", craft.side == ForgeSide::Gear, "anvil"),
+            CounterTab::tab("Repair", craft.side == ForgeSide::Repair, "repair_tab"),
+            CounterTab::tab("Break down", craft.side == ForgeSide::BreakDown, "break_down"),
+        ],
+        ..default()
+    };
+    if !craft.loaded {
+        v.detail = vec!["The Forge & Alembic are warming up...".into()];
+        return v;
+    }
+    match craft.side {
+        ForgeSide::Recipes => {
+            recipe_side(&mut v, craft, inv);
+            return v;
+        }
+        ForgeSide::Gear => {}
+        ForgeSide::Repair => {
+            repair_side(&mut v, craft, inv);
+            return v;
+        }
+        ForgeSide::BreakDown => {
+            break_down_side(&mut v, inv);
+            return v;
+        }
+    }
     let stock = best_stock(inv, meld_proto::materials::MaterialClass::Refined);
     let trophy = best_stock(inv, meld_proto::materials::MaterialClass::Trophy);
     let slot = FORGE_SLOTS[craft.slot];
     let slot_words = slot.replace('_', " ");
     v.rows.push(
         CounterRow::new("S", format!("Making: {slot_words}"))
-            .item(slot)
+            .item(crate::icons::held_kind(slot, for_class(craft)))
             .under(Some(("Anvil".to_string(), Some(Art::Item("hammer".into())))))
             .tagged("change")
             .flipping("slot"),
     );
+    let mut whose = CounterRow::new("W", crate::gear_card::for_whom(for_class(craft))).tagged("change").flipping("wearer");
+    whose.art = Some(Art::Class(for_class(craft).to_string()));
+    v.rows.push(whose);
     // On the NAME, not in a description: a switch acts on the press, so its detail is never
     // drawn and anything written there is text no player can reach.
     let quench = match (craft.catalyze, &trophy) {
@@ -2847,14 +2888,44 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
         (Some(_), true, None) => "a quench needs a trophy",
         _ => "",
     };
-    // No magnitudes: the costs are `[forge]` tunables and the client has no balance.toml.
-    let forge = CounterRow::new("F", format!("Forge the {slot_words}"))
-        .item(stock.as_deref().unwrap_or("dune_ingot"))
-        .tagged(stock.as_deref().map(crate::icons::display_name).unwrap_or_default())
-        .saying(vec!["Spends stock and chits. Your Forging sets the tier.".into()])
-        .committed_by("Forge")
-        .doing("forge");
-    v.rows.push(if short.is_empty() { forge } else { forge.dim(short) });
+    let p = craft.prices;
+    let made = crate::icons::held_kind(slot, for_class(craft)).to_string();
+    let ways = [
+        (
+            "F",
+            "Make it yourself",
+            made.as_str(),
+            (p.own_stock, p.own_chits),
+            vec![
+                "Work the bellows, the hammer and the trough with your own hands.".to_string(),
+                "Bad work makes a weak piece. Perfect work makes one stronger than any smith sells.".to_string(),
+            ],
+            "make",
+        ),
+        (
+            "H",
+            "Pay the smith",
+            made.as_str(),
+            (p.smith_stock, p.smith_chits),
+            vec!["No work, and no surprises: a plain, sound piece, made while you wait.".to_string()],
+            "forge",
+        ),
+    ];
+    for (key, name, art, (metal, chits), says, action) in ways {
+        let mut row = CounterRow::new(key, name).item(art).saying(says).committed_by(name).doing(action).priced(chits, 1);
+        let had = stock.as_deref().map_or(0, |k| held(inv, k));
+        row.needs = stock.iter().map(|k| (k.clone(), had, metal)).collect();
+        row.sub = format!("{slot_words} for {}", crate::gear_card::for_whom(for_class(craft)).trim_start_matches("For "));
+        v.rows.push(if !short.is_empty() {
+            row.dim(short)
+        } else if had < metal {
+            row.dim("Short of a material")
+        } else if inv.chits < chits {
+            row.dim("Not enough chits")
+        } else {
+            row
+        });
+    }
     let bench = Some(("Bench".to_string(), Some(Art::Npc("npc_master_smith"))));
     let Some(g) = bench_gear(craft, inv) else {
         v.rows.push(CounterRow::new("left/right", "Bench").under(bench).dim("nothing in the Vault to work on"));
@@ -2863,7 +2934,8 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
     let tier = meld_proto::enums::Insurance::from_wire(&g.insurance).map(|i| i.label()).unwrap_or("?");
     let (name, kind) = crate::icons::piece(g, inv.wearer(g));
     let mut piece = CounterRow::new("left/right", format!("{name}, {tier}"))
-        .item(kind)
+        .item(kind.clone())
+        .worn_by(inv.wearer(g))
         .under(bench)
         .tagged("change")
         .flipping("bench_next");
@@ -2880,13 +2952,8 @@ pub(crate) fn craft_view(craft: &CraftData, inv: &InventoryData) -> CounterView 
         v.rows.push(if stock.is_some() { row } else { row.dim("nothing refined - smelt an ore first") });
     }
     if repairable {
-        v.rows.push(
-            CounterRow::new("P", "Repair")
-                .item("hammer")
-                .saying(vec!["Buy back the durability a death chewed off.".into()])
-                .committed_by("Repair")
-                .doing("repair"),
-        );
+        let row = CounterRow::new("P", "Mend it").item(kind).worn_by(inv.wearer(g)).doing("repair");
+        v.rows.push(mending(row, craft, inv, g));
     }
     if !rerollable && !repairable {
         v.rows.push(CounterRow::new("", "Nothing a smith can do with this").dim("it burns on the way home"));
@@ -2925,8 +2992,32 @@ pub(crate) fn bench_services(g: &GearLine) -> (bool, bool) {
 /// the press. That is the counter's own rule and it is the right one here: a repair's cost
 /// scales with the points missing, so the number the player needs is exactly the one the
 /// detail column shows between the pick and the Confirm.
-fn repair_side(v: &mut CounterView, inv: &InventoryData) {
-    for (i, g) in repairable_gear(inv).iter().enumerate() {
+fn repair_side(v: &mut CounterView, craft: &CraftData, inv: &InventoryData) {
+    let list = repairable_gear(inv);
+    if list.is_empty() {
+        v.detail = vec!["Nothing in the Vault takes a repair. Only insured gear wears down.".into()];
+        return;
+    }
+    let mut who = CounterRow::new("H", if craft.hired { "The smith does it" } else { "You do it" }).tagged("change").flipping("hired");
+    who.art = Some(if craft.hired { Art::Npc("npc_master_smith") } else { Art::Item("hammer".into()) });
+    v.rows.push(who);
+    let on = mendable_and_worn(inv);
+    let cost = on.iter().map(|g| i64::from(g.base_max_durability - g.max_durability)).sum::<i64>() * craft.prices.smith_mend;
+    let all = CounterRow::new("A", "Repair all equipped")
+        .of(Art::Npc("npc_master_smith"))
+        .tagged(if on.is_empty() { String::new() } else { format!("{cost} chits") })
+        .priced(cost, 1)
+        .saying(vec!["The smith mends everything your heroes are wearing, all at once.".into()])
+        .committed_by("Repair all")
+        .doing("repair_worn");
+    v.rows.push(if on.is_empty() {
+        all.dim("All of it is good as new")
+    } else if inv.chits < cost {
+        all.dim("Not enough chits")
+    } else {
+        all
+    });
+    for (i, g) in list.iter().enumerate() {
         let (name, kind) = crate::icons::piece(g, inv.wearer(g));
         let mut row = CounterRow::new("", name)
             .item(kind)
@@ -2936,17 +3027,21 @@ fn repair_side(v: &mut CounterView, inv: &InventoryData) {
                 n if n < g.base_max_durability => format!("{n}/{}", g.base_max_durability),
                 _ => String::new(),
             })
-            .committed_by("Repair")
+            .worn_by(inv.wearer(g))
             .doing("repair_one");
         row.wear = Some((g.max_durability, g.base_max_durability));
+        row.thing = Some(g.gear_id.clone());
         if g.tier > 0 {
             row.sub = format!("tier {}", g.tier);
         }
-        v.rows.push(if g.base_max_durability > g.max_durability { row } else { row.dim("Good as new") });
+        v.rows.push(mending(row, craft, inv, g));
     }
-    if v.rows.is_empty() {
-        v.detail = vec!["Nothing in the Vault takes a repair. Only insured gear wears down.".into()];
-    }
+}
+
+/// What the heroes are wearing that has lost durability.
+fn mendable_and_worn(inv: &InventoryData) -> Vec<&GearLine> {
+    let worn = |g: &&GearLine| g.equipped_hero_slot.is_some() && g.max_durability < g.base_max_durability;
+    repairable_gear(inv).into_iter().filter(worn).collect()
 }
 
 /// The gear a player might part with, junk first. What a hero is wearing is left out, unless it
@@ -2960,7 +3055,7 @@ pub(crate) fn unwanted_gear(inv: &InventoryData) -> Vec<&GearLine> {
 
 fn gear_row(g: &GearLine, inv: &InventoryData) -> CounterRow {
     let (name, kind) = crate::icons::piece(g, inv.wearer(g));
-    let mut row = CounterRow::new("", name).item(kind).saying(crate::gear_card::in_words(g));
+    let mut row = CounterRow::new("", name).item(kind).worn_by(inv.wearer(g)).saying(crate::gear_card::in_words(g));
     row.thing = Some(g.gear_id.clone());
     row.wear = Some((g.max_durability, g.base_max_durability));
     row.sub = match (g.max_durability, g.class_key.as_str()) {
@@ -3374,8 +3469,8 @@ mod shop_tests {
         let hunts = HuntBoardData { loaded: true, hunts: vec![], ..Default::default() };
         let bounties = BountyData { loaded: true, ..Default::default() };
         // Every action a tab may name, and the arm of `counter_click` that answers it.
-        const HANDLED: [&str; 10] =
-            ["buy", "sell", "sell_gear", "hunts", "bounties", "workshop", "repair_tab", "break_down", DELVE_TABS[0], GUILD_TAB];
+        const HANDLED: [&str; 11] =
+            ["buy", "sell", "sell_gear", "hunts", "bounties", "workshop", "anvil", "repair_tab", "break_down", DELVE_TABS[0], GUILD_TAB];
         let mending = CraftData { loaded: true, side: ForgeSide::Repair, ..Default::default() };
         for (name, v) in [
             ("shop/buy", shop_view(&shop, &inv, ShopSide::Buy)),
@@ -3384,6 +3479,7 @@ mod shop_tests {
             // The repair side draws its own nav, and a side reachable only from the other
             // side is exactly the shape that shipped the Den unreachable.
             ("forge/repair", craft_view(&mending, &inv)),
+            ("forge/gear", craft_view(&CraftData { side: ForgeSide::Gear, loaded: true, ..Default::default() }, &inv)),
             ("wall", wall_view(&board)),
             ("hunts", hunts_view(&hunts)),
             ("bounties", bounty_view(&bounties)),
@@ -3487,6 +3583,33 @@ mod shop_tests {
         assert!(text.contains("BROKEN"), "a broken piece did not say so: {text}");
     }
 
+    #[test]
+    fn one_row_mends_everything_the_heroes_wear() {
+        let mut craft = CraftData { loaded: true, side: ForgeSide::Repair, ..Default::default() };
+        craft.prices.smith_mend = 4;
+        let mut inv = InventoryData { chits: 100, classes: vec!["hunter".into(), "psyker".into()], ..Default::default() };
+        inv.gear = vec![
+            GearLine { insurance: "insured".into(), ..spare("a", 30, 0, Some(0)) },
+            GearLine { insurance: "insured".into(), ..spare("b", 35, 0, Some(1)) },
+            GearLine { insurance: "insured".into(), ..spare("c", 10, 0, None) },
+            GearLine { insurance: "insured".into(), ..spare("d", 40, 0, Some(1)) },
+        ];
+        let all = |craft: &CraftData, inv: &InventoryData| {
+            craft_view(craft, inv).rows.into_iter().find(|r| r.action == Some("repair_worn")).expect("the row")
+        };
+        let row = all(&craft, &inv);
+        assert!(row.enabled && row.unit_price == 60, "ten and five points, not the spare one: {row:?}");
+        let ids: Vec<&str> = mendable_and_worn(&inv).iter().map(|g| g.gear_id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        let whose = |id: &str| craft_view(&craft, &inv).rows.into_iter().find(|r| r.thing.as_deref() == Some(id)).unwrap().whose;
+        assert_eq!((whose("a").as_deref(), whose("c")), (Some("hunter"), None));
+        inv.chits = 59;
+        assert!(!all(&craft, &inv).enabled);
+        inv.gear.clear();
+        inv.gear.push(GearLine { insurance: "insured".into(), ..spare("c", 10, 0, None) });
+        assert_eq!(all(&craft, &inv).blocked, "All of it is good as new");
+    }
+
     fn spare(id: &str, dur: i32, chits: i64, worn: Option<usize>) -> GearLine {
         GearLine {
             gear_id: id.into(),
@@ -3574,11 +3697,11 @@ mod shop_tests {
         inv.chits = 30;
         let text = shop_view(&shop, &inv, ShopSide::Buy).flat();
         assert!(text.contains("The Apothecary"), "{text}");
-        assert!(text.contains("[1] Bloom Salve |  |  25c"), "{text}");
+        assert!(text.contains("[1] Bloom Salve | You have none |  25c"), "{text}");
         // 30 chits buys the salve but not the portal, and the row says so BEFORE the
         // player spends a keypress on it.
         assert!(!text.contains("Bloom Salve |  |  25c (dim"), "{text}");
-        assert!(text.contains("Town Portal |  |  60c (dim: 30 chits short)"), "{text}");
+        assert!(text.contains("Town Portal | You have none |  60c (dim: 30 chits short)"), "{text}");
         assert!(text.contains("30 chits"), "{text}");
     }
 
@@ -3654,12 +3777,13 @@ mod shop_tests {
 
         let craft = CraftData {
             loaded: true,
+            side: ForgeSide::Gear,
             recipes: vec![recipe("Bloom Salve", 1, true, &[("bloom_herb", 2)])],
             ..Default::default()
         };
         let text = craft_view(&craft, &inv).flat();
         assert!(text.contains("nothing refined"), "the anvil should say it is empty: {text}");
-        assert!(text.contains("[F] Forge the main hand"), "{text}");
+        assert!(text.contains("[F] Make it yourself") && text.contains("[H] Pay the smith"), "{text}");
         assert!(text.contains("[S] Making: main hand"), "{text}");
         assert!(text.contains("[C] Quench |  | off"), "{text}");
     }
@@ -3750,8 +3874,7 @@ mod shop_tests {
 
     #[test]
     fn the_bench_names_the_piece_it_would_work_on_and_wraps_around_the_vault() {
-        let mut craft = CraftData { loaded: true, ..Default::default() };
-        craft.recipes = vec![recipe("Bloom Salve", 1, true, &[("bloom_herb", 2)])];
+        let mut craft = CraftData { loaded: true, side: ForgeSide::Gear, ..Default::default() };
         let mut inv = InventoryData::default();
 
         // An empty Vault says so, rather than offering services on nothing.
@@ -3767,7 +3890,7 @@ mod shop_tests {
         assert!(text.contains("Worn Warblade"), "{text}");
         let bench = craft_view(&craft, &inv).rows.into_iter().find(|r| r.key == "left/right").unwrap();
         assert_eq!(bench.wear, Some((6, 10)));
-        assert!(text.contains("[P] Repair"), "{text}");
+        assert!(text.contains("[P] Mend it"), "{text}");
         // The reroll names the stock it eats, which is the server's number for THIS
         // piece's tier — a deep item costs more to re-draw than a starter blade.
         assert!(text.contains("[R] Reroll |  | 5 stock"), "{text}");
@@ -3780,7 +3903,7 @@ mod shop_tests {
         assert_eq!(bench_gear(&craft, &inv).unwrap().name, "Worn Warblade");
     }
 
-    /// EVERY row the Forge draws past its recipe book has to name what it does, because
+    /// EVERY row of the anvil and the bench has to name what it does, because
     /// the commit path resolves an action by NAME rather than by counting rows. Which is
     /// the bug this test exists for: the anvil and the bench were drawn as buttons while
     /// `commit_counter_pick` looked every picked index up in `craft.recipes`, so `[S]`,
@@ -3792,6 +3915,7 @@ mod shop_tests {
     fn every_actionable_row_at_the_forge_names_its_own_action() {
         let craft = CraftData {
             loaded: true,
+            side: ForgeSide::Gear,
             recipes: vec![recipe("Bloom Salve", 1, true, &[("bloom_herb", 2)])],
             ..Default::default()
         };
@@ -3802,7 +3926,7 @@ mod shop_tests {
                 ..Default::default()
             };
             let view = craft_view(&craft, &inv);
-            for (i, r) in view.rows.iter().enumerate().skip(craft.recipes.len()) {
+            for (i, r) in view.rows.iter().enumerate() {
                 assert!(
                     r.action.is_some() || !r.enabled,
                     "row {i} ({:?}) is pressable and resolves to nothing",
@@ -3819,6 +3943,7 @@ mod shop_tests {
     fn the_anvil_flips_on_the_press_and_forges_on_a_confirm() {
         let craft = CraftData {
             loaded: true,
+            side: ForgeSide::Gear,
             recipes: vec![recipe("Bloom Salve", 1, true, &[("bloom_herb", 2)])],
             ..Default::default()
         };
@@ -3837,10 +3962,10 @@ mod shop_tests {
                 .find(|r| r.key == key)
                 .unwrap_or_else(|| panic!("the forge has no [{key}] row"))
         };
-        for key in ["S", "C", "left/right"] {
+        for key in ["S", "W", "C", "left/right"] {
             assert!(by_key(key).instant, "[{key}] is a switch and should not want a confirm");
         }
-        for (key, verb) in [("F", "Forge"), ("R", "Reroll"), ("P", "Repair")] {
+        for (key, verb) in [("F", "Make it yourself"), ("H", "Pay the smith"), ("R", "Reroll"), ("P", "Mend it yourself")] {
             let row = by_key(key);
             assert!(!row.instant, "[{key}] spends something and must be confirmed");
             assert_eq!(row.verb, verb, "[{key}] commits under the wrong word");
@@ -3851,6 +3976,9 @@ mod shop_tests {
         let mut craft = craft;
         run_craft_action(&net, &mut craft, &inv, "slot");
         assert_eq!(craft.slot, 1, "[S] did not cycle the slot the anvil would make");
+        craft.classes = vec!["explorer", "hunter"];
+        run_craft_action(&net, &mut craft, &inv, "wearer");
+        assert_eq!(for_class(&craft), "hunter");
         run_craft_action(&net, &mut craft, &inv, "quench");
         assert!(craft.catalyze, "[C] did not arm the quench");
         run_craft_action(&net, &mut craft, &inv, "bench_next");
@@ -3871,7 +3999,7 @@ mod shop_tests {
     /// commit stands down (`render_counter_panel`).
     #[test]
     fn the_anvil_is_grey_when_there_is_nothing_on_it() {
-        let craft = CraftData { loaded: true, recipes: vec![], ..Default::default() };
+        let craft = CraftData { loaded: true, side: ForgeSide::Gear, recipes: vec![], ..Default::default() };
         let by_key = |inv: &InventoryData, key: &str| -> CounterRow {
             craft_view(&craft, inv)
                 .rows
@@ -3906,7 +4034,7 @@ mod shop_tests {
 
         // A quench is armed with no trophy to quench in: the anvil cannot fire, and the
         // fix is a different one, so the row must not say "smelt an ore".
-        let armed = CraftData { loaded: true, catalyze: true, recipes: vec![], ..Default::default() };
+        let armed = CraftData { loaded: true, side: ForgeSide::Gear, catalyze: true, recipes: vec![], ..Default::default() };
         let row = craft_view(&armed, &stocked)
             .rows
             .into_iter()
@@ -3923,7 +4051,7 @@ mod shop_tests {
     // the strip this used to read is the field forge's, one scene over.
     #[test]
     fn the_bench_offers_only_the_service_the_tier_can_take() {
-        let craft = CraftData { loaded: true, recipes: vec![], ..Default::default() };
+        let craft = CraftData { loaded: true, side: ForgeSide::Gear, recipes: vec![], ..Default::default() };
         let rows = |inv: &InventoryData| -> String { craft_view(&craft, inv).flat() };
         let mut inv = InventoryData {
             gear: vec![bench_piece_of("insured", 2, "g", "Wearing Blade", 8, 12)],
@@ -3932,20 +4060,20 @@ mod shop_tests {
         let insured = rows(&inv);
         assert!(insured.contains("Insured"), "{insured}");
         assert!(insured.contains("[R] Reroll |  | 7 stock"), "{insured}");
-        assert!(insured.contains("[P] Repair"), "{insured}");
+        assert!(insured.contains("[P] Mend it"), "{insured}");
 
         // Standard never degrades, so there is nothing to mend — but it is yours, so
         // it is worth re-drawing.
         inv.gear = vec![bench_piece_of("standard", 0, "g", "Issued Blade", 20, 20)];
         let standard = rows(&inv);
         assert!(standard.contains("[R] Reroll |  | 3 stock"), "{standard}");
-        assert!(!standard.contains("[P] Repair"), "{standard}");
+        assert!(!standard.contains("[P] Mend it"), "{standard}");
 
         // Ephemeral burns on the walk home: neither service is worth a chit.
         inv.gear = vec![bench_piece_of("ephemeral", 4, "g", "Cinderglass Edge", 30, 30)];
         let ephemeral = rows(&inv);
         assert!(!ephemeral.contains("[R] Reroll"), "{ephemeral}");
-        assert!(!ephemeral.contains("[P] Repair"), "{ephemeral}");
+        assert!(!ephemeral.contains("[P] Mend it"), "{ephemeral}");
         assert!(ephemeral.contains("Nothing a smith can do"), "{ephemeral}");
 
         // And the one rule both surfaces ask, directly: the field forge builds its own
@@ -5202,7 +5330,7 @@ pub(crate) fn counter_click(
 
 /// Each counter opens on the row it was last left on.
 fn remember_row(row: usize, city: &CityUi, craft: &mut CraftData, hunts: &mut HuntBoardData) {
-    if city.craft_open && craft.side == ForgeSide::Make && row < craft.recipes.len() {
+    if city.craft_open && craft.side == ForgeSide::Recipes && row < craft.recipes.len() {
         craft.cursor = row;
     }
     if city.hunts_open && !city.bounty_tab && row < hunts.hunts.len() {
@@ -5236,7 +5364,8 @@ fn turn_counter(
         "buy" => selling.0 = ShopSide::Buy,
         "sell" => selling.0 = ShopSide::SellMaterials,
         "sell_gear" => selling.0 = ShopSide::SellGear,
-        "workshop" => craft.side = ForgeSide::Make,
+        "workshop" => craft.side = ForgeSide::Recipes,
+        "anvil" => craft.side = ForgeSide::Gear,
         "repair_tab" => craft.side = ForgeSide::Repair,
         "break_down" => craft.side = ForgeSide::BreakDown,
         "hunts" => city.bounty_tab = false,
@@ -5359,13 +5488,16 @@ pub(crate) fn counter_keys(
         remember_row(row, &city, &mut craft, &mut hunts);
         return;
     }
-    if city.craft_open && craft.side == ForgeSide::Make {
+    if city.craft_open && matches!(craft.side, ForgeSide::Gear | ForgeSide::Repair) {
         let named = [
             (KeyCode::KeyS, "slot"),
+            (KeyCode::KeyW, "wearer"),
             (KeyCode::KeyC, "quench"),
-            (KeyCode::KeyF, "forge"),
+            (KeyCode::KeyF, "make"),
+            (KeyCode::KeyH, if craft.side == ForgeSide::Repair { "hired" } else { "forge" }),
             (KeyCode::KeyR, "reroll"),
             (KeyCode::KeyP, "repair"),
+            (KeyCode::KeyA, "repair_worn"),
         ];
         if let Some((_, action)) = named.into_iter().find(|(k, _)| keys.just_pressed(*k)) {
             if view.rows.iter().any(|r| r.enabled && r.action == Some(action)) {
@@ -5441,16 +5573,13 @@ fn commit_counter_pick(
     let Some(idx) = pick.row else { return };
     let qty = std::mem::replace(&mut pick.qty, 1).max(1);
     if city.craft_open {
-        if let Some(r) = craft.recipes.get(idx).filter(|_| craft.side == ForgeSide::Make) {
+        if let Some(r) = craft.recipes.get(idx).filter(|_| craft.side == ForgeSide::Recipes) {
             if r.craftable {
                 net.0.craft(r.recipe.clone());
                 craft.last = format!("working {}...", r.name);
             }
             return;
         }
-        // The REPAIR side's rows are the repairable pieces themselves, in `repairable_gear`
-        // order — the same call the view listed them with, so the piece picked and the
-        // piece mended cannot be two different things.
         if craft.side == ForgeSide::BreakDown {
             if let Some(gear_id) = craft_view(craft, inv).rows.get(idx).and_then(|r| r.thing.clone()) {
                 net.0.break_down_gear(gear_id);
@@ -5458,24 +5587,19 @@ fn commit_counter_pick(
             return;
         }
         if craft.side == ForgeSide::Repair {
-            if let Some(g) = repairable_gear(inv).get(idx) {
-                if g.base_max_durability > g.max_durability {
-                    craft.last = format!("heating {}...", crate::icons::piece(g, inv.wearer(g)).0);
-                    net.0.send(ClientCmd::SmithRequest {
-                        entity_id: String::new(),
-                        gear_id: g.gear_id.clone(),
-                        service: "repair".into(),
-                        material: String::new(),
-                        recipe: String::new(),
-                    });
-                }
+            let row = craft_view(craft, inv).rows.into_iter().nth(idx).unwrap_or_default();
+            if row.action == Some("repair_worn") {
+                run_craft_action(net, craft, inv, "repair_worn");
+                return;
+            }
+            let picked = row.thing;
+            if let Some(g) = inv.gear.iter().find(|g| Some(&g.gear_id) == picked.as_ref()) {
+                mend(net, craft, inv, g);
             }
             return;
         }
-        // Past the book stand the anvil and the bench, and each of those rows NAMES what
-        // it does — a tier that hides a service must not shift what a click on the row
-        // above it means. This arm used to be the recipe lookup alone, so every one of
-        // them picked, raised a Confirm button and then quietly cleared the pick.
+        // Each row of the anvil and the bench NAMES what it does: a tier that hides a service
+        // must not shift what a click on the row above it means.
         let action = craft_view(craft, inv).rows.get(idx).and_then(|r| r.action);
         if let Some(action) = action {
             run_craft_action(net, craft, inv, action);

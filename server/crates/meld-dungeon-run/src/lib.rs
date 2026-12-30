@@ -135,6 +135,8 @@ const DRAW_OF_HIDING: u64 = u64::MAX - 2;
 const DRAW_OF_ELITE: u64 = u64::MAX - 3;
 /// What colour a chest is.
 const DRAW_OF_LID: u64 = u64::MAX - 4;
+/// Which packs are of two kinds.
+const DRAW_OF_MIXING: u64 = u64::MAX - 5;
 
 /// A stable draw from a copy's seed, an object id and the stream of draws wanted.
 fn mix(seed: u64, id: &str, stream: u64) -> u64 {
@@ -340,6 +342,8 @@ pub struct DungeonInstance {
     /// Distance per monster level, for turning a floor's `levels` into the effective
     /// distance everything else is scaled by (`[world_scaling] mlevel_divisor`).
     level_distance: f64,
+    /// How many of a delve's packs hold two kinds of creature. The rest hold one.
+    pub mixed_share: f64,
     pub returning: Returning,
     /// The world tick each timed floor's clock started (DG-13): the first tick anyone of
     /// the group stood on it. One clock per floor, shared by the group.
@@ -418,6 +422,7 @@ impl DungeonInstance {
             elites: HashSet::new(),
             gathered: HashMap::new(),
             level_distance: 0.0,
+            mixed_share: 0.0,
             returning: Returning::default(),
             timer_started: HashMap::new(),
             floor_clock: HashMap::new(),
@@ -662,14 +667,15 @@ impl DungeonInstance {
     }
 
     /// Which entry of the biome's roster body `index` of spawn `id` is drawn from. Ordinary
-    /// dungeons take them in order; a delve starts each pack somewhere else, so ten floors
-    /// of rooms do not all hold the same three creatures.
+    /// dungeons take them in order. A delve's pack is all of one kind, drawn for it (DG-156),
+    /// and in a `mixed_share` of them the first is of another.
     pub fn roster_index(&self, id: &str, index: usize) -> usize {
-        if self.def.delve {
-            index + (mix(self.seed, id, DRAW_OF_OBJECT) % 97) as usize
-        } else {
-            index
+        if !self.def.delve {
+            return index;
         }
+        let kind = (mix(self.seed, id, DRAW_OF_OBJECT) % 97) as usize;
+        let mixed = (mix(self.seed, id, DRAW_OF_MIXING) as f64 / u64::MAX as f64) < self.mixed_share;
+        kind + usize::from(mixed && index == 0)
     }
 
     /// A roll for node `id`, for choosing what grows there.

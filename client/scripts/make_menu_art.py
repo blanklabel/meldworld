@@ -607,6 +607,37 @@ def tick(p):
     p.line(10, 19, 21, 4, 3.4, (104, 196, 92))
 
 
+def bellows(p):
+    p.poly([(2, 7), (15, 3), (15, 8), (4, 11)], HAFT)
+    p.poly([(4, 11), (15, 8), (15, 17), (4, 13)], (156, 74, 58))
+    p.poly([(4, 13), (15, 17), (15, 21), (2, 17)], HAFT)
+    for x in (7, 10, 13):
+        p.line(x, 10, x, 15, 1.2, (104, 44, 40))
+    p.line(15, 12, 22, 12, 3, STEEL)
+
+
+def trough(p):
+    p.poly([(2, 10), (22, 10), (19, 21), (5, 21)], HAFT)
+    p.poly([(4, 10), (20, 10), (18, 14), (6, 14)], (92, 156, 206))
+    for x, y in ((8, 6), (12, 3), (16, 6)):
+        p.ball(x, y, 2, 2.4, (206, 214, 226), False)
+
+
+def crack(p):
+    p.poly([(3, 3), (21, 3), (21, 21), (3, 21)], STEEL)
+    for a, b in (((13, 2), (9, 8)), ((9, 8), (14, 12)), ((14, 12), (10, 16)), ((10, 16), (13, 22))):
+        p.line(*a, *b, 2.6, (255, 150, 48))
+
+
+def arrow(turns):
+    def d(p):
+        pts = [(12, 2), (21, 12), (15, 12), (15, 22), (9, 22), (9, 12), (3, 12)]
+        for _ in range(turns):
+            pts = [(24 - y, x) for x, y in pts]
+        p.poly(pts, (236, 232, 222))
+    return d
+
+
 # Laid along its wedge, which runs down to the right.
 order_attack = order((255, 87, 71), [
     "eee.........",
@@ -712,6 +743,18 @@ AILS = {
         "..dccccc..",
         "....c.....",
         "....c.....",
+    ]),
+    "ail_hunted": ail((255, 84, 64), [
+        "...dddd...",
+        ".dd....cc.",
+        ".d..ee..c.",
+        "d..d..c..c",
+        "d.e.ff.e.c",
+        "d.e.ff.e.c",
+        "d..c..b..c",
+        ".c..ee..b.",
+        ".cc....bb.",
+        "...cccc...",
     ]),
     "ail_no_cover": ail((255, 128, 102), [
         "eeeed.dddd",
@@ -1032,6 +1075,8 @@ ITEMS = {
     "order_attack": order_attack, "order_skill": order_skill, "order_item": order_item, "order_defend": order_defend,
     "order_flee": order_flee,
     "chest_normal": lidded(HAFT, STEEL), "chest_blue": lidded((62, 112, 196), GOLD), "chest_red": lidded((190, 48, 52), GOLD),
+    "bellows": bellows, "trough": trough, "crack": crack,
+    "arrow_up": arrow(0), "arrow_right": arrow(1), "arrow_down": arrow(2), "arrow_left": arrow(3),
     **AILS,
     **{f"{style}_{verb}": draw for style, look in LOOKS.items() for verb, draw in look["icons"].items()},
 }

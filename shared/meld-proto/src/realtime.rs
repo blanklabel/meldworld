@@ -485,8 +485,8 @@ pub mod world {
         const TYPE: &'static str = "world.floor_goal";
     }
 
-    /// S2C: the player stands on a stair down in the first delve and is asked before being
-    /// taken (`run.take_stair` is the yes; walking off is the no). Sent only to a client
+    /// S2C: the player stands on a delve's stair down, or on its way home, and is asked before
+    /// being taken (`run.take_stair` is the yes; walking off is the no). Sent only to a client
     /// that asked to be asked with `run.stair_mode`.
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     pub struct StairAsk {
@@ -503,6 +503,9 @@ pub mod world {
         /// The floor the player stands on has a way home, and none below it has.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub last_way_home: bool,
+        /// Not a stair at all but the way home, which ends the run (DG-162).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub home: bool,
     }
     impl Message for StairAsk {
         const TYPE: &'static str = "world.stair_ask";
@@ -1817,6 +1820,9 @@ pub mod run {
         /// in percent more.
         #[serde(default)]
         pub luck: i32,
+        /// The party has just slept here (DG-161).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub slept: bool,
     }
     impl Message for ShopStock {
         const TYPE: &'static str = "run.shop_stock";
@@ -1852,6 +1858,9 @@ pub mod run {
         /// How many of it there are, where that matters.
         #[serde(default)]
         pub count: i32,
+        /// The class of the hero this row is about, to show whose it is (DG-158).
+        #[serde(default)]
+        pub whose: String,
         /// The piece on this row, if it is gear (DG-109). `item_kind` is then only the
         /// row's own name, to buy it by.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1885,7 +1894,7 @@ pub mod run {
         const TYPE: &'static str = "run.stair_mode";
     }
 
-    /// C2S: yes, take the stair the player is standing on.
+    /// C2S: yes, take the stair, or the way home, the player is standing on.
     #[derive(Debug, Clone, Default, Serialize, Deserialize)]
     pub struct TakeStair {}
     impl Message for TakeStair {
@@ -2025,7 +2034,7 @@ pub mod run {
         pub entity_id: Id,
         /// The requester's own Vault gear.
         pub gear_id: Id,
-        /// `reroll`, `repair` or `enhance` (a temporary edge that dies with the run).
+        /// `make`, `reroll`, `repair` or `enhance` (a temporary edge that dies with the run).
         pub service: String,
         /// Material to spend on a reroll (ignored by a repair).
         #[serde(default)]
@@ -2034,6 +2043,14 @@ pub mod run {
         /// services, and `gear_id` is ignored by a brew — a pot has no piece in it.
         #[serde(default)]
         pub recipe: String,
+        /// What to **make**, and which class it is for. Only a `make` reads these.
+        #[serde(default)]
+        pub slot: String,
+        #[serde(default)]
+        pub class_key: String,
+        /// A trophy to quench it in, or empty.
+        #[serde(default)]
+        pub catalyst: String,
     }
     impl Message for SmithRequest {
         const TYPE: &'static str = "run.smith_request";
@@ -2052,13 +2069,78 @@ pub mod run {
         pub strikes: i32,
         /// One full pass of the marker, in milliseconds.
         pub sweep_ms: i64,
-        /// The yellow, one band per blow, as fractions of the bar (`0.0`–`1.0`).
+        /// One step each, in the order they are played.
         pub bands: Vec<TempoBand>,
+        /// What is on the anvil: a gear slot, or what a recipe makes. For the picture.
+        #[serde(default)]
+        pub piece: String,
     }
-    #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+
+    /// What the town anvil asks, whoever swings the hammer: stock and chits to make a piece, and
+    /// chits a point to mend one. Rides `GET /v1/crafting/recipes`.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct WorkPrices {
+        pub own_stock: i32,
+        pub own_chits: i64,
+        pub own_mend: i64,
+        pub smith_stock: i32,
+        pub smith_chits: i64,
+        pub smith_mend: i64,
+    }
+
+    /// What the player does in one step of the work.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum TempoPart {
+        /// Hold to raise the fire, let go inside the band.
+        Bellows,
+        /// The marker swings to and fro; strike inside the band.
+        #[default]
+        Hammer,
+        /// The heat falls away once; plunge it inside the band.
+        Quench,
+        /// A crack opens one `way`; answer that way before it cools. Sooner is better.
+        Crack,
+    }
+
+    /// One step, as fractions of its bar (`0.0`–`1.0`): where it counts, and the narrower
+    /// part of that where it counts for most.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     pub struct TempoBand {
         pub lo: f64,
         pub hi: f64,
+        #[serde(default)]
+        pub best_lo: f64,
+        #[serde(default)]
+        pub best_hi: f64,
+        #[serde(default)]
+        pub part: TempoPart,
+        /// Which way a crack runs: 0 up, 1 right, 2 down, 3 left.
+        #[serde(default)]
+        pub way: u8,
+        /// How long this step's bar takes to cross once.
+        #[serde(default)]
+        pub sweep_ms: i64,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Landed {
+        Best,
+        Good,
+        Missed,
+    }
+
+    impl TempoBand {
+        /// How a strike at `at` landed. The server grades with this and the client draws with it.
+        pub fn landed(&self, at: f64, way: u8) -> Landed {
+            if at < self.lo || at > self.hi || (self.part == TempoPart::Crack && way != self.way) {
+                Landed::Missed
+            } else if at >= self.best_lo && at <= self.best_hi {
+                Landed::Best
+            } else {
+                Landed::Good
+            }
+        }
     }
     impl Message for TempoStarted {
         const TYPE: &'static str = "run.tempo_started";
@@ -2072,6 +2154,9 @@ pub mod run {
         pub job_id: Id,
         /// Where the marker was, as a fraction of the bar.
         pub at: f64,
+        /// Which way the player answered a crack. Nothing else reads it.
+        #[serde(default)]
+        pub way: u8,
     }
     impl Message for Strike {
         const TYPE: &'static str = "run.strike";

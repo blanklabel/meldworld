@@ -82,6 +82,7 @@ const CONDITIONS: &[Condition] = &[
     condition(&["wasting"], "Wasting", Some("ail_wasting"), "Takes a great deal of your health every turn, faster than you can mend yourself."),
     condition(&["slowed", "web", "chill", "bind"], "Slowed", Some("ail_slowed"), "Your turns come round more slowly."),
     condition(&["marked"], "Blazed", Some("ail_blazed"), "Everybody's blows hurt you more."),
+    condition(&["hunted"], "Marked", Some("ail_hunted"), "The whole pack goes for you. There is a target on the ground under whoever it is."),
     condition(&["distracted"], "Distracted", Some("ail_distracted"), "Your blows often miss. When a creature is distracted, it is easier to flee from."),
     condition(&["blinded"], "Blinded", None, "Your blows often miss."),
     condition(&["dread"], "Dread", None, "Too frightened to go at an enemy. You can still defend, drink and help the others."),

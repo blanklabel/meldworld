@@ -547,6 +547,12 @@ pub(crate) fn pack_scale(statuses: &[String]) -> f32 {
     crate::overworld::pack_scale_for(standing(statuses))
 }
 
+/// Half a slime is half as much slime, however many times over.
+fn halved_size(statuses: &[String]) -> f32 {
+    let times = statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::HALVED_TOKEN)?.parse::<i32>().ok());
+    0.5_f32.cbrt().powi(times.unwrap_or(0))
+}
+
 /// A pack member's name says which one it is, so two rows of the same species with very
 /// different health read as a hierarchy instead of a glitch.
 pub(crate) fn pack_label(name: &str, statuses: &[String]) -> String {
@@ -603,6 +609,7 @@ pub(crate) fn spawn_enemy_actor(
         Some(_) => h * stature::size_among(&kind, standing(&c.statuses)),
         None => h * pack_scale(&c.statuses),
     };
+    let h = h * halved_size(&c.statuses);
     // PG-2: the same boss met deeper wears a darker palette (`boss_band:<n>`,
     // server-assigned from the level it is met at). Only a named boss has a band,
     // so an ordinary creature keeps the neutral tint.
@@ -642,6 +649,8 @@ pub(crate) fn spawn_enemy_actor(
         let mat = mats.add(hd2d::sprite_material(base_tint, frames.idle[0].clone()));
         let mut sprite = CharSprite::new(frames.clone(), mat.clone(), root);
         sprite.facing = facing;
+        // The little ones walk a road of their own, and look where it goes.
+        sprite.locked = (!crate::allfather::is_little(c)).then_some(facing);
         root_cmds.insert(sprite);
         root_cmds.with_children(|p| {
             p.spawn((
@@ -937,6 +946,12 @@ pub(crate) fn sync_battle_actors(
     // for heroes. Laid out as ranks rather than one line for the reason every game that
     // fields packs this size does it: five abreast already spans the screen, and ten in a
     // row would put half the encounter off both edges at a size the world now spawns.
+    for c in &enemies {
+        let out_of = c.statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::OFF_TOKEN));
+        if let Some(at) = out_of.filter(|_| !stood.0.contains_key(&c.id)).and_then(|id| stood.0.get(id).copied()) {
+            stood.0.insert(c.id.clone(), at);
+        }
+    }
     let rear: Vec<bool> =
         enemies.iter().map(|c| c.statuses.iter().any(|s| s == "row:back")).collect();
     let (front_n, back_n) =
@@ -4033,6 +4048,9 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
     if has("marked") {
         v.push(("ail_blazed", "Blazed"));
     }
+    if has(meld_proto::statuses::HUNTED) {
+        v.push(("ail_hunted", "Marked"));
+    }
     if has("row:back") && has(meld_proto::statuses::SURROUNDED) {
         v.push(("ail_no_cover", "No cover"));
     }
@@ -4628,10 +4646,10 @@ mod pack_tests {
             "web", "marked", "distracted", "hasted", "poison", "wasting", "burn", "barrier:5", "regen:3", "evasion:20",
             "row:back", "surrounded", "braced", "steadied", "lit", "heat:1:3", "wound_up",
             "spored", "in_bloom",
-            "again", "late:3/12", "undoes", "foreseen",
+            "again", "late:3/12", "undoes", "foreseen", "hunted",
         ];
         let shown = status_effects(&all.map(str::to_string));
-        assert_eq!(shown.len(), 22, "{shown:?}");
+        assert_eq!(shown.len(), 23, "{shown:?}");
         let mut seen = Vec::new();
         for (kind, label) in shown {
             let pixels = crate::icons::pixels(kind);

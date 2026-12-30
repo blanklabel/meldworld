@@ -1440,7 +1440,14 @@ fn equipment_pane(
                 let line = |b: &mut ChildSpawnerCommands, name: &str, tint| {
                     b.spawn((glass::text(name, 14.0, tint), TextLayout::justify(Justify::Center)));
                 };
-                if worn.is_empty() {
+                let same = (cat == "off_hand" && worn.is_empty())
+                    .then(|| crate::overlays::in_both_hands(member, class, &inv.gear, &run_gear.gear))
+                    .flatten();
+                if let Some(g) = same {
+                    let (name, kind) = crate::icons::piece(g, class);
+                    b.spawn(crate::icons::tinted(&kind, 48.0, Color::srgba(1.0, 1.0, 1.0, 0.4)));
+                    line(b, &name, rarity_color(&g.name).with_alpha(0.55));
+                } else if worn.is_empty() {
                     crate::icons::spawn_ghost(b, cat, 48.0);
                     line(b, gear_category_label(cat), glass::DIM);
                 }

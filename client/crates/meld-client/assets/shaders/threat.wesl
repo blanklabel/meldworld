@@ -4,6 +4,7 @@
 //   plates  stand round the creature, and every blow breaks one off.
 //   an eye  opens in front of it, gold like a crit, and is easiest to put out when wide open.
 //   thorns  swell out of it, and stand up when somebody aims at it.
+//   a target lies under the hero a pack has marked, for as long as it is on them.
 //
 // A crack in the same color runs to whoever it is for.
 //
@@ -32,6 +33,7 @@ const JAWS: f32 = 0.0;
 const PLATES: f32 = 1.0;
 const EYE: f32 = 2.0;
 const SWELL: f32 = 3.0;
+const TARGET: f32 = 4.0;
 const TEXEL: f32 = 32.0;
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -286,7 +288,37 @@ fn swell(uv: vec2<f32>) -> vec4<f32> {
     return (vec4<f32>(c, 0.85) * body + vec4<f32>(spike, 1.0) * thorn) * shown;
 }
 
+/// One thin ring that closes on them, and four small points outside the command wheel. Quiet, with
+/// the ground showing through: it stays up for the whole fight.
+fn target_ring(uv: vec2<f32>) -> vec4<f32> {
+    let near = threat.params.x;
+    let t = threat.params.z;
+    let p = on_texels(uv) / mix(1.35, 1.0, near * near);
+    let r = length(p);
+
+    let red = vec3<f32>(0.66, 0.06, 0.05) * (0.92 + 0.08 * sin(t * 1.6));
+    let ink = vec3<f32>(0.03, 0.005, 0.008);
+
+    let ring = step(abs(r - 1.42), 0.06);
+    let edge = step(abs(r - 1.42), 0.094);
+
+    // Turned a little at a time, so they are always coming round.
+    let spin = floor(t * 3.0) / 3.0 * 0.18;
+    let q = abs(vec2<f32>(p.x * cos(spin) + p.y * sin(spin), p.y * cos(spin) - p.x * sin(spin)));
+    let along = max(q.x, q.y) - 1.52;
+    let wide = min(q.x, q.y);
+    let deep = min(along * 0.62 - wide, 0.40 - along);
+    let point = step(0.0, deep);
+
+    let lit = max(ring, point * step(0.045, deep));
+    let a = max(edge, point) * 0.74;
+    return vec4<f32>(mix(ink, red, lit) * a, a) * smoothstep(0.0, 0.3, near);
+}
+
 fn mark(uv: vec2<f32>) -> vec4<f32> {
+    if is_kind(TARGET) > 0.0 {
+        return target_ring(uv);
+    }
     if is_kind(PLATES) > 0.0 {
         return plates(uv);
     }

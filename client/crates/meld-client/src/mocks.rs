@@ -273,7 +273,7 @@ pub(crate) fn mock_battle_setup(
     // …and a deep one on a creature, so the lining is wide enough to READ in a capture.
     add(&mut battle, "grendel", &["barrier:22"]);
 
-    add(&mut battle, "h3", &["evasion:20"]);
+    add(&mut battle, "h3", &["evasion:20", "hunted"]);
     if std::env::var("MELD_BATTLE").is_ok_and(|v| v == "ailing") {
         add(&mut battle, "h2", &["poison", "wasting", "web"]);
         add(&mut battle, "h3", &["row:back", "surrounded", "burn"]);

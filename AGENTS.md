@@ -248,10 +248,11 @@ stock can raise a bench in the maze from the menu's **Map** column — a smith's
 **alembic** (reagents, gated on Alchemy). It then stands in the world for everyone
 (`station:<kind>:<jobs>`), and **anyone** standing at it can ask for work with `[E]`: the
 **station owner's** skill is what the job is done at and takes the XP, while the piece and
-the stock are always the requester's — ownership never moves. Working metal is a **heat**:
-a marker sweeps a red bar, each blow has one yellow band, and the blows that land decide
-what the work is worth (the affix pool a re-draw rolls, the durability a repair gives back,
-the size of a temporary edge, the doses a brew yields). Deeper work is harder; the
+the stock are always the requester's — ownership never moves. The work is **played**
+([`smithy.rs`](client/crates/meld-client/src/smithy.rs), graded by `meld_proto::realtime::TempoBand::landed`):
+making a piece is bellows, hammer, quench, mending one is closing cracks, and how it went decides
+what it is worth. In town a player makes and mends by hand for very little, or pays the smith for a
+plain job with nothing to play (`DG-147`). `MELD_HEAT=1` opens a sample. Deeper work is harder; the
 crafter's own level and every other **Smithwright** (at a forge) or **Keeper** (at a
 still) in the party make it easier again. The bench's temporary boon is its own prompt and
 its own button — **[N]** asks for a smith's **edge** on a worn piece or a Keeper's
@@ -518,6 +519,9 @@ third and fourth. Never ask for several heroes at a level to open a slot: encoun
 pool split among whoever stands, so a bar for N heroes costs N times the fights. The last stand on
 the Sunken Garden's floor 6 gives no slot; it opens The Underfold (`delve_underfold`), and a party
 gets there with four.
+
+**The two crafters are earned by gathering, and a delve is enough** (`DG-166`): any ore earns the
+Smithwright, emptying one node earns the Keeper. Both need the third slot first.
 
 **A slot can bring somebody with it, in the middle of the dive** (`unlocks::JOINERS`,
 `game/joiners.rs`, `joining.rs`). In the garden each of the three is met in the middle of something
@@ -1794,6 +1798,8 @@ and read the PNG.
 
 ```sh
 # One binary, no Postgres, no port: server baked in, assets embedded.
+# `own-server` instead of `embedded-server` reads the art from disk (set BEVY_ASSET_ROOT to
+# client/crates/meld-client) and does not repack all of it whenever one picture changes.
 (cd client && cargo build -p meld-client --release --features embedded-server)
 # Boot it in the state you want to look at…
 MELD_AUTOPLAY=1 MELD_BIOME=forest MELD_SEED=424242 MELD_START_LEVEL=45 \
@@ -2230,8 +2236,8 @@ Use these terms consistently in code, comments, and UI.
   halfway while it is held). See `Battle::resolve_psyker`.
 - **Resonant** — healer, and **the best healer by rule**: nothing else may out-heal it
   (`the_healer_is_the_best_healer` holds the Keeper's and the Smithwright's numbers under
-  its own). Innate **Regen**, plus ally-auto-targeting skills: Transfuse (L1, heal paid from
-  its own HP), Regen Boon (L5), Ward (L10, **Barrier**), out through Mend All (L20),
+  its own). Innate **Regen**, plus ally-auto-targeting skills: Transfuse (L1), Regen Boon (L5)
+  and Ward (L10, **Barrier**), all three paid from its own HP (`DG-168`), out through Mend All (L20),
   Sanctuary (L35), Revitalize (L50), Lifewell (L75), Bloodbond (L100), Martyr (L150) and
   Eternal Bloom (L200) to **Second Life** (L255, once a fight: a *fallen* ally stands back
   up). See `Battle::resolve_resonant`.
@@ -2524,6 +2530,11 @@ something has to hold its place, and raising it takes the stone away.
 gives it one of a few shared manners; a new boss needs a row in `BOSSES` that is like no other. Tests
 fail until they have one. The results wait for the last of it. `MELD_BATTLE=1 MELD_DEATH=<kind or
 boss>[@<seconds>]` shows one, and `!` after the name brings the results up behind it.
+
+**A NIGHT AT THE INN AND THE WAY HOME ARE BOTH THE SERVER'S WORD** (`DG-161`, `DG-162`). `slept` on
+`run.shop_stock` is what puts the party to bed ([`inn.rs`](client/crates/meld-client/src/inn.rs)), and a
+delve's exit asks through the same `world.stair_ask` its stairs do (`home`), only to a client that asked
+to be asked.
 
 **BEATING OMETUS BEATS THE GAME** (`DG-84`, CANON D28). Under the Underfold's tenth floor the same
 run can go on down The Still Point: Termina, Nestiph, Slake, Ometus, with a way home after each.

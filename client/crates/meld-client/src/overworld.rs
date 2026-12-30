@@ -31,66 +31,9 @@ pub(crate) enum OverworldAct {
 }
 
 
-/// The smithing bar's frame: a bar of RED. Hidden unless a heat is open. Spawned on
-/// both the overworld and the city, since the anvil is in one and the stations in the
-/// other, and a heat has to look the same at either.
-#[derive(Component)]
-pub(crate) struct HeatBar;
-/// The YELLOW band on it — the hot part of this blow, positioned from the server's band.
-#[derive(Component)]
-pub(crate) struct HeatBarBand;
-/// The hammer: where the marker is right now.
-#[derive(Component)]
-pub(crate) struct HeatBarMark;
-
 /// Marks a tappable on-screen action button (touch-native: a tap inserts `Pressed`).
 #[derive(Component)]
 pub(crate) struct TouchActionButton(pub(crate) OverworldAct);
-
-/// Spawn the smithing bar (red track, yellow band, marker) as real coloured nodes —
-/// a text bar could only shade it, and "strike the yellow" has to BE yellow.
-pub(crate) fn spawn_heat_bar(p: &mut ChildSpawnerCommands) {
-    p.spawn((
-        HeatBar,
-        Node {
-            display: Display::None,
-            width: Val::Px(420.0),
-            height: Val::Px(16.0),
-            margin: UiRect::top(Val::Px(6.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            position_type: PositionType::Relative,
-            ..default()
-        },
-        BorderColor::all(Color::srgba(1.0, 0.85, 0.7, 0.5)),
-        // The cold bar: red, and dark enough that the yellow reads off it at a glance.
-        BackgroundColor(Color::srgb(0.42, 0.08, 0.06)),
-    ))
-    .with_children(|bar| {
-        bar.spawn((
-            HeatBarBand,
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Percent(0.0),
-                width: Val::Percent(0.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(1.0, 0.83, 0.25)),
-        ));
-        bar.spawn((
-            HeatBarMark,
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Percent(0.0),
-                width: Val::Px(3.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            BackgroundColor(Color::WHITE),
-        ));
-    });
-}
-
 
 /// The red wash that says SOMETHING JUST HURT YOU.
 ///
@@ -297,30 +240,6 @@ pub(crate) fn update_blind_mask(
     }
 }
 
-/// Keep the bar in step with the open heat: show/hide it, put the yellow where this
-/// blow's band is, and sweep the marker.
-pub(crate) fn update_heat_bar(
-    heat: Res<HeatUi>,
-    time: Res<Time>,
-    mut frame: Query<&mut Node, (With<HeatBar>, Without<HeatBarBand>, Without<HeatBarMark>)>,
-    mut band: Query<&mut Node, (With<HeatBarBand>, Without<HeatBarMark>)>,
-    mut mark: Query<&mut Node, With<HeatBarMark>>,
-) {
-    let open = heat.job_id.is_some().then(|| heat.band()).flatten();
-    for mut n in &mut frame {
-        n.display = if open.is_some() { Display::Flex } else { Display::None };
-    }
-    let Some((lo, hi)) = open else { return };
-    for mut n in &mut band {
-        n.left = Val::Percent((lo * 100.0) as f32);
-        n.width = Val::Percent(((hi - lo) * 100.0) as f32);
-    }
-    let at = heat.marker(time.elapsed_secs_f64());
-    for mut n in &mut mark {
-        n.left = Val::Percent((at * 100.0) as f32);
-    }
-}
-
 pub(crate) fn overworld_ui(
     mut commands: Commands,
     ground: Option<Res<crate::minimap::MinimapTiles>>,
@@ -346,7 +265,6 @@ pub(crate) fn overworld_ui(
                 },
                 TextColor(Color::srgb(0.9, 0.92, 1.0)),
             ));
-            spawn_heat_bar(p);
             // Touch action bar (bottom-right). Also clickable with the mouse.
             p.spawn((
                 Node {
@@ -817,18 +735,9 @@ pub(crate) fn update_overworld_hud(
     station: Res<StationUi>,
     craft: Res<CraftData>,
     inv: Res<InventoryData>,
-    heat: Res<HeatUi>,
     mut q: Query<&mut Text, With<HudText>>,
 ) {
     let Ok(mut t) = q.single_mut() else { return };
-    // A heat in progress owns the HUD: the player is mid-blow and everything else can
-    // wait until the metal is worked.
-    if let Some(bar) = heat_line(&heat, time.elapsed_secs_f64()) {
-        if **t != bar {
-            **t = bar;
-        }
-        return;
-    }
     // An open field bench IS the HUD while it is open — it is a panel the player is
     // standing in, not a hint about what they could press.
     if let Some(bench) = station_line(&station, &craft, &inv) {
@@ -1542,7 +1451,7 @@ pub(crate) fn gather_steer(
     mut stairs: Local<crate::delve_route::Route>,
 ) {
     steer.0 = Vec2::ZERO;
-    if overlay.kind.is_some() || session.channeling || dungeon.stair_ask.is_some() || dungeon.told_to_drink {
+    if overlay.kind.is_some() || session.channeling || dungeon.stair_ask.is_some() || dungeon.told_to_drink || dungeon.asleep {
         stick.touch = None;
         tap.0 = None;
         return;
@@ -5376,76 +5285,6 @@ mod station_tests {
     }
 }
 
-// ------------------------------------------------------- the smithing heat --
-
-/// An open heat (MS-1's smithing tempo game). The bar is **red** and the marker sweeps
-/// it; each blow has one **yellow** band, and hitting it is what quality is. The server
-/// laid the bands out and grades every blow — this is only where the bar is drawn and
-/// when the player pressed.
-#[derive(Resource, Default)]
-pub(crate) struct HeatUi {
-    pub job_id: Option<String>,
-    pub service: String,
-    pub strikes: i32,
-    pub sweep_ms: i64,
-    pub bands: Vec<(f64, f64)>,
-    /// Blows landed so far, so the bar knows which band is live.
-    pub struck: i32,
-    /// Client seconds when the heat opened, for the marker's position.
-    pub opened_at: f64,
-}
-
-impl HeatUi {
-    /// Where the marker is right now, as a fraction of the bar. The marker sweeps left
-    /// to right and wraps, one pass per `sweep_ms`.
-    pub(crate) fn marker(&self, now: f64) -> f64 {
-        let sweep = (self.sweep_ms.max(1) as f64) / 1000.0;
-        (((now - self.opened_at).max(0.0) / sweep) % 1.0).clamp(0.0, 1.0)
-    }
-
-    pub(crate) fn band(&self) -> Option<(f64, f64)> {
-        self.bands.get(self.struck.max(0) as usize).copied()
-    }
-}
-
-/// The heat's label: which blow this is, and whether the marker is on the yellow right
-/// now. The bar itself is real coloured nodes ([`spawn_heat_bar`]) — this is the line
-/// under it, in the same panel every other prompt uses.
-pub(crate) fn heat_line(heat: &HeatUi, now: f64) -> Option<String> {
-    heat.job_id.as_ref()?;
-    let (lo, hi) = heat.band()?;
-    let m = heat.marker(now);
-    Some(format!(
-        "  {} {}  blow {}/{}   [SPACE] strike",
-        heat.service.to_uppercase(),
-        if (lo..=hi).contains(&m) { "NOW" } else { "   " },
-        heat.struck + 1,
-        heat.strikes
-    ))
-}
-
-/// [SPACE] strikes the open heat. Nothing else here decides anything: the position is
-/// reported, the server owns the bands and the grade.
-pub(crate) fn heat_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    net: NonSend<NetRes>,
-    time: Res<Time>,
-    mut heat: ResMut<HeatUi>,
-    overlay: Res<Overlay>,
-) {
-    let Some(job_id) = heat.job_id.clone() else { return };
-    if overlay.kind.is_some() || !keys.just_pressed(KeyCode::Space) {
-        return;
-    }
-    let at = heat.marker(time.elapsed_secs_f64());
-    net.0.send(ClientCmd::Strike { job_id, at });
-    heat.struck += 1;
-    // The last blow closes the bar: the answer arrives as a smith result.
-    if heat.struck >= heat.strikes {
-        heat.job_id = None;
-    }
-}
-
 #[cfg(test)]
 mod heat_tests {
     use super::*;
@@ -5486,101 +5325,6 @@ mod heat_tests {
         // A forge's keys have no meaning at a pot.
         assert!(!line.contains("[R] reroll"), "{line}");
         assert!(!line.contains("[P] repair"), "{line}");
-    }
-
-    fn open(bands: &[(f64, f64)]) -> HeatUi {
-        HeatUi {
-            job_id: Some("heat-1".into()),
-            service: "reroll".into(),
-            strikes: bands.len() as i32,
-            sweep_ms: 1000,
-            bands: bands.to_vec(),
-            struck: 0,
-            opened_at: 0.0,
-        }
-    }
-
-    // No heat, no bar: the panel is silent unless there is metal on the anvil.
-    #[test]
-    fn a_closed_heat_draws_nothing() {
-        assert!(heat_line(&HeatUi::default(), 0.0).is_none());
-    }
-
-    // The marker sweeps the bar once per `sweep_ms` and wraps — a rhythm, not a
-    // one-way timer, so a missed blow comes round again.
-    // The bar is REAL coloured nodes, not shaded text: hidden with no heat, and with one
-    // open the yellow sits exactly where the server put the band while the marker sweeps
-    // across it. A percentage-positioned band is what makes "strike the yellow" honest —
-    // what the player aims at is what the server graded.
-    #[test]
-    fn the_bar_puts_the_yellow_where_the_server_said() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins);
-        app.init_resource::<HeatUi>();
-        app.add_systems(Update, update_heat_bar);
-        let bar = app
-            .world_mut()
-            .spawn((HeatBar, Node { display: Display::Flex, ..default() }))
-            .id();
-        let band = app
-            .world_mut()
-            .spawn((HeatBarBand, Node::default()))
-            .id();
-        let mark = app.world_mut().spawn((HeatBarMark, Node::default())).id();
-
-        // No heat → the bar is not on screen at all.
-        app.update();
-        assert_eq!(app.world().get::<Node>(bar).unwrap().display, Display::None);
-
-        *app.world_mut().resource_mut::<HeatUi>() = open(&[(0.25, 0.45)]);
-        app.update();
-        assert_eq!(app.world().get::<Node>(bar).unwrap().display, Display::Flex);
-        let b = app.world().get::<Node>(band).unwrap();
-        assert_eq!(b.left, Val::Percent(25.0));
-        assert_eq!(b.width, Val::Percent(20.0), "the band is the server's, to the point");
-
-        // The marker moves with the clock, and stays on the bar.
-        let first = app.world().get::<Node>(mark).unwrap().left;
-        std::thread::sleep(std::time::Duration::from_millis(120));
-        app.update();
-        let later = app.world().get::<Node>(mark).unwrap().left;
-        assert_ne!(first, later, "the marker should sweep");
-        if let Val::Percent(p) = later {
-            assert!((0.0..=100.0).contains(&p), "{p}");
-        } else {
-            panic!("the marker should be positioned as a percentage: {later:?}");
-        }
-    }
-
-    #[test]
-    fn the_marker_sweeps_and_wraps() {
-        let heat = open(&[(0.4, 0.6)]);
-        assert!(heat.marker(0.0) < 0.01);
-        assert!((heat.marker(0.5) - 0.5).abs() < 0.01);
-        assert!(heat.marker(1.0) < 0.01, "one second in, it has wrapped");
-        assert!((heat.marker(1.25) - 0.25).abs() < 0.01);
-    }
-
-    // The bar reads as red with the live blow's yellow on it, the hammer wherever the
-    // marker is, and it says which blow this is out of how many.
-    #[test]
-    fn the_bar_shows_red_yellow_and_the_hammer() {
-        let mut heat = open(&[(0.0, 0.1), (0.45, 0.55)]);
-        let line = heat_line(&heat, 0.0).expect("open");
-        assert!(line.contains("blow 1/2"), "{line}");
-        // The marker is inside the first band at t=0, so the line calls it.
-        assert!(line.contains("NOW"), "{line}");
-
-        // The next blow has its OWN band, so a smith cannot learn one spot.
-        heat.struck = 1;
-        let second = heat_line(&heat, 0.0).expect("open");
-        assert!(second.contains("blow 2/2"), "{second}");
-        assert!(!second.contains("NOW"), "the second band is not where the first was");
-        assert_eq!(heat.band(), Some((0.45, 0.55)));
-
-        // Past the last blow there is nothing to draw.
-        heat.struck = 2;
-        assert!(heat_line(&heat, 0.0).is_none());
     }
 }
 

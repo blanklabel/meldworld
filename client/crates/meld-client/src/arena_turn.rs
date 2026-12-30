@@ -8,6 +8,7 @@ use bevy::prelude::*;
 
 use crate::battle::{BattleActor, BattleCam};
 use crate::feel::BattleFeel;
+use crate::hd2d::CharSprite;
 use crate::BattleData;
 
 /// Which way the camera looks into the room, and how far it has got with turning there.
@@ -82,6 +83,8 @@ pub(crate) struct Walking {
     from: Vec3,
     to: Vec3,
     t: f32,
+    /// Which way they face once they are there.
+    faces: Option<Vec2>,
 }
 
 /// Nobody is put down anywhere: whoever was already here sets off from where they stood.
@@ -90,20 +93,28 @@ pub(crate) fn walk_to_places(
     time: Res<Time>,
     feel: Res<BattleFeel>,
     mut stood: ResMut<Stood>,
-    mut fresh: Query<(Entity, &BattleActor, &mut Transform), (Added<BattleActor>, Without<Walking>)>,
-    mut walkers: Query<(Entity, &mut Transform, &mut Walking)>,
+    mut fresh: Query<(Entity, &BattleActor, &mut Transform, Option<&mut CharSprite>), (Added<BattleActor>, Without<Walking>)>,
+    mut walkers: Query<(Entity, &mut Transform, &mut Walking, Option<&mut CharSprite>)>,
 ) {
-    for (e, body, mut tf) in &mut fresh {
+    for (e, body, mut tf, mut sprite) in &mut fresh {
         if let Some(from) = stood.0.remove(&body.id).filter(|f| f.distance(tf.translation) > 0.02) {
-            commands.entity(e).insert(Walking { from, to: tf.translation, t: 0.0 });
+            let faces = sprite.as_ref().and_then(|s| s.locked);
+            // A hero backs into place with an eye on the pack; a creature looks where it is going.
+            if let Some(s) = sprite.as_mut().filter(|_| body.class.is_empty() && faces.is_some()) {
+                s.locked = (tf.translation - from).xz().try_normalize();
+            }
+            commands.entity(e).insert(Walking { from, to: tf.translation, t: 0.0, faces });
             tf.translation = from;
         }
     }
     let dt = time.delta_secs().min(0.05);
-    for (e, mut tf, mut walk) in &mut walkers {
+    for (e, mut tf, mut walk, sprite) in &mut walkers {
         walk.t = (walk.t + dt / feel.turn_ttl.max(0.01)).min(1.0);
         tf.translation = walk.from.lerp(walk.to, smooth(walk.t));
         if walk.t >= 1.0 {
+            if let Some(mut s) = sprite {
+                s.locked = walk.faces;
+            }
             commands.entity(e).remove::<Walking>();
         }
     }
@@ -206,5 +217,30 @@ mod tests {
         }
         assert_eq!(was, home);
         assert!(app.world().get::<Walking>(a).is_none());
+    }
+
+    /// A creature sent to a new place looks where it is walking, and then the way that place faces.
+    #[test]
+    fn a_creature_faces_the_party_again_once_it_has_walked_to_its_place() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(DT)))
+            .init_resource::<BattleFeel>()
+            .insert_resource(Stood([("a".to_string(), Vec3::new(7.0, 0.0, -4.5))].into()))
+            .add_systems(Update, walk_to_places);
+        let still: [Handle<Image>; 8] = Default::default();
+        let frames = crate::hd2d::CharacterFrames { idle: still, walk: Default::default(), clips: Default::default(), glow: None };
+        let home = Vec3::new(1.0, 0.0, -4.5);
+        let mut sprite = CharSprite::new(frames, Handle::default(), home);
+        sprite.locked = Some(Vec2::Y);
+        let body = BattleActor { id: "a".into(), class: String::new(), dying: false };
+        let a = app.world_mut().spawn((body, Transform::from_translation(home), sprite)).id();
+        let looks = |app: &App| app.world().get::<CharSprite>(a).unwrap().locked;
+        app.update();
+        assert_eq!(looks(&app), Some(Vec2::NEG_X));
+        for _ in 0..120 {
+            app.update();
+        }
+        assert_eq!(looks(&app), Some(Vec2::Y));
     }
 }

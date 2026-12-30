@@ -23,6 +23,7 @@ use meld_proto::Id;
 mod again;
 mod fade;
 pub mod growth;
+pub mod multiply;
 mod forms;
 mod room;
 mod tells;
@@ -142,6 +143,8 @@ pub struct Fighter {
     pub reach: bool,
     /// Its back row has no cover (DG-62): see `Battle::look_round`.
     pub surrounded: bool,
+    /// A pack that gangs up has marked this one.
+    pub hunted: bool,
     pub level: i32,
     pub hp: i32,
     pub max_hp: i32,
@@ -397,6 +400,8 @@ pub struct Fighter {
     pub boils: Option<Boils>,
     pub regrows: Option<growth::Regrows>,
     pub sows: Option<growth::Sows>,
+    pub splits: Option<multiply::Splits>,
+    pub buds: Option<multiply::Buds>,
     hatches: Option<growth::Hatches>,
     brood_of: Option<usize>,
     /// The Taken's: its wind-up leaves spores in whoever it lands on.
@@ -565,6 +570,7 @@ impl Fighter {
             sweeps: false,
             twin: false,
             surrounded: false,
+            hunted: false,
             back_row: false,
             focus_max: 0,
             free_casts: 0,
@@ -593,6 +599,8 @@ impl Fighter {
             signals: None,
             boils: None,
             regrows: None,
+            splits: None,
+            buds: None,
             sows: None,
             hatches: None,
             brood_of: None,
@@ -756,6 +764,9 @@ impl Fighter {
         if self.front > 0 {
             v.push(format!("front:{}", self.front));
         }
+        if self.hunted {
+            v.push(meld_proto::statuses::HUNTED.to_string());
+        }
         if self.surrounded {
             v.push(meld_proto::statuses::SURROUNDED.to_string());
         }
@@ -811,6 +822,7 @@ impl Fighter {
         self.channel.map(|w| w.told().map(|t| t.token())).hash(&mut h);
         self.cut_off.hash(&mut h);
         self.surrounded.hash(&mut h);
+        self.hunted.hash(&mut h);
         self.condition().hash(&mut h);
         self.fading().hash(&mut h);
         self.snared_turns.hash(&mut h);
@@ -1170,6 +1182,7 @@ pub struct Battle {
     spores_wake: f64,
     grown: Vec<WireCombatant>,
     sown: u32,
+    multiplied: Vec<(Id, Vec<WireCombatant>)>,
     /// Times what Slake heals from being struck too often.
     feast_mult: f64,
     pub battle_id: Id,
@@ -1274,6 +1287,8 @@ pub struct Battle {
     resonant_transfuse_heal_fraction: f64,
     resonant_transfuse_cost_fraction: f64,
     resonant_boon_regen_fraction: f64,
+    resonant_boon_self_cost: f64,
+    resonant_ward_self_cost: f64,
     resonant_ward_barrier_fraction: f64,
     shifter_backstab_mult: f64,
     shifter_backstab_pierce: f64,
@@ -1591,6 +1606,7 @@ impl Battle {
             spores_wake: balance.cradle.spores_wake,
             grown: Vec::new(),
             sown: 0,
+            multiplied: Vec::new(),
             feast_mult: 1.0,
             fighters,
             trial: None,
@@ -1687,6 +1703,8 @@ impl Battle {
             resonant_transfuse_heal_fraction: balance.battle.resonant_transfuse_heal_fraction,
             resonant_transfuse_cost_fraction: balance.battle.resonant_transfuse_cost_fraction,
             resonant_boon_regen_fraction: balance.battle.resonant_boon_regen_fraction,
+            resonant_boon_self_cost: balance.battle.resonant_boon_self_cost,
+            resonant_ward_self_cost: balance.battle.resonant_ward_self_cost,
             resonant_ward_barrier_fraction: balance.battle.resonant_ward_barrier_fraction,
             shifter_backstab_mult: balance.battle.shifter_backstab_mult,
             shifter_backstab_pierce: balance.battle.shifter_backstab_pierce,
@@ -2006,7 +2024,7 @@ impl Battle {
         self.fighters
             .iter()
             .find(|f| f.combatant_id == combatant_id)
-            .map(|f| (f.hp, f.max_hp))
+            .map(|f| (f.hp, f.splits.map_or(f.max_hp, |s| s.whole)))
     }
 
     /// How many times a combatant FELL in this battle — what the durability tax is
@@ -2133,6 +2151,7 @@ impl Battle {
         }
 
         self.grow_back(&mut events);
+        self.come_apart();
 
         if let Some(pulse) = self.room_pulse() {
             events.push(pulse);
@@ -5107,25 +5126,35 @@ impl Battle {
             }
             "regen_boon" => {
                 let fx = self.grant_regen(target_i, self.resonant_boon_regen_fraction);
-                if fx.is_empty() {
-                    return fx;
-                }
-                vec![ResolvedEffect { modifier_flag: None,
-                    target_id: self.fighters[target_i].combatant_id.clone(),
-                    kind: EffectKind::StatusApplied,
-                    amount: Some(self.fighters[target_i].regen),
-                    status: Some("regen".to_string()),
-                    hp_after: self.fighters[target_i].hp,
-                }]
+                self.paid_for(caster_i, self.resonant_boon_self_cost, fx)
             }
             _ => {
                 // ward
                 let amount = ((self.fighters[caster_i].max_hp as f64)
                     * self.resonant_ward_barrier_fraction)
                     .round() as i32;
-                self.grant_barrier(target_i, amount)
+                let fx = self.grant_barrier(target_i, amount);
+                self.paid_for(caster_i, self.resonant_ward_self_cost, fx)
             }
         }
+    }
+
+    /// `given`, and `share` of the giver's own max HP for it. Nothing, for a gift nobody could take.
+    fn paid_for(&mut self, caster_i: usize, share: f64, mut given: Vec<ResolvedEffect>) -> Vec<ResolvedEffect> {
+        if given.is_empty() {
+            return given;
+        }
+        let cost = self.scaled_to(caster_i, share);
+        let (paid, after) = self.fighters[caster_i].pay(cost);
+        given.push(ResolvedEffect {
+            modifier_flag: None,
+            target_id: self.fighters[caster_i].combatant_id.clone(),
+            kind: EffectKind::Damage,
+            amount: Some(paid),
+            status: Some("transfuse".to_string()),
+            hp_after: after,
+        });
+        given
     }
 
     /// Drop this fighter's lapsed timed statuses.
@@ -5691,6 +5720,9 @@ impl Battle {
         }
         if let Some(sown) = self.sow(actor_i) {
             return Some(sown);
+        }
+        if let Some(budded) = self.bud(actor_i) {
+            return Some(budded);
         }
         if let Some(w) = self.fighters[actor_i].waits {
             return self.waiter_turn(actor_i, w);
@@ -7528,6 +7560,10 @@ impl Battle {
         let creatures_caught = heroes.iter().any(|f| f.player_id != heroes[0].player_id);
         for f in &mut self.fighters {
             f.surrounded = if f.kind == CombatantKind::Player { heroes_caught } else { creatures_caught };
+        }
+        let ganging = self.fighters.iter().any(|f| f.alive && f.target_profile == TargetProfile::GangUp);
+        for f in &mut self.fighters {
+            f.hunted = ganging && f.alive && self.gang_target.as_ref() == Some(&f.combatant_id);
         }
     }
 
@@ -9804,6 +9840,19 @@ mod tests {
         );
         // Both creatures converge on the same mark — that is what "gang up" means.
         assert!(battle.gang_target.is_some(), "no shared mark was set");
+
+        let wearing = |b: &Battle| -> Vec<String> {
+            let marked = |c: &&WireCombatant| c.statuses.iter().any(|s| s == meld_proto::statuses::HUNTED);
+            b.wire_combatants().0.iter().filter(marked).map(|c| c.combatant_id.clone()).collect()
+        };
+        battle.tick();
+        assert_eq!(wearing(&battle), [battle.gang_target.clone().unwrap()], "the one it is on wears it");
+        for id in ["m1", "m2"] {
+            let i = battle.idx(id).unwrap();
+            battle.fighters[i].alive = false;
+        }
+        battle.look_round();
+        assert!(wearing(&battle).is_empty(), "nobody is left to come for them");
     }
 
     /// The back rank stops a BLOW, not a spell. A creature whose basic attack is elemental
@@ -11077,6 +11126,27 @@ mod tests {
             .expect("transfuse resolves");
         assert_eq!(player_hp(&battle, "a"), 28, "ally healed 18 (10 → 28)");
         assert_eq!(player_hp(&battle, "c"), 37, "resonant paid 9 (46 → 37)");
+    }
+
+    /// Regen Boon and Ward are paid for like the order's other gifts, and only when they are taken.
+    #[test]
+    fn regen_boon_and_ward_come_out_of_the_resonant() {
+        let b = balance();
+        for (skill, share) in [("regen_boon", b.battle.resonant_boon_self_cost), ("ward", b.battle.resonant_ward_self_cost)] {
+            let mut caster = classed(player("c", 400), "resonant");
+            (caster.hp, caster.max_hp, caster.level) = (1000, 1000, 20);
+            let foes = vec![monster("m", 1000, 1)];
+            let mut battle = Battle::new("b1".into(), EncounterClass::Standard, vec![caster, player("a", 1)], foes, &b, 7);
+            let cost = (1000.0 * share).round() as i32;
+            assert!(cost > 0);
+            let (me, ally) = (battle.idx("c").unwrap(), battle.idx("a").unwrap());
+            assert!(!battle.resolve_resonant(me, skill, ally).is_empty());
+            assert_eq!(player_hp(&battle, "c"), 1000 - cost, "{skill}");
+            while !battle.resolve_resonant(me, skill, ally).is_empty() {}
+            let before = player_hp(&battle, "c");
+            assert!(battle.resolve_resonant(me, skill, ally).is_empty(), "they can hold no more");
+            assert_eq!(player_hp(&battle, "c"), before, "charged for a {skill} nobody took");
+        }
     }
 
     #[test]

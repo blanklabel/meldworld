@@ -1757,8 +1757,12 @@ fn biome_element(biome: &str) -> &'static str {
 /// the same KIND of object as a found one; the difference is that you chose its slot.
 ///
 /// `catalyzed` is a **trophy** quenched into the piece: it buys `catalyst_tier_bonus`
-/// tiers past the smith's own reach and rolls the affix pool at epic instead of rare.
+/// tiers past the smith's own reach and rolls the affix pool one step richer.
 /// Levelling raises the floor; monster parts raise the ceiling.
+///
+/// `by_hand` is how well the player worked it themselves (`DG-147`): that and not luck sets the
+/// stat, the pool and how far past their reach it goes. `None` is the smith's own plain work.
+#[allow(clippy::too_many_arguments)]
 pub fn forge_gear(
     balance: &Balance,
     forging_level: i32,
@@ -1766,25 +1770,40 @@ pub fn forge_gear(
     class_key: &str,
     biome: &str,
     catalyzed: bool,
+    by_hand: Option<f64>,
     seed: u64,
 ) -> GearDrop {
     let fg = &balance.forge;
-    let tier = if catalyzed {
+    let reach = if catalyzed {
         fg.catalyzed_tier(forging_level)
     } else {
         fg.forgeable_tier(forging_level)
     }
     .max(0);
-    rolled_gear(
-        balance,
-        tier,
-        if catalyzed { "epic" } else { "rare" },
-        fg.variance_at(forging_level),
-        slot,
-        class_key,
-        biome,
-        seed,
-    )
+    let richer = |rarity| match rarity {
+        _ if !catalyzed => rarity,
+        "common" => "rare",
+        "rare" => "epic",
+        _ => "legendary",
+    };
+    let Some(quality) = by_hand else {
+        let variance = fg.variance_at(forging_level);
+        return rolled_gear(balance, reach, richer("rare"), variance, slot, class_key, biome, seed);
+    };
+    let worked = balance.tempo.rarity_for(quality);
+    let tier = reach + fg.hand_tiers(worked);
+    let mut piece = rolled_gear(balance, tier, richer(worked), 0.0, slot, class_key, biome, seed);
+    for stat in [&mut piece.atk_bonus, &mut piece.def_bonus, &mut piece.spd_bonus] {
+        if *stat > 0 {
+            *stat = ((f64::from(*stat) * fg.hand_power(quality)).round() as i32).max(1);
+        }
+    }
+    piece
+}
+
+/// The most a piece of `tier` can be mended up to: what flawless work would have made of it.
+pub fn best_made_stat(balance: &Balance, tier: i32) -> i32 {
+    (balance.loot.gear_atk_per_tier * f64::from(tier.max(1)) * balance.forge.hand_power_best).round() as i32
 }
 
 /// An **insured** piece rolled at a stated tier and rarity: the one roll path behind
@@ -16380,7 +16399,7 @@ mod tests {
         // You made it at a forge in town, out of materials you carried home. It must
         // not evaporate the first time you die.
         let b = Balance::load_default().unwrap();
-        let g = forge_gear(&b, 5, "main_hand", "explorer", "forest", false, 7);
+        let g = forge_gear(&b, 5, "main_hand", "explorer", "forest", false, None, 7);
         assert_eq!(g.insurance, Insurance::Insured, "a forged piece is yours to keep");
     }
 
@@ -18269,29 +18288,24 @@ mod tests {
         // Group SIZE ceiling climbs with the table.
         assert!(avg_by_band[1].2 >= 2, "no duo ever formed");
         assert!(avg_by_band[3].2 >= 4, "no quad ever formed");
-        // Mixing ramps too. A duo band fight can still READ as mixed when an
-        // unrelated neighbour falls inside the grouping radius — that is proximity,
-        // not the pack's own `mixed_chance` — so compare shares rather than assert an
-        // absolute zero.
+        // DG-156: a pack is mostly one kind. A fight can still READ as mixed when an unrelated
+        // neighbour falls inside the grouping radius, so this is a share and not a zero.
         let mixed_share = |i: usize| avg_by_band[i].3 as f64 / avg_by_band[i].4.max(1) as f64;
         assert!(
             mixed_share(1) < 0.10,
             "duos should be near-uniform species: {:.0}% mixed",
             mixed_share(1) * 100.0
         );
-        assert!(
-            mixed_share(2) > mixed_share(1) * 2.0,
-            "species mixing did not ramp at the triple band: {:.0}% vs {:.0}%",
-            mixed_share(2) * 100.0,
-            mixed_share(1) * 100.0
-        );
+        for band in [2, 3] {
+            assert!(mixed_share(band) < 0.4, "{:.0}% of band {band} is mixed", mixed_share(band) * 100.0);
+        }
     }
 
     #[test]
     fn a_better_smith_forges_deeper_and_more_consistently() {
         let b = Balance::load_default().unwrap();
         let forge_at = |level: i32, seed: u64| {
-            forge_gear(&b, level, "main_hand", "explorer", "forest", false, seed)
+            forge_gear(&b, level, "main_hand", "explorer", "forest", false, None, seed)
         };
 
         // Forging level sets the tier a smith can reach.
@@ -18340,8 +18354,8 @@ mod tests {
     fn a_trophy_quenched_into_the_piece_reaches_past_the_smiths_own_level() {
         let b = Balance::load_default().unwrap();
         for level in [1, 4, 10, 20] {
-            let plain = forge_gear(&b, level, "main_hand", "explorer", "forest", false, 5);
-            let quenched = forge_gear(&b, level, "main_hand", "explorer", "forest", true, 5);
+            let plain = forge_gear(&b, level, "main_hand", "explorer", "forest", false, None, 5);
+            let quenched = forge_gear(&b, level, "main_hand", "explorer", "forest", true, None, 5);
             assert_eq!(
                 quenched.tier,
                 plain.tier + b.forge.catalyst_tier_bonus,
@@ -18480,7 +18494,7 @@ mod tests {
     fn forging_armour_rolls_a_weight_its_class_can_wear() {
         let b = Balance::load_default().unwrap();
         for (class, slot) in [("phoenix_guard", "chest"), ("psyker", "head"), ("shifter", "legs")] {
-            let piece = forge_gear(&b, 8, slot, class, "tundra", false, 11);
+            let piece = forge_gear(&b, 8, slot, class, "tundra", false, None, 11);
             let w = meld_proto::equipment::ArmorWeight::from_wire(&piece.armor_weight)
                 .expect("forged armour has a weight");
             let c = meld_proto::equipment::class_from_key(class).unwrap();
@@ -18762,22 +18776,31 @@ mod tests {
 /// renders the bar, but it never decides what the bar was or whether a blow landed.
 pub mod tempo {
     use meld_balance::Balance;
+    pub use meld_proto::realtime::run::{Landed, TempoBand as Band, TempoPart as Part};
 
-    /// One hot band, as fractions of a sweep (`0.0` = the bar's left edge).
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    pub struct Band {
-        pub lo: f64,
-        pub hi: f64,
+    /// Which game a piece of work is played as.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Game {
+        /// Pump the fire, beat it out, quench it.
+        Make,
+        /// Close every crack before it cools.
+        Mend,
+        /// The hammer alone: a re-draw, an edge, a brew.
+        Beat,
     }
 
-    impl Band {
-        pub fn holds(&self, at: f64) -> bool {
-            at >= self.lo && at <= self.hi
+    impl Game {
+        pub fn of(service: &str) -> Self {
+            match service {
+                "make" => Self::Make,
+                "repair" => Self::Mend,
+                _ => Self::Beat,
+            }
         }
     }
 
-    /// A heat: how many blows, how fast the marker sweeps, and where the yellow is on
-    /// each blow. One band per strike, so a smith cannot learn one spot and stop looking.
+    /// A heat: its steps in order. No two sit in the same place, so nobody can learn one spot
+    /// and stop looking.
     #[derive(Debug, Clone, PartialEq)]
     pub struct Heat {
         pub strikes: i32,
@@ -18788,7 +18811,8 @@ pub mod tempo {
     impl Heat {
         /// How long the whole heat may take before the server grades what it has.
         pub fn window_ms(&self, balance: &Balance) -> i64 {
-            self.sweep_ms * self.strikes.max(1) as i64 + balance.tempo.grace_ms.max(0)
+            let once: i64 = self.bands.iter().map(|b| b.sweep_ms).sum();
+            once * balance.tempo.passes.max(1) + balance.tempo.grace_ms.max(0)
         }
     }
 
@@ -18799,44 +18823,68 @@ pub mod tempo {
     /// level), because it is the same idea wearing different words.
     pub fn schedule(
         balance: &Balance,
+        game: Game,
         tier: i32,
         skill_level: i32,
         extra_hands: i32,
         seed: u64,
     ) -> Heat {
         let t = &balance.tempo;
-        let strikes = t.strikes(tier);
+        let blows = t.strikes(tier);
         let width = t.band_width(tier, skill_level, extra_hands);
+        let sweep_ms = t.sweep_ms(tier, skill_level, extra_hands);
         let mut rng = super::Rng(seed);
-        let bands = (0..strikes)
-            .map(|_| {
-                // The band sits anywhere it fits whole: a band clipped by the bar's edge
-                // would be a quietly easier (or impossible) blow.
-                let lo = rng.unit() * (1.0 - width);
-                Band { lo, hi: lo + width }
-            })
-            .collect();
-        Heat {
-            strikes,
-            sweep_ms: t.sweep_ms(tier, skill_level, extra_hands),
-            bands,
-        }
+        // Whole, wherever it sits: one clipped by the bar's edge would be a quietly easier
+        // (or impossible) step. `from` keeps it clear of where its bar starts.
+        let mut band = |part, from: f64, sweep_ms| {
+            let lo = from + rng.unit() * (1.0 - width - from).max(0.0);
+            let best = (width * t.best_share).max(t.best_width_min).min(width);
+            let best_lo = lo + (width - best) / 2.0;
+            Band { lo, hi: lo + width, best_lo, best_hi: best_lo + best, part, way: 0, sweep_ms }
+        };
+        let hammer = |i: i32| ((sweep_ms as f64 * t.quicken.powi(i)) as i64).max(1);
+        let bands: Vec<Band> = match game {
+            Game::Beat => (0..blows).map(|i| band(Part::Hammer, 0.0, hammer(i))).collect(),
+            Game::Make => {
+                let mut v = vec![band(Part::Bellows, 0.35, sweep_ms)];
+                v.extend((0..blows).map(|i| band(Part::Hammer, 0.0, hammer(i))));
+                v.push(band(Part::Quench, 0.1, sweep_ms));
+                // A quench falls from the top of its bar, so its clear end is the other one.
+                if let Some(q) = v.last_mut() {
+                    (q.lo, q.hi) = (1.0 - q.hi, 1.0 - q.lo);
+                    (q.best_lo, q.best_hi) = (1.0 - q.best_hi, 1.0 - q.best_lo);
+                }
+                v
+            }
+            Game::Mend => (0..blows + t.cracks_extra.max(0))
+                .map(|_| Band {
+                    lo: 0.0,
+                    hi: 1.0,
+                    best_lo: 0.0,
+                    best_hi: t.best_share,
+                    part: Part::Crack,
+                    way: rng.below(4) as u8,
+                    sweep_ms,
+                })
+                .collect(),
+        };
+        Heat { strikes: bands.len() as i32, sweep_ms, bands }
     }
 
-    /// Grade the blows a smith actually landed: the fraction that fell on yellow.
-    /// Strikes past the last blow are ignored rather than counted against — a client
-    /// that spams cannot lower someone's quality, and cannot raise it either.
-    pub fn grade(heat: &Heat, strikes: &[f64]) -> f64 {
-        if heat.strikes <= 0 {
+    /// Grade the steps a player landed, each `(at, way)`: in full for the middle of a band,
+    /// `good_worth` for the rest of it. Strikes past the last step are ignored rather than
+    /// counted against — a client that spams cannot lower someone's quality, or raise it.
+    pub fn grade(balance: &Balance, heat: &Heat, strikes: &[(f64, u8)]) -> f64 {
+        if heat.bands.is_empty() {
             return 0.0;
         }
-        let hits = heat
-            .bands
-            .iter()
-            .zip(strikes.iter())
-            .filter(|(band, at)| band.holds(**at))
-            .count();
-        hits as f64 / heat.strikes as f64
+        let worth = |landed| match landed {
+            Landed::Best => 1.0,
+            Landed::Good => balance.tempo.good_worth,
+            Landed::Missed => 0.0,
+        };
+        let got: f64 = heat.bands.iter().zip(strikes).map(|(b, (at, way))| worth(b.landed(*at, *way))).sum();
+        got / heat.bands.len() as f64
     }
 }
 
@@ -18851,8 +18899,8 @@ mod tempo_tests {
     #[test]
     fn depth_makes_it_hard_and_smiths_make_it_easy_again() {
         let b = Balance::load_default().unwrap();
-        let apprentice_shallow = schedule(&b, 0, 1, 0, 7);
-        let apprentice_deep = schedule(&b, 6, 1, 0, 7);
+        let apprentice_shallow = schedule(&b, Game::Beat, 0, 1, 0, 7);
+        let apprentice_deep = schedule(&b, Game::Beat, 6, 1, 0, 7);
         assert!(
             apprentice_deep.bands[0].hi - apprentice_deep.bands[0].lo
                 < apprentice_shallow.bands[0].hi - apprentice_shallow.bands[0].lo,
@@ -18867,18 +18915,18 @@ mod tempo_tests {
             "and take at least as many blows"
         );
 
-        let master_deep = schedule(&b, 6, 20, 0, 7);
+        let master_deep = schedule(&b, Game::Beat, 6, 20, 0, 7);
         let width = |h: &Heat| h.bands[0].hi - h.bands[0].lo;
         assert!(
             width(&master_deep) > width(&apprentice_deep),
             "a smith's own level should widen the yellow"
         );
-        let crew_deep = schedule(&b, 6, 20, 3, 7);
+        let crew_deep = schedule(&b, Game::Beat, 6, 20, 3, 7);
         assert!(width(&crew_deep) > width(&master_deep), "so should a crew");
         assert!(crew_deep.sweep_ms > master_deep.sweep_ms, "a crew buys time too");
 
         // Past a full party of smiths there is nothing left to hold.
-        assert_eq!(schedule(&b, 6, 20, 9, 7), schedule(&b, 6, 20, 3, 7));
+        assert_eq!(schedule(&b, Game::Beat, 6, 20, 9, 7), schedule(&b, Game::Beat, 6, 20, 3, 7));
     }
 
     // Every band has to fit the bar WHOLE: one clipped by an edge would be a quietly
@@ -18888,7 +18936,7 @@ mod tempo_tests {
         let b = Balance::load_default().unwrap();
         for tier in 0..8 {
             for seed in 0..64u64 {
-                let h = schedule(&b, tier, 1, 0, seed);
+                let h = schedule(&b, Game::Beat, tier, 1, 0, seed);
                 assert_eq!(h.bands.len(), h.strikes as usize, "one band per blow");
                 for band in &h.bands {
                     assert!(band.lo >= 0.0 && band.hi <= 1.0, "tier {tier} seed {seed}: {band:?}");
@@ -18903,42 +18951,84 @@ mod tempo_tests {
     #[test]
     fn a_heat_is_reproducible_from_its_seed() {
         let b = Balance::load_default().unwrap();
-        assert_eq!(schedule(&b, 3, 4, 1, 99), schedule(&b, 3, 4, 1, 99));
-        assert_ne!(schedule(&b, 3, 4, 1, 99), schedule(&b, 3, 4, 1, 100));
+        assert_eq!(schedule(&b, Game::Beat, 3, 4, 1, 99), schedule(&b, Game::Beat, 3, 4, 1, 99));
+        assert_ne!(schedule(&b, Game::Beat, 3, 4, 1, 99), schedule(&b, Game::Beat, 3, 4, 1, 100));
+    }
+
+    fn dead_on(h: &Heat) -> Vec<(f64, u8)> {
+        h.bands.iter().map(|b| ((b.best_lo + b.best_hi) / 2.0, b.way)).collect()
     }
 
     #[test]
-    fn quality_is_the_blows_that_landed_on_yellow() {
+    fn quality_is_how_the_steps_landed() {
         let b = Balance::load_default().unwrap();
-        let h = schedule(&b, 2, 1, 0, 12);
-        let n = h.strikes as usize;
+        for game in [Game::Make, Game::Mend, Game::Beat] {
+            let h = schedule(&b, game, 2, 1, 0, 12);
+            let perfect = dead_on(&h);
+            assert_eq!(grade(&b, &h, &perfect), 1.0, "{game:?}");
+            assert_eq!(b.tempo.rarity_for(1.0), "legendary");
 
-        // Dead centre of every band: a flawless heat, and the epic pool.
-        let perfect: Vec<f64> = h.bands.iter().map(|x| (x.lo + x.hi) / 2.0).collect();
-        assert_eq!(grade(&h, &perfect), 1.0);
-        assert_eq!(b.tempo.rarity_for(grade(&h, &perfect)), "epic");
+            let near: Vec<(f64, u8)> = h.bands.iter().map(|b| (b.hi, b.way)).collect();
+            let good = grade(&b, &h, &near);
+            assert!((good - b.tempo.good_worth).abs() < 1e-9, "{game:?}: {good}");
+            assert_eq!(b.tempo.rarity_for(good), "rare", "in the band every time is honest work");
 
-        // Nowhere near it: no quality, the common pool, and a repair still gives back
-        // its floor — a missed heat is a bad job, not a robbery.
-        let missed: Vec<f64> = h.bands.iter().map(|x| if x.lo > 0.5 { 0.0 } else { 1.0 }).collect();
-        assert_eq!(grade(&h, &missed), 0.0);
+            let missed = vec![(-1.0, 9); h.bands.len()];
+            assert_eq!(grade(&b, &h, &missed), 0.0, "{game:?}");
+
+            let mut spam = perfect.clone();
+            spam.extend(std::iter::repeat_n(perfect[0], 40));
+            assert_eq!(grade(&b, &h, &spam), 1.0, "{game:?}: blows past the last are ignored");
+            assert_eq!(grade(&b, &h, &[]), 0.0, "{game:?}: nobody played it");
+        }
         assert_eq!(b.tempo.rarity_for(0.0), "common");
         assert!(b.tempo.repair_fraction(0.0) > 0.0);
         assert!(b.tempo.repair_fraction(1.0) > b.tempo.repair_fraction(0.0));
+    }
 
-        // Half the blows landed is half the quality.
-        let mut half = perfect.clone();
-        for i in (0..n).step_by(2) {
-            half[i] = if h.bands[i].lo > 0.5 { 0.0 } else { 1.0 };
+    #[test]
+    fn making_and_mending_are_two_different_games() {
+        let b = Balance::load_default().unwrap();
+        for tier in 0..12 {
+            for seed in 0..32 {
+                let make = schedule(&b, Game::Make, tier, 1, 0, seed);
+                assert_eq!(make.bands.first().map(|b| b.part), Some(Part::Bellows));
+                assert_eq!(make.bands.last().map(|b| b.part), Some(Part::Quench));
+                assert!(make.bands[1..make.bands.len() - 1].iter().all(|b| b.part == Part::Hammer));
+                for b in &make.bands {
+                    assert!(b.lo >= -1e-9 && b.lo <= b.best_lo && b.best_lo < b.best_hi && b.best_hi <= b.hi && b.hi <= 1.0 + 1e-9, "{b:?}");
+                }
+                let mend = schedule(&b, Game::Mend, tier, 1, 0, seed);
+                assert!(mend.bands.iter().all(|b| b.part == Part::Crack && b.way < 4));
+                let wrong: Vec<(f64, u8)> = mend.bands.iter().map(|b| (0.0, (b.way + 1) % 4)).collect();
+                assert_eq!(grade(&b, &mend, &wrong), 0.0, "answering the wrong way closes nothing");
+            }
         }
-        let q = grade(&h, &half);
-        assert!(q > 0.0 && q < 1.0, "{q}");
+    }
 
-        // Spam cannot help: blows past the last one are ignored, not counted.
-        let mut spam = perfect.clone();
-        spam.extend(std::iter::repeat_n(perfect[0], 40));
-        assert_eq!(grade(&h, &spam), 1.0);
-        assert_eq!(grade(&h, &[]), 0.0, "a smith who never struck earned nothing");
+    /// The reason to play it: badly is worse than paying, well is better, flawless is far better.
+    #[test]
+    fn what_comes_off_the_anvil_is_how_well_it_was_worked() {
+        let b = Balance::load_default().unwrap();
+        for level in [1, 6, 14] {
+            let made = |by: Option<f64>| {
+                let of = |seed| super::forge_gear(&b, level, "main_hand", "explorer", "forest", false, by, seed);
+                let worth: f64 = (0..200).map(|s| f64::from(of(s).atk_bonus)).sum::<f64>() / 200.0;
+                (worth, of(1).affixes.len())
+            };
+            let (paid, plain) = made(None);
+            let (botched, none) = made(Some(0.0));
+            let (fine, _) = made(Some(0.85));
+            let (flawless, many) = made(Some(1.0));
+            assert!(botched < paid && paid < fine && fine < flawless, "{level}: {botched} {paid} {fine} {flawless}");
+            assert!(flawless >= paid * 1.8, "level {level}: {flawless} against the smith's {paid}");
+            assert!(none < plain && plain < many, "level {level}: {none} {plain} {many} affixes");
+            let best = super::forge_gear(&b, level, "main_hand", "explorer", "forest", false, Some(1.0), 1);
+            assert_eq!(best.atk_bonus, super::best_made_stat(&b, best.tier));
+        }
+        let f = &b.forge;
+        assert!(f.hand_chit_cost * 4 <= f.gear_chit_cost && f.hand_material_cost < f.gear_material_cost);
+        assert!(f.hand_repair_chits_per_point * 4 <= f.repair_chit_cost_per_point);
     }
 }
 

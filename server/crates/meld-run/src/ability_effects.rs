@@ -275,10 +275,12 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             pct(b.resonant_transfuse_cost_fraction)
         ),
         "regen_boon" => {
-            regen(b.resonant_boon_regen_fraction, balance)
+            let cost = pct(b.resonant_boon_self_cost);
+            format!("{}, and costs you {cost} of your own max HP", regen(b.resonant_boon_regen_fraction, balance))
         }
         "ward" => {
-            format!("Barrier for {} of their max HP", pct(b.resonant_ward_barrier_fraction))
+            let cost = pct(b.resonant_ward_self_cost);
+            format!("Barrier for {} of your max HP, and costs you {cost} of it", pct(b.resonant_ward_barrier_fraction))
         }
         "mend_all" => {
             boon(b.resonant_mend_all_fraction, 0.0, 0.0, b.resonant_mend_all_self_cost, true, balance)

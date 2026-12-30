@@ -544,7 +544,9 @@ resonant_regen_fraction = 0.008
 resonant_transfuse_heal_fraction = 0.4
 resonant_transfuse_cost_fraction = 0.5
 resonant_boon_regen_fraction = 0.012
+resonant_boon_self_cost = 0.08   # ...and what it takes from the Resonant, of their own max HP [TUNABLE]
 resonant_ward_barrier_fraction = 0.3
+resonant_ward_self_cost = 0.12   # what a Ward takes from the Resonant, of their own max HP [TUNABLE]
 
 # The Shifter (rogue / fortune-explorer, "Runner"). A fast, fragile front-line
 # skirmisher that reads the reality-glitches of the Shifting Lands. Its whole kit
@@ -1239,10 +1241,11 @@ pack_rout_flees = true           # a routed minion also bolts when it drops low 
 
 # Encounter-size RAMP by distance. Group size is a deliberate curve, not a dice
 # roll: the first ~150 tiles are duels while a player learns the ATB, then pairs,
-# then mixed triples, then quads. `size` counts the WHOLE encounter (a leader plus
+# then triples, then quads. `size` counts the WHOLE encounter (a leader plus
 # size-1 minions); `chance` is how often a spawn in that band forms a group at all
 # (the remainder stay solo, so a band still has texture); `mixed_chance` is the odds
-# a given minion is a different species than its leader.
+# a given minion is a different species than its leader, kept low so that about four packs in
+# five are all one kind whatever their size (DG-156).
 #
 # ⚠️ `chance` WAS RETUNED DOWN (0.55/0.7/0.8/0.85 -> 0.4/0.5/0.55/0.6) BECAUSE `CR-11`
 # CHANGED WHAT IT MEANS. Packs used to come apart: measured, a pack shed 45% of itself
@@ -1262,20 +1265,20 @@ size = 2
 chance = 0.4
 mixed_chance = 0.0
 [[encounters.group_ramp]]
-from_distance = 250              # triples, and species start mixing
+from_distance = 250              # triples, and now and then an odd one out
 size = 3
 chance = 0.5
-mixed_chance = 0.4
+mixed_chance = 0.1
 [[encounters.group_ramp]]
 from_distance = 350              # quads
 size = 4
 chance = 0.55
-mixed_chance = 0.45
+mixed_chance = 0.08
 [[encounters.group_ramp]]
 from_distance = 500              # the deep world's baseline pack
 size = 5
 chance = 0.6
-mixed_chance = 0.5
+mixed_chance = 0.07
 
 # Gear rarity (loot excitement). A dropped piece rolls Common → Rare → Epic →
 # Legendary; higher rarity scales the stat bonus (and flavours the name). The
@@ -1361,8 +1364,17 @@ synergy_back_row_evasion = 8     # Covering Blink: Evasion % for back-row heroes
 # death chewed. Forging level is the lever — a better smith wastes less material and
 # rolls closer to the top of the band.
 [forge]
-gear_material_cost = 4          # materials consumed to forge one piece [TUNABLE]
-gear_chit_cost = 60
+# PAYING THE SMITH: no game, a plain dependable piece, and most of the bill is the smith.
+gear_material_cost = 4          # refined stock in one piece [TUNABLE]
+gear_chit_cost = 120
+# MAKING IT YOURSELF (DG-147): a fraction of the price, and how well the game is played is
+# what comes off the anvil: worse than the smith's if it goes badly, far better if it does not.
+hand_material_cost = 2
+hand_chit_cost = 10
+hand_power_worst = 0.6          # the stat of a wholly botched piece, against the smith's [TUNABLE]
+hand_power_best = 1.6           # ...and of a flawless one
+hand_tiers_epic = 1             # tiers past your own reach for epic work
+hand_tiers_legendary = 2        # ...and for legendary work
 gear_tier_per_forging_level = 0.5  # the tier a smith can forge at, per Forging level [TUNABLE]
 gear_variance = 0.35            # +/- fraction on a forged stat at Forging level 1 [TUNABLE]
 gear_variance_floor = 0.08      # …shrinking to this as Forging level climbs: a master smith is consistent
@@ -1373,8 +1385,10 @@ reroll_material_per_tier = 2    # …plus this per TIER of the piece: re-drawing
                                 # so the deeper the piece the more stock it eats [TUNABLE]
 reroll_chit_cost = 90
 reroll_min_forging_level = 3    # rerolling is a smith's trick, not a beginner's
-repair_chit_cost_per_point = 4  # chits per point of max durability restored [TUNABLE]
-repair_points_per_forging_level = 6  # how much one repair can restore, per Forging level
+repair_chit_cost_per_point = 4  # what the smith asks per point, and all of it comes back [TUNABLE]
+hand_repair_chits_per_point = 1 # what mending it yourself costs per point
+flawless_mend_worn = 0.2        # a piece at least this worn, mended to a legendary standard...
+flawless_mend_stat = 1          # ...comes back this much better, up to the best its tier can be made
 forge_xp_per_craft = 30         # Forging XP for a forge/reroll/repair [TUNABLE]
 # The CATALYST: quench the piece in a monster part (a `trophy` material) and it
 # comes out a tier past what the smith's own level can reach, rolling epic-grade
@@ -1445,14 +1459,21 @@ sweep_ms_min = 650
 # smiths, which is what makes bringing a second smith worth a party slot. [TUNABLE]
 band_width_per_skill_level = 0.012
 band_width_per_extra_hand = 0.05
+best_share = 0.4                # the middle of the band, where a step counts in full [TUNABLE]
+best_width_min = 0.05           # ...which never gets narrower than this
+good_worth = 0.6                # a step inside the band but off its middle
+quicken = 0.93                  # each blow of the hammer swings this much faster than the last
+passes = 4                      # how many times over a step's bar the server waits for it
+cracks_extra = 3                # a mend closes this many more cracks than a piece takes blows
 sweep_ms_per_skill_level = 25   # added back to the sweep (slower = easier)
 sweep_ms_per_extra_hand = 120
 extra_hands_max = 3              # beyond a full party of them, nothing more helps
 grace_ms = 2000                 # slack after the last sweep before the server grades
                                 # whatever arrived (a smith who walks away gets that)
 cook_bonus_doses = 2            # extra doses a flawless COOK yields on a brew
-quality_epic = 0.999            # a flawless heat rolls the epic affix pool
-quality_rare = 0.5              # …a decent one the rare pool; below that, common
+quality_legendary = 0.95        # all but perfect: the legendary affix pool
+quality_epic = 0.8              # mostly dead on: the epic pool
+quality_rare = 0.5              # in the band is enough for the rare one; below that, common
 repair_quality_floor = 0.5      # fraction of a repair you get for a wholly missed heat
 
 # Potions (GR-4) and the Apothecary (EC-2). What each potion DOES is content in
@@ -1991,6 +2012,7 @@ delve_coop_foes_per_player = 1
 delve_coop_max_foes = 8
 delve_coop_boss_hp_per_player = 1.0
 delve_packs_per_elite = 20      # DG-112: one elite for each this many packs on a floor, never fewer than one [TUNABLE]
+delve_mixed_share = 0.2          # DG-156: of its packs, how many hold a second kind of creature [TUNABLE]
 # A boss authored `unbeatable` (the Sunken Garden's last) stands this many levels over its
 # floor. It cannot be killed at any number; this decides how long a party lasts. [TUNABLE]
 delve_unbeatable_levels_over = 20
@@ -4016,6 +4038,17 @@ boiler_skills_per_hero = 1.0  # skills used near a Boiler before it bursts, for 
 boiler_burst = 0.42           # of each hero's max HP, half that to one standing in a guard
 boiler_burst_kin = 0.15       # of each other creature's
 cogwright_wound = 1.5         # times the Cogwright's HP, if a Winder got away to her
+
+# Slimes come apart and fungus grows more of itself (DG-169). Both stop, so no fight is endless. [TUNABLE]
+[multiplying]
+split_at = 0.5                # a slime down to this share of its HP becomes two...
+splits = 2                    # ...this many times over, so one can become four
+split_atk = 0.65              # of what it hit for, in each half
+bud_every_turns = 3           # a fungus grows another on its second turn, and then this often
+buds = 2                      # by each that came in with the pack; what they grow grows nothing
+bud_hp = 0.5                  # shares of its own
+bud_atk = 0.7
+crowd = 8                     # neither happens with this many creatures standing
 
 # Nestiph's floor of The Still Point (DG-96): what grows there and what fights there. Every
 # clock is longer for fewer than three. [TUNABLE]

@@ -103,7 +103,15 @@ order_flee
 chest_normal
 chest_blue
 chest_red
+bellows
+trough
+crack
+arrow_up
+arrow_right
+arrow_down
+arrow_left
 ail_blazed
+ail_hunted
 ail_no_cover
 ail_distracted
 ail_haste

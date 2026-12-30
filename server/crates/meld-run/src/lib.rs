@@ -1078,7 +1078,14 @@ pub fn enemy_fighters(
             f.faction = m.faction.clone();
             f.flees = m.flees;
             let (g, r, c, q) = (&balance.gathering, &balance.railway, &balance.cradle, &balance.banquet);
+            let x = &balance.multiplying;
             match m.monster_kind.as_str() {
+                "verdant_ooze" | "bog_ooze" | "slimeling" if m.boss_kind.is_empty() => {
+                    f.splits = Some(meld_battle::multiply::Splits { at: x.split_at, left: x.splits, atk: x.split_atk, crowd: x.crowd, whole: f.max_hp, done: 0 });
+                }
+                "sporeling" | "myconid" if m.boss_kind.is_empty() => {
+                    f.buds = Some(meld_battle::multiply::Buds { every: x.bud_every_turns, wait: 1, left: x.buds, hp: x.bud_hp, atk: x.bud_atk, crowd: x.crowd });
+                }
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "grey_echo" => f.repays = Some(balance.echoes.echo_repays),
                 "late_one" => {

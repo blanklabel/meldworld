@@ -261,7 +261,7 @@ impl Material for FeetRing {
 }
 
 /// Marks the ring under one combatant.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub(crate) struct CombatantRing {
     pub(crate) id: String,
     pub(crate) mat: Handle<FeetRing>,

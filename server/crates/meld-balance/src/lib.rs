@@ -70,6 +70,7 @@ pub struct Balance {
     pub windups: Windups,
     pub floor_score: FloorScore,
     pub cradle: Cradle,
+    pub multiplying: Multiplying,
     pub banquet: Banquet,
     pub echoes: Echoes,
 }
@@ -196,6 +197,19 @@ pub struct Railway {
     pub boiler_burst: f64,
     pub boiler_burst_kin: f64,
     pub cogwright_wound: f64,
+}
+
+/// `[multiplying]`: slimes that come apart and fungus that grows more of itself (DG-169).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Multiplying {
+    pub split_at: f64,
+    pub splits: u8,
+    pub split_atk: f64,
+    pub bud_every_turns: u32,
+    pub buds: u8,
+    pub bud_hp: f64,
+    pub bud_atk: f64,
+    pub crowd: usize,
 }
 
 /// Nestiph's floor, and what fights on it.
@@ -617,6 +631,8 @@ pub struct Battle {
     pub resonant_transfuse_heal_fraction: f64,
     pub resonant_transfuse_cost_fraction: f64,
     pub resonant_boon_regen_fraction: f64,
+    pub resonant_boon_self_cost: f64,
+    pub resonant_ward_self_cost: f64,
     pub resonant_ward_barrier_fraction: f64,
     pub shifter_backstab_mult: f64,
     pub shifter_backstab_pierce: f64,
@@ -938,6 +954,12 @@ impl Encounters {
 pub struct Forge {
     pub gear_material_cost: i32,
     pub gear_chit_cost: i64,
+    pub hand_material_cost: i32,
+    pub hand_chit_cost: i64,
+    pub hand_power_worst: f64,
+    pub hand_power_best: f64,
+    pub hand_tiers_epic: i32,
+    pub hand_tiers_legendary: i32,
     pub gear_tier_per_forging_level: f64,
     pub gear_variance: f64,
     pub gear_variance_floor: f64,
@@ -947,7 +969,9 @@ pub struct Forge {
     pub reroll_chit_cost: i64,
     pub reroll_min_forging_level: i32,
     pub repair_chit_cost_per_point: i64,
-    pub repair_points_per_forging_level: i32,
+    pub hand_repair_chits_per_point: i64,
+    pub flawless_mend_worn: f64,
+    pub flawless_mend_stat: i32,
     pub forge_xp_per_craft: i64,
     pub catalyst_material_cost: i32,
     pub catalyst_tier_bonus: i32,
@@ -1009,9 +1033,18 @@ impl Forge {
         (self.reroll_material_cost + self.reroll_material_per_tier * tier.max(0)).max(1)
     }
 
-    /// How many points of max durability one repair restores.
-    pub fn repair_points(&self, forging_level: i32) -> i32 {
-        self.repair_points_per_forging_level * forging_level.max(1)
+    /// How strong a piece made by hand is, against the one the smith would have made.
+    pub fn hand_power(&self, quality: f64) -> f64 {
+        self.hand_power_worst + (self.hand_power_best - self.hand_power_worst) * quality.clamp(0.0, 1.0)
+    }
+
+    /// Tiers past the maker's own reach that work of this standard is worth.
+    pub fn hand_tiers(&self, rarity: &str) -> i32 {
+        match rarity {
+            "legendary" => self.hand_tiers_legendary,
+            "epic" => self.hand_tiers_epic,
+            _ => 0,
+        }
     }
 }
 
@@ -1036,6 +1069,13 @@ pub struct Tempo {
     pub extra_hands_max: i32,
     pub grace_ms: i64,
     pub cook_bonus_doses: i32,
+    pub best_share: f64,
+    pub best_width_min: f64,
+    pub good_worth: f64,
+    pub quicken: f64,
+    pub passes: i64,
+    pub cracks_extra: i32,
+    pub quality_legendary: f64,
     pub quality_epic: f64,
     pub quality_rare: f64,
     pub repair_quality_floor: f64,
@@ -1075,10 +1115,11 @@ impl Tempo {
         extra_hands.clamp(0, self.extra_hands_max.max(0))
     }
 
-    /// The affix pool a heat of this quality earns. A flawless heat reaches the epic
-    /// pool — the same reach a trophy catalyst buys, but paid for in skill.
+    /// The affix pool a heat of this quality earns.
     pub fn rarity_for(&self, quality: f64) -> &'static str {
-        if quality >= self.quality_epic {
+        if quality >= self.quality_legendary {
+            "legendary"
+        } else if quality >= self.quality_epic {
             "epic"
         } else if quality >= self.quality_rare {
             "rare"
@@ -1819,6 +1860,7 @@ pub struct WorldGen {
     /// Monsters added to each group, for every player in the party beyond the first.
     pub delve_coop_foes_per_player: i64,
     pub delve_packs_per_elite: usize,
+    pub delve_mixed_share: f64,
     /// The most monsters a delve group grows to.
     pub delve_coop_max_foes: i64,
     /// A boss gains this fraction of its health for every player beyond the first.

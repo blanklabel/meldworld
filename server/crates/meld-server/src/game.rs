@@ -700,6 +700,7 @@ fn instantiate_dungeon(
     };
     if def.delve {
         dungeon = dungeon.roll(seed, balance.world_scaling.mlevel_divisor).with_elites(balance.worldgen.delve_packs_per_elite);
+        dungeon.mixed_share = w.delve_mixed_share;
         dungeon.returning = meld_dungeon_run::Returning {
             levels: w.delve_return_levels,
             hunts_from: w.delve_return_hunts_from,
@@ -1339,6 +1340,31 @@ mod descent_seed_tests {
             .collect()
     }
 
+    /// DG-156: a pack is a pack of something.
+    #[test]
+    fn most_packs_are_all_of_one_kind() {
+        let (mut packs, mut mixed) = (0, 0);
+        for seed in 0..12 {
+            for name in [meld_proto::delves::DEEP, meld_proto::delves::FIRST] {
+                let d = copy_of(name, 0, seed);
+                let def = d.def();
+                for p in &def.placements {
+                    let Some(ObjectKind::Spawn { count, cast: None, .. }) = def.objects.get(&p.id) else { continue };
+                    if *count < 2 {
+                        continue;
+                    }
+                    let kind = |i| meld_world::cast_kind(None, def.floor_biome(p.floor), d.roster_index(&p.id, i));
+                    let kinds: std::collections::HashSet<&str> = (0..*count as usize).map(kind).collect();
+                    assert!(kinds.len() <= 2, "{name} {seed} {}: {kinds:?}", p.id);
+                    packs += 1;
+                    mixed += usize::from(kinds.len() > 1);
+                }
+            }
+        }
+        assert!(packs > 500, "{packs}");
+        assert!(mixed > 0 && mixed * 3 < packs, "{mixed} of {packs} are mixed");
+    }
+
     #[test]
     fn a_pinned_seed_draws_the_same_dungeon_whenever_it_is_asked() {
         let (a, b) = (underfold(pinned(4242, 0, 1_000)), underfold(pinned(4242, 0, 9_999_999)));
@@ -1650,6 +1676,7 @@ fn stair_ask(def: &meld_dungeon_content::DungeonDef, next: usize) -> ww::StairAs
         boss,
         last_stand: def.last_stand(next),
         last_way_home: next > 0 && home(next - 1..next) && !home(next..def.grids.len()),
+        home: false,
     }
 }
 
@@ -3127,16 +3154,25 @@ struct SmithJob {
     material: String,
     /// The recipe a brew cooks (alembic only).
     recipe: String,
+    /// What a `make` is making, and for whom; `gear_id` is filled in once it exists.
+    order: MakeOrder,
     client_seq: u32,
     /// The heat's quality once it has been struck and graded.
     quality: f64,
+}
+
+#[derive(Default)]
+struct MakeOrder {
+    slot: String,
+    class_key: String,
+    catalyst: String,
 }
 
 /// A heat waiting on its blows: the bar the server laid out, and what has landed so far.
 struct OpenHeat {
     job: SmithJob,
     heat: meld_world::tempo::Heat,
-    strikes: Vec<f64>,
+    strikes: Vec<(f64, u8)>,
     opened_at: u64,
 }
 
@@ -3245,6 +3281,31 @@ fn loot_gear(g: &meld_world::GearDrop) -> LootGear {
         affixes: g.affixes.clone(),
         unique_key: g.unique_key.clone(),
         set_key: g.set_key.clone(),
+    }
+}
+
+/// An insured piece out of the Vault, in the shape loot is sent in.
+fn as_loot(g: meld_db::GearRow) -> LootGear {
+    LootGear {
+        gear_id: g.gear_id.to_string(),
+        name: g.name,
+        rarity: String::new(),
+        slot: g.slot,
+        class_key: g.class_key,
+        insurance: Insurance::Insured,
+        tier: g.tier,
+        atk_bonus: g.atk_bonus,
+        def_bonus: g.def_bonus,
+        spd_bonus: g.spd_bonus,
+        base_max_durability: g.base_max_durability,
+        max_durability: g.max_durability,
+        equipped_hero_slot: g.equipped_hero_slot,
+        damage_modifiers: Vec::new(),
+        family: g.family,
+        armor_weight: g.armor_weight,
+        affixes: meld_proto::affixes::from_json(&g.affixes),
+        unique_key: g.unique_key,
+        set_key: g.set_key,
     }
 }
 
@@ -5402,18 +5463,23 @@ impl WorldActor {
         if final_floor != floor {
             self.location.insert(pid.to_string(), Location::InDungeon { key, floor: final_floor });
         }
-        match ask_about {
-            Some(next) => {
+        let going_home = exiting && asks && self.dungeons[&key].def().delve;
+        let question = match ask_about {
+            Some(next) => Some(stair_ask(self.dungeons[&key].def(), next)),
+            None => going_home.then(|| ww::StairAsk { home: true, ..Default::default() }),
+        };
+        match question {
+            Some(ask) => {
                 if !self.stair_asked.contains_key(pid) {
                     self.stair_asked.insert(pid.to_string(), now_ms());
-                    return vec![out_msg(pid, &stair_ask(self.dungeons[&key].def(), next))];
+                    return vec![out_msg(pid, &ask)];
                 }
             }
             None => {
                 self.stair_asked.remove(pid);
             }
         }
-        if exiting {
+        if exiting && !going_home {
             return self.exit_dungeon(pid, key);
         }
         if self.dungeons.get_mut(&key).is_some_and(|d| d.def().delve && d.clears_floor(pid, floor, final_floor)) {
@@ -7951,6 +8017,8 @@ struct GameState {
     /// Graded smith jobs waiting for their Postgres half. Drained after the tick by
     /// `flush_smith_jobs`, so the loop never parks on a round-trip.
     pending_smith: Vec<SmithJob>,
+    /// Work asked for and not yet begun: what it costs and how hard it is are in the Vault.
+    pending_heats: Vec<SmithJob>,
     /// Monotonic source of job ids.
     next_job: u64,
     /// Players whose persistent hero names should be loaded from Postgres.
@@ -8000,6 +8068,7 @@ impl GameState {
             pending_bounty_load: Vec::new(),
             open_heats: HashMap::new(),
             pending_smith: Vec::new(),
+            pending_heats: Vec::new(),
             next_job: 0,
             pending_hero_load: Vec::new(),
             db_writes,
@@ -8340,6 +8409,7 @@ impl GameState {
             self.pending_gear_load.extend(self.gear_dirty.drain());
             self.flush_gear_loads().await;
             self.flush_skill_loads().await;
+            self.flush_heats().await;
             self.flush_smith_jobs().await;
             self.flush_hero_loads().await;
             // After the names a player has blocked, which decide whose invitations they see.
@@ -8832,7 +8902,7 @@ impl GameState {
                         s.hero_names = Some(v);
                     }
                 }
-                WorldEffect::SmithJob(job) => self.open_heat(*job),
+                WorldEffect::SmithJob(job) => self.pending_heats.push(*job),
                 WorldEffect::SendHome(bank) => self.sent_home.push(*bank),
                 WorldEffect::Hunt { player_id, fact } => self.credit_feat(&player_id, &fact),
                 WorldEffect::Slain { player_id, creatures } => {
@@ -12545,12 +12615,7 @@ impl GameState {
                         .filter(|g| meld_proto::enums::Insurance::from_wire(&g.insurance) == Some(meld_proto::enums::Insurance::Insured))
                         .filter(|g| g.max_durability < g.base_max_durability)
                         .filter_map(|g| {
-                            Some(keepers::WornPiece {
-                                hero: g.equipped_hero_slot? as usize,
-                                missing: g.base_max_durability - g.max_durability,
-                                gear_id: g.gear_id.to_string(),
-                                name: g.name,
-                            })
+                            Some(keepers::WornPiece { hero: g.equipped_hero_slot? as usize, gear: as_loot(g) })
                         })
                         .collect();
                     // Keep the world-local mirror in lock-step for any player who is
@@ -12620,7 +12685,7 @@ impl GameState {
                 return vec![error(player_id, ErrorCode::ValidationError, "bad smith_request", Some(seq))]
             }
         };
-        if !matches!(req.service.as_str(), "reroll" | "repair" | "enhance") {
+        if !matches!(req.service.as_str(), "make" | "reroll" | "repair" | "enhance") {
             return vec![error(player_id, ErrorCode::ValidationError, "No such service.", Some(seq))];
         }
         // An edge dies with the dive, so buying one in town would be buying nothing.
@@ -12637,7 +12702,7 @@ impl GameState {
             .get(player_id)
             .and_then(|s| s.forging_level)
             .unwrap_or(1);
-        self.open_heat(SmithJob {
+        self.pending_heats.push(SmithJob {
             requester: player_id.to_string(),
             owner: player_id.to_string(),
             kind: "smith".to_string(),
@@ -12648,22 +12713,91 @@ impl GameState {
             service: req.service,
             material: req.material,
             recipe: String::new(),
+            order: MakeOrder { slot: req.slot, class_key: req.class_key, catalyst: req.catalyst },
             client_seq: seq,
             quality: 0.0,
         });
         Vec::new()
     }
 
+    /// Begin the work asked for since the last tick. What it takes is looked up and, for a new
+    /// piece, paid here: nobody plays a game through to be told they were short.
+    async fn flush_heats(&mut self) {
+        for mut job in std::mem::take(&mut self.pending_heats) {
+            match self.begin_work(&mut job).await {
+                Ok((tier, piece)) => self.open_heat(job, tier, piece),
+                Err(why) => self.finish_job(job, Err(why)).await,
+            }
+        }
+    }
+
+    /// How hard this piece of work is and what it is a picture of, or why it cannot be done.
+    async fn begin_work(&mut self, job: &mut SmithJob) -> Result<(i32, String), String> {
+        let cold = |_| "The forge went cold.".to_string();
+        let uid = Uuid::parse_str(&job.requester).map_err(|_| "Nobody is at the anvil.".to_string())?;
+        let forge = self.balance.forge.clone();
+        if job.station_id.is_empty() {
+            let xp = self.db.get_skills(uid).await.map_err(cold)?;
+            let forging = xp.into_iter().find(|(kind, _)| kind == "forging").map_or(0, |(_, xp)| xp);
+            job.smith_level = meld_balance::meld_skill_level(forging, self.balance.meld.xp_per_level);
+        }
+        match job.service.as_str() {
+            "brew" => {
+                let r = meld_proto::consumables::recipe(&job.recipe).ok_or("No such recipe.")?;
+                Ok((r.min_level, r.output.to_string()))
+            }
+            "tonic" => Ok((self.depth_tier(&job.requester), "bloom_salve".to_string())),
+            "make" => {
+                let o = &job.order;
+                let trophy = (!o.catalyst.is_empty()).then_some(o.catalyst.as_str());
+                meld_api::check_order(&o.slot, &o.class_key, &job.material, trophy)?;
+                let mut stock = vec![(job.material.clone(), forge.hand_material_cost)];
+                stock.extend(trophy.map(|t| (t.to_string(), forge.catalyst_material_cost)));
+                if !self.db.spend_for_service(uid, &stock, forge.hand_chit_cost).await.map_err(cold)? {
+                    let stock: Vec<String> = stock.iter().map(|(k, n)| format!("{n} {}", k.replace('_', " "))).collect();
+                    return Err(format!("It takes {} and {} chits.", stock.join(", "), forge.hand_chit_cost));
+                }
+                let tier = if trophy.is_some() {
+                    forge.catalyzed_tier(job.smith_level)
+                } else {
+                    forge.forgeable_tier(job.smith_level)
+                };
+                Ok((tier, o.slot.clone()))
+            }
+            service => {
+                let gid = Uuid::parse_str(&job.gear_id).map_err(|_| "Unknown gear.".to_string())?;
+                // Not owned by the requester is the same answer as not existing: a station is
+                // not a way to reach into someone else's Vault.
+                let row = self.db.get_gear_by_id(uid, gid).await.map_err(cold)?.ok_or("That is not yours to work on.")?;
+                if service == "repair" {
+                    let insured = meld_proto::enums::Insurance::from_wire(&row.insurance) == Some(meld_proto::enums::Insurance::Insured);
+                    let missing = row.base_max_durability - row.max_durability;
+                    if !insured || missing <= 0 {
+                        return Err("There is nothing here to repair.".into());
+                    }
+                    let price = i64::from(missing) * forge.hand_repair_chits_per_point;
+                    if self.db.get_vault(uid).await.map_err(cold)?.0 < price {
+                        return Err(format!("Mending it takes up to {price} chits."));
+                    }
+                }
+                Ok((row.tier, row.slot))
+            }
+        }
+    }
+
+    /// The tier of the deepest ground this player has stood on this run.
+    fn depth_tier(&self, player_id: &str) -> i32 {
+        let run = self.world_of(player_id).and_then(|w| w.run.runs.iter().find(|r| r.player_id == player_id));
+        run.map_or(0, |r| meld_world::Scaling::new(&self.balance).tier(r.max_distance_reached.max(0) as i64) as i32)
+    }
+
     /// Open a heat for an accepted smith job: lay out the bar and hand it to the smith.
-    /// Nothing is spent yet — a heat that is never struck costs nothing but the walk.
-    fn open_heat(&mut self, job: SmithJob) {
-        let tier = self
-            .open_heat_tier(&job)
-            .unwrap_or(0);
+    fn open_heat(&mut self, job: SmithJob, tier: i32, piece: String) {
         self.next_job = self.next_job.wrapping_add(1);
         let job_id = format!("heat-{}", self.next_job);
         let heat = meld_world::tempo::schedule(
             &self.balance,
+            meld_world::tempo::Game::of(&job.service),
             tier,
             job.smith_level,
             job.crew,
@@ -12674,11 +12808,8 @@ impl GameState {
             service: job.service.clone(),
             strikes: heat.strikes,
             sweep_ms: heat.sweep_ms,
-            bands: heat
-                .bands
-                .iter()
-                .map(|b| wr::TempoBand { lo: b.lo, hi: b.hi })
-                .collect(),
+            bands: heat.bands.clone(),
+            piece,
         };
         let requester = job.requester.clone();
         self.open_heats.insert(
@@ -12691,23 +12822,6 @@ impl GameState {
             },
         );
         self.dispatch(vec![out_msg(&requester, &started)]);
-    }
-
-    /// The tier the heat's difficulty rides. The gear row is in Postgres, so the world
-    /// cannot know it mid-tick; the run's own depth band is the honest stand-in, and it
-    /// says the same thing — deeper work is harder work.
-    fn open_heat_tier(&self, job: &SmithJob) -> Option<i32> {
-        // A brew's difficulty is the recipe's own level — the alembic's answer to a
-        // piece's tier.
-        if job.service == "brew" {
-            return meld_proto::consumables::recipe(&job.recipe).map(|r| r.min_level);
-        }
-        let w = self.world_of(&job.requester)?;
-        let run = w.run.runs.iter().find(|r| r.player_id == job.requester)?;
-        Some(
-            meld_world::Scaling::new(&self.balance).tier(run.max_distance_reached.max(0) as i64)
-                as i32,
-        )
     }
 
     /// A blow. The client reports where the marker was; the server owns the bar, so a
@@ -12727,7 +12841,7 @@ impl GameState {
             return vec![error(player_id, ErrorCode::InvalidState, "Not your heat.", Some(raw.seq))];
         }
         if open.strikes.len() < open.heat.strikes.max(0) as usize {
-            open.strikes.push(req.at.clamp(0.0, 1.0));
+            open.strikes.push((req.at.clamp(0.0, 1.0), req.way));
         }
         if open.strikes.len() >= open.heat.strikes.max(0) as usize {
             self.grade_heat(&req.job_id);
@@ -12739,7 +12853,7 @@ impl GameState {
     fn grade_heat(&mut self, job_id: &str) {
         let Some(open) = self.open_heats.remove(job_id) else { return };
         let mut job = open.job;
-        job.quality = meld_world::tempo::grade(&open.heat, &open.strikes);
+        job.quality = meld_world::tempo::grade(&self.balance, &open.heat, &open.strikes);
         self.pending_smith.push(job);
     }
 
@@ -12832,9 +12946,14 @@ impl GameState {
     /// the REQUESTER's own player id, so a station cannot touch anyone else's gear.
     async fn flush_smith_jobs(&mut self) {
         let jobs: Vec<SmithJob> = std::mem::take(&mut self.pending_smith);
-        for job in jobs {
+        for mut job in jobs {
             let forge = self.balance.forge.clone();
             let Ok(requester) = Uuid::parse_str(&job.requester) else { continue };
+            if job.service == "make" {
+                let outcome = self.off_the_anvil(&mut job, requester).await;
+                self.finish_job(job, outcome).await;
+                continue;
+            }
             let gid = match Uuid::parse_str(&job.gear_id) {
                 Ok(g) => g,
                 // A brew names a recipe rather than a piece, so a missing gear id is only
@@ -13003,30 +13122,73 @@ impl GameState {
                         .to_string(),
                 ),
                 _ => {
-                    // A missed heat still mends something (its floor) — a bad job, not a
-                    // robbery — and a clean one gives the smith's full reach back.
-                    let full = forge.repair_points(job.smith_level) as f64;
-                    let points =
-                        ((full * self.balance.tempo.repair_fraction(job.quality)).floor() as i32)
-                            .max(1);
+                    // A missed heat still mends something (its floor): a bad job, not a robbery.
+                    let missing = (row.base_max_durability - row.max_durability).max(0);
+                    let share = self.balance.tempo.repair_fraction(job.quality);
+                    let points = (f64::from(missing) * share).ceil() as i32;
                     match self
                         .db
-                        .repair_gear(requester, gid, points, forge.repair_chit_cost_per_point)
+                        .repair_gear(requester, gid, points, forge.hand_repair_chits_per_point)
                         .await
                     {
                         Ok(0) => Err("Nothing to repair, or not enough chits.".to_string()),
-                        Ok(restored) => Ok(format!(
-                            "mended {} +{restored} ({:.0}% heat) for {}c",
-                            row.name,
-                            job.quality * 100.0,
-                            restored as i64 * forge.repair_chit_cost_per_point
-                        )),
+                        Ok(restored) => {
+                            let better = self.come_back_better(&row, missing, job.quality);
+                            let mut said = format!(
+                                "Mended {} of {missing} durability for {} chits.",
+                                restored,
+                                restored as i64 * forge.hand_repair_chits_per_point
+                            );
+                            if better != [0; 3] && self.db.hone_gear(requester, gid, better).await.is_ok() {
+                                said.push_str(&format!(" It came back better: +{}.", better.iter().sum::<i32>()));
+                            }
+                            self.gear_dirty.mark(&requester);
+                            Ok(said)
+                        }
                         Err(_) => Err("The forge went cold.".to_string()),
                     }
                 }
             };
             self.finish_job(job, outcome).await;
         }
+    }
+
+    /// Turn a worked heat into a piece, and put it in the Vault. It is paid for already.
+    async fn off_the_anvil(&mut self, job: &mut SmithJob, requester: Uuid) -> Result<String, String> {
+        let o = &job.order;
+        let made = meld_world::forge_gear(
+            &self.balance,
+            job.smith_level,
+            &o.slot,
+            &o.class_key,
+            "forest",
+            !o.catalyst.is_empty(),
+            Some(job.quality),
+            now_ms() ^ hash_str(&job.requester),
+        );
+        let row = meld_api::crafted_row(&made);
+        if !matches!(self.db.forge_gear(requester, &[], 0, &row).await, Ok(true)) {
+            return Err("The piece cracked in the trough.".into());
+        }
+        job.gear_id = row.gear_id.to_string();
+        Ok(format!("Made {}: {}, tier {}.", made.name, made.rarity, made.tier))
+    }
+
+    /// What a mend to a legendary standard adds to a piece that was worn enough to need one:
+    /// a little on its own stat, and never past the best its tier can be made.
+    fn come_back_better(&self, row: &meld_db::GearRow, missing: i32, quality: f64) -> [i32; 3] {
+        let f = &self.balance.forge;
+        let worn = f64::from(missing) >= f64::from(row.base_max_durability) * f.flawless_mend_worn;
+        if !worn || self.balance.tempo.rarity_for(quality) != "legendary" {
+            return [0; 3];
+        }
+        let best = meld_world::best_made_stat(&self.balance, row.tier);
+        let mut more = [0; 3];
+        let stats = [row.atk_bonus, row.def_bonus, row.spd_bonus];
+        if let Some(i) = (0..3).max_by_key(|&i| (stats[i], -(i as i32))).filter(|&i| stats[i] > 0) {
+            more[i] = f.flawless_mend_stat.min(best - stats[i]).max(0);
+        }
+        more
     }
 
     /// Bill the station and tell the requester. A station only pays for work that
@@ -13065,6 +13227,9 @@ impl GameState {
             Ok(m) => (true, m),
             Err(m) => (false, m),
         };
+        if ok && job.service == "make" {
+            self.grant_milestone(&job.requester, meld_proto::unlocks::Milestone::GearForged);
+        }
         let result = wr::SmithResult {
             player_id: job.requester.clone(),
             entity_id: job.station_id.clone(),
@@ -13917,6 +14082,7 @@ impl WorldActor {
                 service: req.service.clone(),
                 material: req.material.clone(),
                 recipe: req.recipe.clone(),
+                order: MakeOrder::default(),
                 client_seq: seq,
                 quality: 0.0,
             }))],
@@ -14598,6 +14764,12 @@ impl WorldActor {
                     gear_added: Vec::new(),
                 },
             ));
+            if meld_proto::materials::is_ore(&res.material) {
+                self.pending_effects.push(WorldEffect::Milestone {
+                    player_id: pid.clone(),
+                    milestone: meld_proto::unlocks::Milestone::OreHarvested,
+                });
+            }
             let dry = if in_dungeon {
                 self.dungeon_node(&pid, &node_id).is_none()
             } else {
@@ -14609,9 +14781,7 @@ impl WorldActor {
                     .unwrap_or(true)
             };
             if dry {
-                // Taking the whole vein rather than skimming it is what the Open Flower
-                // recruits on (CL-1's milestone shape: the world reports the fact, the
-                // Router decides what it earns).
+                // Taking all of it, not skimming it, is what the Open Flower looks for.
                 self.pending_effects.push(WorldEffect::Milestone {
                     player_id: pid.clone(),
                     milestone: meld_proto::unlocks::Milestone::NodeExhausted,
@@ -16313,7 +16483,8 @@ impl WorldActor {
         let Some(slot) = self.battle_by_id_mut(battle_id) else { return Vec::new() };
         let sown = slot.battle.take_grown();
         let sown = meld_battle::growth::sower_of(&sown).map(|s| (s, sown));
-        let arrived: Vec<_> = slot.battle.take_trial_arrivals().into_iter().chain(sown).collect();
+        let multiplied = slot.battle.take_multiplied();
+        let arrived: Vec<_> = slot.battle.take_trial_arrivals().into_iter().chain(sown).chain(multiplied).collect();
         let members = self.audience_of_battle(battle_id);
         let tell = |(called_by, joining_enemies)| {
             let battle_id = battle_id.to_string();
@@ -17003,9 +17174,7 @@ impl WorldActor {
                     } else {
                         Vec::new()
                     };
-                    if pay_share >= 1.0 {
-                        hoard.extend(elites_felled.iter().map(|kind| keepers::eye(kind, 1)));
-                    }
+                    hoard.extend(elites_felled.iter().map(|kind| keepers::eye(kind, 1)));
                     // Any gear drop becomes a wire LootGear with a fresh server id
                     // (base == max durability at creation).
                     let gear_drops: Vec<LootGear> = loot
@@ -22514,6 +22683,23 @@ mod delve_tests {
     }
 
     #[test]
+    fn an_elite_leaves_its_eye_whatever_piled_into_the_fight() {
+        let (mut w, key) = descend_into("sunken_garden");
+        let d = &w.dungeons[&key];
+        let pack = d.def().placements.iter().find(|p| p.floor == 1 && d.has_elite(&p.id)).expect("an elite").clone();
+        walk_up_to(&mut w, key, 1, pack.x, pack.y);
+        // A pack that had been beaten before cuts the pay of the whole fight it joins.
+        w.battles[0].dungeon.as_mut().unwrap().pay.as_mut().unwrap().share = 0.25;
+        let id = w.battles[0].battle_id.clone();
+        let (out, _) = w.handle_battle_end(&id, BattleOutcome::Victory);
+        let is_eye = |kind: &str| meld_proto::keepers::whose_eye(kind).is_some();
+        let ended = out.iter().find(|o| o.msg_type == wb::Ended::TYPE).expect("the tally");
+        let ended: wb::Ended = serde_json::from_str(ended.payload.get()).unwrap();
+        assert_eq!(ended.loot.iter().filter(|i| is_eye(&i.item_kind)).count(), 1, "and the tally says so");
+        assert_eq!(w.run.run_mut("p1").unwrap().backpack.iter().filter(|i| is_eye(&i.item_kind)).count(), 1);
+    }
+
+    #[test]
     fn a_floors_elite_is_seen_fought_and_paid_for() {
         let (mut w, key) = descend_into("sunken_garden");
         let floor = 1;
@@ -24790,12 +24976,18 @@ mod delve_tests {
             })
             .chain(defs.iter().flat_map(|d| d.boss_tiers.iter().flatten().map(String::as_str)))
             .collect();
-        let nodes = defs.iter().any(|d| d.objects.values().any(|o| matches!(o, ObjectKind::Node)));
+        for d in &defs {
+            let held = |ore: bool| {
+                let here = |id: &str| d.placements.iter().find(|p| p.id == id).map(|p| d.floor_biome(p.floor));
+                let nodes = d.objects.iter().filter(|(_, o)| matches!(o, ObjectKind::Node)).filter_map(|(id, _)| here(id));
+                nodes.filter(|b| (0..12).any(|roll| meld_proto::materials::is_ore(meld_world::dungeon_node_kind(b, roll)) == ore)).count()
+            };
+            assert!(held(true) >= 2 && held(false) >= 2, "{}: ore {} and herbs {}", d.name, held(true), held(false));
+        }
         for u in UNLOCKS.iter().filter(|u| !matches!(u.kind, UnlockKind::Title | UnlockKind::Companion)) {
             let earned = match u.trigger {
                 Trigger::Start | Trigger::PartyWipe { .. } => true,
-                // Forged at the town anvil, from what delve nodes give.
-                Trigger::GearForged | Trigger::NodeExhausted => nodes,
+                Trigger::OreHarvested | Trigger::NodeExhausted => true, // held to every delve above
                 Trigger::HeroesAtLevel { level, .. } => defs
                     .iter()
                     .flat_map(|d| &d.grids)
@@ -25149,7 +25341,7 @@ grid = """
         let out = walk(&mut w, key, stair);
         assert_eq!((asked(&out), w.dungeon_of("p1").unwrap().1), (1, 0), "asked, and still up here");
         let ask: ww::StairAsk = serde_json::from_str(out[0].payload.get()).unwrap();
-        assert_eq!(ask, ww::StairAsk { number: 2, levels: (2, 5), boss: true, last_stand: false, last_way_home: false });
+        assert_eq!(ask, ww::StairAsk { number: 2, levels: (2, 5), boss: true, last_stand: false, last_way_home: false, home: false });
         assert_eq!(asked(&walk(&mut w, key, stair)), 0, "once for each time it is stepped on");
         walk(&mut w, key, (stair.0 - 1, stair.1));
         assert!(w.take_asked_stair("p1").is_empty(), "walking off was a no");
@@ -25164,6 +25356,37 @@ grid = """
         let stair = stair_down(&w, key, 0);
         assert_eq!(asked(&walk(&mut w, key, stair)), 0);
         assert_eq!(w.dungeon_of("p1").unwrap().1, 1);
+    }
+
+    #[test]
+    fn a_delves_way_home_asks_before_it_ends_the_run() {
+        for (asking, yes) in [(true, true), (true, false), (false, false)] {
+            let (mut w, key) = descend_into("sunken_garden");
+            w.battle_immune_until.insert("p1".into(), u64::MAX);
+            w.set_ask_at_stairs("p1", asking);
+            let (floor, cell) = {
+                let e = w.dungeons[&key].def().exits.last().expect("a way home");
+                (e.floor, (e.x, e.y))
+            };
+            w.location.insert("p1".into(), Location::InDungeon { key, floor });
+            let step = |w: &mut WorldActor, x: usize| {
+                w.dungeons.get_mut(&key).unwrap().set_pos("p1", floor, meld_dungeon_run::cell_center(x, cell.1));
+                w.dungeon_walk("p1", key, floor, (0.01, 0.0), false)
+            };
+            step(&mut w, cell.0 - 1);
+            let out = step(&mut w, cell.0);
+            let asked: Vec<ww::StairAsk> =
+                out.iter().filter(|o| o.msg_type == ww::StairAsk::TYPE).map(|o| serde_json::from_str(o.payload.get()).unwrap()).collect();
+            assert_eq!(asked.iter().filter(|a| a.home).count(), usize::from(asking));
+            assert_eq!(w.dungeon_of("p1").is_some(), asking, "nobody is taken before they answer");
+            if yes {
+                w.take_asked_stair("p1");
+                assert!(w.dungeon_of("p1").is_none(), "a yes goes home");
+            } else if asking {
+                step(&mut w, cell.0 - 1);
+                assert!(w.take_asked_stair("p1").is_empty() && w.dungeon_of("p1").is_some(), "walking off was a no");
+            }
+        }
     }
 
     #[test]
