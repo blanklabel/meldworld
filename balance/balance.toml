@@ -493,7 +493,7 @@ psyker_aspect_ticks = 40          # ticks an aspect's mark outlives the turn tha
 # (Its reaction aspects — Dampen, Static, Vent, Flicker, Rewind — and its positional ones —
 # Push, Pull, Warp — have no home here: this engine has no reactions and no battlefield
 # positions. Those stay unbuilt rather than reinvented as something else wearing the name.)
-psyker_shield_party_fraction = 0.06   # Shield: Barrier per ally per turn, as a share of max HP
+psyker_shield_plates = 1          # Shield: plates a Psyker turn, on whichever hero has the fewest
 psyker_accel_gauge = 0.22             # Acceleration: gauge filled on the chosen ALLY per turn
 psyker_blackout_ticks = 30            # Blackout: ticks the blinding lasts per turn
 # Added to the DEFENDER's dodge while a blinded creature is the one swinging — accuracy
@@ -505,15 +505,12 @@ psyker_vortex_ticks = 80
 # Per-tick magnitudes (multiplied by the Focus's stack count, 1–2):
 psyker_gravity_tick_mult = 0.55   # Gravity Well: dmg = atk*mult*stacks (ignores def)
 psyker_spike_tick_mult = 0.9      # Mind Spike: stronger armour-ignoring dmg tick
-psyker_aegis_tick_fraction = 0.1  # Kinetic Aegis: Barrier granted = max_hp*frac*stacks
+psyker_aegis_plates = 1           # Kinetic Aegis: keeps this many up for each of its stacks, one back a turn
 psyker_anchor_gauge_drain = 0.2   # Temporal Anchor: enemy ATB gauge -= drain*stacks
 
-# Barrier (temp HP): a pool that absorbs damage before HP and decays a fixed
-# amount at the start of each of the holder's turns. [TUNABLE]
-# A SHARE OF THE POOL rather than flat points, with a 1 HP floor so it always drains. A
-# flat 2 was three turns of a level-1 hero's 5-point Barrier and ~60 turns of a level-100
-# hero's 118-point one — so the deep game's Barriers never expired at all.
-barrier_decay_fraction = 0.15
+# A plate stops one whole blow and breaks (DG-172). Every "_plates" number here is a count, and
+# max_effect_stacks is the most a hero can carry. One falls off by itself after this many turns.
+plate_lasts_turns = 3
 # REGEN is a slow drip on its own clock (DG-60): about 1 HP every 2 seconds for a hero of the
 # first floors, never part of a turn. It DECAYS TOO, and for the same reason. It was the one
 # lasting effect with neither decay nor expiry, so a healer spending turns on it bought
@@ -545,7 +542,7 @@ resonant_transfuse_heal_fraction = 0.4
 resonant_transfuse_cost_fraction = 0.5
 resonant_boon_regen_fraction = 0.012
 resonant_boon_self_cost = 0.08   # ...and what it takes from the Resonant, of their own max HP [TUNABLE]
-resonant_ward_barrier_fraction = 0.3
+resonant_ward_plates = 2
 resonant_ward_self_cost = 0.12   # what a Ward takes from the Resonant, of their own max HP [TUNABLE]
 
 # The Shifter (rogue / fortune-explorer, "Runner"). A fast, fragile front-line
@@ -624,7 +621,7 @@ hunter_apex_mult = 2.6                 # Apex Predator (100, upgrades Frenzy): t
 # All [TUNABLE].
 phoenix_guard_swell_mult = 1.4            # Swell Strike: dmg = atk*mult - def
 phoenix_guard_swell_drain = 0.3          # Swell Strike: enemy ATB gauge -= this on hit
-phoenix_guard_root_barrier_fraction = 0.25 # Root: Barrier granted = max_hp * fraction
+phoenix_guard_root_plates = 2
 phoenix_guard_shock_mult = 1.6           # Kinetic Shock: dmg = atk*mult - def (then gauge → 0)
 phoenix_guard_toll_mult = 1.1            # Toll of the Deep: dmg = atk*mult - def to EVERY enemy
 # Phoenix Guard, the anti-undead order (docs/lore/factions.md). Their whole reason
@@ -657,7 +654,7 @@ extremis_hp_fraction = 0.1
 # Unbroken Vigil (Redeemer, L13): Barrier for the WHOLE party, as a fraction of each
 # ally's own max HP — smaller than the self-only Rite of Rest, because it lands on
 # four heroes instead of one.
-phoenix_guard_vigil_barrier_fraction = 0.14
+phoenix_guard_vigil_plates = 1
 # Eradication (Apotheosis, L17): an execute. Damage scales with how hurt the target
 # already is — `mult + bonus * missing_hp_fraction` — so it finishes rather than opens.
 phoenix_guard_eradication_mult = 1.2
@@ -669,7 +666,7 @@ phoenix_guard_hallowed_mult = 0.9
 # Phoenix Ascendant (100): the order's own fire. Heavy on every enemy (and far heavier
 # on undead, via `phoenix_guard_undead_mult`), and the same flame Barriers the party.
 phoenix_guard_ascendant_mult = 1.8
-phoenix_guard_ascendant_barrier_fraction = 0.18
+phoenix_guard_ascendant_plates = 1
 
 # THE ORDER OF THE IRON HULL — the monk order the Phoenix Guard's tunable NAMES above were
 # borrowed from while it was still only lore. Those keys stay where they are (renaming one
@@ -704,7 +701,7 @@ iron_hull_oar_mult = 1.25                 # Oar-Fighter: dmg = atk*mult - def
 iron_hull_sea_legs_evasion = 0.3
 iron_hull_swell_mult = 1.15               # Swell-Step: dmg, then the drain below
 iron_hull_swell_drain = 0.35              # …and the tempo taken with it
-iron_hull_rooting_barrier_fraction = 0.28 # Structural Rooting: self Barrier = max_hp * this.
+iron_hull_rooting_plates = 3
                                           # Above the Guard's Rite of Rest (0.25) on purpose:
                                           # the Guard keeps its mobility and this order is
                                           # spending a turn to give its up. Root over reach.
@@ -712,7 +709,7 @@ iron_hull_shock_mult = 1.5                # Kinetic Shock: heavy, and it STAGGER
 # HULL RESONANCE (50) — the encoded hum through the ship's skeleton. A fraction of each
 # ally's OWN max HP, like every other party-wide grant: a flat number is a third of a hero
 # at level 1 and a rounding error at 100.
-iron_hull_resonance_barrier_fraction = 0.13
+iron_hull_resonance_plates = 1
 # THE RESONANT WAKE (75) and TOLL OF THE DEEP (100) — the acoustic half, and the reason
 # this order exists mechanically. Both land as `Ethereal`, NOT as a physical type, so a
 # back rank is no protection: a melee class with an answer to the rear is the trade for
@@ -721,7 +718,7 @@ iron_hull_resonance_barrier_fraction = 0.13
 iron_hull_wake_mult = 0.95                # all-enemy, plus the drain below on each
 iron_hull_wake_drain = 0.2
 iron_hull_toll_mult = 1.3                 # the bell: all-enemy, ONCE a fight…
-iron_hull_toll_barrier_fraction = 0.12    # …and the party braced behind it
+iron_hull_toll_plates = 1
 
 # THE WALL DEFENSE FORCE — the Rift Drop-Trooper (`resolve_rift_knight`). A dragoon whose
 # leap is a teleport.
@@ -742,7 +739,7 @@ rift_knight_dive_untargetable_ticks = 12
 rift_knight_payload_mult = 2.3            # Kinetic Payload (35): upgrades Blink Lance
 rift_knight_breach_mult = 2.5             # Breach Point (50): upgrades the Dive…
 rift_knight_breach_splash_mult = 0.55     # …and carries this much to every OTHER enemy
-rift_knight_gate_barrier_fraction = 0.13  # Blast-Gate Lockout: party Barrier, per ally max_hp
+rift_knight_gate_plates = 1
 rift_knight_cataclysm_mult = 1.7          # Grand Cataclysm (100): all-enemy, ONCE a fight…
 rift_knight_cataclysm_drain = 0.4         # …and every one of them loses its footing
 
@@ -779,7 +776,7 @@ explorer_misdirection_ticks = 60      # ~6s at the 100ms tick
 unbeatable_patience_ms = 20000
 unbeatable_doubles_ms = 5000
 # Stable Ground (Pioneer): party-wide Barrier, per ally's own max HP. NOT an Anchor.
-explorer_stable_ground_fraction = 0.12
+explorer_stable_ground_plates = 1
 # Safe Passage (Discoverer, L13): party-wide Regen, flat HP per turn.
 # SAFE PASSAGE is the order's whole promise, so it makes the party HARD TO HIT rather than
 # slowly healed: the Guides move people through the Meld without a scratch, they do not
@@ -818,12 +815,12 @@ resonant_lifewell_regen_fraction = 0.01
 resonant_lifewell_self_cost = 0.2
 resonant_bloodbond_fraction = 0.55      # Bloodbond (L64): heal + Regen + Barrier, one ally
 resonant_bloodbond_regen_fraction = 0.02
-resonant_bloodbond_barrier_fraction = 0.2
+resonant_bloodbond_plates = 2
 resonant_bloodbond_self_cost = 0.45
 resonant_martyr_fraction = 0.6          # Martyr (L81): party heal, most of your own HP
 resonant_martyr_self_cost = 0.8
 resonant_bloom_fraction = 0.85          # Eternal Bloom (L100): party heal + Barrier
-resonant_bloom_barrier_fraction = 0.25
+resonant_bloom_plates = 1
 resonant_bloom_self_cost = 0.35
 # Second Life (255): a FALLEN ally stands back up at this share of their max HP and the
 # living are mended, once a battle, for most of the Resonant's own. Nothing else in the
@@ -1355,7 +1352,7 @@ combo_window_ticks = 60          # ~6s at the 100ms tick: a primer must be cashe
 # Calibrated against what a SPENT TURN buys: the Keeper's Bloomfield is party-wide regen
 # for a whole turn at 1.5%, and its cheapest party Barrier is 9%. A free passive should
 # sit well under both.
-synergy_party_barrier_fraction = 0.05  # Fortress Front: Barrier every hero opens with [TUNABLE]
+synergy_front_plates = 1        # Fortress Front: plates every hero in the front row opens with [TUNABLE]
 synergy_party_regen_fraction = 0.003   # Blood and Balm: Regen for every hero [TUNABLE]
 synergy_back_row_evasion = 8     # Covering Blink: Evasion % for back-row heroes [TUNABLE]
 
@@ -1484,8 +1481,8 @@ repair_quality_floor = 0.5      # fraction of a repair you get for a wholly miss
 [smithwright]
 hammer_mult = 1.35               # Hammer Fall: heavy, staggering blow [TUNABLE]
 hammer_gauge_drain = 0.25        # …and the gauge it knocks off the target
-quench_barrier_fraction = 0.22   # Quench: Barrier as a fraction of own max HP
-bulwark_barrier_fraction = 0.14  # Plant the Bulwark: the same, for EVERY ally
+quench_plates = 2
+bulwark_plates = 2
 # A FRACTION OF THE ALLY'S OWN ATTACK, not flat points — hero attack runs 12 at level 1 to
 # ~309 at level 100, so a flat +4 was worth a third of a hero early and 1.3% late, and
 # Anvil Chorus was a level-75 ability worth one percent.
@@ -1494,12 +1491,12 @@ slag_mult = 0.7                  # Slag Spray: all-enemy, armour-ignoring
 # Trimmed under the Resonant's party heals for the same reason the Keeper's are: a smith
 # out-healing the healer made the Resonant optional. See `the_healer_is_the_best_healer`.
 forge_heal_fraction = 0.12       # The One True Forge: party heal as a fraction of max HP
-forge_barrier_fraction = 0.14    # …and the Barrier that comes with it
+forge_plates = 1
 # The deep rungs (49, 100). A Smithwright's value is the party's numbers, so both scale
 # what everyone else does rather than adding a bigger swing of its own.
 chorus_atk_fraction = 0.12       # Anvil Chorus: Tempering Blow, for EVERY ally
 great_work_heal_fraction = 0.16  # The Great Work (100): party heal…
-great_work_barrier_fraction = 0.18 # …Barrier…
+great_work_plates = 2
 great_work_atk_fraction = 0.18   # …and the attack that outlasts both, for the fight
 
 [keeper]
@@ -1520,17 +1517,17 @@ poultice_regen_fraction = 0.008   # …and Regen after
 bloomfield_regen_fraction = 0.006 # Bloomfield: Regen for the whole party
 root_snare_mult = 0.9            # Root Snare: damage…
 root_snare_gauge_drain = 0.6     # …and a long wait for its turn
-draught_barrier_fraction = 0.16  # Vital Draught: Barrier…
+draught_plates = 1
 draught_regen_fraction = 0.01   # …with Regen
 gift_heal_fraction = 0.10        # Terra's Gift: party heal…
-gift_barrier_fraction = 0.09     # …Barrier…
+gift_plates = 1
 gift_gauge = 0.25                # …and a push on every ally's gauge
 # The deep rungs (49, 100). Thorn Grove is the order's ONLY all-enemy answer, so it is
 # priced as control (the drain) with damage attached rather than the reverse.
 thorn_grove_mult = 0.6           # Thorn Grove (49): Mnd damage to EVERY enemy…
 thorn_grove_gauge_drain = 0.35   # …and the gauge it costs each of them
 world_tree_heal_fraction = 0.14  # World Tree (100): party heal…
-world_tree_barrier_fraction = 0.12 # …Barrier…
+world_tree_plates = 1
 world_tree_regen_fraction = 0.008 # …and Regen, all three at once
 
 # "EQUIP BEST" weights: how much each class wants attack / defence / speed out of a piece
@@ -1616,7 +1613,7 @@ creature_ward_fraction = 0.6
 # so at a pack of eight even a third of a swing is more than a swing. The COUNT in the pouch
 # is what prices it, not the number per target.
 thrown_atk_mult = 0.35
-barrier_amount = 18             # Bulwark Tonic: Barrier granted [TUNABLE]
+barrier_plates = 2              # Bulwark Tonic: plates granted, before the dose [TUNABLE]
 regen_amount = 2                # Mending Draught: Regen per drip [TUNABLE]
 evasion_pct = 20                # Ghostdust: Evasion percentage points [TUNABLE]
 adrenaline_amount = 6           # Fury Philtre: Adrenaline banked [TUNABLE]

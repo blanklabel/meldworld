@@ -1104,8 +1104,7 @@ textured ground, in perspective, is not liquid — it is a bar that will not hol
 ripple's amplitude IS the flow, so a settled bar is perfectly flat, and its phase runs in the
 axis the pool drains along, so a crest travels toward the empty end while draining and back
 toward full while filling.
-A **Barrier** lines the inner wall in steel blue (temp HP is a shell in front of health, so it
-belongs on the health readout and inside the stroke, which is what a blow meets first).
+A **Barrier** is not on the ring: its plates stand in front of the feet (`threats::drive_worn_plates`).
 **The rings and the wheel are drawn in the sprites' own texels** (`DG-82`, `ring_texel.wesl`): 32 to
 a world unit, an ink outline, five flat tones a colour, lit from the upper left, the wheel in the
 menus' timber and brass. Never put a smooth gradient on one. The fighter's NAME sits inside the circle in its own side's colour.
@@ -2203,7 +2202,7 @@ Use these terms consistently in code, comments, and UI.
 | **Area** | A stretch of the seeded corridor in one biome, holding several creatures + a portal. Areas trend larger with depth. |
 | **Party** | A player's battle team of up to `party_size_per_player` **heroes of mixed classes** (default: Explorer + Psyker + Resonant + Explorer). Each hero is commanded by its own class's menu. |
 | **ATB** | The 100 ms-tick combat: each fighter's gauge fills by `speed_stat/gauge_fill_divisor`; a turn fires at gauge 1.0. Players get a 15 s window then auto-act. |
-| **Barrier** | Temp HP: a pool that absorbs damage **before** HP and decays a fixed amount at the start of the holder's turn. |
+| **Barrier** | Metal plates, and "plates" to the player (`DG-172`): a **count**, never HP. Each stops one whole blow and all that rides on it, then breaks. Mind and Ethereal blows go through (`abilities::goes_through_plates`), and one falls off every `[battle] plate_lasts_turns` of the holder's turns. |
 | **Regen** | HP restored every `[battle] regen_every_ms` (2 s), whoever's turn it is: 1 HP a drip for a hero of the first floors. |
 | **Evasion** | A temporary dodge bonus (added to a fighter's Dex dodge) that decays a fixed amount at the start of the holder's turn. Granted by the Shifter's Flicker. |
 | **Adrenaline** | **Hunter** mechanic: a banked resource (0…`hunter_adrenaline_max`) that basic **attacks** build and **skills** spend. A Hunter skill is rejected unless its cost is banked. Rides the wire as `adrenaline:<cur>` + `adrenaline_max:<max>`. Every ability that spends it is a Hunter ability, so the class that earns it must be the class that owns them — see `a_class_that_pays_in_adrenaline_is_the_class_that_earns_it`. |

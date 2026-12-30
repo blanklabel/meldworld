@@ -89,7 +89,7 @@ const CONDITIONS: &[Condition] = &[
     condition(&["confused"], "Confused", "ail_confused", "What you do, and who you do it to, may not be what you chose."),
     condition(&["frenzied"], "Frenzied", "ail_frenzied", "You attack by yourself, without being asked."),
     condition(&["paralyzed"], "Paralyzed", "ail_paralyzed", "You lose your turns until you shake it off. If the whole party is paralyzed, the fight is lost."),
-    condition(&["barrier"], "Barrier", "ail_barrier", "Takes blows for you until it runs out. It fades as you take your turns."),
+    condition(&["barrier"], "Plates", "ail_barrier", "Each plate stops one blow whole and breaks. Mind and ghostly attacks go through. One falls off every few turns."),
     condition(&["regen"], "Regen", "ail_regen", "Gives back a little health every couple of seconds, less and less as it fades."),
     condition(&["evasion"], "Evasion", "ail_evasion", "You are more likely to dodge. It fades as you take your turns."),
     condition(&["hasted"], "Haste", "ail_haste", "Your turns come round faster."),

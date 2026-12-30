@@ -348,7 +348,7 @@ fn does(kind: &str, statuses: &[String]) -> String {
         "ail_blinded" => "Misses more often.",
         "ail_wasting" => "Loses a lot of health every turn, until another hero heals it.",
         "ail_poison" | "ail_burn" => "Loses health every turn, until it is cured.",
-        "ail_barrier" => return format!("Stops the next {} damage. Shrinks every turn.", num("barrier:")),
+        "ail_barrier" => return format!("Stops the next {} blows whole. Mind and ghostly attacks go through.", num("barrier:")),
         "ail_regen" => return format!("Heals {} health every few seconds. Fades.", num("regen:")),
         "ail_evasion" => return format!("{}% more likely to dodge. Fades every turn.", num("evasion:")),
         _ => "",

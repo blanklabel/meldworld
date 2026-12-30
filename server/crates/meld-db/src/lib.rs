@@ -6577,7 +6577,7 @@ mod tests {
         let b = &db.equipped_gear_bonuses(p, 4, &classes).await.unwrap()[0];
         // Stat + ward affixes apply to anyone.
         assert!(b.atk >= 4 + 3, "stat affix + base atk: {}", b.atk);
-        assert_eq!(b.barrier, 12);
+        assert_eq!(b.barrier, 1);
         assert_eq!(b.regen, 3);
         assert_eq!(b.evasion, 7);
         // The Hunter keyword lands; the Psyker one does not (wrong wearer).

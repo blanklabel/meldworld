@@ -4160,7 +4160,7 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
         v.push(("ail_burn", "Burn"));
     }
     if num("barrier:") > 0 {
-        v.push(("ail_barrier", "Barrier"));
+        v.push(("ail_barrier", "Plates"));
     }
     if num("regen:") > 0 {
         v.push(("ail_regen", "Regen"));
@@ -4510,6 +4510,7 @@ pub(crate) fn push_hit_fx(hitfx: &mut HitFx, e: &HitEffect, show_elements: bool,
                 ("BLAZE!".to_string(), glass::TITLE)
             }
             Some(meld_proto::statuses::BLOCKED) => ("BLOCKED".to_string(), Color::srgb(0.80, 0.74, 0.66)),
+            Some(meld_proto::statuses::THROUGH) => ("THROUGH THE PLATES!".to_string(), Color::srgb(0.80, 0.62, 1.0)),
             Some(meld_proto::statuses::FROM_BEHIND) => ("IN THE BACK!".to_string(), Color::srgb(0.55, 0.95, 1.0)),
             Some("counter") => ("COUNTER!".to_string(), Color::srgb(0.65, 0.85, 1.0)),
             Some(meld_proto::statuses::FADING) => ("FADING".to_string(), Color::srgb(1.0, 0.35, 0.35)),

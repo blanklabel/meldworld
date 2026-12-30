@@ -1348,7 +1348,7 @@ fn main() {
             (
                 turn_preview::tick_windups.before(turn_order::animate_turn_bar),
                 turn_preview::drive_preview.after(turn_order::animate_turn_bar),
-                (threats::drive_threats, threats::mark_the_hunted),
+                (threats::drive_threats, threats::mark_the_hunted, threats::drive_worn_plates),
             )
                 .run_if(in_state(Screen::Battle)),
         )

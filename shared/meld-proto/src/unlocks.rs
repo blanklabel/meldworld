@@ -181,7 +181,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         trigger_text: "Yours from the first run.",
         banner: "The mapping order takes anyone, because nobody gets through the Meld alone. \
                  An Explorer sets the pace instead of the damage: its opener MARKS a creature \
-                 so every ally hits it harder, and its later calls Barrier the party, make it \
+                 so every ally hits it harder, and its later calls plate the party, make it \
                  hard to hit, and hurry everyone's turn along.",
         requires: None,
     },
@@ -402,7 +402,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         trigger_text: "Lose a full party of three or more. Someone will explain why.",
         banner: "Nothing you swung mattered. The Psyker does not swing — it seats \
                  Manifestations that fire on their own every turn: armour-ignoring damage, \
-                 Barriers for the party, and a drag on the enemy's ATB gauge.",
+                 Metal plates for the party, and a drag on the enemy's ATB gauge.",
         requires: Some("party_slot_4"),
     },
     UnlockDef {

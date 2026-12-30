@@ -6547,8 +6547,9 @@ impl WorldActor {
                 description: s.description.to_string(),
                 effect: match s.effect {
                     E::PartyBarrier => format!(
-                        "every hero opens each fight with Barrier worth {:.0}% of its own HP",
-                        adv.synergy_party_barrier_fraction * 100.0
+                        "every hero in the front row opens each fight behind {} metal plate{}",
+                        adv.synergy_front_plates,
+                        if adv.synergy_front_plates == 1 { "" } else { "s" }
                     ),
                     E::MenderRegen => format!(
                         "your Resonants regenerate a further {:.1}% of their own HP a turn",
@@ -18587,7 +18588,7 @@ mod run_loot_affix_tests {
             meld_proto::CharacterClass::Hunter,
         );
         assert_eq!(b.atk, 40, "the stat still lands");
-        assert_eq!(b.barrier, 12, "a ward affix on run loot never reached the fight");
+        assert_eq!(b.barrier, 1, "a ward affix on run loot never reached the fight");
         assert_eq!(b.ward, 9);
         assert_eq!(b.brand.as_deref(), Some("FIRE"), "the brand never reached the fight");
         assert_eq!(b.adrenaline, 30, "the keyword never reached the fight");

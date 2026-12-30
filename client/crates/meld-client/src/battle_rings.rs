@@ -233,7 +233,7 @@ pub(crate) struct FeetRing {
     /// life and red is what life cost, for everybody, because that reading needs no key.
     #[uniform(100)]
     pub(crate) tint: Vec4,
-    /// `(heal, hit, barrier, flow)`.
+    /// `(heal, hit, unused, flow)`.
     #[uniform(100)]
     pub(crate) pulse: Vec4,
     /// `(front bearing in turns, pool r, g, b)` — where the camera-facing arc is on the torus's own
@@ -303,14 +303,6 @@ pub(crate) fn ring_color(c: &CombatantView, mine: bool) -> Color {
 /// Grows with each unanswered trial and cools with each answer. Deliberately never a number.
 pub(crate) fn grudge_heat(statuses: &[String]) -> f32 {
     1.0 - 0.5_f32.powi(status_num(statuses, meld_proto::trials::GRUDGE_TOKEN).max(0))
-}
-
-/// The Barrier a combatant is holding, as a fraction of its own max HP. It is TEMP HP — a
-/// pool that absorbs before health does — so it belongs on the health readout rather than in
-/// an icon somewhere else, and reading it against max HP is what makes "how much does this
-/// buy me" answerable at a glance instead of as a bare number.
-pub(crate) fn barrier_fill(c: &CombatantView) -> f32 {
-    (status_num(&c.statuses, "barrier:") as f32 / c.max_hp.max(1) as f32).clamp(0.0, 1.0)
 }
 
 /// A combatant's health as a fraction, clamped — the one number the ring draws.
@@ -641,7 +633,7 @@ pub(crate) fn drive_rings(
         let Some(mut mat) = rings.get_mut(&ring.mat) else { continue };
         let state = if active { 1.0 } else { 0.0 } + if ring.fading { 2.0 } else { 0.0 };
         mat.params = Vec4::new(level, bed, t, state);
-        mat.pulse = Vec4::new(ring.heal, ring.hit, barrier_fill(c), ring.flow);
+        mat.pulse = Vec4::new(ring.heal, ring.hit, 0.0, ring.flow);
         mat.wave = ring.wave.packed();
         mat.style.x = style_for(&battle, &worn, &ring.id);
         mat.tint.w = grudge_heat(&c.statuses);

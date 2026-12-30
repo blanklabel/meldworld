@@ -53,7 +53,10 @@ pub const SAVED: &str = "saved";
 /// What follows in a blow's effects is the other hand's.
 pub const OTHER_HAND: &str = "other_hand";
 
-/// A stone plate took the whole of a blow and broke.
+/// Said of a blow that went straight through a hero's plates (DG-172).
+pub const THROUGH: &str = "through";
+
+/// A plate took the whole of a blow and broke.
 pub const BLOCKED: &str = "blocked";
 
 /// Enemies stand on two or more sides of this fighter's side, so its back row has no cover.

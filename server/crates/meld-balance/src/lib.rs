@@ -579,7 +579,7 @@ pub struct Battle {
     pub psyker_focus_cap: usize,
     pub psyker_gravity_tick_mult: f64,
     pub psyker_spike_tick_mult: f64,
-    pub psyker_aegis_tick_fraction: f64,
+    pub psyker_aegis_plates: i32,
     pub psyker_anchor_gauge_drain: f64,
     pub psyker_wave_tick_mult: f64,
     pub psyker_thermal_tick_mult: f64,
@@ -608,8 +608,8 @@ pub struct Battle {
     pub psyker_expansion_mult: f64,
     /// Ticks an aspect's mark outlives the Psyker turn that applied it.
     pub psyker_aspect_ticks: u64,
-    /// Shield: Barrier granted per ally per turn, as a share of that ally's max HP.
-    pub psyker_shield_party_fraction: f64,
+    /// Shield: plates a Psyker turn, on whichever ally has the fewest.
+    pub psyker_shield_plates: i32,
     /// Acceleration: gauge filled on the chosen ally each Psyker turn.
     pub psyker_accel_gauge: f64,
     /// Blackout: ticks the blinding lasts.
@@ -620,7 +620,7 @@ pub struct Battle {
     pub resonant_second_life_revive_fraction: f64,
     pub resonant_second_life_heal_fraction: f64,
     pub resonant_second_life_self_cost: f64,
-    pub barrier_decay_fraction: f64,
+    pub plate_lasts_turns: u8,
     /// How often Regen gives its HP back, whoever's turn it is.
     pub regen_every_ms: u64,
     /// How often it sheds `regen_decay_fraction` of itself.
@@ -633,7 +633,7 @@ pub struct Battle {
     pub resonant_boon_regen_fraction: f64,
     pub resonant_boon_self_cost: f64,
     pub resonant_ward_self_cost: f64,
-    pub resonant_ward_barrier_fraction: f64,
+    pub resonant_ward_plates: i32,
     pub shifter_backstab_mult: f64,
     pub shifter_backstab_pierce: f64,
     pub shifter_flicker_evasion: f64,
@@ -662,7 +662,7 @@ pub struct Battle {
     pub hunter_apex_mult: f64,
     pub phoenix_guard_swell_mult: f64,
     pub phoenix_guard_swell_drain: f64,
-    pub phoenix_guard_root_barrier_fraction: f64,
+    pub phoenix_guard_root_plates: i32,
     pub phoenix_guard_shock_mult: f64,
     pub phoenix_guard_toll_mult: f64,
     /// The Order of the Iron Hull (`resolve_iron_hull`). Priced below the Phoenix Guard on
@@ -675,15 +675,15 @@ pub struct Battle {
     pub iron_hull_sea_legs_evasion: f64,
     pub iron_hull_swell_mult: f64,
     pub iron_hull_swell_drain: f64,
-    pub iron_hull_rooting_barrier_fraction: f64,
+    pub iron_hull_rooting_plates: i32,
     pub iron_hull_shock_mult: f64,
-    pub iron_hull_resonance_barrier_fraction: f64,
+    pub iron_hull_resonance_plates: i32,
     /// The acoustic half. Both land as `Ethereal`, so a back rank is no protection — a
     /// melee order with an answer to the rear is the trade for having no armour.
     pub iron_hull_wake_mult: f64,
     pub iron_hull_wake_drain: f64,
     pub iron_hull_toll_mult: f64,
-    pub iron_hull_toll_barrier_fraction: f64,
+    pub iron_hull_toll_plates: i32,
     /// The Wall Defense Force's Rift Drop-Trooper (`resolve_rift_knight`). The highest
     /// single-target numbers in the game, each paid for by a turn the party fights one
     /// hero short — tune `dive_untargetable_ticks` before touching a multiplier.
@@ -694,7 +694,7 @@ pub struct Battle {
     pub rift_knight_payload_mult: f64,
     pub rift_knight_breach_mult: f64,
     pub rift_knight_breach_splash_mult: f64,
-    pub rift_knight_gate_barrier_fraction: f64,
+    pub rift_knight_gate_plates: i32,
     pub rift_knight_cataclysm_mult: f64,
     pub rift_knight_cataclysm_drain: f64,
     pub phoenix_guard_undead_mult: f64,
@@ -704,12 +704,12 @@ pub struct Battle {
     pub staggered_damage_mult: f64,
     pub injured_hp_fraction: f64,
     pub extremis_hp_fraction: f64,
-    pub phoenix_guard_vigil_barrier_fraction: f64,
+    pub phoenix_guard_vigil_plates: i32,
     pub phoenix_guard_eradication_mult: f64,
     pub phoenix_guard_eradication_missing_bonus: f64,
     pub phoenix_guard_hallowed_mult: f64,
     pub phoenix_guard_ascendant_mult: f64,
-    pub phoenix_guard_ascendant_barrier_fraction: f64,
+    pub phoenix_guard_ascendant_plates: i32,
     pub explorer_trailblaze_mult: f64,
     pub explorer_mark_damage_mult: f64,
     pub explorer_mark_ticks: u64,
@@ -723,7 +723,7 @@ pub struct Battle {
     /// `unbeatable_doubles_ms`, so a strong party's last stand still ends.
     pub unbeatable_patience_ms: u64,
     pub unbeatable_doubles_ms: u64,
-    pub explorer_stable_ground_fraction: f64,
+    pub explorer_stable_ground_plates: i32,
     pub explorer_safe_passage_evasion: f64,
     pub explorer_haste_mult: f64,
     pub explorer_haste_ticks: u64,
@@ -740,12 +740,12 @@ pub struct Battle {
     pub resonant_lifewell_self_cost: f64,
     pub resonant_bloodbond_fraction: f64,
     pub resonant_bloodbond_regen_fraction: f64,
-    pub resonant_bloodbond_barrier_fraction: f64,
+    pub resonant_bloodbond_plates: i32,
     pub resonant_bloodbond_self_cost: f64,
     pub resonant_martyr_fraction: f64,
     pub resonant_martyr_self_cost: f64,
     pub resonant_bloom_fraction: f64,
-    pub resonant_bloom_barrier_fraction: f64,
+    pub resonant_bloom_plates: i32,
     pub resonant_bloom_self_cost: f64,
     pub shifter_steal_drain: f64,
     pub shifter_steal_chits_per_tier: i64,
@@ -1146,15 +1146,15 @@ impl Tempo {
 pub struct Smithwright {
     pub hammer_mult: f64,
     pub hammer_gauge_drain: f64,
-    pub quench_barrier_fraction: f64,
-    pub bulwark_barrier_fraction: f64,
+    pub quench_plates: i32,
+    pub bulwark_plates: i32,
     pub temper_atk_fraction: f64,
     pub slag_mult: f64,
     pub forge_heal_fraction: f64,
-    pub forge_barrier_fraction: f64,
+    pub forge_plates: i32,
     pub chorus_atk_fraction: f64,
     pub great_work_heal_fraction: f64,
-    pub great_work_barrier_fraction: f64,
+    pub great_work_plates: i32,
     pub great_work_atk_fraction: f64,
 }
 
@@ -1168,15 +1168,15 @@ pub struct Keeper {
     pub bloomfield_regen_fraction: f64,
     pub root_snare_mult: f64,
     pub root_snare_gauge_drain: f64,
-    pub draught_barrier_fraction: f64,
+    pub draught_plates: i32,
     pub draught_regen_fraction: f64,
     pub gift_heal_fraction: f64,
-    pub gift_barrier_fraction: f64,
+    pub gift_plates: i32,
     pub gift_gauge: f64,
     pub thorn_grove_mult: f64,
     pub thorn_grove_gauge_drain: f64,
     pub world_tree_heal_fraction: f64,
-    pub world_tree_barrier_fraction: f64,
+    pub world_tree_plates: i32,
     pub world_tree_regen_fraction: f64,
 }
 
@@ -1341,7 +1341,7 @@ pub struct ArmorResist {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Consumable {
     pub thrown_atk_mult: f64,
-    pub barrier_amount: i32,
+    pub barrier_plates: i32,
     pub regen_amount: i32,
     pub evasion_pct: i32,
     pub adrenaline_amount: i32,
@@ -1388,7 +1388,7 @@ impl Consumable {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Adventure {
     pub combo_window_ticks: u64,
-    pub synergy_party_barrier_fraction: f64,
+    pub synergy_front_plates: i32,
     pub synergy_party_regen_fraction: f64,
     pub synergy_back_row_evasion: i32,
 }

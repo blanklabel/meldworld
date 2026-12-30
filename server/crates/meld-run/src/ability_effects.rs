@@ -13,6 +13,7 @@
 //! formatted `effect` next to a synergy's prose. The numbers therefore cannot drift
 //! from the ones the resolver uses: retune the `[TUNABLE]` and the tooltip retunes.
 
+use meld_proto::affixes::plates;
 use meld_balance::Balance;
 
 fn back(mult: f64) -> String {
@@ -153,9 +154,8 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             ),
         ]),
         "stable_ground" => format!(
-            "Barrier for {} of each ally's max HP (sheds {} of the pool per turn)",
-            pct(b.explorer_stable_ground_fraction),
-            pct(b.barrier_decay_fraction)
+            "{} on every ally",
+            plates(b.explorer_stable_ground_plates)
         ),
         "safe_passage" => format!("+{} dodge to every ally", pct(b.explorer_safe_passage_evasion)),
         "a_world_known" => format!(
@@ -222,7 +222,7 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         "gravity_well" => focus(dmg(b.psyker_gravity_tick_mult) + ", ignoring armour"),
         "mind_spike" => focus(dmg(b.psyker_spike_tick_mult) + ", ignoring armour"),
         "kinetic_aegis" => {
-            focus(format!("Barrier for {} of your max HP", pct(b.psyker_aegis_tick_fraction)))
+            focus(format!("puts back a broken plate, up to {} a stack", b.psyker_aegis_plates))
         }
         "temporal_anchor" => focus(turn(b.psyker_anchor_gauge_drain)),
         "dominate_mind" => {
@@ -242,8 +242,8 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         "phase_shift" => focus(format!("+{} dodge", pct(b.psyker_phase_evasion))),
 
         "shield" => focus(format!(
-            "Barrier for {} of EVERY ally's max HP each turn",
-            pct(b.psyker_shield_party_fraction)
+            "{} on whichever hero has the fewest",
+            plates(b.psyker_shield_plates)
         )),
         "acceleration" => focus(format!(
             "fills {} of one ally's ATB gauge each turn",
@@ -284,19 +284,19 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         }
         "ward" => {
             let cost = pct(b.resonant_ward_self_cost);
-            format!("Barrier for {} of your max HP, and costs you {cost} of it", pct(b.resonant_ward_barrier_fraction))
+            format!("{} on an ally, and costs you {cost} of your own max HP", plates(b.resonant_ward_plates))
         }
         "mend_all" => {
-            boon(b.resonant_mend_all_fraction, 0.0, 0.0, b.resonant_mend_all_self_cost, true, balance)
+            boon(b.resonant_mend_all_fraction, 0.0, 0, b.resonant_mend_all_self_cost, true, balance)
         }
-        "sanctuary" => boon(0.0, b.resonant_sanctuary_regen_fraction, 0.0, 0.0, true, balance),
+        "sanctuary" => boon(0.0, b.resonant_sanctuary_regen_fraction, 0, 0.0, true, balance),
         "revitalize" => {
-            boon(b.resonant_revitalize_fraction, 0.0, 0.0, b.resonant_revitalize_self_cost, false, balance)
+            boon(b.resonant_revitalize_fraction, 0.0, 0, b.resonant_revitalize_self_cost, false, balance)
         }
         "lifewell" => boon(
             b.resonant_lifewell_fraction,
             b.resonant_lifewell_regen_fraction,
-            0.0,
+            0,
             b.resonant_lifewell_self_cost,
             true,
             balance,
@@ -304,12 +304,12 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         "bloodbond" => boon(
             b.resonant_bloodbond_fraction,
             b.resonant_bloodbond_regen_fraction,
-            b.resonant_bloodbond_barrier_fraction,
+            b.resonant_bloodbond_plates,
             b.resonant_bloodbond_self_cost,
             false,
             balance,
         ),
-        "martyr" => boon(b.resonant_martyr_fraction, 0.0, 0.0, b.resonant_martyr_self_cost, true, balance),
+        "martyr" => boon(b.resonant_martyr_fraction, 0.0, 0, b.resonant_martyr_self_cost, true, balance),
         "second_life" => join(&[
             format!(
                 "a FALLEN ally stands up at {} of their max HP",
@@ -321,7 +321,7 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         "eternal_bloom" => boon(
             b.resonant_bloom_fraction,
             0.0,
-            b.resonant_bloom_barrier_fraction,
+            b.resonant_bloom_plates,
             b.resonant_bloom_self_cost,
             true,
             balance,
@@ -368,8 +368,8 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             undead(balance),
         ]),
         "rite_of_rest" => format!(
-            "Barrier for {} of your max HP",
-            pct(b.phoenix_guard_root_barrier_fraction)
+            "{} on yourself",
+            plates(b.phoenix_guard_root_plates)
         ),
         "holy_censure" => join(&[
             dmg(b.phoenix_guard_shock_mult),
@@ -388,13 +388,13 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             format!("{} to EVERY enemy", dmg(b.phoenix_guard_ascendant_mult)),
             undead(balance),
             format!(
-                "Barrier for {} of each ally's max HP",
-                pct(b.phoenix_guard_ascendant_barrier_fraction)
+                "{} on every ally",
+                plates(b.phoenix_guard_ascendant_plates)
             ),
         ]),
         "unbroken_vigil" => format!(
-            "Barrier for {} of each ally's max HP",
-            pct(b.phoenix_guard_vigil_barrier_fraction)
+            "{} on every ally",
+            plates(b.phoenix_guard_vigil_plates)
         ),
         "eradication" => join(&[
             format!(
@@ -408,9 +408,9 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
 
         // ---- Smithwright
         "hammer_fall" => join(&[dmg(sm.hammer_mult), turn(sm.hammer_gauge_drain)]),
-        "quench" => format!("Barrier for {} of your max HP", pct(sm.quench_barrier_fraction)),
+        "quench" => format!("{} on yourself", plates(sm.quench_plates)),
         "bulwark" => {
-            format!("Barrier for {} of each ally's max HP", pct(sm.bulwark_barrier_fraction))
+            format!("{} on every ally", plates(sm.bulwark_plates))
         }
         "tempering_blow" => {
             format!("+{} of the ally's attack for the rest of the fight", pct(sm.temper_atk_fraction))
@@ -424,16 +424,16 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         }
         "great_work" => join(&[
             format!(
-                "heals {} and Barriers {} of every ally's max HP",
+                "heals {} of every ally\'s max HP and puts {} on each",
                 pct(sm.great_work_heal_fraction),
-                pct(sm.great_work_barrier_fraction)
+                plates(sm.great_work_plates)
             ),
             format!("+{} attack for the rest of the fight", pct(sm.great_work_atk_fraction)),
         ]),
         "one_true_forge" => format!(
-            "heals {} and Barriers {} of every ally's max HP",
+            "heals {} of every ally\'s max HP and puts {} on each",
             pct(sm.forge_heal_fraction),
-            pct(sm.forge_barrier_fraction)
+            plates(sm.forge_plates)
         ),
 
         // ---- Keeper: its damage rides Mnd, so the row says so.
@@ -458,8 +458,8 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         ]),
         "vital_draught" => {
             format!(
-                "Barrier {} of their max HP and {}",
-                pct(kp.draught_barrier_fraction),
+                "{} and {}",
+                plates(kp.draught_plates),
                 drip(kp.draught_regen_fraction, balance)
             )
         }
@@ -468,15 +468,15 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             format!("{} each", turn(kp.thorn_grove_gauge_drain)),
         ]),
         "world_tree" => format!(
-            "heals {}, {} Barrier and {} to every ally",
+            "heals {}, {} and {} to every ally",
             pct(kp.world_tree_heal_fraction),
-            pct(kp.world_tree_barrier_fraction),
+            plates(kp.world_tree_plates),
             drip(kp.world_tree_regen_fraction, balance)
         ),
         "terras_gift" => format!(
-            "heals {}, {} Barrier, and {} of a turn to every ally",
+            "heals {}, {}, and {} of a turn to every ally",
             pct(kp.gift_heal_fraction),
-            pct(kp.gift_barrier_fraction),
+            plates(kp.gift_plates),
             pct(kp.gift_gauge)
         ),
 
@@ -494,16 +494,16 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             format!("takes {}", turn(b.iron_hull_swell_drain)),
         ]),
         "structural_rooting" => format!(
-            "Barrier for {} of YOUR max HP",
-            pct(b.iron_hull_rooting_barrier_fraction)
+            "{} on yourself",
+            plates(b.iron_hull_rooting_plates)
         ),
         "kinetic_shock" => join(&[
             dmg(b.iron_hull_shock_mult),
             "takes its turn outright".to_string(),
         ]),
         "hull_resonance" => format!(
-            "Barrier for {} of each ally's max HP",
-            pct(b.iron_hull_resonance_barrier_fraction)
+            "{} on every ally",
+            plates(b.iron_hull_resonance_plates)
         ),
         "resonant_wake" => join(&[
             format!("{} to EVERY enemy", dmg(b.iron_hull_wake_mult)),
@@ -512,7 +512,7 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         ]),
         "toll_of_the_deep" => join(&[
             format!("{} to EVERY enemy", dmg(b.iron_hull_toll_mult)),
-            format!("Barrier for {} of each ally's max HP", pct(b.iron_hull_toll_barrier_fraction)),
+            format!("{} on every ally", plates(b.iron_hull_toll_plates)),
             "sound, so a back rank is no protection".to_string(),
             "once a battle".to_string(),
         ]),
@@ -535,8 +535,8 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
             format!("gone for {}", secs(b.rift_knight_dive_untargetable_ticks, balance)),
         ]),
         "blast_gate" => format!(
-            "Barrier for {} of each ally's max HP",
-            pct(b.rift_knight_gate_barrier_fraction)
+            "{} on every ally",
+            plates(b.rift_knight_gate_plates)
         ),
         "kinetic_payload" => join(&[
             dmg(b.rift_knight_payload_mult),
@@ -573,7 +573,7 @@ fn undead(balance: &Balance) -> String {
 
 /// The Resonant's deep kit is one shape with seven sets of numbers, so it gets one
 /// formatter rather than seven near-identical arms.
-fn boon(heal: f64, regen: f64, barrier: f64, self_cost: f64, party: bool, balance: &Balance) -> String {
+fn boon(heal: f64, regen: f64, barrier: i32, self_cost: f64, party: bool, balance: &Balance) -> String {
     let who = if party { "every ally" } else { "one ally" };
     let mut parts = Vec::new();
     if heal > 0.0 {
@@ -582,8 +582,8 @@ fn boon(heal: f64, regen: f64, barrier: f64, self_cost: f64, party: bool, balanc
     if regen > 0.0 {
         parts.push(format!("{} to {who}", drip(regen, balance)));
     }
-    if barrier > 0.0 {
-        parts.push(format!("Barrier for {} of max HP", pct(barrier)));
+    if barrier > 0 {
+        parts.push(plates(barrier));
     }
     if self_cost > 0.0 {
         parts.push(format!("costs you {} of the healing", pct(self_cost)));
@@ -661,14 +661,15 @@ mod tests {
         );
 
         let resonant_barrier =
-            r.resonant_ward_barrier_fraction.max(r.resonant_bloodbond_barrier_fraction);
-        let keeper_barrier = [
-            kp.draught_barrier_fraction,
-            kp.gift_barrier_fraction,
-            kp.world_tree_barrier_fraction,
+            r.resonant_ward_plates.max(r.resonant_bloodbond_plates);
+        let keeper_barrier = *[
+            kp.draught_plates,
+            kp.gift_plates,
+            kp.world_tree_plates,
         ]
-        .into_iter()
-        .fold(0.0f64, f64::max);
+        .iter()
+        .max()
+        .unwrap();
         assert!(
             keeper_barrier < resonant_barrier,
             "the Keeper out-Wards the Resonant: {keeper_barrier} vs {resonant_barrier}"
@@ -689,12 +690,9 @@ mod tests {
             ("poultice heal", kp.poultice_heal_fraction),
             ("poultice regen", kp.poultice_regen_fraction),
             ("bloomfield regen", kp.bloomfield_regen_fraction),
-            ("draught barrier", kp.draught_barrier_fraction),
             ("draught regen", kp.draught_regen_fraction),
             ("gift heal", kp.gift_heal_fraction),
-            ("gift barrier", kp.gift_barrier_fraction),
             ("world tree heal", kp.world_tree_heal_fraction),
-            ("world tree barrier", kp.world_tree_barrier_fraction),
             ("world tree regen", kp.world_tree_regen_fraction),
             ("temper atk", sm.temper_atk_fraction),
             ("chorus atk", sm.chorus_atk_fraction),
@@ -702,12 +700,7 @@ mod tests {
             ("innate regen", r.resonant_regen_fraction),
             ("boon regen", r.resonant_boon_regen_fraction),
             ("iron lung regen", r.hunter_iron_lung_regen_fraction),
-            ("barrier decay", r.barrier_decay_fraction),
-            // The two that were missed. This list is HAND-WRITTEN, which is the failure
-            // mode this repo names elsewhere — a list is a list something gets left off —
-            // and these two sat flat (`3` regen, `10` barrier) through every run of it.
             ("synergy party regen", b.adventure.synergy_party_regen_fraction),
-            ("synergy party barrier", b.adventure.synergy_party_barrier_fraction),
         ];
         for (what, v) in fractions {
             assert!(
@@ -742,8 +735,8 @@ mod tests {
             b.keeper.bloomfield_regen_fraction
         );
         assert!(
-            b.adventure.synergy_party_barrier_fraction < b.keeper.gift_barrier_fraction,
-            "a free opening Barrier beats the cheapest one a Keeper spends a turn on"
+            b.adventure.synergy_front_plates <= b.keeper.gift_plates,
+            "free plates for the front row beat the fewest a Keeper spends a turn on for everybody"
         );
     }
 
@@ -758,16 +751,16 @@ mod tests {
     #[test]
     fn the_smithwright_is_the_best_party_warder() {
         let b = Balance::load_default().unwrap();
-        let smith = b.smithwright.bulwark_barrier_fraction;
-        let psyker = b.battle.psyker_shield_party_fraction;
-        let explorer = b.battle.explorer_stable_ground_fraction;
+        let smith = b.smithwright.bulwark_plates;
+        let psyker = b.battle.psyker_shield_plates;
+        let explorer = b.battle.explorer_stable_ground_plates;
         assert!(
             psyker < smith,
             "Psyker Shield ({psyker}) grants more party Barrier per tick than Plant the \
              Bulwark ({smith}) does per CAST — and the Focus ticks for free"
         );
         assert!(
-            psyker < explorer,
+            psyker <= explorer,
             "Psyker Shield ({psyker}) out-wards Stable Ground ({explorer})"
         );
     }
@@ -897,7 +890,7 @@ mod tests {
             }
             // Regen and Barrier are different statuses with different rules; a row that
             // names the wrong one is worse than a row that names neither.
-            for word in ["regen", "barrier"] {
+            for word in ["regen", "plate"] {
                 if desc.contains(word) && !line.is_empty() {
                     assert!(
                         line.contains(word) || line.contains("ward"),

@@ -5,6 +5,7 @@
 //   an eye  opens in front of it, gold like a crit, and is easiest to put out when wide open.
 //   thorns  swell out of it, and stand up when somebody aims at it.
 //   a target lies under the hero a pack has marked, for as long as it is on them.
+//   steel   stands in front of a hero, one plate for each blow it will still stop.
 //
 // A crack in the same color runs to whoever it is for.
 //
@@ -34,6 +35,7 @@ const PLATES: f32 = 1.0;
 const EYE: f32 = 2.0;
 const SWELL: f32 = 3.0;
 const TARGET: f32 = 4.0;
+const WORN: f32 = 5.0;
 const TEXEL: f32 = 32.0;
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -212,6 +214,39 @@ fn plates(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(stone, 1.0) * slab * shown;
 }
 
+/// Riveted steel, always the same size, so they can be counted. A broken one is flung outwards.
+fn worn(uv: vec2<f32>) -> vec4<f32> {
+    let had = max(threat.more.y, 1.0);
+    let room = threat.more.z;
+    let each = mix(0.66, 0.42, room);
+    let p = on_texels(uv);
+    let r = length(p);
+    let turn = atan2(p.x, p.y) / each + had * 0.5;
+    let which = floor(turn);
+    if turn < 0.0 || turn >= had {
+        return vec4<f32>(0.0);
+    }
+    let off = clamp(which + 1.0 - threat.more.x, 0.0, 1.0);
+    let rising = 1.0 - threat.params.x;
+    let across = (fract(turn) - 0.5) * each * r;
+    let half_width = 0.5 * each * r;
+    let inner = mix(1.03, 1.70, room) + off * 0.55 + rising * 0.25;
+    let outer = inner + 0.40;
+    let deep = min(min(r - inner, outer - r), half_width - 0.04 - abs(across));
+
+    let slab = step(0.0, deep) * (1.0 - off);
+    let ink = step(deep, 0.045);
+    let lit = step(outer - 0.13, r);
+    let shade = step(r, inner + 0.13);
+    let rivet = step(length(vec2<f32>(abs(across) - half_width + 0.15, r - inner - 0.20)), 0.045);
+    let glint = step(abs(fract(across * 1.1 + r * 0.7 - threat.params.z * 0.16) - 0.5), 0.045);
+    var steel = vec3<f32>(0.24, 0.31, 0.40) + lit * vec3<f32>(0.22, 0.25, 0.28) - shade * 0.12;
+    steel += rivet * vec3<f32>(0.35, 0.36, 0.34) + glint * 0.16;
+    steel = mix(steel, vec3<f32>(0.012, 0.012, 0.02), ink);
+    steel = mix(steel, vec3<f32>(1.5), max(step(0.01, off) * step(off, 0.25), step(0.4, rising)));
+    return vec4<f32>(steel, 1.0) * slab;
+}
+
 /// It lies in front of the creature and opens on whoever is looking.
 fn eye(uv: vec2<f32>) -> vec4<f32> {
     let end = threat.shape.w;
@@ -318,6 +353,9 @@ fn target_ring(uv: vec2<f32>) -> vec4<f32> {
 fn mark(uv: vec2<f32>) -> vec4<f32> {
     if is_kind(TARGET) > 0.0 {
         return target_ring(uv);
+    }
+    if is_kind(WORN) > 0.0 {
+        return worn(uv);
     }
     if is_kind(PLATES) > 0.0 {
         return plates(uv);

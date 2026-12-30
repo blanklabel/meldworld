@@ -160,7 +160,8 @@ pub struct Fighter {
     /// rule now covers all four: a grant is refused past `max_effect_stacks`, and a
     /// stack count resets when its effect has drained away.
     pub regen_stacks: u8,
-    pub barrier_stacks: u8,
+    /// Turns taken since the last plate went up or fell off.
+    pub plate_turns: u8,
     pub evasion_stacks: u8,
     pub atk_stacks: u8,
     pub def: i32,
@@ -525,7 +526,7 @@ impl Fighter {
             atk,
             base_atk: atk,
             regen_stacks: 0,
-            barrier_stacks: 0,
+            plate_turns: 0,
             evasion_stacks: 0,
             atk_stacks: 0,
             def,
@@ -929,7 +930,6 @@ pub const VORTEX_STATUS: &str = "vortex";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stack {
     Regen,
-    Barrier,
     Evasion,
     Atk,
 }
@@ -1177,6 +1177,8 @@ pub struct Battle {
     stopped: Vec<usize>,
     /// Whose plate the blow being struck has already met.
     plates_hit: Vec<usize>,
+    /// Heroes whose own plate stopped the blow being resolved.
+    warded: Vec<usize>,
     /// Events a resolver raised that are not the resolution itself — a Shifter's
     /// theft, say, which only the server can settle. `submit` drains this, so a
     /// resolver deep in the call tree can report a fact without threading a return
@@ -1216,13 +1218,13 @@ pub struct Battle {
     iron_hull_sea_legs_evasion: f64,
     iron_hull_swell_mult: f64,
     iron_hull_swell_drain: f64,
-    iron_hull_rooting_barrier_fraction: f64,
+    iron_hull_rooting_plates: i32,
     iron_hull_shock_mult: f64,
-    iron_hull_resonance_barrier_fraction: f64,
+    iron_hull_resonance_plates: i32,
     iron_hull_wake_mult: f64,
     iron_hull_wake_drain: f64,
     iron_hull_toll_mult: f64,
-    iron_hull_toll_barrier_fraction: f64,
+    iron_hull_toll_plates: i32,
     // The Wall Defense Force's Rift Drop-Trooper (`resolve_rift_knight`).
     rift_knight_blink_mult: f64,
     rift_knight_recall_atk_fraction: f64,
@@ -1231,7 +1233,7 @@ pub struct Battle {
     rift_knight_payload_mult: f64,
     rift_knight_breach_mult: f64,
     rift_knight_breach_splash_mult: f64,
-    rift_knight_gate_barrier_fraction: f64,
+    rift_knight_gate_plates: i32,
     rift_knight_cataclysm_mult: f64,
     rift_knight_cataclysm_drain: f64,
     /// The mark a ganging pack is converging on (CR-9). Shared across the whole side, so
@@ -1269,15 +1271,15 @@ pub struct Battle {
     crit_mult: f64,
     psyker_gravity_tick_mult: f64,
     psyker_spike_tick_mult: f64,
-    psyker_aegis_tick_fraction: f64,
+    psyker_aegis_plates: i32,
     psyker_anchor_gauge_drain: f64,
-    barrier_decay_fraction: f64,
+    plate_lasts_turns: u8,
     regen_decay_fraction: f64,
     max_effect_stacks: u8,
     psyker_vortex_tick_mult: f64,
     psyker_anchor_slow_mult: f64,
     psyker_aspect_ticks: u64,
-    psyker_shield_party_fraction: f64,
+    psyker_shield_plates: i32,
     psyker_accel_gauge: f64,
     psyker_blackout_ticks: u64,
     psyker_blackout_miss: f64,
@@ -1296,7 +1298,7 @@ pub struct Battle {
     resonant_boon_regen_fraction: f64,
     resonant_boon_self_cost: f64,
     resonant_ward_self_cost: f64,
-    resonant_ward_barrier_fraction: f64,
+    resonant_ward_plates: i32,
     shifter_backstab_mult: f64,
     shifter_backstab_pierce: f64,
     shifter_flicker_evasion: f64,
@@ -1327,16 +1329,16 @@ pub struct Battle {
     staggered_damage_mult: f64,
     behind_damage_mult: f64,
     condition_at: (f64, f64),
-    phoenix_guard_root_barrier_fraction: f64,
+    phoenix_guard_root_plates: i32,
     phoenix_guard_shock_mult: f64,
     phoenix_guard_toll_mult: f64,
     phoenix_guard_undead_mult: f64,
-    phoenix_guard_vigil_barrier_fraction: f64,
+    phoenix_guard_vigil_plates: i32,
     phoenix_guard_eradication_mult: f64,
     phoenix_guard_eradication_missing_bonus: f64,
     phoenix_guard_hallowed_mult: f64,
     phoenix_guard_ascendant_mult: f64,
-    phoenix_guard_ascendant_barrier_fraction: f64,
+    phoenix_guard_ascendant_plates: i32,
     explorer_trailblaze_mult: f64,
     explorer_mark_damage_mult: f64,
     explorer_mark_ticks: u64,
@@ -1348,7 +1350,7 @@ pub struct Battle {
     explorer_misdirection_ticks: u64,
     unbeatable_patience_ms: u64,
     unbeatable_doubles_ms: u64,
-    explorer_stable_ground_fraction: f64,
+    explorer_stable_ground_plates: i32,
     explorer_safe_passage_evasion: f64,
     explorer_haste_mult: f64,
     explorer_haste_ticks: u64,
@@ -1445,7 +1447,7 @@ struct AllyBoon {
     /// Regen granted, as a fraction of the RECIPIENT's max HP per turn.
     regen: f64,
     /// Fraction of the target's max HP granted as Barrier.
-    barrier: f64,
+    barrier: i32,
     /// Fraction of the healing paid out of the caster's own HP.
     self_cost: f64,
     /// Whether it lands on the whole party.
@@ -1479,7 +1481,7 @@ impl ResonantDeep {
             mend_all: AllyBoon {
                 heal: b.resonant_mend_all_fraction,
                 regen: 0.0,
-                barrier: 0.0,
+                barrier: 0,
                 self_cost: b.resonant_mend_all_self_cost,
                 revive: 0.0,
                 cure: None,
@@ -1488,7 +1490,7 @@ impl ResonantDeep {
             sanctuary: AllyBoon {
                 heal: 0.0,
                 regen: b.resonant_sanctuary_regen_fraction,
-                barrier: 0.0,
+                barrier: 0,
                 self_cost: 0.0,
                 revive: 0.0,
                 cure: Some(meld_proto::statuses::Family::Mind),
@@ -1497,7 +1499,7 @@ impl ResonantDeep {
             revitalize: AllyBoon {
                 heal: b.resonant_revitalize_fraction,
                 regen: 0.0,
-                barrier: 0.0,
+                barrier: 0,
                 self_cost: b.resonant_revitalize_self_cost,
                 revive: b.resonant_revitalize_revive_fraction,
                 cure: None,
@@ -1506,7 +1508,7 @@ impl ResonantDeep {
             lifewell: AllyBoon {
                 heal: b.resonant_lifewell_fraction,
                 regen: b.resonant_lifewell_regen_fraction,
-                barrier: 0.0,
+                barrier: 0,
                 self_cost: b.resonant_lifewell_self_cost,
                 revive: 0.0,
                 cure: None,
@@ -1515,7 +1517,7 @@ impl ResonantDeep {
             bloodbond: AllyBoon {
                 heal: b.resonant_bloodbond_fraction,
                 regen: b.resonant_bloodbond_regen_fraction,
-                barrier: b.resonant_bloodbond_barrier_fraction,
+                barrier: b.resonant_bloodbond_plates,
                 self_cost: b.resonant_bloodbond_self_cost,
                 revive: 0.0,
                 cure: None,
@@ -1524,7 +1526,7 @@ impl ResonantDeep {
             martyr: AllyBoon {
                 heal: b.resonant_martyr_fraction,
                 regen: 0.0,
-                barrier: 0.0,
+                barrier: 0,
                 self_cost: b.resonant_martyr_self_cost,
                 revive: 0.0,
                 cure: None,
@@ -1533,7 +1535,7 @@ impl ResonantDeep {
             bloom: AllyBoon {
                 heal: b.resonant_bloom_fraction,
                 regen: 0.0,
-                barrier: b.resonant_bloom_barrier_fraction,
+                barrier: b.resonant_bloom_plates,
                 self_cost: b.resonant_bloom_self_cost,
                 revive: 0.0,
                 cure: None,
@@ -1603,6 +1605,7 @@ impl Battle {
             last_damage_type: None,
             stopped: Vec::new(),
             plates_hit: Vec::new(),
+            warded: Vec::new(),
             battle_id,
             encounter_class,
             pending_events: Vec::new(),
@@ -1634,15 +1637,15 @@ impl Battle {
             iron_hull_sea_legs_evasion: balance.battle.iron_hull_sea_legs_evasion,
             iron_hull_swell_mult: balance.battle.iron_hull_swell_mult,
             iron_hull_swell_drain: balance.battle.iron_hull_swell_drain,
-            iron_hull_rooting_barrier_fraction: balance.battle.iron_hull_rooting_barrier_fraction,
+            iron_hull_rooting_plates: balance.battle.iron_hull_rooting_plates,
             iron_hull_shock_mult: balance.battle.iron_hull_shock_mult,
-            iron_hull_resonance_barrier_fraction: balance
+            iron_hull_resonance_plates: balance
                 .battle
-                .iron_hull_resonance_barrier_fraction,
+                .iron_hull_resonance_plates,
             iron_hull_wake_mult: balance.battle.iron_hull_wake_mult,
             iron_hull_wake_drain: balance.battle.iron_hull_wake_drain,
             iron_hull_toll_mult: balance.battle.iron_hull_toll_mult,
-            iron_hull_toll_barrier_fraction: balance.battle.iron_hull_toll_barrier_fraction,
+            iron_hull_toll_plates: balance.battle.iron_hull_toll_plates,
             rift_knight_blink_mult: balance.battle.rift_knight_blink_mult,
             rift_knight_recall_atk_fraction: balance.battle.rift_knight_recall_atk_fraction,
             rift_knight_dive_mult: balance.battle.rift_knight_dive_mult,
@@ -1652,7 +1655,7 @@ impl Battle {
             rift_knight_payload_mult: balance.battle.rift_knight_payload_mult,
             rift_knight_breach_mult: balance.battle.rift_knight_breach_mult,
             rift_knight_breach_splash_mult: balance.battle.rift_knight_breach_splash_mult,
-            rift_knight_gate_barrier_fraction: balance.battle.rift_knight_gate_barrier_fraction,
+            rift_knight_gate_plates: balance.battle.rift_knight_gate_plates,
             rift_knight_cataclysm_mult: balance.battle.rift_knight_cataclysm_mult,
             rift_knight_cataclysm_drain: balance.battle.rift_knight_cataclysm_drain,
             gang_target: None,
@@ -1662,7 +1665,7 @@ impl Battle {
             pack_guard_cap: balance.encounters.pack_guard_cap,
             pack_rout_atk_mult: balance.encounters.pack_rout_atk_mult,
             pack_rout_flees: balance.encounters.pack_rout_flees,
-            consumable_barrier: balance.consumable.barrier_amount,
+            consumable_barrier: balance.consumable.barrier_plates,
             consumable_regen: balance.consumable.regen_amount,
             consumable_evasion_pct: balance.consumable.evasion_pct,
             consumable_adrenaline: balance.consumable.adrenaline_amount,
@@ -1681,15 +1684,15 @@ impl Battle {
             crit_mult: balance.battle.crit_mult,
             psyker_gravity_tick_mult: balance.battle.psyker_gravity_tick_mult,
             psyker_spike_tick_mult: balance.battle.psyker_spike_tick_mult,
-            psyker_aegis_tick_fraction: balance.battle.psyker_aegis_tick_fraction,
+            psyker_aegis_plates: balance.battle.psyker_aegis_plates,
             psyker_anchor_gauge_drain: balance.battle.psyker_anchor_gauge_drain,
-            barrier_decay_fraction: balance.battle.barrier_decay_fraction,
+            plate_lasts_turns: balance.battle.plate_lasts_turns,
             regen_decay_fraction: balance.battle.regen_decay_fraction,
             max_effect_stacks: balance.battle.max_effect_stacks,
             psyker_vortex_tick_mult: balance.battle.psyker_vortex_tick_mult,
             psyker_anchor_slow_mult: balance.battle.psyker_anchor_slow_mult,
             psyker_aspect_ticks: balance.battle.psyker_aspect_ticks,
-            psyker_shield_party_fraction: balance.battle.psyker_shield_party_fraction,
+            psyker_shield_plates: balance.battle.psyker_shield_plates,
             psyker_accel_gauge: balance.battle.psyker_accel_gauge,
             psyker_blackout_ticks: balance.battle.psyker_blackout_ticks,
             psyker_blackout_miss: balance.battle.psyker_blackout_miss,
@@ -1712,7 +1715,7 @@ impl Battle {
             resonant_boon_regen_fraction: balance.battle.resonant_boon_regen_fraction,
             resonant_boon_self_cost: balance.battle.resonant_boon_self_cost,
             resonant_ward_self_cost: balance.battle.resonant_ward_self_cost,
-            resonant_ward_barrier_fraction: balance.battle.resonant_ward_barrier_fraction,
+            resonant_ward_plates: balance.battle.resonant_ward_plates,
             shifter_backstab_mult: balance.battle.shifter_backstab_mult,
             shifter_backstab_pierce: balance.battle.shifter_backstab_pierce,
             shifter_flicker_evasion: balance.battle.shifter_flicker_evasion,
@@ -1737,7 +1740,7 @@ impl Battle {
             hunter_apex_mult: balance.battle.hunter_apex_mult,
             phoenix_guard_swell_mult: balance.battle.phoenix_guard_swell_mult,
             phoenix_guard_swell_drain: balance.battle.phoenix_guard_swell_drain,
-            phoenix_guard_root_barrier_fraction: balance.battle.phoenix_guard_root_barrier_fraction,
+            phoenix_guard_root_plates: balance.battle.phoenix_guard_root_plates,
             phoenix_guard_shock_mult: balance.battle.phoenix_guard_shock_mult,
             phoenix_guard_toll_mult: balance.battle.phoenix_guard_toll_mult,
             phoenix_guard_undead_mult: balance.battle.phoenix_guard_undead_mult,
@@ -1745,18 +1748,18 @@ impl Battle {
             staggered_damage_mult: balance.battle.staggered_damage_mult,
             behind_damage_mult: balance.battle.behind_damage_mult,
             condition_at: (balance.battle.injured_hp_fraction, balance.battle.extremis_hp_fraction),
-            phoenix_guard_vigil_barrier_fraction: balance
+            phoenix_guard_vigil_plates: balance
                 .battle
-                .phoenix_guard_vigil_barrier_fraction,
+                .phoenix_guard_vigil_plates,
             phoenix_guard_eradication_mult: balance.battle.phoenix_guard_eradication_mult,
             phoenix_guard_eradication_missing_bonus: balance
                 .battle
                 .phoenix_guard_eradication_missing_bonus,
             phoenix_guard_hallowed_mult: balance.battle.phoenix_guard_hallowed_mult,
             phoenix_guard_ascendant_mult: balance.battle.phoenix_guard_ascendant_mult,
-            phoenix_guard_ascendant_barrier_fraction: balance
+            phoenix_guard_ascendant_plates: balance
                 .battle
-                .phoenix_guard_ascendant_barrier_fraction,
+                .phoenix_guard_ascendant_plates,
             smith: balance.smithwright.clone(),
             keeper: balance.keeper.clone(),
             explorer_trailblaze_mult: balance.battle.explorer_trailblaze_mult,
@@ -1770,7 +1773,7 @@ impl Battle {
             explorer_misdirection_ticks: balance.battle.explorer_misdirection_ticks,
             unbeatable_patience_ms: balance.battle.unbeatable_patience_ms,
             unbeatable_doubles_ms: balance.battle.unbeatable_doubles_ms,
-            explorer_stable_ground_fraction: balance.battle.explorer_stable_ground_fraction,
+            explorer_stable_ground_plates: balance.battle.explorer_stable_ground_plates,
             explorer_safe_passage_evasion: balance.battle.explorer_safe_passage_evasion,
             explorer_haste_mult: balance.battle.explorer_haste_mult,
             explorer_haste_ticks: balance.battle.explorer_haste_ticks,
@@ -3203,10 +3206,7 @@ impl Battle {
             }
             "stable_ground" => {
                 for a in living_allies(self) {
-                    let raw = ((self.fighters[a].max_hp as f64)
-                        * self.explorer_stable_ground_fraction)
-                        .round() as i32;
-                    effects.extend(self.grant_barrier(a, raw));
+                    effects.extend(self.grant_barrier(a, self.explorer_stable_ground_plates));
                 }
             }
             "safe_passage" => {
@@ -3343,17 +3343,11 @@ impl Battle {
         let mut effects = Vec::new();
         match skill {
             "quench" => {
-                let raw = ((self.fighters[actor_i].max_hp as f64)
-                    * self.smith.quench_barrier_fraction)
-                    .round() as i32;
-                effects.extend(self.grant_barrier(actor_i, raw));
+                effects.extend(self.grant_barrier(actor_i, self.smith.quench_plates));
             }
             "bulwark" => {
                 for a in living_allies(self) {
-                    let raw = ((self.fighters[a].max_hp as f64)
-                        * self.smith.bulwark_barrier_fraction)
-                        .round() as i32;
-                    effects.extend(self.grant_barrier(a, raw));
+                    effects.extend(self.grant_barrier(a, self.smith.bulwark_plates));
                 }
             }
             "tempering_blow" => {
@@ -3370,10 +3364,7 @@ impl Battle {
                         * self.smith.forge_heal_fraction)
                         .round() as i32;
                     effects.extend(self.apply_heal(a, heal));
-                    let raw = ((self.fighters[a].max_hp as f64)
-                        * self.smith.forge_barrier_fraction)
-                        .round() as i32;
-                    effects.extend(self.grant_barrier(a, raw));
+                    effects.extend(self.grant_barrier(a, self.smith.forge_plates));
                 }
             }
             "anvil_chorus" | "great_work" => {
@@ -3389,10 +3380,7 @@ impl Battle {
                             * self.smith.great_work_heal_fraction)
                             .round() as i32;
                         effects.extend(self.apply_heal(a, heal));
-                        let raw = ((self.fighters[a].max_hp as f64)
-                            * self.smith.great_work_barrier_fraction)
-                            .round() as i32;
-                        effects.extend(self.grant_barrier(a, raw));
+                        effects.extend(self.grant_barrier(a, self.smith.great_work_plates));
                     }
                     let fx = self.grant_atk(a, share);
                     effects.extend(fx);
@@ -3490,8 +3478,7 @@ impl Battle {
                 let t = self
                     .ally_target(target_id)
                     .unwrap_or_else(|| self.most_wounded_ally(actor_i));
-                let raw = self.scaled_to(t, self.keeper.draught_barrier_fraction);
-                effects.extend(self.grant_barrier(t, raw));
+                effects.extend(self.grant_barrier(t, self.keeper.draught_plates));
                 let fx = self.grant_regen(t, self.keeper.draught_regen_fraction);
                 effects.extend(fx);
             }
@@ -3513,8 +3500,7 @@ impl Battle {
                 for a in living_allies(self) {
                     let heal = self.scaled_to(a, self.keeper.gift_heal_fraction);
                     effects.extend(self.apply_heal(a, heal));
-                    let raw = self.scaled_to(a, self.keeper.gift_barrier_fraction);
-                    effects.extend(self.grant_barrier(a, raw));
+                    effects.extend(self.grant_barrier(a, self.keeper.gift_plates));
                     if a != actor_i {
                         self.fighters[a].gauge =
                             (self.fighters[a].gauge + self.keeper.gift_gauge).min(1.0);
@@ -3525,8 +3511,7 @@ impl Battle {
                 for a in living_allies(self) {
                     let heal = self.scaled_to(a, self.keeper.world_tree_heal_fraction);
                     effects.extend(self.apply_heal(a, heal));
-                    let raw = self.scaled_to(a, self.keeper.world_tree_barrier_fraction);
-                    effects.extend(self.grant_barrier(a, raw));
+                    effects.extend(self.grant_barrier(a, self.keeper.world_tree_plates));
                     let fx = self.grant_regen(a, self.keeper.world_tree_regen_fraction);
                     effects.extend(fx);
                 }
@@ -3644,10 +3629,7 @@ impl Battle {
         // bones. Root over reach: the Barrier is above the Guard's self-cast because this
         // order is giving up its mobility for it.
         if skill == "structural_rooting" {
-            let raw = ((self.fighters[actor_i].max_hp as f64)
-                * self.iron_hull_rooting_barrier_fraction)
-                .round() as i32;
-            let effects = self.grant_barrier(actor_i, raw);
+            let effects = self.grant_barrier(actor_i, self.iron_hull_rooting_plates);
             self.fighters[actor_i].defending = false;
             self.reset_gauge(actor_i);
             return Ok(self.resolution(actor_i, BattleActionKind::Skill, action_id, effects));
@@ -3659,10 +3641,7 @@ impl Battle {
             let allies = self.living_allies();
             let mut effects = Vec::new();
             for a in allies {
-                let raw = ((self.fighters[a].max_hp as f64)
-                    * self.iron_hull_resonance_barrier_fraction)
-                    .round() as i32;
-                effects.extend(self.grant_barrier(a, raw));
+                effects.extend(self.grant_barrier(a, self.iron_hull_resonance_plates));
             }
             self.fighters[actor_i].defending = false;
             self.reset_gauge(actor_i);
@@ -3695,10 +3674,7 @@ impl Battle {
             }
             if toll {
                 for a in self.living_allies() {
-                    let raw = ((self.fighters[a].max_hp as f64)
-                        * self.iron_hull_toll_barrier_fraction)
-                        .round() as i32;
-                    effects.extend(self.grant_barrier(a, raw));
+                    effects.extend(self.grant_barrier(a, self.iron_hull_toll_plates));
                 }
             }
             self.fighters[actor_i].defending = false;
@@ -3780,10 +3756,7 @@ impl Battle {
             let allies = self.living_allies();
             let mut effects = Vec::new();
             for a in allies {
-                let raw = ((self.fighters[a].max_hp as f64)
-                    * self.rift_knight_gate_barrier_fraction)
-                    .round() as i32;
-                effects.extend(self.grant_barrier(a, raw));
+                effects.extend(self.grant_barrier(a, self.rift_knight_gate_plates));
             }
             self.fighters[actor_i].defending = false;
             self.reset_gauge(actor_i);
@@ -3901,7 +3874,7 @@ impl Battle {
 
     /// Resolve a Phoenix Guard skill:
     ///
-    /// - `rite_of_rest`   — self-cast: grant Barrier = `max_hp * root_barrier_fraction`.
+    /// - `rite_of_rest`   — self-cast: grant Barrier = `max_hp * root_plates`.
     /// - `silvered_strike` — a heavy blow that also drains the target's ATB gauge.
     /// - `holy_censure`   — a heavier blow that fully resets the target's gauge.
     /// - `purging_light`  — hits EVERY living enemy.
@@ -3916,10 +3889,7 @@ impl Battle {
     ) -> Result<Resolution, Reject> {
         // Rite of Rest is a self-cast stance — no target needed.
         if skill == "rite_of_rest" {
-            let raw = ((self.fighters[actor_i].max_hp as f64)
-                * self.phoenix_guard_root_barrier_fraction)
-                .round() as i32;
-            let effects = self.grant_barrier(actor_i, raw);
+            let effects = self.grant_barrier(actor_i, self.phoenix_guard_root_plates);
             self.fighters[actor_i].defending = false;
             self.reset_gauge(actor_i);
             return Ok(self.resolution(actor_i, BattleActionKind::Skill, action_id, effects));
@@ -3936,10 +3906,7 @@ impl Battle {
                 .collect();
             let mut effects = Vec::new();
             for a in allies {
-                let raw = ((self.fighters[a].max_hp as f64)
-                    * self.phoenix_guard_vigil_barrier_fraction)
-                    .round() as i32;
-                effects.extend(self.grant_barrier(a, raw));
+                effects.extend(self.grant_barrier(a, self.phoenix_guard_vigil_plates));
             }
             self.fighters[actor_i].defending = false;
             self.reset_gauge(actor_i);
@@ -4011,10 +3978,7 @@ impl Battle {
                     .map(|(i, _)| i)
                     .collect();
                 for a in allies {
-                    let raw = ((self.fighters[a].max_hp as f64)
-                        * self.phoenix_guard_ascendant_barrier_fraction)
-                        .round() as i32;
-                    effects.extend(self.grant_barrier(a, raw));
+                    effects.extend(self.grant_barrier(a, self.phoenix_guard_ascendant_plates));
                 }
             }
             self.fighters[actor_i].defending = false;
@@ -4590,15 +4554,8 @@ impl Battle {
                     })
                     .map(|(i, _)| i)
                     .collect();
-                let mut fx = Vec::new();
-                for a in allies {
-                    let raw = (self.fighters[a].max_hp as f64
-                        * self.psyker_shield_party_fraction
-                        * stacks as f64)
-                        .round() as i32;
-                    fx.extend(self.grant_barrier(a, raw));
-                }
-                fx
+                let barest = allies.into_iter().min_by_key(|&a| (self.fighters[a].barrier, self.fighters[a].hp));
+                barest.map_or_else(Vec::new, |a| self.grant_barrier(a, self.psyker_shield_plates))
             }
             // Acceleration runs time FAST for an ally — the mirror of the drain its parent
             // puts on an enemy, and the only Focus in the kit that helps someone.
@@ -4676,12 +4633,8 @@ impl Battle {
                 self.tick_offense(psyker_i, kind, self.psyker_spike_tick_mult, stacks, target_id)
             }
             "kinetic_aegis" => {
-                // The ward projects Barrier (temp HP), not a heal.
-                let raw = (self.fighters[psyker_i].max_hp as f64
-                    * self.psyker_aegis_tick_fraction
-                    * stacks as f64)
-                    .round() as i32;
-                self.grant_barrier(psyker_i, raw)
+                let short = self.psyker_aegis_plates * stacks as i32 - self.fighters[psyker_i].barrier;
+                self.grant_barrier(psyker_i, short.min(1))
             }
             // Dominate Mind is Temporal Anchor's senior: it does not slow the foe's
             // gauge, it takes the turn outright — and then `GAUGE_GUARD_STATUS` holds it off
@@ -4890,9 +4843,8 @@ impl Battle {
                 let cured = self.cure(t, family);
                 effects.extend(cured);
             }
-            if boon.barrier > 0.0 {
-                let raw = ((self.fighters[t].max_hp as f64) * boon.barrier).round() as i32;
-                effects.extend(self.grant_barrier(t, raw));
+            if boon.barrier > 0 {
+                effects.extend(self.grant_barrier(t, boon.barrier));
             }
         }
         let cost = ((healed_total as f64) * boon.self_cost).round() as i32;
@@ -4961,7 +4913,6 @@ impl Battle {
         let cap = self.max_effect_stacks;
         let held = match which {
             Stack::Regen => &mut self.fighters[i].regen_stacks,
-            Stack::Barrier => &mut self.fighters[i].barrier_stacks,
             Stack::Evasion => &mut self.fighters[i].evasion_stacks,
             Stack::Atk => &mut self.fighters[i].atk_stacks,
         };
@@ -5038,11 +4989,17 @@ impl Battle {
         }]
     }
 
+    /// Metal plates (DG-172): each stops one whole blow and breaks.
     fn grant_barrier(&mut self, i: usize, amount: i32) -> Vec<ResolvedEffect> {
-        if amount <= 0 || !self.take_stack(i, Stack::Barrier) {
+        let f = &mut self.fighters[i];
+        let amount = amount.min(i32::from(self.max_effect_stacks) - f.barrier);
+        if amount <= 0 {
             return Vec::new();
         }
-        self.fighters[i].barrier += amount;
+        if f.barrier == 0 {
+            f.plate_turns = 0;
+        }
+        f.barrier += amount;
         vec![ResolvedEffect { modifier_flag: None,
             target_id: self.fighters[i].combatant_id.clone(),
             kind: EffectKind::StatusApplied,
@@ -5151,10 +5108,7 @@ impl Battle {
             }
             _ => {
                 // ward
-                let amount = ((self.fighters[caster_i].max_hp as f64)
-                    * self.resonant_ward_barrier_fraction)
-                    .round() as i32;
-                let fx = self.grant_barrier(target_i, amount);
+                let fx = self.grant_barrier(target_i, self.resonant_ward_plates);
                 self.paid_for(caster_i, self.resonant_ward_self_cost, fx)
             }
         }
@@ -5235,15 +5189,12 @@ impl Battle {
                 effects.extend(fx);
             }
         }
-        // Barrier sheds a SHARE of the pool each turn, floored at 1 so it always drains.
-        // A flat decay meant a level-100 hero's Barrier outlasted the fight it was cast in.
         if self.fighters[i].barrier > 0 {
-            let shed = ((self.fighters[i].barrier as f64) * self.barrier_decay_fraction)
-                .round()
-                .max(1.0) as i32;
-            self.fighters[i].barrier = (self.fighters[i].barrier - shed).max(0);
-            if self.fighters[i].barrier == 0 {
-                self.fighters[i].barrier_stacks = 0;
+            let f = &mut self.fighters[i];
+            f.plate_turns += 1;
+            if f.plate_turns >= self.plate_lasts_turns {
+                f.plate_turns = 0;
+                f.barrier -= 1;
             }
         }
         // Evasion (Shifter Flicker) fades a fixed amount each of the holder's turns.
@@ -5416,7 +5367,7 @@ impl Battle {
                 self.apply_heal(target_i, raw)
             }
             E::Barrier => {
-                let amount = ((self.consumable_barrier as f64) * dose).round() as i32;
+                let amount = ((self.consumable_barrier as f64) * dose).round().max(1.0) as i32;
                 self.grant_barrier(target_i, amount)
             }
             E::Cleanse => self.cure(target_i, meld_proto::statuses::Family::Mind),
@@ -5931,7 +5882,7 @@ impl Battle {
                     // `coefficient` is the gauge fraction added (+) or drained (−).
                     let delta = eff.coefficient.unwrap_or(0.0);
                     for t in targets {
-                        if !self.fighters[t].alive {
+                        if !self.fighters[t].alive || self.warded.contains(&t) {
                             continue;
                         }
                         let f = &mut self.fighters[t];
@@ -5958,7 +5909,7 @@ impl Battle {
                     }
                     let until = self.tick_count + dur;
                     for t in targets {
-                        if !self.fighters[t].alive {
+                        if !self.fighters[t].alive || self.warded.contains(&t) {
                             continue;
                         }
                         let f = &mut self.fighters[t];
@@ -5985,7 +5936,7 @@ impl Battle {
                         continue;
                     };
                     for t in targets {
-                        if !self.fighters[t].alive {
+                        if !self.fighters[t].alive || self.warded.contains(&t) {
                             continue;
                         }
                         // Only players carry stealable goods; the server applies
@@ -6265,6 +6216,7 @@ impl Battle {
         self.answer_the_blow(&mut res);
         res.effects.extend(self.undo_all());
         self.plates_hit.clear();
+        self.warded.clear();
         for t in std::mem::take(&mut self.stopped) {
             let stopped = self.mark(t, INTERRUPTED_STATUS);
             res.effects.push(stopped);
@@ -7049,6 +7001,9 @@ impl Battle {
             _ => {
                 let dmg = (((raw as f64) * mult).floor() as i32).max(self.min_damage);
                 let mut fx = self.apply_damage_reaching(target_i, dmg, ty.is_physical());
+                if self.fighters[target_i].barrier > 0 && self.active_actor.is_some_and(|by| by != target_i) {
+                    fx.push(self.mark(target_i, meld_proto::statuses::THROUGH));
+                }
                 self.hurt(target_i, ty);
                 for e in &mut fx {
                     if matches!(e.kind, EffectKind::Damage) {
@@ -7665,10 +7620,7 @@ impl Battle {
             dmg
         };
         let t = &mut self.fighters[target_i];
-        // Barrier (temp HP) soaks damage before HP does.
-        let absorbed = t.barrier.min(dmg.max(0));
-        t.barrier -= absorbed;
-        let hp_loss = (dmg - absorbed).max(0);
+        let hp_loss = dmg.max(0);
         // The points the FLAWLESS bonus asks about, counted where they are lost — see
         // `Fighter::damage_taken`. Every hit in the game passes through here, so this is
         // the only place that has to count.
@@ -7679,7 +7631,6 @@ impl Battle {
         if t.alive && !begins {
             t.spend(hp_loss);
         }
-        // Report the HP actually lost (barrier absorption shows via the barrier bar).
         let mut effects = vec![ResolvedEffect { modifier_flag: None,
             target_id: t.combatant_id.clone(),
             kind: EffectKind::Damage,
@@ -10994,7 +10945,6 @@ mod tests {
     #[test]
     fn kinetic_aegis_grants_barrier_each_turn() {
         let b = balance();
-        // aegis tick = round(40 * 0.1 * 1) = 4 Barrier (temp HP), not a heal.
         let mut battle = Battle::new(
             "b1".into(),
             EncounterClass::Standard,
@@ -11022,32 +10972,46 @@ mod tests {
                 .and_then(|x| x.amount),
             _ => None,
         });
-        assert_eq!(barrier, Some(4), "kinetic aegis grants Barrier on cast");
-        assert!(foci_of(&battle, "p").iter().any(|s| s == "barrier:4"));
+        assert_eq!(barrier, Some(1), "kinetic aegis puts a plate up on cast");
+        assert!(foci_of(&battle, "p").iter().any(|s| s == "barrier:1"));
+    }
+
+    /// DG-172: one plate, one blow, whatever its size, and nothing that rode on it.
+    #[test]
+    fn a_plate_stops_one_whole_blow_and_breaks() {
+        let mut battle = Battle::new("b1".into(), EncounterClass::Standard, vec![player("a", 110)], vec![monster("m", 1000, 1)], &balance(), 7);
+        let hp = battle.fighters[0].hp;
+        battle.fighters[0].barrier = 2;
+        battle.active_actor = Some(1);
+        let said = battle.apply_typed_damage(0, 5_000, DamageType::Slash);
+        assert_eq!(said[0].status.as_deref(), Some(meld_proto::statuses::BLOCKED));
+        assert!(battle.apply_typed_damage(0, 5_000, DamageType::Fire).is_empty(), "the rest of the same blow");
+        assert_eq!((battle.fighters[0].hp, battle.fighters[0].barrier), (hp, 1));
+
+        battle.warded.clear();
+        let said = battle.apply_typed_damage(0, 5, DamageType::Mind);
+        assert!(said.iter().any(|e| e.status.as_deref() == Some(meld_proto::statuses::THROUGH)));
+        assert!(battle.fighters[0].hp < hp && battle.fighters[0].barrier == 1, "a thought goes past iron");
+
+        battle.active_actor = Some(0);
+        let before = battle.fighters[0].hp;
+        battle.apply_typed_damage(0, 3, DamageType::Poison);
+        assert!(battle.fighters[0].hp < before && battle.fighters[0].barrier == 1, "poison is already behind it");
     }
 
     #[test]
-    fn barrier_absorbs_damage_before_hp() {
+    fn a_plate_falls_off_every_few_turns() {
         let b = balance();
-        // Player with 10 Barrier takes an 11-dmg monster hit: Barrier eats 10,
-        // only 1 comes off HP (40 → 39).
-        let mut p = player("a", 110);
-        p.barrier = 10;
-        let mut battle = Battle::new(
-            "b1".into(),
-            EncounterClass::Standard,
-            vec![p],
-            vec![monster("m", 1000, 200)], // acts ~tick 22, before the player's tick-40 turn
-            &b,
-            7,
-        );
-            battle.skip_opening();
-        tick_times(&mut battle, 30);
-        assert_eq!(player_hp(&battle, "a"), 39, "barrier soaks 10 of the 11 hit");
-        assert!(
-            !foci_of(&battle, "a").iter().any(|s| s.starts_with("barrier:")),
-            "barrier fully spent"
-        );
+        let mut battle = Battle::new("b1".into(), EncounterClass::Standard, vec![player("a", 110)], vec![monster("m", 1000, 1)], &b, 7);
+        battle.grant_barrier(0, 2);
+        let left: Vec<i32> = (0..2 * b.battle.plate_lasts_turns)
+            .map(|_| {
+                battle.start_of_turn(0);
+                battle.fighters[0].barrier
+            })
+            .collect();
+        assert_eq!((left[left.len() / 2 - 1], left[left.len() - 1]), (1, 0), "{left:?}");
+        assert_eq!(left[left.len() / 2 - 2], 2, "{left:?}");
     }
 
     #[test]
@@ -12118,7 +12082,6 @@ mod tests {
         assert!((gauge_of(&battle, "m") - 0.2).abs() < 1e-9, "Swell Strike drains the gauge");
     }
 
-    /// Phoenix Guard Root grants the monk Barrier equal to a fraction of its max HP.
     #[test]
     fn the_rite_of_rest_grants_barrier() {
         let b = balance();
@@ -12136,10 +12099,9 @@ mod tests {
         battle
             .submit("k", "a1".into(), BattleActionKind::Skill, None, Some("rite_of_rest".into()), None)
             .unwrap();
-        // phoenix_guard_root_barrier_fraction = 0.25 → 40 × 0.25 = 10.
         assert!(
-            statuses_of(&battle, "k").iter().any(|x| x == "barrier:10"),
-            "Root grants Barrier: {:?}",
+            statuses_of(&battle, "k").iter().any(|x| *x == format!("barrier:{}", b.battle.phoenix_guard_root_plates)),
+            "Root grants plates: {:?}",
             statuses_of(&battle, "k")
         );
     }
@@ -13840,7 +13802,7 @@ mod tests {
         // The others grant STATES, and leave HP alone — that is the point: a potion
         // you drink before the blow, not after.
         let tonic = drink("bulwark_tonic");
-        assert_eq!(tonic.barrier, b.consumable.barrier_amount);
+        assert_eq!(tonic.barrier, b.consumable.barrier_plates);
         assert_eq!(tonic.hp, 20, "a tonic is not a heal");
         assert_eq!(drink("mending_draught").regen, b.consumable.regen_amount);
         let dust = drink("ghostdust");
@@ -15531,9 +15493,8 @@ mod deep_ladder_tests {
             b.grant_barrier(0, 10);
             b.grant_evasion(0, 0.05);
         }
-        assert_eq!(b.fighters[0].barrier_stacks, cap, "barrier ignored the ceiling");
+        assert_eq!(b.fighters[0].barrier, cap as i32, "plates ignored the ceiling");
         assert_eq!(b.fighters[0].evasion_stacks, cap, "evasion ignored the ceiling");
-        assert_eq!(b.fighters[0].barrier, 10 * cap as i32);
     }
 
     /// The client does not ask the player to aim a party buff or an all-enemy sweep, so

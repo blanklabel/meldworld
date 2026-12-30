@@ -94,7 +94,7 @@ pub(crate) fn mock_battle_setup(
         ("trailblaze", "1.15× damage · marked: every ally deals 120% to it for 6s"),
         ("field_dressing", "heals 14% of the target's max HP"),
         ("misdirection", "1.1× damage · 50% of its turn · distracted for 6s"),
-        ("stable_ground", "Barrier for 12% of each ally's max HP (decays 2 per turn)"),
+        ("stable_ground", "1 metal plate on every ally"),
     ] {
         roster.ability_effects.insert(key.to_string(), effect.to_string());
     }
@@ -269,9 +269,9 @@ pub(crate) fn mock_battle_setup(
     // Predator's Eye at its top tier, so the enemy ATB gauge under each foe's HP bar
     // (the one thing that tells you whose turn is coming) is in the frame.
     perks.0.hunter_intel = 3;
-    add(&mut battle, "h1", &["barrier:8", "regen:3"]);
+    add(&mut battle, "h1", &["barrier:2", "regen:3"]);
     // …and a deep one on a creature, so the lining is wide enough to READ in a capture.
-    add(&mut battle, "grendel", &["barrier:22"]);
+    add(&mut battle, "h3", &["barrier:3"]);
 
     add(&mut battle, "h3", &["evasion:20", "hunted"]);
     if std::env::var("MELD_BATTLE").is_ok_and(|v| v == "ailing") {
@@ -1157,8 +1157,8 @@ pub(crate) fn mock_overlay_setup(
         for (key, effect) in [
             ("field_dressing", "heals 14% of the target's max HP"),
             ("gravity", "every Psyker turn while held: the crushed target's gauge fills at 50% speed while both are held"),
-            ("kinetic_aegis", "every Psyker turn while held: Barrier for 10% of your max HP"),
-            ("shield", "every Psyker turn while held: Barrier for 6% of EVERY ally's max HP each turn"),
+            ("kinetic_aegis", "every Psyker turn while held: puts back a broken plate, up to 1 a stack"),
+            ("shield", "every Psyker turn while held: 1 metal plate on whichever hero has the fewest"),
             ("mind_spike", "every Psyker turn while held: 0.9× damage, ignoring armour"),
             ("resonant_wake", "0.95× damage to EVERY enemy · 20% of its turn each · sound, so a back rank is no protection"),
             ("mug", "1.35× damage · 60% of its turn · 6 chits per tier"),
@@ -1313,7 +1313,7 @@ pub(crate) fn mock_states(
     match *step % 3 {
         // Raised, then broken, then a catch-up — the three edges in the order a fight
         // actually produces them.
-        0 => c.statuses.push("barrier:24".into()),
+        0 => c.statuses.push("barrier:3".into()),
         1 => {}
         _ => c.statuses.push("surged".into()),
     }
