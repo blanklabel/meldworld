@@ -611,6 +611,8 @@ impl WorldActor {
     fn vault_rows(&self, pid: &str, stored: &[(String, i32)], gear: &[meld_db::GearRow]) -> Vec<(wr::ShopRow, Move)> {
         let b = &self.balance;
         let Some(run) = self.run.runs.iter().find(|r| r.player_id == pid) else { return Vec::new() };
+        // A new player has nothing in the Vault to take out.
+        let (stored, gear) = if self.replays.contains(pid) { (&[][..], &[][..]) } else { (stored, gear) };
         let pieces = run.looted_gear.iter().filter(|g| g.equipped_hero_slot.is_none()).map(|g| {
             let mut r = row(format!("put:{}", g.gear_id), "Put in", gear_fee(b, g));
             if g.insurance == meld_proto::enums::Insurance::Ephemeral {
@@ -688,7 +690,8 @@ impl GameState {
             let with = self.world_of(pid)?.carried.get(pid)?;
             Some((Uuid::parse_str(pid).ok()?, with.clone()))
         });
-        self.carried.publish(with.collect());
+        let anew = self.sessions.iter().filter(|(_, s)| s.replaying.is_some());
+        self.carried.publish(with.collect(), anew.filter_map(|(pid, _)| Uuid::parse_str(pid).ok()).collect());
     }
 
     pub(super) async fn serve_vaults(&mut self) -> Vec<Outgoing> {

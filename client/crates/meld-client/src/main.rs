@@ -53,7 +53,8 @@ mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite
 mod battle_radial; // the five root verbs, arced around the hero being asked
 mod battle_rings; // each combatant's health, painted on the ground at its feet
 mod conditions; // DC-2: the slider of delve conditions, at The Underfold's mouth and in the lobby
-mod garden_first; // DG-115: "finish the garden first", at The Underfold's mouth
+mod garden_first; // DG-115: "finish the garden first", at The Underfold's mouth; DG-181: play it again
+mod what_went_wrong; // DG-182: why the party went down, for Tansy to say
 mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
 mod flags; // launch-time `MELD_*` / `?query` toggles
@@ -603,6 +604,7 @@ fn main() {
         .insert_resource(bevy::render::error_handler::RenderErrorHandler(render_error_policy))
         .init_resource::<LootReport>()
         .init_resource::<battle::BattleOpening>()
+        .init_resource::<garden_first::PlayItAgain>()
         .add_systems(
             Startup,
             ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
@@ -674,6 +676,7 @@ fn main() {
         .add_systems(
             OnEnter(Screen::City),
             (
+                garden_first::the_replay_is_over,
                 city::city_frame_camera,
                 city_hud,
                 city_scene,
@@ -734,7 +737,7 @@ fn main() {
             )
                 .run_if(in_state(Screen::City)),
         )
-        .add_systems(Update, (city::stroll_city_folk, city::dress_the_avatar, (drill_yard::train, drill_yard::fade_bursts), (garden_first::card, conditions::card).before(city_input)).run_if(in_state(Screen::City)))
+        .add_systems(Update, (city::stroll_city_folk, city::dress_the_avatar, (drill_yard::train, drill_yard::fade_bursts), ((garden_first::card, garden_first::play_it_again).chain(), conditions::card).before(city_input)).run_if(in_state(Screen::City)))
         .add_systems(
             Update,
             (group::render_group_card, group::answer_an_invitation).run_if(in_state(Screen::City)),
@@ -2014,6 +2017,8 @@ struct LevelUpOn;
 #[derive(Resource, Default)]
 struct UnlocksRes {
     owned: Vec<String>,
+    /// The garden is being played again (DG-181), and the party waiting in town meanwhile.
+    replaying: Option<Vec<String>>,
     party_slots: i32,
     /// Whether `owned`/`party_slots` are the SERVER's answer yet, rather than the empty
     /// default. It arrives over the websocket while the hero roster arrives over HTTP, so
@@ -2218,6 +2223,9 @@ struct BattleData {
     /// The last creature our side hit with something it resists, and with what. Kept because
     /// `steadied` is often over before a hero's turn comes round.
     shrugged_off: Option<(String, Option<meld_proto::enums::DamageType>)>,
+    /// Tansy has stood the party up again, for this, and nobody has answered yet.
+    rescued: Option<what_went_wrong::Wrongs>,
+    wrongs: what_went_wrong::Wrongs,
     /// The room it is fought in, if that room strikes everyone (DG-55), and how often it has.
     room: Option<&'static meld_proto::rooms::RoomDef>,
     room_beats: u32,
@@ -2809,8 +2817,8 @@ struct CityUi {
     hunts_open: bool,
     /// True while The Charterhouse is open (SOC-2).
     guild_open: bool,
-    /// True while the card at The Underfold's mouth is up (`garden_first`).
-    garden_first: bool,
+    /// The card that is up at a delve's mouth.
+    garden_card: Option<garden_first::Card>,
     /// True while the card with the delve conditions is up (`conditions`).
     conditions: bool,
     /// True while The Crystal Tower is open (DG-105), and which of its pages.
@@ -2849,7 +2857,7 @@ impl CityUi {
         self.board_open = false;
         self.hunts_open = false;
         self.guild_open = false;
-        self.garden_first = false;
+        self.garden_card = None;
         self.conditions = false;
         self.library_open = false;
         self.bounty_tab = false;
@@ -2864,7 +2872,7 @@ impl CityUi {
             || self.hunts_open
             || self.guild_open
             || self.library_open
-            || self.garden_first
+            || self.garden_card.is_some()
             || self.conditions
     }
 }

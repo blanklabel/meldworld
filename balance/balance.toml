@@ -2030,6 +2030,11 @@ delve_unbeatable_levels_over = 20
 # boss sized for this many parties, and its turns come round this much faster. [TUNABLE]
 delve_unbeatable_parties = 4
 delve_unbeatable_speed_mult = 2.0
+# DG-180: Tansy lets no party die in the garden before that last fight. When all of it is down
+# she stands it up at this share of its health, and every creature loses this share of its own,
+# so a party too weak for a fight still gets through it in a few tries. [TUNABLE]
+delve_rescue_hp = 0.5
+delve_rescue_foes_lose = 0.25
 # DG-126, a floor's `meet`. Help runs into a boss fight once a hero is under this share of their
 # health, or the boss is under this share of its own. Somebody stops the party this many cells
 # short of a trap. And whoever is fighting the elite alone has worn its pack down to this. [TUNABLE]

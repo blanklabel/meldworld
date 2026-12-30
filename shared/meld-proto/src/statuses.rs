@@ -47,6 +47,9 @@ pub const BOONS: &[&str] = &[
 /// Neither an affliction nor a boon: no cure lifts it, and only healing stops it.
 pub const FADING: &str = "fading";
 
+/// The whole party was down, and whoever watches over it stood it up again.
+pub const RESCUED: &str = "rescued";
+
 /// What the engine reports when a heal stops a fade.
 pub const SAVED: &str = "saved";
 

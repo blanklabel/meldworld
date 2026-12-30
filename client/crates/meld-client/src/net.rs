@@ -41,6 +41,8 @@ pub enum ClientCmd {
         dungeon_mode: bool,
         delve: Option<String>,
         conditions: u8,
+        /// Play the first delve again from the start (DG-181).
+        replay: bool,
     },
     Move { dx: f64, dy: f64 },
     /// Battle commands. `actor` is which of the player's heroes acts; `target` is the
@@ -1089,7 +1091,7 @@ pub enum ServerMsg {
     /// A harvest channel paid out one tick's worth.
     Harvested { kind: String, qty: i32 },
     /// A trap went off under the party, taking up to `hp_lost` from one hero.
-    TrapSprung { kind: String, hp_lost: i32, fumbled: bool },
+    TrapSprung { kind: String, hp_lost: i32, fumbled: bool, rescued: bool },
     TrapDisarmed { kind: String },
     FloorBeaten(wr::FloorBeaten),
     /// A field station answered: what the smith did (or would not), and the jobs left.
@@ -2677,7 +2679,7 @@ impl Inner {
 
     fn send_cmd(&mut self, cmd: ClientCmd) {
         match cmd {
-            ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode, delve, conditions } => self.send_env(
+            ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode, delve, conditions, replay } => self.send_env(
                 wr::EnterMaze::TYPE,
                 json!({
                     "party": party,
@@ -2686,6 +2688,7 @@ impl Inner {
                     "dungeon_mode": dungeon_mode,
                     "delve": delve,
                     "conditions": conditions,
+                    "replay": replay,
                 }),
             ),
             ClientCmd::Move { dx, dy } => {
@@ -3532,6 +3535,7 @@ impl Inner {
                 kind: raw.payload["kind"].as_str().unwrap_or("").to_string(),
                 hp_lost: raw.payload["hp_lost"].as_i64().unwrap_or(0) as i32,
                 fumbled: raw.payload["fumbled"].as_bool().unwrap_or(false),
+                rescued: raw.payload["rescued"].as_bool().unwrap_or(false),
             }),
             "run.floor_beaten" => {
                 if let Ok(sheet) = serde_json::from_value(raw.payload) {

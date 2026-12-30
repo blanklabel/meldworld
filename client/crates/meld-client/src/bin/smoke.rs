@@ -91,6 +91,7 @@ fn main() {
                         dungeon_mode: false,
                         delve: None,
                         conditions: 0,
+                        replay: false,
                     });
                 }
                 ServerMsg::RunStarted { .. } => {
