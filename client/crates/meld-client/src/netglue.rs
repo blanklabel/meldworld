@@ -743,12 +743,19 @@ pub(crate) fn pump_net(
                 // threat-sight (spec §6): unlocked when the party's Psyker perk
                 // is live, plain numbers otherwise.
                 let show_elements = perks.0.hunter_threat > 0;
+                let step = ability.as_deref().map_or(footwork::Move::Stand, footwork::of);
+                let moves = step != footwork::Move::Stand;
+                let arrives = if moves { feel.blink * footwork::LANDS } else { 0.0 };
+                let mut met: Vec<String> = Vec::new();
+                for e in effects.iter().filter(|e| e.target != actor) {
+                    if !met.contains(&e.target) {
+                        met.push(e.target.clone());
+                    }
+                }
                 if let Some(ability) = ability.clone() {
                     let touched = effects.iter().map(|e| e.target.clone()).collect();
-                    battle_fx.called.push(crate::ability_scene::Called { ability, actor: actor.clone(), touched });
+                    battle_fx.called.push(crate::ability_scene::Called { ability, actor: actor.clone(), touched, wait: arrives });
                 }
-                let blinks = ability.as_deref().is_some_and(meld_proto::skills::blinks);
-                let blink = if blinks { feel.blink * crate::battle::STAB_AT } else { 0.0 };
                 let mut did_damage = false;
                 // Who the blow actually landed on, and how hard relative to their own
                 // pool — `battle_fx` sizes its burst off that, so a scratch and an
@@ -806,18 +813,18 @@ pub(crate) fn pump_net(
                     {
                         battle_fx.deaths.push(e.target.clone());
                     }
-                    push_hit_fx(&mut hitfx, &e, show_elements, blink + hand as f32 * feel.other_hand);
+                    push_hit_fx(&mut hitfx, &e, show_elements, arrives + hand as f32 * feel.other_hand);
                 }
                 // A damaging action makes its actor lunge in to strike — AT the body it
                 // hit. The first target rather than a centroid: an all-enemy blast has no
                 // single direction to step in, and stepping at the middle of the pack is a
                 // motion nobody reads as aimed at anything.
-                if did_damage {
+                if did_damage || moves {
                     hitfx.acts.insert(actor.clone(), 0.0);
-                    if blink > 0.0 {
-                        hitfx.blinking.insert(actor.clone());
+                    if moves {
+                        hitfx.moving.insert(actor.clone(), step);
                     } else {
-                        hitfx.blinking.remove(&actor);
+                        hitfx.moving.remove(&actor);
                     }
                     if hand > 0 {
                         hitfx.twice.insert(actor.clone());
@@ -825,21 +832,27 @@ pub(crate) fn pump_net(
                         hitfx.twice.remove(&actor);
                     }
                     if let Some(first) = struck.iter().flatten().next().map(|s| &s.0).or(blocked.as_ref()) {
-                        hitfx.act_target.insert(actor.clone(), first.clone());
+                        met.retain(|m| m != first);
+                        met.insert(0, first.clone());
                     }
+                    let hero = |id: &String| battle.view(id).is_some_and(|c| c.is_player);
+                    if let Some(side) = met.first().map(hero) {
+                        met.retain(|m| hero(m) == side);
+                    }
+                    hitfx.act_target.insert(actor.clone(), met);
                 }
                 // …and throws its element over everyone it hit. An IMMUNE hit is
                 // deliberately not in `struck` (it did 0), so "your fire did nothing"
                 // reads as the number it is rather than as a fireball that worked.
                 for (i, (struck, crit)) in struck.iter().zip(crit).enumerate() {
-                    crate::battle_fx::queue_cast(battle_fx, damage_type, struck, crit, blink + i as f32 * feel.other_hand);
+                    crate::battle_fx::queue_cast(battle_fx, damage_type, struck, crit, arrives + i as f32 * feel.other_hand);
                 }
                 // A mend only lifts the screen when the action did NOTHING else: an
                 // ability that damages and heals (the Resonant's Transfuse pays out of its
                 // own HP, the Keeper drains as it strikes) is a blow, and it should read
                 // as one rather than as two effects arguing over the same frame.
                 if !did_damage {
-                    crate::battle_fx::queue_mend(battle_fx, &mended);
+                    crate::battle_fx::queue_mend(battle_fx, &mended, arrives);
                 }
                 // A non-damaging skill (heal/buff) still plays its clip, just no lunge.
                 let clip = match action.as_str() {

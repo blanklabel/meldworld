@@ -303,6 +303,14 @@ A Rift Knight's Blink Lance, Dimensional Dive and their upgrades go through a ri
 
 ---
 
+## Where an ability takes its fighter (DG-188)
+
+1. Every hero ability has one way of moving: up to whoever it is for and back, through them and round, a leap, out behind them, along the whole line, from side to side, a flicker, a jump, or none. A Shifter's Backstab and Assassinate come out behind the target.
+2. Creature moves named for one (a pounce, a gore, a trample, a bite) travel too. The rest strike from where they stand.
+3. It is drawn by the client and changes no rule. Damage numbers, the ability's effect, the health ring and a death wait until the body arrives. Health rings stay where their fighter stands.
+
+---
+
 ## The pack's mark (DG-155)
 
 Creatures that gang up share one mark and shout when it is set or moves. Whoever it is on carries `hunted` for as long as it holds, and a thin red ring with four points round it lies on the ground under them. It goes when they fall or when nobody who gangs up is left standing.

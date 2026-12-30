@@ -933,6 +933,12 @@ draws the holy COLUMN (`queue_mend`), at ~half a blow's loudness, never shakes t
 washes the screen only when it reached three or more bodies. Only when the action did nothing
 else: an ability that damages *and* heals is a blow.
 
+**EACH ABILITY MOVES ITS FIGHTER IN ITS OWN WAY** (`DG-188`,
+[`footwork.rs`](client/crates/meld-client/src/footwork.rs)): one table says who rushes in, runs past, leaps,
+comes out behind, runs the whole line, weaves, flickers, jumps or stands. A new ability needs a row, and a
+test fails until it has one. Every move lands its blow at the same moment, and the numbers, the effect, the
+health ring and a death all wait for it. It is only a look: who is hit and how hard is the server's.
+
 **YOU CAN SEE THE BIG ONE COMING.** A telegraphed creature ability shouted a bubble and did
 nothing else to the creature, so the one mechanic in the game *built to be reacted to* was a
 line of text over a sprite that looked exactly as it had a moment earlier. A channeling body
@@ -2323,7 +2329,7 @@ Use these terms consistently in code, comments, and UI.
   which is what lets it carry the highest single-target numbers in the game, because its
   damage-per-turn is nothing like its damage-per-blow. Tune
   `rift_knight_dive_untargetable_ticks` before any multiplier: the window buys survival
-  and costs tempo at once. Its four single-target skills (`skills::blinks`) come out behind the
+  and costs tempo at once. Its four single-target skills (`footwork::Move::Behind`) come out behind the
   target and stab it in the back, for `behind_damage_mult` if it is winding up (`DG-171`). See `Battle::resolve_rift_knight`.
 - **Phoenix Guard** — the Last City's **anti-undead** order. The tankiest, slowest class
   (most HP + armour, no dodge), and every damaging ability of theirs hits **undead**

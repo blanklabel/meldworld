@@ -1303,7 +1303,7 @@ pub(crate) fn drive_battle_action_clips(
     // turn without an animation while its damage lands like everyone else's.
     let mut played: Vec<String> = Vec::new();
     for (ba, mut cs) in &mut q {
-        let early = hitfx.blinking.contains(&ba.id) && hitfx.acts.get(&ba.id).is_some_and(|age| *age < OUT_AT * feel.blink);
+        let early = hitfx.moving.contains_key(&ba.id) && hitfx.acts.get(&ba.id).is_some_and(|age| *age < footwork::OUT_AT * feel.blink);
         if let Some(clip) = hitfx.act_clip.get(&ba.id).filter(|_| !early) {
             played.push(ba.id.clone());
             if let Some(play) = clip_for(clip, |c| cs.frames.clips.contains_key(c)) {
@@ -1324,8 +1324,16 @@ pub(crate) fn drive_battle_facing(
     battle: Res<BattleData>,
     hitfx: Res<HitFx>,
     feel: Res<BattleFeel>,
+    at: Query<(&BattleActor, &Transform)>,
     mut q: Query<(&BattleActor, &mut hd2d::CharSprite)>,
 ) {
+    let past = |id: &str| {
+        let Some(step) = hitfx.moving.get(id) else { return false };
+        let stands = |id: &str| at.iter().find(|(a, _)| a.id == id).map(|(_, tf)| tf.translation);
+        let (Some(age), Some(from)) = (hitfx.acts.get(id), stands(id)) else { return false };
+        let to: Vec<Vec3> = hitfx.act_target.get(id).into_iter().flatten().filter_map(|t| stands(t)).map(|t| t - from).collect();
+        footwork::place(*step, age / feel.blink, &to, from).behind
+    };
     for (ba, mut cs) in &mut q {
         let stance = match battle.view(&ba.id) {
             // A bent copy of each of his pictures reaches the screen a frame late, and he has dozens.
@@ -1338,19 +1346,13 @@ pub(crate) fn drive_battle_facing(
         if cs.stance != stance {
             cs.stance = stance;
         }
-        let through = hitfx.blinking.contains(&ba.id)
-            && hitfx.acts.get(&ba.id).is_some_and(|age| blink_at(age / feel.blink).behind);
         let awaiting =
-            through || battle.active.as_deref() == Some(ba.id.as_str()) && battle.ready.contains(&ba.id);
+            past(&ba.id) || battle.active.as_deref() == Some(ba.id.as_str()) && battle.ready.contains(&ba.id);
         if cs.face_cam != awaiting {
             cs.face_cam = awaiting;
         }
     }
 }
-
-/// How far past its target a blinking body comes out, and how far to the side, where a big body
-/// does not hide it.
-const BEHIND: (f32, f32) = (1.0, 1.9);
 
 /// How far in a striking body has stepped, `age` seconds into its blow.
 fn lunge_at(age: f32, twice: bool, feel: &BattleFeel) -> f32 {
@@ -1362,39 +1364,6 @@ fn lunge_at(age: f32, twice: bool, feel: &BattleFeel) -> f32 {
         }
     };
     step(age).max(if twice { step(age - feel.other_hand) } else { 0.0 })
-}
-
-/// Where a body is, part of the way through a blink.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct Blink {
-    pub behind: bool,
-    /// How much of its width shows: a rift closes on it and opens again.
-    pub width: f32,
-    /// How far into the target's back it has stepped, 0..1.
-    pub stab: f32,
-}
-
-pub(crate) const HOME: Blink = Blink { behind: false, width: 1.0, stab: 0.0 };
-
-/// When in a blink the blade goes in.
-pub(crate) const STAB_AT: f32 = 0.36;
-/// ...and when the body comes out behind its target, and is gone from there again.
-const OUT_AT: f32 = 0.10;
-const GONE_AT: f32 = 0.80;
-
-/// `u` is 0 to 1 through the blink.
-pub(crate) fn blink_at(u: f32) -> Blink {
-    let slit = |from: f32, for_: f32| ((u - from) / for_).clamp(0.0, 1.0);
-    if u >= 1.0 {
-        HOME
-    } else if u < OUT_AT {
-        Blink { width: 1.0 - slit(0.0, OUT_AT), ..HOME }
-    } else if u < GONE_AT {
-        let stab = (std::f32::consts::PI * slit(OUT_AT + 0.08, 2.0 * (STAB_AT - OUT_AT - 0.08))).sin().max(0.0);
-        Blink { behind: true, width: slit(OUT_AT, 0.08).min(1.0 - slit(GONE_AT - 0.10, 0.10)), stab }
-    } else {
-        Blink { width: slit(GONE_AT + 0.08, 0.12), ..HOME }
-    }
 }
 
 /// Give combat weight: struck sprites flash white + recoil (with a quick shake),
@@ -1414,7 +1383,7 @@ pub(crate) fn animate_battle_actors(
     // query below: an actor ROOT carries `BattleActor`, its billboard child `SpriteQuad`.
     actors: Query<(&BattleActor, &Transform, Option<&CharSprite>), Without<SpriteQuad>>,
     mut q: Query<(Entity, &mut Transform, &SpriteQuad, Has<PlayerGlowSprite>)>,
-    mut cold: Local<std::collections::HashMap<Entity, (Vec3, f32)>>,
+    (mut cold, mut aloft): (Local<HashMap<Entity, (Vec3, f32)>>, Local<HashSet<Entity>>),
 ) {
     // Actor id → where it stands, resolved once rather than per sprite.
     let at: std::collections::HashMap<&str, Vec3> =
@@ -1486,7 +1455,7 @@ pub(crate) fn animate_battle_actors(
             continue;
         }
         // KO: gray the sprite, drop any hit motion — reads as "downed".
-        if battle.view(&s.id).map(|c| c.hp <= 0).unwrap_or(false) {
+        if battle.view(&s.id).map(|c| c.hp <= 0).unwrap_or(false) && hitfx.on_its_way(&s.id).is_none() {
             let c = s.base.to_srgba();
             let lum = 0.3 * c.red + 0.5 * c.green + 0.2 * c.blue;
             // Half the glow: a downed hero still has to be FINDABLE at night, and
@@ -1528,7 +1497,7 @@ pub(crate) fn animate_battle_actors(
         let toward = hitfx
             .act_target
             .get(&s.id)
-            .and_then(|t| Some((at.get(s.id.as_str())?, at.get(t.as_str())?)))
+            .and_then(|t| Some((at.get(s.id.as_str())?, at.get(t.first()?.as_str())?)))
             .map(|(from, to)| *to - *from)
             .filter(|d| d.length_squared() > 1e-4)
             .map(|d| Vec3::new(d.x, 0.0, d.z).normalize_or_zero())
@@ -1544,19 +1513,27 @@ pub(crate) fn animate_battle_actors(
         let hatching = battle.view(&s.id).and_then(|c| tenths(&c.statuses, meld_proto::statuses::POD_TOKEN));
         let brimming = heat.is_some_and(|(now, at)| now + 1 >= at) || hatching.is_some_and(|t| t >= 8);
         let rattle = if brimming { (time.elapsed_secs() * 47.0).sin() * 0.06 } else { 0.0 };
-        let blink = if hitfx.blinking.contains(&s.id) { blink_at(lunge_age / feel.blink) } else { HOME };
-        let step = match hitfx.act_target.get(&s.id).and_then(|t| Some((at.get(s.id.as_str())?, at.get(t.as_str())?))) {
-            Some((from, to)) if blink.behind => {
-                let side = if to.x > 1.0 { -BEHIND.1 } else { BEHIND.1 };
-                let beside = Vec3::new(side, 0.0, 0.0) + toward * BEHIND.0;
-                Vec3::new(to.x - from.x, 0.0, to.z - from.z) + beside * (1.0 - 0.45 * blink.stab)
+        let (step, way) = match (hitfx.moving.get(&s.id), at.get(s.id.as_str())) {
+            (Some(way), Some(from)) => {
+                let on = hitfx.act_target.get(&s.id).into_iter().flatten();
+                let to: Vec<Vec3> = on.filter_map(|t| at.get(t.as_str())).map(|t| *t - *from).collect();
+                let way = footwork::place(*way, lunge_age / feel.blink, &to, *from);
+                (Vec3::new(way.off.x, 0.0, way.off.z), way)
             }
-            _ if blink != HOME || hitfx.blinking.contains(&s.id) => Vec3::ZERO,
-            _ => toward * lunge,
+            _ => (toward * lunge, footwork::HOME),
         };
-        let away = !blink.behind && !hitfx.blinking.contains(&s.id) && wears(meld_proto::statuses::PHASED);
+        let away = !hitfx.moving.contains_key(&s.id) && wears(meld_proto::statuses::PHASED);
+        if way.off.y > 0.0 || aloft.contains(&quad) {
+            let (scale, y) = *cold.entry(quad).or_insert((tf.scale, tf.translation.y));
+            tf.translation.y = y * tf.scale.y / scale.y + way.off.y;
+            if way.off.y > 0.0 {
+                aloft.insert(quad);
+            } else {
+                aloft.remove(&quad);
+            }
+        }
         if player {
-            let width = if away { 0.0 } else { blink.width };
+            let width = if away { 0.0 } else { way.width };
             let (scale, _) = *cold.entry(quad).or_insert((tf.scale, tf.translation.y));
             let now = scale * Vec3::new(width.max(0.02), 1.0, 1.0);
             if tf.scale != now {
@@ -4223,12 +4200,12 @@ pub(crate) fn advance_hit_fx(time: Res<Time>, feel: Res<BattleFeel>, run: Res<Tu
         c.age += run.lesson.pass(dt);
     }
     hitfx.callouts.retain(|c| c.age < c.ttl);
-    let HitFx { acts, twice, blinking, .. } = &mut *hitfx;
+    let HitFx { acts, twice, moving, .. } = &mut *hitfx;
     acts.retain(|who, a| {
         *a += dt;
-        *a < if blinking.contains(who) { feel.blink } else { feel.lunge_ttl + if twice.contains(who) { feel.other_hand } else { 0.0 } }
+        *a < if moving.contains_key(who) { feel.blink } else { feel.lunge_ttl + if twice.contains(who) { feel.other_hand } else { 0.0 } }
     });
-    blinking.retain(|who| acts.contains_key(who));
+    moving.retain(|who, _| acts.contains_key(who));
     twice.retain(|who| acts.contains_key(who));
     // The aim dies with the lunge it belongs to, or the next swing inherits the last
     // one's direction until it happens to be overwritten.
@@ -4543,19 +4520,6 @@ mod number_tests {
         };
         assert_eq!((peaks(false), peaks(true)), (1, 2));
         assert_eq!(lunge_at(f32::INFINITY, true, &feel), 0.0);
-    }
-
-    /// DG-171: gone from home, out behind them, the blade in, and home again whole.
-    #[test]
-    fn a_blink_goes_through_and_comes_back() {
-        assert_eq!((blink_at(0.0), blink_at(1.0), blink_at(f32::INFINITY)), (HOME, HOME, HOME));
-        let stab = blink_at(STAB_AT);
-        assert!(stab.behind && stab.width == 1.0 && stab.stab > 0.99, "{stab:?}");
-        let steps: Vec<Blink> = (0..=1000).map(|i| blink_at(i as f32 / 1000.0)).collect();
-        for (a, b) in steps.iter().zip(&steps[1..]).filter(|(a, b)| a.behind != b.behind) {
-            assert!(a.width < 0.05 && b.width < 0.05, "it is seen to jump: {a:?} {b:?}");
-        }
-        assert!(steps.iter().all(|b| b.behind || b.stab == 0.0));
     }
 
     #[test]
