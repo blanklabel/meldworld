@@ -721,7 +721,7 @@ fn main() {
                 city_input,
                 // The anvil's heat is struck in town as well as in the field.
                 (heat_input, update_heat_bar),
-                (city_action_buttons, city::open_town_gear, menu::keep_town_party.after(city::seed_party_from_account)),
+                (city_action_buttons, city::open_town_gear, city::show_corner_menu, menu::keep_town_party.after(city::seed_party_from_account)),
                 render_city,
                 (town::live, town::dress_the_garden, town::thin_the_crystal, trees::live),
                 hd2d::animate_chars,
