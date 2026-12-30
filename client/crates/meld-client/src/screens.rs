@@ -89,6 +89,8 @@ pub(crate) struct JoinUserField; // clickable username box
 #[derive(Component)]
 pub(crate) struct JoinPassField; // clickable password box
 #[derive(Component)]
+pub(crate) struct JoinPlayBtn; // the same as Enter, for a phone
+#[derive(Component)]
 pub(crate) struct JoinUserText;
 #[derive(Component)]
 pub(crate) struct JoinPassText;
@@ -201,8 +203,9 @@ pub(crate) fn join_ui(
                     field_box(row, "Username", JoinUserField, JoinUserText);
                     field_box(row, "Password", JoinPassField, JoinPassText);
                 });
-                p.spawn(glass::text("[Tab] next field    [Enter] log in", 14.0, glass::TEXT));
-                p.spawn(glass::text("A new name makes a new account. 8+ characters for the password.", 14.0, glass::DIM));
+                p.spawn((Button, JoinPlayBtn, glass::chip(true)))
+                    .with_child(glass::text("Play  [Enter]", 18.0, glass::TITLE));
+                p.spawn(glass::text("[Tab] next field. A new name makes a new account. 8+ characters for the password.", 14.0, glass::DIM));
 
                 // The season's Vanguard Board. The party used to be built here, but this
                 // screen runs BEFORE login: it cannot know which classes the account owns,
@@ -432,6 +435,12 @@ pub(crate) fn join_board_refresh(
     **b = body;
 }
 
+/// A self-contained build forgets every account when it closes, so two blank boxes are enough
+/// to play. A phone has no way to fill them in yet.
+fn plays_as_guest(session: &Session) -> bool {
+    cfg!(feature = "in-process-server") && session.username.trim().is_empty() && session.password.is_empty()
+}
+
 /// Join-screen keyboard. Autoplay auto-connects as a guest. Otherwise: when a login
 /// field is focused (click it), typing edits it and TAB switches fields. ENTER logs in
 /// with the typed account (creating it on first use). The party is mustered in town and
@@ -441,12 +450,13 @@ pub(crate) fn join_input(
     keys: Res<ButtonInput<KeyCode>>,
     net: NonSend<NetRes>,
     autoplay: Res<Autoplay>,
+    play: Query<(), (With<JoinPlayBtn>, Added<Pressed>)>,
     mut session: ResMut<Session>,
     mut login: ResMut<LoginFocus>,
     mut status_q: Query<&mut Text, With<StatusText>>,
 ) {
-    // Autoplay / headless: skip the login UI, connect as a throwaway guest.
-    if autoplay.0 && !session.connecting {
+    let go = keys.just_pressed(KeyCode::Enter) || !play.is_empty();
+    if !session.connecting && (autoplay.0 || (go && plays_as_guest(&session))) {
         session.connecting = true;
         session.username = std::env::var("MELD_NAME")
             .unwrap_or_else(|_| format!("guest{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
@@ -476,7 +486,7 @@ pub(crate) fn join_input(
         // and the party is assembled in town, so starting one from the login screen
         // means picking teammates before you have picked heroes. The city's [C] is the
         // one way in.
-        if keys.just_pressed(KeyCode::Enter) {
+        if go {
             let user = session.username.trim().to_string();
             if user.is_empty() {
                 session.status = "Enter a username to log in.".to_string();
@@ -1592,6 +1602,14 @@ pub(crate) fn ended_buttons(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn play_with_both_boxes_empty_is_a_guest_only_when_the_server_is_inside() {
+        let mut session = Session::default();
+        assert_eq!(plays_as_guest(&session), cfg!(feature = "in-process-server"));
+        session.username = "someone".into();
+        assert!(!plays_as_guest(&session), "a name with no password is a mistake to point out");
+    }
+
     #[test]
     fn a_key_that_put_an_unlock_card_away_does_not_leave_the_summary_under_it() {
         let mut app = App::new();

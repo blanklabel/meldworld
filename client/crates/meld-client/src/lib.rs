@@ -16,5 +16,5 @@ pub mod net;
 pub mod poses;
 
 // The self-contained QA/demo build boots the server in-process; see the module.
-#[cfg(feature = "embedded-server")]
+#[cfg(feature = "in-process-server")]
 pub mod embedded;

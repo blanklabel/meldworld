@@ -336,14 +336,14 @@ fn main() {
     #[cfg(target_os = "android")]
     read_android_env();
     // Before anything can print: an agent reads this process's stdout as its tools.
-    #[cfg(feature = "embedded-server")]
+    #[cfg(feature = "in-process-server")]
     if std::env::args().any(|a| a == spectate::AGENT_ARG) {
         return meld_client::embedded::serve_agent();
     }
     raise_open_file_limit();
     // Self-contained build: boot the server in-process (in-memory DB, embedded
     // balance) and set MELD_SERVER before we read it below. No-op in normal builds.
-    #[cfg(feature = "embedded-server")]
+    #[cfg(feature = "in-process-server")]
     meld_client::embedded::boot();
 
     let base = server_base();
