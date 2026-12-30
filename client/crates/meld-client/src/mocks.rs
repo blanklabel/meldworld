@@ -1657,6 +1657,7 @@ pub(crate) fn mock_boss_words(
             row: index,
             boss_id: id.clone(),
             marked: Some(pointed.clone()),
+            moves: 0,
             called: hand.then(|| "h1".to_string()),
             bodies: summoned.iter().map(|(id, _)| id.to_string()).collect(),
             bare: summoned.get((progress * 5.0) as usize * 2 % summoned.len().max(1)).filter(|_| row.kind == bw::Kind::Scale).map(|(id, _)| id.to_string()),

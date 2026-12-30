@@ -55,8 +55,10 @@ fn opens(battle: &mut Battle, watch: Watch) {
 fn in_stage(n: usize, share: f64, want: &str) -> Battle {
     let mut battle = him(n);
     hurt_to(&mut battle, share);
-    let on = want.to_string();
-    wait(&mut battle, |b| stage(b).as_ref() == Some(&on));
+    while stage(&battle).as_deref() != Some(want) {
+        battle.trial.as_mut().unwrap().stages.moves = b().boss_stages.ends_after_moves;
+        battle.tick();
+    }
     battle
 }
 
@@ -84,6 +86,16 @@ fn a_party_too_soft_to_hurt_him_still_sees_every_stage() {
     let mut battle = him(4);
     let events = wait(&mut battle, |b| stage(b).as_deref() == Some("3"));
     assert_eq!(said(&events, "trial_opened"), 4, "two moves a stage");
+}
+
+#[test]
+fn a_party_that_hits_hard_still_sees_all_of_a_stage() {
+    let mut battle = him(4);
+    hurt_to(&mut battle, 0.3);
+    let events = wait(&mut battle, |b| stage(b).as_deref() == Some("2"));
+    assert_eq!((said(&events, "trial_opened"), said(&events, trials::MOVED_STATUS)), (2, 1));
+    let events = wait(&mut battle, |b| stage(b).as_deref() == Some("3"));
+    assert_eq!(said(&events, "trial_opened"), 1);
 }
 
 #[test]

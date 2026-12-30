@@ -313,8 +313,8 @@ pub const TRIALS: &[Trial] = &[
         missed: Missed::HitsTheMarked,
         bodies: None,
         quick: false,
-        tell: "The briarlord points at {hero}, and smiles",
-        answered_text: "The thorns break where he did not look",
+        tell: "The briarlord points at {hero}, smiling",
+        answered_text: "The thorns break where he never looked",
         missed_text: "The thorns find somebody else",
     },
     Trial {

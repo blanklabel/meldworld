@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use meld_client::hd2d::{CharSprite, CharacterFrames};
+use meld_client::hd2d::{CharSprite, CharacterFrames, SPRITE_QUAD_HEIGHT};
 use meld_client::net::CombatantView;
 use meld_proto::bosses::remembered_as;
 use meld_proto::trials::{look_on, stages_of, ROSE_TOKEN, SHOWING_TOKEN, STAGE_TOKEN};
@@ -19,7 +19,8 @@ const FRAMES: usize = 8;
 /// Seconds a change takes, inside the breath the server gives it.
 const CHANGE: f32 = 2.4;
 const ROSE: &str = "bosses/briarlord_iron/rose.png";
-const ROSE_SIZE: f32 = 0.8;
+/// Its 24 pixels at the sprites' own 32 to a world unit.
+const GROWN: f32 = 24.0 / 32.0 / SPRITE_QUAD_HEIGHT;
 
 struct Art {
     still: Handle<Image>,
@@ -180,10 +181,10 @@ pub(crate) fn grow_roses(
             continue;
         }
         grown.insert(rose.0.clone());
-        let size = tf.scale.x + (1.0 - tf.scale.x) * (1.0 - (-time.delta_secs() * 5.0).exp());
+        let size = tf.scale.x + (GROWN - tf.scale.x) * (1.0 - (-time.delta_secs() * 5.0).exp());
         if (size - tf.scale.x).abs() > 1e-4 {
             tf.scale = Vec3::splat(size);
-            tf.translation.y = size * ROSE_SIZE * 0.5;
+            tf.translation.y = size * SPRITE_QUAD_HEIGHT * 0.5;
         }
     }
     for (e, actor) in actors.iter().filter(|(_, a)| wears(&a.id) && !grown.contains(&a.id)) {
@@ -194,7 +195,7 @@ pub(crate) fn grow_roses(
                 Rose(actor.id.clone()),
                 Mesh3d(wa.sprite_quad.clone()),
                 MeshMaterial3d(mat),
-                Transform::from_xyz(0.62, 0.0, 0.35).with_scale(Vec3::splat(0.05)),
+                Transform::from_xyz(-0.72, 0.0, 0.1).with_scale(Vec3::splat(0.05)),
                 meld_client::hd2d::Billboard,
             ));
         });

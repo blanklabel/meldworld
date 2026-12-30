@@ -427,7 +427,7 @@ pub(crate) const BOSSES: &[Death] = &[
     },
     Death {
         key: meld_proto::bosses::BRIAR_RETURNED,
-        secs: 3.8,
+        secs: 4.2,
         stirs: &[(0.0, 1.5, Stir::Tremble(0.009))],
         acts: &[
             Act { take: Take::Some(0.55), order: Order::Down, from: 0.1, over: 1.2, ragged: 0.10, fall: 2.6, spread: 0.08, hues: &[(-0.2, 0.2, Hue::Ash([0.16, 0.14, 0.20]))], floor: Floor::Pool(0.6), live: 0.6, fade: 0.5, ..LOOSE },

@@ -114,7 +114,12 @@ impl Battle {
         }
         let left = f64::from(f.hp) / f64::from(f.max_hp.max(1));
         let worn_down = s.tune.ends_at.get(s.at).is_some_and(|line| left <= *line);
-        if !worn_down && s.moves < s.tune.ends_after_moves {
+        // A hard-hitting party would otherwise never see a stage's later moves.
+        let owes = s.moves < trials::trials_of(&f.boss_kind).filter(|m| m.opens == trials::Opens::Stage(s.at as u8 + 1)).count();
+        if s.moves < s.tune.ends_after_moves && (owes || !worn_down) {
+            if let Some(t) = self.trial.as_mut().filter(|_| worn_down) {
+                t.next_at = t.next_at.min(now + t.tune.again_ticks);
+            }
             return;
         }
         let line = s.all[s.at + 1].line;

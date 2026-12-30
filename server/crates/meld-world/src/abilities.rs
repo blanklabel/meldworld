@@ -563,7 +563,7 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![dmg(Attack, 1.2, Pierce, SingleEnemy)]),
             ability("hollow_embrace", "Hollow Embrace!", 2, 190, 12, 14, None,
                 vec![dmg(Magic, 1.3, Shadow, SingleEnemy), status("chill", 70, SingleEnemy)]),
-            ability("the_laughing_teeth", "THE LAUGHING TEETH!", 2, 260, 22, AFFLICTION_MIN_LEVEL, None,
+            ability("the_laughing_teeth", "THE LAUGHING TEETH!", 2, 260, 22, AFFLICTION_MIN_LEVEL, Some(Injured),
                 vec![dmg(Magic, 1.1, Shadow, AllEnemies)]),
             ability("nobody_at_all", "NOBODY AT ALL!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
                 vec![dmg(Magic, 1.6, Shadow, AllEnemies)]),

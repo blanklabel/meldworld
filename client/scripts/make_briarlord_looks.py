@@ -196,7 +196,7 @@ kkllmk..km.kmllk..
 
 def rose(path):
     """An iron rose, standing on the bottom edge of its picture."""
-    tone = {"k": INK, "m": (56, 74, 92), "l": (122, 150, 170), "w": (226, 240, 246)}
+    tone = {"k": INK, "m": (96, 124, 150), "l": (172, 202, 222), "w": (244, 252, 255)}
     lines, size = ROSE.split(), 24
     out = bytearray(size * size * 4)
     for row, line in enumerate(lines):

@@ -42,6 +42,8 @@ pub(crate) struct WordsInput {
     pub(crate) marked: Option<String>,
     /// The hero a hand beckons.
     pub(crate) called: Option<String>,
+    /// How often the server has said the finger moved.
+    pub(crate) moves: u32,
     /// In summon order.
     pub(crate) bodies: Vec<String>,
     /// The body with its hide showing.
@@ -578,6 +580,7 @@ struct Show {
     was: Option<String>,
     swung: f32,
     said_to: Option<String>,
+    heard: u32,
 }
 
 /// A plate or a stretch of scales, in the order they come off.
@@ -614,6 +617,7 @@ impl Show {
             was: None,
             swung: SWING,
             said_to: input.marked.clone(),
+            heard: input.moves,
             input: WordsInput { phase: Phase::Open, ..input.clone() },
         }
     }
@@ -735,11 +739,13 @@ impl Show {
     }
 
     fn say_again(&mut self, name: &str) {
-        let text = match self.row.trial().watch {
-            Watch::Wavers if self.you != name => fill(MOVED_LINE, name),
-            Watch::Wavers => fill(BACK_LINE, name),
-            _ => fill(AND_YOU, name),
+        let line = match self.row.trial().watch {
+            Watch::Wavers if self.said_to == self.input.marked => BACK_LINE,
+            Watch::Wavers => MOVED_LINE,
+            _ => AND_YOU,
         };
+        // "Or you, you?"
+        let text = if name == "you" { line.replace(", {hero}", "") } else { fill(line, name) };
         self.you = name.to_string();
         self.line = Line::new(&text);
     }
@@ -1166,7 +1172,7 @@ fn thorn(c: &Scene, page: &mut Page) {
     let tip = hero - aim * gap + shiver;
     let reach = ((hero - root).length() - 105.0 * s).clamp(250.0 * s, 560.0 * s);
     let head = 40.0 * s;
-    let cap_aimed = reach / show.line.width;
+    let cap_aimed = (reach / show.line.width).min(62.0 * s);
     // Read left to right whichever way it points.
     let flip = if aim.x < -0.02 { -1.0 } else { 1.0 };
     let (along, angle) = (aim * flip, (aim * flip).to_angle());
@@ -1228,7 +1234,7 @@ fn thorn(c: &Scene, page: &mut Page) {
     }
     for i in 0..c.n() {
         let red = smooth(hit) * (1.0 - gone);
-        page.face(c.cell(i), &pose(i), [dead, red, rand(i, 9)]);
+        page.letter(Part::Face, c.cell(i), &pose(i), [dead, red, rand(i, 9)], barb, (0.0, 1.0));
     }
     let burst = show.end(Phase::Missed, 0.05, 0.5);
     ring(page, hero, 190.0 * s, burst, Vec3::new(2.4, 0.3, 0.16));
@@ -2197,6 +2203,8 @@ pub(crate) struct Moment {
     pub(crate) size: Vec2,
     pub(crate) boss: Option<Vec2>,
     pub(crate) marked: Option<Vec2>,
+    /// The Briar Lord met again: which stage this is, or 0 for anybody else.
+    pub(crate) again: usize,
 }
 
 impl BossWords {
@@ -2217,6 +2225,7 @@ impl BossWords {
             size,
             boss,
             marked,
+            again: if show.row.boss == BRIAR_RETURNED { show.row.row.max(1) } else { 0 },
         })
     }
 
@@ -2390,10 +2399,13 @@ pub(crate) fn drive_boss_words(
             fx.shake = fx.shake.max(0.55);
         }
     }
-    if show.points_on() && show.input.marked.is_some() && show.said_to != show.input.marked {
+    // Alone, it comes back to the hero it was on, so only the server's word shows it did.
+    let lone = battle.combatants.iter().filter(|c| c.is_player && c.hp > 0).count() == 1;
+    let back = lone && show.input.moves > show.heard;
+    if show.points_on() && show.input.marked.is_some() && (back || show.said_to != show.input.marked) {
         let name = named(&battle, show.input.marked.as_deref());
         show.say_again(&name);
-        show.said_to = show.input.marked.clone();
+        (show.said_to, show.heard) = (show.input.marked.clone(), show.input.moves);
     }
     let Some((mesh, mat)) = &words.drawn else { return };
     if show.finished() {
@@ -2619,7 +2631,8 @@ mod tests {
         }
         // The last boss borrows the others' moves, and their looks with them.
         for (i, a) in ROWS.iter().enumerate() {
-            let shares = |b: &&Row| b.kind == a.kind && b.boss != meld_proto::bosses::LAST;
+            let own = meld_proto::bosses::remembered_as;
+            let shares = |b: &&Row| b.kind == a.kind && b.boss != meld_proto::bosses::LAST && own(b.boss) != own(a.boss);
             assert_eq!(ROWS[i + 1..].iter().find(shares).map(|b| b.boss), None, "{} shares its look", a.boss);
         }
     }
