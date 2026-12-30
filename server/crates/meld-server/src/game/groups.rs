@@ -493,8 +493,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_leader_turns_on_what_everybody_playing_has_open() {
-        use super::super::sharding_tests::opened;
+        use super::super::sharding_tests::{conditions_on, opened};
         let (mut g, _rx, ids) = router(3).await;
+        conditions_on(&mut g);
         for (who, n) in ids.iter().zip([4, 2, 1]) {
             g.sessions.get_mut(who).unwrap().unlocks = Some(opened(n));
         }

@@ -5773,7 +5773,7 @@ impl WorldActor {
     /// If winning `d` beats the delve that takes conditions: how many this run has on, where
     /// that counts for the next.
     fn beats_the_delve(&self, d: &DungeonBattle) -> Option<u8> {
-        d.boss?;
+        d.boss.filter(|_| self.balance.worldgen.delve_conditions_on)?;
         let at = self.dungeons.get(&d.key)?;
         let def = at.def();
         let last = meld_proto::delve_conditions::takes_them(Some(at.name()))
@@ -9531,7 +9531,8 @@ impl GameState {
     /// How many delve conditions the account may have on; `None` until its unlocks are loaded.
     fn conditions_open_to(&self, player_id: &str) -> Option<u8> {
         let owned = self.sessions.get(player_id)?.unlocks.as_deref()?;
-        Some(meld_proto::delve_conditions::open_to(owned))
+        let on = self.balance.worldgen.delve_conditions_on;
+        Some(if on { meld_proto::delve_conditions::open_to(owned) } else { 0 })
     }
 
     fn form_run(&mut self, dive: Dive) -> Vec<Outgoing> {
@@ -20878,6 +20879,10 @@ mod sharding_tests {
         }
     }
 
+    pub(super) fn conditions_on(g: &mut GameState) {
+        Arc::make_mut(&mut g.balance).worldgen.delve_conditions_on = true;
+    }
+
     /// Unlocks that open the deep delve and the first `n` conditions.
     pub(super) fn opened(n: usize) -> Vec<String> {
         let conditions = meld_proto::delve_conditions::CONDITIONS[..n].iter().map(|c| c.key);
@@ -20896,6 +20901,7 @@ mod sharding_tests {
             (4, FIRST, 4, Some(0)),
         ] {
             let (mut g, _rx, ids) = router(1).await;
+            conditions_on(&mut g);
             let who = &ids[0];
             g.sessions.get_mut(who).unwrap().unlocks = Some(opened(own));
             let out = g.form_run(Dive {
@@ -20911,6 +20917,24 @@ mod sharding_tests {
                 let told: serde_json::Value = serde_json::from_str(started.payload.get()).unwrap();
                 assert_eq!(told["conditions"].as_u64().unwrap_or(0), u64::from(want));
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn while_conditions_are_off_nobody_has_one_open_whatever_they_own() {
+        let (mut g, _rx, ids) = router(1).await;
+        Arc::make_mut(&mut g.balance).worldgen.delve_conditions_on = false;
+        let who = &ids[0];
+        g.sessions.get_mut(who).unwrap().unlocks = Some(opened(4));
+        assert_eq!(g.conditions_open_to(who), Some(0));
+        for (conditions, goes) in [(1, false), (0, true)] {
+            let _ = g.form_run(Dive {
+                dungeon_mode: true,
+                delve: Some(meld_proto::delves::DEEP.into()),
+                conditions,
+                ..Dive::arriving(vec![who.clone()], who)
+            });
+            assert_eq!(g.sessions[who].world.is_some(), goes, "{conditions} on");
         }
     }
 
@@ -24101,7 +24125,8 @@ mod delve_tests {
     #[test]
     fn only_the_tenth_floors_boss_beats_the_delve() {
         use meld_proto::unlocks::Milestone::DelveBeaten;
-        let beats = |id: &str, w: WorldActor, key: u64| -> Vec<u8> {
+        let beats = |id: &str, mut w: WorldActor, key: u64, on: bool| -> Vec<u8> {
+            Arc::make_mut(&mut w.balance).worldgen.delve_conditions_on = on;
             let effects = effects_of_beating(w, key, id);
             effects
                 .iter()
@@ -24126,15 +24151,20 @@ mod delve_tests {
                     let (w, key) = descend();
                     let boss = boss_at(&w, key, depth);
                     let want: &[u8] = if depth == 10 { &[0] } else { &[] };
-                    assert_eq!(beats(&boss, w, key), want, "depth {depth}");
+                    assert_eq!(beats(&boss, w, key, true), want, "depth {depth}");
                 });
             }
+            s.spawn(move || {
+                let (w, key) = descend();
+                let boss = boss_at(&w, key, 10);
+                assert!(beats(&boss, w, key, false).is_empty(), "it counts for something while they are off");
+            });
             s.spawn(move || {
                 let (w, key) = descend();
                 let def = w.dungeons[&key].def();
                 let hidden = def.hidden_floor().and_then(|f| def.bosses_on(f).next()).cloned();
                 if let Some(boss) = hidden {
-                    assert!(beats(&boss, w, key).is_empty(), "the hidden boss beats nothing");
+                    assert!(beats(&boss, w, key, true).is_empty(), "the hidden boss beats nothing");
                 }
             });
             for on in 1..=meld_proto::delve_conditions::CONDITIONS.len() as u8 {
@@ -24143,7 +24173,7 @@ mod delve_tests {
                     w.conditions = on;
                     let boss = boss_at(&w, key, 10);
                     let want = if meld_proto::delve_conditions::counts(on) { vec![on] } else { vec![] };
-                    assert_eq!(beats(&boss, w, key), want, "{on} on");
+                    assert_eq!(beats(&boss, w, key, true), want, "{on} on");
                 });
             }
         });

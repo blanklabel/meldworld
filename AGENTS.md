@@ -2557,7 +2557,8 @@ party gets there hurt and at whatever level ten floors left it.
 `meld_proto::delve_conditions`). They stack in one order, so a run carries a number of them
 (`WorldActor::conditions`) and the player sets it on a slider (`conditions.rs`). The next opens only
 by beating floor 10 with exactly the ones before it on. One whose `built` is false changes nothing
-yet and counts for nothing: set it when the condition does what it says.
+yet and counts for nothing: set it when the condition does what it says. All of it is **off**
+(`[worldgen] delve_conditions_on`), and off means no player can tell it is there.
 
 **THE ALL-FATHER IS A SECRET, AND NOTHING MAY GIVE HIM AWAY** (`DG-87`, CANON D29). The way down to
 him is a crack one small slime opens if it is followed, on one of the Underfold's floors 7 to 9. The

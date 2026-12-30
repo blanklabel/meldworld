@@ -74,11 +74,13 @@ async fn the_first_condition_is_open_to_those_who_had_beaten_the_underfold() {
                 .unwrap();
             who.push(id);
         }
-        db.migrate().await.unwrap();
-        assert_eq!(open(who[0]).await, 0, "the step runs once");
-        raw.execute("DELETE FROM steps_taken").await.unwrap();
-        db.migrate().await.unwrap();
+        assert_eq!(open(who[0]).await, 0, "nothing opens while conditions are off");
+        db.credit_who_beat_the_deep_delve().await.unwrap();
         assert_eq!([open(who[0]).await, open(who[1]).await, open(who[2]).await], [1, 0, 0]);
+
+        raw.execute("UPDATE delve_board SET board = 'fastest'").await.unwrap();
+        db.credit_who_beat_the_deep_delve().await.unwrap();
+        assert_eq!(open(who[1]).await, 0, "it is done once");
 
         db.grant_unlocks(who[0], &[CONDITIONS[1].key.to_string()]).await.unwrap();
         let after_a_restart = Db::connect(&own, 1).await.unwrap();
