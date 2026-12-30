@@ -159,11 +159,13 @@ async fn fill_the_purse(db: &Db, balance: &meld_balance::Balance, player: Uuid) 
     for trade in ["forging", "alchemy"] {
         db.add_skill_xp(player, trade, 1_000_000).await?;
     }
-    let mut worn = crafted_row(&meld_world::rolled_gear(balance, 1, "rare", 0.0, "chest", "explorer", "forest", 7));
-    worn.insurance = meld_proto::Insurance::Insured;
-    worn.max_durability /= 2;
-    db.insert_looted_gear(player, std::slice::from_ref(&worn)).await?;
-    db.set_equipped(player, worn.gear_id, Some(0)).await?;
+    for slot in ["chest", "head"] {
+        let mut worn = crafted_row(&meld_world::rolled_gear(balance, 1, "rare", 0.0, slot, "explorer", "forest", 7));
+        worn.insurance = meld_proto::Insurance::Insured;
+        worn.max_durability /= 2;
+        db.insert_looted_gear(player, std::slice::from_ref(&worn)).await?;
+        db.set_equipped(player, worn.gear_id, Some(0)).await?;
+    }
     let all: Vec<String> = meld_proto::unlocks::UNLOCKS.iter().map(|u| u.key.to_string()).collect();
     db.grant_unlocks(player, &all).await.map(drop)
 }
