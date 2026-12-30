@@ -94,6 +94,8 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
                 g.levels = def.grids[at].levels;
                 g.attack_percent = def.grids[at].attack_percent;
                 g.health_percent = def.grids[at].health_percent;
+                g.joiners_percent = def.grids[at].joiners_percent;
+                g.crowd = def.grids[at].crowd;
                 g.traps = share_of_traps(def, at, from);
                 g.xp_percent = def.grids[at].xp_percent.map(|pct| {
                     let (want, have) = (floor_bodies(def, at), floor_bodies(def, from));

@@ -508,6 +508,52 @@ pub(crate) fn mock_ghosts(mut roster: ResMut<PartyRoster>) {
     }
 }
 
+/// `MELD_SPLIT`: a slime of 90 is brought to 40 and becomes two of 20.
+pub(crate) fn mock_split(
+    time: Res<Time>,
+    mut battle: ResMut<BattleData>,
+    mut hitfx: ResMut<HitFx>,
+    mut slime: Local<Option<CombatantView>>,
+    mut was: Local<f32>,
+) {
+    use meld_proto::statuses::{HALVED_TOKEN, OFF_TOKEN};
+    if !crate::flags::split_flag() || !battle_mockup_flag() {
+        return;
+    }
+    let now = time.elapsed_secs() % 7.0;
+    let whole = slime.get_or_insert_with(|| {
+        let mut c = battle.combatants.iter().find(|c| c.id == "grendel").expect("the mockup's foe").clone();
+        (c.name, c.hp, c.max_hp) = ("Verdant Ooze".into(), 90, 90);
+        c.statuses.clear();
+        *was = 99.0;
+        c
+    });
+    if now < *was {
+        battle.combatants.retain(|c| c.is_player);
+        battle.combatants.push(whole.clone());
+    } else if *was < 2.0 && now >= 2.0 {
+        let mut half = whole.clone();
+        (half.hp, half.max_hp) = (20, 20);
+        half.statuses = vec![format!("{HALVED_TOKEN}1")];
+        let mut other = half.clone();
+        other.id = "grendel-off-1".into();
+        other.statuses.push(format!("{OFF_TOKEN}{}", whole.id));
+        battle.combatants.retain(|c| c.is_player);
+        battle.combatants.extend([half, other]);
+        let blow = crate::net::HitEffect {
+            target: whole.id.clone(),
+            kind: "damage".into(),
+            amount: Some(50),
+            hp_after: 40,
+            crit: false,
+            modifier: None,
+            status: None,
+        };
+        crate::battle::push_hit_fx(&mut hitfx, &blow, false, 0.0);
+    }
+    *was = now;
+}
+
 /// `MELD_FADING`: the fatal blow, the fall and what ends it, at the pace the server sets.
 pub(crate) fn mock_fading(
     time: Res<Time>,

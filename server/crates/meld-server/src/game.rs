@@ -7388,8 +7388,12 @@ impl WorldActor {
         let Some(d) = self.dungeons.get(&key) else { return Vec::new() };
         let Some(fight) = Self::pack_as_fight(d, id, floor) else { return Vec::new() };
         let (mut spawns, pay) = self.muster_pack(pid, key, &fight, players, now_ms());
+        let grid = self.dungeons.get(&key).and_then(|d| d.def().grids.get(floor));
+        let ease = grid.and_then(|g| g.joiners_percent).unwrap_or(100) as i32;
         for m in &mut spawns {
-            m.atk = (m.atk * self.balance.worldgen.delve_pile_in_attack_percent / 100).max(1);
+            m.atk = (m.atk * self.balance.worldgen.delve_pile_in_attack_percent / 100 * ease / 100).max(1);
+            m.max_hp = (m.max_hp * ease / 100).max(1);
+            m.hp = m.hp.min(m.max_hp);
         }
         let room = self.balance.worldgen.delve_pile_in_max_foes + players.saturating_sub(1);
         if standing + spawns.len() > room {
@@ -7656,6 +7660,9 @@ impl WorldActor {
         }
         if inst.dungeons.get(&key).is_some_and(|d| d.name() == meld_proto::delves::FIRST) {
             battle_ref.watch_over(balance.worldgen.delve_rescue_hp, balance.worldgen.delve_rescue_foes_lose);
+        }
+        if let Some(most) = inst.dungeons.get(&key).and_then(|d| d.def().grids.get(floor)?.crowd) {
+            battle_ref.crowd_at_most(most);
         }
         let room = battle_ref.room().map(|r| r.key.to_string());
         let room_ms = battle_ref.room_ms();

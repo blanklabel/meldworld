@@ -938,7 +938,7 @@ fn main() {
         // The first delve: its lessons, its first fight's explainer, and its stairs.
         .add_systems(
             Update,
-            (delve_coach::coach_the_delve, delve_coach::say_the_lesson, delve_coach::stair_ask_card).chain().run_if(in_state(Screen::Overworld)),
+            (delve_coach::close_the_lesson, delve_coach::coach_the_delve, delve_coach::say_the_lesson, delve_coach::stair_ask_card).chain().run_if(in_state(Screen::Overworld)),
         )
         .add_systems(OnEnter(Screen::Battle), delve_coach::explain_the_first_fight)
         .add_systems(OnExit(Screen::Battle), (delve_coach::put_the_explainer_away, guide::put_the_fight_lesson_away))
@@ -1280,7 +1280,7 @@ fn main() {
                 mocks::mock_battle_opening,
                 mocks::mock_turn_recoil,
                 mocks::mock_room,
-                mocks::mock_ring_liquid,
+                (mocks::mock_ring_liquid, mocks::mock_split),
                 mocks::mock_resource,
                 mocks::mock_fading.before(battle_rings::drive_rings),
             )

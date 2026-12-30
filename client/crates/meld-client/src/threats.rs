@@ -26,6 +26,10 @@ const SHATTER_SECS: f32 = 0.55;
 const LANDING_SECS: f32 = 0.28;
 /// How long a target takes to close on whoever it is for.
 const TARGET_SECS: f32 = 0.45;
+/// How far a mark comes out while Tansy holds the fight to explain it, and how fast. One that has
+/// only just begun has nothing to see.
+const EXPLAINED: f32 = 0.5;
+const EXPLAINED_SECS: f32 = 0.5;
 /// Plates come off this many to the second.
 const PLATES_OFF: f32 = 5.0;
 
@@ -96,6 +100,13 @@ pub(crate) struct Threat {
     tell: Tell,
     piece: Piece,
     ending: Ending,
+    out: f32,
+}
+
+/// How far out to draw a mark that is `out` already, of a wind-up `along` its way. It never goes back.
+fn come_out(out: f32, along: f32, explained: bool, dt: f32) -> f32 {
+    let shown = if explained { (out + dt * EXPLAINED / EXPLAINED_SECS).min(EXPLAINED) } else { 0.0 };
+    out.max(along).max(shown)
 }
 
 fn number(tell: Tell) -> f32 {
@@ -279,6 +290,7 @@ pub(crate) fn drive_threats(
     time: Res<Time>,
     battle: Res<BattleData>,
     menu: Res<BattleMenu>,
+    run: Res<crate::TutorialRun>,
     mut fx: ResMut<BattleFx>,
     mut mats: ResMut<Assets<ThreatMat>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -303,7 +315,7 @@ pub(crate) fn drive_threats(
             });
             commands.spawn((
                 BattleFxRoot,
-                Threat { who: w.who.clone(), target, tell, piece, ending: Ending::Not },
+                Threat { who: w.who.clone(), target, tell, piece, ending: Ending::Not, out: 0.0 },
                 Mesh3d(quad.clone()),
                 MeshMaterial3d(mat),
                 (bevy::light::NotShadowCaster, crate::hd2d::NoShadowEver),
@@ -355,7 +367,9 @@ pub(crate) fn drive_threats(
             m.shape.y = len;
             m.shape.w = threat.ending.uniform();
             if let Some(w) = w {
-                m.params.x = (1.0 - w.left / w.total.max(0.1)).clamp(0.0, 1.0);
+                let along = (1.0 - w.left / w.total.max(0.1)).clamp(0.0, 1.0);
+                threat.out = come_out(threat.out, along, run.lesson.stop.is_some(), time.delta_secs());
+                m.params.x = threat.out;
             }
             if let Some(c) = battle.view(&threat.who).filter(|_| threat.ending == Ending::Not) {
                 m.params.y = broken(c).unwrap_or(0.0);
@@ -392,6 +406,15 @@ mod tests {
         assert!(src.contains(&format!("REACH: f32 = {REACH:?};")));
         assert!(src.contains(&format!("const TARGET: f32 = {TARGET:?};")));
         assert!(src.contains(&format!("const WORN: f32 = {WORN:?};")));
+    }
+
+    #[test]
+    fn a_mark_can_be_seen_while_it_is_explained() {
+        let held = (0..60).fold(0.0, |out, _| come_out(out, 0.0, true, 1.0 / 60.0));
+        assert_eq!(held, EXPLAINED);
+        assert_eq!(come_out(held, 0.02, false, 0.1), held, "it does not shut again");
+        assert_eq!(come_out(held, 0.8, false, 0.1), 0.8);
+        assert_eq!(come_out(0.0, 0.1, false, 0.1), 0.1, "one nobody explains keeps its own time");
     }
 
     #[test]

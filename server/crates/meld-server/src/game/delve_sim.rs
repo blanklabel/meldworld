@@ -189,6 +189,8 @@ struct Floor {
     boss_secs: f64,
     /// Share of the party's HP the boss took, and hero turns spent on it.
     boss_cost: Option<f64>,
+    /// How often Tansy had to stand the party up again (DG-180).
+    rescues: u32,
     done: bool,
     /// What the player was told of it on beating it.
     sheet: Option<wr::FloorBeaten>,
@@ -318,6 +320,8 @@ fn with_content(def: &DungeonDef, levers: &BTreeMap<String, f64>) -> DungeonDef 
                 }
                 "attack" => def.grids[g].attack_percent = Some(*by as u32),
                 "health" => def.grids[g].health_percent = Some(*by as u32),
+                "crowd" => def.grids[g].crowd = Some(*by as usize),
+                "joiners" => def.grids[g].joiners_percent = Some(*by as u32),
                 "levels_lo" => def.grids[g].levels = def.grids[g].levels.map(|[_, hi]| [*by as u32, hi]),
                 "levels_hi" => def.grids[g].levels = def.grids[g].levels.map(|[lo, _]| [lo, *by as u32]),
                 "levels_add" => {
@@ -612,6 +616,10 @@ impl<'a> Sim<'a> {
                 for e in &events {
                     match e {
                         BattleEvent::Resolved(r) => {
+                            let helped = r.effects.iter().any(|e| e.status.as_deref() == Some(meld_proto::statuses::RESCUED));
+                            if let Some(f) = self.report.floors.last_mut().filter(|_| helped) {
+                                f.rescues += 1;
+                            }
                             self.count_moves(r.effects.iter().filter_map(|e| e.status.as_deref()));
                         }
                         BattleEvent::TelegraphStarted { combatant_id, target_id: Some(t), .. } => {
@@ -2340,6 +2348,31 @@ fn a_new_player_who_reaches_the_last_fight_has_four_heroes() {
     }
 }
 
+/// DG-189: a new player is alone until floor 3's boss, and being surrounded there is a lesson.
+#[test]
+fn a_lone_new_player_stands_up_to_the_first_two_floors() {
+    let to_floor_three = |player: Player| {
+        played(&Cell {
+            name: "alone".into(),
+            delve: "sunken_garden".into(),
+            party: vec!["explorer".into()],
+            player,
+            runs: 32,
+            salves: 5,
+            joins: true,
+            stop_after: Some(3),
+            ..Cell::default()
+        })
+    };
+    let runs = to_floor_three(Player::default());
+    let knocked_down = |r: &&Report| r.floors.iter().any(|f| f.depth <= 2 && f.rescues > 0);
+    let down = runs.iter().filter(knocked_down).count();
+    assert!(down <= 1, "{down} of {} were knocked down before floor 3", runs.len());
+    let runs = to_floor_three(on_auto(Stance::Steady));
+    let most = runs.iter().flat_map(|r| &r.floors).map(|f| f.rescues).max().unwrap_or(0);
+    assert!(most <= 4, "auto-battle was stood up {most} times on one floor");
+}
+
 /// AD-8: what a boss's move asks has to be worth doing.
 #[test]
 fn leaving_a_boss_s_move_unanswered_costs_more_than_answering_it() {
@@ -2395,7 +2428,10 @@ fn every_stance_is_good_at_its_own_thing_and_none_beats_paying_attention() {
         let beaten = fights.len() - all.iter().filter(|r| r.end == "died").count();
         let drunk = f64::from(all.iter().map(|r| r.drunk).sum::<u32>()) / fights.len() as f64;
         assert_eq!(all.iter().map(|r| r.refused).sum::<u32>(), 0);
-        (beaten, each(|f| f.0), each(|f| f.1), drunk)
+        // Of the fights it came through: whether it fell in the last is chance, and hid the rest.
+        let through: Vec<f64> = fights.iter().map(|f| f.0).filter(|&hp| hp > 0.0).collect();
+        let healthy = through.iter().sum::<f64>() / through.len() as f64;
+        (beaten, healthy, each(|f| f.1), drunk)
     };
     let (ways, swings, person) = std::thread::scope(|s| {
         let ways = ways.map(|p| s.spawn(|| play(p)));
