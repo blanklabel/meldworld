@@ -498,7 +498,7 @@ pub(crate) fn mock_ring_liquid(
     // A lunge is written onto the sprite and the ring is that sprite's sibling, so a capture
     // of a hero mid-step is the only thing that can show the two staying together.
     hitfx.acts.insert("h1".to_string(), 0.0);
-    hitfx.act_target.insert("h1".to_string(), "grendel".to_string());
+    hitfx.act_target.insert("h1".to_string(), vec!["grendel".to_string()]);
 }
 
 pub(crate) fn mock_ghosts(mut roster: ResMut<PartyRoster>) {
@@ -1436,6 +1436,7 @@ fn guarding(kind: crate::boss_words::Kind, at: f32, answered: bool) -> &'static 
 /// `MELD_ABILITY`: hero abilities one after another, or one held still.
 pub(crate) fn mock_ability(
     time: Res<Time>,
+    feel: Res<BattleFeel>,
     battle: Res<BattleData>,
     mut hitfx: ResMut<HitFx>,
     mut fx: ResMut<crate::battle_fx::BattleFx>,
@@ -1483,14 +1484,22 @@ pub(crate) fn mock_ability(
         foe => (actor, foe.into_iter().chain([friend.to_string()]).collect()),
     };
     hitfx.act_clip.insert(actor.clone(), key.into());
-    if meld_proto::skills::blinks(key) {
+    let step = footwork::of(key);
+    hitfx.moving.clear();
+    let mut arrives = 0.0;
+    if step != footwork::Move::Stand {
+        use meld_proto::skills::{target_of, Target};
+        let on: Vec<String> = match owner.as_ref().map(|_| target_of(key)) {
+            Some(Target::Ally) => vec![friend.to_string()],
+            Some(Target::AllEnemies) => battle.combatants.iter().filter(|c| !c.is_player).map(|c| c.id.clone()).collect(),
+            _ => touched[..1].to_vec(),
+        };
         hitfx.acts.insert(actor.clone(), still.unwrap_or(0.0));
-        hitfx.act_target.insert(actor.clone(), touched[0].clone());
-        hitfx.blinking.insert(actor.clone());
-    } else {
-        hitfx.blinking.clear();
+        hitfx.act_target.insert(actor.clone(), on);
+        hitfx.moving.insert(actor.clone(), step);
+        arrives = feel.blink * footwork::LANDS;
     }
-    fx.called.push(crate::ability_scene::Called { ability: key.into(), actor, touched });
+    fx.called.push(crate::ability_scene::Called { ability: key.into(), actor, touched, wait: arrives });
     *wait = (if still.is_some() { f32::MAX } else { 3.0 }, wait.1 + 1);
 }
 

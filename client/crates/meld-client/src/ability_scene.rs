@@ -313,6 +313,8 @@ pub(crate) struct Called {
     pub(crate) ability: String,
     pub(crate) actor: String,
     pub(crate) touched: Vec<String>,
+    /// Seconds until whoever used it gets there.
+    pub(crate) wait: f32,
 }
 
 const CALLS: usize = 3;
@@ -521,9 +523,13 @@ pub(crate) fn drive_ability_scene(
             };
             let ours = battle.your_ids.contains(&c.actor);
             looks.call(row, c.actor, on, ours, boss);
+            // A rift opens where they leave from, and everything else is drawn by the blow.
+            if let Some(l) = looks.live.last_mut().filter(|_| !matches!(row.motif, Motif::Rift)) {
+                l.age = -c.wait;
+            }
         }
         if let Some(at) = looks.held {
-            looks.live.iter_mut().for_each(|l| l.age = at);
+            looks.live.iter_mut().for_each(|l| l.age += at);
         }
     }
     let Ok((cam_entity, camera, worn)) = cam.single_mut() else { return };

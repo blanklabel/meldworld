@@ -988,7 +988,8 @@ pub(crate) struct Deaths {
 }
 
 impl Deaths {
-    fn watch(&mut self, battle: &BattleData, dt: f32) {
+    /// `lands` is how long until the blow that felled a body reaches it.
+    fn watch(&mut self, battle: &BattleData, dt: f32, lands: impl Fn(&str) -> f32) {
         if self.battle != battle.battle_id {
             *self = Deaths { battle: battle.battle_id.clone(), held: self.held, ..default() };
         }
@@ -1002,7 +1003,7 @@ impl Deaths {
             } else if crate::battle::growing_back(battle, c) {
                 self.going.remove(&c.id);
             } else if self.stood.contains(&c.id) {
-                let new = || Going { death: death_of(c), age: self.held.unwrap_or(0.0), remains: None, shaken: 0.0 };
+                let new = || Going { death: death_of(c), age: self.held.unwrap_or_else(|| -lands(&c.id)), remains: None, shaken: 0.0 };
                 self.going.entry(c.id.clone()).or_insert_with(new);
             }
         }
@@ -1027,10 +1028,11 @@ pub(crate) fn mark_dying(
     time: Res<Time>,
     battle: Res<BattleData>,
     feel: Res<BattleFeel>,
+    hitfx: Res<crate::HitFx>,
     mut deaths: ResMut<Deaths>,
     mut actors: Query<(Entity, &mut BattleActor, Has<Dissolving>)>,
 ) {
-    deaths.watch(&battle, time.delta_secs());
+    deaths.watch(&battle, time.delta_secs(), |id| hitfx.on_its_way(id).unwrap_or(0.0));
     for (e, mut actor, marked) in &mut actors {
         if deaths.still_going(&actor.id, &feel) {
             if !marked {
@@ -1062,7 +1064,7 @@ pub(crate) fn come_apart(
     }
     let deaths = &mut *deaths;
     for (actor, root, kids, mut seen) in &mut actors {
-        let Some(going) = deaths.going.get_mut(&actor.id) else { continue };
+        let Some(going) = deaths.going.get_mut(&actor.id).filter(|g| g.age >= 0.0) else { continue };
         let Some(body) = kids.iter().find(|k| bodies.contains(*k)) else { continue };
         let Ok((quad, tf, mut shown)) = bodies.get_mut(body) else { continue };
         if going.remains.is_none() {
@@ -1414,32 +1416,36 @@ mod tests {
     fn only_a_creature_that_dies_here_dies() {
         let mut deaths = Deaths::default();
         let ooze = |hp| foe("a", "Bog Ooze", hp, &[]);
-        deaths.watch(&fight(&[ooze(9), foe("late", "Bog Ooze", 0, &[])]), 0.1);
+        deaths.watch(&fight(&[ooze(9), foe("late", "Bog Ooze", 0, &[])]), 0.1, |_| 0.0);
         assert!(deaths.going.is_empty(), "one that came in dead died again");
-        deaths.watch(&fight(&[foe("a", "Bog Ooze", 4, &["fading:3000:5"])]), 0.1);
+        deaths.watch(&fight(&[foe("a", "Bog Ooze", 4, &["fading:3000:5"])]), 0.1, |_| 0.0);
         assert!(deaths.going.is_empty(), "one that may yet be saved is dead");
-        deaths.watch(&fight(&[ooze(0)]), 0.1);
-        deaths.watch(&fight(&[ooze(0)]), 0.1);
+        deaths.watch(&fight(&[ooze(0)]), 0.1, |_| 0.0);
+        deaths.watch(&fight(&[ooze(0)]), 0.1, |_| 0.0);
         assert_eq!(deaths.going["a"].age, 0.1, "a second look started it again");
-        deaths.watch(&fight(&[ooze(7)]), 0.1);
+        deaths.watch(&fight(&[ooze(7)]), 0.1, |_| 0.0);
         assert!(deaths.going.is_empty(), "it was raised and went on dying");
+        deaths.watch(&fight(&[ooze(0)]), 0.1, |_| 0.3);
+        assert_eq!(deaths.going["a"].age, -0.3, "it came apart before the blow got there");
+        assert!(deaths.still_going("a", &BattleFeel::default()), "or was gone from the arena");
+        deaths.watch(&fight(&[ooze(7)]), 0.1, |_| 0.0);
         // One of three that grow back while another stands.
         let three = |hp| [foe("t1", "Triplet", hp, &[]), foe("t2", "Triplet", 5, &[])];
-        deaths.watch(&fight(&three(5)), 0.1);
-        deaths.watch(&fight(&three(0)), 0.1);
+        deaths.watch(&fight(&three(5)), 0.1, |_| 0.0);
+        deaths.watch(&fight(&three(0)), 0.1, |_| 0.0);
         assert!(deaths.going.is_empty(), "one that grows back came apart");
         let him = |hp| {
             let mut c = foe("me", "Knight", hp, &[]);
             c.is_player = true;
             c
         };
-        deaths.watch(&fight(&[him(9)]), 0.1);
-        deaths.watch(&fight(&[him(0)]), 0.1);
+        deaths.watch(&fight(&[him(9)]), 0.1, |_| 0.0);
+        deaths.watch(&fight(&[him(0)]), 0.1, |_| 0.0);
         assert!(deaths.going.is_empty(), "heroes have headstones");
         // Another fight.
-        deaths.watch(&fight(&[ooze(5)]), 0.1);
-        deaths.watch(&fight(&[ooze(0)]), 0.1);
-        deaths.watch(&BattleData { battle_id: "next".into(), ..fight(&[ooze(5)]) }, 0.1);
+        deaths.watch(&fight(&[ooze(5)]), 0.1, |_| 0.0);
+        deaths.watch(&fight(&[ooze(0)]), 0.1, |_| 0.0);
+        deaths.watch(&BattleData { battle_id: "next".into(), ..fight(&[ooze(5)]) }, 0.1, |_| 0.0);
         assert!(deaths.going.is_empty(), "it died into the next fight");
     }
 
@@ -1458,6 +1464,7 @@ mod tests {
     fn a_death_runs_on_through_a_new_arena_and_holds_the_results() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
+            .init_resource::<crate::HitFx>()
             .insert_resource(BattleFeel::default())
             .insert_resource(fight(&[foe("a", "Bog Ooze", 5, &[])]))
             .init_resource::<Deaths>()

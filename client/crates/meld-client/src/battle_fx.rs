@@ -234,11 +234,12 @@ pub(crate) struct Cast {
 /// loudness, never shakes the camera, and washes the screen only when it reached three or
 /// more bodies — the same bar a blow answers to, for the same reason: a wash for a single
 /// heal would make every Resonant turn a strobe.
-pub(crate) fn queue_mend(fx: &mut BattleFx, mended: &[String]) {
+/// `wait` seconds off, for a healer still on the way to them.
+pub(crate) fn queue_mend(fx: &mut BattleFx, mended: &[String], wait: f32) {
     if mended.is_empty() {
         return;
     }
-    fx.queue.push(Cast {
+    let cast = Cast {
         targets: mended.to_vec(),
         element: MEND,
         wide: mended.len() >= 3,
@@ -246,7 +247,12 @@ pub(crate) fn queue_mend(fx: &mut BattleFx, mended: &[String]) {
         // to kill you.
         power: 0.15,
         strength: 0.55,
-    });
+    };
+    if wait > 0.0 {
+        fx.later.push((wait, cast, false, 0.0));
+    } else {
+        fx.queue.push(cast);
+    }
 }
 
 /// The queue plus a scratch seed counter. Drained every frame by [`spawn_ability_fx`].
@@ -1235,17 +1241,17 @@ mod tests {
     #[test]
     fn a_mend_draws_care_rather_than_an_impact() {
         let mut fx = BattleFx::default();
-        queue_mend(&mut fx, &[]);
+        queue_mend(&mut fx, &[], 0.0);
         assert!(fx.queue.is_empty(), "mending nobody drew something");
 
-        queue_mend(&mut fx, &["a".into()]);
+        queue_mend(&mut fx, &["a".into()], 0.0);
         let one = fx.queue.pop().expect("a single mend drew nothing at all");
         assert_eq!(one.targets.len(), 1, "a mend did not reach its target");
         assert!(!one.wide, "a single heal washed the screen");
         assert_eq!(fx.shake, 0.0, "care shook the camera");
         assert_eq!(one.element.kind, 9.0, "a mend drew an impact shape instead of a column");
 
-        queue_mend(&mut fx, &["a".into(), "b".into(), "c".into()]);
+        queue_mend(&mut fx, &["a".into(), "b".into(), "c".into()], 0.0);
         assert!(fx.queue.pop().expect("no cast").wide, "a party-wide mend did not wash");
 
         // And it must stay quieter than a blow, or the loudest thing on screen is the

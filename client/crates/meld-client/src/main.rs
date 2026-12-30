@@ -62,6 +62,7 @@ mod deaths; // how a creature comes apart, and every boss in its own way
 mod graves; // DG-63: a dead hero's headstone and the soul that leaves it
 mod headstone;
 mod ground_tiles; // the ground's tiles, stacked into one texture array
+mod footwork; // where each ability takes the body using it
 mod floor_fall; // an escape floor shaking, then falling, as its clock runs out
 mod goal_entrance; // each floor goal comes down in its own way, then goes under the map
 mod gear_card; // UX-44: what a piece of gear does, in plain words
@@ -1219,11 +1220,10 @@ fn main() {
                     drive_battle_action_clips,
                     // After the roster, or bodies stand unlit and misfacing for a frame on roster changes.
                     drive_battle_facing.after(sync_battle_actors),
-                    animate_battle_actors.after(sync_battle_actors),
+                    (hd2d::place_billboards, animate_battle_actors).chain().after(sync_battle_actors),
                     battle_zoom_input,
                     battle_camera,
                     hd2d::animate_chars.after(sync_battle_actors),
-                    hd2d::place_billboards.after(sync_battle_actors),
                     hd2d::billboard.in_set(hd2d::BillboardSet).after(sync_battle_actors),
                     (status_row::mock_ails, status_row::move_status_rows, status_row::draw_status_rows, status_row::read_a_badge)
                         .chain()
@@ -2713,11 +2713,11 @@ struct HitFx {
     ///
     /// Kept beside `acts` and cleared with it, since it is only meaningful for the
     /// length of one lunge.
-    act_target: HashMap<String, String>,
+    act_target: HashMap<String, Vec<String>>,
     /// Whoever is striking with both hands, and so steps in twice.
     twice: std::collections::HashSet<String>,
-    /// Whoever is striking from behind their target ([`battle::blink_at`]).
-    blinking: std::collections::HashSet<String>,
+    /// Whoever an ability is taking somewhere, and how.
+    moving: HashMap<String, footwork::Move>,
     /// Actor id → the animation clip to play once for a just-resolved action (its
     /// `attack` or a specific special). Consumed by `drive_battle_action_clips`,
     /// which hands it to the actor's `hd2d::CharSprite`.
@@ -2731,6 +2731,15 @@ impl HitFx {
     fn last_hurt(&self, id: &str) -> f32 {
         let hurt = self.items.iter().filter(|h| h.target == id && h.age >= 0.0 && h.text.starts_with('-'));
         hurt.map(|h| h.age).fold(f32::INFINITY, f32::min)
+    }
+
+    /// How long until the blow on its way to `id` lands, if one is and none just has.
+    fn on_its_way(&self, id: &str) -> Option<f32> {
+        let on = || self.items.iter().filter(|h| h.target == id);
+        if on().any(|h| (0.0..0.4).contains(&h.age)) {
+            return None;
+        }
+        on().filter(|h| h.age < 0.0).map(|h| -h.age).min_by(f32::total_cmp)
     }
 
     /// Everyone mid-telegraph right now, with how long they have been winding up.

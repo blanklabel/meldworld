@@ -744,7 +744,7 @@ pub const SKILLS: &[SkillDef] = &[
         unlock: 1,
         target: Target::Enemy,
         does: &[Purpose::Strike(100)],
-        description: "A heavy strike that pierces most of the target's armour.",
+        description: "Slip out BEHIND your target and stab it in the back: a heavy strike that pierces most of its armour.",
         upgrades: None,
         requires: None,
         rank: "Flicker Foot",
@@ -1546,15 +1546,6 @@ pub fn upgrade_chain(key: &str) -> Vec<&'static SkillDef> {
     chain
 }
 
-/// The level at which `skill` unlocks. Returns 1 for always-available actions
-/// (Attack/Defend/Item) and for anything unknown, so a caller that asks about a
-/// non-skill gets "usable" rather than "locked forever".
-/// Abilities that step through a rift, come out behind their target and stab it in the back
-/// (DG-171).
-pub fn blinks(skill: &str) -> bool {
-    matches!(skill, "blink_lance" | "kinetic_payload" | "dimensional_dive" | "breach_point")
-}
-
 /// Abilities that may be used ONCE per battle. A once-per-fight call is a decision about
 /// one moment, so it lives in the registry beside the unlock level rather than as a rule
 /// the server and the client each remember separately.
@@ -1588,6 +1579,9 @@ pub fn is_once_per_battle(skill: &str) -> bool {
     )
 }
 
+/// The level at which `skill` unlocks. Returns 1 for always-available actions
+/// (Attack/Defend/Item) and for anything unknown, so a caller that asks about a
+/// non-skill gets "usable" rather than "locked forever".
 pub fn unlock_level(skill: &str) -> i32 {
     self::skill(skill).map(|s| s.unlock).unwrap_or(1)
 }
