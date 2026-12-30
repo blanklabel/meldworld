@@ -118,6 +118,17 @@ fn ground(look: &str) -> Ground {
     }
 }
 
+/// How much a look's dry floor mirrors, 0 for stone nobody has polished.
+fn polished(look: &str) -> f32 {
+    match look {
+        "still_point" => 0.55,
+        "velvet_hall" => 0.28,
+        "gathering" => 0.25,
+        "panopticon" => 0.16,
+        _ => 0.0,
+    }
+}
+
 /// `(dark, pale, how fast, what it shines with)`: what pours in a look.
 fn pours(look: &str) -> DelveFlow {
     let (dark, pale, fast, glow) = match look {
@@ -275,7 +286,7 @@ fn lay(
                 glow: Vec4::from(g.glow),
                 lie: Vec4::from(g.lie),
                 nature: Vec4::from(g.nature),
-                way: Vec4::new(ragged(&look), rings(&look), 0.0, 0.0),
+                way: Vec4::new(ragged(&look), rings(&look), polished(&look), 0.0),
                 home: homeward(&look, area, *screen.get() == Screen::Battle),
                 tiles,
                 lit,

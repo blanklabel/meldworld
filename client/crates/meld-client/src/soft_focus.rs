@@ -19,6 +19,8 @@ use crate::world_render::DungeonSceneRes;
 use crate::{hd2d, mood, Screen};
 
 const BODIES: usize = 24;
+const STANDS: usize = 20;
+const LAMPS: usize = 8;
 /// Share of the picture's height the blur reaches at its very edges.
 const RADIUS: f32 = 0.0062;
 
@@ -50,7 +52,11 @@ pub(crate) struct SoftFocus {
     dark: Vec4,
     light: Vec4,
     one: Vec4,
+    glass: Vec4,
     bodies: [Vec4; BODIES],
+    stands: [Vec4; STANDS],
+    lamps: [Vec4; LAMPS],
+    hues: [Vec4; LAMPS],
 }
 
 impl FullscreenMaterial for SoftFocus {
@@ -87,12 +93,14 @@ fn clear(mut commands: Commands, cam: Query<Entity, With<SoftFocus>>) {
 #[allow(clippy::type_complexity)]
 fn drive(
     mut commands: Commands,
+    time: Res<Time>,
     screen: Res<State<Screen>>,
     scene: Res<DungeonSceneRes>,
     feel: Res<crate::feel::BattleFeel>,
     mood: Res<mood::Now>,
     finisher: Res<crate::finisher::Finisher>,
     mut cam: Query<(Entity, &Camera, &GlobalTransform, Option<&mut SoftFocus>), With<Camera3d>>,
+    lamps: Query<(&PointLight, &GlobalTransform, &InheritedVisibility)>,
     sprites: Query<(&GlobalTransform, &InheritedVisibility), (With<hd2d::Billboard>, Without<crate::light_beams::Rays>, Without<crate::light_beams::Unmirrored>, Without<crate::delve_walls::Flame>)>,
 ) {
     let Ok((entity, camera, eye, worn)) = cam.single_mut() else { return };
@@ -102,9 +110,10 @@ fn drive(
         _ => Band { top: 0.0, top_fade: 1.0, bottom: 1.0, bottom_fade: 1.0 },
     };
     let soft = if scene.active && scene.delve { feel.soft_focus.clamp(0.0, 3.0) } else { 0.0 };
+    let mirrors = if scene.active && scene.delve { feel.mirror.clamp(0.0, 1.0) } else { 0.0 };
     let one = finisher.focus();
     let size = camera.logical_viewport_size().filter(|_| {
-        (soft > 0.0 || mood.amount > 0.0 || one.is_some()) && matches!(screen.get(), Screen::Overworld | Screen::Battle)
+        (soft > 0.0 || mirrors > 0.0 || mood.amount > 0.0 || one.is_some()) && matches!(screen.get(), Screen::Overworld | Screen::Battle)
     });
     let Some(size) = size else {
         if worn.is_some() {
@@ -125,8 +134,15 @@ fn drive(
         }
     }
     let mut n = 0;
+    let mut stands: Vec<Vec4> = Vec::new();
     for (at, seen) in &sprites {
-        if !seen.get() || n == BODIES {
+        if !seen.get() {
+            continue;
+        }
+        if mirrors > 0.0 {
+            stands.extend(standing(at, on_screen));
+        }
+        if n == BODIES {
             continue;
         }
         // The quad's middle and its top edge, of which the art fills the middle half.
@@ -139,6 +155,23 @@ fn drive(
             n += 1;
         }
     }
+    // The nearest first: it is the one seen where two overlap.
+    stands.sort_by(|a, b| b.y.total_cmp(&a.y));
+    stands.truncate(STANDS);
+    focus.stands[..stands.len()].copy_from_slice(&stands);
+    let mut shining: Vec<(Vec4, Vec4)> = Vec::new();
+    if mirrors > 0.0 {
+        shining.extend(lamps.iter().filter(|(_, _, seen)| seen.get()).filter_map(|(l, at, _)| glint(l, at.translation(), on_screen)));
+        shining.sort_by(|a, b| b.1.w.total_cmp(&a.1.w));
+        shining.truncate(LAMPS);
+    }
+    for (i, (at, hue)) in shining.iter().enumerate() {
+        (focus.lamps[i], focus.hues[i]) = (*at, *hue);
+    }
+    if !(stands.is_empty() && shining.is_empty()) {
+        // The ripple keeps time by the hour at most, or its steps grow coarse.
+        focus.glass = Vec4::new(stands.len() as f32, shining.len() as f32, mirrors * 0.62, time.elapsed_secs() % 3600.0);
+    }
     focus.frame = Vec4::new(size.x / size.y, RADIUS * soft, n as f32, 0.0);
     match worn {
         Some(mut worn) => {
@@ -149,6 +182,37 @@ fn drive(
         }
     }
 }
+
+/// Where an upright sprite meets the floor in the picture, and how far up and down from there it
+/// and its copy reach. `None` for what is not on the floor or not in the picture.
+fn standing(at: &GlobalTransform, on_screen: impl Fn(Vec3) -> Option<Vec2>) -> Option<Vec4> {
+    let head = at.transform_point(Vec3::Y * hd2d::SPRITE_QUAD_HEIGHT * 0.5);
+    if head.y <= 0.2 {
+        return None;
+    }
+    let foot = on_screen(Vec3::new(head.x, 0.0, head.z))?;
+    let up = foot.y - on_screen(head)?.y;
+    let down = on_screen(Vec3::new(head.x, -head.y, head.z))?.y - foot.y;
+    let seen = (-0.1..=1.1).contains(&foot.x) && (-0.1..=1.0).contains(&foot.y);
+    (seen && up > 0.004 && down > 0.004).then_some(Vec4::new(foot.x, foot.y, up, down))
+}
+
+/// A lamp as the floor shows it: where, how big, and its color with its strength beside it.
+fn glint(lamp: &PointLight, at: Vec3, on_screen: impl Fn(Vec3) -> Option<Vec2>) -> Option<(Vec4, Vec4)> {
+    let strong = (lamp.intensity / FULL).sqrt().min(1.0);
+    if strong < 0.05 || at.y < 0.3 {
+        return None;
+    }
+    let below = on_screen(Vec3::new(at.x, -at.y, at.z))?;
+    let size = (below.y - on_screen(Vec3::new(at.x, -at.y - 0.55, at.z))?.y).abs().max(0.01);
+    let c = lamp.color.to_linear();
+    let hue = Vec3::new(c.red, c.green, c.blue) * strong * 0.55;
+    let seen = (-0.1..=1.1).contains(&below.x) && (-0.1..=1.1).contains(&below.y);
+    seen.then_some((Vec4::new(below.x, below.y, size, 0.0), hue.extend(strong)))
+}
+
+/// Lumens at which a lamp is mirrored as brightly as any.
+const FULL: f32 = 400_000.0;
 
 #[cfg(test)]
 mod tests {
@@ -166,6 +230,50 @@ mod tests {
     #[test]
     fn the_shader_has_room_for_every_body() {
         let wesl = include_str!("../assets/shaders/soft_focus.wesl");
-        assert!(wesl.contains(&format!("array<vec4<f32>, {BODIES}>")));
+        for most in [BODIES, STANDS, LAMPS] {
+            assert!(wesl.contains(&format!("array<vec4<f32>, {most}>")), "{most}");
+        }
+    }
+
+    /// A camera that looks down at the floor, seen as `(across, down)`, both 0 to 1.
+    fn seen(p: Vec3) -> Option<Vec2> {
+        let eye = Transform::from_xyz(0.0, 8.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let v = eye.compute_affine().inverse().transform_point3(p);
+        (v.z < 0.0).then(|| Vec2::new(0.5 - v.x / v.z, 0.5 + v.y / v.z))
+    }
+
+    #[test]
+    fn a_body_is_mirrored_under_its_own_feet() {
+        let quad = |y: f32| GlobalTransform::from(Transform::from_xyz(1.0, y, 0.0));
+        let s = standing(&quad(hd2d::SPRITE_QUAD_HEIGHT * 0.5), seen).unwrap();
+        assert_eq!(Vec2::new(s.x, s.y), seen(Vec3::new(1.0, 0.0, 0.0)).unwrap());
+        assert!(s.z > 0.0 && s.w > 0.0);
+        assert!(standing(&quad(-9.0), seen).is_none(), "it is under the floor");
+    }
+
+    #[test]
+    fn a_lamp_is_mirrored_below_itself_and_a_dark_one_is_not() {
+        let lamp = PointLight { intensity: FULL, color: Color::srgb(1.0, 0.5, 0.1), ..default() };
+        let at = Vec3::new(0.0, 2.0, -2.0);
+        let (spot, hue) = glint(&lamp, at, seen).unwrap();
+        assert!(spot.y > seen(at).unwrap().y);
+        assert!(hue.x > hue.y && hue.y > hue.z);
+        assert!(glint(&PointLight { intensity: 0.0, ..lamp }, at, seen).is_none());
+    }
+
+    /// The floor says how much it mirrors in the same alpha a ring says KEEP in.
+    #[test]
+    fn a_floor_is_never_taken_for_a_ring() {
+        let of = |name: &str, text: &str| -> f32 {
+            let line = text.lines().find(|l| l.starts_with(&format!("const {name}:"))).unwrap();
+            line.split('=').nth(1).unwrap().trim().trim_end_matches(';').parse().unwrap()
+        };
+        let floor = include_str!("../assets/shaders/delve_floor.wesl");
+        let pass = include_str!("../assets/shaders/soft_focus.wesl");
+        for name in ["DRY", "MIRROR"] {
+            assert_eq!(of(name, floor), of(name, pass), "{name}");
+        }
+        assert!(of("DRY", floor) + of("MIRROR", floor) < of("KEPT", pass));
+        assert!(of("DRY", floor) > 1.0);
     }
 }
