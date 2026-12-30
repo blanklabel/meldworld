@@ -206,6 +206,8 @@ pub struct PackStep {
     /// Whether a survive floor's waves close on a party already fighting.
     pub waves_pile_in: bool,
     pub hold: HoldOut,
+    /// How near a party a pack is when that party's `Quarry::slow` starts to tell.
+    pub slow_within: f64,
     pub flight: Flight,
     pub stray: StrayStep,
 }
@@ -270,6 +272,8 @@ pub struct Quarry {
     pub floor: usize,
     pub pos: Position,
     pub sight_mult: f64,
+    /// How fast a pack comes at them once it is within `PackStep::slow_within`, as a share.
+    pub slow: f64,
     /// Only a pack already running this player down still sees them (DG-57).
     pub fighting: bool,
 }
@@ -1682,7 +1686,11 @@ impl DungeonInstance {
                 .is_some_and(|(fighting, d)| fighting && d <= cfg.keeps_off);
             let (goal, speed) = match seen {
                 Some(_) if at_a_fight => (None, 0.0),
-                Some(target) => (Some(target), if siege { cfg.hold.speed } else { cfg.chase_speed }),
+                Some(target) => {
+                    let near = |q: &&Quarry| q.floor == body.floor && q.pos.distance_to(&body.pos) <= cfg.slow_within;
+                    let slow = quarry.iter().filter(near).map(|q| q.slow).fold(1.0, f64::min);
+                    (Some(target), slow * if siege { cfg.hold.speed } else { cfg.chase_speed })
+                }
                 // Its quarry is out of reach for now, in a fight: it waits.
                 None if body.summoned => (None, 0.0),
                 None => {
@@ -3508,7 +3516,7 @@ mod delve_tests {
     }
 
     fn walk() -> PackStep {
-        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, keeps_off: 1.2, hold: HoldOut { speed: 4.0, sight_mult: 2.0 }, seated_sight: 2.0, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, keeps_off: 1.2, slow_within: 6.0, hold: HoldOut { speed: 4.0, sight_mult: 2.0 }, seated_sight: 2.0, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
     }
 
     /// The Underfold with the hidden floor beside it, and who stands where on the slime's.
@@ -3542,7 +3550,7 @@ mod delve_tests {
             }
             let at = d.packs[STRAY].pos;
             let at = Position::new(at.x + 0.01, at.y + 0.01);
-            let q = [Quarry { floor, pos: at, sight_mult: 1.0, fighting: false }];
+            let q = [Quarry { floor, pos: at, sight_mult: 1.0, slow: 1.0, fighting: false }];
             d.step_packs(now, 0.1, &walk(), &q, &none);
         }
         ticks
@@ -3559,7 +3567,7 @@ mod delve_tests {
             .map(|(id, b)| (id.clone(), b.home))
             .expect("a pack with open floor west of it");
         let hero = Position::new(home.x - 3.0, home.y);
-        let q = [Quarry { floor: 0, pos: hero, sight_mult: 1.0, fighting: false }];
+        let q = [Quarry { floor: 0, pos: hero, sight_mult: 1.0, slow: 1.0, fighting: false }];
         let mut seen = |facing: (f64, f64), hunting: bool| {
             d.stand_pack(&id, home, hunting);
             let b = d.packs.get_mut(&id).unwrap();
@@ -3605,7 +3613,7 @@ mod delve_tests {
                     .min_by(|a, b| a.distance_to(&near).total_cmp(&b.distance_to(&near)))
                     .unwrap()
             };
-            let q = [Quarry { floor, pos: ahead(from, start), sight_mult: 1.0, fighting: false }];
+            let q = [Quarry { floor, pos: ahead(from, start), sight_mult: 1.0, slow: 1.0, fighting: false }];
             for now in 0..200 {
                 d.step_packs(now, 0.1, &walk(), &q, &none);
                 assert!(d.packs[STRAY].pos.distance_to(&q[0].pos) > 1.0, "seed {seed}: it ran into them");
@@ -3683,7 +3691,7 @@ mod delve_tests {
                     continue;
                 }
                 let mut d = stair(9);
-                let q = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: false }];
+                let q = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, slow: 1.0, fighting: false }];
                 for now in 0..40 {
                     d.step_packs(now, 0.1, &walk(), &q, &none);
                     let p = d.packs[&id];
@@ -3791,7 +3799,7 @@ mod delve_tests {
             .find(|at| at.distance_to(&b.home) < 4.0 && d0.walkable(b.floor, *at) && !d0.in_sight(b.floor, b.home, *at));
         let Some(at) = behind else { return };
         let mut d = stair(9);
-        d.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: false }], &none);
+        d.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0, slow: 1.0, fighting: false }], &none);
         assert!(!d.packs[&id].hunting, "{id} saw through a wall");
     }
 
@@ -3820,7 +3828,7 @@ mod delve_tests {
             else {
                 continue;
             };
-            let q = [Quarry { floor: 0, pos: at, sight_mult: 1.0, fighting: false }];
+            let q = [Quarry { floor: 0, pos: at, sight_mult: 1.0, slow: 1.0, fighting: false }];
             let gap_after = |from: u64| {
                 let mut d = escape(9);
                 for now in from..from + 8 {
@@ -3856,9 +3864,9 @@ mod delve_tests {
             return;
         };
         let mut seen = stair(9);
-        seen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: false }], &none);
+        seen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 1.0, slow: 1.0, fighting: false }], &none);
         let mut unseen = stair(9);
-        unseen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 0.5, fighting: false }], &none);
+        unseen.step_packs(0, 0.1, &walk(), &[Quarry { floor: b.floor, pos: at, sight_mult: 0.5, slow: 1.0, fighting: false }], &none);
         assert!(seen.packs[&id].hunting && !unseen.packs[&id].hunting);
     }
 
@@ -3872,7 +3880,7 @@ mod delve_tests {
             .into_iter()
             .find(|p| d.in_sight(b.floor, from, *p))
             .expect("open floor");
-        let fight = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: true }];
+        let fight = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, slow: 1.0, fighting: true }];
         d.step_packs(0, 0.1, &walk(), &fight, &HashSet::new());
         assert!(!d.pack(&id).unwrap().hunting, "it joined a fight it had no part in");
         d.stand_pack(&id, from, true);
@@ -3901,7 +3909,7 @@ mod delve_tests {
             for after_you in [true, false] {
                 let mut d = stair(9);
                 d.stand_pack(&id, b.pos, after_you);
-                let fight = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, fighting: true }];
+                let fight = [Quarry { floor: b.floor, pos: at, sight_mult: 1.0, slow: 1.0, fighting: true }];
                 let others: HashSet<Id> = d.packs.keys().filter(|k| **k != id).cloned().collect();
                 let came = (0..400).any(|now| {
                     d.step_packs(now, 0.1, &walk(), &fight, &others);
@@ -3961,7 +3969,7 @@ mod delve_tests {
         let mut d = DungeonInstance::new(1, &survive_floor(), 0, 0);
         d.returning = RETURNING;
         let me = d.enter("p1");
-        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, fighting: false }];
+        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, slow: 1.0, fighting: false }];
         let drawn = d.drawn_level(0, "W1", 0).unwrap();
         assert_eq!(d.creature_level(0, "W1", 0), Some(drawn));
 
@@ -4008,7 +4016,7 @@ mod delve_tests {
         let mut d = stair(4);
         let (id, body) = packs(&d).into_iter().next().unwrap();
         let none = HashSet::new();
-        let right_by = [Quarry { floor: body.floor, pos: body.pos, sight_mult: 1.0, fighting: false }];
+        let right_by = [Quarry { floor: body.floor, pos: body.pos, sight_mult: 1.0, slow: 1.0, fighting: false }];
         assert!(d.pin_pack(&id, 100));
         assert!(d.pinned(&id, 99) && !d.pinned(&id, 100));
         for now in 0..100 {
@@ -4483,7 +4491,7 @@ grid = """
         let def = survive_floor();
         let mut d = DungeonInstance::new(1, &def, 0, 0);
         let me = d.enter("p1");
-        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, fighting: false }];
+        let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, slow: 1.0, fighting: false }];
         for now in 0..400u64 {
             let _ = hold(&mut d, now);
             d.step_packs(now, 0.1, &walk(), &quarry, &HashSet::new());
@@ -4492,6 +4500,23 @@ grid = """
             }
         }
         panic!("no wave reached the party: {:?}", packs(&d));
+    }
+
+    /// DG-165: the Iron Hull's Wake.
+    #[test]
+    fn a_pack_slows_as_it_nears_a_party_with_a_wake() {
+        let def = survive_floor();
+        let step = |slow: f64, slow_within: f64| {
+            let mut d = DungeonInstance::new(1, &def, 0, 0);
+            let me = d.enter("p1");
+            assert_eq!(hold(&mut d, 10), 1);
+            let (id, was) = packs(&d).into_iter().find(|(_, b)| b.summoned).unwrap();
+            let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, slow, fighting: false }];
+            d.step_packs(11, 0.1, &PackStep { slow_within, ..walk() }, &quarry, &HashSet::new());
+            d.packs[&id].pos.distance_to(&was.pos)
+        };
+        assert!((step(0.5, 100.0) - step(1.0, 100.0) * 0.5).abs() < 1e-6);
+        assert_eq!(step(0.5, 0.5), step(1.0, 0.5), "it has not come close yet");
     }
 
     /// DG-163: on a floor being held a pack runs faster and sees further, wave or not, and one
@@ -4507,7 +4532,7 @@ grid = """
                 d.held.insert(0);
             }
             let (id, was) = packs(&d).into_iter().find(|(_, b)| b.summoned).unwrap();
-            let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, fighting }];
+            let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, slow: 1.0, fighting }];
             d.step_packs(11, 0.1, &PackStep { waves_pile_in: true, ..walk() }, &quarry, &HashSet::new());
             d.packs[&id].pos.distance_to(&was.pos)
         };

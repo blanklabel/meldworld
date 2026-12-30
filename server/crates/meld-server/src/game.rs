@@ -3772,26 +3772,18 @@ pub(crate) fn compute_perks(
                 out.keeper_free_unit_chance = p.keeper_whole_vein_chance as f32;
             }
         }
-        if has(CharacterClass::Shifter) {
-            let mult = 1.0 - p.shifter_aggro_reduction_per_level * lvl as f64;
-            out.shifter_aggro_mult = mult.max(p.shifter_aggro_mult_floor) as f32;
-        }
         // Phoenix Guard — bulwark (shrinks how close creatures chase this party).
         if has(CharacterClass::PhoenixGuard) {
             let mult = 1.0 - p.phoenix_guard_aggro_reduction_per_level * lvl as f64;
             out.phoenix_guard_aggro_mult = mult.max(p.phoenix_guard_aggro_mult_floor) as f32;
         }
-        // Iron Hull — the Resonant Wake, and an ear to the ground. The order's etiquette
-        // made into overworld verbs: the hum that deters sea beasts deters everything else
-        // too, and Hull-Listener Gloop's trick of feeling what swims beneath becomes a
-        // creature sense.
-        //
-        // The deterrent has its OWN field rather than writing the Guard's: a party can hold
-        // both orders, and one field would mean whichever arm ran last silently won.
+        // Iron Hull — the Resonant Wake, and an ear to the ground: the hum that drags at sea
+        // beasts drags at whatever comes near, and Hull-Listener Gloop's trick of feeling what
+        // swims beneath becomes a creature sense.
         if has(CharacterClass::IronHull) {
             if lvl >= p.iron_hull_wake_at {
-                let mult = 1.0 - p.iron_hull_wake_reduction_per_level * lvl as f64;
-                out.iron_hull_aggro_mult = mult.max(p.iron_hull_wake_mult_floor) as f32;
+                let slow = p.iron_hull_wake_slow + p.iron_hull_wake_slow_per_level * above(p.iron_hull_wake_at) as f64;
+                out.iron_hull_slow_mult = (1.0 - slow.min(p.iron_hull_wake_slow_most)) as f32;
             }
             if lvl >= p.iron_hull_listen_at {
                 out.iron_hull_listen_radius = p.iron_hull_listen_radius_base
@@ -4982,6 +4974,7 @@ impl WorldActor {
             keeps_off: w.delve_pack_touch_tiles * 0.9,
             seated_sight: self.balance.banquet.seated_sight,
             waves_pile_in: w.delve_waves_pile_in,
+            slow_within: self.balance.perks.iron_hull_wake_radius,
             hold: meld_dungeon_run::HoldOut { speed: w.delve_survive_chase_speed, sight_mult: w.delve_survive_sight_mult },
             flight: meld_dungeon_run::Flight {
                 shaking_secs: w.delve_shaking_secs,
@@ -5029,8 +5022,14 @@ impl WorldActor {
             let quarry = free
                 .iter()
                 .map(|(pid, floor, pos)| {
-                    let sight_mult = self.perks_for(pid).sight_mult();
-                    meld_dungeon_run::Quarry { floor: *floor, pos: *pos, sight_mult, fighting: false }
+                    let perks = self.perks_for(pid);
+                    meld_dungeon_run::Quarry {
+                        floor: *floor,
+                        pos: *pos,
+                        sight_mult: f64::from(perks.phoenix_guard_aggro_mult),
+                        slow: f64::from(perks.iron_hull_slow_mult),
+                        fighting: false,
+                    }
                 });
             let engaged: Vec<(String, String, usize, Position)> = self
                 .battles
@@ -5043,10 +5042,11 @@ impl WorldActor {
                 })
                 .collect();
             let quarry: Vec<meld_dungeon_run::Quarry> = quarry
-                .chain(engaged.iter().map(|(_, _, floor, pos)| meld_dungeon_run::Quarry {
+                .chain(engaged.iter().map(|(pid, _, floor, pos)| meld_dungeon_run::Quarry {
                     floor: *floor,
                     pos: *pos,
                     sight_mult: 1.0,
+                    slow: f64::from(self.perks_for(pid).iron_hull_slow_mult),
                     fighting: true,
                 }))
                 .collect();
@@ -15369,18 +15369,22 @@ impl WorldActor {
         // only in the no-battle branch) is what keeps players who *aren't* fighting
         // live: without it, one player's fight froze the whole instance and starved
         // everyone else of snapshots until their sockets dropped (the co-op crash).
-        // Phoenix Guard "Bulwark": per-player creature-aggro multipliers (≤1 shrinks how
-        // close a creature will chase/skirmish-pull that party). Built before the
-        // mut borrow below (perks_for needs a shared borrow of the instance).
-        let aggro_mult: HashMap<String, f64> = {
-            let ids: Vec<String> = self.run.runs.iter().map(|r| r.player_id.clone()).collect();
-            ids.into_iter()
-                .map(|pid| {
-                    let m = self.perks_for(&pid).sight_mult();
-                    (pid, m)
-                })
-                .collect()
-        };
+        // How creatures come at each party: from how far off (the Phoenix Guard's Bulwark) and
+        // how fast once close (the Iron Hull's Wake).
+        let presence: HashMap<String, meld_world::Presence> = self
+            .run
+            .runs
+            .iter()
+            .map(|r| {
+                let perks = self.perks_for(&r.player_id);
+                let presence = meld_world::Presence {
+                    notice: f64::from(perks.phoenix_guard_aggro_mult),
+                    slow: f64::from(perks.iron_hull_slow_mult),
+                    slow_within: self.balance.perks.iron_hull_wake_radius,
+                };
+                (r.player_id.clone(), presence)
+            })
+            .collect();
         let mut created_sections: Vec<usize> = Vec::new();
         // DG-40: the world above a delve holds nothing and nobody is in it.
         let outdoors = !self.delve_only();
@@ -15405,7 +15409,7 @@ impl WorldActor {
             if barren_world() {
                 self.arena.monsters.clear();
             } else {
-                self.arena.step_creatures_with_aggro(dt, &aggro_mult);
+                self.arena.step_creatures_near(dt, &presence);
             }
             self.prof.lap(&mut mark, "creatures");
             // Stream in new sections as the frontier player advances (endless world).
@@ -18205,8 +18209,7 @@ mod crafter_perk_tests {
             "keeper_yield" => p.keeper_extra_unit_chance > 0.0 && p.keeper_free_unit_chance > 0.0,
             "keeper_rooted" => p.keeper_field_regen_mult > 1.0,
             "phoenix_guard_bulwark" => p.phoenix_guard_aggro_mult < 1.0,
-            "iron_hull_wake" => p.iron_hull_aggro_mult < 1.0,
-            "shifter_light_feet" => p.shifter_aggro_mult < 1.0,
+            "iron_hull_wake" => p.iron_hull_slow_mult < 1.0,
             "iron_hull_listen" => p.iron_hull_listen_radius > 0.0 && p.iron_hull_hear_radius > 0.0,
             "rift_knight_recall" => p.rift_knight_recall_radius > 0.0,
             "rift_knight_unambushed" => p.rift_knight_unambushed,

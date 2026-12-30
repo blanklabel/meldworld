@@ -1491,17 +1491,10 @@ pub mod run {
         /// Phoenix Guard skirmish/aggro radius multiplier (≤1; 1 = no Phoenix Guard).
         #[serde(default = "one_f32")]
         pub phoenix_guard_aggro_mult: f32,
-        /// Iron Hull — the Resonant Wake as a standing deterrent: creatures chase this
-        /// party from closer in, exactly as the Phoenix Guard's bulwark does.
-        ///
-        /// Its OWN field rather than a second writer of the Guard's, because a party can
-        /// hold both orders at once and one field would mean whichever arm ran last won.
-        /// The server takes the stronger of the two.
-        #[serde(default = "one")]
-        pub iron_hull_aggro_mult: f32,
-        /// The Shifter's Light Feet: the same deterrent again (DG-127).
-        #[serde(default = "one")]
-        pub shifter_aggro_mult: f32,
+        /// Iron Hull — the Resonant Wake: how fast whatever is close and coming at this party
+        /// moves, as a share of its speed (≤1; 1 = no Iron Hull) (DG-165).
+        #[serde(default = "one_f32")]
+        pub iron_hull_slow_mult: f32,
         /// Iron Hull — Hull-Listening: the order presses an ear to the deck and feels what
         /// is moving through it. Creatures are force-included in this player's snapshot out
         /// to this radius (the node-sense pattern, never a wider shared cull).
@@ -1563,8 +1556,7 @@ pub mod run {
                 keeper_field_regen_mult: 1.0,
                 keeper_free_unit_chance: 0.0,
                 phoenix_guard_aggro_mult: 1.0,
-                iron_hull_aggro_mult: 1.0,
-                shifter_aggro_mult: 1.0,
+                iron_hull_slow_mult: 1.0,
                 iron_hull_listen_radius: 0.0,
                 rift_knight_recall_radius: 0.0,
                 rift_knight_unambushed: false,
@@ -1572,19 +1564,6 @@ pub mod run {
                 iron_hull_hear_radius: 0.0,
             }
         }
-    }
-    impl Perks {
-        /// How far monsters see this party, as a share: the strongest deterrent in it.
-        pub fn sight_mult(&self) -> f64 {
-            f64::from(self.phoenix_guard_aggro_mult.min(self.iron_hull_aggro_mult).min(self.shifter_aggro_mult))
-        }
-    }
-
-    /// `1.0`, for the multiplier perks whose neutral value is not zero. A missing
-    /// `iron_hull_aggro_mult` on an older client's payload must mean "no deterrent", and
-    /// `#[serde(default)]` would make it mean "creatures never chase you".
-    fn one() -> f32 {
-        1.0
     }
 
     impl Message for Perks {
@@ -3201,9 +3180,7 @@ mod tests {
         assert!(env.payload.shifter_item_sense);
         assert_eq!(env.payload.shifter_trap_radius, 4.5);
         assert_eq!(env.payload.phoenix_guard_aggro_mult, 0.6);
-        assert_eq!(env.payload.sight_mult(), f64::from(0.6f32));
-        let shifter = run::Perks { shifter_aggro_mult: 0.4, ..env.payload.clone() };
-        assert_eq!(shifter.sight_mult(), f64::from(0.4f32), "the strongest in the party counts");
+        assert_eq!(empty.iron_hull_slow_mult, 1.0);
         // Threat sense moved to the Hunter; this payload still names it `psyker_*`, so
         // the aliases are what keep an in-flight message from an older server readable.
         assert_eq!(env.payload.hunter_threat, 1);

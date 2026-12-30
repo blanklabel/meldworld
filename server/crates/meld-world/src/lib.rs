@@ -2014,6 +2014,22 @@ fn next_unit(state: &mut u64) -> f64 {
 }
 
 
+/// What a party does to the creatures that come at it.
+#[derive(Debug, Clone, Copy)]
+pub struct Presence {
+    /// How far off they notice it, as a share.
+    pub notice: f64,
+    /// How fast one within `slow_within` comes at it, as a share.
+    pub slow: f64,
+    pub slow_within: f64,
+}
+
+impl Default for Presence {
+    fn default() -> Self {
+        Presence { notice: 1.0, slow: 1.0, slow_within: 0.0 }
+    }
+}
+
 /// A monster placed in the overworld. Creatures roam (see [`Arena::step_creatures`])
 /// and belong to a faction (grouping + hostility).
 #[derive(Debug, Clone)]
@@ -2106,7 +2122,7 @@ pub struct MonsterSpawn {
     /// 1,708 ms a tick at depth.
     pub pack_home: Position,
     /// **THIS CREATURE IS CHASING A HERO RIGHT NOW**, set each step by the mover from its
-    /// own targeting decision (see [`Arena::step_creatures_with_aggro`]).
+    /// own targeting decision (see [`Arena::step_creatures_near`]).
     ///
     /// It is what makes an AMBUSH honest. "Did the creature choose this fight?" could be
     /// approximated as "is it aggressive", but that answers yes for a sleeping boar a
@@ -2123,7 +2139,7 @@ pub struct MonsterSpawn {
     /// looking along the rock.
     pub facing: (f64, f64),
     /// Seconds this creature remains PINNED by a Psyker (CL-2), counted down by
-    /// [`Arena::step_creatures_with_aggro`]. A pinned creature does not move, chase or
+    /// [`Arena::step_creatures_near`]. A pinned creature does not move, chase or
     /// skirmish — but it is still touchable and still fights when reached, because the
     /// pin is an opening the party chooses to take, not a way to delete an encounter.
     pub held_for: f64,
@@ -2163,14 +2179,14 @@ pub struct MonsterSpawn {
     regen_accum: f64,
     /// The last point this creature's shoreline test found dry, and how far from any water
     /// it was there (a lower bound in world units). A candidate step within a unit of it,
-    /// with thirty units of margin, is dry without asking — see `step_creatures_with_aggro`.
+    /// with thirty units of margin, is dry without asking — see `step_creatures_near`.
     dry_at: Position,
     dry_margin: f64,
     /// Where this creature is currently walking while it has nothing to chase, or
     /// `None` before it has picked its first destination.
     ///
     /// A WANDER DESTINATION HAS TO OUTLIVE THE TICK THAT PICKED IT. This used to be
-    /// re-rolled inside [`Arena::step_creatures_with_aggro`] on every pass — a fresh
+    /// re-rolled inside [`Arena::step_creatures_near`] on every pass — a fresh
     /// angle ten times a second at the 100 ms authoritative tick — so every creature
     /// in the overworld was chasing a point that teleported around its leash faster
     /// than it could walk. Measured over 30 s of wander: 47.8 tiles of path walked
@@ -3634,7 +3650,7 @@ pub struct Arena {
     /// ⚠️ **IT WAS REBUILT FROM SCRATCH ON EVERY TICK, AND ONCE PER PLAYER ON TOP.**
     /// `blocking_field()` collects every obstacle in the world into a fresh `Vec`, extends it
     /// with structures, appends `ridge_discs()` and builds a fresh hash — and it was called
-    /// from `step_creatures_with_aggro` (once a tick) AND from `apply_move_with`, which
+    /// from `step_creatures_near` (once a tick) AND from `apply_move_with`, which
     /// `handle_move` calls per movement intent. So a tick paid **1 + N rebuilds for N
     /// players**, each over **35,000-58,000 obstacles** at d900-d3400.
     ///
@@ -9552,24 +9568,20 @@ impl Arena {
     /// creature felled by a skirmish drops [`GroundLoot`] where it fell. Battling/
     /// defeated creatures hold still. Deterministic given the per-creature seed.
     pub fn step_creatures(&mut self, dt: f64) {
-        self.step_creatures_with_aggro(dt, &HashMap::new());
+        self.step_creatures_near(dt, &HashMap::new());
     }
 
-    /// Like [`Arena::step_creatures`], but scales each player's effective aggro
-    /// radius by `aggro_mult[player_id]` (default 1.0) — the Phoenix Guard "Bulwark"
-    /// perk shrinks how close a creature will chase/skirmish-pull that party.
-    /// Deterministic given the per-creature seed and the multiplier map.
-    pub fn step_creatures_with_aggro(&mut self, dt: f64, aggro_mult: &HashMap<Id, f64>) {
-        // Snapshot active-avatar positions + their aggro multiplier (immutable
-        // borrow) before moving creatures.
-        let players: Vec<(Position, f64)> = self
+    /// Like [`Arena::step_creatures`], with what each player's party does to creatures near it.
+    /// Deterministic given the per-creature seed and `presence`.
+    pub fn step_creatures_near(&mut self, dt: f64, presence: &HashMap<Id, Presence>) {
+        let players: Vec<(Position, Presence)> = self
             .avatars
             .iter()
             .filter(|a| a.state == "active")
             .map(|a| {
                 (
                     a.position,
-                    aggro_mult.get(&a.player_id).copied().unwrap_or(1.0),
+                    presence.get(&a.player_id).copied().unwrap_or_default(),
                 )
             })
             .collect();
@@ -9754,7 +9766,7 @@ impl Arena {
             // their Bulwark multiplier (Phoenix Guard parties are chased from closer).
             let player_target = players
                 .iter()
-                .filter(|(p, mult)| m.position.distance_to(p) <= aggro_range * mult)
+                .filter(|(p, party)| m.position.distance_to(p) <= aggro_range * party.notice)
                 .map(|(p, _)| *p)
                 .min_by(|a, b| m.position.distance_to(a).total_cmp(&m.position.distance_to(b)));
             // Nearest hostile-faction creature within skirmish aggro (initiators only),
@@ -9828,7 +9840,11 @@ impl Arena {
                     if is_creature && m.position.distance_to(&p) <= skirmish_range {
                         (0.0, 0.0, chase)
                     } else {
-                        (p.x - m.position.x, p.y - m.position.y, chase)
+                        let drag = |(at, party): &(Position, Presence)| {
+                            (m.position.distance_to(at) <= party.slow_within).then_some(party.slow)
+                        };
+                        let slow = if is_creature { 1.0 } else { players.iter().filter_map(drag).fold(1.0, f64::min) };
+                        (p.x - m.position.x, p.y - m.position.y, chase * slow)
                     }
                 }
                 None => {
@@ -10205,7 +10221,7 @@ impl Arena {
         // the world streams outward without bound, and a scan per clash member is
         // quadratic in dive depth — the same trap the placement grid exists for.
         // Only the creatures near a player are indexed: nothing far away swings any more
-        // (see the creature LOD in `step_creatures_with_aggro`), so a clash whose bodies have
+        // (see the creature LOD in `step_creatures_near`), so a clash whose bodies have
         // all drifted out of range simply lapses — which is also what its linger would do.
         let live: std::collections::HashMap<&str, Position> = self
             .monsters
@@ -10303,7 +10319,7 @@ impl Arena {
     /// [`Self::collect_loot`], with a Rift Knight's **Recall Blade** reaching further.
     ///
     /// The perk rides in as a parameter rather than being read here, for the same reason
-    /// `step_creatures_with_aggro` takes its multiplier map: `meld-world` is a pure state
+    /// `step_creatures_near` takes its multiplier map: `meld-world` is a pure state
     /// machine and knows nothing about classes, perks or run levels. The server owns that
     /// and hands in the answer.
     pub fn collect_loot_within(&mut self, player_id: &str, extra_radius: f64) -> Vec<GroundLoot> {
@@ -12345,7 +12361,7 @@ mod tests {
         }
 
         /// The regression, named. A `wall` is defined by `blocks: true` and shipped
-        /// stopping CREATURES only — the collision line went into `step_creatures_with_aggro`
+        /// stopping CREATURES only — the collision line went into `step_creatures_near`
         /// and never into `apply_move`, so players walked through walls for a release.
         #[test]
         fn a_wall_stops_a_player_walking_into_it() {
@@ -14735,10 +14751,10 @@ mod tests {
         let mut bulwark = build();
         let start = normal.monsters[0].position.x;
         let mut mult = HashMap::new();
-        mult.insert("p".to_string(), 0.5);
+        mult.insert("p".to_string(), Presence { notice: 0.5, ..Presence::default() });
         for _ in 0..10 {
             normal.step_creatures(0.1);
-            bulwark.step_creatures_with_aggro(0.1, &mult);
+            bulwark.step_creatures_near(0.1, &mult);
         }
         assert!(
             normal.monsters[0].position.x - start > 2.0,
@@ -14748,6 +14764,25 @@ mod tests {
             bulwark.monsters[0].position.x - start < 2.0,
             "Bulwark shrinks the aggro radius so the creature doesn't chase"
         );
+    }
+
+    /// DG-165: the Iron Hull's Wake.
+    #[test]
+    fn a_creature_slows_as_it_nears_a_party_with_a_wake() {
+        let b = Balance::load_default().unwrap();
+        let walked = |gap: f64, slow: f64| {
+            let mut arena = Arena::generate(&b, 5, true);
+            arena.monsters[0].aggression = "aggressive".to_string();
+            let m = arena.monsters[0].position;
+            arena.add_avatar("p".into(), 6.0);
+            arena.avatar_mut("p").unwrap().position = Position::new(m.x + gap, m.y);
+            let wake = Presence { slow, slow_within: 6.0, ..Presence::default() };
+            arena.step_creatures_near(0.1, &HashMap::from([("p".to_string(), wake)]));
+            arena.monsters[0].position.distance_to(&m)
+        };
+        assert!(walked(8.0, 1.0) > 0.0);
+        assert_eq!(walked(8.0, 0.5), walked(8.0, 1.0), "it has not come close yet");
+        assert!((walked(4.0, 0.5) - walked(4.0, 1.0) * 0.5).abs() < 1e-9);
     }
 
     #[test]
@@ -19473,7 +19508,7 @@ impl Arena {
     /// function `blocks` (CANON D21/§W3).
     ///
     /// ONE list, built in ONE place, because the alternative was tried and failed inside a
-    /// single release: the wall-collision line was added to `step_creatures_with_aggro`
+    /// single release: the wall-collision line was added to `step_creatures_near`
     /// and not to `apply_move`, so walls stopped creatures and players strolled through
     /// them — a `wall` that did not wall. A comment saying "some call site will forget"
     /// does not stop a call site forgetting; a shared function does.

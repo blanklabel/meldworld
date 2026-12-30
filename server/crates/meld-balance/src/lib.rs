@@ -2257,8 +2257,11 @@ pub struct Perks {
     /// The Order of the Iron Hull on the overworld: the Resonant Wake as a standing
     /// deterrent, and Hull-Listening — an ear to the ground.
     pub iron_hull_wake_at: i32,
-    pub iron_hull_wake_reduction_per_level: f64,
-    pub iron_hull_wake_mult_floor: f64,
+    /// The share of its speed a creature loses within `iron_hull_wake_radius` of the party.
+    pub iron_hull_wake_slow: f64,
+    pub iron_hull_wake_slow_per_level: f64,
+    pub iron_hull_wake_slow_most: f64,
+    pub iron_hull_wake_radius: f64,
     pub iron_hull_listen_at: i32,
     pub iron_hull_listen_radius_base: f32,
     pub iron_hull_listen_radius_per_level: f32,
@@ -2272,8 +2275,6 @@ pub struct Perks {
     pub rift_knight_recall_radius_base: f32,
     pub rift_knight_recall_radius_per_level: f32,
     pub rift_knight_unambushed_at: i32,
-    pub shifter_aggro_reduction_per_level: f64,
-    pub shifter_aggro_mult_floor: f64,
     pub phoenix_guard_aggro_reduction_per_level: f64,
     /// Lowest the aggro multiplier can fall to (a floor so mobs never fully ignore).
     pub phoenix_guard_aggro_mult_floor: f64,
@@ -2464,6 +2465,6 @@ mod tests {
         assert!(b.perks.shifter_trap_radius_base > 0.0);
         assert!(b.perks.shifter_item_sense_at >= 1);
         assert!(b.perks.phoenix_guard_aggro_mult_floor > 0.0 && b.perks.phoenix_guard_aggro_mult_floor <= 1.0);
-        assert!(b.perks.shifter_aggro_mult_floor > 0.0 && b.perks.shifter_aggro_mult_floor <= 1.0);
+        assert!(b.perks.iron_hull_wake_slow > 0.0 && b.perks.iron_hull_wake_slow_most < 1.0);
     }
 }

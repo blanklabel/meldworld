@@ -1960,8 +1960,8 @@ delve_fight_reach = 2
 # wanders again, and runs down a player it can see (never through a wall or a shut door).
 # A fight starts when one reaches you, and one that reached you by chasing ambushes you.
 # Speeds are cells a second; a hero walks about 4, so a chase can be outrun on open floor.
-# A Phoenix Guard or Iron Hull in the party shrinks the sight the same way it shrinks an
-# overworld creature's aggro radius. [TUNABLE]
+# A Phoenix Guard in the party shrinks the sight the same way it shrinks an overworld
+# creature's aggro radius, and an Iron Hull slows a pack that is close and coming at them. [TUNABLE]
 delve_pack_wander_speed = 1.2
 delve_pack_chase_speed = 3.2
 delve_pack_leash_tiles = 5.0
@@ -2575,12 +2575,15 @@ psyker_mind_link_at = 10
 resonant_regen_per_level = 0.4
 # Phoenix Guard — bulwark: creature aggro/skirmish radius shrinks per run level.
 # THE ORDER OF THE IRON HULL, on the overworld. Two perks, and both are the order's own
-# etiquette rather than new machinery: the Resonant Wake is a standing deterrent (the same
-# shape as the Phoenix Guard's bulwark — a party may hold both orders, and the server takes
-# the stronger), and Hull-Listening is Gloop's ear against the wood. [TUNABLE]
-iron_hull_wake_at = 1                  # run level the deterrent starts working
-iron_hull_wake_reduction_per_level = 0.03  # …shrinking the chase radius this much a level
-iron_hull_wake_mult_floor = 0.5        # …never to nothing; a monk is not invisible
+# etiquette rather than new machinery: the Resonant Wake drags at whatever comes at the party
+# (DG-165), and Hull-Listening is Gloop's ear against the wood. A creature after them and
+# within `iron_hull_wake_radius` (cells in a delve) loses this share of its speed, more with
+# each level up to the most. [TUNABLE]
+iron_hull_wake_at = 1
+iron_hull_wake_slow = 0.3
+iron_hull_wake_slow_per_level = 0.01
+iron_hull_wake_slow_most = 0.6
+iron_hull_wake_radius = 6.0
 iron_hull_listen_at = 2                # run level that starts feeling creatures through the ground
 iron_hull_listen_radius_base = 24.0
 iron_hull_listen_radius_per_level = 1.8
@@ -2598,9 +2601,7 @@ rift_knight_recall_at = 1              # run level at which loose loot comes to 
 rift_knight_recall_radius_base = 9.0   # …from this far
 rift_knight_recall_radius_per_level = 0.9
 rift_knight_unambushed_at = 3          # run level from which nothing ambushes the party
-# The Shifter's Light Feet (DG-127): the same again, and the strongest in the party counts.
-shifter_aggro_reduction_per_level = 0.04
-shifter_aggro_mult_floor = 0.4
+# Only the Phoenix Guard is noticed from less far (DG-165): monsters are scared to come near.
 phoenix_guard_aggro_reduction_per_level = 0.04
 phoenix_guard_aggro_mult_floor = 0.4   # mobs never fully ignore an Phoenix Guard party
 phoenix_guard_trample_radius = 0.0     # stretch: trample obstacles this small (0 = off)
