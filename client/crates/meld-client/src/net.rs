@@ -444,6 +444,8 @@ pub struct GearLine {
     pub tier: i32,
     /// Which of the caller's heroes has this equipped, if any.
     pub equipped_hero_slot: Option<usize>,
+    /// Left in the Vault for as long as this delve lasts, unless the clerk brings it down (DG-152).
+    pub away: bool,
     pub max_durability: i32,
     pub base_max_durability: i32,
     pub atk_bonus: i32,
@@ -4702,6 +4704,7 @@ fn gear_line(g: &Value) -> GearLine {
         set_key: g["set_key"].as_str().unwrap_or("").to_string(),
         tier: g["tier"].as_i64().unwrap_or(0) as i32,
         equipped_hero_slot: g["equipped_hero_slot"].as_i64().map(|s| s as usize),
+        away: g["away"].as_bool().unwrap_or(false),
         max_durability: g["max_durability"].as_i64().unwrap_or(0) as i32,
         base_max_durability: g["base_max_durability"].as_i64().unwrap_or(0) as i32,
         atk_bonus: g["atk_bonus"].as_i64().unwrap_or(0) as i32,

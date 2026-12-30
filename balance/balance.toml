@@ -1684,6 +1684,11 @@ job_most_packs = 10                   # and never more than this many
 job_elites_chits_per_level = 30.0
 job_packs_chits_per_level = 40.0
 job_nobody_falls_chits_per_level = 25.0
+# DG-152 — the Vault clerk's fee, the same to put a thing in as to take it out: this many times
+# what a piece of gear would sell for, and this share of what a material or a supply is worth.
+vault_gear_fee = 2.0
+vault_stock_fee = 0.5
+vault_other_worth = 40                # what a thing with no price of its own is taken to be worth
 
 # DG-139: selling a piece of gear to the Broker, and breaking one down at the Forge. A floor
 # like the materials' above: far under what the Requisition charges for its plainest piece.

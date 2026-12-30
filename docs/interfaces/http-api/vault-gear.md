@@ -203,6 +203,8 @@ HTTP/1.1 200 OK
 
 ### POST /v1/vault/gear/{gear_id}/equip
 
+While the caller is down in a delve, a piece they did not come down wearing answers `409 conflict` until the Vault clerk on a shop floor has fetched it (DG-152). `GET /v1/vault/gear` marks such a piece `away: true`.
+
 Equips a blue-chest gear item into the loadout slot named by its `slot` field. Equipped gear accompanies the player into runs; on death it is returned to the Hub with reduced max durability (GDD.md §2.1).
 
 **Source:** GDD.md §2.1 (Blue Chest Gear); CANON.md §D6, §G (`GearItem` with `insurance: blue`)
