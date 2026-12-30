@@ -52,7 +52,7 @@ const SIZES: &[(&str, f32)] = &[
     ("bog_ooze", 0.85),
     ("bog_serpent", 1.2),
     ("bog_stinger", 0.7),
-    ("briarling", 0.7),
+    ("briarling", 1.0),
     ("cinder_imp", 0.7),
     ("cog_sentry", 1.25),
     ("dune_colossus", 1.75),
