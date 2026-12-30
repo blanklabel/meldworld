@@ -90,6 +90,7 @@ ui_sound
 ui_look
 ui_lock
 ui_skull
+ui_pack
 ui_crown
 ui_stairs
 ui_portal
