@@ -3,6 +3,7 @@
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::InputSystems;
+use bevy::picking::PickingSystems;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, Pressed, UiGlobalTransform, UiSystems};
 use bevy::ui_widgets::Button;
@@ -37,11 +38,16 @@ pub(crate) struct PhoneKeys {
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PhoneKeys>();
     if PHONE {
-        app.add_systems(PreUpdate, as_keys.before(InputSystems))
-            .add_systems(OnExit(crate::Screen::Join), put_away)
-            .add_systems(OnExit(crate::Screen::Lobby), put_away)
-            .add_systems(PostUpdate, (watch_the_boxes, keep_in_sight).chain().before(UiSystems::Prepare));
+        on_a_phone(app);
     }
+}
+
+/// A tap is read before `Update`, where a screen may answer it by drawing itself again, box and all.
+fn on_a_phone(app: &mut App) {
+    app.add_systems(PreUpdate, (as_keys.before(InputSystems), (watch_the_boxes, find_the_box).chain().after(PickingSystems::Last)))
+        .add_systems(OnExit(crate::Screen::Join), put_away)
+        .add_systems(OnExit(crate::Screen::Lobby), put_away)
+        .add_systems(PostUpdate, move_the_screen.before(UiSystems::Prepare));
 }
 
 fn put_away(mut phone: ResMut<PhoneKeys>) {
@@ -119,12 +125,10 @@ fn lift(bottom: f32, height: f32) -> f32 {
     (bottom - height * IN_SIGHT).max(0.0)
 }
 
-fn keep_in_sight(
+fn find_the_box(
     mut phone: ResMut<PhoneKeys>,
     boxes: Query<(Entity, &ComputedNode, &UiGlobalTransform, Has<TypingNow>), With<TypingBox>>,
     tapped: Query<(), Added<Pressed>>,
-    parents: Query<&ChildOf>,
-    mut moved: Query<&mut UiTransform>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let Ok(window) = windows.single() else { return };
@@ -141,8 +145,16 @@ fn keep_in_sight(
     } else if phone.raised.is_some() {
         phone.raised = None;
     }
+}
+
+fn move_the_screen(
+    phone: Res<PhoneKeys>,
+    boxes: Query<Entity, With<TypingBox>>,
+    parents: Query<&ChildOf>,
+    mut moved: Query<&mut UiTransform>,
+) {
     let to = Val::Px(-phone.raised.unwrap_or(0.0));
-    for (e, ..) in &boxes {
+    for e in &boxes {
         let root = parents.root_ancestor(e);
         if let Ok(mut t) = moved.get_mut(root) {
             if t.translation.y != to {
@@ -188,6 +200,28 @@ mod tests {
             .map(|ev| ev.logical_key.clone())
             .collect();
         assert_eq!(written, [Key::Character("Q".into()), Key::Character("7".into()), Key::Space, Key::Enter, Key::Character("!".into())]);
+    }
+
+    #[test]
+    fn a_screen_that_draws_itself_again_when_its_box_is_tapped_still_gets_the_keyboard() {
+        fn draw_again(mut commands: Commands, tapped: Query<Entity, (With<TypingBox>, Added<Pressed>)>) {
+            for e in &tapped {
+                commands.entity(e).despawn();
+                commands.spawn(TypingBox);
+            }
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, InputPlugin)).init_resource::<PhoneKeys>().add_systems(Update, draw_again);
+        on_a_phone(&mut app);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        app.world_mut().spawn((TypingBox, Pressed));
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.world_mut().run_schedule(PreUpdate);
+        assert!(!app.world().resource::<PhoneKeys>().up, "Return is the end of it");
     }
 
     #[test]
