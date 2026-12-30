@@ -1492,8 +1492,9 @@ child that has to lie on the ground under it goes at `flat_under`.
 server's clock sets the sky.
 
 **Town has ONE menu, and it is a line for each thing.** The list of districts, what you have
-banked, and the few things that need no walk (Delve, Gear, Co-op, Exit) are one slim panel in the
-corner. Click a district or press its number to go there; the one you are in reads as selected.
+banked, and the few things that need no walk (Delve, Co-op, Exit) are one slim panel in the
+corner. The player's own menu (gear, party, look) is a button in the bottom right, as in a dive, and
+stays there at a counter too (`city::CornerMenu`). Click a district or press its number to go there; the one you are in reads as selected.
 Walking works the same way: travel lands you inside the district's radius, so `[E]` behaves
 identically. `TRAVEL_KEYS` is held against `CITY_DISTRICTS` by a test, because the list advertises
 its keys and a district past the end of them would silently have none.
