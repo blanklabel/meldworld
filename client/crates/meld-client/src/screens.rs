@@ -3,6 +3,7 @@
 //! Extracted from `main.rs` during the module reorg.
 
 
+use crate::phone_keys::PHONE;
 use bevy::ui_widgets::Button;
 use bevy::ui::Pressed;
 use meld_client::glass;
@@ -121,6 +122,12 @@ pub(crate) fn typed_char(key: KeyCode, shift: bool) -> Option<char> {
     Some(if shift && base.is_ascii_alphabetic() { base.to_ascii_uppercase() } else { base })
 }
 
+/// Whether [`typed_char`] can write it. A phone may not put anything else in a password, or that
+/// account could never be signed in to from a computer.
+fn is_plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')
+}
+
 /// One labelled, clickable text field.
 fn field_box(
     parent: &mut ChildSpawnerCommands,
@@ -143,7 +150,7 @@ fn field_box(
                 TextColor(glass::DIM),
             ));
             r.spawn((
-                Button,
+                crate::phone_keys::TypingBox,
                 field_tag,
                 Node {
                     border_radius: BorderRadius::all(Val::Px(6.0)),
@@ -173,12 +180,17 @@ pub(crate) fn join_ui(
     assets: Res<AssetServer>,
     mut bg: ResMut<LoginBg>,
     mut login: ResMut<LoginFocus>,
+    mut session: ResMut<Session>,
+    server: Res<Server>,
 ) {
     bg.load(&assets);
 
+    if session.username.is_empty() {
+        session.username = server.last_name().to_string();
+    }
     // A field is focused up front, so the first thing a player types lands in the
     // username instead of being swallowed (they should not have to find the click).
-    login.0 = Some(0);
+    login.0 = Some(u8::from(!session.username.is_empty()));
 
     commands
         .spawn((
@@ -215,7 +227,7 @@ pub(crate) fn join_ui(
                 field_box(p, "Server", 380.0, JoinServerField, JoinServerText);
                 p.spawn((JoinServerNote, glass::text("", 14.0, glass::DIM)));
                 p.spawn((Button, JoinPlayBtn, glass::chip(true)))
-                    .with_child(glass::text("Play  [Enter]", 18.0, glass::TITLE));
+                    .with_child(glass::text(if PHONE { "Play" } else { "Play  [Enter]" }, 18.0, glass::TITLE));
                 p.spawn(glass::text("A new name makes a new account. 8+ characters for the password.", 14.0, glass::DIM));
 
                 // The season's Vanguard Board. The party used to be built here, but this
@@ -338,6 +350,8 @@ pub(crate) struct LoginKeys<'a> {
     pub backspace: bool,
     pub shift: bool,
     pub typed: &'a [KeyCode],
+    /// A phone writes letters rather than pressing keys, so all three boxes take what it wrote.
+    pub phone: bool,
     /// What the keys wrote on this player's own keyboard, for the server's address: where `:` and
     /// `/` are is different in every country.
     pub written: &'a str,
@@ -369,6 +383,8 @@ pub(crate) fn edit_login_field(
     }
     let typed: String = if f == 2 {
         keys.written.chars().filter(char::is_ascii_graphic).collect()
+    } else if keys.phone {
+        keys.written.chars().filter(|c| is_plain(*c)).collect()
     } else {
         keys.typed.iter().filter_map(|key| typed_char(*key, keys.shift)).collect()
     };
@@ -387,7 +403,12 @@ pub(crate) fn join_field_click(
     pass: Query<(), (With<JoinPassField>, Added<Pressed>)>,
     server: Query<(), (With<JoinServerField>, Added<Pressed>)>,
     mut login: ResMut<LoginFocus>,
+    mut session: ResMut<Session>,
 ) {
+    if user.is_empty() && pass.is_empty() && server.is_empty() {
+        return;
+    }
+    session.status.clear();
     if !user.is_empty() {
         login.0 = Some(0);
     }
@@ -479,7 +500,7 @@ pub(crate) fn join_input(
 ) {
     let go = keys.just_pressed(KeyCode::Enter) || !play.is_empty();
     if !session.connecting && (autoplay.0 || (go && server.base().is_some() && plays_as_guest(&session, &server))) {
-        go_to(&server, &net);
+        go_to(&mut server, &net, "");
         session.connecting = true;
         session.username = std::env::var("MELD_NAME")
             .unwrap_or_else(|_| format!("guest{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
@@ -510,12 +531,16 @@ pub(crate) fn join_input(
                 backspace: keys.just_pressed(KeyCode::Backspace),
                 shift: keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight),
                 typed: &keys.get_just_pressed().copied().collect::<Vec<_>>(),
+                phone: PHONE,
                 written: &written,
             },
             [&mut s.username, &mut s.password, &mut address],
         );
         if address != server.typed {
             server.typed = address;
+        }
+        if PHONE && login.0.is_some_and(|f| f < 2) && !written.chars().all(is_plain) {
+            session.status = "Only letters, numbers and - _ . can go in here.".to_string();
         }
 
         // ENTER = log in & play. Co-op is NOT startable here: a lobby wants a party,
@@ -537,7 +562,7 @@ pub(crate) fn join_input(
                 session.coop = false;
                 session.status = "logging in...".to_string();
                 let password = session.password.clone();
-                go_to(&server, &net);
+                go_to(&mut server, &net, &user);
                 net.0.send(ClientCmd::Connect { username: user, password });
             }
         }
@@ -548,10 +573,10 @@ pub(crate) fn join_input(
     }
 }
 
-fn go_to(server: &Server, net: &NetRes) {
+fn go_to(server: &mut Server, net: &NetRes, name: &str) {
     if let Some(base) = server.base() {
         net.0.use_server(base);
-        server.remember();
+        server.remember(name);
     }
 }
 
@@ -586,6 +611,7 @@ pub(crate) fn join_login_refresh(
     session: Res<Session>,
     login: Res<LoginFocus>,
     server: Res<Server>,
+    phone: Res<crate::phone_keys::PhoneKeys>,
     mut user_text: Query<&mut Text, (With<JoinUserText>, Without<JoinPassText>, Without<JoinServerText>)>,
     mut pass_text: Query<&mut Text, (With<JoinPassText>, Without<JoinUserText>, Without<JoinServerText>)>,
     mut server_text: Query<(&mut Text, &mut TextColor), (With<JoinServerText>, Without<JoinServerNote>)>,
@@ -608,11 +634,13 @@ pub(crate) fn join_login_refresh(
     if let Ok((mut t, mut color)) = server_text.single_mut() {
         let typing = login.0 == Some(2);
         let blank = server.typed.is_empty() && !typing;
-        **t = if blank { "this computer".to_string() } else { format!("{}{}", server.typed, glass::caret(now, typing)) };
+        **t = if blank { if PHONE { "this phone" } else { "this computer" }.to_string() } else { format!("{}{}", server.typed, glass::caret(now, typing)) };
         color.0 = if blank { glass::DIM } else { glass::TEXT };
     }
     if let Ok((mut t, mut color)) = note.single_mut() {
-        let (words, warning) = server.note();
+        // The panel's last line is under a phone's keyboard, so what it says is said here.
+        let hidden = phone.up && !session.status.is_empty();
+        let (words, warning) = if hidden { (session.status.as_str(), true) } else { server.note() };
         **t = words.to_string();
         color.0 = if warning { glass::WARN } else { glass::DIM };
     }
@@ -1348,7 +1376,7 @@ pub(crate) fn render_lobby(
                     r.spawn(glass::text("Invite", 18.0, glass::TEXT));
                     let skin = if lobby.naming { glass::Skin::SlotOn } else { glass::Skin::Slot };
                     r.spawn((
-                        Button,
+                        crate::phone_keys::TypingBox,
                         LobbyInvite(false),
                         Node { width: Val::Px(300.0), height: Val::Px(40.0), align_items: AlignItems::Center, padding: UiRect::horizontal(Val::Px(12.0)), ..default() },
                         skin.node(),
@@ -1392,7 +1420,7 @@ pub(crate) fn render_lobby(
                 r.spawn((Node { width: Val::Px(150.0), ..default() }, glass::text(name, 18.0, glass::TEXT)));
                 let skin = if typing { glass::Skin::SlotOn } else { glass::Skin::Slot };
                 r.spawn((
-                    Button,
+                    crate::phone_keys::TypingBox,
                     LobbyField(seed),
                     Node { width: Val::Px(260.0), height: Val::Px(40.0), align_items: AlignItems::Center, padding: UiRect::horizontal(Val::Px(12.0)), ..default() },
                     skin.node(),
@@ -1716,6 +1744,15 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_writes_into_every_box_and_a_password_only_what_a_computer_can_type_too() {
+        let (mut u, mut p, mut s) = (String::new(), String::new(), String::new());
+        for (at, written) in [(0, "Ember_1"), (1, "Pass!word é9"), (2, "play.example:80")] {
+            edit_login_field(&mut Some(at), LoginKeys { phone: true, written, ..keys(&[]) }, [&mut u, &mut p, &mut s]);
+        }
+        assert_eq!((u.as_str(), p.as_str(), s.as_str()), ("Ember_1", "Password9", "play.example:80"));
+    }
+
+    #[test]
     fn a_key_that_put_an_unlock_card_away_does_not_leave_the_summary_under_it() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
@@ -1915,7 +1952,7 @@ mod tests {
     }
 
     fn keys(typed: &[KeyCode]) -> LoginKeys<'_> {
-        LoginKeys { tab: false, backspace: false, shift: false, typed, written: "" }
+        LoginKeys { tab: false, backspace: false, shift: false, typed, phone: false, written: "" }
     }
 
     #[test]

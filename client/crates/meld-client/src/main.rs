@@ -80,6 +80,7 @@ mod delve_arena; // DG-54: the room a fight in a delve happens in
 mod light_beams; // DG-61: rays round torches, and shafts through cracks overhead
 mod living_light; // DG-61: lamps that waver, and creatures that light themselves
 mod server; // which server the game plays on
+mod phone_keys; // a phone's keyboard: up for a tapped box, and read as the keys it stands for
 mod phone_screen; // a phone's short screen gets smaller units, so the menus fit
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_build; // DG-76: solid shapes cut from a tile sheet
@@ -455,7 +456,7 @@ fn main() {
         )
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
-        .add_plugins((offscreen::Offscreen, world_view::plugin, phone_screen::plugin))
+        .add_plugins((offscreen::Offscreen, world_view::plugin, phone_screen::plugin, phone_keys::plugin))
         .add_plugins((hands::Hands, contraptions::plugin, echo_fx::plugin, props::plugin))
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows

@@ -451,6 +451,7 @@ fn take_the_keyboard(
     if unfocused.read().next().is_some() && !house.down.is_empty() {
         house.down.clear();
     }
+    let was_open = city.guild_open;
     for ev in pressed.read() {
         if !ev.state.is_pressed() {
             if house.down.contains(&ev.key_code) {
@@ -492,7 +493,7 @@ fn take_the_keyboard(
             _ => {}
         }
     }
-    if city.guild_open {
+    if city.guild_open || was_open {
         keys.reset_all();
     } else {
         for k in &house.down {
@@ -889,7 +890,7 @@ fn weighty(hand: &mut ChildSpawnerCommands, house: &GuildHouse, guild: &str, wor
 fn field(p: &mut ChildSpawnerCommands, house: &GuildHouse, f: Field, hint: &str) {
     let on = house.field == Some(f);
     p.spawn((
-        Button,
+        crate::phone_keys::TypingBox,
         Press::Write(f),
         Node {
             width: Val::Percent(100.0),

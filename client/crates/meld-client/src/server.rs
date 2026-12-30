@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 /// environment to say it in.
 const BUILT_FOR: Option<&str> = option_env!("MELD_DEFAULT_SERVER");
 
+const EMPTY_PLAYS_HERE: &str = if crate::phone_keys::PHONE {
+    "Leave Server empty to play on this phone."
+} else {
+    "Leave Server empty to play on this computer."
+};
+
 #[derive(Resource, Debug)]
 pub(crate) struct Server {
     /// Where an empty box plays.
@@ -18,14 +24,17 @@ pub(crate) struct Server {
     inside: bool,
     /// The Server box, as typed.
     pub(crate) typed: String,
+    /// Who signed in last, on a server that keeps accounts.
+    name: String,
     /// `MELD_SERVER` chose, so nothing is read from the last time or kept for the next.
     told: bool,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
     server: String,
+    name: String,
 }
 
 impl Server {
@@ -33,17 +42,23 @@ impl Server {
     pub(crate) fn at_launch(boot: Option<fn() -> String>) -> Server {
         let told = std::env::var("MELD_SERVER").ok().filter(|s| !s.trim().is_empty());
         let kept = file().and_then(|p| read(&p));
-        Server::choose(told, kept, BUILT_FOR, boot)
+        let name = kept.as_ref().map(|k| k.name.clone()).unwrap_or_default();
+        let mut server = Server::choose(told, kept.map(|k| k.server), BUILT_FOR, boot);
+        if !server.told {
+            server.name = name;
+        }
+        server
     }
 
     fn choose(told: Option<String>, kept: Option<String>, built_for: Option<&str>, boot: Option<fn() -> String>) -> Server {
         if let Some(near) = told.as_deref().and_then(address::base_of).filter(|b| address::is_this_computer(b)) {
-            return Server { here: near, inside: false, typed: String::new(), told: true };
+            return Server { here: near, inside: false, typed: String::new(), name: String::new(), told: true };
         }
         Server {
             here: boot.map_or_else(|| "http://127.0.0.1:8080".to_string(), |boot| boot()),
             inside: boot.is_some(),
             told: told.is_some(),
+            name: String::new(),
             typed: told.or(kept).or_else(|| built_for.map(str::to_string)).unwrap_or_default().trim().to_string(),
         }
     }
@@ -66,17 +81,21 @@ impl Server {
         }
     }
 
-    /// Two blank boxes are enough to play where no account is kept, and on a phone, which has no
-    /// way to fill them in yet.
+    /// Two blank boxes are enough to play where no account is kept.
     pub(crate) fn takes_guests(&self) -> bool {
-        (self.inside && self.is_here()) || cfg!(any(target_os = "android", target_os = "ios"))
+        self.inside && self.is_here()
+    }
+
+    /// The name to start with, where there is an account to come back to.
+    pub(crate) fn last_name(&self) -> &str {
+        if self.takes_guests() { "" } else { &self.name }
     }
 
     /// What the login screen says under the box, and whether it is a warning. Never nothing, or
     /// the panel moves while somebody types.
     pub(crate) fn note(&self) -> (&'static str, bool) {
         match self.base() {
-            _ if self.is_here() => ("Leave Server empty to play on this computer.", false),
+            _ if self.is_here() => (EMPTY_PLAYS_HERE, false),
             None => ("That is not a server address.", true),
             Some(b) if address::is_exposed(&b) => ("Not encrypted: others on the way can read your password.", true),
             Some(b) if b.starts_with("https://") => ("The connection will be encrypted.", false),
@@ -84,12 +103,15 @@ impl Server {
         }
     }
 
-    pub(crate) fn remember(&self) {
+    pub(crate) fn remember(&mut self, name: &str) {
+        if !self.takes_guests() {
+            self.name = name.to_string();
+        }
         if self.told {
             return;
         }
         let Some(path) = file() else { return };
-        if let Err(e) = write(&path, self.typed.trim()) {
+        if let Err(e) = write(&path, &Kept { server: self.typed.trim().to_string(), name: self.name.clone() }) {
             warn!("could not save the server to {}: {e}", path.display());
         }
     }
@@ -103,16 +125,15 @@ fn file() -> Option<PathBuf> {
     crate::volume::settings_file("server.json")
 }
 
-fn read(path: &Path) -> Option<String> {
-    let kept: Kept = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    Some(kept.server)
+fn read(path: &Path) -> Option<Kept> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-fn write(path: &Path, server: &str) -> std::io::Result<()> {
+fn write(path: &Path, kept: &Kept) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, serde_json::to_string_pretty(&Kept { server: server.to_string() })?)
+    std::fs::write(path, serde_json::to_string_pretty(kept)?)
 }
 
 #[cfg(test)]
@@ -162,6 +183,15 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_offered_only_where_its_account_still_is() {
+        let mut s = Server::choose(None, some("play.example"), None, INSIDE);
+        s.name = "ember".into();
+        assert_eq!(s.last_name(), "ember");
+        s.typed.clear();
+        assert_eq!(s.last_name(), "", "the server inside has forgotten everybody");
+    }
+
+    #[test]
     fn the_player_is_warned_before_a_password_goes_out_in_the_open() {
         let mut s = Server::choose(None, None, None, None);
         for (typed, warned) in [("", false), ("play.example", false), ("http://play.example", true), ("192.168.1.20:8080", false), ("play example", true)] {
@@ -176,8 +206,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("meld-server-{}", uuid::Uuid::new_v4().simple()));
         let path = dir.join("server.json");
         assert_eq!(read(&path), None);
-        write(&path, "play.example").unwrap();
-        assert_eq!(read(&path), some("play.example"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, r#"{ "server": "play.example" }"#).unwrap();
+        let older = Kept { server: "play.example".into(), name: String::new() };
+        assert_eq!(read(&path), Some(older.clone()), "a file from before names were kept");
+        let kept = Kept { name: "ember".into(), ..older };
+        write(&path, &kept).unwrap();
+        assert_eq!(read(&path), Some(kept));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

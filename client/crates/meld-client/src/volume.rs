@@ -111,7 +111,7 @@ fn path() -> Option<PathBuf> {
     settings_file("sound.json")
 }
 
-/// Where this computer keeps a setting. `MELD_SETTINGS_DIR` moves it. A capture run has no file,
+/// Where this computer or phone keeps a setting. `MELD_SETTINGS_DIR` moves it. A capture run has no file,
 /// so it neither draws with a player's settings nor changes them.
 pub(crate) fn settings_file(name: &str) -> Option<PathBuf> {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -121,9 +121,13 @@ pub(crate) fn settings_file(name: &str) -> Option<PathBuf> {
     if crate::flags::muted_flag() {
         return None;
     }
+    #[cfg(target_os = "android")]
+    if let Some(dir) = bevy::android::ANDROID_APP.get()?.internal_data_path() {
+        return Some(dir.join(name));
+    }
     let dir = if cfg!(target_os = "windows") {
         var("APPDATA")?
-    } else if cfg!(target_os = "macos") {
+    } else if cfg!(any(target_os = "macos", target_os = "ios")) {
         var("HOME")?.join("Library/Application Support")
     } else {
         var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))?

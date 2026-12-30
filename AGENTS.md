@@ -220,7 +220,9 @@ which lists its own dependencies, so a new one in `meld-client` goes there too.
 `client/scripts/build_ios.sh sim|device` makes an app for the simulator or an unsigned `.ipa`, which a
 phone refuses until it is signed. A crate with no phone support belongs in `meld-client`'s
 `cfg(not(any(target_os = "android", target_os = "ios")))` list. With the login boxes empty, Play
-starts as a guest.
+starts as a guest on the phone's own server; any other server wants a name. A phone's keyboard comes up only for a box marked
+`TypingBox` ([`phone_keys.rs`](client/crates/meld-client/src/phone_keys.rs), `SC-31`), which also keeps the box
+above the keyboard and turns what is written into keys, so a new box needs the marker and no more.
 
 **Which server the game plays on** is decided in [`server.rs`](client/crates/meld-client/src/server.rs)
 (`SC-20`): `MELD_SERVER`, else the Server box as it was last left, else the `MELD_DEFAULT_SERVER` it was
