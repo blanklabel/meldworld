@@ -4920,6 +4920,7 @@ impl BattleOpening {
         self.kind = match opening {
             "ambush" => Some("ambush"),
             "surprise" => Some("surprise"),
+            meld_proto::statuses::RESCUED => Some(meld_proto::statuses::RESCUED),
             // Anything else is the ordinary bell. An unknown word from a future arm or an
             // older server lands here too, which is the right failure: a fight that opens
             // some way this client has never heard of still gets a card saying it started.
@@ -4934,6 +4935,7 @@ impl BattleOpening {
             "ambush" => Some(("AMBUSHED!", Color::srgb(1.0, 0.36, 0.3))),
             "surprise" => Some(("SURPRISE!", Color::srgb(0.62, 0.98, 0.55))),
             "rolled" => Some(("FIGHT!", glass::TITLE)),
+            meld_proto::statuses::RESCUED => Some(("TANSY PICKS YOU UP!", Color::srgb(0.62, 0.98, 0.55))),
             _ => None,
         }
     }

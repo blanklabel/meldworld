@@ -488,7 +488,7 @@ pub(crate) fn city_action_buttons(
     for btn in &q {
         match btn.0 {
             CityAct::Dive if lobby.in_lobby => next.set(Screen::Lobby),
-            CityAct::Dive if crate::garden_first::barred(city.near, &unlocks.owned) => city.garden_first = true,
+            CityAct::Dive if crate::garden_first::barred(city.near, &unlocks.owned) => city.garden_card = Some(crate::garden_first::Card::First),
             CityAct::Dive => {
                 if !session.entered {
                     session.entered = true;
@@ -504,6 +504,7 @@ pub(crate) fn city_action_buttons(
                         hub: session.hub.clone(),
                         dungeon_mode: true,
                         delve: Some(delve.to_string()),
+                        replay: false,
                     });
                 }
             }
@@ -802,7 +803,7 @@ pub(crate) fn city_input(
     // it is open: `T` is a tutorial dive, and it sits in the middle of the alphabet you
     // type a hero's name out of. Autoplay never opens the
     // yard (`prompt_party_if_unset` skips it), so its dive path is untouched.
-    if city.party_open || city.garden_first || rename.slot.is_some() {
+    if city.party_open || city.garden_card.is_some() || rename.slot.is_some() {
         return;
     }
     // The open inventory owns the keyboard. Its own toggle ([V], or [E] at the chest) still
@@ -851,7 +852,11 @@ pub(crate) fn city_input(
     });
     let delve = keys.just_pressed(KeyCode::KeyE) && at_delve.is_some();
     if delve && !world && crate::garden_first::barred(city.near, &unlocks.owned) {
-        city.garden_first = true;
+        city.garden_card = Some(crate::garden_first::Card::First);
+        return;
+    }
+    if delve && !world && !lobby.in_lobby && crate::garden_first::finished(city.near, &unlocks.owned) {
+        city.garden_card = Some(crate::garden_first::Card::Again);
         return;
     }
     if lobby.in_lobby && (world || delve) && !session.entered {
@@ -879,6 +884,7 @@ pub(crate) fn city_input(
             hub: session.hub.clone(),
             dungeon_mode: !world,
             delve: session.delve.map(str::to_string),
+            replay: false,
         });
         return;
     }
@@ -1268,6 +1274,7 @@ pub(crate) fn send_a_new_account_down_the_first_delve(
         hub: session.hub.clone(),
         dungeon_mode: true,
         delve: Some(meld_proto::delves::FIRST.to_string()),
+        replay: false,
     });
 }
 
@@ -1512,7 +1519,7 @@ mod tests {
     #[test]
     fn every_town_panel_can_be_closed() {
         let panels: [(&str, fn(&mut CityUi)); 7] = [
-            ("garden first", |c| c.garden_first = true),
+            ("garden first", |c| c.garden_card = Some(crate::garden_first::Card::First)),
             ("shop", |c| c.shop_open = true),
             ("craft", |c| c.craft_open = true),
             ("board", |c| c.board_open = true),
@@ -2809,7 +2816,8 @@ fn run_craft_action(net: &NetRes, craft: &mut CraftData, inv: &InventoryData, ac
         }
         "repair_worn" => {
             craft.last = "mending what you wear...".to_string();
-            net.0.repair_all(mendable_and_worn(inv).iter().map(|g| g.gear_id.clone()).collect());
+            let now = paid_for(&mendable_and_worn(inv), inv.chits, craft.prices.smith_mend);
+            net.0.repair_all(now.iter().map(|g| g.gear_id.clone()).collect());
         }
         "repair" => match bench_gear(craft, inv) {
             Some(g) => mend(net, craft, inv, g),
@@ -3090,20 +3098,28 @@ fn repair_side(v: &mut CounterView, craft: &CraftData, inv: &InventoryData) {
     who.art = Some(if craft.hired { Art::Npc("npc_master_smith") } else { Art::Item("hammer".into()) });
     v.rows.push(who);
     let on = mendable_and_worn(inv);
-    let cost = on.iter().map(|g| i64::from(g.base_max_durability - g.max_durability)).sum::<i64>() * craft.prices.smith_mend;
+    let now = paid_for(&on, inv.chits, craft.prices.smith_mend);
+    let price = |of: &[&GearLine]| of.iter().map(|g| smiths_price(g, craft.prices.smith_mend)).sum::<i64>();
+    let some = !now.is_empty() && now.len() < on.len();
+    let mut says = vec!["The smith mends everything your heroes are wearing, all at once.".to_string()];
+    if !on.is_empty() {
+        let s = if on.len() == 1 { "" } else { "s" };
+        says.push(format!("{} worn piece{s}: {} chits.", on.len(), price(&on)));
+    }
+    if some {
+        says.push(format!("You have {}, which mends {} of them, the worst first.", inv.chits, now.len()));
+    }
     let all = CounterRow::new("A", "Repair all equipped")
         .of(Art::Npc("npc_master_smith"))
-        .tagged(if on.is_empty() { String::new() } else { format!("{cost} chits") })
-        .priced(cost, 1)
-        .saying(vec!["The smith mends everything your heroes are wearing, all at once.".into()])
-        .committed_by("Repair all")
+        .tagged(if on.is_empty() { String::new() } else { format!("{} chits", price(&on)) })
+        .priced(price(if now.is_empty() { &on } else { &now }), 1)
+        .saying(says)
+        .committed_by(&if some { format!("Repair {} of {}", now.len(), on.len()) } else { "Repair all".into() })
         .doing("repair_worn");
-    v.rows.push(if on.is_empty() {
-        all.dim("All of it is good as new")
-    } else if inv.chits < cost {
-        all.dim("Not enough chits")
-    } else {
-        all
+    v.rows.push(match on.iter().map(|g| smiths_price(g, craft.prices.smith_mend)).min() {
+        None => all.dim("All of it is good as new"),
+        Some(least) if now.is_empty() => all.dim(format!("{} chits short of mending any of it", least - inv.chits)),
+        Some(_) => all,
     });
     for (i, g) in list.iter().enumerate() {
         let (name, kind) = crate::icons::piece(g, inv.wearer(g));
@@ -3124,6 +3140,24 @@ fn repair_side(v: &mut CounterView, craft: &CraftData, inv: &InventoryData) {
         }
         v.rows.push(mending(row, craft, inv, g));
     }
+}
+
+fn smiths_price(g: &GearLine, a_point: i64) -> i64 {
+    i64::from((g.base_max_durability - g.max_durability).max(0)) * a_point
+}
+
+fn paid_for<'a>(on: &[&'a GearLine], mut chits: i64, a_point: i64) -> Vec<&'a GearLine> {
+    on.iter()
+        .copied()
+        .filter(|g| {
+            let price = smiths_price(g, a_point);
+            let can = price <= chits;
+            if can {
+                chits -= price;
+            }
+            can
+        })
+        .collect()
 }
 
 /// What the heroes are wearing that has lost durability.
@@ -3692,7 +3726,14 @@ mod shop_tests {
         let whose = |id: &str| craft_view(&craft, &inv).rows.into_iter().find(|r| r.thing.as_deref() == Some(id)).unwrap().whose;
         assert_eq!((whose("a").as_deref(), whose("c")), (Some("hunter"), None));
         inv.chits = 59;
-        assert!(!all(&craft, &inv).enabled);
+        let row = all(&craft, &inv);
+        assert!(row.enabled && row.unit_price == 40 && row.verb == "Repair 1 of 2", "the worst of them: {row:?}");
+        assert!(row.describe.iter().any(|l| l.contains("60 chits")) && row.tag == "60 chits", "the whole bill as well: {row:?}");
+        inv.chits = 39;
+        assert_eq!((all(&craft, &inv).unit_price, all(&craft, &inv).enabled), (20, true), "the one it can reach");
+        inv.chits = 19;
+        assert_eq!(all(&craft, &inv).blocked, "1 chits short of mending any of it");
+        assert!(all(&craft, &inv).describe.iter().any(|l| l.contains("60 chits")));
         inv.gear.clear();
         inv.gear.push(GearLine { insurance: "insured".into(), ..spare("c", 10, 0, None) });
         assert_eq!(all(&craft, &inv).blocked, "All of it is good as new");
@@ -5090,7 +5131,7 @@ pub(crate) fn travel_click(
         // have to knock on twice for no reason.
         if city.near == Some(btn.0) {
             if crate::garden_first::barred(city.near, &unlocks.owned) {
-                city.garden_first = true;
+                city.garden_card = Some(crate::garden_first::Card::First);
                 continue;
             }
             toggle_district(btn.0, &mut city, &net, &mut craft, &mut pick);

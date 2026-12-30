@@ -529,6 +529,12 @@ pool split among whoever stands, so a bar for N heroes costs N times the fights.
 the Sunken Garden's floor 6 gives no slot; it opens The Underfold (`delve_underfold`), and a party
 gets there with four.
 
+**NOBODY DIES IN THE SUNKEN GARDEN BEFORE ITS LAST FIGHT** (`DG-180`, `meld_battle::guardian`): Tansy stands a
+party up again, in a fight or on a trap, and says what it did wrong (`what_went_wrong.rs`). A finished
+garden can be played again as a new account has it (`DG-181`, `run.enter_maze { replay }`); anything a
+delve saves about the account's heroes or their gear goes through `WorldActor::write_for`, which
+keeps a replay's to itself.
+
 **The two crafters are earned by gathering, and a delve is enough** (`DG-166`): any ore earns the
 Smithwright, emptying one node earns the Keeper. Both need the third slot first.
 

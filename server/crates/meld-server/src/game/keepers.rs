@@ -122,6 +122,10 @@ fn carried(r: &meld_run::PlayerRun, what: impl Fn(&str) -> bool) -> i32 {
     r.backpack.iter().filter(|s| what(&s.item_kind)).map(|s| s.quantity).sum()
 }
 
+fn run_chits(run: &InstanceRun, pid: &str) -> i64 {
+    run.runs.iter().find(|r| r.player_id == pid).map_or(0, |r| r.chits)
+}
+
 fn take(r: &mut meld_run::PlayerRun, what: impl Fn(&str) -> bool, mut n: i32) -> Vec<wr::BackpackChange> {
     let mut changes = Vec::new();
     for s in r.backpack.iter_mut().filter(|s| what(&s.item_kind)) {
@@ -357,11 +361,28 @@ impl WorldActor {
                     })
                     .collect();
                 let all = (mend.len() > 1).then(|| {
-                    let mut r = row("mend:all", "Mend all", mend.iter().map(|(r, _)| r.price).sum());
+                    let mut left = run_chits(&self.run, pid);
+                    let mut now: Vec<usize> = (0..mend.len()).collect();
+                    now.sort_by_key(|&i| std::cmp::Reverse(worn[i].missing()));
+                    now.retain(|&i| {
+                        let can = mend[i].0.price <= left;
+                        left -= if can { mend[i].0.price } else { 0 };
+                        can
+                    });
+                    let every = now.is_empty() || now.len() == mend.len();
+                    if now.is_empty() {
+                        now = (0..mend.len()).collect();
+                    }
+                    let price = |of: &[usize]| of.iter().map(|&i| mend[i].0.price).sum::<i64>();
+                    let whole = price(&(0..mend.len()).collect::<Vec<_>>());
+                    let mut r = row("mend:all", if every { "Mend all" } else { "Mend these" }, price(&now));
                     r.name = "Mend everything worn".into();
                     r.icon = "hammer".into();
-                    r.about = format!("All {} pieces your heroes are wearing that have lost durability get it back.", mend.len());
-                    (r, Ware::Mend(worn.iter().map(|w| (w.gear.gear_id.clone(), w.missing())).collect()))
+                    r.about = format!("The {} worn pieces: {whole} chits for all of them.", mend.len());
+                    if !every {
+                        r.about += &format!(" What you have mends {} of them, the worst first.", now.len());
+                    }
+                    (r, Ware::Mend(now.iter().map(|&i| (worn[i].gear.gear_id.clone(), worn[i].missing())).collect()))
                 });
                 let atk = (k.edge_attack_per_level * f64::from(deepest)).round().max(1.0) as i32;
                 let edge = party.iter().enumerate().map(|(hero, v)| {
@@ -590,6 +611,8 @@ impl WorldActor {
     fn vault_rows(&self, pid: &str, stored: &[(String, i32)], gear: &[meld_db::GearRow]) -> Vec<(wr::ShopRow, Move)> {
         let b = &self.balance;
         let Some(run) = self.run.runs.iter().find(|r| r.player_id == pid) else { return Vec::new() };
+        // A new player has nothing in the Vault to take out.
+        let (stored, gear) = if self.replays.contains(pid) { (&[][..], &[][..]) } else { (stored, gear) };
         let pieces = run.looted_gear.iter().filter(|g| g.equipped_hero_slot.is_none()).map(|g| {
             let mut r = row(format!("put:{}", g.gear_id), "Put in", gear_fee(b, g));
             if g.insurance == meld_proto::enums::Insurance::Ephemeral {
@@ -667,7 +690,8 @@ impl GameState {
             let with = self.world_of(pid)?.carried.get(pid)?;
             Some((Uuid::parse_str(pid).ok()?, with.clone()))
         });
-        self.carried.publish(with.collect());
+        let anew = self.sessions.iter().filter(|(_, s)| s.replaying.is_some());
+        self.carried.publish(with.collect(), anew.filter_map(|(pid, _)| Uuid::parse_str(pid).ok()).collect());
     }
 
     pub(super) async fn serve_vaults(&mut self) -> Vec<Outgoing> {
@@ -985,6 +1009,11 @@ grid = """
         let heroes = w.party_views("p1").len();
         assert_eq!(stock.rows.len(), 1 + 3 + heroes);
         let (all, mend) = (stock.rows[0].clone(), stock.rows[1].clone());
+        purse(&mut w, mend.price * 2);
+        let some = ask(&mut w, Keeper::Smith, None, 1).unwrap().rows[0].clone();
+        assert_eq!((some.price, some.verb.as_str()), (mend.price * 2, "Mend these"), "two of the three");
+        assert!(some.about.contains(&(mend.price * 3).to_string()), "the whole bill too: {}", some.about);
+        purse(&mut w, 1_000_000);
         assert!(mend.name == "Mend Old Cuirass" && mend.price > 0 && mend.gear.is_some());
         assert_eq!((mend.whose.as_str(), all.price), (party_keys(&w.party_classes, "p1")[0], mend.price * 3));
         let after = ask(&mut w, Keeper::Smith, Some(&mend.item_kind), 1).unwrap();
