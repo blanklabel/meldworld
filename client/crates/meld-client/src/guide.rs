@@ -57,6 +57,8 @@ pub(crate) enum Stop {
     Unbeatable,
     /// Somebody hit a creature with what it resists: any order answers it.
     Resisted,
+    /// Everybody was down and Tansy stood them up: any order answers it.
+    Rescued,
 }
 
 #[derive(Default)]
@@ -169,6 +171,16 @@ const SURPRISED: &str = "You took them by surprise, so you get to act first. Cre
                          walking: wait for one to turn away, come up behind it, and you can do this again. Now, make \
                          it count.";
 
+const RESCUED: &str = "Up you get! You were all down, so I stood you up and gave them a good shove. I won't let you \
+                       die in my garden, but nobody does this in the other delves. There, when everybody falls, the \
+                       trip is over and what you found is lost. So here's what went wrong.";
+const RESCUED_AGAIN: &str = "Up you get! Here's what went wrong that time.";
+
+fn about_the_rescue(battle: &BattleData, bag: &RunBackpack, told: bool) -> Option<String> {
+    let why = battle.rescued.as_ref()?.say(crate::what_went_wrong::salves_to_hand(bag));
+    Some(format!("{}\n\n{why}", if told { RESCUED_AGAIN } else { RESCUED }))
+}
+
 /// The most packs one fight can have round a party (`worldgen.delve_pile_in_packs`, and the first).
 const SIDES: usize = 4;
 
@@ -249,8 +261,10 @@ fn due(battle: &BattleData, bag: &RunBackpack, knows: impl Fn(Lesson) -> bool) -
     let round = Some(Stop::Surrounded).filter(|s| !knows(s.lesson()) && is_surrounded(battle));
     let shrug = Some(Stop::Resisted).filter(|s| !knows(s.lesson()) && shrugged_off(battle).is_some());
     let any = jump.or(round).or(shrug);
-    let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| any.is_some() || warn(h).is_some() || drink(h));
+    let rescued = battle.rescued.is_some();
+    let owed = battle.your_ids.iter().filter(|h| battle.alive(h)).any(|h| rescued || any.is_some() || warn(h).is_some() || drink(h));
     let stop = battle.active.as_deref().and_then(|h| match warn(h) {
+        _ if rescued => Some(Stop::Rescued),
         Some(tell) => Some(Stop::Windup(tell)),
         None if drink(h) => Some(Stop::Drink),
         None => any,
@@ -275,6 +289,9 @@ pub(crate) fn teach_in_the_fight(
     let taught = coaching(&dungeon, &unlocks) || coach.sees_it_through();
     if !run.lesson.answered.is_empty() {
         for stop in std::mem::take(&mut run.lesson.answered) {
+            if stop == Stop::Rescued {
+                battle.rescued = None;
+            }
             if taught {
                 coach.learn(stop.lesson());
             }
@@ -305,6 +322,9 @@ pub(crate) fn teach_in_the_fight(
     } else if let Some(stop) = stop {
         run.lesson.age += time.delta_secs();
         if run.lesson.age >= GIVE_UP_SECS {
+            if stop == Stop::Rescued {
+                battle.rescued = None;
+            }
             coach.learn(stop.lesson());
         }
     }
@@ -323,6 +343,7 @@ impl Stop {
             Stop::Surrounded => Lesson::Surrounded,
             Stop::Unbeatable => Lesson::Unbeatable,
             Stop::Resisted => Lesson::Resisted,
+            Stop::Rescued => Lesson::Rescued,
         }
     }
 }
@@ -365,6 +386,8 @@ pub(crate) fn fight_lesson_card(
     mut commands: Commands,
     battle: Res<BattleData>,
     run: Res<TutorialRun>,
+    coach: Res<DelveCoach>,
+    backpack: Res<RunBackpack>,
     wa: Option<Res<WorldAssets>>,
     root_q: Query<Entity, With<FightLessonRoot>>,
     mut shown: Local<Option<String>>,
@@ -377,6 +400,7 @@ pub(crate) fn fight_lesson_card(
         Stop::Surrounded => Some(about_being_surrounded(&battle)),
         Stop::Unbeatable => unbeatable(&battle).map(about_the_unbeatable),
         Stop::Resisted => about_the_resisted(&battle),
+        Stop::Rescued => about_the_rescue(&battle, &backpack, coach.knows(Lesson::Rescued)),
     });
     let round = (run.lesson.stop == Some(Stop::Surrounded)).then(|| packs_round(&battle));
     if *shown == line && root_q.is_empty() == line.is_none() {
@@ -567,6 +591,16 @@ mod tests {
         assert_eq!(due(&hit("h2", None), &bag, |_| false), (false, None), "a hero of ours");
         let jumped = BattleData { opening: "ambush".into(), ..cut };
         assert_eq!(due(&jumped, &bag, |_| false).1, Some(Stop::Ambushed), "one thing at a time");
+    }
+
+    #[test]
+    fn being_picked_up_is_explained_every_time_and_before_anything_else() {
+        let up = BattleData { rescued: Some(default()), ..fight(50, &["tell:jaws"], Some("h1")) };
+        assert_eq!(due(&up, &salves(0), |_| false), (true, Some(Stop::Rescued)));
+        assert_eq!(due(&up, &salves(0), |l| l == Lesson::Rescued).1, Some(Stop::Rescued));
+        let (first, again) = (about_the_rescue(&up, &salves(0), false).unwrap(), about_the_rescue(&up, &salves(0), true).unwrap());
+        assert!(first.contains("other delves") && !again.contains("other delves"));
+        assert!(first.contains("Bloom Salve") && again.contains("Bloom Salve"), "{again}");
     }
 
     #[test]

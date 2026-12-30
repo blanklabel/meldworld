@@ -176,11 +176,18 @@ type GearSet = Arc<std::collections::HashSet<Uuid>>;
 #[derive(Clone, Default)]
 pub struct Carried {
     inner: Arc<Mutex<HashMap<Uuid, GearSet>>>,
+    anew: Arc<Mutex<std::collections::HashSet<Uuid>>>,
 }
 
 impl Carried {
-    pub fn publish(&self, all: HashMap<Uuid, GearSet>) {
+    pub fn publish(&self, all: HashMap<Uuid, GearSet>, anew: std::collections::HashSet<Uuid>) {
         *self.inner.lock().unwrap() = all;
+        *self.anew.lock().unwrap() = anew;
+    }
+
+    /// Whether the player is down the first delve again, in the starting kit (DG-181).
+    pub fn starts_anew(&self, player_id: &Uuid) -> bool {
+        self.anew.lock().unwrap().contains(player_id)
     }
 
     /// Everything the player can put on now, or `None` for somebody who is not in a delve.

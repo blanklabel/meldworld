@@ -22,6 +22,7 @@ use meld_proto::Id;
 
 mod again;
 mod fade;
+mod guardian;
 pub mod growth;
 pub mod multiply;
 mod forms;
@@ -1348,6 +1349,7 @@ pub struct Battle {
     explorer_misdirection_miss: f64,
     explorer_misdirection_flee_bonus: f64,
     explorer_misdirection_ticks: u64,
+    guardian: Option<guardian::Guardian>,
     unbeatable_patience_ms: u64,
     unbeatable_doubles_ms: u64,
     explorer_stable_ground_plates: i32,
@@ -1771,6 +1773,7 @@ impl Battle {
             explorer_misdirection_miss: balance.battle.explorer_misdirection_miss,
             explorer_misdirection_flee_bonus: balance.battle.explorer_misdirection_flee_bonus,
             explorer_misdirection_ticks: balance.battle.explorer_misdirection_ticks,
+            guardian: None,
             unbeatable_patience_ms: balance.battle.unbeatable_patience_ms,
             unbeatable_doubles_ms: balance.battle.unbeatable_doubles_ms,
             explorer_stable_ground_plates: balance.battle.explorer_stable_ground_plates,
@@ -7239,8 +7242,7 @@ impl Battle {
             }
         }
         if !self.any_player_alive() && !self.ended {
-            self.ended = true;
-            events.push(Event::Ended { outcome: BattleOutcome::Defeat });
+            self.lose(events);
         }
     }
 
@@ -7347,8 +7349,7 @@ impl Battle {
             events.push(Event::Resolved(self.stamped(res)));
         }
         if !self.any_player_alive() && !self.ended {
-            self.ended = true;
-            events.push(Event::Ended { outcome: BattleOutcome::Defeat });
+            self.lose(events);
         }
     }
 
@@ -7904,19 +7905,13 @@ impl Battle {
                 outcome: BattleOutcome::Victory,
             });
         } else if !self.any_player_alive() {
-            self.ended = true;
-            events.push(Event::Ended {
-                outcome: BattleOutcome::Defeat,
-            });
+            self.lose(events);
         } else if self.wholly_paralysed() {
             // EVERY hero held still is a death, not a stalemate. Paralysis skips the turn, so
             // a party where nobody can act would otherwise stand there while the creatures
             // worked through them — an unbounded soft-lock of exactly the kind a gauge CAP
             // used to cause. Ending it is what keeps the condition bounded.
-            self.ended = true;
-            events.push(Event::Ended {
-                outcome: BattleOutcome::Defeat,
-            });
+            self.lose(events);
         }
     }
 

@@ -574,6 +574,8 @@ pub(crate) fn pump_net(
                 battle.windups.clear();
                 battle.stopped.clear();
                 battle.shrugged_off = None;
+                battle.rescued = None;
+                battle.wrongs = crate::what_went_wrong::Wrongs::at_the_start(&battle);
                 battle.spectating = spectating;
                 if !spectating {
                     session.channeling = false;
@@ -702,12 +704,17 @@ pub(crate) fn pump_net(
                 // winding up for three seconds after the blow it was winding up FOR, which
                 // is worse than no tell at all: it says "brace" while nothing is coming.
                 hitfx.callouts.retain(|c| !(c.combatant_id == actor && c.flashing));
+                crate::what_went_wrong::note(&mut battle, &actor, &effects);
                 battle.windups.retain(|w| w.who != actor);
                 battle.stopped.remove(&actor);
                 for e in effects.iter().filter(|e| e.status.as_deref() == Some("interrupted")) {
                     hitfx.callouts.retain(|c| !(c.combatant_id == e.target && c.flashing));
                     battle.windups.retain(|w| w.who != e.target);
                     battle.stopped.insert(e.target.clone());
+                }
+                if effects.iter().any(|e| e.status.as_deref() == Some(meld_proto::statuses::RESCUED)) {
+                    battle.rescued = Some(std::mem::take(&mut battle.wrongs));
+                    opening_card.raise(meld_proto::statuses::RESCUED);
                 }
                 let resisted = effects.iter().find(|e| e.status.as_deref() == Some("steadied"));
                 if let Some(e) = resisted.filter(|_| battle.your_ids.contains(&actor)) {
@@ -1102,10 +1109,13 @@ pub(crate) fn pump_net(
                     }
                 }
             }
-            ServerMsg::TrapSprung { kind, hp_lost, fumbled } => {
+            ServerMsg::TrapSprung { kind, hp_lost, fumbled, rescued } => {
                 pops.stung(&kind, hp_lost);
                 if fumbled {
                     pops.say("Your Shifter slipped");
+                }
+                if rescued {
+                    pops.say("Tansy picked everybody up");
                 }
             }
             ServerMsg::FloorBeaten(sheet) => {

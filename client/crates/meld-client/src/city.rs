@@ -488,7 +488,7 @@ pub(crate) fn city_action_buttons(
     for btn in &q {
         match btn.0 {
             CityAct::Dive if lobby.in_lobby => next.set(Screen::Lobby),
-            CityAct::Dive if crate::garden_first::barred(city.near, &unlocks.owned) => city.garden_first = true,
+            CityAct::Dive if crate::garden_first::barred(city.near, &unlocks.owned) => city.garden_card = Some(crate::garden_first::Card::First),
             CityAct::Dive => {
                 if !session.entered {
                     session.entered = true;
@@ -504,6 +504,7 @@ pub(crate) fn city_action_buttons(
                         hub: session.hub.clone(),
                         dungeon_mode: true,
                         delve: Some(delve.to_string()),
+                        replay: false,
                     });
                 }
             }
@@ -802,7 +803,7 @@ pub(crate) fn city_input(
     // it is open: `T` is a tutorial dive, and it sits in the middle of the alphabet you
     // type a hero's name out of. Autoplay never opens the
     // yard (`prompt_party_if_unset` skips it), so its dive path is untouched.
-    if city.party_open || city.garden_first || rename.slot.is_some() {
+    if city.party_open || city.garden_card.is_some() || rename.slot.is_some() {
         return;
     }
     // The open inventory owns the keyboard. Its own toggle ([V], or [E] at the chest) still
@@ -851,7 +852,11 @@ pub(crate) fn city_input(
     });
     let delve = keys.just_pressed(KeyCode::KeyE) && at_delve.is_some();
     if delve && !world && crate::garden_first::barred(city.near, &unlocks.owned) {
-        city.garden_first = true;
+        city.garden_card = Some(crate::garden_first::Card::First);
+        return;
+    }
+    if delve && !world && !lobby.in_lobby && crate::garden_first::finished(city.near, &unlocks.owned) {
+        city.garden_card = Some(crate::garden_first::Card::Again);
         return;
     }
     if lobby.in_lobby && (world || delve) && !session.entered {
@@ -879,6 +884,7 @@ pub(crate) fn city_input(
             hub: session.hub.clone(),
             dungeon_mode: !world,
             delve: session.delve.map(str::to_string),
+            replay: false,
         });
         return;
     }
@@ -1268,6 +1274,7 @@ pub(crate) fn send_a_new_account_down_the_first_delve(
         hub: session.hub.clone(),
         dungeon_mode: true,
         delve: Some(meld_proto::delves::FIRST.to_string()),
+        replay: false,
     });
 }
 
@@ -1512,7 +1519,7 @@ mod tests {
     #[test]
     fn every_town_panel_can_be_closed() {
         let panels: [(&str, fn(&mut CityUi)); 7] = [
-            ("garden first", |c| c.garden_first = true),
+            ("garden first", |c| c.garden_card = Some(crate::garden_first::Card::First)),
             ("shop", |c| c.shop_open = true),
             ("craft", |c| c.craft_open = true),
             ("board", |c| c.board_open = true),
@@ -5124,7 +5131,7 @@ pub(crate) fn travel_click(
         // have to knock on twice for no reason.
         if city.near == Some(btn.0) {
             if crate::garden_first::barred(city.near, &unlocks.owned) {
-                city.garden_first = true;
+                city.garden_card = Some(crate::garden_first::Card::First);
                 continue;
             }
             toggle_district(btn.0, &mut city, &net, &mut craft, &mut pick);

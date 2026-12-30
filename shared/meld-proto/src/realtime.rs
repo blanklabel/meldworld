@@ -995,6 +995,10 @@ pub mod run {
         /// or naming no delve, the server sends the party down the gentlest one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub delve: Option<String>,
+        /// Play the first delve again as a new account does (DG-181): the lead goes in alone and
+        /// the others are met on the way. Only for an account that has finished it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub replay: bool,
     }
     impl Message for EnterMaze {
         const TYPE: &'static str = "run.enter_maze";
@@ -1889,6 +1893,9 @@ pub mod run {
         /// It went off in the hands of whoever was disarming it.
         #[serde(default)]
         pub fumbled: bool,
+        /// It put the whole party down, and Tansy stood it up again.
+        #[serde(default)]
+        pub rescued: bool,
     }
     impl Message for TrapSprung {
         const TYPE: &'static str = "run.trap_sprung";
@@ -2662,9 +2669,9 @@ pub mod onboarding {
     /// other, so a client cannot fill an account with words of its own.
     pub const LESSONS: &[&str] = &[
         "heal", "help", "wound", "boss", "creature", "room", "trap", "equip", "chest", "gather", "inn", "exit",
-        "gear", "stair", "goal", "goal_level", "walk", "fight", "homecoming", "defeat", "last_stand", "jaws",
+        "gear", "vault", "stair", "goal", "goal_level", "walk", "fight", "homecoming", "defeat", "last_stand", "jaws",
         "plates", "eye", "swell", "ambush", "surprise", "surrounded", "unbeatable",
-        "resisted",
+        "resisted", "rescued",
     ];
 
     /// C2S — the caller has learned one of [`LESSONS`]. Idempotent; an unknown key is dropped.
