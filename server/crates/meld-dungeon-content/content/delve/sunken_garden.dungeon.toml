@@ -174,7 +174,8 @@ grid = """
 [[floor]]
 levels = [9, 20]
 attack_percent = 105
-health_percent = 50
+health_percent = 35
+crowd = 4
 chests = 2
 nodes = 2
 traps = 5
