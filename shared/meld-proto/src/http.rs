@@ -99,6 +99,10 @@ pub struct GearView {
     pub max_durability: i32,
     /// Which of the owner's heroes has this equipped, if any.
     pub equipped_hero_slot: Option<i32>,
+    /// The owner is down in a delve and this stayed in the Vault, so nobody can put it on
+    /// until a Vault clerk brings it down (DG-152).
+    #[serde(default)]
+    pub away: bool,
     /// GR-5 weapon family wire word (`sword`, `staff`, …); empty = unrestricted.
     #[serde(default)]
     pub family: String,

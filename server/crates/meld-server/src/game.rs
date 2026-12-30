@@ -602,12 +602,13 @@ pub fn spawn(
     worlds: meld_api::WorldBoard,
     gear_dirty: meld_api::Dirty,
     guild_dirty: meld_api::Dirty,
+    carried: meld_api::Carried,
 ) -> GameHandle {
     let (tx, rx) = mpsc::channel(1024);
     let (db_tx, db_rx) = mpsc::unbounded_channel::<DbWrite>();
     tokio::spawn(run_db_writer(db.clone(), balance.clone(), gear_dirty.clone(), guild_dirty.clone(), db_rx));
     tokio::spawn(async move {
-        GameState::new(balance, db, db_tx, worlds, gear_dirty, guild_dirty).run(rx).await;
+        GameState::new(balance, db, db_tx, worlds, gear_dirty, guild_dirty, carried).run(rx).await;
     });
     GameHandle { tx }
 }
@@ -2362,6 +2363,10 @@ struct WorldActor {
     worn_down: HashMap<String, Vec<keepers::WornPiece>>,
     /// What each player took out of the Vault for this dive, which a delve's shopkeeper will not buy.
     brought: HashMap<String, Vec<(String, i32)>>,
+    /// The stored gear each player has down here: what was worn on the way in, and what the
+    /// Vault clerk has fetched since (DG-152).
+    carried: HashMap<String, Arc<HashSet<Uuid>>>,
+    at_the_vault: Vec<keepers::AtTheVault>,
     pulls: HashMap<String, keepers::Pulls>,
     /// Players reading the battle explainer, and when their fight stops waiting for them.
     reading_until: HashMap<String, u64>,
@@ -8039,6 +8044,7 @@ struct GameState {
     /// already under way through exactly the same reload a fresh connection uses.
     gear_dirty: meld_api::Dirty,
     guild_dirty: meld_api::Dirty,
+    carried: meld_api::Carried,
 }
 
 impl GameState {
@@ -8049,6 +8055,7 @@ impl GameState {
         board: meld_api::WorldBoard,
         gear_dirty: meld_api::Dirty,
     guild_dirty: meld_api::Dirty,
+        carried: meld_api::Carried,
     ) -> Self {
         GameState {
             slow_clients: Vec::new(),
@@ -8075,6 +8082,7 @@ impl GameState {
             board,
             gear_dirty,
             guild_dirty,
+            carried,
             guilds: HashMap::new(),
             pending_guild_load: Vec::new(),
         }
@@ -8408,6 +8416,9 @@ impl GameState {
             // than it has to be.
             self.pending_gear_load.extend(self.gear_dirty.drain());
             self.flush_gear_loads().await;
+            let served = self.serve_vaults().await;
+            self.publish_carried();
+            self.dispatch(served);
             self.flush_skill_loads().await;
             self.flush_heats().await;
             self.flush_smith_jobs().await;
@@ -9775,6 +9786,8 @@ impl GameState {
                 floor_jobs: HashMap::new(),
                 worn_down: HashMap::new(),
                 brought: HashMap::new(),
+                carried: HashMap::new(),
+                at_the_vault: Vec::new(),
                 pulls: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
@@ -10948,6 +10961,7 @@ impl WorldActor {
         self.building.remove(player_id);
         self.edges.remove(player_id);
         self.brought.remove(player_id);
+        self.carried.remove(player_id);
         self.pulls.remove(player_id);
         self.company.remove(player_id);
         self.seats.remove(player_id);
@@ -12610,6 +12624,7 @@ impl GameState {
                         s.gear_bonuses = bonuses.clone();
                     }
                     let gear = self.db.get_gear(uid).await.unwrap_or_default();
+                    let worn: Vec<Uuid> = gear.iter().filter(|g| g.equipped_hero_slot.is_some()).map(|g| g.gear_id).collect();
                     let worn_down: Vec<keepers::WornPiece> = gear
                         .into_iter()
                         .filter(|g| meld_proto::enums::Insurance::from_wire(&g.insurance) == Some(meld_proto::enums::Insurance::Insured))
@@ -12635,6 +12650,9 @@ impl GameState {
                             let bonuses = dress_for_dev(&w.balance, &classes, bonuses, dev_gear_tier());
                             w.gear_bonuses.insert(pid.clone(), bonuses);
                             w.worn_down.insert(pid.clone(), worn_down);
+                            if w.delve_only() {
+                                Arc::make_mut(w.carried.entry(pid.clone()).or_default()).extend(worn);
+                            }
                         }
                     }
                 }
@@ -15178,33 +15196,32 @@ where
     }))
 }
 
+/// A piece carried in a run, as the Vault keeps one.
+fn to_store(g: &LootGear) -> Option<meld_db::LootedGear> {
+    Some(meld_db::LootedGear {
+        insurance: g.insurance,
+        gear_id: Uuid::parse_str(&g.gear_id).ok()?,
+        name: g.name.clone(),
+        slot: g.slot.clone(),
+        class_key: g.class_key.clone(),
+        tier: g.tier,
+        atk_bonus: g.atk_bonus,
+        def_bonus: g.def_bonus,
+        spd_bonus: g.spd_bonus,
+        base_max_durability: g.base_max_durability,
+        max_durability: g.max_durability,
+        damage_modifiers: modifiers_json(&g.damage_modifiers),
+        family: g.family.clone(),
+        armor_weight: g.armor_weight.clone(),
+        affixes: meld_proto::affixes::to_json(&g.affixes),
+        unique_key: g.unique_key.clone(),
+        set_key: g.set_key.clone(),
+    })
+}
+
 fn haul_of(b: &Banked, player_id: Uuid, alchemy_per: i64) -> meld_db::Haul {
     let items: Vec<(String, i32)> = b.items.iter().map(|i| (i.item_kind.clone(), i.quantity)).collect();
-    let gear = b
-        .gear
-        .iter()
-        .filter_map(|g| {
-            Some(meld_db::LootedGear {
-                insurance: g.insurance,
-                gear_id: Uuid::parse_str(&g.gear_id).ok()?,
-                name: g.name.clone(),
-                slot: g.slot.clone(),
-                class_key: g.class_key.clone(),
-                tier: g.tier,
-                atk_bonus: g.atk_bonus,
-                def_bonus: g.def_bonus,
-                spd_bonus: g.spd_bonus,
-                base_max_durability: g.base_max_durability,
-                max_durability: g.max_durability,
-                damage_modifiers: modifiers_json(&g.damage_modifiers),
-                family: g.family.clone(),
-                armor_weight: g.armor_weight.clone(),
-                affixes: meld_proto::affixes::to_json(&g.affixes),
-                unique_key: g.unique_key.clone(),
-                set_key: g.set_key.clone(),
-            })
-        })
-        .collect();
+    let gear = b.gear.iter().filter_map(to_store).collect();
     // Extraction success credits Alchemy XP (GDD §4.1) — for the plants and
     // monster parts you brought back, NOT for the kit you dived in with.
     // Counting every stack pays out for walking in and straight back out
@@ -18721,6 +18738,8 @@ mod shifting_lands_tests {
                 floor_jobs: HashMap::new(),
                 worn_down: HashMap::new(),
                 brought: HashMap::new(),
+                carried: HashMap::new(),
+                at_the_vault: Vec::new(),
                 pulls: HashMap::new(),
                 reading_until: HashMap::new(),
                 snap_baseline: HashMap::new(),
@@ -20381,7 +20400,7 @@ mod sharding_tests {
         // `Db` is only touched by the async flush paths; nothing here reaches Postgres.
         let db = Db::connect("memory://sharding", 4).await.unwrap();
         let mut g =
-            GameState::new(balance(), db, tx, meld_api::WorldBoard::new(), meld_api::Dirty::new(), meld_api::Dirty::new());
+            GameState::new(balance(), db, tx, meld_api::WorldBoard::new(), meld_api::Dirty::new(), meld_api::Dirty::new(), meld_api::Carried::default());
         let (mut rxs, mut ids) = (Vec::new(), Vec::new());
         for i in 0..n {
             let pid = format!("p{i}");

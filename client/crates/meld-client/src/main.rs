@@ -563,7 +563,7 @@ fn main() {
         .init_resource::<CraftData>()
         .init_resource::<ShopSelling>()
         .init_resource::<CounterPick>()
-        .init_resource::<delve_shop::Spin>()
+        .init_resource::<delve_shop::CounterState>()
         .init_resource::<overworld::HurtWash>()
         .init_resource::<ExploredMap>()
         .init_resource::<StationUi>()
@@ -2519,6 +2519,9 @@ pub(crate) fn gear_block_reason(item: &GearLine, hero_class: Option<&str>) -> Op
     // can actually act on, because repair is a thing they can go and buy.
     if item.max_durability <= 0 {
         return Some("broken - repair it".into());
+    }
+    if item.away {
+        return Some("in the Vault - ask the clerk".into());
     }
     let class = eq::class_from_key(hero_class?)?;
     let verdict = eq::check_equip(

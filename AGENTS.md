@@ -523,6 +523,10 @@ gets there with four.
 **The two crafters are earned by gathering, and a delve is enough** (`DG-166`): any ore earns the
 Smithwright, emptying one node earns the Keeper. Both need the third slot first.
 
+**IN A DELVE, STORED GEAR STAYS IN THE VAULT** (`DG-152`, `meld_api::Carried`). A party has what it came
+down wearing; the Vault clerk on a shop floor puts things in and takes them out for a fee by their worth.
+Any new way to equip Vault gear must ask `Carried::left_behind`, or it is a way round the fee.
+
 **A slot can bring somebody with it, in the middle of the dive** (`unlocks::JOINERS`,
 `game/joiners.rs`, `joining.rs`). In the garden each of the three is met in the middle of something
 instead (`DG-126`, a floor's `meet`): a Resonant runs into floor 3's boss fight, a Hunter is already

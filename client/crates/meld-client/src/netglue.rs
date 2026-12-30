@@ -317,7 +317,12 @@ pub(crate) fn pump_net(
                 }
                 dungeon_scene.goal = any.then(|| crate::flags::goal_flag().unwrap_or(g));
             }
-            ServerMsg::DelveShop(s) => dungeon_scene.shop = Some(s),
+            ServerMsg::DelveShop(s) => {
+                if s.keeper == meld_proto::keepers::Keeper::Vault.wire() {
+                    net.0.fetch_inventory();
+                }
+                dungeon_scene.shop = Some(s);
+            }
             ServerMsg::StairAsk(a) => dungeon_scene.stair_ask = Some(a),
             ServerMsg::WorldFrame { x_min, x_max, lateral, west_return_border, radial_arc_degrees, seams } => {
                 world_frame.have = true;

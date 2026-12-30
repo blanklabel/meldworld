@@ -1610,6 +1610,9 @@ pub struct DelveKeepers {
     pub job_elites_chits_per_level: f64,
     pub job_packs_chits_per_level: f64,
     pub job_nobody_falls_chits_per_level: f64,
+    pub vault_gear_fee: f64,
+    pub vault_stock_fee: f64,
+    pub vault_other_worth: i64,
 }
 
 /// `DG-139`: what a piece of gear fetches at the Broker and what comes out of it at the Forge.
