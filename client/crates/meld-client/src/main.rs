@@ -104,6 +104,7 @@ mod overworld; // movement/camera, sprite reconciler, terrain, followers, minima
 mod ring_digits; // the HP number, printed onto the feet ring itself as forward decals
 mod hands; // `MELD_SHOT_CHANNEL`: press, type and look from a file, for testing menus
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
+mod mood; // DG-187: each kind of place tints the shadows and the lights of the picture
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box

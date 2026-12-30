@@ -98,6 +98,8 @@ pub(crate) struct BattleFeel {
     pub ability_scene: f32,
     /// How soft the far and near edges of the picture go underground, 0 for off (`soft_focus`).
     pub soft_focus: f32,
+    /// How much of a place's own colors the picture takes underground, 0 for none (`mood`).
+    pub mood: f32,
     /// How wide the rays round torches and the shafts overhead are drawn, 0 for none
     /// (`light_beams`).
     pub light_beams: f32,
@@ -166,6 +168,7 @@ impl Default for BattleFeel {
             boss_scene: 1.0,
             ability_scene: 1.0,
             soft_focus: 1.0,
+            mood: 1.0,
             light_beams: 1.0,
             turn_ttl: 1.2,
             badge_in_ttl: 0.24,
@@ -236,6 +239,7 @@ impl BattleFeel {
                 "boss_scene" => self.boss_scene = v,
                 "ability_scene" => self.ability_scene = v,
                 "soft_focus" => self.soft_focus = v,
+                "mood" => self.mood = v,
                 "light_beams" => self.light_beams = v,
                 "turn_ttl" => self.turn_ttl = v,
                 "badge_in_ttl" => self.badge_in_ttl = v,
