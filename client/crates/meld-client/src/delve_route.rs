@@ -38,6 +38,9 @@ pub(crate) struct Route {
     /// Looks it goes on hunting for, and where it wanders to while it sees nothing to fight.
     hunt: u32,
     beat: Option<Cell>,
+    /// The cell it was last walking to, and those it could not get into: a shut stair is one.
+    next: Option<Cell>,
+    bumped: HashSet<Cell>,
 }
 
 /// Looks (10 a second) without leaving a few cells before it goes looking for a fight: a pack is
@@ -169,7 +172,8 @@ impl Route {
         if let Some(cell) = self.last_seen {
             stairs = HashSet::from([cell]);
         }
-        let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c) && !shut.contains(&c);
+        let bumped = self.bumped.clone();
+        let floor_at = |c: Cell| self.seen.contains(&c) && !self.walls.contains(&c) && !shut.contains(&c) && !bumped.contains(&c);
         let lever = |c: Cell| self.levers.contains(&c);
         let clear = |c: Cell| floor_at(c) && !red.contains(&c) && !packs.iter().any(|&p| near(c, p, PACK_BERTH));
         let dark = |c: Cell| !self.stood.contains(&c) && beside(c).iter().any(|n| !self.seen.contains(n));
@@ -180,8 +184,12 @@ impl Route {
         if self.beat.is_some_and(|c| near(c, at, 2)) {
             (self.hunt, self.beat) = (0, None);
             self.lately.clear();
+            self.bumped.clear();
         } else if stuck {
-            let trodden = self.stood.iter().copied().filter(|&c| !near(c, at, 6));
+            if self.lately.iter().all(|&c| near(c, at, 1)) {
+                self.bumped.extend(self.next);
+            }
+            let trodden = self.stood.iter().copied().filter(|&c| floor_at(c) && !near(c, at, 4));
             self.beat = trodden.min_by_key(|c| (c.0 as u64 * 7919 + c.1 as u64 * 104_729 + world.seq * 31) % 997);
             self.lately.clear();
         }
@@ -198,6 +206,7 @@ impl Route {
         if rails.contains(&steps[0]) && !rails.contains(&at) {
             return None;
         }
+        self.next = Some(steps[0]);
         let next = Vec2::new(steps[0].0 as f32 + 0.5, steps[0].1 as f32 + 0.5);
         (next - Vec2::new(me.x, me.y)).try_normalize()
     }
@@ -257,6 +266,24 @@ mod tests {
     #[test]
     fn it_walks_round_the_wall_to_the_stair_down() {
         assert_eq!(walk(true), (7, 1));
+    }
+
+    #[test]
+    fn it_goes_looking_for_a_fight_when_the_stair_will_not_let_it_in() {
+        let mut route = Route::default();
+        let mut at = (1, 1);
+        let mut left = false;
+        for step in 0..400 {
+            let (mut world, session) = room(at, true);
+            world.seq = step + 1;
+            let Some(way) = route.heading(&world, &session, 1) else { continue };
+            let to = (at.0 + way.x.round() as i32, at.1 + way.y.round() as i32);
+            if to != (7, 1) {
+                at = to;
+            }
+            left |= step > 100 && at.0 < 5;
+        }
+        assert!(left, "it stood at the shut stair");
     }
 
     #[test]
