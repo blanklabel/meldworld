@@ -271,7 +271,10 @@ impl Town {
     }
 
     /// A box standing between two corners.
-    fn slab(&mut self, lo: Vec3, hi: Vec3, side: Tile, cap: Tile, light: f32) {
+    fn slab(&mut self, mut lo: Vec3, hi: Vec3, side: Tile, cap: Tile, light: f32) {
+        if lo.y == 0.0 {
+            lo.y = self.street_under(lo, hi);
+        }
         let s = hi - lo;
         let v = Vec3::new;
         let ao = |y: f32| light * if s.y > 1.0 { shade(y, 99.0) } else { 0.82 };
@@ -285,6 +288,15 @@ impl Town {
             self.face(o, right, UP, w, 1.0, |_| s.y, ao, |_, _| side);
         }
         self.face(v(lo.x, hi.y, hi.z), Vec3::X, Vec3::NEG_Z, s.x, 1.0, |_| s.z, |_| light, |_, _| cap);
+    }
+
+    /// How far below the town's own height the street is under a box, near the water.
+    fn street_under(&self, lo: Vec3, hi: Vec3) -> f32 {
+        let at = [(lo.x, lo.z), (hi.x, lo.z), (lo.x, hi.z), (hi.x, hi.z)].map(|(x, z)| {
+            let p = self.world(Vec3::new(x, 0.0, z));
+            city_ground_height(p.x, p.z) - p.y
+        });
+        at.into_iter().fold(0.0, f32::min).max(-SKIRT)
     }
 
     /// A box on the ground, `w` wide and `d` deep round its middle.
@@ -864,7 +876,7 @@ impl Town {
         rail(self, v(x0, 0.0, z0), v(x1, 0.0, z0));
         rail(self, v(x1, 0.0, z0), v(x1, 0.0, z1));
         rail(self, v(x0, 0.0, z0), v(x0, 0.0, z1 - 2.6));
-        for (x, z) in [(x0 + 2.0, z0 + 1.5), (x0 + 5.6, z0 + 1.3)] {
+        for Vec2 { x, y: z } in DUMMIES {
             self.post(x, z, 0.16, 0.16, 0.0, 2.1, Timber, Timber);
             self.bar(v(x - 0.75, 1.45, z), v(x + 0.75, 1.45, z), 0.14, Timber);
             self.post(x, z, 0.6, 0.42, 0.7, 0.95, Straw, Straw);
@@ -873,10 +885,12 @@ impl Town {
             self.block(v(x - 0.4, 0.0, z - 0.3), v(x + 0.4, 0.0, z + 0.3));
         }
         for x in [x0, x1] {
-            self.post(x, z1, 0.24, 0.24, 0.0, 2.3, Timber, Timber);
-            self.lantern(v(x, 2.75, z1), 0.36);
+            for z in [z0, (z0 + z1) * 0.5, z1] {
+                self.post(x, z, 0.24, 0.24, 0.0, 2.3, Timber, Timber);
+                self.lantern(v(x, 2.75, z), 0.36);
+            }
         }
-        self.glow(v((x0 + x1) * 0.5, 3.0, z1 - 0.8), AMBER, 1.7, 14.0);
+        self.glow(v((x0 + x1) * 0.5, 4.0, (z0 + z1) * 0.5), AMBER, 3.6, 20.0);
         let (rx, rz) = (x1 - 0.7, z0 + 3.2);
         for y in [0.55, 1.3] {
             self.bar(v(rx, y, rz - 1.1), v(rx, y, rz + 1.1), 0.12, Timber);
@@ -1040,7 +1054,16 @@ const SOUTH: f32 = 22.0;
 const WOUND: f32 = 2.9;
 /// The gate stands from side to side of the bridge.
 const GATE_HALF: f32 = 12.4;
-const YARD: Block = [11.5, 19.0, -15.6, -9.0];
+pub(crate) const YARD: Block = [10.6, 19.0, -17.2, -4.2];
+/// The straw men in it, in two rows with room to stand off and shoot between them.
+pub(crate) const DUMMIES: [Vec2; 6] = [
+    Vec2::new(12.3, -15.9),
+    Vec2::new(14.9, -16.0),
+    Vec2::new(17.4, -15.9),
+    Vec2::new(12.3, -10.6),
+    Vec2::new(14.9, -10.7),
+    Vec2::new(17.4, -10.6),
+];
 
 fn beds() -> impl Iterator<Item = Block> {
     [[-9.0, -5.0, 15.0, 18.0], [5.0, 9.0, 15.0, 18.0], [-6.5, -4.5, -10.0, -7.0], [4.5, 6.5, -10.0, -7.0]].into_iter()
@@ -1174,7 +1197,7 @@ pub(crate) fn plan() -> Town {
     t.placed(TOWER.x, TOWER.y, 0.0, Town::crystal_tower);
     t.placed(-14.2, 14.6, 0.0, Town::underfold);
     t.placed(GARDEN.x, GARDEN.y, 0.0, Town::sunken_garden);
-    for (x, z, lean) in [(-5.2, 6.2, 1.0), (5.2, 6.2, -1.0), (-5.2, -5.4, 1.0), (5.2, -5.4, -1.0), (-3.4, -14.0, 1.0), (3.4, -14.0, -1.0), (-3.9, -24.5, 1.0), (3.9, -24.5, -1.0), (11.0, -8.2, 1.0)] {
+    for (x, z, lean) in [(-5.2, 6.2, 1.0), (5.2, 6.2, -1.0), (-5.2, -5.4, 1.0), (5.2, -5.4, -1.0), (-3.4, -14.0, 1.0), (3.4, -14.0, -1.0), (-3.9, -24.5, 1.0), (3.9, -24.5, -1.0), (9.8, -3.0, 1.0)] {
         t.placed(x, z, 0.0, |t| t.lamp_post(lean));
     }
     let v = Vec3::new;

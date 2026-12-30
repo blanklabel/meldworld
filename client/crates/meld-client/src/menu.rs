@@ -975,6 +975,8 @@ pub(crate) fn render_main_menu(
                         if hero.max_hp > 0 {
                             col.spawn(glass::text(crate::goal_hud::level_progress_line(hero), 14.0, glass::DIM));
                         }
+                        passives(col, &hero.class_key);
+                        crate::counter_panel::heading(col, "Skills", None, wa);
                         if owned.is_empty() {
                             col.spawn(glass::text("(none yet)", 16.0, glass::DIM));
                         }
@@ -1144,6 +1146,20 @@ fn hero_card(
             }
         });
     });
+}
+
+/// What a hero brings just by being in the party, and where it works.
+pub(crate) fn passives(col: &mut ChildSpawnerCommands, class: &str) {
+    crate::counter_panel::heading(col, "Passives", None, None);
+    for p in meld_proto::perks::perks_for_class(class) {
+        col.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), flex_shrink: 0.0, margin: UiRect::top(Val::Px(6.0)), ..default() }).with_children(|c| {
+            c.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: Val::Px(8.0), ..default() }).with_children(|line| {
+                line.spawn(glass::text(p.name, 18.0, glass::TEXT));
+                line.spawn(glass::text(p.venue.label(), 14.0, glass::DIM));
+            });
+            c.spawn(glass::text(format!("{}.", crate::city::capital(p.text)), 14.0, glass::GOOD));
+        });
+    }
 }
 
 /// The Map column's CHOICES: go home, raise a bench, raise a structure — one per row, in
