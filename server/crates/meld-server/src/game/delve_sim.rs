@@ -617,7 +617,6 @@ impl<'a> Sim<'a> {
                         BattleEvent::TelegraphStarted { combatant_id, target_id, .. } => {
                             match target_id {
                                 Some(t) => self.wound_up_for.insert(combatant_id.clone(), t.clone()),
-                                // For everybody.
                                 None => self.wound_up_for.remove(combatant_id),
                             };
                         }
