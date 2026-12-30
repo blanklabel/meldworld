@@ -341,6 +341,11 @@ fn does(kind: &str, statuses: &[String]) -> String {
         "ail_braced" => "Guarding. Its next turn comes sooner.",
         "ail_steadied" => "Shrugged off a blow it resists. Its turns come faster for a moment.",
         "ail_slowed" => "Its turns come slower.",
+        "ail_paralyzed" => "Loses its turns until it shakes this off.",
+        "ail_frenzied" => "Attacks by itself, without orders, until it is healed.",
+        "ail_confused" => "May hit the wrong one. A blow brings it round.",
+        "ail_dread" => "Too frightened to attack. A blow brings it round.",
+        "ail_blinded" => "Misses more often.",
         "ail_wasting" => "Loses a lot of health every turn, until another hero heals it.",
         "ail_poison" | "ail_burn" => "Loses health every turn, until it is cured.",
         "ail_barrier" => return format!("Stops the next {} damage. Shrinks every turn.", num("barrier:")),
@@ -383,15 +388,20 @@ pub(crate) fn read_a_badge(
         commands.entity(e).despawn();
     }
     let Some((_, name, words, spot, wide)) = under else { return };
+    put_up_a_sign(&mut commands, BadgeSign, Vec2::new(spot.x, spot.y + STATUS_BADGE), wide, name, words);
+}
+
+/// A card of words under `at`, in a window `wide` across.
+pub(crate) fn put_up_a_sign(commands: &mut Commands, mark: impl Bundle, at: Vec2, wide: f32, name: &str, words: String) {
     commands
         .spawn((
-            BadgeSign,
+            mark,
             Pickable::IGNORE,
             GlobalZIndex(80),
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px((spot.x - SIGN_WIDTH * 0.5).clamp(8.0, (wide - SIGN_WIDTH - 8.0).max(8.0))),
-                top: Val::Px(spot.y + STATUS_BADGE),
+                left: Val::Px((at.x - SIGN_WIDTH * 0.5).clamp(8.0, (wide - SIGN_WIDTH - 8.0).max(8.0))),
+                top: Val::Px(at.y),
                 width: Val::Px(SIGN_WIDTH),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(12.0)),
@@ -484,6 +494,7 @@ mod tests {
             "row:back", "surrounded", "braced", "steadied", "lit", "heat:1:3", "wound_up", "spored", "in_bloom",
             "again", "late:3/12", "undoes", "foreseen", "held", "plate:1:4", "served", "courses:2:3", "greedy",
             "hunted",
+            "paralyzed", "frenzied", "confused", "dread", "blinded",
         ]
         .map(str::to_string);
         let source = include_str!("battle.rs");

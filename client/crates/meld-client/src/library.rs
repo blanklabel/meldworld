@@ -63,38 +63,38 @@ const GOALS: &[(&str, &str, &str)] = &[
 struct Condition {
     names: &'static [&'static str],
     title: &'static str,
-    art: Option<&'static str>,
+    art: &'static str,
     says: &'static str,
 }
 
 const fn condition(
     names: &'static [&'static str],
     title: &'static str,
-    art: Option<&'static str>,
+    art: &'static str,
     says: &'static str,
 ) -> Condition {
     Condition { names, title, art, says }
 }
 
 const CONDITIONS: &[Condition] = &[
-    condition(&["poison"], "Poison", Some("ail_poison"), "Takes a bite of your health at the start of each of your turns."),
-    condition(&["burn"], "Burn", Some("ail_burn"), "Takes a bite of your health at the start of each of your turns."),
-    condition(&["wasting"], "Wasting", Some("ail_wasting"), "Takes a great deal of your health every turn, faster than you can mend yourself."),
-    condition(&["slowed", "web", "chill", "bind"], "Slowed", Some("ail_slowed"), "Your turns come round more slowly."),
-    condition(&["marked"], "Blazed", Some("ail_blazed"), "Everybody's blows hurt you more."),
-    condition(&["hunted"], "Marked", Some("ail_hunted"), "The whole pack goes for you. There is a target on the ground under whoever it is."),
-    condition(&["distracted"], "Distracted", Some("ail_distracted"), "Your blows often miss. When a creature is distracted, it is easier to flee from."),
-    condition(&["blinded"], "Blinded", None, "Your blows often miss."),
-    condition(&["dread"], "Dread", None, "Too frightened to go at an enemy. You can still defend, drink and help the others."),
-    condition(&["confused"], "Confused", None, "What you do, and who you do it to, may not be what you chose."),
-    condition(&["frenzied"], "Frenzied", None, "You attack by yourself, without being asked."),
-    condition(&["paralyzed"], "Paralyzed", None, "You lose your turns until you shake it off. If the whole party is paralyzed, the fight is lost."),
-    condition(&["barrier"], "Barrier", Some("ail_barrier"), "Takes blows for you until it runs out. It fades as you take your turns."),
-    condition(&["regen"], "Regen", Some("ail_regen"), "Gives back a little health every couple of seconds, less and less as it fades."),
-    condition(&["evasion"], "Evasion", Some("ail_evasion"), "You are more likely to dodge. It fades as you take your turns."),
-    condition(&["hasted"], "Haste", Some("ail_haste"), "Your turns come round faster."),
-    condition(&["braced"], "Braced", Some("ail_braced"), "You defended, so your next turn comes sooner."),
-    condition(&["steadied"], "Steadied", Some("ail_steadied"), "A blow you shrug off sped you up for a moment."),
+    condition(&["poison"], "Poison", "ail_poison", "Takes a bite of your health at the start of each of your turns."),
+    condition(&["burn"], "Burn", "ail_burn", "Takes a bite of your health at the start of each of your turns."),
+    condition(&["wasting"], "Wasting", "ail_wasting", "Takes a great deal of your health every turn, faster than you can mend yourself."),
+    condition(&["slowed", "web", "chill", "bind"], "Slowed", "ail_slowed", "Your turns come round more slowly."),
+    condition(&["marked"], "Blazed", "ail_blazed", "Everybody's blows hurt you more."),
+    condition(&["hunted"], "Marked", "ail_hunted", "The whole pack goes for you. There is a red ring on the ground round whoever it is."),
+    condition(&["distracted"], "Distracted", "ail_distracted", "Your blows often miss. When a creature is distracted, it is easier to flee from."),
+    condition(&["blinded"], "Blinded", "ail_blinded", "Your blows often miss."),
+    condition(&["dread"], "Dread", "ail_dread", "Too frightened to go at an enemy. You can still defend, drink and help the others."),
+    condition(&["confused"], "Confused", "ail_confused", "What you do, and who you do it to, may not be what you chose."),
+    condition(&["frenzied"], "Frenzied", "ail_frenzied", "You attack by yourself, without being asked."),
+    condition(&["paralyzed"], "Paralyzed", "ail_paralyzed", "You lose your turns until you shake it off. If the whole party is paralyzed, the fight is lost."),
+    condition(&["barrier"], "Barrier", "ail_barrier", "Takes blows for you until it runs out. It fades as you take your turns."),
+    condition(&["regen"], "Regen", "ail_regen", "Gives back a little health every couple of seconds, less and less as it fades."),
+    condition(&["evasion"], "Evasion", "ail_evasion", "You are more likely to dodge. It fades as you take your turns."),
+    condition(&["hasted"], "Haste", "ail_haste", "Your turns come round faster."),
+    condition(&["braced"], "Braced", "ail_braced", "You defended, so your next turn comes sooner."),
+    condition(&["steadied"], "Steadied", "ail_steadied", "A blow you shrug off sped you up for a moment."),
 ];
 
 /// What ends an affliction. Nothing for a boon, which fades.
@@ -185,7 +185,7 @@ fn room_mark(room: &str) -> &'static str {
 }
 
 fn conditions() -> Vec<CounterRow> {
-    let row = |c: &Condition| page_row(c.title, c.art.and_then(item), vec![c.says.to_string(), ended_by(c.names[0])]);
+    let row = |c: &Condition| page_row(c.title, item(c.art), vec![c.says.to_string(), ended_by(c.names[0])]);
     let (bad, good): (Vec<_>, Vec<_>) = CONDITIONS.iter().partition(|c| statuses::is_affliction(c.names[0]));
     let mut rows = under("Harm, until something lifts it or the fight ends", bad.into_iter().map(row).collect());
     rows.extend(under("Help, while it lasts", good.into_iter().map(row).collect()));
@@ -363,7 +363,7 @@ mod tests {
             // "slowed" is only ever what a blow reports; what a body wears is one of the others.
             if *name != "slowed" {
                 let badge = crate::battle::status_effects(&[token]);
-                assert_eq!(badge.first().copied(), known[0].art.map(|a| (a, known[0].title)), "{name}");
+                assert_eq!(badge.first().copied(), Some((known[0].art, known[0].title)), "{name}");
             }
             assert_eq!(statuses::is_affliction(name), !ended_by(name).is_empty(), "{name}");
         }

@@ -1469,6 +1469,9 @@ all of them, so never give one a material of its own. `plan` also says where a b
 be walked to, nobody stands in a wall, and travelling never leaves you behind a building as the
 camera sees it. Street lights cast no shadows: four that did made the town unplayable. It is
 always the last of the light there (`world_render::TOWN_HOUR`).
+The heroes an account has unlocked practise in the Drill Yard
+([`drill_yard.rs`](client/crates/meld-client/src/drill_yard.rs), `DG-149`), all but the one the
+player is walking about as; a new class needs a row in `PRACTICE`.
 
 **The open world is drawn the same way** (`DG-78`, [`wild.rs`](client/crates/meld-client/src/wild.rs)).
 `make_wild_ground.py` draws each biome's ground, cliffs and map colour, and the bridges;

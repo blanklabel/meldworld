@@ -90,6 +90,7 @@ ui_sound
 ui_look
 ui_lock
 ui_skull
+ui_pack
 ui_crown
 ui_stairs
 ui_portal
@@ -137,6 +138,11 @@ ail_plate
 ail_served
 ail_courses
 ail_greedy
+ail_blinded
+ail_dread
+ail_confused
+ail_frenzied
+ail_paralyzed
 ail_evasion
 drowned_temple_attack
 drowned_temple_skill

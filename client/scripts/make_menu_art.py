@@ -563,6 +563,12 @@ def skull(p):
         p.line(x + 0.5, 17, x + 0.5, 21, 1, (96, 80, 72))
 
 
+def paw(p):
+    p.ball(12, 16, 6.2, 5.2, (224, 172, 112))
+    for x, y in ((4.6, 10.5), (9, 5.6), (15, 5.6), (19.4, 10.5)):
+        p.ball(x, y, 2.5, 3.1, (224, 172, 112))
+
+
 def crown(p):
     p.poly([(3, 19), (3, 6), (8, 12), (12, 4), (16, 12), (21, 6), (21, 19)], GOLD)
     p.ball(12, 15, 1.8, 1.8, (208, 70, 92))
@@ -1032,6 +1038,63 @@ AILS = {
         "..dddccc..",
         "...cccc...",
     ]),
+    "ail_blinded": ail((150, 158, 190), [
+        "........hh",
+        "..eeee.hh.",
+        ".ed...hhc.",
+        "ed..ahh..c",
+        "d..ahha..c",
+        "dc.hha..cb",
+        ".chh...cb.",
+        ".hhcccc...",
+        "hh........",
+    ], other=(255, 96, 84)),
+    "ail_dread": ail((186, 160, 236), [
+        "...eeee...",
+        "..eeeedd..",
+        ".eeeeeddd.",
+        ".eaaeaadd.",
+        ".eaaeaadc.",
+        ".eeeeeddc.",
+        ".eeaaaddc.",
+        ".edaaadcc.",
+        ".edddddcc.",
+        ".d.dd.cc.c",
+    ]),
+    "ail_confused": ail((255, 176, 226), [
+        "..eeeee...",
+        ".ed...dd..",
+        "ed..e..dc.",
+        "d..ddd..c.",
+        "d.d..d..c.",
+        "d.d.dc..c.",
+        "dc.c...cc.",
+        ".cc...cb..",
+        "..ccccb...",
+    ]),
+    "ail_frenzied": ail((255, 74, 58), [
+        "dd......cc",
+        "eddd..dccb",
+        ".eddddccb.",
+        ".dhhddhhc.",
+        ".dhhddhhc.",
+        ".ddddcccc.",
+        ".dhfhfhfc.",
+        ".daaaaaac.",
+        ".dfhfhfhc.",
+        "..ddcccc..",
+    ]),
+    "ail_paralyzed": ail((255, 232, 96), [
+        "...ggg....",
+        "e..ggg..e.",
+        "de.ggg.ed.",
+        ".d..g..d..",
+        "de.ggg.ed.",
+        "d.ggggg.d.",
+        "ed..g..de.",
+        ".d.g.g.d..",
+        "d..g.g..d.",
+    ], other=(150, 170, 206)),
     "ail_evasion": ail((206, 232, 255), [
         "......eed.",
         "ccc...eed.",
@@ -1070,7 +1133,7 @@ ITEMS = {
     "sword": sword, "dagger": dagger, "spear": spear, "thrown_spear": dart, "staff": staff, "globe": globe, "gauntlet": gauntlet,
     "parry_blade": parry, "bow": bow, "whip": whip, "sling": sling, "hammer": hammer, "shield": shield,
     "main_hand": sword, "off_hand": shield, "head": helm, "chest": plate, "robe": robe, "legs": boots, "accessory": ringpic,
-    "ui_bag": bag, "ui_party": party, "ui_map": chart, "ui_guide": book, "ui_sound": horn, "ui_look": palette, "ui_lock": lock, "ui_skull": skull,
+    "ui_bag": bag, "ui_party": party, "ui_map": chart, "ui_guide": book, "ui_sound": horn, "ui_look": palette, "ui_lock": lock, "ui_skull": skull, "ui_pack": paw,
     "ui_crown": crown, "ui_stairs": stairs, "ui_portal": portal, "ui_clock": glasspic, "ui_done": tick,
     "order_attack": order_attack, "order_skill": order_skill, "order_item": order_item, "order_defend": order_defend,
     "order_flee": order_flee,

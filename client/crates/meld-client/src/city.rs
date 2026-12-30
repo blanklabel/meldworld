@@ -144,7 +144,7 @@ pub(crate) const CITY_DISTRICTS: &[District] = &[
         kind: "party",
         purpose: "pick the party you take down",
         x: 15.2,
-        z: -9.4,
+        z: -8.0,
         radius: 5.0,
         action: CityAction::Party,
     },
@@ -290,8 +290,8 @@ pub(crate) const CITY_FOLK: &[(&str, f32, f32, f32, bool)] = &[
     ("npc_broker", 13.2, 3.0, 0.0, false),
     ("npc_apothecary_keeper", 17.2, 2.6, 340.0, false),
     ("npc_vault_clerk", -12.4, -11.8, 30.0, false),
-    ("npc_quartermaster", 13.0, -11.0, 0.0, false),
-    ("npc_bounty_clerk", 10.4, -14.6, 340.0, false),
+    ("npc_quartermaster", 11.9, -5.6, 0.0, false),
+    ("npc_bounty_clerk", 9.7, -14.6, 340.0, false),
     ("npc_innkeeper", 9.6, 9.4, 300.0, false),
     ("npc_soldier_captain", -17.0, 10.0, 0.0, false),
     ("npc_soldier_spear", 3.6, -31.0, 0.0, false),
@@ -532,6 +532,97 @@ fn ground_at(x: f32, z: f32) -> f32 {
     crate::world_render::city_ground_height(x, z)
 }
 
+/// A body in town: its sprite, its shadow, and a lamp if it carries one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stand_somebody(
+    commands: &mut Commands,
+    wa: &WorldAssets,
+    look: &hd2d::Look,
+    mats: &mut Assets<StandardMaterial>,
+    frames: &hd2d::CharacterFrames,
+    at: Vec3,
+    facing: Vec2,
+    lamp: Option<f32>,
+) -> Entity {
+    let mat = mats.add(hd2d::sprite_material(Color::srgb(1.22, 1.19, 1.12), frames.idle[0].clone()));
+    let mut sprite = CharSprite::new(frames.clone(), mat.clone(), at);
+    sprite.facing = facing;
+    commands
+        .spawn((CityScene, Transform::from_translation(at), Visibility::default(), sprite))
+        .with_children(|p| {
+            p.spawn((
+                Mesh3d(wa.sprite_quad.clone()),
+                MeshMaterial3d(mat.clone()),
+                // `look.sprite_y`, not a number of my own: a class sprite is ~90px of
+                // art centred on a 184px canvas, so half the quad is transparent and
+                // grounding the QUAD leaves the FEET in the air. This constant is the
+                // already-tuned offset that puts the art's feet on the floor, and it
+                // is what the player avatar beside these people uses — inventing a
+                // second one is how the crowd ends up standing at a different height
+                // from the hero walking through it.
+                // ⚠️ `sprite_scale` TOO, not just `sprite_y`. The hero's quad gets both
+                // from `place_billboards`, which queries `HeroBillboard` — a component
+                // these do not carry — so leaving the scale at its default 1.0 drew
+                // every townsperson at 62% of the player walking past them. The two
+                // numbers are ONE setting: `sprite_y` is documented as grounding "the
+                // padded sprite at sprite_scale ~= 1.6", so taking the offset without
+                // the scale mis-grounds them as well as shrinking them.
+                Transform::from_xyz(0.0, look.sprite_y, 0.0)
+                    .with_scale(Vec3::splat(look.sprite_scale)),
+                hd2d::Billboard,
+                // A townsperson carries a lamp after dark, the same way a hero does —
+                // literally the same way: `illuminate_players` drives every
+                // `PlayerGlowSprite`'s emissive and every `NightLamp`'s intensity off
+                // nightfall, and it already runs in every screen. Without it the crowd
+                // went black at dusk while the player walked through it lit, which
+                // reads as the town emptying rather than as night falling.
+                crate::overworld::PlayerGlowSprite,
+            ));
+            if let Some(strength) = lamp {
+                p.spawn((
+                    crate::overworld::NightLamp { strength },
+                    PointLight {
+                        color: Color::srgb(1.0, 0.9, 0.68),
+                        intensity: 0.0,
+                        range: crate::battle::LAMP_REACH * 0.6,
+                        radius: crate::battle::LAMP_RADIUS,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 1.1, 0.0),
+                ));
+            }
+            p.spawn((
+                Mesh3d(wa.shadow_mesh.clone()),
+                MeshMaterial3d(wa.shadow_mat.clone()),
+                hd2d::ContactShadow,
+                // ⚠️ A `Circle` mesh lies in the XY plane, i.e. STANDING UP. Without
+                // this rotation it faces the camera and every townsfolk appears to be
+                // standing on a bubble. Squashed on Z like every other contact shadow
+                // so it reads as lying on the ground under a low sun.
+                Transform::from_xyz(0.0, 0.02, 0.0)
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+                    .with_scale(Vec3::new(0.85, 0.85 * 0.55, 0.85)),
+            ));
+        })
+        .id()
+}
+
+/// Whoever leads the party is who walks about town, from the moment that changes.
+pub(crate) fn dress_the_avatar(
+    session: Res<Session>,
+    wa: Option<Res<WorldAssets>>,
+    mut worn: Local<String>,
+    mut avatar: Query<(Ref<CityPlayer>, &mut CharSprite)>,
+) {
+    let (Some(wa), Ok((player, mut sprite))) = (wa, avatar.single_mut()) else { return };
+    let lead = session.party.first().map_or("explorer", String::as_str);
+    if player.is_added() || *worn != lead {
+        lead.clone_into(&mut worn);
+        sprite.frames = wa.class_frames(lead).clone();
+    }
+}
+
 /// The people of the town and the walkable avatar. What they stand on is [`crate::town`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn city_scene(
@@ -549,79 +640,14 @@ pub(crate) fn city_scene(
     for (key, x, z, yaw, strolls) in CITY_FOLK {
         let Some(frames) = wa.npc_frames(key) else { continue };
         let at = Vec3::new(*x, ground_at(*x, *z), *z);
-        let mat = mats.add(hd2d::sprite_material(
-            Color::srgb(1.22, 1.19, 1.12),
-            frames.idle[0].clone(),
-        ));
-        let mut sprite = CharSprite::new(frames.clone(), mat.clone(), at);
         // Pinned facing: `animate_chars` turns a character by its movement, and these
         // never move, so without this every one of them would face the same default.
         let r = yaw.to_radians();
-        sprite.facing = Vec2::new(r.sin(), r.cos());
-        let mut folk = commands.spawn((
-            CityScene,
-            Transform::from_translation(at),
-            Visibility::default(),
-            sprite,
-        ));
+        let lamp = Some(crate::battle::LAMP_STRENGTH * 0.45);
+        let body = stand_somebody(&mut commands, &wa, &look, &mut mats, &frames, at, Vec2::new(r.sin(), r.cos()), lamp);
         if *strolls {
-            folk.insert(Strolling::new(at, key));
+            commands.entity(body).insert(Strolling::new(at, key));
         }
-        folk
-            .with_children(|p| {
-                p.spawn((
-                    Mesh3d(wa.sprite_quad.clone()),
-                    MeshMaterial3d(mat.clone()),
-                    // `look.sprite_y`, not a number of my own: a class sprite is ~90px of
-                    // art centred on a 184px canvas, so half the quad is transparent and
-                    // grounding the QUAD leaves the FEET in the air. This constant is the
-                    // already-tuned offset that puts the art's feet on the floor, and it
-                    // is what the player avatar beside these people uses — inventing a
-                    // second one is how the crowd ends up standing at a different height
-                    // from the hero walking through it.
-                    // ⚠️ `sprite_scale` TOO, not just `sprite_y`. The hero's quad gets both
-                    // from `place_billboards`, which queries `HeroBillboard` — a component
-                    // these do not carry — so leaving the scale at its default 1.0 drew
-                    // every townsperson at 62% of the player walking past them. The two
-                    // numbers are ONE setting: `sprite_y` is documented as grounding "the
-                    // padded sprite at sprite_scale ~= 1.6", so taking the offset without
-                    // the scale mis-grounds them as well as shrinking them.
-                    Transform::from_xyz(0.0, look.sprite_y, 0.0)
-                        .with_scale(Vec3::splat(look.sprite_scale)),
-                    hd2d::Billboard,
-                    // A townsperson carries a lamp after dark, the same way a hero does —
-                    // literally the same way: `illuminate_players` drives every
-                    // `PlayerGlowSprite`'s emissive and every `NightLamp`'s intensity off
-                    // nightfall, and it already runs in every screen. Without it the crowd
-                    // went black at dusk while the player walked through it lit, which
-                    // reads as the town emptying rather than as night falling.
-                    crate::overworld::PlayerGlowSprite,
-                ));
-                p.spawn((
-                    crate::overworld::NightLamp { strength: crate::battle::LAMP_STRENGTH * 0.45 },
-                    PointLight {
-                        color: Color::srgb(1.0, 0.9, 0.68),
-                        intensity: 0.0,
-                        range: crate::battle::LAMP_REACH * 0.6,
-                        radius: crate::battle::LAMP_RADIUS,
-                        shadow_maps_enabled: false,
-                        ..default()
-                    },
-                    Transform::from_xyz(0.0, 1.1, 0.0),
-                ));
-                p.spawn((
-                    Mesh3d(wa.shadow_mesh.clone()),
-                    MeshMaterial3d(wa.shadow_mat.clone()),
-                    hd2d::ContactShadow,
-                    // ⚠️ A `Circle` mesh lies in the XY plane, i.e. STANDING UP. Without
-                    // this rotation it faces the camera and every townsfolk appears to be
-                    // standing on a bubble. Squashed on Z like every other contact shadow
-                    // so it reads as lying on the ground under a low sun.
-                    Transform::from_xyz(0.0, 0.02, 0.0)
-                        .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
-                        .with_scale(Vec3::new(0.85, 0.85 * 0.55, 0.85)),
-                ));
-            });
     }
 
     // The walkable avatar: the lead hero's sprite, ground-anchored + walk-animated

@@ -4075,6 +4075,21 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
     if is_slowed(statuses) {
         v.push(("ail_slowed", "Slowed"));
     }
+    if has("paralyzed") {
+        v.push(("ail_paralyzed", "Paralyzed"));
+    }
+    if has("frenzied") {
+        v.push(("ail_frenzied", "Frenzied"));
+    }
+    if has("confused") {
+        v.push(("ail_confused", "Confused"));
+    }
+    if has("dread") {
+        v.push(("ail_dread", "Dread"));
+    }
+    if has("blinded") {
+        v.push(("ail_blinded", "Blinded"));
+    }
     if has("wasting") {
         v.push(("ail_wasting", "Wasting"));
     }

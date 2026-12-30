@@ -162,6 +162,8 @@ pub(crate) struct Element {
     pub(crate) rgb: Vec3,
 }
 
+pub(crate) const MEND: Element = Element { kind: 9.0, rgb: Vec3::new(1.6, 2.4, 1.3) };
+
 /// What each damage type looks like. **Every** [`DamageType`] must land somewhere here —
 /// a type with no entry is a blow the player sees no reason for.
 pub(crate) fn element_of(ty: DamageType) -> Element {
@@ -238,7 +240,7 @@ pub(crate) fn queue_mend(fx: &mut BattleFx, mended: &[String]) {
     }
     fx.queue.push(Cast {
         targets: mended.to_vec(),
-        element: Element { kind: 9.0, rgb: Vec3::new(1.6, 2.4, 1.3) },
+        element: MEND,
         wide: mended.len() >= 3,
         // Well under a blow's, so the loudest thing on screen is still whatever is trying
         // to kill you.
