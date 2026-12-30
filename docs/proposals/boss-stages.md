@@ -60,10 +60,13 @@ before it.
 5. The rules that stand: words act out the threat and never say what to do; auto-battle cannot solve
    a move; one hero alone, or four of any class, can; nothing asked of a hero who cannot act; a boss
    never shrinks for a short party.
-6. Abilities that open at half health and at a tenth stay as they are. Stages are about moves.
-7. No blow or minion can hold a boss still. No minion may hold a hero for more than two of that
+6. **A boss keeps fighting through its own move** (Don, 2026-12-30): it strikes, casts and winds up as it
+   always does while the move is open. Nothing stops it but the breath between stages. Today's channelled
+   moves leave a boss only its plain blows; each loses that as its fight is rebuilt.
+7. Abilities that open at half health and at a tenth stay as they are. Stages are about moves.
+8. No blow or minion can hold a boss still. No minion may hold a hero for more than two of that
    hero's turns.
-8. **How long:** 1:15 to 2:00 on floors 2 and 4, 2 to 3 minutes on 6 and 8, 3 to 4 on floor 10 and
+9. **How long:** 1:15 to 2:00 on floors 2 and 4, 2 to 3 minutes on 6 and 8, 3 to 4 on floor 10 and
    for Termina, about 5 for Nestiph and Slake, 7 for Ometus. The six-minute rage has to wait for the longer
    ones. Shorter by solving it, never by less health alone.
 
