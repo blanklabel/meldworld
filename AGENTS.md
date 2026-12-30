@@ -222,6 +222,13 @@ phone refuses until it is signed. A crate with no phone support belongs in `meld
 `cfg(not(any(target_os = "android", target_os = "ios")))` list. With the login boxes empty, Play
 starts as a guest.
 
+**Which server the game plays on** is decided in [`server.rs`](client/crates/meld-client/src/server.rs)
+(`SC-20`): `MELD_SERVER`, else the Server box as it was last left, else the `MELD_DEFAULT_SERVER` it was
+built with, else this computer. A build with its own server starts it unless `MELD_SERVER` names another
+one on this computer. Autoplay and capture runs never read or keep the box. Addresses are read by
+`meld_proto::address`, for the game and for agents alike. Only certificates from public authorities are
+trusted, so a home-made one is refused.
+
 **There is no browser client.** The wasm build is removed — `make play` runs the
 NATIVE window against a local server, and every dev/QA toggle is a `MELD_*` env var
 (the `?query=` half of each flag went with it). `make play`/`make play-dev` need a

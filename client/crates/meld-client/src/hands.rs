@@ -83,6 +83,7 @@ fn key(name: &str) -> Option<(KeyCode, Key)> {
                 '\'' => Quote,
                 '/' | '?' => Slash,
                 '.' => Period,
+                ':' => Semicolon,
                 ',' => Comma,
                 '!' => Digit1,
                 '_' => Minus,

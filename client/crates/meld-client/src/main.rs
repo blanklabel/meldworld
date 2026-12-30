@@ -79,6 +79,7 @@ mod delve_grime; // DG-53: webs, growth, cracks and bones
 mod delve_arena; // DG-54: the room a fight in a delve happens in
 mod light_beams; // DG-61: rays round torches, and shafts through cracks overhead
 mod living_light; // DG-61: lamps that waver, and creatures that light themselves
+mod server; // which server the game plays on
 mod phone_screen; // a phone's short screen gets smaller units, so the menus fit
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_build; // DG-76: solid shapes cut from a tile sheet
@@ -360,12 +361,13 @@ fn main() {
         return meld_client::embedded::serve_agent();
     }
     raise_open_file_limit();
-    // Self-contained build: boot the server in-process (in-memory DB, embedded
-    // balance) and set MELD_SERVER before we read it below. No-op in normal builds.
+    // Self-contained build: boot the server in-process (in-memory DB, embedded balance).
     #[cfg(feature = "own-server")]
-    meld_client::embedded::boot();
+    let boot: Option<fn() -> String> = Some(meld_client::embedded::boot);
+    #[cfg(not(feature = "own-server"))]
+    let boot: Option<fn() -> String> = None;
+    let server = server::Server::at_launch(boot);
 
-    let base = server_base();
     let mut app = App::new();
     // On iOS each frame is asked for by the one before it, and one lost request stopped the game
     // for good. This also wakes it on a timer.
@@ -518,7 +520,8 @@ fn main() {
         .init_resource::<hd2d::LookWatch>()
         .init_resource::<overworld::CamLift>()
         .init_resource::<minimap::MapView>()
-        .insert_non_send(NetRes(net::start(base)))
+        .insert_non_send(NetRes(net::start(server.base().unwrap_or_default())))
+        .insert_resource(server)
         // Demo and autoplay are mutually exclusive; demo skips networking.
         // `?city` connects via the autoplay path but parks in the hub (see CityIdle).
         .insert_resource(Autoplay((autoplay_flag() || city_idle_flag()) && !demo_flag()))
@@ -680,6 +683,7 @@ fn main() {
             (
                 join_field_click,
                 join_input,
+                join_server,
                 join_login_refresh,
                 join_board_refresh,
                 login_bg_play,

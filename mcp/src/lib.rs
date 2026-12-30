@@ -137,7 +137,7 @@ fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "server": { "type": "string", "description": "The address from the invite, e.g. http://127.0.0.1:18090." },
+                    "server": { "type": "string", "description": "The address from the invite, e.g. http://127.0.0.1:18090 or https://play.example.com." },
                     "code": { "type": "string", "description": "The lobby code from the invite." },
                     "name": { "type": "string", "description": "What the others will see you as: 3 to 20 letters, digits or underscores. Use the same one every time to keep your heroes." },
                     "party": { "type": "array", "items": { "type": "string" }, "description": "Class keys, up to as many heroes as your account has earned. A new account has one Explorer." }

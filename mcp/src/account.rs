@@ -31,17 +31,8 @@ fn password_for(base: &str, name: &str) -> Result<String, String> {
     Ok(made)
 }
 
-/// `127.0.0.1:18090` or a full `http://` address, as `http://host:port`.
 pub fn base_of(server: &str) -> Result<String, String> {
-    let s = server.trim().trim_end_matches('/');
-    if s.starts_with("https://") {
-        return Err("only http:// servers can be joined so far".to_string());
-    }
-    let host = s.strip_prefix("http://").unwrap_or(s);
-    if host.is_empty() || host.contains('/') || host.contains('@') || host.contains(char::is_whitespace) {
-        return Err(format!("'{server}' is not a server address"));
-    }
-    Ok(format!("http://{host}"))
+    meld_proto::address::base_of(server).ok_or_else(|| format!("'{server}' is not a server address"))
 }
 
 pub struct SignedIn {
@@ -71,18 +62,4 @@ pub async fn sign_in_as_agent(base: &str, name: &str) -> Result<SignedIn, String
         return Err(format!("'{name}' cannot be a name here: 3 to 20 letters, digits or underscores"));
     }
     sign_in(base, name, &password_for(base, name)?).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_address_is_read_with_or_without_its_scheme() {
-        assert_eq!(base_of("127.0.0.1:18090").unwrap(), "http://127.0.0.1:18090");
-        assert_eq!(base_of(" http://localhost:8080/ ").unwrap(), "http://localhost:8080");
-        for bad in ["", "https://example.com", "http://a@b", "host/path", "two words"] {
-            assert!(base_of(bad).is_err(), "{bad} was taken for an address");
-        }
-    }
 }
