@@ -123,20 +123,6 @@ jobs:
           path: dist/meldworld-ios-arm64-unsigned.ipa
           if-no-files-found: error
 
-  ios-sim:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios-sim
-      - run: client/scripts/build_ios.sh sim --features in-process-server
-      - run: cd client/target/ios-sim/Payload && zip -q -r ../sim.zip Meldworld.app
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-sim
-          path: client/target/ios-sim/sim.zip
-
   # On a version tag, gather every platform's file and attach them to a Release. One missing
   # platform means no Release: re-run the failed job and this follows.
   release:
