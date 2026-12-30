@@ -2368,10 +2368,9 @@ fn a_lone_new_player_stands_up_to_the_first_two_floors() {
     let knocked_down = |r: &&Report| r.floors.iter().any(|f| f.depth <= 2 && f.rescues > 0);
     let down = runs.iter().filter(knocked_down).count();
     assert!(down <= 1, "{down} of {} were knocked down before floor 3", runs.len());
-    // Auto-battle answers no boss's move, and still nobody is stood up over and over.
     let runs = to_floor_three(on_auto(Stance::Steady));
     let most = runs.iter().flat_map(|r| &r.floors).map(|f| f.rescues).max().unwrap_or(0);
-    assert!(most <= 4, "one floor knocked somebody down {most} times");
+    assert!(most <= 4, "auto-battle was stood up {most} times on one floor");
 }
 
 /// AD-8: what a boss's move asks has to be worth doing.
