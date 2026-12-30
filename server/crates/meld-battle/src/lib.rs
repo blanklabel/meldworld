@@ -28,6 +28,9 @@ pub mod multiply;
 mod forms;
 mod room;
 mod tells;
+mod stages;
+#[cfg(test)]
+mod stages_tests;
 mod trial;
 #[cfg(test)]
 mod windup_tests;
@@ -6654,7 +6657,8 @@ impl Battle {
             .get(&ty)
             .copied()
             .unwrap_or(1.0)
-            * self.form_modifier(target_i, ty);
+            * self.form_modifier(target_i, ty)
+            * self.stage_modifier(target_i, ty);
         let flag = if m > 1.0 {
             ModifierFlag::Weak
         } else if m < 0.0 {

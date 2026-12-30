@@ -18,7 +18,7 @@
 /// dungeon-only courts ([`DUNGEON_ONLY`]): the major bosses of The Still Point ([`MAJOR`]) and
 /// then the hidden one ([`HIDDEN`]). Each key has a PixelLab sprite set under the
 /// client's `assets/bosses/<key>/`.
-pub const BOSSES: [(&str, &str); 16] = [
+pub const BOSSES: [(&str, &str); 17] = [
     ("gloamhound", "Gloamhound"),
     ("rustfang", "Rustfang"),
     ("choirmother", "Choirmother"),
@@ -30,6 +30,7 @@ pub const BOSSES: [(&str, &str); 16] = [
     ("miredrowned", "Miredrowned"),
     ("ashenleviathan", "Ashen Leviathan"),
     ("briarlord", "The Briar Lord"),
+    (BRIAR_RETURNED, "The Briar Lord"),
     ("termina", "Termina"),
     ("nestiph", "Nestiph"),
     ("slake", "Slake"),
@@ -48,6 +49,15 @@ pub const LAST: &str = "ometus";
 /// that has not beaten it.
 pub const HIDDEN: &str = "allfather";
 
+/// The Briar Lord met again in The Underfold (DG-197): the same gentleman to look at, and another
+/// fight. A key of its own, so nothing about him can reach the one in the Sunken Garden.
+pub const BRIAR_RETURNED: &str = "briarlord_returned";
+
+/// Who a kill is written down as.
+pub fn remembered_as(key: &str) -> &str {
+    if key == BRIAR_RETURNED { "briarlord" } else { key }
+}
+
 /// Bosses an account remembers beating, each leaving everyone who fought it something to keep.
 pub fn leaves_a_keepsake(key: &str) -> Option<&'static str> {
     MAJOR.into_iter().chain([HIDDEN]).find(|k| *k == key)
@@ -60,7 +70,7 @@ pub fn leaves_a_keepsake(key: &str) -> Option<&'static str> {
 /// down into its barrow to find it would otherwise turn up standing in a field at d3200.
 /// The open-world pools ask [`wanders_the_overworld`]; a dungeon claims its own by name
 /// in its `[boss.B1] sprite`.
-pub const DUNGEON_ONLY: &[&str] = &["briarlord", "termina", "nestiph", "slake", "ometus", HIDDEN];
+pub const DUNGEON_ONLY: &[&str] = &["briarlord", BRIAR_RETURNED, "termina", "nestiph", "slake", "ometus", HIDDEN];
 
 /// Bespoke DUNGEON sprites: an authored dungeon's `[boss.B1] sprite` that gets a real
 /// animated sprite set but is NOT one of the named bosses.
@@ -145,7 +155,8 @@ mod tests {
             assert_eq!(display_name(key), Some(title));
             assert!(!key.is_empty() && !title.is_empty());
             assert_eq!(BOSSES.iter().filter(|(k, _)| *k == key).count(), 1, "{key} is listed twice");
-            assert_eq!(BOSSES.iter().filter(|(_, t)| *t == title).count(), 1, "{title} is used twice");
+            let same = |k: &str| remembered_as(k) == remembered_as(key);
+            assert!(BOSSES.iter().all(|(k, t)| *t != title || same(k)), "{title} is used twice");
         }
         assert_eq!(display_name("twingolem"), None, "a bespoke dungeon sprite is not a named boss");
         assert_eq!(display_name(""), None);

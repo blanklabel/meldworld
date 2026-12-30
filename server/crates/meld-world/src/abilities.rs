@@ -543,6 +543,32 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             ability("winter_comes_to_court", "WINTER COMES TO THE COURT!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
                 vec![dmg(Magic, 1.6, Ice, AllEnemies), status("chill", 60, AllEnemies)]),
         ],
+        // THE BRIAR LORD, MET AGAIN (DG-197). `trials::STAGES` says which of these belong to the
+        // gentleman, the iron and the bone; the rest he keeps throughout.
+        "briarlord_returned" => vec![
+            ability("a_gloved_hand", "A Gloved Hand!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.1, Slash, SingleEnemy)]),
+            ability("still_in_bloom", "Still In Bloom!", 2, 150, 0, AFFLICTION_MIN_LEVEL, None,
+                vec![status("web", 90, SingleEnemy), atb(-0.25, SingleEnemy)]),
+            ability("you_remember_me", "YOU REMEMBER ME!", 2, 250, 22, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Magic, 1.0, Earth, AllEnemies), status("web", 60, AllEnemies)]),
+            ability("old_manners", "OLD MANNERS!", 1, 300, 26, 30, None,
+                vec![heal(MaxHp, 0.08, SelfCast), status("dread", 80, AllEnemies)]),
+            ability("iron_hand", "Iron Hand!", 3, 50, 0, 1, None,
+                vec![dmg(Attack, 1.25, Blunt, SingleEnemy)]),
+            ability("iron_roses", "Iron Roses!", 2, 180, 12, 14, None,
+                vec![dmg(Attack, 1.2, Pierce, SingleEnemy), status("bind", 60, SingleEnemy)]),
+            ability("rung_like_a_bell", "RUNG LIKE A BELL!", 2, 240, 24, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Attack, 1.0, Blunt, AllEnemies), atb(-0.2, AllEnemies)]),
+            ability("finger_bones", "Finger Bones!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.2, Pierce, SingleEnemy)]),
+            ability("hollow_embrace", "Hollow Embrace!", 2, 190, 12, 14, None,
+                vec![dmg(Magic, 1.3, Shadow, SingleEnemy), status("chill", 70, SingleEnemy)]),
+            ability("the_laughing_teeth", "THE LAUGHING TEETH!", 2, 260, 22, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Magic, 1.1, Shadow, AllEnemies)]),
+            ability("nobody_at_all", "NOBODY AT ALL!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
+                vec![dmg(Magic, 1.6, Shadow, AllEnemies)]),
+        ],
         "termina" => vec![
             ability("piston_fist", "Piston Fist!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.15, Blunt, SingleEnemy)]),
@@ -671,7 +697,7 @@ pub fn boss_faction(boss_kind: &str) -> Option<&'static str> {
         // The leviathan is neither built nor buried — it is dragon-blooded.
         "ashenleviathan" => meld_proto::factions::DRACONIC,
         // The briar court: older than the city, hostile to rot, appetite and the risen.
-        "briarlord" => meld_proto::factions::FAE,
+        "briarlord" | "briarlord_returned" => meld_proto::factions::FAE,
         _ => return None,
     })
 }
@@ -691,6 +717,7 @@ pub const ALL_BOSSES: &[&str] = &[
     "pyrewarden",
     "ashenleviathan",
     "briarlord",
+    "briarlord_returned",
     "termina",
     "nestiph",
     "slake",
@@ -795,7 +822,7 @@ pub fn creature_body(kind: &str) -> Body {
             Body::Amorphous
         }
         "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
-        | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "nestiph"
+        | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "briarlord_returned" | "nestiph"
         | "slake" | "allfather" | "triplet" | "taken" | "sower" => {
             Body::Soft
         }
@@ -846,7 +873,7 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         // COLD IRON AND FIRE burn a briar court; the wood's own elements do not. Earth
         // HEALS it outright, which is the fae half of the trade: fight it on its own
         // ground with the wrong damage and you are feeding it.
-        "briarlord" => vec![(Fire, 2.0), (Ice, 1.25), (Earth, -0.25), (Poison, 0.5), (Mind, 0.5)],
+        "briarlord" | "briarlord_returned" => vec![(Fire, 2.0), (Ice, 1.25), (Earth, -0.25), (Poison, 0.5), (Mind, 0.5)],
         "termina" => vec![(Water, 1.5), (Ice, 1.25), (Lightning, -0.25), (Infernal, 0.5)],
         "nestiph" => vec![(Fire, 1.75), (Celestial, 1.5), (Poison, -0.5), (Shadow, 0.5)],
         "slake" => vec![(Celestial, 1.75), (Ice, 1.25), (Infernal, 0.0), (Mind, 0.5)],
@@ -917,7 +944,7 @@ pub fn creature_target_profile(
         // Pack animals converge on one mark.
         "thornback_boar" | "rustfang" | "ironmaw" | "termina" => TargetProfile::GangUp,
         // Things that read minds go for the mind that matters.
-        "choirmother" | "hollowbishop" | "sepulcher" | "briarlord" => TargetProfile::Role,
+        "choirmother" | "hollowbishop" | "sepulcher" | "briarlord" | "briarlord_returned" => TargetProfile::Role,
         // Big mindless bodies swing at whatever is in front of them.
         "dune_colossus" | "magma_golem" | "weepingcolossus" | "myconid" | "allfather" => {
             TargetProfile::Random
@@ -982,7 +1009,7 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         "choirmother" => Mind,
         "miredrowned" => Poison,
         // A courtier's hands: thorn and claw, not a club.
-        "briarlord" | "slake" => Slash,
+        "briarlord" | "briarlord_returned" | "slake" => Slash,
         // Wyrms, lurkers, stingers, serpents, sporelings: piercing fangs/stings.
         _ => Pierce,
     }

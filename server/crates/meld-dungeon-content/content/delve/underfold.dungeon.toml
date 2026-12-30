@@ -39,13 +39,13 @@ aside = "gathering"
 # never draw the easiest. Levels still come from the depth. The last floor keeps its own.
 boss_tiers = [
     ["gloamhound", "rustfang"],
-    ["choirmother", "pyrewarden"],
+    ["choirmother", "pyrewarden", "briarlord_returned"],
     ["sepulcher", "hollowbishop"],
     ["ironmaw", "weepingcolossus", "miredrowned"],
 ]
 
 # Each boss's size against an overworld gatekeeper of its level, wherever it is drawn (AD-8).
-boss_hp_percent = { gloamhound = 15, rustfang = 24, choirmother = 18, pyrewarden = 22, sepulcher = 21, hollowbishop = 22, ironmaw = 16, weepingcolossus = 24, miredrowned = 20 }
+boss_hp_percent = { gloamhound = 15, rustfang = 24, choirmother = 18, pyrewarden = 22, briarlord_returned = 20, sepulcher = 21, hollowbishop = 22, ironmaw = 16, weepingcolossus = 24, miredrowned = 20 }
 
 [legend]
 # a pack to a spot; the number is how many stand and fight

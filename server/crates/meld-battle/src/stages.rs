@@ -1,0 +1,254 @@
+//! A boss whose fight has several stages (DG-197, docs/proposals/boss-stages.md), and the moves
+//! of the Briar Lord met again. Nothing here runs for a boss that is not in [`trials::STAGES`].
+
+use super::*;
+use crate::trial::Open;
+use meld_balance::BossStages;
+use meld_proto::trials::{self, Stage, Trial, Watch};
+use std::collections::BTreeSet;
+
+pub(super) struct Stages {
+    all: Vec<&'static Stage>,
+    pub(super) tune: BossStages,
+    /// Index into `all`.
+    at: usize,
+    /// How many moves have opened in this stage.
+    pub(super) moves: usize,
+    pub(super) turning_until: u64,
+    pub(super) roses: BTreeSet<usize>,
+}
+
+impl Stages {
+    pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, roses: BTreeSet::new() }
+    }
+
+    /// The stage from 1, and the moves it has had.
+    pub(super) fn now(&self) -> Option<(u8, usize)> {
+        (!self.all.is_empty()).then_some((self.at as u8 + 1, self.moves))
+    }
+
+    pub(super) fn worn(&self, tick: u64) -> Vec<String> {
+        let Some((n, _)) = self.now() else { return Vec::new() };
+        let mut out = vec![format!("{}{n}", trials::STAGE_TOKEN)];
+        out.extend(self.all[self.at].look.map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
+        if tick < self.turning_until {
+            out.push(trials::TURNING_TOKEN.to_string());
+        }
+        out
+    }
+}
+
+/// Who the hands of an open move are for.
+#[derive(Default)]
+pub(super) struct Pointing {
+    /// `Wavers`: the finger has moved.
+    pub(super) moved: bool,
+    called: Option<usize>,
+    guarded: bool,
+    struck: bool,
+    /// `Volley`: whoever is still to come, the next first.
+    pub(super) shots: Vec<usize>,
+    pub(super) from: u64,
+    pub(super) at: u64,
+    gap: f64,
+    pub(super) missed: usize,
+    everybody: Vec<usize>,
+}
+
+impl Pointing {
+    pub(super) fn worn(&self, o: &Open) -> Vec<(usize, &'static str)> {
+        match o.row.watch {
+            Watch::Hands => self.called.filter(|_| !self.struck).map(|h| (h, trials::CALLED_TOKEN)).into_iter().collect(),
+            Watch::Volley => {
+                let done = self.everybody.iter().filter(|h| !self.shots.contains(h));
+                done.map(|h| (*h, trials::PASSED_TOKEN)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl Battle {
+    /// Added to every blow of a boss that gets stronger as it dies. Nothing takes it away but health.
+    pub(super) fn dying_power(&self, boss: usize) -> f64 {
+        let f = &self.fighters[boss];
+        if self.active_actor != Some(boss) || !trials::stronger_as_it_dies(&f.boss_kind) {
+            return 1.0;
+        }
+        let Some(tune) = self.trial.as_ref().map(|t| &t.stages.tune) else { return 1.0 };
+        let left = f64::from(f.hp.max(0)) / f64::from(f.max_hp.max(1));
+        let steps = ((1.0 - left) * f64::from(tune.power_steps) + 1e-9).floor();
+        1.0 + tune.power_per_step * steps
+    }
+
+    /// A boss fought without its stages stays in its first.
+    pub(super) fn in_stage(&self, i: usize, ability: &str) -> bool {
+        let kind = &self.fighters[i].boss_kind;
+        let Some(owner) = trials::stages_of(kind).position(|s| s.only_now.contains(&ability)) else { return true };
+        owner == self.trial.as_ref().filter(|t| t.boss == i).map_or(0, |t| t.stages.at)
+    }
+
+    pub(super) fn stage_modifier(&self, i: usize, ty: DamageType) -> f64 {
+        let Some(t) = self.trial.as_ref().filter(|t| t.boss == i) else { return 1.0 };
+        match t.stages.all.get(t.stages.at) {
+            Some(s) if s.weak.contains(&ty) => t.stages.tune.weak_mult,
+            Some(s) if s.tough.contains(&ty) => t.stages.tune.tough_mult,
+            _ => 1.0,
+        }
+    }
+
+    /// Never in the middle of a move, and never once it is going down.
+    pub(super) fn turn_the_stage(&mut self, events: &mut Vec<Event>) {
+        let now = self.tick_count;
+        let Some(t) = self.trial.as_ref() else { return };
+        let (boss, s) = (t.boss, &t.stages);
+        let f = &self.fighters[boss];
+        if s.at + 1 >= s.all.len() || t.open.is_some() || now < s.turning_until || self.ended || !f.alive || f.fade.is_some() {
+            return;
+        }
+        let left = f64::from(f.hp) / f64::from(f.max_hp.max(1));
+        let worn_down = s.tune.ends_at.get(s.at).is_some_and(|line| left <= *line);
+        if !worn_down && s.moves < s.tune.ends_after_moves {
+            return;
+        }
+        let line = s.all[s.at + 1].line;
+        let until = now + s.tune.breath_ticks;
+        let f = &mut self.fighters[boss];
+        f.channel = None;
+        self.reset_gauge(boss);
+        if let Some(t) = self.trial.as_mut() {
+            (t.stages.at, t.stages.moves, t.stages.turning_until) = (t.stages.at + 1, 0, until);
+            t.next_at = t.next_at.min(until + t.tune.first_ticks);
+        }
+        let effects = vec![self.trial_effect(boss, trials::TURNED_STATUS)];
+        events.push(Event::Resolved(self.trial_words(boss, Some(line.to_string()), effects)));
+    }
+
+    /// Who a move is aimed at, beyond the hero it marks.
+    pub(super) fn point(&mut self, row: &Trial, able: &[usize], mark: Option<usize>, tune: &BossStages) -> Pointing {
+        let mut p = Pointing::default();
+        match row.watch {
+            Watch::Hands => {
+                let others: Vec<usize> = able.iter().copied().filter(|h| Some(*h) != mark).collect();
+                p.called = self.one_of(&others).or(mark);
+            }
+            Watch::Volley => {
+                p.shots = self.shuffled(able);
+                if let [alone] = able {
+                    p.shots = vec![*alone; tune.lone_volley];
+                }
+                let roses = self.trial.as_ref().map(|t| t.stages.roses.clone()).unwrap_or_default();
+                let again: Vec<usize> = able.iter().copied().filter(|h| roses.contains(h)).collect();
+                p.shots.extend(self.shuffled(&again));
+                p.everybody = able.to_vec();
+                p.gap = tune.volley_first_ticks as f64;
+                p.from = self.tick_count;
+                p.at = self.tick_count + tune.volley_first_ticks;
+            }
+            _ => {}
+        }
+        p
+    }
+
+    fn shuffled(&mut self, from: &[usize]) -> Vec<usize> {
+        let mut left = from.to_vec();
+        let mut out = Vec::new();
+        while let Some(next) = self.one_of(&left) {
+            left.retain(|h| *h != next);
+            out.push(next);
+        }
+        out
+    }
+
+    fn pointing(&mut self, watch: Watch) -> Option<&mut Open> {
+        self.trial.as_mut()?.open.as_mut().filter(|o| o.row.watch == watch)
+    }
+
+    /// `Wavers`: half way through, somebody else.
+    pub(super) fn move_the_finger(&mut self, events: &mut Vec<Event>) {
+        let now = self.tick_count;
+        let Some(was) = self.pointing(Watch::Wavers).filter(|o| !o.hands.moved && now >= o.turns_at).map(|o| o.mark) else {
+            return;
+        };
+        let others: Vec<usize> = self.able().into_iter().filter(|h| Some(*h) != was).collect();
+        let next = self.one_of(&others);
+        let line = if next.is_some() { trials::MOVED_LINE } else { trials::BACK_LINE };
+        let mark = next.or(was);
+        if let Some(o) = self.pointing(Watch::Wavers) {
+            (o.hands.moved, o.mark) = (true, mark);
+        }
+        let Some(boss) = self.trial.as_ref().map(|t| t.boss) else { return };
+        let said = trials::fill(line, &self.name_of(mark));
+        let effects = vec![self.trial_effect(boss, trials::MOVED_STATUS)];
+        events.push(Event::Resolved(self.trial_words(boss, Some(said), effects)));
+    }
+
+    /// `Hands`: alone, the blow only counts after the guard.
+    pub(super) fn answer_a_hand(&mut self, boss: usize, hero: usize, guards: bool, strikes: bool) {
+        let Some(o) = self.trial.as_mut().filter(|t| t.boss == boss).and_then(|t| t.open.as_mut()) else { return };
+        let (mark, p) = (o.mark, &mut o.hands);
+        p.struck |= strikes && p.called == Some(hero) && (mark != Some(hero) || p.guarded);
+        p.guarded |= guards && mark == Some(hero);
+    }
+
+    /// A hero who can no longer act owes nothing.
+    pub(super) fn hands_unanswered(&self, o: &Open) -> Vec<usize> {
+        let p = &o.hands;
+        let owed = [(o.mark, p.guarded), (p.called, p.struck)];
+        owed.into_iter().filter(|(_, done)| !done).filter_map(|(h, _)| h).filter(|h| self.can_answer(*h)).collect()
+    }
+
+    pub(super) fn plant_roses(&mut self, o: &Open, share: f64) -> Vec<ResolvedEffect> {
+        let owed = self.hands_unanswered(o);
+        let mut effects = Vec::new();
+        for hero in owed {
+            effects.extend(self.trial_hit(hero, share));
+            if let Some(t) = self.trial.as_mut() {
+                t.stages.roses.insert(hero);
+            }
+        }
+        effects
+    }
+
+    /// `Volley`: the next thorn lands, or comes back.
+    pub(super) fn loose_the_thorns(&mut self, events: &mut Vec<Event>) {
+        let now = self.tick_count;
+        let Some((boss, tune)) = self.trial.as_ref().map(|t| (t.boss, t.stages.tune.clone())) else { return };
+        if self.ended || !self.fighters[boss].alive {
+            return;
+        }
+        let Some(hero) = self.pointing(Watch::Volley).and_then(|o| o.hands.shots.first().copied()) else { return };
+        if !self.can_answer(hero) {
+            self.next_thorn(1.0, &tune);
+            return;
+        }
+        if self.pointing(Watch::Volley).is_none_or(|o| now < o.hands.at) {
+            return;
+        }
+        let held = self.trial.as_ref().is_some_and(|t| t.stance.contains(&hero));
+        let effects = if held {
+            self.next_thorn(tune.volley_quicker, &tune);
+            self.trial_hit(boss, tune.volley_return)
+        } else {
+            if let Some(o) = self.pointing(Watch::Volley) {
+                o.hands.missed += 1;
+            }
+            self.next_thorn(1.0, &tune);
+            self.trial_hit(hero, tune.volley_hit)
+        };
+        events.push(Event::Resolved(self.trial_words(boss, None, effects)));
+        self.check_terminal(events);
+    }
+
+    fn next_thorn(&mut self, quicker: f64, tune: &BossStages) {
+        let now = self.tick_count;
+        let Some(o) = self.pointing(Watch::Volley) else { return };
+        let p = &mut o.hands;
+        p.shots.remove(0);
+        p.gap = (p.gap * quicker).max(tune.volley_least_ticks as f64);
+        (p.from, p.at) = (now, now + p.gap.round() as u64);
+        o.mark = p.shots.first().copied();
+        o.ends_at = o.ends_at.max(p.at + 1);
+    }
+}
