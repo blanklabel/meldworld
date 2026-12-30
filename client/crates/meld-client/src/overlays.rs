@@ -1161,6 +1161,8 @@ pub(crate) fn unlock_banner(
     wa: Option<Res<crate::world_render::WorldAssets>>,
     joining: Option<Res<crate::joining::Joining>>,
     existing: Query<Entity, With<UnlockBannerRoot>>,
+    pressed: Query<(), (With<UnlockOn>, Added<Pressed>)>,
+    mut drawn: Local<u64>,
 ) {
     if un.current.is_none() {
         if joining.is_some_and(|j| j.0.is_some()) {
@@ -1182,7 +1184,8 @@ pub(crate) fn unlock_banner(
     un.elapsed += time.delta_secs();
     let dismiss = keys.just_pressed(KeyCode::Space)
         || keys.just_pressed(KeyCode::Enter)
-        || keys.just_pressed(KeyCode::Escape);
+        || keys.just_pressed(KeyCode::Escape)
+        || !pressed.is_empty();
     if dismiss {
         un.current = None;
         for e in &existing {
@@ -1193,6 +1196,10 @@ pub(crate) fn unlock_banner(
 
     let u = un.current.clone().unwrap();
     let more = un.pending.len();
+    let key = glass::redraw_key(&(&u.key, more, wa.is_some()));
+    if std::mem::replace(&mut *drawn, key) == key && !existing.is_empty() {
+        return;
+    }
     let headline = meld_proto::unlocks::unlock(&u.key).map_or(u.name.clone(), |d| d.headline().to_string());
     for e in &existing {
         commands.entity(e).despawn();
@@ -1239,7 +1246,11 @@ pub(crate) fn unlock_banner(
                         col.spawn(glass::text(headline, 28.0, glass::TITLE));
                         col.spawn(glass::text(u.banner.clone(), 14.0, glass::TEXT));
                         let next = if more > 0 { format!("[Space] next, {more} more") } else { "[Space] on".to_string() };
-                        col.spawn(glass::text(next, 14.0, glass::DIM));
+                        col.spawn(Node::default()).with_children(|row| {
+                            row.spawn((Button, UnlockOn, glass::chip(false))).with_children(|b| {
+                                b.spawn(glass::text(next, 14.0, glass::TEXT));
+                            });
+                        });
                     });
             });
         });
