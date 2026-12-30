@@ -1009,6 +1009,22 @@ impl Deaths {
         }
     }
 
+    /// The boss whose fall ended the fight, from the moment the blow lands. `None` while anything
+    /// else stands, when something fell after it, or with nobody left to have won.
+    pub(crate) fn last_blow(&self, battle: &BattleData) -> Option<String> {
+        let up = |players: bool| battle.combatants.iter().any(|c| c.is_player == players && (c.hp > 0 || crate::battle::growing_back(battle, c)));
+        if self.battle != battle.battle_id || up(false) || !up(true) {
+            return None;
+        }
+        let last = self.going.values().map(|g| g.age).fold(f32::MAX, f32::min);
+        self.going.iter().find(|(_, g)| is_grand(g.death) && g.age >= 0.0 && g.age <= last).map(|(id, _)| id.clone())
+    }
+
+    /// The moment `MELD_DEATH` holds a death at.
+    pub(crate) fn held(&self) -> Option<f32> {
+        self.held
+    }
+
     fn still_going(&self, id: &str, feel: &BattleFeel) -> bool {
         self.going.get(id).is_some_and(|g| g.age < length(g.death, feel))
     }
@@ -1458,6 +1474,30 @@ mod tests {
         assert_eq!(key("Somebody New", &["faction:undead"]), "dust");
         assert_eq!(key("Somebody New", &[]), "tear");
         assert_eq!(key("Grey Echo", &["wears:hunter"]), "dust");
+    }
+
+    #[test]
+    fn only_a_boss_whose_fall_ends_the_fight_is_the_last_blow() {
+        let hero = |hp: i32| CombatantView { is_player: true, ..foe("h", "Hunter", hp, &[]) };
+        let boss = |hp: i32| foe("b", "Dune Colossus", hp, &["boss:sepulcher"]);
+        let small = |hp: i32| foe("s", "Bog Ooze", hp, &[]);
+        let after = |steps: &[Vec<CombatantView>]| {
+            let mut deaths = Deaths::default();
+            for who in steps {
+                deaths.watch(&fight(who), 0.1, |_| 0.0);
+            }
+            deaths.last_blow(&fight(steps.last().unwrap()))
+        };
+        let up = || vec![hero(9), boss(9), small(9)];
+        assert_eq!(after(&[up(), vec![hero(9), boss(0), small(9)]]), None, "its escort still stands");
+        assert_eq!(after(&[up(), vec![hero(9), boss(9), small(0)], vec![hero(9), boss(0), small(0)]]).as_deref(), Some("b"));
+        assert_eq!(after(&[up(), vec![hero(9), boss(0), small(9)], vec![hero(9), boss(0), small(0)]]), None, "the escort fell last");
+        assert_eq!(after(&[up(), vec![hero(0), boss(0), small(0)]]), None, "nobody was left to win");
+        assert_eq!(after(&[vec![hero(9), small(9)], vec![hero(9), small(0)]]), None, "it was no boss");
+        let mut deaths = Deaths::default();
+        deaths.watch(&fight(&[hero(9), boss(9)]), 0.1, |_| 0.4);
+        deaths.watch(&fight(&[hero(9), boss(0)]), 0.1, |_| 0.4);
+        assert_eq!(deaths.last_blow(&fight(&[hero(9), boss(0)])), None, "the blow has not landed");
     }
 
     #[test]
