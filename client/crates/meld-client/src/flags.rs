@@ -369,6 +369,11 @@ pub(crate) fn ability_flag() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// DEV/QA `MELD_SPLIT=1`: the battle mockup's foe is a slime that comes apart over and over.
+pub(crate) fn split_flag() -> bool {
+    std::env::var_os("MELD_SPLIT").is_some()
+}
+
 /// DEV/QA `MELD_DEATH=<kind or boss>[,<another>][!][@<seconds>]`, or `all`: the battle mockup's foes
 /// are these, and die over and over. `@` holds one moment, `!` ends the fight with them, results and all.
 /// A `meld-death` file in `MELD_SHOT_CHANNEL` overrides it live.

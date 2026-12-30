@@ -33,7 +33,17 @@ pub(crate) struct Route {
     stood: HashSet<Cell>,
     /// Where it was last seen, until the party has looked there.
     last_seen: Option<Cell>,
+    /// Where it was at each of its last looks, to see that it is getting nowhere.
+    lately: VecDeque<Cell>,
+    /// Looks it goes on hunting for, and where it wanders to while it sees nothing to fight.
+    hunt: u32,
+    beat: Option<Cell>,
 }
+
+/// Looks (10 a second) without leaving a few cells before it goes looking for a fight: a pack is
+/// in the way, or the way down wants a level it has not got.
+const GETTING_NOWHERE: usize = 80;
+const HUNTS_FOR: u32 = 600;
 
 fn near(a: Cell, b: Cell, by: i32) -> bool {
     (a.0 - b.0).abs() <= by && (a.1 - b.1).abs() <= by
@@ -88,6 +98,11 @@ impl Route {
                 .map(|(x, y)| (x as i32, y as i32)),
         );
         self.stood.insert(at);
+        self.lately.push_back(at);
+        if self.lately.len() > GETTING_NOWHERE {
+            self.lately.pop_front();
+        }
+        let stuck = self.lately.len() == GETTING_NOWHERE && self.lately.iter().all(|&c| near(c, at, 6));
         // A drawn stair is named for the floor it leads down from. An authored one (S6) is only
         // sent if it goes down.
         let way_down = format!("dstair-{floor}-stair-{floor}");
@@ -160,7 +175,22 @@ impl Route {
         let dark = |c: Cell| !self.stood.contains(&c) && beside(c).iter().any(|n| !self.seen.contains(n));
         let stair = |c: Cell| stairs.contains(&c);
         let to_lever = |c: Cell| lever(c) || floor_at(c);
-        let steps = path(at, clear, stair)
+        let foe = |c: Cell| packs.contains(&c);
+        self.hunt = if stuck { HUNTS_FOR } else { self.hunt.saturating_sub(1) };
+        if self.beat.is_some_and(|c| near(c, at, 2)) {
+            (self.hunt, self.beat) = (0, None);
+            self.lately.clear();
+        } else if stuck {
+            let trodden = self.stood.iter().copied().filter(|&c| !near(c, at, 6));
+            self.beat = trodden.min_by_key(|c| (c.0 as u64 * 7919 + c.1 as u64 * 104_729 + world.seq * 31) % 997);
+            self.lately.clear();
+        }
+        let hunted = (self.hunt > 0).then(|| {
+            path(at, |c| floor_at(c) || foe(c), foe).or_else(|| path(at, floor_at, |c| Some(c) == self.beat))
+        });
+        let steps = hunted
+            .flatten()
+            .or_else(|| path(at, clear, stair))
             .or_else(|| path(at, floor_at, stair))
             .or_else(|| path(at, to_lever, lever))
             .or_else(|| path(at, clear, dark))

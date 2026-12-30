@@ -2,7 +2,7 @@
 //! a fungus spends turns growing another of itself.
 
 use meld_proto::enums::{BattleActionKind, CombatantKind, PackRole};
-use meld_proto::statuses::{HALVED_TOKEN, OFF_TOKEN};
+use meld_proto::statuses::{Family, HALVED_TOKEN, OFF_TOKEN};
 use meld_proto::Id;
 
 use crate::{Battle, Fighter, Resolution, WireCombatant};
@@ -36,8 +36,14 @@ fn share(n: i32, of: f64) -> i32 {
 }
 
 impl Battle {
+    /// Nothing here becomes more while this many creatures stand, whatever its own limit.
+    pub fn crowd_at_most(&mut self, most: usize) {
+        self.crowd = Some(most);
+    }
+
     fn crowded(&self, crowd: usize) -> bool {
-        self.fighters.iter().filter(|f| f.kind != CombatantKind::Player && f.alive).count() >= crowd
+        let most = self.crowd.map_or(crowd, |c| c.min(crowd));
+        self.fighters.iter().filter(|f| f.kind != CombatantKind::Player && f.alive).count() >= most
     }
 
     /// Another of `i`, just come out of it.
@@ -56,7 +62,8 @@ impl Battle {
         f
     }
 
-    /// Every slime hurt enough becomes two, each with what the one had left.
+    /// Every slime hurt enough becomes two, each with what the one had left. Both come out clean
+    /// of whatever had been put on it.
     pub(super) fn come_apart(&mut self) {
         for i in 0..self.fighters.len() {
             let f = &self.fighters[i];
@@ -64,6 +71,7 @@ impl Battle {
             if self.ended || f64::from(f.hp) > f64::from(f.max_hp) * s.at || self.crowded(s.crowd) {
                 continue;
             }
+            self.cure(i, Family::All);
             let f = &mut self.fighters[i];
             f.max_hp = f.hp;
             f.atk = share(f.atk, s.atk);
@@ -160,6 +168,36 @@ mod tests {
         b.tick();
         assert_eq!(standing(&b), [50; 4], "and that is as far as it goes");
         assert_eq!(b.combatant_health("s"), Some((50, 1000)), "a wound carried out is against the whole slime");
+    }
+
+    #[test]
+    fn a_slime_that_splits_leaves_its_debuffs_behind_and_keeps_what_helps_it() {
+        let mut b = fight(slime());
+        let i = b.idx("s").unwrap();
+        b.fighters[i].hp = 480;
+        for s in meld_proto::statuses::AFFLICTIONS.iter().chain(&["hasted"]) {
+            b.fighters[i].timed_statuses.push((s.to_string(), 100));
+        }
+        b.come_apart();
+        assert_eq!(standing(&b), [480, 480]);
+        for f in b.fighters.iter().filter(|f| f.kind != CombatantKind::Player) {
+            let left: Vec<&str> = f.timed_statuses.iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(left, ["hasted"], "{}", f.combatant_id);
+        }
+    }
+
+    #[test]
+    fn a_fight_can_have_less_room_than_its_creatures_would_take() {
+        let mut b = fight(slime());
+        b.crowd_at_most(2);
+        let i = b.idx("s").unwrap();
+        b.fighters[i].hp = 480;
+        b.tick();
+        for f in b.fighters.iter_mut().filter(|f| f.kind != CombatantKind::Player) {
+            f.hp = 200;
+        }
+        b.tick();
+        assert_eq!(standing(&b), [200, 200]);
     }
 
     #[test]

@@ -101,6 +101,14 @@ pub struct Grid {
     /// decides how long a fight lasts; it belongs to the depth and leaves bosses alone.
     #[serde(default)]
     pub health_percent: Option<u32>,
+    /// Attack and health, as a percentage of the floor's own, of a pack that joins a fight
+    /// already going (DG-57): being surrounded has to be survivable where one hero is alone.
+    #[serde(default)]
+    pub joiners_percent: Option<u32>,
+    /// Slimes stop splitting and fungus stops growing with this many creatures standing, where
+    /// that is fewer than usual.
+    #[serde(default)]
+    pub crowd: Option<usize>,
     /// The supplies this floor hands out (DG-118): one of each in every chest on it, and one
     /// from a fight, in place of the crafting materials either would leave (DG-124). Absent,
     /// only the ordinary rolls.

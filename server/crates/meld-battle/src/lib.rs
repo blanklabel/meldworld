@@ -1350,6 +1350,8 @@ pub struct Battle {
     explorer_misdirection_flee_bonus: f64,
     explorer_misdirection_ticks: u64,
     guardian: Option<guardian::Guardian>,
+    /// See `Battle::crowd_at_most`.
+    crowd: Option<usize>,
     unbeatable_patience_ms: u64,
     unbeatable_doubles_ms: u64,
     explorer_stable_ground_plates: i32,
@@ -1774,6 +1776,7 @@ impl Battle {
             explorer_misdirection_flee_bonus: balance.battle.explorer_misdirection_flee_bonus,
             explorer_misdirection_ticks: balance.battle.explorer_misdirection_ticks,
             guardian: None,
+            crowd: None,
             unbeatable_patience_ms: balance.battle.unbeatable_patience_ms,
             unbeatable_doubles_ms: balance.battle.unbeatable_doubles_ms,
             explorer_stable_ground_plates: balance.battle.explorer_stable_ground_plates,
@@ -6107,6 +6110,7 @@ impl Battle {
                 (Some(back.unwrap_or_else(|| self.weakest_with_cover(&hostile))), None)
             }
             TargetProfile::Role => (Some(self.by_role(&hostile)), None),
+            TargetProfile::GangUp if !self.hunts_as_a_pack() => (Some(self.by_role(&hostile)), None),
             TargetProfile::GangUp => {
                 let live = self
                     .gang_target
@@ -7528,6 +7532,11 @@ impl Battle {
         !self.active_actor.is_some_and(|a| self.fighters[a].reach)
     }
 
+    /// Whether two of them are left to share a mark. One alone has no pack to call.
+    fn hunts_as_a_pack(&self) -> bool {
+        self.fighters.iter().filter(|f| f.alive && f.target_profile == TargetProfile::GangUp).count() > 1
+    }
+
     /// Who is caught between enemies (DG-62): heroes when two packs that came in separately
     /// both still stand, creatures when two parties do. It ends when one side of them is clear.
     fn look_round(&mut self) {
@@ -7538,9 +7547,11 @@ impl Battle {
         for f in &mut self.fighters {
             f.surrounded = if f.kind == CombatantKind::Player { heroes_caught } else { creatures_caught };
         }
-        let ganging = self.fighters.iter().any(|f| f.alive && f.target_profile == TargetProfile::GangUp);
+        if !self.hunts_as_a_pack() {
+            self.gang_target = None;
+        }
         for f in &mut self.fighters {
-            f.hunted = ganging && f.alive && self.gang_target.as_ref() == Some(&f.combatant_id);
+            f.hunted = f.alive && self.gang_target.as_ref() == Some(&f.combatant_id);
         }
     }
 
@@ -9814,12 +9825,27 @@ mod tests {
         };
         battle.tick();
         assert_eq!(wearing(&battle), [battle.gang_target.clone().unwrap()], "the one it is on wears it");
-        for id in ["m1", "m2"] {
-            let i = battle.idx(id).unwrap();
-            battle.fighters[i].alive = false;
+        let i = battle.idx("m1").unwrap();
+        battle.fighters[i].alive = false;
+        battle.look_round();
+        assert!(wearing(&battle).is_empty(), "one alone is no pack");
+    }
+
+    #[test]
+    fn one_alone_marks_nobody_for_a_pack_it_has_not_got() {
+        let mut healer = player("healer", 1);
+        healer.class_key = "resonant".into();
+        let mut boar = monster("m1", 1000, 200);
+        boar.target_profile = TargetProfile::GangUp;
+        let foes = vec![boar, monster("m2", 1000, 200)];
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![player("tank", 1), healer], foes, &balance(), 7);
+        let i = battle.idx("m1").unwrap();
+        for _ in 0..20 {
+            let (pick, shout) = battle.choose_target(i);
+            assert_eq!((battle.fighters[pick.unwrap()].combatant_id.as_str(), shout), ("healer", None));
         }
         battle.look_round();
-        assert!(wearing(&battle).is_empty(), "nobody is left to come for them");
+        assert!(battle.fighters.iter().all(|f| !f.hunted));
     }
 
     /// The back rank stops a BLOW, not a spell. A creature whose basic attack is elemental

@@ -20,6 +20,10 @@
 # (`meld_proto::delves::first_delve_done`). After that it is the Last City's ninth
 # district, and the Underfold opens. MELD_DELVE=sunken_garden forces it for QA.
 #
+# One hero is alone until floor 3's boss, so on the first three floors a pack that joins a fight
+# comes at half strength, and slimes and fungus stop at four creatures: being surrounded is a
+# lesson here, not the end.
+#
 # Monster levels are low and groups small. `xp_percent` is under 100 on floors 1-2, which are
 # a lone hero's, and well over it on floors 4-5, because the climb to level 30 is long at the
 # ordinary rate.
@@ -65,6 +69,10 @@ Q = "stair S5 up"
 
 [[floor]]
 levels = [1, 2]
+attack_percent = 75
+health_percent = 80
+joiners_percent = 50
+crowd = 4
 chests = 1
 nodes = 2
 xp_percent = 60
@@ -90,6 +98,10 @@ grid = """
 
 [[floor]]
 levels = [2, 5]
+attack_percent = 75
+health_percent = 80
+joiners_percent = 50
+crowd = 4
 chests = 1
 nodes = 2
 traps = 2
@@ -121,6 +133,8 @@ grid = """
 levels = [5, 9]
 attack_percent = 115
 health_percent = 60
+joiners_percent = 50
+crowd = 4
 chests = 1
 nodes = 1
 traps = 2
