@@ -3782,9 +3782,6 @@ pub(crate) fn compute_perks(
             let mult = 1.0 - p.phoenix_guard_aggro_reduction_per_level * lvl as f64;
             out.phoenix_guard_aggro_mult = mult.max(p.phoenix_guard_aggro_mult_floor) as f32;
         }
-        // Iron Hull — the Resonant Wake, and an ear to the ground: the hum that drags at sea
-        // beasts drags at whatever comes near, and Hull-Listener Gloop's trick of feeling what
-        // swims beneath becomes a creature sense.
         if has(CharacterClass::IronHull) {
             if lvl >= p.iron_hull_wake_at {
                 let slow = p.iron_hull_wake_slow + p.iron_hull_wake_slow_per_level * above(p.iron_hull_wake_at) as f64;
@@ -15386,8 +15383,6 @@ impl WorldActor {
         // only in the no-battle branch) is what keeps players who *aren't* fighting
         // live: without it, one player's fight froze the whole instance and starved
         // everyone else of snapshots until their sockets dropped (the co-op crash).
-        // How creatures come at each party: from how far off (the Phoenix Guard's Bulwark) and
-        // how fast once close (the Iron Hull's Wake).
         let presence: HashMap<String, meld_world::Presence> = self
             .run
             .runs

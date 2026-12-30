@@ -2584,9 +2584,9 @@ resonant_regen_per_level = 0.4
 # within `iron_hull_wake_radius` (cells in a delve) loses this share of its speed, more with
 # each level up to the most. [TUNABLE]
 iron_hull_wake_at = 1
-iron_hull_wake_slow = 0.3
+iron_hull_wake_slow = 0.4
 iron_hull_wake_slow_per_level = 0.01
-iron_hull_wake_slow_most = 0.6
+iron_hull_wake_slow_most = 0.7
 iron_hull_wake_radius = 6.0
 iron_hull_listen_at = 2                # run level that starts feeling creatures through the ground
 iron_hull_listen_radius_base = 24.0
