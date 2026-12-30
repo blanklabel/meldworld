@@ -2183,7 +2183,7 @@ pub(crate) fn sync_overworld_sprites(
                 let rank = Rank::on_the_map(e.encounter_class.as_deref());
                 if let Some(frames) = wa.creature_frames(&kind, rank, Some(id)) {
                     let one = individual(id);
-                    let scale = 2.0 * shrink * crate::stature::size_among(&kind, e.encounter_class.as_deref()) * one.size;
+                    let scale = 2.0 * shrink * crate::stature::size_among(&kind, world_render::drawn_as(&kind, e.encounter_class.as_deref(), id)) * one.size;
                     let tint = if e.battling {
                         Color::srgb(1.4, 0.75, 0.55)
                     } else {

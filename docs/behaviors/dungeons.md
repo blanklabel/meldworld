@@ -75,6 +75,8 @@ A **dungeon** is a hand-authored, multi-floor sub-space — the opposite pole fr
 
 - Entering the **boss's cell** starts a boss fight (once, until the boss is dead) through the normal ATB battle engine. The boss is an **FS-4 named boss** whose combat stats are scaled to the dungeon's stamped `effective_distance`.
 - **A pack is one kind of creature** (DG-156, owner's rule). In `[worldgen] delve_mixed_share` of a delve's packs the first is of another kind.
+- **Who lives on a floor** is its biome's own creatures, and whoever never comes out (`meld_world::creatures_in_dungeons`, DG-194). **Briarlings** are the briar court's (`fae`), so they are met on forest floors and never in the open: quick, thorny and soon cut down.
+- **A pack looks like several animals** (DG-194). The client deals its bodies their looks from the pack's id: nobody looks like another until every look the kind has is on the floor. The first body is always grown. Any other can be a young one, which is drawn smaller and fights exactly like the rest.
 - Everything in a dungeon group fights on **one side**: a body at odds with the group's first takes that one's faction, so a mixed roster never fights itself.
 - **Victory** marks the boss dead (`boss_dead(id)` becomes true — which can unlock a gated chest) and returns the survivors to the dungeon.
 - **Defeat** (a wipe) ends the run in **death** (below).

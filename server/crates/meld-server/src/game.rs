@@ -6340,7 +6340,7 @@ impl WorldActor {
                                     kinds.dedup();
                                     format!(":group:{n}:kinds:{}", kinds.join(","))
                                 });
-                                let lead = (0..n).max_by_key(|&i| d.creature_level(floor, id, i)).filter(|_| cast.is_none() && !d.has_elite(id)).unwrap_or(0);
+                                let lead = (0..n).rev().max_by_key(|&i| d.creature_level(floor, id, i)).filter(|_| cast.is_none() && !d.has_elite(id)).unwrap_or(0);
                                 for i in 0..n {
                                     let index = cast.map_or_else(|| d.roster_index(id, i), |_| i);
                                     let kind = meld_world::cast_kind(cast, def.floor_biome(floor), index);

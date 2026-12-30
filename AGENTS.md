@@ -1425,7 +1425,8 @@ chunkier pixels beside it. See [`docs/asset-pipeline.md`](docs/asset-pipeline.md
 `world_render::creature_art_key`). Every set in `assets/creatures` that starts with a kind's name is
 one of its looks. A body is dealt one by its id on the map, with a shade of its own and a size a little
 off its kind's (`individual`, and `stature::SIZES`, where every new kind needs a row: all the art fills its frame alike), and the fight is told that id (`seen:<id>`), so what you walk up to is what you
-fight. `_pack_leader` sets are for leaders, and young ones (`YOUNG`) are only ever minions. A kind
+fight. `_pack_leader` sets are for leaders. Young ones (`YOUNG`) are for minions, and for any body of a
+dungeon pack but the first; `dealt` hands a dungeon pack every look before it repeats one. A kind
 needs two ordinary looks or more, and a test refuses the same picture twice:
 `client/scripts/make_creature_coats.py` recolors a set into another look. Sets nobody is wearing are
 let go (`CREATURE_SETS_KEPT`), because all of them together are over a gigabyte.

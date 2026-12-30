@@ -2787,6 +2787,18 @@ aggression = "aggressive"
 flees = false
 loot_kind = "spore_pod"
 
+[creature.briarling]        # DG-194: forest dungeon floors only. Quick, thorny, and soon cut down
+base_hp = 46
+base_atk = 7
+base_def = 1
+speed_stat = 92
+xp_reward = 52
+encounter_class = "standard"
+faction = "fae"
+aggression = "territorial"
+flees = false
+loot_kind = "forest_bloom_petal"
+
 # --- The ooze (SLIME lineage). A third archetype beside swarmer and bruiser: an
 # ABSORBER. Its `Body::Amorphous` already halves slash and blunt and takes most of a
 # spike, so its defence is a damage PROFILE rather than a big `base_def` — which is what
