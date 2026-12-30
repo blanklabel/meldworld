@@ -1302,7 +1302,8 @@ pub(crate) fn mock_deaths(
         c.hp = if falls { 0 } else { 30 };
     }
     if ends && falls && was < STANDS {
-        report.raise("VICTORY", Some(120), 14, Vec::new(), Vec::new());
+        let found = ("Legendary Frostforged Greatblade".to_string(), meld_proto::enums::Insurance::Standard);
+        report.raise("VICTORY", Some(120), 14, Vec::new(), vec![found]);
     }
     if held.is_none() && *clock > STANDS + longest + feel.death_rest + 1.0 {
         *clock = 0.0;

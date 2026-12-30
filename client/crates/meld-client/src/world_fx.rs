@@ -86,6 +86,8 @@ pub(crate) struct PayoutBurst {
 pub(crate) struct WorldFx {
     pub(crate) shifts: Vec<ShiftBurst>,
     pub(crate) payouts: Vec<PayoutBurst>,
+    /// Where the last chest opened stood.
+    pub(crate) chest: Option<Vec3>,
 }
 
 /// The payout motes. One asset, tinted per burst, like the debris above.

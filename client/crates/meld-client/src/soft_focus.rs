@@ -93,7 +93,7 @@ fn drive(
     mood: Res<mood::Now>,
     finisher: Res<crate::finisher::Finisher>,
     mut cam: Query<(Entity, &Camera, &GlobalTransform, Option<&mut SoftFocus>), With<Camera3d>>,
-    sprites: Query<(&GlobalTransform, &InheritedVisibility), (With<hd2d::Billboard>, Without<crate::light_beams::Rays>, Without<crate::delve_walls::Flame>)>,
+    sprites: Query<(&GlobalTransform, &InheritedVisibility), (With<hd2d::Billboard>, Without<crate::light_beams::Rays>, Without<crate::light_beams::Unmirrored>, Without<crate::delve_walls::Flame>)>,
 ) {
     let Ok((entity, camera, eye, worn)) = cam.single_mut() else { return };
     let band = match screen.get() {
