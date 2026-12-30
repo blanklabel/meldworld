@@ -103,7 +103,7 @@ An actor whose gauge is full and who submits no action within **15 s [TUNABLE]**
 
 The same rule for heroes and creatures, resolved on the server's battle tick.
 
-1. A blow for all the HP a fighter has left, or more, does not kill it. It keeps the HP it had and starts **fading**. The blow's **overkill** (what it did beyond that HP) puts it that far **below zero**. Barrier absorbs first, as always.
+1. A blow for all the HP a fighter has left, or more, does not kill it. It keeps the HP it had and starts **fading**. The blow's **overkill** (what it did beyond that HP) puts it that far **below zero**. A blow a metal plate stops does nothing (DG-172).
 2. From there it goes on falling, and the HP it had runs out. These are **one clock**: HP reaches 0 at the moment the fall reaches **minus its max HP**, and that is the death.
 3. The overkill, as a share of max HP, sets how long that takes: from `fade_ms_max` at none down to `fade_ms_min` at `fade_overkill_full` or more. **[TUNABLE]**
 4. More damage comes off the HP that is left and goes onto the fall at once, and whichever it brings nearer its end moves the clock. So a second blow always makes death come sooner. **A blow for all the HP left kills at once**, and so does one that reaches minus max HP: a blow for twice a full fighter's health kills with no fading at all.
@@ -149,7 +149,7 @@ A fight can be held inside a trap, and the trap takes part in it. Each room is a
 1. The clock starts when the opening beat ends, and runs through everyone's turns. Heroes who join late join the clock as it stands.
 2. The Furnace and the Crushing Walls **show their clock**. Beating the pack or fleeing before it runs out is the answer to the walls.
 3. The Furnace measures its share against an **average hero** when that is smaller than the body's own health, so waiting cannot win a fight against something huge.
-4. All but the walls are damage of the room's element. A resistance, weakness or immunity counts, and a **Barrier** soaks it. A body that **absorbs** the element is healed instead: both oozes absorb poison in every fight, and a bog serpent does at half strength. A body that poison cannot hurt is not poisoned by a dart.
+4. All but the walls are damage of the room's element. A resistance, weakness or immunity counts, and metal plates do not stop it. A body that **absorbs** the element is healed instead: both oozes absorb poison in every fight, and a bog serpent does at half strength. A body that poison cannot hurt is not poisoned by a dart.
 5. It is nobody's blow: it cannot crit, is not softened by `ward`, and sets off no recoil, streak or counter.
 6. It can start a fade and end a fight, on either side. A body already fading is left to its countdown, and a Rift Knight out of the field is not touched. The walls are the exception: they kill a hero in either state, outright.
 
@@ -282,6 +282,38 @@ A hero's gauge is sent as full only while the server will accept an order for th
 4. A guarding hero takes `defend_damage_reduction` off abilities as well as basic attacks. The first delve's guide tells new players what answers each kind ([dungeons.md](dungeons.md), `DG-104`).
 5. A hero's blow on a creature at or past `cut_off_from` of its gauge, whose turn has not arrived, takes `cut_off_gauge_loss` off it. This happens once per turn of that creature's own. Creatures cannot do it to heroes, and nobody can do it to a boss: a party would do better swinging than answering its trial.
 6. On the wire: `winding:<pct>` while winding up, where the number is how much of it is broken; `tell:jaws`, `tell:plates:<left>:<of>`, `tell:eye` or `tell:swell` beside it, unless nothing answers it; `gauge_guard` while it cannot be stopped; `cut_off` once it has been held back this turn. A blow that did either carries the effect status `interrupted` or `cut_off`. A swollen creature that is struck sends a second `battle.telegraph_started`, with who it will burst on.
+
+---
+
+## Metal plates (DG-172)
+
+What a Ward, a Quench or a Bulwark puts on a hero is a number of plates, not hit points.
+
+1. A plate stops **one whole blow**, however big, and breaks. A blow it stops brings nothing else with it: no poison, no lost turn, no theft.
+2. **Mind and Ethereal** attacks go straight through, and say so. So does poison or fire already burning on the hero, and whatever a rigged room does.
+3. A hero carries at most `[battle] max_effect_stacks`. One falls off by itself every `plate_lasts_turns` of their own turns.
+4. How many each ability gives is in `balance.toml` under the names that end in `_plates`. A Psyker's Kinetic Aegis puts one back a turn, up to one for each of its stacks, and its Shield puts one a turn on whichever hero has the fewest.
+5. They are drawn as steel in front of the hero's feet, one for each blow left, and a broken one is flung off.
+
+---
+
+## Stabbed in the back (DG-171)
+
+A Rift Knight's Blink Lance, Dimensional Dive and their upgrades go through a rift, come out behind the target and strike from there. A creature that is winding up a blow has its back open: the stab does `[battle] behind_damage_mult` times as much, and says so. The knight is seen to leave and to come back, its ring waits where it stood, and after a Dive it stays gone for as long as it carries `phased`.
+
+---
+
+## The pack's mark (DG-155)
+
+Creatures that gang up share one mark and shout when it is set or moves. Whoever it is on carries `hunted` for as long as it holds, and a thin red ring with four points round it lies on the ground under them. It goes when they fall or when nobody who gangs up is left standing.
+
+---
+
+## Creatures that multiply (DG-169)
+
+1. **Slimes split.** An ordinary slime brought to `[multiplying] split_at` of its health comes apart into two, each with half of what was left and `split_atk` of its strength. A half can split again, `splits` times in all.
+2. **Fungus replicates.** A sporeling or myconid spends its second turn, and every `bud_every_turns`th after it, growing a copy with `bud_hp` of its health and `bud_atk` of its strength, `buds` times. A copy grows none of its own.
+3. Neither happens past `crowd` creatures standing, and no boss does either. What they add pays no more experience or loot.
 
 ---
 

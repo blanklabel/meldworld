@@ -1045,9 +1045,7 @@ pub(crate) fn spawn_state_fx(
         };
         if barrier > was_barrier {
             fire(form.clone());
-        } else if was_barrier > 0 && barrier == 0 {
-            // ⚠️ Broken, not merely decayed: a Barrier ticks down at the start of its
-            // holder's turn, so only the step that empties it is the moment worth showing.
+        } else if barrier < was_barrier {
             fire(shatter.clone());
         }
         if surging && !was_surging {

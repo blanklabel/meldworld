@@ -95,7 +95,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: client
-      - run: client/scripts/build_android.sh --features in-process-server
+      - run: client/scripts/build_android.sh --features own-server
       - run: mkdir -p dist && cp client/target/android-apk/meldworld.apk dist/meldworld-android-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -115,7 +115,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: client
-      - run: client/scripts/build_ios.sh device --features in-process-server
+      - run: client/scripts/build_ios.sh device --features own-server
       - run: mkdir -p dist && cp client/target/ios-device/meldworld.ipa dist/meldworld-ios-arm64-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Needs the Android SDK and NDK, and `rustup target add aarch64-linux-android`.
-# `--features in-process-server` makes the app that needs no server.
+# `--features own-server` makes the app that needs no server.
 # Settings go in a file, since an app has no environment:
 #   adb push meld.env /sdcard/Android/data/com.meldworld.client/files/meld.env
 # `adb reverse tcp:8080 tcp:<server port>` lets it reach a server on this machine.

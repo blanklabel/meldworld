@@ -1741,6 +1741,33 @@ def fled():
     return out
 
 
+@cue(-21, room=0.3)
+def lullaby():
+    """A music box, winding down over the beds."""
+    notes = [(0, G5, 1), (0.34, E5, 0.8), (0.68, C5, 0.8), (1.02, E5, 0.8), (1.36, G5, 0.9), (1.96, A5, 1), (2.28, G5, 0.8), (2.62, E5, 0.8), (3.0, C5, 1)]
+    out = tune(3.9, notes, 4.0, 0.3)
+    for at, f in ((0, C5 / 2), (0.68, G5 / 4), (1.36, C5 / 2), (1.96, A5 / 4), (3.0, C5 / 2)):
+        put(out, bar(f, min(3.9 - at, 1.1), 3.5, 0.1), at, 0.6)
+    return out
+
+
+@cue(-22, room=0.12)
+def snore():
+    """In through the nose, rattling; out through the lips, whistling."""
+    r = Rng(161)
+    out = np.zeros(int(1.9 * RATE))
+    t = ts(0.95)
+    flap = 0.25 + 0.75 * np.abs(np.sin(np.pi * np.cumsum(curve(0.95, (0, 21), (0.95, 30))) / RATE)) ** 3
+    swell = np.sin(np.pi * np.clip(t / 0.95, 0, 1) ** 1.4)
+    rattle = band(r.noise(0.95), 90, 420) + 0.5 * band(r.noise(0.95), 600, 1500)
+    put(out, rattle * flap * swell, 0)
+    t = ts(0.8)
+    away = np.sin(np.pi * np.clip(t / 0.8, 0, 1) ** 0.6)
+    put(out, 0.35 * band(r.noise(0.8), 500, 2200) * away, 1.05)
+    put(out, 0.10 * tone(curve(0.8, (0, 980), (0.8, 620))) * away, 1.05)
+    return out
+
+
 def render(name):
     make, level, room = CUES[name]
     return finish(room_on(make(), Rng(1000 + len(name)), room), level)

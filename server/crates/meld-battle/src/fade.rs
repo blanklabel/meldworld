@@ -465,13 +465,15 @@ mod tests {
     }
 
     #[test]
-    fn barrier_is_spent_first() {
+    fn a_plate_is_spent_first() {
         let mut battle = fight(vec![hero("h")], vec![foe("m")]);
         battle.fighters[0].hp = 10;
-        battle.fighters[0].barrier = 50;
+        battle.fighters[0].barrier = 1;
+        battle.active_actor = Some(1);
         battle.apply_damage(0, 55);
-        assert_eq!((battle.combatant_hp("h"), fading(&battle, "h")), (Some(5), false));
-        battle.apply_damage(0, 5);
+        assert_eq!((battle.combatant_hp("h"), fading(&battle, "h")), (Some(10), false));
+        battle.warded.clear();
+        battle.apply_damage(0, 15);
         assert!(fading(&battle, "h"));
     }
 

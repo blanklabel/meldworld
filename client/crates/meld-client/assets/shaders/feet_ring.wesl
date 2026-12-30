@@ -3,7 +3,7 @@
 // A metal channel holding liquid, drawn in texels (`ring_texel.wesl`): ink on both silhouettes,
 // a rim inside each, five rows of liquid between them. Green is what is left and red is what a
 // blow just took; past both the channel is empty. The outer rim is the colour of the side the
-// body is on, and a Barrier plates the inner one.
+// body is on.
 //
 // One mesh, vessel and contents together: a second torus for the vessel reads as two rings
 // stacked on one body. The level is measured from the arc nearest the camera (`view.x`), never
@@ -24,8 +24,8 @@ struct RingParams {
     params: vec4<f32>,
     // SIDE tint on the liquid's rim. a = how hot it burns for a boss's grudge, 0..1.
     tint: vec4<f32>,
-    // x = a heal just landed (1 → 0), y = a hit just landed (1 → 0), z = the Barrier held as a
-    // fraction of max HP, w = the level's FLOW (positive draining, negative filling).
+    // x = a heal just landed (1 → 0), y = a hit just landed (1 → 0), z unused,
+    // w = the level's FLOW (positive draining, negative filling).
     pulse: vec4<f32>,
     // x = the bearing of the camera-facing arc, in turns round `u`. y/z/w = the pool's colour
     // (`battle_rings::pool_rgb`): LIFE, or yellow once Injured, orange in Extremis.
@@ -48,7 +48,6 @@ struct RingParams {
 const LIFE: vec3<f32> = vec3<f32>(0.16, 0.86, 0.36);
 const MAJOR: f32 = 0.78;
 const LOSS: vec3<f32> = vec3<f32>(0.90, 0.10, 0.12);
-const WARD: vec3<f32> = vec3<f32>(0.30, 0.62, 1.00);
 const HOLLOW: vec3<f32> = vec3<f32>(0.10, 0.11, 0.17);
 // `TEXELS_PER_UNIT` round the ring and across it.
 const COLS: f32 = 156.0;
@@ -76,7 +75,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_turn = fract(ring.params.w * 0.5) > 0.25;
     let heal = clamp(ring.pulse.x, 0.0, 1.0);
     let hit = clamp(ring.pulse.y, 0.0, 1.0);
-    let ward = clamp(ring.pulse.z, 0.0, 1.0);
 
     let centre = get_world_from_local(in.instance_index)[3].xyz;
     let x = texel_of(in.uv, centre, view.world_position, MAJOR, COLS, ROWS);
@@ -120,9 +118,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let set_in = inlay(style, x.col, t);
             if (style > 0 && set_in.a > 0.5) {
                 rim = set_in.rgb * (0.55 + 0.75 * x.lit);
-            }
-            if (d < ward) {
-                rim = ramp(WARD, tone + 1.0) * 1.25;
             }
         }
         // Whose turn it is: a light running round both rims.

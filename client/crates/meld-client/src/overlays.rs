@@ -74,6 +74,9 @@ pub(crate) fn overlay_input(
         return;
     }
 
+    if overlay.kind == Some(OverlayKind::Smithy) {
+        return;
+    }
     // C or I toggles the inventory overlay (also openable by tapping your
     // character — see `overworld_click_menu`). Fresh opens land on Items.
     // Overworld-only: in the City, `C` is already co-op ( `city_input`) and the
@@ -159,7 +162,7 @@ pub(crate) fn render_overlay(
     // The Inventory overlay is the three-column cascade in `menu.rs` and draws its
     // own panels; rendering here too would stack a second scrim and an empty frame
     // behind it.
-    if kind == OverlayKind::Inventory {
+    if matches!(kind, OverlayKind::Inventory | OverlayKind::Smithy) {
         return;
     }
     commands.spawn((OverlayRoot, glass::scrim())).with_children(|root| {
@@ -239,6 +242,19 @@ pub(crate) fn wearing<'a>(
     banked.truncate(meld_proto::equipment::category_capacity(slot).saturating_sub(worn.len()));
     worn.extend(banked);
     worn
+}
+
+/// The weapon in their main hand, if holding it takes the other hand as well.
+pub(crate) fn in_both_hands<'a>(
+    member: usize,
+    class: Option<&str>,
+    vault: &'a [GearLine],
+    run: &'a [GearLine],
+) -> Option<&'a GearLine> {
+    let starter = |g: &GearLine| {
+        g.family.is_empty() && class.and_then(meld_proto::equipment::class_from_key).is_some_and(|c| !meld_proto::equipment::has_off_hand(c))
+    };
+    wearing("main_hand", member, class, vault, run).into_iter().find(|g| two_handed(g) || starter(g))
 }
 
 fn two_handed(g: &GearLine) -> bool {
@@ -1303,6 +1319,8 @@ mod gear_delta_tests {
         assert_eq!(found_in_the_way(&vault[0], 0, None, &vault, &found), ["found"], "going back to it puts the found one down");
         found[0].family = "staff".into();
         assert!(names("off_hand", &vault, &found).is_empty(), "both hands are on the staff");
+        assert!(in_both_hands(0, Some("resonant"), &vault, &found).is_some());
+        assert!(in_both_hands(0, Some("explorer"), &vault, &[]).is_none(), "a blade leaves a hand free");
         assert_eq!(found_in_the_way(&vault[1], 0, None, &vault, &found), ["found"]);
     }
 

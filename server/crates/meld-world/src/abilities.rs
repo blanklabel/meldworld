@@ -236,7 +236,7 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
         "sporeling" => vec![
             ability("spore_burst", "Spore Burst!", 3, 40, 0, 1, None,
                 vec![dmg(Magic, 0.7, Poison, SingleEnemy)]),
-            ability("replicate_haste", "Replicate!", 2, 150, 0, 10, None,
+            ability("quicken", "Quicken!", 2, 150, 0, 10, None,
                 vec![atb(0.25, MonsterGroup)]),
             ability("mycotoxin", "Mycotoxin!", 2, 180, 15, 25, None,
                 vec![status("poison", 80, AllEnemies)]),

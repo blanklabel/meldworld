@@ -140,7 +140,7 @@ Ask to be asked before a delve's stairs down to a harder floor.
 
 ### `run.take_stair` (C2S)
 
-The yes to a `world.stair_ask`: take the stair the player stands on. Empty payload.
+The yes to a `world.stair_ask`: take the stair, or the way home, the player stands on. Empty payload.
 
 **Results in** — the move down, as walking onto the stair would do. Nothing at all if the player has stepped off it, was never asked, or is in a fight.
 
@@ -226,8 +226,9 @@ What one of the people on a delve's shop floor has, and what the player carries 
 | chits | integer (i64) | Yes | No | — | Chits carried this dive, after any purchase. |
 | trophies | integer (i32) | No | No | 0 | Eyes of elites carried, of every kind. |
 | luck | integer (i32) | No | No | 0 | At the red trader's: how much likelier an epic or better is than on a first pull, in percent more. |
+| slept | boolean | No | No | `false` | The party has just rested at the inn, on the answer to that purchase only (DG-161). |
 
-A row is `{item_kind, price, trophies, verb, name, icon, about, blocked, pays, count, gear}`. `item_kind` is what to ask for it by. `price` is in chits; `trophies` is the price at the red trader's, whose chit prices are 0. `name`, `icon` and `about` are empty where `item_kind` is an item, which has its own. `blocked` is why it cannot be had now, or empty. `pays` is what a bounty is worth, or what the shopkeeper gives for the thing. `count` is how many of a material that is for. At the red trader's, `pull` and `pull_handful` are followed by the pieces pulled at that counter this dive (`pulled:<gear id>`, the newest first), only to be looked at. `gear` is a `LootGear`, on a row that is one piece, which leaves the stock once bought.
+A row is `{item_kind, price, trophies, verb, name, icon, about, blocked, pays, count, whose, gear}`. `whose` is the class of the hero the row is about, for the smith's rows. `item_kind` is what to ask for it by. `price` is in chits; `trophies` is the price at the red trader's, whose chit prices are 0. `name`, `icon` and `about` are empty where `item_kind` is an item, which has its own. `blocked` is why it cannot be had now, or empty. `pays` is what a bounty is worth, or what the shopkeeper gives for the thing. `count` is how many of a material that is for. At the red trader's, `pull` and `pull_handful` are followed by the pieces pulled at that counter this dive (`pulled:<gear id>`, the newest first), only to be looked at. `gear` is a `LootGear`, on a row that is one piece, which leaves the stock once bought.
 
 **Example**
 
@@ -577,7 +578,8 @@ the snapshot and a `run.backpack_update` for the salvage.
 
 ### `run.smith_request` (C2S)
 
-Asks the smith whose station this is to work a piece of the **requester's own** gear.
+Asks the smith whose station this is to work a piece of the **requester's own** gear. In town
+`entity_id` is empty: the player stands at the city's own anvil and works at their own Forging level.
 Anyone standing at a station may ask — the station is the permission, and its **owner's**
 Forging level is the skill the job is done at (they also take the Forging XP).
 
@@ -592,8 +594,11 @@ Forging level is the skill the job is done at (they also take the Forging XP).
 | entity_id | string | Yes | The station being worked at. |
 | gear_id | string (uuid) | For the smith's services | Gear the **sender** owns. A piece owned by anyone else answers as though it does not exist. Ignored by a brew. |
 | recipe | string | For `brew` | The recipe to cook, at a Keeper's alembic. |
-| service | string (enum: `reroll`, `repair`, `enhance`, `brew`, `tonic`) | Yes | Which service. A **forge** does `reroll` / `repair` / `enhance`; a **still** does `brew` / `tonic` (the still's answer to an edge: +atk/+def/+regen across the whole party for this dive). `enhance` puts a temporary edge on a piece a hero is **wearing** that lasts the rest of the dive — never a Vault write, so it cannot carry power home; it is refused in town, where there is no dive to spend it on. |
-| material | string | For `reroll` | Material to spend on the re-draw; ignored by a repair. |
+| service | string (enum: `make`, `reroll`, `repair`, `enhance`, `brew`, `tonic`) | Yes | Which service. A **forge** does `reroll` / `repair` / `enhance`; a **still** does `brew` / `tonic` (the still's answer to an edge: +atk/+def/+regen across the whole party for this dive). `enhance` puts a temporary edge on a piece a hero is **wearing** that lasts the rest of the dive — never a Vault write, so it cannot carry power home; it is refused in town, where there is no dive to spend it on. |
+| material | string | For `reroll`, `make` | What to spend; ignored by a repair. A `make` wants refined stock. |
+| slot | string | For `make` | The gear slot to make a piece for. |
+| class_key | string | For `make` | The class it is made for. |
+| catalyst | string | No | For `make`: a trophy to quench it in. One tier deeper, and one rarity better. |
 
 **Server validation** — the bench decides what may be asked of it: a **forge** does
 `reroll` / `repair` / `enhance`, a **still** does `brew`, and anything else is refused. The
@@ -605,40 +610,62 @@ requester's reagents. The station must have a job left. **Ownership never moves*
 Vault call is scoped to the sender's own player id, so a station cannot reach into another
 player's gear or stock.
 
-**Results in** — `run.tempo_started`: the work is a **heat**, not an instant. The smith
-strikes with `run.strike`, and `run.smith_result` arrives once the last blow lands (or the
-heat's window runs out). A station job is only spent when work actually happened.
+**What making and mending buy** (DG-147, `[forge]`): a `make` spends `hand_material_cost` and
+`hand_chit_cost` before the first step, whatever comes of it. How well it went sets the rarity
+(legendary at the very top), the stats (`hand_power_worst` to `hand_power_best` of the smith's own) and
+up to `hand_tiers_legendary` tiers past the maker's reach. A `repair` costs
+`hand_repair_chits_per_point` for each point put back, and a poor one puts back half. A piece worn by
+`flawless_mend_worn` or more and mended to a legendary standard comes back `flawless_mend_stat` better,
+never past the best its tier can be made. The smith's own work is `POST /v1/crafting/forge` and
+`POST /v1/vault/gear/{gear_id}/repair`: dearer, plain, and nothing to play.
+
+**Results in** — `run.tempo_started`: the work is played, not instant. The player
+answers with `run.strike`, and `run.smith_result` arrives once the last step is answered (or
+its time runs out). A station job is only spent when work actually happened.
 
 ### `run.tempo_started` (S2C)
 
-The heat is open. The bar is **red** and a marker sweeps it once per `sweep_ms`; each blow
-has one **yellow** band to strike on. The server laid the bands out from a seed it picked
-and it is the only thing that grades a blow.
+The work has begun, and is played one step at a time (DG-147). The server lays the steps out from a
+seed it picked and is the only thing that grades them (`TempoBand::landed`).
 
 | Field | Type | Description |
 |---|---|---|
-| job_id | string | Identifies this heat, echoed on every `run.strike`. |
-| service | string | `reroll`, `repair` or `enhance`. |
-| strikes | integer (int32) | How many blows the piece takes. |
-| sweep_ms | integer (int64) | One full pass of the marker. |
-| bands | array of `{lo, hi}` | The yellow, one band per blow, as fractions of the bar (`0.0`–`1.0`). |
+| job_id | string | Identifies this work, echoed on every `run.strike`. |
+| service | string | `make`, `reroll`, `repair`, `enhance`, `brew` or `tonic`. |
+| strikes | integer (int32) | How many steps there are. |
+| sweep_ms | integer (int64) | How long the first step's bar takes to cross once. |
+| bands | array of `TempoBand` | One per step, in order. |
+| piece | string | What is on the anvil: a gear slot, or what a recipe makes. For the picture. |
 
-Difficulty is the **piece minus the smiths**: `[tempo]` narrows the band and speeds the
-sweep with the piece's tier, and widens/slows it again with the smith's Forging level and
-every other smith in the party (`extra_smiths_max` caps the help).
+A `TempoBand` is `{lo, hi, best_lo, best_hi, part, way, sweep_ms}`. The first four are fractions of the
+bar (`0.0`–`1.0`): inside `lo..hi` counts for `[tempo] good_worth`, inside `best_lo..best_hi` in full.
+`part` is what the player does:
+
+- `bellows`: hold to raise the fire, let go inside the band. Held to the top, it burns.
+- `hammer`: the marker swings to and fro until it is struck, a little faster each blow.
+- `quench`: the heat falls away once, from the top. Plunge it inside the band.
+- `crack`: a crack opens `way` (0 up, 1 right, 2 down, 3 left). Answer that way before the bar runs
+  out; sooner is better.
+
+A `make` is bellows, then the hammer, then the quench. A `repair` is all cracks. The rest are all hammer.
+
+Difficulty is the **piece minus the smiths**: `[tempo]` narrows the band and speeds the bar with the
+piece's tier, and widens and slows it again with the smith's Forging level and every other smith in
+the party (`extra_hands_max` caps the help).
 
 ### `run.strike` (C2S)
 
-A blow, at the marker's position when the player struck.
+One step answered.
 
 | Field | Type | Description |
 |---|---|---|
-| job_id | string | The open heat. |
+| job_id | string | The open work. |
 | at | number (double) | Where the marker was, `0.0`–`1.0`. Clamped server-side. |
+| way | integer | Which way a crack was closed. Nothing else reads it. |
 
-Only the heat's owner may strike it. Blows past the last one are **ignored** — spam can
-neither raise nor lower a heat's quality — and a heat left unstruck is graded on what
-arrived once `sweep_ms × strikes + grace_ms` has passed.
+Only whoever asked for the work may strike it. Strikes past the last step are **ignored**, so spam can
+neither raise nor lower the quality, and work left alone is graded on what arrived once each bar has
+had `[tempo] passes` crossings and `grace_ms` more.
 
 **Example**
 

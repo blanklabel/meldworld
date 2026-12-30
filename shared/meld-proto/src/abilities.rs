@@ -279,6 +279,13 @@ impl MonsterAbility {
     }
 }
 
+/// Whether a blow goes through a hero's metal plates (DG-172): a scream or a thought does not stop
+/// at iron.
+pub fn goes_through_plates(ty: crate::enums::DamageType) -> bool {
+    use crate::enums::DamageType::{Ethereal, Mind};
+    matches!(ty, Mind | Ethereal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

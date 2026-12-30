@@ -310,6 +310,7 @@ fn does(kind: &str, statuses: &[String]) -> String {
     };
     use meld_proto::statuses as st;
     let words = match kind {
+        "ail_hunted" => "The whole pack goes for this hero. Guard, or thin the pack out.",
         "ail_again" => "Struck with its last turn. A second blow running will be paid back.",
         "ail_late" => "A slow blow is on its way. Guard before it lands.",
         "ail_undoes" => "The first time it is badly hurt, it goes back to full health.",
@@ -347,7 +348,7 @@ fn does(kind: &str, statuses: &[String]) -> String {
         "ail_blinded" => "Misses more often.",
         "ail_wasting" => "Loses a lot of health every turn, until another hero heals it.",
         "ail_poison" | "ail_burn" => "Loses health every turn, until it is cured.",
-        "ail_barrier" => return format!("Stops the next {} damage. Shrinks every turn.", num("barrier:")),
+        "ail_barrier" => return format!("Stops the next {} blows whole. Mind and ghostly attacks go through.", num("barrier:")),
         "ail_regen" => return format!("Heals {} health every few seconds. Fades.", num("regen:")),
         "ail_evasion" => return format!("{}% more likely to dodge. Fades every turn.", num("evasion:")),
         _ => "",
@@ -492,6 +493,7 @@ mod tests {
             "web", "marked", "distracted", "hasted", "poison", "wasting", "burn", "barrier:5", "regen:3", "evasion:20",
             "row:back", "surrounded", "braced", "steadied", "lit", "heat:1:3", "wound_up", "spored", "in_bloom",
             "again", "late:3/12", "undoes", "foreseen", "held", "plate:1:4", "served", "courses:2:3", "greedy",
+            "hunted",
             "paralyzed", "frenzied", "confused", "dread", "blinded",
         ]
         .map(str::to_string);

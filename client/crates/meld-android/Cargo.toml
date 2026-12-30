@@ -16,7 +16,7 @@ doctest = false
 
 [features]
 embedded-assets = []
-in-process-server = ["meld-client/in-process-server"]
+own-server = ["meld-client/own-server"]
 
 [dependencies]
 meld-client = { path = "../meld-client" }

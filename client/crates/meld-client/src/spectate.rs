@@ -51,14 +51,14 @@ impl LobbyData {
 }
 
 /// The invite starts a program on the computer the game is on, which a phone cannot do.
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
 fn copy(_text: String) -> Result<(), String> {
-    Err("an agent cannot be started on a phone".to_string())
+    Err("an agent cannot be started on Android".to_string())
 }
 
 /// Put `text` on the clipboard. A game being played from a file leaves the player's own
 /// clipboard alone and writes it beside its captures.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "android"))]
 fn copy(text: String) -> Result<(), String> {
     // Held for good: on Linux what was copied goes when the clipboard is dropped.
     static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
@@ -75,7 +75,7 @@ fn copy(text: String) -> Result<(), String> {
 /// How to start the agent's tools: this very file, or the source tree's for a build
 /// without them.
 fn agent_command() -> String {
-    if cfg!(feature = "in-process-server") {
+    if cfg!(feature = "own-server") {
         if let Ok(exe) = std::env::current_exe() {
             return format!("\"{}\" {AGENT_ARG}", exe.display());
         }

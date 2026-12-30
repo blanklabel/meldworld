@@ -438,7 +438,7 @@ pub(crate) fn join_board_refresh(
 /// A self-contained build forgets every account when it closes, so two blank boxes are enough
 /// to play. A phone has no way to fill them in yet.
 fn plays_as_guest(session: &Session) -> bool {
-    cfg!(feature = "in-process-server") && session.username.trim().is_empty() && session.password.is_empty()
+    cfg!(feature = "own-server") && session.username.trim().is_empty() && session.password.is_empty()
 }
 
 /// Join-screen keyboard. Autoplay auto-connects as a guest. Otherwise: when a login
@@ -1605,7 +1605,7 @@ mod tests {
     #[test]
     fn play_with_both_boxes_empty_is_a_guest_only_when_the_server_is_inside() {
         let mut session = Session::default();
-        assert_eq!(plays_as_guest(&session), cfg!(feature = "in-process-server"));
+        assert_eq!(plays_as_guest(&session), cfg!(feature = "own-server"));
         session.username = "someone".into();
         assert!(!plays_as_guest(&session), "a name with no password is a mistake to point out");
     }
