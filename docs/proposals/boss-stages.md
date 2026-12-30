@@ -74,7 +74,8 @@ boss's name alone.
 
 ## The Briar Lord, met again
 
-**Floor 4 or 6 of The Underfold**, where he does not stand today. He looks and sounds just as he did in
+**Floor 4 or 6 of The Underfold** (Don, 2026-12-30), drawn with the Choirmother and the Pyrewarden, while
+players still remember him from the garden. He does not stand there today. He looks and sounds just as he did in
 the garden, and points just as he did. Then he changes.
 
 **He gets stronger as he dies.** He builds nothing and has no minions: his power is the health he has
@@ -341,5 +342,4 @@ test that auto-battle cannot solve it.
 2. Ometus getting up once: good, or one trick too many at the end of the game?
 3. Slake's dishes are a real temptation: a hurt party may be right to take one. Keep that, or should
    they always be a mistake?
-4. The Briar Lord on floor 4 or 6: right place, or should he turn up deeper?
-5. The Mire Drowned's third stage, under water, is the largest thing here to draw. Worth it?
+4. The Mire Drowned's third stage, under water, is the largest thing here to draw. Worth it?
