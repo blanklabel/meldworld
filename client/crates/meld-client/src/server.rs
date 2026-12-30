@@ -72,14 +72,15 @@ impl Server {
         (self.inside && self.is_here()) || cfg!(any(target_os = "android", target_os = "ios"))
     }
 
-    /// What the login screen says under the box, and whether it is a warning.
+    /// What the login screen says under the box, and whether it is a warning. Never nothing, or
+    /// the panel moves while somebody types.
     pub(crate) fn note(&self) -> (&'static str, bool) {
         match self.base() {
             _ if self.is_here() => ("Leave Server empty to play on this computer.", false),
             None => ("That is not a server address.", true),
             Some(b) if address::is_exposed(&b) => ("Not encrypted: others on the way can read your password.", true),
             Some(b) if b.starts_with("https://") => ("The connection will be encrypted.", false),
-            Some(_) => ("", false),
+            Some(_) => ("On your own network.", false),
         }
     }
 
@@ -165,6 +166,7 @@ mod tests {
         let mut s = Server::choose(None, None, None, None);
         for (typed, warned) in [("", false), ("play.example", false), ("http://play.example", true), ("192.168.1.20:8080", false), ("play example", true)] {
             s.typed = typed.to_string();
+            assert!(!s.note().0.is_empty(), "{typed}");
             assert_eq!(s.note().1, warned, "{typed}: {}", s.note().0);
         }
     }
