@@ -162,6 +162,7 @@ pub fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "thornback_boar" => ("thorn_charge", "Thorn Charge!", Pierce, Plates),
         "sporeling" => ("spore_swell", "Spore Swell!", Poison, Swell),
         "verdant_ooze" => ("engulf", "Engulf!", Poison, Jaws),
+        "briarling" => ("briar_whip", "Briar Whip!", Slash, Jaws),
         "slimeling" => ("big_bounce", "Big Bounce!", Blunt, Swell),
         "learner" => ("long_look", "Long Look!", Mind, Eye),
         "shepherd" => ("sit_on_it", "Sit On It!", Blunt, Plates),
@@ -240,6 +241,16 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![atb(0.25, MonsterGroup)]),
             ability("mycotoxin", "Mycotoxin!", 2, 180, 15, 25, None,
                 vec![status("poison", 80, AllEnemies)]),
+        ],
+        "briarling" => vec![
+            ability("thorn_dart", "Thorn Dart!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.1, Pierce, SingleEnemy)]),
+            ability("reed_tune", "Reed Tune!", 2, 140, 0, 10, None,
+                vec![atb(0.25, MonsterGroup)]),
+            ability("root_hold", "Root Hold!", 2, 110, 0, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Attack, 0.6, Pierce, SingleEnemy), status("bind", 50, SingleEnemy)]),
+            ability("thorn_round", "Thorn Round!", 2, 180, 20, 24, None,
+                vec![dmg(Attack, 0.7, Pierce, AllEnemies)]),
         ],
         // ---------------------------------------------------------- desert --
         "dune_wyrm" => vec![
@@ -794,7 +805,7 @@ pub fn creature_body(kind: &str) -> Body {
         | "slimeling" | "shepherd" | "grey_echo" => {
             Body::Amorphous
         }
-        "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
+        "sporeling" | "briarling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
         | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "nestiph"
         | "slake" | "allfather" | "triplet" | "taken" | "sower" => {
             Body::Soft
@@ -811,6 +822,7 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "forest_bloom_stalker" => vec![(Fire, 2.0), (Water, 0.5), (Earth, 0.5)],
         "thornback_boar" => vec![(Mind, 1.5)],
         "sporeling" => vec![(Fire, 2.0), (Poison, 0.0)],
+        "briarling" => vec![(Fire, 2.0), (Mind, 0.5), (Earth, 0.5)],
         "dune_wyrm" => vec![(Water, 2.0), (Earth, 0.5), (Fire, 0.75)],
         "sand_shade" => vec![(Celestial, 2.0), (Shadow, -0.5)],
         "dune_colossus" => vec![(Water, 1.5), (Lightning, 1.5)],

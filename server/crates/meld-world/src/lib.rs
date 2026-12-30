@@ -234,13 +234,13 @@ fn biome_gate_array(balance: &Balance) -> [f32; BIOMES.len()] {
 
 /// Creature content ids that spawn in a biome. Structural (content-extensible);
 /// stats for each key live in `balance.toml` under `[creature.<key>]`.
-/// Every ordinary creature kind the world can place, biome order. Derived from
-/// [`creatures_for_biome`] rather than listed again, so a rule about creatures is held
+/// Every ordinary creature kind there is, biome order. Derived from
+/// [`creatures_in_dungeons`] rather than listed again, so a rule about creatures is held
 /// against all of them and a new kind cannot be quietly left out of one.
 pub fn all_creature_kinds() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for biome in BIOMES {
-        for k in creatures_for_biome(biome) {
+        for k in creatures_in_dungeons(biome) {
             if !out.contains(k) {
                 out.push(k);
             }
@@ -278,6 +278,18 @@ pub fn creatures_for_biome(biome: &str) -> &'static [&'static str] {
     }
 }
 
+/// Who lives on a dungeon floor of `biome`: the biome's own, and whoever never comes out. The
+/// briar court (`factions::FAE`) keeps to its barrows, so a briarling is met on forest floors
+/// and nowhere in the open (DG-194).
+pub fn creatures_in_dungeons(biome: &str) -> &'static [&'static str] {
+    match biome {
+        "field" | "forest" => {
+            &["forest_bloom_stalker", "thornback_boar", "sporeling", "verdant_ooze", "briarling"]
+        }
+        other => creatures_for_biome(other),
+    }
+}
+
 /// How many units a node of this content kind holds, from its **material class**
 /// (`[harvest]`): a reagent patch is several quick gathers, an ore vein is a longer
 /// dig. Keying the rhythm on the class rather than the node id is what makes the two
@@ -296,12 +308,12 @@ fn node_stock(balance: &Balance, kind: &str) -> i32 {
 ///
 /// The inverse of [`creatures_for_biome`], so anything that has to tell a player where a
 /// species lives reads the same table the generator places it from rather than a second
-/// list that can quietly disagree.
+/// list that can quietly disagree. Dungeon floors count.
 pub fn biomes_of_creature(kind: &str) -> Vec<&'static str> {
     BIOMES
         .iter()
         .copied()
-        .filter(|b| creatures_for_biome(b).contains(&kind))
+        .filter(|b| creatures_in_dungeons(b).contains(&kind))
         .collect()
 }
 
@@ -2278,7 +2290,7 @@ pub fn cast_kind(cast: Option<&str>, biome: &str, index: usize) -> &'static str 
 /// walk up to a pack of boars and fight a pack of something else. That is the same
 /// "one funnel" discipline `softened_by_rank` and `blocking_field` are built on.
 pub fn dungeon_creature_kind(biome: &str, index: usize) -> &'static str {
-    let roster = creatures_for_biome(biome);
+    let roster = creatures_in_dungeons(biome);
     roster.get(index % roster.len().max(1)).copied().unwrap_or("forest_bloom_stalker")
 }
 
@@ -12048,6 +12060,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_briar_court_is_met_in_forest_dungeons_and_never_in_the_open() {
+        let b = Balance::load_default().unwrap();
+        for biome in BIOMES {
+            let (open, inside) = (creatures_for_biome(biome), creatures_in_dungeons(biome));
+            assert_eq!(&inside[..open.len()], open, "{biome} loses its own creatures behind a door");
+            assert!(open.iter().all(|k| b.creature[*k].faction != meld_proto::factions::FAE), "{biome}");
+        }
+        assert_eq!(biomes_of_creature("briarling"), vec!["field", "forest"]);
+        assert_eq!(b.creature["briarling"].faction, meld_proto::factions::FAE);
+        assert!((0..5).any(|i| dungeon_creature_kind("forest", i) == "briarling"));
     }
 
     #[test]

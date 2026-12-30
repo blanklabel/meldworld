@@ -606,7 +606,10 @@ pub(crate) fn spawn_enemy_actor(
     // drawing them identically made a 3.8x health gap look broken. Size is the read the
     // balance table already assumes ("one big spider with four little ones").
     let h = match &creature_frames {
-        Some(_) => h * stature::size_among(&kind, standing(&c.statuses)),
+        Some(_) => {
+            let stands = crate::world_render::drawn_as(&kind, standing(&c.statuses), seen_as(&c.statuses, &c.id));
+            h * stature::size_among(&kind, stands)
+        }
         None => h * pack_scale(&c.statuses),
     };
     let h = h * halved_size(&c.statuses);
