@@ -3250,6 +3250,7 @@ pub(crate) fn update_mob_nameplates(
     root_q: Query<Entity, With<NameplateRoot>>,
     mob_q: Query<(&WorldEntity, &GlobalTransform, Option<&crate::stature::Head>)>,
     mut plates: Query<(Entity, &Nameplate, &mut Node)>,
+    wa: Option<Res<WorldAssets>>,
 ) {
     let intel = perks.0.hunter_intel;
     let threat = perks.0.hunter_threat;
@@ -3513,18 +3514,30 @@ pub(crate) fn update_mob_nameplates(
                 // CL-4: a Hunter in a delve reads the whole pack off one body, and a boss's
                 // weak spots, before anyone commits to the fight. Server-sent only to the
                 // party that earned it, so there is no perk check to repeat here.
-                for (line, col) in [
-                    (pack_read(&ent.sensed), Color::srgb(0.85, 0.9, 0.8)),
-                    (weak_read(&ent.sensed), Color::srgb(1.0, 0.8, 0.45)),
-                ] {
-                    if let Some(line) = line {
-                        c.spawn((
-                            Text::new(line),
-                            TextFont { font_size: FontSize::Px(10.0), ..default() },
-                            TextColor(col),
-                            TextLayout::no_wrap(),
-                        ));
-                    }
+                if ent.sensed.group > 0 {
+                    c.spawn((
+                        PackCount { of: ent.sensed.group.into(), words: pack_read(&ent.sensed) },
+                        Node {
+                            padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(3.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(glass::SCRIM),
+                    ))
+                    .with_children(|r| {
+                        crate::icons::spawn_icon(r, wa.as_deref(), "ui_pack", 24.0);
+                        r.spawn(glass::text(ent.sensed.group.to_string(), 18.0, glass::TEXT));
+                    });
+                }
+                if let Some(line) = weak_read(&ent.sensed) {
+                    c.spawn((
+                        Text::new(line),
+                        TextFont { font_size: FontSize::Px(10.0), ..default() },
+                        TextColor(Color::srgb(1.0, 0.8, 0.45)),
+                        TextLayout::no_wrap(),
+                    ));
                 }
                 // A clash's whole tension is who is losing it, and a WOUND is the reason
                 // to hurry — so neither bar is perk-gated. The clash resolves in seconds
@@ -3675,15 +3688,48 @@ pub(crate) fn chest_read(rarity: &str) -> String {
     }
 }
 
-pub(crate) fn pack_read(s: &net::Sensed) -> Option<String> {
-    (s.group > 0).then(|| {
-        let kinds: Vec<String> = s.kinds.iter().map(|k| title_case(k)).collect();
-        if kinds.is_empty() {
-            format!("Pack of {}", s.group)
-        } else {
-            format!("Pack of {}: {}", s.group, kinds.join(", "))
-        }
-    })
+/// How many are in a pack, on the plate over it. Pointing at it says who they are.
+#[derive(Component)]
+pub(crate) struct PackCount {
+    of: u32,
+    words: String,
+}
+
+#[derive(Component)]
+pub(crate) struct PackSign;
+
+fn pack_title(of: u32) -> String {
+    if of == 1 { "On its own".into() } else { format!("Pack of {of}") }
+}
+
+fn pack_read(s: &net::Sensed) -> String {
+    s.kinds.iter().map(|k| title_case(k)).collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn read_a_pack(
+    mut commands: Commands,
+    windows: Query<&Window>,
+    counts: Query<(&PackCount, &ComputedNode, &UiGlobalTransform)>,
+    signs: Query<Entity, With<PackSign>>,
+    mut shown: Local<Option<u64>>,
+) {
+    let under = windows.iter().next().and_then(|w| {
+        let at = w.physical_cursor_position()?;
+        let (count, node, tf) = counts.iter().find(|(_, n, tf)| n.contains_point(**tf, at))?;
+        let foot = (tf.translation + Vec2::Y * node.size().y * 0.5) * node.inverse_scale_factor();
+        Some((count, foot + Vec2::Y * 4.0, w.width()))
+    });
+    let key = under.as_ref().map(|(c, ..)| glass::redraw_key(&(c.of, &c.words)));
+    if *shown == key && key.is_some() == !signs.is_empty() {
+        return;
+    }
+    *shown = key;
+    for e in &signs {
+        commands.entity(e).despawn();
+    }
+    if let Some((c, at, wide)) = under {
+        crate::status_row::put_up_a_sign(&mut commands, PackSign, at, wide, &pack_title(c.of), c.words.clone());
+    }
 }
 
 pub(crate) fn weak_read(s: &net::Sensed) -> Option<String> {
@@ -4315,12 +4361,13 @@ pub(crate) mod tests {
         assert_eq!(chest(Some("none")), "Open the chest (no gear inside)");
 
         let mut s = net::Sensed::default();
-        assert_eq!(pack_read(&s), None);
+        assert_eq!(pack_read(&s), "");
         assert_eq!(weak_read(&s), None);
         s.group = 3;
         s.kinds = vec!["bog_stinger".into(), "thornback_boar".into()];
         s.weak = vec!["fire".into(), "blunt".into()];
-        assert_eq!(pack_read(&s).as_deref(), Some("Pack of 3: Bog Stinger, Thornback Boar"));
+        assert_eq!((pack_title(s.group.into()).as_str(), pack_read(&s).as_str()), ("Pack of 3", "Bog Stinger, Thornback Boar"));
+        assert_eq!(pack_title(1), "On its own");
         assert_eq!(weak_read(&s).as_deref(), Some("Weak: Fire, Blunt"));
     }
 

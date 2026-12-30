@@ -387,15 +387,20 @@ pub(crate) fn read_a_badge(
         commands.entity(e).despawn();
     }
     let Some((_, name, words, spot, wide)) = under else { return };
+    put_up_a_sign(&mut commands, BadgeSign, Vec2::new(spot.x, spot.y + STATUS_BADGE), wide, name, words);
+}
+
+/// A card of words under `at`, in a window `wide` across.
+pub(crate) fn put_up_a_sign(commands: &mut Commands, mark: impl Bundle, at: Vec2, wide: f32, name: &str, words: String) {
     commands
         .spawn((
-            BadgeSign,
+            mark,
             Pickable::IGNORE,
             GlobalZIndex(80),
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px((spot.x - SIGN_WIDTH * 0.5).clamp(8.0, (wide - SIGN_WIDTH - 8.0).max(8.0))),
-                top: Val::Px(spot.y + STATUS_BADGE),
+                left: Val::Px((at.x - SIGN_WIDTH * 0.5).clamp(8.0, (wide - SIGN_WIDTH - 8.0).max(8.0))),
+                top: Val::Px(at.y),
                 width: Val::Px(SIGN_WIDTH),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(12.0)),

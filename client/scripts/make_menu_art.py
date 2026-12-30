@@ -563,6 +563,12 @@ def skull(p):
         p.line(x + 0.5, 17, x + 0.5, 21, 1, (96, 80, 72))
 
 
+def paw(p):
+    p.ball(12, 16, 6.2, 5.2, (224, 172, 112))
+    for x, y in ((4.6, 10.5), (9, 5.6), (15, 5.6), (19.4, 10.5)):
+        p.ball(x, y, 2.5, 3.1, (224, 172, 112))
+
+
 def crown(p):
     p.poly([(3, 19), (3, 6), (8, 12), (12, 4), (16, 12), (21, 6), (21, 19)], GOLD)
     p.ball(12, 15, 1.8, 1.8, (208, 70, 92))
@@ -1084,7 +1090,7 @@ ITEMS = {
     "sword": sword, "dagger": dagger, "spear": spear, "thrown_spear": dart, "staff": staff, "globe": globe, "gauntlet": gauntlet,
     "parry_blade": parry, "bow": bow, "whip": whip, "sling": sling, "hammer": hammer, "shield": shield,
     "main_hand": sword, "off_hand": shield, "head": helm, "chest": plate, "robe": robe, "legs": boots, "accessory": ringpic,
-    "ui_bag": bag, "ui_party": party, "ui_map": chart, "ui_guide": book, "ui_sound": horn, "ui_look": palette, "ui_lock": lock, "ui_skull": skull,
+    "ui_bag": bag, "ui_party": party, "ui_map": chart, "ui_guide": book, "ui_sound": horn, "ui_look": palette, "ui_lock": lock, "ui_skull": skull, "ui_pack": paw,
     "ui_crown": crown, "ui_stairs": stairs, "ui_portal": portal, "ui_clock": glasspic, "ui_done": tick,
     "order_attack": order_attack, "order_skill": order_skill, "order_item": order_item, "order_defend": order_defend,
     "order_flee": order_flee,
