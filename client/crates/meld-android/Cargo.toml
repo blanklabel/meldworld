@@ -22,7 +22,7 @@ own-server = ["meld-client/own-server"]
 meld-client = { path = "../meld-client" }
 meld-proto = { path = "../../../shared/meld-proto" }
 bevy = { version = "0.20", features = ["mp3", "webp"] }
-ewebsock = "0.6"
+ewebsock = { version = "0.8", features = ["tls"] }
 ehttp = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

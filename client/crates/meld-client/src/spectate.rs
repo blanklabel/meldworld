@@ -37,8 +37,8 @@ impl LobbyData {
         self.members.iter().any(|m| m.id == me && m.watching)
     }
 
-    pub(crate) fn invite_agent(&mut self, watching: bool, now: f64) {
-        let text = invite_text(&agent_command(), &crate::flags::server_base(), &self.code, watching);
+    pub(crate) fn invite_agent(&mut self, server: &str, watching: bool, now: f64) {
+        let text = invite_text(&agent_command(), server, &self.code, watching);
         self.refused.clear();
         match copy(text) {
             Ok(()) => self.news = Some(("Copied. Paste it to your agent.".to_string(), now)),

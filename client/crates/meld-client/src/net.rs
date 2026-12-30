@@ -1579,6 +1579,18 @@ impl Net {
         });
     }
 
+    pub fn base(&self) -> String {
+        self.0.borrow().base.clone()
+    }
+
+    /// Play on another server from now on. Not once a login has begun.
+    pub fn use_server(&self, base: String) {
+        let mut inner = self.0.borrow_mut();
+        if inner.phase == Phase::Idle {
+            inner.base = base;
+        }
+    }
+
     /// Whose account this is, also while watching somebody else's run.
     pub fn account_id(&self) -> String {
         let inner = self.0.borrow();
@@ -4826,6 +4838,7 @@ fn spawn_login(base: &str, username: &str, password: &str) -> mpsc::Receiver<Log
     reg.headers.insert("Content-Type", "application/json");
 
     let login_url = format!("{base}/v1/auth/login");
+    let server = base.to_string();
     ehttp::fetch(reg, move |reg_res| {
         // Proceed to login only if the account exists now: 201 (just created) or 409
         // (already existed). Any OTHER register failure — e.g. 400 "Password must be
@@ -4843,7 +4856,7 @@ fn spawn_login(base: &str, username: &str, password: &str) -> mpsc::Receiver<Log
                 return;
             }
             Err(e) => {
-                let _ = tx.send(Err(format!("Sign-up request failed: {e}")));
+                let _ = tx.send(Err(format!("No answer from {server}: {e}")));
                 return;
             }
         }

@@ -16,7 +16,7 @@ bevy = { version = "0.20", features = ["mp3", "webp"] }
 # Networking: ewebsock for the
 # realtime WebSocket, ehttp for the auth HTTP calls. Both are poll/callback based
 # and need no tokio, which keeps the client off the server's async stack.
-ewebsock = "0.6"
+ewebsock = { version = "0.8", features = ["tls"] }
 ehttp = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

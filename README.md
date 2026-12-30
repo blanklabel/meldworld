@@ -89,6 +89,10 @@ make help          # every command, explained
 (There is no browser client. The WebAssembly build was parked for a long time and is
 now removed — native is how the game is played and screenshotted.)
 
+**To play with other people**, type their server's address in the **Server** box on the login screen.
+Empty means this computer. An address on the internet is always encrypted unless you type `http://`
+yourself.
+
 **`make play-solo` is the zero-setup option.** It's a single binary with the
 server baked in (in-memory database, embedded assets) — great for a quick local
 try. State is ephemeral and resets on exit, which is exactly what you want for a

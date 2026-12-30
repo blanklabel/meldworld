@@ -1,17 +1,10 @@
-//! Launch-time flags: the server URL plus the `MELD_*` dev/QA toggles.
+//! Launch-time flags: the `MELD_*` dev/QA toggles. `MELD_SERVER` is read in `server.rs`.
 //!
 //! Every flag used to be written TWICE — an env reader for the native build and a
 //! `?query=` reader for the browser — which is what made this file 336 lines for ~25
 //! booleans. The wasm client is gone, so there is one reader per flag and env is the
 //! only channel. A new flag is one function; if it ever needs a second channel again,
 //! give it one deliberately rather than by cfg-duplicating the whole file.
-
-/// Where the API + realtime socket live: `MELD_SERVER`, defaulting to localhost. The
-/// `embedded-server` build overwrites it in `main` before this is read, so a
-/// self-contained binary points at its own in-process server.
-pub(crate) fn server_base() -> String {
-    std::env::var("MELD_SERVER").unwrap_or_else(|_| "http://127.0.0.1:8080".to_string())
-}
 
 /// Autopilot self-drives the loop (connect → walk → attack) for demos and
 /// headless screenshots (`MELD_AUTOPLAY`). Real players use the keyboard as normal.
