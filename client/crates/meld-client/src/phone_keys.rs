@@ -31,6 +31,8 @@ pub(crate) struct PhoneKeys {
     tapped: bool,
     /// Frames left for a touch to turn out to have been on a box, before it puts the keyboard away.
     elsewhere: u8,
+    /// Android's Back puts the keyboard away and tells nobody, so a box tapped again asks again.
+    again: bool,
     /// How far the screen has moved, in its own units.
     raised: Option<f32>,
 }
@@ -47,7 +49,7 @@ fn on_a_phone(app: &mut App) {
     app.add_systems(PreUpdate, (as_keys.before(InputSystems), (watch_the_boxes, find_the_box).chain().after(PickingSystems::Last)))
         .add_systems(OnExit(crate::Screen::Join), put_away)
         .add_systems(OnExit(crate::Screen::Lobby), put_away)
-        .add_systems(PostUpdate, move_the_screen.before(UiSystems::Prepare));
+        .add_systems(PostUpdate, (move_the_screen.before(UiSystems::Prepare), ask_for_the_keyboard.after(UiSystems::Stack)));
 }
 
 fn put_away(mut phone: ResMut<PhoneKeys>) {
@@ -93,7 +95,6 @@ fn watch_the_boxes(
     boxes: Query<(), With<TypingBox>>,
     touches: Res<Touches>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     let on_a_box = pressed.iter().any(|on| on);
     if on_a_box {
@@ -108,13 +109,17 @@ fn watch_the_boxes(
             phone.tapped = false;
         }
     }
+    phone.again = cfg!(target_os = "android") && on_a_box && phone.up;
     let up = phone.tapped || !now.is_empty();
     if phone.up != up {
         phone.up = up;
     }
+}
+
+/// Last, because Bevy puts the keyboard away every frame that none of its own boxes is typed in.
+fn ask_for_the_keyboard(phone: Res<PhoneKeys>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
     let Ok(mut window) = windows.single_mut() else { return };
-    // Android's Back puts the keyboard away and tells nobody, so a box tapped again asks again.
-    let ask = up && !(cfg!(target_os = "android") && on_a_box && window.ime_enabled);
+    let ask = phone.up && !phone.again;
     if window.ime_enabled != ask {
         window.ime_enabled = ask;
     }
@@ -210,8 +215,14 @@ mod tests {
                 commands.spawn(TypingBox);
             }
         }
+        fn bevy_puts_it_away(mut windows: Query<&mut Window>) {
+            windows.single_mut().unwrap().ime_enabled = false;
+        }
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, InputPlugin)).init_resource::<PhoneKeys>().add_systems(Update, draw_again);
+        app.add_plugins((MinimalPlugins, InputPlugin))
+            .init_resource::<PhoneKeys>()
+            .add_systems(Update, draw_again)
+            .add_systems(PostUpdate, bevy_puts_it_away.before(UiSystems::Prepare));
         on_a_phone(&mut app);
         let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
         app.world_mut().spawn((TypingBox, Pressed));
