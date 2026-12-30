@@ -49,6 +49,7 @@ pub(crate) struct SoftFocus {
     band: Vec4,
     dark: Vec4,
     light: Vec4,
+    one: Vec4,
     bodies: [Vec4; BODIES],
 }
 
@@ -90,6 +91,7 @@ fn drive(
     scene: Res<DungeonSceneRes>,
     feel: Res<crate::feel::BattleFeel>,
     mood: Res<mood::Now>,
+    finisher: Res<crate::finisher::Finisher>,
     mut cam: Query<(Entity, &Camera, &GlobalTransform, Option<&mut SoftFocus>), With<Camera3d>>,
     sprites: Query<(&GlobalTransform, &InheritedVisibility), (With<hd2d::Billboard>, Without<crate::light_beams::Rays>, Without<crate::delve_walls::Flame>)>,
 ) {
@@ -99,8 +101,10 @@ fn drive(
         Screen::Battle => FIGHT,
         _ => Band { top: 0.0, top_fade: 1.0, bottom: 1.0, bottom_fade: 1.0 },
     };
+    let soft = if scene.active && scene.delve { feel.soft_focus.clamp(0.0, 3.0) } else { 0.0 };
+    let one = finisher.focus();
     let size = camera.logical_viewport_size().filter(|_| {
-        scene.active && scene.delve && (feel.soft_focus > 0.0 || mood.amount > 0.0) && matches!(screen.get(), Screen::Overworld | Screen::Battle)
+        (soft > 0.0 || mood.amount > 0.0 || one.is_some()) && matches!(screen.get(), Screen::Overworld | Screen::Battle)
     });
     let Some(size) = size else {
         if worn.is_some() {
@@ -114,22 +118,28 @@ fn drive(
         light: mood.mood.light.extend(mood.amount),
         ..default()
     };
+    let on_screen = |p: Vec3| camera.world_to_viewport(eye, p).ok().map(|p| p / size);
+    if let Some((at, half, much)) = one {
+        if let (Some(mid), Some(top)) = (on_screen(at), on_screen(at + eye.up() * half)) {
+            focus.one = Vec4::new(mid.x, mid.y, (mid.y - top.y).abs().max(0.02), much);
+        }
+    }
     let mut n = 0;
     for (at, seen) in &sprites {
         if !seen.get() || n == BODIES {
             continue;
         }
         // The quad's middle and its top edge, of which the art fills the middle half.
-        let look = |y: f32| camera.world_to_viewport(eye, at.transform_point(Vec3::Y * y)).ok().map(|p| p / size);
+        let look = |y: f32| on_screen(at.transform_point(Vec3::Y * y));
         let (Some(mid), Some(top)) = (look(0.0), look(hd2d::SPRITE_QUAD_HEIGHT * 0.5)) else { continue };
         let tall = (mid.y - top.y).abs() * 0.62;
-        let on_screen = (-0.1..=1.1).contains(&mid.x) && (-0.1..=1.1).contains(&mid.y);
-        if on_screen && (band.soft(mid.y - tall) || band.soft(mid.y + tall)) {
+        let inside = (-0.1..=1.1).contains(&mid.x) && (-0.1..=1.1).contains(&mid.y);
+        if inside && (band.soft(mid.y - tall) || band.soft(mid.y + tall)) {
             focus.bodies[n] = Vec4::new(mid.x, mid.y, tall, 0.0);
             n += 1;
         }
     }
-    focus.frame = Vec4::new(size.x / size.y, RADIUS * feel.soft_focus.clamp(0.0, 3.0), n as f32, 0.0);
+    focus.frame = Vec4::new(size.x / size.y, RADIUS * soft, n as f32, 0.0);
     match worn {
         Some(mut worn) => {
             worn.set_if_neq(focus);

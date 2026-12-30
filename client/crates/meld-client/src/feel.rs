@@ -124,6 +124,8 @@ pub(crate) struct BattleFeel {
     /// How hard a death shakes the picture, and how much light it gives off.
     pub death_shake: f32,
     pub death_light: f32,
+    /// How much is made of the blow that fells a boss and ends the fight, 0 for none (`finisher`).
+    pub finisher: f32,
 }
 
 impl Default for BattleFeel {
@@ -179,6 +181,7 @@ impl Default for BattleFeel {
             boss_death_pace: 1.0,
             death_rest: 0.3,
             death_shake: 0.8,
+            finisher: 1.0,
             death_light: 900_000.0,
         }
     }
@@ -250,6 +253,7 @@ impl BattleFeel {
                 "boss_death_pace" => self.boss_death_pace = v,
                 "death_rest" => self.death_rest = v,
                 "death_shake" => self.death_shake = v,
+                "finisher" => self.finisher = v,
                 "death_light" => self.death_light = v,
                 _ => warn!("MELD_FEEL: no such knob `{key}`"),
             }

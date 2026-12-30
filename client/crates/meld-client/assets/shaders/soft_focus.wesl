@@ -17,6 +17,8 @@ struct Focus {
     dark: vec4<f32>,
     // what the brights are multiplied by, how much of the mood is drawn
     light: vec4<f32>,
+    // the one body left in color: uv, half height (share of height), how gray the rest goes
+    one: vec4<f32>,
     // uv, half height (share of height), 0
     bodies: array<vec4<f32>, 24>,
 };
@@ -50,21 +52,32 @@ fn felt(c: vec3<f32>) -> vec3<f32> {
     return mix(c, mooded, focus.light.w);
 }
 
+// The rest of the picture while a boss falls (`finisher.rs`).
+const DIM: f32 = 0.5;
+
+fn alone(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let off = (uv - focus.one.xy) * vec2<f32>(focus.frame.x * 1.1, 1.0) / max(focus.one.z, 0.001);
+    // The ground in front of it goes gray sooner than the air over it.
+    let d = length(off) + max(off.y - 0.75, 0.0) * 1.6;
+    let gray = vec3<f32>(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)) * DIM);
+    return mix(c, gray, smoothstep(0.85, 1.3, d) * focus.one.w);
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let here = textureSampleLevel(picture, edge, in.uv, 0.0);
     if (here.a > KEPT) {
-        return here;
+        return vec4<f32>(alone(here.rgb, in.uv), here.a);
     }
     let far = clamp((focus.band.x - in.uv.y) / focus.band.y, 0.0, 1.0);
     let near = clamp((in.uv.y - focus.band.z) / focus.band.w, 0.0, 1.0);
     let soft = max(far, near);
     if (soft <= 0.0 || focus.frame.y <= 0.0) {
-        return vec4<f32>(felt(here.rgb), here.a);
+        return vec4<f32>(alone(felt(here.rgb), in.uv), here.a);
     }
     let amount = smoothstep(0.0, 1.0, soft) * (1.0 - spared(in.uv));
     if (amount <= 0.02) {
-        return vec4<f32>(felt(here.rgb), here.a);
+        return vec4<f32>(alone(felt(here.rgb), in.uv), here.a);
     }
     var sum = here.rgb;
     var weight = 1.0;
@@ -77,5 +90,5 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         sum += tap.rgb * w;
         weight += w;
     }
-    return vec4<f32>(felt(sum / weight), here.a);
+    return vec4<f32>(alone(felt(sum / weight), in.uv), here.a);
 }
