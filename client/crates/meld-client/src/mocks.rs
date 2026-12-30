@@ -1448,6 +1448,9 @@ pub(crate) fn mock_ability(
     }
     wait.0 -= time.delta_secs();
     let spec = crate::flags::ability_flag().unwrap_or_default();
+    for age in hitfx.acts.values_mut().filter(|_| spec == *asked && looks.held.is_none()) {
+        *age += time.delta_secs();
+    }
     if spec != *asked {
         *looks = default();
         *asked = spec.clone();
@@ -1475,10 +1478,17 @@ pub(crate) fn mock_ability(
     let friend = if actor == "h3" { "h2" } else { "h3" };
     let (actor, touched) = match foe {
         // An ability that is no hero's is the boss's, and lands on the whole party.
-        Some(foe) if owner.is_none() => (foe, (1..=4).map(|h| format!("h{h}")).collect()),
+        Some(foe) if owner.is_none() => (foe, (1..=4).map(|h| format!("h{h}")).collect::<Vec<_>>()),
         foe => (actor, foe.into_iter().chain([friend.to_string()]).collect()),
     };
     hitfx.act_clip.insert(actor.clone(), key.into());
+    if meld_proto::skills::blinks(key) {
+        hitfx.acts.insert(actor.clone(), still.unwrap_or(0.0));
+        hitfx.act_target.insert(actor.clone(), touched[0].clone());
+        hitfx.blinking.insert(actor.clone());
+    } else {
+        hitfx.blinking.clear();
+    }
     fx.called.push(crate::ability_scene::Called { ability: key.into(), actor, touched });
     *wait = (if still.is_some() { f32::MAX } else { 3.0 }, wait.1 + 1);
 }

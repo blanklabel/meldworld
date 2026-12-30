@@ -285,6 +285,12 @@ A hero's gauge is sent as full only while the server will accept an order for th
 
 ---
 
+## Stabbed in the back (DG-171)
+
+A Rift Knight's Blink Lance, Dimensional Dive and their upgrades go through a rift, come out behind the target and strike from there. A creature that is winding up a blow has its back open: the stab does `[battle] behind_damage_mult` times as much, and says so. The knight is seen to leave and to come back, its ring waits where it stood, and after a Dive it stays gone for as long as it carries `phased`.
+
+---
+
 ## The pack's mark (DG-155)
 
 Creatures that gang up share one mark and shout when it is set or moves. Whoever it is on carries `hunted` for as long as it holds, and a thin red ring with four points round it lies on the ground under them. It goes when they fall or when nobody who gangs up is left standing.

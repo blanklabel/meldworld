@@ -505,11 +505,13 @@ impl AtTheFeetOf for CombatantRing {
 /// that makes it read in perspective with the scene.
 pub(crate) fn ring_follows_body<R: Component + AtTheFeetOf>(
     sprites: Query<(&SpriteQuad, &Transform), Without<R>>,
+    hitfx: Res<crate::HitFx>,
     mut rings: Query<(&R, &mut Transform)>,
 ) {
     for (ring, mut tf) in &mut rings {
         let Some((_, body)) = sprites.iter().find(|(s, _)| s.id == ring.body()) else { continue };
-        let (x, z) = (body.translation.x, body.translation.z);
+        let home = hitfx.blinking.contains(ring.body());
+        let (x, z) = if home { (0.0, 0.0) } else { (body.translation.x, body.translation.z) };
         // A `DerefMut` write is a re-propagation whether or not the value moved, and most
         // bodies are standing still on most frames.
         if tf.translation.x != x || tf.translation.z != z {

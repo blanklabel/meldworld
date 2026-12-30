@@ -736,6 +736,8 @@ pub(crate) fn pump_net(
                     let touched = effects.iter().map(|e| e.target.clone()).collect();
                     battle_fx.called.push(crate::ability_scene::Called { ability, actor: actor.clone(), touched });
                 }
+                let blinks = ability.as_deref().is_some_and(meld_proto::skills::blinks);
+                let blink = if blinks { feel.blink * crate::battle::STAB_AT } else { 0.0 };
                 let mut did_damage = false;
                 // Who the blow actually landed on, and how hard relative to their own
                 // pool — `battle_fx` sizes its burst off that, so a scratch and an
@@ -793,7 +795,7 @@ pub(crate) fn pump_net(
                     {
                         battle_fx.deaths.push(e.target.clone());
                     }
-                    push_hit_fx(&mut hitfx, &e, show_elements, hand as f32 * feel.other_hand);
+                    push_hit_fx(&mut hitfx, &e, show_elements, blink + hand as f32 * feel.other_hand);
                 }
                 // A damaging action makes its actor lunge in to strike — AT the body it
                 // hit. The first target rather than a centroid: an all-enemy blast has no
@@ -801,6 +803,11 @@ pub(crate) fn pump_net(
                 // motion nobody reads as aimed at anything.
                 if did_damage {
                     hitfx.acts.insert(actor.clone(), 0.0);
+                    if blink > 0.0 {
+                        hitfx.blinking.insert(actor.clone());
+                    } else {
+                        hitfx.blinking.remove(&actor);
+                    }
                     if hand > 0 {
                         hitfx.twice.insert(actor.clone());
                     } else {
@@ -814,7 +821,7 @@ pub(crate) fn pump_net(
                 // deliberately not in `struck` (it did 0), so "your fire did nothing"
                 // reads as the number it is rather than as a fireball that worked.
                 for (i, (struck, crit)) in struck.iter().zip(crit).enumerate() {
-                    crate::battle_fx::queue_cast(battle_fx, damage_type, struck, crit, i as f32 * feel.other_hand);
+                    crate::battle_fx::queue_cast(battle_fx, damage_type, struck, crit, blink + i as f32 * feel.other_hand);
                 }
                 // A mend only lifts the screen when the action did NOTHING else: an
                 // ability that damages and heals (the Resonant's Transfuse pays out of its

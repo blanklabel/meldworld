@@ -2307,7 +2307,8 @@ Use these terms consistently in code, comments, and UI.
   which is what lets it carry the highest single-target numbers in the game, because its
   damage-per-turn is nothing like its damage-per-blow. Tune
   `rift_knight_dive_untargetable_ticks` before any multiplier: the window buys survival
-  and costs tempo at once. See `Battle::resolve_rift_knight`.
+  and costs tempo at once. Its four single-target skills (`skills::blinks`) come out behind the
+  target and stab it in the back, for `behind_damage_mult` if it is winding up (`DG-171`). See `Battle::resolve_rift_knight`.
 - **Phoenix Guard** — the Last City's **anti-undead** order. The tankiest, slowest class
   (most HP + armour, no dodge), and every damaging ability of theirs hits **undead**
   `phoenix_guard_undead_mult` harder. Its ladder is the order's rank ladder: Silvered

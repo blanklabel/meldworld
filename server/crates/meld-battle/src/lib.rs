@@ -284,6 +284,8 @@ pub struct Fighter {
     /// cannot be reached. Enforced in `choose_target` — server-side, like the blindness
     /// cull, because the client is not the thing deciding who a creature swings at.
     pub phased_until: u64,
+    /// Whether it is phased now, for the wire.
+    phased: bool,
     /// Player gone: stays in on the timeout, but nothing may be asked of it.
     pub away: bool,
     /// `CR-11`: this leader has already CALLED, so it cannot call again.
@@ -562,6 +564,7 @@ impl Fighter {
             pack_role: PackRole::None,
             encounter_class: EncounterClass::Standard,
             phased_until: 0,
+            phased: false,
             away: false,
             called: false,
             group_id: None,
@@ -729,6 +732,9 @@ impl Fighter {
         if self.staggered {
             v.push("staggered".to_string());
         }
+        if self.phased {
+            v.push(meld_proto::statuses::PHASED.to_string());
+        }
         if let Some(f) = self.form {
             v.push(format!("{}{}", meld_proto::abilities::FORM_TOKEN, f.token()));
         }
@@ -819,6 +825,7 @@ impl Fighter {
         self.adrenaline.hash(&mut h);
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
+        self.phased.hash(&mut h);
         self.channel.map(|w| w.told().map(|t| t.token())).hash(&mut h);
         self.cut_off.hash(&mut h);
         self.surrounded.hash(&mut h);
@@ -2476,7 +2483,9 @@ impl Battle {
     /// still be the empty vector every `Fighter` is born with.
     fn refresh_all_wire_statuses(&mut self) {
         self.show_machines();
+        let tick = self.tick_count;
         for f in &mut self.fighters {
+            f.phased = f.phased_until > tick;
             f.refresh_wire_statuses();
         }
     }
@@ -3797,7 +3806,7 @@ impl Battle {
                 target_id: self.fighters[actor_i].combatant_id.clone(),
                 kind: EffectKind::StatusApplied,
                 amount: None,
-                status: Some("phased".to_string()),
+                status: Some(meld_proto::statuses::PHASED.to_string()),
                 hp_after: self.fighters[actor_i].hp,
             }];
             return Ok(self.resolution(actor_i, BattleActionKind::Skill, action_id, effects));
@@ -3849,7 +3858,19 @@ impl Battle {
         // has instead of a bow, and it is why `Spear` not reaching costs it nothing.
         let atk = self.fighters[actor_i].atk;
         let raw = ((atk as f64) * mult).round() as i32;
-        let mut effects = self.apply_ability_damage(target_i, raw, DamageType::Ethereal);
+        let busy = self.fighters[target_i].channel.is_some();
+        let stab = if busy { (f64::from(raw) * self.behind_damage_mult).round() as i32 } else { raw };
+        let mut effects = self.apply_ability_damage(target_i, stab, DamageType::Ethereal);
+        if busy && effects.iter().any(|e| e.amount.is_some_and(|n| n > 0)) {
+            effects.push(ResolvedEffect {
+                modifier_flag: None,
+                target_id: self.fighters[target_i].combatant_id.clone(),
+                kind: EffectKind::StatusApplied,
+                amount: None,
+                status: Some(meld_proto::statuses::FROM_BEHIND.to_string()),
+                hp_after: self.fighters[target_i].hp,
+            });
+        }
         // Breach Point lands on a fault: the ground goes out from under everything else too.
         if let Some(share) = splash {
             let carried = ((raw as f64) * share).round() as i32;
@@ -3869,7 +3890,7 @@ impl Battle {
                 target_id: self.fighters[actor_i].combatant_id.clone(),
                 kind: EffectKind::StatusApplied,
                 amount: None,
-                status: Some("phased".to_string()),
+                status: Some(meld_proto::statuses::PHASED.to_string()),
                 hp_after: self.fighters[actor_i].hp,
             });
         }
@@ -13385,6 +13406,28 @@ mod tests {
         assert!(!battle.is_over(), "the Dive ended the battle");
         // It did land: the creature took real damage on the way out.
         assert!(battle.fighters[1].hp < battle.fighters[1].max_hp, "the Dive did no damage");
+    }
+
+    /// DG-171: what is winding up a blow has its back open to somebody who comes out behind it.
+    #[test]
+    fn a_blink_hits_harder_in_the_back_of_something_winding_up() {
+        let b = balance();
+        let stab = |winding: bool| {
+            let level = meld_proto::skills::unlock_level("dimensional_dive");
+            let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![leveled_player("k", 40, level)], vec![monster("m", 400_000, 40)], &b, 7);
+            battle.fighters[0].class_key = "rift_knight".into();
+            tick_to_ready(&mut battle, "k");
+            battle.fighters[1].channel = winding.then(|| Windup::new(0, battle.tick_count, battle.tick_count + 50, None, None));
+            let was = battle.fighters[1].hp;
+            let said = battle.submit("k", "a1".into(), BattleActionKind::Skill, Some(vec!["m".into()]), Some("dimensional_dive".into()), None).unwrap();
+            let told = format!("{said:?}").contains(meld_proto::statuses::FROM_BEHIND);
+            battle.refresh_all_wire_statuses();
+            assert!(battle.fighters[0].build_wire_statuses().iter().any(|s| s == meld_proto::statuses::PHASED));
+            (was - battle.fighters[1].hp, told)
+        };
+        let ((plain, quiet), (busy, told)) = (stab(false), stab(true));
+        assert!(!quiet && told);
+        assert!((f64::from(busy) / f64::from(plain) - b.battle.behind_damage_mult).abs() < 0.03, "{busy} against {plain}");
     }
 
     /// AND BEING UNREACHABLE MUST NEVER BE A SOFT-LOCK.

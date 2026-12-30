@@ -15,6 +15,10 @@
 
 use meld_balance::Balance;
 
+fn back(mult: f64) -> String {
+    format!("in its back whatever its rank, and {mult:.1}x if it is winding up")
+}
+
 fn dmg(mult: f64) -> String {
     format!("{}× damage", trim(mult))
 }
@@ -519,7 +523,7 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         // cost left off.
         "blink_lance" => join(&[
             dmg(b.rift_knight_blink_mult),
-            "arrives behind the line, so rank is no protection".to_string(),
+            back(b.behind_damage_mult),
         ]),
         "recall_blade" => format!(
             "+{} of your base attack for the battle",
@@ -527,6 +531,7 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         ),
         "dimensional_dive" => join(&[
             dmg(b.rift_knight_dive_mult),
+            back(b.behind_damage_mult),
             format!("gone for {}", secs(b.rift_knight_dive_untargetable_ticks, balance)),
         ]),
         "blast_gate" => format!(
@@ -535,10 +540,11 @@ pub fn effect_line(key: &str, balance: &Balance) -> String {
         ),
         "kinetic_payload" => join(&[
             dmg(b.rift_knight_payload_mult),
-            "arrives behind the line, so rank is no protection".to_string(),
+            back(b.behind_damage_mult),
         ]),
         "breach_point" => join(&[
             dmg(b.rift_knight_breach_mult),
+            back(b.behind_damage_mult),
             format!("{} to every other enemy", dmg(b.rift_knight_breach_splash_mult)),
             format!("gone for {}", secs(b.rift_knight_dive_untargetable_ticks, balance)),
         ]),

@@ -59,6 +59,12 @@ pub const BLOCKED: &str = "blocked";
 /// Enemies stand on two or more sides of this fighter's side, so its back row has no cover.
 pub const SURROUNDED: &str = "surrounded";
 
+/// Gone into a rift: nothing reaches a Rift Knight until it is out again.
+pub const PHASED: &str = "phased";
+
+/// Said of a blow put in from behind something busy winding up (DG-171).
+pub const FROM_BEHIND: &str = "from_behind";
+
 /// The one a pack has marked, and goes for together.
 pub const HUNTED: &str = "hunted";
 

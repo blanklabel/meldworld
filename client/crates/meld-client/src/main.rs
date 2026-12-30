@@ -2678,6 +2678,8 @@ struct HitFx {
     act_target: HashMap<String, String>,
     /// Whoever is striking with both hands, and so steps in twice.
     twice: std::collections::HashSet<String>,
+    /// Whoever is striking from behind their target ([`battle::blink_at`]).
+    blinking: std::collections::HashSet<String>,
     /// Actor id → the animation clip to play once for a just-resolved action (its
     /// `attack` or a specific special). Consumed by `drive_battle_action_clips`,
     /// which hands it to the actor's `hd2d::CharSprite`.

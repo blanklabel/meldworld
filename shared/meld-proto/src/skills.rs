@@ -950,7 +950,7 @@ pub const SKILLS: &[SkillDef] = &[
         unlock: 1,
         target: Target::Enemy,
         does: &[Purpose::Strike(100)],
-        description: "Step through a micro-rift and put the lance in on the far side: damage that arrives BEHIND the line, so a back rank is no protection from it.",
+        description: "Step through a micro-rift, come out BEHIND your target and put the lance in its back: damage no back rank protects from, and far more to anything winding up a blow.",
         upgrades: None,
         requires: None,
         rank: "Sentry",
@@ -974,7 +974,7 @@ pub const SKILLS: &[SkillDef] = &[
         unlock: 10,
         target: Target::Enemy,
         does: &[Purpose::Protect, Purpose::Strike(146)],
-        description: "Tear out of the world and come down on one target with everything you did not spend getting there. Heavy damage, and you cannot be touched while you are gone.",
+        description: "Tear out of the world and come down behind one target with everything you did not spend getting there. Heavy damage in its back, more if it is winding up, and you cannot be touched while you are gone.",
         upgrades: None,
         requires: None,
         rank: "Drop-Lancer",
@@ -998,7 +998,7 @@ pub const SKILLS: &[SkillDef] = &[
         unlock: 35,
         target: Target::Enemy,
         does: &[Purpose::Strike(177)],
-        description: "Blink Lance with the drop put into it: the same step through the rift, arriving with far heavier damage.",
+        description: "Blink Lance with the drop put into it: the same step through the rift and stab in the back, with far heavier damage.",
         upgrades: Some("blink_lance"),
         requires: None,
         rank: "Drop-Lancer",
@@ -1549,6 +1549,12 @@ pub fn upgrade_chain(key: &str) -> Vec<&'static SkillDef> {
 /// The level at which `skill` unlocks. Returns 1 for always-available actions
 /// (Attack/Defend/Item) and for anything unknown, so a caller that asks about a
 /// non-skill gets "usable" rather than "locked forever".
+/// Abilities that step through a rift, come out behind their target and stab it in the back
+/// (DG-171).
+pub fn blinks(skill: &str) -> bool {
+    matches!(skill, "blink_lance" | "kinetic_payload" | "dimensional_dive" | "breach_point")
+}
+
 /// Abilities that may be used ONCE per battle. A once-per-fight call is a decision about
 /// one moment, so it lives in the registry beside the unlock level rather than as a rule
 /// the server and the client each remember separately.
