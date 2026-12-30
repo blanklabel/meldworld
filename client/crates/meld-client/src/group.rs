@@ -26,6 +26,8 @@ impl LobbyData {
         self.host.clear();
         self.seed = None;
         self.delve = None;
+        self.conditions = 0;
+        self.conditions_open = 0;
         self.my_ready = false;
         self.naming = false;
         self.invite_input.clear();

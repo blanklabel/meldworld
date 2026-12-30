@@ -185,6 +185,7 @@ pub(crate) fn tutorial_predive_buttons(
                     hub: session.hub.clone(),
                     dungeon_mode: false,
                     delve: None,
+                    conditions: 0,
                 });
                 predive.stage = None;
                 predive.picks.clear();

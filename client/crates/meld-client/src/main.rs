@@ -52,6 +52,7 @@ mod boss_words; // FS-4: a boss's special move, as a line that performs itself
 mod battle_fx; // elemental impact bursts, the screen wash, and buff/rage sprite reactions
 mod battle_radial; // the five root verbs, arced around the hero being asked
 mod battle_rings; // each combatant's health, painted on the ground at its feet
+mod conditions; // DC-2: the slider of delve conditions, at The Underfold's mouth and in the lobby
 mod garden_first; // DG-115: "finish the garden first", at The Underfold's mouth
 mod city; // The Last City hub: districts, plaza, HUD
 mod feel; // battle-feel timings/magnitudes, in one runtime-tunable place
@@ -597,6 +598,7 @@ fn main() {
         .init_resource::<ending::EndingClock>()
         .init_resource::<CityUi>()
         .init_resource::<LobbyData>()
+        .init_resource::<conditions::Slider>()
         // A window resize must not exit the game — see `render_error_policy`.
         .insert_resource(bevy::render::error_handler::RenderErrorHandler(render_error_policy))
         .init_resource::<LootReport>()
@@ -732,7 +734,7 @@ fn main() {
             )
                 .run_if(in_state(Screen::City)),
         )
-        .add_systems(Update, (city::stroll_city_folk, city::dress_the_avatar, (drill_yard::train, drill_yard::fade_bursts), garden_first::card.before(city_input)).run_if(in_state(Screen::City)))
+        .add_systems(Update, (city::stroll_city_folk, city::dress_the_avatar, (drill_yard::train, drill_yard::fade_bursts), (garden_first::card, conditions::card).before(city_input)).run_if(in_state(Screen::City)))
         .add_systems(
             Update,
             (group::render_group_card, group::answer_an_invitation).run_if(in_state(Screen::City)),
@@ -775,7 +777,7 @@ fn main() {
         .add_systems(OnExit(Screen::Lobby), (despawn::<LobbyRoot>, login_bg_unload))
         .add_systems(
             Update,
-            (lobby_input, lobby_buttons, render_lobby, login_bg_play, login_bg_fit).run_if(in_state(Screen::Lobby)),
+            (lobby_input, lobby_buttons, conditions::lobby_slider, render_lobby, login_bg_play, login_bg_fit).run_if(in_state(Screen::Lobby)),
         )
         // Overworld
         //
@@ -1519,6 +1521,9 @@ struct LobbyData {
     /// Whether the group is going down a delve (DG-12), as the server reports it.
     dungeon_mode: bool,
     delve: Option<String>,
+    /// How many delve conditions its next run has on, and the most it could have.
+    conditions: u8,
+    conditions_open: u8,
     /// Why the last press did nothing, in the server's words.
     refused: String,
 }
@@ -1540,6 +1545,9 @@ struct Session {
     entered: bool,
     /// The delve being entered, or none for the world.
     delve: Option<&'static str>,
+    /// How many delve conditions this player last chose, and how many the run they are on has.
+    conditions: u8,
+    conditions_on: u8,
     channeling: bool,
     /// Whether the running channel is an EXTRACTION rather than a harvest. The method only
     /// ever survived as a status string ("extracting..." / "gathering..."), and deciding
@@ -1584,6 +1592,8 @@ impl Default for Session {
             connecting: false,
             entered: false,
             delve: None,
+            conditions: 0,
+            conditions_on: 0,
             channeling: false,
             channel_fill_ms: 0,
             extracting: false,
@@ -2801,6 +2811,8 @@ struct CityUi {
     guild_open: bool,
     /// True while the card at The Underfold's mouth is up (`garden_first`).
     garden_first: bool,
+    /// True while the card with the delve conditions is up (`conditions`).
+    conditions: bool,
     /// True while The Crystal Tower is open (DG-105), and which of its pages.
     library_open: bool,
     library_page: usize,
@@ -2838,6 +2850,7 @@ impl CityUi {
         self.hunts_open = false;
         self.guild_open = false;
         self.garden_first = false;
+        self.conditions = false;
         self.library_open = false;
         self.bounty_tab = false;
         self.notice.clear();
@@ -2852,6 +2865,7 @@ impl CityUi {
             || self.guild_open
             || self.library_open
             || self.garden_first
+            || self.conditions
     }
 }
 

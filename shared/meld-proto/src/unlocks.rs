@@ -39,6 +39,8 @@ pub enum UnlockKind {
     Companion,
     /// A delve opens in town.
     Delve,
+    /// The Nth of [`crate::delve_conditions`] may be turned on.
+    DelveCondition(u8),
 }
 
 /// The condition that grants an unlock. Evaluated server-side against a
@@ -84,6 +86,9 @@ pub enum Trigger {
     /// `boss` (`crate::bosses`) is beaten in a delve. To ask whether an account ever did it,
     /// ask whether it owns the unlock.
     BossBeaten { boss: &'static str },
+    /// The deep delve's tenth floor is beaten with exactly this many of
+    /// [`crate::delve_conditions`] on.
+    DelveBeaten { conditions: u8 },
 }
 
 /// One earnable thing.
@@ -565,6 +570,42 @@ pub const UNLOCKS: &[UnlockDef] = &[
                  Look in the menu.",
         requires: None,
     },
+    UnlockDef {
+        key: "condition_journey",
+        name: "Hero's Journey",
+        kind: UnlockKind::DelveCondition(1),
+        trigger: Trigger::DelveBeaten { conditions: 0 },
+        trigger_text: "Beat floor 10 of The Underfold.",
+        banner: "The Underfold has a harder way down now. Choose it at the mouth: set out with one hero, and find the others below.",
+        requires: None,
+    },
+    UnlockDef {
+        key: "condition_carry",
+        name: "Only What You Can Carry",
+        kind: UnlockKind::DelveCondition(2),
+        trigger: Trigger::DelveBeaten { conditions: 1 },
+        trigger_text: "Beat floor 10 with Hero's Journey on.",
+        banner: "One more to stack on The Underfold: no party bag. Your heroes carry what they can and the rest stays behind.",
+        requires: Some("condition_journey"),
+    },
+    UnlockDef {
+        key: "condition_not_naive",
+        name: "Monsters Aren't Naive",
+        kind: UnlockKind::DelveCondition(3),
+        trigger: Trigger::DelveBeaten { conditions: 2 },
+        trigger_text: "Beat floor 10 with Only What You Can Carry on.",
+        banner: "One more to stack on The Underfold: its creatures know everything they will ever know from the first floor on.",
+        requires: Some("condition_carry"),
+    },
+    UnlockDef {
+        key: "condition_only_reds",
+        name: "Only Reds",
+        kind: UnlockKind::DelveCondition(4),
+        trigger: Trigger::DelveBeaten { conditions: 3 },
+        trigger_text: "Beat floor 10 with Monsters Aren't Naive on.",
+        banner: "The last to stack on The Underfold: every piece that drops is red, more of them drop, and none of it comes home.",
+        requires: Some("condition_not_naive"),
+    },
 ];
 
 /// `boss`, if beating it earns anything.
@@ -689,6 +730,7 @@ pub fn view(def: &UnlockDef, owned: &[String]) -> crate::realtime::run::UnlockVi
         UnlockKind::Style => ("style", None, None),
         UnlockKind::Companion => ("companion", None, None),
         UnlockKind::Delve => ("delve", None, None),
+        UnlockKind::DelveCondition(_) => ("condition", None, None),
     };
     crate::realtime::run::UnlockView {
         key: def.key.to_string(),
@@ -720,6 +762,7 @@ pub enum Milestone {
     BossBeatenIn { look: &'static str },
     FloorBeatenIn { look: &'static str },
     BossBeaten { boss: &'static str },
+    DelveBeaten { conditions: u8 },
     /// A new deepest tile, and how many fights the run had taken by then. Both travel
     /// together so the Pacifist can be judged on the spot — asking "was it untouched?"
     /// later would need a history the run does not keep.
@@ -757,6 +800,7 @@ fn earns(trigger: Trigger, milestone: Milestone) -> bool {
         (Trigger::BossBeatenIn { look }, Milestone::BossBeatenIn { look: at }) => look == at,
         (Trigger::FloorBeatenIn { look }, Milestone::FloorBeatenIn { look: at }) => look == at,
         (Trigger::BossBeaten { boss }, Milestone::BossBeaten { boss: at }) => boss == at,
+        (Trigger::DelveBeaten { conditions }, Milestone::DelveBeaten { conditions: with }) => conditions == with,
         (Trigger::PacifistDepth { distance }, Milestone::ReachedUntouched { distance: got, fights }) => {
             fights == 0 && got >= distance
         }

@@ -362,6 +362,17 @@ CANON D27. **The Underfold** replaces the Long Stair's name (content key `underf
   The score pays from `pays_least` to `pays_most` of `delve_floor_clear_levels`. Each player is counted on their own, a floor of several levels is counted as one, and time in a shop is not counted. Server-side: `game/floor_score.rs`; on the wire, `run.floor_beaten`.
 - **The Sunken Garden is not drawn.** Its floors and goals stay authored, because its floor-3 `reach_level` is how a new account earns party slot 2.
 
+### Conditions: a harder Underfold
+
+CANON D30 (`DC-1`, `DC-2`). The registry is `meld_proto::delve_conditions`.
+
+- **They stack.** A run has a number of conditions on, from 0 to 4, and a number means that one and every one before it: Hero's Journey, Only What You Can Carry, Monsters Aren't Naive, Only Reds. The number is fixed when the party sets out and holds for the whole run, the Still Point included. No other delve takes them.
+- **Opening them.** Winning the fight with the tenth floor's boss opens the next one for everybody whose party was in that fight, if the run had on exactly as many as they have open. So the first opens only by beating it with none on. More or fewer opens nothing. What is open is kept with the account's other unlocks. An account that had beaten the Underfold before there were conditions has the first one open.
+- **Choosing them.** Setting out for the Underfold alone, a player with at least one open is asked first, on a card with a slider of five stops: none, then each condition. The arrow keys move it, as do a press on a stop and a drag along them; `[Enter]` goes down and `[Esc]` stays in town. A shut stop cannot be chosen and says what opens it. It starts where the player last left it. **A player with none open is never asked and never told there are any.**
+- **In a co-op group** the slider is on the Co-op screen. The leader moves it, no further than what everybody playing in the group has open, and the others see it move. Moving it takes back everybody else's "ready". It stays put between runs, and comes down by itself when somebody with fewer open joins to play. Somebody only watching holds nothing back.
+- **The server decides.** It refuses a run with more on than anybody in the party has open. During the run the pictures of the conditions that are on stand under the floor's goal.
+- **None of them changes a run yet** (`DC-3` to `DC-6` build them). One that is not built can be chosen, and the slider says that it does nothing: that run is an ordinary one, so beating it opens nothing further.
+
 ### The Still Point: four floors under the tenth
 
 CANON D28.

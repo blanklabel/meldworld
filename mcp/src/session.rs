@@ -52,6 +52,8 @@ pub struct Boot {
     /// points and hammers, so without this a fire fight cannot show gear mattering at all.
     pub ward: Option<String>,
     pub delve: Option<String>,
+    /// How many of `meld_proto::delve_conditions` the delve has on.
+    pub conditions: u8,
     /// The unlocks the account starts with, beyond the Explorer it is born with. `None`
     /// grants everything, so a requested party is fielded as asked; `Some(vec![])` is a
     /// brand-new account, and what it earns is what the run reports.
@@ -75,6 +77,7 @@ impl Default for Boot {
             potions: None,
             ward: None,
             delve: None,
+            conditions: 0,
             unlocks: None,
         }
     }
@@ -500,6 +503,7 @@ impl Session {
         if let Some(d) = &boot.delve {
             dive["dungeon_mode"] = json!(true);
             dive["delve"] = json!(d);
+            dive["conditions"] = json!(boot.conditions);
         }
         let link = Link::open(&base, me, Entry::Dive(dive)).await?;
         let session = Session { pilot: tokio::spawn(pilot(link.clone())), link, boot, addr, _shutdown: Some(shutdown) };

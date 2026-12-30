@@ -232,17 +232,18 @@ Shared object shapes referenced by the detail files.
 | S2C | `look.worn` | What the caller's account has on, after connecting and after each `look.wear` | [meta-progression.md](../behaviors/meta-progression.md) (Looks) |
 | C2S | `tactics.set` | Keep the caller's `tactics`, one per hero slot: null to follow orders, or a stance (`meld_proto::tactics`). Not answered | [tactics.md](../proposals/tactics.md) |
 | S2C | `tactics.kept` | The caller's saved `tactics`, once after connecting | [tactics.md](../proposals/tactics.md) |
-| C2S | `lobby.create` | Create a lobby (caller becomes host); `dungeon_mode` forms it up for a delve (DG-12), `delve` names which (DG-21) | — *undocumented* |
+| C2S | `lobby.create` | Create a lobby (caller becomes host); `dungeon_mode` forms it up for a delve (DG-12), `delve` names which (DG-21), `conditions` how many conditions it has on (DC-1) | — *undocumented* |
 | C2S | `lobby.join` | Join an existing lobby by code | — *undocumented* |
 | C2S | `lobby.ready` | Set the caller's ready flag; `party` replaces the heroes they joined with | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.leave` | Leave the current group | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.invite` | Ask an online player into the caller's group, by `username`; accepted with `lobby.join` | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.decline` | Turn down the invitation to the group `code` | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.lead` | Host only: hand the group to `player_id`, who has to be online | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
+| C2S | `lobby.conditions` | Host only: how many delve conditions (`conditions`, 0 to 4) the group's runs have on; refused past what everybody playing has open (DC-1) | [dungeons.md](../behaviors/dungeons.md) (Conditions) |
 | C2S | `lobby.kick` | Host only: put `player_id` out of the group | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | C2S | `lobby.watch` | Watch the run instead of playing in it, or go back to playing (`AX-8`) | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `lobby.start` | Host only: launch the dive | — *undocumented* |
-| S2C | `lobby.state` | The group, sent to every member on any change; each member has a `place` (`town`, `run`, `offline`), and `invited` names who has been asked | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
+| S2C | `lobby.state` | The group, sent to every member on any change; each member has a `place` (`town`, `run`, `offline`), `invited` names who has been asked, and `conditions` and `conditions_open` are how many delve conditions the next run has and the most it could have (DC-1) | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | S2C | `lobby.closed` | The recipient is out of the group; `kicked` when the host did it | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | S2C | `lobby.invited` | Somebody (`from`) wants the recipient in the group `code`, whose `members` are named | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
 | S2C | `lobby.uninvited` | The invitation to `code` no longer stands | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |

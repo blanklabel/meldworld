@@ -2330,6 +2330,9 @@ struct WorldActor {
     /// Router filed it under. A save keyed by a constant is what made multi-world
     /// impossible to add safely: every world would have overwritten every other one's row.
     key: String,
+    /// How many of `meld_proto::delve_conditions` this run has on. A delve is a world of its
+    /// own, so it holds for the whole run, the floors joined on below included.
+    conditions: u8,
     balance: Arc<Balance>,
     /// Fire-and-forget persistence sink (a clone of `GameState`'s), so world-owned
     /// lifecycle logic (deaths, etc.) can enqueue writes without touching the Router.
@@ -5767,6 +5770,17 @@ impl WorldActor {
         Some(HuntFact::FloorCleared { mark, escape })
     }
 
+    /// If winning `d` beats the delve that takes conditions: how many this run has on, where
+    /// that counts for the next.
+    fn beats_the_delve(&self, d: &DungeonBattle) -> Option<u8> {
+        d.boss?;
+        let at = self.dungeons.get(&d.key)?;
+        let def = at.def();
+        let last = meld_proto::delve_conditions::takes_them(Some(at.name()))
+            && def.depth_of(d.floor) == def.depth_of(def.finishing_floor());
+        (last && meld_proto::delve_conditions::counts(self.conditions)).then_some(self.conditions)
+    }
+
     /// Whether `d` is the fight nobody can win.
     fn is_last_stand(&self, d: &DungeonBattle) -> bool {
         d.boss.is_some() && self.dungeons.get(&d.key).is_some_and(|dj| dj.def().last_stand(d.floor))
@@ -7797,6 +7811,8 @@ struct Dive {
     dungeon_mode: bool,
     /// Which delve it goes down, as asked (DG-21). Resolved by [`delve_to_enter`].
     delve: Option<String>,
+    /// How many delve conditions are on, as asked (DC-1).
+    conditions: u8,
 }
 
 impl Dive {
@@ -7833,6 +7849,7 @@ impl Dive {
             admitting: false,
             dungeon_mode: false,
             delve: None,
+            conditions: 0,
         }
     }
 }
@@ -7925,6 +7942,9 @@ struct Lobby {
     /// Which one, when the host named it (DG-21). For the first run only, like `seed`:
     /// after that it is the one the host's account is steered to ([`GameState::group_delve`]).
     delve: Option<String>,
+    /// How many delve conditions the leader wants on. The run gets as many of them as
+    /// everybody playing has open ([`GameState::group_conditions_open`]).
+    conditions: u8,
     /// Asked and not answered yet: `(player_id, username)`.
     invited: Vec<(String, String)>,
     /// Those of them who were not shown it, because they have blocked whoever asked. The group
@@ -8314,6 +8334,7 @@ impl GameState {
                 seed: Some(group.seed),
                 dungeon_mode: false,
                 delve: None,
+                conditions: 0,
                 // The head of the line, past the cap check above: admit, never re-queue.
                 admitting: true,
             }));
@@ -8999,6 +9020,7 @@ impl GameState {
             wl::Decline::TYPE => self.handle_lobby_decline(player_id, raw),
             wl::Kick::TYPE => self.handle_lobby_kick(player_id, raw),
             wl::Lead::TYPE => self.handle_lobby_lead(player_id, raw),
+            wl::Conditions::TYPE => self.handle_lobby_conditions(player_id, raw),
             wo::TownSeen::TYPE => self.handle_onboarding_town_seen(player_id, raw.seq),
             wo::RunSeen::TYPE => self.handle_onboarding_run_seen(player_id, raw.seq),
             wo::LessonLearned::TYPE => self.handle_lesson_learned(player_id, raw),
@@ -9476,6 +9498,7 @@ impl GameState {
             admitting: false,
             dungeon_mode,
             delve: req.as_ref().and_then(|e| e.delve.clone()),
+            conditions: req.as_ref().map_or(0, |e| e.conditions),
         })
     }
 
@@ -9505,10 +9528,17 @@ impl GameState {
             .is_some_and(|owned| !meld_proto::delves::first_delve_done(owned))
     }
 
+    /// How many delve conditions the account may have on; `None` until its unlocks are loaded.
+    fn conditions_open_to(&self, player_id: &str) -> Option<u8> {
+        let owned = self.sessions.get(player_id)?.unlocks.as_deref()?;
+        Some(meld_proto::delve_conditions::open_to(owned))
+    }
+
     fn form_run(&mut self, dive: Dive) -> Vec<Outgoing> {
         let purse = dev_purse(&self.db);
         let dungeon_mode = dive.dungeon_mode;
         let asked_delve = dive.delve.clone();
+        let asked_conditions = dive.conditions;
         let (party_ids, initiator, client_seq, wants_tutorial, wants_hub, wants_seed, admitting) =
             dive.into_parts();
         let initiator = initiator.as_str();
@@ -9624,6 +9654,16 @@ impl GameState {
             let first_unfinished = party_ids.iter().any(|p| self.owes_first_delve(p));
             dungeon_mode.then(|| delve_to_enter(asked_delve.as_deref(), first_unfinished)).flatten()
         });
+        let conditions = if meld_proto::delve_conditions::takes_them(delve.as_deref()) { asked_conditions } else { 0 };
+        if let Some(behind) = party_ids.iter().find(|p| self.conditions_open_to(p).unwrap_or(0) < conditions) {
+            let why = if behind == initiator {
+                "You have not opened that condition yet.".to_string()
+            } else {
+                let name = self.sessions.get(behind).map_or("Somebody", |s| s.username.as_str());
+                format!("{name} has not opened that condition yet.")
+            };
+            return vec![error(initiator, ErrorCode::Forbidden, &why, client_seq)];
+        }
         // DG-40: a dive that goes straight down a delve never sees the overworld, so none is
         // made for it. A DEV/QA flag that stands the party somewhere out there, or forces
         // the descent into a dungeon that exits to it, keeps the real world.
@@ -9779,6 +9819,7 @@ impl GameState {
                 pending_frontier: None,
                 prof: crate::prof::Prof::from_env(),
                 delta_players: HashSet::new(),
+                conditions: if delve_only { conditions } else { 0 },
                 stair_askers: HashSet::new(),
                 stair_asked: HashMap::new(),
                 floor_tally: HashMap::new(),
@@ -10446,6 +10487,7 @@ impl GameState {
                     // the client can only place it because `terrain_offset` rides here too.
                     basins: inst.arena.basins.clone(),
                     rivers: inst.arena.rivers.clone(),
+                    conditions: inst.conditions,
                     // THE SKY (FS-5). Its constants, once — a property of the world,
                     // fixed for its lifetime — plus the world clock they are read
                     // against. Everything about time of day and weather is derived from
@@ -10561,6 +10603,7 @@ impl GameState {
                 watching: m.watching,
             })
             .collect();
+        let open = self.group_conditions_open(lobby);
         let msg = wl::State {
             code: lobby.code.clone(),
             host_player_id: lobby.host.clone(),
@@ -10569,6 +10612,8 @@ impl GameState {
             dungeon_mode: lobby.dungeon_mode,
             delve: self.group_delve(lobby),
             invited: lobby.invited.iter().map(|(_, name)| name.clone()).collect(),
+            conditions: lobby.conditions.min(open),
+            conditions_open: open,
         };
         lobby
             .members
@@ -10616,6 +10661,7 @@ impl GameState {
             .as_ref()
             .and_then(|c| meld_proto::delves::by_key(c.delve.as_deref()?))
             .map(|d| d.key.to_string());
+        let conditions = req.as_ref().map_or(0, |c| c.conditions);
         let party = self.lobby_party(player_id, req.and_then(|c| c.party));
         // A short, unique join code.
         let mut code = new_lobby_code();
@@ -10631,6 +10677,7 @@ impl GameState {
                 seed,
                 dungeon_mode,
                 delve,
+                conditions,
                 invited: Vec::new(),
                 unshown: HashSet::new(),
                 kicked: HashSet::new(),
@@ -10842,6 +10889,7 @@ impl GameState {
         let seed = lobby.seed;
         let dungeon_mode = lobby.dungeon_mode;
         let delve = self.group_delve(lobby);
+        let conditions = lobby.conditions.min(self.group_conditions_open(lobby));
         let ids: Vec<String> = members.into_iter().map(|(pid, _)| pid).collect();
         let lead = if watchers.iter().any(|w| w == player_id) { ids[0].clone() } else { player_id.to_string() };
         let lead_name = self.sessions.get(&lead).map(|s| s.username.clone()).unwrap_or_default();
@@ -10863,6 +10911,7 @@ impl GameState {
             admitting: false,
             dungeon_mode,
             delve,
+            conditions,
         }));
         out.extend(self.group_set_out(&code));
         out
@@ -13424,6 +13473,11 @@ impl GameState {
                         s.wearing = wearing;
                     }
                     self.dispatch(vec![out_msg(&pid, &inventory), out_msg(&pid, &worn)]);
+                    // What a group may turn on waits on what its members own.
+                    if let Some(code) = self.player_lobby.get(&pid) {
+                        let state = self.broadcast_lobby(code);
+                        self.dispatch(state);
+                    }
                 }
                 if let Ok(saved) = self.db.get_tactics(uid).await {
                     let tactics = meld_proto::tactics::PartyTactics::read(&saved);
@@ -16978,6 +17032,7 @@ impl WorldActor {
                     let at = inst.dungeons.get(&d.key).filter(|at| at.def().delve)?;
                     Some(look_on_wire(at.def(), d.floor, at.descent_seed))
                 });
+                let beaten_delve = inst.battles[bidx].dungeon.as_ref().and_then(|d| inst.beats_the_delve(d));
                 // AD-4 reads the same carcasses: what a hunt counts is the creature's
                 // OWN kind and class, taken before the encounter leaves the arena.
                 let mut felled: Vec<(String, String)> = Vec::new();
@@ -17043,6 +17098,12 @@ impl WorldActor {
                         effects.push(WorldEffect::Milestone {
                             player_id: r.player_id.clone(),
                             milestone: meld_proto::unlocks::Milestone::BossBeaten { boss },
+                        });
+                    }
+                    if let Some(conditions) = beaten_delve {
+                        effects.push(WorldEffect::Milestone {
+                            player_id: r.player_id.clone(),
+                            milestone: meld_proto::unlocks::Milestone::DelveBeaten { conditions },
                         });
                     }
                     if let Some(look) = beaten_in {
@@ -18732,6 +18793,7 @@ mod shifting_lands_tests {
             pending_frontier: None,
                 prof: crate::prof::Prof::from_env(),
                 delta_players: HashSet::new(),
+                conditions: 0,
                 stair_askers: HashSet::new(),
                 stair_asked: HashMap::new(),
                 floor_tally: HashMap::new(),
@@ -20814,6 +20876,43 @@ mod sharding_tests {
             let pouch = run.pouch_qty(0, "bloom_salve");
             assert_eq!(bag + pouch, want);
             assert!(want == 0 || (bag > 0 && pouch > 0), "bag {bag}, pouch {pouch}");
+        }
+    }
+
+    /// Unlocks that open the deep delve and the first `n` conditions.
+    pub(super) fn opened(n: usize) -> Vec<String> {
+        let conditions = meld_proto::delve_conditions::CONDITIONS[..n].iter().map(|c| c.key);
+        meld_proto::delves::FIRST_DELVE_EARNS.iter().copied().chain(conditions).map(String::from).collect()
+    }
+
+    #[tokio::test]
+    async fn a_run_has_the_conditions_asked_for_and_never_one_that_is_not_open() {
+        use meld_proto::delves::{DEEP, FIRST};
+        for (own, delve, ask, want) in [
+            (2, DEEP, 0, Some(0)),
+            (2, DEEP, 2, Some(2)),
+            (2, DEEP, 3, None),
+            (0, DEEP, 1, None),
+            (4, DEEP, 200, None),
+            // The garden takes none, so asking for some there is not worth refusing a dive over.
+            (4, FIRST, 4, Some(0)),
+        ] {
+            let (mut g, _rx, ids) = router(1).await;
+            let who = &ids[0];
+            g.sessions.get_mut(who).unwrap().unlocks = Some(opened(own));
+            let out = g.form_run(Dive {
+                dungeon_mode: true,
+                delve: Some(delve.into()),
+                conditions: ask,
+                ..Dive::arriving(vec![who.clone()], who)
+            });
+            let world = g.sessions[who].world.clone();
+            assert_eq!(world.as_ref().map(|k| g.worlds[k].conditions), want, "{own} open, asked for {ask} in {delve}");
+            if let Some(want) = want {
+                let started = out.iter().find(|o| o.msg_type == "run.started").expect("told it began");
+                let told: serde_json::Value = serde_json::from_str(started.payload.get()).unwrap();
+                assert_eq!(told["conditions"].as_u64().unwrap_or(0), u64::from(want));
+            }
         }
     }
 
@@ -23999,6 +24098,60 @@ mod delve_tests {
         w.handle_battle_end(&bid, BattleOutcome::Victory).1
     }
 
+    /// DC-1: the tenth floor's boss is what beats the delve, whoever it was drawn to be, and only
+    /// with conditions that change something does it count for the next.
+    #[test]
+    fn only_the_tenth_floors_boss_beats_the_delve() {
+        use meld_proto::unlocks::Milestone::DelveBeaten;
+        let beats = |id: &str, w: WorldActor, key: u64| -> Vec<u8> {
+            let effects = effects_of_beating(w, key, id);
+            effects
+                .iter()
+                .filter_map(|e| match e {
+                    WorldEffect::Milestone { milestone: DelveBeaten { conditions }, .. } => Some(*conditions),
+                    _ => None,
+                })
+                .collect()
+        };
+        let boss_at = |w: &WorldActor, key: u64, depth: usize| -> String {
+            let def = w.dungeons[&key].def();
+            // The floor hung beside another has that floor's depth and a boss of its own.
+            let floors = (0..def.grids.len()).filter(|f| def.depth_of(*f) == depth && def.hidden_floor() != Some(*f));
+            let mut found = floors.flat_map(|f| def.bosses_on(f));
+            let boss = found.next().unwrap_or_else(|| panic!("no boss at depth {depth}")).clone();
+            assert!(found.next().is_none(), "two bosses at depth {depth}: which one beats it?");
+            boss
+        };
+        // Each is a delve of its own to build, so they are built side by side.
+        std::thread::scope(|s| {
+            for depth in [2, 4, 6, 8, 10, 11] {
+                s.spawn(move || {
+                    let (w, key) = descend();
+                    let boss = boss_at(&w, key, depth);
+                    let want: &[u8] = if depth == 10 { &[0] } else { &[] };
+                    assert_eq!(beats(&boss, w, key), want, "depth {depth}");
+                });
+            }
+            s.spawn(move || {
+                let (w, key) = descend();
+                let def = w.dungeons[&key].def();
+                let hidden = def.hidden_floor().and_then(|f| def.bosses_on(f).next()).cloned();
+                if let Some(boss) = hidden {
+                    assert!(beats(&boss, w, key).is_empty(), "the hidden boss beats nothing");
+                }
+            });
+            for on in 1..=meld_proto::delve_conditions::CONDITIONS.len() as u8 {
+                s.spawn(move || {
+                    let (mut w, key) = descend();
+                    w.conditions = on;
+                    let boss = boss_at(&w, key, 10);
+                    let want = if meld_proto::delve_conditions::counts(on) { vec![on] } else { vec![] };
+                    assert_eq!(beats(&boss, w, key), want, "{on} on");
+                });
+            }
+        });
+    }
+
     /// DG-106: the bestiary gets every body of a won fight, and a boss under its own name.
     #[test]
     fn a_won_fight_is_written_in_the_bestiary() {
@@ -25018,6 +25171,7 @@ mod delve_tests {
                 Trigger::PacifistDepth { .. } => false,
                 Trigger::LastStand => defs.iter().any(|d| (0..d.grids.len()).any(|f| d.last_stand(f))),
                 Trigger::BossBeaten { boss } => bosses.contains(&boss),
+                Trigger::DelveBeaten { .. } => defs.iter().any(|d| meld_proto::delve_conditions::takes_them(Some(d.name.as_str()))),
                 Trigger::BossBeatenIn { look } => defs.iter().any(|d| {
                     let bosses = d.placements.iter().filter(|p| matches!(d.objects.get(&p.id), Some(ObjectKind::Boss { .. })));
                     let mut floors = bosses.map(|p| p.floor);

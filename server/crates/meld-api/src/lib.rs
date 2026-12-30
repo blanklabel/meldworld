@@ -164,7 +164,10 @@ async fn fill_the_purse(db: &Db, balance: &meld_balance::Balance, player: Uuid) 
     worn.max_durability /= 2;
     db.insert_looted_gear(player, std::slice::from_ref(&worn)).await?;
     db.set_equipped(player, worn.gear_id, Some(0)).await?;
-    let all: Vec<String> = meld_proto::unlocks::UNLOCKS.iter().map(|u| u.key.to_string()).collect();
+    // `MELD_CONDITIONS_OPEN=<n>` leaves the delve conditions past the `n`th shut.
+    let open = std::env::var("MELD_CONDITIONS_OPEN").ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(usize::MAX);
+    let given = |u: &&meld_proto::unlocks::UnlockDef| meld_proto::delve_conditions::opened_by(u.kind).is_none_or(|i| i < open);
+    let all: Vec<String> = meld_proto::unlocks::UNLOCKS.iter().filter(given).map(|u| u.key.to_string()).collect();
     db.grant_unlocks(player, &all).await.map(drop)
 }
 

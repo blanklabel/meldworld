@@ -1846,7 +1846,8 @@ one hero beside one class, which is not a size at which a layout can be judged.
 a whole run to reach, and `MELD_INVENTORY=1 MELD_MENU=<page>` opens the menu on that page.
 **`MELD_PURSE=<chits>`** gives a new in-memory account that much money, some of every material,
 both trades and every unlock, so a counter has something to sell and buy. `MELD_HURT=1` with it
-starts a dive hurt, with the second hero fallen.
+starts a dive hurt, with the second hero fallen. `MELD_CONDITIONS_OPEN=<n>` with it leaves the
+delve conditions past the `n`th shut.
 **`<MELD_SHOT_CHANNEL>/meld-game-hands`** plays the game for you: put lines such as `press Buy`,
 `key Tab`, `hold W 2`, `type AB12`, `wait 1`, `shot 3`, `list` and `lint` in that file and they are done in order
 with the real mouse and keyboard ([`hands.rs`](client/crates/meld-client/src/hands.rs)). Use it on any
@@ -2551,6 +2552,12 @@ Above it, the only ways home are at the shops (`DG-138`): never put an exit on a
 `bosses::MAJOR` is the order, `Trigger::BossBeaten { boss }` is how anything asks who beat which,
 and `ending.rs` is what the client shows. Tune those floors by playing them (`delve_sim`), since a
 party gets there hurt and at whatever level ten floors left it.
+
+**CONDITIONS MAKE THE UNDERFOLD HARDER, AND ONLY BEATING IT OPENS THEM** (`DC-1`, CANON D30,
+`meld_proto::delve_conditions`). They stack in one order, so a run carries a number of them
+(`WorldActor::conditions`) and the player sets it on a slider (`conditions.rs`). The next opens only
+by beating floor 10 with exactly the ones before it on. One whose `built` is false changes nothing
+yet and counts for nothing: set it when the condition does what it says.
 
 **THE ALL-FATHER IS A SECRET, AND NOTHING MAY GIVE HIM AWAY** (`DG-87`, CANON D29). The way down to
 him is a crack one small slime opens if it is followed, on one of the Underfold's floors 7 to 9. The

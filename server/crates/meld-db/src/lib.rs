@@ -537,6 +537,27 @@ impl Db {
         )
         .execute(pool)
         .await?;
+        // DC-1. Once: whoever beat the deep delve before it took conditions did it with none on.
+        // The board of the floors under it counts too, since the only way there is through it.
+        sqlx::query(
+            r#"
+            WITH first_time AS (
+                INSERT INTO steps_taken (step) VALUES ('dc1_had_beaten_the_underfold')
+                ON CONFLICT DO NOTHING RETURNING step
+            )
+            INSERT INTO unlocks (player_id, unlock_key)
+            SELECT DISTINCT b.player_id, $1
+            FROM first_time, delve_board b
+            WHERE b.board = $2 AND b.delve IN ($3, $4)
+            ON CONFLICT DO NOTHING
+            "#,
+        )
+        .bind(meld_proto::delve_conditions::CONDITIONS[0].key)
+        .bind(DelveBoard::Fastest.key())
+        .bind(meld_proto::delve_conditions::DELVE)
+        .bind(meld_proto::delves::BELOW.key)
+        .execute(pool)
+        .await?;
         // **THE PER-WORLD BOARD** (`SC-9`) — deepest reached in ONE world.
         //
         // A separate table rather than a `world_key` column on `vanguard`, for two

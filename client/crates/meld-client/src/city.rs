@@ -472,6 +472,26 @@ pub(crate) fn show_corner_menu(session: Res<Session>, overlay: Res<Overlay>, mut
     }
 }
 
+/// Down `delve`, alone, with `conditions` of its conditions on. The server builds the delve
+/// before it answers; `screens::descending_ui` covers the wait.
+pub(crate) fn set_out(delve: &'static str, conditions: u8, session: &mut Session, net: &NetRes, next: &mut NextState<Screen>) {
+    if session.entered {
+        return;
+    }
+    session.entered = true;
+    session.coop = false;
+    session.delve = Some(delve);
+    next.set(Screen::Descending);
+    net.0.send(ClientCmd::EnterMaze {
+        party: session.party.clone(),
+        tutorial: false,
+        hub: session.hub.clone(),
+        dungeon_mode: true,
+        delve: Some(delve.to_string()),
+        conditions,
+    });
+}
+
 /// Handle taps on the city action buttons — the same effects as the `city_input`
 /// keyboard shortcuts, so touch and keyboard stay interchangeable.
 #[allow(clippy::too_many_arguments)]
@@ -490,21 +510,12 @@ pub(crate) fn city_action_buttons(
             CityAct::Dive if lobby.in_lobby => next.set(Screen::Lobby),
             CityAct::Dive if crate::garden_first::barred(city.near, &unlocks.owned) => city.garden_first = true,
             CityAct::Dive => {
-                if !session.entered {
-                    session.entered = true;
-                    session.coop = false;
-                    let delve = delve_to_take(None, &unlocks.owned);
-                    session.delve = Some(delve);
-                    // The world is built between here and `run.started`; cover the wait with
-                    // a screen that says so. See `screens::descending_ui`.
-                    next.set(Screen::Descending);
-                    net.0.send(ClientCmd::EnterMaze {
-                        party: session.party.clone(),
-                        tutorial: false,
-                        hub: session.hub.clone(),
-                        dungeon_mode: true,
-                        delve: Some(delve.to_string()),
-                    });
+                let delve = delve_to_take(None, &unlocks.owned);
+                if !session.entered && crate::conditions::asks(delve, &unlocks.owned) {
+                    city.close_counters();
+                    city.conditions = true;
+                } else {
+                    set_out(delve, 0, &mut session, &net, &mut next);
                 }
             }
             CityAct::Gear => {}
@@ -802,7 +813,7 @@ pub(crate) fn city_input(
     // it is open: `T` is a tutorial dive, and it sits in the middle of the alphabet you
     // type a hero's name out of. Autoplay never opens the
     // yard (`prompt_party_if_unset` skips it), so its dive path is untouched.
-    if city.party_open || city.garden_first || rename.slot.is_some() {
+    if city.party_open || city.garden_first || city.conditions || rename.slot.is_some() {
         return;
     }
     // The open inventory owns the keyboard. Its own toggle ([V], or [E] at the chest) still
@@ -863,12 +874,21 @@ pub(crate) fn city_input(
         }
         return;
     }
-    if (world || delve) && !session.entered {
+    if delve && !world {
+        let to = delve_to_take(at_delve, &unlocks.owned);
+        if !session.entered && crate::conditions::asks(to, &unlocks.owned) {
+            city.conditions = true;
+        } else {
+            set_out(to, 0, &mut session, &net, &mut next);
+        }
+        return;
+    }
+    if world && !session.entered {
         session.entered = true;
         session.coop = false;
-        session.delve = (!world).then(|| delve_to_take(at_delve, &unlocks.owned));
+        session.delve = None;
         next.set(Screen::Descending);
-        if let Some(code) = crate::flags::lobby_flag().filter(|_| world) {
+        if let Some(code) = crate::flags::lobby_flag() {
             net.0.send(ClientCmd::LobbyJoin { code, party: session.party.clone() });
             net.0.send(ClientCmd::LobbyReady { ready: true, party: None });
             return;
@@ -877,8 +897,9 @@ pub(crate) fn city_input(
             party: session.party.clone(),
             tutorial: false,
             hub: session.hub.clone(),
-            dungeon_mode: !world,
-            delve: session.delve.map(str::to_string),
+            dungeon_mode: false,
+            delve: None,
+            conditions: 0,
         });
         return;
     }
@@ -1258,17 +1279,7 @@ pub(crate) fn send_a_new_account_down_the_first_delve(
     // finished the first delve has exactly one hero to muster, so it is not asked.
     city.party_open = false;
     city.notice.clear();
-    session.entered = true;
-    session.coop = false;
-    session.delve = Some(meld_proto::delves::FIRST);
-    next.set(Screen::Descending);
-    net.0.send(ClientCmd::EnterMaze {
-        party: session.party.clone(),
-        tutorial: false,
-        hub: session.hub.clone(),
-        dungeon_mode: true,
-        delve: Some(meld_proto::delves::FIRST.to_string()),
-    });
+    set_out(meld_proto::delves::FIRST, 0, &mut session, &net, &mut next);
 }
 
 pub(crate) fn district_prompt(d: &District, beaten: bool) -> String {
@@ -1511,8 +1522,9 @@ mod tests {
     /// actually went wrong: one of the two helpers knowing about a flag the other does not.
     #[test]
     fn every_town_panel_can_be_closed() {
-        let panels: [(&str, fn(&mut CityUi)); 7] = [
+        let panels: [(&str, fn(&mut CityUi)); 8] = [
             ("garden first", |c| c.garden_first = true),
+            ("conditions", |c| c.conditions = true),
             ("shop", |c| c.shop_open = true),
             ("craft", |c| c.craft_open = true),
             ("board", |c| c.board_open = true),

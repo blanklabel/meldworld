@@ -41,6 +41,47 @@ impl GameState {
         lobby.delve.clone().or_else(|| Some(delves::steer(owned(&lobby.host)?).to_string()))
     }
 
+    /// The most delve conditions the group's next run can have on: what everybody playing in it
+    /// has open. Somebody whose account is still loading is not counted here; `form_run` is
+    /// what refuses.
+    pub(super) fn group_conditions_open(&self, lobby: &Lobby) -> u8 {
+        if !meld_proto::delve_conditions::takes_them(self.group_delve(lobby).as_deref()) {
+            return 0;
+        }
+        let playing = lobby.members.iter().filter(|m| !m.watching);
+        playing.filter_map(|m| self.conditions_open_to(&m.player_id)).min().unwrap_or(0)
+    }
+
+    pub(super) fn handle_lobby_conditions(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
+        let seq = Some(raw.seq);
+        let refuse = |code: ErrorCode, why: &str| vec![error(player_id, code, why, seq)];
+        let Ok(req) = serde_json::from_value::<wl::Conditions>(raw.payload) else {
+            return refuse(ErrorCode::ValidationError, "bad conditions");
+        };
+        let Some(code) = self.player_lobby.get(player_id).cloned() else {
+            return refuse(ErrorCode::InvalidState, "You're not in a group.");
+        };
+        let Some(lobby) = self.lobbies.get(&code) else {
+            return refuse(ErrorCode::NotFound, "There is no group with that code.");
+        };
+        if lobby.host != player_id {
+            return refuse(ErrorCode::Forbidden, "Only the leader can do that.");
+        }
+        let open = self.group_conditions_open(lobby);
+        if req.conditions > open {
+            return refuse(ErrorCode::Forbidden, "Not everybody here has opened that yet.");
+        }
+        let was = lobby.conditions.min(open);
+        if let Some(lobby) = self.lobbies.get_mut(&code) {
+            lobby.conditions = req.conditions;
+            // They were ready for another run than this one.
+            for m in lobby.members.iter_mut().filter(|m| was != req.conditions && m.player_id != player_id) {
+                m.ready = false;
+            }
+        }
+        self.broadcast_lobby(&code)
+    }
+
     pub(super) fn handle_lobby_invite(&mut self, player_id: &str, raw: RawEnvelope) -> Vec<Outgoing> {
         let seq = Some(raw.seq);
         let refuse = |code: ErrorCode, why: &str| vec![error(player_id, code, why, seq)];
@@ -451,6 +492,45 @@ mod tests {
         let second = g.sessions[&ids[0]].world.clone().expect("down again");
         assert_ne!(second, first, "a new run is a new delve");
         assert_eq!(g.sessions[&ids[1]].world.as_ref(), Some(&second));
+    }
+
+    #[tokio::test]
+    async fn the_leader_turns_on_what_everybody_playing_has_open() {
+        use super::super::sharding_tests::opened;
+        let (mut g, _rx, ids) = router(3).await;
+        for (who, n) in ids.iter().zip([4, 2, 1]) {
+            g.sessions.get_mut(who).unwrap().unlocks = Some(opened(n));
+        }
+        let code = group(&mut g, &ids, 2);
+        let set = |n: u8| json!({ "conditions": n });
+        let shown = |out: &[Outgoing], who: &str| {
+            let s = told(out, who, "lobby.state").pop().expect("told how the group stands");
+            let n = |k: &str| s[k].as_u64().unwrap_or(0);
+            (n("conditions"), n("conditions_open"))
+        };
+        all_ready(&mut g, &ids[..2]);
+        assert_eq!(refusal(&send(&mut g, &ids[1], "lobby.conditions", set(1)), &ids[1]), "Only the leader can do that.");
+        let out = send(&mut g, &ids[0], "lobby.conditions", set(3));
+        assert_eq!(refusal(&out, &ids[0]), "Not everybody here has opened that yet.");
+        assert!(g.lobbies[&code].members.iter().all(|m| m.ready), "a refusal changes nothing");
+
+        let out = send(&mut g, &ids[0], "lobby.conditions", set(2));
+        assert_eq!(shown(&out, &ids[1]), (2, 2));
+        let ready = |g: &GameState| g.lobbies[&code].members.iter().map(|m| m.ready).collect::<Vec<_>>();
+        assert_eq!(ready(&g), [true, false], "the other was ready for a run without them");
+
+        // Somebody behind them holds it down for as long as they play.
+        let out = send(&mut g, &ids[2], "lobby.join", json!({ "code": code }));
+        assert_eq!(shown(&out, &ids[0]), (1, 1));
+        let out = send(&mut g, &ids[2], "lobby.watch", json!({ "watching": true }));
+        assert_eq!(shown(&out, &ids[0]), (2, 2));
+        let out = send(&mut g, &ids[2], "lobby.watch", json!({ "watching": false }));
+        assert_eq!(shown(&out, &ids[0]), (1, 1));
+
+        all_ready(&mut g, &ids);
+        send(&mut g, &ids[0], "lobby.start", json!({}));
+        let world = g.sessions[&ids[2]].world.clone().expect("all three went down");
+        assert_eq!(g.worlds[&world].conditions, 1);
     }
 
     #[tokio::test]
