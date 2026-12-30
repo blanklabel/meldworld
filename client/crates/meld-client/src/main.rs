@@ -723,7 +723,7 @@ fn main() {
                 ),
                 city_input,
                 (smithy::work_the_piece, smithy::draw_the_work, smithy::move_the_marks).chain(),
-                (city_action_buttons, city::open_town_gear, menu::keep_town_party.after(city::seed_party_from_account)),
+                (city_action_buttons, city::open_town_gear, city::show_corner_menu, menu::keep_town_party.after(city::seed_party_from_account)),
                 render_city,
                 (town::live, town::dress_the_garden, town::thin_the_crystal, trees::live),
                 hd2d::animate_chars,

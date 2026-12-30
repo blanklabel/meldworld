@@ -51,7 +51,7 @@ pub(crate) enum CityAction {
 pub(crate) enum CityAct {
     Dive,
     Coop,
-    /// What each hero wears.
+    /// The menu, on what each hero wears.
     Gear,
     /// Close the game window outright: the only place that quit lives besides
     /// the Ended screen's Esc.
@@ -438,7 +438,38 @@ pub(crate) fn city_hud(
                     ..default()
                 },
             ));
+            p.spawn((
+                CornerMenu,
+                GlobalZIndex(CORNER_MENU_Z),
+                Node { position_type: PositionType::Absolute, right: Val::Px(14.0), bottom: Val::Px(14.0), ..default() },
+            ))
+            .with_children(|corner| {
+                corner.spawn((Button, CityActionButton(CityAct::Gear), glass::chip_sized(false, Val::Px(130.0)))).with_children(|b| {
+                    crate::icons::spawn_icon(b, None, "ui_bag", 24.0);
+                    b.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|words| {
+                        words.spawn(glass::text("Menu  [G]", 18.0, glass::TITLE));
+                        words.spawn(glass::text("Gear, party, look", 14.0, glass::TEXT));
+                    });
+                });
+            });
         });
+}
+
+/// The way into the menu, always in the bottom right corner of town (UX-45).
+#[derive(Component)]
+pub(crate) struct CornerMenu;
+
+/// Over the counters, under the menu itself and the cards that ask something.
+const CORNER_MENU_Z: i32 = 60;
+
+/// Only the menu itself, or leaving on a dive, puts the button away.
+pub(crate) fn show_corner_menu(session: Res<Session>, overlay: Res<Overlay>, mut corner: Query<&mut Node, With<CornerMenu>>) {
+    let want = if overlay.kind.is_some() || session.entered { Display::None } else { Display::Flex };
+    for mut node in &mut corner {
+        if node.display != want {
+            node.display = want;
+        }
+    }
 }
 
 /// Handle taps on the city action buttons — the same effects as the `city_input`
@@ -488,7 +519,7 @@ pub(crate) fn city_action_buttons(
     }
 }
 
-/// The Gear button, [G], and the gear button under a hero at the Drill Yard.
+/// The Menu button in the corner, [G], and the gear button under a hero at the Drill Yard.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_town_gear(
     bar: Query<&CityActionButton, Added<Pressed>>,
@@ -506,12 +537,13 @@ pub(crate) fn open_town_gear(
     mut staged: Local<bool>,
 ) {
     // The yard and the welcome cards have the keyboard while they are up.
-    let free = !city.party_open && tutorial.town_step.is_none() && predive.stage.is_none();
-    let pressed = bar.iter().any(|b| b.0 == CityAct::Gear)
-        || (free && overlay.kind.is_none() && keys.just_pressed(KeyCode::KeyG))
+    let carded = tutorial.town_step.is_some() || predive.stage.is_some();
+    let pressed = (!carded && bar.iter().any(|b| b.0 == CityAct::Gear))
+        || (!carded && !city.party_open && overlay.kind.is_none() && keys.just_pressed(KeyCode::KeyG))
         || (!std::mem::replace(&mut *staged, true) && crate::flags::menu_flag().is_some());
     let Some(member) = yard.iter().next().map(|b| b.0).or(pressed.then_some(0)) else { return };
     city.party_open = false;
+    city.close_counters();
     crate::menu::open_gear(member, &mut overlay, &mut menu, &mut picker, &mut sel);
     inv.loaded = false;
     net.0.fetch_inventory();
@@ -1664,6 +1696,36 @@ mod tests {
         tap(&mut app, KeyCode::KeyG);
         assert!(app.world().resource::<Overlay>().kind == Some(OverlayKind::Inventory));
         assert_eq!(app.world().resource::<MainMenu>().member, 0);
+    }
+
+    /// UX-45: a counter does not take the way into the menu away, and the menu closes the counter.
+    #[test]
+    fn the_corner_menu_is_there_at_a_counter() {
+        let mut app = yard_app();
+        app.init_resource::<Overlay>()
+            .init_resource::<MainMenu>()
+            .init_resource::<EquipPicker>()
+            .init_resource::<EquipSelection>()
+            .init_resource::<InventoryData>()
+            .init_resource::<Tutorial>()
+            .init_resource::<tutorial_predive::TutorialPreDive>()
+            .add_systems(Update, (open_town_gear, show_corner_menu).chain());
+        let corner = app.world_mut().spawn((CornerMenu, Node::default())).id();
+        let shown = |app: &App| app.world().get::<Node>(corner).unwrap().display;
+        app.world_mut().resource_mut::<CityUi>().shop_open = true;
+        app.update();
+        assert_eq!(shown(&app), Display::Flex);
+        app.world_mut().spawn((CityActionButton(CityAct::Gear), Pressed));
+        app.update();
+        assert!(app.world().resource::<Overlay>().kind == Some(OverlayKind::Inventory));
+        assert!(!app.world().resource::<CityUi>().any_counter_open());
+        assert_eq!(shown(&app), Display::None, "the menu is up, and it has its own way out");
+        app.world_mut().resource_mut::<Overlay>().kind = None;
+        app.world_mut().resource_mut::<Tutorial>().town_step = Some(0);
+        app.world_mut().spawn((CityActionButton(CityAct::Gear), Pressed));
+        app.update();
+        assert!(app.world().resource::<Overlay>().kind.is_none(), "it opened behind the welcome card");
+        assert_eq!(shown(&app), Display::Flex);
     }
 
     /// **RENAMING TWO HEROES IN A ROW IS ONE GESTURE TWICE**, and each Enter commits the
@@ -4820,7 +4882,6 @@ pub(crate) fn render_travel_column(
             col.spawn(list(lit)).with_children(|foot| {
                 for (act, name, key) in [
                     (CityAct::Dive, "Delve", ""),
-                    (CityAct::Gear, "Gear", "G"),
                     (CityAct::Coop, "Co-op", "C"),
                     (CityAct::Quit, "Exit game", ""),
                 ] {

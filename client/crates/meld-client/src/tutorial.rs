@@ -30,7 +30,7 @@ const TOUR_STEPS: [TourStep; 6] = [
         caption: "This is your travel list — tap a district (or press its number) to walk straight to it.",
     },
     TourStep {
-        caption: "What needs no walk is down here: Delve, Gear, Co-op and Exit.",
+        caption: "What needs no walk is down here: Delve, Co-op and Exit. Your gear, party and look are in the Menu, bottom right.",
     },
     // Step 4: the "Tutorial" tip card (its own layout).
     TourStep { caption: "" },
