@@ -344,6 +344,17 @@ pub(crate) fn battle_opening_flag() -> Option<String> {
     std::env::var("MELD_OPENING").ok().filter(|s| !s.is_empty())
 }
 
+/// `MELD_SHATTER=ambush|surprise|rolled[@<seconds>]`: the battle mockup breaks like glass over and
+/// over, or is held at one moment of it.
+pub(crate) fn shatter_flag() -> Option<(String, Option<f32>)> {
+    static ASKED: std::sync::OnceLock<Option<(String, Option<f32>)>> = std::sync::OnceLock::new();
+    let read = || {
+        let v = std::env::var("MELD_SHATTER").ok().filter(|v| !v.is_empty() && battle_mockup_flag())?;
+        Some(v.split_once('@').map_or((v.clone(), None), |(opening, at)| (opening.to_string(), at.parse().ok())))
+    };
+    ASKED.get_or_init(read).clone()
+}
+
 /// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>][@<seconds>]`: loop a boss's
 /// words in the battle mockup. `2` is its second move, `+giant` its shape; `@` holds one moment. A `meld-words` file in
 /// `MELD_SHOT_CHANNEL` overrides it live.
