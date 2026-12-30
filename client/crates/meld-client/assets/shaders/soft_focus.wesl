@@ -1,4 +1,5 @@
-// The soft edges of the picture (DG-61, `soft_focus.rs`). Runs before the boss and ability
+// The soft edges of the picture (DG-61, `soft_focus.rs`) and the mood of the place (DG-187,
+// `mood.rs`). Runs before the boss and ability
 // looks. Rings write KEPT into alpha and are handed back untouched.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
@@ -12,6 +13,10 @@ struct Focus {
     frame: vec4<f32>,
     // sharp from, soft over, sharp to, soft over
     band: vec4<f32>,
+    // what the darks are multiplied by, how much color is kept
+    dark: vec4<f32>,
+    // what the brights are multiplied by, how much of the mood is drawn
+    light: vec4<f32>,
     // uv, half height (share of height), 0
     bodies: array<vec4<f32>, 24>,
 };
@@ -31,18 +36,35 @@ fn spared(uv: vec2<f32>) -> f32 {
     return most;
 }
 
+// The light it reaches is `BRIGHT`; past it a color is all `light`. Black stays black.
+const BRIGHT: f32 = 0.30;
+// Light under this goes a little darker and light over it a little brighter.
+const MIDDLE: f32 = 0.10;
+const PUNCH: f32 = 0.16;
+
+fn felt(c: vec3<f32>) -> vec3<f32> {
+    let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let tint = mix(focus.dark.rgb, focus.light.rgb, smoothstep(0.0, BRIGHT, l));
+    let mooded = max(mix(vec3<f32>(l), c, focus.dark.w), vec3<f32>(0.0)) * tint
+        * pow(clamp(l / MIDDLE, 0.05, 4.0), PUNCH);
+    return mix(c, mooded, focus.light.w);
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let here = textureSampleLevel(picture, edge, in.uv, 0.0);
+    if (here.a > KEPT) {
+        return here;
+    }
     let far = clamp((focus.band.x - in.uv.y) / focus.band.y, 0.0, 1.0);
     let near = clamp((in.uv.y - focus.band.z) / focus.band.w, 0.0, 1.0);
     let soft = max(far, near);
-    if (soft <= 0.0 || here.a > KEPT) {
-        return here;
+    if (soft <= 0.0 || focus.frame.y <= 0.0) {
+        return vec4<f32>(felt(here.rgb), here.a);
     }
     let amount = smoothstep(0.0, 1.0, soft) * (1.0 - spared(in.uv));
     if (amount <= 0.02) {
-        return here;
+        return vec4<f32>(felt(here.rgb), here.a);
     }
     var sum = here.rgb;
     var weight = 1.0;
@@ -55,5 +77,5 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         sum += tap.rgb * w;
         weight += w;
     }
-    return vec4<f32>(sum / weight, here.a);
+    return vec4<f32>(felt(sum / weight), here.a);
 }

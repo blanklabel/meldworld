@@ -1,6 +1,7 @@
 //! The far and near edges of the picture go soft underground, as a model photographed close up
 //! does (DG-61). The engine's own depth of field blurs by distance, which blurs the sprites, so
-//! this goes by height in the picture and leaves every body in the soft part sharp.
+//! this goes by height in the picture and leaves every body in the soft part sharp. The same pass
+//! draws the mood of the place ([`crate::mood`]).
 
 use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
 use bevy::core_pipeline::fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin};
@@ -15,7 +16,7 @@ use bevy::shader::ShaderRef;
 
 use crate::boss_scene::BossPass;
 use crate::world_render::DungeonSceneRes;
-use crate::{hd2d, Screen};
+use crate::{hd2d, mood, Screen};
 
 const BODIES: usize = 24;
 /// Share of the picture's height the blur reaches at its very edges.
@@ -46,6 +47,8 @@ impl Band {
 pub(crate) struct SoftFocus {
     frame: Vec4,
     band: Vec4,
+    dark: Vec4,
+    light: Vec4,
     bodies: [Vec4; BODIES],
 }
 
@@ -62,6 +65,8 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_plugins(FullscreenMaterialPlugin::<SoftFocus>::default())
         .add_systems(Update, warm.run_if(in_state(Screen::Join)))
         .add_systems(OnExit(Screen::Join), clear)
+        .init_resource::<mood::Now>()
+        .add_systems(Update, mood::feel_the_place.run_if(not(in_state(Screen::Join))))
         .add_systems(PostUpdate, drive.after(TransformSystems::Propagate).run_if(not(in_state(Screen::Join))));
 }
 
@@ -84,6 +89,7 @@ fn drive(
     screen: Res<State<Screen>>,
     scene: Res<DungeonSceneRes>,
     feel: Res<crate::feel::BattleFeel>,
+    mood: Res<mood::Now>,
     mut cam: Query<(Entity, &Camera, &GlobalTransform, Option<&mut SoftFocus>), With<Camera3d>>,
     sprites: Query<(&GlobalTransform, &InheritedVisibility), (With<hd2d::Billboard>, Without<crate::light_beams::Rays>, Without<crate::delve_walls::Flame>)>,
 ) {
@@ -94,7 +100,7 @@ fn drive(
         _ => Band { top: 0.0, top_fade: 1.0, bottom: 1.0, bottom_fade: 1.0 },
     };
     let size = camera.logical_viewport_size().filter(|_| {
-        scene.active && scene.delve && feel.soft_focus > 0.0 && matches!(screen.get(), Screen::Overworld | Screen::Battle)
+        scene.active && scene.delve && (feel.soft_focus > 0.0 || mood.amount > 0.0) && matches!(screen.get(), Screen::Overworld | Screen::Battle)
     });
     let Some(size) = size else {
         if worn.is_some() {
@@ -104,6 +110,8 @@ fn drive(
     };
     let mut focus = SoftFocus {
         band: Vec4::new(band.top, band.top_fade, band.bottom, band.bottom_fade),
+        dark: mood.mood.dark.extend(mood.mood.color),
+        light: mood.mood.light.extend(mood.amount),
         ..default()
     };
     let mut n = 0;
@@ -121,7 +129,7 @@ fn drive(
             n += 1;
         }
     }
-    focus.frame = Vec4::new(size.x / size.y, RADIUS * feel.soft_focus.min(3.0), n as f32, 0.0);
+    focus.frame = Vec4::new(size.x / size.y, RADIUS * feel.soft_focus.clamp(0.0, 3.0), n as f32, 0.0);
     match worn {
         Some(mut worn) => {
             worn.set_if_neq(focus);
