@@ -34,7 +34,7 @@ changed. Solving its move knocks the power out of it. Only the Briar Lord breaks
 
 | What to do about them | Bosses |
 |---|---|
-| Kill them, soon | Gloamhound, Ashen Leviathan |
+| Kill them, soon | Gloamhound |
 | Keep them quiet; they cannot be killed | Choirmother |
 | Choose: leave them helping it, or wake them and fight them | Hollow Bishop |
 | Kill few, because each one dead makes it worse | Mire Drowned |
@@ -213,16 +213,22 @@ sends it down. Each step of it is a step of power.
 
 ## Floor 10
 
-### The Ashen Leviathan
+### The Ashen Leviathan (DG-198)
 
-A stag made of embers, bigger than the room. **Builds:** *its herd*. Fawns of ash come out of the falling
-cinders and gather to it. Each one standing is a step of power.
+**Rebuilt as a fiery worm** (Don, 2026-12-30). It is a stag of embers today, so this is new art as well as
+a new fight. It is longer than the room: what stands in front of the party is the end that bites. Black
+crust over a body of fire, and every ring of it glows brighter toward the mouth.
+
+**Builds:** *heat*. Each ring that glows is a step of power, and they light from the tail up. Opening one
+lets the heat out of it.
 
 | | |
 |---|---|
-| **1. Its scales close** | As now: strike the bare one. **Each scale opened stays open for the whole fight.** |
-| **2. The herd comes in** | *"They were always part of it."* Fawns run to it, and it draws breath. It breathes in every one still standing, and the fire is that much bigger. Kill as many as can be killed, then guard. A fawn killed as it is breathed in chokes it. |
-| **3. Antlers** | *"It lowers its head."* It charges over and over, at a hero it looks at first, and the ground burns behind it. It can only be hurt where the scales are open: a party that opened many has many places to strike, and one that opened few has to wait for it to turn. |
+| **1. Its rings close** | As now, with rings for scales: strike the bare one. **Each ring opened stays cracked for the whole fight.** |
+| **2. It goes under** | *"The floor is hot."* It dives, and nothing can reach it. The floor swells and glows under one hero, then under another, quicker each time; whoever it stops under guards, or is thrown. It comes up where it stopped, and lies there for as long as it takes to turn round. |
+| **3. It draws breath** | *"The whole room leans toward it."* It rears up and breathes in, and the glow climbs ring by ring to its mouth. A blow at a cracked ring lets some out. When it reaches the mouth, everybody guards. A party that cracked many rings can empty it before it gets there. |
+
+What it calls today, the ring to find and the breath to guard against, both stay in it.
 
 ## The Still Point
 
@@ -320,7 +326,7 @@ Most of it is pieces the game has.
 | A boss that changes its look and what hurts it | The All-Father's shapes | The Briar Lord's recolored frames, showing through before he turns |
 | Two versions of one boss | | The garden's Briar Lord and Gloamhound, unchanged |
 | Two heroes tied together | | Ironmaw, the Colossus |
-| Something carried to the next stage | Greed, bloom and what he has seen | Rustfang's plates, the Leviathan's scales, the graves |
+| Something carried to the next stage | Greed, bloom and what he has seen | Rustfang's plates, the Leviathan's rings, the graves |
 | Out of reach | The Rift Knight's dive | The Sepulcher, the Mire Drowned |
 | Coming back once | The Undone | Termina, Nestiph, Ometus |
 | Healing that is the wrong thing to do | | Nestiph's seed |
