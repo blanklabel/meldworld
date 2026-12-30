@@ -28,7 +28,7 @@ what the boss has been building.
 **A boss is always building something.** Between moves it makes itself stronger, usually out of
 minions, and the party decides what to do about it. What it has built is its **power**: 0 to 5, seen
 on its body and never written down. Each step makes its abilities hit harder. Its plain attack is not
-changed. Solving its move knocks the power out of it.
+changed. Solving its move knocks the power out of it. Only the Briar Lord breaks this rule.
 
 **Killing the minions is not always the answer**, or every boss would be the same fight:
 
@@ -42,6 +42,7 @@ changed. Solving its move knocks the power out of it.
 | They are your own mistakes | Pyrewarden |
 | Break the one whose job you fear most | Termina |
 | Do not be tempted | Slake |
+| There are none: he feeds on his own death | The Briar Lord |
 
 **What you did earlier counts later.** Each last stage is easier or harder by how the party did
 before it.
@@ -64,20 +65,40 @@ before it.
 8. **How long:** 1:15 to 2:00 on floors 2 and 4, 2 to 3 minutes on 6 and 8, 3 to 4 on floor 10 and
    for the three before Ometus, about 5 for him. Shorter by solving it, never by less health alone.
 
-## The Sunken Garden
+## The Sunken Garden does not change
 
-New players, sometimes alone. Two stages each here, and all three when the Gloamhound is met in
-The Underfold.
+Both of its bosses stay exactly as they are (owner's rule for the Briar Lord, 2026-12-30). He is a new
+player's first boss and has one move there. The Gloamhound there is the garden's test for a healer and
+has none. The fights below are for The Underfold. A fight says which it is, and never goes by the
+boss's name alone.
 
-### The Briar Lord
+## The Briar Lord, met again
 
-A laughing gentleman in a red coat who points at people. **Builds:** *roses*. One grows at the feet of
-each hero he has hurt, up to one each. Each is a step of power.
+**Floor 4 or 6 of The Underfold**, where he does not stand today. He looks and sounds just as he did in
+the garden, and points just as he did. Then he changes.
+
+**He gets stronger as he dies.** He builds nothing and has no minions: his power is the health he has
+lost, one step for each fifth of it. It cannot be knocked out of him. Solving his move still leaves
+him open, but every blow landed makes him worse, so a party mends itself before it pushes him on.
+
+![His three looks, recolored from the art he has](images/briarlord-looks.png)
 
 | | |
 |---|---|
-| **1. He points** | As now: the hero he points at guards. A guard also withers that hero's rose. |
-| **2. He cannot make up his mind** | *"Or you, {hero}?"* His finger moves to somebody else half way through, once. Whoever it rests on when it closes is the one who needed to guard. Alone, it leaves the hero and comes back, so the guard has to be the later one. |
+| **1. The gentleman** | *"The briarlord points at {hero}."* As in the garden: that hero guards. The second time, his finger moves to somebody else half way through, and whoever it rests on when it closes is the one who needed to guard. |
+| **2. Iron** | *"Did you think that was skin?"* His hands turn to metal first, then all of him. Blades and arrows ring off; hammers and lightning bite. Now he uses **both hands: one points at a hero, the other beckons one.** Whoever is pointed at guards. Whoever is beckoned has to come and strike him, and takes it badly if they hide. Each one who gets it wrong has an iron rose grow at their feet. |
+| **3. Bone** | *"There was never anybody in here."* The metal goes black and falls away from the bones. The hammers still bite and so does fire. He points at everybody, one after another, twice at anyone with a rose. Each guard throws the thorn back into him, and each one thrown back brings the next one sooner. |
+| **Dying** | A boss struck down fights on until he has faded, and he is never stronger than now. The harder the blow that fells him, the shorter this is, so the party saves its biggest for it. |
+
+- **The change is something you watch.** It runs over him in the three seconds between stages. Before that
+  it is already showing: metal at the fingertips as the first stage ends, black in the cracks as the
+  second does. So his body says how close he is to turning.
+- **Alone**, both hands are for the same hero, one after the other: guard, then strike.
+- **How it is made:** the two new looks are his own frames with the colors changed, all 136 of them, by a
+  script like `make_creature_coats.py`. No new drawing. Trap to avoid: his death, glow and picture in
+  the bestiary go by his name, and must follow the look he died in.
+
+## Floor 2
 
 ### The Gloamhound
 
@@ -86,11 +107,9 @@ darker for each one standing. Each is a step of power. Putting one down brings l
 
 | | |
 |---|---|
-| **1. It answers itself** | *"Something answers its howl."* As now, but from the start of the fight: put both Shades down. |
+| **1. It answers itself** | *"Something answers its howl."* As now, but from the start of the fight and not only after half health: put both Shades down. |
 | **2. Which one?** | *"Three pairs of eyes."* It changes places with its Shades, and all look alike but for the eyes: only the real one's are red, and they blink. A blow on the wrong one is a blow at nothing, and it bites back. |
 | **3. Last light** | *"The last light goes out."* Nothing can be seen but one hero, lit from behind: the one it is coming for. It bites into a guard and hangs there, seen and open to everybody. Each Shade still up is another bite. |
-
-## Floors 2 and 4
 
 ### Rustfang
 
@@ -102,6 +121,8 @@ a little. With none it is quick and soft.
 | **1. Shut** | As now: guard, then strike, until every plate is up at once. |
 | **2. In pieces** | *"Its plates are all over the floor."* They have come off. Every turn it reaches for one. A blow while it reaches knocks the plate away; anybody who strikes at another time only makes it angrier, so blows have to be held for the reach. |
 | **3. What it got back** | It shuts again, wearing only the plates it picked up. That is how many have to be lifted. A party that let it have none finds nothing to lift. |
+
+## Floor 4
 
 ### The Choirmother
 
@@ -284,6 +305,8 @@ Most of it is pieces the game has.
 | Power | | Steps on the boss, what adds and takes them, and how each boss wears them |
 | Minions that help it | Bodies a move calls, the Sower's pods, Triplets, the Winder | Ones that stay between moves |
 | A move that passes from hero to hero | Termina's signals | The Pyrewarden's fire, the Briar Lord's finger |
+| A boss that changes its look and what hurts it | The All-Father's shapes | The Briar Lord's recolored frames, showing through before he turns |
+| Two versions of one boss | | The garden's Briar Lord and Gloamhound, unchanged |
 | Two heroes tied together | | Ironmaw, the Colossus |
 | Something carried to the next stage | Greed, bloom and what he has seen | Rustfang's plates, the Leviathan's scales, the graves |
 | Out of reach | The Rift Knight's dive | The Sepulcher, the Mire Drowned |
@@ -297,7 +320,7 @@ test that auto-battle cannot solve it.
 1. Stages and power, with **Rustfang, the Pyrewarden and the Choirmother**. Everyone who goes down meets
    two of those, and between them they try a boss with no minions, one whose minions are your
    mistakes, and one whose minions make its spells stronger. Play these before going on.
-2. The Gloamhound and the Briar Lord.
+2. The Briar Lord and the Gloamhound.
 3. Floors 6 and 8.
 4. The Ashen Leviathan.
 5. The Still Point, one at a time.
@@ -306,6 +329,7 @@ test that auto-battle cannot solve it.
 
 - **Too much at once on a phone or for one person ordering four heroes.** A move and the thing it is
   building never ask for an answer in the same three seconds. Play step 1 on a phone.
+- **The garden.** A test plays both its bosses before and after, move for move.
 - **Too hard to read.** Power has to be seen on the body. If playtesters cannot say why the boss got
   stronger, the picture is wrong and a caption is not the fix.
 - **Harder overall.** Each boss is measured again, for a party that learns, one that knows and one that
@@ -317,4 +341,5 @@ test that auto-battle cannot solve it.
 2. Ometus getting up once: good, or one trick too many at the end of the game?
 3. Slake's dishes are a real temptation: a hurt party may be right to take one. Keep that, or should
    they always be a mistake?
-4. The Mire Drowned's third stage, under water, is the largest thing here to draw. Worth it?
+4. The Briar Lord on floor 4 or 6: right place, or should he turn up deeper?
+5. The Mire Drowned's third stage, under water, is the largest thing here to draw. Worth it?
