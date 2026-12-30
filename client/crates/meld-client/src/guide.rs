@@ -125,6 +125,18 @@ fn about_the_windup(battle: &BattleData, hero: &str, tell: Tell) -> Option<Strin
                      hitting it won't stop that. Defend [D], and {then}"
                 )
             }
+            Tell::Plates if boss => format!(
+                "Look out! See the stone plates round the {name}'s feet? Each one stops a whole hit and breaks, and \
+                 takes some of the sting out of its blow. You can't stop a boss's blow, so break what you can!"
+            ),
+            Tell::Eye if boss => format!(
+                "Look out! See the eye opening in front of the {name}? A critical hit shuts it, and then its blow \
+                 lands weak. The wider it opens, the likelier your hits are to be critical."
+            ),
+            Tell::Swell if boss => format!(
+                "Careful! The {name} is swelling up. Don't touch it: it bursts on whoever hits it. Left alone, it \
+                 still goes off, but weakly."
+            ),
             Tell::Plates => format!(
                 "Look out! See the stone plates round the {name}'s feet? Each one stops a whole hit, big or small, and breaks. And \
                  its blow gets weaker with each. Break them all in time and there is no blow. Everybody hit it!"

@@ -295,7 +295,7 @@ pub(crate) fn fading_held() -> Option<f32> {
 }
 
 /// `MELD_WINDUP=<seconds>` or `<kind>:<seconds>` (`jaws`, `guarded`, `all`, `plates`, `eye`,
-/// `swell`): in the battle mockup, one creature is winding up and the other is about to act, so
+/// `swell`, or `open` for a boss lying open): in the battle mockup, one creature is winding up and the other is about to act, so
 /// `MELD_AIM=attack|skill` shows what a blow would do to each. The wind-up is held this many
 /// seconds from landing.
 pub(crate) fn windup_flag() -> Option<(String, f32)> {

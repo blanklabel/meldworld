@@ -240,6 +240,7 @@ pub(crate) fn mock_battle_setup(
             "plates" => ("winding:50", "tell:plates:2:4"),
             "eye" => ("winding:0", "tell:eye"),
             "swell" => ("winding:0", "tell:swell"),
+            "open" => ("level:4", meld_proto::trials::OPEN_TOKEN),
             _ => ("winding:0", "tell:jaws"),
         };
         for (id, gauge, tokens) in [("grendel", 0.0, vec![broken, tell]), ("wight", 0.86, vec!["level:4"])] {
@@ -254,6 +255,9 @@ pub(crate) fn mock_battle_setup(
             left,
             total: 3.0,
         }];
+        if kind == "open" {
+            battle.windups.clear();
+        }
         if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == "h2" && kind == "guarded") {
             c.statuses.push("braced".into());
         }

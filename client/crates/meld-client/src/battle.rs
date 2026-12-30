@@ -3878,6 +3878,10 @@ pub(crate) fn condition_tint(statuses: &[String]) -> Option<(Color, &'static str
     let num = |p: &str| {
         statuses.iter().find_map(|s| s.strip_prefix(p).and_then(|n| n.parse::<i32>().ok()))
     };
+    // A boss lying open is the thing to act on, whatever else it wears.
+    if has(meld_proto::trials::OPEN_TOKEN) {
+        return Some((Color::srgb(1.0, 0.86, 0.35), "open")); // bright gold
+    }
     // Afflictions first: what is being done to you outranks what is helping you. A wasting
     // leads them all, because only a teammate can answer it.
     if has("wasting") {
@@ -4084,6 +4088,8 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
     // — the whole value of the Explorer's opener is the party knowing where to swing.
     if has("marked") {
         v.push(("ail_blazed", "Blazed"));
+    } else if has(meld_proto::trials::OPEN_TOKEN) {
+        v.push(("ail_blazed", "Lies open"));
     }
     if has(meld_proto::statuses::HUNTED) {
         v.push(("ail_hunted", "Marked"));

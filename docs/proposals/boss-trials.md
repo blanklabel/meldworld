@@ -29,9 +29,11 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
   boss is never armed. An unarmed fight draws no extra dice.
 - **Opens on the boss's own turn**, in place of an ability and ahead of a pending rebuke, never
   during a cast. It is not in the ability pool, so nothing about the rebuke changes.
-- **The boss goes on attacking through its own move** (DG-116, owner's rule). In a **`Channel`** row it strikes plain blows on its turns and does nothing else until the trial closes; in an **`Acts`** row it fights on with its whole kit. Only a boss that has been cracked open stands still.
-- **Answered:** the boss's gauge empties and it is `staggered` until it next acts. This does not
-  go through `deny_gauge`, so no rebuke is armed. A cast already in the air lands first.
+- **The boss goes on attacking through its own move** (DG-116, owner's rule). In a **`Channel`** row it strikes plain blows on its turns and does nothing else until the trial closes; in an **`Acts`** row it fights on with its whole kit. Only a boss that is lying open stands still. Its wind-ups never ask the opposite of the open move (`DG-195`, [combat-atb.md](../behaviors/combat-atb.md)).
+- **Answered:** the boss lies open (`DG-195`). Its gauge empties and stands still for `open_ticks`, and it takes
+  `open_damage_mult` of every blow. A colossus cracked early stays open to the end of its window, if that is longer.
+  The wait for the next move starts when the opening ends. This does not go through `deny_gauge`, so no rebuke is
+  armed. A cast already in the air lands first.
 - **Missed:** paid once, when the window ends. Every cost to a hero is a share of its max HP. A
   Barrier soaks it; armour and rank do not.
 - **Void, and nothing is paid:** the boss dies or reaches Extremis, the named hero falls or their
@@ -183,6 +185,7 @@ No new messages. Tokens ride `statuses`:
 | `trial_grudge:<n>` | boss | Misses not yet answered for |
 | `trial_rage:<n>` | boss | Steps past `rage_after_ticks` |
 | `trial_mark` | hero | The hero it names, took or holds |
+| `trial_lies_open` | boss | Its move was answered and it lies open |
 | `trial_guard` | hero | Stands in a guard that `plates`, `brace` or `breath` reads |
 | `trial_bare` | body | The scale with its hide showing |
 | `trial_hold` | boss | The breath is in, and held |

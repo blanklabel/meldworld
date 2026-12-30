@@ -459,7 +459,7 @@ pub(crate) enum Ward {
 /// Which ring a combatant wears. **Staggered outranks held**: being wide open is the worse
 /// news and the one a player has to act on, and a fighter can be both at once.
 pub(crate) fn ward_of(c: &CombatantView) -> Ward {
-    if c.statuses.iter().any(|s| s == "staggered") {
+    if c.statuses.iter().any(|s| s == "staggered" || s == meld_proto::trials::OPEN_TOKEN) {
         Ward::Staggered
     } else if c.statuses.iter().any(|s| s == "pinned") {
         Ward::Held
