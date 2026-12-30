@@ -358,6 +358,11 @@ fn main() {
 
     let base = server_base();
     let mut app = App::new();
+    // On iOS each frame is asked for by the one before it, and one lost request stopped the game
+    // for good. This also wakes it on a timer.
+    if cfg!(target_os = "ios") {
+        app.insert_resource(bevy::winit::WinitSettings::mobile());
+    }
     // ⚠️ **INSERTED ABOVE THE `#[cfg]`, NOT BELOW IT.** An attribute binds to the NEXT item, so
     // a block dropped between `#[cfg(feature = "embedded-assets")]` and the statement it guards
     // steals the gate and leaves the asset plugin unconditional — which only fails when the
