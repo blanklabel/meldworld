@@ -205,7 +205,7 @@ pub(crate) fn join_ui(
                 });
                 p.spawn((Button, JoinPlayBtn, glass::chip(true)))
                     .with_child(glass::text("Play  [Enter]", 18.0, glass::TITLE));
-                p.spawn(glass::text("[Tab] next field. A new name makes a new account. 8+ characters for the password.", 14.0, glass::DIM));
+                p.spawn(glass::text("A new name makes a new account. 8+ characters for the password.", 14.0, glass::DIM));
 
                 // The season's Vanguard Board. The party used to be built here, but this
                 // screen runs BEFORE login: it cannot know which classes the account owns,

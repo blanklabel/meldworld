@@ -331,6 +331,16 @@ fn read_android_env() {
     }
 }
 
+/// Everything drawn as particles. The iOS simulator's graphics have no indirect drawing, which
+/// they need, and the game would quit; every iPhone that runs iOS 17 has it.
+fn particles(app: &mut App) {
+    if cfg!(all(target_os = "ios", target_env = "sim")) {
+        app.init_asset::<bevy_hanabi::EffectAsset>();
+    } else {
+        app.add_plugins(bevy_hanabi::HanabiPlugin);
+    }
+}
+
 #[bevy_main]
 fn main() {
     #[cfg(target_os = "android")]
@@ -464,7 +474,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<threats::ThreatMat>::default())
         .add_plugins(MaterialPlugin::<ring_digits::RingDigitDecal>::default())
         .add_plugins(MaterialPlugin::<battle_radial::CommandWheel>::default())
-        .add_plugins(bevy_hanabi::HanabiPlugin)
+        .add_plugins(particles)
         .add_plugins(MaterialPlugin::<battle_fx::AbilityFx>::default())
         .add_plugins(MaterialPlugin::<battle_fx::ScreenWash>::default())
         .add_plugins(MaterialPlugin::<portal_fx::RiftMat>::default())
