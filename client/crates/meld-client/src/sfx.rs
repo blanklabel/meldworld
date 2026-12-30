@@ -105,6 +105,8 @@ cues! {
     Anvil = "anvil",
     AnvilMiss = "anvil_miss",
     Brew = "brew",
+    Lullaby = "lullaby",
+    Snore = "snore",
     StepStone = "step_stone",
     StepGrass = "step_grass",
     StepSand = "step_sand",
@@ -245,6 +247,8 @@ impl Cue {
             Anvil => fx(0.61, Blow, 0.04),
             AnvilMiss => fx(1.45, Blow, 0.04),
             Brew => fx(0.74, Detail, 0.03),
+            Lullaby => fx(0.90, Moment, 0.0),
+            Snore => fx(0.85, Call, 0.06),
             StepStone => fx(0.38, Step, 0.06),
             StepGrass => fx(0.28, Step, 0.06),
             StepSand => fx(0.31, Step, 0.06),
@@ -641,7 +645,7 @@ mod tests {
     /// A cue nothing asks for is a file nobody hears. The bosses' are asked for by `boss_words`.
     #[test]
     fn every_cue_is_asked_for_somewhere() {
-        let asked = [include_str!("sound.rs"), include_str!("music.rs")]
+        let asked = [include_str!("sound.rs"), include_str!("music.rs"), include_str!("inn.rs")]
             .map(|src| &src[..src.find("mod tests").expect("tests")])
             .concat();
         for cue in Cue::ALL.iter().filter(|c| !c.of_a_boss()) {

@@ -2072,8 +2072,8 @@ impl Account {
         dress().await;
         for g in self.db.get_gear(self.uid).await.expect("gear") {
             if g.equipped_hero_slot.is_some() && g.max_durability * 2 < g.base_max_durability {
-                let points = balance.forge.repair_points(1);
-                self.db.repair_gear(self.uid, g.gear_id, points, balance.forge.repair_chit_cost_per_point).await.expect("repair");
+                let points = g.base_max_durability - g.max_durability;
+                self.db.repair_gear(self.uid, g.gear_id, points, balance.forge.hand_repair_chits_per_point).await.expect("repair");
             }
         }
         for slot in ["main_hand", "chest", "head", "legs", "accessory", "off_hand"] {
@@ -2388,7 +2388,7 @@ fn every_stance_is_good_at_its_own_thing_and_none_beats_paying_attention() {
         let mut all = Vec::new();
         for (party, (drop, level)) in parties.iter().zip([("d3", 20), ("d6", 48)]) {
             let party = party.map(String::from).to_vec();
-            all.extend(played(&Cell { party, player: player.clone(), runs: 10, fights: Some(8), salves: 6, ..party_at(drop, level) }));
+            all.extend(played(&Cell { party, player: player.clone(), runs: 30, fights: Some(8), salves: 6, ..party_at(drop, level) }));
         }
         let fights: Vec<_> = all.iter().flat_map(|r| r.fights.iter()).collect();
         let each = |f: fn(&(f64, f64, u32)) -> f64| fights.iter().map(|x| f(x)).sum::<f64>() / fights.len() as f64;
@@ -2405,7 +2405,7 @@ fn every_stance_is_good_at_its_own_thing_and_none_beats_paying_attention() {
     });
     println!("{ways:.2?}\nswings {swings:.2?}\nperson {person:.2?}");
     let [all_out, steady, careful, save] = ways;
-    assert!(ways.iter().all(|w| w.0 > swings.0 && w.0 <= person.0 + 8));
+    assert!(ways.iter().all(|w| w.0 > swings.0 && w.0 * 20 <= person.0 * 21));
     assert!(careful.1 > all_out.1, "Careful keeps the party healthier");
     assert!(all_out.2 < careful.2, "All out is over sooner");
     assert!(save.3 < steady.3 && save.3 < careful.3, "Save strength keeps the bottles");

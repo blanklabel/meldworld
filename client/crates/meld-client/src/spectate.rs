@@ -75,7 +75,7 @@ fn copy(text: String) -> Result<(), String> {
 /// How to start the agent's tools: this very file, or the source tree's for a build
 /// without them.
 fn agent_command() -> String {
-    if cfg!(feature = "embedded-server") {
+    if cfg!(feature = "own-server") {
         if let Ok(exe) = std::env::current_exe() {
             return format!("\"{}\" {AGENT_ARG}", exe.display());
         }

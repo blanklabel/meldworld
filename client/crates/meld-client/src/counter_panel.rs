@@ -94,9 +94,9 @@ pub(crate) fn draw(
     });
 }
 
-fn keeper_side(side: &mut ChildSpawnerCommands, view: &CounterView, wa: Option<&WorldAssets>) {
-    // The tabs scroll and Leave does not, so no list can push it off a small window.
-    side.spawn(Node {
+/// The part of a column that gives way when there is more of it than room.
+fn scrolling() -> Node {
+    Node {
         flex_direction: FlexDirection::Column,
         row_gap: Val::Px(8.0),
         flex_grow: 1.0,
@@ -104,7 +104,12 @@ fn keeper_side(side: &mut ChildSpawnerCommands, view: &CounterView, wa: Option<&
         min_height: Val::Px(0.0),
         overflow: Overflow::scroll_y(),
         ..default()
-    })
+    }
+}
+
+fn keeper_side(side: &mut ChildSpawnerCommands, view: &CounterView, wa: Option<&WorldAssets>) {
+    // The tabs scroll and Leave does not, so no list can push it off a small window.
+    side.spawn(scrolling())
     .with_children(|side| {
         let face = match view.nav.len() {
             0..=6 => Some(120.0),
@@ -181,6 +186,17 @@ pub(crate) fn heading(shelf: &mut ChildSpawnerCommands, name: &str, face: Option
         });
 }
 
+/// What a row is of, with a small picture of the hero whose it is in the corner.
+fn picture(b: &mut ChildSpawnerCommands, r: &CounterRow, side: f32, wa: Option<&WorldAssets>) {
+    let Some(art) = &r.art else { return };
+    let Some(whose) = &r.whose else { return art.draw(b, wa, side) };
+    b.spawn(Node { width: Val::Px(side), height: Val::Px(side), flex_shrink: 0.0, ..default() }).with_children(|p| {
+        art.draw(p, wa, side);
+        let at = Node { position_type: PositionType::Absolute, right: Val::Px(-side * 0.22), bottom: Val::Px(-side * 0.12), ..default() };
+        p.spawn(at).with_children(|c| Art::Class(whose.clone()).draw(c, wa, (side * 0.75).max(32.0)));
+    });
+}
+
 fn goods(line: &mut ChildSpawnerCommands, i: usize, r: &CounterRow, on: bool, wa: Option<&WorldAssets>) {
     let mut thing = match r.shape {
         Shape::Row => line.spawn(glass::row_chip(on)),
@@ -198,9 +214,7 @@ fn goods(line: &mut ChildSpawnerCommands, i: usize, r: &CounterRow, on: bool, wa
     };
     thing.with_children(|b| match r.shape {
         Shape::Row => {
-            if let Some(art) = &r.art {
-                art.draw(b, wa, 34.0);
-            }
+            picture(b, r, 34.0, wa);
             for face in &r.faces {
                 face.draw(b, wa, 36.0);
             }
@@ -220,14 +234,20 @@ fn goods(line: &mut ChildSpawnerCommands, i: usize, r: &CounterRow, on: bool, wa
         }
         Shape::Tile => {
             corner(b, &r.key, true);
-            corner(b, &if r.count > 1 { format!("\u{d7}{}", r.count) } else { String::new() }, false);
-            if let Some(art) = &r.art {
-                art.draw(b, wa, 48.0);
-            }
+            let word = match r.have {
+                Some(n) if n > 0 => format!("have {n}"),
+                _ if r.count > 1 => format!("\u{d7}{}", r.count),
+                _ => String::new(),
+            };
+            corner(b, &word, false);
+            // Under the two corners, where words may be.
+            b.spawn(Node { margin: UiRect::top(Val::Px(8.0)), ..default() }).with_children(|b| picture(b, r, 48.0, wa));
             b.spawn((
                 glass::text(r.name.clone(), 14.0, r.ink.unwrap_or(ink)),
                 TextLayout::justify(Justify::Center),
-                Node { min_height: Val::Px(36.0), ..default() },
+                // As wide as the tile, so the height it is given is the height it wraps to and a
+                // long name never runs under the price.
+                Node { width: Val::Percent(100.0), min_height: Val::Px(36.0), flex_shrink: 0.0, ..default() },
             ));
             b.spawn(glass::tag()).with_children(|t| match (r.unit_price, r.lock) {
                 (_, Some(level)) => {
@@ -326,34 +346,36 @@ fn in_hand(hand: &mut ChildSpawnerCommands, r: &CounterRow, qty: i32, wa: Option
         flex_shrink: 0.0,
         ..default()
     };
-    if let Some(art) = &r.art {
-        hand.spawn(centre()).with_children(|p| {
-            p.spawn(glass::niche(128.0, true)).with_children(|n| {
-                art.draw(n, wa, if matches!(art, Art::Item(_)) { 96.0 } else { 112.0 });
+    // This part scrolls, so nothing written about a thing can end up under the button.
+    hand.spawn(scrolling()).with_children(|hand| {
+        if let Some(art) = &r.art {
+            hand.spawn(centre()).with_children(|p| {
+                p.spawn(glass::niche(128.0, true)).with_children(|n| {
+                    picture(n, r, if matches!(art, Art::Item(_)) { 96.0 } else { 112.0 }, wa);
+                });
             });
-        });
-    } else if !r.faces.is_empty() {
-        hand.spawn(centre()).with_children(|p| {
-            for face in &r.faces {
-                face.draw(p, wa, 72.0);
-            }
-        });
-    }
-    hand.spawn((glass::text(r.name.clone(), 20.0, glass::TITLE), TextLayout::justify(Justify::Center)));
-    if !r.sub.is_empty() {
-        hand.spawn((glass::text(r.sub.clone(), 14.0, glass::GOOD), TextLayout::justify(Justify::Center)));
-    }
-    slip(hand, &r.describe);
-    for (kind, have, need) in &r.needs {
-        hand.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), flex_shrink: 0.0, ..default() }).with_children(|n| {
-            n.spawn(glass::niche(40.0, false)).with_children(|s| spawn_icon(s, wa, kind, 28.0));
-            n.spawn(glass::text(crate::icons::display_name(kind), 14.0, glass::TEXT));
-            n.spawn(Node { flex_grow: 1.0, ..default() });
-            n.spawn(glass::text(format!("{have}/{need}"), 18.0, if have >= need { glass::GOOD } else { glass::WARN }));
-        });
-    }
-    pays(hand, &r.pays, glass::TITLE, wa);
-    hand.spawn(Node { flex_grow: 1.0, ..default() });
+        } else if !r.faces.is_empty() {
+            hand.spawn(centre()).with_children(|p| {
+                for face in &r.faces {
+                    face.draw(p, wa, 72.0);
+                }
+            });
+        }
+        hand.spawn((glass::text(r.name.clone(), 20.0, glass::TITLE), TextLayout::justify(Justify::Center)));
+        if !r.sub.is_empty() {
+            hand.spawn((glass::text(r.sub.clone(), 14.0, glass::GOOD), TextLayout::justify(Justify::Center)));
+        }
+        slip(hand, &r.describe);
+        for (kind, have, need) in &r.needs {
+            hand.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), flex_shrink: 0.0, ..default() }).with_children(|n| {
+                n.spawn(glass::niche(40.0, false)).with_children(|s| spawn_icon(s, wa, kind, 28.0));
+                n.spawn(glass::text(crate::icons::display_name(kind), 14.0, glass::TEXT));
+                n.spawn(Node { flex_grow: 1.0, ..default() });
+                n.spawn(glass::text(format!("{have}/{need}"), 18.0, if have >= need { glass::GOOD } else { glass::WARN }));
+            });
+        }
+        pays(hand, &r.pays, glass::TITLE, wa);
+    });
     if !r.blocked.is_empty() {
         let whole = r.wear.is_some_and(|(left, of)| left >= of);
         let ink = if whole { glass::GOOD } else { glass::WARN };

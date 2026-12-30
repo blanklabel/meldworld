@@ -70,6 +70,7 @@ pub struct Balance {
     pub windups: Windups,
     pub floor_score: FloorScore,
     pub cradle: Cradle,
+    pub multiplying: Multiplying,
     pub banquet: Banquet,
     pub echoes: Echoes,
 }
@@ -196,6 +197,19 @@ pub struct Railway {
     pub boiler_burst: f64,
     pub boiler_burst_kin: f64,
     pub cogwright_wound: f64,
+}
+
+/// `[multiplying]`: slimes that come apart and fungus that grows more of itself (DG-169).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Multiplying {
+    pub split_at: f64,
+    pub splits: u8,
+    pub split_atk: f64,
+    pub bud_every_turns: u32,
+    pub buds: u8,
+    pub bud_hp: f64,
+    pub bud_atk: f64,
+    pub crowd: usize,
 }
 
 /// Nestiph's floor, and what fights on it.
@@ -565,7 +579,7 @@ pub struct Battle {
     pub psyker_focus_cap: usize,
     pub psyker_gravity_tick_mult: f64,
     pub psyker_spike_tick_mult: f64,
-    pub psyker_aegis_tick_fraction: f64,
+    pub psyker_aegis_plates: i32,
     pub psyker_anchor_gauge_drain: f64,
     pub psyker_wave_tick_mult: f64,
     pub psyker_thermal_tick_mult: f64,
@@ -594,8 +608,8 @@ pub struct Battle {
     pub psyker_expansion_mult: f64,
     /// Ticks an aspect's mark outlives the Psyker turn that applied it.
     pub psyker_aspect_ticks: u64,
-    /// Shield: Barrier granted per ally per turn, as a share of that ally's max HP.
-    pub psyker_shield_party_fraction: f64,
+    /// Shield: plates a Psyker turn, on whichever ally has the fewest.
+    pub psyker_shield_plates: i32,
     /// Acceleration: gauge filled on the chosen ally each Psyker turn.
     pub psyker_accel_gauge: f64,
     /// Blackout: ticks the blinding lasts.
@@ -606,7 +620,7 @@ pub struct Battle {
     pub resonant_second_life_revive_fraction: f64,
     pub resonant_second_life_heal_fraction: f64,
     pub resonant_second_life_self_cost: f64,
-    pub barrier_decay_fraction: f64,
+    pub plate_lasts_turns: u8,
     /// How often Regen gives its HP back, whoever's turn it is.
     pub regen_every_ms: u64,
     /// How often it sheds `regen_decay_fraction` of itself.
@@ -617,7 +631,9 @@ pub struct Battle {
     pub resonant_transfuse_heal_fraction: f64,
     pub resonant_transfuse_cost_fraction: f64,
     pub resonant_boon_regen_fraction: f64,
-    pub resonant_ward_barrier_fraction: f64,
+    pub resonant_boon_self_cost: f64,
+    pub resonant_ward_self_cost: f64,
+    pub resonant_ward_plates: i32,
     pub shifter_backstab_mult: f64,
     pub shifter_backstab_pierce: f64,
     pub shifter_flicker_evasion: f64,
@@ -646,7 +662,7 @@ pub struct Battle {
     pub hunter_apex_mult: f64,
     pub phoenix_guard_swell_mult: f64,
     pub phoenix_guard_swell_drain: f64,
-    pub phoenix_guard_root_barrier_fraction: f64,
+    pub phoenix_guard_root_plates: i32,
     pub phoenix_guard_shock_mult: f64,
     pub phoenix_guard_toll_mult: f64,
     /// The Order of the Iron Hull (`resolve_iron_hull`). Priced below the Phoenix Guard on
@@ -659,15 +675,15 @@ pub struct Battle {
     pub iron_hull_sea_legs_evasion: f64,
     pub iron_hull_swell_mult: f64,
     pub iron_hull_swell_drain: f64,
-    pub iron_hull_rooting_barrier_fraction: f64,
+    pub iron_hull_rooting_plates: i32,
     pub iron_hull_shock_mult: f64,
-    pub iron_hull_resonance_barrier_fraction: f64,
+    pub iron_hull_resonance_plates: i32,
     /// The acoustic half. Both land as `Ethereal`, so a back rank is no protection — a
     /// melee order with an answer to the rear is the trade for having no armour.
     pub iron_hull_wake_mult: f64,
     pub iron_hull_wake_drain: f64,
     pub iron_hull_toll_mult: f64,
-    pub iron_hull_toll_barrier_fraction: f64,
+    pub iron_hull_toll_plates: i32,
     /// The Wall Defense Force's Rift Drop-Trooper (`resolve_rift_knight`). The highest
     /// single-target numbers in the game, each paid for by a turn the party fights one
     /// hero short — tune `dive_untargetable_ticks` before touching a multiplier.
@@ -678,7 +694,7 @@ pub struct Battle {
     pub rift_knight_payload_mult: f64,
     pub rift_knight_breach_mult: f64,
     pub rift_knight_breach_splash_mult: f64,
-    pub rift_knight_gate_barrier_fraction: f64,
+    pub rift_knight_gate_plates: i32,
     pub rift_knight_cataclysm_mult: f64,
     pub rift_knight_cataclysm_drain: f64,
     pub phoenix_guard_undead_mult: f64,
@@ -688,12 +704,12 @@ pub struct Battle {
     pub staggered_damage_mult: f64,
     pub injured_hp_fraction: f64,
     pub extremis_hp_fraction: f64,
-    pub phoenix_guard_vigil_barrier_fraction: f64,
+    pub phoenix_guard_vigil_plates: i32,
     pub phoenix_guard_eradication_mult: f64,
     pub phoenix_guard_eradication_missing_bonus: f64,
     pub phoenix_guard_hallowed_mult: f64,
     pub phoenix_guard_ascendant_mult: f64,
-    pub phoenix_guard_ascendant_barrier_fraction: f64,
+    pub phoenix_guard_ascendant_plates: i32,
     pub explorer_trailblaze_mult: f64,
     pub explorer_mark_damage_mult: f64,
     pub explorer_mark_ticks: u64,
@@ -707,7 +723,7 @@ pub struct Battle {
     /// `unbeatable_doubles_ms`, so a strong party's last stand still ends.
     pub unbeatable_patience_ms: u64,
     pub unbeatable_doubles_ms: u64,
-    pub explorer_stable_ground_fraction: f64,
+    pub explorer_stable_ground_plates: i32,
     pub explorer_safe_passage_evasion: f64,
     pub explorer_haste_mult: f64,
     pub explorer_haste_ticks: u64,
@@ -724,12 +740,12 @@ pub struct Battle {
     pub resonant_lifewell_self_cost: f64,
     pub resonant_bloodbond_fraction: f64,
     pub resonant_bloodbond_regen_fraction: f64,
-    pub resonant_bloodbond_barrier_fraction: f64,
+    pub resonant_bloodbond_plates: i32,
     pub resonant_bloodbond_self_cost: f64,
     pub resonant_martyr_fraction: f64,
     pub resonant_martyr_self_cost: f64,
     pub resonant_bloom_fraction: f64,
-    pub resonant_bloom_barrier_fraction: f64,
+    pub resonant_bloom_plates: i32,
     pub resonant_bloom_self_cost: f64,
     pub shifter_steal_drain: f64,
     pub shifter_steal_chits_per_tier: i64,
@@ -938,6 +954,12 @@ impl Encounters {
 pub struct Forge {
     pub gear_material_cost: i32,
     pub gear_chit_cost: i64,
+    pub hand_material_cost: i32,
+    pub hand_chit_cost: i64,
+    pub hand_power_worst: f64,
+    pub hand_power_best: f64,
+    pub hand_tiers_epic: i32,
+    pub hand_tiers_legendary: i32,
     pub gear_tier_per_forging_level: f64,
     pub gear_variance: f64,
     pub gear_variance_floor: f64,
@@ -947,7 +969,9 @@ pub struct Forge {
     pub reroll_chit_cost: i64,
     pub reroll_min_forging_level: i32,
     pub repair_chit_cost_per_point: i64,
-    pub repair_points_per_forging_level: i32,
+    pub hand_repair_chits_per_point: i64,
+    pub flawless_mend_worn: f64,
+    pub flawless_mend_stat: i32,
     pub forge_xp_per_craft: i64,
     pub catalyst_material_cost: i32,
     pub catalyst_tier_bonus: i32,
@@ -1009,9 +1033,18 @@ impl Forge {
         (self.reroll_material_cost + self.reroll_material_per_tier * tier.max(0)).max(1)
     }
 
-    /// How many points of max durability one repair restores.
-    pub fn repair_points(&self, forging_level: i32) -> i32 {
-        self.repair_points_per_forging_level * forging_level.max(1)
+    /// How strong a piece made by hand is, against the one the smith would have made.
+    pub fn hand_power(&self, quality: f64) -> f64 {
+        self.hand_power_worst + (self.hand_power_best - self.hand_power_worst) * quality.clamp(0.0, 1.0)
+    }
+
+    /// Tiers past the maker's own reach that work of this standard is worth.
+    pub fn hand_tiers(&self, rarity: &str) -> i32 {
+        match rarity {
+            "legendary" => self.hand_tiers_legendary,
+            "epic" => self.hand_tiers_epic,
+            _ => 0,
+        }
     }
 }
 
@@ -1036,6 +1069,13 @@ pub struct Tempo {
     pub extra_hands_max: i32,
     pub grace_ms: i64,
     pub cook_bonus_doses: i32,
+    pub best_share: f64,
+    pub best_width_min: f64,
+    pub good_worth: f64,
+    pub quicken: f64,
+    pub passes: i64,
+    pub cracks_extra: i32,
+    pub quality_legendary: f64,
     pub quality_epic: f64,
     pub quality_rare: f64,
     pub repair_quality_floor: f64,
@@ -1075,10 +1115,11 @@ impl Tempo {
         extra_hands.clamp(0, self.extra_hands_max.max(0))
     }
 
-    /// The affix pool a heat of this quality earns. A flawless heat reaches the epic
-    /// pool — the same reach a trophy catalyst buys, but paid for in skill.
+    /// The affix pool a heat of this quality earns.
     pub fn rarity_for(&self, quality: f64) -> &'static str {
-        if quality >= self.quality_epic {
+        if quality >= self.quality_legendary {
+            "legendary"
+        } else if quality >= self.quality_epic {
             "epic"
         } else if quality >= self.quality_rare {
             "rare"
@@ -1105,15 +1146,15 @@ impl Tempo {
 pub struct Smithwright {
     pub hammer_mult: f64,
     pub hammer_gauge_drain: f64,
-    pub quench_barrier_fraction: f64,
-    pub bulwark_barrier_fraction: f64,
+    pub quench_plates: i32,
+    pub bulwark_plates: i32,
     pub temper_atk_fraction: f64,
     pub slag_mult: f64,
     pub forge_heal_fraction: f64,
-    pub forge_barrier_fraction: f64,
+    pub forge_plates: i32,
     pub chorus_atk_fraction: f64,
     pub great_work_heal_fraction: f64,
-    pub great_work_barrier_fraction: f64,
+    pub great_work_plates: i32,
     pub great_work_atk_fraction: f64,
 }
 
@@ -1127,15 +1168,15 @@ pub struct Keeper {
     pub bloomfield_regen_fraction: f64,
     pub root_snare_mult: f64,
     pub root_snare_gauge_drain: f64,
-    pub draught_barrier_fraction: f64,
+    pub draught_plates: i32,
     pub draught_regen_fraction: f64,
     pub gift_heal_fraction: f64,
-    pub gift_barrier_fraction: f64,
+    pub gift_plates: i32,
     pub gift_gauge: f64,
     pub thorn_grove_mult: f64,
     pub thorn_grove_gauge_drain: f64,
     pub world_tree_heal_fraction: f64,
-    pub world_tree_barrier_fraction: f64,
+    pub world_tree_plates: i32,
     pub world_tree_regen_fraction: f64,
 }
 
@@ -1300,7 +1341,7 @@ pub struct ArmorResist {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Consumable {
     pub thrown_atk_mult: f64,
-    pub barrier_amount: i32,
+    pub barrier_plates: i32,
     pub regen_amount: i32,
     pub evasion_pct: i32,
     pub adrenaline_amount: i32,
@@ -1347,7 +1388,7 @@ impl Consumable {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Adventure {
     pub combo_window_ticks: u64,
-    pub synergy_party_barrier_fraction: f64,
+    pub synergy_front_plates: i32,
     pub synergy_party_regen_fraction: f64,
     pub synergy_back_row_evasion: i32,
 }
@@ -1767,6 +1808,9 @@ pub struct WorldGen {
     pub delve_survive_wave_secs: u32,
     pub delve_survive_wave_packs: u32,
     pub delve_survive_pack_share: f64,
+    /// DG-163: how fast its packs run at whoever is holding out, and how much further they see.
+    pub delve_survive_chase_speed: f64,
+    pub delve_survive_sight_mult: f64,
     /// DG-33: how many shop floors a drawn delve stands between its floors, what they
     /// sell, and how much dearer each depth makes it.
     pub delve_shop_floors: u32,
@@ -1822,6 +1866,7 @@ pub struct WorldGen {
     /// Monsters added to each group, for every player in the party beyond the first.
     pub delve_coop_foes_per_player: i64,
     pub delve_packs_per_elite: usize,
+    pub delve_mixed_share: f64,
     /// The most monsters a delve group grows to.
     pub delve_coop_max_foes: i64,
     /// A boss gains this fraction of its health for every player beyond the first.
@@ -2217,8 +2262,11 @@ pub struct Perks {
     /// The Order of the Iron Hull on the overworld: the Resonant Wake as a standing
     /// deterrent, and Hull-Listening — an ear to the ground.
     pub iron_hull_wake_at: i32,
-    pub iron_hull_wake_reduction_per_level: f64,
-    pub iron_hull_wake_mult_floor: f64,
+    /// The share of its speed a creature loses within `iron_hull_wake_radius` of the party.
+    pub iron_hull_wake_slow: f64,
+    pub iron_hull_wake_slow_per_level: f64,
+    pub iron_hull_wake_slow_most: f64,
+    pub iron_hull_wake_radius: f64,
     pub iron_hull_listen_at: i32,
     pub iron_hull_listen_radius_base: f32,
     pub iron_hull_listen_radius_per_level: f32,
@@ -2232,8 +2280,6 @@ pub struct Perks {
     pub rift_knight_recall_radius_base: f32,
     pub rift_knight_recall_radius_per_level: f32,
     pub rift_knight_unambushed_at: i32,
-    pub shifter_aggro_reduction_per_level: f64,
-    pub shifter_aggro_mult_floor: f64,
     pub phoenix_guard_aggro_reduction_per_level: f64,
     /// Lowest the aggro multiplier can fall to (a floor so mobs never fully ignore).
     pub phoenix_guard_aggro_mult_floor: f64,
@@ -2424,6 +2470,6 @@ mod tests {
         assert!(b.perks.shifter_trap_radius_base > 0.0);
         assert!(b.perks.shifter_item_sense_at >= 1);
         assert!(b.perks.phoenix_guard_aggro_mult_floor > 0.0 && b.perks.phoenix_guard_aggro_mult_floor <= 1.0);
-        assert!(b.perks.shifter_aggro_mult_floor > 0.0 && b.perks.shifter_aggro_mult_floor <= 1.0);
+        assert!(b.perks.iron_hull_wake_slow > 0.0 && b.perks.iron_hull_wake_slow_most < 1.0);
     }
 }

@@ -2235,6 +2235,33 @@ impl Db {
         Ok(granted)
     }
 
+    /// Better a piece for good: this much more attack, defence and speed.
+    pub async fn hone_gear(&self, player_id: Uuid, gear_id: Uuid, [atk, def, spd]: [i32; 3]) -> Result<(), DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                sqlx::query(
+                    "UPDATE gear SET atk_bonus = atk_bonus + $3, def_bonus = def_bonus + $4, spd_bonus = spd_bonus + $5
+                     WHERE gear_id = $1 AND owner_player_id = $2",
+                )
+                .bind(gear_id)
+                .bind(player_id)
+                .bind(atk)
+                .bind(def)
+                .bind(spd)
+                .execute(pool)
+                .await?;
+            }
+            Backend::Mem(m) => {
+                if let Some(g) = m.lock().unwrap().gear.get_mut(&gear_id) {
+                    g.atk_bonus += atk;
+                    g.def_bonus += def;
+                    g.spd_bonus += spd;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Everything an account owns. A player with no rows at all still has the
     /// starting set: the registry's `Start` unlocks are implicit, so an account
     /// created before unlocks existed is not locked out of its own Explorer.
@@ -6615,7 +6642,7 @@ mod tests {
         let b = &db.equipped_gear_bonuses(p, 4, &classes).await.unwrap()[0];
         // Stat + ward affixes apply to anyone.
         assert!(b.atk >= 4 + 3, "stat affix + base atk: {}", b.atk);
-        assert_eq!(b.barrier, 12);
+        assert_eq!(b.barrier, 1);
         assert_eq!(b.regen, 3);
         assert_eq!(b.evasion, 7);
         // The Hunter keyword lands; the Psyker one does not (wrong wearer).

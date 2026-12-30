@@ -1565,6 +1565,31 @@ struct ForgeReq {
     catalyst: Option<String>,
 }
 
+/// Whether a piece can be made as asked: something this class can hold, out of refined metal,
+/// quenched in a trophy if in anything. The smith and the player's own anvil both ask this.
+pub fn check_order(slot: &str, class_key: &str, material: &str, catalyst: Option<&str>) -> Result<(), String> {
+    use meld_proto::equipment as eq;
+    if !eq::SLOT_CATEGORIES.contains(&slot) {
+        return Err("Unknown equipment slot.".into());
+    }
+    let Some(class) = eq::class_from_key(class_key) else {
+        return Err("Unknown class.".into());
+    };
+    if slot == "off_hand" && !eq::has_off_hand(class) {
+        return Err(format!("A {class_key} has no off hand to put it in.").replace('_', " "));
+    }
+    if !mat::is_class(material, mat::MaterialClass::Refined) {
+        // Name the smelt if they brought raw ore: "wrong class" is useless advice when
+        // the fix is one craft away.
+        let hint = mat::refined_form(material).map(|r| format!(" Smelt it into {r} first.")).unwrap_or_default();
+        return Err(format!("The forge builds from refined stock, not raw material.{hint}"));
+    }
+    if catalyst.is_some_and(|c| !mat::is_class(c, mat::MaterialClass::Trophy)) {
+        return Err("Only a trophy — a part cut from a creature — can catalyze a forge.".into());
+    }
+    Ok(())
+}
+
 /// `POST /v1/crafting/forge` — forge one piece of gear (MS-1). Forging level sets
 /// both the tier a smith can reach and how tightly the stats roll, so levelling the
 /// skill is what makes the Forge worth visiting.
@@ -1574,30 +1599,8 @@ async fn forge(
     Json(req): Json<ForgeReq>,
 ) -> Result<Response, ApiReject> {
     let player_id = authenticate(&st, &headers)?;
-    if !meld_proto::equipment::SLOT_CATEGORIES.contains(&req.slot.as_str()) {
-        return Err(ApiReject::validation("Unknown equipment slot."));
-    }
     let class_key = req.class_key.unwrap_or_else(|| "explorer".to_string());
-    if meld_proto::equipment::class_from_key(&class_key).is_none() {
-        return Err(ApiReject::validation("Unknown class."));
-    }
-    if !mat::is_class(&req.material, mat::MaterialClass::Refined) {
-        // Name the smelt if they brought raw ore: "wrong class" is useless advice when
-        // the fix is one craft away.
-        let hint = mat::refined_form(&req.material)
-            .map(|r| format!(" Smelt it into {r} first."))
-            .unwrap_or_default();
-        return Err(ApiReject::validation(format!(
-            "The forge builds from refined stock, not raw material.{hint}"
-        )));
-    }
-    if let Some(c) = &req.catalyst {
-        if !mat::is_class(c, mat::MaterialClass::Trophy) {
-            return Err(ApiReject::validation(
-                "Only a trophy — a part cut from a creature — can catalyze a forge.",
-            ));
-        }
-    }
+    check_order(&req.slot, &class_key, &req.material, req.catalyst.as_deref()).map_err(ApiReject::validation)?;
     let catalyzed = req.catalyst.is_some();
     let level = forging_level(&st, player_id).await?;
     let drop = meld_world::forge_gear(
@@ -1607,6 +1610,7 @@ async fn forge(
         &class_key,
         "forest",
         catalyzed,
+        None,
         seed_now(),
     );
     let piece = crafted_row(&drop);
@@ -1620,25 +1624,6 @@ async fn forge(
         .await
     {
         Ok(true) => {
-            let _ = st
-                .db
-                .add_skill_xp(player_id, "forging", st.balance.forge.forge_xp_per_craft)
-                .await;
-            // Making something instead of finding it is what the Foundry recruits on
-            // (CL-1). The realtime loop grants its milestones through the session; this
-            // one happens over HTTP, so it is granted straight against the Vault.
-            if let Ok(owned) = st.db.get_unlocks(player_id).await {
-                let keys: Vec<String> = meld_proto::unlocks::granted_by(
-                    meld_proto::unlocks::Milestone::GearForged,
-                    &owned,
-                )
-                .iter()
-                .map(|u| u.key.to_string())
-                .collect();
-                if !keys.is_empty() {
-                    let _ = st.db.grant_unlocks(player_id, &keys).await;
-                }
-            }
             Ok((
                 StatusCode::OK,
                 Json(serde_json::json!({
@@ -1804,9 +1789,9 @@ async fn reroll(
     }
 }
 
-/// `POST /v1/vault/gear/:gear_id/repair` — buy back max durability a death chewed
-/// off (MS-1 / GR-2's repair sink). How much one repair restores scales with Forging
-/// level, so a smith's own skill is the sink's efficiency.
+/// `POST /v1/vault/gear/:gear_id/repair` — pay the smith to give back all the max durability
+/// deaths have chewed off (MS-1 / GR-2's repair sink). Mending it yourself is a game, played
+/// over the realtime channel for a fraction of this (`DG-147`).
 async fn repair(
     State(st): State<ApiState>,
     headers: HeaderMap,
@@ -1849,8 +1834,7 @@ async fn repair(
             ));
         }
     }
-    let level = forging_level(&st, player_id).await?;
-    let points = st.balance.forge.repair_points(level);
+    let points = row.base_max_durability - row.max_durability;
     match st
         .db
         .repair_gear(player_id, gid, points, st.balance.forge.repair_chit_cost_per_point)
@@ -1862,10 +1846,6 @@ async fn repair(
             "Nothing to repair, or not enough chits.",
         )),
         Ok(restored) => {
-            let _ = st
-                .db
-                .add_skill_xp(player_id, "forging", st.balance.forge.forge_xp_per_craft)
-                .await;
             // A piece mended off ZERO starts contributing again, so this changes what the
             // party is wearing exactly as an equip does.
             st.gear_dirty.mark(&player_id);
@@ -1969,7 +1949,16 @@ async fn recipes(State(st): State<ApiState>, headers: HeaderMap) -> Result<Respo
             })
         })
         .collect();
-    Ok((StatusCode::OK, Json(serde_json::json!({ "data": data }))).into_response())
+    let f = &st.balance.forge;
+    let work = meld_proto::realtime::run::WorkPrices {
+        own_stock: f.hand_material_cost,
+        own_chits: f.hand_chit_cost,
+        own_mend: f.hand_repair_chits_per_point,
+        smith_stock: f.gear_material_cost,
+        smith_chits: f.gear_chit_cost,
+        smith_mend: f.repair_chit_cost_per_point,
+    };
+    Ok((StatusCode::OK, Json(serde_json::json!({ "data": data, "work": work }))).into_response())
 }
 
 /// `GET /v1/vendors/broker` — the Broker's standing offer on every material,

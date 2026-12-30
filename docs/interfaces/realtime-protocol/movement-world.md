@@ -503,7 +503,7 @@ Two things trigger it, and they share one predicate:
 
 ### `world.stair_ask` (S2C)
 
-The player stands on an open stair down in a delve and has not been taken yet. Not sent for a stair into a shop floor, between two levels of one floor, or off a floor with a time limit: those take the player on contact. Sent once each time they step onto it, only to a session that sent `run.stair_mode {"ask": true}`. `run.take_stair` is the yes; walking off is the no.
+The player stands on an open stair down in a delve, or on its way home, and has not been taken yet. Not sent for a stair into a shop floor, between two levels of one floor, or off a floor with a time limit: those take the player on contact. Sent once each time they step onto it, only to a session that sent `run.stair_mode {"ask": true}`. `run.take_stair` is the yes; walking off is the no.
 
 | Field | Type | Required | Nullable | Default | Description |
 |-------|------|----------|----------|---------|-------------|
@@ -512,6 +512,7 @@ The player stands on an open stair down in a delve and has not been taken yet. N
 | boss | boolean | No | No | `false` | A boss stands on it. |
 | last_stand | boolean | No | No | `false` | That boss cannot be beaten: whoever goes down falls there, and keeps their haul. |
 | last_way_home | boolean | No | No | `false` | The floor the player stands on has a way home, and no floor below it has one. |
+| home | boolean | No | No | `false` | This is the way home and not a stair: a yes ends the run (DG-162). `number` and `levels` mean nothing here. |
 
 ---
 

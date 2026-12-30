@@ -485,8 +485,8 @@ pub mod world {
         const TYPE: &'static str = "world.floor_goal";
     }
 
-    /// S2C: the player stands on a stair down in the first delve and is asked before being
-    /// taken (`run.take_stair` is the yes; walking off is the no). Sent only to a client
+    /// S2C: the player stands on a delve's stair down, or on its way home, and is asked before
+    /// being taken (`run.take_stair` is the yes; walking off is the no). Sent only to a client
     /// that asked to be asked with `run.stair_mode`.
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     pub struct StairAsk {
@@ -503,6 +503,9 @@ pub mod world {
         /// The floor the player stands on has a way home, and none below it has.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub last_way_home: bool,
+        /// Not a stair at all but the way home, which ends the run (DG-162).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub home: bool,
     }
     impl Message for StairAsk {
         const TYPE: &'static str = "world.stair_ask";
@@ -1492,17 +1495,10 @@ pub mod run {
         /// Phoenix Guard skirmish/aggro radius multiplier (≤1; 1 = no Phoenix Guard).
         #[serde(default = "one_f32")]
         pub phoenix_guard_aggro_mult: f32,
-        /// Iron Hull — the Resonant Wake as a standing deterrent: creatures chase this
-        /// party from closer in, exactly as the Phoenix Guard's bulwark does.
-        ///
-        /// Its OWN field rather than a second writer of the Guard's, because a party can
-        /// hold both orders at once and one field would mean whichever arm ran last won.
-        /// The server takes the stronger of the two.
-        #[serde(default = "one")]
-        pub iron_hull_aggro_mult: f32,
-        /// The Shifter's Light Feet: the same deterrent again (DG-127).
-        #[serde(default = "one")]
-        pub shifter_aggro_mult: f32,
+        /// Iron Hull — the Resonant Wake: how fast whatever is close and coming at this party
+        /// moves, as a share of its speed (≤1; 1 = no Iron Hull) (DG-165).
+        #[serde(default = "one_f32")]
+        pub iron_hull_slow_mult: f32,
         /// Iron Hull — Hull-Listening: the order presses an ear to the deck and feels what
         /// is moving through it. Creatures are force-included in this player's snapshot out
         /// to this radius (the node-sense pattern, never a wider shared cull).
@@ -1564,8 +1560,7 @@ pub mod run {
                 keeper_field_regen_mult: 1.0,
                 keeper_free_unit_chance: 0.0,
                 phoenix_guard_aggro_mult: 1.0,
-                iron_hull_aggro_mult: 1.0,
-                shifter_aggro_mult: 1.0,
+                iron_hull_slow_mult: 1.0,
                 iron_hull_listen_radius: 0.0,
                 rift_knight_recall_radius: 0.0,
                 rift_knight_unambushed: false,
@@ -1573,19 +1568,6 @@ pub mod run {
                 iron_hull_hear_radius: 0.0,
             }
         }
-    }
-    impl Perks {
-        /// How far monsters see this party, as a share: the strongest deterrent in it.
-        pub fn sight_mult(&self) -> f64 {
-            f64::from(self.phoenix_guard_aggro_mult.min(self.iron_hull_aggro_mult).min(self.shifter_aggro_mult))
-        }
-    }
-
-    /// `1.0`, for the multiplier perks whose neutral value is not zero. A missing
-    /// `iron_hull_aggro_mult` on an older client's payload must mean "no deterrent", and
-    /// `#[serde(default)]` would make it mean "creatures never chase you".
-    fn one() -> f32 {
-        1.0
     }
 
     impl Message for Perks {
@@ -1821,6 +1803,9 @@ pub mod run {
         /// in percent more.
         #[serde(default)]
         pub luck: i32,
+        /// The party has just slept here (DG-161).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub slept: bool,
     }
     impl Message for ShopStock {
         const TYPE: &'static str = "run.shop_stock";
@@ -1856,6 +1841,9 @@ pub mod run {
         /// How many of it there are, where that matters.
         #[serde(default)]
         pub count: i32,
+        /// The class of the hero this row is about, to show whose it is (DG-158).
+        #[serde(default)]
+        pub whose: String,
         /// The piece on this row, if it is gear (DG-109). `item_kind` is then only the
         /// row's own name, to buy it by.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1889,7 +1877,7 @@ pub mod run {
         const TYPE: &'static str = "run.stair_mode";
     }
 
-    /// C2S: yes, take the stair the player is standing on.
+    /// C2S: yes, take the stair, or the way home, the player is standing on.
     #[derive(Debug, Clone, Default, Serialize, Deserialize)]
     pub struct TakeStair {}
     impl Message for TakeStair {
@@ -2032,7 +2020,7 @@ pub mod run {
         pub entity_id: Id,
         /// The requester's own Vault gear.
         pub gear_id: Id,
-        /// `reroll`, `repair` or `enhance` (a temporary edge that dies with the run).
+        /// `make`, `reroll`, `repair` or `enhance` (a temporary edge that dies with the run).
         pub service: String,
         /// Material to spend on a reroll (ignored by a repair).
         #[serde(default)]
@@ -2041,6 +2029,14 @@ pub mod run {
         /// services, and `gear_id` is ignored by a brew — a pot has no piece in it.
         #[serde(default)]
         pub recipe: String,
+        /// What to **make**, and which class it is for. Only a `make` reads these.
+        #[serde(default)]
+        pub slot: String,
+        #[serde(default)]
+        pub class_key: String,
+        /// A trophy to quench it in, or empty.
+        #[serde(default)]
+        pub catalyst: String,
     }
     impl Message for SmithRequest {
         const TYPE: &'static str = "run.smith_request";
@@ -2059,13 +2055,78 @@ pub mod run {
         pub strikes: i32,
         /// One full pass of the marker, in milliseconds.
         pub sweep_ms: i64,
-        /// The yellow, one band per blow, as fractions of the bar (`0.0`–`1.0`).
+        /// One step each, in the order they are played.
         pub bands: Vec<TempoBand>,
+        /// What is on the anvil: a gear slot, or what a recipe makes. For the picture.
+        #[serde(default)]
+        pub piece: String,
     }
-    #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+
+    /// What the town anvil asks, whoever swings the hammer: stock and chits to make a piece, and
+    /// chits a point to mend one. Rides `GET /v1/crafting/recipes`.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct WorkPrices {
+        pub own_stock: i32,
+        pub own_chits: i64,
+        pub own_mend: i64,
+        pub smith_stock: i32,
+        pub smith_chits: i64,
+        pub smith_mend: i64,
+    }
+
+    /// What the player does in one step of the work.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum TempoPart {
+        /// Hold to raise the fire, let go inside the band.
+        Bellows,
+        /// The marker swings to and fro; strike inside the band.
+        #[default]
+        Hammer,
+        /// The heat falls away once; plunge it inside the band.
+        Quench,
+        /// A crack opens one `way`; answer that way before it cools. Sooner is better.
+        Crack,
+    }
+
+    /// One step, as fractions of its bar (`0.0`–`1.0`): where it counts, and the narrower
+    /// part of that where it counts for most.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     pub struct TempoBand {
         pub lo: f64,
         pub hi: f64,
+        #[serde(default)]
+        pub best_lo: f64,
+        #[serde(default)]
+        pub best_hi: f64,
+        #[serde(default)]
+        pub part: TempoPart,
+        /// Which way a crack runs: 0 up, 1 right, 2 down, 3 left.
+        #[serde(default)]
+        pub way: u8,
+        /// How long this step's bar takes to cross once.
+        #[serde(default)]
+        pub sweep_ms: i64,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Landed {
+        Best,
+        Good,
+        Missed,
+    }
+
+    impl TempoBand {
+        /// How a strike at `at` landed. The server grades with this and the client draws with it.
+        pub fn landed(&self, at: f64, way: u8) -> Landed {
+            if at < self.lo || at > self.hi || (self.part == TempoPart::Crack && way != self.way) {
+                Landed::Missed
+            } else if at >= self.best_lo && at <= self.best_hi {
+                Landed::Best
+            } else {
+                Landed::Good
+            }
+        }
     }
     impl Message for TempoStarted {
         const TYPE: &'static str = "run.tempo_started";
@@ -2079,6 +2140,9 @@ pub mod run {
         pub job_id: Id,
         /// Where the marker was, as a fraction of the bar.
         pub at: f64,
+        /// Which way the player answered a crack. Nothing else reads it.
+        #[serde(default)]
+        pub way: u8,
     }
     impl Message for Strike {
         const TYPE: &'static str = "run.strike";
@@ -3123,9 +3187,7 @@ mod tests {
         assert!(env.payload.shifter_item_sense);
         assert_eq!(env.payload.shifter_trap_radius, 4.5);
         assert_eq!(env.payload.phoenix_guard_aggro_mult, 0.6);
-        assert_eq!(env.payload.sight_mult(), f64::from(0.6f32));
-        let shifter = run::Perks { shifter_aggro_mult: 0.4, ..env.payload.clone() };
-        assert_eq!(shifter.sight_mult(), f64::from(0.4f32), "the strongest in the party counts");
+        assert_eq!(empty.iron_hull_slow_mult, 1.0);
         // Threat sense moved to the Hunter; this payload still names it `psyker_*`, so
         // the aliases are what keep an in-flight message from an older server readable.
         assert_eq!(env.payload.hunter_threat, 1);

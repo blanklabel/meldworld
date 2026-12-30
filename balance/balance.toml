@@ -493,7 +493,7 @@ psyker_aspect_ticks = 40          # ticks an aspect's mark outlives the turn tha
 # (Its reaction aspects — Dampen, Static, Vent, Flicker, Rewind — and its positional ones —
 # Push, Pull, Warp — have no home here: this engine has no reactions and no battlefield
 # positions. Those stay unbuilt rather than reinvented as something else wearing the name.)
-psyker_shield_party_fraction = 0.06   # Shield: Barrier per ally per turn, as a share of max HP
+psyker_shield_plates = 1          # Shield: plates a Psyker turn, on whichever hero has the fewest
 psyker_accel_gauge = 0.22             # Acceleration: gauge filled on the chosen ALLY per turn
 psyker_blackout_ticks = 30            # Blackout: ticks the blinding lasts per turn
 # Added to the DEFENDER's dodge while a blinded creature is the one swinging — accuracy
@@ -505,15 +505,12 @@ psyker_vortex_ticks = 80
 # Per-tick magnitudes (multiplied by the Focus's stack count, 1–2):
 psyker_gravity_tick_mult = 0.55   # Gravity Well: dmg = atk*mult*stacks (ignores def)
 psyker_spike_tick_mult = 0.9      # Mind Spike: stronger armour-ignoring dmg tick
-psyker_aegis_tick_fraction = 0.1  # Kinetic Aegis: Barrier granted = max_hp*frac*stacks
+psyker_aegis_plates = 1           # Kinetic Aegis: keeps this many up for each of its stacks, one back a turn
 psyker_anchor_gauge_drain = 0.2   # Temporal Anchor: enemy ATB gauge -= drain*stacks
 
-# Barrier (temp HP): a pool that absorbs damage before HP and decays a fixed
-# amount at the start of each of the holder's turns. [TUNABLE]
-# A SHARE OF THE POOL rather than flat points, with a 1 HP floor so it always drains. A
-# flat 2 was three turns of a level-1 hero's 5-point Barrier and ~60 turns of a level-100
-# hero's 118-point one — so the deep game's Barriers never expired at all.
-barrier_decay_fraction = 0.15
+# A plate stops one whole blow and breaks (DG-172). Every "_plates" number here is a count, and
+# max_effect_stacks is the most a hero can carry. One falls off by itself after this many turns.
+plate_lasts_turns = 3
 # REGEN is a slow drip on its own clock (DG-60): about 1 HP every 2 seconds for a hero of the
 # first floors, never part of a turn. It DECAYS TOO, and for the same reason. It was the one
 # lasting effect with neither decay nor expiry, so a healer spending turns on it bought
@@ -544,7 +541,9 @@ resonant_regen_fraction = 0.008
 resonant_transfuse_heal_fraction = 0.4
 resonant_transfuse_cost_fraction = 0.5
 resonant_boon_regen_fraction = 0.012
-resonant_ward_barrier_fraction = 0.3
+resonant_boon_self_cost = 0.08   # ...and what it takes from the Resonant, of their own max HP [TUNABLE]
+resonant_ward_plates = 2
+resonant_ward_self_cost = 0.12   # what a Ward takes from the Resonant, of their own max HP [TUNABLE]
 
 # The Shifter (rogue / fortune-explorer, "Runner"). A fast, fragile front-line
 # skirmisher that reads the reality-glitches of the Shifting Lands. Its whole kit
@@ -622,7 +621,7 @@ hunter_apex_mult = 2.6                 # Apex Predator (100, upgrades Frenzy): t
 # All [TUNABLE].
 phoenix_guard_swell_mult = 1.4            # Swell Strike: dmg = atk*mult - def
 phoenix_guard_swell_drain = 0.3          # Swell Strike: enemy ATB gauge -= this on hit
-phoenix_guard_root_barrier_fraction = 0.25 # Root: Barrier granted = max_hp * fraction
+phoenix_guard_root_plates = 2
 phoenix_guard_shock_mult = 1.6           # Kinetic Shock: dmg = atk*mult - def (then gauge → 0)
 phoenix_guard_toll_mult = 1.1            # Toll of the Deep: dmg = atk*mult - def to EVERY enemy
 # Phoenix Guard, the anti-undead order (docs/lore/factions.md). Their whole reason
@@ -655,7 +654,7 @@ extremis_hp_fraction = 0.1
 # Unbroken Vigil (Redeemer, L13): Barrier for the WHOLE party, as a fraction of each
 # ally's own max HP — smaller than the self-only Rite of Rest, because it lands on
 # four heroes instead of one.
-phoenix_guard_vigil_barrier_fraction = 0.14
+phoenix_guard_vigil_plates = 1
 # Eradication (Apotheosis, L17): an execute. Damage scales with how hurt the target
 # already is — `mult + bonus * missing_hp_fraction` — so it finishes rather than opens.
 phoenix_guard_eradication_mult = 1.2
@@ -667,7 +666,7 @@ phoenix_guard_hallowed_mult = 0.9
 # Phoenix Ascendant (100): the order's own fire. Heavy on every enemy (and far heavier
 # on undead, via `phoenix_guard_undead_mult`), and the same flame Barriers the party.
 phoenix_guard_ascendant_mult = 1.8
-phoenix_guard_ascendant_barrier_fraction = 0.18
+phoenix_guard_ascendant_plates = 1
 
 # THE ORDER OF THE IRON HULL — the monk order the Phoenix Guard's tunable NAMES above were
 # borrowed from while it was still only lore. Those keys stay where they are (renaming one
@@ -702,7 +701,7 @@ iron_hull_oar_mult = 1.25                 # Oar-Fighter: dmg = atk*mult - def
 iron_hull_sea_legs_evasion = 0.3
 iron_hull_swell_mult = 1.15               # Swell-Step: dmg, then the drain below
 iron_hull_swell_drain = 0.35              # …and the tempo taken with it
-iron_hull_rooting_barrier_fraction = 0.28 # Structural Rooting: self Barrier = max_hp * this.
+iron_hull_rooting_plates = 3
                                           # Above the Guard's Rite of Rest (0.25) on purpose:
                                           # the Guard keeps its mobility and this order is
                                           # spending a turn to give its up. Root over reach.
@@ -710,7 +709,7 @@ iron_hull_shock_mult = 1.5                # Kinetic Shock: heavy, and it STAGGER
 # HULL RESONANCE (50) — the encoded hum through the ship's skeleton. A fraction of each
 # ally's OWN max HP, like every other party-wide grant: a flat number is a third of a hero
 # at level 1 and a rounding error at 100.
-iron_hull_resonance_barrier_fraction = 0.13
+iron_hull_resonance_plates = 1
 # THE RESONANT WAKE (75) and TOLL OF THE DEEP (100) — the acoustic half, and the reason
 # this order exists mechanically. Both land as `Ethereal`, NOT as a physical type, so a
 # back rank is no protection: a melee class with an answer to the rear is the trade for
@@ -719,7 +718,7 @@ iron_hull_resonance_barrier_fraction = 0.13
 iron_hull_wake_mult = 0.95                # all-enemy, plus the drain below on each
 iron_hull_wake_drain = 0.2
 iron_hull_toll_mult = 1.3                 # the bell: all-enemy, ONCE a fight…
-iron_hull_toll_barrier_fraction = 0.12    # …and the party braced behind it
+iron_hull_toll_plates = 1
 
 # THE WALL DEFENSE FORCE — the Rift Drop-Trooper (`resolve_rift_knight`). A dragoon whose
 # leap is a teleport.
@@ -740,7 +739,7 @@ rift_knight_dive_untargetable_ticks = 12
 rift_knight_payload_mult = 2.3            # Kinetic Payload (35): upgrades Blink Lance
 rift_knight_breach_mult = 2.5             # Breach Point (50): upgrades the Dive…
 rift_knight_breach_splash_mult = 0.55     # …and carries this much to every OTHER enemy
-rift_knight_gate_barrier_fraction = 0.13  # Blast-Gate Lockout: party Barrier, per ally max_hp
+rift_knight_gate_plates = 1
 rift_knight_cataclysm_mult = 1.7          # Grand Cataclysm (100): all-enemy, ONCE a fight…
 rift_knight_cataclysm_drain = 0.4         # …and every one of them loses its footing
 
@@ -777,7 +776,7 @@ explorer_misdirection_ticks = 60      # ~6s at the 100ms tick
 unbeatable_patience_ms = 20000
 unbeatable_doubles_ms = 5000
 # Stable Ground (Pioneer): party-wide Barrier, per ally's own max HP. NOT an Anchor.
-explorer_stable_ground_fraction = 0.12
+explorer_stable_ground_plates = 1
 # Safe Passage (Discoverer, L13): party-wide Regen, flat HP per turn.
 # SAFE PASSAGE is the order's whole promise, so it makes the party HARD TO HIT rather than
 # slowly healed: the Guides move people through the Meld without a scratch, they do not
@@ -816,12 +815,12 @@ resonant_lifewell_regen_fraction = 0.01
 resonant_lifewell_self_cost = 0.2
 resonant_bloodbond_fraction = 0.55      # Bloodbond (L64): heal + Regen + Barrier, one ally
 resonant_bloodbond_regen_fraction = 0.02
-resonant_bloodbond_barrier_fraction = 0.2
+resonant_bloodbond_plates = 2
 resonant_bloodbond_self_cost = 0.45
 resonant_martyr_fraction = 0.6          # Martyr (L81): party heal, most of your own HP
 resonant_martyr_self_cost = 0.8
 resonant_bloom_fraction = 0.85          # Eternal Bloom (L100): party heal + Barrier
-resonant_bloom_barrier_fraction = 0.25
+resonant_bloom_plates = 1
 resonant_bloom_self_cost = 0.35
 # Second Life (255): a FALLEN ally stands back up at this share of their max HP and the
 # living are mended, once a battle, for most of the Resonant's own. Nothing else in the
@@ -1353,7 +1352,7 @@ combo_window_ticks = 60          # ~6s at the 100ms tick: a primer must be cashe
 # Calibrated against what a SPENT TURN buys: the Keeper's Bloomfield is party-wide regen
 # for a whole turn at 1.5%, and its cheapest party Barrier is 9%. A free passive should
 # sit well under both.
-synergy_party_barrier_fraction = 0.05  # Fortress Front: Barrier every hero opens with [TUNABLE]
+synergy_front_plates = 1        # Fortress Front: plates every hero in the front row opens with [TUNABLE]
 synergy_party_regen_fraction = 0.003   # Blood and Balm: Regen for every hero [TUNABLE]
 synergy_back_row_evasion = 8     # Covering Blink: Evasion % for back-row heroes [TUNABLE]
 
@@ -1361,8 +1360,17 @@ synergy_back_row_evasion = 8     # Covering Blink: Evasion % for back-row heroes
 # death chewed. Forging level is the lever — a better smith wastes less material and
 # rolls closer to the top of the band.
 [forge]
-gear_material_cost = 4          # materials consumed to forge one piece [TUNABLE]
-gear_chit_cost = 60
+# PAYING THE SMITH: no game, a plain dependable piece, and most of the bill is the smith.
+gear_material_cost = 4          # refined stock in one piece [TUNABLE]
+gear_chit_cost = 120
+# MAKING IT YOURSELF (DG-147): a fraction of the price, and how well the game is played is
+# what comes off the anvil: worse than the smith's if it goes badly, far better if it does not.
+hand_material_cost = 2
+hand_chit_cost = 10
+hand_power_worst = 0.6          # the stat of a wholly botched piece, against the smith's [TUNABLE]
+hand_power_best = 1.6           # ...and of a flawless one
+hand_tiers_epic = 1             # tiers past your own reach for epic work
+hand_tiers_legendary = 2        # ...and for legendary work
 gear_tier_per_forging_level = 0.5  # the tier a smith can forge at, per Forging level [TUNABLE]
 gear_variance = 0.35            # +/- fraction on a forged stat at Forging level 1 [TUNABLE]
 gear_variance_floor = 0.08      # …shrinking to this as Forging level climbs: a master smith is consistent
@@ -1373,8 +1381,10 @@ reroll_material_per_tier = 2    # …plus this per TIER of the piece: re-drawing
                                 # so the deeper the piece the more stock it eats [TUNABLE]
 reroll_chit_cost = 90
 reroll_min_forging_level = 3    # rerolling is a smith's trick, not a beginner's
-repair_chit_cost_per_point = 4  # chits per point of max durability restored [TUNABLE]
-repair_points_per_forging_level = 6  # how much one repair can restore, per Forging level
+repair_chit_cost_per_point = 4  # what the smith asks per point, and all of it comes back [TUNABLE]
+hand_repair_chits_per_point = 1 # what mending it yourself costs per point
+flawless_mend_worn = 0.2        # a piece at least this worn, mended to a legendary standard...
+flawless_mend_stat = 1          # ...comes back this much better, up to the best its tier can be made
 forge_xp_per_craft = 30         # Forging XP for a forge/reroll/repair [TUNABLE]
 # The CATALYST: quench the piece in a monster part (a `trophy` material) and it
 # comes out a tier past what the smith's own level can reach, rolling epic-grade
@@ -1445,14 +1455,21 @@ sweep_ms_min = 650
 # smiths, which is what makes bringing a second smith worth a party slot. [TUNABLE]
 band_width_per_skill_level = 0.012
 band_width_per_extra_hand = 0.05
+best_share = 0.4                # the middle of the band, where a step counts in full [TUNABLE]
+best_width_min = 0.05           # ...which never gets narrower than this
+good_worth = 0.6                # a step inside the band but off its middle
+quicken = 0.93                  # each blow of the hammer swings this much faster than the last
+passes = 4                      # how many times over a step's bar the server waits for it
+cracks_extra = 3                # a mend closes this many more cracks than a piece takes blows
 sweep_ms_per_skill_level = 25   # added back to the sweep (slower = easier)
 sweep_ms_per_extra_hand = 120
 extra_hands_max = 3              # beyond a full party of them, nothing more helps
 grace_ms = 2000                 # slack after the last sweep before the server grades
                                 # whatever arrived (a smith who walks away gets that)
 cook_bonus_doses = 2            # extra doses a flawless COOK yields on a brew
-quality_epic = 0.999            # a flawless heat rolls the epic affix pool
-quality_rare = 0.5              # …a decent one the rare pool; below that, common
+quality_legendary = 0.95        # all but perfect: the legendary affix pool
+quality_epic = 0.8              # mostly dead on: the epic pool
+quality_rare = 0.5              # in the band is enough for the rare one; below that, common
 repair_quality_floor = 0.5      # fraction of a repair you get for a wholly missed heat
 
 # Potions (GR-4) and the Apothecary (EC-2). What each potion DOES is content in
@@ -1464,8 +1481,8 @@ repair_quality_floor = 0.5      # fraction of a repair you get for a wholly miss
 [smithwright]
 hammer_mult = 1.35               # Hammer Fall: heavy, staggering blow [TUNABLE]
 hammer_gauge_drain = 0.25        # …and the gauge it knocks off the target
-quench_barrier_fraction = 0.22   # Quench: Barrier as a fraction of own max HP
-bulwark_barrier_fraction = 0.14  # Plant the Bulwark: the same, for EVERY ally
+quench_plates = 2
+bulwark_plates = 2
 # A FRACTION OF THE ALLY'S OWN ATTACK, not flat points — hero attack runs 12 at level 1 to
 # ~309 at level 100, so a flat +4 was worth a third of a hero early and 1.3% late, and
 # Anvil Chorus was a level-75 ability worth one percent.
@@ -1474,12 +1491,12 @@ slag_mult = 0.7                  # Slag Spray: all-enemy, armour-ignoring
 # Trimmed under the Resonant's party heals for the same reason the Keeper's are: a smith
 # out-healing the healer made the Resonant optional. See `the_healer_is_the_best_healer`.
 forge_heal_fraction = 0.12       # The One True Forge: party heal as a fraction of max HP
-forge_barrier_fraction = 0.14    # …and the Barrier that comes with it
+forge_plates = 1
 # The deep rungs (49, 100). A Smithwright's value is the party's numbers, so both scale
 # what everyone else does rather than adding a bigger swing of its own.
 chorus_atk_fraction = 0.12       # Anvil Chorus: Tempering Blow, for EVERY ally
 great_work_heal_fraction = 0.16  # The Great Work (100): party heal…
-great_work_barrier_fraction = 0.18 # …Barrier…
+great_work_plates = 2
 great_work_atk_fraction = 0.18   # …and the attack that outlasts both, for the fight
 
 [keeper]
@@ -1500,17 +1517,17 @@ poultice_regen_fraction = 0.008   # …and Regen after
 bloomfield_regen_fraction = 0.006 # Bloomfield: Regen for the whole party
 root_snare_mult = 0.9            # Root Snare: damage…
 root_snare_gauge_drain = 0.6     # …and a long wait for its turn
-draught_barrier_fraction = 0.16  # Vital Draught: Barrier…
+draught_plates = 1
 draught_regen_fraction = 0.01   # …with Regen
 gift_heal_fraction = 0.10        # Terra's Gift: party heal…
-gift_barrier_fraction = 0.09     # …Barrier…
+gift_plates = 1
 gift_gauge = 0.25                # …and a push on every ally's gauge
 # The deep rungs (49, 100). Thorn Grove is the order's ONLY all-enemy answer, so it is
 # priced as control (the drain) with damage attached rather than the reverse.
 thorn_grove_mult = 0.6           # Thorn Grove (49): Mnd damage to EVERY enemy…
 thorn_grove_gauge_drain = 0.35   # …and the gauge it costs each of them
 world_tree_heal_fraction = 0.14  # World Tree (100): party heal…
-world_tree_barrier_fraction = 0.12 # …Barrier…
+world_tree_plates = 1
 world_tree_regen_fraction = 0.008 # …and Regen, all three at once
 
 # "EQUIP BEST" weights: how much each class wants attack / defence / speed out of a piece
@@ -1596,7 +1613,7 @@ creature_ward_fraction = 0.6
 # so at a pack of eight even a third of a swing is more than a swing. The COUNT in the pouch
 # is what prices it, not the number per target.
 thrown_atk_mult = 0.35
-barrier_amount = 18             # Bulwark Tonic: Barrier granted [TUNABLE]
+barrier_plates = 2              # Bulwark Tonic: plates granted, before the dose [TUNABLE]
 regen_amount = 2                # Mending Draught: Regen per drip [TUNABLE]
 evasion_pct = 20                # Ghostdust: Evasion percentage points [TUNABLE]
 adrenaline_amount = 6           # Fury Philtre: Adrenaline banked [TUNABLE]
@@ -1902,12 +1919,17 @@ delve_reach_level_share = 0.5
 # way on when the hold runs out. A wave is the `delve_survive_wave_packs` packs nearest
 # the party by walk, beaten ones getting back up for it, every `delve_survive_wave_secs`.
 # A drawn hold lasts as many waves as it takes to send `delve_survive_pack_share` of the
-# floor's packs: 15% of a 58-pack floor is 9 packs, five waves, 7:30. Played at level
-# 30 a pack took about 55 s walking included, so two a wave every 90 s leaves a little
-# breath between waves. [TUNABLE]
-delve_survive_wave_secs = 90
+# floor's packs: 15% of a 58-pack floor is 9 packs, five waves, 5:00. While it lasts the
+# floor's packs run at `delve_survive_chase_speed` (a hero walks 6 cells a second) and see
+# `delve_survive_sight_mult` times as far, and a wave joins a fight that is already going
+# (`delve_waves_pile_in`), so a party that lets them gather is surrounded (DG-163). Played by
+# a geared party at the floor's own level, a hold on floors 5 and 7 is won a little over half
+# the time; before, nine times in ten. [TUNABLE]
+delve_survive_wave_secs = 60
 delve_survive_wave_packs = 2
 delve_survive_pack_share = 0.15
+delve_survive_chase_speed = 4.5
+delve_survive_sight_mult = 2.0
 # DG-33 — a drawn delve stands this many shop floors between its floors, one in each equal
 # stretch of the run at a gap its seed picks. One more, authored, stands under the last
 # floor. They hold its ways home (DG-138). A shop floor is safe: nothing on it fights. Its
@@ -1939,8 +1961,8 @@ delve_fight_reach = 2
 # wanders again, and runs down a player it can see (never through a wall or a shut door).
 # A fight starts when one reaches you, and one that reached you by chasing ambushes you.
 # Speeds are cells a second; a hero walks about 4, so a chase can be outrun on open floor.
-# A Phoenix Guard or Iron Hull in the party shrinks the sight the same way it shrinks an
-# overworld creature's aggro radius. [TUNABLE]
+# A Phoenix Guard in the party shrinks the sight the same way it shrinks an overworld
+# creature's aggro radius, and an Iron Hull slows a pack that is close and coming at them. [TUNABLE]
 delve_pack_wander_speed = 1.2
 delve_pack_chase_speed = 3.2
 delve_pack_leash_tiles = 5.0
@@ -1970,11 +1992,12 @@ delve_flee_speed = 3.0
 # one on every side (DG-119), each only once no more than `delve_pile_in_max_foes` creatures
 # would be standing (one more for each player past the first). It hits for
 # `delve_pile_in_attack_percent` of its attack. The point is that pulling one pack at a time is
-# the way to play. A survive floor's waves do the same or wait their turn. [TUNABLE]
+# the way to play. A survive floor's waves do the same while
+# `delve_waves_pile_in`, and wait their turn without it. [TUNABLE]
 delve_pile_in_packs = 3
 delve_pile_in_max_foes = 12
 delve_pile_in_attack_percent = 100
-delve_waves_pile_in = false
+delve_waves_pile_in = true
 # A floor is big, and a snapshot that carried all of it was 80-160 KB, ten times a second,
 # to every player. A player is sent what lies this many cells either way of any party
 # member (the screen shows about half of it), and the client remembers the walls it has
@@ -1996,6 +2019,7 @@ delve_coop_foes_per_player = 1
 delve_coop_max_foes = 8
 delve_coop_boss_hp_per_player = 1.0
 delve_packs_per_elite = 20      # DG-112: one elite for each this many packs on a floor, never fewer than one [TUNABLE]
+delve_mixed_share = 0.2          # DG-156: of its packs, how many hold a second kind of creature [TUNABLE]
 # A boss authored `unbeatable` (the Sunken Garden's last) stands this many levels over its
 # floor. It cannot be killed at any number; this decides how long a party lasts. [TUNABLE]
 delve_unbeatable_levels_over = 20
@@ -2557,12 +2581,15 @@ psyker_mind_link_at = 10
 resonant_regen_per_level = 0.4
 # Phoenix Guard — bulwark: creature aggro/skirmish radius shrinks per run level.
 # THE ORDER OF THE IRON HULL, on the overworld. Two perks, and both are the order's own
-# etiquette rather than new machinery: the Resonant Wake is a standing deterrent (the same
-# shape as the Phoenix Guard's bulwark — a party may hold both orders, and the server takes
-# the stronger), and Hull-Listening is Gloop's ear against the wood. [TUNABLE]
-iron_hull_wake_at = 1                  # run level the deterrent starts working
-iron_hull_wake_reduction_per_level = 0.03  # …shrinking the chase radius this much a level
-iron_hull_wake_mult_floor = 0.5        # …never to nothing; a monk is not invisible
+# etiquette rather than new machinery: the Resonant Wake drags at whatever comes at the party
+# (DG-165), and Hull-Listening is Gloop's ear against the wood. A creature after them and
+# within `iron_hull_wake_radius` (cells in a delve) loses this share of its speed, more with
+# each level up to the most. [TUNABLE]
+iron_hull_wake_at = 1
+iron_hull_wake_slow = 0.4
+iron_hull_wake_slow_per_level = 0.01
+iron_hull_wake_slow_most = 0.7
+iron_hull_wake_radius = 6.0
 iron_hull_listen_at = 2                # run level that starts feeling creatures through the ground
 iron_hull_listen_radius_base = 24.0
 iron_hull_listen_radius_per_level = 1.8
@@ -2580,9 +2607,7 @@ rift_knight_recall_at = 1              # run level at which loose loot comes to 
 rift_knight_recall_radius_base = 9.0   # …from this far
 rift_knight_recall_radius_per_level = 0.9
 rift_knight_unambushed_at = 3          # run level from which nothing ambushes the party
-# The Shifter's Light Feet (DG-127): the same again, and the strongest in the party counts.
-shifter_aggro_reduction_per_level = 0.04
-shifter_aggro_mult_floor = 0.4
+# Only the Phoenix Guard is noticed from less far (DG-165): monsters are scared to come near.
 phoenix_guard_aggro_reduction_per_level = 0.04
 phoenix_guard_aggro_mult_floor = 0.4   # mobs never fully ignore an Phoenix Guard party
 phoenix_guard_trample_radius = 0.0     # stretch: trample obstacles this small (0 = off)
@@ -4026,6 +4051,17 @@ boiler_skills_per_hero = 1.0  # skills used near a Boiler before it bursts, for 
 boiler_burst = 0.42           # of each hero's max HP, half that to one standing in a guard
 boiler_burst_kin = 0.15       # of each other creature's
 cogwright_wound = 1.5         # times the Cogwright's HP, if a Winder got away to her
+
+# Slimes come apart and fungus grows more of itself (DG-169). Both stop, so no fight is endless. [TUNABLE]
+[multiplying]
+split_at = 0.5                # a slime down to this share of its HP becomes two...
+splits = 2                    # ...this many times over, so one can become four
+split_atk = 0.65              # of what it hit for, in each half
+bud_every_turns = 3           # a fungus grows another on its second turn, and then this often
+buds = 2                      # by each that came in with the pack; what they grow grows nothing
+bud_hp = 0.5                  # shares of its own
+bud_atk = 0.7
+crowd = 8                     # neither happens with this many creatures standing
 
 # Nestiph's floor of The Still Point (DG-96): what grows there and what fights there. Every
 # clock is longer for fewer than three. [TUNABLE]

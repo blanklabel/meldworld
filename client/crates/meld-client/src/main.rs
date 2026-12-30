@@ -83,6 +83,7 @@ mod delve_looks; // DG-76: what each kind of delve floor is built from
 mod delve_floor; // DG-76: a delve's floor, and the water or lava on it
 mod delve_walls; // DG-51: a delve's walls, wall torches and the look of each theme
 mod icons; // one icon per item kind: its own sprite if we drew it, else a type glyph
+mod inn;
 mod joining; // somebody walking up to take a party slot
 mod menu; // the three-column cascading main menu (nav -> section -> pane)
 mod delve_fog; // fog of war over a delve floor: black, remembered, in sight
@@ -114,6 +115,7 @@ mod screens; // Join, co-op Lobby, Ended summary
 mod threats; // a creature's wind-up, drawn on the floor to the hero it is for
 mod town; // the buildings and streets of Last City, one mesh out of one picture
 mod trapped_room;
+mod smithy; // DG-147: making and mending a piece by hand, as a game
 mod settle; // how solid things stand on a hillside
 mod trees; // the trees of Last City, in the same grain as its buildings
 mod contraptions;
@@ -337,14 +339,14 @@ fn main() {
     #[cfg(target_os = "android")]
     read_android_env();
     // Before anything can print: an agent reads this process's stdout as its tools.
-    #[cfg(feature = "embedded-server")]
+    #[cfg(feature = "own-server")]
     if std::env::args().any(|a| a == spectate::AGENT_ARG) {
         return meld_client::embedded::serve_agent();
     }
     raise_open_file_limit();
     // Self-contained build: boot the server in-process (in-memory DB, embedded
     // balance) and set MELD_SERVER before we read it below. No-op in normal builds.
-    #[cfg(feature = "embedded-server")]
+    #[cfg(feature = "own-server")]
     meld_client::embedded::boot();
 
     let base = server_base();
@@ -566,7 +568,7 @@ fn main() {
         .init_resource::<overworld::HurtWash>()
         .init_resource::<ExploredMap>()
         .init_resource::<StationUi>()
-        .init_resource::<HeatUi>()
+        .init_resource::<smithy::Work>()
         .init_resource::<Overworld>()
         .init_resource::<RunBackpack>()
         .init_resource::<RunStats>()
@@ -691,6 +693,7 @@ fn main() {
                 despawn::<tutorial_predive::TutorialPreDiveRoot>,
                 despawn::<delve_air::Mote>,
                 tutorial::put_the_town_tour_away,
+                (smithy::put_it_down, despawn::<smithy::SmithyRoot>),
             ),
         )
         .add_systems(
@@ -722,8 +725,7 @@ fn main() {
                     city::render_district_nameplates,
                 ),
                 city_input,
-                // The anvil's heat is struck in town as well as in the field.
-                (heat_input, update_heat_bar),
+                (smithy::work_the_piece, smithy::draw_the_work, smithy::move_the_marks).chain(),
                 (city_action_buttons, city::open_town_gear, city::show_corner_menu, menu::keep_town_party.after(city::seed_party_from_account)),
                 render_city,
                 (town::live, town::dress_the_garden, town::thin_the_crystal, trees::live),
@@ -808,9 +810,10 @@ fn main() {
         .add_systems(
             OnExit(Screen::Overworld),
             (
-                despawn::<OverworldRoot>,
+                (despawn::<OverworldRoot>, smithy::put_it_down, despawn::<smithy::SmithyRoot>),
                 (despawn::<goal_hud::GoalLineRoot>, despawn::<goal_hud::FloorGoalRoot>, despawn::<goal_hud::PartyStripRoot>),
                 despawn::<delve_shop::DelveShopRoot>,
+                despawn::<inn::NightRoot>,
                 despawn::<OverlayRoot>,
                 despawn::<WorldEntity>,
                 despawn::<PartyFollower>,
@@ -898,6 +901,7 @@ fn main() {
                 delve_shop::open_for_capture,
                 delve_shop::delve_shop_input,
                 delve_shop::render_delve_shop.after(delve_shop::delve_shop_input),
+                inn::a_night_at_the_inn.after(delve_shop::delve_shop_input),
             )
                 .run_if(in_state(Screen::Overworld)),
         )
@@ -1046,7 +1050,7 @@ fn main() {
                         .chain(),
                     portal_fx::drive,
                 ),
-                (remember_explored, station_input, heat_input, update_heat_bar),
+                (remember_explored, station_input, (smithy::work_the_piece, smithy::draw_the_work, smithy::move_the_marks).chain()),
                 overworld::update_blind_mask,
                 overworld::update_hurt_flash,
             )
@@ -1347,7 +1351,7 @@ fn main() {
             (
                 turn_preview::tick_windups.before(turn_order::animate_turn_bar),
                 turn_preview::drive_preview.after(turn_order::animate_turn_bar),
-                threats::drive_threats,
+                (threats::drive_threats, threats::mark_the_hunted, threats::drive_worn_plates),
             )
                 .run_if(in_state(Screen::Battle)),
         )
@@ -2441,6 +2445,8 @@ pub(crate) fn below_zero(statuses: &[String]) -> Option<(i32, i32)> {
 enum OverlayKind {
     Inventory,
     LevelUp,
+    /// The work on an anvil ([`smithy`]).
+    Smithy,
 }
 #[derive(Resource, Default)]
 struct Overlay {
@@ -2680,6 +2686,8 @@ struct HitFx {
     act_target: HashMap<String, String>,
     /// Whoever is striking with both hands, and so steps in twice.
     twice: std::collections::HashSet<String>,
+    /// Whoever is striking from behind their target ([`battle::blink_at`]).
+    blinking: std::collections::HashSet<String>,
     /// Actor id → the animation clip to play once for a just-resolved action (its
     /// `attack` or a specific special). Consumed by `drive_battle_action_clips`,
     /// which hands it to the actor's `hd2d::CharSprite`.
@@ -2877,6 +2885,13 @@ pub(crate) struct CraftData {
     pub cursor: usize,
     /// Which equipment slot the Forge half would make.
     pub slot: usize,
+    /// Who a new piece is for, out of `classes`.
+    pub wearer: usize,
+    pub classes: Vec<&'static str>,
+    /// What the anvil asks, from the server.
+    pub prices: meld_proto::realtime::run::WorkPrices,
+    /// Mending is left to the smith, at the smith's price.
+    pub hired: bool,
     /// Whether the next forge quenches the piece in a trophy.
     pub catalyze: bool,
     /// Which Vault piece is on the bench for the smith's two services (reroll, repair).
@@ -2898,7 +2913,8 @@ pub(crate) struct CraftData {
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub(crate) enum ForgeSide {
     #[default]
-    Make,
+    Recipes,
+    Gear,
     Repair,
     BreakDown,
 }

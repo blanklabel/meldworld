@@ -6,10 +6,14 @@ use meld_proto::keepers::{eye_of, whose_eye, Keeper};
 /// Insured gear a hero wears that has worn down, as of the last read of the Vault.
 #[derive(Clone, Debug)]
 pub(super) struct WornPiece {
-    pub(super) gear_id: String,
-    pub(super) name: String,
+    pub(super) gear: LootGear,
     pub(super) hero: usize,
-    pub(super) missing: i32,
+}
+
+impl WornPiece {
+    fn missing(&self) -> i32 {
+        self.gear.base_max_durability - self.gear.max_durability
+    }
 }
 
 /// A bounty taken for one floor.
@@ -73,7 +77,8 @@ enum Ware {
     Raise(usize),
     Supplies,
     Piece(usize),
-    Mend { gear_id: String, points: i32 },
+    /// Each piece and the points it gets back.
+    Mend(Vec<(String, i32)>),
     Edge { hero: usize, atk: i32 },
     Bounty(Job),
     Pull(i32),
@@ -158,7 +163,7 @@ impl WorldActor {
             return Vec::new();
         }
         let mut wares = self.wares(pid, d, keeper, &vendor, floor);
-        let (mut out, mut pulled) = (Vec::new(), None);
+        let (mut out, mut pulled, mut slept) = (Vec::new(), None, false);
         if let Some(kind) = req.item_kind {
             let Some(i) = wares.iter().position(|(r, _)| r.item_kind == kind) else {
                 return vec![error(pid, ErrorCode::NotFound, "Not for sale here.", Some(seq))];
@@ -202,13 +207,18 @@ impl WorldActor {
                     after.push(out_msg(pid, &wr::RunGear { gear: r.looted_gear.clone() }));
                     self.mark_sold(key, &vendor, pid, n);
                 }
-                Ware::Rest => after.push(self.rest_party(pid)),
+                Ware::Rest => {
+                    slept = true;
+                    after.push(self.rest_party(pid));
+                }
                 Ware::Raise(hero) => after.push(self.raise_hero(pid, hero)),
-                Ware::Mend { gear_id, points } => {
-                    if let Some(worn) = self.worn_down.get_mut(pid) {
-                        worn.retain(|w| w.gear_id != gear_id);
+                Ware::Mend(pieces) => {
+                    for (gear_id, points) in pieces {
+                        if let Some(worn) = self.worn_down.get_mut(pid) {
+                            worn.retain(|w| w.gear.gear_id != gear_id);
+                        }
+                        let _ = self.db_writes.send(DbWrite::MendGear(pid.to_string(), gear_id, points));
                     }
-                    let _ = self.db_writes.send(DbWrite::MendGear(pid.to_string(), gear_id, points));
                 }
                 Ware::Edge { hero, atk } => {
                     let edges = self.edges.entry(pid.to_string()).or_default();
@@ -259,7 +269,7 @@ impl WorldActor {
                 r
             }));
         }
-        out.push(out_msg(pid, &wr::ShopStock { entity_id: req.entity_id, keeper: keeper.wire().into(), rows, chits, trophies, luck }));
+        out.push(out_msg(pid, &wr::ShopStock { entity_id: req.entity_id, keeper: keeper.wire().into(), rows, chits, trophies, luck, slept }));
         out
     }
 
@@ -292,6 +302,7 @@ impl WorldActor {
                     let mut r = row(format!("raise:{i}"), "Raise", a_level(k.raise_chits_per_level));
                     r.name = format!("Raise {}", v.name);
                     r.icon = "waking_salt".into();
+                    r.whose = keys.get(i).copied().unwrap_or_default().to_string();
                     r.about = format!("{} is back on their feet, at full health.", v.name);
                     (r, Ware::Raise(i))
                 });
@@ -332,27 +343,40 @@ impl WorldActor {
                 .collect(),
             Keeper::Smith => {
                 let worn = self.worn_down.get(pid).map_or(&[][..], Vec::as_slice);
-                let mend = worn.iter().map(|g| {
-                    let price = (b.forge.repair_chit_cost_per_point as f64 * f64::from(g.missing) * markup).round() as i64;
-                    let mut r = row(format!("mend:{}", g.gear_id), "Mend", price.max(1));
-                    r.name = format!("Mend {}", g.name);
+                let class_of = |hero: usize| keys.get(hero).copied().unwrap_or_default().to_string();
+                let mend: Vec<_> = worn
+                    .iter()
+                    .map(|w| {
+                        let price = (b.forge.repair_chit_cost_per_point as f64 * f64::from(w.missing()) * markup).round() as i64;
+                        let mut r = row(format!("mend:{}", w.gear.gear_id), "Mend", price.max(1));
+                        let name = party.get(w.hero).map_or("A hero", |v| v.name.as_str());
+                        r.name = format!("Mend {}", w.gear.name);
+                        r.about = format!("{name} is wearing it. It gets back all {} of the durability it has lost.", w.missing());
+                        (r.whose, r.gear) = (class_of(w.hero), Some(Box::new(w.gear.clone())));
+                        (r, Ware::Mend(vec![(w.gear.gear_id.clone(), w.missing())]))
+                    })
+                    .collect();
+                let all = (mend.len() > 1).then(|| {
+                    let mut r = row("mend:all", "Mend all", mend.iter().map(|(r, _)| r.price).sum());
+                    r.name = "Mend everything worn".into();
                     r.icon = "hammer".into();
-                    let whose = party.get(g.hero).map_or("A hero", |v| v.name.as_str());
-                    r.about = format!("{whose} is wearing it. It gets back all {} of the durability it has lost.", g.missing);
-                    (r, Ware::Mend { gear_id: g.gear_id.clone(), points: g.missing })
+                    r.about = format!("All {} pieces your heroes are wearing that have lost durability get it back.", mend.len());
+                    (r, Ware::Mend(worn.iter().map(|w| (w.gear.gear_id.clone(), w.missing())).collect()))
                 });
                 let atk = (k.edge_attack_per_level * f64::from(deepest)).round().max(1.0) as i32;
                 let edge = party.iter().enumerate().map(|(hero, v)| {
                     let mut r = row(format!("edge:{hero}"), "Sharpen", a_level(k.edge_chits_per_level));
                     r.name = format!("Sharpen for {}", v.name);
-                    r.icon = "sword".into();
+                    let held = self.gear_bonuses.get(pid).and_then(|g| g.get(hero)).and_then(|g| g.main_hand.clone());
+                    r.icon = held.unwrap_or_else(|| "main_hand".into());
+                    r.whose = class_of(hero);
                     r.about = format!("{} has {atk} more attack until this dive is over.", v.name);
                     if d.is_sold(vendor, pid, hero) {
                         r.blocked = "As sharp as it gets here.".into();
                     }
                     (r, Ware::Edge { hero, atk })
                 });
-                mend.chain(edge).collect()
+                all.into_iter().chain(mend).chain(edge).collect()
             }
             Keeper::Bounties => self.jobs_on_offer(pid, d, floor).into_iter().map(|(r, job)| (r, Ware::Bounty(job))).collect(),
             Keeper::Vault => Vec::new(),
@@ -715,7 +739,7 @@ impl GameState {
         let w = self.world_of(&pid).ok_or_else(gone)?;
         let rows = w.vault_rows(&pid, &stored, &gear).into_iter().map(|(r, _)| r).collect();
         let chits = w.run.runs.iter().find(|r| r.player_id == pid).map_or(0, |r| r.chits);
-        out.push(out_msg(&pid, &wr::ShopStock { entity_id, keeper: Keeper::Vault.wire().into(), rows, chits, trophies: 0, luck: 0 }));
+        out.push(out_msg(&pid, &wr::ShopStock { entity_id, keeper: Keeper::Vault.wire().into(), rows, chits, trophies: 0, luck: 0, slept: false }));
         Ok(out)
     }
 }
@@ -826,6 +850,7 @@ grid = """
 
         purse(&mut w, rest.price + raise.price + 5);
         let after = ask(&mut w, Keeper::Innkeeper, Some(wr::INN_REST), 1).unwrap();
+        assert!(after.slept && !ask(&mut w, Keeper::Innkeeper, None, 1).unwrap().slept);
         assert_eq!(w.hero_hp["p1"][0], 0, "a bed does not raise the dead");
         assert_eq!(w.hero_hp["p1"][1..], full[1..]);
         assert!(!w.hero_afflictions.contains_key("p1"));
@@ -951,15 +976,25 @@ grid = """
     #[test]
     fn the_smith_mends_what_is_worn_down_and_sharpens_each_weapon_once() {
         let (mut w, _) = at(Keeper::Smith);
-        let worn = WornPiece { gear_id: Uuid::now_v7().to_string(), name: "Old Cuirass".into(), hero: 0, missing: 12 };
-        w.worn_down.insert("p1".into(), vec![worn]);
+        let worn = |name: &str| {
+            let mut gear = loot_gear(&meld_world::shopkeepers_gear(&w.balance, 100, 1, &["explorer"])[0]);
+            (gear.name, gear.base_max_durability, gear.max_durability) = (name.into(), 40, 28);
+            WornPiece { gear, hero: 0 }
+        };
+        let (one, two, three) = (worn("Old Cuirass"), worn("Old Helm"), worn("Old Boots"));
+        w.worn_down.insert("p1".into(), vec![one, two, three]);
         purse(&mut w, 1_000_000);
         let stock = ask(&mut w, Keeper::Smith, None, 1).unwrap();
-        assert_eq!(stock.rows.len(), 1 + w.party_views("p1").len());
-        let mend = stock.rows[0].clone();
-        assert!(mend.name == "Mend Old Cuirass" && mend.price > 0);
+        let heroes = w.party_views("p1").len();
+        assert_eq!(stock.rows.len(), 1 + 3 + heroes);
+        let (all, mend) = (stock.rows[0].clone(), stock.rows[1].clone());
+        assert!(mend.name == "Mend Old Cuirass" && mend.price > 0 && mend.gear.is_some());
+        assert_eq!((mend.whose.as_str(), all.price), (party_keys(&w.party_classes, "p1")[0], mend.price * 3));
         let after = ask(&mut w, Keeper::Smith, Some(&mend.item_kind), 1).unwrap();
         assert!(after.rows.iter().all(|r| r.item_kind != mend.item_kind), "it is mended");
+        let left = ask(&mut w, Keeper::Smith, Some("mend:all"), 1).expect("the other two at once");
+        assert_eq!(left.rows.len(), heroes, "{:?}", left.rows);
+        assert!(w.worn_down["p1"].is_empty());
         ask(&mut w, Keeper::Smith, Some("edge:0"), 1).expect("sharpened");
         let atk = w.edges["p1"][0].atk;
         assert!(atk > 0);

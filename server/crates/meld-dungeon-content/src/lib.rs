@@ -684,7 +684,7 @@ mod drawn_delve_tests {
         escape_walk_mult: 3.0,
         escape_secs_per_pack: 15.0,
         reach_level_share: 0.5,
-        survive_wave_secs: 90,
+        survive_wave_secs: 60,
         survive_wave_packs: 2,
         survive_pack_share: 0.15,
         shop_floors: 3,

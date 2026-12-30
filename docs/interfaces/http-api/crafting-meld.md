@@ -17,7 +17,7 @@ Meld Skills are the persistent non-combat progression path (GDD.md §4.1): `forg
 
 **XP sources** (all applied server-side; never via client HTTP mutation):
 
-- `forging`: successful crafts ([`POST /v1/crafting/craft`](#post-v1craftingcraft)) and repairs ([`POST /v1/vault/gear/{gear_id}/repair`](vault-gear.md#post-v1vaultgeargear_idrepair)).
+- `forging`: successful crafts ([`POST /v1/crafting/craft`](#post-v1craftingcraft)), and pieces made, mended or re-drawn by hand ([`run.smith_request`](../realtime-protocol/run-social.md)). Paying the smith teaches nothing.
 - `mercantile`: stall sales completing ([buy listing](economy.md#post-v1stallsstall_idlistingslisting_idbuy), XP to seller), contract fulfillment ([fulfill](economy.md#post-v1contractscontract_idfulfill), XP to fulfiller), and **Broker sales** ([`POST /v1/vendors/broker/sell`](#post-v1vendorsbrokersell) — the shipped source; the other two are unbuilt).
 - `alchemy`: extracting rare plants/monster parts (run-end banking, server-applied) and gem synthesis ([`POST /v1/crafting/synthesize`](#post-v1craftingsynthesize)).
 
@@ -56,6 +56,11 @@ registry is a bug — it is loot nothing can spend, and unit tests in `meld-prot
 `meld-world` assert against it.
 
 ### The Forge and the catalyst
+
+This is **paying the smith** (DG-147): a sound piece and nothing to play. Making it yourself is
+`run.smith_request` with `service: "make"`, for far less and with much more to win or lose.
+`GET /v1/crafting/recipes` carries `work`, both prices side by side: `{own_stock, own_chits, own_mend,
+smith_stock, smith_chits, smith_mend}`, the two `_mend` ones per point.
 
 `POST /v1/crafting/forge` spends `[forge] gear_material_cost` of `material` — a
 **`refined`**-class material, *not* raw ore, since a Smelter stands between the ground

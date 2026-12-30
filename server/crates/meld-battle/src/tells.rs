@@ -110,6 +110,14 @@ impl Battle {
     /// burns or bleeds it is already behind them.
     pub(super) fn plate_takes(&mut self, t: usize) -> Option<Vec<ResolvedEffect>> {
         self.active_actor.filter(|&by| by != t)?;
+        if self.warded.contains(&t) {
+            return Some(Vec::new());
+        }
+        if self.fighters[t].barrier > 0 && !self.last_damage_type.is_some_and(meld_proto::abilities::goes_through_plates) {
+            self.fighters[t].barrier -= 1;
+            self.warded.push(t);
+            return Some(vec![self.mark(t, BLOCKED)]);
+        }
         let first = !self.plates_hit.contains(&t);
         let w = self.fighters[t].channel.as_mut().filter(|w| w.tell == Some(Tell::Plates))?;
         if first {

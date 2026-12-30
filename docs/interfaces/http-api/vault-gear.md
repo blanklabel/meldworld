@@ -427,10 +427,9 @@ HTTP/1.1 200 OK
 
 ### POST /v1/vault/gear/{gear_id}/repair
 
-**Shipped today (MS-1):** the shipped call takes no body — the caller is the smith, and
-their own Forging level sets how much one repair restores
-(`[forge] repair_points_per_forging_level`), billed at
-`[forge] repair_chit_cost_per_point` for **what it actually restored**. It is refused
+**Shipped today (MS-1, DG-147):** the shipped call takes no body. The city's smith puts back
+everything the piece has lost, at `[forge] repair_chit_cost_per_point` a point; mending it by hand
+is `run.smith_request` and costs a quarter of that. It is refused
 `409` on anything but an **insured** piece, because insured is the only tier that
 erodes: `standard` gear never wears down ("there is nothing to repair") and `ephemeral`
 gear burns on the walk home. Its sibling `POST /v1/vault/gear/{gear_id}/reroll {material}`

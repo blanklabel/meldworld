@@ -528,6 +528,11 @@ pub fn refined_form(ore: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether `kind` is what gear is made from, as it comes out of the ground.
+pub fn is_ore(kind: &str) -> bool {
+    material(kind).is_some_and(|m| m.class == MaterialClass::Ore)
+}
+
 pub fn material(key: &str) -> Option<&'static MaterialDef> {
     MATERIALS.iter().find(|m| m.key == key)
 }

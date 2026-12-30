@@ -25,6 +25,7 @@ Loudness: `-` barely there, `o` ordinary, `+` over the music, `++` music ducks u
 | Menu or counter opens / closes | `ui_open` / `ui_close` | - | once |
 | Chits out / in | `buy` / `coins` | o | per purchase |
 | Gear put on | `equip` | o | once per change |
+| A night at the inn | `lullaby`, and `snore` twice under it | + | once per rest |
 | Forge blow in / off the band | `anvil` rings / `anvil_miss` is dead | + / o | every blow |
 | Potion made | `brew` | o | once |
 | Typing, scrolling, tooltips, hovering a panel | **silent**: constant and never news | | |

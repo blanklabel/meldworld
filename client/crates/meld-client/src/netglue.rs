@@ -125,7 +125,7 @@ pub(crate) fn pump_net(
         (
             ResMut<crate::overworld::ExploredMap>,
             ResMut<crate::overworld::StationUi>,
-            ResMut<crate::overworld::HeatUi>,
+            ResMut<crate::smithy::Work>,
             ResMut<HarvestPops>,
             ResMut<HuntBoardData>,
             ResMut<BountyData>,
@@ -193,6 +193,7 @@ pub(crate) fn pump_net(
                 roster.party_slots = party_slots;
                 announce.unlocks.owned = owned;
                 announce.unlocks.party_slots = party_slots;
+                craft.classes = crate::city::fieldable_classes(&announce.unlocks);
                 announce.unlocks.loaded = true;
                 announce.unlocks.deepest_ever = deepest_ever;
                 if banner {
@@ -742,6 +743,8 @@ pub(crate) fn pump_net(
                     let touched = effects.iter().map(|e| e.target.clone()).collect();
                     battle_fx.called.push(crate::ability_scene::Called { ability, actor: actor.clone(), touched });
                 }
+                let blinks = ability.as_deref().is_some_and(meld_proto::skills::blinks);
+                let blink = if blinks { feel.blink * crate::battle::STAB_AT } else { 0.0 };
                 let mut did_damage = false;
                 // Who the blow actually landed on, and how hard relative to their own
                 // pool — `battle_fx` sizes its burst off that, so a scratch and an
@@ -799,7 +802,7 @@ pub(crate) fn pump_net(
                     {
                         battle_fx.deaths.push(e.target.clone());
                     }
-                    push_hit_fx(&mut hitfx, &e, show_elements, hand as f32 * feel.other_hand);
+                    push_hit_fx(&mut hitfx, &e, show_elements, blink + hand as f32 * feel.other_hand);
                 }
                 // A damaging action makes its actor lunge in to strike — AT the body it
                 // hit. The first target rather than a centroid: an all-enemy blast has no
@@ -807,6 +810,11 @@ pub(crate) fn pump_net(
                 // motion nobody reads as aimed at anything.
                 if did_damage {
                     hitfx.acts.insert(actor.clone(), 0.0);
+                    if blink > 0.0 {
+                        hitfx.blinking.insert(actor.clone());
+                    } else {
+                        hitfx.blinking.remove(&actor);
+                    }
                     if hand > 0 {
                         hitfx.twice.insert(actor.clone());
                     } else {
@@ -820,7 +828,7 @@ pub(crate) fn pump_net(
                 // deliberately not in `struck` (it did 0), so "your fire did nothing"
                 // reads as the number it is rather than as a fireball that worked.
                 for (i, (struck, crit)) in struck.iter().zip(crit).enumerate() {
-                    crate::battle_fx::queue_cast(battle_fx, damage_type, struck, crit, i as f32 * feel.other_hand);
+                    crate::battle_fx::queue_cast(battle_fx, damage_type, struck, crit, blink + i as f32 * feel.other_hand);
                 }
                 // A mend only lifts the screen when the action did NOTHING else: an
                 // ability that damages and heals (the Resonant's Transfuse pays out of its
@@ -844,7 +852,17 @@ pub(crate) fn pump_net(
             }
             ServerMsg::CombatantsJoined { combatants } => {
                 for c in combatants {
-                    if !battle.combatants.iter().any(|x| x.id == c.id) {
+                    let halved = c.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::HALVED_TOKEN));
+                    if let Some(old) = battle.combatants.iter_mut().find(|x| halved && x.id == c.id) {
+                        (old.hp, old.max_hp, old.statuses) = (c.hp, c.max_hp, c.statuses);
+                        hitfx.callouts.push(Callout {
+                            combatant_id: c.id,
+                            text: "IT SPLITS IN TWO!".into(),
+                            age: 0.0,
+                            ttl: 1.6,
+                            flashing: false,
+                        });
+                    } else if !battle.combatants.iter().any(|x| x.id == c.id) {
                         if !battle.spectating && c.is_player && c.player_id.as_ref() == Some(&session.player_id) {
                             battle.your_ids.push(c.id.clone());
                         }
@@ -1067,22 +1085,20 @@ pub(crate) fn pump_net(
             ServerMsg::BrokerQuotes { quotes } => {
                 shop.quotes = quotes;
             }
-            ServerMsg::Recipes { recipes } => {
-                craft.recipes = recipes;
+            ServerMsg::Recipes { recipes, work } => {
+                (craft.recipes, craft.prices) = (recipes, work);
                 craft.loaded = true;
                 craft.cursor = craft.cursor.min(craft.recipes.len().saturating_sub(1));
             }
-            ServerMsg::TempoStarted { job_id, service, strikes, sweep_ms, bands } => {
-                heat.job_id = Some(job_id);
-                heat.service = service;
-                heat.strikes = strikes;
-                heat.sweep_ms = sweep_ms;
-                heat.bands = bands;
-                heat.struck = 0;
-                heat.opened_at = clock.elapsed_secs_f64();
+            ServerMsg::TempoStarted { job_id, service, piece, bands } => {
+                heat.begin(job_id, service, piece, bands, clock.elapsed_secs_f64());
             }
-            ServerMsg::SmithResult { message, ok, uses_left } => {
-                heat.job_id = None;
+            ServerMsg::SmithResult { message, ok, uses_left, gear_id } => {
+                let now = clock.elapsed_secs_f64();
+                craft.last = message.clone();
+                if heat.job_id.take().is_some() {
+                    heat.done = Some(crate::smithy::Outcome { ok, message: message.clone(), gear_id, at: now });
+                }
                 // The field bench has no panel of its own to print into, so the smith's
                 // answer lands where every other field refusal does — the notice line.
                 notice.say(message, clock.elapsed_secs_f64());
