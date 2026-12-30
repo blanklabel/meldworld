@@ -110,6 +110,19 @@ impl Watch {
         )
     }
 
+    /// Whether a wind-up answered this way would ask the opposite of what this asks.
+    pub fn bars(self, tell: crate::abilities::Tell) -> bool {
+        use crate::abilities::Tell;
+        use Watch::*;
+        let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo);
+        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed);
+        match tell {
+            Tell::Plates | Tell::Eye => holds,
+            Tell::Swell => strikes,
+            Tell::Jaws => false,
+        }
+    }
+
     /// Its bodies stand unhurt until it closes.
     pub fn bodies_are_proof(self) -> bool {
         matches!(self, Watch::Bare | Watch::Pods)
@@ -557,6 +570,9 @@ pub const GUARD_TOKEN: &str = "trial_guard";
 
 /// On the bare body of a `Bare` trial, or each pod still standing.
 pub const BARE_TOKEN: &str = "trial_bare";
+
+/// On a boss lying open after its move was answered: it cannot act, and takes more.
+pub const OPEN_TOKEN: &str = "trial_lies_open";
 
 /// On a boss that has drawn its breath and holds it, or has its mouth full.
 pub const HOLD_TOKEN: &str = "trial_hold";

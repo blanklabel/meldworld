@@ -21,7 +21,7 @@ pub(super) struct TrialState {
     /// Set while paying a miss, which is an exact share of a hero.
     paying: bool,
     last_mark: Option<usize>,
-    /// A cracked `Timing` boss lies open until this tick.
+    /// An answered boss lies open until this tick.
     cracked_until: u64,
     /// How many have opened, so a boss with several to choose from takes them in turn.
     opened: usize,
@@ -207,7 +207,7 @@ impl Battle {
         t.open.as_mut().map(|o| (o, &t.tune))
     }
 
-    /// The boss that has been cracked open, whose gauge stands still.
+    /// The boss lying open, whose gauge stands still.
     pub(super) fn trial_cracked(&self) -> Option<usize> {
         let t = self.trial.as_ref()?;
         (self.tick_count < t.cracked_until).then_some(t.boss)
@@ -236,7 +236,8 @@ impl Battle {
             let cracked = |o: &Open| o.row.watch == Watch::Timing && self.tick_count >= o.turns_at;
             let shut = open.is_some_and(|o| o.row.shell && !cracked(o));
             let shell = if shut { t.tune.shell_damage_mult } else { 1.0 };
-            shell * t.tune.grudge_hide.powf(held)
+            let cracked = if self.tick_count < t.cracked_until { t.tune.open_damage_mult } else { 1.0 };
+            shell * cracked * t.tune.grudge_hide.powf(held)
         } else if self.fighters[i].kind == CombatantKind::Player {
             1.0 + t.tune.grudge_wrath * held
         } else if let Some(o) = open.filter(|o| o.bodies.contains(&i)) {
@@ -867,12 +868,12 @@ impl Battle {
         let fallen = self.bodies_fall(&o.bodies);
         let res = if answered && self.fighters[boss].alive {
             self.reset_gauge(boss);
-            self.fighters[boss].staggered = true;
             if let Some(t) = self.trial.as_mut() {
                 t.grudge = t.grudge.saturating_sub(1);
-                if row.watch == Watch::Timing {
-                    t.cracked_until = o.ends_at;
-                }
+                // A colossus cracked early stays open to the end of its window.
+                let owed = if row.watch == Watch::Timing { o.ends_at } else { 0 };
+                t.cracked_until = owed.max(self.tick_count + t.tune.open_ticks);
+                t.next_at = t.cracked_until + t.tune.every_ticks;
             }
             let mut effects = vec![self.trial_effect(boss, "trial_answered")];
             effects.extend(fallen);
@@ -1093,6 +1094,9 @@ impl Battle {
         }
         for (ty, times) in &t.taught {
             on_boss.push(format!("{}{}:{times}", trials::TAUGHT_TOKEN, ty.to_wire()));
+        }
+        if self.tick_count < t.cracked_until {
+            on_boss.push(trials::OPEN_TOKEN.to_string());
         }
         if let Some(o) = &t.open {
             on_boss.push(format!("trial:{}", o.row.watch.token()));
@@ -1738,7 +1742,7 @@ mod tests {
             battle.fighters[0].hp = 1000;
             battle.tick();
         }
-        assert_eq!(battle.tick_count - closed, b.boss_trials.every_ticks);
+        assert_eq!(battle.tick_count - closed, b.boss_trials.open_ticks + b.boss_trials.every_ticks);
     }
 
     #[test]
@@ -1756,8 +1760,9 @@ mod tests {
         let events = defend(&mut battle, &who);
         assert_eq!((said(&events, "trial_answered"), said(&events, "trial_missed")), (1, 0));
         let f = &battle.fighters[at(&battle, "boss")];
-        assert!(f.staggered && !f.rebuke_pending && f.gauge == 0.0 && f.gauge_guard_turns == 0);
-        assert!(marked(&battle).is_none() && token(&battle, "boss", "trial").is_none());
+        assert!(!f.rebuke_pending && f.gauge == 0.0 && f.gauge_guard_turns == 0);
+        assert!(lies_open(&battle));
+        assert!(marked(&battle).is_none() && token(&battle, "boss", "trial:").is_none());
         assert!(battle.fighters.iter().all(|f| f.kind == CombatantKind::Monster || f.hp == 1000));
     }
 
@@ -1832,6 +1837,10 @@ mod tests {
         assert!(battle.fighters.iter().all(|f| f.kind == CombatantKind::Player || !f.alive));
     }
 
+    fn lies_open(battle: &Battle) -> bool {
+        battle.trial_cracked() == Some(at(battle, "boss"))
+    }
+
     #[test]
     fn felling_the_bodies_answers_and_drops_the_shell() {
         let b = balance();
@@ -1846,8 +1855,8 @@ mod tests {
             battle.fighters[s].hp = 1;
             order(&mut battle, "h0", BattleActionKind::Attack, None, Some(&id));
         }
-        assert!(battle.open_trial().is_none() && battle.fighters[i].staggered);
-        assert_eq!(battle.trial_damage_mult(i), 1.0);
+        assert!(battle.open_trial().is_none() && lies_open(&battle));
+        assert_eq!(battle.trial_damage_mult(i), b.boss_trials.open_damage_mult);
     }
 
     #[test]
@@ -2232,6 +2241,8 @@ mod tests {
         let (on_boss, on_hero) = mults(&battle);
         assert!(on_boss < 1.0 && on_hero > 1.0, "{on_boss} {on_hero}");
         next_trial(&mut battle, true);
+        assert_eq!(mults(&battle), (b.boss_trials.open_damage_mult, 1.0), "lying open");
+        wait(&mut battle, b.boss_trials.open_ticks);
         assert_eq!(mults(&battle), (1.0, 1.0));
     }
 
@@ -2303,7 +2314,7 @@ mod tests {
         while battle.tick_count + 1 < closes {
             battle.fighters.iter_mut().filter(|f| f.combatant_id != "boss").for_each(|f| f.gauge = 0.0);
             battle.tick();
-            assert!(battle.fighters[boss].gauge == 0.0 && battle.fighters[boss].staggered);
+            assert!(battle.fighters[boss].gauge == 0.0 && lies_open(&battle));
         }
         battle.tick();
         battle.tick();
@@ -2466,7 +2477,7 @@ mod tests {
             defend(&mut battle, "h0");
             strike(&mut battle, "h0");
         }
-        assert!(battle.open_trial().is_none() && battle.fighters[at(&battle, "boss")].staggered);
+        assert!(battle.open_trial().is_none() && lies_open(&battle));
     }
 
     #[test]
@@ -2636,7 +2647,7 @@ mod tests {
                 assert_ne!(bare(&battle), on, "it stayed bare");
             }
         }
-        assert!(battle.open_trial().is_none() && battle.fighters[at(&battle, "boss")].staggered);
+        assert!(battle.open_trial().is_none() && lies_open(&battle));
         assert_eq!(hp(&battle, "h2"), 1000);
         assert!((0..3).all(|n| !battle.fighters[at(&battle, &format!("boss-body-{n}"))].alive));
     }

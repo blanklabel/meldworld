@@ -16,11 +16,15 @@ pub(super) struct Windup {
     pub(super) plates: u8,
     pub(super) broken: u8,
     pub(super) burst: bool,
+    /// A boss's: answering it weakens it and it still lands.
+    pub(super) boss: bool,
+    /// An eye on a boss that a crit has shut.
+    pub(super) met: bool,
 }
 
 impl Windup {
     pub(super) fn new(ability: usize, began_at: u64, lands_at: u64, aim: Option<usize>, tell: Option<Tell>) -> Self {
-        Windup { ability, began_at, lands_at, aim, tell, plates: 0, broken: 0, burst: false }
+        Windup { ability, began_at, lands_at, aim, tell, plates: 0, broken: 0, burst: false, boss: false, met: false }
     }
 
     /// The Signalman's: whoever is lit guards.
@@ -38,17 +42,22 @@ impl Windup {
 }
 
 impl Battle {
-    /// No blow stops a boss's, or one begun too soon after another was stopped, so those ask for
-    /// a guard, if they hurt anybody. A knock can still stop a boss's.
+    /// What a wind-up says answers it. An ordinary creature's next one after a stopped one
+    /// cannot be stopped, so that one asks for a guard, if it hurts anybody.
     fn asks_for(&self, i: usize, idx: usize) -> Option<Tell> {
         let f = &self.fighters[i];
         let a = &f.abilities[idx];
-        let tell = a.tell();
-        let steady = !f.boss_kind.is_empty() || (f.gauge_guard_turns > 0 && tell != Tell::Swell);
-        if !steady {
-            return Some(tell);
+        let tell = a.tell?;
+        if f.boss_kind.is_empty() && f.gauge_guard_turns > 0 && tell != Tell::Swell {
+            return (a.aims_at_one() || a.reaches_the_whole_party()).then_some(Tell::Jaws);
         }
-        (a.aims_at_one() || a.reaches_the_whole_party()).then_some(Tell::Jaws)
+        Some(tell)
+    }
+
+    /// Whether an open trial asks the opposite of what this wind-up would.
+    pub(super) fn trial_bars(&self, i: usize, idx: usize) -> bool {
+        let tell = self.fighters[i].abilities[idx].tell;
+        self.open_trial().zip(tell).is_some_and(|(t, tell)| t.watch.bars(tell))
     }
 
     pub(super) fn start_wind_up(&mut self, i: usize, idx: usize) {
@@ -69,6 +78,7 @@ impl Battle {
         };
         let now = self.tick_count;
         let mut w = Windup::new(idx, now, now + ticks.max(shout).max(self.windup_ticks_min), aim, tell);
+        w.boss = !ordinary;
         if tell == Some(Tell::Plates) {
             let more = self.fighters[i].level.max(1) / self.windups.plates_every_levels.max(1);
             w.plates = (i32::from(self.windups.plates) + more).min(self.windups.plates_most.into()) as u8;
@@ -100,7 +110,9 @@ impl Battle {
 
     /// What the eye adds to the chance of a crit on `i`: more the nearer it is to striking.
     pub(super) fn eye_opens(&self, i: usize) -> f64 {
-        let Some(w) = self.fighters[i].channel.filter(|w| w.tell == Some(Tell::Eye)) else { return 0.0 };
+        let Some(w) = self.fighters[i].channel.filter(|w| w.tell == Some(Tell::Eye) && !w.met) else {
+            return 0.0;
+        };
         let whole = w.lands_at.saturating_sub(w.began_at).max(1) as f64;
         let gone = (self.tick_count.saturating_sub(w.began_at) as f64 / whole).min(1.0);
         self.windups.eye_crit_first + (self.windups.eye_crit_last - self.windups.eye_crit_first) * gone
@@ -119,12 +131,16 @@ impl Battle {
             return Some(vec![self.mark(t, BLOCKED)]);
         }
         let first = !self.plates_hit.contains(&t);
-        let w = self.fighters[t].channel.as_mut().filter(|w| w.tell == Some(Tell::Plates))?;
+        // A boss's wind-up goes on with every plate gone, and then nothing is left to stop a blow.
+        let w = self.fighters[t]
+            .channel
+            .as_mut()
+            .filter(|w| w.tell == Some(Tell::Plates) && (!first || w.broken < w.plates))?;
         if first {
             w.broken = (w.broken + 1).min(w.plates);
-            let last = w.broken == w.plates;
+            let stopped = w.broken == w.plates && !w.boss;
             self.plates_hit.push(t);
-            if last {
+            if stopped {
                 self.interrupt(t);
             }
         }
@@ -137,6 +153,7 @@ impl Battle {
         let held = self.fighters[by].focus_max > 0 && !self.aimed_at.contains(&self.fighters[t].combatant_id);
         let Some(w) = self.fighters[t].channel.as_mut() else { return };
         match w.tell {
+            Some(Tell::Eye) if crit && w.boss => w.met = true,
             Some(Tell::Eye) if crit => {
                 self.interrupt(t);
             }
@@ -152,16 +169,15 @@ impl Battle {
     }
 
     pub(super) fn land_wind_up(&mut self, i: usize, w: Windup, events: &mut Vec<Event>) -> Resolution {
-        if w.tell == Some(Tell::Swell) && !w.burst {
+        if w.tell == Some(Tell::Swell) && !w.burst && !w.boss {
             let res = self.skipped_turn(i, INTERRUPTED_STATUS);
             self.fighters[i].staggered = true;
             return res;
         }
-        let ordinary = self.fighters[i].boss_kind.is_empty();
-        self.landing = ordinary.then_some(w);
+        self.landing = Some(w);
         let mut res = self.resolve_ability(i, w.ability, w.aim, events);
         self.landing = None;
-        if w.tell == Some(Tell::Jaws) && ordinary && self.fighters[i].alive && self.met_only_guards(&res) {
+        if w.tell == Some(Tell::Jaws) && !w.boss && self.fighters[i].alive && self.met_only_guards(&res) {
             self.fighters[i].staggered = true;
             let open = self.mark(i, "staggered");
             res.effects.push(open);
@@ -174,14 +190,29 @@ impl Battle {
         struck.peek().is_some() && struck.all(|e| self.idx(&e.target_id).is_some_and(|t| self.guarded(t)))
     }
 
-    /// `raw` on `t`, less what its answer has already taken off it.
+    /// The share of the blow landing on `t` that its answer left, which what rides on it takes too.
+    pub(super) fn answered_share(&self, t: usize) -> f64 {
+        let Some(w) = self.landing else { return 1.0 };
+        let floor = if w.boss { self.windups.boss_answered } else { 0.0 };
+        match w.tell {
+            Some(Tell::Plates) => 1.0 - (1.0 - floor) * f64::from(w.broken) / f64::from(w.plates.max(1)),
+            Some(Tell::Jaws) if self.guarded(t) => self.windups.jaws_guarded,
+            Some(Tell::Eye) if w.met => floor,
+            Some(Tell::Swell) if w.boss && !w.burst => floor,
+            _ => 1.0,
+        }
+    }
+
+    /// `raw` on `t`, as a wind-up lands it.
     pub(super) fn what_lands(&self, raw: i32, t: usize) -> i32 {
         let Some(w) = self.landing else { return raw };
-        let share = match w.tell {
-            Some(Tell::Plates) => 1.0 - f64::from(w.broken) / f64::from(w.plates.max(1)),
-            Some(Tell::Jaws) if self.guarded(t) => self.windups.jaws_guarded,
-            _ => 1.0,
-        };
-        (f64::from(raw) * self.windups.hits * share).round() as i32
+        let hits = if w.boss { self.windups.boss_hits } else { self.windups.hits };
+        (f64::from(raw) * hits * self.answered_share(t)).round() as i32
+    }
+
+    /// Whether a rider on a wind-up takes hold of `t`: the less of the blow lands, the less often.
+    pub(super) fn takes_hold(&mut self, t: usize) -> bool {
+        let share = self.answered_share(t);
+        share >= 1.0 || self.next_rand_unit() < share
     }
 }

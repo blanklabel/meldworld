@@ -159,6 +159,9 @@ impl Tell {
 /// `tell:<tell>` on whoever is winding up, and `tell:plates:<left>:<of>`.
 pub const TELL_TOKEN: &str = "tell:";
 
+/// On a wind-up that has had its answer already, so its mark comes down before it lands.
+pub const TELL_MET_TOKEN: &str = "tell_met";
+
 /// A wind-up as everybody sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Told {
@@ -176,7 +179,11 @@ impl Told {
         }
     }
 
+    /// `None` once it has been answered.
     pub fn read<S: AsRef<str>>(statuses: &[S]) -> Option<Told> {
+        if statuses.iter().any(|s| s.as_ref() == TELL_MET_TOKEN) {
+            return None;
+        }
         let mut parts = statuses.iter().find_map(|s| s.as_ref().strip_prefix(TELL_TOKEN))?.split(':');
         let word = parts.next()?;
         let tell = Tell::ALL.into_iter().find(|t| t.token() == word)?;
@@ -272,10 +279,6 @@ impl MonsterAbility {
 
     pub fn aims_at_one(&self) -> bool {
         self.effects.iter().any(|e| e.target == AbilityTarget::SingleEnemy)
-    }
-
-    pub fn tell(&self) -> Tell {
-        self.tell.unwrap_or(if self.aims_at_one() { Tell::Jaws } else { Tell::Plates })
     }
 }
 

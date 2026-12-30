@@ -734,6 +734,9 @@ impl Fighter {
         if self.staggered {
             v.push("staggered".to_string());
         }
+        if self.channel.is_some_and(|w| w.met) {
+            v.push(meld_proto::abilities::TELL_MET_TOKEN.to_string());
+        }
         if self.phased {
             v.push(meld_proto::statuses::PHASED.to_string());
         }
@@ -828,7 +831,7 @@ impl Fighter {
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
         self.phased.hash(&mut h);
-        self.channel.map(|w| w.told().map(|t| t.token())).hash(&mut h);
+        self.channel.map(|w| (w.told().map(|t| t.token()), w.met)).hash(&mut h);
         self.cut_off.hash(&mut h);
         self.surrounded.hash(&mut h);
         self.hunted.hash(&mut h);
@@ -5712,9 +5715,13 @@ impl Battle {
         // and not gated on the cooldown: the cooldown is what paces a boss's own rhythm, and
         // this is the fight answering an interruption. Consumed whether or not it fires, so a
         // single knock buys a single rebuke.
-        if std::mem::take(&mut self.fighters[actor_i].rebuke_pending) {
-            if let Some(idx) = self.signature_ability(actor_i) {
-                return self.begin_ability(actor_i, idx, events);
+        if self.fighters[actor_i].rebuke_pending {
+            let idx = self.signature_ability(actor_i);
+            if !idx.is_some_and(|idx| self.trial_bars(actor_i, idx)) {
+                self.fighters[actor_i].rebuke_pending = false;
+                if let Some(idx) = idx {
+                    return self.begin_ability(actor_i, idx, events);
+                }
             }
         }
         let (condition, level, has_pool) = {
@@ -5739,6 +5746,7 @@ impl Battle {
                         .unwrap_or(0)
                         <= now
                     && a.when.is_none_or(|w| condition >= Some(w))
+                    && !self.trial_bars(actor_i, *idx)
             })
             .map(|(idx, a)| {
                 let w = f64::from(a.weight.max(1));
@@ -5856,6 +5864,7 @@ impl Battle {
         let aim = aim.filter(|t| self.there_at(*t, self.tick_count));
         let ability = self.fighters[actor_i].abilities[idx].clone();
         let mut effects = Vec::new();
+        let mut let_through = Vec::new();
         for eff in &ability.effects {
             let targets = match (eff.target, aim) {
                 (AbilityTarget::SingleEnemy, Some(t)) => vec![t],
@@ -5866,6 +5875,7 @@ impl Battle {
                     let raw = self.scaled_amount(actor_i, eff.scaling_base, eff.coefficient);
                     let ty = eff.damage_type.unwrap_or(DamageType::None);
                     for t in targets {
+                        let_through.push(self.answered_share(t));
                         let raw = self.what_lands(raw, t);
                         if self.fighters[t].alive {
                             effects.extend(self.apply_ability_damage(t, raw, ty));
@@ -5875,6 +5885,7 @@ impl Battle {
                 AbilityEffectKind::Heal => {
                     let raw = self.scaled_amount(actor_i, eff.scaling_base, eff.coefficient);
                     let raw = self.trial_tires(actor_i, raw);
+                    let raw = (f64::from(raw) * self.share_of_all(actor_i, &let_through)).round() as i32;
                     for t in targets {
                         if self.fighters[t].alive {
                             effects.extend(self.apply_heal(t, raw));
@@ -5886,6 +5897,12 @@ impl Battle {
                     let delta = eff.coefficient.unwrap_or(0.0);
                     for t in targets {
                         if !self.fighters[t].alive || self.warded.contains(&t) {
+                            continue;
+                        }
+                        let own = t == actor_i || !self.hostile_to(actor_i, t);
+                        let share = if own { self.share_of_all(actor_i, &let_through) } else { self.answered_share(t) };
+                        let delta = delta * share;
+                        if delta == 0.0 {
                             continue;
                         }
                         let f = &mut self.fighters[t];
@@ -5912,7 +5929,7 @@ impl Battle {
                     }
                     let until = self.tick_count + dur;
                     for t in targets {
-                        if !self.fighters[t].alive || self.warded.contains(&t) {
+                        if !self.fighters[t].alive || self.warded.contains(&t) || !self.takes_hold(t) {
                             continue;
                         }
                         let f = &mut self.fighters[t];
@@ -5939,7 +5956,7 @@ impl Battle {
                         continue;
                     };
                     for t in targets {
-                        if !self.fighters[t].alive || self.warded.contains(&t) {
+                        if !self.fighters[t].alive || self.warded.contains(&t) || !self.takes_hold(t) {
                             continue;
                         }
                         // Only players carry stealable goods; the server applies
@@ -5980,6 +5997,14 @@ impl Battle {
                 None
             },
             effects,
+        }
+    }
+
+    /// How much of a wind-up was let through, over everybody it struck.
+    fn share_of_all(&self, caster: usize, struck: &[f64]) -> f64 {
+        match struck.len() {
+            0 => self.answered_share(caster),
+            n => struck.iter().sum::<f64>() / n as f64,
         }
     }
 
