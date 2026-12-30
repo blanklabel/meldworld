@@ -248,10 +248,11 @@ stock can raise a bench in the maze from the menu's **Map** column — a smith's
 **alembic** (reagents, gated on Alchemy). It then stands in the world for everyone
 (`station:<kind>:<jobs>`), and **anyone** standing at it can ask for work with `[E]`: the
 **station owner's** skill is what the job is done at and takes the XP, while the piece and
-the stock are always the requester's — ownership never moves. Working metal is a **heat**:
-a marker sweeps a red bar, each blow has one yellow band, and the blows that land decide
-what the work is worth (the affix pool a re-draw rolls, the durability a repair gives back,
-the size of a temporary edge, the doses a brew yields). Deeper work is harder; the
+the stock are always the requester's — ownership never moves. The work is **played**
+([`smithy.rs`](client/crates/meld-client/src/smithy.rs), graded by `meld_proto::realtime::TempoBand::landed`):
+making a piece is bellows, hammer, quench, mending one is closing cracks, and how it went decides
+what it is worth. In town a player makes and mends by hand for very little, or pays the smith for a
+plain job with nothing to play (`DG-147`). `MELD_HEAT=1` opens a sample. Deeper work is harder; the
 crafter's own level and every other **Smithwright** (at a forge) or **Keeper** (at a
 still) in the party make it easier again. The bench's temporary boon is its own prompt and
 its own button — **[N]** asks for a smith's **edge** on a worn piece or a Keeper's
@@ -518,6 +519,9 @@ third and fourth. Never ask for several heroes at a level to open a slot: encoun
 pool split among whoever stands, so a bar for N heroes costs N times the fights. The last stand on
 the Sunken Garden's floor 6 gives no slot; it opens The Underfold (`delve_underfold`), and a party
 gets there with four.
+
+**The two crafters are earned by gathering, and a delve is enough** (`DG-166`): any ore earns the
+Smithwright, emptying one node earns the Keeper. Both need the third slot first.
 
 **IN A DELVE, STORED GEAR STAYS IN THE VAULT** (`DG-152`, `meld_api::Carried`). A party has what it came
 down wearing; the Vault clerk on a shop floor puts things in and takes them out for a fee by their worth.
@@ -1100,8 +1104,7 @@ textured ground, in perspective, is not liquid — it is a bar that will not hol
 ripple's amplitude IS the flow, so a settled bar is perfectly flat, and its phase runs in the
 axis the pool drains along, so a crest travels toward the empty end while draining and back
 toward full while filling.
-A **Barrier** lines the inner wall in steel blue (temp HP is a shell in front of health, so it
-belongs on the health readout and inside the stroke, which is what a blow meets first).
+A **Barrier** is not on the ring: its plates stand in front of the feet (`threats::drive_worn_plates`).
 **The rings and the wheel are drawn in the sprites' own texels** (`DG-82`, `ring_texel.wesl`): 32 to
 a world unit, an ink outline, five flat tones a colour, lit from the upper left, the wheel in the
 menus' timber and brass. Never put a smooth gradient on one. The fighter's NAME sits inside the circle in its own side's colour.
@@ -1686,12 +1689,13 @@ genuinely independent: separate cargo workspaces sharing only `meld-proto` by pa
 neither reads the other's output. **Put a new check in the half it belongs to**; `make check`
 locally still runs both, in the same order, which is the property worth protecting.
 
-**And `server` is itself three jobs**: `check-server-rest`, `check-world-unit` and
-`check-world-integration`, which `check-server` composes. `meld-world` generating worlds was
-nearly all of a 79-minute run, and `cargo test` runs one test file at a time. A test that needs
-a streamed world should build it once and hand out copies (`deep_world` in
-`server/crates/meld-world/tests/the_world_has_continents.rs`): that file went from 34 minutes
-in CI to about 6 here, with every assertion kept.
+**World tests run only for a change to the world** (owner's rule). Generating worlds was nearly all
+of the wait, and the first release is the dungeons, so `make check` leaves it to `make check-world`.
+CI runs those when `meld-world`'s generation files or tests change, or when the pull request has the
+label `world`: add it when the generation in `meld-world/src/lib.rs` or its numbers in
+`balance.toml` change. A test in `meld-world` that a delve depends on belongs in `DELVE_USES` in the
+`Makefile`, and one that needs a streamed world should share it (`deep_world` in
+`server/crates/meld-world/tests/the_world_has_continents.rs`).
 
 **It covers BOTH workspaces, and that is the point.** The Bevy client is a separate cargo
 workspace sharing only `meld-proto` by path, so `cargo test --workspace` at the repo root
@@ -1802,6 +1806,8 @@ and read the PNG.
 
 ```sh
 # One binary, no Postgres, no port: server baked in, assets embedded.
+# `own-server` instead of `embedded-server` reads the art from disk (set BEVY_ASSET_ROOT to
+# client/crates/meld-client) and does not repack all of it whenever one picture changes.
 (cd client && cargo build -p meld-client --release --features embedded-server)
 # Boot it in the state you want to look at…
 MELD_AUTOPLAY=1 MELD_BIOME=forest MELD_SEED=424242 MELD_START_LEVEL=45 \
@@ -2197,7 +2203,7 @@ Use these terms consistently in code, comments, and UI.
 | **Area** | A stretch of the seeded corridor in one biome, holding several creatures + a portal. Areas trend larger with depth. |
 | **Party** | A player's battle team of up to `party_size_per_player` **heroes of mixed classes** (default: Explorer + Psyker + Resonant + Explorer). Each hero is commanded by its own class's menu. |
 | **ATB** | The 100 ms-tick combat: each fighter's gauge fills by `speed_stat/gauge_fill_divisor`; a turn fires at gauge 1.0. Players get a 15 s window then auto-act. |
-| **Barrier** | Temp HP: a pool that absorbs damage **before** HP and decays a fixed amount at the start of the holder's turn. |
+| **Barrier** | Metal plates, and "plates" to the player (`DG-172`): a **count**, never HP. Each stops one whole blow and all that rides on it, then breaks. Mind and Ethereal blows go through (`abilities::goes_through_plates`), and one falls off every `[battle] plate_lasts_turns` of the holder's turns. |
 | **Regen** | HP restored every `[battle] regen_every_ms` (2 s), whoever's turn it is: 1 HP a drip for a hero of the first floors. |
 | **Evasion** | A temporary dodge bonus (added to a fighter's Dex dodge) that decays a fixed amount at the start of the holder's turn. Granted by the Shifter's Flicker. |
 | **Adrenaline** | **Hunter** mechanic: a banked resource (0…`hunter_adrenaline_max`) that basic **attacks** build and **skills** spend. A Hunter skill is rejected unless its cost is banked. Rides the wire as `adrenaline:<cur>` + `adrenaline_max:<max>`. Every ability that spends it is a Hunter ability, so the class that earns it must be the class that owns them — see `a_class_that_pays_in_adrenaline_is_the_class_that_earns_it`. |
@@ -2238,8 +2244,8 @@ Use these terms consistently in code, comments, and UI.
   halfway while it is held). See `Battle::resolve_psyker`.
 - **Resonant** — healer, and **the best healer by rule**: nothing else may out-heal it
   (`the_healer_is_the_best_healer` holds the Keeper's and the Smithwright's numbers under
-  its own). Innate **Regen**, plus ally-auto-targeting skills: Transfuse (L1, heal paid from
-  its own HP), Regen Boon (L5), Ward (L10, **Barrier**), out through Mend All (L20),
+  its own). Innate **Regen**, plus ally-auto-targeting skills: Transfuse (L1), Regen Boon (L5)
+  and Ward (L10, **Barrier**), all three paid from its own HP (`DG-168`), out through Mend All (L20),
   Sanctuary (L35), Revitalize (L50), Lifewell (L75), Bloodbond (L100), Martyr (L150) and
   Eternal Bloom (L200) to **Second Life** (L255, once a fight: a *fallen* ally stands back
   up). See `Battle::resolve_resonant`.
@@ -2301,7 +2307,8 @@ Use these terms consistently in code, comments, and UI.
   which is what lets it carry the highest single-target numbers in the game, because its
   damage-per-turn is nothing like its damage-per-blow. Tune
   `rift_knight_dive_untargetable_ticks` before any multiplier: the window buys survival
-  and costs tempo at once. See `Battle::resolve_rift_knight`.
+  and costs tempo at once. Its four single-target skills (`skills::blinks`) come out behind the
+  target and stab it in the back, for `behind_damage_mult` if it is winding up (`DG-171`). See `Battle::resolve_rift_knight`.
 - **Phoenix Guard** — the Last City's **anti-undead** order. The tankiest, slowest class
   (most HP + armour, no dodge), and every damaging ability of theirs hits **undead**
   `phoenix_guard_undead_mult` harder. Its ladder is the order's rank ladder: Silvered
@@ -2532,6 +2539,11 @@ something has to hold its place, and raising it takes the stone away.
 gives it one of a few shared manners; a new boss needs a row in `BOSSES` that is like no other. Tests
 fail until they have one. The results wait for the last of it. `MELD_BATTLE=1 MELD_DEATH=<kind or
 boss>[@<seconds>]` shows one, and `!` after the name brings the results up behind it.
+
+**A NIGHT AT THE INN AND THE WAY HOME ARE BOTH THE SERVER'S WORD** (`DG-161`, `DG-162`). `slept` on
+`run.shop_stock` is what puts the party to bed ([`inn.rs`](client/crates/meld-client/src/inn.rs)), and a
+delve's exit asks through the same `world.stair_ask` its stairs do (`home`), only to a client that asked
+to be asked.
 
 **BEATING OMETUS BEATS THE GAME** (`DG-84`, CANON D28). Under the Underfold's tenth floor the same
 run can go on down The Still Point: Termina, Nestiph, Slake, Ometus, with a way home after each.

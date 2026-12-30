@@ -102,13 +102,6 @@ pub const PERKS: &[PerkDef] = &[
         text: "can tell whether an unopened delve chest holds gear, and how rare",
     },
     PerkDef {
-        key: "shifter_light_feet",
-        class: "shifter",
-        name: "Light Feet",
-        venue: Venue::Both,
-        text: "monsters and delve packs notice the party from a shorter range",
-    },
-    PerkDef {
         key: "shifter_door_sense",
         class: "shifter",
         name: "Door Sense",
@@ -176,14 +169,14 @@ pub const PERKS: &[PerkDef] = &[
         class: "phoenix_guard",
         name: "Bulwark",
         venue: Venue::Both,
-        text: "monsters and delve packs notice the party from a shorter range",
+        text: "monsters are scared to come near, so they notice the party from a shorter range",
     },
     PerkDef {
         key: "iron_hull_wake",
         class: "iron_hull",
         name: "Resonant Wake",
         venue: Venue::Both,
-        text: "monsters and delve packs notice the party from a shorter range",
+        text: "monsters coming at the party slow down as they get close",
     },
     PerkDef {
         key: "iron_hull_listen",

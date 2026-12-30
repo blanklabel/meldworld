@@ -259,7 +259,7 @@ impl Affix {
                 let el = self.element.clone().unwrap_or_else(|| "none".into());
                 format!("attacks deal {} damage", el.to_lowercase())
             }
-            "barrier" => format!("+{m} Barrier at battle start"),
+            "barrier" => format!("start battle behind {}", plates(bulwark_plates(m))),
             "regen" => format!("+{m} Regen"),
             "evasion" => format!("+{m}% Evasion at battle start"),
             "adrenaline_primed" => format!("start battle with {m} Adrenaline"),
@@ -270,7 +270,7 @@ impl Affix {
                 format!("+{m}% {} damage dealt", el.to_lowercase())
             }
             "masterwork" => format!("+{m}% durability"),
-            "rooted_start" => format!("start battle with a Barrier worth {m}% of max HP"),
+            "rooted_start" => format!("start battle behind {}", plates(rooted_plates(m))),
             "pace_setter" | "breach_primed" => format!("start battle with your gauge {m}% filled"),
             "mender_regen" => format!("+{m}% of max HP to your innate Regen"),
             "runner_dodge" => format!("+{m}% dodge"),
@@ -333,6 +333,20 @@ pub fn from_json(raw: &str) -> Vec<Affix> {
     serde_json::from_str(raw).unwrap_or_default()
 }
 
+/// Metal plates a roll of "of the Bulwark" puts up at the bell (DG-172).
+pub fn bulwark_plates(magnitude: i32) -> i32 {
+    if magnitude <= 0 { 0 } else { 1 + magnitude / 40 }
+}
+
+/// The same, for an Iron Hull's "of the Deck".
+pub fn rooted_plates(magnitude: i32) -> i32 {
+    if magnitude <= 0 { 0 } else { 1 + magnitude / 10 }
+}
+
+pub fn plates(n: i32) -> String {
+    if n == 1 { "1 metal plate".to_string() } else { format!("{n} metal plates") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,8 +363,13 @@ mod tests {
             assert!(!line.is_empty());
             // A brand has no magnitude — it changes WHAT your attacks are, not how
             // much. Everything else must show its number so drops can be compared.
+            let shown = match d.key {
+                "barrier" => bulwark_plates(7),
+                "rooted_start" => rooted_plates(7),
+                _ => 7,
+            };
             if d.key != "brand" {
-                assert!(line.contains('7'), "{}: {line}", d.key);
+                assert!(line.contains(&shown.to_string()), "{}: {line}", d.key);
             }
             assert!(!d.suffix.is_empty());
         }

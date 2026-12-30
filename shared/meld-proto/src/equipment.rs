@@ -562,7 +562,7 @@ pub fn fold_affixes(
             "atk" => b.atk += m,
             "def" => b.def += m,
             "spd" => b.spd += m,
-            "barrier" => b.barrier += m,
+            "barrier" => b.barrier += crate::affixes::bulwark_plates(m),
             "regen" => b.regen += m,
             "evasion" => b.evasion += m,
             "adrenaline_primed" => b.adrenaline += m,

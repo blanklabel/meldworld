@@ -169,6 +169,23 @@ pub(crate) fn delve_counter(stock: &ShopStock, spin: &CounterState) -> CounterVi
     }
 }
 
+/// The counter as it is drawn, with how many of each thing on it they already carry.
+fn counter_with(stock: &ShopStock, spin: &CounterState, bag: &RunBackpack) -> CounterView {
+    let mut v = delve_counter(stock, spin);
+    if stock.keeper == Keeper::Apothecary.wire() {
+        for row in &mut v.rows {
+            let n = row.thing.as_deref().map_or(0, |kind| carried(bag, kind));
+            *row = std::mem::take(row).having(n);
+        }
+    }
+    v
+}
+
+/// In the bag and in every hero's pouch.
+fn carried(bag: &RunBackpack, kind: &str) -> i32 {
+    bag.items.iter().chain(bag.pouches.iter().flatten()).filter(|(k, _)| k == kind).map(|(_, n)| n).sum()
+}
+
 /// Whether the player is the one selling.
 fn sells(r: &ShopRow) -> bool {
     r.item_kind.starts_with("sell:")
@@ -194,7 +211,12 @@ fn eyes(n: i32) -> String {
 
 fn counter_row(i: usize, r: &ShopRow, stock: &ShopStock) -> CounterRow {
     let key = (i + 1).to_string();
+    let whose = Some(r.whose.as_str()).filter(|w| !w.is_empty());
     let row = match r.gear.as_deref() {
+        Some(g) if whose.is_some() => {
+            let (name, picture) = crate::icons::piece(&meld_client::net::loot_line(g), whose);
+            CounterRow::new(key, name).item(picture).saying(vec![r.about.clone()])
+        }
         Some(g) => piece_on_the_shelf(key, g),
         None if r.name.is_empty() => {
             let kind = thing(&r.item_kind);
@@ -202,8 +224,12 @@ fn counter_row(i: usize, r: &ShopRow, stock: &ShopStock) -> CounterRow {
             let about = supply.or_else(|| meld_proto::materials::material(kind).map(|m| m.description)).unwrap_or(&r.about);
             CounterRow::new(key, crate::icons::display_name(kind)).item(kind.to_string()).saying(vec![about.to_string()])
         }
-        None => CounterRow::new(key, r.name.clone()).item(r.icon.clone()).saying(vec![r.about.clone()]),
+        None => {
+            let art = whose.map_or(r.icon.as_str(), |class| crate::icons::held_kind(&r.icon, class));
+            CounterRow::new(key, r.name.clone()).item(art).saying(vec![r.about.clone()])
+        }
     };
+    let row = row.worn_by(whose);
     let mut row = row.tile().cursor(i == 0).priced(r.price, at_once(r, stock.chits)).committed_by(if r.verb.is_empty() { "Buy" } else { &r.verb });
     if r.pays > 0 {
         row = row.tagged(format!("pays {}", r.pays));
@@ -291,7 +317,7 @@ pub(crate) fn delve_shop_input(
     (rows, navs): (Query<(&CounterRowButton, &UiGlobalTransform)>, Query<&CounterNavButton, Added<Pressed>>),
     (time, mut spin, mut sfx): (Res<Time>, ResMut<CounterState>, ResMut<crate::sfx::Sfx>),
 ) {
-    let Some(stock) = dungeon.shop.clone() else { return };
+    let Some(stock) = dungeon.shop.clone().filter(|_| !dungeon.asleep) else { return };
     let in_reach = match (world.entities.get(&session.player_id), world.entities.get(&stock.entity_id)) {
         (Some(me), Some(v)) => ((v.x - me.x).powi(2) + (v.y - me.y).powi(2)).sqrt() <= 4.0,
         _ => false,
@@ -377,7 +403,7 @@ pub(crate) fn delve_shop_input(
 pub(crate) fn render_delve_shop(
     mut commands: Commands,
     dungeon: Res<world_render::DungeonSceneRes>,
-    (pick, spin): (Res<CounterPick>, Res<CounterState>),
+    (pick, spin, bag): (Res<CounterPick>, Res<CounterState>, Res<RunBackpack>),
     wa: Option<Res<WorldAssets>>,
     (existing, lists): (Query<Entity, With<DelveShopRoot>>, Query<&ScrollPosition, With<CounterList>>),
     (mut shown, mut was): (Local<Option<u64>>, Local<Vec<String>>),
@@ -387,7 +413,7 @@ pub(crate) fn render_delve_shop(
             &s.entity_id,
             (s.chits, s.trophies),
             (pick.row, pick.emptied(), pick.qty, spin.face(), spin.taking),
-            s.rows.iter().map(|r| (&r.item_kind, r.price, &r.blocked, r.pays, r.count)).collect::<Vec<_>>(),
+            s.rows.iter().map(|r| (&r.item_kind, r.price, &r.blocked, r.pays, r.count, carried(&bag, &r.item_kind))).collect::<Vec<_>>(),
         ))
     });
     if *shown == key && (key.is_none() || !existing.is_empty()) {
@@ -398,7 +424,7 @@ pub(crate) fn render_delve_shop(
         commands.entity(e).despawn();
     }
     let Some(stock) = &dungeon.shop else { return };
-    let view = delve_counter(stock, &spin);
+    let view = counter_with(stock, &spin, &bag);
     let scrolled = lists.iter().next().filter(|_| *was == view.side()).cloned().unwrap_or_default();
     *was = view.side();
     commands.spawn((DelveShopRoot, GlobalZIndex(60), crate::counter_panel::stage())).with_children(|stage| {
@@ -522,6 +548,32 @@ mod tests {
         assert!(v.rows[0].enabled && v.rows[0].name == "Pull");
         assert_eq!((v.rows[1].name.as_str(), v.rows[1].tag.as_str(), v.rows[1].sub.as_str()), ("Hunter", "epic", "epic Bow"));
         assert_eq!(v.rows[1].section.as_ref().map(|s| s.0.as_str()), Some("Out of the Meld"));
+    }
+
+    #[test]
+    fn the_smith_shows_each_piece_and_whose_it_is() {
+        let g = serde_json::json!({
+            "gear_id": "g", "name": "Novice Blade", "rarity": "", "slot": "main_hand", "class_key": "",
+            "insurance": "insured", "tier": 0, "atk_bonus": 1, "base_max_durability": 40, "max_durability": 20,
+        });
+        let mend = ShopRow {
+            name: "Mend Novice Blade".into(),
+            whose: "resonant".into(),
+            gear: Some(Box::new(serde_json::from_value(g).expect("a piece"))),
+            ..row("mend:g", 9)
+        };
+        let edge = ShopRow { name: "Sharpen for Ada".into(), icon: "main_hand".into(), whose: "psyker".into(), ..row("edge:1", 9) };
+        let v = delve_counter(&stock(Keeper::Smith, 900, 0, vec![mend, edge]), &CounterState::default());
+        assert_eq!((v.rows[0].name.as_str(), &v.rows[0].art), ("Novice Staff", &Some(Art::Item("staff".into()))));
+        assert_eq!((v.rows[1].art.clone(), v.rows[1].whose.as_deref()), (Some(Art::Item("globe".into())), Some("psyker")));
+    }
+
+    #[test]
+    fn what_is_carried_is_said_wherever_it_is_carried() {
+        let bag = RunBackpack { items: vec![("bloom_salve".into(), 2)], pouches: vec![vec![("bloom_salve".into(), 1)], vec![]], ..default() };
+        let sold = stock(Keeper::Apothecary, 90, 0, vec![row("bloom_salve", 5), row("elixir", 5)]);
+        let v = counter_with(&sold, &CounterState::default(), &bag);
+        assert_eq!([v.rows[0].sub.as_str(), v.rows[1].sub.as_str()], ["You have 3", "You have none"]);
     }
 
     #[test]

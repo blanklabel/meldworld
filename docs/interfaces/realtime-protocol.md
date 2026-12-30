@@ -193,8 +193,8 @@ Shared object shapes referenced by the detail files.
 | C2S | `run.build_station` | Raise a field forge / alembic (MS-1) | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.teardown_station` | Pack up a bench you raised | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.smith_request` | Ask a station's owner for a piece of work | [run-social.md](realtime-protocol/run-social.md) |
-| S2C | `run.tempo_started` | The heat is open: strike on the yellow band | [run-social.md](realtime-protocol/run-social.md) |
-| C2S | `run.strike` | A blow, at the marker's position on the bar | [run-social.md](realtime-protocol/run-social.md) |
+| S2C | `run.tempo_started` | Work at a bench has opened: its parts, and where in each to act | [run-social.md](realtime-protocol/run-social.md) |
+| C2S | `run.strike` | One move of that work, at the marker's position | [run-social.md](realtime-protocol/run-social.md) |
 | S2C | `run.smith_result` | What the smith did, or why they would not | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.enter_dungeon` | Descend into an authored dungeon | [run-social.md](realtime-protocol/run-social.md) |
 | C2S | `run.disarm_trap` | Try to disarm a dungeon trap in reach (DG-4) | [run-social.md](realtime-protocol/run-social.md) |

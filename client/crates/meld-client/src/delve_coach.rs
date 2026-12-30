@@ -801,6 +801,12 @@ pub(crate) struct StairStayBtn;
 
 /// What the card says under its question.
 fn stair_lines(ask: &StairAsk, heroes: &[HeroLine], salves: i32, opens_the_deep: bool) -> Vec<String> {
+    if ask.home {
+        return vec![
+            "This ends the run. What you found comes home with you, except red gear, which burns.".into(),
+            "Next time you start again from the first floor.".into(),
+        ];
+    }
     if ask.last_stand {
         let mut lines = vec![
             "Nobody has ever beaten what waits there, and there is no way back up.".into(),
@@ -877,12 +883,17 @@ pub(crate) fn stair_ask_card(
         commands.entity(e).despawn();
     }
     shown.clone_from(&lines);
+    let (title, stay, go) = if ask.home {
+        ("Go home to the city?".to_string(), "Stay [Esc]", "Go home [Enter]")
+    } else {
+        (format!("Go down to floor {}?", ask.number), "Not yet [Esc]", "Go down [Enter]")
+    };
     commands
         .spawn((StairAskRoot, GlobalZIndex(1000), glass::scrim()))
         .with_children(|root| {
             root.spawn(glass::panel_capped(Val::Percent(90.0), Val::Px(460.0)))
                 .with_children(|p| {
-                    p.spawn(glass::text(format!("Go down to floor {}?", ask.number), 22.0, glass::TITLE));
+                    p.spawn(glass::text(title, 22.0, glass::TITLE));
                     p.spawn(glass::divider());
                     for line in lines {
                         p.spawn(glass::text(line, 15.0, glass::TEXT));
@@ -895,10 +906,10 @@ pub(crate) fn stair_ask_card(
                     })
                     .with_children(|row| {
                         row.spawn((Button, StairStayBtn, glass::chip(false))).with_children(|b| {
-                            b.spawn(glass::text("Not yet [Esc]", 15.0, glass::TEXT));
+                            b.spawn(glass::text(stay, 15.0, glass::TEXT));
                         });
                         row.spawn((Button, StairGoBtn, glass::chip(true))).with_children(|b| {
-                            b.spawn(glass::text("Go down [Enter]", 15.0, glass::TITLE));
+                            b.spawn(glass::text(go, 15.0, glass::TITLE));
                         });
                     });
                 });
@@ -1071,6 +1082,8 @@ mod tests {
 
     #[test]
     fn the_stair_says_what_is_down_there_and_what_shape_the_party_is_in() {
+        let home = StairAsk { home: true, ..default() };
+        assert!(stair_lines(&home, &[hero(3, 10)], 0, true)[0].starts_with("This ends the run"));
         let last = StairAsk { number: 6, levels: (30, 30), boss: true, last_stand: true, ..default() };
         let said = stair_lines(&last, &[hero(20, 100)], 1, true).join(" ");
         assert!(said.contains("Nobody has ever beaten") && said.contains("goes home with you"), "{said}");

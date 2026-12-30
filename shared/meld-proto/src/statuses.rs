@@ -53,11 +53,23 @@ pub const SAVED: &str = "saved";
 /// What follows in a blow's effects is the other hand's.
 pub const OTHER_HAND: &str = "other_hand";
 
-/// A stone plate took the whole of a blow and broke.
+/// Said of a blow that went straight through a hero's plates (DG-172).
+pub const THROUGH: &str = "through";
+
+/// A plate took the whole of a blow and broke.
 pub const BLOCKED: &str = "blocked";
 
 /// Enemies stand on two or more sides of this fighter's side, so its back row has no cover.
 pub const SURROUNDED: &str = "surrounded";
+
+/// Gone into a rift: nothing reaches a Rift Knight until it is out again.
+pub const PHASED: &str = "phased";
+
+/// Said of a blow put in from behind something busy winding up (DG-171).
+pub const FROM_BEHIND: &str = "from_behind";
+
+/// The one a pack has marked, and goes for together.
+pub const HUNTED: &str = "hunted";
 
 /// Nothing kills it: the boss of the garden's last floor.
 pub const UNBEATABLE: &str = "unbeatable";
@@ -118,6 +130,12 @@ pub const REGROW_TOKEN: &str = "regrow:";
 
 /// `pod:<tenths>`: a Sower's pod, and how near it is to hatching.
 pub const POD_TOKEN: &str = "pod:";
+
+/// `halved:<n>`: a slime that has come apart this many times. Every half wears it.
+pub const HALVED_TOKEN: &str = "halved:";
+
+/// `off:<combatant id>`: whose body this one came out of, so it can be seen to.
+pub const OFF_TOKEN: &str = "off:";
 
 /// Worn by Nestiph while something raised on her floor is still up.
 pub const IN_BLOOM: &str = "in_bloom";

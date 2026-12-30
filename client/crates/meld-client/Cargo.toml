@@ -58,7 +58,11 @@ embedded-assets = ["dep:bevy_embedded_assets"]
 # boots the whole server in-process on a background thread (in-memory DB, embedded
 # balance — no Postgres, no separate server), so it runs as ONE file with nothing
 # beside it.
-embedded-server = ["embedded-assets", "dep:meld-server", "dep:meld-mcp", "dep:tokio"]
+embedded-server = ["embedded-assets", "own-server"]
+
+# The same server in-process with the assets read from disk (`BEVY_ASSET_ROOT`), so changing a
+# picture does not pack all of them again. For trying a change; never shipped.
+own-server = ["dep:meld-server", "dep:meld-mcp", "dep:tokio"]
 
 
 [dev-dependencies]

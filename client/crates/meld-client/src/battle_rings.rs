@@ -233,7 +233,7 @@ pub(crate) struct FeetRing {
     /// life and red is what life cost, for everybody, because that reading needs no key.
     #[uniform(100)]
     pub(crate) tint: Vec4,
-    /// `(heal, hit, barrier, flow)`.
+    /// `(heal, hit, unused, flow)`.
     #[uniform(100)]
     pub(crate) pulse: Vec4,
     /// `(front bearing in turns, pool r, g, b)` — where the camera-facing arc is on the torus's own
@@ -261,7 +261,7 @@ impl Material for FeetRing {
 }
 
 /// Marks the ring under one combatant.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub(crate) struct CombatantRing {
     pub(crate) id: String,
     pub(crate) mat: Handle<FeetRing>,
@@ -303,14 +303,6 @@ pub(crate) fn ring_color(c: &CombatantView, mine: bool) -> Color {
 /// Grows with each unanswered trial and cools with each answer. Deliberately never a number.
 pub(crate) fn grudge_heat(statuses: &[String]) -> f32 {
     1.0 - 0.5_f32.powi(status_num(statuses, meld_proto::trials::GRUDGE_TOKEN).max(0))
-}
-
-/// The Barrier a combatant is holding, as a fraction of its own max HP. It is TEMP HP — a
-/// pool that absorbs before health does — so it belongs on the health readout rather than in
-/// an icon somewhere else, and reading it against max HP is what makes "how much does this
-/// buy me" answerable at a glance instead of as a bare number.
-pub(crate) fn barrier_fill(c: &CombatantView) -> f32 {
-    (status_num(&c.statuses, "barrier:") as f32 / c.max_hp.max(1) as f32).clamp(0.0, 1.0)
 }
 
 /// A combatant's health as a fraction, clamped — the one number the ring draws.
@@ -505,11 +497,13 @@ impl AtTheFeetOf for CombatantRing {
 /// that makes it read in perspective with the scene.
 pub(crate) fn ring_follows_body<R: Component + AtTheFeetOf>(
     sprites: Query<(&SpriteQuad, &Transform), Without<R>>,
+    hitfx: Res<crate::HitFx>,
     mut rings: Query<(&R, &mut Transform)>,
 ) {
     for (ring, mut tf) in &mut rings {
         let Some((_, body)) = sprites.iter().find(|(s, _)| s.id == ring.body()) else { continue };
-        let (x, z) = (body.translation.x, body.translation.z);
+        let home = hitfx.blinking.contains(ring.body());
+        let (x, z) = if home { (0.0, 0.0) } else { (body.translation.x, body.translation.z) };
         // A `DerefMut` write is a re-propagation whether or not the value moved, and most
         // bodies are standing still on most frames.
         if tf.translation.x != x || tf.translation.z != z {
@@ -639,7 +633,7 @@ pub(crate) fn drive_rings(
         let Some(mut mat) = rings.get_mut(&ring.mat) else { continue };
         let state = if active { 1.0 } else { 0.0 } + if ring.fading { 2.0 } else { 0.0 };
         mat.params = Vec4::new(level, bed, t, state);
-        mat.pulse = Vec4::new(ring.heal, ring.hit, barrier_fill(c), ring.flow);
+        mat.pulse = Vec4::new(ring.heal, ring.hit, 0.0, ring.flow);
         mat.wave = ring.wave.packed();
         mat.style.x = style_for(&battle, &worn, &ring.id);
         mat.tint.w = grudge_heat(&c.statuses);

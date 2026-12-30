@@ -430,20 +430,21 @@ impl Panels {
     }
 }
 
-/// The heat bar: the hammer rings on the yellow and is dead off it.
-pub(crate) fn hear_the_anvil(
-    mut sfx: ResMut<Sfx>,
-    time: Res<Time>,
-    heat: Res<overworld::HeatUi>,
-    mut was: Local<i32>,
-) {
-    if heat.struck > *was {
-        let at = heat.marker(time.elapsed_secs_f64());
-        let on = heat.bands.get(*was as usize).is_some_and(|(lo, hi)| (*lo..=*hi).contains(&at));
-        sfx.play(if on { Cue::Anvil } else { Cue::AnvilMiss });
+/// The work by hand: each step has its own sound, and a miss is dead.
+pub(crate) fn hear_the_anvil(mut sfx: ResMut<Sfx>, work: Res<crate::smithy::Work>, mut was: Local<usize>) {
+    use meld_proto::realtime::run::{Landed, TempoPart};
+    let now = work.landed.len();
+    if now > *was {
+        let at = now - 1;
+        sfx.play(match (work.landed[at], work.bands[at].part) {
+            (Landed::Missed, _) => Cue::AnvilMiss,
+            (_, TempoPart::Bellows) => Cue::FireWhoosh,
+            (_, TempoPart::Quench) => Cue::FireOut,
+            _ => Cue::Anvil,
+        });
     }
-    if *was != heat.struck {
-        *was = heat.struck;
+    if *was != now {
+        *was = now;
     }
 }
 

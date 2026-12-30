@@ -35,7 +35,7 @@ export MELD_ADDR
 
 .DEFAULT_GOAL := help
 .PHONY: help play play-dev play-solo dist release look server smoke check \
-        check-server check-server-rest check-world-unit check-world-integration \
+        check-server check-world check-world-unit check-world-integration \
         check-client test stop
 
 help:
@@ -160,18 +160,20 @@ smoke:
 # gates a merge is the command a developer runs, so the two cannot drift. Adding a check
 # still means editing this file rather than the workflow — put it in the half it belongs to.
 #
-# ⚠️ **AND THE SERVER HALF IS THREE, FOR THE SAME REASON.** It reached 79 minutes, nearly all
-# of it `meld-world` generating worlds — and `cargo test` runs one test file at a time, so
-# the slow files queued behind each other. `meld-world`'s two groups are named by KIND
-# (`--lib`, every integration test) and the rest by EXCLUSION, so a new test file or crate
-# lands in a group without anyone listing it.
-check-server: check-server-rest check-world-unit check-world-integration
+# ⚠️ **GENERATING WORLDS IS NOT IN `check`.** It is most of an hour, and the first release is
+# the dungeons, so `check-world` runs only for a change to the world itself: CI looks at what
+# the change touches, or for the label `world`. `DELVE_USES` is the part of `meld-world` a
+# delve does play with, and that is always run.
+DELVE_USES := abilities:: tempo_tests:: approach_tests:: chest_ gear loot affix smith forge troph potion
 
-check-server-rest:
+check-server:
 	@echo "→ server workspace: clippy (all targets, warnings are errors)"
 	cargo clippy --workspace --all-targets -- -D warnings
 	@echo "→ server workspace: tests (meld-qa needs Postgres — that is 'make test')"
 	cargo test --workspace --exclude meld-qa --exclude meld-world
+	cargo test -p meld-world --lib -- $(DELVE_USES)
+
+check-world: check-world-unit check-world-integration
 
 check-world-unit:
 	@echo "→ meld-world: unit and doc tests"
@@ -191,6 +193,7 @@ check-client:
 check: check-server check-client
 	@echo ""
 	@echo "✔ check passed — both workspaces build clean and their DB-free tests pass."
+	@echo "  Changed how worlds are generated? Run 'make check-world' too."
 	@echo "  Postgres-backed conformance is 'make test'."
 
 # `--no-fail-fast`: each qa test is its own binary, and cargo stops at the FIRST one that

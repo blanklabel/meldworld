@@ -62,9 +62,9 @@ pub enum Trigger {
     PartyWipe { heroes: i32 },
     /// The first delve's last fight begins, the one nobody can win.
     LastStand,
-    /// A piece of gear is FORGED — the first time you made something instead of
-    /// finding it. The Foundry notices people who make things.
-    GearForged,
+    /// Any of what gear is made from is harvested, or a piece is forged. A dungeon has the first
+    /// and nobody has to walk home for it. The Foundry notices people who do the work.
+    OreHarvested,
     /// A new deepest tile at `distance` or beyond, reached with **no fight taken at all**
     /// this run.
     ///
@@ -181,7 +181,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         trigger_text: "Yours from the first run.",
         banner: "The mapping order takes anyone, because nobody gets through the Meld alone. \
                  An Explorer sets the pace instead of the damage: its opener MARKS a creature \
-                 so every ally hits it harder, and its later calls Barrier the party, make it \
+                 so every ally hits it harder, and its later calls plate the party, make it \
                  hard to hit, and hurry everyone's turn along.",
         requires: None,
     },
@@ -342,9 +342,9 @@ pub const UNLOCKS: &[UnlockDef] = &[
         key: "class_smithwright",
         name: "Smithwright",
         kind: UnlockKind::Class(CharacterClass::Smithwright),
-        trigger: Trigger::GearForged,
-        trigger_text: "Forge a piece of gear at the anvil, rather than finding one.",
-        banner: "You made something. The Foundry only ever recruits people who have. A \
+        trigger: Trigger::OreHarvested,
+        trigger_text: "Harvest any ore, or the bark that stands in for it.",
+        banner: "You got your hands dirty. The Foundry only ever recruits people who have. A \
                  Smithwright fights with the trade's own tools — a hammer that staggers, a \
                  bulwark planted in front of the line — and raises the field forge, so the \
                  party stops walking home to mend.",
@@ -355,7 +355,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         name: "Keeper",
         kind: UnlockKind::Class(CharacterClass::Keeper),
         trigger: Trigger::NodeExhausted,
-        trigger_text: "Work a resource node dry — take everything it had.",
+        trigger_text: "Take everything one resource node has.",
         banner: "You took the whole vein and left nothing rotting. The Open Flower has been \
                  waiting for someone patient. A Keeper mends between fights instead of \
                  during them, and its still turns a patch of ground into somewhere the party \
@@ -402,7 +402,7 @@ pub const UNLOCKS: &[UnlockDef] = &[
         trigger_text: "Lose a full party of three or more. Someone will explain why.",
         banner: "Nothing you swung mattered. The Psyker does not swing — it seats \
                  Manifestations that fire on their own every turn: armour-ignoring damage, \
-                 Barriers for the party, and a drag on the enemy's ATB gauge.",
+                 Metal plates for the party, and a drag on the enemy's ATB gauge.",
         requires: Some("party_slot_4"),
     },
     UnlockDef {
@@ -715,6 +715,7 @@ pub enum Milestone {
     PartyWiped { heroes: i32 },
     LastStand,
     GearForged,
+    OreHarvested,
     NodeExhausted,
     BossBeatenIn { look: &'static str },
     FloorBeatenIn { look: &'static str },
@@ -751,7 +752,7 @@ fn earns(trigger: Trigger, milestone: Milestone) -> bool {
         (Trigger::SurvivedUndeadRite, Milestone::SurvivedUndeadRite) => true,
         (Trigger::PartyWipe { heroes }, Milestone::PartyWiped { heroes: got }) => got >= heroes,
         (Trigger::LastStand, Milestone::LastStand) => true,
-        (Trigger::GearForged, Milestone::GearForged) => true,
+        (Trigger::OreHarvested, Milestone::OreHarvested | Milestone::GearForged) => true,
         (Trigger::NodeExhausted, Milestone::NodeExhausted) => true,
         (Trigger::BossBeatenIn { look }, Milestone::BossBeatenIn { look: at }) => look == at,
         (Trigger::FloorBeatenIn { look }, Milestone::FloorBeatenIn { look: at }) => look == at,
@@ -886,6 +887,15 @@ mod tests {
                 "{key} advertises {line:?} with no mention of the seat it needs"
             );
         }
+    }
+
+    #[test]
+    fn harvesting_ore_once_earns_the_smithwright_and_emptying_a_node_the_keeper() {
+        let owned = ["party_slot_3".to_string()];
+        let from = |m| keys(granted_by(m, &owned));
+        assert_eq!(from(Milestone::OreHarvested), ["class_smithwright"]);
+        assert_eq!(from(Milestone::GearForged), ["class_smithwright"]);
+        assert_eq!(from(Milestone::NodeExhausted), ["class_keeper"]);
     }
 
     fn keys(v: Vec<&'static UnlockDef>) -> Vec<&'static str> {

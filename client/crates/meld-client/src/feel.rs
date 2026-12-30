@@ -20,6 +20,8 @@ pub(crate) struct BattleFeel {
     pub lunge_ttl: f32,
     /// Seconds from a Shifter's first blade to its second.
     pub other_hand: f32,
+    /// Seconds a Rift Knight spends going through a rift, stabbing and coming home (DG-171).
+    pub blink: f32,
     pub atb_flash_ttl: f32,
     pub recoil_distance: f32,
     pub lunge_distance: f32,
@@ -131,6 +133,7 @@ impl Default for BattleFeel {
             white_ttl: 0.12,
             lunge_ttl: 0.34,
             other_hand: 0.22,
+            blink: 0.95,
             atb_flash_ttl: 0.55,
             recoil_distance: 0.35,
             lunge_distance: 0.6,
@@ -200,6 +203,7 @@ impl BattleFeel {
                 "white_ttl" => self.white_ttl = v,
                 "lunge_ttl" => self.lunge_ttl = v,
                 "other_hand" => self.other_hand = v,
+                "blink" => self.blink = v,
                 "atb_flash_ttl" => self.atb_flash_ttl = v,
                 "recoil_distance" => self.recoil_distance = v,
                 "lunge_distance" => self.lunge_distance = v,
@@ -273,6 +277,7 @@ mod tests {
             ("white_ttl", f.white_ttl),
             ("lunge_ttl", f.lunge_ttl),
             ("other_hand", f.other_hand),
+            ("blink", f.blink),
             ("atb_flash_ttl", f.atb_flash_ttl),
             ("fx_ttl", f.fx_ttl),
             ("wash_ttl", f.wash_ttl),

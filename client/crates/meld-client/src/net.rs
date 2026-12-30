@@ -102,8 +102,10 @@ pub enum ClientCmd {
         material: String,
         recipe: String,
     },
-    /// A blow on the smithing bar, at the marker's position (0.0-1.0) when struck.
-    Strike { job_id: String, at: f64 },
+    /// Make a new piece by hand, at the town anvil.
+    MakeGear { slot: String, class_key: String, material: String, catalyst: String },
+    /// One step of the work answered: where the marker was, and which way a crack was closed.
+    Strike { job_id: String, at: f64, way: u8 },
     /// Pack up a bench you raised (its own channel; hands back part of the stock).
     TeardownStation { entity_id: String },
     /// Opt into the ongoing fight nearby (the server checks proximity).
@@ -1070,7 +1072,7 @@ pub enum ServerMsg {
     /// The Requisition counter's plain-gear stock (EC-2).
     GearShopStock { gear: Vec<GearShopLine> },
     /// The recipe book, for the Forge & Alembic (MS-1).
-    Recipes { recipes: Vec<RecipeLine> },
+    Recipes { recipes: Vec<RecipeLine>, work: wr::WorkPrices },
     /// The Broker's standing offer on every material (MS-1).
     BrokerQuotes { quotes: Vec<BrokerQuote> },
     /// The result of a craft or a forge, in the player's words.
@@ -1087,15 +1089,9 @@ pub enum ServerMsg {
     TrapDisarmed { kind: String },
     FloorBeaten(wr::FloorBeaten),
     /// A field station answered: what the smith did (or would not), and the jobs left.
-    SmithResult { message: String, ok: bool, uses_left: i32 },
-    /// The heat is open: strike on the yellow. `bands` are fractions of the bar.
-    TempoStarted {
-        job_id: String,
-        service: String,
-        strikes: i32,
-        sweep_ms: i64,
-        bands: Vec<(f64, f64)>,
-    },
+    SmithResult { message: String, ok: bool, uses_left: i32, gear_id: String },
+    /// Work to be done by hand has begun.
+    TempoStarted { job_id: String, service: String, piece: String, bands: Vec<wr::TempoBand> },
     /// The seasonal Vanguard Board (`GET /v1/leaderboards/vanguard`), for the
     /// Vanguard Wall in Last City (P1-1). `you` is the caller's own rank, if any.
     /// The Hunt Board (`GET /v1/hunts`), for the Bounty Board in Last City (AD-4).
@@ -1244,7 +1240,7 @@ struct Inner {
     bestiary_rx: Option<mpsc::Receiver<Option<Vec<meld_proto::http::BeastView>>>>,
     shop_rx: Option<mpsc::Receiver<(String, Vec<ShopLine>)>>,
     gear_shop_rx: Option<mpsc::Receiver<Vec<GearShopLine>>>,
-    recipes_rx: Option<mpsc::Receiver<Vec<RecipeLine>>>,
+    recipes_rx: Option<mpsc::Receiver<(Vec<RecipeLine>, wr::WorkPrices)>>,
     broker_rx: Option<mpsc::Receiver<Vec<BrokerQuote>>>,
     craft_rx: Option<mpsc::Receiver<String>>,
     dressed_rx: Option<mpsc::Receiver<String>>,
@@ -1387,6 +1383,11 @@ impl Net {
         self.0.borrow_mut().repair_gear(gear_id);
     }
 
+    /// Pay the smith to mend each of these in turn, then refresh the Vault.
+    pub fn repair_all(&self, gear_ids: Vec<String>) {
+        self.0.borrow_mut().repair_all(gear_ids);
+    }
+
     /// Kick off an authenticated GET of the Broker's price list (MS-1).
     pub fn fetch_broker(&self) {
         self.0.borrow_mut().fetch_broker();
@@ -1418,8 +1419,8 @@ impl Net {
     }
 
     /// Forge one piece of gear from refined stock, optionally quenched in a trophy.
-    pub fn forge(&self, slot: String, material: String, catalyst: Option<String>) {
-        self.0.borrow_mut().forge(slot, material, catalyst);
+    pub fn forge(&self, slot: String, class_key: String, material: String, catalyst: Option<String>) {
+        self.0.borrow_mut().forge(slot, class_key, material, catalyst);
     }
 
     /// Kick off an authenticated GET of the Requisition counter's gear stock (EC-2).
@@ -1676,9 +1677,9 @@ impl Inner {
             }
         }
         if let Some(rx) = &self.recipes_rx {
-            if let Ok(recipes) = rx.try_recv() {
+            if let Ok((recipes, work)) = rx.try_recv() {
                 self.recipes_rx = None;
-                self.out.push_back(ServerMsg::Recipes { recipes });
+                self.out.push_back(ServerMsg::Recipes { recipes, work });
             }
         }
         if let Some(rx) = &self.broker_rx {
@@ -2168,6 +2169,17 @@ impl Inner {
         });
     }
 
+    fn repair_all(&mut self, gear_ids: Vec<String>) {
+        if self.session_token.is_empty() || gear_ids.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.craft_rx = Some(rx);
+        let (itx, irx) = mpsc::channel();
+        self.inv_rx = Some(irx);
+        mend_in_turn(self.base.clone(), self.session_token.clone(), gear_ids, (0, 0), tx, itx);
+    }
+
     fn part_with_gear(&mut self, gear_id: String, how: &str) {
         if self.session_token.is_empty() || gear_id.is_empty() {
             return;
@@ -2246,8 +2258,10 @@ impl Inner {
         req.headers.insert("Authorization", format!("Bearer {token}"));
         ehttp::fetch(req, move |res| {
             let mut recipes = Vec::new();
+            let mut work = wr::WorkPrices::default();
             if let Ok(resp) = &res {
                 if let Some(v) = resp.text().and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+                    work = serde_json::from_value(v["work"].clone()).unwrap_or_default();
                     for r in v["data"].as_array().into_iter().flatten() {
                         recipes.push(RecipeLine {
                             recipe: r["recipe"].as_str().unwrap_or("").to_string(),
@@ -2272,7 +2286,7 @@ impl Inner {
                     }
                 }
             }
-            let _ = tx.send(recipes);
+            let _ = tx.send((recipes, work));
         });
     }
 
@@ -2302,13 +2316,13 @@ impl Inner {
 
     /// POST a forge, then re-read the Vault. Same one-line reply as `craft`, but the
     /// success case names the STATS, since that is the whole reason to forge.
-    fn forge(&mut self, slot: String, material: String, catalyst: Option<String>) {
+    fn forge(&mut self, slot: String, class_key: String, material: String, catalyst: Option<String>) {
         if self.session_token.is_empty() || slot.is_empty() || material.is_empty() {
             return;
         }
         let base = self.base.clone();
         let token = self.session_token.clone();
-        let mut payload = json!({ "slot": slot, "material": material });
+        let mut payload = json!({ "slot": slot, "class_key": class_key, "material": material });
         if let Some(c) = catalyst {
             payload["catalyst"] = json!(c);
         }
@@ -2831,8 +2845,20 @@ impl Inner {
             ClientCmd::TeardownStation { entity_id } => {
                 self.send_env(wr::TeardownStation::TYPE, json!({ "entity_id": entity_id }))
             }
-            ClientCmd::Strike { job_id, at } => {
-                self.send_env(wr::Strike::TYPE, json!({ "job_id": job_id, "at": at }))
+            ClientCmd::MakeGear { slot, class_key, material, catalyst } => self.send_env(
+                wr::SmithRequest::TYPE,
+                json!({
+                    "entity_id": "",
+                    "gear_id": "",
+                    "service": "make",
+                    "slot": slot,
+                    "class_key": class_key,
+                    "material": material,
+                    "catalyst": catalyst,
+                }),
+            ),
+            ClientCmd::Strike { job_id, at, way } => {
+                self.send_env(wr::Strike::TYPE, json!({ "job_id": job_id, "at": at, "way": way }))
             }
             ClientCmd::JoinBattle => self.send_env(wr::JoinBattle::TYPE, json!({})),
             ClientCmd::WatchBattle => self.send_env(wr::WatchBattle::TYPE, json!({})),
@@ -4021,7 +4047,8 @@ impl Inner {
                     let combatants: Vec<CombatantView> =
                         p.joining_enemies.iter().map(CombatantView::from_wire).collect();
                     // Summoned bodies are announced by the boss words and are no pack.
-                    let n = combatants.iter().filter(|c| !c.statuses.iter().any(|s| s == meld_proto::trials::SUMMONED_TOKEN)).count();
+                    let grown = |s: &String| s == meld_proto::trials::SUMMONED_TOKEN || s.starts_with(meld_proto::statuses::HALVED_TOKEN) || s.starts_with(meld_proto::statuses::OFF_TOKEN);
+                    let n = combatants.iter().filter(|c| !c.statuses.iter().any(grown)).count();
                     self.out.push_back(ServerMsg::CombatantsJoined { combatants });
                     self.out.push_back(ServerMsg::Reinforcements {
                         called_by: p.called_by,
@@ -4108,9 +4135,8 @@ impl Inner {
                     self.out.push_back(ServerMsg::TempoStarted {
                         job_id: t.job_id,
                         service: t.service,
-                        strikes: t.strikes,
-                        sweep_ms: t.sweep_ms,
-                        bands: t.bands.iter().map(|b| (b.lo, b.hi)).collect(),
+                        piece: t.piece,
+                        bands: t.bands,
                     });
                 }
             }
@@ -4125,6 +4151,7 @@ impl Inner {
                         message: r.message,
                         ok: r.ok,
                         uses_left: r.uses_left,
+                        gear_id: r.gear_id,
                     });
                 }
             }
@@ -4533,6 +4560,34 @@ fn parted_reply_text(res: &Result<ehttp::Response, String>) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// One at a time, so the purse is only ever asked for one of them; the first refusal ends it.
+fn mend_in_turn(
+    base: String,
+    token: String,
+    mut left: Vec<String>,
+    (pieces, chits): (usize, i64),
+    tx: mpsc::Sender<String>,
+    vault: mpsc::Sender<InvPayload>,
+) {
+    let Some(gear_id) = left.pop() else {
+        let s = if pieces == 1 { "" } else { "s" };
+        let _ = tx.send(format!("mended {pieces} piece{s} for {chits} chits"));
+        return spawn_inventory_fetch(base, token, vault);
+    };
+    let mut req = ehttp::Request::post(format!("{base}/v1/vault/gear/{gear_id}/repair"), Vec::new());
+    req.headers.insert("Authorization", format!("Bearer {token}"));
+    ehttp::fetch(req, move |res| match reply_json(&res).filter(|v| v["error"].is_null()) {
+        Some(v) => {
+            let paid = v["spent_chits"].as_i64().unwrap_or(0);
+            mend_in_turn(base, token, left, (pieces + 1, chits + paid), tx, vault);
+        }
+        None => {
+            let _ = tx.send(repair_reply_text(&res));
+            spawn_inventory_fetch(base, token, vault);
+        }
+    });
 }
 
 fn repair_reply_text(res: &Result<ehttp::Response, String>) -> String {

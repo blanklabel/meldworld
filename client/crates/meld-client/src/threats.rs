@@ -24,6 +24,8 @@ const EYE_EDGE: f32 = 2.15;
 const LIFT: f32 = 0.05;
 const SHATTER_SECS: f32 = 0.55;
 const LANDING_SECS: f32 = 0.28;
+/// How long a target takes to close on whoever it is for.
+const TARGET_SECS: f32 = 0.45;
 /// Plates come off this many to the second.
 const PLATES_OFF: f32 = 5.0;
 
@@ -102,6 +104,138 @@ fn number(tell: Tell) -> f32 {
         Tell::Plates => 1.0,
         Tell::Eye => 2.0,
         Tell::Swell => 3.0,
+    }
+}
+
+/// What `ThreatMat::shape.z` is for a target: past every `Tell`.
+const TARGET: f32 = 4.0;
+
+/// ...and for the plates a hero carries (DG-172).
+const WORN: f32 = 5.0;
+const RISE_SECS: f32 = 0.22;
+
+/// A hero's plates: `left` runs down to how many stand, of the `had` it has shown.
+#[derive(Component, Debug, PartialEq)]
+pub(crate) struct Worn {
+    who: String,
+    left: f32,
+    had: f32,
+    risen: f32,
+    room: f32,
+}
+
+impl Worn {
+    /// `false` once there is nothing left to draw.
+    fn step(&mut self, stand: f32, wheel: bool, dt: f32) -> bool {
+        if stand > self.left {
+            self.risen = 0.0;
+            self.left = stand;
+            self.had = self.had.max(stand);
+        }
+        self.left = (self.left - PLATES_OFF * dt).max(stand);
+        if self.left == stand && stand > 0.0 {
+            self.had = stand;
+        }
+        self.risen = (self.risen + dt / RISE_SECS).min(1.0);
+        let to = f32::from(wheel);
+        self.room += (to - self.room) * (12.0 * dt).min(1.0);
+        self.left > 0.0
+    }
+}
+
+pub(crate) fn drive_worn_plates(
+    mut commands: Commands,
+    time: Res<Time>,
+    battle: Res<BattleData>,
+    mut mats: ResMut<Assets<ThreatMat>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    rings: Query<(&CombatantRing, &GlobalTransform), Without<Worn>>,
+    mut worn: Query<(Entity, &mut Worn, &mut Transform, &MeshMaterial3d<ThreatMat>)>,
+) {
+    let stand = |id: &str| {
+        let c = battle.view(id).filter(|c| c.is_player && c.hp > 0)?;
+        Some(crate::status_num(&c.statuses, "barrier:") as f32)
+    };
+    for (e, mut w, mut tf, mat) in &mut worn {
+        let at = rings.iter().find(|(r, _)| r.id == w.who).map(|(_, tf)| tf.translation());
+        let wheel = battle.active.as_deref() == Some(w.who.as_str());
+        let (Some(at), Some(n)) = (at, stand(&w.who)) else {
+            commands.entity(e).despawn();
+            continue;
+        };
+        if !w.step(n, wheel, time.delta_secs()) {
+            commands.entity(e).despawn();
+            continue;
+        }
+        *tf = Transform::from_xyz(at.x, at.y + LIFT, at.z)
+            .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
+            .with_scale(Vec3::new(REACH * 2.0, REACH * 2.0, 1.0));
+        if let Some(mut m) = mats.get_mut(&mat.0) {
+            m.params.x = w.risen;
+            m.params.z = time.elapsed_secs();
+            m.more = Vec4::new(w.left, w.had, w.room, 0.0);
+        }
+    }
+    for c in battle.combatants.iter().filter(|c| stand(&c.id).is_some_and(|n| n > 0.0)) {
+        if worn.iter().any(|(_, w, ..)| w.who == c.id) {
+            continue;
+        }
+        commands.spawn((
+            BattleFxRoot,
+            Worn { who: c.id.clone(), left: 0.0, had: 0.0, risen: 0.0, room: 0.0 },
+            Mesh3d(meshes.add(Rectangle::new(1.0, 1.0))),
+            MeshMaterial3d(mats.add(ThreatMat { shape: Vec4::new(1.0, 1.0, WORN, 0.0), ..default() })),
+            (bevy::light::NotShadowCaster, crate::hd2d::NoShadowEver),
+            Transform::from_scale(Vec3::ZERO),
+        ));
+    }
+}
+
+/// The target on the ground under whoever a pack has marked.
+#[derive(Component)]
+pub(crate) struct Target {
+    who: String,
+    since: f32,
+}
+
+pub(crate) fn mark_the_hunted(
+    mut commands: Commands,
+    time: Res<Time>,
+    battle: Res<BattleData>,
+    mut mats: ResMut<Assets<ThreatMat>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    rings: Query<(&CombatantRing, &GlobalTransform), Without<Target>>,
+    mut targets: Query<(Entity, &mut Target, &mut Transform, &MeshMaterial3d<ThreatMat>)>,
+) {
+    let hunted = battle
+        .combatants
+        .iter()
+        .find(|c| c.hp > 0 && c.statuses.iter().any(|s| s == meld_proto::statuses::HUNTED))
+        .map(|c| c.id.as_str());
+    for (e, mut target, mut tf, mat) in &mut targets {
+        let at = rings.iter().find(|(r, _)| r.id == target.who).map(|(_, tf)| tf.translation());
+        let (Some(at), true) = (at, hunted == Some(target.who.as_str())) else {
+            commands.entity(e).despawn();
+            continue;
+        };
+        target.since += time.delta_secs();
+        *tf = Transform::from_xyz(at.x, at.y + LIFT, at.z)
+            .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
+            .with_scale(Vec3::new(REACH * 2.0, REACH * 2.0, 1.0));
+        if let Some(mut m) = mats.get_mut(&mat.0) {
+            m.params.x = (target.since / TARGET_SECS).min(1.0);
+            m.params.z = time.elapsed_secs();
+        }
+    }
+    if let Some(who) = hunted.filter(|w| !targets.iter().any(|(_, t, ..)| t.who == *w)) {
+        commands.spawn((
+            BattleFxRoot,
+            Target { who: who.to_string(), since: 0.0 },
+            Mesh3d(meshes.add(Rectangle::new(1.0, 1.0))),
+            MeshMaterial3d(mats.add(ThreatMat { shape: Vec4::new(1.0, 1.0, TARGET, 0.0), ..default() })),
+            (bevy::light::NotShadowCaster, crate::hd2d::NoShadowEver),
+            Transform::from_scale(Vec3::ZERO),
+        ));
     }
 }
 
@@ -256,6 +390,17 @@ mod tests {
             assert!(src.contains(&format!("const {name}: f32 = {:?};", number(tell))), "{name}");
         }
         assert!(src.contains(&format!("REACH: f32 = {REACH:?};")));
+        assert!(src.contains(&format!("const TARGET: f32 = {TARGET:?};")));
+        assert!(src.contains(&format!("const WORN: f32 = {WORN:?};")));
+    }
+
+    #[test]
+    fn a_plate_that_breaks_flies_off_and_the_last_one_leaves_nothing() {
+        let mut w = Worn { who: "h1".into(), left: 0.0, had: 0.0, risen: 0.0, room: 0.0 };
+        assert!(w.step(2.0, false, 0.01) && (w.left, w.had) == (2.0, 2.0));
+        assert!(w.step(1.0, false, 0.05) && w.left < 2.0 && w.left > 1.0 && w.had == 2.0, "{w:?}");
+        assert!(w.step(1.0, false, 1.0) && (w.left, w.had) == (1.0, 1.0));
+        assert!(!w.step(0.0, false, 1.0));
     }
 
     fn fight(tell: &str) -> BattleData {
@@ -287,6 +432,35 @@ mod tests {
             assert_eq!(pieces(&fight(token), "m", Some("h1")).len(), 2, "and a crack to the hero it is for");
         }
         assert!(pieces(&fight("winding:0"), "m", None).is_empty(), "nothing answers it");
+    }
+
+    #[test]
+    fn the_target_is_under_whoever_is_hunted_and_follows_the_mark() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<ThreatMat>()
+            .insert_resource(fight("tell:eye"))
+            .add_systems(Update, mark_the_hunted);
+        for (i, id) in ["h1", "h3"].into_iter().enumerate() {
+            app.world_mut().spawn((CombatantRing { id: id.into(), ..default() }, GlobalTransform::from_xyz(i as f32 * 3.0, 0.0, 0.0)));
+        }
+        let mut hunt = |who: Option<usize>| {
+            for (i, c) in app.world_mut().resource_mut::<BattleData>().combatants.iter_mut().enumerate() {
+                c.statuses.retain(|s| s != meld_proto::statuses::HUNTED);
+                if Some(i) == who {
+                    c.statuses.push(meld_proto::statuses::HUNTED.into());
+                }
+            }
+            app.update();
+            app.update();
+            let mut q = app.world_mut().query::<(&Target, &Transform)>();
+            q.iter(app.world()).map(|(t, tf)| (t.who.clone(), tf.translation.x)).collect::<Vec<_>>()
+        };
+        assert_eq!(hunt(Some(0)), [("h1".to_string(), 0.0)]);
+        assert_eq!(hunt(Some(2)), [("h3".to_string(), 3.0)]);
+        assert!(hunt(Some(1)).is_empty(), "they are down");
+        assert!(hunt(None).is_empty());
     }
 
     #[test]

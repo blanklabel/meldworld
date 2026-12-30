@@ -876,12 +876,8 @@ pub fn party_fighters(
                         .round() as i32;
                 }
                 // AD-1 "of the Deck": the Iron Hull is already rooted when the bell goes.
-                // A share of its own max HP as a Barrier, seeded here rather than as a
-                // STACK of Structural Rooting — gear granting a standing bonus is the
-                // piece's own, and it must not eat one of the five the fight allows.
                 CharacterClass::IronHull => {
-                    f.barrier += ((f.max_hp as f64) * (bonus.rooted_pct as f64 / 100.0))
-                        .round() as i32;
+                    f.barrier += meld_proto::affixes::rooted_plates(bonus.rooted_pct);
                 }
                 // The Rift Knight's "of the Open Breach" needs no arm: it folds into
                 // `start_gauge_pct` beside the Explorer's `pace_setter`, which is already
@@ -911,13 +907,8 @@ pub fn party_fighters(
         use meld_proto::synergies::SynergyEffect as E;
         for f in fighters.iter_mut() {
             match syn.effect {
-                // A FRACTION of this hero's own max HP. Flat points made a passive
-                // synergy worth 7.5% of a level-1 hero and 0.6% of a level-100 one — and
-                // out-healed the Resonant's innate regen party-wide, so the best healer in
-                // the game was beaten by something nobody spent a turn on.
-                E::PartyBarrier => {
-                    f.barrier += frac_of(f.max_hp, adv.synergy_party_barrier_fraction)
-                }
+                E::PartyBarrier if f.back_row => {}
+                E::PartyBarrier => f.barrier += adv.synergy_front_plates,
                 // ONLY a Resonant. Regen belongs to the class that has it innately and
                 // spends turns on it; handing every hero one at the bell is the mender's
                 // own row, for free, to people who did not train for it.
@@ -950,6 +941,9 @@ pub fn party_fighters(
             f.def += party_bonus.1;
             f.speed_stat += party_bonus.2;
         }
+    }
+    for f in fighters.iter_mut() {
+        f.barrier = f.barrier.min(balance.battle.max_effect_stacks.into());
     }
     fighters
 }
@@ -1078,7 +1072,14 @@ pub fn enemy_fighters(
             f.faction = m.faction.clone();
             f.flees = m.flees;
             let (g, r, c, q) = (&balance.gathering, &balance.railway, &balance.cradle, &balance.banquet);
+            let x = &balance.multiplying;
             match m.monster_kind.as_str() {
+                "verdant_ooze" | "bog_ooze" | "slimeling" if m.boss_kind.is_empty() => {
+                    f.splits = Some(meld_battle::multiply::Splits { at: x.split_at, left: x.splits, atk: x.split_atk, crowd: x.crowd, whole: f.max_hp, done: 0 });
+                }
+                "sporeling" | "myconid" if m.boss_kind.is_empty() => {
+                    f.buds = Some(meld_battle::multiply::Buds { every: x.bud_every_turns, wait: 1, left: x.buds, hp: x.bud_hp, atk: x.bud_atk, crowd: x.crowd });
+                }
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "grey_echo" => f.repays = Some(balance.echoes.echo_repays),
                 "late_one" => {
@@ -2483,7 +2484,7 @@ mod tests {
             "c".into(),
             CharacterClass::Explorer,
             GearBonus {
-                barrier: 12,
+                barrier: 3,
                 regen: 3,
                 evasion: 10,
                 adrenaline: 4,
@@ -2492,7 +2493,7 @@ mod tests {
         )];
         let f = party_fighters(&warded, &runs, &b, &[]).pop().unwrap();
         // The hero walks in already holding the wards — that is the build.
-        assert_eq!(f.barrier, 12);
+        assert_eq!(f.barrier, 3);
         assert!(f.regen >= 3);
         assert!((f.evasion - 0.10).abs() < 1e-9, "evasion {}", f.evasion);
     }
@@ -2679,25 +2680,16 @@ mod tests {
         let bare = party_fighters(&no_pair, &runs, &b, &[]);
         assert!(bare.iter().all(|f| f.barrier == 0), "unpaired party opened warded");
 
-        // Phoenix Guard + Psyker: EVERY hero opens with the synergy's Barrier, not just
-        // the two that formed the pair.
         let paired = vec![
             member(CharacterClass::PhoenixGuard),
             member(CharacterClass::Psyker),
             member(CharacterClass::Shifter),
         ];
         let armed = party_fighters(&paired, &runs, &b, &[]);
-        // Each hero's OWN share: the grant is a fraction of the hero it lands on, so a
-        // Shifter's opening Barrier is smaller than a Phoenix Guard's and should be.
+        assert!(armed.iter().any(|f| f.back_row) && armed.iter().any(|f| !f.back_row));
         for f in &armed {
-            let want = frac_of(f.max_hp, b.adventure.synergy_party_barrier_fraction);
-            assert!(
-                f.barrier >= want,
-                "{} opened with {} of its own {} HP",
-                f.combatant_id,
-                f.barrier,
-                f.max_hp
-            );
+            let want = if f.back_row { 0 } else { b.adventure.synergy_front_plates };
+            assert_eq!(f.barrier, want, "{}", f.combatant_id);
         }
 
         // **BLOOD AND BALM DEEPENS THE MENDER, AND REACHES NOBODY ELSE.** Regen is the
