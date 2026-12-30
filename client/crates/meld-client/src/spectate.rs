@@ -51,14 +51,14 @@ impl LobbyData {
 }
 
 /// The invite starts a program on the computer the game is on, which a phone cannot do.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn copy(_text: String) -> Result<(), String> {
-    Err("an agent cannot be started on Android".to_string())
+    Err("an agent cannot be started on a phone".to_string())
 }
 
 /// Put `text` on the clipboard. A game being played from a file leaves the player's own
 /// clipboard alone and writes it beside its captures.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn copy(text: String) -> Result<(), String> {
     // Held for good: on Linux what was copied goes when the clipboard is dropped.
     static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
