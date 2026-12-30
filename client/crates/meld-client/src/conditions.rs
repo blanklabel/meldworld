@@ -65,7 +65,7 @@ pub(crate) struct Hand<'w, 's> {
 }
 
 impl Hand<'_, '_> {
-    /// Where the player has just moved it, if that is anywhere new and open.
+    /// The stop it goes to; `None` for one that is shut.
     pub(crate) fn moves(&mut self, on: u8, open: u8) -> Option<u8> {
         let mut to = None;
         if self.keys.just_pressed(KeyCode::ArrowLeft) {

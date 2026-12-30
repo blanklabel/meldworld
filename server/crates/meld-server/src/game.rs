@@ -13473,7 +13473,6 @@ impl GameState {
                         s.wearing = wearing;
                     }
                     self.dispatch(vec![out_msg(&pid, &inventory), out_msg(&pid, &worn)]);
-                    // What a group may turn on waits on what its members own.
                     if let Some(code) = self.player_lobby.get(&pid) {
                         let state = self.broadcast_lobby(code);
                         self.dispatch(state);
@@ -20894,7 +20893,6 @@ mod sharding_tests {
             (2, DEEP, 3, None),
             (0, DEEP, 1, None),
             (4, DEEP, 200, None),
-            // The garden takes none, so asking for some there is not worth refusing a dive over.
             (4, FIRST, 4, Some(0)),
         ] {
             let (mut g, _rx, ids) = router(1).await;
@@ -24122,7 +24120,6 @@ mod delve_tests {
             assert!(found.next().is_none(), "two bosses at depth {depth}: which one beats it?");
             boss
         };
-        // Each is a delve of its own to build, so they are built side by side.
         std::thread::scope(|s| {
             for depth in [2, 4, 6, 8, 10, 11] {
                 s.spawn(move || {

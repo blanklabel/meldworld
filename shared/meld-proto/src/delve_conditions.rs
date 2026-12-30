@@ -1,9 +1,5 @@
-//! What a player can make harder about a run of the deep delve before setting out (CANON D30,
-//! `docs/behaviors/dungeons.md`). They stack: a run has a number of them on, and a number
-//! means that one and every one before it.
-//!
-//! Which are open is kept with an account's unlocks. Beating the delve with none on opens the
-//! first, and beating it with exactly `n` on opens the next.
+//! The conditions on the deep delve (CANON D30, `docs/behaviors/dungeons.md`). A run has a number
+//! of them on, which means that one and every one before it.
 //!
 //! Not to be confused with `crate::statuses`, the poison and dread a fighter can be under.
 

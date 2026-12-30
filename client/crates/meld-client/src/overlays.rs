@@ -1258,7 +1258,6 @@ pub(crate) fn locked_roster_lines(owned: &[String]) -> Vec<(String, String)> {
         .iter()
         .filter(|u| !owned.iter().any(|o| o == u.key) && !u.is_secret() && u.kind != UnlockKind::Style)
         .filter(|u| u.kind != UnlockKind::Delve || !deep)
-        // The slider says what opens each, to whoever has beaten the delve.
         .filter(|u| !matches!(u.kind, UnlockKind::DelveCondition(_)))
         // `how_to_earn`, NOT `trigger_text`: an unlock behind a prerequisite the account
         // does not hold yet has to name it, or the row describes a condition you can meet

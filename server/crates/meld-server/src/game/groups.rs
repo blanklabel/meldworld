@@ -41,9 +41,7 @@ impl GameState {
         lobby.delve.clone().or_else(|| Some(delves::steer(owned(&lobby.host)?).to_string()))
     }
 
-    /// The most delve conditions the group's next run can have on: what everybody playing in it
-    /// has open. Somebody whose account is still loading is not counted here; `form_run` is
-    /// what refuses.
+    /// Somebody whose account is still loading is not counted; `form_run` is what refuses.
     pub(super) fn group_conditions_open(&self, lobby: &Lobby) -> u8 {
         if !meld_proto::delve_conditions::takes_them(self.group_delve(lobby).as_deref()) {
             return 0;
@@ -74,7 +72,6 @@ impl GameState {
         let was = lobby.conditions.min(open);
         if let Some(lobby) = self.lobbies.get_mut(&code) {
             lobby.conditions = req.conditions;
-            // They were ready for another run than this one.
             for m in lobby.members.iter_mut().filter(|m| was != req.conditions && m.player_id != player_id) {
                 m.ready = false;
             }
@@ -519,7 +516,6 @@ mod tests {
         let ready = |g: &GameState| g.lobbies[&code].members.iter().map(|m| m.ready).collect::<Vec<_>>();
         assert_eq!(ready(&g), [true, false], "the other was ready for a run without them");
 
-        // Somebody behind them holds it down for as long as they play.
         let out = send(&mut g, &ids[2], "lobby.join", json!({ "code": code }));
         assert_eq!(shown(&out, &ids[0]), (1, 1));
         let out = send(&mut g, &ids[2], "lobby.watch", json!({ "watching": true }));
