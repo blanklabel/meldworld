@@ -38,6 +38,8 @@ fn host_of(place: &str) -> Option<&str> {
     let named = host.split('.').all(|part| {
         !part.is_empty() && !part.starts_with('-') && !part.ends_with('-') && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     });
+    // `127.0.0.1.18221` is a slip for `127.0.0.1:18221`, and no name ends in a number.
+    let named = named && !(host.contains('.') && host.rsplit('.').next().is_some_and(|last| last.bytes().all(|b| b.is_ascii_digit())));
     (named || ip(host).is_some()).then_some(host)
 }
 
@@ -86,7 +88,7 @@ mod tests {
 
     #[test]
     fn what_is_no_address_is_refused() {
-        for bad in ["", "https://", "http://a@b.com", "host/path", "two words", "ftp://a.com", "a.com:", "a.com:0", "a.com:99999", "a.com:80x", "a..com", "::1", "a.com?x"] {
+        for bad in ["", "https://", "http://a@b.com", "host/path", "two words", "ftp://a.com", "a.com:", "a.com:0", "a.com:99999", "a.com:80x", "a..com", "127.0.0.1.18221", "1.2.3", "::1", "a.com?x"] {
             assert_eq!(base_of(bad), None, "{bad} was taken for an address");
         }
     }

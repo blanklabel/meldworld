@@ -78,7 +78,7 @@ impl Server {
             _ if self.is_here() => ("Leave Server empty to play on this computer.", false),
             None => ("That is not a server address.", true),
             Some(b) if address::is_exposed(&b) => ("Not encrypted: others on the way can read your password.", true),
-            Some(b) if b.starts_with("https://") => ("Encrypted.", false),
+            Some(b) if b.starts_with("https://") => ("The connection will be encrypted.", false),
             Some(_) => ("", false),
         }
     }

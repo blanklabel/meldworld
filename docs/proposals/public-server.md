@@ -89,8 +89,7 @@ then $0.02 per GB sent.
   Our server opens up to 32, so that would have to change first.
 
 **E. A DigitalOcean machine.** DigitalOcean's [2 GB machine is $12](https://www.digitalocean.com/pricing/droplets),
-and [daily backups add 30%](https://docs.digitalocean.com/products/backups/details/pricing/). Amazon Lightsail
-also has [2 GB for $12](https://aws.amazon.com/lightsail/pricing/).
+and [daily backups add 30%](https://docs.digitalocean.com/products/backups/details/pricing/).
 - One flat price. The 2,000 GB it includes is about 12,000 player-hours.
 - The same upkeep as the Google VM, and the cheapest of all once people play a lot.
 - Hetzner used to be the cheap answer. Its 2 GB machine in the US is now [€17.99](https://www.hetzner.com/cloud/regular-performance/).

@@ -102,8 +102,8 @@ pub(crate) struct JoinUserText;
 #[derive(Component)]
 pub(crate) struct JoinPassText;
 
-/// KeyCode → character for typing an account username/password or a server's address:
-/// lowercase letters (uppercase with Shift), digits, and a couple of safe symbols.
+/// KeyCode → character for typing an account username/password: lowercase letters
+/// (uppercase with Shift), digits, and a couple of safe symbols.
 pub(crate) fn typed_char(key: KeyCode, shift: bool) -> Option<char> {
     use KeyCode::*;
     let base = match key {
@@ -338,6 +338,9 @@ pub(crate) struct LoginKeys<'a> {
     pub backspace: bool,
     pub shift: bool,
     pub typed: &'a [KeyCode],
+    /// What the keys wrote on this player's own keyboard, for the server's address: where `:` and
+    /// `/` are is different in every country.
+    pub written: &'a str,
 }
 
 /// The longest an account name or password may be typed to.
@@ -364,16 +367,14 @@ pub(crate) fn edit_login_field(
         field.pop();
         return;
     }
-    for key in keys.typed {
-        let c = match key {
-            KeyCode::Semicolon if f == 2 && keys.shift => Some(':'),
-            KeyCode::Slash if f == 2 && !keys.shift => Some('/'),
-            _ => typed_char(*key, keys.shift),
-        };
-        if let Some(c) = c {
-            if field.chars().count() < max {
-                field.push(c);
-            }
+    let typed: String = if f == 2 {
+        keys.written.chars().filter(char::is_ascii_graphic).collect()
+    } else {
+        keys.typed.iter().filter_map(|key| typed_char(*key, keys.shift)).collect()
+    };
+    for c in typed.chars() {
+        if field.chars().count() < max {
+            field.push(c);
         }
     }
 }
@@ -467,6 +468,7 @@ fn plays_as_guest(session: &Session, server: &Server) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn join_input(
     keys: Res<ButtonInput<KeyCode>>,
+    mut pressed: MessageReader<bevy::input::keyboard::KeyboardInput>,
     net: NonSend<NetRes>,
     autoplay: Res<Autoplay>,
     play: Query<(), (With<JoinPlayBtn>, Added<Pressed>)>,
@@ -492,6 +494,15 @@ pub(crate) fn join_input(
     if !session.connecting {
         let s = &mut *session;
         let mut address = server.typed.clone();
+        let shortcut = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
+        let written: String = pressed
+            .read()
+            .filter(|ev| ev.state.is_pressed() && !shortcut)
+            .filter_map(|ev| match &ev.logical_key {
+                bevy::input::keyboard::Key::Character(c) => Some(c.as_str()),
+                _ => None,
+            })
+            .collect();
         edit_login_field(
             &mut login.0,
             LoginKeys {
@@ -499,6 +510,7 @@ pub(crate) fn join_input(
                 backspace: keys.just_pressed(KeyCode::Backspace),
                 shift: keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight),
                 typed: &keys.get_just_pressed().copied().collect::<Vec<_>>(),
+                written: &written,
             },
             [&mut s.username, &mut s.password, &mut address],
         );
@@ -1694,15 +1706,13 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_address_can_be_typed_in_the_server_box_and_nowhere_else() {
+    fn the_server_box_takes_what_the_keyboard_wrote_and_the_others_do_not() {
         let (mut u, mut s) = (String::new(), String::new());
-        for (key, shift) in [(KeyCode::KeyH, false), (KeyCode::Semicolon, true), (KeyCode::Slash, false), (KeyCode::Period, false), (KeyCode::Digit8, false)] {
-            for at in [0, 2] {
-                let typed = [key];
-                edit_login_field(&mut Some(at), LoginKeys { shift, ..keys(&typed) }, [&mut u, &mut String::new(), &mut s]);
-            }
+        for at in [0, 2] {
+            let colon_on_a_german_keyboard = LoginKeys { shift: true, written: ": é", ..keys(&[KeyCode::Period]) };
+            edit_login_field(&mut Some(at), colon_on_a_german_keyboard, [&mut u, &mut String::new(), &mut s]);
         }
-        assert_eq!((u.as_str(), s.as_str()), ("h.8", "h:/.8"));
+        assert_eq!((u.as_str(), s.as_str()), (".", ":"));
     }
 
     #[test]
@@ -1905,7 +1915,7 @@ mod tests {
     }
 
     fn keys(typed: &[KeyCode]) -> LoginKeys<'_> {
-        LoginKeys { tab: false, backspace: false, shift: false, typed }
+        LoginKeys { tab: false, backspace: false, shift: false, typed, written: "" }
     }
 
     #[test]
