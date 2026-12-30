@@ -104,6 +104,8 @@ pub(crate) struct BattleFeel {
     /// (`light_beams`).
     pub light_beams: f32,
 
+    /// How strongly wet and polished floors mirror what stands on them, 0 for not (`soft_focus`).
+    pub mirror: f32,
     /// Whether the map breaks like glass when a fight starts, 0 for no (`shatter`).
     pub shatter: f32,
 
@@ -174,6 +176,7 @@ impl Default for BattleFeel {
             ability_scene: 1.0,
             soft_focus: 1.0,
             shatter: 1.0,
+            mirror: 1.0,
             mood: 1.0,
             light_beams: 1.0,
             turn_ttl: 1.2,
@@ -247,6 +250,7 @@ impl BattleFeel {
                 "ability_scene" => self.ability_scene = v,
                 "soft_focus" => self.soft_focus = v,
                 "shatter" => self.shatter = v,
+                "mirror" => self.mirror = v,
                 "mood" => self.mood = v,
                 "light_beams" => self.light_beams = v,
                 "turn_ttl" => self.turn_ttl = v,

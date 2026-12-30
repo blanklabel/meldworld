@@ -26,7 +26,8 @@ struct DelveFloor {
     /// `(how rough, how rippled, how strong its net of light, how crusted)`. Under 0, the last is
     /// how much weed floats on it.
     nature: vec4<f32>,
-    /// `(how raggedly one tile runs into the next, how bright its rings of gold are, 0, 0)`.
+    /// `(how raggedly one tile runs into the next, how bright its rings of gold are, how polished it is where it
+    /// is dry, 0)`.
     way: vec4<f32>,
     /// `(x, z)` that trails of slime run to, and whether there are any.
     home: vec4<f32>,
@@ -40,6 +41,10 @@ struct DelveFloor {
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var smooth_sampler: sampler;
 
 const GRAIN: f32 = 32.0;
+// `soft_focus.wesl` reads how much a floor mirrors out of alpha: DRY for none of it, MIRROR more
+// for all of it. It stays under what a health ring writes.
+const DRY: f32 = 1.004;
+const MIRROR: f32 = 0.04;
 /// How far from a wall the wall map reaches, in cells.
 const REACH: f32 = 2.0;
 
@@ -415,5 +420,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    let polished = on.way.z * f32(!wet && on.home.z <= 0.0) * (0.75 + 0.25 * noise(p * 0.8, 77.0));
+    let gloss = max(clamp(1.25 - rough * 1.6, 0.0, 1.0) * f32(wet) * clamp(depth * 6.0, 0.0, 1.0), polished);
+    out.color.a = DRY + MIRROR * gloss;
     return out;
 }
