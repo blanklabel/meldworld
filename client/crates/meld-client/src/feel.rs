@@ -104,6 +104,9 @@ pub(crate) struct BattleFeel {
     /// (`light_beams`).
     pub light_beams: f32,
 
+    /// Whether the map breaks like glass when a fight starts, 0 for no (`shatter`).
+    pub shatter: f32,
+
     /// Seconds the view and everybody in it take to turn to the pack that is left.
     pub turn_ttl: f32,
     /// Seconds a condition's icon takes to land over a head, and to leave (`status_row`).
@@ -170,6 +173,7 @@ impl Default for BattleFeel {
             boss_scene: 1.0,
             ability_scene: 1.0,
             soft_focus: 1.0,
+            shatter: 1.0,
             mood: 1.0,
             light_beams: 1.0,
             turn_ttl: 1.2,
@@ -242,6 +246,7 @@ impl BattleFeel {
                 "boss_scene" => self.boss_scene = v,
                 "ability_scene" => self.ability_scene = v,
                 "soft_focus" => self.soft_focus = v,
+                "shatter" => self.shatter = v,
                 "mood" => self.mood = v,
                 "light_beams" => self.light_beams = v,
                 "turn_ttl" => self.turn_ttl = v,

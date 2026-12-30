@@ -106,6 +106,7 @@ mod hands; // `MELD_SHOT_CHANNEL`: press, type and look from a file, for testing
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
 mod mood; // DG-187: each kind of place tints the shadows and the lights of the picture
 mod finisher; // DG-185: the blow that ends a boss fight
+mod shatter; // DG-186: the map breaks like glass into a fight
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
@@ -494,7 +495,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
-        .add_plugins((soft_focus::plugin, finisher::plugin, living_light::plugin, light_beams::plugin, delve_floor::plugin))
+        .add_plugins((soft_focus::plugin, shatter::plugin, finisher::plugin, living_light::plugin, light_beams::plugin, delve_floor::plugin))
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
