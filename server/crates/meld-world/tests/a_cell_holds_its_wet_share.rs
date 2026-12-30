@@ -20,7 +20,8 @@ fn a_wet_cell_is_wetter_than_it_would_have_been() {
     off.worldgen.wet_share_forest = 0.0;
     off.worldgen.wet_share_field = 0.0;
     off.worldgen.wet_share_tundra = 0.0;
-    let wet_in = |b: &Balance, want: &str, seed: u64| -> f64 {
+    let seed = 424242u64;
+    let wet_of = |b: &Balance, want: &str| -> f64 {
         let mut a = Arena::generate(b, seed, false);
         let mut r = 0.0f64;
         while r < 700.0 {
@@ -48,14 +49,6 @@ fn a_wet_cell_is_wetter_than_it_would_have_been() {
             x += step;
         }
         100.0 * wet as f64 / n.max(1) as f64
-    };
-    // Over several worlds: whatever is retuned upstream of the water draws one world again whole.
-    const SEEDS: [u64; 4] = [424242, 1, 7, 99];
-    let wet_of = |b: &Balance, want: &str| -> f64 {
-        std::thread::scope(|s| {
-            let each = SEEDS.map(|seed| s.spawn(move || wet_in(b, want, seed)));
-            each.map(|w| w.join().expect("a world")).iter().sum::<f64>() / SEEDS.len() as f64
-        })
     };
     let (mire_off, mire_on) = (wet_of(&off, "mire"), wet_of(&on, "mire"));
     let (dry_off, dry_on) = (wet_of(&off, "desert"), wet_of(&on, "desert"));

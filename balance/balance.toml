@@ -1241,11 +1241,10 @@ pack_rout_flees = true           # a routed minion also bolts when it drops low 
 
 # Encounter-size RAMP by distance. Group size is a deliberate curve, not a dice
 # roll: the first ~150 tiles are duels while a player learns the ATB, then pairs,
-# then triples, then quads. `size` counts the WHOLE encounter (a leader plus
+# then mixed triples, then quads. `size` counts the WHOLE encounter (a leader plus
 # size-1 minions); `chance` is how often a spawn in that band forms a group at all
 # (the remainder stay solo, so a band still has texture); `mixed_chance` is the odds
-# a given minion is a different species than its leader, kept low so that about four packs in
-# five are all one kind whatever their size (DG-156).
+# a given minion is a different species than its leader.
 #
 # ⚠️ `chance` WAS RETUNED DOWN (0.55/0.7/0.8/0.85 -> 0.4/0.5/0.55/0.6) BECAUSE `CR-11`
 # CHANGED WHAT IT MEANS. Packs used to come apart: measured, a pack shed 45% of itself
@@ -1265,20 +1264,20 @@ size = 2
 chance = 0.4
 mixed_chance = 0.0
 [[encounters.group_ramp]]
-from_distance = 250              # triples, and now and then an odd one out
+from_distance = 250              # triples, and species start mixing
 size = 3
 chance = 0.5
-mixed_chance = 0.1
+mixed_chance = 0.4
 [[encounters.group_ramp]]
 from_distance = 350              # quads
 size = 4
 chance = 0.55
-mixed_chance = 0.08
+mixed_chance = 0.45
 [[encounters.group_ramp]]
 from_distance = 500              # the deep world's baseline pack
 size = 5
 chance = 0.6
-mixed_chance = 0.07
+mixed_chance = 0.5
 
 # Gear rarity (loot excitement). A dropped piece rolls Common → Rare → Epic →
 # Legendary; higher rarity scales the stat bonus (and flavours the name). The
