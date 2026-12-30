@@ -169,6 +169,30 @@ impl Dirty {
     }
 }
 
+type GearSet = Arc<std::collections::HashSet<Uuid>>;
+
+/// The stored gear each player down in a delve has with them (DG-152). The loop publishes it
+/// whole, so a player who is home again is simply not in it.
+#[derive(Clone, Default)]
+pub struct Carried {
+    inner: Arc<Mutex<HashMap<Uuid, GearSet>>>,
+}
+
+impl Carried {
+    pub fn publish(&self, all: HashMap<Uuid, GearSet>) {
+        *self.inner.lock().unwrap() = all;
+    }
+
+    /// Everything the player can put on now, or `None` for somebody who is not in a delve.
+    pub fn of(&self, player_id: &Uuid) -> Option<GearSet> {
+        self.inner.lock().unwrap().get(player_id).cloned()
+    }
+
+    pub fn left_behind(&self, player_id: &Uuid, gear_id: &Uuid) -> bool {
+        self.of(player_id).is_some_and(|with| !with.contains(gear_id))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

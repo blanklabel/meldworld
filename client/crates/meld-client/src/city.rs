@@ -2125,7 +2125,7 @@ pub(crate) struct CounterView {
 
 impl CounterView {
     /// Which counter this is and which side of it is turned to you.
-    fn side(&self) -> Vec<String> {
+    pub(crate) fn side(&self) -> Vec<String> {
         let on = self.nav.iter().enumerate().filter(|(_, t)| t.on).map(|(i, _)| i.to_string());
         std::iter::once(self.title.clone()).chain(on).collect()
     }
