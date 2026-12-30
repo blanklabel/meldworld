@@ -542,7 +542,7 @@ pub(crate) fn ring_follows_body<R: Component + AtTheFeetOf>(
 ) {
     for (ring, mut tf) in &mut rings {
         let Some((_, body)) = sprites.iter().find(|(s, _)| s.id == ring.body()) else { continue };
-        let home = hitfx.blinking.contains(ring.body());
+        let home = hitfx.moving.contains_key(ring.body());
         let (x, z) = if home { (0.0, 0.0) } else { (body.translation.x, body.translation.z) };
         // A `DerefMut` write is a re-propagation whether or not the value moved, and most
         // bodies are standing still on most frames.
@@ -577,7 +577,7 @@ pub(crate) fn drive_rings(
     time: Res<Time>,
     battle: Res<BattleData>,
     mut rings: ResMut<Assets<FeetRing>>,
-    worn: Res<crate::wardrobe::Wardrobe>,
+    (worn, hitfx): (Res<crate::wardrobe::Wardrobe>, Res<crate::HitFx>),
     cam: Query<&Transform, With<Camera3d>>,
     mut q: Query<(&mut CombatantRing, &mut GlobalTransform, &mut Visibility), Without<Camera3d>>,
     // Who was being asked last frame. The command wheel pushing this body's circle out is the
@@ -600,6 +600,9 @@ pub(crate) fn drive_rings(
     let eye = cam.iter().next().map(|t| t.translation);
     for (mut ring, gt, mut vis) in &mut q {
         let Some(c) = battle.view(&ring.id) else { continue };
+        if hitfx.on_its_way(&ring.id).is_some() {
+            continue;
+        }
         // A body that is down has no health to report and no turn to take, unless it is growing back.
         let back = crate::battle::grown_back(&battle, c);
         let want = if c.hp > 0 || back.is_some() { Visibility::Inherited } else { Visibility::Hidden };
