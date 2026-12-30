@@ -200,13 +200,23 @@ pub struct PackStep {
     /// Ticks it stands still after reaching a wander goal.
     pub rest_ticks: u64,
     /// How close it comes to a fight that has no room for it yet.
-    pub hold: f64,
+    pub keeps_off: f64,
     /// How far somebody sitting down sees: a chair, or a guest at their dinner.
     pub seated_sight: f64,
     /// Whether a survive floor's waves close on a party already fighting.
     pub waves_pile_in: bool,
+    pub hold: HoldOut,
     pub flight: Flight,
     pub stray: StrayStep,
+}
+
+/// How the packs of a floor being held come at whoever holds it (DG-163).
+#[derive(Debug, Clone, Copy)]
+pub struct HoldOut {
+    /// How fast a pack runs that is after somebody there.
+    pub speed: f64,
+    /// How many times further than elsewhere one sees.
+    pub sight_mult: f64,
 }
 
 /// How the slime that goes home does it (DG-87).
@@ -956,6 +966,11 @@ impl DungeonInstance {
         self.held.contains(&floor)
     }
 
+    /// Whether somebody is holding out on `floor` right now.
+    pub fn is_under_siege(&self, floor: usize) -> bool {
+        self.floor_clock.contains_key(&floor) && self.def.floor_goals(floor).survive.is_some() && !self.held.contains(&floor)
+    }
+
     /// Send every survive floor's waves that are due by world tick `now` (DG-32): the
     /// first as the floor's clock starts, then one every `w.every_secs`. A wave is the
     /// `w.packs` packs that can walk to the party soonest, standing ones before beaten
@@ -1632,15 +1647,17 @@ impl DungeonInstance {
                 continue;
             }
             let sits = self.sits(&id);
+            let siege = self.is_under_siege(body.floor);
+            let sight = if siege { cfg.sight * cfg.hold.sight_mult } else { cfg.sight };
             let seen = if body.summoned {
-                let near = |q: &&Quarry| q.floor == body.floor && (cfg.waves_pile_in || !q.fighting);
+                let near = |q: &&Quarry| q.floor == body.floor && ((siege && cfg.waves_pile_in) || !q.fighting);
                 self.way_to(&body, quarry.iter().filter(near).map(|q| q.pos).collect(), f64::INFINITY, &mut fields)
             } else {
                 quarry
                 .iter()
                 .filter(|q| q.floor == body.floor && !q.fighting)
                 .map(|q| (q, q.pos.distance_to(&body.pos)))
-                .filter(|(q, d)| *d <= if sits && !body.hunting { cfg.seated_sight } else { cfg.sight } * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
+                .filter(|(q, d)| *d <= if sits && !body.hunting { cfg.seated_sight } else { sight } * q.sight_mult && self.in_sight(body.floor, body.pos, q.pos))
                 // Until it is after somebody it only looks the way it faces, which is what lets a
                 // party come up behind it (DG-122).
                 .filter(|(q, _)| body.hunting || !meld_world::is_behind(&body.pos, body.facing, &q.pos))
@@ -1662,10 +1679,10 @@ impl DungeonInstance {
                 .filter(|q| q.floor == body.floor)
                 .map(|q| (q.fighting, q.pos.distance_to(&body.pos)))
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .is_some_and(|(fighting, d)| fighting && d <= cfg.hold);
+                .is_some_and(|(fighting, d)| fighting && d <= cfg.keeps_off);
             let (goal, speed) = match seen {
                 Some(_) if at_a_fight => (None, 0.0),
-                Some(target) => (Some(target), cfg.chase_speed),
+                Some(target) => (Some(target), if siege { cfg.hold.speed } else { cfg.chase_speed }),
                 // Its quarry is out of reach for now, in a fight: it waits.
                 None if body.summoned => (None, 0.0),
                 None => {
@@ -3491,7 +3508,7 @@ mod delve_tests {
     }
 
     fn walk() -> PackStep {
-        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, hold: 1.2, seated_sight: 2.0, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
+        PackStep { wander_speed: 1.2, chase_speed: 3.0, leash: 5.0, chase_leash: 12.0, sight: 6.0, rest_ticks: 10, keeps_off: 1.2, hold: HoldOut { speed: 4.0, sight_mult: 2.0 }, seated_sight: 2.0, waves_pile_in: false, flight: Flight::default(), stray: StrayStep { speed: 2.0, watched_from: 9.0, shy: 1.2 } }
     }
 
     /// The Underfold with the hidden floor beside it, and who stands where on the slime's.
@@ -3864,7 +3881,7 @@ mod delve_tests {
         }
         let now = d.pack(&id).unwrap();
         let gap = now.pos.distance_to(&at);
-        assert!(now.hunting && gap <= walk().hold && gap > walk().hold - 0.4, "it stands {gap} off");
+        assert!(now.hunting && gap <= walk().keeps_off && gap > walk().keeps_off - 0.4, "it stands {gap} off");
     }
 
     #[test]
@@ -3888,7 +3905,7 @@ mod delve_tests {
                 let others: HashSet<Id> = d.packs.keys().filter(|k| **k != id).cloned().collect();
                 let came = (0..400).any(|now| {
                     d.step_packs(now, 0.1, &walk(), &fight, &others);
-                    d.packs[&id].hunting && d.packs[&id].pos.distance_to(&at) <= walk().hold
+                    d.packs[&id].hunting && d.packs[&id].pos.distance_to(&at) <= walk().keeps_off
                 });
                 assert_eq!(came, after_you && in_reach, "{id} to a fight {far} steps off");
             }
@@ -4475,6 +4492,30 @@ grid = """
             }
         }
         panic!("no wave reached the party: {:?}", packs(&d));
+    }
+
+    /// DG-163: on a floor being held a pack runs faster and sees further, wave or not, and one
+    /// sent in a wave comes on at a party already fighting. Once it is held, none of that.
+    #[test]
+    fn packs_come_harder_at_a_party_that_is_holding_out() {
+        let def = survive_floor();
+        let went = |fighting: bool, held: bool| {
+            let mut d = DungeonInstance::new(1, &def, 0, 0);
+            let me = d.enter("p1");
+            assert_eq!(hold(&mut d, 10), 1);
+            if held {
+                d.held.insert(0);
+            }
+            let (id, was) = packs(&d).into_iter().find(|(_, b)| b.summoned).unwrap();
+            let quarry = [Quarry { floor: 0, pos: me, sight_mult: 1.0, fighting }];
+            d.step_packs(11, 0.1, &PackStep { waves_pile_in: true, ..walk() }, &quarry, &HashSet::new());
+            d.packs[&id].pos.distance_to(&was.pos)
+        };
+        let (coming, joining) = (went(false, false), went(true, false));
+        assert!((coming - walk().hold.speed * 0.1).abs() < 1e-6, "{coming}");
+        assert_eq!(coming, joining, "a fight does not stop it");
+        assert!((went(false, true) - walk().chase_speed * 0.1).abs() < 1e-6);
+        assert_eq!(went(true, true), 0.0);
     }
 
     #[test]

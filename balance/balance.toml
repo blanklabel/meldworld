@@ -1918,12 +1918,17 @@ delve_reach_level_share = 0.5
 # way on when the hold runs out. A wave is the `delve_survive_wave_packs` packs nearest
 # the party by walk, beaten ones getting back up for it, every `delve_survive_wave_secs`.
 # A drawn hold lasts as many waves as it takes to send `delve_survive_pack_share` of the
-# floor's packs: 15% of a 58-pack floor is 9 packs, five waves, 7:30. Played at level
-# 30 a pack took about 55 s walking included, so two a wave every 90 s leaves a little
-# breath between waves. [TUNABLE]
-delve_survive_wave_secs = 90
+# floor's packs: 15% of a 58-pack floor is 9 packs, five waves, 5:00. While it lasts the
+# floor's packs run at `delve_survive_chase_speed` (a hero walks 6 cells a second) and see
+# `delve_survive_sight_mult` times as far, and a wave joins a fight that is already going
+# (`delve_waves_pile_in`), so a party that lets them gather is surrounded (DG-163). Played by
+# a geared party at the floor's own level, a hold on floors 5 and 7 is won a little over half
+# the time; before, nine times in ten. [TUNABLE]
+delve_survive_wave_secs = 60
 delve_survive_wave_packs = 2
 delve_survive_pack_share = 0.15
+delve_survive_chase_speed = 4.5
+delve_survive_sight_mult = 2.0
 # DG-33 — a drawn delve stands this many shop floors between its floors, one in each equal
 # stretch of the run at a gap its seed picks. One more, authored, stands under the last
 # floor. They hold its ways home (DG-138). A shop floor is safe: nothing on it fights. Its
@@ -1986,11 +1991,12 @@ delve_flee_speed = 3.0
 # one on every side (DG-119), each only once no more than `delve_pile_in_max_foes` creatures
 # would be standing (one more for each player past the first). It hits for
 # `delve_pile_in_attack_percent` of its attack. The point is that pulling one pack at a time is
-# the way to play. A survive floor's waves do the same or wait their turn. [TUNABLE]
+# the way to play. A survive floor's waves do the same while
+# `delve_waves_pile_in`, and wait their turn without it. [TUNABLE]
 delve_pile_in_packs = 3
 delve_pile_in_max_foes = 12
 delve_pile_in_attack_percent = 100
-delve_waves_pile_in = false
+delve_waves_pile_in = true
 # A floor is big, and a snapshot that carried all of it was 80-160 KB, ten times a second,
 # to every player. A player is sent what lies this many cells either way of any party
 # member (the screen shows about half of it), and the client remembers the walls it has

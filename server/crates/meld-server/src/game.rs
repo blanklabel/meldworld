@@ -4979,9 +4979,10 @@ impl WorldActor {
             chase_leash: w.delve_pack_chase_leash_tiles,
             sight: w.delve_pack_sight_tiles,
             rest_ticks: w.delve_pack_rest_ticks,
-            hold: w.delve_pack_touch_tiles * 0.9,
+            keeps_off: w.delve_pack_touch_tiles * 0.9,
             seated_sight: self.balance.banquet.seated_sight,
             waves_pile_in: w.delve_waves_pile_in,
+            hold: meld_dungeon_run::HoldOut { speed: w.delve_survive_chase_speed, sight_mult: w.delve_survive_sight_mult },
             flight: meld_dungeon_run::Flight {
                 shaking_secs: w.delve_shaking_secs,
                 tick_ms: self.balance.battle.tick_ms.max(1),
@@ -5081,7 +5082,7 @@ impl WorldActor {
             }
             for (pid, battle_id, floor, pos) in &engaged {
                 let after_them = |id: &str, b: &meld_dungeon_run::PackBody| {
-                    b.hunting && !taken.contains(id) && (cfg.waves_pile_in || !b.summoned)
+                    b.hunting && !taken.contains(id) && ((cfg.waves_pile_in && d.is_under_siege(b.floor)) || !b.summoned)
                 };
                 if let Some((id, _)) = d.pack_touching(*floor, *pos, touch, |id, b| after_them(id, b)) {
                     let id = id.clone();

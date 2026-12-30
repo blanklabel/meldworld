@@ -1805,6 +1805,9 @@ pub struct WorldGen {
     pub delve_survive_wave_secs: u32,
     pub delve_survive_wave_packs: u32,
     pub delve_survive_pack_share: f64,
+    /// DG-163: how fast its packs run at whoever is holding out, and how much further they see.
+    pub delve_survive_chase_speed: f64,
+    pub delve_survive_sight_mult: f64,
     /// DG-33: how many shop floors a drawn delve stands between its floors, what they
     /// sell, and how much dearer each depth makes it.
     pub delve_shop_floors: u32,
