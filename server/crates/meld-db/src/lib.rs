@@ -3576,6 +3576,45 @@ impl Db {
         }
     }
 
+    /// Take `qty` of `item_kind` out of the Vault for a run already under way. `false`, and
+    /// nothing changes, when there is not that much of it.
+    pub async fn take_from_vault(&self, player_id: Uuid, item_kind: &str, qty: i32) -> Result<bool, DbError> {
+        match &self.backend {
+            Backend::Pg(pool) => {
+                let mut tx = pool.begin().await?;
+                let res = sqlx::query(
+                    "UPDATE vault_items SET quantity = quantity - $3
+                     WHERE player_id = $1 AND item_kind = $2 AND quantity >= $3",
+                )
+                .bind(player_id)
+                .bind(item_kind)
+                .bind(qty)
+                .execute(&mut *tx)
+                .await?;
+                if res.rows_affected() == 0 {
+                    tx.rollback().await?;
+                    return Ok(false);
+                }
+                sqlx::query("DELETE FROM vault_items WHERE player_id = $1 AND quantity <= 0")
+                    .bind(player_id)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                Ok(true)
+            }
+            Backend::Mem(m) => {
+                let mut m = m.lock().unwrap();
+                let key = (player_id, item_kind.to_string());
+                let Some(have) = m.vault_items.get_mut(&key).filter(|have| **have >= qty) else { return Ok(false) };
+                *have -= qty;
+                if *have == 0 {
+                    m.vault_items.remove(&key);
+                }
+                Ok(true)
+            }
+        }
+    }
+
     /// Read a player's pending-backpack queue (materials withdrawn from the
     /// Vault, staged for their next dive).
     pub async fn get_pending_backpack(&self, player_id: Uuid) -> Result<Vec<(String, i32)>, DbError> {

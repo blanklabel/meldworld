@@ -1538,10 +1538,12 @@ fn equipment_ledger(
             crate::icons::spawn_icon(b, wa, &kind, 30.0);
             b.spawn((
                 Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() },
-                glass::text(name, 14.0, if broken { glass::DIM } else { rarity_color(&g.name) }),
+                glass::text(name, 14.0, if broken || g.away { glass::DIM } else { rarity_color(&g.name) }),
             ));
             if this_dive {
                 b.spawn(glass::text("this dive", 14.0, glass::WARN));
+            } else if g.away {
+                b.spawn(glass::text("in the Vault", 14.0, glass::DIM));
             }
             let on = |slot: usize, h: &meld_client::net::HeroLine| {
                 let worn = crate::overlays::wearing(&g.slot, slot, Some(&h.class_key), vault, run_loot);

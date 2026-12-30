@@ -528,6 +528,10 @@ pool split among whoever stands, so a bar for N heroes costs N times the fights.
 the Sunken Garden's floor 6 gives no slot; it opens The Underfold (`delve_underfold`), and a party
 gets there with four.
 
+**IN A DELVE, STORED GEAR STAYS IN THE VAULT** (`DG-152`, `meld_api::Carried`). A party has what it came
+down wearing; the Vault clerk on a shop floor puts things in and takes them out for a fee by their worth.
+Any new way to equip Vault gear must ask `Carried::left_behind`, or it is a way round the fee.
+
 **A slot can bring somebody with it, in the middle of the dive** (`unlocks::JOINERS`,
 `game/joiners.rs`, `joining.rs`). In the garden each of the three is met in the middle of something
 instead (`DG-126`, a floor's `meet`): a Resonant runs into floor 3's boss fight, a Hunter is already
@@ -1497,8 +1501,9 @@ child that has to lie on the ground under it goes at `flat_under`.
 server's clock sets the sky.
 
 **Town has ONE menu, and it is a line for each thing.** The list of districts, what you have
-banked, and the few things that need no walk (Delve, Gear, Co-op, Exit) are one slim panel in the
-corner. Click a district or press its number to go there; the one you are in reads as selected.
+banked, and the few things that need no walk (Delve, Co-op, Exit) are one slim panel in the
+corner. The player's own menu (gear, party, look) is a button in the bottom right, as in a dive, and
+stays there at a counter too (`city::CornerMenu`). Click a district or press its number to go there; the one you are in reads as selected.
 Walking works the same way: travel lands you inside the district's radius, so `[E]` behaves
 identically. `TRAVEL_KEYS` is held against `CITY_DISTRICTS` by a test, because the list advertises
 its keys and a district past the end of them would silently have none.

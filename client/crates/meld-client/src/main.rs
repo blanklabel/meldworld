@@ -571,7 +571,7 @@ fn main() {
         .init_resource::<CraftData>()
         .init_resource::<ShopSelling>()
         .init_resource::<CounterPick>()
-        .init_resource::<delve_shop::Spin>()
+        .init_resource::<delve_shop::CounterState>()
         .init_resource::<overworld::HurtWash>()
         .init_resource::<ExploredMap>()
         .init_resource::<StationUi>()
@@ -731,7 +731,7 @@ fn main() {
                 city_input,
                 // The anvil's heat is struck in town as well as in the field.
                 (heat_input, update_heat_bar),
-                (city_action_buttons, city::open_town_gear, menu::keep_town_party.after(city::seed_party_from_account)),
+                (city_action_buttons, city::open_town_gear, city::show_corner_menu, menu::keep_town_party.after(city::seed_party_from_account)),
                 render_city,
                 (town::live, town::dress_the_garden, town::thin_the_crystal, trees::live),
                 hd2d::animate_chars,
@@ -2523,6 +2523,9 @@ pub(crate) fn gear_block_reason(item: &GearLine, hero_class: Option<&str>) -> Op
     // can actually act on, because repair is a thing they can go and buy.
     if item.max_durability <= 0 {
         return Some("broken - repair it".into());
+    }
+    if item.away {
+        return Some("in the Vault - ask the clerk".into());
     }
     let class = eq::class_from_key(hero_class?)?;
     let verdict = eq::check_equip(

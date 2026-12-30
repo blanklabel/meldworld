@@ -200,6 +200,8 @@ Trade with one of the people on a delve's shop floor (DG-33, DG-142, CANON D27).
 - The row says why it cannot be had (`blocked`) → `invalid_state`, in those words.
 - The price times `quantity` is more than the chits carried → `invalid_state` ("Not enough chits."), and the same for trophies; nothing is spent.
 
+**The Vault clerk** (DG-152) uses rows named `put:<item kind or gear id>` and `take:<item kind or gear id>`, `count` being how many there are; `quantity` may be up to that, and `price` is the fee for one.
+
 **Results in** — a purchase sends `run.backpack_update` (the items `added` with cause `shop`, and a negative `chits_delta`), then `run.shop_stock`. A rest, or one hero raised, sends `run.party` between the two. A bounty is free to take and pays when the floor under the shop is finished, on `run.floor_beaten` (`bounty`: the chits, 0 if it was not done, absent if none was taken).
 
 **Example**

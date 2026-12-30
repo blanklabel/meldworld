@@ -526,6 +526,8 @@ pub(crate) fn touch_action_buttons(
     q: Query<&TouchActionButton, Added<Pressed>>,
     mut overlay: ResMut<Overlay>,
     mut tab: ResMut<OverlayTab>,
+    mut inv: ResMut<InventoryData>,
+    net: NonSend<NetRes>,
 ) {
     for btn in &q {
         match btn.0 {
@@ -537,6 +539,8 @@ pub(crate) fn touch_action_buttons(
                 } else {
                     overlay.kind = Some(OverlayKind::Inventory);
                     *tab = OverlayTab::Status;
+                    inv.loaded = false;
+                    net.0.fetch_inventory();
                 }
             }
         }
