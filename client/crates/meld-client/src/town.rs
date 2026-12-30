@@ -749,8 +749,15 @@ impl Town {
     /// The way in, the light it throws and the ground it takes up. The crystal is [`crystal`]'s.
     fn crystal_tower(&mut self) {
         let v = Vec3::new;
-        self.picture(v(-0.85, 0.0, 0.05), RIGHT * 1.4, UP * 2.8, CrystalDoor);
-        self.glow(v(-0.15, 2.2, 1.8), TEAL, 1.2, 9.0);
+        let foot = tower_doorstep();
+        self.picture(v(DOOR_LEFT, foot, 0.05), RIGHT * DOOR_WIDE, UP * 2.8, CrystalDoor);
+        self.glow(v(DOOR_LEFT + DOOR_WIDE * 0.5, foot + 2.2, 1.8), TEAL, 1.2, 9.0);
+        // The street falls away to the beach here, so the steps come out of it one after another.
+        let (x0, x1) = (DOOR_LEFT - 0.15, DOOR_LEFT + DOOR_WIDE + 0.15);
+        for (i, deep) in [0.6, 0.9, 1.2].into_iter().enumerate() {
+            self.slab(v(x0, -SKIRT, 0.0), v(x1, foot - i as f32 * 0.3, deep), Stone, Coping, 0.95);
+        }
+        self.block(v(x0, 0.0, 0.0), v(x1, 0.0, 1.2));
         self.glow(v(HEART.x, 9.0, 2.5), TEAL, 2.4, 22.0);
         let half = HEART_R * 0.5;
         self.block(v(HEART.x - half, 0.0, HEART.z * 2.0), v(HEART.x + half, 0.0, 0.1));
@@ -1061,6 +1068,15 @@ impl Town {
 
 /// Where the front of the Crystal Tower is.
 const TOWER: Vec2 = Vec2::new(21.2, 11.5);
+/// Its door, from there.
+const DOOR_LEFT: f32 = -0.85;
+const DOOR_WIDE: f32 = 1.4;
+
+/// How high the door stands: just over the street at its upper side.
+fn tower_doorstep() -> f32 {
+    city_ground_height(TOWER.x + DOOR_LEFT - 0.15, TOWER.y) + 0.08
+}
+
 /// The middle of the great crystal from there, and how far out its corners are.
 const HEART: Vec3 = Vec3::new(0.95, 0.0, -3.3);
 const HEART_R: f32 = 3.81;
@@ -1602,5 +1618,15 @@ mod tests {
         assert!(t.idx.len() / 3 < 60_000, "{} triangles", t.idx.len() / 3);
         assert!(t.glows.len() <= 24, "{} lights", t.glows.len());
         assert!(t.pos.iter().flatten().chain(t.nor.iter().flatten()).all(|v| v.is_finite()));
+    }
+
+    /// The street slopes to the beach there, and a door set at the town's own height hung in the air.
+    #[test]
+    fn the_tower_door_meets_the_street() {
+        let foot = tower_doorstep();
+        let street = city_ground_height(TOWER.x + DOOR_LEFT, TOWER.y);
+        assert!((0.0..0.35).contains(&(foot - street)), "the door is at {foot} over a street at {street}");
+        let far = city_ground_height(TOWER.x + DOOR_LEFT + DOOR_WIDE + 0.15, TOWER.y);
+        assert!(far > -SKIRT, "its step ends in the air over {far}");
     }
 }
