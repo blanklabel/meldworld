@@ -36,21 +36,57 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The SERVER workspace, split three ways: clippy over every target (which also compiles the
-  # `qa/` tests) with every crate's tests but `meld-world`'s, then `meld-world`'s unit tests,
-  # then its integration tests. This is the half that GROWS — most `meld-world` tests sweep
-  # every biome and every seed, so widening the world widens them. It needs no Bevy build deps
-  # and no client cache.
-  #
-  # As one job it reached 79 minutes and was once cut off mid-test by its own timeout. A test
-  # that needs a streamed world should share one (see `deep_world` in
-  # `the_world_has_continents.rs`) rather than push this limit up.
+  # Whether this change is to how worlds are generated. `meld-world/src/lib.rs` is not on the
+  # list, because loot and the forge live there too: label the pull request `world` when it is
+  # generation in there that changed.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      world: ${{ steps.look.outputs.world }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: look
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          ASKED: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'world') }}
+        run: |
+          world="$ASKED"
+          touched='^server/crates/meld-world/(tests/|src/(maze|shift|profile)\.rs)|^shared/meld-proto/src/(coast|terrain|regions)\.rs'
+          if [ "$world" != true ] && git diff --name-only "$BASE...HEAD" | grep -qE "$touched"; then world=true; fi
+          echo "world=$world" >> "$GITHUB_OUTPUT"
+
+  # The SERVER workspace: clippy over every target (which also compiles the `qa/` tests), and
+  # every test but the ones that generate worlds. It needs no Bevy build deps and no client
+  # cache.
   server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          key: check-server-rest
+
+      - run: make check-server
+
+  # Generating worlds, in two halves. A test that needs a streamed world should share one (see
+  # `deep_world` in `the_world_has_continents.rs`).
+  world:
+    needs: changes
+    if: needs.changes.outputs.world == 'true'
     strategy:
       # One part failing says nothing about the others, and their results are worth having.
       fail-fast: false
       matrix:
-        target: [check-server-rest, check-world-unit, check-world-integration]
+        target: [check-world-unit, check-world-integration]
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:

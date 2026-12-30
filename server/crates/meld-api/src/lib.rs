@@ -25,7 +25,7 @@ use meld_proto::materials as mat;
 use uuid::Uuid;
 
 pub use guilds::ladder as guild_ladder;
-pub use tokens::{Dirty, Sessions, Tickets, WorldBoard};
+pub use tokens::{Carried, Dirty, Sessions, Tickets, WorldBoard};
 
 /// Shared HTTP state. Cheap to clone (pool handle + Arc stores).
 #[derive(Clone)]
@@ -49,6 +49,7 @@ pub struct ApiState {
     /// Where a Vault equip leaves word that a player's gear moved, so a dive already in
     /// progress picks it up on the next tick instead of on the next dive.
     pub gear_dirty: Dirty,
+    pub carried: Carried,
     /// The same, for everybody a change to a guild touched (SOC-2).
     pub guild_dirty: Dirty,
 }
@@ -1358,7 +1359,7 @@ async fn apply_loadout(
         st.db.set_equipped(player_id, gear_id, None).await.map_err(ApiReject::internal)?;
     }
     for (slot, gear_id) in worn {
-        if (slot as usize) >= classes.len() {
+        if (slot as usize) >= classes.len() || st.carried.left_behind(&player_id, &gear_id) {
             skipped += 1;
             continue;
         }
@@ -2384,6 +2385,7 @@ fn gear_view(st: &ApiState, g: meld_db::GearRow) -> GearView {
         base_max_durability: g.base_max_durability,
         max_durability: g.max_durability,
         equipped_hero_slot: g.equipped_hero_slot,
+        away: false,
         family: g.family,
         armor_weight: g.armor_weight,
         affixes: meld_proto::affixes::from_json(&g.affixes),
@@ -2405,7 +2407,13 @@ async fn vault_gear(State(st): State<ApiState>, headers: HeaderMap) -> Result<Re
     match st.db.get_gear(player_id).await {
         Ok(rows) => {
             let level = skill_level(&st, player_id, "mercantile").await?;
-            let data = rows.into_iter().map(|g| selling::quoted(&st, g, level)).collect();
+            let data = rows
+                .into_iter()
+                .map(|g| {
+                    let away = g.equipped_hero_slot.is_none() && st.carried.left_behind(&player_id, &g.gear_id);
+                    GearView { away, ..selling::quoted(&st, g, level) }
+                })
+                .collect();
             Ok((StatusCode::OK, Json(GearListResponse { data })).into_response())
         }
         Err(e) => Err(ApiReject::internal(e)),
@@ -2438,7 +2446,7 @@ async fn equip_best(
     if !(0..st.party_size_per_player).contains(&slot) {
         return Err(ApiReject::validation("No such hero slot."));
     }
-    let (class_key, changed) = dress_best(&st.db, &st.balance, player_id, slot).await?;
+    let (class_key, changed) = dress_best(&st.db, &st.balance, player_id, slot, st.carried.of(&player_id)).await?;
     if !changed.is_empty() {
         st.gear_dirty.mark(&player_id);
     }
@@ -2452,12 +2460,13 @@ async fn equip_best(
 }
 
 /// Put the best spare gear in `player_id`'s Vault on hero `slot`: what class the hero is,
-/// and each piece that changed.
+/// and each piece that changed. `within` keeps it to the gear a player in a delve has with them.
 pub async fn dress_best(
     db: &meld_db::Db,
     balance: &meld_balance::Balance,
     player_id: Uuid,
     slot: i32,
+    within: Option<std::sync::Arc<std::collections::HashSet<Uuid>>>,
 ) -> Result<(String, Vec<serde_json::Value>), ApiReject> {
     let classes = db.get_hero_classes(player_id).await.map_err(ApiReject::internal)?;
     let class_key = classes
@@ -2478,7 +2487,7 @@ pub async fn dress_best(
     let spare: Vec<&meld_db::GearRow> = gear
         .iter()
         .filter(|g| g.equipped_hero_slot.is_none() || g.equipped_hero_slot == Some(slot))
-        .filter(|g| g.max_durability > 0)
+        .filter(|g| g.max_durability > 0 && within.as_ref().is_none_or(|with| with.contains(&g.gear_id)))
         .filter(|g| {
             meld_proto::equipment::can_wear(class, &g.slot, &g.class_key, &g.family, &g.armor_weight)
         })
@@ -2565,6 +2574,13 @@ async fn set_equipped(
     let player_id = authenticate(&st, &headers)?;
     let gid = Uuid::parse_str(&gear_id)
         .map_err(|_| ApiReject::new(StatusCode::NOT_FOUND, "not_found", "Unknown gear."))?;
+    if target.is_some() && st.carried.left_behind(&player_id, &gid) {
+        return Err(ApiReject::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "That is in the Vault. The clerk on a shop floor can bring it down.",
+        ));
+    }
     match st.db.set_equipped(player_id, gid, target).await {
         Ok(EquipResult::Ok) => {
             // The dive already under way reads its bonuses from the loop's own copy, and
@@ -2820,7 +2836,7 @@ mod saved_kit_tests {
         let (db, id) = hero(&[sword.clone(), shield.clone(), spear.clone()]).await;
         put_on(&db, id, vec![(0, sword.gear_id), (0, shield.gear_id)]).await;
         let balance = meld_balance::Balance::load_default().unwrap();
-        assert!(dress_best(&db, &balance, id, 0).await.is_ok());
+        assert!(dress_best(&db, &balance, id, 0, None).await.is_ok());
         let wearing = worn(&db, id).await;
         assert!(wearing.contains(&spear.gear_id) && !wearing.contains(&shield.gear_id));
     }

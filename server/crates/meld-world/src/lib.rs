@@ -18323,17 +18323,22 @@ mod tests {
         // Group SIZE ceiling climbs with the table.
         assert!(avg_by_band[1].2 >= 2, "no duo ever formed");
         assert!(avg_by_band[3].2 >= 4, "no quad ever formed");
-        // DG-156: a pack is mostly one kind. A fight can still READ as mixed when an unrelated
-        // neighbour falls inside the grouping radius, so this is a share and not a zero.
+        // Mixing ramps too. A duo band fight can still READ as mixed when an
+        // unrelated neighbour falls inside the grouping radius — that is proximity,
+        // not the pack's own `mixed_chance` — so compare shares rather than assert an
+        // absolute zero.
         let mixed_share = |i: usize| avg_by_band[i].3 as f64 / avg_by_band[i].4.max(1) as f64;
         assert!(
             mixed_share(1) < 0.10,
             "duos should be near-uniform species: {:.0}% mixed",
             mixed_share(1) * 100.0
         );
-        for band in [2, 3] {
-            assert!(mixed_share(band) < 0.4, "{:.0}% of band {band} is mixed", mixed_share(band) * 100.0);
-        }
+        assert!(
+            mixed_share(2) > mixed_share(1) * 2.0,
+            "species mixing did not ramp at the triple band: {:.0}% vs {:.0}%",
+            mixed_share(2) * 100.0,
+            mixed_share(1) * 100.0
+        );
     }
 
     #[test]

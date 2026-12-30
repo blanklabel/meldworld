@@ -15,11 +15,20 @@ pub enum Keeper {
     Bounties,
     /// A red piece drawn blind, for the eyes of elites and nothing else. Not always there.
     Trader,
+    /// Opens the party's own Vault, for a fee each way (DG-152).
+    Vault,
 }
 
 impl Keeper {
-    pub const ALL: [Keeper; 6] =
-        [Keeper::Innkeeper, Keeper::Apothecary, Keeper::Shopkeeper, Keeper::Smith, Keeper::Bounties, Keeper::Trader];
+    pub const ALL: [Keeper; 7] = [
+        Keeper::Innkeeper,
+        Keeper::Apothecary,
+        Keeper::Shopkeeper,
+        Keeper::Smith,
+        Keeper::Bounties,
+        Keeper::Trader,
+        Keeper::Vault,
+    ];
 
     pub fn wire(self) -> &'static str {
         match self {
@@ -29,6 +38,7 @@ impl Keeper {
             Keeper::Smith => "smith",
             Keeper::Bounties => "bounties",
             Keeper::Trader => "trader",
+            Keeper::Vault => "vault",
         }
     }
 
@@ -44,6 +54,7 @@ impl Keeper {
             Keeper::Smith => "The Smith",
             Keeper::Bounties => "The Bounty Keeper",
             Keeper::Trader => "The Red Trader",
+            Keeper::Vault => "The Vault Clerk",
         }
     }
 }

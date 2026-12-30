@@ -2066,7 +2066,7 @@ impl Account {
         self.db.ensure_starter_gear(self.uid, self.keys.len() as i32).await.expect("starter gear");
         let dress = || async {
             for slot in 0..self.keys.len() as i32 {
-                meld_api::dress_best(&self.db, balance, self.uid, slot).await.unwrap_or_else(|_| panic!("dress {slot}"));
+                meld_api::dress_best(&self.db, balance, self.uid, slot, None).await.unwrap_or_else(|_| panic!("dress {slot}"));
             }
         };
         dress().await;

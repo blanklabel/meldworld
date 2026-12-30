@@ -523,6 +523,10 @@ gets there with four.
 **The two crafters are earned by gathering, and a delve is enough** (`DG-166`): any ore earns the
 Smithwright, emptying one node earns the Keeper. Both need the third slot first.
 
+**IN A DELVE, STORED GEAR STAYS IN THE VAULT** (`DG-152`, `meld_api::Carried`). A party has what it came
+down wearing; the Vault clerk on a shop floor puts things in and takes them out for a fee by their worth.
+Any new way to equip Vault gear must ask `Carried::left_behind`, or it is a way round the fee.
+
 **A slot can bring somebody with it, in the middle of the dive** (`unlocks::JOINERS`,
 `game/joiners.rs`, `joining.rs`). In the garden each of the three is met in the middle of something
 instead (`DG-126`, a floor's `meet`): a Resonant runs into floor 3's boss fight, a Hunter is already
@@ -1685,12 +1689,13 @@ genuinely independent: separate cargo workspaces sharing only `meld-proto` by pa
 neither reads the other's output. **Put a new check in the half it belongs to**; `make check`
 locally still runs both, in the same order, which is the property worth protecting.
 
-**And `server` is itself three jobs**: `check-server-rest`, `check-world-unit` and
-`check-world-integration`, which `check-server` composes. `meld-world` generating worlds was
-nearly all of a 79-minute run, and `cargo test` runs one test file at a time. A test that needs
-a streamed world should build it once and hand out copies (`deep_world` in
-`server/crates/meld-world/tests/the_world_has_continents.rs`): that file went from 34 minutes
-in CI to about 6 here, with every assertion kept.
+**World tests run only for a change to the world** (owner's rule). Generating worlds was nearly all
+of the wait, and the first release is the dungeons, so `make check` leaves it to `make check-world`.
+CI runs those when `meld-world`'s generation files or tests change, or when the pull request has the
+label `world`: add it when the generation in `meld-world/src/lib.rs` or its numbers in
+`balance.toml` change. A test in `meld-world` that a delve depends on belongs in `DELVE_USES` in the
+`Makefile`, and one that needs a streamed world should share it (`deep_world` in
+`server/crates/meld-world/tests/the_world_has_continents.rs`).
 
 **It covers BOTH workspaces, and that is the point.** The Bevy client is a separate cargo
 workspace sharing only `meld-proto` by path, so `cargo test --workspace` at the repo root
