@@ -718,6 +718,9 @@ pub(crate) fn descending_ui(mut commands: Commands, session: Res<crate::Session>
         ))
         .with_children(|p| {
             p.spawn(glass::text(bound_for(session.delve), 44.0, glass::TITLE));
+            if meld_proto::delve_conditions::takes_them(session.delve) && session.conditions > 0 {
+                p.spawn(Node { column_gap: Val::Px(12.0), ..default() }).with_children(|r| crate::conditions::pictures(r, session.conditions, 48.0));
+            }
             // The pass the server is on, and one clause on what that pass does. Not invented
             // steps: `meld_world::GenStage` reports the real ones, in the order they run.
             p.spawn((
@@ -967,6 +970,7 @@ pub(crate) fn lobby_input(
                     seed: lobby.seed_input.parse::<u64>().ok(),
                     dungeon_mode: true,
                     delve: Some(meld_proto::delves::steer(&unlocks.owned).to_string()),
+                    conditions: session.conditions,
                 });
             } else {
                 net.0.send(ClientCmd::LobbyJoin {
@@ -1158,6 +1162,7 @@ pub(crate) fn render_lobby(
     worlds: Res<WorldListData>,
     session: Res<Session>,
     unlocks: Res<crate::UnlocksRes>,
+    slider: Res<crate::conditions::Slider>,
     body: Query<(Entity, Option<&Children>), With<LobbyBody>>,
     mut btns: Query<(&LobbyButton, &mut Node, &Children)>,
     mut inks: Query<(&mut Text, &mut TextColor)>,
@@ -1189,7 +1194,7 @@ pub(crate) fn render_lobby(
         }
     }
     let Ok((body, drawn)) = body.single() else { return };
-    if drawn.is_some() && !lobby.is_changed() && !worlds.is_changed() && !unlocks.is_changed() {
+    if drawn.is_some() && !lobby.is_changed() && !worlds.is_changed() && !unlocks.is_changed() && !slider.is_changed() {
         return;
     }
     commands.entity(body).despawn_children().with_children(|p| {
@@ -1210,6 +1215,9 @@ pub(crate) fn render_lobby(
             // still has to see which one they are agreeing to.
             if let Some(seed) = lobby.seed {
                 p.spawn(glass::text(format!("World {seed}"), 14.0, glass::DIM));
+            }
+            if let Some(shown) = crate::conditions::in_lobby(&lobby, &session.player_id, &unlocks.owned) {
+                crate::conditions::draw(p, &shown, &slider);
             }
             for m in &lobby.members {
                 let me = m.id == session.player_id;
@@ -1379,6 +1387,7 @@ pub(crate) fn lobby_buttons(
                     seed: lobby.seed_input.parse::<u64>().ok(),
                     dungeon_mode: true,
                     delve: Some(meld_proto::delves::steer(&unlocks.owned).to_string()),
+                    conditions: session.conditions,
                 });
             }
             LobbyAct::Ready => {

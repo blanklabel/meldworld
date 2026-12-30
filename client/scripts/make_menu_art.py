@@ -207,6 +207,36 @@ def staff(p):
     p.ball(16, 7, 2.8, 2.8, (112, 222, 170))
 
 
+def cond_journey(p):
+    p.line(4, 21, 10, 17, 2, HIDE)
+    p.line(12, 15, 16, 12, 1.8, HIDE)
+    p.line(18, 9, 19, 5, 1.6, HIDE)
+    p.poly([(16, 2), (23, 4), (16, 7)], (196, 72, 60))
+    p.line(16, 2, 16, 11, 1.4, HAFT)
+    p.poly([(2, 17), (3, 10), (9, 10), (10, 17)], (72, 104, 162))
+    p.ball(6, 6.5, 3.4, 3.6, (226, 174, 132), False)
+
+
+def cond_carry(p):
+    bag(p)
+    p.line(4, 4, 20, 21, 2.8, (206, 52, 48))
+    p.line(20, 4, 4, 21, 2.8, (206, 52, 48))
+
+
+def cond_not_naive(p):
+    p.poly([(2, 3), (7, 5), (12, 4), (17, 5), (22, 3), (21, 13), (16, 21), (8, 21), (3, 13)], (84, 62, 108))
+    p.poly([(5, 9), (11, 12), (6, 14)], (252, 214, 84))
+    p.poly([(19, 9), (13, 12), (18, 14)], (252, 214, 84))
+    for x in (9, 12, 15):
+        p.poly([(x - 1.4, 16), (x + 1.4, 16), (x, 20)], BONE)
+
+
+def cond_only_reds(p):
+    p.poly([(12, 2), (21, 9), (12, 22), (3, 9)], (206, 40, 46))
+    p.poly([(12, 5), (17, 9), (12, 17), (7, 9)], (246, 104, 92))
+    p.line(9, 8, 12, 6, 1.4, (255, 226, 214))
+
+
 def globe(p):
     p.poly([(7, 21), (17, 21), (15, 17), (9, 17)], GOLD)
     p.ball(12, 11, 7.5, 7.5, (128, 92, 210))
@@ -550,6 +580,8 @@ def palette(p):
 
 def lock(p):
     p.loop(12, 9, 5.5, 2, STEEL, 180, 361)
+    p.line(6.5, 8, 6.5, 12, 2, STEEL)
+    p.line(17.5, 8, 17.5, 12, 2, STEEL)
     p.poly([(5, 10), (19, 10), (19, 21), (5, 21)], GOLD)
     p.poly([(11, 13), (13, 13), (13, 18), (11, 18)], (40, 28, 30))
 
@@ -1140,6 +1172,7 @@ ITEMS = {
     "chest_normal": lidded(HAFT, STEEL), "chest_blue": lidded((62, 112, 196), GOLD), "chest_red": lidded((190, 48, 52), GOLD),
     "bellows": bellows, "trough": trough, "crack": crack,
     "arrow_up": arrow(0), "arrow_right": arrow(1), "arrow_down": arrow(2), "arrow_left": arrow(3),
+    "cond_journey": cond_journey, "cond_carry": cond_carry, "cond_not_naive": cond_not_naive, "cond_only_reds": cond_only_reds,
     **AILS,
     **{f"{style}_{verb}": draw for style, look in LOOKS.items() for verb, draw in look["icons"].items()},
 }

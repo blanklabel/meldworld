@@ -20,6 +20,10 @@ pub trait Message: Serialize + DeserializeOwned {
 
 // ---------------------------------------------------------------- session ---
 
+fn is_zero_u8(n: &u8) -> bool {
+    *n == 0
+}
+
 pub mod session {
     use super::*;
 
@@ -995,6 +999,10 @@ pub mod run {
         /// or naming no delve, the server sends the party down the gentlest one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub delve: Option<String>,
+        /// How many of [`crate::delve_conditions`] to run it with. Refused past what the
+        /// account has open, and nothing in a delve that takes none.
+        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        pub conditions: u8,
         /// Play the first delve again as a new account does (DG-181): the lead goes in alone and
         /// the others are met on the way. Only for an account that has finished it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1057,6 +1065,9 @@ pub mod run {
     /// S2C — authoritative run/instance state at entry.
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct Started {
+        /// How many of [`crate::delve_conditions`] this run has on.
+        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        pub conditions: u8,
         /// **THE REGION DECOMPOSITION** ([`crate::regions`]) — how this world is partitioned
         /// into cells, and the gate that decides which biome each may wear.
         ///
@@ -2784,6 +2795,9 @@ pub mod lobby {
         /// Which delve the group goes down (DG-21). Absent, the gentlest.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub delve: Option<String>,
+        /// How many of [`crate::delve_conditions`] to start the group on.
+        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        pub conditions: u8,
     }
     impl Message for Create {
         const TYPE: &'static str = "lobby.create";
@@ -2847,6 +2861,16 @@ pub mod lobby {
     }
     impl Message for Lead {
         const TYPE: &'static str = "lobby.lead";
+    }
+
+    /// C2S — host only: how many of [`crate::delve_conditions`] the group's runs have on. It
+    /// is held to what everybody playing has open, and changing it takes back every "ready".
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Conditions {
+        pub conditions: u8,
+    }
+    impl Message for Conditions {
+        const TYPE: &'static str = "lobby.conditions";
     }
 
     /// C2S — choose between playing and only watching (`AX-8`). A watcher brings no
@@ -2920,6 +2944,12 @@ pub mod lobby {
         /// Names of players who have been asked and have not answered.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub invited: Vec<String>,
+        /// How many of [`crate::delve_conditions`] the next run will have on.
+        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        pub conditions: u8,
+        /// The most it could have: what everybody playing has open.
+        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        pub conditions_open: u8,
     }
     impl Message for State {
         const TYPE: &'static str = "lobby.state";

@@ -20,6 +20,8 @@ Starts a run for the sender, and only the sender: the server creates the `MazeIn
 
 **`delve`** (string, optional; DG-21) — which delve a dungeon-mode dive goes down, by its content name (`sunken_garden`, `underfold`; `meld_proto::delves`). Absent, or naming something that is not a delve, the party goes down the gentlest. While anyone in the party has not finished the first delve (`meld_proto::delves::first_delve_done`), the server sends the party down it whatever this names. `lobby.create` carries the same field for a co-op group, and `lobby.state` echoes it.
 
+**`conditions`** (integer, optional, default `0`; DC-1, CANON D30) — how many delve conditions the Underfold has on. Refused with `forbidden` past what everybody in the party has open. Ignored for any other delve. `run.started` carries the number the run has.
+
 **`replay`** (boolean, optional, default `false`; DG-181) — play the first delve again as a new account does. Read only with `dungeon_mode`, `delve: "sunken_garden"` and that delve finished; otherwise ignored. A lone Explorer in the starting kit goes in whatever `party` says, the other places are filled by whoever is met there, and the account's own party, names, rows and gear are left as they were. `GET /v1/vault/gear` answers with the starting kit for as long as it lasts.
 
 **Server validation**

@@ -899,6 +899,7 @@ pub(crate) fn mock_overlay_setup(
                     meld_proto::unlocks::UnlockKind::Style => "style".into(),
                     meld_proto::unlocks::UnlockKind::Companion => "companion".into(),
                     meld_proto::unlocks::UnlockKind::Delve => "delve".into(),
+                    meld_proto::unlocks::UnlockKind::DelveCondition(_) => "condition".into(),
                 },
                 class_key: match def.kind {
                     meld_proto::unlocks::UnlockKind::Class(c) => {

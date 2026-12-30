@@ -153,6 +153,7 @@ pub(crate) fn play_it_again(
         hub: session.hub.clone(),
         dungeon_mode: true,
         delve: Some(FIRST.to_string()),
+        conditions: 0,
         replay: true,
     });
     unlocks.replaying = Some(party);

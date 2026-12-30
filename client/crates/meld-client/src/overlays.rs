@@ -1201,6 +1201,10 @@ pub(crate) fn unlock_banner(
         (Some(class), _) => ("Class unlocked", crate::icons::Art::Class(class.clone())),
         (None, "party_slot") => ("Party slot unlocked", crate::icons::Art::Item("ui_party".into())),
         (None, "style") => ("A new look", crate::icons::Art::Item("ui_look".into())),
+        (None, "condition") => {
+            let icon = meld_proto::delve_conditions::CONDITIONS.iter().find(|c| c.key == u.key).map_or("ui_stairs", |c| c.icon);
+            ("A harder way down", crate::icons::Art::Item(icon.into()))
+        }
         (None, "delve") => ("A way down opens", crate::icons::Art::Item("ui_stairs".into())),
         (None, _) => ("Unlocked", crate::icons::Art::Item("ui_crown".into())),
     };
@@ -1254,6 +1258,7 @@ pub(crate) fn locked_roster_lines(owned: &[String]) -> Vec<(String, String)> {
         .iter()
         .filter(|u| !owned.iter().any(|o| o == u.key) && !u.is_secret() && u.kind != UnlockKind::Style)
         .filter(|u| u.kind != UnlockKind::Delve || !deep)
+        .filter(|u| !matches!(u.kind, UnlockKind::DelveCondition(_)))
         // `how_to_earn`, NOT `trigger_text`: an unlock behind a prerequisite the account
         // does not hold yet has to name it, or the row describes a condition you can meet
         // over and over with nothing to show for it.

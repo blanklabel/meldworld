@@ -358,7 +358,9 @@ pub(crate) fn pump_net(
                 tutorial,
                 sky: world_sky,
                 world_tick,
+                conditions,
             } => {
+                session.conditions_on = conditions;
                 dungeon_scene.leave_delve();
                 // Seed this run's terrain BEFORE the ground/entities render, so the shader
                 // + every entity Y grow the same per-run-varied hills (no "same hill by the
@@ -444,7 +446,9 @@ pub(crate) fn pump_net(
                     announce.tutorial_run.step = None;
                 }
             }
-            ServerMsg::LobbyState { code, host, members, invited, seed, dungeon_mode, delve } => {
+            ServerMsg::LobbyState { code, host, members, invited, seed, dungeon_mode, delve, conditions, conditions_open } => {
+                lobby.conditions = conditions;
+                lobby.conditions_open = conditions_open;
                 lobby.in_lobby = true;
                 lobby.refused.clear();
                 lobby.code = code;

@@ -25,6 +25,7 @@ pub mod bounties;
 pub mod common;
 pub mod consumables;
 pub mod delve;
+pub mod delve_conditions;
 pub mod delves;
 pub mod enums;
 pub mod envelope;

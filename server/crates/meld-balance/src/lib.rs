@@ -1787,6 +1787,8 @@ pub struct WorldGen {
     pub dungeon_dark_sight: f64,
     /// How long a beaten pack in a delve stays down (DG-11).
     pub delve_respawn_secs: u64,
+    /// Whether players can open and choose `meld_proto::delve_conditions` at all (DC-1).
+    pub delve_conditions_on: bool,
     /// A pack does not get up while a player is within this many cells of it.
     pub delve_respawn_clear_tiles: f64,
     /// Each time a beaten pack has got up again it pays this share of the time before (DG-48).

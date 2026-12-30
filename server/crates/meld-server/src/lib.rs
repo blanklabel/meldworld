@@ -38,6 +38,9 @@ pub async fn build(config: &Config) -> Result<Built, String> {
         .await
         .map_err(|e| format!("db connect: {e}"))?;
     db.migrate().await.map_err(|e| format!("migrate: {e}"))?;
+    if balance.worldgen.delve_conditions_on {
+        db.credit_who_beat_the_deep_delve().await.map_err(|e| format!("conditions: {e}"))?;
+    }
 
     let tickets = Tickets::new(balance.session.realtime_ticket_ttl_ms);
     let sessions = Sessions::new();

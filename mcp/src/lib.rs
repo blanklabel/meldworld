@@ -124,6 +124,7 @@ fn tool_schemas() -> Value {
                     "biome": { "type": "string", "description": "DEV: pin every section to one biome (forest, desert, ashfall, tundra, mire)." },
                     "ward": { "type": "string", "description": "DEV: dress the gear set with an elemental ward (FIRE, ICE, MIND, …) — what a prepared party brings. Armour WEIGHT only answers slash/blunt/pierce." },
                     "delve": { "type": "string", "description": "Go down this delve in dungeon mode (underfold, sunken_garden) instead of diving into the world." },
+                    "conditions": { "type": "integer", "description": "How many delve conditions the underfold has on, 0 to 4. They stack in order; 0 is the ordinary run." },
                     "unlocks": { "type": "array", "items": { "type": "string" },
                                  "description": "The account's unlocks beyond the Explorer (party_slot_2, class_hunter, …). Omit to own everything; [] is a brand-new account, which fields one Explorer and earns the rest in play." },
                     "potions": { "type": "integer", "description": "DEV: deal this many salves AND elixirs into the pouches instead of the 3/1 starting kit — a party that shopped before diving. A salve heals 40% of max HP." }
@@ -308,6 +309,7 @@ async fn call(game: &mut Option<Session>, name: &str, args: &Value) -> Result<St
         boot.ward = args["ward"].as_str().map(|w| w.to_uppercase());
         boot.dungeon = args["dungeon"].as_str().map(String::from);
         boot.delve = args["delve"].as_str().map(String::from);
+        boot.conditions = args["conditions"].as_u64().map_or(0, |n| n.min(u8::MAX.into()) as u8);
         boot.unlocks = args["unlocks"].as_array().map(|a| {
             a.iter()
                 .filter_map(|u| u.as_str().map(String::from))

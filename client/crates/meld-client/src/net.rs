@@ -40,6 +40,7 @@ pub enum ClientCmd {
         hub: Option<String>,
         dungeon_mode: bool,
         delve: Option<String>,
+        conditions: u8,
         /// Play the first delve again from the start (DG-181).
         replay: bool,
     },
@@ -126,7 +127,7 @@ pub enum ClientCmd {
     /// immediately (unlike the Vault's HTTP equip, which is next-dive-only).
     EquipLoot { gear_id: String, hero_slot: Option<i32> },
     /// Co-op lobby.
-    LobbyCreate { party: Vec<String>, seed: Option<u64>, dungeon_mode: bool, delve: Option<String> },
+    LobbyCreate { party: Vec<String>, seed: Option<u64>, dungeon_mode: bool, delve: Option<String>, conditions: u8 },
     LobbyJoin { code: String, party: Vec<String> },
     /// `party` is who is being brought, when that has changed since joining.
     LobbyReady { ready: bool, party: Option<Vec<String>> },
@@ -134,6 +135,7 @@ pub enum ClientCmd {
     LobbyDecline { code: String },
     LobbyKick { player_id: String },
     LobbyLead { player_id: String },
+    LobbyConditions { conditions: u8 },
     ChatSay { channel: wc::Channel, to: Option<String>, text: String },
     ChatBlock { username: String, blocked: bool },
     LobbyWatch { watching: bool },
@@ -855,6 +857,8 @@ pub enum ServerMsg {
         /// keeps running its own local sky.
         sky: Option<meld_proto::sky::Sky>,
         world_tick: u64,
+        /// How many delve conditions the run has on.
+        conditions: u8,
         /// **THE REGION DECOMPOSITION** ([`meld_proto::regions`]) — how this world is
         /// partitioned into cells, plus the `[biome_gate]` that decides which biome each may
         /// wear. The ground shader derives every fragment's cell from it, so a client that
@@ -1188,6 +1192,9 @@ pub enum ServerMsg {
         /// DG-12 — the group is going down a delve rather than into the world.
         dungeon_mode: bool,
         delve: Option<String>,
+        /// DC-1: how many delve conditions the next run has on, and the most it could have.
+        conditions: u8,
+        conditions_open: u8,
     },
     /// FS-5 — the world's tick, restated periodically so the client's own estimate of
     /// the clock cannot drift. Everything about the sky is derived from it locally.
@@ -2672,7 +2679,7 @@ impl Inner {
 
     fn send_cmd(&mut self, cmd: ClientCmd) {
         match cmd {
-            ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode, delve, replay } => self.send_env(
+            ClientCmd::EnterMaze { party, tutorial, hub, dungeon_mode, delve, conditions, replay } => self.send_env(
                 wr::EnterMaze::TYPE,
                 json!({
                     "party": party,
@@ -2680,6 +2687,7 @@ impl Inner {
                     "hub": hub,
                     "dungeon_mode": dungeon_mode,
                     "delve": delve,
+                    "conditions": conditions,
                     "replay": replay,
                 }),
             ),
@@ -2876,9 +2884,9 @@ impl Inner {
                 wr::EquipLoot::TYPE,
                 json!({ "gear_id": gear_id, "hero_slot": hero_slot }),
             ),
-            ClientCmd::LobbyCreate { party, seed, dungeon_mode, delve } => self.send_env(
+            ClientCmd::LobbyCreate { party, seed, dungeon_mode, delve, conditions } => self.send_env(
                 wl::Create::TYPE,
-                json!({ "party": party, "seed": seed, "dungeon_mode": dungeon_mode, "delve": delve }),
+                json!({ "party": party, "seed": seed, "dungeon_mode": dungeon_mode, "delve": delve, "conditions": conditions }),
             ),
             ClientCmd::LobbyJoin { code, party } => {
                 self.send_env(wl::Join::TYPE, json!({ "code": code, "party": party }))
@@ -2895,6 +2903,9 @@ impl Inner {
             }
             ClientCmd::LobbyLead { player_id } => {
                 self.send_env(wl::Lead::TYPE, json!({ "player_id": player_id }))
+            }
+            ClientCmd::LobbyConditions { conditions } => {
+                self.send_env(wl::Conditions::TYPE, json!({ "conditions": conditions }))
             }
             ClientCmd::ChatSay { channel, to, text } => {
                 self.send_env(wc::Say::TYPE, json!({ "channel": channel, "to": to, "text": text }))
@@ -3359,6 +3370,7 @@ impl Inner {
                     rivers,
                     regions,
                     tutorial,
+                    conditions: raw.payload["conditions"].as_u64().unwrap_or(0) as u8,
                 });
                 self.emit_backpack();
                 if let Some(pts) = raw.payload["path"].as_array() {
@@ -3849,6 +3861,8 @@ impl Inner {
                     seed: raw.payload["seed"].as_u64(),
                     dungeon_mode: raw.payload["dungeon_mode"].as_bool().unwrap_or(false),
                     delve: raw.payload["delve"].as_str().map(String::from),
+                    conditions: raw.payload["conditions"].as_u64().unwrap_or(0) as u8,
+                    conditions_open: raw.payload["conditions_open"].as_u64().unwrap_or(0) as u8,
                 });
             }
             // FS-5 — the world clock, restated. The whole sky is derived from it.

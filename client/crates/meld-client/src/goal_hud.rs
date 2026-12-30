@@ -521,8 +521,9 @@ pub(crate) fn render_floor_goal(
     time: Res<Time>,
     clock: Res<GoalClock>,
     entrance: Res<crate::goal_entrance::Entrance>,
+    session: Res<Session>,
     existing: Query<Entity, With<FloorGoalRoot>>,
-    mut shown: Local<(f32, f32, Vec<String>, Option<(String, bool)>)>,
+    mut shown: Local<(f32, f32, Vec<String>, Option<(String, bool)>, u8)>,
 ) {
     let has_map = perks.0.explorer_map > 0;
     let goal = dungeon.goal.as_ref().filter(|_| dungeon.active && dungeon.shop.is_none() && overlay.kind.is_none() && entrance.landed());
@@ -533,7 +534,7 @@ pub(crate) fn render_floor_goal(
     }
     let beside = entrance.kind.map_or(0.0, crate::goal_entrance::slot);
     let reads = goal.and_then(|_| clock.reads(time.elapsed_secs_f64()));
-    let want = (floor_goal_top(&perks, &dungeon), beside, lines, reads);
+    let want = (floor_goal_top(&perks, &dungeon), beside, lines, reads, session.conditions_on);
     if *shown == want && existing.is_empty() == want.2.is_empty() {
         return;
     }
@@ -541,7 +542,7 @@ pub(crate) fn render_floor_goal(
         commands.entity(e).despawn();
     }
     *shown = want;
-    let (top, beside, lines, reads) = &*shown;
+    let (top, beside, lines, reads, conditions) = &*shown;
     if lines.is_empty() {
         return;
     }
@@ -576,6 +577,9 @@ pub(crate) fn render_floor_goal(
                 // measured as if the line never wrapped, and comes out a line short.
                 let room = Node { max_width: Val::Px(FLOOR_GOAL_WIDTH - 26.0 - beside), ..default() };
                 panel.spawn((glass::text(line.clone(), 16.0, glass::TEXT), room));
+            }
+            if *conditions > 0 {
+                panel.spawn(Node { column_gap: Val::Px(6.0), ..default() }).with_children(|r| crate::conditions::pictures(r, *conditions, 24.0));
             }
         });
 }
