@@ -38,6 +38,10 @@ pub(crate) struct BeamKit {
     pool: Handle<StandardMaterial>,
 }
 
+/// Light, and not a body: a floor does not mirror it as one.
+#[derive(Component)]
+pub(crate) struct Unmirrored;
+
 #[derive(Component)]
 pub(crate) struct Rays {
     phase: f32,
@@ -70,7 +74,7 @@ fn sweep(mut commands: Commands, falling: Query<Entity, Or<(With<Shaft>, With<Po
     }
 }
 
-fn picture(images: &mut Assets<Image>, w: u32, h: u32, alpha: impl Fn(f32, f32) -> f32) -> Handle<Image> {
+pub(crate) fn picture(images: &mut Assets<Image>, w: u32, h: u32, alpha: impl Fn(f32, f32) -> f32) -> Handle<Image> {
     let mut data = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {

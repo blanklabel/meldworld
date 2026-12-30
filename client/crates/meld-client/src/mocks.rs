@@ -781,6 +781,7 @@ pub(crate) fn mock_tally_setup(mut report: ResMut<LootReport>) {
         gear: vec![
             ("Rare Dune Ingot Blade".to_string(), meld_proto::enums::Insurance::Ephemeral),
             ("Epic Warden's Cuirass".to_string(), meld_proto::enums::Insurance::Insured),
+            ("Legendary Frostforged Greatblade".to_string(), meld_proto::enums::Insurance::Standard),
         ],
         worn: vec![(
             "Kestrel".to_string(),

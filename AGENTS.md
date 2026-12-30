@@ -2038,7 +2038,7 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   goal with that much of its clock left (drawing only), and **`MELD_GOAL_AGE=<seconds>`** holds
   it that far into coming down (DG-64). `MELD_GOAL=clock:20` is a floor falling in. With `MELD_ARENA` the mockup
   fight happens on that floor.
-- **`MELD_FOUND=<tier>`** starts a dive with a found piece for every slot of every hero, worn by
+- **`MELD_FOUND=<tier>[:<rarity>]`** starts a dive with a found piece for every slot of every hero, worn by
   nobody, so putting loot on can be tried.
 - **Traps and puzzle pieces are [`contraptions.rs`](client/crates/meld-client/src/contraptions.rs)**,
   cut from the floor's own stone and joined to the nearest wall. `trap:<kind>:hidden` is one only a

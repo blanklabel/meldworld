@@ -994,6 +994,7 @@ pub(crate) fn pump_net(
             }
             ServerMsg::ChestOpened { chits, items, gear } => {
                 if let Some((from, toward)) = payout_path(&world, &session) {
+                    world_fx.chest = Some(from.with_y(from.y - 0.4));
                     world_fx.payouts.push(crate::world_fx::PayoutBurst {
                         from,
                         toward,

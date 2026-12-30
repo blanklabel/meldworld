@@ -970,23 +970,21 @@ fn major_boss_piece(balance: &Balance, boss: &str, party: &[&str], seed: u64) ->
     for stat in [&mut piece.atk_bonus, &mut piece.def_bonus, &mut piece.spd_bonus] {
         *stat = (f64::from(*stat) * balance.gear_rarity.legendary_mult).round() as i32;
     }
-    // The client reads how rare a piece is off its name.
-    piece.name = format!("Legendary {}", piece.name);
     piece
 }
 
-/// `MELD_FOUND=<tier>` (testing only): start a dive with one found piece for every slot of
+/// `MELD_FOUND=<tier>[:<rarity>]` (testing only): start a dive with one found piece for every slot of
 /// every hero, on nobody, so putting loot on can be tried without first finding any.
 fn dev_found(balance: &Balance, classes: &[CharacterClass]) -> Vec<LootGear> {
-    let Some(tier) = std::env::var("MELD_FOUND").ok().and_then(|v| v.trim().parse::<i32>().ok()) else {
-        return Vec::new();
-    };
+    let asked = std::env::var("MELD_FOUND").unwrap_or_default();
+    let (tier, rarity) = asked.trim().split_once(':').unwrap_or((asked.trim(), "rare"));
+    let Ok(tier) = tier.parse::<i32>() else { return Vec::new() };
     let slots = meld_proto::equipment::SLOTS;
     classes
         .iter()
         .enumerate()
         .flat_map(|(i, c)| slots.iter().enumerate().map(move |(j, s)| (meld_run::class_key(*c), *s, (i * 10 + j) as u64)))
-        .map(|(class, slot, seed)| unworn(meld_world::rolled_gear(balance, tier, "rare", 0.0, slot, class, "forest", seed)))
+        .map(|(class, slot, seed)| unworn(meld_world::rolled_gear(balance, tier, rarity, 0.0, slot, class, "forest", seed)))
         .collect()
 }
 

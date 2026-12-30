@@ -1097,6 +1097,15 @@ fn gear_catalog_name(class_key: &str, slot: &str, tier: i32, floor_tier: i32) ->
     format!("{} {}", POWER_ADJECTIVES[idx], class_slot_noun(class_key, slot))
 }
 
+/// A piece's name with how rare it is said first ("Legendary Frostforged Greatblade"), which is
+/// where the client reads it from. A common piece says nothing.
+fn say_rarity(rarity: &str, name: String) -> String {
+    match rarity.chars().next() {
+        Some(first) if rarity != "common" => format!("{}{} {name}", first.to_uppercase(), &rarity[first.len_utf8()..]),
+        _ => name,
+    }
+}
+
 /// P(a felled encounter drops gear) at `distance`, before any reward spike (GR-8).
 ///
 /// Never zero and never a step (DG-103): it climbs through `gear_hub_mult`,
@@ -1526,14 +1535,7 @@ fn roll_loot(
             }
         };
         // A unique keeps its own name — no rarity prefix, no suffix.
-        let name = if unique_def.is_some() || rarity == "common" {
-            base_name
-        } else {
-            // Title-case the rarity for the name ("Legendary Frostforged Greatblade").
-            let mut c = rarity.chars();
-            let cap = c.next().unwrap().to_uppercase().collect::<String>() + c.as_str();
-            format!("{cap} {base_name}")
-        };
+        let name = if unique_def.is_some() { base_name } else { say_rarity(rarity, base_name) };
         // Epic+/signature pieces carry an elemental ward themed to the biome
         // they dropped in (spec §5 gear damage_modifiers) — a quarter-resist
         // to the local element, aggregated (and clamped) server-side at battle
@@ -1855,7 +1857,7 @@ pub fn rolled_gear(
         None => base,
     };
     GearDrop {
-        name,
+        name: say_rarity(rarity, name),
         rarity: rarity.to_string(),
         slot: slot.to_string(),
         class_key: class_key.to_string(),
@@ -18388,6 +18390,17 @@ mod tests {
         );
         // Crafted gear is never a unique or a set piece — those are chased, not made.
         assert!(piece.unique_key.is_empty() && piece.set_key.is_empty());
+    }
+
+    #[test]
+    fn made_gear_says_once_how_rare_it_is() {
+        let b = Balance::load_default().unwrap();
+        for (rarity, said) in [("common", None), ("rare", Some("Rare")), ("epic", Some("Epic")), ("legendary", Some("Legendary"))] {
+            let name = rolled_gear(&b, 3, rarity, 0.0, "main_hand", "hunter", "forest", 7).name;
+            let words: Vec<&str> = name.split(' ').filter(|w| ["Common", "Rare", "Epic", "Legendary"].contains(w)).collect();
+            assert_eq!(words, said.into_iter().collect::<Vec<_>>(), "{name}");
+            assert!(said.is_none_or(|s| name.starts_with(s)), "{name}");
+        }
     }
 
     #[test]

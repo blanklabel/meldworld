@@ -575,6 +575,7 @@ impl Rarity {
             Some("Legendary") => Rarity::Legendary,
             Some("Epic") => Rarity::Epic,
             Some("Rare") => Rarity::Rare,
+            _ if meld_proto::uniques::UNIQUES.iter().any(|u| u.name == name) => Rarity::Legendary,
             _ => Rarity::Common,
         }
     }
@@ -755,7 +756,10 @@ pub(crate) fn render_loot_report(
                 let mut offered = 0;
                 for (drop, (_, ins)) in rows.iter().zip(&report.gear) {
                     p.spawn(line()).with_children(|row| {
-                        crate::icons::spawn_icon(row, wa.as_deref(), &drop.icon, 34.0);
+                        row.spawn(Node { flex_shrink: 0.0, ..default() }).with_children(|n| {
+                            crate::icons::spawn_icon(n, wa.as_deref(), &drop.icon, 34.0);
+                            crate::shine::glint(n, &drop.name);
+                        });
                         row.spawn(glass::text(drop.name.clone(), 18.0, rarity_color(&drop.name)));
                         // The word is on the row (`GR-6`): this is the last thing read before
                         // deciding what to carry back out, and a phone cannot hover.
