@@ -22,7 +22,7 @@ Once the move is worked out, nothing new is asked and nobody is in danger.
 
 ## The shape of every fight
 
-**Three stages.** The first teaches the move. The second twists it. The third puts it together with
+**Three stages**, but five for Nestiph and for Slake and seven for Ometus (Don, 2026-12-30). The first teaches the move. The second twists it. The third puts it together with
 what the boss has been building.
 
 **A boss is always building something.** Between moves it makes itself stronger, usually out of
@@ -49,7 +49,8 @@ before it.
 
 ### Rules
 
-1. A stage ends at about 70% and 35% of the boss's health, **or once its move has come up twice**,
+1. A stage ends at about 70% and 35% of the boss's health (every fifth or seventh of it for the longer
+   fights), **or once its move has come up twice**,
    whichever is first. So no move is seen in the same form more than twice before the last stage,
    where the boss takes its moves in turn.
 2. A strong party may burn through a stage. Nothing stops a big blow at the line.
@@ -63,7 +64,8 @@ before it.
 7. No blow or minion can hold a boss still. No minion may hold a hero for more than two of that
    hero's turns.
 8. **How long:** 1:15 to 2:00 on floors 2 and 4, 2 to 3 minutes on 6 and 8, 3 to 4 on floor 10 and
-   for the three before Ometus, about 5 for him. Shorter by solving it, never by less health alone.
+   for Termina, about 5 for Nestiph and Slake, 7 for Ometus. The six-minute rage has to wait for the longer
+   ones. Shorter by solving it, never by less health alone.
 
 ## The Sunken Garden does not change
 
@@ -195,8 +197,8 @@ the fight for a party that keeps itself well.
 | | |
 |---|---|
 | **1. It folds in** | As now: guard while it is shut, strike when the light shows. |
-| **2. Its chains** | *"It will not be alone."* A chain joins two heroes. What one takes, both take. A guard by either covers both, and a heal reaches both. A blow by both, one after the other, breaks it. |
-| **3. Under its wings** | *"It only wants to keep somebody."* It folds round one hero. Nothing can hurt them in there, and it mends. Only they can see the crack from inside: when they strike, it opens, and the others need to have a blow ready. |
+| **2. Its chains** | *"I'm so lonely."* A chain joins two heroes. What one takes, both take. A guard by either covers both, and a heal reaches both. A blow by both, one after the other, breaks it. |
+| **3. Under its wings** | *"Free me from my shame."* It folds round one hero. Nothing can hurt them in there, and only they can see what is wrong with it: one chain runs through its heart. When they break it the wings fall open, and the others need to have a blow ready. Left too long, it pulls the chain tight and mends. |
 
 ### The Mire Drowned
 
@@ -238,7 +240,7 @@ what it did. The Cogwright walks out and puts it back unless struck off it.
 
 A Winder that got away on her floor starts the fight with a part already mended.
 
-### Nestiph (EB-3)
+### Nestiph (EB-3): five gimmicks
 
 **Builds:** *growth*. Whatever dies near her sprouts: her Grubs, her pods, and a fallen hero too. Each body
 in flower is a step of power. One blow at a body clears it. A hero who is raised takes their growth
@@ -247,33 +249,42 @@ with them.
 | | |
 |---|---|
 | **1. Pods** | As now: all of them cut at once. |
-| **2. The Vatmother** | *"She never lets anything go to waste."* While the Vatmother stands, everything killed gets up again, and spores turn a hero on their friends. The party stops killing the small ones and goes for what raises them. |
-| **3. She dies** | *"There. Was that so hard?"* She does fall. Then everything still lying there begins to flower, and she comes up out of it. How much of her comes back is how many bodies were left. A clean floor, and she stays down. |
+| **2. Spores** | As now: they take a hero and turn them on their friends, until a friend's blow wakes them. |
+| **3. The Vatmother** | *"She never lets anything go to waste."* While the Vatmother stands, everything killed gets up again. The party stops killing the small ones and goes for what raises them. |
+| **4. The seed** | *"Something of mine, in {hero}."* It drinks every heal that hero is given, and bursts over everybody if it is fed enough. Leave them hurt and it withers. The healer has to do nothing, and everyone else has to keep that hero alive. |
+| **5. She dies** | *"There. Was that so hard?"* She does fall. Then everything still lying there begins to flower, and she comes up out of it. How much of her comes back is how many bodies were left. A clean floor, and she stays down. |
 
-### Slake (EB-4)
+### Slake (EB-4): five gimmicks
 
-**Builds:** *appetite*. He sets a dish in front of a hero: full health, or their class's strength filled, or
-the next blow doubled. It is just as good as it looks. Every one taken is a step of power for him, and
-he remembers who took it.
+**Builds:** *appetite*. Every indulgence is a step of power for him, and he remembers who had it.
 
 | | |
 |---|---|
 | **1. His table** | As now: one blow a hero, a guard, then leave him be. |
-| **2. Try this** | *"You must be starving."* Velvetmaw comes round with the dishes. To take one, a hero attacks it; to refuse, they guard. Refused dishes go to him and he is a little better for each, so he has to be interrupted eating. A chair is drawn out for whoever has taken the most. |
-| **3. The bill** | *"Shall we settle up?"* He reads out what everybody had. He strikes each hero once for every dish they took, and has nothing to say to one who took none. |
+| **2. Try this** | *"You must be starving."* Velvetmaw comes round and sets a dish before each hero: full health, or their class's strength filled, or the next blow doubled. It is just as good as it looks. To take it, a hero attacks it; to refuse, they guard. What is refused goes back to him, and he can be struck while he eats it. |
+| **3. The chair** | As now, but it is drawn out for whoever has taken the most: that hero guards. |
+| **4. Do as I do** | *"Do as I do."* He lifts a knife, a plate or a cup, and does it: strikes, guards or drinks. Any hero who then does the same is his for a turn, and it goes on the bill. Anything else is an answer. He does it three times, quicker each time. |
+| **5. The bill** | *"Shall we settle up?"* He reads out what everybody had. He strikes each hero once for every dish they took, and has nothing to say to one who took none. |
 
 A greedy party, from the three chests on his floor, starts with that already on the bill.
 
-### Ometus (EB-5)
+### Ometus (EB-5): seven gimmicks
 
 **Builds:** *what he has seen*. As on his floor: whatever the party does most is worth less on him.
+
+Three of the seven are the others', and three are what lives on his floor: the Echo teaches the
+first, the Late One the fifth and the Undone the last. So a party that learned its way there
+has met all of them but one.
 
 | | |
 |---|---|
 | **1. This moment** | As now: no hero does the same thing twice running. |
-| **2. Those who came before** | *"You have been here with her."* The shades of Termina, Nestiph and Slake come one at a time, each bringing its first move while his own rule still holds. A shade solved leaves for good. |
-| **3. The still point** | *"Again."* The hours round him light. Everything the party does while they are lit, he does back to them, in the same order, in the next round. Strike while they are lit and be in a guard when it comes round. |
-| **The end** | The first time he falls, he has not. He stands where he stood when the third stage began, and nothing the party has spent comes back. His floor's Undone taught this one. The second time is the last. |
+| **2. Her signals** | *"Far off, her signals light again."* Termina's shade, and her first move, quicker. A shade solved leaves for good. One that beats the party stays, and is a step of power. |
+| **3. Her garden** | *"Her garden comes up through the floor."* Nestiph's shade, the same way. |
+| **4. His table** | *"His table is laid again."* Slake's shade, the same way. |
+| **5. Already done** | *"I struck you a while ago."* All of his blows are swung now and land later. Hours run out round each hero they are for, several at once and at different speeds, and each wants a guard as it ends. |
+| **6. The still point** | *"Again."* The hours round him light. Everything the party does while they are lit, he does back to them in the next round, in the same order. Strike while they are lit and be in a guard when it comes round. |
+| **7. He has not fallen** | *"No."* The first time he falls, he has not. He stands where he stood when the sixth began, and nothing the party has spent comes back. The first move holds again too, so nobody may repeat themselves. The second time is the last. |
 
 ### The All-Father
 
@@ -312,6 +323,9 @@ Most of it is pieces the game has.
 | Something carried to the next stage | Greed, bloom and what he has seen | Rustfang's plates, the Leviathan's scales, the graves |
 | Out of reach | The Rift Knight's dive | The Sepulcher, the Mire Drowned |
 | Coming back once | The Undone | Termina, Nestiph, Ometus |
+| Healing that is the wrong thing to do | | Nestiph's seed |
+| Reading what the boss did, and not doing it | What each hero did last | Slake's fourth |
+| Several blows on their way at once | The Late One | Ometus's fifth |
 
 Each new move also needs its look, sound and words, a row in the harness and the simulator, and the
 test that auto-battle cannot solve it.
@@ -339,7 +353,7 @@ test that auto-battle cannot solve it.
 ## Questions for Don
 
 1. Is moving on after a move has come twice right, or should only health end a stage?
-2. Ometus getting up once: good, or one trick too many at the end of the game?
+2. Ometus getting up once is the last of his seven: good, or one trick too many at the end of the game?
 3. Slake's dishes are a real temptation: a hurt party may be right to take one. Keep that, or should
    they always be a mistake?
 4. The Mire Drowned's third stage, under water, is the largest thing here to draw. Worth it?
