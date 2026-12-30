@@ -2415,7 +2415,12 @@ async fn vault_gear(State(st): State<ApiState>, headers: HeaderMap) -> Result<Re
     if let Err(e) = st.db.ensure_starter_gear(player_id, st.party_size_per_player).await {
         tracing::warn!("ensure_starter_gear failed for {player_id}: {e}");
     }
-    match st.db.get_gear(player_id).await {
+    let gear = if st.carried.starts_anew(&player_id) {
+        Ok(meld_db::starting_kit(st.party_size_per_player))
+    } else {
+        st.db.get_gear(player_id).await
+    };
+    match gear {
         Ok(rows) => {
             let level = skill_level(&st, player_id, "mercantile").await?;
             let data = rows

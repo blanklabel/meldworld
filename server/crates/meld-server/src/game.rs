@@ -790,6 +790,10 @@ fn without_displaced(vault: GearBonus, worn: &[&LootGear]) -> GearBonus {
     bonus
 }
 
+fn starting_kit_on(classes: &[CharacterClass]) -> Vec<GearBonus> {
+    meld_db::starting_bonuses(&classes.iter().map(|c| meld_run::class_key(*c).to_string()).collect::<Vec<_>>())
+}
+
 /// Whether the weapon this hero fights with takes both hands: the one found this run if they
 /// wear one, or else the Vault's.
 fn both_hands_full(looted: &[LootGear], vault: &[meld_proto::equipment::WornPiece], slot: i32) -> bool {
@@ -1162,6 +1166,8 @@ struct Session {
     /// Explicit per-hero party composition from the builder, if the client sent
     /// one; otherwise `None` and the server builds a default mixed party.
     party_comp: Option<Vec<CharacterClass>>,
+    /// Playing the first delve again (DG-181), and the party waiting in town meanwhile.
+    replaying: Option<Vec<CharacterClass>>,
     /// Per-slot persistent hero names from the builder (also stored via `/v1/heroes`).
     hero_names: Option<Vec<String>>,
     /// Per-slot persistent formation flags (`true` = back row), loaded from the DB.
@@ -2339,6 +2345,9 @@ struct WorldActor {
     /// The stored gear each player has down here: what was worn on the way in, and what the
     /// Vault clerk has fetched since (DG-152).
     carried: HashMap<String, Arc<HashSet<Uuid>>>,
+    /// Who is playing the first delve again. All but their lead are met there, so what the
+    /// account's own heroes wear is not worn down.
+    replays: HashSet<String>,
     at_the_vault: Vec<keepers::AtTheVault>,
     pulls: HashMap<String, keepers::Pulls>,
     /// Players reading the battle explainer, and when their fight stops waiting for them.
@@ -5592,10 +5601,18 @@ impl WorldActor {
             }
             None => return Vec::new(),
         };
+        let rescued = wiped && self.in_the_first_delve(pid);
+        if rescued {
+            fell.clear();
+            let share = self.balance.worldgen.delve_rescue_hp;
+            for (h, max) in self.hero_hp.get_mut(pid).into_iter().flatten().zip(&max_hp) {
+                *h = ((f64::from(*max) * share).round() as i32).max(1);
+            }
+        }
         self.note_hurt(pid, lost, fell.len());
-        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: kind.to_string(), hp_lost: worst, fumbled })];
+        let mut out = vec![out_msg(pid, &wr::TrapSprung { kind: kind.to_string(), hp_lost: worst, fumbled, rescued })];
         out.extend(self.charge_non_battle_falls(&fell));
-        if wiped {
+        if wiped && !rescued {
             out.extend(self.world_death(pid));
         } else {
             let (synergies, combos) = self.party_depth(pid);
@@ -5664,7 +5681,7 @@ impl WorldActor {
                 },
             ));
         }
-        let _ = self.db_writes.send(DbWrite::Death(pid.to_string()));
+        self.write_for(pid, DbWrite::Death(pid.to_string()));
         out
     }
 
@@ -5678,8 +5695,10 @@ impl WorldActor {
     fn charge_non_battle_falls(&mut self, fell: &[(String, i32)]) -> Vec<Outgoing> {
         let mut out = Vec::new();
         for (pid, slot) in fell {
-            let _ = self.db_writes.send(DbWrite::HeroFalls(pid.clone(), *slot, 1));
-            self.durability_charged.insert(pid.clone());
+            if !self.replays.contains(pid) {
+                let _ = self.db_writes.send(DbWrite::HeroFalls(pid.clone(), *slot, 1));
+                self.durability_charged.insert(pid.clone());
+            }
             let Some(r) = self.run.run_mut(pid) else { continue };
             if !r.burn_equipped_ephemeral(*slot).is_empty() {
                 out.push(out_msg(pid, &wr::RunGear { gear: r.looted_gear.clone() }));
@@ -7556,6 +7575,9 @@ impl WorldActor {
         if let Some((_, room)) = rigged {
             battle_ref.hold_in(room, &balance.rooms);
         }
+        if inst.dungeons.get(&key).is_some_and(|d| d.name() == meld_proto::delves::FIRST) {
+            battle_ref.watch_over(balance.worldgen.delve_rescue_hp, balance.worldgen.delve_rescue_foes_lose);
+        }
         let room = battle_ref.room().map(|r| r.key.to_string());
         let room_ms = battle_ref.room_ms();
         let slot = BattleSlot {
@@ -7814,6 +7836,8 @@ struct Banked {
     members: Vec<String>,
     /// Whether the run cost any insured gear durability.
     worn: bool,
+    /// The first delve again (DG-181): the account's own gear never left town.
+    replay: bool,
     /// `Died` when it was sent home from the fight nobody can win.
     result: RunResult,
 }
@@ -7839,6 +7863,7 @@ impl Banked {
             delve_facts: Vec::new(),
             members,
             worn,
+            replay: false,
             result,
         }
     }
@@ -8506,9 +8531,10 @@ impl GameState {
         // A disconnect that drops a still-unresolved run ends it
         // `abandoned` — the other red-burning end (spec §5): any
         // equipped Vault-owned red gear is permanently deleted.
-        let abandoned = self
-            .world_of(player_id)
-            .is_some_and(|inst| inst.run.runs.iter().any(|r| r.player_id == player_id && r.result.is_none()));
+        let abandoned = self.world_of(player_id).is_some_and(|inst| {
+            !inst.replays.contains(player_id)
+                && inst.run.runs.iter().any(|r| r.player_id == player_id && r.result.is_none())
+        });
         if abandoned {
             let _ = self.db_writes.send(DbWrite::BurnEphemeral(player_id.to_string()));
         }
@@ -8568,6 +8594,7 @@ impl GameState {
                         character_class: CharacterClass::Explorer,
                         held_cards: Vec::new(),
                         party_comp: None,
+                        replaying: None,
                         hero_names: None,
                         hero_rows: None,
                         has_dived: false,
@@ -8649,6 +8676,7 @@ impl GameState {
         let Some(key) = self.sessions.get_mut(player_id).and_then(|s| s.world.take()) else {
             return;
         };
+        self.end_the_replay(player_id);
         let Some(inst) = self.worlds.get_mut(&key) else {
             return;
         };
@@ -9355,6 +9383,9 @@ impl GameState {
                 (_, p) => p,
             }
         };
+        let again = dungeon_mode
+            && req.as_ref().is_some_and(|e| e.replay && e.delve.as_deref() == Some(meld_proto::delves::FIRST))
+            && owned.as_deref().is_some_and(meld_proto::delves::first_delve_done);
         let chosen = match &owned {
             Some(owned)
                 if !wants_tutorial && !meld_proto::unlocks::owned_classes(owned).contains(&chosen) =>
@@ -9392,6 +9423,11 @@ impl GameState {
                 "You're in a group. Start from the Co-op screen, or leave the group first.",
                 Some(client_seq),
             )];
+        }
+        if let Some(s) = self.sessions.get_mut(player_id).filter(|_| again) {
+            let party = s.party_comp.replace(vec![CharacterClass::Explorer]);
+            s.replaying = Some(party.unwrap_or_else(|| vec![chosen]));
+            s.character_class = CharacterClass::Explorer;
         }
         let wants_hub = req.as_ref().and_then(|e| e.hub.clone());
         // SC-3: which world. A request, not a fact — `Started.world_seed` says where
@@ -9717,6 +9753,7 @@ impl GameState {
                 worn_down: HashMap::new(),
                 brought: HashMap::new(),
                 carried: HashMap::new(),
+                replays: HashSet::new(),
                 at_the_vault: Vec::new(),
                 pulls: HashMap::new(),
                 reading_until: HashMap::new(),
@@ -9834,7 +9871,7 @@ impl GameState {
             .filter(|p| {
                 dev_potions().is_none()
                     && delve.as_deref() == Some(meld_proto::delves::FIRST)
-                    && self.owes_first_delve(p)
+                    && (self.owes_first_delve(p) || self.sessions.get(*p).is_some_and(|s| s.replaying.is_some()))
             })
             .cloned()
             .collect();
@@ -9948,6 +9985,7 @@ impl GameState {
             let materials = self
                 .sessions
                 .get_mut(pid)
+                .filter(|s| s.replaying.is_none())
                 .map(|s| std::mem::take(&mut s.pending_materials))
                 .unwrap_or_default();
             if materials.is_empty() {
@@ -10128,6 +10166,7 @@ impl GameState {
         // account four copies of the only class it owns.
         let party_cap = self.balance.battle.party_size_per_player.max(1);
         for pid in &party_ids {
+            let again = self.sessions.get(pid).is_some_and(|s| s.replaying.is_some());
             let (chosen, explicit, names, rows, gear, owned) = self
                 .sessions
                 .get(pid)
@@ -10153,7 +10192,9 @@ impl GameState {
             // — trust its own length here instead of deriving the size from unlocks,
             // or a fresh account's correct 4-class pick would be silently truncated
             // back down to 1 right here.
-            let party_size = if inst.tutorial || testing_delve() {
+            let party_size = if again {
+                1
+            } else if inst.tutorial || testing_delve() {
                 explicit.as_ref().map(|p| p.len()).unwrap_or(1).clamp(1, party_cap)
             } else {
                 owned
@@ -10178,7 +10219,7 @@ impl GameState {
             // GR-7: the party you take down is the roster you come home with — the
             // RESOLVED comp, so a default mixed party is recorded too. Equip-time
             // legality (GR-5) reads these rows while the player is in town.
-            for (i, class) in comp.iter().enumerate() {
+            for (i, class) in comp.iter().enumerate().filter(|_| !again) {
                 let _ = self.db_writes.send(DbWrite::HeroClass(
                     pid.to_string(),
                     i as i16,
@@ -10188,7 +10229,14 @@ impl GameState {
             // Hero names by slot: the builder's, normalized to party size, with any
             // unnamed slot falling back to its generated name.
             let mut names = names.unwrap_or_default();
-            let seats = joiners::Seats::of(owned.as_deref(), &names, rows.as_deref());
+            let seats = if again {
+                inst.replays.insert(pid.clone());
+                let theirs = self.sessions.get(pid).and_then(|s| s.replaying.as_ref()?.first().copied());
+                names.truncate((theirs == Some(CharacterClass::Explorer)) as usize);
+                joiners::Seats::of(Some(&[]), &names, None)
+            } else {
+                joiners::Seats::of(owned.as_deref(), &names, rows.as_deref())
+            };
             inst.seats.insert(pid.clone(), seats);
             names.truncate(party_size);
             while names.len() < party_size {
@@ -10201,7 +10249,7 @@ impl GameState {
                 }
             }
             // Saved formation by slot, normalized to party size (missing = false).
-            let mut rows = rows.unwrap_or_default();
+            let mut rows = rows.filter(|_| !again).unwrap_or_default();
             rows.truncate(party_size);
             while rows.len() < party_size {
                 rows.push(false);
@@ -10233,6 +10281,7 @@ impl GameState {
             inst.durability_charged.remove(pid);
             let dressed_classes =
                 inst.party_classes.get(pid).cloned().unwrap_or_default();
+            let gear = if again { starting_kit_on(&dressed_classes) } else { gear };
             let gear = dress_for_dev(&inst.balance, &dressed_classes, gear, dev_gear_tier());
             inst.gear_bonuses.insert(pid.clone(), gear);
             inst.hero_names.insert(pid.clone(), names);
@@ -10862,6 +10911,7 @@ impl WorldActor {
             let mut bank = Banked::take(r, RunResult::Extracted, members.clone(), worn);
             bank.delve_facts = self.delve_homecomings.remove(pid).unwrap_or_default();
             bank.beat_the_game = method == ENDING;
+            bank.replay = self.replays.contains(pid);
             banks.push(bank);
             r.result = Some(RunResult::Extracted);
         }
@@ -10892,6 +10942,7 @@ impl WorldActor {
         self.edges.remove(player_id);
         self.brought.remove(player_id);
         self.carried.remove(player_id);
+        self.replays.remove(player_id);
         self.pulls.remove(player_id);
         self.company.remove(player_id);
         self.seats.remove(player_id);
@@ -11688,14 +11739,13 @@ impl WorldActor {
             }
         }
         // Session cache (used to form the next dive) — Router-owned, so emit an effect.
-        let effects = vec![WorldEffect::SetSessionHeroName {
+        let mut effects = vec![WorldEffect::SetSessionHeroName {
             player_id: player_id.to_string(),
             slot,
             name: name.clone(),
         }];
-        let _ = self
-            .db_writes
-            .send(DbWrite::HeroRename(player_id.to_string(), slot as i16, name));
+        effects.retain(|_| !self.replays.contains(player_id));
+        self.write_for(player_id, DbWrite::HeroRename(player_id.to_string(), slot as i16, name));
         (
             vec![out_msg(
                 player_id,
@@ -11743,14 +11793,13 @@ impl WorldActor {
         }
         rows[slot] = back;
         // Session cache (used to form the next dive) — Router-owned, so emit an effect.
-        let effects = vec![WorldEffect::SetSessionHeroRow {
+        let mut effects = vec![WorldEffect::SetSessionHeroRow {
             player_id: player_id.to_string(),
             slot,
             back,
         }];
-        let _ = self
-            .db_writes
-            .send(DbWrite::HeroFormation(player_id.to_string(), slot as i16, back));
+        effects.retain(|_| !self.replays.contains(player_id));
+        self.write_for(player_id, DbWrite::HeroFormation(player_id.to_string(), slot as i16, back));
         (
             vec![out_msg(
                 player_id,
@@ -12582,11 +12631,14 @@ impl GameState {
                             // first gear load to land, and never longer.
                             let classes =
                                 w.party_classes.get(&pid).cloned().unwrap_or_default();
+                            let again = w.replays.contains(&pid);
+                            let bonuses = if again { starting_kit_on(&classes) } else { bonuses };
                             let bonuses = dress_for_dev(&w.balance, &classes, bonuses, dev_gear_tier());
                             w.gear_bonuses.insert(pid.clone(), bonuses);
-                            w.worn_down.insert(pid.clone(), worn_down);
-                            if w.delve_only() {
-                                Arc::make_mut(w.carried.entry(pid.clone()).or_default()).extend(worn);
+                            let carried = w.delve_only().then(|| Arc::make_mut(w.carried.entry(pid.clone()).or_default()));
+                            if !again {
+                                w.worn_down.insert(pid.clone(), worn_down);
+                                carried.into_iter().for_each(|c| c.extend(worn.iter().copied()));
                             }
                         }
                     }
@@ -15105,7 +15157,9 @@ impl GameState {
             // Reaching the city burns ephemeral gear even when you WALKED in. It is
             // the strongest gear in the game precisely because it can never be banked
             // — surviving extraction would make it merely the best loot.
-            let _ = self.db_writes.send(DbWrite::BurnEphemeral(b.player_id.clone()));
+            if !b.replay {
+                let _ = self.db_writes.send(DbWrite::BurnEphemeral(b.player_id.clone()));
+            }
             bank_haul(&db, &b, alchemy_per).await;
             for pid in &b.members {
                 let own = pid == &b.player_id;
@@ -17261,7 +17315,8 @@ impl WorldActor {
                     for r in inst.run.runs.iter_mut().filter(|r| bp.contains(&r.party_id)) {
                         r.result = Some(RunResult::Died);
                         let worn = inst.durability_charged.contains(&r.player_id);
-                        let bank = Banked::take(r, RunResult::Died, members.clone(), worn);
+                        let mut bank = Banked::take(r, RunResult::Died, members.clone(), worn);
+                        bank.replay = inst.replays.contains(&r.player_id);
                         effects.push(WorldEffect::SendHome(Box::new(bank)));
                     }
                 }
@@ -17501,7 +17556,7 @@ impl WorldActor {
             effects.append(&mut self.pending_effects);
         }
         for pid in dead {
-            let _ = self.db_writes.send(DbWrite::Death(pid.clone()));
+            self.write_for(&pid, DbWrite::Death(pid.clone()));
             // Drop the dead player's avatar + run from the world NOW — inline, this
             // tick, before the later overworld snapshot — so they don't linger a frame
             // (matching the pre-SC-3 behaviour where release ran inline here). The rest
@@ -17519,6 +17574,9 @@ impl WorldActor {
         // went down and was carried through the rest of the fight still went down, and a
         // tax only the losing run pays is a tax a careful player never meets.
         for (pid, slot, n) in falls {
+            if self.replays.contains(&pid) {
+                continue;
+            }
             let _ = self.db_writes.send(DbWrite::HeroFalls(pid.clone(), slot, n));
             self.durability_charged.insert(pid);
         }
@@ -18570,6 +18628,7 @@ mod shifting_lands_tests {
                 worn_down: HashMap::new(),
                 brought: HashMap::new(),
                 carried: HashMap::new(),
+                replays: HashSet::new(),
                 at_the_vault: Vec::new(),
                 pulls: HashMap::new(),
                 reading_until: HashMap::new(),
@@ -20249,6 +20308,7 @@ mod sharding_tests {
                     forging_level: None,
                     character_class: CharacterClass::Explorer,
                     party_comp: None,
+                    replaying: None,
                     hero_names: None,
                     hero_rows: None,
                     has_dived: true,
@@ -25471,8 +25531,8 @@ grid = """
     /// Tansy tells the player so (`delve_coach::I_PULLED_YOU_OUT`).
     #[test]
     fn falling_wears_gear_down_everywhere_but_at_the_last_stand() {
-        for (floor, wears) in [("d2", true), ("d6", false)] {
-            let (mut w, _) = descend_into("sunken_garden");
+        for (delve, floor, wears) in [("underfold", "d2", true), ("sunken_garden", "d6", false)] {
+            let (mut w, _) = descend_into(delve);
             let (tx, mut writes) = mpsc::unbounded_channel();
             w.db_writes = tx;
             w.drop_to_floor(&["p1".to_string()], &format!("{floor}:boss"));
@@ -25502,15 +25562,43 @@ grid = """
     }
 
     #[test]
-    fn an_ordinary_defeat_in_the_garden_still_costs_the_haul() {
-        let (mut w, _) = descend_into("sunken_garden");
-        w.drop_to_floor(&["p1".to_string()], "2:boss");
+    fn an_ordinary_defeat_still_costs_the_haul() {
+        let (mut w, _) = descend_into("underfold");
+        w.drop_to_floor(&["p1".to_string()], "d2:boss");
         w.battle_immune_until.clear();
         w.step_delve_packs(1, 0.1);
         let bid = w.battles.first().expect("a fight").battle_id.clone();
         let (out, effects) = w.emit_battle_events(&bid, vec![BattleEvent::Ended { outcome: BattleOutcome::Defeat }]);
         assert!(out.iter().any(|o| o.msg_type == wr::MemberResult::TYPE));
         assert!(!effects.iter().any(|e| matches!(e, WorldEffect::SendHome(_))));
+    }
+
+    #[test]
+    fn tansy_stands_the_party_up_after_a_fight_or_a_trap_in_the_garden_and_nowhere_else() {
+        for (delve, saved) in [("sunken_garden", true), ("underfold", false)] {
+            let (mut w, _) = descend_into(delve);
+            w.hero_hp.insert("p1".into(), vec![1; 4]);
+            let (tx, mut writes) = mpsc::unbounded_channel();
+            w.db_writes = tx;
+            let out = w.hurt_party("p1", "thorns", 1.0);
+            let told: wr::TrapSprung = serde_json::from_str(out[0].payload.get()).expect("sprung");
+            assert_eq!((told.rescued, !w.run_ended("p1")), (saved, saved), "{delve}: a trap");
+            assert_eq!(w.hero_hp["p1"][0] > 1, saved);
+            let billed = std::iter::from_fn(|| writes.try_recv().ok()).any(|m| matches!(m, DbWrite::HeroFalls(..)));
+            assert_eq!(billed, !saved, "{delve}: what the fall costs");
+
+            let (mut w, _) = descend_into(delve);
+            w.drop_to_floor(&["p1".to_string()], "d2:boss");
+            w.battle_immune_until.clear();
+            w.step_delve_packs(1, 0.1);
+            let heroes = w.battles.first().expect("a fight").player_combatants["p1"].clone();
+            w.battles[0].battle.fell_where_they_stand(&heroes);
+            let up = |w: &WorldActor| w.battles[0].battle.combatant_hp(&heroes[0]) > Some(0);
+            w.tick();
+            assert_eq!(w.battles.len(), usize::from(saved), "{delve}: a fight");
+            assert!(!saved || up(&w));
+            assert_eq!(w.run.runs.iter().any(|r| r.player_id == "p1"), saved, "{delve}: and the run goes on");
+        }
     }
 
     #[test]

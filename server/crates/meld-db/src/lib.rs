@@ -3807,20 +3807,9 @@ impl Db {
                 have.insert((slot, g.slot.clone()));
             }
         }
-        // The kit's TOTAL stays +1 atk / +1 def / +1 spd (same budget as the
-        // old 3-piece kit): the extra pieces are slot-fillers, so a fresh
-        // account's defense doesn't quietly double with the 7-slot loadout.
-        let kit = [
-            ("main_hand", "Novice Blade", 1, 0, 0),
-            ("off_hand", "Novice Buckler", 0, 0, 0),
-            ("head", "Novice Cap", 0, 0, 0),
-            ("chest", "Novice Vest", 0, 1, 0),
-            ("legs", "Novice Greaves", 0, 0, 0),
-            ("accessory", "Novice Charm", 0, 0, 1),
-        ];
         let mut to_insert = Vec::new();
         for slot in 0..party_size {
-            for (category, name, atk, def, spd) in kit {
+            for (category, name, atk, def, spd) in STARTING_KIT {
                 if category == "off_hand" && !has_off_hand(slot) {
                     continue;
                 }
@@ -4562,6 +4551,82 @@ fn note_weapon(b: &mut GearBonus, slot: &str, family: &str) {
     if meld_proto::equipment::ItemFamily::from_wire(family).is_some() {
         b.main_hand = Some(family.to_string());
     }
+}
+
+/// What every hero starts with: slot, name, atk, def, spd.
+///
+/// Its TOTAL stays +1 atk / +1 def / +1 spd, so a fresh account's defense doesn't quietly
+/// double with the 7-slot loadout: the other pieces are slot-fillers.
+const STARTING_KIT: [(&str, &str, i32, i32, i32); 6] = [
+    ("main_hand", "Novice Blade", 1, 0, 0),
+    ("off_hand", "Novice Buckler", 0, 0, 0),
+    ("head", "Novice Cap", 0, 0, 0),
+    ("chest", "Novice Vest", 0, 1, 0),
+    ("legs", "Novice Greaves", 0, 0, 0),
+    ("accessory", "Novice Charm", 0, 0, 1),
+];
+
+/// What hero `hero` of a new account wears: the first comes with a better blade than the rest.
+fn new_heros_kit(hero: usize) -> [(&'static str, &'static str, i32, i32, i32); 6] {
+    let mut kit = STARTING_KIT;
+    if hero == 0 {
+        kit[0] = ("main_hand", "Chipped Blade", 3, 0, 0);
+    }
+    kit
+}
+
+/// The starting kit on `party_size` heroes, as rows nobody owns: what a party playing the
+/// first delve again is shown wearing (DG-181).
+pub fn starting_kit(party_size: i32) -> Vec<GearRow> {
+    (0..party_size)
+        .flat_map(|hero| new_heros_kit(hero as usize).into_iter().enumerate().map(move |(i, piece)| (hero, i, piece)))
+        .map(|(hero, i, (slot, name, atk, def, spd))| GearRow {
+            gear_id: Uuid::from_u128((hero as u128 + 1) << 8 | i as u128),
+            name: name.to_string(),
+            slot: slot.to_string(),
+            class_key: String::new(),
+            insurance: "blue".into(),
+            tier: 0,
+            atk_bonus: atk,
+            def_bonus: def,
+            spd_bonus: spd,
+            base_max_durability: 100,
+            max_durability: 100,
+            equipped_hero_slot: Some(hero),
+            damage_modifiers: "{}".into(),
+            family: String::new(),
+            armor_weight: String::new(),
+            affixes: "[]".into(),
+            unique_key: String::new(),
+            set_key: String::new(),
+        })
+        .collect()
+}
+
+/// What the starting kit is worth to each of `classes`.
+pub fn starting_bonuses(classes: &[String]) -> Vec<GearBonus> {
+    let dressed = |(hero, key): (usize, &String)| {
+        let two_handed = meld_proto::equipment::class_from_key(key).is_some_and(|c| !meld_proto::equipment::has_off_hand(c));
+        let mut b = GearBonus::default();
+        for (slot, _, atk, def, spd) in new_heros_kit(hero).into_iter().filter(|k| !(two_handed && k.0 == "off_hand")) {
+            let piece = VaultPiece {
+                slot,
+                tier: 0,
+                atk,
+                def,
+                spd,
+                damage_modifiers: "{}",
+                family: "",
+                armor_weight: "",
+                affixes: "[]",
+                unique_key: "",
+                set_key: "",
+            };
+            dress(&mut b, piece, Some(key));
+        }
+        b
+    };
+    classes.iter().enumerate().map(dressed).collect()
 }
 
 /// What a worn Vault row says about itself, borrowed from whichever backend read it.

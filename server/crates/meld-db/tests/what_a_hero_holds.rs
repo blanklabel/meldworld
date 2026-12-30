@@ -75,6 +75,23 @@ async fn two_weapons_at_once_leave_one_in_hand(url: &str) {
     }
 }
 
+async fn the_starting_kit_is_what_a_new_account_wears(url: &str) {
+    let classes = ["explorer", "resonant", "hunter", "shifter"].map(String::from);
+    let (db, id) = hero(url, &[]).await;
+    db.ensure_starter_gear(id, 4).await.unwrap();
+    let new = db.equipped_gear_bonuses(id, 4, &classes).await.unwrap();
+    for (mut theirs, mut kit) in new.into_iter().zip(meld_db::starting_bonuses(&classes)) {
+        theirs.pieces.sort_by(|a, b| a.slot.cmp(&b.slot));
+        kit.pieces.sort_by(|a, b| a.slot.cmp(&b.slot));
+        kit.pieces.retain(|p| p.slot != "off_hand");
+        theirs.pieces.retain(|p| p.slot != "off_hand");
+        assert_eq!(theirs, kit);
+    }
+    let shown = meld_db::starting_kit(4);
+    let ids: std::collections::HashSet<_> = shown.iter().map(|g| g.gear_id).collect();
+    assert_eq!((shown.len(), ids.len()), (24, 24), "every piece is its own");
+}
+
 macro_rules! in_both {
     ($($name:ident)*) => {$(
         mod $name {
@@ -93,4 +110,4 @@ macro_rules! in_both {
     )*};
 }
 
-in_both! { no_shield_is_handed_to_a_spearman two_weapons_at_once_leave_one_in_hand }
+in_both! { the_starting_kit_is_what_a_new_account_wears no_shield_is_handed_to_a_spearman two_weapons_at_once_leave_one_in_hand }

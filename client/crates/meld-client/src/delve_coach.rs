@@ -49,6 +49,8 @@ pub(crate) enum Lesson {
     Exit,
     /// The three kinds of gear, and when each is lost.
     Gear,
+    /// The clerk at that inn who puts things away and fetches them.
+    Vault,
     Stair,
     Goal,
     /// The goal that asks for a level, which wants a way to go about it as well.
@@ -72,10 +74,12 @@ pub(crate) enum Lesson {
     Unbeatable,
     /// A hit the creature resists.
     Resisted,
+    /// The whole party went down and Tansy stood it up.
+    Rescued,
 }
 
 impl Lesson {
-    const ALL: [Lesson; 30] = [
+    const ALL: [Lesson; 32] = [
         Lesson::Heal,
         Lesson::Help,
         Lesson::Wound,
@@ -89,6 +93,7 @@ impl Lesson {
         Lesson::Inn,
         Lesson::Exit,
         Lesson::Gear,
+        Lesson::Vault,
         Lesson::Stair,
         Lesson::Goal,
         Lesson::GoalLevel,
@@ -106,6 +111,7 @@ impl Lesson {
         Lesson::Surrounded,
         Lesson::Unbeatable,
         Lesson::Resisted,
+        Lesson::Rescued,
     ];
 
     /// Its name on the account (`onboarding::LESSONS`).
@@ -124,6 +130,7 @@ impl Lesson {
             Lesson::Inn => "inn",
             Lesson::Exit => "exit",
             Lesson::Gear => "gear",
+            Lesson::Vault => "vault",
             Lesson::Stair => "stair",
             Lesson::Goal => "goal",
             Lesson::GoalLevel => "goal_level",
@@ -141,6 +148,7 @@ impl Lesson {
             Lesson::Surrounded => "surrounded",
             Lesson::Unbeatable => "unbeatable",
             Lesson::Resisted => "resisted",
+            Lesson::Rescued => "rescued",
         }
     }
 
@@ -157,6 +165,7 @@ impl Lesson {
                 | Lesson::Inn
                 | Lesson::Exit
                 | Lesson::Gear
+                | Lesson::Vault
                 | Lesson::Stair
                 | Lesson::Goal
                 | Lesson::GoalLevel
@@ -215,6 +224,16 @@ impl DelveCoach {
     pub(crate) fn recalling(keys: &[String]) -> Self {
         let learned = Lesson::ALL.into_iter().filter(|l| keys.iter().any(|k| k == l.key())).collect();
         Self { learned, ..default() }
+    }
+
+    /// Knowing nothing, for the garden played again.
+    pub(crate) fn afresh() -> Self {
+        Self::default()
+    }
+
+    /// Everything has been said to this account before.
+    pub(crate) fn past_teaching() -> Self {
+        Self { learned: Lesson::ALL.into_iter().collect(), ..default() }
     }
 
     /// The lesson to show now, `dt` seconds after the last look.
@@ -278,6 +297,7 @@ impl Sight {
             Lesson::Inn => self.inn,
             Lesson::Exit => self.exit || self.inn,
             Lesson::Gear => self.special_gear || self.inn,
+            Lesson::Vault => self.inn,
             Lesson::Stair => self.stair,
             Lesson::Goal => self.goal.is_some(),
             Lesson::GoalLevel => self.goal.as_ref().is_some_and(|g| g.reach_level.is_some()),
@@ -285,6 +305,7 @@ impl Sight {
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => false,
             Lesson::Jaws | Lesson::Plates | Lesson::Eye | Lesson::Swell => false,
             Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded | Lesson::Unbeatable | Lesson::Resisted => false,
+            Lesson::Rescued => false,
         }
     }
 
@@ -344,12 +365,16 @@ impl Sight {
                             fallen, buy potions and gear, or take a bounty on the next floor."
                 .into(),
             Lesson::Exit => "There's a way home here. Look for them at inns; in the garden this is the only one. Step onto it to \
-                             leave with everything you carry, or go on down for more. This is your \
-                             chance: fall further down, and you lose what this run found."
+                             leave with everything you carry, or go on down for more. In the other \
+                             delves, think hard: fall further down, and you lose what the run found."
                 .into(),
             Lesson::Gear => "Gear comes in three kinds, and the color of a chest tells you which is inside. \
-                             Whatever the kind, what you find down here is lost if the party falls before \
+                             Whatever the kind, what you find in a delve is lost if the party falls before \
                              you get it home."
+                .into(),
+            Lesson::Vault => "See the Vault Clerk? What you put in their care is safe at home, however the trip \
+                              ends. They fetch things you stored, too: down here, that's the only way to \
+                              wear them. Both cost chits, and more for things worth more. They won't take red gear."
                 .into(),
             Lesson::Stair => "The stairs down. Each floor is harder than the last, so step on \
                               only when you are healed: there is no way back up. You will be asked first."
@@ -370,6 +395,7 @@ impl Sight {
             Lesson::Fight | Lesson::Homecoming | Lesson::Defeat | Lesson::LastStand => String::new(),
             Lesson::Jaws | Lesson::Plates | Lesson::Eye | Lesson::Swell => String::new(),
             Lesson::Ambush | Lesson::Surprise | Lesson::Surrounded | Lesson::Unbeatable | Lesson::Resisted => String::new(),
+            Lesson::Rescued => String::new(),
         }
     }
 }
@@ -390,8 +416,13 @@ pub(crate) fn coaching(dungeon: &world_render::DungeonSceneRes, unlocks: &Unlock
     dungeon.active
         && dungeon.delve
         && unlocks.loaded
-        && !meld_proto::delves::first_delve_done(&unlocks.owned)
+        && new_to_it(unlocks)
         && someone_to_teach()
+}
+
+/// The garden is new to this account, or being played as if it were.
+fn new_to_it(unlocks: &UnlocksRes) -> bool {
+    unlocks.replaying.is_some() || !meld_proto::delves::first_delve_done(&unlocks.owned)
 }
 
 /// An unattended run has nobody to read a lesson or answer a question.
@@ -485,14 +516,15 @@ pub(crate) fn coach_the_delve(
                 .map(|h| h.name.clone()),
             upgrade: crate::goal_hud::unworn_upgrade(&roster.heroes, &found.gear, &vault.gear),
             wasting: dungeon.floor + 1 == meld_proto::delves::FIRST_WASTING_FLOOR,
-            room_for_more: unlocks.party_slots < 4,
+            room_for_more: if unlocks.replaying.is_some() { roster.heroes.len() < 4 } else { unlocks.party_slots < 4 },
             goal: goal.filter(|g| !g.way_on_open).cloned(),
             inn: goal.is_some_and(|g| g.shop),
             special_gear: found.gear.iter().any(|g| insurance_of(&g.insurance) != Insurance::Standard),
             ..default()
         };
-        if dungeon.shop.is_some() {
-            coach.learn(Lesson::Inn);
+        if let Some(shop) = &dungeon.shop {
+            let clerk = shop.keeper == meld_proto::keepers::Keeper::Vault.wire();
+            coach.learn(if clerk { Lesson::Vault } else { Lesson::Inn });
         }
         look_around(&world, me, &mut sight);
         // A run starts on a way out: how to walk comes before how to leave.
@@ -971,6 +1003,8 @@ mod tests {
         assert!(inn.say(Lesson::Exit).contains("the only one"));
         assert_eq!(coach.next(&inn, READ_SECS), Some(Lesson::Gear), "whatever has been found so far");
         assert_eq!(coach.next(&inn, READ_SECS), Some(Lesson::Gear), "it is the longest to read");
+        assert_eq!(coach.next(&inn, READ_SECS), Some(Lesson::Vault), "somewhere to put it");
+        assert!(inn.say(Lesson::Vault).contains("Vault Clerk"));
         assert_eq!(coach.next(&inn, READ_SECS), None);
     }
 

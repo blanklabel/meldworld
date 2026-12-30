@@ -519,6 +519,11 @@ pool split among whoever stands, so a bar for N heroes costs N times the fights.
 the Sunken Garden's floor 6 gives no slot; it opens The Underfold (`delve_underfold`), and a party
 gets there with four.
 
+**NOBODY DIES IN THE SUNKEN GARDEN BEFORE ITS LAST FIGHT** (`DG-180`, `meld_battle::guardian`): Tansy stands a
+party up again, in a fight or on a trap, and says what it did wrong (`what_went_wrong.rs`). A finished
+garden can be played again as a new account has it (`DG-181`, `run.enter_maze { replay }`); anything a
+joiner changes on the account has to be skipped while `Session::replaying` is set.
+
 **IN A DELVE, STORED GEAR STAYS IN THE VAULT** (`DG-152`, `meld_api::Carried`). A party has what it came
 down wearing; the Vault clerk on a shop floor puts things in and takes them out for a fee by their worth.
 Any new way to equip Vault gear must ask `Carried::left_behind`, or it is a way round the fee.

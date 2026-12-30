@@ -90,6 +90,7 @@ fn main() {
                         hub: None,
                         dungeon_mode: false,
                         delve: None,
+                        replay: false,
                     });
                 }
                 ServerMsg::RunStarted { .. } => {

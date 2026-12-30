@@ -133,6 +133,10 @@ impl GameState {
     /// The account's side of somebody joining: they are in the party it takes down next.
     pub(super) fn keep_company(&mut self, player_id: &str, slot: usize, name: &str, back_row: bool) {
         let Some(party) = self.world_of(player_id).and_then(|w| w.party_classes.get(player_id).cloned()) else { return };
+        self.pending_gear_load.push(player_id.to_string());
+        if self.sessions.get(player_id).is_some_and(|s| s.replaying.is_some()) {
+            return;
+        }
         if let Some(s) = self.sessions.get_mut(player_id) {
             let names = s.hero_names.get_or_insert_with(Vec::new);
             while names.len() <= slot {
@@ -151,11 +155,26 @@ impl GameState {
                 m.party = party;
             }
         }
-        self.pending_gear_load.push(player_id.to_string());
+    }
+
+    /// The party that waited in town while the garden was played again is the account's once more.
+    pub(super) fn end_the_replay(&mut self, player_id: &str) {
+        let Some(s) = self.sessions.get_mut(player_id) else { return };
+        let Some(party) = s.replaying.take() else { return };
+        s.character_class = party.first().copied().unwrap_or(s.character_class);
+        s.party_comp = Some(party);
     }
 }
 
 impl WorldActor {
+    /// Save a change to the account's heroes or what they wear. Nothing is saved for a party
+    /// playing the first delve again: those are not the account's heroes (DG-181).
+    pub(super) fn write_for(&self, pid: &str, write: DbWrite) {
+        if !self.replays.contains(pid) {
+            let _ = self.db_writes.send(write);
+        }
+    }
+
     fn party_and_company(&self, pid: &str) -> Vec<CharacterClass> {
         let mut party = self.party_classes.get(pid).cloned().unwrap_or_default();
         party.extend(self.company.get(pid).into_iter().flatten().map(|c| c.class));
@@ -397,7 +416,7 @@ impl WorldActor {
         if gear.len() <= slot {
             gear.resize(slot + 1, GearBonus::default());
         }
-        let _ = self.db_writes.send(DbWrite::HeroClass(pid.to_string(), slot as i16, meld_run::class_key(class).to_string()));
+        self.write_for(pid, DbWrite::HeroClass(pid.to_string(), slot as i16, meld_run::class_key(class).to_string()));
         Some(slot)
     }
 
@@ -574,6 +593,52 @@ mod tests {
         g.grant_milestone("p0", TWENTY);
         arrive(&mut g);
         assert_eq!(g.world_of("p0").unwrap().party_classes["p0"].len(), 3, "never twice");
+    }
+
+    #[tokio::test]
+    async fn the_garden_played_again_is_the_garden_as_it_was_and_the_party_in_town_is_left_alone() {
+        use meld_proto::{delves, enums::CharacterClass::*};
+        let (mut g, mut rx, _) = router(1).await;
+        let (tx, mut writes) = mpsc::unbounded_channel();
+        g.db_writes = tx;
+        let party = vec![Psyker, Keeper, Hunter, Explorer];
+        let mut owned: Vec<String> = delves::FIRST_DELVE_EARNS.iter().map(|k| k.to_string()).collect();
+        owned.extend(unlocks::UNLOCKS.iter().map(|u| u.key.to_string()));
+        owned.dedup();
+        g.sessions.get_mut("p0").unwrap().unlocks = Some(owned);
+        g.sessions.get_mut("p0").unwrap().hero_names = Some(["Ada", "Bo", "Cy", "Di"].map(String::from).to_vec());
+        let ask = |replay: bool| RawEnvelope {
+            msg_type: wr::EnterMaze::TYPE.into(),
+            seq: 1,
+            ts: 0,
+            payload: serde_json::json!({
+                "party": party, "dungeon_mode": true, "delve": delves::FIRST, "replay": replay,
+            }),
+        };
+        let _ = g.handle_enter_maze("p0", ask(true));
+        let w = g.world_of_mut("p0").expect("down there");
+        assert_eq!(w.party_classes["p0"], [Explorer], "a new player's Explorer, alone");
+        assert_ne!(w.hero_names["p0"], ["Ada"], "who is a Psyker, and in town");
+        assert_eq!(w.gear_bonuses["p0"], meld_db::starting_bonuses(&["explorer".to_string()]));
+        assert!(w.short_handed("p0"));
+        let r = w.run.runs.iter().find(|r| r.player_id == "p0").unwrap();
+        assert!(r.backpack.iter().any(|i| i.item_kind == "bloom_salve"), "with a new player's salves");
+        let who = w.next_to_join("p0", Resonant, None).expect("somebody to meet");
+        w.company.entry("p0".into()).or_default().push(who);
+        arrive(&mut g);
+        assert_eq!(g.world_of("p0").unwrap().party_classes["p0"], [Explorer, Resonant]);
+        let s = &g.sessions["p0"];
+        assert_eq!(s.hero_names.as_ref().unwrap(), &["Ada", "Bo", "Cy", "Di"]);
+        sent(&mut rx[0]);
+
+        g.release_from_run("p0");
+        let s = &g.sessions["p0"];
+        assert_eq!((s.party_comp.as_ref(), s.replaying.is_none(), s.character_class), (Some(&party), true, Psyker));
+        let touched = std::iter::from_fn(|| writes.try_recv().ok()).any(|m| matches!(m, DbWrite::HeroClass(..)));
+        assert!(!touched, "the account's heroes changed class");
+
+        let _ = g.handle_enter_maze("p0", ask(false));
+        assert_eq!(g.world_of("p0").unwrap().party_classes["p0"], party, "only when asked");
     }
 
     #[tokio::test]

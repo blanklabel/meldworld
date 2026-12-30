@@ -2332,7 +2332,8 @@ fn a_new_player_who_reaches_the_last_fight_has_four_heroes() {
     };
     let runs = played(&cell);
     let there: Vec<&Report> = runs.iter().filter(|r| r.bosses.iter().any(|b| b.depth == 6)).collect();
-    assert!(there.len() >= 3, "{} of {} got there", there.len(), runs.len());
+    let ends: Vec<(&str, usize)> = runs.iter().map(|r| (r.end, r.bosses.len())).collect();
+    assert_eq!(there.len(), runs.len(), "nobody dies on the way (DG-180): {ends:?}");
     for r in there {
         let came: Vec<(&str, usize, bool)> = r.joined.iter().map(|(c, d, f)| (c.as_str(), *d, *f)).collect();
         assert_eq!(came, [("resonant", 3, true), ("hunter", 4, true), ("shifter", 5, false)]);

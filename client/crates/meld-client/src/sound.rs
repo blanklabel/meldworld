@@ -96,7 +96,7 @@ fn word_cue(word: &str, friendly: bool) -> Option<Cue> {
         "fled" | "revived" | "adrenaline" => return None,
         "steadied" => Cue::Boon,
         statuses::FADING => Cue::Stagger,
-        statuses::SAVED => Cue::Raised,
+        statuses::SAVED | statuses::RESCUED => Cue::Raised,
         _ if friendly => Cue::Boon,
         _ => Cue::AilBind,
     })

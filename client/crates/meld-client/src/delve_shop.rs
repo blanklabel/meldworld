@@ -154,7 +154,7 @@ pub(crate) fn delve_counter(stock: &ShopStock, spin: &CounterState) -> CounterVi
     }
     let nothing = match (rows.is_empty(), keeper) {
         (false, _) => "Pick something.",
-        (true, Keeper::Vault) if spin.taking => "There is nothing in your Vault.",
+        (true, Keeper::Vault) if spin.taking => "There is nothing for me to bring down to you.",
         (true, Keeper::Vault) => "You carry nothing to put in.",
         (true, _) => "There is nothing left to have here.",
     };
