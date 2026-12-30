@@ -204,14 +204,23 @@ which is what you want for QA. The party/flag env vars (`MELD_PARTY`,
 server/Postgres path — default builds are unchanged.
 
 `make dist` builds for the host OS/arch only. For **cross-platform** binaries
-(Windows `.exe`, macOS, Linux) there's a `dist` GitHub Actions workflow
+(Windows `.exe`, macOS, Linux on x86-64 and ARM64) there's a `dist` GitHub Actions workflow
 ([`.github/workflows/dist.yml`](.github/workflows/dist.yml)) that runs the same
-`embedded-server` release build on each native runner — no flaky cross-compiling.
+`embedded-server` release build on each native runner — no flaky cross-compiling. It also builds
+the phone apps (below).
 It runs on every merge to `main` (binaries are downloadable run artifacts — the
 "latest main" build), on demand from the Actions tab ("dist" → "Run workflow"),
-and on a `v*` tag (which also attaches the per-OS binaries to a GitHub Release).
+and on a `v*` tag (which also attaches every platform's file to a GitHub Release, and makes none if one of them failed).
 `make release VERSION=v0.1.0` is the one-liner for the tag path: it tags the
 latest `origin/main` and pushes, and CI does the rest.
+
+**The phone apps** are the same game with its server inside (`own-server`), and their assets
+beside it as files. `client/scripts/build_android.sh` makes the APK from the `meld-android` crate,
+which lists its own dependencies, so a new one in `meld-client` goes there too.
+`client/scripts/build_ios.sh sim|device` makes an app for the simulator or an unsigned `.ipa`, which a
+phone refuses until it is signed. A crate with no phone support belongs in `meld-client`'s
+`cfg(not(any(target_os = "android", target_os = "ios")))` list. With the login boxes empty, Play
+starts as a guest.
 
 **There is no browser client.** The wasm build is removed — `make play` runs the
 NATIVE window against a local server, and every dev/QA toggle is a `MELD_*` env var

@@ -101,7 +101,7 @@ dist:
 # Cut a cross-platform QA release. Tags the LATEST origin/main (not your local
 # branch — releases ship canonical main, and this sidesteps tagging an orphaned
 # commit) with VERSION, then pushes the tag. The `dist` GitHub Actions workflow
-# picks up the `v*` tag, builds the native win/mac/linux binaries, and attaches
+# picks up the `v*` tag, builds for win/mac/linux (x86-64 and ARM64)/Android/iOS, and attaches
 # them to a GitHub Release. Builds happen in CI, so this is quick + local-toolchain
 # free. Needs only git + a GitHub origin.
 #
@@ -115,12 +115,12 @@ release:
 		echo "✗ tag $(VERSION) already exists (local or remote) — pick a new version"; exit 1; \
 	fi
 	@echo "→ Tagging origin/main ($$(git rev-parse --short origin/main)) as $(VERSION) and pushing…"
-	@git tag -a "$(VERSION)" origin/main -m "MELDWORLD $(VERSION) — self-contained QA binaries (win/mac/linux)"
+	@git tag -a "$(VERSION)" origin/main -m "MELDWORLD $(VERSION) — self-contained QA builds (win/mac/linux/android/ios)"
 	@git push origin "$(VERSION)" || { git tag -d "$(VERSION)" >/dev/null; echo "✗ push failed; removed the local tag. Nothing published."; exit 1; }
 	@echo ""
-	@echo "✔ Pushed $(VERSION). CI is building the binaries now (a few minutes)."
+	@echo "✔ Pushed $(VERSION). CI is building every platform now (about 40 minutes)."
 	@echo "  Actions:  https://github.com/$(GH_SLUG)/actions/workflows/dist.yml"
-	@echo "  Release:  https://github.com/$(GH_SLUG)/releases/tag/$(VERSION)   (assets appear when the build finishes)"
+	@echo "  Release:  https://github.com/$(GH_SLUG)/releases/tag/$(VERSION)   (it appears once every platform has built; if one fails, re-run that job)"
 
 # HD-2D render look-dev scene — a standalone diorama (no Postgres/server) for
 # tuning the camera / bloom / tilt-shift DoF / fog live with the keyboard. The

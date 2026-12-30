@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Needs the Android SDK and NDK, and `rustup target add aarch64-linux-android`.
+# `--features own-server` makes the app that needs no server.
 # Settings go in a file, since an app has no environment:
 #   adb push meld.env /sdcard/Android/data/com.meldworld.client/files/meld.env
 # `adb reverse tcp:8080 tcp:<server port>` lets it reach a server on this machine.
@@ -32,7 +33,13 @@ mkdir -p "$OUT/lib/arm64-v8a"
 (cd "$OUT" && zip -q -0 raw.apk lib/arm64-v8a/libmeldworld.so)
 "$TOOLS/zipalign" -f -P 16 4 "$OUT/raw.apk" "$OUT/aligned.apk" 2>/dev/null \
     || "$TOOLS/zipalign" -f -p 4 "$OUT/raw.apk" "$OUT/aligned.apk"
-"$TOOLS/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
+KEYS="$HOME/.android/debug.keystore"
+if [ ! -f "$KEYS" ]; then
+    mkdir -p "$(dirname "$KEYS")"
+    keytool -genkeypair -keystore "$KEYS" -storepass android -keypass android -alias androiddebugkey \
+        -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+fi
+"$TOOLS/apksigner" sign --ks "$KEYS" --ks-pass pass:android \
     --out "$OUT/meldworld.apk" "$OUT/aligned.apk"
 rm -rf "$OUT/raw.apk" "$OUT/aligned.apk" "$OUT/lib"
 ls -lh "$OUT/meldworld.apk"

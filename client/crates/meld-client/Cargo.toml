@@ -42,8 +42,8 @@ rlimit = "0.10"
 bevy_hanabi = { version = "0.20", default-features = false, features = ["3d"] }
 
 # Puts the invite for a player's agent on the clipboard. Bevy's own needs a feature that
-# rebuilds the engine. It does not build for Android.
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# rebuilds the engine. It does not build for phones.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 arboard = { version = "3.6", default-features = false }
 
 [features]
@@ -61,7 +61,8 @@ embedded-assets = ["dep:bevy_embedded_assets"]
 embedded-server = ["embedded-assets", "own-server"]
 
 # The same server in-process with the assets read from disk (`BEVY_ASSET_ROOT`), so changing a
-# picture does not pack all of them again. For trying a change; never shipped.
+# picture does not pack all of them again. For trying a change, and for the phone apps, which carry
+# their assets as files.
 own-server = ["dep:meld-server", "dep:meld-mcp", "dep:tokio"]
 
 

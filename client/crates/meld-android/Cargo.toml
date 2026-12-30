@@ -16,7 +16,7 @@ doctest = false
 
 [features]
 embedded-assets = []
-embedded-server = []
+own-server = ["meld-client/own-server"]
 
 [dependencies]
 meld-client = { path = "../meld-client" }

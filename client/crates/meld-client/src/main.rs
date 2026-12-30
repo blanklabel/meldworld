@@ -78,6 +78,7 @@ mod delve_grime; // DG-53: webs, growth, cracks and bones
 mod delve_arena; // DG-54: the room a fight in a delve happens in
 mod light_beams; // DG-61: rays round torches, and shafts through cracks overhead
 mod living_light; // DG-61: lamps that waver, and creatures that light themselves
+mod phone_screen; // a phone's short screen gets smaller units, so the menus fit
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_build; // DG-76: solid shapes cut from a tile sheet
 mod delve_looks; // DG-76: what each kind of delve floor is built from
@@ -335,6 +336,16 @@ fn read_android_env() {
     }
 }
 
+/// Everything drawn as particles. The iOS simulator's graphics have no indirect drawing, which
+/// they need, and the game would quit; every iPhone that runs iOS 17 has it.
+fn particles(app: &mut App) {
+    if cfg!(all(target_os = "ios", target_env = "sim")) {
+        app.init_asset::<bevy_hanabi::EffectAsset>();
+    } else {
+        app.add_plugins(bevy_hanabi::HanabiPlugin);
+    }
+}
+
 #[bevy_main]
 fn main() {
     #[cfg(target_os = "android")]
@@ -352,6 +363,11 @@ fn main() {
 
     let base = server_base();
     let mut app = App::new();
+    // On iOS each frame is asked for by the one before it, and one lost request stopped the game
+    // for good. This also wakes it on a timer.
+    if cfg!(target_os = "ios") {
+        app.insert_resource(bevy::winit::WinitSettings::mobile());
+    }
     // ⚠️ **INSERTED ABOVE THE `#[cfg]`, NOT BELOW IT.** An attribute binds to the NEXT item, so
     // a block dropped between `#[cfg(feature = "embedded-assets")]` and the statement it guards
     // steals the gate and leaves the asset plugin unconditional — which only fails when the
@@ -432,7 +448,7 @@ fn main() {
         )
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
-        .add_plugins((offscreen::Offscreen, world_view::plugin))
+        .add_plugins((offscreen::Offscreen, world_view::plugin, phone_screen::plugin))
         .add_plugins((hands::Hands, contraptions::plugin, echo_fx::plugin, props::plugin))
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
@@ -468,7 +484,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<threats::ThreatMat>::default())
         .add_plugins(MaterialPlugin::<ring_digits::RingDigitDecal>::default())
         .add_plugins(MaterialPlugin::<battle_radial::CommandWheel>::default())
-        .add_plugins(bevy_hanabi::HanabiPlugin)
+        .add_plugins(particles)
         .add_plugins(MaterialPlugin::<battle_fx::AbilityFx>::default())
         .add_plugins(MaterialPlugin::<battle_fx::ScreenWash>::default())
         .add_plugins(MaterialPlugin::<portal_fx::RiftMat>::default())
@@ -2047,6 +2063,10 @@ fn fetch_join_board(net: NonSend<NetRes>) {
 /// Marker for the immediate-mode unlock-banner root.
 #[derive(Component)]
 struct UnlockBannerRoot;
+
+/// The unlock banner's button.
+#[derive(Component)]
+struct UnlockOn;
 
 /// The two "announce this to the player" queues, bundled: `pump_net` is already at
 /// Bevy's system-param ceiling, and these two always travel together anyway.
@@ -4658,6 +4678,18 @@ mod harvest_pop_tests {
             app.update();
             assert_eq!(banners(&mut app), 0, "[Space] did not dismiss on {screen:?}");
         }
+    }
+
+    /// A phone has no keys, and while the banner is up the buttons under it are off.
+    #[test]
+    fn an_unlock_banner_goes_when_its_button_is_pressed() {
+        let mut app = announce_app(Screen::Ended);
+        app.update();
+        app.update();
+        let button = app.world_mut().query_filtered::<Entity, With<UnlockOn>>().single(app.world()).expect("one button");
+        app.world_mut().entity_mut(button).insert(bevy::ui::Pressed);
+        app.update();
+        assert_eq!(banners(&mut app), 0);
     }
 
     /// A state that does not DRAW the banner must not inherit its node, or the thing
