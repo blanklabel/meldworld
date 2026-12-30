@@ -28,12 +28,17 @@ impl Stages {
         (!self.all.is_empty()).then_some((self.at as u8 + 1, self.moves))
     }
 
-    pub(super) fn worn(&self, tick: u64) -> Vec<String> {
+    pub(super) fn worn(&self, tick: u64, health: f64) -> Vec<String> {
         let Some((n, _)) = self.now() else { return Vec::new() };
         let mut out = vec![format!("{}{n}", trials::STAGE_TOKEN)];
         out.extend(self.all[self.at].look.map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
         if tick < self.turning_until {
             out.push(trials::TURNING_TOKEN.to_string());
+        } else if self.at + 1 < self.all.len() {
+            let near = self.tune.ends_at.get(self.at).is_some_and(|line| health <= line + self.tune.shows_within);
+            if near || self.moves >= self.tune.ends_after_moves {
+                out.push(trials::SHOWING_TOKEN.to_string());
+            }
         }
         out
     }

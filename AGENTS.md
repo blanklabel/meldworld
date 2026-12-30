@@ -2581,6 +2581,13 @@ by beating floor 10 with exactly the ones before it on. One whose `built` is fal
 yet and counts for nothing: set it when the condition does what it says. All of it is **off**
 (`[worldgen] delve_conditions_on`), and off means no player can tell it is there.
 
+**A BOSS'S FIGHT CAN HAVE STAGES** (`DG-197`, `trials::STAGES`, `meld_battle::stages`,
+`changing.rs`). Each has its own moves, look, weaknesses and abilities, and the boss keeps attacking
+and casting through all of them. The Briar Lord met again on the Underfold's floors 4 and 6 is
+`briarlord_returned`, never `briarlord`: the Sunken Garden's fight must not change (owner's rule), and
+`the_garden_fight_move_for_move` prints a number that moves if it did. His later looks are drawn by
+`make_briarlord_looks.py`; `MELD_BATTLE=1 MELD_WORDS=briarlord_returned[2|3|4][+showing|+change]` shows them.
+
 **THE ALL-FATHER IS A SECRET, AND NOTHING MAY GIVE HIM AWAY** (`DG-87`, CANON D29). The way down to
 him is a crack one small slime opens if it is followed, on one of the Underfold's floors 7 to 9. The
 server says nothing of the crack until then, and what he leaves is hidden from every list

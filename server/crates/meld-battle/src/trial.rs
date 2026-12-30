@@ -1134,7 +1134,7 @@ impl Battle {
         for (ty, times) in &t.taught {
             on_boss.push(format!("{}{}:{times}", trials::TAUGHT_TOKEN, ty.to_wire()));
         }
-        on_boss.extend(t.stages.worn(self.tick_count));
+        on_boss.extend(t.stages.worn(self.tick_count, f64::from(fighters[t.boss].hp) / f64::from(fighters[t.boss].max_hp.max(1))));
         for hero in &t.stages.roses {
             wanted.entry(*hero).or_default().push(trials::ROSE_TOKEN.to_string());
         }

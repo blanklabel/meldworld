@@ -279,6 +279,7 @@ pub struct Forms {
 pub struct BossStages {
     pub ends_at: Vec<f64>,
     pub ends_after_moves: usize,
+    pub shows_within: f64,
     pub breath_ticks: u64,
     pub weak_mult: f64,
     pub tough_mult: f64,

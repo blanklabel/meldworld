@@ -344,7 +344,7 @@ pub(crate) fn battle_opening_flag() -> Option<String> {
     std::env::var("MELD_OPENING").ok().filter(|s| !s.is_empty())
 }
 
-/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>][@<seconds>]`: loop a boss's
+/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>|showing|change][@<seconds>]`: loop a boss's
 /// words in the battle mockup. `2` is its second move, `+giant` its shape; `@` holds one moment. A `meld-words` file in
 /// `MELD_SHOT_CHANNEL` overrides it live.
 pub(crate) fn words_flag() -> Option<String> {

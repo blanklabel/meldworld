@@ -37,6 +37,7 @@ const SPANS: &[(&str, f32, f32, f32)] = &[
 ];
 
 pub(crate) fn span_of(boss: &str) -> ArtSpan {
+    let boss = meld_proto::bosses::remembered_as(boss);
     SPANS
         .iter()
         .find(|(k, ..)| *k == boss)
@@ -97,6 +98,7 @@ const SMALLEST: f32 = 0.6;
 const BIGGEST: f32 = 2.1;
 
 pub(crate) fn size_of(kind: &str) -> f32 {
+    let kind = meld_proto::bosses::remembered_as(kind);
     SIZES.iter().find(|(k, _)| *k == kind).map_or(1.0, |(_, size)| *size)
 }
 

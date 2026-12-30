@@ -4122,6 +4122,7 @@ greedy_feast = 3.0            # times what Slake heals from being struck too oft
 [boss_stages]
 ends_at = [0.70, 0.35]        # a stage ends once the boss is down to this share of its health...
 ends_after_moves = 2          # ...or its moves have come up this many times
+shows_within = 0.12           # the next look comes through this much health before the stage ends
 breath_ticks = 30             # it does nothing while it changes
 weak_mult = 1.75              # to what its new shape fears...
 tough_mult = 0.5              # ...and what it turns aside

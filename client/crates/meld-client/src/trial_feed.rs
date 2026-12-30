@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, SUMMONED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, SUMMONED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -109,6 +109,7 @@ impl TrialFeed {
             battle.combatants.iter().filter(move |c| c.hp > 0 && c.statuses.iter().any(|s| s == token))
         };
         now.marked = wearing(MARK_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
+        now.called = wearing(CALLED_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
         now.bare = wearing(BARE_TOKEN).next().map(|c| c.id.clone());
         now.guarded = wearing(GUARD_TOKEN).map(|c| c.id.clone()).collect();
         now.holding = c.statuses.iter().any(|s| s == HOLD_TOKEN);

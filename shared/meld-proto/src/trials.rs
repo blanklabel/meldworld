@@ -270,6 +270,8 @@ pub const LOOK_TOKEN: &str = "trial_look:";
 pub const STAGE_TOKEN: &str = "trial_stage:";
 /// On a boss changing from one stage to the next.
 pub const TURNING_TOKEN: &str = "trial_turning";
+/// On a boss whose next look has begun to come through.
+pub const SHOWING_TOKEN: &str = "trial_showing";
 /// The status effect as it starts to.
 pub const TURNED_STATUS: &str = "stage_turned";
 /// The status effect as the finger moves.
@@ -672,7 +674,8 @@ pub fn row_on<S: AsRef<str>>(boss: &str, statuses: &[S]) -> Option<usize> {
 
 /// Whoever it names.
 pub fn is_line_of(boss: &str, text: &str) -> bool {
-    trials_of(boss).flat_map(|t| [t.tell, t.answered_text, t.missed_text]).any(|line| {
+    let moves = stages_of(boss).next().map(|_| [MOVED_LINE, BACK_LINE]).into_iter().flatten();
+    trials_of(boss).flat_map(|t| [t.tell, t.answered_text, t.missed_text]).chain(moves).any(|line| {
         match line.split_once("{hero}") {
             Some((before, after)) => {
                 text.len() >= before.len() + after.len() && text.starts_with(before) && text.ends_with(after)

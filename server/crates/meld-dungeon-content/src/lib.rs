@@ -1109,7 +1109,7 @@ mod arena_tests {
                 }
             }
         }
-        assert_eq!(shapes.len(), 10);
+        assert_eq!(shapes.len(), 11);
     }
 
     #[test]

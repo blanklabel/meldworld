@@ -12,7 +12,8 @@ use bevy::shader::ShaderRef;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use meld_proto::trials::{fill, trials_of, Trial};
+use meld_proto::bosses::BRIAR_RETURNED;
+use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE};
 
 mod little;
 mod major;
@@ -39,6 +40,8 @@ pub(crate) struct WordsInput {
     pub(crate) row: usize,
     pub(crate) boss_id: String,
     pub(crate) marked: Option<String>,
+    /// The hero a hand beckons.
+    pub(crate) called: Option<String>,
     /// In summon order.
     pub(crate) bodies: Vec<String>,
     /// The body with its hide showing.
@@ -137,12 +140,60 @@ pub(crate) struct Row {
 }
 
 impl Row {
-    fn trial(&self) -> &'static Trial {
+    pub(crate) fn trial(&self) -> &'static Trial {
         trials_of(self.boss).nth(self.row).expect("every row performs a trial")
     }
 }
 
 pub(crate) const ROWS: &[Row] = &[
+    Row {
+        boss: BRIAR_RETURNED,
+        row: 0,
+        kind: Kind::Thorn,
+        hold: 3.0,
+        opens: Cue::ThornWither,
+        turns: Some(Cue::ThornCreak),
+        bed: None,
+        hit: None,
+        answered: Cue::ThornWither,
+        missed: Cue::ThornLash,
+    },
+    Row {
+        boss: BRIAR_RETURNED,
+        row: 1,
+        kind: Kind::Thorn,
+        hold: 1.4,
+        opens: Cue::ThornWither,
+        turns: Some(Cue::ThornCreak),
+        bed: None,
+        hit: None,
+        answered: Cue::ThornWither,
+        missed: Cue::ThornLash,
+    },
+    Row {
+        boss: BRIAR_RETURNED,
+        row: 2,
+        kind: Kind::Thorn,
+        hold: 1.4,
+        opens: Cue::PlatesLock,
+        turns: Some(Cue::ThornCreak),
+        bed: None,
+        hit: Some(Cue::PlateHit),
+        answered: Cue::PlatesFall,
+        missed: Cue::ThornLash,
+    },
+    Row {
+        boss: BRIAR_RETURNED,
+        row: 3,
+        kind: Kind::Thorn,
+        hold: 1.0,
+        opens: Cue::CryptGrind,
+        turns: Some(Cue::ThornCreak),
+        bed: None,
+        hit: Some(Cue::PlateHit),
+        answered: Cue::StoneShatter,
+        missed: Cue::ThornLash,
+    },
     Row {
         boss: "briarlord",
         row: 0,
@@ -440,6 +491,10 @@ pub(crate) fn row_of(boss: &str, row: usize) -> Option<&'static Row> {
 /// With other parties in, "you" is ambiguous.
 const JAWS_AMONG: &str = "The jaws close on {hero}";
 
+const AND_YOU: &str = "And you, {hero}";
+/// Seconds the finger takes to swing from one hero to another.
+const SWING: f32 = 0.45;
+
 const TICK: f32 = 1.0;
 const TENTH: f32 = 0.1;
 
@@ -519,6 +574,10 @@ struct Show {
     /// Eased 0 to 1: the named hero is braced; the breath is held.
     braced: f32,
     held: f32,
+    /// Who the finger was on before, and seconds since it left them.
+    was: Option<String>,
+    swung: f32,
+    said_to: Option<String>,
 }
 
 /// A plate or a stretch of scales, in the order they come off.
@@ -552,6 +611,9 @@ impl Show {
             turned: false,
             braced: 0.0,
             held: 0.0,
+            was: None,
+            swung: SWING,
+            said_to: input.marked.clone(),
             input: WordsInput { phase: Phase::Open, ..input.clone() },
         }
     }
@@ -579,6 +641,7 @@ impl Show {
         }
         self.age += dt;
         self.since += dt;
+        self.swung += dt;
         self.blow = (self.blow - dt * 2.6).max(0.0);
         if let Some(over) = &mut self.over {
             *over += dt;
@@ -615,6 +678,10 @@ impl Show {
                         if drop > 1e-4 {
                             self.step_of = Some(self.step_of.map_or(drop, |s| s.min(drop)));
                         }
+                    }
+                    if now.phase == Phase::Open && now.marked != self.input.marked && now.marked.is_some() && self.points_on() {
+                        (self.was, self.swung) = (self.input.marked.clone(), 0.0);
+                        play(Cue::ThornCreak);
                     }
                     self.input = now.clone();
                 }
@@ -663,6 +730,20 @@ impl Show {
         }
     }
 
+    fn points_on(&self) -> bool {
+        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley)
+    }
+
+    fn say_again(&mut self, name: &str) {
+        let text = match self.row.trial().watch {
+            Watch::Wavers if self.you != name => fill(MOVED_LINE, name),
+            Watch::Wavers => fill(BACK_LINE, name),
+            _ => fill(AND_YOU, name),
+        };
+        self.you = name.to_string();
+        self.line = Line::new(&text);
+    }
+
     fn finished(&self) -> bool {
         self.over.is_some_and(|o| o > ENDING) || self.cut.is_some_and(|c| c > 0.35)
     }
@@ -708,6 +789,9 @@ struct Stage {
     /// Clockwise from top left.
     boss_quad: Option<[Vec2; 4]>,
     marked: Option<Spot>,
+    /// Where the finger was, and whom it beckons.
+    was: Option<Spot>,
+    called: Option<Spot>,
     bodies: Vec<Option<Spot>>,
     bare: Option<Spot>,
     guarded: Vec<Spot>,
@@ -1054,8 +1138,11 @@ fn last_words(c: &Scene, page: &mut Page) {
 }
 
 fn thorn(c: &Scene, page: &mut Page) {
+    beckon(c, page);
     let (show, stage, s) = (c.show, c.stage, c.s);
-    let hero = stage.marked.map_or(stage.size * Vec2::new(0.65, 0.66), |m| m.at - Vec2::Y * m.tall * 0.25);
+    let chest = |m: Spot| m.at - Vec2::Y * m.tall * 0.25;
+    let hero = stage.marked.map_or(stage.size * Vec2::new(0.65, 0.66), chest);
+    let hero = stage.was.map_or(hero, |was| chest(was).lerp(hero, smooth(show.swung / SWING)));
     // A teammate behind the allies' panel would have their name hidden.
     let hero = hero.max(Vec2::new(0.0, stage.top + 22.0 * s));
     // From the roomier side (below the boss there is no room). Decided off the middle, or a lone
@@ -1091,7 +1178,12 @@ fn thorn(c: &Scene, page: &mut Page) {
     let tail = tip - aim * (head + reach + 34.0 * s);
     let spot = |u: f32| tail.lerp(tip - aim * head * 0.6, u) + side * (bend(u) + 33.0 * s * (1.0 - u * 0.62));
     let (dead, seen) = (smooth(show.end(Phase::Answered, 0.0, 0.5)), c.alpha * grown * (1.0 - gone));
-    let bark = Vec3::new(0.22, 0.32, 0.10).lerp(Vec3::new(0.36, 0.25, 0.15), dead);
+    let (live, husk, barb) = match (show.row.boss, show.row.row) {
+        (BRIAR_RETURNED, 2) => (Vec3::new(0.34, 0.44, 0.54), Vec3::new(0.30, 0.30, 0.34), Vec3::new(0.85, 1.05, 1.35)),
+        (BRIAR_RETURNED, 3) => (Vec3::new(0.80, 0.74, 0.60), Vec3::new(0.45, 0.40, 0.34), Vec3::new(1.7, 1.6, 1.35)),
+        _ => (Vec3::new(0.22, 0.32, 0.10), Vec3::new(0.36, 0.25, 0.15), Vec3::ONE),
+    };
+    let bark = live.lerp(husk, dead);
     for k in 0..16usize {
         let (a, b) = (k as f32 / 16.0, (k + 1) as f32 / 16.0);
         if b > grown + 0.01 {
@@ -1102,14 +1194,14 @@ fn thorn(c: &Scene, page: &mut Page) {
         let long = mix(17.0, 32.0, near) * s * (0.8 + 0.4 * rand(k, 3));
         let lean = aim.rotate(Vec2::from_angle(out * mix(1.15, 0.75, near)));
         let root = spot((a + b) * 0.5);
-        page.prop(Part::Thorn, root + lean * long * 0.5, Vec2::new(long, 13.0 * s), lean.to_angle(), [out, near, dead], Vec3::ONE, seen);
+        page.prop(Part::Thorn, root + lean * long * 0.5, Vec2::new(long, 13.0 * s), lean.to_angle(), [out, near, dead], barb, seen);
     }
     let sharp = seen * smooth((grown - 0.8) / 0.2);
     for (turned, long, broad) in [(2.55, 44.0, 18.0), (-2.55, 44.0, 18.0)] {
         let d = aim.rotate(Vec2::from_angle(turned));
-        page.prop(Part::Thorn, tip - aim * head * 0.35 + d * long * 0.5 * s, Vec2::new(long, broad) * s, d.to_angle(), [0.4 * turned.signum(), 0.4, dead], Vec3::ONE, sharp);
+        page.prop(Part::Thorn, tip - aim * head * 0.35 + d * long * 0.5 * s, Vec2::new(long, broad) * s, d.to_angle(), [0.4 * turned.signum(), 0.4, dead], barb, sharp);
     }
-    page.prop(Part::Thorn, tip - aim * head * 0.5, Vec2::new(head * 1.7, 34.0 * s), aim.to_angle(), [0.0, 1.0, dead], Vec3::ONE, sharp);
+    page.prop(Part::Thorn, tip - aim * head * 0.5, Vec2::new(head * 1.7, 34.0 * s), aim.to_angle(), [0.0, 1.0, dead], barb, sharp);
     let beat = 0.5 + 0.5 * (c.t * mix(4.0, 11.0, near)).sin();
     page.prop(Part::Glow, tip + aim * 12.0 * s, Vec2::splat(74.0 * s), 0.0, [0.0; 3], Vec3::new(1.5, 0.16, 0.08), sharp * (0.2 + 0.35 * beat) * (1.0 - held));
 
@@ -1142,6 +1234,29 @@ fn thorn(c: &Scene, page: &mut Page) {
     ring(page, hero, 190.0 * s, burst, Vec3::new(2.4, 0.3, 0.16));
     let ward = show.end(Phase::Answered, 0.0, 0.5);
     ring(page, tip + aim * 20.0 * s, 150.0 * s, ward, Vec3::new(0.9, 1.5, 2.2));
+}
+
+fn beckon(c: &Scene, page: &mut Page) {
+    let (Some(hero), Some(boss)) = (c.stage.called, c.stage.boss) else { return };
+    let (s, t) = (c.s, c.t);
+    let seen = c.alpha * c.act * (1.0 - smooth(c.show.over.unwrap_or(0.0) / 0.3));
+    let from = hero.at - Vec2::Y * hero.tall * 0.2;
+    let to = boss.at + Vec2::Y * boss.tall * 0.15;
+    let way = to - from;
+    let side = way.normalize_or(Vec2::NEG_Y).perp();
+    let steel = Vec3::new(0.95, 1.35, 1.9);
+    for k in 0..7usize {
+        let u = (t * 0.55 + k as f32 / 7.0).fract();
+        let fade = seen * smooth(u / 0.12) * smooth((1.0 - u) / 0.3);
+        let at = from + way * (0.10 + 0.72 * u) + side * (u * PI).sin() * 26.0 * s;
+        let along = way.to_angle();
+        for turned in [2.45f32, -2.45] {
+            let d = Vec2::from_angle(along + turned);
+            page.stroke(at, at + d * mix(26.0, 15.0, u) * s, 5.0 * s, false, true, steel, fade);
+        }
+    }
+    let pull = (t * 1.1).fract();
+    page.prop(Part::Ring, from, Vec2::splat(mix(150.0, 60.0, smooth(pull)) * s), 0.0, [0.08, 0.0, 0.0], steel, seen * (1.0 - pull) * 0.8);
 }
 
 fn ring(page: &mut Page, at: Vec2, size: f32, u: f32, rgb: Vec3) {
@@ -2275,6 +2390,11 @@ pub(crate) fn drive_boss_words(
             fx.shake = fx.shake.max(0.55);
         }
     }
+    if show.points_on() && show.input.marked.is_some() && show.said_to != show.input.marked {
+        let name = named(&battle, show.input.marked.as_deref());
+        show.say_again(&name);
+        show.said_to = show.input.marked.clone();
+    }
     let Some((mesh, mat)) = &words.drawn else { return };
     if show.finished() {
         words.show = None;
@@ -2305,6 +2425,8 @@ pub(crate) fn drive_boss_words(
         boss: boss.map(|b| b.0),
         boss_quad: boss.map(|b| b.1),
         marked: input.marked.as_deref().and_then(on_screen).map(|m| m.0),
+        was: show.was.as_deref().and_then(on_screen).map(|m| m.0),
+        called: input.called.as_deref().and_then(on_screen).map(|m| m.0),
         bodies: input.bodies.iter().map(|b| on_screen(b).map(|b| b.0)).collect(),
         bare: input.bare.as_deref().and_then(on_screen).map(|b| b.0),
         guarded: input.guarded.iter().filter_map(|g| on_screen(g).map(|g| g.0)).collect(),
@@ -2446,6 +2568,8 @@ mod tests {
             boss: Some(at(0.35, 0.2, 0.11)),
             boss_quad: Some([Vec2::new(l, t), Vec2::new(r, t), Vec2::new(r, b), Vec2::new(l, b)]),
             marked: Some(at(0.62, 0.7, 0.07)),
+            was: None,
+            called: None,
             bodies: vec![Some(at(0.2, 0.25, 0.07)), Some(at(0.6, 0.25, 0.07))],
             bare: Some(at(0.6, 0.25, 0.07)),
             guarded: vec![at(0.62, 0.7, 0.07), at(0.4, 0.7, 0.07)],

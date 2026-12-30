@@ -543,8 +543,7 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             ability("winter_comes_to_court", "WINTER COMES TO THE COURT!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
                 vec![dmg(Magic, 1.6, Ice, AllEnemies), status("chill", 60, AllEnemies)]),
         ],
-        // THE BRIAR LORD, MET AGAIN (DG-197). `trials::STAGES` says which of these belong to the
-        // gentleman, the iron and the bone; the rest he keeps throughout.
+        // `trials::STAGES` says which of these he has in one stage only (DG-197).
         "briarlord_returned" => vec![
             ability("a_gloved_hand", "A Gloved Hand!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.1, Slash, SingleEnemy)]),

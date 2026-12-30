@@ -216,6 +216,7 @@ No new messages. Tokens ride `statuses`:
   | Boss | While the move runs | Missed |
   |---|---|---|
   | Briarlord | All but the named hero falls out of focus as thorns close in | |
+  | The Briar Lord, met again | The same thorns: green, then iron, then bone. The finger swings from hero to hero, and a beckoning hand draws light off the hero it wants | |
   | Gloamhound | The lights go out; each shade put down gives some back | |
   | Rustfang | Browned, and cut into plates knocked out of true | The plates jump |
   | Choirmother | A warm dream, seen double | |
