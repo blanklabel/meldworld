@@ -248,6 +248,8 @@ fn class_side(d: &mut ChildSpawnerCommands, class: &'static crate::ClassInfo, wa
         });
     }
     d.spawn(glass::divider());
+    crate::menu::passives(d, class.key);
+    crate::counter_panel::heading(d, "Skills", None, wa);
     for def in meld_proto::skills::skills_for_class(class.key) {
         d.spawn(Node { justify_content: JustifyContent::SpaceBetween, flex_shrink: 0.0, ..default() }).with_children(|r| {
             r.spawn(glass::text(def.name, 14.0, glass::TEXT));

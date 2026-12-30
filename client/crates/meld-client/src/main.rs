@@ -69,6 +69,7 @@ mod delve_route; // MELD_TAKE_STAIRS: autoplay's way to the next floor down
 mod counter_panel;
 mod library; // DG-105: the Crystal Tower, where each thing is looked up
 mod yard_panel;
+mod drill_yard;
 mod delve_shop; // DG-33: a delve shop floor's vendor
 mod delve_air; // DG-53: dust, embers and each theme's motes
 mod delve_grime; // DG-53: webs, growth, cracks and bones
@@ -729,7 +730,7 @@ fn main() {
             )
                 .run_if(in_state(Screen::City)),
         )
-        .add_systems(Update, (city::stroll_city_folk, garden_first::card.before(city_input)).run_if(in_state(Screen::City)))
+        .add_systems(Update, (city::stroll_city_folk, city::dress_the_avatar, (drill_yard::train, drill_yard::fade_bursts), garden_first::card.before(city_input)).run_if(in_state(Screen::City)))
         .add_systems(
             Update,
             (group::render_group_card, group::answer_an_invitation).run_if(in_state(Screen::City)),

@@ -278,7 +278,8 @@ pub(crate) fn mock_battle_setup(
         add(&mut battle, "h2", &["poison", "wasting", "web"]);
         add(&mut battle, "h3", &["row:back", "surrounded", "burn"]);
         add(&mut battle, "h4", &["hasted", "braced", "steadied"]);
-        add(&mut battle, "wight", &["marked", "distracted"]);
+        add(&mut battle, "wight", &["marked", "distracted", "blinded"]);
+        add(&mut battle, "h1", &["paralyzed", "confused", "dread"]);
     }
     // THE RESOURCE HOOP, one of each kind it can draw: the Hunter's smooth Adrenaline (walked
     // up and spent by `mock_resource` below, since a still frame cannot show it filling) and
