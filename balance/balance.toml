@@ -4281,6 +4281,18 @@ reach_ticks = 45              # his bowl takes this long to come to each of them
 lone_reach_ticks = 80         # ...or this, with one hero to strike them
 drink_hit = 0.30              # to a hero he drinks from
 loud_from = 2                 # sounds a hero makes in his sermons before he asks for them too
+metal_per_step = 0.18         # each thing in Ironmaw's mane adds this to what it casts, up to power_steps
+bare_hands_mult = 0.55        # of a hero's attack, with their weapon in it
+shake_blows = 3               # good blows in its jaws that shake one thing loose
+poles_ticks = 90              # two heroes drawn together meet after this...
+poles_again_ticks = 50        # ...and again this long after two guards bounce...
+poles_bounces = 1             # ...which happens this many times
+poles_hit = 0.40              # to each of them, meeting badly
+spikes_least = 3              # needles it throws, however little it holds
+spikes_first_ticks = 50
+spikes_gap_ticks = 30         # from one to the next
+spike_hit = 0.30              # to a hero with no guard up
+spike_return = 0.012          # of its max HP, for each one caught
 
 [boss_trials]
 first_ticks = 40              # earliest a boss may open its first trial

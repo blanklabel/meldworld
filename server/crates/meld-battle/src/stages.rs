@@ -23,13 +23,14 @@ pub(super) struct Stages {
     pub(super) graves: burial::Graves,
     pub(super) kept: kept::Kept,
     pub(super) flock: congregation::Flock,
+    pub(super) mane: magnet::Mane,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), graves: Default::default(), flock: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), graves: Default::default(), flock: Default::default(), mane: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -50,7 +51,13 @@ impl Stages {
         if !self.graves.stones.is_empty() {
             out.push(format!("{}{}", trials::DEAD_TOKEN, self.graves.stones.len()));
         }
-        for (token, n) in [(trials::PRAYER_TOKEN, self.flock.kneeling.len()), (trials::BOWL_TOKEN, self.flock.drunk)] {
+        let (blades, mail) = self.mane.count();
+        for (token, n) in [
+            (trials::PRAYER_TOKEN, self.flock.kneeling.len()),
+            (trials::BOWL_TOKEN, self.flock.drunk),
+            (trials::BLADES_TOKEN, blades),
+            (trials::MAIL_TOKEN, mail),
+        ] {
             out.extend((n > 0).then(|| format!("{token}{n}")));
         }
         out.extend(self.look().map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
@@ -232,7 +239,7 @@ impl Battle {
         p
     }
 
-    fn shuffled(&mut self, from: &[usize]) -> Vec<usize> {
+    pub(super) fn shuffled(&mut self, from: &[usize]) -> Vec<usize> {
         let mut left = from.to_vec();
         let mut out = Vec::new();
         while let Some(next) = self.one_of(&left) {

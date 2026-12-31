@@ -91,10 +91,17 @@ pub enum Watch {
     /// It drinks whoever is on their knees, one at a time ([`BARE_TOKEN`] on the next). One that has
     /// been struck is on its feet and safe. The loudest hero is asked for too, and guards to refuse.
     Collects,
+    /// It draws two heroes together. As they meet, one stands in a guard and the other
+    /// ([`CALLED_TOKEN`]) has just struck, whichever is which. Two guards bounce. Alone, the hero is
+    /// drawn to it, and guards.
+    Poles,
+    /// A needle for each thing it took, at whoever it took it from, and some of its own. A guard
+    /// catches one and gets that thing back.
+    Spikes,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 28] = [
+    pub const ALL: [Watch; 30] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -123,6 +130,8 @@ impl Watch {
         Watch::Prey,
         Watch::Kneels,
         Watch::Collects,
+        Watch::Poles,
+        Watch::Spikes,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -156,6 +165,8 @@ impl Watch {
             Watch::Prey => "prey",
             Watch::Kneels => "kneels",
             Watch::Collects => "collects",
+            Watch::Poles => "poles",
+            Watch::Spikes => "spikes",
         }
     }
 
@@ -175,6 +186,7 @@ impl Watch {
                 | Watch::Wavers
                 | Watch::Volley
                 | Watch::Prey
+                | Watch::Spikes
         )
     }
 
@@ -183,7 +195,7 @@ impl Watch {
         use crate::abilities::Tell;
         use Watch::*;
         let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Burrows | Among);
-        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings | Burrows | Among | Prey);
+        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings | Burrows | Among | Prey | Poles);
         match tell {
             Tell::Plates | Tell::Eye => holds,
             // Nobody may guard twice running in an echo, and a swelling leaves them little else.
@@ -329,6 +341,9 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "hollowbishop", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "hollowbishop", look: Some("vigil"), line: "Let us have a congregation", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "hollowbishop", look: Some("bowl"), line: "All that prayer has made him thirsty", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ironmaw", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ironmaw", look: Some("poles"), line: "Something inside it starts to hum", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ironmaw", look: Some("mane"), line: "Its needles are red hot", weak: &[], tough: &[], only_now: &[] },
 ];
 
 pub fn stages_of(boss: &str) -> impl Iterator<Item = &'static Stage> + '_ {
@@ -365,6 +380,23 @@ pub const BOWL_TOKEN: &str = "trial_bowl:";
 pub const KNEELS_TOKEN: &str = "trial_kneels";
 /// The status effect as one is drunk.
 pub const DRUNK_STATUS: &str = "trial_drunk";
+
+/// Whether it pulls the metal off the party and wears it in its mane, each piece a step of power to
+/// what it casts.
+pub fn pulls_metal(boss: &str) -> bool {
+    boss == "ironmaw"
+}
+
+/// `trial_blades:<n>` and `trial_mail:<n>`: the weapons and the plates in its mane.
+pub const BLADES_TOKEN: &str = "trial_blades:";
+pub const MAIL_TOKEN: &str = "trial_mail:";
+/// On a hero whose weapon is up there.
+pub const DISARMED_TOKEN: &str = "trial_disarmed";
+/// The status effects as something of a hero's goes, and as it comes back.
+pub const PULLED_OFF_STATUS: &str = "trial_pulled_off";
+pub const GIVEN_BACK_STATUS: &str = "trial_given_back";
+/// The status effect as two guards bounce off one another.
+pub const BOUNCED_STATUS: &str = "trial_bounced";
 
 /// `trial_dead:<n>`: how many headstones are standing.
 pub const DEAD_TOKEN: &str = "trial_dead:";
@@ -670,7 +702,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "ironmaw",
-        opens: Opens::Every,
+        opens: Opens::Stage(1),
         mode: Mode::Acts,
         watch: Watch::Brace,
         shell: true,
@@ -680,6 +712,32 @@ pub const TRIALS: &[Trial] = &[
         tell: "The jaws close",
         answered_text: "The jaws are forced wide",
         missed_text: "The jaws meet",
+    },
+    Trial {
+        boss: "ironmaw",
+        opens: Opens::Stage(2),
+        mode: Mode::Acts,
+        watch: Watch::Poles,
+        shell: true,
+        missed: Missed::PaidOnTheWay,
+        bodies: None,
+        quick: false,
+        tell: "The needles all swing round",
+        answered_text: "The needles have lost their north",
+        missed_text: "North and south have met",
+    },
+    Trial {
+        boss: "ironmaw",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::Spikes,
+        shell: true,
+        missed: Missed::PaidOnTheWay,
+        bodies: None,
+        quick: false,
+        tell: "The whole mane stands up",
+        answered_text: "All of it comes clattering down",
+        missed_text: "It is growing more of them",
     },
     Trial {
         boss: "weepingcolossus",
@@ -1034,6 +1092,9 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
     let (tied, taut, pulled) = (wears(TIED_TOKEN), wears(TAUT_TOKEN), wears(PULLED_TOKEN));
     Some(match open_on(boss)? {
         Watch::Hands if called && (!marked || guarded) => Answer::Strike,
+        Watch::Poles if called => Answer::Strike,
+        Watch::Spikes if passed => Answer::Free,
+        Watch::Spikes => Answer::Defend,
         Watch::Volley if passed => Answer::Free,
         Watch::Volley if guarded => Answer::HoldFire,
         Watch::Volley => Answer::Defend,
@@ -1066,8 +1127,8 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Collects if holds => Answer::Free,
         Watch::Kneels | Watch::Collects => Answer::StrikeTheBare,
         Watch::Body | Watch::Homeward | Watch::Homecoming | Watch::Haunted | Watch::Burrows => Answer::StrikeTheBody,
-        Watch::Marked | Watch::Signals | Watch::Wavers | Watch::Hands if marked => Answer::Defend,
-        Watch::Marked | Watch::Signals | Watch::Wavers | Watch::Hands => Answer::Free,
+        Watch::Marked | Watch::Signals | Watch::Wavers | Watch::Hands | Watch::Poles if marked => Answer::Defend,
+        Watch::Marked | Watch::Signals | Watch::Wavers | Watch::Hands | Watch::Poles => Answer::Free,
         Watch::Feed if holds && guarded => Answer::HoldFire,
         Watch::Feed if holds => Answer::Defend,
         Watch::Feed => Answer::Strike,
@@ -1094,11 +1155,11 @@ mod tests {
         use Watch::*;
         for w in Watch::ALL {
             let (guard, plates, swell) = match w {
-                Plates | Brace | Hands | Chained => (false, false, true),
+                Plates | Brace | Hands | Chained | Poles => (false, false, true),
                 Prey => (false, false, true),
                 Breath | Timing | Feed | Echo | Wings | Among | Burrows => (true, true, true),
                 Guards | RefrainStrikes | Silence | Signals => (true, true, false),
-                Wake | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley | Haunted | Kneels | Collects => (false, false, false),
+                Wake | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley | Haunted | Kneels | Collects | Spikes => (false, false, false),
             };
             assert!(!w.bars(Tell::Jaws), "{w:?}");
             assert_eq!(w.bars(Tell::Plates), plates, "{w:?}");

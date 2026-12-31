@@ -373,6 +373,18 @@ pub struct BossStages {
     pub lone_reach_ticks: u64,
     pub drink_hit: f64,
     pub loud_from: u32,
+    pub metal_per_step: f64,
+    pub bare_hands_mult: f64,
+    pub shake_blows: u32,
+    pub poles_ticks: u64,
+    pub poles_again_ticks: u64,
+    pub poles_bounces: u32,
+    pub poles_hit: f64,
+    pub spikes_least: usize,
+    pub spikes_first_ticks: u64,
+    pub spikes_gap_ticks: u64,
+    pub spike_hit: f64,
+    pub spike_return: f64,
 }
 
 /// Every hit is a share of the hero's max HP.
