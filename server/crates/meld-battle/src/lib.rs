@@ -1397,6 +1397,8 @@ pub struct Battle {
     windups: meld_balance::Windups,
     /// The wind-up landing in the resolution in hand.
     landing: Option<Windup>,
+    /// Whose, since a wind-up lands with nobody acting.
+    landing_by: Option<usize>,
     /// Who the order in hand was aimed at.
     aimed_at: Vec<Id>,
     recoil_ticks: u64,
@@ -1820,6 +1822,7 @@ impl Battle {
             windup_ticks_min: balance.battle.windup_ticks_min,
             windups: balance.windups.clone(),
             landing: None,
+            landing_by: None,
             aimed_at: Vec::new(),
             recoil_ticks: balance.battle.recoil_ticks,
             pinned_ticks_min: balance.battle.pinned_ticks_min,
@@ -2221,6 +2224,7 @@ impl Battle {
         let form_tune = self.form_tune.clone();
         let now = self.tick_count;
         let cracked = self.trial_cracked();
+        let boss_tempo = self.boss_tempo();
         for i in 0..n {
             let f = &mut self.fighters[i];
             if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || cracked == Some(i) {
@@ -2285,6 +2289,7 @@ impl Battle {
             // the striker visibly runs down its own lane and arrives first, where a grant
             // would teleport its icon to the GO end and read as the bar having broken.
             let rate_mult = slowed_to
+                * boss_tempo.filter(|(b, _)| *b == i).map_or(1.0, |(_, quicker)| quicker)
                 * snared
                 * if f.surged { surge_mult } else { 1.0 }
                 * if hastened { haste_mult } else { 1.0 }
@@ -6486,7 +6491,8 @@ impl Battle {
     /// otherwise be held proportionally longer, so a slow would silently multiply a stagger.
     fn charge_ticks(&self, i: usize, share: f64) -> u64 {
         let speed = (self.fighters[i].speed_stat as f64).max(1.0);
-        ((self.gauge_divisor / speed) * share).ceil().max(1.0) as u64
+        let quicker = self.boss_tempo().filter(|(b, _)| *b == i).map_or(1.0, |(_, q)| q);
+        ((self.gauge_divisor / (speed * quicker)) * share).ceil().max(1.0) as u64
     }
 
     /// **PINNED** — a blow that found what this fighter is weak to freezes its gauge.
