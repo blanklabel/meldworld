@@ -103,6 +103,20 @@ impl Battle {
         }
     }
 
+    /// Killed in an earlier stage, it would never show its last.
+    pub(super) fn hold_the_stage(&mut self) {
+        let Some(t) = self.trial.as_ref() else { return };
+        let last = t.stages.at + 1 >= t.stages.all.len();
+        let share = t.stages.tune.holds_at.get(t.stages.at).copied().filter(|_| !last).unwrap_or(0.0);
+        let f = &mut self.fighters[t.boss];
+        f.holds_at = (f64::from(f.max_hp) * share).ceil() as i32;
+    }
+
+    pub(super) fn at_its_least(&self, boss: usize) -> bool {
+        let f = &self.fighters[boss];
+        f.holds_at > 0 && f.hp <= f.holds_at
+    }
+
     /// Never in the middle of a move, and never once it is going down.
     pub(super) fn turn_the_stage(&mut self, events: &mut Vec<Event>) {
         let now = self.tick_count;
@@ -116,7 +130,7 @@ impl Battle {
         let worn_down = s.tune.ends_at.get(s.at).is_some_and(|line| left <= *line);
         // A hard-hitting party would otherwise never see a stage's later moves.
         let owes = s.moves < trials::trials_of(&f.boss_kind).filter(|m| m.opens == trials::Opens::Stage(s.at as u8 + 1)).count();
-        if s.moves < s.tune.ends_after_moves && (owes || !worn_down) {
+        if s.moves < s.tune.ends_after_moves && (owes || !worn_down) && !self.at_its_least(boss) {
             if let Some(t) = self.trial.as_mut().filter(|_| worn_down) {
                 t.next_at = t.next_at.min(now + t.tune.again_ticks);
             }
@@ -129,7 +143,7 @@ impl Battle {
         self.reset_gauge(boss);
         if let Some(t) = self.trial.as_mut() {
             (t.stages.at, t.stages.moves, t.stages.turning_until) = (t.stages.at + 1, 0, until);
-            t.next_at = t.next_at.min(until + t.tune.first_ticks);
+            t.next_at = until;
         }
         let effects = vec![self.trial_effect(boss, trials::TURNED_STATUS)];
         events.push(Event::Resolved(self.trial_words(boss, Some(line.to_string()), effects)));
@@ -209,7 +223,8 @@ impl Battle {
         owed.into_iter().filter(|(_, done)| !done).filter_map(|(h, _)| h).filter(|h| self.can_answer(*h)).collect()
     }
 
-    pub(super) fn plant_roses(&mut self, o: &Open, share: f64) -> Vec<ResolvedEffect> {
+    pub(super) fn plant_roses(&mut self, o: &Open) -> Vec<ResolvedEffect> {
+        let Some(share) = self.trial.as_ref().map(|t| t.stages.tune.hand_hit) else { return Vec::new() };
         let owed = self.hands_unanswered(o);
         let mut effects = Vec::new();
         for hero in owed {

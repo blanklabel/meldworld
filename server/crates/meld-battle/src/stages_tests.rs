@@ -67,7 +67,7 @@ fn he_changes_as_his_health_falls_and_never_back() {
     let mut battle = him(4);
     battle.tick();
     assert_eq!((stage(&battle).as_deref(), token(&battle, "boss", trials::LOOK_TOKEN)), (Some("1"), None));
-    hurt_to(&mut battle, 0.6);
+    hurt_to(&mut battle, 0.7);
     let events = wait(&mut battle, |b| stage(b).as_deref() == Some("2"));
     assert_eq!(said(&events, trials::TURNED_STATUS), 1);
     assert_eq!(token(&battle, "boss", trials::LOOK_TOKEN).as_deref(), Some("iron"));
@@ -91,11 +91,28 @@ fn a_party_too_soft_to_hurt_him_still_sees_every_stage() {
 #[test]
 fn a_party_that_hits_hard_still_sees_all_of_a_stage() {
     let mut battle = him(4);
-    hurt_to(&mut battle, 0.3);
+    hurt_to(&mut battle, 0.7);
     let events = wait(&mut battle, |b| stage(b).as_deref() == Some("2"));
     assert_eq!((said(&events, "trial_opened"), said(&events, trials::MOVED_STATUS)), (2, 1));
+    hurt_to(&mut battle, 0.42);
     let events = wait(&mut battle, |b| stage(b).as_deref() == Some("3"));
     assert_eq!(said(&events, "trial_opened"), 1);
+}
+
+#[test]
+fn nobody_kills_him_before_his_last_stage() {
+    let mut battle = him(4);
+    let i = at(&battle, "boss");
+    for next in ["2", "3"] {
+        wait(&mut battle, |b| b.open_trial().is_some());
+        battle.apply_typed_damage(i, 1_000_000, DamageType::None);
+        assert!(battle.fighters[i].fade.is_none() && battle.fighters[i].hp > 0);
+        let events = wait(&mut battle, |b| stage(b).as_deref() == Some(next));
+        assert_eq!((said(&events, "trial_over"), said(&events, "trial_missed")), (1, 0));
+    }
+    battle.tick();
+    battle.apply_typed_damage(i, 1_000_000, DamageType::None);
+    assert!(!battle.fighters[i].alive || battle.fighters[i].fade.is_some());
 }
 
 #[test]

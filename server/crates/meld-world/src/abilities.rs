@@ -552,7 +552,7 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             ability("you_remember_me", "YOU REMEMBER ME!", 2, 250, 22, AFFLICTION_MIN_LEVEL, None,
                 vec![dmg(Magic, 1.0, Earth, AllEnemies), status("web", 60, AllEnemies)]),
             ability("old_manners", "OLD MANNERS!", 1, 300, 26, 30, None,
-                vec![heal(MaxHp, 0.08, SelfCast), status("dread", 80, AllEnemies)]),
+                vec![heal(MaxHp, 0.08, SelfCast)]),
             ability("iron_hand", "Iron Hand!", 3, 50, 0, 1, None,
                 vec![dmg(Attack, 1.25, Blunt, SingleEnemy)]),
             ability("iron_roses", "Iron Roses!", 2, 180, 12, 14, None,

@@ -562,7 +562,7 @@ impl Battle {
         if t.open.is_some()
             || self.tick_count < t.next_at.max(t.stages.turning_until)
             || self.tick_count >= t.tune.rage_after_ticks
-            || condition == Some(Condition::Extremis)
+            || (condition == Some(Condition::Extremis) && t.stages.now().is_none())
         {
             return None;
         }
@@ -827,6 +827,7 @@ impl Battle {
         self.come_home(events);
         self.move_the_finger(events);
         self.loose_the_thorns(events);
+        self.hold_the_stage();
         self.turn_the_stage(events);
         let Some(t) = self.trial.as_ref() else { return };
         let boss = t.boss;
@@ -882,7 +883,9 @@ impl Battle {
             }
         };
         let void = !self.fighters[boss].alive
-            || self.fighters[boss].condition() == Some(Condition::Extremis)
+            || self.at_its_least(boss)
+            || (self.fighters[boss].condition() == Some(Condition::Extremis) && t.stages.now().is_none())
+            || self.fighters[boss].fade.is_some()
             || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley)).is_some_and(|m| {
                 let f = &self.fighters[m];
                 let helpless = match row.watch {
@@ -1043,7 +1046,7 @@ impl Battle {
                 heroes.into_iter().flat_map(|i| self.trial_hit(i, tune.wide_hit)).collect()
             }
             Missed::PaidOnTheWay => Vec::new(),
-            Missed::EachHandPays => self.plant_roses(o, tune.marked_hit),
+            Missed::EachHandPays => self.plant_roses(o),
             Missed::HealsTheBoss | Missed::HungersOrGorges => {
                 let more = if o.row.missed == Missed::HungersOrGorges { self.feast_mult } else { 1.0 };
                 let raw = self.scaled_to(boss, tune.missed_heal * more);

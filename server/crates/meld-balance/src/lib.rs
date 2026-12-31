@@ -278,6 +278,7 @@ pub struct Forms {
 #[derive(Debug, Clone, Deserialize)]
 pub struct BossStages {
     pub ends_at: Vec<f64>,
+    pub holds_at: Vec<f64>,
     pub ends_after_moves: usize,
     pub shows_within: f64,
     pub breath_ticks: u64,
@@ -288,6 +289,7 @@ pub struct BossStages {
     pub waver_after_ticks: u64,
     pub waver_window_ticks: u64,
     pub hands_window_ticks: u64,
+    pub hand_hit: f64,
     pub volley_first_ticks: u64,
     pub volley_quicker: f64,
     pub volley_least_ticks: u64,

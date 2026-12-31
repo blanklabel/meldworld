@@ -449,6 +449,8 @@ pub struct Fighter {
     ready_tick: u64,
     alive: bool,
     fade: Option<Fade>,
+    /// No blow takes a boss below this before its last stage.
+    holds_at: i32,
     /// How many times this fighter has been put DOWN in this battle. It is counted
     /// where death actually happens — [`Battle::fall`] —
     /// rather than inferred at battle end from `hp == 0`, because the gear tax
@@ -629,6 +631,7 @@ impl Fighter {
             ready_tick: 0,
             alive: hp > 0,
             fade: None,
+            holds_at: 0,
             falls: 0,
             damage_taken: 0,
             spoken_name: String::new(),
@@ -7632,7 +7635,8 @@ impl Battle {
         t.damage_taken += hp_loss;
         let wakes = t.kind != CombatantKind::Player && hp_loss > 0;
         let overkill = hp_loss - t.hp;
-        let begins = t.alive && t.fade.is_none() && overkill >= 0;
+        let held = t.holds_at > 0;
+        let begins = t.alive && t.fade.is_none() && overkill >= 0 && !held;
         if t.alive && !begins {
             t.spend(hp_loss);
         }

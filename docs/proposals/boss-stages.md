@@ -49,7 +49,7 @@ before it.
 
 ### Rules
 
-1. A stage ends at about 70% and 35% of the boss's health (every fifth or seventh of it for the longer
+1. A stage ends at about 75% and 45% of the boss's health (every fifth or seventh of it for the longer
    fights), **or once its move has come up twice**,
    whichever is first. So no move is seen in the same form more than twice before the last stage,
    where the boss takes its moves in turn.
