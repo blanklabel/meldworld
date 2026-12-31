@@ -4270,6 +4270,17 @@ bite_hit = 0.24               # to one with no guard up...
 bite_caught = 0.05            # ...and through a guard...
 hang_ticks = 50               # ...which it hangs from for this long
 lone_hang_ticks = 80
+prayer_per_step = 0.10        # each Penitent kneeling adds this to what a preaching boss casts...
+drunk_per_step = 0.35         # ...and each it has drunk adds this to the next thing it casts
+flock_most = 5                # Penitents there at once, kneeling or up
+penitent_hp_mult = 1.0        # of a trial body's
+penitent_atk_share = 0.14     # of the boss's attack, once it is on its feet
+kneeling_hurt_mult = 0.25     # what a blow does to one still on its knees
+kneel_window_ticks = 150
+reach_ticks = 45              # his bowl takes this long to come to each of them...
+lone_reach_ticks = 80         # ...or this, with one hero to strike them
+drink_hit = 0.30              # to a hero he drinks from
+loud_from = 2                 # sounds a hero makes in his sermons before he asks for them too
 
 [boss_trials]
 first_ticks = 40              # earliest a boss may open its first trial

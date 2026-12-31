@@ -38,7 +38,7 @@ use net::{ClientCmd, CombatantView, EntityKind, GearLine, Net, SkillLine};
 // module can call a sibling's via `use super::*`.
 mod ambient; // client-side decorative life: world-snapped grass scatter + biome motes
 mod builder;
-mod burial; // DG-213: the Sepulcher's ghosts and graves
+mod burial; // DG-213: the Sepulcher's ghosts and graves, and the lights round a boss for its power
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
 mod boss_glyphs; // generated: the boss words' letter widths
 mod ability_scene;

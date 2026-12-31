@@ -273,6 +273,28 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.02, 0.24, 0.13) * lost,
             ..plain
         },
+        Kind::Kneel => Look {
+            tint: Vec3::new(1.14, 0.94, 0.66),
+            saturation: 0.62,
+            dark: 0.90,
+            light: mix(0.82, 0.68, near),
+            spot: boss.lerp(middle, 0.35),
+            radius: mix(0.46, 0.38, near),
+            spared: 0.8,
+            flare: Vec3::new(0.24, 0.15, 0.03) * lost,
+            ..plain
+        },
+        Kind::Bowl => Look {
+            tint: Vec3::new(1.12, 0.76, 0.74),
+            saturation: 0.58,
+            dark: 0.90,
+            light: mix(0.80, 0.66, near),
+            spot: boss.lerp(middle, 0.5),
+            radius: mix(0.48, 0.40, near),
+            spared: 0.8,
+            flare: Vec3::new(0.24, 0.02, 0.03) * lost,
+            ..plain
+        },
         Kind::Burrow => Look {
             tint: Vec3::new(1.06, 0.92, 0.72),
             saturation: 0.50,

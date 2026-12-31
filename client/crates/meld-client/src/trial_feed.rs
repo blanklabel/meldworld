@@ -150,6 +150,7 @@ impl TrialFeed {
             })
             .collect();
         now.holding = c.statuses.iter().any(|s| s == HOLD_TOKEN);
+        now.drunk = status_num(&c.statuses, meld_proto::trials::BOWL_TOKEN) as u32;
         for body in wearing(SUMMONED_TOKEN) {
             if !now.bodies.contains(&body.id) {
                 now.bodies.push(body.id.clone());

@@ -86,10 +86,15 @@ pub enum Watch {
     /// Nothing can be seen but the hero it is coming for. It bites into a guard and hangs there
     /// ([`HOLD_TOKEN`]), open to everybody. Each body still up is another bite.
     Prey,
+    /// They kneel, and each one praying makes it stronger. A blow gets one up, and then it fights.
+    Kneels,
+    /// It drinks whoever is on their knees, one at a time ([`BARE_TOKEN`] on the next). One that has
+    /// been struck is on its feet and safe. The loudest hero is asked for too, and guards to refuse.
+    Collects,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 26] = [
+    pub const ALL: [Watch; 28] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -116,6 +121,8 @@ impl Watch {
         Watch::Burrows,
         Watch::Among,
         Watch::Prey,
+        Watch::Kneels,
+        Watch::Collects,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -147,6 +154,8 @@ impl Watch {
             Watch::Burrows => "burrows",
             Watch::Among => "among",
             Watch::Prey => "prey",
+            Watch::Kneels => "kneels",
+            Watch::Collects => "collects",
         }
     }
 
@@ -190,6 +199,11 @@ impl Watch {
 
     pub fn goes_home(self) -> bool {
         matches!(self, Watch::Homeward | Watch::Homecoming)
+    }
+
+    /// Leaving it be is as good a choice as any, so nothing is held against the party.
+    pub fn forgives(self) -> bool {
+        self == Watch::Kneels
     }
 
     /// Settled when the window ends.
@@ -312,6 +326,9 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "sepulcher", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "sepulcher", look: Some("wisp"), line: "You have met before", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "sepulcher", look: Some("clay"), line: "The graves are all empty", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "hollowbishop", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "hollowbishop", look: Some("vigil"), line: "Let us have a congregation", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "hollowbishop", look: Some("bowl"), line: "All that prayer has made him thirsty", weak: &[], tough: &[], only_now: &[] },
 ];
 
 pub fn stages_of(boss: &str) -> impl Iterator<Item = &'static Stage> + '_ {
@@ -334,6 +351,20 @@ pub fn grieves(boss: &str) -> bool {
 pub fn buries(boss: &str) -> bool {
     boss == "sepulcher"
 }
+
+/// Bosses made stronger by whoever is kneeling to them.
+pub fn preaches(boss: &str) -> bool {
+    boss == "hollowbishop"
+}
+
+/// `trial_prayer:<n>`: how many are praying to it.
+pub const PRAYER_TOKEN: &str = "trial_prayer:";
+/// `trial_bowl:<n>`: how many it has drunk since it last cast anything.
+pub const BOWL_TOKEN: &str = "trial_bowl:";
+/// On each of them that is on its knees.
+pub const KNEELS_TOKEN: &str = "trial_kneels";
+/// The status effect as one is drunk.
+pub const DRUNK_STATUS: &str = "trial_drunk";
 
 /// `trial_dead:<n>`: how many headstones are standing.
 pub const DEAD_TOKEN: &str = "trial_dead:";
@@ -600,8 +631,8 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "hollowbishop",
-        opens: Opens::Every,
-        mode: Mode::Channel,
+        opens: Opens::Stage(1),
+        mode: Mode::Acts,
         watch: Watch::Silence,
         shell: false,
         missed: Missed::OffendersPay,
@@ -610,6 +641,32 @@ pub const TRIALS: &[Trial] = &[
         tell: "Sermon of silence!",
         answered_text: "The silence passes, unbroken",
         missed_text: "The silence broke, and he heard",
+    },
+    Trial {
+        boss: "hollowbishop",
+        opens: Opens::Stage(2),
+        mode: Mode::Acts,
+        watch: Watch::Kneels,
+        shell: false,
+        missed: Missed::PaidOnTheWay,
+        bodies: Some(Bodies { name: "Penitent", count: 3, acts: false }),
+        quick: false,
+        tell: "Kneel.",
+        answered_text: "Nobody is praying any more",
+        missed_text: "Amen",
+    },
+    Trial {
+        boss: "hollowbishop",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::Collects,
+        shell: true,
+        missed: Missed::PaidOnTheWay,
+        bodies: Some(Bodies { name: "Penitent", count: 3, acts: false }),
+        quick: false,
+        tell: "He has come to collect",
+        answered_text: "The bowl comes back empty",
+        missed_text: "He drinks, and wipes his mouth",
     },
     Trial {
         boss: "ironmaw",
@@ -1005,6 +1062,9 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Breath if counts && !holds => Answer::Strike,
         Watch::Breath => Answer::Defend,
         Watch::Burrows if holds => Answer::StrikeTheBare,
+        Watch::Collects if marked => Answer::Defend,
+        Watch::Collects if holds => Answer::Free,
+        Watch::Kneels | Watch::Collects => Answer::StrikeTheBare,
         Watch::Body | Watch::Homeward | Watch::Homecoming | Watch::Haunted | Watch::Burrows => Answer::StrikeTheBody,
         Watch::Marked | Watch::Signals | Watch::Wavers | Watch::Hands if marked => Answer::Defend,
         Watch::Marked | Watch::Signals | Watch::Wavers | Watch::Hands => Answer::Free,
@@ -1038,7 +1098,7 @@ mod tests {
                 Prey => (false, false, true),
                 Breath | Timing | Feed | Echo | Wings | Among | Burrows => (true, true, true),
                 Guards | RefrainStrikes | Silence | Signals => (true, true, false),
-                Wake | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley | Haunted => (false, false, false),
+                Wake | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley | Haunted | Kneels | Collects => (false, false, false),
             };
             assert!(!w.bars(Tell::Jaws), "{w:?}");
             assert_eq!(w.bars(Tell::Plates), plates, "{w:?}");
@@ -1121,11 +1181,11 @@ mod tests {
     #[test]
     fn only_a_trial_about_bodies_summons_them() {
         for t in TRIALS {
-            let about = matches!(t.watch, Watch::Body | Watch::Bare | Watch::Pods | Watch::Haunted | Watch::Burrows | Watch::Among) || t.watch.goes_home();
+            let about = matches!(t.watch, Watch::Body | Watch::Bare | Watch::Pods | Watch::Haunted | Watch::Burrows | Watch::Among | Watch::Kneels | Watch::Collects) || t.watch.goes_home();
             assert_eq!(t.bodies.is_some(), about, "{}", t.boss);
             assert!(t.bodies.is_none_or(|b| b.count > 0), "{}", t.boss);
             // Or striking the boss past the body would be the better play.
-            assert!(t.bodies.is_none() || t.shell || t.watch.goes_home(), "{}", t.boss);
+            assert!(t.bodies.is_none() || t.shell || t.watch.goes_home() || t.watch.forgives(), "{}", t.boss);
         }
     }
 

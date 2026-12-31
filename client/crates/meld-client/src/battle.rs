@@ -1493,6 +1493,8 @@ pub(crate) fn animate_battle_actors(
             LinearRgba::rgb(dark * 1.15, dark * 1.035, dark * 0.805)
         } else if wears(meld_proto::trials::GHOST_TOKEN) {
             crate::burial::ghost_light(time.elapsed_secs(), crate::living_light::phase_of(&s.id))
+        } else if wears(meld_proto::trials::KNEELS_TOKEN) {
+            crate::burial::candle_light(time.elapsed_secs(), crate::living_light::phase_of(&s.id))
         } else if wears(meld_proto::trials::SUMMONED_TOKEN) {
             // A trial's summoned body stands beyond the lamps.
             let g = dark * feel.boss_glow_trial;

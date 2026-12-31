@@ -51,6 +51,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
         Some("clay") => [Cue::StoneSettle, Cue::StoneCrack],
         Some("smoke") => [Cue::ShadeTear, Cue::Howl],
         Some("ember") => [Cue::FireOut, Cue::Howl],
+        Some("vigil") => [Cue::Hush, Cue::HushLift],
+        Some("bowl") => [Cue::Goblet, Cue::Gulp],
         Some("bright") => [Cue::StoneCrack, Cue::CrackWide],
         _ => [Cue::PlatesLock, Cue::PlatesClang],
     }

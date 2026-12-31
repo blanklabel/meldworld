@@ -362,6 +362,17 @@ pub struct BossStages {
     pub bite_caught: f64,
     pub hang_ticks: u64,
     pub lone_hang_ticks: u64,
+    pub prayer_per_step: f64,
+    pub drunk_per_step: f64,
+    pub flock_most: usize,
+    pub penitent_hp_mult: f64,
+    pub penitent_atk_share: f64,
+    pub kneeling_hurt_mult: f64,
+    pub kneel_window_ticks: u64,
+    pub reach_ticks: u64,
+    pub lone_reach_ticks: u64,
+    pub drink_hit: f64,
+    pub loud_from: u32,
 }
 
 /// Every hit is a share of the hero's max HP.
