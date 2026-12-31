@@ -225,9 +225,6 @@ pub(crate) fn mock_battle_setup(
             statuses: vec![],
         },
     ];
-    if std::env::var("MELD_BATTLE").is_ok_and(|v| v == "elite") {
-        battle.combatants.iter_mut().filter(|c| c.id == "grendel").for_each(|c| c.statuses.push("enc:elite".into()));
-    }
     let asked = party_flag().unwrap_or_default();
     for (c, class) in battle.combatants.iter_mut().filter(|c| c.is_player).zip(asked.split(',').filter(|k| !k.is_empty())) {
         c.statuses.retain(|s| !s.starts_with("class:"));
@@ -396,6 +393,13 @@ pub(crate) fn mock_battle_setup(
     // (in play it's set by tapping an enemy — see `battle_click_target`).
     target.selected = Some("grendel".to_string());
     next.set(Screen::Battle);
+    if let Some(who) = crate::flags::elites_flag() {
+        *hitfx = HitFx::default();
+        for (c, name) in battle.combatants.iter_mut().filter(|c| !c.is_player).zip(who) {
+            (c.name, c.hp) = (name, c.max_hp);
+            c.statuses = vec!["enc:elite".into()];
+        }
+    }
 }
 
 /// If an overlay-mockup flag is set, seed canned inventory/progress data and jump
@@ -508,48 +512,80 @@ pub(crate) fn mock_ghosts(mut roster: ResMut<PartyRoster>) {
     }
 }
 
-/// `MELD_SPLIT`: a slime of 90 is brought to 40 and becomes two of 20.
+/// `MELD_SPLIT`: a slime of 90 is brought to 40, strains, is hit again for 16 and becomes two of 24,
+/// or a fungus or a wolf winds up and there is one more of them.
 pub(crate) fn mock_split(
     time: Res<Time>,
     mut battle: ResMut<BattleData>,
     mut hitfx: ResMut<HitFx>,
-    mut slime: Local<Option<CombatantView>>,
+    mut before: Local<Option<CombatantView>>,
     mut was: Local<f32>,
 ) {
-    use meld_proto::statuses::{HALVED_TOKEN, OFF_TOKEN};
-    if !crate::flags::split_flag() || !battle_mockup_flag() {
-        return;
-    }
-    let now = time.elapsed_secs() % 7.0;
-    let whole = slime.get_or_insert_with(|| {
+    use meld_proto::abilities::Grows;
+    use meld_proto::statuses::{CALLED_TOKEN, HALVED_TOKEN, OFF_TOKEN};
+    const BEGINS: f32 = 1.5;
+    const AGAIN: f32 = 3.2;
+    const LANDS: f32 = 4.5;
+    let Some(by) = crate::flags::split_flag().filter(|_| battle_mockup_flag()) else { return };
+    let now = time.elapsed_secs() % 8.0;
+    let whole = before.get_or_insert_with(|| {
         let mut c = battle.combatants.iter().find(|c| c.id == "grendel").expect("the mockup's foe").clone();
-        (c.name, c.hp, c.max_hp) = ("Verdant Ooze".into(), 90, 90);
+        let kind = match by {
+            Grows::Split => "Verdant Ooze",
+            Grows::Spores => "Sporeling",
+            Grows::Howl => "Tinder Wolf",
+        };
+        (c.name, c.hp, c.max_hp) = (kind.into(), 90, 90);
         c.statuses.clear();
         *was = 99.0;
         c
     });
-    if now < *was {
-        battle.combatants.retain(|c| c.is_player);
-        battle.combatants.push(whole.clone());
-    } else if *was < 2.0 && now >= 2.0 {
-        let mut half = whole.clone();
-        (half.hp, half.max_hp) = (20, 20);
-        half.statuses = vec![format!("{HALVED_TOKEN}1")];
-        let mut other = half.clone();
-        other.id = "grendel-off-1".into();
-        other.statuses.push(format!("{OFF_TOKEN}{}", whole.id));
-        battle.combatants.retain(|c| c.is_player);
-        battle.combatants.extend([half, other]);
+    let crossed = |at: f32| *was < at && now >= at;
+    let mut hurt = |battle: &mut BattleData, by: i32| {
+        let c = battle.combatants.iter_mut().find(|c| c.id == whole.id).expect("it stands");
+        c.hp -= by;
         let blow = crate::net::HitEffect {
             target: whole.id.clone(),
             kind: "damage".into(),
-            amount: Some(50),
-            hp_after: 40,
+            amount: Some(by),
+            hp_after: c.hp,
             crit: false,
             modifier: None,
             status: None,
         };
         crate::battle::push_hit_fx(&mut hitfx, &blow, false, 0.0);
+    };
+    if now < *was {
+        battle.combatants.retain(|c| c.is_player);
+        battle.combatants.push(whole.clone());
+        battle.windups.clear();
+    }
+    if crossed(BEGINS) && by == Grows::Split {
+        hurt(&mut battle, 50);
+    }
+    if crossed(AGAIN) && by == Grows::Split {
+        hurt(&mut battle, 16);
+    }
+    if (BEGINS..LANDS).contains(&now) {
+        let c = battle.combatants.iter_mut().find(|c| c.id == whole.id).expect("it stands");
+        c.statuses = vec!["winding:0".into(), by.token()];
+        let (left, total) = (LANDS - now, LANDS - BEGINS);
+        battle.windups = vec![crate::turn_preview::WindupView { who: whole.id.clone(), target: None, left, total }];
+    } else if crossed(LANDS) {
+        battle.windups.clear();
+        let one = battle.combatants.iter_mut().find(|c| c.id == whole.id).expect("it stands");
+        one.statuses.clear();
+        let mut other = one.clone();
+        if by == Grows::Split {
+            one.max_hp = one.hp;
+            one.statuses.push(format!("{HALVED_TOKEN}1"));
+            other = one.clone();
+        } else {
+            (other.hp, other.max_hp) = (50, 50);
+        }
+        other.id = "grendel-off-1".into();
+        other.statuses.push(format!("{}{}", if by == Grows::Howl { CALLED_TOKEN } else { OFF_TOKEN }, whole.id));
+        battle.combatants.push(other);
     }
     *was = now;
 }
@@ -1544,7 +1580,7 @@ pub(crate) fn mock_ability(
         hitfx.acts.insert(actor.clone(), still.unwrap_or(0.0));
         hitfx.act_target.insert(actor.clone(), on);
         hitfx.moving.insert(actor.clone(), step);
-        arrives = feel.blink * footwork::LANDS;
+        arrives = footwork::secs(step, feel.blink) * footwork::LANDS;
     }
     fx.called.push(crate::ability_scene::Called { ability: key.into(), actor, touched, wait: arrives });
     *wait = (if still.is_some() { f32::MAX } else { 3.0 }, wait.1 + 1);

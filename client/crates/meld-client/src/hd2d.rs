@@ -770,6 +770,8 @@ pub struct CharacterFrames {
     pub glow: Option<&'static crate::glow::Glow>,
     /// The colors a hero wears over the ones they were drawn in.
     pub dyed: Option<crate::dyes::Dyed>,
+    /// Other colors than it was drawn in.
+    pub coat: Option<&'static crate::coats::Coat>,
 }
 
 /// Load a character's sprites from its asset folder. `base` is the character dir
@@ -798,6 +800,7 @@ pub fn load_character(
         clips: std::collections::HashMap::new(),
         glow: None,
         dyed: None,
+        coat: None,
     }
 }
 
@@ -837,6 +840,7 @@ pub fn load_character_clips(
         clips: map,
         glow: None,
         dyed: None,
+        coat: None,
     }
 }
 
@@ -883,6 +887,7 @@ pub fn load_creature_clips(
         clips: map,
         glow: None,
         dyed: None,
+        coat: None,
     }
 }
 
@@ -985,6 +990,7 @@ pub fn animate_chars(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut masks: ResMut<crate::glow::GlowMasks>,
+    mut coats: ResMut<crate::coats::Coats>,
     mut poses: ResMut<crate::poses::Poses>,
     vat: Res<crate::dyes::DyeVat>,
     mut q: Query<(&Transform, &mut CharSprite)>,
@@ -1087,10 +1093,12 @@ pub fn animate_chars(
         // or not the frame moved. Measured while walking: 6 ms a frame of
         // `prepare_erased_assets<StandardMaterial>` on the render thread, which is the
         // frame's critical path.
-        let lit = match cs.frames.glow {
-            Some(glow) => masks.of(&tex, glow, &mut images),
-            None => tex.clone(),
+        let lit = cs.frames.glow.map(|glow| masks.of(&tex, glow, &mut images));
+        let tex = match cs.frames.coat {
+            Some(coat) => coats.of(&tex, &cs.frames.idle[0], coat, cs.frames.glow, &mut images),
+            None => tex,
         };
+        let lit = lit.unwrap_or_else(|| tex.clone());
         let moved = mats.get(&cs.mat).is_some_and(|m| {
             m.base_color_texture.as_ref() != Some(&tex) || m.emissive_texture.as_ref() != Some(&lit)
         });

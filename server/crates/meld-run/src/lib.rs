@@ -1073,12 +1073,16 @@ pub fn enemy_fighters(
             f.flees = m.flees;
             let (g, r, c, q) = (&balance.gathering, &balance.railway, &balance.cradle, &balance.banquet);
             let x = &balance.multiplying;
+            let takes = meld_battle::multiply::Takes { least: x.windup_ticks, notice: x.windup_notice_ticks, most: x.windup_ticks_max };
             match m.monster_kind.as_str() {
                 "verdant_ooze" | "bog_ooze" | "slimeling" if m.boss_kind.is_empty() => {
-                    f.splits = Some(meld_battle::multiply::Splits { at: x.split_at, left: x.splits, atk: x.split_atk, crowd: x.crowd, whole: f.max_hp, done: 0 });
+                    f.splits = Some(meld_battle::multiply::Splits { at: x.split_at, left: x.splits, atk: x.split_atk, crowd: x.crowd, takes, whole: f.max_hp, done: 0 });
                 }
                 "sporeling" | "myconid" if m.boss_kind.is_empty() => {
-                    f.buds = Some(meld_battle::multiply::Buds { every: x.bud_every_turns, wait: 1, left: x.buds, hp: x.bud_hp, atk: x.bud_atk, crowd: x.crowd });
+                    f.buds = Some(meld_battle::multiply::Buds { every: x.bud_every_turns, wait: 1, left: x.buds, hp: x.bud_hp, atk: x.bud_atk, crowd: x.crowd, takes, by: meld_proto::abilities::Grows::Spores });
+                }
+                "tinder_wolf" if m.boss_kind.is_empty() => {
+                    f.buds = Some(meld_battle::multiply::Buds { every: x.call_every_turns, wait: 1, left: x.calls, hp: x.call_hp, atk: x.call_atk, crowd: x.crowd, takes, by: meld_proto::abilities::Grows::Howl });
                 }
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "grey_echo" => f.repays = Some(balance.echoes.echo_repays),

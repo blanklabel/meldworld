@@ -44,6 +44,7 @@ impl Shades {
             clips: Default::default(),
             glow: None,
             dyed: None,
+            coat: None,
         })
     }
 }

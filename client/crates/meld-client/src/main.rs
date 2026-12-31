@@ -113,6 +113,7 @@ mod shine; // UX-46: Epic and Legendary gear catches the light
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
+mod growing; // DG-204: a slime pulling in two, a fungus throwing spores, a wolf howling
 mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
 mod group; // the co-op group between dives: its card in town, invitations
 mod guild_house;
@@ -129,6 +130,7 @@ mod settle; // how solid things stand on a hillside
 mod trees; // the trees of Last City, in the same grain as its buildings
 mod contraptions;
 mod echo_fx;
+mod elites; // what an elite wears: the colors of its type, and its element round it (DG-202)
 mod props;
 mod quips;
 mod wild_trees; // and those of the Shifting Lands, light enough for a forest
@@ -499,7 +501,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
-        .add_plugins((soft_focus::plugin, shine::plugin, shatter::plugin, finisher::plugin, living_light::plugin, light_beams::plugin, delve_floor::plugin))
+        .add_plugins((soft_focus::plugin, shine::plugin, shatter::plugin, finisher::plugin, living_light::plugin, elites::plugin, light_beams::plugin, delve_floor::plugin))
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -556,6 +558,7 @@ fn main() {
         .init_resource::<joining::Joining>()
         .add_systems(OnExit(Screen::Overworld), (joining::forget, despawn::<joining::NewcomerSays>))
         .init_resource::<arena_turn::Stood>()
+        .init_resource::<growing::Growing>()
         .init_resource::<PartyView>()
         .init_resource::<quips::Quips>()
         .insert_resource(BattleFeel::from_flags())
@@ -1158,7 +1161,7 @@ fn main() {
                     despawn::<trapped_room::Rigged>,
                     despawn::<trapped_room::Warning>,
                     despawn::<graves::Grave>,
-                    (despawn::<deaths::DeathPart>, deaths::forget_deaths),
+                    (despawn::<deaths::DeathPart>, deaths::forget_deaths, growing::forget_growing),
                 ),
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
@@ -1379,6 +1382,7 @@ fn main() {
                 turn_preview::tick_windups.before(turn_order::animate_turn_bar),
                 turn_preview::drive_preview.after(turn_order::animate_turn_bar),
                 (threats::drive_threats, threats::mark_the_hunted, threats::drive_worn_plates),
+                (growing::watch_growing, growing::draw_growing).chain().after(animate_battle_actors).after(hd2d::BillboardSet),
             )
                 .run_if(in_state(Screen::Battle)),
         )
@@ -1689,19 +1693,22 @@ struct OwEntity {
     /// `FS-4`: how many PARTIES this fight is sized for, when more than one. 0 on anything
     /// ordinary, so the plate is only ever drawn where it is a warning.
     expects_parties: u8,
+    /// What sort of elite it is, where elites have one (DG-202).
+    twist: Option<&'static str>,
     sensed: net::Sensed,
     player: Option<net::Traveller>,
 }
 
 impl OwEntity {
     fn player(x: f32, y: f32) -> Self {
-        Self { x, y, kind: EntityKind::Player, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, sensed: Default::default(), player: None }
+        Self { x, y, kind: EntityKind::Player, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, twist: None, sensed: Default::default(), player: None }
     }
     fn monster(x: f32, y: f32, name: &str, faction: &str) -> Self {
         Self {
             x,
             y,
             expects_parties: 0,
+            twist: None,
             kind: EntityKind::Monster,
             name: Some(name.to_string()),
             faction: Some(faction.to_string()),
@@ -1725,7 +1732,7 @@ impl OwEntity {
         }
     }
     fn portal(x: f32, y: f32) -> Self {
-        Self { x, y, kind: EntityKind::Portal, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, sensed: Default::default(), player: None }
+        Self { x, y, kind: EntityKind::Portal, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, twist: None, sensed: Default::default(), player: None }
     }
 }
 

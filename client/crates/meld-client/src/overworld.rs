@@ -14,6 +14,7 @@ use meld_client::hd2d::{self, CharSprite};
 use meld_client::net::{ClientCmd, EntityKind};
 
 use crate::contraptions::Contraption;
+use crate::elites::Elite;
 use crate::props::Prop;
 use crate::settle::{flat_under, Settled};
 
@@ -2168,7 +2169,7 @@ pub(crate) fn sync_overworld_sprites(
                     } else {
                         Color::srgb(1.25, 1.12, 1.06) // looming, faintly warm
                     };
-                    spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint, crate::stature::span_of(boss_key));
+                    spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint, crate::stature::span_of(boss_key), None);
                     continue;
                 }
                 // An ordinary creature with an installed sprite set renders the way a
@@ -2181,16 +2182,20 @@ pub(crate) fn sync_overworld_sprites(
                 // ordinary creature (a lone spawn, or a pack's minions); only the leader
                 // reaches for a set of its own.
                 let rank = Rank::on_the_map(e.encounter_class.as_deref());
-                if let Some(frames) = wa.creature_frames(&kind, rank, Some(id)) {
+                if let Some(mut frames) = wa.creature_frames(&kind, rank, Some(id)) {
                     let one = individual(id);
-                    let scale = 2.0 * shrink * crate::stature::size_among(&kind, world_render::drawn_as(&kind, e.encounter_class.as_deref(), id)) * one.size;
+                    let elite = Elite::among(&kind, e.encounter_class.as_deref(), e.twist);
+                    let size = match elite {
+                        Some(elite) => elite.dress(&kind, &mut frames),
+                        None => crate::stature::size_among(&kind, world_render::drawn_as(&kind, e.encounter_class.as_deref(), id)),
+                    };
+                    let scale = 2.0 * shrink * size * one.size;
                     let tint = if e.battling {
                         Color::srgb(1.4, 0.75, 0.55)
                     } else {
                         Color::srgb(1.2, 1.15, 1.1)
                     };
-                    let tint = world_render::elite_glow(e.encounter_class.as_deref(), one.dye(tint));
-                    spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, tint, default());
+                    spawn_boss_char(&mut commands, &mut mats, &wa, id, e, &frames, scale, one.dye(tint), default(), elite);
                     continue;
                 }
                 // Pick the creature's billboard by normalized kind (shared with the
@@ -2562,7 +2567,7 @@ pub(crate) fn spawn_player_avatar(
 /// How big a creature draws for how it stands among its own, on the map and in a fight.
 pub(crate) fn pack_scale_for(encounter_class: Option<&str>) -> f32 {
     match encounter_class {
-        Some("elite") => 1.5,
+        Some("elite") => 1.6,
         Some("leader") => 1.3,
         Some("minion") => 0.75,
         _ => 1.0,
@@ -2579,6 +2584,7 @@ pub(crate) fn spawn_boss_char(
     scale: f32,
     tint: Color,
     span: crate::stature::ArtSpan,
+    elite: Option<Elite>,
 ) {
     let mat = mats.add(hd2d::sprite_material(tint, frames.idle[0].clone()));
     let root = world_pos(e.x, e.y, 0.0);
@@ -2591,7 +2597,7 @@ pub(crate) fn spawn_boss_char(
             CharSprite::new(frames.clone(), mat.clone(), root),
         ))
         .with_children(|p| {
-            p.spawn((
+            let mut body = p.spawn((
                 Mesh3d(wa.sprite_quad.clone()),
                 MeshMaterial3d(mat),
                 // Grounded through the one helper: `sprite_y` scales WITH the quad, not by
@@ -2600,8 +2606,12 @@ pub(crate) fn spawn_boss_char(
                     .with_scale(Vec3::splat(scale)),
                 hd2d::Billboard,
             ));
+            if let Some(elite) = elite {
+                body.insert(elite);
+            }
             let tall = scale * hd2d::SPRITE_QUAD_HEIGHT * 0.5;
-            if let Some(light) = crate::living_light::body_light(frames.glow, crate::living_light::phase_of(id), tall) {
+            let burns = frames.glow.filter(|_| elite.is_none());
+            if let Some(light) = crate::living_light::body_light(burns, crate::living_light::phase_of(id), tall) {
                 p.spawn(light);
             }
             p.spawn((
@@ -3727,10 +3737,9 @@ pub(crate) fn creature_kind(name: &str) -> String {
     // dune_wyrm"). So: lowercase, drop a leading known affix, then join the remaining
     // words with '_' (which turns "forest bloom stalker" back into
     // "forest_bloom_stalker" and leaves an already-underscored kind untouched).
-    const AFFIXES: [&str; 5] = ["swift", "brutal", "armored", "giant", "vicious"];
     let lower = name.trim().to_ascii_lowercase();
     let mut words: Vec<&str> = lower.split_whitespace().collect();
-    if words.len() > 1 && AFFIXES.contains(&words[0]) {
+    if words.len() > 1 && meld_proto::elites::twist(words[0]).is_some() {
         words.remove(0);
     }
     words.join("_")
@@ -4385,6 +4394,7 @@ pub(crate) mod tests {
             boss: None,
             bodies_required: 1,
             expects_parties: 0,
+            twist: None,
             sensed: Default::default(),
             player: None,
         }
@@ -4880,6 +4890,7 @@ mod explored_map_tests {
             boss: None,
             bodies_required: 1,
             expects_parties: 0,
+            twist: None,
             sensed: Default::default(),
             player: None,
         }
@@ -5319,6 +5330,7 @@ mod station_tests {
             boss: None,
             bodies_required: 1,
             expects_parties: 0,
+            twist: None,
             sensed: Default::default(),
             player: None,
         };

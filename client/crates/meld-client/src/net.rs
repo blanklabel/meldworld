@@ -307,6 +307,8 @@ pub struct EntityView {
     /// A boss overlays a host creature, so `monster_kind` is the wildlife it rode in on
     /// and this is what it actually fights and renders as. `None` for ordinary fauna.
     pub boss: Option<String>,
+    /// What sort of elite this is (DG-202). `None` for one with no twist, and for everything else.
+    pub twist: Option<&'static str>,
     /// For dungeon entrances: how many heroes the doors inside want standing on
     /// plates at once. 1 for anything a lone player can finish.
     pub bodies_required: u8,
@@ -2987,6 +2989,7 @@ impl Inner {
                 let mut chest_tier = 0;
                 let mut quarry = false;
                 let mut expects_parties = 0u8;
+                let mut twist = None;
                 let mut held = false;
                 let mut clashing = false;
                 let mut boss: Option<String> = None;
@@ -3052,6 +3055,7 @@ impl Inner {
                         clashing = t.clashing;
                         boss = t.boss.map(str::to_string);
                         expects_parties = t.parties;
+                        twist = t.twist;
                         sensed.group = t.group;
                         sensed.kinds = split_list(t.kinds);
                         sensed.weak = split_list(t.weak);
@@ -3133,6 +3137,7 @@ impl Inner {
                     aggression: if is_mob { e.aggression } else { None },
                     quarry,
                     expects_parties,
+                    twist,
                     held,
                     boss,
                     clashing,
@@ -4085,7 +4090,10 @@ impl Inner {
                     let combatants: Vec<CombatantView> =
                         p.joining_enemies.iter().map(CombatantView::from_wire).collect();
                     // Summoned bodies are announced by the boss words and are no pack.
-                    let grown = |s: &String| s == meld_proto::trials::SUMMONED_TOKEN || s.starts_with(meld_proto::statuses::HALVED_TOKEN) || s.starts_with(meld_proto::statuses::OFF_TOKEN);
+                    use meld_proto::statuses::{CALLED_TOKEN, HALVED_TOKEN, OFF_TOKEN};
+                    let grown = |s: &String| {
+                        s == meld_proto::trials::SUMMONED_TOKEN || [HALVED_TOKEN, OFF_TOKEN, CALLED_TOKEN].iter().any(|t| s.starts_with(t))
+                    };
                     let n = combatants.iter().filter(|c| !c.statuses.iter().any(grown)).count();
                     self.out.push_back(ServerMsg::CombatantsJoined { combatants });
                     self.out.push_back(ServerMsg::Reinforcements {
@@ -4287,6 +4295,8 @@ struct MobTag<'a> {
     /// FS-4: which named boss this is, if it is one — the identity a Gatekeeper, an
     /// end-fight peer or a bounty mark actually fights and renders as.
     boss: Option<&'a str>,
+    /// What sort of elite it is (`twist:<Swift>`), once elites are deep enough to have one.
+    twist: Option<&'static str>,
     quarry: bool,
     held: bool,
     clashing: bool,
@@ -4324,6 +4334,7 @@ fn parse_mob_state(state: &str) -> MobTag<'_> {
             "held" => tag.held = true,
             "clash" => tag.clashing = true,
             "boss" => tag.boss = parts.next().filter(|k| !k.is_empty()),
+            "twist" => tag.twist = parts.next().and_then(meld_proto::elites::twist),
             "parties" => {
                 tag.parties = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0)
             }
@@ -4927,6 +4938,10 @@ mod mob_state_tests {
         assert_eq!(
             parse_mob_state("mob:forest_bloom_stalker:fungal:clash"),
             MobTag { clashing: true, ..tag("forest_bloom_stalker", "fungal") }
+        );
+        assert_eq!(
+            parse_mob_state("mob:dune_wyrm:hostile:twist:Swift:held"),
+            MobTag { twist: Some("Swift"), held: true, ..tag("dune_wyrm", "hostile") }
         );
         // A factionless mob, and an unknown trailing token, both stay readable.
         assert_eq!(parse_mob_state("mob:dune_wyrm"), tag("dune_wyrm", ""));

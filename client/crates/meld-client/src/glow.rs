@@ -64,7 +64,7 @@ pub fn glow_of(art: &str) -> Option<&'static Glow> {
 }
 
 impl Glow {
-    fn burns(&self, rgb: [u8; 3]) -> bool {
+    pub(crate) fn burns(&self, rgb: [u8; 3]) -> bool {
         let [h, sat, val] = crate::dyes::hsv(rgb);
         if val < self.least_val || sat <= 0.0 || sat < self.least_sat {
             return false;

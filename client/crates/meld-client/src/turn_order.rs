@@ -44,6 +44,9 @@ use bevy::ui_render::ui_material::{MaterialNode, UiMaterial, UiMaterialKey};
 
 use meld_client::glass;
 
+use meld_client::coats::Coats;
+use meld_client::hd2d::CharacterFrames;
+use crate::elites::Elite;
 use crate::world_render::{seen_as, Rank, WorldAssets};
 use crate::{hero_class, BattleData};
 use meld_client::net::CombatantView;
@@ -667,7 +670,7 @@ pub(crate) fn spark_alpha(t: f32, phase: f32) -> f32 {
 /// species, a pack leader draws from its own set) — an icon that disagreed with the body it
 /// stands for would be worse than no icon, since the whole point is to recognise at a
 /// glance which of the five things in front of you is about to move.
-fn icon_image(wa: &WorldAssets, c: &CombatantView) -> (Handle<Image>, bool) {
+fn icon_image(wa: &WorldAssets, c: &CombatantView, coats: &mut Coats, images: &mut Assets<Image>) -> (Handle<Image>, bool) {
     if c.is_player {
         return (wa.hero_portrait(&hero_class(c), &meld_proto::styles::HeroLook::from_statuses(&c.statuses)), true);
     }
@@ -685,6 +688,10 @@ fn icon_image(wa: &WorldAssets, c: &CombatantView) -> (Handle<Image>, bool) {
     {
         return (frames.idle[0].clone(), true);
     }
+    if let Some((elite, frames)) = dressed(wa, c) {
+        let south = &frames.idle[0];
+        return (coats.of(south, south, elite.coat(), frames.glow, images), true);
+    }
     let kind = crate::echo_fx::kind_of(&c.statuses, crate::overworld::creature_kind(&c.name));
     let (rank, id) = (Rank::in_a_fight(&c.statuses), seen_as(&c.statuses, &c.id));
     match wa.creature_frames(&kind, rank, Some(id)) {
@@ -693,6 +700,17 @@ fn icon_image(wa: &WorldAssets, c: &CombatantView) -> (Handle<Image>, bool) {
         // cut its head off.
         None => (crate::overworld::creature_sprite(wa, &c.name), false),
     }
+}
+
+/// An elite of an ordinary kind, and the art it wears its colors on.
+fn dressed(wa: &WorldAssets, c: &CombatantView) -> Option<(Elite, CharacterFrames)> {
+    if c.is_player || c.statuses.iter().any(|s| s.starts_with("boss:")) {
+        return None;
+    }
+    let kind = crate::overworld::creature_kind(&c.name);
+    let elite = Elite::among(&kind, crate::world_render::standing(&c.statuses), meld_proto::elites::twist_of(&c.name))?;
+    let frames = wa.creature_frames(&kind, Rank::in_a_fight(&c.statuses), Some(seen_as(&c.statuses, &c.id)))?;
+    Some((elite, frames))
 }
 
 /// Foes run warm, the party runs cool — the same "whose side is this" read the arena's own
@@ -714,6 +732,8 @@ pub(crate) fn rebuild_turn_bar(
     mut view: ResMut<TurnBarView>,
     mut fires: ResMut<Assets<FireTrail>>,
     mut states: ResMut<Assets<StateFx>>,
+    mut coats: ResMut<Coats>,
+    mut images: ResMut<Assets<Image>>,
     existing: Query<Entity, With<TurnOrderBar>>,
 ) {
     let Some(wa) = wa else { return };
@@ -725,7 +745,9 @@ pub(crate) fn rebuild_turn_bar(
     for e in &existing {
         commands.entity(e).despawn();
     }
-    view.key = key;
+    let bare = |c: &CombatantView| dressed(&wa, c).is_some_and(|(_, frames)| images.get(&frames.idle[0]).is_none());
+    // An icon is dyed from its art, so the bar is made again once that has loaded.
+    view.key = if cast.iter().any(|c| bare(c)) { 0 } else { key };
     view.shown.retain(|id, _| cast.iter().any(|c| &c.id == id));
     if cast.is_empty() {
         return;
@@ -733,7 +755,7 @@ pub(crate) fn rebuild_turn_bar(
     let rows: Vec<(String, bool, Handle<Image>, bool)> = cast
         .iter()
         .map(|c| {
-            let (img, crop) = icon_image(&wa, c);
+            let (img, crop) = icon_image(&wa, c, &mut coats, &mut images);
             (c.id.clone(), c.is_player, img, crop)
         })
         .collect();

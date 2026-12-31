@@ -2393,6 +2393,7 @@ fn still_frames(assets: &AssetServer, path: &'static str) -> crate::hd2d::Charac
         clips: HashMap::new(),
         glow: None,
         dyed: None,
+        coat: None,
     }
 }
 
