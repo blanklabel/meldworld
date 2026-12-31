@@ -28,6 +28,7 @@ pub mod consumables;
 pub mod delve;
 pub mod delve_conditions;
 pub mod delves;
+pub mod elites;
 pub mod enums;
 pub mod envelope;
 pub mod equipment;

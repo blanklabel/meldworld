@@ -64,7 +64,7 @@ pub fn glow_of(art: &str) -> Option<&'static Glow> {
 }
 
 impl Glow {
-    fn burns(&self, rgb: [u8; 3]) -> bool {
+    pub(crate) fn burns(&self, rgb: [u8; 3]) -> bool {
         let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
         let (most, least) = (r.max(g).max(b), r.min(g).min(b));
         let span = most - least;

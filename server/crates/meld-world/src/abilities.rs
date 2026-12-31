@@ -1288,6 +1288,30 @@ mod tests {
         }
     }
 
+    /// The client draws an elite burning or dripping by this table (DG-202).
+    #[test]
+    fn a_creature_s_element_is_what_its_attacks_are_made_of() {
+        use meld_proto::elites::{element_of, Element};
+        let hers = ["signalman", "boiler", "taken", "sower"];
+        for kind in crate::all_creature_kinds().into_iter().chain(hers) {
+            let mut count = std::collections::HashMap::<Element, u32>::new();
+            for a in authored_abilities(kind).into_iter().chain(heavy_windup(kind)) {
+                for e in &a.effects {
+                    let of = match (e.damage_type, e.status_name.as_deref()) {
+                        (Some(DamageType::Fire | DamageType::Infernal), _) | (_, Some("burn")) => Element::Fire,
+                        (Some(DamageType::Poison), _) | (_, Some("poison")) => Element::Poison,
+                        (Some(DamageType::Ice), _) | (_, Some("chill")) => Element::Frost,
+                        (Some(DamageType::Lightning), _) => Element::Storm,
+                        _ => continue,
+                    };
+                    *count.entry(of).or_default() += 1;
+                }
+            }
+            let most = count.into_iter().max_by_key(|(_, n)| *n).map(|(e, _)| e);
+            assert_eq!(element_of(kind), most, "{kind}");
+        }
+    }
+
     #[test]
     fn every_ordinary_creature_winds_something_up_from_level_one() {
         for kind in crate::all_creature_kinds() {

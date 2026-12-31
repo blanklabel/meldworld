@@ -47,7 +47,7 @@ pub(crate) fn span_of(boss: &str) -> ArtSpan {
 
 /// How big each kind stands beside the others (DG-136). Every picture is drawn to fill the same
 /// share of its frame, so without this a stag is as big as a wolf.
-const SIZES: &[(&str, f32)] = &[
+pub(crate) const SIZES: &[(&str, f32)] = &[
     ("amber_stag", 1.6),
     ("arc_phantom", 1.1),
     ("bloat_carrier", 1.35),
@@ -100,7 +100,7 @@ const SIZES: &[(&str, f32)] = &[
 
 /// No ordinary creature stands smaller or bigger than this, whatever its place in the pack.
 const SMALLEST: f32 = 0.6;
-const BIGGEST: f32 = 2.1;
+const BIGGEST: f32 = 2.2;
 
 pub(crate) fn size_of(kind: &str) -> f32 {
     let kind = meld_proto::bosses::remembered_as(kind);
@@ -108,7 +108,11 @@ pub(crate) fn size_of(kind: &str) -> f32 {
 }
 
 pub(crate) fn size_among(kind: &str, encounter_class: Option<&str>) -> f32 {
-    (size_of(kind) * crate::overworld::pack_scale_for(encounter_class)).clamp(SMALLEST, BIGGEST)
+    clamped(size_of(kind) * crate::overworld::pack_scale_for(encounter_class))
+}
+
+pub(crate) fn clamped(size: f32) -> f32 {
+    size.clamp(SMALLEST, BIGGEST)
 }
 
 /// Where the top of a body on the map is, above its feet.
