@@ -1,5 +1,5 @@
 //! A boss whose fight has stages, changing its look (DG-197, DG-207). The art is
-//! `client/scripts/make_briarlord_looks.py`'s and `make_colossus_looks.py`'s.
+//! `client/scripts/make_*_looks.py`'s.
 
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use meld_client::hd2d::{CharSprite, CharacterFrames, SPRITE_QUAD_HEIGHT};
 use meld_client::net::CombatantView;
 use meld_proto::bosses::remembered_as;
-use meld_proto::trials::{look_on, stages_of, GRIEF_TOKEN, ROSE_TOKEN, SHOWING_TOKEN, STAGE_TOKEN, WEPT_TOKEN};
+use meld_proto::trials::{built_on, builds, look_on, stages_of, Built, GRIEF_TOKEN, ROSE_TOKEN, SHOWING_TOKEN, STAGE_TOKEN, WEPT_TOKEN};
 
 use crate::battle::{BattleActor, Dissolving, SpriteQuad};
 use crate::battle_fx::BattleFx;
@@ -16,6 +16,7 @@ use crate::world_render::{boss_clips, WorldAssets};
 use crate::BattleData;
 
 const FRAMES: usize = 8;
+const PLATES: usize = 3;
 /// Seconds a change takes, inside the breath the server gives it.
 const CHANGE: f32 = 2.4;
 const ROSE: &str = "bosses/briarlord_iron/rose.png";
@@ -31,6 +32,9 @@ struct Art {
     change: Vec<Handle<Image>>,
     /// The look before, with this one coming through: how it stands, and then its attack.
     showing: Vec<Handle<Image>>,
+    /// For a boss that comes apart, the same with one, two and three plates on.
+    plated: Vec<Worn>,
+    plated_showing: Vec<Vec<Handle<Image>>>,
 }
 
 fn folder(boss: &str, look: &str) -> String {
@@ -49,6 +53,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
         Some("rain") => [Cue::Bubbles, Cue::Wave],
         Some("smoke") => [Cue::ShadeTear, Cue::Howl],
         Some("ember") => [Cue::FireOut, Cue::Howl],
+        Some("bare") => [Cue::PlatesLock, Cue::PlatesFall],
+        Some("welded") => [Cue::FireWhoosh, Cue::PlatesClang],
         Some("bright") => [Cue::StoneCrack, Cue::CrackWide],
         _ => [Cue::PlatesLock, Cue::PlatesClang],
     }
@@ -58,11 +64,21 @@ impl Art {
     fn load(server: &AssetServer, boss: &str, look: &str) -> Art {
         let at = folder(boss, look);
         let clip = |name: &str, n: usize| (0..n).map(|f| server.load(format!("{at}/animations/{name}/south/frame_{f:03}.png"))).collect();
+        let worn = |n: usize, name: &str, frames: usize| {
+            (0..frames).map(|f| server.load(format!("{at}/worn{n}/animations/{name}/south/frame_{f:03}.png"))).collect::<Vec<_>>()
+        };
+        let plated = |n: usize| {
+            (server.load(format!("{at}/worn{n}/rotations/south.png")), moves_of(boss).map(|name| (name, worn(n, name, FRAMES))).collect())
+        };
+        let plates = if builds(boss) == Some(Built::Plates) { PLATES } else { 0 };
+        let last = stages_of(boss).last().and_then(|s| s.look) == Some(look);
         Art {
             still: server.load(format!("{at}/rotations/south.png")),
             clips: moves_of(boss).map(|name| (name, clip(name, FRAMES))).collect(),
             change: clip("change", FRAMES),
             showing: clip("showing", FRAMES + 1),
+            plated: (1..=plates).map(plated).collect(),
+            plated_showing: (1..=plates).filter(|_| last).map(|n| worn(n, "showing", FRAMES + 1)).collect(),
         }
     }
 }
@@ -98,16 +114,17 @@ fn coming(boss: &str, look: Option<&str>) -> Option<&'static str> {
     stages_of(boss).skip_while(|s| s.look != look).nth(1)?.look
 }
 
-fn worn(art: &HashMap<&'static str, Art>, own: &CharacterFrames, boss: &str, look: Option<&str>, showing: bool) -> Worn {
+fn worn(art: &HashMap<&'static str, Art>, own: &CharacterFrames, boss: &str, look: Option<&str>, showing: bool, plates: usize) -> Worn {
     let (mut still, mut clips) = match look.and_then(|l| art.get(l)) {
-        Some(a) => (a.still.clone(), a.clips.clone()),
+        Some(a) => plates.checked_sub(1).and_then(|n| a.plated.get(n)).cloned().unwrap_or_else(|| (a.still.clone(), a.clips.clone())),
         None => {
             let own_clip = |name| Some((name, own.clips.get(name)?[0].clone()));
             (own.idle[0].clone(), moves_of(boss).filter_map(own_clip).collect())
         }
     };
     let next = coming(boss, look).filter(|_| showing).and_then(|n| art.get(n));
-    if let Some((first, rest)) = next.and_then(|a| a.showing.split_first()) {
+    let on_him = |a: &'_ Art| plates.checked_sub(1).and_then(|n| a.plated_showing.get(n)).unwrap_or(&a.showing).clone();
+    if let Some((first, rest)) = next.map(on_him).as_deref().and_then(<[_]>::split_first) {
         still = first.clone();
         clips.iter_mut().filter(|c| c.0 == "attack").for_each(|c| c.1 = rest.to_vec());
     }
@@ -155,7 +172,7 @@ pub(crate) fn wear_the_look(
     }
     let showing = him.statuses.iter().any(|x| x == SHOWING_TOKEN);
     let Some(own) = wa.boss_frames(boss) else { return };
-    let (mut still, mut clips) = worn(&s.art, &own, boss, want, showing);
+    let (mut still, mut clips) = worn(&s.art, &own, boss, want, showing, built_on(&him.statuses));
     if let Some((shadow, strikes)) = crate::gloam::hidden(&wa.server, him) {
         still = shadow;
         clips.iter_mut().for_each(|c| c.1 = strikes.clone());
@@ -331,6 +348,10 @@ mod tests {
             }
         }
         assert!(LEAVES.iter().all(|l| root.join(l.1).exists()));
+        for n in 1..=PLATES {
+            let drawn = std::fs::read_dir(root.join(format!("bosses/rustfang_welded/worn{n}/animations/showing/south"))).unwrap().count();
+            assert_eq!(drawn, FRAMES + 1, "{n} plates");
+        }
     }
 
     #[test]

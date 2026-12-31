@@ -208,6 +208,16 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.34, 0.05, 0.02) * lost,
             ..plain
         },
+        Kind::Reach => Look {
+            tint: Vec3::new(1.06, 0.86, 0.70),
+            saturation: mix(0.35, 0.62, m.held),
+            dark: mix(0.84, 0.70, m.held),
+            light: 0.86,
+            spot: Vec2::new(0.5, 0.5),
+            radius: mix(0.48, 0.40, m.held),
+            flare: Vec3::new(0.40, 0.10, 0.03) * lost,
+            ..plain
+        },
         Kind::Plate => Look {
             tint: Vec3::new(1.04, 0.88, 0.72),
             saturation: mix(0.25, 0.65, won),

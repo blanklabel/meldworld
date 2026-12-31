@@ -31,9 +31,12 @@ mod room;
 mod sorrow;
 mod storm;
 mod kept;
+mod scrap;
 mod gloam;
 #[cfg(test)]
 mod gloam_tests;
+#[cfg(test)]
+mod scrap_tests;
 mod tells;
 mod stages;
 #[cfg(test)]
@@ -2221,6 +2224,7 @@ impl Battle {
         let form_tune = self.form_tune.clone();
         let now = self.tick_count;
         let cracked = self.trial_cracked();
+        let drag: Vec<f64> = (0..n).map(|i| self.plates_drag(i)).collect();
         for i in 0..n {
             let f = &mut self.fighters[i];
             if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || cracked == Some(i) {
@@ -2293,7 +2297,7 @@ impl Battle {
                 * if f.fade.is_some() { fade_mult } else { 1.0 }
                 * f.form.map_or(1.0, |f| forms::speed(&form_tune, f));
             f.gauge =
-                (f.gauge + f.speed_stat as f64 * rate_mult / self.gauge_divisor).min(1.0);
+                (f.gauge + f.speed_stat as f64 * rate_mult * drag[i] / self.gauge_divisor).min(1.0);
         }
 
         self.turn_wind_ups(&mut events);
@@ -5720,6 +5724,7 @@ impl Battle {
             return turn;
         }
         self.call_another(actor_i);
+        self.picks_one_up(actor_i);
         if self.trial_only_strikes(actor_i) {
             return self.resolve_monster_turn(actor_i);
         }

@@ -79,10 +79,16 @@ pub enum Watch {
     /// Nothing can be seen but the hero it is coming for. It bites into a guard and hangs there
     /// ([`HOLD_TOKEN`]), open to everybody. Each body still up is another bite.
     Prey,
+    /// Its plates lie on the floor, and it puts out an arm for one of them at a time
+    /// ([`HOLD_TOKEN`]). A blow while the arm is out knocks the plate away; at any other time it has
+    /// the plate there and then, and swipes at whoever struck.
+    Reach,
+    /// As `Plates`, for as many as it is wearing.
+    Patched,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 24] = [
+    pub const ALL: [Watch; 26] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -107,6 +113,8 @@ impl Watch {
         Watch::Wings,
         Watch::Among,
         Watch::Prey,
+        Watch::Reach,
+        Watch::Patched,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -136,6 +144,8 @@ impl Watch {
             Watch::Wings => "wings",
             Watch::Among => "among",
             Watch::Prey => "prey",
+            Watch::Reach => "reach",
+            Watch::Patched => "patched",
         }
     }
 
@@ -162,8 +172,8 @@ impl Watch {
     pub fn bars(self, tell: crate::abilities::Tell) -> bool {
         use crate::abilities::Tell;
         use Watch::*;
-        let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Among);
-        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings | Among | Prey);
+        let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Among | Reach);
+        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings | Among | Prey | Reach | Patched);
         match tell {
             Tell::Plates | Tell::Eye => holds,
             // Nobody may guard twice running in an echo, and a swelling leaves them little else.
@@ -295,6 +305,9 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "gloamhound", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "gloamhound", look: Some("smoke"), line: "Three pairs of eyes", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "gloamhound", look: Some("ember"), line: "The last light goes out", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "rustfang", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "rustfang", look: Some("bare"), line: "Its plates are all over the floor", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "rustfang", look: Some("welded"), line: "It burns hot enough to weld", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some(RAIN_LOOK), line: "I'm so lonely", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some("bright"), line: "Free me from my shame", weak: &[], tough: &[], only_now: &[] },
@@ -321,11 +334,14 @@ pub enum Built {
     /// Bodies it calls on its own turns, which stand by it until they are put down or its move is
     /// answered.
     Shades,
+    /// What it wears. It has all of them until its first stage ends, and then those it picks up.
+    Plates,
 }
 
 pub fn builds(boss: &str) -> Option<Built> {
     match boss {
         "gloamhound" => Some(Built::Shades),
+        "rustfang" => Some(Built::Plates),
         _ => None,
     }
 }
@@ -355,6 +371,8 @@ pub const PARTED_LINE: &str = "Its wings fall open";
 
 /// The status effect as it bites into a guard and hangs there.
 pub const CAUGHT_STATUS: &str = "trial_caught";
+/// Said as it gets a plate in a `Reach`.
+pub const PICKED_UP_STATUS: &str = "trial_picked_up";
 
 /// `trial_look:<look>` on a boss past its first stage.
 pub const LOOK_TOKEN: &str = "trial_look:";
@@ -493,7 +511,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "rustfang",
-        opens: Opens::Every,
+        opens: Opens::Stage(1),
         mode: Mode::Acts,
         watch: Watch::Plates,
         shell: true,
@@ -503,6 +521,32 @@ pub const TRIALS: &[Trial] = &[
         tell: "Its plates slam shut",
         answered_text: "Its plates hang open",
         missed_text: "The plates burst outward",
+    },
+    Trial {
+        boss: "rustfang",
+        opens: Opens::Stage(2),
+        mode: Mode::Acts,
+        watch: Watch::Reach,
+        shell: false,
+        missed: Missed::PaidOnTheWay,
+        bodies: None,
+        quick: false,
+        tell: "It feels about for what it dropped",
+        answered_text: "It closes its hand on nothing",
+        missed_text: "It hammers them back on",
+    },
+    Trial {
+        boss: "rustfang",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::Patched,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: None,
+        quick: false,
+        tell: "It shuts behind what it has left",
+        answered_text: "What is left of it falls off",
+        missed_text: "Every plate it has bursts outward",
     },
     Trial {
         boss: "choirmother",
@@ -940,8 +984,10 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Prey if marked => Answer::Defend,
         Watch::Prey if built_on(boss) > 0 => Answer::StrikeTheBody,
         Watch::Prey => Answer::Free,
-        Watch::Plates if guarded => Answer::Strike,
-        Watch::Plates => Answer::Defend,
+        Watch::Reach if holds => Answer::Strike,
+        Watch::Reach => Answer::HoldFire,
+        Watch::Plates | Watch::Patched if guarded => Answer::Strike,
+        Watch::Plates | Watch::Patched => Answer::Defend,
         Watch::Wake if marked => Answer::Defend,
         Watch::Wake => Answer::StrikeTheTaken,
         Watch::Brace if marked => Answer::Defend,
@@ -978,9 +1024,9 @@ mod tests {
         use Watch::*;
         for w in Watch::ALL {
             let (guard, plates, swell) = match w {
-                Plates | Brace | Hands | Chained => (false, false, true),
+                Plates | Patched | Brace | Hands | Chained => (false, false, true),
                 Prey => (false, false, true),
-                Breath | Timing | Feed | Echo | Wings | Among => (true, true, true),
+                Breath | Timing | Feed | Echo | Wings | Among | Reach => (true, true, true),
                 Guards | RefrainStrikes | Silence | Signals => (true, true, false),
                 Wake | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley => (false, false, false),
             };
@@ -1077,7 +1123,8 @@ mod tests {
     fn the_token_round_trips_and_a_watch_that_wants_strikes_is_answered_by_one() {
         for w in Watch::ALL {
             assert_eq!(open_on(&[format!("trial:{}", w.token())]), Some(w));
-            let on = [format!("trial:{}", w.token()), "trial_count:2".to_string()];
+            let arm = if w == Watch::Reach { HOLD_TOKEN } else { "" };
+            let on = [format!("trial:{}", w.token()), "trial_count:2".to_string(), arm.to_string()];
             let struck = [&[][..], &[GUARD_TOKEN], &[MARK_TOKEN], &[CALLED_TOKEN], &[TIED_TOKEN, TAUT_TOKEN]].iter().any(|hero| {
                 use Answer::*;
                 matches!(

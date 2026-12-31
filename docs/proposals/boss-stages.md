@@ -1,7 +1,7 @@
 # Boss stages: every boss does more than one thing
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
-> (DG-207) and the Gloamhound (DG-209), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> (DG-207), the Gloamhound (DG-209) and Rustfang (DG-210), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
 > Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
 
@@ -122,7 +122,8 @@ DG-209.
 ### Rustfang
 
 A bear built out of armor plate. **Builds:** *plates*. Each one on it is a step of power and slows it
-a little. With none it is quick and soft.
+a little. With none it is quick and soft. Built in DG-210. It reaches three times in a move, not once
+a turn, so that there is a rest to be caught out in between.
 
 | | |
 |---|---|

@@ -43,6 +43,7 @@ const KIND_CHAIN:  f32 = 22.0;
 const KIND_WINGS:  f32 = 23.0;
 const KIND_EYES:   f32 = 30.0;
 const KIND_PREY:   f32 = 31.0;
+const KIND_REACH:  f32 = 32.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -220,6 +221,11 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rim = mix(vec3<f32>(0.30, 0.05, 0.01), vec3<f32>(0.05, 0.04, 0.04), v);
         s.rgb = mix(s.rgb, vec3<f32>(0.012, 0.004, 0.004), w);
         s.rim = mix(s.rim, vec3<f32>(2.4, 0.42, 0.06), w);
+    } else if (kind == KIND_REACH) {
+        let rust = mix(vec3<f32>(0.34, 0.22, 0.17), vec3<f32>(0.62, 0.32, 0.16), smoothstep(0.35, 0.75, grain)) * (1.0 + slope * 0.6);
+        s.rgb = mix(rust, vec3<f32>(2.5, 0.95, 0.24) * (0.75 + 0.35 * grain), v * smoothstep(0.02, 0.07, d));
+        s.rgb = mix(s.rgb, vec3<f32>(0.16, 0.15, 0.15), w);
+        s.rim = mix(vec3<f32>(0.05, 0.02, 0.02), vec3<f32>(0.30, 0.06, 0.01), v);
     } else if (kind == KIND_JAW) {
         s.rgb = vec3<f32>(0.96, 0.92, 0.80) * (0.84 + grain * 0.28) * (1.0 + slope * 0.45);
         s.rgb = mix(s.rgb, vec3<f32>(1.3, 0.16, 0.10), v * smoothstep(0.35, 0.8, grain + v * 0.3));

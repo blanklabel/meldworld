@@ -67,6 +67,7 @@ pub(super) struct Open {
     pub(super) hands: stages::Pointing,
     pub(super) tie: sorrow::Tie,
     pub(super) hunt: gloam::Hunt,
+    pub(super) reach: scrap::Reach,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -259,7 +260,7 @@ impl Battle {
             let shut = open.is_some_and(|o| o.row.shell && !cracked(o)) && !hangs;
             let shell = if shut { t.tune.shell_damage_mult } else { 1.0 };
             let cracked = if self.tick_count < t.cracked_until || hangs { t.tune.open_damage_mult } else { 1.0 };
-            shell * cracked * t.tune.grudge_hide.powf(held)
+            shell * cracked * t.tune.grudge_hide.powf(held) * self.plates_soften(i)
         } else if self.fighters[i].kind == CombatantKind::Player {
             if self.enfolded(i) {
                 return 0.0;
@@ -413,7 +414,11 @@ impl Battle {
                 let least = self.opened().map_or(0.0, |o| o.need) / blows.max(1.0);
                 (least - f64::from(dealt)).max(0.0)
             }
-            Watch::Plates if landed && strikes && guarded => {
+            Watch::Reach if landed && strikes => {
+                hurts = self.struck_at_a_reach();
+                0.0
+            }
+            Watch::Plates | Watch::Patched if landed && strikes && guarded => {
                 let drops = self.tick_count + tune.plate_ticks;
                 if let Some((o, _)) = self.opened_by(boss) {
                     if !alone {
@@ -423,7 +428,7 @@ impl Battle {
                 }
                 0.0
             }
-            Watch::Plates => {
+            Watch::Plates | Watch::Patched => {
                 hurts = if landed && strikes { tune.plate_bounce } else { 0.0 };
                 0.0
             }
@@ -467,6 +472,7 @@ impl Battle {
             | Watch::Chained
             | Watch::Wings
             | Watch::Prey
+            | Watch::Reach
             | Watch::Volley => 0.0,
         };
         let offends = match watch {
@@ -575,7 +581,8 @@ impl Battle {
     fn plates_up(&self, o: &Open, tune: &BossTrials) -> (usize, usize) {
         let have = o.plates.iter().filter(|(_, drops)| *drops > self.tick_count).count();
         let heroes = self.able().len().clamp(1, o.heroes);
-        (have, if heroes == 1 { tune.lone_plates } else { heroes })
+        let want = if heroes == 1 { tune.lone_plates } else { heroes };
+        (have, if o.row.watch == Watch::Patched { want.min(self.plates_worn()) } else { want })
     }
 
     fn blows_wanted(&self, o: &Open, tune: &BossTrials, heroes: usize) -> f64 {
@@ -669,7 +676,8 @@ impl Battle {
         let bodies_called = bodies.len();
         let window = match row.watch {
             Watch::Marked => tune.marked_window_ticks,
-            Watch::Plates => tune.plates_window_ticks,
+            Watch::Plates | Watch::Patched => tune.plates_window_ticks,
+            Watch::Reach => (t_stages.reach_rest_ticks + t_stages.lone_reach_ticks) * (t_stages.reaches as u64 + 1),
             Watch::Wake => tune.wake_window_ticks,
             Watch::RefrainStrikes | Watch::Silence => tune.refrain_window_ticks,
             Watch::Timing => tune.fold_ticks + tune.crack_ticks,
@@ -717,6 +725,7 @@ impl Battle {
                     Watch::Wavers => t_stages.waver_after_ticks,
                     Watch::Among => t_stages.eyes_move_ticks,
                     Watch::Prey => t_stages.bite_first_ticks,
+                    Watch::Reach => t_stages.reach_first_ticks,
                     _ => tune.fold_ticks,
                 },
             mark,
@@ -748,6 +757,7 @@ impl Battle {
             hands,
             tie,
             hunt: gloam::Hunt::begin(now),
+            reach: scrap::Reach::begin(now),
         };
         open.need = self.blows_wanted(&open, &tune, able.len());
 
@@ -883,6 +893,7 @@ impl Battle {
         self.open_the_wings(events);
         self.slip_away();
         self.lunge(events);
+        self.reach_out(events);
         self.grieve();
         self.rain_falls(events);
         self.hold_the_stage();
@@ -898,7 +909,7 @@ impl Battle {
         let gorged = row.watch == Watch::Feed && o.done > o.need;
         let none_left = row.watch.goes_home() && o.roads.iter().all(|r| !self.crawls(r.0));
         let spent = row.watch == Watch::Volley && o.hands.shots.is_empty();
-        let over = gorged || none_left || spent || o.hunt.over || self.tick_count >= o.ends_at;
+        let over = gorged || none_left || spent || o.hunt.over || o.reach.over(&t.stages.tune) || self.tick_count >= o.ends_at;
         // A fading hero may never get another turn. With nobody else up, one of them must answer.
         let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
         let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
@@ -911,6 +922,11 @@ impl Battle {
                 let (have, want) = self.plates_up(o, &t.tune);
                 have >= want
             }
+            Watch::Patched => {
+                let (have, want) = self.plates_up(o, &t.tune);
+                have >= want && self.tick_count >= o.began_at + t.stages.tune.breath_ticks
+            }
+            Watch::Reach => o.reach.over(&t.stages.tune) && o.reach.lost == 0,
             Watch::Marked | Watch::Wake | Watch::Brace => o.done >= o.need,
             // Capped at what the standing heroes could give.
             Watch::Prey => o.hunt.over && !o.hunt.lost && o.hunt.missed == 0,
@@ -969,6 +985,9 @@ impl Battle {
             *o.offences.entry(i).or_default() += 1;
         }
         t.next_at = self.tick_count + t.tune.every_ticks;
+        if void {
+            self.takes_the_rest(&o);
+        }
         let kept = self.kept();
         let falls = if self.builds().is_none() { &o.bodies } else if answered { &kept } else { &Vec::new() };
         let fallen = self.bodies_fall(falls);
@@ -980,6 +999,7 @@ impl Battle {
                 t.grudge = t.grudge.saturating_sub(1);
                 t.stages.grief.of.clear();
                 t.stages.storm.broken = true;
+                t.stages.kept.plates = 0;
             }
             if let Some(t) = self.trial.as_mut().filter(|_| !as_ever) {
                 // A colossus cracked early stays open to the end of its window.
@@ -1229,6 +1249,7 @@ impl Battle {
                 Watch::Feed => o.done >= o.need,
                 Watch::Wings => o.tie.opened,
                 Watch::Prey => self.hangs(),
+                Watch::Reach => self.arm_is_out(),
                 _ => false,
             };
             let need = o.need + o.tighter(&t.tune);
@@ -1241,7 +1262,8 @@ impl Battle {
                     });
                     Some((f64::from(hp) / f64::from(max.max(1)), None))
                 }
-                Watch::Plates => {
+                Watch::Reach => Some(to_go((o.reach.won + o.reach.lost) as f64, t.stages.tune.reaches as f64)),
+                Watch::Plates | Watch::Patched => {
                     let (have, want) = self.plates_up(o, &t.tune);
                     Some(to_go(have as f64, want as f64))
                 }
@@ -1296,6 +1318,8 @@ impl Battle {
                 Watch::Volley => (o.hands.from, o.hands.at),
                 Watch::Prey if turned => (o.hunt.from, o.hunt.hangs_until),
                 Watch::Prey => (o.hunt.from, o.turns_at),
+                Watch::Reach if turned => (o.reach.from, o.reach.out_until),
+                Watch::Reach => (o.reach.from, o.turns_at),
                 Watch::Wavers => (o.turns_at, o.ends_at),
                 Watch::Breath => (o.turns_at, o.ends_at),
                 Watch::Wings if turned => (o.turns_at, o.ends_at),
@@ -1328,6 +1352,7 @@ impl Battle {
                     o.last.iter().filter(|(_, k)| **k == Kind::Guard).map(|(i, _)| *i).collect()
                 }
                 Watch::Plates
+                | Watch::Patched
                 | Watch::Brace
                 | Watch::Breath
                 | Watch::Timing
@@ -1944,7 +1969,7 @@ pub(super) mod tests {
     #[test]
     fn extremis_ends_the_open_trial_unpaid_and_opens_no_more() {
         let b = balance();
-        let mut battle = facing("rustfang", party(2), &b);
+        let mut battle = facing("briarlord", party(2), &b);
         battle.tick();
         let i = at(&battle, "boss");
         battle.fighters[i].hp = 500;

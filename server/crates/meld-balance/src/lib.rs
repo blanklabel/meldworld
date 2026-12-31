@@ -346,6 +346,19 @@ pub struct BossStages {
     pub bite_caught: f64,
     pub hang_ticks: u64,
     pub lone_hang_ticks: u64,
+    pub plates_most: usize,
+    pub plate_slows: f64,
+    pub plate_softens: f64,
+    pub bare_quick: f64,
+    pub bare_soft: f64,
+    pub plate_every_turns: u32,
+    pub reaches: usize,
+    pub reach_first_ticks: u64,
+    pub reach_rest_ticks: u64,
+    pub reach_ticks: u64,
+    pub lone_reach_ticks: u64,
+    pub reach_spares_ticks: u64,
+    pub reach_swipe: f64,
 }
 
 /// Every hit is a share of the hero's max HP.
