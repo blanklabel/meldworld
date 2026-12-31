@@ -125,6 +125,18 @@ fn place_by_slot<T: Clone + Default>(rows: Vec<(i16, T)>) -> Vec<T> {
     out
 }
 
+/// How many database connections to open at most. 32 is above the number of agents that share
+/// one developer's Postgres (~20), so a burst of logins does not queue. A small host sets
+/// `MELD_DB_CONNECTIONS` lower, since each connection costs Postgres memory.
+fn pool_size(asked: Option<&str>) -> Result<u32, DbError> {
+    let Some(asked) = asked.map(str::trim).filter(|n| !n.is_empty()) else { return Ok(32) };
+    asked
+        .parse()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| DbError::Refused(format!("MELD_DB_CONNECTIONS must be a number above 0, not {asked:?}")))
+}
+
 impl Db {
     /// Connect to a store. A `memory:`/`memory://…` URL selects the ephemeral
     /// in-memory backend (no Postgres needed — for the QA/demo binary); anything
@@ -140,10 +152,7 @@ impl Db {
             });
         }
         let pool = PgPoolOptions::new()
-            // Sized above the expected concurrent-agent count (~20) so a connect
-            // burst (everyone hitting vault/gear/me at once) doesn't queue behind
-            // a small pool. Queries are short, so idle connections are cheap.
-            .max_connections(32)
+            .max_connections(pool_size(std::env::var("MELD_DB_CONNECTIONS").ok().as_deref())?)
             .connect(database_url)
             .await?;
         Ok(Db {
@@ -5427,6 +5436,15 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_can_ask_for_fewer_database_connections() {
+        assert_eq!(pool_size(None).unwrap(), 32);
+        assert_eq!(pool_size(Some("")).unwrap(), 32);
+        assert_eq!(pool_size(Some(" 8 ")).unwrap(), 8);
+        assert!(pool_size(Some("0")).is_err());
+        assert!(pool_size(Some("lots")).is_err());
+    }
 
     // A cheap bcrypt cost keeps the in-memory tests fast (they still exercise the
     // real hash/verify path).

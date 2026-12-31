@@ -74,6 +74,8 @@ pub enum ServerEvent {
     Disconnected { player_id: String, session_id: String },
     /// A parsed C2S envelope arrived.
     Client { player_id: String, raw: RawEnvelope },
+    /// The server is shutting down: finish this pass and take no more.
+    Stop,
 }
 
 /// A world-scoped tick/handler can't touch Router-owned state (sessions, world
@@ -596,7 +598,8 @@ async fn run_db_writer(
     }
 }
 
-/// Spawn the game loop; returns a handle for the gateway.
+/// Spawn the game loop; returns a handle for the gateway, and the task that writes to the
+/// database, which ends once the loop has stopped and everything it queued is saved.
 pub fn spawn(
     balance: Arc<Balance>,
     db: Db,
@@ -604,14 +607,14 @@ pub fn spawn(
     gear_dirty: meld_api::Dirty,
     guild_dirty: meld_api::Dirty,
     carried: meld_api::Carried,
-) -> GameHandle {
+) -> (GameHandle, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel(1024);
     let (db_tx, db_rx) = mpsc::unbounded_channel::<DbWrite>();
-    tokio::spawn(run_db_writer(db.clone(), balance.clone(), gear_dirty.clone(), guild_dirty.clone(), db_rx));
+    let writer = tokio::spawn(run_db_writer(db.clone(), balance.clone(), gear_dirty.clone(), guild_dirty.clone(), db_rx));
     tokio::spawn(async move {
         GameState::new(balance, db, db_tx, worlds, gear_dirty, guild_dirty, carried).run(rx).await;
     });
-    GameHandle { tx }
+    (GameHandle { tx }, writer)
 }
 
 #[cfg(test)]
@@ -8534,11 +8537,11 @@ impl GameState {
         loop {
             tokio::select! {
                 maybe = rx.recv() => match maybe {
+                    Some(ServerEvent::Stop) | None => break,
                     Some(ev) => {
                         let out = self.handle_event(ev).await;
                         self.dispatch(out);
                     }
-                    None => break, // all senders dropped
                 },
                 _ = ticker.tick() => {
                     // Every world advances on the one tick. Still ONE task, so the
@@ -8821,6 +8824,7 @@ impl GameState {
                 self.pending_guild_load.push(player_id.clone());
                 self.group_of_a_returning_player(&player_id)
             }
+            ServerEvent::Stop => Vec::new(),
             ServerEvent::Disconnected { player_id, session_id } => {
                 if self.sessions.get(&player_id).is_none_or(|s| s.session_id != session_id) {
                     return Vec::new();

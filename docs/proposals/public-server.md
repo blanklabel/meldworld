@@ -1,7 +1,7 @@
 # A public server
 
-> **Status: proposal (SC-21).** Nothing here is built, bought or signed up for. It needs
-> four choices from Don, listed next. Prices were read from each host's own page on
+> **Status: proposal (SC-21).** Nothing here is bought or signed up for. The server is packed for a
+> Google VM ([`hosting.md`](../hosting.md)). It needs four choices from Don, listed next. Prices were read from each host's own page on
 > 2026-12-30, in US dollars before tax.
 
 ## What to choose
@@ -121,14 +121,15 @@ In order. The first three are needed for any option but A.
    screen has a Server box, which a downloaded game remembers. A phone has no way to type in it yet, so its
    server is set when it is built (`MELD_DEFAULT_SERVER`), and it plays there under a made-up name
    each time. Phones need a way to type a name and password before their progress can be kept.
-2. **Pack the server** so a host can run it. Make the number of database connections a setting, and
-   make sure an update stops the old copy before the new one starts, or both would write to one database.
+2. **Pack the server** (SC-32, done): [`hosting.md`](../hosting.md). An update stops the old copy before
+   the new one starts, and strangers are turned away until step 3 is built.
 3. **Close the open doors.** Today anybody who can reach the server can make accounts, and nothing
    slows down password guessing. Add invite codes and a limit on attempts.
 4. **A dropped connection keeps its run** (SC-18). Without it, a phone that loses signal loses the dive.
 5. **Turn away an old game politely.** Nothing compares versions today, so an old download would
    connect and misbehave after an update. It should be told to update.
-6. **Practice a restore.** Write down how to update, back up and restore, then do each once for real.
+6. **Practice a restore.** Updating, backing up and restoring are written down and were each done in a
+   stand-in machine on Don's Mac (SC-32). Do a restore once more on the real one.
 
 Worth doing soon after: send less during a fight, and find a way to reset a forgotten password.
 Accounts have no email address, so today only somebody with the database could help.

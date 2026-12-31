@@ -1,0 +1,63 @@
+# The public server: the game, its database, and a web server that encrypts connections.
+# install.sh starts it. Settings come from meld.env beside this file.
+name: meldworld
+
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  # Only one copy may ever run: every run in progress is in its memory. Compose stops the old
+  # one before it starts a new one.
+  server:
+    image: meld-server:${MELD_VERSION}
+    container_name: meld-server
+    restart: unless-stopped
+    environment:
+      MELD_DATABASE_URL: postgres://meld:${MELD_PGPASSWORD}@postgres:5432/meldworld
+      MELD_DB_CONNECTIONS: ${MELD_DB_CONNECTIONS:-8}
+    depends_on:
+      postgres: { condition: service_healthy }
+    stop_grace_period: 30s
+    mem_limit: 400m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logs
+
+  postgres:
+    image: postgres:16
+    container_name: meld-postgres
+    restart: unless-stopped
+    command: postgres -c shared_buffers=64MB -c max_connections=30
+    environment:
+      POSTGRES_USER: meld
+      POSTGRES_PASSWORD: ${MELD_PGPASSWORD}
+      POSTGRES_DB: meldworld
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "meld", "-d", "meldworld"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    stop_grace_period: 60s
+    mem_limit: 300m
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    logging: *logs
+
+  caddy:
+    image: caddy:2
+    container_name: meld-caddy
+    restart: unless-stopped
+    environment:
+      MELD_SITE: ${MELD_SITE}
+      MELD_ALLOWED: ${MELD_ALLOWED}
+    ports: ["${MELD_HTTP_PORT:-80}:80", "${MELD_HTTPS_PORT:-443}:443"]
+    mem_limit: 128m
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    logging: *logs
+
+volumes:
+  pgdata:
+  certificates:
