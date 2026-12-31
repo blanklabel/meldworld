@@ -62,27 +62,36 @@ impl Pose {
 /// More than any one place shows, and few enough to forget and make again.
 const MOST: usize = 512;
 
-/// Every pose made so far, by the picture it was made from.
+/// Frames before a picture made here can be drawn. A body given it sooner is not drawn at all.
+pub(crate) const SETTLES: u32 = 3;
+
+/// Every pose made so far, by the picture it was made from, and the frame it was made on.
 #[derive(Resource, Default)]
-pub struct Poses(HashMap<(AssetId<Image>, Pose), Handle<Image>>);
+pub struct Poses {
+    made: HashMap<(AssetId<Image>, Pose), (Handle<Image>, u32)>,
+    now: u32,
+}
 
 impl Poses {
-    /// The picture itself until it has loaded.
+    pub fn next_frame(&mut self) {
+        self.now = self.now.wrapping_add(1);
+    }
+
+    /// The picture itself until the pose is ready.
     pub fn of(&mut self, standing: &Handle<Image>, pose: Pose, images: &mut Assets<Image>) -> Handle<Image> {
         if pose == Pose::Tall {
             return standing.clone();
         }
         let key = (standing.id(), pose);
-        if let Some(made) = self.0.get(&key) {
-            return made.clone();
+        if let Some((made, since)) = self.made.get(&key) {
+            return if self.now.wrapping_sub(*since) < SETTLES { standing.clone() } else { made.clone() };
         }
         let Some(made) = images.get(standing).and_then(|i| bend(i, pose)) else { return standing.clone() };
-        if self.0.len() >= MOST {
-            self.0.clear();
+        if self.made.len() >= MOST {
+            self.made.clear();
         }
-        let made = images.add(made);
-        self.0.insert(key, made.clone());
-        made
+        self.made.insert(key, (images.add(made), self.now));
+        standing.clone()
     }
 }
 
@@ -164,12 +173,17 @@ mod tests {
     }
 
     #[test]
-    fn a_pose_is_made_once() {
+    fn a_pose_is_made_once_and_worn_when_it_can_be_drawn() {
         let mut images = Assets::<Image>::default();
         let mut poses = Poses::default();
         let standing = images.add(art("characters/explorer/rotations/south.png"));
+        for _ in 0..SETTLES {
+            assert_eq!(poses.of(&standing, Pose::Low, &mut images), standing);
+            poses.next_frame();
+        }
         let low = poses.of(&standing, Pose::Low, &mut images);
         assert_ne!(low, standing);
+        assert_eq!(images.len(), 2);
         assert_eq!(poses.of(&standing, Pose::Low, &mut images), low);
         assert_eq!(poses.of(&standing, Pose::Tall, &mut images), standing);
         let not_loaded = images.reserve_handle();

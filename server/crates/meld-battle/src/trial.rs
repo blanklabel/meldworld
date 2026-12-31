@@ -828,6 +828,7 @@ impl Battle {
         self.move_the_finger(events);
         self.loose_the_thorns(events);
         self.hold_the_stage();
+        self.open_the_stage();
         self.turn_the_stage(events);
         let Some(t) = self.trial.as_ref() else { return };
         let boss = t.boss;

@@ -116,6 +116,19 @@ fn nobody_kills_him_before_his_last_stage() {
 }
 
 #[test]
+fn a_new_stage_opens_with_his_move() {
+    for (n, share, want) in [(2, 0.7, "2"), (3, 0.4, "3")] {
+        let mut battle = in_stage(n, share, want);
+        let i = at(&battle, "boss");
+        battle.fighters[i].speed_stat = 1;
+        for _ in 0..b().boss_stages.breath_ticks + 3 {
+            battle.tick();
+        }
+        assert!(battle.open_trial().is_some(), "stage {want}");
+    }
+}
+
+#[test]
 fn he_does_nothing_while_he_changes() {
     let mut battle = in_stage(2, 0.6, "2");
     let i = at(&battle, "boss");

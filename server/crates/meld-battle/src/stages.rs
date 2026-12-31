@@ -15,12 +15,14 @@ pub(super) struct Stages {
     /// How many moves have opened in this stage.
     pub(super) moves: usize,
     pub(super) turning_until: u64,
+    /// It has changed, and has yet to be given the turn it opens the stage with.
+    fresh: bool,
     pub(super) roses: BTreeSet<usize>,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, roses: BTreeSet::new() }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new() }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -103,6 +105,15 @@ impl Battle {
         }
     }
 
+    /// A party that knocks it back every round could otherwise keep a stage's move from ever opening.
+    pub(super) fn open_the_stage(&mut self) {
+        let now = self.tick_count;
+        let Some(t) = self.trial.as_mut().filter(|t| t.stages.fresh && now >= t.stages.turning_until) else { return };
+        t.stages.fresh = false;
+        let boss = t.boss;
+        self.fighters[boss].gauge = 1.0;
+    }
+
     /// Killed in an earlier stage, it would never show its last.
     pub(super) fn hold_the_stage(&mut self) {
         let Some(t) = self.trial.as_ref() else { return };
@@ -144,6 +155,7 @@ impl Battle {
         if let Some(t) = self.trial.as_mut() {
             (t.stages.at, t.stages.moves, t.stages.turning_until) = (t.stages.at + 1, 0, until);
             t.next_at = until;
+            t.stages.fresh = true;
         }
         let effects = vec![self.trial_effect(boss, trials::TURNED_STATUS)];
         events.push(Event::Resolved(self.trial_words(boss, Some(line.to_string()), effects)));
