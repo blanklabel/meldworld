@@ -67,7 +67,7 @@ pub(crate) const TRAPS: [&str; 6] = ["pit", "dart", "snare", "rune", "acid", "th
 /// What there is on the All-Father's floor and nowhere else (DG-89). All of it is alive.
 pub(crate) const SOFT: [&str; 9] = ["skin", "skin_plum", "gulp", "spout", "drip", "splat", "pool_red", "pool_blue", "pool_plum"];
 /// Puzzle pieces. Each is drawn at rest and at work.
-pub(crate) const PIECES: [&str; 8] = ["lever", "plate", "key", "pedestal", "block", "door", "gate", "mover"];
+pub(crate) const PIECES: [&str; 9] = ["lever", "plate", "key", "pedestal", "block", "door", "gate", "mover", "burrow"];
 /// Termina's railway (DG-95). Each may have more than two states.
 pub(crate) const YARD: [&str; 20] = [
     "rail_ew", "rail_ns", "rail_ne", "rail_nw", "rail_se", "rail_sw", "tunnel_n", "tunnel_s", "tunnel_e", "tunnel_w",
@@ -1129,6 +1129,12 @@ fn make(kind: &str, on: bool, seed: u32, wall: Option<f32>) -> Made {
             let lamp = if on { ACID } else { DARK };
             fit.quad([v(-0.07, 0.14, 0.164), v(0.07, 0.14, 0.164), v(0.07, 0.24, 0.164), v(-0.07, 0.24, 0.164)], lamp, [0.1, 0.1, 0.4, 0.4], [1.0; 4]);
         }
+        // A rabbit's hole, and what it dug out of it.
+        "burrow" => {
+            st.lathe(&[(0.0, 0.62, 0.45), (0.10, 0.50, 0.8), (0.17, 0.40, 1.05), (0.12, 0.33, 0.7), (0.02, 0.29, 0.25)], 12, stone, 0.10, seed);
+            st.lathe_at(v(-0.40, 0.0, -0.30), &[(0.0, 0.26, 0.6), (0.16, 0.18, 0.95), (0.25, 0.0, 1.1)], 8, stone, 0.18, seed ^ 5);
+            lay(fit, 0.03, 0.31, DARK, 0.12);
+        }
         "plate" => {
             for (x, z, a) in [(0.0, 0.43, 0.0), (0.43, 0.0, FRAC_PI_2), (0.0, -0.43, 0.0), (-0.43, 0.0, FRAC_PI_2)] {
                 st.at(Transform::from_xyz(x, 0.0, z).with_rotation(Quat::from_rotation_y(a)), |s| s.cuboid(Vec3::ZERO, v(0.98, 0.07, 0.12), stone, [0.5, 0.85]));
@@ -1572,7 +1578,7 @@ fn build(
             "door" | "gate" | "mover" | "skin" | "skin_plum" => across(tf.translation, |cell| if skins.contains(&cell) { 3 } else { stands(&solid, cell) as u8 }),
             "root" => across(tf.translation, |cell| stands(&solid, cell) as u8),
             k if growths::is(k) => Quat::IDENTITY,
-            "lever" | "block" | "plate" | "key" | "pedestal" => Quat::IDENTITY,
+            "lever" | "block" | "plate" | "key" | "pedestal" | "burrow" => Quat::IDENTITY,
             k if SOFT.contains(&k) => Quat::IDENTITY,
             // `drive` turns these.
             k if TRAINS.contains(&k) => tf.rotation,
@@ -1902,7 +1908,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_puzzle_piece_at_work_does_not_look_as_it_did_at_rest() {
-        for kind in PIECES.iter().filter(|k| !["key", "block"].contains(k)) {
+        for kind in PIECES.iter().filter(|k| !["key", "block", "burrow"].contains(k)) {
             let (a, b) = (size(&make(kind, false, 0, None)), size(&make(kind, true, 0, None)));
             assert!(a.0 != b.0 || a.1 != b.1 || a.2 != b.2, "{kind}");
         }

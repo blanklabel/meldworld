@@ -33,6 +33,7 @@ pub fn validate(d: &DungeonDef) -> Vec<DungeonError> {
     rails(d, &mut errs);
     growths(d, &mut errs);
     banquets(d, &mut errs);
+    chases(d, &mut errs);
     // Only attempt the solvability search once the graph is well-formed; a
     // dangling reference or unpaired stair would make it meaningless.
     if errs.is_empty() {
@@ -618,6 +619,30 @@ fn banquets(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         let (open, clear) = (reach(g, from, &HashSet::new()), reach(g, from, &carpet));
         if let Some((x, y)) = ends.into_iter().find(|c| open.contains(c) && !clear.contains(c)) {
             bad(format!("a carpet is the only way to ({x}, {y})"));
+        }
+    }
+}
+
+/// A rabbit has holes to stop at and a boss to end at, each further on than the last (DG-200).
+fn chases(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
+    for floor in 0..d.grids.len() {
+        let on = |want: fn(&ObjectKind) -> bool| -> Vec<usize> {
+            d.placements.iter().filter(|p| p.floor == floor && d.objects.get(&p.id).is_some_and(want)).map(|p| p.x).collect()
+        };
+        let rabbits = on(|k| matches!(k, ObjectKind::Spawn { cast: Some(c), .. } if c == "rabbit"));
+        let mut line = on(|k| *k == ObjectKind::Burrow);
+        if rabbits.is_empty() && line.is_empty() {
+            continue;
+        }
+        line.sort_unstable();
+        let bosses = on(|k| matches!(k, ObjectKind::Boss { .. }));
+        line.splice(0..0, rabbits.iter().copied());
+        line.extend(&bosses);
+        if (rabbits.len(), bosses.len()) != (1, 1) || line.len() < 3 || line.windows(2).any(|w| w[0] >= w[1]) {
+            errs.push(DungeonError::BadTable {
+                id: format!("chase on floor {floor}"),
+                reason: "one rabbit, then its holes, then one boss, from left to right".into(),
+            });
         }
     }
 }

@@ -29,6 +29,7 @@ pub mod cradle;
 pub mod banquet;
 pub mod echoes;
 pub mod gathering;
+pub mod rabbit;
 pub mod railway;
 
 use std::collections::{HashMap, HashSet};
@@ -388,6 +389,8 @@ pub struct DungeonInstance {
     cradle: Option<cradle::Cradle>,
     /// Slake's floor, where there is one.
     banquet: Option<banquet::Banquet>,
+    /// What is being chased, where something is.
+    rabbit: Option<rabbit::Rabbit>,
     /// What a pack has left of its HP, where the floor itself has hurt it.
     hurt: HashMap<Id, f64>,
     /// The last tick this was stepped.
@@ -472,6 +475,7 @@ impl DungeonInstance {
             railway: railway::Railway::of(&def),
             cradle: cradle::Cradle::of(&def),
             banquet: banquet::Banquet::of(&def),
+            rabbit: rabbit::Rabbit::of(&def),
             hurt: HashMap::new(),
             ticked: 0,
             explored: HashMap::new(),
@@ -542,7 +546,7 @@ impl DungeonInstance {
                         .filter(|p| match self.def.objects.get(&p.id) {
                             Some(ObjectKind::Spawn { cast, .. }) => {
                                 let leads = cast_kind(cast.as_deref(), self.def.floor_biome(p.floor), 0);
-                                cast.is_none() == ordinary && leads != STRAY_KIND
+                                cast.is_none() == ordinary && leads != STRAY_KIND && cast.as_deref() != Some(rabbit::CAST)
                             }
                             _ => false,
                         })
@@ -1420,6 +1424,9 @@ impl DungeonInstance {
     /// ids that newly opened (for the driver to broadcast). No-op for non-emitters
     /// or an already-active id.
     pub fn activate(&mut self, id: &str) -> Vec<Id> {
+        if let Some(rabbit) = self.rabbit.as_ref().filter(|r| r.boss == id).map(|r| r.id.clone()) {
+            self.active.insert(rabbit);
+        }
         let is_emitter = self.def.objects.get(id).is_some_and(|k| k.activates_on_reach() && !k.is_railway() && !k.is_growth() && !k.is_banquet());
         if !is_emitter {
             return Vec::new();
@@ -1635,6 +1642,7 @@ impl DungeonInstance {
             .packs
             .iter()
             .filter(|(id, b)| !self.active.contains(*id) && !frozen.contains(*id) && b.pinned_until <= now)
+            .filter(|(id, _)| !self.is_the_rabbit(id))
             .map(|(id, _)| id.clone())
             .collect();
         let mut fields = HashMap::new();
@@ -2057,6 +2065,59 @@ impl DungeonInstance {
             }
         }
         out
+    }
+
+    pub fn rabbit(&self) -> Option<&rabbit::Rabbit> {
+        self.rabbit.as_ref()
+    }
+
+    pub fn is_the_rabbit(&self, id: &str) -> bool {
+        self.rabbit.as_ref().is_some_and(|r| r.id == id)
+    }
+
+    /// One tick of a chase (DG-200). A rabbit in `frozen` is in a fight, and one that is pinned
+    /// stays where it is until it is come up to.
+    pub fn step_rabbit(&mut self, now: u64, dt: f64, cfg: &rabbit::Chase, free: &HashSet<String>, frozen: &HashSet<Id>) -> Option<rabbit::Mishap> {
+        let mut r = self.rabbit.take()?;
+        let mut met = None;
+        if !self.active.contains(&r.boss) && !frozen.contains(&r.id) && !frozen.contains(&r.boss) {
+            let people: Vec<gathering::Near<'_>> = self
+                .occupants
+                .iter()
+                .filter(|(_, o)| o.floor == r.floor)
+                .map(|(p, o)| gathering::Near { player: p, pos: o.pos, free: free.contains(p) })
+                .collect();
+            let floor = r.floor;
+            let sees = |a: (f64, f64), z: (f64, f64)| self.in_sight(floor, Position::new(a.0, a.1), Position::new(z.0, z.1));
+            let dt = if self.pinned(&r.id, now) { 0.0 } else { dt };
+            met = r.step(dt, cfg, &people, sees);
+        }
+        self.put_the_rabbit(r);
+        met
+    }
+
+    /// It has got out of the fight it was caught in, near `from`.
+    pub fn rabbit_got_away(&mut self, from: Position, cfg: &rabbit::Chase) {
+        if let Some(mut r) = self.rabbit.take() {
+            r.got_away(from, cfg);
+            self.put_the_rabbit(r);
+        }
+    }
+
+    /// For tests and `MELD_DELVE_FLOOR`: as if it had got away `n` times. Where it is now.
+    pub fn rabbit_after(&mut self, n: usize) -> Option<Position> {
+        let mut r = self.rabbit.take()?;
+        r.after(n);
+        let at = r.pos();
+        self.put_the_rabbit(r);
+        Some(at)
+    }
+
+    fn put_the_rabbit(&mut self, r: rabbit::Rabbit) {
+        if let Some(b) = self.packs.get_mut(&r.id) {
+            (b.pos, b.facing) = (r.pos(), r.facing());
+        }
+        self.rabbit = Some(r);
     }
 
     /// The floor has hurt pack `id`: `cut` says what is left of it from what was. Thrown to
@@ -4134,7 +4195,7 @@ mod delve_tests {
                         .placements
                         .iter()
                         .filter(|p| span.contains(&p.floor))
-                        .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
+                        .filter(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })) && !d.is_the_rabbit(&p.id))
                         .map(|p| &p.id)
                         .collect();
                     let elites = packs.iter().filter(|id| d.has_elite(id)).count();

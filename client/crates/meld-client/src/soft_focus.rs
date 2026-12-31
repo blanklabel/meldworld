@@ -73,7 +73,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(Update, warm.run_if(in_state(Screen::Join)))
         .add_systems(OnExit(Screen::Join), clear)
         .init_resource::<mood::Now>()
-        .add_systems(Update, mood::feel_the_place.run_if(not(in_state(Screen::Join))))
+        .add_systems(Update, (mood::turn_the_warren, mood::feel_the_place).chain().run_if(not(in_state(Screen::Join))))
         .add_systems(PostUpdate, drive.after(TransformSystems::Propagate).run_if(not(in_state(Screen::Join))));
 }
 
