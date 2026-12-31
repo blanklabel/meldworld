@@ -60,6 +60,8 @@ pub(super) struct Pointing {
     pub(super) at: u64,
     gap: f64,
     pub(super) missed: usize,
+    /// A thorn was for somebody who could no longer answer it.
+    pub(super) wasted: bool,
     everybody: Vec<usize>,
 }
 
@@ -228,11 +230,19 @@ impl Battle {
         p.guarded |= guards && mark == Some(hero);
     }
 
-    /// A hero who can no longer act owes nothing.
     pub(super) fn hands_unanswered(&self, o: &Open) -> Vec<usize> {
         let p = &o.hands;
         let owed = [(o.mark, p.guarded), (p.called, p.struck)];
-        owed.into_iter().filter(|(_, done)| !done).filter_map(|(h, _)| h).filter(|h| self.can_answer(*h)).collect()
+        owed.into_iter().filter(|(_, done)| !done).filter_map(|(h, _)| h).collect()
+    }
+
+    /// Somebody can no longer do their part, and nobody else has got it wrong.
+    pub(super) fn a_hand_is_lost(&self, o: &Open) -> bool {
+        match o.row.watch {
+            Watch::Hands => self.hands_unanswered(o).into_iter().any(|h| !self.can_answer(h)),
+            Watch::Volley => o.hands.shots.is_empty() && o.hands.wasted && o.hands.missed == 0,
+            _ => false,
+        }
     }
 
     pub(super) fn plant_roses(&mut self, o: &Open) -> Vec<ResolvedEffect> {
@@ -257,6 +267,9 @@ impl Battle {
         }
         let Some(hero) = self.pointing(Watch::Volley).and_then(|o| o.hands.shots.first().copied()) else { return };
         if !self.can_answer(hero) {
+            if let Some(o) = self.pointing(Watch::Volley) {
+                o.hands.wasted = true;
+            }
             self.next_thorn(1.0, &tune);
             return;
         }

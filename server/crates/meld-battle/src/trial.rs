@@ -885,6 +885,7 @@ impl Battle {
         };
         let void = !self.fighters[boss].alive
             || self.at_its_least(boss)
+            || self.a_hand_is_lost(o)
             || (self.fighters[boss].condition() == Some(Condition::Extremis) && t.stages.now().is_none())
             || self.fighters[boss].fade.is_some()
             || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley)).is_some_and(|m| {

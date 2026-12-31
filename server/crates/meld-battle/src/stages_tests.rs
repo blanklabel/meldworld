@@ -116,6 +116,16 @@ fn nobody_kills_him_before_his_last_stage() {
 }
 
 #[test]
+fn a_hand_whose_hero_falls_is_called_off_and_never_answered() {
+    let mut battle = in_stage(3, 0.7, "2");
+    opens(&mut battle, Watch::Hands);
+    let marked = at(&battle, &marked(&battle).unwrap());
+    battle.apply_typed_damage(marked, 1_000_000, DamageType::None);
+    let events = wait(&mut battle, |b| b.open_trial().is_none());
+    assert_eq!(["trial_answered", "trial_missed", "trial_over"].map(|s| said(&events, s)), [0, 0, 1]);
+}
+
+#[test]
 fn a_new_stage_opens_with_his_move() {
     for (n, share, want) in [(2, 0.7, "2"), (3, 0.4, "3")] {
         let mut battle = in_stage(n, share, want);
