@@ -201,7 +201,8 @@ pub(crate) fn party_flag() -> Option<String> {
 /// `=coop3` fewer of them; `=surrounded`, `=surrounded3` and `=surrounded4` that many packs, from two; `=skills` opens
 /// the Skill page, which is the only one that draws a tooltip — an ability's prose and
 /// its magnitudes are otherwise unreachable in a screenshot without driving a fight.
-/// `=ailing` puts every condition on somebody; `=elite` makes the boar an elite.
+/// `=ailing` puts every condition on somebody; `=elite` makes the boar an elite,
+/// and `=elite:Swift+dune_wyrm,+sporeling` makes up to three foes these ones.
 /// **A CAPTURE RUN HAS NOBODY LISTENING.** `MELD_MUTE=1` silences the music, and a run driving
 /// the screenshot file channel (`MELD_SHOT_CHANNEL`) is muted whether it asks or not.
 ///
@@ -221,6 +222,13 @@ pub(crate) fn offscreen_flag() -> bool {
 
 pub(crate) fn battle_mockup_flag() -> bool {
     std::env::var("MELD_BATTLE").is_ok()
+}
+
+/// The names of the elites `MELD_BATTLE=elite[:<twist>+<kind>,…]` asks for.
+pub(crate) fn elites_flag() -> Option<Vec<String>> {
+    let asked = std::env::var("MELD_BATTLE").ok()?;
+    let who = asked.strip_prefix("elite")?.strip_prefix(':').unwrap_or("+thornback_boar");
+    Some(who.split(',').map(|w| w.replace('+', " ").trim().to_string()).collect())
 }
 
 /// `MELD_ARENA=<biome or look>`: the battle mockup is fought in a delve of that kind.

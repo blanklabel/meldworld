@@ -12,6 +12,7 @@ use crate::world_render::DungeonSceneRes;
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<GlowMasks>()
         .init_resource::<meld_client::poses::Poses>()
+        .init_resource::<meld_client::coats::Coats>()
         .add_systems(Update, burn_carried)
         .add_systems(Update, kindle_creatures.run_if(in_state(crate::Screen::Overworld)));
 }
@@ -36,6 +37,12 @@ pub(crate) fn hand_lamp(phase: f32) -> impl Bundle {
         PointLight { color: Color::srgb(1.0, 0.80, 0.50), intensity: 0.0, range: 9.0, radius: 0.2, shadow_maps_enabled: false, ..default() },
         Transform::from_xyz(0.35, 2.2, 0.35),
     )
+}
+
+impl CarriedLight {
+    pub(crate) fn new(power: f32, phase: f32) -> Self {
+        CarriedLight { power, phase }
+    }
 }
 
 /// What a burning body throws round itself, `tall` units high.

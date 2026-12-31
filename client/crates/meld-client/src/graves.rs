@@ -41,6 +41,7 @@ impl Shades {
             walk: std::array::from_fn(|_| Vec::new()),
             clips: Default::default(),
             glow: None,
+            coat: None,
         })
     }
 }

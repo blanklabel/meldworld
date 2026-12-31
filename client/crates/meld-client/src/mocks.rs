@@ -225,9 +225,6 @@ pub(crate) fn mock_battle_setup(
             statuses: vec![],
         },
     ];
-    if std::env::var("MELD_BATTLE").is_ok_and(|v| v == "elite") {
-        battle.combatants.iter_mut().filter(|c| c.id == "grendel").for_each(|c| c.statuses.push("enc:elite".into()));
-    }
     let asked = party_flag().unwrap_or_default();
     for (c, class) in battle.combatants.iter_mut().filter(|c| c.is_player).zip(asked.split(',').filter(|k| !k.is_empty())) {
         c.statuses.retain(|s| !s.starts_with("class:"));
@@ -396,6 +393,13 @@ pub(crate) fn mock_battle_setup(
     // (in play it's set by tapping an enemy — see `battle_click_target`).
     target.selected = Some("grendel".to_string());
     next.set(Screen::Battle);
+    if let Some(who) = crate::flags::elites_flag() {
+        *hitfx = HitFx::default();
+        for (c, name) in battle.combatants.iter_mut().filter(|c| !c.is_player).zip(who) {
+            (c.name, c.hp) = (name, c.max_hp);
+            c.statuses = vec!["enc:elite".into()];
+        }
+    }
 }
 
 /// If an overlay-mockup flag is set, seed canned inventory/progress data and jump

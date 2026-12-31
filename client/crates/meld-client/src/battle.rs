@@ -18,6 +18,7 @@ use meld_client::hd2d::{self, CharSprite};
 use meld_client::net::{ClientCmd, CombatantView, HitEffect, Net};
 use meld_client::poses::Stance;
 
+use crate::elites::Elite;
 use crate::tactics_panel::{AutoBattle, TacticsPanel};
 use crate::stature::{self, ArtSpan, Reach};
 use super::*;
@@ -595,7 +596,7 @@ pub(crate) fn spawn_enemy_actor(
     // reached when this is not a named boss: a boss overlays a host creature, and its own
     // set has to win over the host species'.
     let kind = crate::echo_fx::kind_of(&c.statuses, crate::overworld::creature_kind(&c.name));
-    let creature_frames = if boss_frames.is_some() || summoned.is_some() {
+    let mut creature_frames = if boss_frames.is_some() || summoned.is_some() {
         None
     } else {
         wa.creature_frames(&kind, Rank::in_a_fight(&c.statuses), Some(seen_as(&c.statuses, &c.id)))
@@ -605,7 +606,9 @@ pub(crate) fn spawn_enemy_actor(
     // A pack's leader and its minions are the SAME species at 1.7x and 0.45x HP, so
     // drawing them identically made a 3.8x health gap look broken. Size is the read the
     // balance table already assumes ("one big spider with four little ones").
-    let h = match &creature_frames {
+    let elite = Elite::among(&kind, standing(&c.statuses), meld_proto::elites::twist_of(&c.name));
+    let h = match &mut creature_frames {
+        Some(frames) if elite.is_some() => h * elite.map_or(1.0, |e| e.dress(&kind, frames)),
         Some(_) => {
             let stands = crate::world_render::drawn_as(&kind, standing(&c.statuses), seen_as(&c.statuses, &c.id));
             h * stature::size_among(&kind, stands)
@@ -624,7 +627,7 @@ pub(crate) fn spawn_enemy_actor(
             .unwrap_or(0),
     );
     let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
-    let base_tint = one.map_or(base_tint, |o| elite_glow(standing(&c.statuses), o.dye(base_tint)));
+    let base_tint = one.map_or(base_tint, |o| o.dye(base_tint));
     let (root, base_tint) = match boss_key {
         Some(meld_proto::bosses::HIDDEN) => {
             let nearer = if root.z < -4.0 { crate::allfather::NEARER } else { 0.0 };
@@ -646,6 +649,7 @@ pub(crate) fn spawn_enemy_actor(
         Transform::from_translation(root),
         Visibility::default(),
     ));
+    let elite = elite.filter(|_| creature_frames.is_some());
     if let Some(frames) = boss_frames.or(summoned.map(|s| s.0)).or(creature_frames).as_ref() {
         // Animated boss/creature actor: same CharSprite pattern spawn_hero_actor uses,
         // driven by the same generic `hd2d::animate_chars` system.
@@ -656,7 +660,7 @@ pub(crate) fn spawn_enemy_actor(
         sprite.locked = (!crate::allfather::is_little(c)).then_some(facing);
         root_cmds.insert(sprite);
         root_cmds.with_children(|p| {
-            p.spawn((
+            let mut body = p.spawn((
                 SpriteQuad {
                     id: c.id.clone(),
                     mat: mat.clone(),
@@ -685,7 +689,11 @@ pub(crate) fn spawn_enemy_actor(
                 span,
                 hd2d::Billboard,
             ));
-            if let Some(light) = crate::living_light::body_light(frames.glow, crate::living_light::phase_of(&c.id), h * 0.5) {
+            if let Some(elite) = elite {
+                body.insert(elite);
+            }
+            let burns = frames.glow.filter(|_| elite.is_none());
+            if let Some(light) = crate::living_light::body_light(burns, crate::living_light::phase_of(&c.id), h * 0.5) {
                 p.spawn(light);
             }
             p.spawn((
@@ -734,7 +742,7 @@ pub(crate) fn spawn_enemy_actor(
                     PointLight {
                         // Cold and hostile, against the party's warm lanterns, so the two
                         // sides of the arena never read as the same light.
-                        color: Color::srgb(0.75, 0.55, 1.0),
+                        color: elite.map_or(Color::srgb(0.75, 0.55, 1.0), |e| e.light()),
                         intensity: 0.0,
                         range: LAMP_REACH * 0.6,
                         radius: LAMP_RADIUS,
@@ -4763,8 +4771,8 @@ mod pack_tests {
         assert!(pack_scale(&elite) > pack_scale(&leader));
         assert_eq!(pack_label("myconid brute", &elite), "myconid brute (elite)");
         assert_eq!(Rank::in_a_fight(&elite), Rank::on_the_map(Some("elite")));
-        assert_ne!(elite_glow(standing(&elite), Color::WHITE), Color::WHITE);
-        assert_eq!(elite_glow(standing(&leader), Color::WHITE), Color::WHITE);
+        assert!(Elite::among("myconid", standing(&elite), None).is_some());
+        assert_eq!(Elite::among("myconid", standing(&leader), None), None);
         assert_eq!(pack_label("myconid brute", &leader), "myconid brute (leader)");
         assert_eq!(pack_label("myconid brute", &minion), "myconid brute (runt)");
         assert_eq!(
