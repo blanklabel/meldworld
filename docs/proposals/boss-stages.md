@@ -27,7 +27,7 @@ levels and gear). *Learns* ignores each move the first time it meets it.
 | Boss | | Answers | Learns | Ignores |
 |---|---|---|---|---|
 | Sepulcher, floor 6 | before | 80 won, 0:49 | 78 won, 1:00 | 54 won |
-| | in stages | 79 won, 1:22 | 49 won, 2:25 | 0 won |
+| | in stages | 78 won, 1:21 | 44 won, 2:25 | 0 won |
 
 ## The shape of every fight
 

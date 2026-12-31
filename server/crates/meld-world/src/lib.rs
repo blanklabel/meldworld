@@ -2585,6 +2585,7 @@ impl MonsterSpawn {
     /// regardless of host.
     fn become_boss(&mut self, boss_kind: &str) {
         self.boss_kind = boss_kind.to_string();
+        self.flees = false;
         if let Some(faction) = abilities::boss_faction(boss_kind) {
             self.faction = faction.to_string();
         }
