@@ -494,7 +494,7 @@ mod tests {
             "web", "marked", "distracted", "hasted", "poison", "wasting", "burn", "barrier:5", "regen:3", "evasion:20",
             "row:back", "surrounded", "braced", "steadied", "lit", "heat:1:3", "wound_up", "spored", "in_bloom",
             "again", "late:3/12", "undoes", "foreseen", "held", "plate:1:4", "served", "courses:2:3", "greedy",
-            "hunted",
+            "hunted", "trial_lies_open",
             "paralyzed", "frenzied", "confused", "dread", "blinded",
         ]
         .map(str::to_string);
