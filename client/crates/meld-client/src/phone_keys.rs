@@ -3,6 +3,7 @@
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::InputSystems;
+use bevy::picking::PickingSystems;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, Pressed, UiGlobalTransform, UiSystems};
 use bevy::ui_widgets::Button;
@@ -30,6 +31,8 @@ pub(crate) struct PhoneKeys {
     tapped: bool,
     /// Frames left for a touch to turn out to have been on a box, before it puts the keyboard away.
     elsewhere: u8,
+    /// Android's Back puts the keyboard away and tells nobody, so a box tapped again asks again.
+    again: bool,
     /// How far the screen has moved, in its own units.
     raised: Option<f32>,
 }
@@ -37,11 +40,16 @@ pub(crate) struct PhoneKeys {
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PhoneKeys>();
     if PHONE {
-        app.add_systems(PreUpdate, as_keys.before(InputSystems))
-            .add_systems(OnExit(crate::Screen::Join), put_away)
-            .add_systems(OnExit(crate::Screen::Lobby), put_away)
-            .add_systems(PostUpdate, (watch_the_boxes, keep_in_sight).chain().before(UiSystems::Prepare));
+        on_a_phone(app);
     }
+}
+
+/// A tap is read before `Update`, where a screen may answer it by drawing itself again, box and all.
+fn on_a_phone(app: &mut App) {
+    app.add_systems(PreUpdate, (as_keys.before(InputSystems), (watch_the_boxes, find_the_box).chain().after(PickingSystems::Last)))
+        .add_systems(OnExit(crate::Screen::Join), put_away)
+        .add_systems(OnExit(crate::Screen::Lobby), put_away)
+        .add_systems(PostUpdate, (move_the_screen.before(UiSystems::Prepare), ask_for_the_keyboard.after(UiSystems::Stack)));
 }
 
 fn put_away(mut phone: ResMut<PhoneKeys>) {
@@ -87,7 +95,6 @@ fn watch_the_boxes(
     boxes: Query<(), With<TypingBox>>,
     touches: Res<Touches>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     let on_a_box = pressed.iter().any(|on| on);
     if on_a_box {
@@ -102,13 +109,17 @@ fn watch_the_boxes(
             phone.tapped = false;
         }
     }
+    phone.again = cfg!(target_os = "android") && on_a_box && phone.up;
     let up = phone.tapped || !now.is_empty();
     if phone.up != up {
         phone.up = up;
     }
+}
+
+/// Last, because Bevy puts the keyboard away every frame that none of its own boxes is typed in.
+fn ask_for_the_keyboard(phone: Res<PhoneKeys>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
     let Ok(mut window) = windows.single_mut() else { return };
-    // Android's Back puts the keyboard away and tells nobody, so a box tapped again asks again.
-    let ask = up && !(cfg!(target_os = "android") && on_a_box && window.ime_enabled);
+    let ask = phone.up && !phone.again;
     if window.ime_enabled != ask {
         window.ime_enabled = ask;
     }
@@ -119,12 +130,10 @@ fn lift(bottom: f32, height: f32) -> f32 {
     (bottom - height * IN_SIGHT).max(0.0)
 }
 
-fn keep_in_sight(
+fn find_the_box(
     mut phone: ResMut<PhoneKeys>,
     boxes: Query<(Entity, &ComputedNode, &UiGlobalTransform, Has<TypingNow>), With<TypingBox>>,
     tapped: Query<(), Added<Pressed>>,
-    parents: Query<&ChildOf>,
-    mut moved: Query<&mut UiTransform>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let Ok(window) = windows.single() else { return };
@@ -141,8 +150,16 @@ fn keep_in_sight(
     } else if phone.raised.is_some() {
         phone.raised = None;
     }
+}
+
+fn move_the_screen(
+    phone: Res<PhoneKeys>,
+    boxes: Query<Entity, With<TypingBox>>,
+    parents: Query<&ChildOf>,
+    mut moved: Query<&mut UiTransform>,
+) {
     let to = Val::Px(-phone.raised.unwrap_or(0.0));
-    for (e, ..) in &boxes {
+    for e in &boxes {
         let root = parents.root_ancestor(e);
         if let Ok(mut t) = moved.get_mut(root) {
             if t.translation.y != to {
@@ -188,6 +205,34 @@ mod tests {
             .map(|ev| ev.logical_key.clone())
             .collect();
         assert_eq!(written, [Key::Character("Q".into()), Key::Character("7".into()), Key::Space, Key::Enter, Key::Character("!".into())]);
+    }
+
+    #[test]
+    fn a_screen_that_draws_itself_again_when_its_box_is_tapped_still_gets_the_keyboard() {
+        fn draw_again(mut commands: Commands, tapped: Query<Entity, (With<TypingBox>, Added<Pressed>)>) {
+            for e in &tapped {
+                commands.entity(e).despawn();
+                commands.spawn(TypingBox);
+            }
+        }
+        fn bevy_puts_it_away(mut windows: Query<&mut Window>) {
+            windows.single_mut().unwrap().ime_enabled = false;
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, InputPlugin))
+            .init_resource::<PhoneKeys>()
+            .add_systems(Update, draw_again)
+            .add_systems(PostUpdate, bevy_puts_it_away.before(UiSystems::Prepare));
+        on_a_phone(&mut app);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        app.world_mut().spawn((TypingBox, Pressed));
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.world_mut().run_schedule(PreUpdate);
+        assert!(!app.world().resource::<PhoneKeys>().up, "Return is the end of it");
     }
 
     #[test]
