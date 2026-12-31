@@ -441,6 +441,8 @@ pub enum ObjectKind {
     Seat,
     /// Active once every [`ObjectKind::Seat`] on its floor has the dish it is painted with.
     Seating,
+    /// A hole the rabbit of a chase stops at, one to a lap (DG-200).
+    Burrow,
 }
 
 impl ObjectKind {
@@ -757,6 +759,10 @@ pub struct DungeonDef {
     /// [`crate::draw::join_aside`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aside: Option<String>,
+    /// The delve whose one floor some runs have in place of one of this one's: see
+    /// [`crate::draw::detour`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detour: Option<String>,
     /// The first grid of the floors joined on below, once they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beyond: Option<usize>,

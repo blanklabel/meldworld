@@ -154,6 +154,10 @@ impl Route {
                 EntityKind::Crack if follow && self.met_on == Some(floor) => {
                     stairs.insert(cell);
                 }
+                // On the Rabbit Run the way down is to catch it (DG-200).
+                EntityKind::Monster if e.name.as_deref().is_some_and(|n| n.ends_with("_rabbit")) => {
+                    stairs.insert(cell);
+                }
                 EntityKind::Monster => packs.push(cell),
                 _ => {}
             }

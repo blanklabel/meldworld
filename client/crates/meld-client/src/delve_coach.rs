@@ -414,6 +414,7 @@ impl Sight {
 /// What a floor's goal asks for, in a sentence.
 fn what_it_wants(g: &FloorGoal) -> String {
     match g {
+        FloorGoal { chase: Some(_), .. } => "Here it is a rabbit: run it down.".into(),
         FloorGoal { boss_beaten: Some(false), .. } => "Here it is a boss: find it and beat it.".into(),
         FloorGoal { reach_level: Some(level), .. } => format!("Here it is a level: get one hero to level {level}."),
         FloorGoal { packs_left: Some(_), .. } => "Here it is to beat every pack on the floor.".into(),

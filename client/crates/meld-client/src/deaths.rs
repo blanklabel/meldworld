@@ -150,6 +150,8 @@ enum Stir {
     Slump(f32),
     /// Its top half lifts off the bottom one and shuts on it again.
     Bite(f32),
+    /// Off to the right in this many hops, this far, quicker as it goes.
+    Bolt(f32, f32),
 }
 
 pub(crate) struct Death {
@@ -179,6 +181,16 @@ const RUST: Hue = Hue::Ash([0.74, 0.29, 0.12]);
 const TEAR: Death = Death {
     key: "tear",
     acts: &[Act { piece: 4.0, over: 0.2, out: 0.95, up: 1.25, fall: 4.6, spread: 0.45, spin: 0.7, floor: Floor::Hard(0.35), live: 0.5, fade: 0.28, ..LOOSE }],
+    ..PLAIN
+};
+/// It is not dead (DG-200).
+const GETS_AWAY: Death = Death {
+    key: "gets_away",
+    stirs: &[(0.12, 0.88, Stir::Bolt(7.0, 20.0))],
+    acts: &[
+        Act { take: Take::Some(0.12), extra: true, from: 0.12, over: 0.1, flat: 0.7, up: 0.3, drag: 2.5, hues: &[(0.0, 0.0, DUST)], live: 0.2, fade: 0.3, floor: Floor::None, ..LOOSE },
+        Act { from: 0.92, over: 0.0, live: 0.02, fade: 0.06, floor: Floor::None, ..LOOSE },
+    ],
     ..PLAIN
 };
 const CRUMBLE: Death = Death {
@@ -266,6 +278,8 @@ const KINDS: &[(&str, &Death)] = &[
     ("learner", &BURST),
     ("magma_golem", &EMBERS),
     ("myconid", &PETALS),
+    ("not_a_rabbit", &GETS_AWAY),
+    ("odd_rabbit", &GETS_AWAY),
     ("rail_hound", &SCRAP),
     ("rot_grub", &BURST),
     ("sand_shade", &TO_DUST),
@@ -273,6 +287,8 @@ const KINDS: &[(&str, &Death)] = &[
     ("signalman", &SCRAP),
     ("slimeling", &BURST),
     ("sower", &PETALS),
+    ("tall_rabbit", &GETS_AWAY),
+    ("white_rabbit", &GETS_AWAY),
     ("spore_midwife", &PETALS),
     ("sporeling", &PETALS),
     ("taken", &PETALS),
@@ -476,6 +492,19 @@ pub(crate) const BOSSES: &[Death] = &[
         jolts: &[(0.15, 0.8), (1.35, 0.8), (2.4, 0.9), (4.1, 1.0)],
         lights: &[(0.1, 0.6, [0.5, 0.8, 1.0], 2.0), (1.3, 0.6, [0.5, 0.8, 1.0], 2.0), (2.35, 0.6, [0.5, 0.8, 1.0], 2.4), (3.9, 0.7, [0.8, 0.9, 1.0], 4.0)],
         clock: &[(0.0, 0.0), (0.12, 0.05), (0.75, 0.75), (1.25, 0.0), (1.33, 0.05), (1.85, 0.75), (2.25, 0.0), (2.35, 0.05), (4.6, 2.3)],
+        ..PLAIN
+    },
+    // It goes back down the hole it came up, feet first, and the ears are the last of it.
+    Death {
+        key: "hindmost",
+        secs: 4.3,
+        stirs: &[(0.0, 1.0, Stir::Tremble(0.020)), (0.2, 2.6, Stir::Slump(0.42))],
+        acts: &[
+            Act { take: Take::Some(0.12), extra: true, piece: 2.0, order: Order::Any, from: 0.2, over: 2.0, up: 1.4, spread: 0.6, fall: 3.2, hues: &[(0.0, 0.0, Hue::Ash([1.5, 1.4, 1.35]))], live: 0.6, fade: 0.3, ..LOOSE },
+            Act { piece: 4.0, order: Order::Up, from: 0.5, over: 2.4, ragged: 0.06, swirl: 0.55, drag: 0.4, gather: Some((0.0, 0.05, 1.1)), hues: &[(-0.1, 0.2, Hue::Ash([0.16, 0.10, 0.24]))], floor: Floor::None, live: 0.8, fade: 0.3, ..LOOSE },
+        ],
+        jolts: &[(0.2, 0.5), (1.0, 0.4), (1.9, 0.5), (3.0, 0.9)],
+        lights: &[(0.1, 1.2, [0.8, 0.2, 0.3], 1.4)],
         ..PLAIN
     },
     // All it took in goes its own way: the colors hop off, and the rest is a puddle.
@@ -809,6 +838,11 @@ impl Death {
                 Stir::Swell(by) => size *= 1.0 + by * smooth(u),
                 Stir::Rise(by) => p.y += by * smooth(u),
                 Stir::Slump(by) => size *= Vec2::new(1.0 + by * 0.7 * smooth(u), 1.0 - by * smooth(u)),
+                Stir::Bolt(hops, far) => {
+                    let gone = u.powf(1.5);
+                    p.x += far * gone;
+                    p.y += 0.34 * (gone * hops * std::f32::consts::PI).sin().abs();
+                }
                 Stir::Bite(gap) => {
                     // Slow to open and quick to shut.
                     let open = if u < 0.7 { smooth(u / 0.7) } else { 1.0 - ((u - 0.7) / 0.3).powi(2) };
@@ -1415,7 +1449,7 @@ mod tests {
 
     #[test]
     fn nothing_flies_off_or_goes_under_a_hard_floor() {
-        for d in all() {
+        for d in all().filter(|d| d.key != GETS_AWAY.key) {
             for c in &chips(d) {
                 let act = &d.acts[c.act as usize];
                 for i in 0..60 {
