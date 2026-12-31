@@ -117,7 +117,7 @@ impl Battle {
     }
 
     pub(super) fn guarded(&self, i: usize) -> bool {
-        self.fighters[i].defending || self.fighters[i].braced
+        self.fighters[i].defending || self.fighters[i].braced || self.covered_by_the_chain(i)
     }
 
     /// What the eye adds to the chance of a crit on `i`: more the nearer it is to striking.

@@ -356,7 +356,7 @@ pub(crate) fn shatter_flag() -> Option<(String, Option<f32>)> {
     ASKED.get_or_init(read).clone()
 }
 
-/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>|showing|change][@<seconds>]`: loop a boss's
+/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>|showing|change|dry][@<seconds>]`: loop a boss's
 /// words in the battle mockup. `2` is its second move, `+giant` its shape; `@` holds one moment. A `meld-words` file in
 /// `MELD_SHOT_CHANNEL` overrides it live.
 pub(crate) fn words_flag() -> Option<String> {

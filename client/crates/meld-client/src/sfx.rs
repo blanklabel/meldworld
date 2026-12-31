@@ -70,6 +70,7 @@ cues! {
     JawsCrunch = "jaws_crunch",
     FoldShut = "fold_shut",
     Weep = "weep",
+    Rain = "rain",
     CrackWide = "crack_wide",
     StoneSettle = "stone_settle",
     SignalBell = "signal_bell",

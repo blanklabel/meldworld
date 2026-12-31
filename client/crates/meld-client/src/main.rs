@@ -145,6 +145,7 @@ mod wardrobe; // how the player's own interface looks, and the menu's Look page
 mod warm; // a delve's pipelines, built at launch instead of on first sight
 mod wild; // the rocks, roots, grass and flowers of the open world
 mod world_render; // asset load + scene setup, biome ground, sky/weather/water
+mod downpour;
 mod weather_fx; // rain, snow, ashfall and fireflies as GPU particles sized to the view
 mod world_view; // how many pixels the world is drawn with on a very sharp screen
 mod world_fx; // the world's own big moments as particles: the Shift's debris
@@ -637,7 +638,7 @@ fn main() {
         .init_resource::<garden_first::PlayItAgain>()
         .add_systems(
             Startup,
-            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_hit_sparks, world_fx::init_shift_dust, weather_fx::init_weather_fx, world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
+            ((setup, glass::load_skins), load_ui_font, apply_class_flag, mock_battle_setup, (mock_overlay_setup, mocks::mock_screen_setup).chain(), (world_render::raise_outdoors, wild_trees::sow), (wild::setup, (wild::sow, ambient::setup_ambient)).chain(), music::setup_music, (minimap::setup, minimap::lay_tiles).chain(), battle_fx::init_hit_sparks, world_fx::init_shift_dust, (weather_fx::init_weather_fx, downpour::hang_the_clouds), world_fx::init_payout_fx, world_fx::init_extract_fx, world_fx::init_levelup_fx, battle_fx::init_state_fx, ring_digits::load_digit_atlas, (portal_fx::setup, stray::setup)),
         )
         .init_resource::<warm::Waiting>()
         .add_systems(PostStartup, warm::fill)
@@ -1017,7 +1018,7 @@ fn main() {
                 world_fx::spawn_levelup_burst,
                 world_fx::advance_shift_dust,
                 (mocks::mock_shift, mocks::mock_ghosts),
-                weather_fx::drive_weather_fx,
+                (weather_fx::drive_weather_fx, downpour::let_it_rain),
                 weather_fx::drive_firefly_lamps,
                 weather_fx::drive_lightning,
             ),
@@ -1308,7 +1309,7 @@ fn main() {
                 boss_words::tend_bodies,
                 allfather::wear_his_shape,
                 allfather::walk_them_home,
-                (changing::wear_the_look, changing::grow_roses),
+                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears),
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
                 mocks::mock_ability,

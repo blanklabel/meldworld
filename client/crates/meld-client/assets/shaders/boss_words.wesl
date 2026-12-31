@@ -39,6 +39,8 @@ const KIND_ECHO:   f32 = 18.0;
 const KIND_CRAWL:  f32 = 19.0;
 const KIND_GATHER: f32 = 20.0;
 const KIND_CHASE:  f32 = 21.0;
+const KIND_CHAIN:  f32 = 22.0;
+const KIND_WINGS:  f32 = 23.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -62,6 +64,8 @@ const PART_NOTE:   f32 = 18.0;
 const PART_GLOW:   f32 = 19.0;
 const PART_RING:   f32 = 20.0;
 const PART_HELD:   f32 = 21.0;
+const PART_LINK:   f32 = 22.0;
+const PART_FEATHER: f32 = 23.0;
 
 // Over 1.0, or the tonemapper files the letters down to grey.
 const SHOUT: f32 = 1.9;
@@ -268,6 +272,18 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(s.rgb, vec3<f32>(2.0, 0.42, 0.46) * (0.8 + 0.3 * fur), v);
         s.rgb = mix(s.rgb, vec3<f32>(0.92, 1.05, 0.98), w);
         s.rim = vec3<f32>(0.12, 0.05, 0.08);
+    } else if (kind == KIND_CHAIN) {
+        s.rgb = mix(vec3<f32>(0.86, 0.96, 1.12), vec3<f32>(0.46, 0.56, 0.74), smoothstep(0.40, 0.85, in.at.y + grain * 0.2)) * (1.0 + slope * 0.8);
+        s.rgb = mix(s.rgb, vec3<f32>(2.4, 1.6, 0.6), v);
+        s.rgb = mix(s.rgb, vec3<f32>(1.9, 0.40, 0.30), w);
+        s.rim = vec3<f32>(0.02, 0.04, 0.09);
+    } else if (kind == KIND_WINGS) {
+        s.rgb = vec3<f32>(0.92, 0.80, 0.66) * (0.74 + grain * 0.42) * (1.0 + slope * 0.6);
+        let crack = abs(noise(p * 3.4 + in.tag.w * 5.0) - 0.5) + abs(noise(p * 7.0) - 0.5) * 0.3;
+        s.rgb = mix(s.rgb, vec3<f32>(2.8, 1.9, 0.7), (1.0 - smoothstep(0.0, 0.05, crack - v * 0.05)) * smoothstep(0.02, 0.2, v));
+        s.rgb = mix(s.rgb, vec3<f32>(2.2, 1.75, 1.0), v * v * 0.7);
+        s.rgb = mix(s.rgb, vec3<f32>(0.40, 0.42, 0.48), w);
+        s.rim = vec3<f32>(0.10, 0.05, 0.02);
     } else if (kind == KIND_CRAWL || kind == KIND_GATHER) {
         let wet = smoothstep(0.30, 0.42, in.at.y) * (1.0 - smoothstep(0.42, 0.56, in.at.y));
         s.rgb = vec3<f32>(0.98, 1.02, 0.96) * (0.94 + 0.10 * grain) + vec3<f32>(0.55) * wet;
@@ -540,6 +556,37 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         let r = length(c) * 2.0;
         let a = smoothstep(1.0 - in.tag.y, 0.97, r) * (1.0 - smoothstep(0.97, 1.0, r)) * alpha;
         return vec4<f32>(in.color.rgb * a, a * 0.25);
+    }
+    if (part == PART_LINK) {
+        // tag: y = 1 seen flat, 0 on its edge; z = heat.
+        let q = abs(c) * vec2<f32>(1.58, 1.0);
+        let r = length(vec2<f32>(max(q.x - 0.29, 0.0), q.y));
+        let ring = 0.115 - abs(r - 0.37);
+        let bar = 0.42 - max(abs(c.y), (abs(c.x) - 0.38) * 3.5);
+        let e = mix(bar, ring, in.tag.y);
+        let w = line.y * 1.2;
+        let round = smoothstep(0.0, mix(0.34, 0.09, in.tag.y), e);
+        var rgb = in.color.rgb * (0.30 + 0.75 * round) * (1.25 - 0.7 * in.at.y) + vec3<f32>(0.8, 0.9, 1.0) * pow(round, 6.0) * (1.0 - in.at.y) * 0.5;
+        rgb = mix(rgb, vec3<f32>(2.6, 1.7, 0.6) * (0.5 + 0.7 * round), in.tag.z);
+        rgb = mix(vec3<f32>(0.015, 0.02, 0.04), rgb, smoothstep(0.0, mix(0.12, 0.035, in.tag.y), e));
+        return solid(rgb, smoothstep(-w, w * 0.3, e) * alpha);
+    }
+    if (part == PART_FEATHER) {
+        // Root at x = 0. tag: y = which side is outward, z = the light behind it, w = seed.
+        let half = 0.45 * smoothstep(-0.02, 0.16, in.at.x) * sqrt(max(1.0 - pow(max(in.at.x - 0.55, 0.0) / 0.45, 2.0), 0.0));
+        let mid = c.y - in.tag.y * 0.10 * in.at.x * in.at.x;
+        let e = half - abs(mid);
+        let w = line.y * 1.2;
+        let barb = step(0.45, fract(in.at.x * 7.0 - abs(mid) * 5.0));
+        let rib = 1.0 - smoothstep(0.02, 0.05, abs(mid));
+        let grain = fbm(p * 4.0 + in.tag.w * 9.0);
+        var rgb = in.color.rgb * (0.40 + 0.20 * barb + 0.30 * grain) * select(0.72, 1.18, mid * in.tag.y < 0.0);
+        rgb = mix(rgb, in.color.rgb * 1.05, rib * 0.7);
+        let edge_ = 1.0 - smoothstep(0.05, 0.13, e);
+        let crack = 1.0 - smoothstep(0.0, 0.035, abs(noise(p * 1.5 + in.tag.w * 7.0) - 0.5));
+        rgb = mix(rgb, vec3<f32>(0.035, 0.025, 0.03), edge_);
+        rgb += vec3<f32>(2.3, 1.45, 0.45) * (edge_ * 0.30 + crack * 0.7) * in.tag.z;
+        return solid(rgb, smoothstep(0.0, w * 1.5, e) * alpha);
     }
     if (part == PART_HELD) {
         let art = textureSampleLevel(body, body_sampler, in.at, 0.0);

@@ -65,10 +65,18 @@ pub enum Watch {
     /// It points at every hero in turn, and again at whoever wears a rose. A hero in a guard as the
     /// thorn lands throws it back, and the next comes sooner.
     Volley,
+    /// A chain ties two heroes ([`TIED_TOKEN`]): what one takes, both take. A blow by one pulls at it
+    /// while the other stands in a guard ([`TAUT_TOKEN`]), and both have to have pulled. Alone, it
+    /// ties the hero to the boss, and each blow struck out of a guard pulls.
+    Chained,
+    /// Its wings close round one hero, whom nothing can reach. Their blows break the chain through its
+    /// heart, and each blow from outside asks for one more. Then the wings fall open
+    /// ([`HOLD_TOKEN`]) for blows struck out of a guard.
+    Wings,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 20] = [
+    pub const ALL: [Watch; 22] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -89,6 +97,8 @@ impl Watch {
         Watch::Wavers,
         Watch::Hands,
         Watch::Volley,
+        Watch::Chained,
+        Watch::Wings,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -114,6 +124,8 @@ impl Watch {
             Watch::Wavers => "wavers",
             Watch::Hands => "hands",
             Watch::Volley => "volley",
+            Watch::Chained => "chained",
+            Watch::Wings => "wings",
         }
     }
 
@@ -139,8 +151,8 @@ impl Watch {
     pub fn bars(self, tell: crate::abilities::Tell) -> bool {
         use crate::abilities::Tell;
         use Watch::*;
-        let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo);
-        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands);
+        let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings);
+        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings);
         match tell {
             Tell::Plates | Tell::Eye => holds,
             // Nobody may guard twice running in an echo, and a swelling leaves them little else.
@@ -184,6 +196,8 @@ pub enum Missed {
     HungersOrGorges,
     /// Each hand that was not answered: its hero takes `marked_hit`, and wears a rose from then on.
     EachHandPays,
+    /// Both heroes on the chain take `chain_hit`.
+    BothEndsPay,
     /// Nothing more: it was paid for on the way.
     PaidOnTheWay,
 }
@@ -219,7 +233,7 @@ pub struct Trial {
 impl Trial {
     /// That hero wears `trial_mark`.
     pub fn names_a_hero(&self) -> bool {
-        matches!(self.watch, Watch::Marked | Watch::Wake | Watch::Wavers | Watch::Hands)
+        matches!(self.watch, Watch::Marked | Watch::Wake | Watch::Wavers | Watch::Hands | Watch::Wings)
             || matches!(self.missed, Missed::HitsTheMarked | Missed::GripsTheMarked | Missed::CrushesTheMarked)
     }
 
@@ -267,6 +281,9 @@ pub const STAGES: &[Stage] = &[
         tough: &[DamageType::Pierce],
         only_now: &["finger_bones", "hollow_embrace", "the_laughing_teeth"],
     },
+    Stage { boss: "weepingcolossus", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "weepingcolossus", look: Some(RAIN_LOOK), line: "I'm so lonely", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "weepingcolossus", look: Some("bright"), line: "Free me from my shame", weak: &[], tough: &[], only_now: &[] },
 ];
 
 pub fn stages_of(boss: &str) -> impl Iterator<Item = &'static Stage> + '_ {
@@ -277,6 +294,32 @@ pub fn stages_of(boss: &str) -> impl Iterator<Item = &'static Stage> + '_ {
 pub fn stronger_as_it_dies(boss: &str) -> bool {
     boss == BRIAR_RETURNED
 }
+
+/// Bosses made stronger by each hero they see badly hurt, until that hero is mended or their move
+/// is answered.
+pub fn grieves(boss: &str) -> bool {
+    boss == "weepingcolossus"
+}
+
+/// `trial_grief:<n>`: how many heroes it is weeping for.
+pub const GRIEF_TOKEN: &str = "trial_grief:";
+/// On each of them.
+pub const WEPT_TOKEN: &str = "trial_wept";
+/// The look of a boss standing in rain that mends it.
+pub const RAIN_LOOK: &str = "rain";
+/// `trial_rain:<n>`: how hard it falls, from 1. Not worn while it has stopped.
+pub const RAIN_TOKEN: &str = "trial_rain:";
+/// A hero's blow of one of these stops it for a while.
+pub const DRIES: &[DamageType] = &[DamageType::Fire, DamageType::Celestial];
+/// On both ends of the chain.
+pub const TIED_TOKEN: &str = "trial_tied";
+/// On an end of it while the other is braced.
+pub const TAUT_TOKEN: &str = "trial_taut";
+/// On an end that has pulled.
+pub const PULLED_TOKEN: &str = "trial_pulled";
+/// The status effect, and the line, as the wings fall open.
+pub const PARTED_STATUS: &str = "trial_parted";
+pub const PARTED_LINE: &str = "Its wings fall open";
 
 /// `trial_look:<look>` on a boss past its first stage.
 pub const LOOK_TOKEN: &str = "trial_look:";
@@ -463,8 +506,8 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "weepingcolossus",
-        opens: Opens::Every,
-        mode: Mode::Channel,
+        opens: Opens::Stage(1),
+        mode: Mode::Acts,
         watch: Watch::Timing,
         shell: true,
         missed: Missed::HitsAll,
@@ -473,6 +516,32 @@ pub const TRIALS: &[Trial] = &[
         tell: "It folds in on itself",
         answered_text: "It cracks open, hollow and bright",
         missed_text: "It shuts tighter still",
+    },
+    Trial {
+        boss: "weepingcolossus",
+        opens: Opens::Stage(2),
+        mode: Mode::Acts,
+        watch: Watch::Chained,
+        shell: true,
+        missed: Missed::BothEndsPay,
+        bodies: None,
+        quick: false,
+        tell: "Its chain goes looking for company",
+        answered_text: "The chain comes apart, link by link",
+        missed_text: "It is alone no longer",
+    },
+    Trial {
+        boss: "weepingcolossus",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::Wings,
+        shell: true,
+        missed: Missed::HealsTheBoss,
+        bodies: None,
+        quick: false,
+        tell: "It folds its wings around {hero}",
+        answered_text: "The light gets out",
+        missed_text: "It pulls its chain tight, and mends",
     },
     Trial {
         boss: "miredrowned",
@@ -701,7 +770,7 @@ pub fn row_on<S: AsRef<str>>(boss: &str, statuses: &[S]) -> Option<usize> {
 
 /// Whoever it names.
 pub fn is_line_of(boss: &str, text: &str) -> bool {
-    let moves = stages_of(boss).next().map(|_| [MOVED_LINE, BACK_LINE]).into_iter().flatten();
+    let moves = stages_of(boss).next().map(|_| [MOVED_LINE, BACK_LINE, PARTED_LINE]).into_iter().flatten();
     trials_of(boss).flat_map(|t| [t.tell, t.answered_text, t.missed_text]).chain(moves).any(|line| {
         match line.split_once("{hero}") {
             Some((before, after)) => {
@@ -784,11 +853,21 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
     let wears = |token: &str| hero.iter().any(|s| s.as_ref() == token);
     let (marked, guarded) = (wears(MARK_TOKEN), wears(GUARD_TOKEN));
     let (called, passed) = (wears(CALLED_TOKEN), wears(PASSED_TOKEN));
+    let (tied, taut, pulled) = (wears(TIED_TOKEN), wears(TAUT_TOKEN), wears(PULLED_TOKEN));
     Some(match open_on(boss)? {
         Watch::Hands if called && (!marked || guarded) => Answer::Strike,
         Watch::Volley if passed => Answer::Free,
         Watch::Volley if guarded => Answer::HoldFire,
         Watch::Volley => Answer::Defend,
+        Watch::Chained if !tied => Answer::Free,
+        Watch::Chained if taut && !pulled => Answer::Strike,
+        Watch::Chained if guarded => Answer::HoldFire,
+        Watch::Chained => Answer::Defend,
+        Watch::Wings if holds && guarded => Answer::Strike,
+        Watch::Wings if holds => Answer::Defend,
+        Watch::Wings if marked => Answer::Strike,
+        Watch::Wings if guarded => Answer::HoldFire,
+        Watch::Wings => Answer::Defend,
         Watch::Plates if guarded => Answer::Strike,
         Watch::Plates => Answer::Defend,
         Watch::Wake if marked => Answer::Defend,
@@ -827,8 +906,8 @@ mod tests {
         use Watch::*;
         for w in Watch::ALL {
             let (guard, plates, swell) = match w {
-                Plates | Brace | Hands => (false, false, true),
-                Breath | Timing | Feed | Echo => (true, true, true),
+                Plates | Brace | Hands | Chained => (false, false, true),
+                Breath | Timing | Feed | Echo | Wings => (true, true, true),
                 Guards | RefrainStrikes | Silence | Signals => (true, true, false),
                 Wake | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley => (false, false, false),
             };
@@ -926,7 +1005,7 @@ mod tests {
         for w in Watch::ALL {
             assert_eq!(open_on(&[format!("trial:{}", w.token())]), Some(w));
             let on = [format!("trial:{}", w.token()), "trial_count:2".to_string()];
-            let struck = [&[][..], &[GUARD_TOKEN], &[MARK_TOKEN], &[CALLED_TOKEN]].iter().any(|hero| {
+            let struck = [&[][..], &[GUARD_TOKEN], &[MARK_TOKEN], &[CALLED_TOKEN], &[TIED_TOKEN, TAUT_TOKEN]].iter().any(|hero| {
                 use Answer::*;
                 matches!(
                     answer(&on, hero),

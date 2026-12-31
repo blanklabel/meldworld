@@ -217,6 +217,29 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.05, 0.10, 0.16) * lost,
             ..plain
         },
+        Kind::Chain => Look {
+            tint: Vec3::new(0.74, 0.88, 1.16),
+            saturation: 0.42,
+            blur: 0.004 * lost,
+            dark: 0.92,
+            light: mix(0.76, 0.66, near),
+            spot: boss.lerp(middle, 0.7),
+            radius: 0.50,
+            flare: Vec3::new(0.03, 0.05, 0.10) * lost,
+            ..plain
+        },
+        Kind::Wings => Look {
+            tint: Vec3::new(1.12, 0.96, 0.78),
+            saturation: 0.60,
+            blur: 0.004 * lost,
+            dark: 0.94 * (1.0 - 0.5 * m.held.max(won)),
+            light: mix(0.80, 0.66, near) + 0.16 * m.held,
+            spot: hero,
+            radius: mix(0.44, 0.34, near) + 0.16 * m.held,
+            spared: 1.0,
+            flare: Vec3::new(0.20, 0.12, 0.03) * won,
+            ..plain
+        },
         Kind::Scale => Look {
             tint: Vec3::new(1.08, 0.88, 0.70),
             saturation: 0.55,

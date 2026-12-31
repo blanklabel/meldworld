@@ -18,11 +18,15 @@ pub(super) struct Stages {
     /// It has changed, and has yet to be given the turn it opens the stage with.
     fresh: bool,
     pub(super) roses: BTreeSet<usize>,
+    pub(super) grief: sorrow::Grief,
+    pub(super) storm: storm::Storm,
+    /// The boss is landing an ability, not a plain blow.
+    pub(super) casting: bool,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new() }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -30,10 +34,21 @@ impl Stages {
         (!self.all.is_empty()).then_some((self.at as u8 + 1, self.moves))
     }
 
+    pub(super) fn look(&self) -> Option<&'static str> {
+        self.all.get(self.at)?.look
+    }
+
     pub(super) fn worn(&self, tick: u64, health: f64) -> Vec<String> {
         let Some((n, _)) = self.now() else { return Vec::new() };
         let mut out = vec![format!("{}{n}", trials::STAGE_TOKEN)];
-        out.extend(self.all[self.at].look.map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
+        if !self.grief.of.is_empty() {
+            out.push(format!("{}{}", trials::GRIEF_TOKEN, self.grief.of.len()));
+        }
+        out.extend(self.look().map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
+        let rain = self.rain(tick);
+        if rain > 0 {
+            out.push(format!("{}{rain}", trials::RAIN_TOKEN));
+        }
         if tick < self.turning_until {
             out.push(trials::TURNING_TOKEN.to_string());
         } else if self.at + 1 < self.all.len() {
@@ -79,6 +94,10 @@ impl Pointing {
 }
 
 impl Battle {
+    pub(super) fn casts(&mut self, on: bool) {
+        self.trial.iter_mut().for_each(|t| t.stages.casting = on);
+    }
+
     /// Added to every blow of a boss that gets stronger as it dies. Nothing takes it away but health.
     pub(super) fn dying_power(&self, boss: usize) -> f64 {
         let f = &self.fighters[boss];
@@ -157,8 +176,10 @@ impl Battle {
         let until = now + s.tune.breath_ticks;
         let f = &mut self.fighters[boss];
         f.channel = None;
+        let hp = f.hp;
         self.reset_gauge(boss);
         if let Some(t) = self.trial.as_mut() {
+            t.stages.storm = storm::Storm { most: hp, ..Default::default() };
             (t.stages.at, t.stages.moves, t.stages.turning_until) = (t.stages.at + 1, 0, until);
             t.next_at = until;
             t.cracked_until = 0;
@@ -246,6 +267,8 @@ impl Battle {
         match o.row.watch {
             Watch::Hands => self.hands_unanswered(o).into_iter().any(|h| !self.can_answer(h)),
             Watch::Volley => o.hands.shots.is_empty() && o.hands.wasted && o.hands.missed == 0,
+            Watch::Chained => o.tie.ends.iter().any(|e| self.fighters[*e].kind == CombatantKind::Player && !self.can_answer(*e)),
+            Watch::Wings => !o.tie.opened && o.mark.is_some_and(|m| !self.can_answer(m)),
             _ => false,
         }
     }

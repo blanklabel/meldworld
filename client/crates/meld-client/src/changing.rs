@@ -1,5 +1,5 @@
-//! A boss whose fight has stages, changing its look (DG-197). The art is
-//! `client/scripts/make_briarlord_looks.py`'s.
+//! A boss whose fight has stages, changing its look (DG-197, DG-207). The art is
+//! `client/scripts/make_briarlord_looks.py`'s and `make_colossus_looks.py`'s.
 
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -7,24 +7,27 @@ use std::collections::{HashMap, HashSet};
 use meld_client::hd2d::{CharSprite, CharacterFrames, SPRITE_QUAD_HEIGHT};
 use meld_client::net::CombatantView;
 use meld_proto::bosses::remembered_as;
-use meld_proto::trials::{look_on, stages_of, ROSE_TOKEN, SHOWING_TOKEN, STAGE_TOKEN};
+use meld_proto::trials::{look_on, stages_of, GRIEF_TOKEN, ROSE_TOKEN, SHOWING_TOKEN, STAGE_TOKEN, WEPT_TOKEN};
 
 use crate::battle::{BattleActor, Dissolving, SpriteQuad};
 use crate::battle_fx::BattleFx;
 use crate::sfx::{Cue, Sfx};
-use crate::world_render::WorldAssets;
+use crate::world_render::{boss_clips, WorldAssets};
 use crate::BattleData;
 
 const FRAMES: usize = 8;
 /// Seconds a change takes, inside the breath the server gives it.
 const CHANGE: f32 = 2.4;
 const ROSE: &str = "bosses/briarlord_iron/rose.png";
+const TEAR: &str = "bosses/weepingcolossus_rain/tear.png";
 /// Its 24 pixels at the sprites' own 32 to a world unit.
 const GROWN: f32 = 24.0 / 32.0 / SPRITE_QUAD_HEIGHT;
 
+type Clips = Vec<(&'static str, Vec<Handle<Image>>)>;
+
 struct Art {
     still: Handle<Image>,
-    attack: Vec<Handle<Image>>,
+    clips: Clips,
     change: Vec<Handle<Image>>,
     /// The look before, with this one coming through: how it stands, and then its attack.
     showing: Vec<Handle<Image>>,
@@ -34,20 +37,35 @@ fn folder(boss: &str, look: &str) -> String {
     format!("bosses/{}_{look}", remembered_as(boss))
 }
 
+/// What it plays in a fight.
+fn moves_of(boss: &str) -> impl Iterator<Item = &'static str> {
+    boss_clips(boss).iter().map(|c| c.0).filter(|c| !["walk", "idle"].contains(c))
+}
+
+/// As it starts to change, and as the last of it goes.
+fn sounds(look: Option<&str>) -> [Cue; 2] {
+    match look {
+        Some("bone") => [Cue::StoneCrack, Cue::StoneShatter],
+        Some("rain") => [Cue::Bubbles, Cue::Wave],
+        Some("bright") => [Cue::StoneCrack, Cue::CrackWide],
+        _ => [Cue::PlatesLock, Cue::PlatesClang],
+    }
+}
+
 impl Art {
     fn load(server: &AssetServer, boss: &str, look: &str) -> Art {
         let at = folder(boss, look);
         let clip = |name: &str, n: usize| (0..n).map(|f| server.load(format!("{at}/animations/{name}/south/frame_{f:03}.png"))).collect();
         Art {
             still: server.load(format!("{at}/rotations/south.png")),
-            attack: clip("attack", FRAMES),
+            clips: moves_of(boss).map(|name| (name, clip(name, FRAMES))).collect(),
             change: clip("change", FRAMES),
             showing: clip("showing", FRAMES + 1),
         }
     }
 }
 
-type Worn = (Handle<Image>, Vec<Handle<Image>>);
+type Worn = (Handle<Image>, Clips);
 
 /// Outlives the body on screen, which is spawned again whenever the roster changes.
 #[derive(Resource, Default)]
@@ -79,14 +97,19 @@ fn coming(boss: &str, look: Option<&str>) -> Option<&'static str> {
 }
 
 fn worn(art: &HashMap<&'static str, Art>, own: &CharacterFrames, boss: &str, look: Option<&str>, showing: bool) -> Worn {
+    let (mut still, mut clips) = match look.and_then(|l| art.get(l)) {
+        Some(a) => (a.still.clone(), a.clips.clone()),
+        None => {
+            let own_clip = |name| Some((name, own.clips.get(name)?[0].clone()));
+            (own.idle[0].clone(), moves_of(boss).filter_map(own_clip).collect())
+        }
+    };
     let next = coming(boss, look).filter(|_| showing).and_then(|n| art.get(n));
     if let Some((first, rest)) = next.and_then(|a| a.showing.split_first()) {
-        return (first.clone(), rest.to_vec());
+        still = first.clone();
+        clips.iter_mut().filter(|c| c.0 == "attack").for_each(|c| c.1 = rest.to_vec());
     }
-    match look.and_then(|l| art.get(l)) {
-        Some(a) => (a.still.clone(), a.attack.clone()),
-        None => (own.idle[0].clone(), own.clips.get("attack").map(|c| c[0].clone()).unwrap_or_default()),
-    }
+    (still, clips)
 }
 
 pub(crate) fn wear_the_look(
@@ -115,7 +138,7 @@ pub(crate) fn wear_the_look(
     if s.look.as_deref() != want {
         s.look = want.map(str::to_string);
         (s.t, s.struck) = (Some(0.0), false);
-        sfx.play(if want == Some("bone") { Cue::StoneCrack } else { Cue::PlatesLock });
+        sfx.play(sounds(want)[0]);
         fx.shake = fx.shake.max(0.35);
     }
     let mut frame = None;
@@ -124,13 +147,13 @@ pub(crate) fn wear_the_look(
         s.t = Some(t + time.delta_secs()).filter(|t| *t < CHANGE);
         if !s.struck && t > CHANGE * 0.8 {
             s.struck = true;
-            sfx.play(if want == Some("bone") { Cue::StoneShatter } else { Cue::PlatesClang });
+            sfx.play(sounds(want)[1]);
             fx.shake = fx.shake.max(0.6);
         }
     }
     let showing = him.statuses.iter().any(|x| x == SHOWING_TOKEN);
     let Some(own) = wa.boss_frames(boss) else { return };
-    let (still, attack) = worn(&s.art, &own, boss, want, showing);
+    let (still, clips) = worn(&s.art, &own, boss, want, showing);
     let turning = frame.is_some();
     let still = frame.unwrap_or(still);
     for (actor, mut sprite) in &mut actors {
@@ -144,9 +167,11 @@ pub(crate) fn wear_the_look(
         if sprite.frames.idle[0] != still && ready(&still) {
             sprite.frames.idle = std::array::from_fn(|_| still.clone());
         }
-        let has = sprite.frames.clips.get("attack").and_then(|c| c[0].first());
-        if has != attack.first() && attack.iter().all(ready) {
-            sprite.frames.clips.insert("attack".into(), std::array::from_fn(|_| attack.clone()));
+        for (name, clip) in &clips {
+            let has = sprite.frames.clips.get(*name).and_then(|c| c[0].first());
+            if has != clip.first() && clip.iter().all(ready) {
+                sprite.frames.clips.insert((*name).into(), std::array::from_fn(|_| clip.clone()));
+            }
         }
     }
     if let Some(t) = s.t {
@@ -158,11 +183,25 @@ pub(crate) fn wear_the_look(
     }
 }
 
+/// What a boss leaves on a hero, drawn beside them: a rose, or a tear for one it grieves for.
 #[derive(Component)]
-pub(crate) struct Rose(String);
+pub(crate) struct Left {
+    on: String,
+    token: &'static str,
+    foot: f32,
+}
+
+/// With where it stands: a rose at their feet, and a tear by their head, clear of the command wheel.
+const LEAVES: &[(&str, &str, Cue, Vec2)] =
+    &[(ROSE_TOKEN, ROSE, Cue::PlateHit, Vec2::new(-0.72, 0.0)), (WEPT_TOKEN, TEAR, Cue::WaterDrop, Vec2::new(0.62, 0.95))];
+
+/// Lit from inside, or it is brown in the dark.
+fn golden(wa: &WorldAssets) -> StandardMaterial {
+    StandardMaterial { emissive: LinearRgba::rgb(1.6, 1.5, 1.3), ..meld_client::hd2d::sprite_material(Color::WHITE, wa.server.load(TEAR)) }
+}
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn grow_roses(
+pub(crate) fn grow_what_it_left(
     mut commands: Commands,
     time: Res<Time>,
     battle: Res<BattleData>,
@@ -170,35 +209,101 @@ pub(crate) fn grow_roses(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut sfx: ResMut<Sfx>,
     actors: Query<(Entity, &BattleActor)>,
-    mut roses: Query<(Entity, &Rose, &mut Transform)>,
+    mut left: Query<(Entity, &Left, &mut Transform)>,
 ) {
     let Some(wa) = wa else { return };
-    let wears = |id: &str| battle.view(id).is_some_and(|c| c.hp > 0 && c.statuses.iter().any(|s| s == ROSE_TOKEN));
+    let wears = |id: &str, token: &str| battle.view(id).is_some_and(|c| c.hp > 0 && c.statuses.iter().any(|s| s == token));
     let mut grown = HashSet::new();
-    for (e, rose, mut tf) in &mut roses {
-        if !wears(&rose.0) {
+    for (e, it, mut tf) in &mut left {
+        if !wears(&it.on, it.token) {
             commands.entity(e).despawn();
             continue;
         }
-        grown.insert(rose.0.clone());
+        grown.insert((it.on.clone(), it.token));
         let size = tf.scale.x + (GROWN - tf.scale.x) * (1.0 - (-time.delta_secs() * 5.0).exp());
         if (size - tf.scale.x).abs() > 1e-4 {
             tf.scale = Vec3::splat(size);
-            tf.translation.y = size * SPRITE_QUAD_HEIGHT * 0.5;
+            tf.translation.y = it.foot + size * SPRITE_QUAD_HEIGHT * 0.5;
         }
     }
-    for (e, actor) in actors.iter().filter(|(_, a)| wears(&a.id) && !grown.contains(&a.id)) {
-        sfx.play(Cue::PlateHit);
-        let mat = mats.add(meld_client::hd2d::sprite_material(Color::WHITE, wa.server.load(ROSE)));
-        commands.entity(e).with_children(|p| {
-            p.spawn((
-                Rose(actor.id.clone()),
-                Mesh3d(wa.sprite_quad.clone()),
-                MeshMaterial3d(mat),
-                Transform::from_xyz(-0.72, 0.0, 0.1).with_scale(Vec3::splat(0.05)),
-                meld_client::hd2d::Billboard,
-            ));
-        });
+    for &(token, picture, cue, at) in LEAVES {
+        for (e, actor) in actors.iter().filter(|(_, a)| wears(&a.id, token) && !grown.contains(&(a.id.clone(), token))) {
+            sfx.play(cue);
+            let mat = mats.add(match picture {
+                TEAR => golden(&wa),
+                _ => meld_client::hd2d::sprite_material(Color::WHITE, wa.server.load(picture)),
+            });
+            commands.entity(e).with_children(|p| {
+                p.spawn((
+                    Left { on: actor.id.clone(), token, foot: at.y },
+                    Mesh3d(wa.sprite_quad.clone()),
+                    MeshMaterial3d(mat),
+                    Transform::from_xyz(at.x, at.y, 0.1).with_scale(Vec3::splat(0.05)),
+                    meld_client::hd2d::Billboard,
+                ));
+            });
+        }
+    }
+}
+
+/// One of the tears running down a grieving boss: as many as it has heroes to weep for.
+#[derive(Component)]
+pub(crate) struct Tear(usize);
+
+/// Its eyes, and how far down a tear runs, over the whole canvas its art stands on.
+const EYES: [Vec2; 2] = [Vec2::new(-0.026, 0.150), Vec2::new(0.028, 0.150)];
+const RUNS: f32 = 0.36;
+/// The tear's picture over its own.
+const ON_IT: f32 = 24.0 / 248.0;
+
+fn griefs(c: &CombatantView) -> usize {
+    c.statuses.iter().find_map(|s| s.strip_prefix(GRIEF_TOKEN)?.parse().ok()).unwrap_or(0)
+}
+
+/// Where tear `k` of `n` is, and how large. It wells up, and then it runs.
+fn tear_at(k: usize, n: usize, clock: f32) -> (Vec2, f32) {
+    let u = (clock / 1.9 + k as f32 / n.max(1) as f32).fract();
+    let size = (u / 0.25).min(1.0) * ((1.0 - u) / 0.12).min(1.0);
+    let ran = ((u - 0.25) / 0.75).max(0.0);
+    (EYES[k % 2] - Vec2::Y * RUNS * ran * ran, size)
+}
+
+pub(crate) fn shed_tears(
+    mut commands: Commands,
+    time: Res<Time>,
+    battle: Res<BattleData>,
+    wa: Option<Res<WorldAssets>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    bodies: Query<(Entity, &SpriteQuad)>,
+    mut tears: Query<(Entity, &Tear, &mut Transform)>,
+) {
+    let him = battle.combatants.iter().find(|c| !c.is_player && c.hp > 0 && griefs(c) > 0);
+    let Some((him, wa)) = him.zip(wa) else {
+        tears.iter().for_each(|(e, ..)| commands.entity(e).despawn());
+        return;
+    };
+    let n = griefs(him);
+    let mut shed = HashSet::new();
+    for (e, tear, mut tf) in &mut tears {
+        if tear.0 >= n {
+            commands.entity(e).despawn();
+            continue;
+        }
+        shed.insert(tear.0);
+        let (at, size) = tear_at(tear.0, n, time.elapsed_secs());
+        tf.translation = (at * SPRITE_QUAD_HEIGHT).extend(tf.translation.z);
+        tf.scale = Vec3::splat((ON_IT * size).max(1e-3));
+    }
+    let Some((body, _)) = bodies.iter().find(|(_, q)| q.id == him.id) else { return };
+    for k in (0..n).filter(|k| !shed.contains(k)) {
+        let mat = mats.add(golden(&wa));
+        commands.entity(body).with_child((
+            Tear(k),
+            Mesh3d(wa.sprite_quad.clone()),
+            MeshMaterial3d(mat),
+            Transform::from_xyz(0.0, 0.0, 0.12).with_scale(Vec3::splat(1e-3)),
+            bevy::light::NotShadowCaster,
+        ));
     }
 }
 
@@ -210,15 +315,28 @@ mod tests {
     #[test]
     fn every_look_has_its_art() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        for look in stages_of(BRIAR_RETURNED).filter_map(|s| s.look) {
-            let at = root.join(folder(BRIAR_RETURNED, look));
+        let staged = |boss: &&str| stages_of(boss).next().is_some();
+        for (boss, look) in meld_proto::bosses::keys().filter(staged).flat_map(|b| stages_of(b).filter_map(move |s| Some((b, s.look?)))) {
+            let at = root.join(folder(boss, look));
             assert!(at.join("rotations/south.png").exists(), "{look}");
-            for (clip, n) in [("attack", FRAMES), ("change", FRAMES), ("showing", FRAMES + 1)] {
+            for (clip, n) in moves_of(boss).map(|c| (c, FRAMES)).chain([("change", FRAMES), ("showing", FRAMES + 1)]) {
                 let drawn = std::fs::read_dir(at.join(format!("animations/{clip}/south"))).unwrap().count();
                 assert_eq!(drawn, n, "{look} {clip}");
             }
         }
-        assert!(root.join(ROSE).exists());
+        assert!(LEAVES.iter().all(|l| root.join(l.1).exists()));
+    }
+
+    #[test]
+    fn a_tear_for_each_of_them_at_its_own_place() {
+        for n in 1..=4 {
+            let at: Vec<_> = (0..n).map(|k| tear_at(k, n, 3.3)).collect();
+            assert!((1..n).all(|k| at[k] != at[0]), "{n}: two in one place");
+        }
+        for clock in 0..200 {
+            let (at, size) = tear_at(1, 3, clock as f32 * 0.05);
+            assert!((0.0..=1.0).contains(&size) && at.y <= EYES[0].y && at.y >= EYES[0].y - RUNS);
+        }
     }
 
     #[test]

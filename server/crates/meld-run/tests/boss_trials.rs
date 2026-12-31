@@ -426,8 +426,9 @@ fn fight(
         order.sort_by_key(|i| {
             let wears = |token: &str| mine[*i].statuses.iter().any(|s| s == token);
             let asked = trials::answer(&foes[0].statuses, &mine[*i].statuses);
-            let stands = asked == Some(Answer::Defend) && wears(trials::GUARD_TOKEN);
-            (stands, !wears(trials::MARK_TOKEN), last_order[*i])
+            let stands = matches!(asked, Some(Answer::Defend | Answer::HoldFire)) && wears(trials::GUARD_TOKEN);
+            let named = wears(trials::MARK_TOKEN) || wears(trials::TIED_TOKEN);
+            (stands, !named, last_order[*i])
         });
         for i in order {
             let me = &mine[i];

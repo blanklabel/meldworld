@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, SUMMONED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, PARTED_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -21,6 +21,8 @@ pub(crate) enum Said {
     Home,
     /// Its finger has moved, or come back.
     Moved,
+    /// Its wings have fallen open: the words turn to say so.
+    Parted,
 }
 
 pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
@@ -30,6 +32,7 @@ pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
         "trial_missed" => Some(Said::Missed),
         "trial_over" => Some(Said::Over),
         MOVED_STATUS => Some(Said::Moved),
+        PARTED_STATUS => Some(Said::Parted),
         _ => None,
     })
 }
@@ -85,6 +88,8 @@ impl TrialFeed {
                         now.moves += 1;
                     }
                 }
+                // The boss wears it (`HOLD_TOKEN`).
+                Said::Parted => {}
                 Said::Over => {
                     self.settled = true;
                     self.now = None;
@@ -120,6 +125,12 @@ impl TrialFeed {
         now.called = wearing(CALLED_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
         now.bare = wearing(BARE_TOKEN).next().map(|c| c.id.clone());
         now.guarded = wearing(GUARD_TOKEN).map(|c| c.id.clone()).collect();
+        now.tied = wearing(TIED_TOKEN)
+            .map(|c| {
+                let has = |token: &str| c.statuses.iter().any(|s| s == token);
+                (c.id.clone(), has(TAUT_TOKEN), has(PULLED_TOKEN))
+            })
+            .collect();
         now.holding = c.statuses.iter().any(|s| s == HOLD_TOKEN);
         for body in wearing(SUMMONED_TOKEN) {
             if !now.bodies.contains(&body.id) {
@@ -359,6 +370,26 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_is_followed_to_both_ends_and_the_wings_open_without_a_new_move() {
+        let mut battle = fight("weepingcolossus", &["trial:chained", "trial_count:2", "trial_left:100"]);
+        battle.combatants[0].statuses.extend([TIED_TOKEN.into(), TAUT_TOKEN.into()]);
+        battle.combatants.push(body("h2", "Zed", true, &[TIED_TOKEN]));
+        let mut feed = TrialFeed::default();
+        feed.read(&battle, &[Said::Opened]);
+        assert_eq!(feed.now.as_ref().unwrap().tied, [("h".to_string(), true, false), ("h2".to_string(), false, false)]);
+
+        let mut battle = fight("weepingcolossus", &["trial:wings", "trial_count:2", "trial_left:100"]);
+        battle.combatants[0].statuses.push(MARK_TOKEN.into());
+        let mut feed = TrialFeed::default();
+        assert!(feed.read(&battle, &[Said::Opened]));
+        battle.combatants[0].statuses.clear();
+        wear(&mut battle, &["trial:wings", "trial_count:2", "trial_left:100", HOLD_TOKEN]);
+        assert!(!feed.read(&battle, &[]));
+        let now = feed.now.unwrap();
+        assert_eq!((now.row, now.holding, now.marked), (2, true, None));
+    }
+
+    #[test]
     fn the_rehearsal_sends_each_blow_where_it_counts() {
         let order = |b: &BattleData, h: &str, right| rehearsed(b, h, right).map(|o| (o.kind, o.target));
         let strike = |id: &str| Some((QueuedKind::Attack, Some(id.to_string())));
@@ -382,6 +413,23 @@ mod tests {
         assert_eq!(order(&plates, "h", true), guard);
         plates.combatants[0].statuses.push(GUARD_TOKEN.into());
         assert_eq!(order(&plates, "h", true), strike("b"));
+    }
+
+    /// Or it is drawn twice, once as a bubble.
+    #[test]
+    fn everything_the_words_say_is_known_to_be_theirs() {
+        for status in ["trial_opened", "trial_answered", "trial_missed", "trial_over", MOVED_STATUS, PARTED_STATUS] {
+            let said = [HitEffect {
+                target: "b".into(),
+                kind: "status".into(),
+                amount: None,
+                hp_after: 1,
+                crit: false,
+                modifier: None,
+                status: Some(status.into()),
+            }];
+            assert!(said_by(&said).is_some(), "{status}");
+        }
     }
 
     #[test]
