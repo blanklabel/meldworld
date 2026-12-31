@@ -311,9 +311,12 @@ fn only_a_creatures_next_wind_up_after_a_stopped_one_turns_to_jaws() {
     for tell in Tell::ALL {
         let mut boss = facing(1, tell);
         let m = boss.idx("m").unwrap();
-        boss.fighters[m].boss_kind = "briarlord".into();
-        wind_up(&mut boss);
-        assert_eq!(told(&boss).map(|t| t.tell), Some(tell), "a boss's {tell:?}");
+        for (kind, says) in [("rustfang", tell), ("briarlord", Tell::Jaws)] {
+            boss.fighters[m].boss_kind = kind.into();
+            wind_up(&mut boss);
+            assert_eq!(told(&boss).map(|t| t.tell), Some(says), "{kind}'s {tell:?}");
+            boss.fighters[m].channel = None;
+        }
 
         let mut next = facing(1, tell);
         next.fighters[m].gauge_guard_turns = 2;

@@ -1,5 +1,6 @@
 //! What answers a wind-up (DG-123): a guard, enough blows, a crit, or being left alone.
 
+use meld_proto::bosses::fights_as_he_always_did;
 use super::*;
 use meld_proto::abilities::{Grows, Tell, Told};
 
@@ -53,6 +54,9 @@ impl Battle {
     fn asks_for(&self, i: usize, idx: usize) -> Option<Tell> {
         let f = &self.fighters[i];
         let a = &f.abilities[idx];
+        if fights_as_he_always_did(&f.boss_kind) {
+            return (a.aims_at_one() || a.reaches_the_whole_party()).then_some(Tell::Jaws);
+        }
         let tell = a.tell?;
         if f.boss_kind.is_empty() && f.gauge_guard_turns > 0 && tell != Tell::Swell {
             return (a.aims_at_one() || a.reaches_the_whole_party()).then_some(Tell::Jaws);
@@ -128,10 +132,7 @@ impl Battle {
     /// A standing plate takes a blow whole and breaks, and stops the rest of that blow too. What
     /// burns or bleeds it is already behind them.
     pub(super) fn plate_takes(&mut self, t: usize) -> Option<Vec<ResolvedEffect>> {
-        let by = self.active_actor.filter(|&by| by != t)?;
-        if self.out_of_patience(by) {
-            return None;
-        }
+        self.active_actor.filter(|&by| by != t)?;
         if self.warded.contains(&t) {
             return Some(Vec::new());
         }
@@ -184,7 +185,7 @@ impl Battle {
             self.fighters[i].staggered = true;
             return res;
         }
-        self.landing = Some(w);
+        self.landing = (!fights_as_he_always_did(&self.fighters[i].boss_kind)).then_some(w);
         let mut res = self.resolve_ability(i, w.ability, w.aim, events);
         self.landing = None;
         if w.tell == Some(Tell::Jaws) && !w.boss && self.fighters[i].alive && self.met_only_guards(&res) {

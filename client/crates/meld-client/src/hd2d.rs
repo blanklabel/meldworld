@@ -984,6 +984,8 @@ pub fn animate_chars(
     mut q: Query<(&Transform, &mut CharSprite)>,
 ) {
     let dt = time.delta_secs();
+    poses.next_frame();
+    masks.next_frame();
     let fps = look.anim_fps.max(1.0);
     // Facing is chosen **relative to the camera** so the shown side always matches the
     // current view (orbiting reveals a character's other sides — the HD-2D illusion).

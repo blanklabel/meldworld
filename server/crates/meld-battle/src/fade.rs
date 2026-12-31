@@ -60,7 +60,7 @@ impl Fighter {
     pub(super) fn spend(&mut self, hp: i32) {
         match self.fade {
             Some(_) => self.sink(f64::from(hp) * (self.room() / f64::from(self.hp.max(1))).max(1.0)),
-            None => self.hp = (self.hp - hp).max(0),
+            None => self.hp = (self.hp - hp).max(self.holds_at.min(self.hp)).max(0),
         }
     }
 

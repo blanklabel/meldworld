@@ -64,6 +64,7 @@ pub struct Balance {
     pub weather: Weather,
     pub building: Building,
     pub boss_trials: BossTrials,
+    pub boss_stages: BossStages,
     pub forms: Forms,
     pub gathering: Gathering,
     pub railway: Railway,
@@ -293,6 +294,30 @@ pub struct Forms {
     pub heads_speed_mult: f64,
     pub weak_mult: f64,
     pub shrug_mult: f64,
+}
+
+/// A fight in several stages (DG-197).
+#[derive(Debug, Clone, Deserialize)]
+pub struct BossStages {
+    pub ends_at: Vec<f64>,
+    pub holds_at: Vec<f64>,
+    pub ends_after_moves: usize,
+    pub shows_within: f64,
+    pub breath_ticks: u64,
+    pub weak_mult: f64,
+    pub tough_mult: f64,
+    pub power_steps: u32,
+    pub power_per_step: f64,
+    pub waver_after_ticks: u64,
+    pub waver_window_ticks: u64,
+    pub hands_window_ticks: u64,
+    pub hand_hit: f64,
+    pub volley_first_ticks: u64,
+    pub volley_quicker: f64,
+    pub volley_least_ticks: u64,
+    pub volley_hit: f64,
+    pub volley_return: f64,
+    pub lone_volley: usize,
 }
 
 /// Every hit is a share of the hero's max HP.

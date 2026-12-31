@@ -168,7 +168,7 @@ pub fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
     let feed = |c| heal(MaxHp, c, SelfCast);
     let (key, callout, tell, blow) = match kind {
         "forest_bloom_stalker" => ("briar_pounce", "Briar Pounce!", Eye, vec![bite(1.8, Slash), knock(0.25)]),
-        "thornback_boar" => ("thorn_charge", "Thorn Charge!", Plates, vec![sweep(0.8, Pierce)]),
+        "thornback_boar" => ("thorn_charge", "Thorn Charge!", Plates, vec![bite(1.8, Pierce), knock(0.25)]),
         "sporeling" => ("spore_swell", "Spore Swell!", Swell, vec![sweep(0.75, Poison)]),
         "verdant_ooze" => ("engulf", "Engulf!", Jaws, vec![bite(1.8, Poison), feed(0.15)]),
         "slimeling" => ("big_bounce", "Big Bounce!", Swell, vec![bite(1.3, Blunt), sweep(0.4, Blunt)]),
@@ -196,11 +196,11 @@ pub fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "bog_stinger" => ("dive_sting", "Dive Sting!", Eye, vec![bite(1.8, Pierce), atb(0.25, MonsterGroup)]),
         "bog_ooze" => ("swallow", "Swallow!", Jaws, vec![bite(1.8, Poison), feed(0.2)]),
         "frog_tribesman" => ("leaping_club", "Leaping Club!", Eye, vec![bite(1.8, Blunt), steal(StealTargetKind::Consumable, SingleEnemy)]),
-        "amber_stag" => ("antler_rush", "Antler Rush!", Plates, vec![sweep(0.9, Pierce)]),
+        "amber_stag" => ("antler_rush", "Antler Rush!", Plates, vec![bite(2.0, Pierce)]),
         "tinder_wolf" => ("ember_lunge", "Ember Lunge!", Jaws, vec![bite(1.8, Fire), atb(0.2, MonsterGroup)]),
         "leaf_rook" => ("razor_dive", "Razor Dive!", Eye, vec![bite(1.8, Slash), steal(StealTargetKind::Material, SingleEnemy)]),
         "cog_sentry" => ("piston_slam", "Piston Slam!", Plates, vec![bite(1.8, Blunt), knock(0.35)]),
-        "rail_hound" => ("rail_charge", "Rail Charge!", Plates, vec![sweep(0.9, Pierce)]),
+        "rail_hound" => ("rail_charge", "Rail Charge!", Plates, vec![bite(1.8, Pierce), knock(0.35)]),
         "arc_phantom" => ("arc_surge", "Arc Surge!", Swell, vec![sweep(0.8, Lightning)]),
         "rot_grub" => ("bile_burst", "Bile Burst!", Swell, vec![sweep(0.75, Poison)]),
         "bloat_carrier" => ("rupture", "Rupture!", Swell, vec![sweep(0.7, Poison), heal(MaxHp, 0.1, AllAllies)]),
@@ -559,32 +559,48 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             // you do not either.
             ability("bramble_bind", "Bramble Bind!", 2, 150, 0, AFFLICTION_MIN_LEVEL, None,
                 vec![status("web", 90, SingleEnemy), atb(-0.25, SingleEnemy)]),
-            tells(Eye, ability("courtly_glamour", "Courtly Glamour!", 2, 190, 12, 14, None,
-                vec![dmg(Magic, 1.2, Mind, SingleEnemy), status("confused", 70, SingleEnemy)])),
+            ability("courtly_glamour", "Courtly Glamour!", 2, 190, 12, 14, None,
+                vec![dmg(Magic, 1.2, Mind, SingleEnemy), status("confused", 70, SingleEnemy)]),
             // Its mid-tier WIDE row, reachable at the level the first gate stands and NOT
             // hp-gated — `every_boss_can_go_wide_at_the_level_a_gatekeeper_is_first_met`.
-            tells(Swell, ability("briar_court", "THE BRIAR COURT!", 2, 250, 22, AFFLICTION_MIN_LEVEL, None,
-                vec![dmg(Magic, 1.0, Earth, AllEnemies), status("web", 60, AllEnemies)])),
+            ability("briar_court", "THE BRIAR COURT!", 2, 250, 22, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Magic, 1.0, Earth, AllEnemies), status("web", 60, AllEnemies)]),
             // The RAREST row, so `signature_ability` picks it as the rebuke (CN-7) — and
             // it is deliberately not a bigger hit: interrupt a fae lord and it takes the
             // wound back out of the ground rather than answering in kind.
-            tells(Plates, ability("barrow_tithe", "THE BARROW'S TITHE!", 1, 300, 26, 30, None,
-                vec![heal(MaxHp, 0.2, SelfCast), status("dread", 80, AllEnemies)])),
-            tells(Plates, ability("thorns_of_the_deep_wood", "THORNS OF THE DEEP WOOD!", 2, 330, 34, 45, Some(Injured),
-                vec![dmg(Attack, 1.5, Slash, AllEnemies), status("poison", 90, AllEnemies)])),
+            ability("barrow_tithe", "THE BARROW'S TITHE!", 1, 300, 26, 30, None,
+                vec![heal(MaxHp, 0.2, SelfCast), status("dread", 80, AllEnemies)]),
+            ability("thorns_of_the_deep_wood", "THORNS OF THE DEEP WOOD!", 2, 330, 34, 45, Some(Injured),
+                vec![dmg(Attack, 1.5, Slash, AllEnemies), status("poison", 90, AllEnemies)]),
             ability("the_court_rises", "The Court Rises!", 2, 200, 0, AFFLICTION_MIN_LEVEL, Some(Injured),
                 vec![status("hasted", 80, SelfCast), status("web", 60, SingleEnemy)]),
-            tells(Eye, ability("winter_comes_to_court", "WINTER COMES TO THE COURT!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
-                vec![dmg(Magic, 1.6, Ice, AllEnemies), status("chill", 60, AllEnemies)])),
-            // Weighted like its hand, which stays its rebuke at the depth the garden meets it.
-            tells(Jaws, ability("thorn_snare", "Thorn Snare!", 3, 180, 12, 1, None,
-                vec![dmg(Attack, 1.2, Slash, SingleEnemy), atb(-0.2, SingleEnemy)])),
-            tells(Plates, ability("root_charge", "The Roots Charge!", 3, 240, 20, 1, None,
-                vec![dmg(Attack, 0.5, Earth, AllEnemies)])),
-            tells(Eye, ability("courtly_bow", "He Bows, And Watches!", 3, 220, 16, 1, None,
-                vec![dmg(Magic, 1.1, Mind, SingleEnemy), atb(0.3, SelfCast)])),
-            tells(Swell, ability("pollen_bloom", "He Bursts Into Bloom!", 3, 260, 20, 1, None,
-                vec![dmg(Magic, 0.5, Poison, AllEnemies)])),
+            ability("winter_comes_to_court", "WINTER COMES TO THE COURT!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
+                vec![dmg(Magic, 1.6, Ice, AllEnemies), status("chill", 60, AllEnemies)]),
+        ],
+        // `trials::STAGES` says which of these he has in one stage only (DG-197).
+        "briarlord_returned" => vec![
+            ability("a_gloved_hand", "A Gloved Hand!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.1, Slash, SingleEnemy)]),
+            ability("still_in_bloom", "Still In Bloom!", 2, 150, 0, AFFLICTION_MIN_LEVEL, None,
+                vec![status("web", 90, SingleEnemy), atb(-0.25, SingleEnemy)]),
+            tells(Swell, ability("you_remember_me", "YOU REMEMBER ME!", 2, 250, 22, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Magic, 1.0, Earth, AllEnemies), status("web", 60, AllEnemies)])),
+            tells(Eye, ability("old_manners", "OLD MANNERS!", 1, 300, 26, 30, None,
+                vec![heal(MaxHp, 0.08, SelfCast)])),
+            ability("iron_hand", "Iron Hand!", 3, 50, 0, 1, None,
+                vec![dmg(Attack, 1.25, Blunt, SingleEnemy)]),
+            tells(Jaws, ability("iron_roses", "Iron Roses!", 2, 180, 12, 14, None,
+                vec![dmg(Attack, 1.2, Pierce, SingleEnemy), status("bind", 60, SingleEnemy)])),
+            tells(Plates, ability("rung_like_a_bell", "RUNG LIKE A BELL!", 2, 240, 24, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Attack, 1.0, Blunt, AllEnemies), atb(-0.2, AllEnemies)])),
+            ability("finger_bones", "Finger Bones!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.2, Pierce, SingleEnemy)]),
+            tells(Eye, ability("hollow_embrace", "Hollow Embrace!", 2, 190, 12, 14, None,
+                vec![dmg(Magic, 1.3, Shadow, SingleEnemy), status("chill", 70, SingleEnemy)])),
+            tells(Jaws, ability("the_laughing_teeth", "THE LAUGHING TEETH!", 2, 260, 22, AFFLICTION_MIN_LEVEL, Some(Injured),
+                vec![dmg(Magic, 1.1, Shadow, AllEnemies)])),
+            tells(Plates, ability("nobody_at_all", "NOBODY AT ALL!", 3, 400, 30, AFFLICTION_MIN_LEVEL, Some(Extremis),
+                vec![dmg(Magic, 1.6, Shadow, AllEnemies)])),
         ],
         "termina" => vec![
             ability("piston_fist", "Piston Fist!", 3, 40, 0, 1, None,
@@ -714,20 +730,20 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             ability("broken_ring", "Broken Ring!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.15, Blunt, SingleEnemy)]),
             tells(Jaws, ability("borrowed_hour", "Borrowed Hour!", 2, 180, 10, 8, None,
-                vec![dmg(Magic, 0.7, Ethereal, SingleEnemy), atb(-0.35, SingleEnemy)])),
+                vec![dmg(Magic, 1.0, Ethereal, SingleEnemy), atb(-0.35, SingleEnemy)])),
             tells(Eye, ability("weeping_light", "Weeping Light!", 2, 210, 18, 14, None,
-                vec![dmg(Magic, 0.7, Celestial, AllEnemies), status("distracted", 60, AllEnemies)])),
+                vec![dmg(Magic, 1.0, Celestial, AllEnemies), status("distracted", 60, AllEnemies)])),
             // The rarest, so interrupted he simply takes the moment again.
             tells(Swell, ability("the_hour_repeats", "THE HOUR REPEATS!", 1, 300, 26, 20, None,
-                vec![atb(0.5, SelfCast), dmg(Magic, 0.85, Ethereal, AllEnemies)])),
+                vec![atb(0.5, SelfCast), dmg(Magic, 1.2, Ethereal, AllEnemies)])),
             ability("unmade_moment", "Unmade Moment!", 2, 200, 0, 8, Some(Injured),
                 vec![dmg(Magic, 1.3, Shadow, SingleEnemy), status("hasted", 80, SelfCast)]),
             tells(Plates, ability("chains_of_the_first_shift", "CHAINS OF THE FIRST SHIFT!", 2, 330, 32, 45, None,
-                vec![dmg(Attack, 1.1, Shadow, AllEnemies), status("bind", 60, AllEnemies)])),
+                vec![dmg(Attack, 1.5, Shadow, AllEnemies), status("bind", 60, AllEnemies)])),
             tells(Plates, ability("the_ground_forgets", "THE GROUND FORGETS YOU!", 2, 330, 30, 45, Some(Injured),
-                vec![dmg(Attack, 1.15, Earth, AllEnemies)])),
+                vec![dmg(Attack, 1.6, Earth, AllEnemies)])),
             tells(Eye, ability("the_still_point", "THE STILL POINT!", 3, 400, 32, 12, Some(Extremis),
-                vec![dmg(Magic, 1.35, Ethereal, AllEnemies)])),
+                vec![dmg(Magic, 1.9, Ethereal, AllEnemies)])),
         ],
         // Unknown kinds fight with basic attacks only (still a full combatant).
         _ => vec![],
@@ -762,7 +778,7 @@ pub fn boss_faction(boss_kind: &str) -> Option<&'static str> {
         // The leviathan is neither built nor buried — it is dragon-blooded.
         "ashenleviathan" => meld_proto::factions::DRACONIC,
         // The briar court: older than the city, hostile to rot, appetite and the risen.
-        "briarlord" => meld_proto::factions::FAE,
+        "briarlord" | "briarlord_returned" => meld_proto::factions::FAE,
         _ => return None,
     })
 }
@@ -782,6 +798,7 @@ pub const ALL_BOSSES: &[&str] = &[
     "pyrewarden",
     "ashenleviathan",
     "briarlord",
+    "briarlord_returned",
     "termina",
     "nestiph",
     "slake",
@@ -887,7 +904,7 @@ pub fn creature_body(kind: &str) -> Body {
             Body::Amorphous
         }
         "sporeling" | "briarling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
-        | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "nestiph"
+        | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "briarlord_returned" | "nestiph"
         | "slake" | "allfather" | "triplet" | "taken" | "sower" | "tall_rabbit" | "hindmost" => {
             Body::Soft
         }
@@ -939,7 +956,7 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         // COLD IRON AND FIRE burn a briar court; the wood's own elements do not. Earth
         // HEALS it outright, which is the fae half of the trade: fight it on its own
         // ground with the wrong damage and you are feeding it.
-        "briarlord" => vec![(Fire, 2.0), (Ice, 1.25), (Earth, -0.25), (Poison, 0.5), (Mind, 0.5)],
+        "briarlord" | "briarlord_returned" => vec![(Fire, 2.0), (Ice, 1.25), (Earth, -0.25), (Poison, 0.5), (Mind, 0.5)],
         "termina" => vec![(Water, 1.5), (Ice, 1.25), (Lightning, -0.25), (Infernal, 0.5)],
         "nestiph" => vec![(Fire, 1.75), (Celestial, 1.5), (Poison, -0.5), (Shadow, 0.5)],
         "slake" => vec![(Celestial, 1.75), (Ice, 1.25), (Infernal, 0.0), (Mind, 0.5)],
@@ -1015,7 +1032,7 @@ pub fn creature_target_profile(
         // Pack animals converge on one mark.
         "thornback_boar" | "rustfang" | "ironmaw" | "termina" => TargetProfile::GangUp,
         // Things that read minds go for the mind that matters.
-        "choirmother" | "hollowbishop" | "sepulcher" | "briarlord" => TargetProfile::Role,
+        "choirmother" | "hollowbishop" | "sepulcher" | "briarlord" | "briarlord_returned" => TargetProfile::Role,
         // Big mindless bodies swing at whatever is in front of them.
         "dune_colossus" | "magma_golem" | "weepingcolossus" | "myconid" | "allfather" => {
             TargetProfile::Random
@@ -1081,7 +1098,7 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         "choirmother" => Mind,
         "miredrowned" => Poison,
         // A courtier's hands: thorn and claw, not a club.
-        "briarlord" | "slake" => Slash,
+        "briarlord" | "briarlord_returned" | "slake" => Slash,
         // Wyrms, lurkers, stingers, serpents, sporelings: piercing fangs/stings.
         _ => Pierce,
     }
@@ -1302,6 +1319,9 @@ mod tests {
     #[test]
     fn every_wind_up_says_its_own_kind() {
         for kind in crate::all_creature_kinds().into_iter().chain(ALL_BOSSES.iter().copied()) {
+            if meld_proto::bosses::fights_as_he_always_did(kind) {
+                continue;
+            }
             for a in creature_abilities(kind) {
                 let key = &a.ability_kind;
                 assert_eq!(a.tell.is_some(), a.telegraph_ticks > 0, "{kind}'s {key}");
@@ -1319,7 +1339,8 @@ mod tests {
     fn every_boss_has_all_four_wind_ups() {
         for kind in ALL_BOSSES {
             let met = match *kind {
-                "briarlord" => 5,
+                "briarlord" => continue,
+                "briarlord_returned" => 30,
                 "hindmost" => 30,
                 "gloamhound" => 9,
                 "rustfang" => 20,

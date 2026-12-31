@@ -42,6 +42,7 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 use bevy::ui_render::ui_material::{MaterialNode, UiMaterial, UiMaterialKey};
 
+use meld_proto::trials::LOOK_TOKEN;
 use meld_client::glass;
 
 use crate::world_render::{seen_as, Rank, WorldAssets};
@@ -569,7 +570,7 @@ pub(crate) fn cast_key(battle: &BattleData) -> u64 {
                 c.statuses
                     .iter()
                     .filter(|s| {
-                        ["class:", "boss:", "pack:", "form:"].iter().any(|t| s.starts_with(t))
+                        ["class:", "boss:", "pack:", "form:", LOOK_TOKEN].iter().any(|t| s.starts_with(t))
                     })
                     .map(String::as_str)
                     .collect(),
@@ -673,6 +674,9 @@ fn icon_image(wa: &WorldAssets, c: &CombatantView) -> (Handle<Image>, bool) {
     }
     if let Some(shape) = crate::allfather::icon(wa, c) {
         return (shape, true);
+    }
+    if let Some(look) = crate::changing::icon(wa, c) {
+        return (look, true);
     }
     if let Some((frames, ..)) = crate::boss_words::summoned_look(wa, &c.name, &c.id) {
         return (frames.idle[0].clone(), true);

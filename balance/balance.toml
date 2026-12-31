@@ -4202,6 +4202,28 @@ greedy_feast = 3.0            # times what Slake heals from being struck too oft
 
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]
+# A boss whose fight has several stages (DG-197, docs/proposals/boss-stages.md).
+[boss_stages]
+ends_at = [0.75, 0.45]        # a stage ends once the boss is down to this share of its health...
+holds_at = [0.60, 0.38]       # ...and no blow takes it below this until the next has begun
+ends_after_moves = 2          # ...or its moves have come up this many times
+shows_within = 0.12           # the next look comes through this much health before the stage ends
+breath_ticks = 30             # it does nothing while it changes
+weak_mult = 1.75              # to what its new shape fears...
+tough_mult = 0.5              # ...and what it turns aside
+power_steps = 5               # one that gets stronger as it dies: a step for each this-many-th lost...
+power_per_step = 0.08         # ...each adding this to every blow it deals
+waver_after_ticks = 70        # the finger moves after this...
+waver_window_ticks = 130      # ...and closes this long after that
+hands_window_ticks = 180
+hand_hit = 0.20               # to each hero who gets their hand wrong
+volley_first_ticks = 60       # the first thorn...
+volley_quicker = 0.88         # ...and each one thrown back brings the next sooner by this...
+volley_least_ticks = 26       # ...to this
+volley_hit = 0.18             # to a hero with no guard up
+volley_return = 0.012         # of the boss's max HP, for each thrown back
+lone_volley = 3               # thorns for a hero alone, before any roses
+
 [boss_trials]
 first_ticks = 40              # earliest a boss may open its first trial
 every_ticks = 120             # from one trial closing to the next...

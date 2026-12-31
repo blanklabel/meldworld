@@ -205,7 +205,8 @@ enum HuntFact {
 
 /// The name the bestiary keeps a body under: a boss's own, not the creature it is built on.
 fn bestiary_key(m: &meld_world::MonsterSpawn) -> String {
-    if m.boss_kind.is_empty() { m.monster_kind.clone() } else { m.boss_kind.clone() }
+    if m.boss_kind.is_empty() { return m.monster_kind.clone() }
+    meld_proto::bosses::remembered_as(&m.boss_kind).to_string()
 }
 
 /// How far down which delve, and how long into the run, in world ticks.

@@ -112,6 +112,7 @@ mod shatter; // DG-186: the map breaks like glass into a fight
 mod shine; // UX-46: Epic and Legendary gear catches the light
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
+mod changing; // a boss whose fight has stages, changing its look
 mod chat; // the chat box
 mod growing; // DG-204: a slime pulling in two, a fungus throwing spores, a wolf howling
 mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
@@ -514,6 +515,7 @@ fn main() {
         .init_resource::<battle_fx::BattleFx>()
         .init_resource::<boss_words::BossWords>()
         .init_resource::<allfather::Shape>()
+        .init_resource::<changing::Changing>()
         .init_resource::<ability_scene::Looks>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
@@ -1305,6 +1307,7 @@ fn main() {
                 boss_words::tend_bodies,
                 allfather::wear_his_shape,
                 allfather::walk_them_home,
+                (changing::wear_the_look, changing::grow_roses),
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
                 mocks::mock_ability,

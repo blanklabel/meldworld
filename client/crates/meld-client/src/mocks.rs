@@ -1595,6 +1595,23 @@ const LITTLE: &[(&str, &str)] = &[
     ("little-5", crate::allfather::SLIMELING),
 ];
 
+/// What a boss in a staged fight wears while this move is up. `+showing` has its next look
+/// coming through, and `+change` puts it on partway.
+fn staged(boss: &str, opens: meld_proto::trials::Opens, extra: &str, clock: f32) -> Vec<String> {
+    use meld_proto::trials as t;
+    let t::Opens::Stage(at) = opens else { return vec![] };
+    let looks: Vec<_> = t::stages_of(boss).map(|s| s.look).collect();
+    let before = extra == "change" && clock < 1.5;
+    let at = usize::from(at).min(looks.len()) - 1;
+    let shown = if before { at.saturating_sub(1) } else { at };
+    let mut out = vec![format!("{}{}", t::STAGE_TOKEN, shown + 1)];
+    out.extend(looks[shown].map(|l| format!("{}{l}", t::LOOK_TOKEN)));
+    if before || extra == "showing" {
+        out.push(t::SHOWING_TOKEN.to_string());
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mock_boss_words(
     time: Res<Time>,
@@ -1630,10 +1647,11 @@ pub(crate) fn mock_boss_words(
         Some((a, b)) => (a.to_string(), b.parse::<f32>().ok()),
         None => (asked.0.clone(), None),
     };
-    let (rest, form) = match rest.split_once('+') {
-        Some((a, b)) => (a.to_string(), meld_proto::abilities::Form::from_token(b)),
-        None => (rest, None),
+    let (rest, extra) = match rest.split_once('+') {
+        Some((a, b)) => (a.to_string(), b.to_string()),
+        None => (rest, String::new()),
     };
+    let form = meld_proto::abilities::Form::from_token(&extra);
     let (rest, hero) = match rest.split_once('>') {
         Some((a, b)) => (a.to_string(), b.to_string()),
         None => (rest, "h3".to_string()),
@@ -1693,6 +1711,24 @@ pub(crate) fn mock_boss_words(
         }
         words.restart();
     }
+    let clock = still.unwrap_or(asked.1 % WORDS_LOOP);
+    let staged = staged(boss, row.trial().opens, &extra, clock);
+    let hand = matches!(row.trial().watch, meld_proto::trials::Watch::Hands);
+    let pointed = match row.trial().watch {
+        meld_proto::trials::Watch::Wavers if clock > WORDS_WINDOW * 0.4 => "h1".to_string(),
+        meld_proto::trials::Watch::Volley => format!("h{}", (clock / 1.3) as usize % 4),
+        _ => hero.clone(),
+    };
+    if !staged.is_empty() {
+        let want: Vec<String> = [format!("boss:{boss}")].into_iter().chain(staged).collect();
+        if let Some(c) = battle.combatants.iter().position(|c| c.id == id && c.statuses != want) {
+            battle.combatants[c].statuses = want;
+        }
+        let rose = meld_proto::trials::ROSE_TOKEN.to_string();
+        if let Some(c) = battle.combatants.iter().position(|c| index >= 2 && c.id == "h1" && !c.statuses.contains(&rose)) {
+            battle.combatants[c].statuses.push(rose);
+        }
+    }
     let worn = form.map(|f| format!("{}{}", meld_proto::abilities::FORM_TOKEN, f.token()));
     if let Some(c) = battle.combatants.iter().position(|c| c.id == id && worn.as_ref().is_some_and(|f| !c.statuses.contains(f))) {
         battle.combatants[c].statuses = [format!("boss:{boss}")].into_iter().chain(worn).collect();
@@ -1703,7 +1739,9 @@ pub(crate) fn mock_boss_words(
             boss: boss.into(),
             row: index,
             boss_id: id.clone(),
-            marked: Some(hero.clone()),
+            marked: Some(pointed.clone()),
+            moves: 0,
+            called: hand.then(|| "h1".to_string()),
             bodies: summoned.iter().map(|(id, _)| id.to_string()).collect(),
             bare: summoned.get((progress * 5.0) as usize * 2 % summoned.len().max(1)).filter(|_| row.kind == bw::Kind::Scale).map(|(id, _)| id.to_string()),
             guarded: guarding(row.kind, at, answered).iter().map(|k| if *k == 0 { hero.clone() } else { format!("h{k}") }).collect(),

@@ -43,6 +43,8 @@ const BOSSES: &[(&str, i32)] = &[
     ("choirmother", 60),
     ("pyrewarden", 40),
     ("pyrewarden", 60),
+    ("briarlord_returned", 40),
+    ("briarlord_returned", 60),
     ("sepulcher", 60),
     ("sepulcher", 80),
     ("hollowbishop", 60),
@@ -892,4 +894,35 @@ fn table_of_verdicts() {
             }
         }
     }
+}
+
+/// Every event of the garden's fight, so a change elsewhere can be shown to have left it alone.
+#[test]
+#[ignore]
+fn the_garden_fight_move_for_move() {
+    use std::hash::{Hash, Hasher};
+    let b = Balance::load_default().unwrap();
+    let mut all = std::collections::hash_map::DefaultHasher::new();
+    for (classes, level) in [(&[Explorer][..], 1), (&[Explorer][..], 3), (&[Explorer, Resonant][..], 4), (MIXED, 9)] {
+        for seed in 0..40 {
+            let mut battle = set_up(&b, ("briarlord", 5), classes, level, None, true, seed * 7919 + 1);
+            let mut turns = 0;
+            while !battle.is_over() && battle.tick_count() < TIME_LIMIT {
+                format!("{:?}", battle.tick()).hash(&mut all);
+                let (mine, foes) = battle.wire_combatants();
+                format!("{foes:?}").hash(&mut all);
+                for me in &mine {
+                    if battle.is_over() || me.hp <= 0 || !battle.awaiting_turn(&me.combatant_id) {
+                        continue;
+                    }
+                    turns += 1;
+                    let guards = turns % 3 == 0;
+                    let kind = if guards { BattleActionKind::Defend } else { BattleActionKind::Attack };
+                    let at = (!guards).then(|| vec!["foe".to_string()]);
+                    format!("{:?}", battle.submit(&me.combatant_id, format!("a{turns}"), kind, at, None, None)).hash(&mut all);
+                }
+            }
+        }
+    }
+    println!("GARDEN {:016x}", all.finish());
 }

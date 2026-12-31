@@ -158,6 +158,12 @@ struct Skin {
     rim: vec3<f32>,
 };
 
+// Something green in another stuff; white leaves it as it grew.
+fn made_of(live: vec3<f32>, stuff: vec3<f32>) -> vec3<f32> {
+    let other = smoothstep(0.02, 0.10, distance(stuff, vec3<f32>(1.0)));
+    return mix(live, vec3<f32>(dot(live, vec3<f32>(0.3, 0.6, 0.1))) * stuff, other);
+}
+
 // `v` and `w` are the letter's own two numbers.
 fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
     var s: Skin;
@@ -169,7 +175,7 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
     let grain = fbm(p * 5.0 + in.tag.w * 7.0);
     if (kind == KIND_THORN) {
         let live = mix(vec3<f32>(0.98, 1.0, 0.80), vec3<f32>(0.58, 0.80, 0.32), smoothstep(0.40, 0.80, in.at.y + grain * 0.3));
-        s.rgb = mix(live, vec3<f32>(0.42, 0.29, 0.17) * (0.7 + grain * 0.6), v) * (1.0 + slope * 0.5);
+        s.rgb = mix(made_of(live, in.color.rgb), vec3<f32>(0.42, 0.29, 0.17) * (0.7 + grain * 0.6), v) * (1.0 + slope * 0.5);
         s.rgb = mix(s.rgb, vec3<f32>(1.0, 0.24, 0.14), w);
         s.rim = vec3<f32>(0.05, 0.07, 0.02);
     } else if (kind == KIND_SONG) {
@@ -510,7 +516,7 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         let e = half - abs(mid);
         let w = line.y * 1.2;
         let lit = 0.55 + 0.9 * smoothstep(half, -half, mid);
-        var rgb = mix(vec3<f32>(0.20, 0.30, 0.10), vec3<f32>(1.15, 0.98, 0.62), smoothstep(0.10, 0.65, in.at.x)) * lit * 1.35;
+        var rgb = made_of(mix(vec3<f32>(0.20, 0.30, 0.10), vec3<f32>(1.15, 0.98, 0.62), smoothstep(0.10, 0.65, in.at.x)), in.color.rgb) * lit * 1.35;
         rgb = mix(rgb, vec3<f32>(1.5, 0.16, 0.08), smoothstep(0.62, 1.0, in.at.x) * in.tag.z);
         rgb = mix(rgb, vec3<f32>(0.30, 0.21, 0.13) * lit, in.tag.w);
         rgb = mix(vec3<f32>(0.03, 0.04, 0.01), rgb, smoothstep(0.02, 0.075, e));
