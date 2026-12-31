@@ -79,7 +79,7 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **rustfang**, third stage | `Patched`: as `Plates`, for as many as it is wearing | Acts | yes | 18% to all |
 | **choirmother** | `Wake`: a friend's blow on the hero she took | Acts | yes | She heals 8% |
 | **choirmother**, second stage | `Duet`: the same, before the hero has sung for her too often | Acts | yes | She heals 8%, and keeps the voices |
-| **choirmother**, third stage | `Verse`: nobody singing as the breath ends | Acts | no | 6% to all, and 10% for each voice |
+| **choirmother**, third stage | `Verse`: nobody singing as the breath ends | Acts | no | 6% to all, and 8% for each voice |
 | **pyrewarden** | `RefrainStrikes`: do not strike it, and guard once | Channel | yes | 12% to all per strike, and per hero who never guarded, to 35% |
 | **sepulcher** | `Body`: break the headstone | Acts | yes | 8% to the held hero each boss turn, then 18% |
 | **hollowbishop** | `Silence`: no blow, no skill, nothing thrown | Channel | | 12% per sound to whoever made it, to 35% |
