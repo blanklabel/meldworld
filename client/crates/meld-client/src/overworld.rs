@@ -15,8 +15,10 @@ use meld_client::net::{ClientCmd, EntityKind};
 
 use crate::contraptions::Contraption;
 use crate::elites::Elite;
+use crate::gear_card::{hits, listed};
 use crate::props::Prop;
 use crate::settle::{flat_under, Settled};
+use meld_proto::DamageType;
 
 use super::*;
 
@@ -3292,7 +3294,9 @@ pub(crate) fn update_mob_nameplates(
                 &ent.sensed,
                 ent.player.as_ref().map(|p| (&p.name, p.flag, ent.battling)),
             ));
-            wanted.push(Want { id: we.0.as_str(), at: s, key, ent, marker, marker_col });
+            // The plate hangs down from here, so a boss's rows start higher and end over its head.
+            let at = s - Vec2::Y * SPOT_ROW * spot_rows(&ent.sensed);
+            wanted.push(Want { id: we.0.as_str(), at, key, ent, marker, marker_col });
         }
     }
     // Partners walk together, so their names would land on one another.
@@ -3442,7 +3446,7 @@ pub(crate) fn update_mob_nameplates(
                 // party that earned it, so there is no perk check to repeat here.
                 if ent.sensed.group > 0 {
                     c.spawn((
-                        PackCount { of: ent.sensed.group.into(), words: pack_read(&ent.sensed) },
+                        PlateRead { name: pack_title(ent.sensed.group), words: pack_read(&ent.sensed) },
                         Node {
                             padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
                             align_items: AlignItems::Center,
@@ -3457,13 +3461,31 @@ pub(crate) fn update_mob_nameplates(
                         r.spawn(glass::text(ent.sensed.group.to_string(), 18.0, glass::TEXT));
                     });
                 }
-                if let Some(line) = weak_read(&ent.sensed) {
+                for row in [weak_read(&ent.sensed), strong_read(&ent.sensed)] {
+                    if row.is_empty() {
+                        continue;
+                    }
                     c.spawn((
-                        Text::new(line),
-                        TextFont { font_size: FontSize::Px(10.0), ..default() },
-                        TextColor(Color::srgb(1.0, 0.8, 0.45)),
-                        TextLayout::no_wrap(),
-                    ));
+                        Node {
+                            padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(3.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(glass::SCRIM),
+                    ))
+                    .with_children(|r| {
+                        for spot in row {
+                            r.spawn((spot.read, Node { flex_shrink: 0.0, ..default() })).with_children(|i| {
+                                crate::icons::spawn_icon(i, wa.as_deref(), &spot.icon, 24.0);
+                                if let Some(mark) = spot.mark {
+                                    i.spawn(Node { position_type: PositionType::Absolute, ..default() })
+                                        .with_children(|m| crate::icons::spawn_icon(m, wa.as_deref(), mark, 24.0));
+                                }
+                            });
+                        }
+                    });
                 }
                 // A clash's whole tension is who is losing it, and a WOUND is the reason
                 // to hurry — so neither bar is perk-gated. The clash resolves in seconds
@@ -3549,6 +3571,8 @@ pub(crate) fn nameplates_wanted(intel: u8, threat: u8, world: &Overworld, me: &s
 const COMPANION: Color = Color::srgb(0.75, 0.88, 1.0);
 const HERO_HEAD: f32 = 2.0;
 const NAME_ROW: f32 = 22.0;
+/// How tall a row of what a boss is weak to or strong against is, with the gap over it.
+const SPOT_ROW: f32 = 27.0;
 
 /// `at`, moved up until a name `wide` across covers none of `names`.
 fn clear_of(names: &[(Vec2, f32)], mut at: Vec2, wide: f32) -> Vec2 {
@@ -3614,17 +3638,17 @@ pub(crate) fn chest_read(rarity: &str) -> String {
     }
 }
 
-/// How many are in a pack, on the plate over it. Pointing at it says who they are.
-#[derive(Component)]
-pub(crate) struct PackCount {
-    of: u32,
+/// A picture on a creature's plate. Pointing at it says this.
+#[derive(Component, Clone, Debug, PartialEq, Hash)]
+pub(crate) struct PlateRead {
+    name: String,
     words: String,
 }
 
 #[derive(Component)]
-pub(crate) struct PackSign;
+pub(crate) struct PlateSign;
 
-fn pack_title(of: u32) -> String {
+fn pack_title(of: u8) -> String {
     if of == 1 { "On its own".into() } else { format!("Pack of {of}") }
 }
 
@@ -3632,20 +3656,20 @@ fn pack_read(s: &net::Sensed) -> String {
     s.kinds.iter().map(|k| title_case(k)).collect::<Vec<_>>().join(", ")
 }
 
-pub(crate) fn read_a_pack(
+pub(crate) fn read_a_plate(
     mut commands: Commands,
     windows: Query<&Window>,
-    counts: Query<(&PackCount, &ComputedNode, &UiGlobalTransform)>,
-    signs: Query<Entity, With<PackSign>>,
+    reads: Query<(&PlateRead, &ComputedNode, &UiGlobalTransform)>,
+    signs: Query<Entity, With<PlateSign>>,
     mut shown: Local<Option<u64>>,
 ) {
     let under = windows.iter().next().and_then(|w| {
         let at = w.physical_cursor_position()?;
-        let (count, node, tf) = counts.iter().find(|(_, n, tf)| n.contains_point(**tf, at))?;
+        let (read, node, tf) = reads.iter().find(|(_, n, tf)| n.contains_point(**tf, at))?;
         let foot = (tf.translation + Vec2::Y * node.size().y * 0.5) * node.inverse_scale_factor();
-        Some((count, foot + Vec2::Y * 4.0, w.width()))
+        Some((read, foot + Vec2::Y * 4.0, w.width()))
     });
-    let key = under.as_ref().map(|(c, ..)| glass::redraw_key(&(c.of, &c.words)));
+    let key = under.as_ref().map(|(read, ..)| glass::redraw_key(read));
     if *shown == key && key.is_some() == !signs.is_empty() {
         return;
     }
@@ -3653,14 +3677,69 @@ pub(crate) fn read_a_pack(
     for e in &signs {
         commands.entity(e).despawn();
     }
-    if let Some((c, at, wide)) = under {
-        crate::status_row::put_up_a_sign(&mut commands, PackSign, at, wide, &pack_title(c.of), c.words.clone());
+    if let Some((read, at, wide)) = under {
+        crate::status_row::put_up_a_sign(&mut commands, PlateSign, at, wide, &read.name, read.words.clone());
     }
 }
 
-pub(crate) fn weak_read(s: &net::Sensed) -> Option<String> {
-    (!s.weak.is_empty())
-        .then(|| format!("Weak: {}", s.weak.iter().map(|w| title_case(w)).collect::<Vec<_>>().join(", ")))
+/// One picture in a row of what a boss is weak to or strong against.
+struct Spot {
+    icon: String,
+    /// Laid over it, for what heals the boss or does nothing to it.
+    mark: Option<&'static str>,
+    read: PlateRead,
+}
+
+impl Spot {
+    fn lead(icon: &str, name: &str, words: String) -> Self {
+        Spot { icon: icon.into(), mark: None, read: PlateRead { name: name.into(), words } }
+    }
+
+    fn of(kind: DamageType, mark: Option<&'static str>, name: &str, words: &str) -> Self {
+        let read = PlateRead { name: format!("{name} {}", hits(kind)), words: words.into() };
+        Spot { icon: crate::icons::harm(kind), mark, read }
+    }
+}
+
+fn damage_types(keys: &[String]) -> Vec<DamageType> {
+    keys.iter().filter_map(|k| DamageType::from_wire(&k.to_uppercase())).collect()
+}
+
+fn in_words(kinds: &[DamageType]) -> String {
+    listed(kinds.iter().map(|k| hits(*k)).collect())
+}
+
+fn spot_rows(s: &net::Sensed) -> f32 {
+    let strong = !(s.heals.is_empty() && s.immune.is_empty() && s.resist.is_empty());
+    f32::from(u8::from(!s.weak.is_empty()) + u8::from(strong))
+}
+
+/// What a boss is weak to, worst first: a broken guard, then a picture for each kind of damage.
+fn weak_read(s: &net::Sensed) -> Vec<Spot> {
+    let kinds = damage_types(&s.weak);
+    if kinds.is_empty() {
+        return Vec::new();
+    }
+    let lead = Spot::lead("ui_weak", "Weak spots", format!("It takes more damage from {}.", in_words(&kinds)));
+    let each = kinds.iter().map(|k| Spot::of(*k, None, "Weak to", "It takes more damage from this."));
+    std::iter::once(lead).chain(each).collect()
+}
+
+/// What a boss is strong against, strongest first: a whole guard, then what heals it, what does
+/// nothing to it and what hurts it less.
+fn strong_read(s: &net::Sensed) -> Vec<Spot> {
+    let (heals, immune, resist) = (damage_types(&s.heals), damage_types(&s.immune), damage_types(&s.resist));
+    let lines = [("It is healed by", &heals), ("It is immune to", &immune), ("It takes less damage from", &resist)];
+    let words: Vec<String> =
+        lines.iter().filter(|(_, k)| !k.is_empty()).map(|(says, k)| format!("{says} {}.", in_words(k))).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let healed = heals.iter().map(|k| Spot::of(*k, Some("mark_heals"), "Healed by", "This gives it health back."));
+    let unhurt = immune.iter().map(|k| Spot::of(*k, Some("mark_nothing"), "Immune to", "This does nothing to it."));
+    let less = resist.iter().map(|k| Spot::of(*k, None, "Strong against", "It takes less damage from this."));
+    let lead = Spot::lead("ui_strong", "Strong against", words.join(" "));
+    std::iter::once(lead).chain(healed).chain(unhurt).chain(less).collect()
 }
 
 pub(crate) fn update_minimap_distance(
@@ -4287,13 +4366,37 @@ pub(crate) mod tests {
 
         let mut s = net::Sensed::default();
         assert_eq!(pack_read(&s), "");
-        assert_eq!(weak_read(&s), None);
+        assert!(weak_read(&s).is_empty());
         s.group = 3;
         s.kinds = vec!["bog_stinger".into(), "thornback_boar".into()];
         s.weak = vec!["fire".into(), "blunt".into()];
-        assert_eq!((pack_title(s.group.into()).as_str(), pack_read(&s).as_str()), ("Pack of 3", "Bog Stinger, Thornback Boar"));
+        assert_eq!((pack_title(s.group).as_str(), pack_read(&s).as_str()), ("Pack of 3", "Bog Stinger, Thornback Boar"));
         assert_eq!(pack_title(1), "On its own");
-        assert_eq!(weak_read(&s).as_deref(), Some("Weak: Fire, Blunt"));
+        assert!(strong_read(&s).is_empty() && spot_rows(&s) == 1.0);
+        (s.resist, s.immune, s.heals) = (vec!["slash".into()], vec!["mind".into()], vec!["ice".into()]);
+        assert_eq!(spot_rows(&s), 2.0);
+        let says = |row: Vec<Spot>| -> Vec<(String, Option<&str>, String)> {
+            row.into_iter().map(|s| (s.icon, s.mark, s.read.name)).collect()
+        };
+        let spot = |icon: &str, mark, name: &str| (icon.to_string(), mark, name.to_string());
+        assert_eq!(weak_read(&s)[0].read.words, "It takes more damage from fire and blunt blows.");
+        assert_eq!(
+            says(weak_read(&s)),
+            [spot("ui_weak", None, "Weak spots"), spot("harm_fire", None, "Weak to fire"), spot("harm_blunt", None, "Weak to blunt blows")]
+        );
+        assert_eq!(
+            strong_read(&s)[0].read.words,
+            "It is healed by ice. It is immune to blows to the mind. It takes less damage from cuts."
+        );
+        assert_eq!(
+            says(strong_read(&s)),
+            [
+                spot("ui_strong", None, "Strong against"),
+                spot("harm_ice", Some("mark_heals"), "Healed by ice"),
+                spot("harm_mind", Some("mark_nothing"), "Immune to blows to the mind"),
+                spot("harm_slash", None, "Strong against cuts"),
+            ]
+        );
     }
 
     #[test]

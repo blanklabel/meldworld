@@ -1432,8 +1432,9 @@ pub mod run {
         pub explorer_map_radius: f32,
         /// Hunter prey-sense tier: 0 none · 1 mob level · 2 +HP bar · 3 +battle ATB
         /// reveal. Knowing what you are hunting is the Hunters' guild's whole job. On a delve
-        /// floor any tier also reads a pack's size and kinds and a boss's weaknesses, which
-        /// ride the creature's tag (`group:`/`kinds:`/`weak:`, `CL-4`).
+        /// floor any tier also reads a pack's size and kinds and what a boss is weak to and strong
+        /// against, which ride the creature's tag (`group:`/`kinds:`, and
+        /// `weak:`/`resist:`/`immune:`/`heals:`, `CL-4`).
         #[serde(default)]
         pub hunter_intel: u8,
         /// World-units within which a Shifter reveals DUNGEON entrances (0 = none).

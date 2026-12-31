@@ -137,7 +137,7 @@ pub(crate) fn hits(kind: DamageType) -> &'static str {
     }
 }
 
-fn listed(words: Vec<&str>) -> String {
+pub(crate) fn listed(words: Vec<&str>) -> String {
     match words.as_slice() {
         [] => String::new(),
         [one] => one.to_string(),
