@@ -93,8 +93,8 @@ def region(r, g, b, below_the_belt):
     return "cloth", (v - 0.13) / 0.8
 
 
-def noise(x, y, salt=0):
-    n = (x * 374761393 + y * 668265263 + salt * 982451653) & 0xFFFFFFFF
+def noise(x, y, layer=0):
+    n = (x * 374761393 + y * 668265263 + layer * 982451653) & 0xFFFFFFFF
     n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
     return ((n ^ (n >> 16)) & 0xFFFF) / 65535
 
