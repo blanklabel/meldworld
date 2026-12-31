@@ -4,6 +4,7 @@
 
 use bevy::prelude::*;
 use meld_proto::delves::BELOW_FROM;
+use meld_proto::looks::{turned, TURNS};
 
 use crate::delve_looks::resolve;
 use crate::world_render::DungeonSceneRes;
@@ -23,6 +24,14 @@ const fn mood(dark: [f32; 3], light: [f32; 3], color: f32) -> Mood {
 }
 
 impl Mood {
+    fn toward(self, other: Mood, by: f32) -> Mood {
+        Mood {
+            dark: self.dark.lerp(other.dark, by),
+            light: self.light.lerp(other.light, by),
+            color: self.color + (other.color - self.color) * by,
+        }
+    }
+
     /// With `gone` of its color lost, 0 to 1. The tint goes too, or gray would come out blue.
     fn drained(self, gone: f32) -> Mood {
         Mood {
@@ -57,8 +66,25 @@ fn of_look(look: &str) -> Option<Mood> {
         "panopticon" => mood([0.94, 0.98, 1.35], [1.09, 0.99, 0.80], 0.58),
         "still_point" => mood([0.78, 0.97, 1.91], [1.00, 1.00, 1.06], 0.89),
         "gathering" => mood([0.81, 1.00, 1.59], [1.01, 1.00, 0.96], 1.25),
+        "rabbit_run" => mood([0.86, 1.02, 1.24], [1.14, 1.01, 0.78], 1.16),
+        "long_burrow" => mood([1.30, 0.86, 1.40], [1.04, 1.00, 0.86], 0.72),
+        "inside_it" => mood([1.25, 0.80, 1.90], [1.12, 0.94, 1.04], 0.96),
         _ => return None,
     })
+}
+
+/// The Rabbit Run's: between two of the places it turns into, it is already part of the next.
+fn of_turn(escapes: u32) -> Option<Mood> {
+    let (now, next) = (of_look(turned(escapes))?, of_look(turned(escapes + 1))?);
+    Some(if turned(escapes) == turned(escapes.saturating_sub(1)) && escapes > 0 { now.toward(next, 0.5) } else { now })
+}
+
+/// The Rabbit Run is let turn only while nobody is looking at a fight in it.
+pub(crate) fn turn_the_warren(screen: Res<State<Screen>>, mut scene: ResMut<DungeonSceneRes>) {
+    let escapes = scene.goal.as_ref().and_then(|g| g.chase).unwrap_or(0);
+    if scene.turned != escapes && *screen.get() == Screen::Overworld {
+        scene.turned = escapes;
+    }
 }
 
 fn of_boss(boss: &str) -> Option<Mood> {
@@ -67,6 +93,7 @@ fn of_boss(boss: &str) -> Option<Mood> {
         "nestiph" => mood([0.40, 1.25, 0.40], [1.08, 1.01, 0.68], 0.89),
         "slake" => mood([1.13, 0.84, 1.90], [1.06, 1.01, 0.80], 0.92),
         "ometus" => mood([0.70, 0.98, 2.00], [1.00, 1.00, 1.06], 1.00),
+        "hindmost" => mood([1.02, 0.80, 1.70], [1.08, 0.94, 0.98], 0.80),
         _ => return None,
     })
 }
@@ -141,7 +168,8 @@ pub(crate) fn feel_the_place(
         let foe = battle.combatants.iter().filter(|c| fighting && !c.is_player).find_map(named);
         let shop = scene.goal.as_ref().is_some_and(|g| g.shop);
         let whose = foe.or_else(|| keeper(look, scene.place.0)).filter(|_| !shop);
-        mood = whose.and_then(of_boss).or_else(|| of_look(look)).unwrap_or(NONE);
+        let turning = || (scene.look == TURNS[0]).then(|| of_turn(scene.turned)).flatten();
+        mood = whose.and_then(of_boss).or_else(turning).or_else(|| of_look(look)).unwrap_or(NONE);
         if whose == Some("ometus") {
             let beaten = scene.goal.as_ref().is_some_and(|g| g.boss_beaten == Some(true));
             drain.step(scene.floor, time.delta_secs().min(0.1), foe.is_some(), beaten);
@@ -166,7 +194,8 @@ mod tests {
     fn all() -> Vec<(&'static str, Mood)> {
         let looks = LOOKS.iter().map(|l| (l.key, of_look(l.key).unwrap_or_else(|| panic!("{} has no mood", l.key))));
         let bosses = MAJOR.iter().map(|b| (*b, of_boss(b).unwrap_or_else(|| panic!("{b} has no mood"))));
-        looks.chain(bosses).collect()
+        let turns = [("a turned warren", 1), ("a turned burrow", 3)].map(|(name, n)| (name, of_turn(n).unwrap()));
+        looks.chain(bosses).chain(turns).collect()
     }
 
     #[test]

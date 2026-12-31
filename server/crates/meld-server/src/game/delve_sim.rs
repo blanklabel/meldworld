@@ -406,6 +406,7 @@ enum Aim {
     /// A set of points lying the wrong way.
     Points,
     Winder,
+    Rabbit,
     /// A dish, or the guest it is for.
     Errand,
     /// Ground no train or plate reaches, to wait on.
@@ -601,6 +602,7 @@ impl<'a> Sim<'a> {
         self.w.step_cradle(t);
         self.report.traps_sprung += u32::from(!before && had(self));
         let rolled = self.w.step_banquet(t);
+        self.w.step_rabbits(t, self.tick_ms as f64 / 1000.0);
         self.report.traps_sprung += run_over.iter().chain(&rolled).filter(|o| o.msg_type == wr::TrapSprung::TYPE).count() as u32;
         if self.w.battles.is_empty() {
             self.w.reveal_delves();
@@ -1118,6 +1120,10 @@ impl<'a> Sim<'a> {
                 let standing = all.filter(|p| seen(p.x, p.y) && c.bed(&p.id) == Some(Bed::Standing));
                 out.push((Aim::Bed, standing.map(|p| (p.x, p.y)).collect()));
             }
+        }
+        if let Some(r) = d.rabbit().filter(|r| r.floor == floor && !self.leaving && !d.is_active(&r.id)) {
+            let at = r.pos();
+            out.insert(0, (Aim::Rabbit, vec![(at.x as usize, at.y as usize)]));
         }
         if let Some(q) = d.banquet().filter(|q| q.floor == floor && self.player.manners && !fight && !self.leaving) {
             out.push((Aim::Errand, q.errands(PID).into_iter().filter(|c| seen(c.0, c.1)).collect()));
@@ -2470,4 +2476,25 @@ fn deeper_is_harder_ungeared_and_gear_answers_it() {
     let dressed = packs_beaten("d9", 78, Gear::Tier(6));
     assert!(shallow + 0.05 > deep, "ungeared, the ninth floor ({deep:.2}) is no harder than the third ({shallow:.2})");
     assert!(dressed > deep, "on the ninth floor gear ({dressed:.2}) is worth nothing over none ({deep:.2})");
+}
+
+/// DG-200: a party of the floor's own level runs the rabbit down four times and lives to meet what
+/// it was, and that is a fight it can lose.
+#[test]
+fn a_party_runs_the_rabbit_down_and_meets_what_it_was() {
+    let reports = played(&Cell {
+        name: "warren".into(),
+        delve: "rabbit_run".into(),
+        party: ["explorer", "hunter", "resonant", "phoenix_guard"].map(String::from).to_vec(),
+        drop: Some("d1".into()),
+        level: Some(26),
+        runs: 6,
+        fights: Some(5),
+        ..Cell::default()
+    });
+    for r in &reports {
+        println!("{} after {} fights, {:?}, traps {}, {:?}, {:?}", r.end, r.fights.len(), r.cause, r.traps_sprung, r.fights, r.bosses);
+    }
+    let met = reports.iter().filter(|r| r.bosses.iter().any(|b| b.boss == "hindmost")).count();
+    assert!(met >= 4, "{met} of {} met it", reports.len());
 }

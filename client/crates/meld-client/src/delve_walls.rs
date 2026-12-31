@@ -45,6 +45,9 @@ fn authored(name: &str) -> Option<ThemeLook> {
         "velvet_hall" => ([0.10, 0.02, 0.04], [0.60, 0.42, 0.42], 185.0, [1.0, 0.80, 0.72], 3600.0, [0.62, 0.26, 0.28], [1.0, 0.72, 0.46]),
         "still_point" => ([0.012, 0.016, 0.045], [0.42, 0.50, 0.78], 300.0, [0.68, 0.80, 1.0], 3600.0, [0.22, 0.24, 0.38], [0.74, 0.83, 1.0]),
         "gathering" => ([0.050, 0.040, 0.085], [0.58, 0.56, 0.68], 235.0, [0.86, 0.88, 0.96], 4000.0, [0.46, 0.40, 0.52], [0.78, 0.98, 0.90]),
+        "rabbit_run" => ([0.075, 0.050, 0.032], [0.62, 0.52, 0.40], 215.0, [1.0, 0.92, 0.72], 4300.0, [0.62, 0.46, 0.34], [1.0, 0.76, 0.38]),
+        "long_burrow" => ([0.060, 0.030, 0.055], [0.50, 0.42, 0.56], 175.0, [0.86, 0.78, 0.92], 3300.0, [0.44, 0.36, 0.44], [1.0, 0.34, 0.26]),
+        "inside_it" => ([0.030, 0.006, 0.040], [0.56, 0.36, 0.50], 190.0, [0.96, 0.62, 0.84], 3100.0, [0.66, 0.56, 0.60], [1.0, 0.84, 0.44]),
         "panopticon" => ([0.10, 0.10, 0.09], [0.58, 0.58, 0.54], 200.0, [1.0, 0.97, 0.84], 4400.0, [0.88, 0.87, 0.82], [1.0, 0.94, 0.70]),
         _ => return None,
     };
@@ -461,6 +464,13 @@ pub(crate) fn torch_side(cell: IVec2, open: impl Fn(IVec2) -> bool) -> Option<IV
         .map(|(n, _)| n)
 }
 
+/// How tall a wall that is alive stands at `t`. It goes along the floor from one end to the other,
+/// in steps too small to see, so that few walls move in any one frame.
+fn breath(t: f32, cell: IVec2) -> f32 {
+    let deep = (t * 1.1 - cell.x as f32 * 0.22).sin();
+    1.0 + (deep * 14.0).round() / 14.0 * 0.05
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn raise_walls(
     mut commands: Commands,
@@ -531,6 +541,7 @@ pub(crate) fn raise_walls(
         }
     }
     let ease = 1.0 - (-time.delta_secs() * RISE_RATE).exp();
+    let breathes = kit.built == Some("inside_it");
     for (e, mut wall, mut tf) in &mut walls {
         let seen = fog.sight(wall.cell.x.max(0) as u32, wall.cell.y.max(0) as u32) == 2;
         if wall.height != wall.want {
@@ -547,7 +558,8 @@ pub(crate) fn raise_walls(
             wall.given = given;
             tf.rotation = lean(wall.cell, given);
         }
-        let scale = if low { 1.0 } else { wall.height / TALL } * (1.0 - 0.62 * given);
+        let breath = if breathes { breath(now, wall.cell) } else { 1.0 };
+        let scale = if low { 1.0 } else { wall.height / TALL } * (1.0 - 0.62 * given) * breath;
         if tf.scale.y != scale {
             tf.scale.y = scale;
         }

@@ -24,7 +24,18 @@ pub const LOOKS: &[LookDef] = &[
     LookDef { key: "panopticon", name: "Panopticon", biomes: &["seraphic_oubliette"] },
     LookDef { key: "still_point", name: "The Still Point", biomes: &[] },
     LookDef { key: "gathering", name: "The Gathering", biomes: &[] },
+    LookDef { key: "rabbit_run", name: "The Rabbit Run", biomes: &[] },
+    LookDef { key: "long_burrow", name: "The Long Burrow", biomes: &[] },
+    LookDef { key: "inside_it", name: "The Inside of It", biomes: &[] },
 ];
+
+/// What the Rabbit Run is built as once its rabbit has got away so many times (DG-200). It is one
+/// floor, and by the end it is not a warren.
+pub const TURNS: [&str; 5] = ["rabbit_run", "rabbit_run", "long_burrow", "long_burrow", "inside_it"];
+
+pub fn turned(escapes: u32) -> &'static str {
+    TURNS[(escapes as usize).min(TURNS.len() - 1)]
+}
 
 pub fn look(key: &str) -> Option<&'static LookDef> {
     LOOKS.iter().find(|l| l.key == key)
@@ -68,6 +79,15 @@ mod tests {
             assert!(l.biomes.iter().all(|b| crate::regions::BIOMES.contains(b)), "{}", l.key);
             assert!(LOOKS[..i].iter().all(|o| o.key != l.key), "{}", l.key);
         }
+    }
+
+    #[test]
+    fn every_turn_of_the_warren_is_a_look_and_none_goes_back() {
+        assert!(TURNS.iter().all(|t| look(t).is_some()));
+        let mut met = TURNS.to_vec();
+        met.dedup();
+        assert_eq!(met, ["rabbit_run", "long_burrow", "inside_it"]);
+        assert_eq!(turned(99), "inside_it");
     }
 
     #[test]
