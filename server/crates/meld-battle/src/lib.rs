@@ -415,6 +415,8 @@ pub struct Fighter {
     pub waits: Option<Waits>,
     pub holds: Option<Holds>,
     pub dines: Option<Dines>,
+    /// A rabbit's (DG-200): under this share of its HP it leaves, and nothing kills it first.
+    pub bolts_at: Option<f64>,
     /// The [`DamageType`] this fighter's basic attack carries. Creature kinds
     /// and hero classes each have a typed basic swing; defaults untyped.
     pub basic_attack_type: DamageType,
@@ -614,6 +616,7 @@ impl Fighter {
             waits: None,
             holds: None,
             dines: None,
+            bolts_at: None,
             basic_attack_type: DamageType::None,
             target_profile: TargetProfile::Weakest,
             form: None,
@@ -2519,6 +2522,13 @@ impl Battle {
         if self.seen_actions.contains(&action_id) {
             return Err(Reject::DuplicateAction);
         }
+        // DREAD: you cannot bring yourself to go at the thing that frightened you — but you
+        // are not removed from the fight. Defend, drink, mend yourself or an ally, even swing
+        // at one: all still yours. Only what is aimed at an ENEMY is refused.
+        let dreads = self.has(i, "dread");
+        if dreads && self.goes_at_an_enemy(action, skill_kind.as_deref(), target_ids.as_deref()) {
+            return Err(Reject::InvalidState("Too afraid to face it."));
+        }
         // CONFUSED: the order you gave is not the order that happens. BOTH halves are rolled
         // — what you do and who you do it to — because a confusion that only mis-aims is a
         // targeting penalty, not a confusion. Applied here, at the one gate every player
@@ -2527,40 +2537,15 @@ impl Battle {
         // The player still gets to CHOOSE; the condition is that the choice does not hold.
         let scrambled = self.has(i, "confused");
         let (action, skill_kind, target_ids) = if scrambled {
-            self.scramble(i, action, skill_kind)
+            match self.scramble(i, action, skill_kind) {
+                (a, k, t) if dreads && self.goes_at_an_enemy(a, k.as_deref(), t.as_deref()) => {
+                    (BattleActionKind::Defend, None, None)
+                }
+                order => order,
+            }
         } else {
             (action, skill_kind, target_ids)
         };
-        // DREAD: you cannot bring yourself to go at the thing that frightened you — but you
-        // are not removed from the fight. Defend, drink, mend yourself or an ally, even swing
-        // at one: all still yours. Only what is aimed at an ENEMY is refused.
-        if self.has(i, "dread") {
-            // A swing at a fallen ally moves to an enemy, so only a standing one counts.
-            let at_ally = target_ids
-                .as_ref()
-                .and_then(|t| self.idx(t.first()?))
-                .is_some_and(|t| {
-                    self.fighters[t].kind == CombatantKind::Player && self.fighters[t].alive
-                });
-            let at_enemy = match action {
-                BattleActionKind::Attack => !at_ally,
-                BattleActionKind::Skill => skill_kind
-                    .as_deref()
-                    .map(|k| {
-                        let bare = k.rsplit(':').next().unwrap_or(k);
-                        matches!(
-                            meld_proto::skills::target_of(bare),
-                            meld_proto::skills::Target::Enemy
-                                | meld_proto::skills::Target::AllEnemies
-                        )
-                    })
-                    .unwrap_or(true),
-                _ => false,
-            };
-            if at_enemy {
-                return Err(Reject::InvalidState("Too afraid to face it."));
-            }
-        }
         if !self.fighters[i].awaiting || self.fighters[i].gauge < 1.0 {
             return Err(Reject::InvalidState("Actor gauge is not full."));
         }
@@ -5540,6 +5525,9 @@ impl Battle {
     }
 
     fn resolve_monster_turn(&mut self, actor_i: usize) -> Option<Resolution> {
+        if let Some(gone) = self.had_enough(actor_i) {
+            return Some(gone);
+        }
         // Skittish creatures flee a losing battle instead of attacking.
         if self.fighters[actor_i].flees && self.fighters[actor_i].fade.is_none() {
             let f = &self.fighters[actor_i];
@@ -6701,6 +6689,20 @@ impl Battle {
         }
     }
 
+    fn goes_at_an_enemy(&self, action: BattleActionKind, skill: Option<&str>, targets: Option<&[String]>) -> bool {
+        use meld_proto::skills::{target_of, Target};
+        match action {
+            // A swing at a fallen ally moves to an enemy, so only a standing one counts.
+            BattleActionKind::Attack => !targets
+                .and_then(|t| self.idx(t.first()?))
+                .is_some_and(|t| self.fighters[t].kind == CombatantKind::Player && self.fighters[t].alive),
+            BattleActionKind::Skill => skill.is_none_or(|k| {
+                matches!(target_of(k.rsplit(':').next().unwrap_or(k)), Target::Enemy | Target::AllEnemies)
+            }),
+            _ => false,
+        }
+    }
+
     /// Replace a confused fighter's order with a random one: a random action from what it can
     /// actually do, at a random living combatant — friend or foe, itself included.
     ///
@@ -7330,6 +7332,10 @@ impl Battle {
     /// What a hero's blows do to a waiter's plate and a guest's appetite.
     fn wait_on(&mut self, hero: usize, blows: &[usize], events: &mut Vec<Event>) {
         for &t in blows {
+            if let Some(res) = self.had_enough(t) {
+                events.push(Event::Resolved(self.stamped(res)));
+                continue;
+            }
             let f = &self.fighters[t];
             if !f.alive || f.fade.is_some() || !self.any_player_alive() {
                 continue;
@@ -7355,6 +7361,18 @@ impl Battle {
         if !self.any_player_alive() && !self.ended {
             self.lose(events);
         }
+    }
+
+    /// What bolts, once it is hurt enough to.
+    fn had_enough(&mut self, i: usize) -> Option<Resolution> {
+        let f = &mut self.fighters[i];
+        let at = f.bolts_at.filter(|_| f.alive)?;
+        if f.fade.is_none() && f64::from(f.hp) >= at * f64::from(f.max_hp) {
+            return None;
+        }
+        f.fade = None;
+        f.hp = f.hp.max(1);
+        Some(self.bolt(i))
     }
 
     /// He sets the plate down, everybody eats, and he is done.
@@ -7693,7 +7711,7 @@ impl Battle {
         if !f.alive {
             return Vec::new();
         }
-        if f.unbeatable {
+        if f.unbeatable || f.bolts_at.is_some() {
             f.hp = 1;
             f.fade = None;
             return Vec::new();
@@ -13172,6 +13190,29 @@ mod tests {
     }
 
     #[test]
+    fn a_rabbit_leaves_hurt_and_no_blow_kills_it() {
+        let rabbit = || dinner(monster("foe", 1000, 1), |f| f.bolts_at = Some(0.5));
+        for (hp, stays) in [(800, true), (505, false), (3, false)] {
+            let (mut battle, r) = rabbit();
+            battle.fighters[r].hp = hp;
+            swing(&mut battle, "a", "foe", "1");
+            assert_eq!(battle.fighters[r].alive, stays, "from {hp}");
+            assert!(battle.fighters[r].hp > 0 && battle.fighters[r].fade.is_none(), "from {hp}");
+        }
+        let (mut battle, r) = rabbit();
+        battle.start_fading(r, 0);
+        battle.take_monster_turn(r, &mut Vec::new());
+        assert!(!battle.fighters[r].alive && battle.fighters[r].hp > 0, "venom only sends it off");
+
+        let mut alone = monster("foe", 1000, 1);
+        (alone.bolts_at, alone.hp) = (Some(0.5), 400);
+        let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![player("a", 1)], vec![alone], &balance(), 7);
+        battle.skip_opening();
+        let told = swing(&mut battle, "a", "foe", "1");
+        assert!(battle.ended && told.iter().any(|e| matches!(e, Event::Ended { outcome: BattleOutcome::Victory })), "{told:?}");
+    }
+
+    #[test]
     fn a_guest_hurt_early_leaves() {
         let (mut battle, g) = guest();
         battle.fighters[g].hp = 800;
@@ -14300,6 +14341,23 @@ mod tests {
             None,
         );
         assert!(guard.is_ok(), "dread should not stop you defending: {guard:?}");
+    }
+
+    #[test]
+    fn a_frightened_and_confused_hero_is_never_refused_a_defend() {
+        let b = balance();
+        for seed in 0..40 {
+            let mut battle =
+                Battle::new("b".into(), EncounterClass::Standard, vec![player("a", 20)], vec![monster("m", 500, 1)], &b, seed);
+            let i = battle.idx("a").unwrap();
+            (battle.fighters[i].gauge, battle.fighters[i].awaiting) = (1.0, true);
+            for n in ["dread", "confused"] {
+                battle.fighters[i].timed_statuses.push((n.into(), u64::MAX));
+            }
+            let guard = battle.submit("a", "x".into(), BattleActionKind::Defend, None, None, None);
+            assert!(guard.is_ok(), "seed {seed}: {guard:?}");
+            assert_eq!(battle.fighters[battle.idx("m").unwrap()].hp, 500, "seed {seed}: it went at what it fears");
+        }
     }
 
     /// Striking a friend is still allowed, and a blow brings that friend round.

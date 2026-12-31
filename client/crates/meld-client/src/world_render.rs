@@ -576,7 +576,7 @@ pub(crate) fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         // launch. Their idle is drawn SOUTH-ONLY (they are met head-on, in an arena,
         // and never seen from behind), hence the `false`. The four who fight are posed into the
         // other two by `client/scripts/make_boss_attacks.py`.
-        "termina" | "nestiph" | "slake" | "ometus" => &[("idle", 8, false), ("attack", 8, false), ("cast", 8, false)],
+        "termina" | "nestiph" | "slake" | "ometus" | "hindmost" => &[("idle", 8, false), ("attack", 8, false), ("cast", 8, false)],
         "velvetmaw" | "cogwright" | "vatmother" | "allfather" => &[("idle", 8, false)],
         "allfather_giant" | "allfather_beast" | "allfather_heads" => {
             &[("idle", 8, false), ("attack", 8, false), ("change", 8, false)]
@@ -752,6 +752,8 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("myconid_mage", 8),
     ("myconid_minion", 8),
     ("myconid_warrior", 6),
+    ("not_a_rabbit", 8),
+    ("odd_rabbit", 8),
     ("rail_hound", 8),
     ("rail_hound_brass", 8),
     ("rail_hound_pack_leader", 8),
@@ -780,6 +782,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("sporeling_pack_leader", 8),
     ("sporeling_sprout", 8),
     ("taken", 8),
+    ("tall_rabbit", 8),
     ("thorn_paramour", 8),
     ("thorn_paramour_pack_leader", 8),
     ("thorn_paramour_rosebound", 8),
@@ -803,6 +806,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("verdant_ooze_healer", 8),
     ("verdant_ooze_pack_leader", 8),
     ("waiter", 8),
+    ("white_rabbit", 8),
     ("winder", 8),
 ];
 
@@ -3689,6 +3693,9 @@ pub(crate) struct DungeonSceneRes {
     pub(crate) theme: String,
     /// What kind of place a delve's floor is built as (DG-76). Empty if the server did not say.
     pub(crate) look: String,
+    /// How far the Rabbit Run has turned: its rabbit's escapes, taken up once the party is out of
+    /// the fight (`mood::turn_the_warren`).
+    pub(crate) turned: u32,
     pub(crate) floor: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -3714,6 +3721,9 @@ pub(crate) struct DungeonSceneRes {
 impl DungeonSceneRes {
     /// What to draw it as: a look, or the biome that stands for its first.
     pub(crate) fn built_as(&self) -> &str {
+        if self.look == meld_proto::looks::TURNS[0] {
+            return meld_proto::looks::turned(self.turned);
+        }
         if self.look.is_empty() { &self.theme } else { &self.look }
     }
 

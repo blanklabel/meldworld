@@ -186,6 +186,7 @@ fn style(kind: &ObjectKind, dir: Option<StairDir>) -> (&'static str, &'static st
         ObjectKind::Dish => ("f", "#e08a1e"),
         ObjectKind::Seat => ("h", "#8a5a2b"),
         ObjectKind::Seating => ("H", "#8a5a2b"),
+        ObjectKind::Burrow => ("O", "#6b4423"),
         ObjectKind::Stair => match dir {
             Some(StairDir::Up) => ("▲", "#2d6cdf"),
             _ => ("▼", "#2d6cdf"),
@@ -215,7 +216,7 @@ fn collect_markers(def: &DungeonDef) -> HashMap<(usize, usize, usize), Marker> {
 /// The legend's rows. Module-scope so `every_marker_kind_is_in_the_legend` can hold it
 /// against [`style`] — a hand-written list beside a `match` is a list the next variant
 /// gets left off, and a marker with no legend row is a symbol the reader cannot decode.
-const ITEMS: [(&str, &str, &str); 54] = [
+const ITEMS: [(&str, &str, &str); 55] = [
     ("IN", "#3aa35a", "entrance"),
     ("OUT", "#c0392b", "exit"),
     ("▼", "#2d6cdf", "stairs down"),
@@ -270,6 +271,7 @@ const ITEMS: [(&str, &str, &str); 54] = [
     ("f", "#e08a1e", "dish"),
     ("h", "#8a5a2b", "seat"),
     ("H", "#8a5a2b", "seating plan"),
+    ("O", "#6b4423", "rabbit hole"),
 ];
 
 fn draw_legend(out: &mut String, x: usize, y: usize, w: usize) -> usize {
@@ -361,6 +363,7 @@ mod tests {
             (Dish, None),
             (Seat, None),
             (Seating, None),
+            (Burrow, None),
         ];
         // ⚠️ EXHAUSTIVENESS WITNESS. `every` above is itself a hand-written list — the
         // exact shape this test exists to police — so the compiler is made to police it:
@@ -373,7 +376,7 @@ mod tests {
                 | Twin { .. } | Seal { .. } | Stone | Bell | Span
                 | Points | Buffer | Lamp | Live | Signal | SignalBox | Den
                 | Cap | Softbed | Bed | Heart | Dark | Glow
-                | Runner | Censer | Table | Platter | Dish | Seat | Seating => {}
+                | Runner | Censer | Table | Platter | Dish | Seat | Seating | Burrow => {}
             }
         }
         for want in [
@@ -382,7 +385,7 @@ mod tests {
             "Twin", "Seal", "Stone", "Bell", "Span",
             "Points", "Buffer", "Lamp", "Live", "Signal", "SignalBox", "Den",
             "Cap", "Softbed", "Bed", "Heart", "Dark", "Glow",
-            "Runner", "Censer", "Table", "Platter", "Dish", "Seat", "Seating",
+            "Runner", "Censer", "Table", "Platter", "Dish", "Seat", "Seating", "Burrow",
         ] {
             assert!(
                 every.iter().any(|(k, _)| format!("{k:?}").starts_with(want)),

@@ -2360,6 +2360,11 @@ impl BattleData {
         foes.flat_map(|c| &c.statuses).find_map(|s| s.strip_prefix("boss:"))
     }
 
+    /// Whether this was the rabbit, which is never killed (DG-200).
+    fn it_got_away(&self) -> bool {
+        self.combatants.iter().any(|c| !c.is_player && c.name.ends_with(" rabbit"))
+    }
+
     fn ours(&self, id: &String) -> bool {
         self.your_ids.contains(id) || self.watched_ids.contains(id)
     }

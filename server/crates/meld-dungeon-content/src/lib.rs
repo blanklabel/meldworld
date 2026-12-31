@@ -53,9 +53,10 @@ pub fn delves() -> impl Iterator<Item = &'static DungeonDef> {
     registry().iter().filter(|d| d.delve)
 }
 
-/// The delve a new party belongs in (DG-21): the one whose deepest floor tops out lowest.
+/// The delve a new party belongs in (DG-21): of those a player can choose, the one whose deepest
+/// floor tops out lowest.
 pub fn gentlest_delve() -> Option<&'static DungeonDef> {
-    delves().min_by_key(|d| d.grids.iter().filter_map(|g| g.levels).map(|[_, hi]| hi).max())
+    delves().filter(|d| meld_proto::delves::by_key(&d.name).is_some()).min_by_key(|d| d.grids.iter().filter_map(|g| g.levels).map(|[_, hi]| hi).max())
 }
 
 /// Look a dungeon up by its unique `name`.
@@ -548,7 +549,7 @@ mod first_delve_tests {
     #[test]
     fn the_named_delves_are_the_shipped_delves() {
         let mut content: Vec<&str> = delves().map(|d| d.name.as_str()).collect();
-        let mut named: Vec<&str> = delves::DELVES.iter().chain([&delves::BELOW, &delves::BESIDE]).map(|d| d.key).collect();
+        let mut named: Vec<&str> = delves::DELVES.iter().chain([&delves::BELOW, &delves::BESIDE, &delves::DETOUR]).map(|d| d.key).collect();
         content.sort_unstable();
         named.sort_unstable();
         assert_eq!(content, named);
@@ -755,6 +756,28 @@ mod drawn_delve_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_detour_takes_one_plain_floor_s_place_and_changes_no_other() {
+        let base = underfold();
+        let aside = by_name(base.aside.as_deref().unwrap()).unwrap();
+        let guest = by_name(base.detour.as_deref().expect("some runs have one")).expect("shipped");
+        let mut depths = std::collections::BTreeSet::new();
+        for seed in 0..200 {
+            let was = join_aside(joined(seed), aside, seed);
+            let d = detour(was.clone(), guest, seed);
+            assert_eq!(validate(&d), Vec::new(), "seed {seed}");
+            let changed: Vec<usize> = (0..d.grids.len()).filter(|&f| d.grids[f] != was.grids[f]).collect();
+            let [at] = changed[..] else { panic!("seed {seed} changed floors {changed:?}") };
+            assert_eq!((d.grids.len(), d.beyond, d.bottom(), d.hidden_floor()), (was.grids.len(), was.beyond, was.bottom(), was.hidden_floor()));
+            assert_eq!((boss_on(&was, at), boss_on(&d, at)), (None, Some("hindmost")), "seed {seed}");
+            assert_eq!((d.grids[at].levels, d.grids[at].attack_percent), (was.grids[at].levels, was.grids[at].attack_percent));
+            assert!(d.floor_goals(at).beat_boss && d.ways_home(at).count() == 0, "seed {seed}");
+            assert_eq!(d.way_on(at).count(), 1, "seed {seed}");
+            depths.insert(d.depth_of(at));
+        }
+        assert!(depths.len() >= 3, "it is met at different depths: {depths:?}");
     }
 
     #[test]

@@ -45,6 +45,14 @@ pub const BESIDE: Delve = Delve {
     purpose: "where they all go home to",
 };
 
+/// What some runs of [`DEEP`] have in place of one of its floors (DG-200). In no list: it is
+/// come upon.
+pub const DETOUR: Delve = Delve {
+    key: "rabbit_run",
+    name: "The Rabbit Run",
+    purpose: "a warren, and something that will not be caught",
+};
+
 /// The number of [`BELOW`]'s first floor, counted on from the Underfold's last.
 pub const BELOW_FROM: u32 = 11;
 

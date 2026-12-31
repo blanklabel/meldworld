@@ -36,7 +36,26 @@ pub(crate) enum Track {
 }
 
 /// Looks with music of their own, whatever biome they stand in.
-const OWN: [&str; 3] = ["drowned_temple", "still_point", "gathering"];
+const OWN: [&str; 4] = ["drowned_temple", "still_point", "gathering", CHASE];
+
+/// The Rabbit Run's tune is not interrupted by the rabbit's fights.
+const CHASE: &str = "rabbit_run";
+/// What is played of it once the rabbit has got away so many times, and its beats a minute. They
+/// are one tune, less and less right, and one takes over from another on the same beat of it.
+const RUNS: [(&str, f32); 5] = [(CHASE, 176.0), ("rabbit_run_1", 184.0), ("rabbit_run_2", 190.0), ("rabbit_run_3", 196.0), ("rabbit_run_4", 112.0)];
+const RUN_BEATS: f32 = 128.0;
+/// How long the one takes to give way to the next.
+const TURNS_OVER: f32 = 2.5;
+
+fn run(track: Track) -> Option<f32> {
+    RUNS.iter().find(|(key, _)| track == Track::Dungeon(key)).map(|r| r.1)
+}
+
+/// Where in `next` to start so that it goes on from `was`, `played` seconds in.
+fn goes_on(was: Track, played: f32, next: Track) -> Option<f32> {
+    let (from, to) = (run(was)?, run(next)?);
+    Some((played * from / 60.0) % RUN_BEATS * 60.0 / to)
+}
 
 /// The Still Point's floors above its own look, in order, by whose they are.
 const BELOW: [&str; 3] = ["termina_floor", "nestiph_floor", "slake_floor"];
@@ -133,9 +152,14 @@ const FADE: f32 = 0.75;
 #[derive(Component)]
 pub(crate) struct MusicEntity;
 
-/// A track on its way out, with the seconds it has left.
+/// A track on its way out.
 #[derive(Component)]
-pub(crate) struct Fading(f32);
+pub(crate) struct Fading {
+    left: f32,
+    over: f32,
+    /// How loud it was, as a share of what the player asks for.
+    from: f32,
+}
 
 pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volumes: Res<Volumes>) {
     commands.insert_resource(MusicAssets {
@@ -146,6 +170,7 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
             .iter()
             .chain(&OWN)
             .chain(&BELOW)
+            .chain(RUNS[1..].iter().map(|(key, _)| key))
             .filter(|b| **b != "field")
             .map(|b| (*b, assets.load(format!("music/dungeon_{b}.ogg"))))
             .collect(),
@@ -220,15 +245,23 @@ pub(crate) fn update_music(
     let leaving = !matches!(*next, NextState::Unchanged);
     let at = time.elapsed_secs();
     let dungeon = scene.active.then(|| Track::dungeon(&scene.theme, &scene.look, scene.place.0)).flatten();
-    let want = choose(state.get(), dungeon, Track::fight(battle.boss()), won, leaving, now.track, at - now.since);
+    let dungeon = dungeon.map(|t| if t == Track::Dungeon(CHASE) { Track::Dungeon(RUNS[(scene.turned as usize).min(RUNS.len() - 1)].0) } else { t });
+    let fight = Track::fight(battle.boss());
+    let chasing = dungeon.filter(|t| run(*t).is_some() && fight == Track::Battle && !report.boss && scene.goal.as_ref().is_some_and(|g| g.chase.is_some()));
+    let (fight, won) = chasing.map_or((fight, won), |t| (t, None));
+    let want = choose(state.get(), dungeon, fight, won, leaving, now.track, at - now.since);
     let ended = *state.get() == Screen::Ended && end.outcome == crate::ending::ENDING;
     let want = if ended { Track::Town } else { want };
     if now.track == Some(want) {
         return;
     }
+    let mut from = None;
     if let (Some(e), Some(was)) = (now.entity.take(), now.track) {
         if was.opening().is_some() && !want.is_fight() {
-            commands.entity(e).remove::<MusicEntity>().insert(Fading(FADE));
+            commands.entity(e).remove::<MusicEntity>().insert(Fading { left: FADE, over: FADE, from: TRIUMPH });
+        } else if let (Some(_), Ok(sink)) = (goes_on(was, 0.0, want), sinks.get(e)) {
+            from = goes_on(was, sink.position().as_secs_f32(), want).map(std::time::Duration::from_secs_f32);
+            commands.entity(e).remove::<MusicEntity>().insert(Fading { left: TURNS_OVER, over: TURNS_OVER, from: FULL });
         } else if let (true, true, Ok(sink)) = (want.is_fight(), was.is_floor(), sinks.get(e)) {
             sink.pause();
             commands.entity(e).remove::<MusicEntity>();
@@ -265,6 +298,7 @@ pub(crate) fn update_music(
             PlaybackSettings {
                 mode: PlaybackMode::Loop,
                 volume: Volume::Linear(level.0),
+                start_position: from,
                 ..default()
             },
             MusicEntity,
@@ -280,11 +314,11 @@ pub(crate) fn fade_out(
     mut tracks: Query<(Entity, &mut Fading, Option<&mut AudioSink>)>,
 ) {
     for (e, mut left, sink) in &mut tracks {
-        left.0 -= time.delta_secs();
-        if left.0 <= 0.0 {
+        left.left -= time.delta_secs();
+        if left.left <= 0.0 {
             commands.entity(e).despawn();
         } else if let Some(mut sink) = sink {
-            sink.set_volume(Volume::Linear(TRIUMPH * volumes.gain(Knob::Music) * left.0 / FADE));
+            sink.set_volume(Volume::Linear(left.from * volumes.gain(Knob::Music) * left.left / left.over));
         }
     }
 }
@@ -355,6 +389,12 @@ mod tests {
             ("dungeon_nestiph_floor", 32_000, bars(162.0, 138.0)),
             ("dungeon_slake_floor", 32_000, bars(180.0, 150.0)),
             ("dungeon_gathering", 32_000, bars(112.0, 84.0)),
+            ("dungeon_rabbit_run", 32_000, bars(RUN_BEATS, RUNS[0].1)),
+            ("dungeon_rabbit_run_1", 32_000, bars(RUN_BEATS, RUNS[1].1)),
+            ("dungeon_rabbit_run_2", 32_000, bars(RUN_BEATS, RUNS[2].1)),
+            ("dungeon_rabbit_run_3", 32_000, bars(RUN_BEATS, RUNS[3].1)),
+            ("dungeon_rabbit_run_4", 32_000, bars(RUN_BEATS, RUNS[4].1)),
+            ("boss_hindmost", 32_000, bars(160.0, 152.0)),
             ("boss_allfather", 32_000, bars(320.0, 152.0)),
             ("boss_termina", 32_000, bars(192.0, 144.0)),
             ("boss_nestiph", 32_000, bars(297.0, 216.0)),
@@ -401,6 +441,17 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn the_chase_goes_on_from_the_beat_it_was_on() {
+        let [first, .., last] = RUNS.map(|(key, _)| Track::Dungeon(key));
+        assert_eq!(RUNS.len(), meld_proto::looks::TURNS.len());
+        let beat = |secs: f32, bpm: f32| secs * bpm / 60.0;
+        let at = goes_on(first, 20.0, last).unwrap();
+        assert!((beat(at, RUNS[4].1) - beat(20.0, RUNS[0].1)).abs() < 0.01);
+        assert!(goes_on(first, 1_000.0, last).unwrap() < RUN_BEATS * 60.0 / RUNS[4].1, "however often it has been round");
+        assert_eq!(goes_on(Track::Overworld, 5.0, first), None);
     }
 
     #[test]
