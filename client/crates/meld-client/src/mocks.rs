@@ -1490,6 +1490,8 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Shade, false) => &[6.0],
         (Kind::Grave | Kind::Kneel | Kind::Bowl, true) => &[4.0, 6.5, 9.0],
         (Kind::Kneel, false) => &[5.5],
+        (Kind::Pole, _) => &[],
+        (Kind::Spike, _) => &[4.0, 6.5, 9.0],
         (Kind::Bowl, false) => &[4.0, 8.0],
         // Struck before the breath is held.
         (Kind::Breath, _) => &[2.5, 4.0],
@@ -1510,7 +1512,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     let progress = match (row.kind, answered, restraint) {
         (Kind::Shade | Kind::Chain | Kind::Haunt, ..) => done / 2.0,
         (Kind::Wings, ..) => if done >= 2.0 { (done - 2.0) / 2.0 } else { done / 2.0 },
-        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Kneel | Kind::Bowl | Kind::Eyes | Kind::Prey, ..) => done / 3.0,
+        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Kneel | Kind::Bowl | Kind::Eyes | Kind::Prey | Kind::Spike, ..) => done / 3.0,
         (Kind::Gather, ..) => done / 6.0,
         (Kind::Pod, false, _) => if (4.5..7.5).contains(&at) { 1.0 / 3.0 } else { 0.0 },
         (Kind::Signal | Kind::Feast, ..) => done / 4.0,
@@ -1521,7 +1523,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Breath, ..) if at >= turned => if answered { ((at - turned - 1.0) / 3.0).clamp(0.0, 0.9) } else { 0.2 },
         _ => done / 5.0,
     };
-    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Kneel | Kind::Bowl | Kind::Eyes | Kind::Prey);
+    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Kneel | Kind::Bowl | Kind::Eyes | Kind::Prey | Kind::Spike);
     let progress = if counted { progress } else { (progress * 10.0 + 1e-3).floor() / 10.0 };
     let verdict = if progress >= 1.0 && answered { 9.8 } else { WORDS_WINDOW };
     let phase = match (at >= verdict, answered) {
@@ -1544,6 +1546,7 @@ fn guarding(kind: crate::boss_words::Kind, at: f32, answered: bool) -> &'static 
         Kind::Plate if at > 2.5 => &[1, 4],
         Kind::Chain if (3.0..5.5).contains(&at) || answered && (7.0..9.0).contains(&at) => &[0],
         Kind::Jaw if (3.0..6.0).contains(&at) || answered && at > 7.0 => &[0],
+        Kind::Pole if answered && at > 6.0 => &[0],
         Kind::Prey if answered && at > 2.0 && !prey_hangs(at) => &[0],
         Kind::Echo if at > 3.0 => if (at as i32 / 3) % 2 == 0 { &[0, 2] } else { &[1, 4] },
         Kind::Breath if at > 8.0 => if answered { &[1, 2, 3, 4] } else { &[1] },
@@ -1781,10 +1784,25 @@ pub(crate) fn mock_boss_words(
             staged.extend((n > 0).then(|| format!("{token}{n}")));
         }
     }
-    let hand = matches!(row.trial().watch, meld_proto::trials::Watch::Hands);
+    if meld_proto::trials::pulls_metal(boss) {
+        let (progress, _, phase) = words_script(row, clock, ending.unwrap_or((asked.1 / WORDS_LOOP) as i32 % 2 == 0));
+        let lost = if phase == bw::Phase::Answered { 3 } else if row.kind == bw::Kind::Spike { (progress * 3.0).round() as usize } else { 0 };
+        let bare = ["h1", "h4"];
+        for (k, id) in bare.iter().enumerate() {
+            let took = meld_proto::trials::DISARMED_TOKEN;
+            if let Some(c) = battle.combatants.iter().position(|c| c.id == *id && c.statuses.iter().any(|s| s == took) == (k < lost)) {
+                battle.combatants[c].statuses.retain(|s| s != took);
+                battle.combatants[c].statuses.extend((k >= lost).then(|| took.to_string()));
+            }
+        }
+        staged.extend((lost < 2).then(|| format!("{}{}", meld_proto::trials::BLADES_TOKEN, 2 - lost)));
+        staged.extend((lost < 3).then(|| format!("{}1", meld_proto::trials::MAIL_TOKEN)));
+    }
+    let hand = matches!(row.trial().watch, meld_proto::trials::Watch::Hands | meld_proto::trials::Watch::Poles);
     let pointed = match row.trial().watch {
         meld_proto::trials::Watch::Wavers if clock > WORDS_WINDOW * 0.4 => "h1".to_string(),
         meld_proto::trials::Watch::Volley => format!("h{}", (clock / 1.3) as usize % 4),
+        meld_proto::trials::Watch::Spikes => ["h3", "h1", "h4", "h4"][(words_script(row, clock, true).0 * 3.0).round() as usize].to_string(),
         meld_proto::trials::Watch::Prey if clock > 4.9 => format!("h{}", ((clock - 4.9) / 3.0) as usize % 2 * 3 + 1),
         _ => hero.clone(),
     };
