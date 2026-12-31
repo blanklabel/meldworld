@@ -329,7 +329,12 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
     let wearing = |of: &[Combatant], token: &str| {
         of.iter().find(|c| c.statuses.iter().any(|s| s == token)).map(|c| c.combatant_id.clone())
     };
-    let weakest = foes.iter().filter(|c| c.hp > 0).min_by_key(|c| c.hp).map_or(boss, |c| &c.combatant_id);
+    let weakest = foes
+        .iter()
+        // Nothing kills one of those.
+        .filter(|c| c.hp > 0 && c.monster_kind.as_deref() != Some("Chorister"))
+        .min_by_key(|c| c.hp)
+        .map_or(boss, |c| &c.combatant_id);
     let asked = trials::answer(&foes[0].statuses, &h.me.statuses);
     let secs = foes[0].statuses.iter().find_map(|s| s.strip_prefix("trial_secs:")?.parse().ok());
     let early = play == Play::Delays && secs.unwrap_or(0) > LAST_MOMENT;
