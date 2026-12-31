@@ -10,20 +10,34 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
-const HUNT: &str = "past_the_briar";
-
 #[derive(Clone, Copy, PartialEq)]
 enum Ending {
     WalkOut,
     Die,
 }
 
+/// Beside a boss whose floor is the one to clear.
+struct Dive {
+    delve: &'static str,
+    /// Paid for clearing that floor.
+    hunt: &'static str,
+    depth: i64,
+    seed: &'static str,
+    level: &'static str,
+}
+
 impl Ending {
-    /// The garden's only way home is the inn under floor 3 (DG-130).
-    fn starts(self) -> (&'static str, &'static str, i64) {
+    fn dive(self) -> Dive {
         match self {
-            Ending::WalkOut => ("d3:boss", "80", 3),
-            Ending::Die => ("d2:boss", "15", 2),
+            // The garden's only way home is the inn under floor 3 (DG-130).
+            Ending::WalkOut => {
+                Dive { delve: "sunken_garden", hunt: "past_the_briar", depth: 3, seed: "4242", level: "80" }
+            }
+            // Nobody dies in the garden before its last fight (DG-180). This seed has a pack near
+            // the top of the floor under the boss.
+            Ending::Die => {
+                Dive { delve: "underfold", hunt: "the_long_way_down", depth: 6, seed: "2", level: "150" }
+            }
         }
     }
 }
@@ -32,16 +46,23 @@ impl Ending {
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn start_server(ending: Ending) -> String {
-    let (floor, level, _) = ending.starts();
+    let dive = ending.dive();
     let db_url = std::env::var("MELD_DATABASE_URL")
         .expect("set MELD_DATABASE_URL (see qa/scripts/local_pg.sh)");
     for (k, v) in [
         ("MELD_SEED", "4242"),
-        ("MELD_DELVE_SEED", "4242"),
-        ("MELD_DELVE_FLOOR", floor),
-        ("MELD_START_LEVEL", level),
+        ("MELD_DELVE_SEED", dive.seed),
+        ("MELD_DELVE_FLOOR", &format!("d{}:boss", dive.depth)),
+        ("MELD_START_LEVEL", dive.level),
     ] {
         std::env::set_var(k, v);
+    }
+    // A new account is sent down the garden with one hero. Only a dive under test skips it.
+    for (k, v) in [("MELD_DELVE", dive.delve), ("MELD_PARTY", "explorer")] {
+        match ending {
+            Ending::WalkOut => std::env::remove_var(k),
+            Ending::Die => std::env::set_var(k, v),
+        }
     }
     let balance = Arc::new(meld_balance::Balance::load_default().unwrap());
     let config = meld_server::Config {
@@ -64,8 +85,8 @@ async fn get(http: &reqwest::Client, url: &str, token: &str) -> Value {
     res.json().await.unwrap()
 }
 
-fn hunt_row(board: &Value) -> Value {
-    board["data"].as_array().unwrap().iter().find(|r| r["key"] == HUNT).cloned().unwrap()
+fn hunt_row(board: &Value, hunt: &str) -> Value {
+    board["data"].as_array().unwrap().iter().find(|r| r["key"] == hunt).cloned().unwrap()
 }
 
 #[derive(Default)]
@@ -88,7 +109,7 @@ impl View {
 
 async fn play(ending: Ending) {
     let _alone = ONE_AT_A_TIME.lock().await;
-    let depth = ending.starts().2;
+    let Dive { delve, hunt, depth, .. } = ending.dive();
     let addr = start_server(ending).await;
     let base = format!("http://{addr}");
     let http = reqwest::Client::new();
@@ -110,13 +131,13 @@ async fn play(ending: Ending) {
     let pid = login["player"]["player_id"].as_str().unwrap().to_string();
 
     let taken = http
-        .post(format!("{base}/v1/hunts/{HUNT}/accept"))
+        .post(format!("{base}/v1/hunts/{hunt}/accept"))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(taken.status(), 200);
-    let before = hunt_row(&get(&http, &format!("{base}/v1/hunts"), &token).await);
+    let before = hunt_row(&get(&http, &format!("{base}/v1/hunts"), &token).await, hunt);
     assert_eq!(before["progress"], json!(0));
 
     let (mut ws, _) = connect_async(format!("ws://{addr}/v1/realtime")).await.unwrap();
@@ -144,7 +165,8 @@ async fn play(ending: Ending) {
 
     let mut ticker = tokio::time::interval(Duration::from_millis(100));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(150);
+    let patience = Duration::from_secs(150);
+    let mut deadline = tokio::time::Instant::now() + patience;
 
     while result.is_none() {
         assert!(
@@ -158,7 +180,10 @@ async fn play(ending: Ending) {
                 let target = match (boss_beaten, ending) {
                     (false, _) => view.nearest("dboss-"),
                     (true, Ending::WalkOut) => view.nearest("dexit-").or_else(|| view.nearest("dstair-")),
-                    (true, Ending::Die) if !cleared => view.nearest("dstair-"),
+                    // The stair's room opens on the boss's row: along it first, then to the stair.
+                    (true, Ending::Die) if !cleared => view.nearest("dstair-").map(|(x, y)| {
+                        (x, if (x - view.me.0).abs() > 0.5 { view.me.1 } else { y })
+                    }),
                     (true, Ending::Die) => view.nearest("dspawn-"),
                 };
                 // Not in sight yet: everything wanted lies further along the floor.
@@ -179,14 +204,16 @@ async fn play(ending: Ending) {
                 let p = &v["payload"];
                 match v["type"].as_str().unwrap_or("") {
                     "session.authenticated" => {
-                        send!("run.enter_maze", json!({ "dungeon_mode": true }));
+                        send!("run.enter_maze", json!({ "dungeon_mode": true, "party": ["explorer"] }));
                     }
+                    // Making the world can take a minute on a busy machine.
+                    "run.started" => deadline = tokio::time::Instant::now() + patience,
                     "world.dungeon_scene" => {
                         in_delve = p["active"] == json!(true);
                         floor = p["floor"].as_i64().unwrap_or(floor);
                         view.seen.clear();
                     }
-                    "world.floor_goal" if p["floor"] == json!(depth - 1) => {
+                    "world.floor_goal" if p["floor"] == json!(floor) => {
                         boss_beaten |= p["boss_beaten"] == json!(true);
                     }
                     "world.snapshot" => {
@@ -264,7 +291,7 @@ async fn play(ending: Ending) {
                         }
                         battle.clear();
                     }
-                    "run.hunt_progress" if p["key"] == json!(HUNT) => {
+                    "run.hunt_progress" if p["key"] == json!(hunt) => {
                         assert_eq!(p["complete"], json!(true));
                         cleared = true;
                     }
@@ -287,9 +314,9 @@ async fn play(ending: Ending) {
     let mut row = Value::Null;
     let mut board = Value::Null;
     for _ in 0..50 {
-        row = hunt_row(&get(&http, &format!("{base}/v1/hunts"), &token).await);
+        row = hunt_row(&get(&http, &format!("{base}/v1/hunts"), &token).await, hunt);
         board = get(&http, &format!("{base}/v1/leaderboards/delves"), &token).await;
-        if row["progress"] == json!(1) && !garden(&board)["deepest"]["you"].is_null() {
+        if row["progress"] == json!(1) && !standing(&board, delve)["deepest"]["you"].is_null() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -297,16 +324,16 @@ async fn play(ending: Ending) {
     assert_eq!(row["progress"], json!(1));
     assert_eq!(row["claimable"], json!(true));
 
-    let you = garden(&board)["deepest"]["you"].clone();
+    let you = standing(&board, delve)["deepest"]["you"].clone();
     assert_eq!(you["depth"], json!(depth));
     assert!(you["time_ms"].as_i64().unwrap() > 0 && you["time_ms"].as_i64().unwrap() < 240_000);
     assert_eq!(you["group_size"], json!(1));
     assert_eq!(you["classes"][0], json!("explorer"));
     // Beating floor 3 is what finishes the garden on the boards.
-    let finished = !garden(&board)["fastest"]["you"].is_null();
+    let finished = !standing(&board, delve)["fastest"]["you"].is_null();
     assert_eq!(finished, ending == Ending::WalkOut, "{board}");
 
-    let claim = format!("{base}/v1/hunts/{HUNT}/claim");
+    let claim = format!("{base}/v1/hunts/{hunt}/claim");
     let paid = http.post(&claim).bearer_auth(&token).send().await.unwrap();
     assert_eq!(paid.status(), 200);
     let paid: Value = paid.json().await.unwrap();
@@ -315,12 +342,12 @@ async fn play(ending: Ending) {
     assert_eq!(again.status(), 409);
 }
 
-fn garden(board: &Value) -> Value {
+fn standing(board: &Value, delve: &str) -> Value {
     board["delves"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|d| d["delve"] == "sunken_garden")
+        .find(|d| d["delve"] == delve)
         .cloned()
         .unwrap()
 }
