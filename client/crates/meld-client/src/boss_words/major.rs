@@ -330,6 +330,72 @@ pub(super) fn spore(c: &Scene, page: &mut Page) {
     }
 }
 
+/// The words run, and what is behind them gains on the last of them. A guard lets it by overhead.
+pub(super) fn chase(c: &Scene, page: &mut Page) {
+    let (show, cap) = (c.show, c.cap);
+    let (good, bad, fade) = ends(c, (0.0, 1.0), (0.0, 0.8));
+    let near = 1.0 - show.left;
+    let seen = c.alpha * c.act * (1.0 - fade);
+    let half = c.half();
+    let pace = mix(7.0, 12.0, near);
+    let bound = |i: usize| {
+        let a = (c.t - show.row.hold) * pace - i as f32 * 0.55;
+        (a.sin().max(0.0), a.cos())
+    };
+    let ground = c.at.y + 0.78 * cap;
+    let behind = c.at.x - half - mix(4.6, 0.9, near) * cap - 0.7 * cap * show.kick;
+    let jaw = behind + 3.6 * half * smooth(good) + 2.5 * half * smooth(bad);
+    let over = -2.6 * cap * (smooth(good) * PI).sin();
+    let gape = (0.9 + 0.35 * (c.t * pace * 0.5).sin()) * (1.0 - 0.8 * smooth((bad - 0.45) * 5.0));
+    let throat = Vec2::new(jaw - 1.5 * cap, c.at.y + over);
+    page.prop(Part::Glow, throat, Vec2::new(7.0, 5.0) * cap, 0.0, [0.0; 3], Vec3::new(0.55, 0.05, 0.12), seen * (0.45 + 0.4 * near));
+    page.prop(Part::Dark, throat - Vec2::X * 1.2 * cap, Vec2::new(5.2, 2.2 + gape) * cap, 0.0, [1.0, 0.0, 0.0], Vec3::ONE, seen);
+    for k in 0..7usize {
+        for up in [-1.0f32, 1.0] {
+            let u = k as f32 / 6.0;
+            let at = throat + Vec2::new(mix(-0.9, 1.5, u), up * mix(0.35, 0.95, u) * (0.5 + gape * 0.5)) * cap;
+            let long = mix(0.55, 0.95, u) * cap;
+            page.prop(Part::Tooth, at, Vec2::new(0.42 * cap, long), if up < 0.0 { 0.0 } else { PI } - up * 0.25, [0.0, near, 0.0], Vec3::ONE, seen);
+        }
+    }
+    for (k, side) in [(0usize, -0.25f32), (1, 0.25)] {
+        let root = throat + Vec2::new(-0.6 + side, -1.1 * (0.5 + gape * 0.5)) * cap;
+        let tip = root + Vec2::new(-1.7 - 0.3 * bound(k).1, -1.5 + 0.4 * bound(k + 3).0) * cap;
+        page.stroke(root, tip, 0.42 * cap, false, true, Vec3::new(0.10, 0.06, 0.15), seen);
+        page.stroke(root.lerp(tip, 0.2), root.lerp(tip, 0.85), 0.18 * cap, false, true, Vec3::new(0.70, 0.20, 0.26), seen);
+    }
+    let pose = |i: usize| {
+        let flat = c.plain(i);
+        let (up, lean) = bound(i);
+        let run = c.act * (1.0 - smooth(good));
+        let eaten = smooth((bad - 0.10 - 0.55 * c.along(i)) / 0.20);
+        let duck = (smooth(good * 2.0) * PI).sin() * 0.45;
+        Pose {
+            at: flat.at + Vec2::new(0.10 * lean * run, -0.42 * up * run + duck) * cap + Vec2::new(-0.8, 0.0) * eaten * cap,
+            turn: (-0.16 * lean) * run,
+            lean: -0.22 * run,
+            tall: flat.tall * (1.0 - 0.45 * duck),
+            cap: flat.cap * (1.0 - 0.6 * eaten),
+            alpha: flat.alpha * (1.0 - fade) * (1.0 - eaten),
+            ..flat
+        }
+    };
+    if show.over.is_none() {
+        c.bits(page, 26, 291, |k, u| {
+            let x = c.at.x + swing(k, 293) * half - u * 1.4 * cap;
+            (Vec2::new(x, ground - u * 0.35 * cap), 0.20 * cap * (1.0 - 0.4 * u), Vec3::new(0.80, 0.66, 0.46), c.act * (1.0 - u) * 0.7, false)
+        });
+    }
+    for i in 0..c.n() {
+        page.halo(c.cell(i), &pose(i), 0.85);
+    }
+    for i in 0..c.n() {
+        let hunted = c.act * smooth((near * 1.25 - c.along(i)) / 0.25);
+        page.face(c.cell(i), &pose(i), [hunted.max(smooth(bad * 5.0)), smooth(good * 3.0), rand(i, 295)]);
+    }
+    ring(page, hero(c).at, 5.0 * cap, bad, Vec3::new(1.6, 0.25, 0.35));
+}
+
 /// A laid table. Each blow is a course, and it goes in his mouth; then he has had enough.
 pub(super) fn feast(c: &Scene, page: &mut Page) {
     let (show, cap) = (c.show, c.cap);

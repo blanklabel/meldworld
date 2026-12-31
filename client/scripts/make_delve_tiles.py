@@ -2054,6 +2054,384 @@ def gathering():
     )
 
 
+CARROT = [(110, 42, 16), (176, 74, 22), (228, 116, 36), (250, 158, 72), (255, 204, 134)]
+CLOVER = [(24, 52, 26), (40, 84, 36), (66, 120, 46), (106, 158, 62), (160, 200, 96)]
+LOAM = [(34, 22, 20), (58, 38, 30), (88, 60, 44), (120, 86, 60), (156, 118, 82)]
+
+
+GLOAM = [(20, 14, 24), (38, 28, 40), (60, 45, 58), (86, 68, 80), (120, 100, 108)]
+PELT = [(48, 40, 50), (86, 76, 86), (130, 118, 124), (176, 164, 166), (222, 214, 210)]
+FINGER = [(66, 34, 44), (122, 72, 78), (172, 118, 114), (210, 164, 152), (238, 208, 192)]
+SINEW = [(34, 14, 22), (66, 28, 38), (102, 50, 56), (142, 84, 82), (184, 130, 120)]
+MEAT = [(40, 8, 22), (82, 18, 36), (130, 36, 54), (180, 74, 84), (226, 136, 130)]
+VOID = [(4, 3, 12), (10, 8, 26), (22, 16, 46), (44, 32, 78), (96, 74, 140)]
+
+
+def warren(wrong=False):
+    """The Rabbit Run: loam and roots kept tidy by somebody small, and looked out of from every hole.
+
+    Gone wrong, what grew is hair, what hung to dry is fingers, and the family has no eyes left."""
+    soil, grass, veg = (GLOAM, PELT, FINGER) if wrong else (LOAM, CLOVER, CARROT)
+    wood, paper = (SINEW, ROT) if wrong else (BARK, CREAM)
+
+    def loam(p, base=2.0, pebbles=7):
+        w, fine = Wave(p.r, h=p.h, most=3), Wave(p.r, h=p.h, least=2, most=5)
+        for y in range(p.h):
+            for x in range(p.w):
+                layer = 0.35 * math.sin(y * 0.42 + 1.6 * w(x, y))
+                p.dot(x, y, at(soil, base + layer + 0.35 * fine(x, y) + p.r.uniform(-0.16, 0.16)))
+        for _ in range(pebbles):
+            x, y, r = p.r.randrange(2, p.w - 3), p.r.randrange(3, p.h - 3), p.r.choice([1, 1, 2])
+            for dy in range(-r, r + 1):
+                for dx in range(-r, r + 1):
+                    if abs(dx) + abs(dy) <= r:
+                        p.dot(x + dx, y + dy, at(PALE, 2.2 - (dx + dy) * 0.6))
+                p.shade(x + r, y + dy + 1, 0.7)
+
+    def root(p, x, y0, y1, thick):
+        phase = p.r.uniform(0, math.tau)
+        for y in range(y0, y1):
+            t = (y - y0) / max(1, y1 - y0)
+            cx = x + 3.0 * math.sin(y * 0.16 + phase)
+            half = max(0.6, thick * (1 - 0.6 * t))
+            for d in range(-round(half), round(half) + 1):
+                p.dot(cx + d, y, at(wood, 2.8 - (d / max(half, 1) + 1) * 0.9 + p.r.uniform(-0.2, 0.2)))
+            p.shade(int(cx + half) + 1, y, 0.6)
+
+    def scratched(p, x, y):
+        """One of them, drawn with a claw."""
+        for dx, dy in ((0, 0), (0, -1), (1, -2), (1, -3), (1, -4), (4, -4), (4, -3), (4, -2), (5, -1), (5, 0), (4, 1), (3, 2), (2, 2), (1, 1),
+                       (1, 3), (0, 4), (0, 5), (0, 6), (1, 7), (2, 7), (3, 7), (4, 7), (5, 6), (5, 5), (5, 4), (4, 3)):
+            p.dot(x + dx, y + dy, soil[4])
+            p.dot(x + dx + 1, y + dy, soil[0])
+
+    def turf(p):
+        for x in range(p.w):
+            for y in range(6 + p.r.randrange(13) if wrong else 3 + p.r.randrange(4)):
+                p.dot(x, y, grass[p.r.choice([1, 2, 2, 3]) if y else 3])
+
+    def face(kind):
+        def go(p):
+            loam(p)
+            if kind != 2:
+                root(p, 6 + 5 * kind, 0, 30 + 7 * kind, 1.6)
+                root(p, 25 - 2 * kind, 0, 18 + 5 * kind, 1.1)
+            if kind == 2:
+                for i in range(4):
+                    scratched(p, 2 + 7 * i, 26 + 3 * (i % 2))
+            if kind == 3 or wrong:
+                for x, y in ((10, 38), (15, 38)) if not wrong else [(p.r.randrange(3, 27), p.r.randrange(22, 58)) for _ in range(3 + 3 * kind)]:
+                    p.glow(x, y, (236, 60, 60))
+                    p.glow(x + 1, y, (255, 120, 90))
+            turf(p)
+            foot(p, 14, 0.36)
+            creep(p, 4, 0.7, grass)
+        return go
+
+    def pillar(base):
+        def go(p):
+            for y in range(p.h):
+                for x in range(p.w):
+                    u = (x + 0.5) / p.w * 2 - 1
+                    k = base + 1.3 * math.cos((u + 0.45) * 1.5) + 0.6 * math.sin(x * 0.9 + 1.7 * math.sin(y * 0.13))
+                    p.dot(x, y, at(wood, k + p.r.uniform(-0.15, 0.15)))
+        return go
+
+    def print_(p, x, y, lean=0):
+        for dx, dy in ((-3, 0), (-3, 1), (-3, 2), (3, 0), (3, 1), (3, 2), (-1, 6), (-1, 7), (1, 9), (1, 10)):
+            p.shade(x + dx + lean * dy // 6, y + dy, 0.66)
+
+    def floor(i):
+        def go(p):
+            w, fine = Wave(p.r, most=2, least=1), Wave(p.r, least=2, most=5)
+            green = (0.35, 0.9, -0.4, 0.6, -0.2, 1.2, 0.2, -0.6)[i]
+            for y in range(32):
+                for x in range(32):
+                    k = 0.35 * fine(x, y) + p.r.uniform(-0.2, 0.2)
+                    if w(x, y) + 0.6 * p.r.uniform(-1, 1) < green - 0.35:
+                        p.dot(x, y, at(grass, 1.75 + k))
+                    else:
+                        p.dot(x, y, at(soil, 2.55 + k))
+            if i in (2, 4, 7):
+                print_(p, 9, 6, 1)
+                if i != 4:
+                    print_(p, 22, 17, -1)
+            if i in (1, 5):
+                for _ in range(5 if i == 5 else 2):
+                    x, y = p.r.randrange(3, 28), p.r.randrange(3, 28)
+                    for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)):
+                        p.dot(x + dx, y + dy, (FINGER[3] if wrong else SNOW[4]))
+                    p.dot(x, y, FINGER[1] if wrong else GOLD[3])
+        return go
+
+    def cap(second):
+        def go(p):
+            w = Wave(p.r, most=3)
+            for y in range(32):
+                for x in range(32):
+                    p.dot(x, y, at(grass, 1.7 + 0.6 * w(x, y) + p.r.uniform(-0.45, 0.45)))
+            for _ in range(5 if second else 2):
+                x, y = p.r.randrange(2, 29), p.r.randrange(2, 29)
+                for dx, dy in ((0, 0), (1, 0), (0, 1)):
+                    p.dot(x + dx, y + dy, SNOW[4])
+        return go
+
+    def trim(p):
+        loam(p, 1.7, 3)
+        for x in (5, 14, 24):
+            root(p, x, 0, 14 + x % 9, 1.0)
+        turf(p)
+
+    def carrot_skin(p):
+        for y in range(32):
+            for x in range(32):
+                ring = 0.9 if (y * 3 + int(2 * math.sin(x * 0.7))) % 17 == 0 else 0
+                p.dot(x, y, at(veg, 2.4 - ring + 0.5 * math.sin(x * 0.35) + p.r.uniform(-0.12, 0.12)))
+
+    def plank(p):
+        for y in range(32):
+            for x in range(32):
+                p.dot(x, y, at(WOOD, 2.6 + 0.7 * math.sin(y * 0.9 + 1.4 * math.sin(x * 0.12)) - (1.4 if y % 11 == 10 else 0) + p.r.uniform(-0.14, 0.14)))
+
+    def curtain(p):
+        for x in (5, 11, 17, 22, 27):
+            root(p, x, 0, p.r.randrange(30, 60), 1.1)
+
+    def daisies(p):
+        tuft(p, 7, 17, grass)
+        for x, y in ((9, 15), (16, 10), (22, 16)):
+            for dx, dy in ((0, -2), (-2, 0), (2, 0), (0, 2), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+                p.dot(x + dx, y + dy, SNOW[4])
+            p.dot(x, y, GOLD[3])
+
+    def portrait(kind):
+        """The family. Each has one thing wrong with it."""
+        def go(p):
+            for y in range(32):
+                for x in range(32):
+                    p.dot(x, y, at(paper, 2.0 - 0.05 * abs(x - 15.5) - 0.03 * y + p.r.uniform(-0.1, 0.1)))
+            fur = (SNOW, SLATE, HUSK)[kind]
+            ears = (12, 19) if kind != 1 else (9, 16, 22)
+            if wrong:
+                for _ in range(26):
+                    x, y = p.r.randrange(3, 29), p.r.randrange(2, 31)
+                    for d in range(p.r.randrange(3, 8)):
+                        p.dot(x + d // 2, y + d, soil[0])
+            for ex in ears:
+                for y in range(3, 16):
+                    for d in (-1, 0, 1):
+                        p.dot(ex + d, y, fur[3 if d < 1 else 2])
+                    if y > 4:
+                        p.dot(ex, y, ROSE[3])
+            disc(p, fur, 6.5, x=15.5, y=17, light=0.12)
+            for y in range(23, 32):
+                half = 5 + (y - 23) * 0.8
+                for x in range(int(15.5 - half), int(16.5 + half) + 1):
+                    p.dot(x, y, at((VELVET, LAPIS, MOSS)[kind], 2.4 - (x - 15.5) * 0.08))
+            if wrong:
+                for x0 in (12, 18):
+                    for y in range(14, 27):
+                        for d in (-1, 0, 1):
+                            if y < 18 or d == 0:
+                                p.dot(x0 + d, y, (16, 4, 8) if y < 18 else BLOOD[1])
+            elif kind == 2:
+                for x in range(10, 22):
+                    for y in range(14, 20):
+                        if (x * 5 + y * 3) % 7 < 5:
+                            p.dot(x, y, soil[1])
+            else:
+                for x in (13, 18) if kind == 0 else (11, 15, 19):
+                    p.dot(x, 16, (30, 14, 24) if kind == 0 else BLOOD[2])
+                    p.dot(x, 17, (30, 14, 24) if kind == 0 else BLOOD[2])
+                p.dot(15, 19, ROSE[3])
+                p.dot(16, 19, ROSE[3])
+        return go
+
+    def leafy(p):
+        fill(p, grass, lambda x, y: 2.6 + 0.7 * math.sin(x * 0.6 + y * 0.3), 0.3)
+
+    def deep(p):
+        for y in range(32):
+            for x in range(32):
+                d = math.hypot(x - 15.5, y - 15.5)
+                if d < 15.8:
+                    p.dot(x, y, lerp((8, 5, 8), soil[0], max(0, d - 10) / 6))
+
+    def watching(p):
+        for x0 in (8, 20):
+            for y in range(12, 19):
+                for x in range(x0, x0 + 5):
+                    if math.hypot((x - x0 - 2) / 2.4, (y - 15) / 3.4) <= 1:
+                        p.glow(x, y, (255, 226, 150) if y < 15 else (244, 160, 90))
+            for y in range(13, 18):
+                p.dot(x0 + 2, y, (20, 6, 12))
+
+    return dict(
+        faces=[face(i) for i in range(4)], pillars=[pillar(1.4), pillar(1.9)], special=[face(2), face(3)],
+        floors=[floor(i) for i in range(8)], caps=[cap(False), cap(True)], trims=[trim, trim],
+        mats=[lambda p: loam(p, 2.3, 4), pillar(1.8), carrot_skin, plank],
+        tall=[curtain] * 4,
+        small=[daisies, lambda p: tuft(p, 9, 20, grass, 0.7), nothing, lambda p: tuft(p, 6, 26, grass, 0.3, 1.4),
+               portrait(0), portrait(1), portrait(2), nothing, leafy, deep, watching],
+    )
+
+
+
+def inside_it():
+    """What the Rabbit Run turns out to be: fur outside in, gums, eyes, and a sky that is no sky."""
+
+    def fur(p, base=2.2, part=None):
+        w, fine = Wave(p.r, h=p.h, most=3), Wave(p.r, h=p.h, least=2, most=6)
+        for y in range(p.h):
+            for x in range(p.w):
+                lock = math.sin(x * math.tau / 32 * 5 + 2.2 * w(x, y) + 0.10 * y)
+                k = base + 0.75 * lock + 0.45 * fine(x, y) + p.r.uniform(-0.3, 0.3)
+                if part and abs(x - part) < 9:
+                    k -= 0.10 * (9 - abs(x - part))
+                p.dot(x, y, at(PELT, k))
+
+    def meat(p, base=2.0):
+        w = Wave(p.r, h=p.h, least=1, most=4)
+        for y in range(p.h):
+            for x in range(p.w):
+                bump = math.sin(x * math.tau / 32 * 4 + 1.4 * w(x, y)) * math.sin(y * math.tau / 32 * 4 + 1.4 * w(y % p.w, x))
+                p.dot(x, y, at(MEAT, base + 0.8 * bump + 0.4 * w(x, y) + p.r.uniform(-0.12, 0.12)))
+        for _ in range(p.h // 5):
+            p.dot(p.r.randrange(p.w), p.r.randrange(p.h), (255, 206, 200))
+
+    def star(p, x, y, big=False):
+        c = p.r.choice([(255, 244, 220), (210, 200, 255), (255, 180, 220)])
+        p.glow(x, y, c)
+        if big:
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                p.glow(x + dx, y + dy, tuple(v // 2 for v in c))
+
+    def sky(p, inside=lambda x, y: True, n=22):
+        w, haze = Wave(p.r, h=p.h, most=3), Wave(p.r, h=p.h, least=1, most=2)
+        for y in range(p.h):
+            for x in range(p.w):
+                if inside(x, y):
+                    cloud = max(0, w(x, y) + 0.5 * haze(x, y) - 0.15)
+                    c = at(VOID, 0.5 + 1.9 * cloud + p.r.uniform(-0.1, 0.1))
+                    p.dot(x, y, c, c if cloud > 0.35 else None)
+        for i in range(n):
+            x, y = p.r.randrange(1, p.w - 1), p.r.randrange(1, p.h - 1)
+            if inside(x, y):
+                star(p, x, y, i % 6 == 0)
+
+    def eye(p, cx, cy, rx, ry, slit=0.22, hue=HALO):
+        for y in range(p.h):
+            for x in range(p.w):
+                u, v = (x - cx) / rx, (y - cy) / ry
+                d = math.hypot(u, v)
+                if d < 1:
+                    if abs(u) < slit * math.sqrt(max(0, 1 - v * v)):
+                        p.dot(x, y, (10, 3, 14))
+                    else:
+                        ring = 0.35 * math.sin(math.atan2(v, u) * 13)
+                        p.glow(x, y, at(hue, 3.5 - 2.6 * d + ring))
+                elif d < 1.3:
+                    p.dot(x, y, at(MEAT, 1.0 + (0.9 if v < 0 else 0)))
+        p.glow(int(cx - rx * 0.4), int(cy - ry * 0.4), (255, 255, 255))
+
+    def face(kind):
+        def go(p):
+            if kind == 1:
+                fur(p, 2.1, 16)
+                gash = lambda y: 6.5 * math.sin(math.pi * min(1, max(0, (y - 12) / 44))) + 0.8 * math.sin(y * 0.7)
+                for y in range(12, 57):
+                    half = gash(y)
+                    for x in range(32):
+                        d = abs(x - 15.5)
+                        if d < half:
+                            p.dot(x, y, VOID[0])
+                        elif d < half + 2.6:
+                            p.dot(x, y, at(MEAT, 2.6 - (d - half) * 0.4))
+                    if y % 4 == 0 and half > 2:
+                        for side in (-1, 1):
+                            for i in range(int(half * 0.8)):
+                                for t in range(2 if i < half * 0.4 else 1):
+                                    p.dot(15.5 + side * (half - i), y + t, at(BONE, 3.9 - i * 0.35))
+            elif kind == 3:
+                w = Wave(p.r, h=64, least=1, most=4)
+                fur(p)
+                sky(p, lambda x, y: math.hypot((x - 15.5) / 12, (y - 34) / 20) + 0.22 * w(x, y) < 0.95, 40)
+            else:
+                fur(p)
+                for cx, cy, r in (((9, 26, 4.5), (22, 40, 6)) if kind == 0 else ((8, 20, 3.5), (21, 22, 6), (10, 38, 5.5), (24, 44, 3.5), (13, 53, 3))):
+                    eye(p, cx, cy, r, r * p.r.uniform(0.55, 1.0), 0.24)
+            for x in range(32):
+                for y in range(int(3 + 2.5 * math.sin(x * math.tau / 16) ** 2)):
+                    p.dot(x, y, at(MEAT, 2.8 - y * 0.35))
+            foot(p, 14, 0.5)
+        return go
+
+    def rib(p):
+        for y in range(64):
+            for x in range(32):
+                u = (x + 0.5) / 16 - 1
+                p.dot(x, y, at(BONE, 1.9 + 1.2 * math.cos((u + 0.4) * 1.7) - (1.0 if y % 16 < 2 else 0) + p.r.uniform(-0.18, 0.18)))
+        for _ in range(3):
+            x = p.r.randrange(32)
+            for y in range(p.r.randrange(20, 60)):
+                p.dot(x + 1.5 * math.sin(y * 0.3), y, MEAT[2])
+
+    def floor(i):
+        def go(p):
+            if i in (3, 5):
+                w = Wave(p.r)
+                meat(p, 1.6)
+                sky(p, lambda x, y: w(x, y) > (-0.1 if i == 5 else 0.15), 26)
+            elif i == 2:
+                fur(p, 1.8)
+            else:
+                meat(p, 1.7 + 0.15 * (i % 3))
+            if i == 6:
+                eye(p, 16, 16, 9, 6)
+            if i == 4:
+                for _ in range(7):
+                    x, y = p.r.randrange(3, 28), p.r.randrange(6, 30)
+                    for h in range(5):
+                        for d in range(-(2 - h // 2), 3 - h // 2):
+                            p.dot(x + d, y - h, at(BONE, 2.2 + h * 0.35 - d * 0.3))
+        return go
+
+    def gums(p):
+        meat(p, 2.3)
+        for x0 in range(0, 32, 8):
+            long = p.r.randrange(10, 20)
+            for y in range(4, 4 + long):
+                half = 3.4 * (1 - ((y - 4) / long) ** 2)
+                for d in range(-round(half), round(half) + 1):
+                    p.dot(x0 + 4 + d, y, at(BONE, 3.3 - d * 0.3 - (y - 4) * 0.03))
+
+    def gut(p):
+        for x in (6, 13, 19, 26):
+            long, phase = p.r.randrange(26, 58), p.r.uniform(0, 6)
+            for y in range(long):
+                cx = x + 2.2 * math.sin(y * 0.17 + phase)
+                for d in (-1, 0, 1):
+                    p.dot(cx + d, y, at(MEAT, 2.6 - (d + 1) * 0.6 + 0.5 * math.sin(y * 0.8)))
+            eye(p, int(x + 2.2 * math.sin(long * 0.17 + phase)), min(59, long + 2), 3.4, 3.4, 0.3)
+
+    def deep(p):
+        sky(p, lambda x, y: math.hypot(x - 15.5, y - 15.5) < 15.8, 26)
+
+    def lashes(p):
+        eye(p, 16, 25, 6, 4)
+        tuft(p, 7, 18, PELT, 1.0, 1.2)
+
+    return dict(
+        faces=[face(i) for i in range(4)], pillars=[rib, rib], special=[face(1), face(2)],
+        floors=[floor(i) for i in range(8)], caps=[lambda p: fur(p, 1.7), lambda p: fur(p, 2.1)], trims=[gums, gums],
+        mats=[meat, lambda p: fill(p, BONE, lambda x, y: 2.9 + 0.4 * math.sin(math.tau * y / 16), 0.2), fur, sky],
+        tall=[gut] * 4,
+        small=[lashes, nothing, nothing, lambda p: tuft(p, 8, 24, PELT, 0.7, 1.4),
+               lambda p: eye(p, 15.5, 15.5, 15, 15, 0.20), lambda p: eye(p, 15.5, 15.5, 15, 15, 0.45, STARLIGHT), lambda p: eye(p, 15.5, 15.5, 15, 15, 0.10, LAVA),
+               nothing, fur, deep, nothing],
+    )
+
+
 LOOKS = {
     "overgrown_ruin": ruin,
     "drowned_temple": temple,
@@ -2068,6 +2446,9 @@ LOOKS = {
     "panopticon": panopticon,
     "still_point": still,
     "gathering": gathering,
+    "rabbit_run": warren,
+    "long_burrow": lambda: warren(True),
+    "inside_it": inside_it,
 }
 
 

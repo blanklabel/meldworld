@@ -954,7 +954,8 @@ pub(crate) fn pump_net(
                 if outcome == "victory" {
                     // Stay on the battle screen and show the tally THERE; dismissing
                     // it is what walks you back out (`render_loot_report`).
-                    report.raise("VICTORY", Some(xp), chits, items, gear_drops);
+                    let title = if battle.it_got_away() { "IT GOT AWAY" } else { "VICTORY" };
+                    report.raise(title, Some(xp), chits, items, gear_drops);
                     report.xp_base = xp_base;
                     report.xp_bonuses = xp_bonuses;
                     report.worn = worn;

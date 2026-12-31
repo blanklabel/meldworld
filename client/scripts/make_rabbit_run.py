@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Compose and perform the music of the Rabbit Run (DG-200): a music-hall chase, and what it turns into.
+
+An original tune, in the manner of a 1930s dance band. It opens on the first four notes of the
+victory theme, as every floor does, and the Hindmost has the same tune with its third note crushed.
+There is one of the chase for each time the rabbit has got away, each less right than the last.
+
+Regenerate:  python3 client/scripts/make_rabbit_run.py [--wav DIR]
+Writes assets/music/dungeon_rabbit_run*.ogg and assets/music/boss_hindmost.ogg.
+"""
+import os
+import sys
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+
+from make_bosses import Arena, clap
+from make_dungeons import Desk, chord_at, fiddle, glass, glide, heart, make, pad, pluck, reed, shake, skin, tick, voicing, wood
+from make_victory import RATE, bass, brass, choir, crash, gong, harmony, kick, snare, strings, tower_bell, war_drum
+
+HOP = """C5:.5 F5:.5 G5:.5 C6:1 A5:.5 F5:.5 r:.5 | D6:.5 C6:.5 A5:.5 F5:1 A5:.5 C5:1 |
+         D5:.5 F5:.5 Bb5:.5 D6:1 Bb5:.5 F5:.5 r:.5 | C6:.5 Bb5:.5 A5:.5 C5:1 F5:.5 A5:1 |
+         G5:.5 Bb5:.5 E5:.5 G5:1 C5:.5 E5:.5 r:.5 | A5:.5 C6:.5 F5:.5 A5:1 C5:.5 F5:1 | """
+ROUND = "B4:.5 D5:.5 G5:.5 B5:1 A5:.5 G5:.5 F5:.5 | E5:.5 F5:.5 G5:.5 Bb5:.5 C6:1 r:1"
+HOME = "G5:.5 Bb5:.5 E5:.5 G5:.5 C6:.5 Bb5:.5 G5:.5 E5:.5 | F5:1 C6:.5 A5:.5 F5:1 r:1"
+CREEP = """D5:1 r:.5 D5:.25 E5:.25 F5:1 D5:1 | A5:1 r:.5 G#5:.5 A5:1 F5:1 | E5:1 r:.5 E5:.25 F5:.25 G5:1 E5:1 | C#5:1 E5:1 A5:1 r:1 |
+           Bb5:1 r:.5 A5:.25 Bb5:.25 D6:1 Bb5:1 | G5:1 E5:1 C5:1 E5:1 |
+           F5:.5 A5:.5 C6:.5 F6:1 C6:.5 A5:.5 F5:.5 | E5:.5 G5:.5 Bb5:.5 C6:.5 r:2"""
+
+SOUR = """C5:.5 F5:.5 Gb5:.5 C6:1 Ab5:.5 F5:.5 r:.5 | Db6:.5 C6:.5 Ab5:.5 F5:1 Ab5:.5 C5:1 |
+          Db5:.5 F5:.5 Bb5:.5 Db6:1 Bb5:.5 F5:.5 r:.5 | C6:.5 Bb5:.5 Ab5:.5 C5:1 F5:.5 Ab5:1 |
+          Gb5:.5 Bb5:.5 E5:.5 G5:1 C5:.5 E5:.5 r:.5 | Ab5:.5 C6:.5 F5:.5 Ab5:1 C5:.5 F5:1 |
+          Db5:.5 F5:.5 Gb5:.5 Bb5:1 Ab5:.5 Gb5:.5 F5:.5 | E5:.5 F5:.5 G5:.5 Bb5:.5 C6:1 r:1"""
+SLOW = """C5:1 F5:1 Gb5:1 C6:2 Ab5:1 F5:2 | Db6:1 C6:1 Ab5:1 F5:2 Ab5:1 C5:2 |
+          Gb5:1 Bb5:1 E5:1 G5:2 C5:1 E5:2 | Ab5:1 F5:1 Db5:1 C5:3 r:2"""
+
+
+# What each escape does to it, from none to four. The tune comes apart by degrees: strings slip,
+# notes land a step out, a second clarinet follows that is neither with the first nor in its key,
+# the harmony goes over to the Hindmost's, and the turntable cannot hold its speed.
+BPM = (176, 184, 190, 196, 112)
+WRONG = (0, 0.07, 0.18, 0.32, 0.45)
+SLIP = (0, 0.07, 0.17, 0.28, 0.38)
+GHOST = (0, 0.3, 0.5, 0.75, 0.9)
+APART = (0, 0.18, 0.45, 0.9, 1.0)
+LATE = (0, 0.03, 0.07, 0.13, 0.27)
+WOW = (0, 0.004, 0.011, 0.022, 0.038)
+
+
+def warp(x, depth):
+    """A record that drags and hurries. It is back in step by the end, so the file still loops."""
+    if not depth:
+        return x
+    n = x.shape[1]
+    t = np.arange(n) / n
+    secs = n / RATE
+    slow, quick = round(secs / 3.9), round(secs / 1.1)
+    read = np.arange(n) + n * depth * (np.sin(2 * np.pi * slow * t) / (2 * np.pi * slow) + 0.35 * np.sin(2 * np.pi * quick * t) / (2 * np.pi * quick))
+    around = np.concatenate([x, x[:, :2]], axis=1)
+    return np.array([np.interp(read % n, np.arange(n + 2), side) for side in around])
+
+
+def backward(x, mix, at, beats):
+    a, b, soft = int(at * mix.beat * RATE), int((at + beats) * mix.beat * RATE), int(0.012 * RATE)
+    fade = np.ones(b - a)
+    fade[:soft], fade[-soft:] = np.linspace(0, 1, soft), np.linspace(1, 0, soft)
+    x[:, a:b] = x[:, a:b][:, ::-1] * fade
+
+
+def chase(lap):
+    """F major, in two to the bar: a clarinet that will not be caught, a banjo, and somebody's feet."""
+    mix = Desk(BPM[lap], 128, 1939)
+    r = mix.r
+    luck = np.random.default_rng(1940 + lap)
+    off = lambda m: m + (luck.choice([-1, 1]) if luck.random() < WRONG[lap] else 0) + luck.normal(0, 1) * SLIP[lap] * 0.6
+    first, second = "F|F|Bb|F|C7|F|G7|C7", "F|F|Bb|F|C7|F|C7|F"
+    middle = "Dm|Dm|A7|A7|Gm|C7|F|C7"
+    opening, home, creep = HOP + ROUND, HOP + HOME, CREEP
+    if lap >= 2:
+        second, middle = "F|Fm|Bbm|F|C7|Fm|Gb|C7", "Dm|Dm|A7|Bbm|Gm|Gb|Fm|C7"
+    if lap >= 3:
+        first = second = "Fm|Fm|Bbm|Fm|C7|Fm|Gb|C7"
+        home = SOUR
+    if lap == 4:
+        opening = SOUR
+    plan = harmony(mix, "|".join((first, second, middle, second)), 4)
+    mix.part("lead", 0, 0.1, 0.25 + 0.12 * lap)
+    turns = ((0, opening), (32, home), (96, home))
+    for at, text in turns:
+        mix.line(text, lambda m, s: reed(r, off(m), s * 0.8, 0.8), at)
+        if lap:
+            mix.line(text, lambda m, s: reed(r, off(m) - APART[lap], s * 0.8, 0.7), at + LATE[lap], -0.5, GHOST[lap])
+    mix.part("bars", -5, -0.35, 0.3 + 0.15 * lap)
+    for at, text in turns[1:]:
+        ring = (lambda m, s: glass(off(m) + 12, s, 0.5)) if lap >= 3 else (lambda m, s: wood(off(m) + 12, 0.8, 0.35))
+        mix.line(text, ring, at)
+    mix.part("creep", -1, -0.2, 0.3 + 0.1 * lap).line(creep, lambda m, s: reed(r, off(m), s * 0.5, 0.8), 64, up=-12)
+    mix.line(creep, lambda m, s: pluck(r, off(m), 0.3, 0.6, 1.1, 5.0), 64 + LATE[lap], 0.5)
+    mix.part("horns", -6, 0.35, 0.35)
+    for bar in (*range(8, 16, 2), *range(24, 32, 2)):
+        for beat, m in ((3, 69), (3.5, 72)):
+            mix.put(brass(r, m - 0.25 * lap, 0.16 + 0.1 * lap, 0.8, 2, True), bar * 4 + 4 + beat, 0)
+    mix.part("under", -8, -0.4, 0.4).line(home, lambda m, s: fiddle(r, off(m), s * 0.7), 96, up=-12)
+    mix.part("banjo", -7, 0.3, 0.2)
+    strings_off = (0, 0.5 * SLIP[lap], -1.3 * SLIP[lap], SLIP[lap])
+    for at in range(0, 128):
+        if at % 2:
+            held = voicing(chord_at(plan, at), 57, 3)
+            for k, m in enumerate(held + [held[0] + 1] * (lap >= 3)):
+                mix.put(pluck(r, m + strings_off[k], 0.12, 0.7, 1.2, 9.0), at + (0.012 + 0.012 * lap) * k)
+    mix.part("oom", -5, 0, 0.15).roots(plan, lambda m: pluck(r, m - 0.5 * SLIP[lap], 0.35, 1.0, 0.6, 3.4), 36, ((0, 0), (2, 6 if lap >= 3 else 7)))
+    mix.part("feet", -11, 0, 0.25)
+    limp = ("x.xxx.x.", "x.xxx.x.", "x.xxx..x", "x.xx..x.x.x", "x....x..")[lap]
+    mix.drum(limp, 0.5, {"x": lambda: tick(r, 900, 0.8)}, 0, 64)
+    mix.drum("x...x...", 0.5, {"x": lambda: tick(r, 700, 0.8)}, 64, 96)
+    mix.drum(limp[:-1] + "x", 0.5, {"x": lambda: tick(r, 1000, 0.8)}, 96, 128)
+    if lap < 4:
+        mix.part("brush", -13, -0.2, 0.2).drum(".o", 1, {"o": lambda: snare(r, 0.5)}, 0, 64)
+        mix.drum(".o.o.ooo", 1, {"o": lambda: snare(r, 0.6)}, 96, 128)
+        mix.part("shaker", -19, 0.5, 0.2).drum("xo", 0.5, {"x": lambda: shake(r, 0.5), "o": lambda: shake(r, 0.9)}, 32, 128)
+    mix.part("slide", -8 + lap, 0.2, 0.4)
+    for at, text in ((29, "C5:.5 C6:1"), (61, "F6:.5 F5:1"), (93, "C5:.5 C6:1.5")):
+        mix.put(glide(r, text, mix.beat * (1 + 0.4 * lap), 0.7), at)
+    if lap >= 2:
+        mix.part("under it", (-13, -9, -5)[lap - 2], 0, 0.7)
+        for at in range(0, 128, 8):
+            for k, m in enumerate((41, 47.1, 54.15)[: lap]):
+                mix.put(pad(r, m, 8 * mix.beat, 0.8, 600), at, 0.5 * (-1) ** k)
+    if lap >= 3:
+        mix.part("voices", (-7, -3)[lap - 3], 0, 0.9)
+        for at in (0, 64) if lap == 3 else (0, 32, 64, 96):
+            mix.line(SLOW, lambda m, s: choir(r, m - 0.3, s, 0.9), at, -0.3)
+            mix.line(SLOW, lambda m, s: choir(r, m - 6 + 0.2, s, 0.7), at + 0.5, 0.4, 0.7)
+        mix.part("heart", (-9, -4)[lap - 3], 0, 0.3).drum("X..x....", 0.5, {"X": lambda: heart(1.0), "x": lambda: heart(0.6)})
+        Arena.again(mix, 40, 41, 1)
+        Arena.again(mix, 40, 42, 1)
+        Arena.stop(mix, 59, 1)
+    x = mix.master(1.5 + 0.5 * lap, -16.0)
+    for at in ((), (), (), (60, 108), (28, 60, 92, 116))[lap]:
+        backward(x, mix, at, 4)
+    return warp(x, WOW[lap])
+
+
+def rabbit_run():
+    return chase(0)
+
+
+def rabbit_run_1():
+    return chase(1)
+
+
+def rabbit_run_2():
+    return chase(2)
+
+
+def rabbit_run_3():
+    return chase(3)
+
+
+def rabbit_run_4():
+    return chase(4)
+
+
+def hindmost():
+    """F minor: the chase again on a box that is running down, and then all of it at once."""
+    mix = Arena(152, 160, 200)
+    r = mix.r
+    eight, wide = "Fm|Fm|Bbm|Fm|C7|Fm|Gb|C7", "Fm|Fm|Fm|Fm|Gb|C7|Fm|Fm"
+    plan = harmony(mix, "|".join((eight, eight, wide, eight, eight)), 4)
+    mix.part("box", 0, 0, 0.7).line(SOUR, lambda m, s: glass(m + 12, s, 0.7), 0, -0.2)
+    mix.line(SOUR, lambda m, s: glass(m + 12.4, s, 0.5), 0.06, 0.4, 0.6)
+    mix.line(SOUR, lambda m, s: glass(m + 12, s, 0.6), 128, 0.3)
+    mix.part("reeds", -1, 0.1, 0.35).line(SOUR, lambda m, s: reed(r, m, s * 0.8, 0.9, False), 32)
+    mix.line(SOUR, lambda m, s: reed(r, m - 0.35, s * 0.8, 0.7, False), 32, -0.4)
+    mix.line(SOUR, lambda m, s: reed(r, m, s * 0.8, 0.9, False), 96, 0.2)
+    mix.part("brass", 1, 0, 0.45)
+    mix.brasses(SLOW, plan, 64, 1.0, up=-12)
+    mix.brasses(SOUR, plan, 128, 0.95)
+    mix.part("voices", -4, 0, 0.8).line(SLOW, lambda m, s: choir(r, m, s, 1.0), 64)
+    mix.line(SOUR, lambda m, s: choir(r, m, s, 0.8), 128, 0, 0.7)
+    mix.part("wail", -6, 0, 0.8)
+    for at, side in ((48, -0.6), (112, 0.6), (144, -0.3)):
+        mix.put(glide(r, "C5:2 Gb5:3 F5:3 | Ab5:3 G5:2 E5:3", mix.beat, 0.8), at, side)
+    mix.part("run", -5, 0, 0.25).chug(plan, "XxxXxxXx", 0.5, 48, 3, 32, 64)
+    mix.chug(plan, "X.x.X.x.", 0.5, 48, 3, 64, 96)
+    mix.chug(plan, "XxxXxxXx", 0.5, 48, 3, 96, 160)
+    mix.part("ground", -7, 0, 0.2).roots([p for p in plan if p[0] >= 32], lambda m: bass(r, m, 0.3, 1.0, 0.7), 29, ((0, 0), (1, 0), (2, 7), (3, 1)))
+    mix.part("dark", -11, 0, 0.5).chords(plan, lambda m, s: pad(r, m, s, 0.8, 700), 41, 3)
+    mix.part("feet", -4, 0, 0.25)
+    mix.drum("X..x....", 0.5, {"X": lambda: heart(1.0), "x": lambda: heart(0.6)}, 0, 32)
+    gallop = {"X": lambda: war_drum(r, 0.9, 0.6), "x": lambda: skin(r, 110, 0.7, 0.25, 0.4), "o": lambda: snare(r, 0.9)}
+    mix.drum("X.xXo.xxX.xXo.xo", 0.25, gallop, 32, 64)
+    mix.drum("X...x...X.x.o...", 0.25, gallop, 64, 96)
+    mix.drum("X.xXo.xxX.xXoxxo", 0.25, gallop, 96, 160)
+    mix.part("kicks", -9, 0, 0.1).drum("x.", 1, {"x": lambda: kick(1.0)}, 96, 160)
+    mix.part("claps", -12, 0.4, 0.4).drum(".x", 1, {"x": lambda: clap(r, 1.0)}, 128, 160)
+    mix.part("turn", -5, 0, 0.7)
+    for at in (32, 64, 96, 128):
+        mix.put(crash(r, 0.9), at, 0.3)
+        mix.put(gong(r, 0.8), at, -0.3)
+    for at, m in ((0, 41), (16, 42), (72, 41), (88, 42)):
+        mix.put(tower_bell(m, 0.7, 5.0), at)
+    mix.part("bows", -9, -0.5, 0.4).line(SOUR, lambda m, s: strings(r, m, s, 0.9, 0.03), 128, up=-12)
+    mix.again(100, 104, 2)
+    mix.again(100, 106, 2)
+    mix.stop(127, 1)
+    return mix.master(2.0, -14.8)
+
+
+if __name__ == "__main__":
+    wav = sys.argv[sys.argv.index("--wav") + 1] if "--wav" in sys.argv else None
+    if wav:
+        os.makedirs(wav, exist_ok=True)
+    runs = [(play, "dungeon", wav) for play in (rabbit_run, rabbit_run_1, rabbit_run_2, rabbit_run_3, rabbit_run_4)]
+    with ProcessPoolExecutor(3) as pool:
+        for line in pool.map(make, runs + [(hindmost, "boss", wav)]):
+            print(line, flush=True)

@@ -84,6 +84,7 @@ pub(crate) enum Kind {
     Echo,
     Crawl,
     Gather,
+    Chase,
 }
 
 impl Kind {
@@ -406,6 +407,18 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::Gulp),
         answered: Cue::Goblet,
         missed: Cue::Gorge,
+    },
+    Row {
+        boss: "hindmost",
+        row: 0,
+        kind: Kind::Chase,
+        hold: 1.0,
+        opens: Cue::SlimeHop,
+        turns: Some(Cue::JawsSnap),
+        bed: Some(Cue::SlimeHop),
+        hit: Some(Cue::JawsStrain),
+        answered: Cue::ShadeFade,
+        missed: Cue::JawsCrunch,
     },
     Row {
         boss: "allfather",
@@ -1016,6 +1029,7 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Feast => major::feast(&scene, page),
         Kind::Seat => major::seat(&scene, page),
         Kind::Echo => major::echo(&scene, page),
+        Kind::Chase => major::chase(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }

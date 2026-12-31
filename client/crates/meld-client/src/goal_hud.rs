@@ -66,6 +66,7 @@ pub(crate) fn floor_goal_lines(g: &FloorGoal) -> Vec<String> {
     }
     let mut lines = Vec::new();
     match g.boss_beaten {
+        Some(false) if g.chase.is_some() => lines.push("Catch the rabbit".to_string()),
         Some(false) => lines.push("Beat the boss".to_string()),
         Some(true) => lines.push("Boss beaten".to_string()),
         None => {}

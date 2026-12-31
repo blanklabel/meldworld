@@ -42,6 +42,12 @@ fn authored(name: &str) -> Option<Air> {
         // Dust that was falling and stopped.
         "still_point" => ([0.74, 0.83, 1.0], 1.0, 0.030, 0.0, 0.0, 600.0, 44),
         "gathering" => ([0.60, 0.90, 0.90], 1.3, 0.046, -0.70, 0.03, 3.4, 26),
+        // Dandelion seed.
+        "rabbit_run" => ([1.0, 0.96, 0.84], 1.3, 0.055, 0.05, 0.80, 7.0, 40),
+        // Shed hair.
+        "long_burrow" => ([0.78, 0.70, 0.74], 1.0, 0.050, -0.16, 0.45, 7.0, 34),
+        // Stars, going up.
+        "inside_it" => ([1.0, 0.72, 1.0], 2.4, 0.036, 0.34, 0.30, 6.0, 60),
         "panopticon" => ([1.0, 0.92, 0.60], 2.4, 0.055, 0.10, 0.25, 7.0, 50),
         _ => return None,
     };

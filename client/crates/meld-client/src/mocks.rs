@@ -1455,7 +1455,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     // Answered by leaving them alone.
     let restraint = matches!(row.kind, Kind::Fire | Kind::Hush | Kind::Echo);
     let steps: &[f32] = match (row.kind, answered) {
-        (Kind::Thorn | Kind::Fold | Kind::Seat, _) => &[],
+        (Kind::Thorn | Kind::Fold | Kind::Seat | Kind::Chase, _) => &[],
         (Kind::Signal | Kind::Feast, true) => &[3.0, 4.5, 6.0, 7.5],
         (Kind::Pod | Kind::Crawl, true) => &[4.0, 6.0, 8.0],
         (Kind::Crawl, false) => &[6.5],

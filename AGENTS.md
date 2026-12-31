@@ -2601,6 +2601,13 @@ art that `client/scripts/pour_allfather.py` fits to the game and pours out of hi
 `MELD_WORDS=allfather[2]+giant|beast|heads` shows them, and `MELD_DELVE_FLOOR=stray|aside` goes there
 (with `MELD_FOLLOW=1` autoplay follows the slime down).
 
+**THE RABBIT RUN IS ONE FLOOR THAT TURNS INTO ANOTHER** (`DG-200`, `meld_dungeon_run::rabbit`). A rabbit
+gets away four times and the fifth catch is a boss (`hindmost`). The floor's look goes through
+`looks::TURNS` and its tune through `music::RUNS` as it does, both on `DungeonSceneRes::turned`, so ask
+`built_as()` what to draw and never `look`. `MELD_DELVE=rabbit_run MELD_DELVE_FLOOR=d1:lap<n>` starts
+behind it after `n` escapes. The tune is ours, in the style of an old song that is still in copyright:
+never put that song's own notes in.
+
 **A WIND-UP SHOWS WHAT ANSWERS IT, AND A CREATURE ABOUT TO ACT CAN BE SENT BACK** (`DG-67`,
 `DG-123`, `combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1
 (`abilities::heavy_windup`), of one of four kinds (`Tell`): **jaws** want that hero to Defend,

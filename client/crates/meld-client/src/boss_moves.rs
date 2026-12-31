@@ -26,6 +26,7 @@ const MOVES: &[(&str, &str, &[&str])] = &[
     ("nestiph", CAST, &["spore_fall", "the_dead_feed_her", "root_and_rise", "the_cradle_opens", "nothing_stays_buried"]),
     ("slake", CAST, &["the_deep_cup", "eight_cups", "the_whole_feast", "the_bill_comes_due"]),
     ("ometus", CAST, &["borrowed_hour", "weeping_light", "the_hour_repeats", "chains_of_the_first_shift", "the_still_point"]),
+    ("hindmost", CAST, &["it_sings_your_part", "it_was_never_running", "every_rabbit_there_was", "the_bottom_of_the_hole"]),
 ];
 
 pub(crate) fn clip_of(ability: &str) -> Option<&'static str> {
