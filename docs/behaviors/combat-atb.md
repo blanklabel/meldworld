@@ -326,9 +326,12 @@ Creatures that gang up share one mark and shout when it is set or moves. Whoever
 
 ## Creatures that multiply (DG-169)
 
-1. **Slimes split.** An ordinary slime brought to `[multiplying] split_at` of its health comes apart into two, each with half of what was left and `split_atk` of its strength. A half can split again, `splits` times in all. What ailed the whole one is gone from both halves, and what helped it stays (`DG-191`). On screen, both rings count down from what the whole one had while the halves move apart.
-2. **Fungus replicates.** A sporeling or myconid spends its second turn, and every `bud_every_turns`th after it, growing a copy with `bud_hp` of its health and `bud_atk` of its strength, `buds` times. A copy grows none of its own.
-3. Neither happens past `crowd` creatures standing (fewer on a delve floor that sets its own `crowd`), and no boss does either. What they add pays no more experience or loot.
+1. **Slimes split.** An ordinary slime brought to `[multiplying] split_at` of its health starts to pull itself in two. When it is done there are two, each with all the health the one had left at that moment and `split_atk` of its strength. A half can split again, `splits` times in all. What ailed the whole one is gone from both halves, and what helped it stays (`DG-191`). On screen, both rings count down from what the whole one had while the halves move apart.
+   - **A hit while it is straining counts on both halves** (`DG-204`): it is taken off the whole one, so both come out smaller. One that kills it leaves none.
+2. **Fungus replicates.** A sporeling or myconid spends its second turn, and every `bud_every_turns`th after it, throwing spores to grow a copy with `bud_hp` of its health and `bud_atk` of its strength, `buds` times. A copy grows none of its own.
+3. **Tinder wolves call** (`DG-204`). A wolf howls on its second turn, and every `call_every_turns`th after it, and another runs in with `call_hp` of its health and `call_atk` of its strength, `calls` times. One that was called calls nobody.
+4. **All three are wind-ups** (`DG-204`). They last `windup_ticks`, or until `windup_notice_ticks` after the next hero's turn if that is longer, so a lone hero has time for a hit, and never more than `windup_ticks_max`. A knock stops one: a slime has to act before it can try again, and a fungus or a wolf waits its turns over again. No tell stands on the floor and no words are said. A slime is seen pulling apart, a fungus throwing more and more spores into the air, and a wolf sending rings out from its head. On the wire it is `winding:0` with `grows:split`, `grows:spores` or `grows:howl`, and a `battle.telegraph_started` with an empty `callout_text`. A called wolf carries `called:<who>`.
+5. None of it happens past `crowd` creatures standing (fewer on a delve floor that sets its own `crowd`), and no boss does either. What they add pays no more experience or loot.
 
 ---
 

@@ -156,6 +156,32 @@ impl Tell {
     }
 }
 
+/// What a wind-up that ends in another creature, and not in a blow, looks like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grows {
+    /// A slime pulling itself in two.
+    Split,
+    /// A fungus throwing its spores.
+    Spores,
+    /// A wolf calling another.
+    Howl,
+}
+
+impl Grows {
+    const ALL: [(Grows, &'static str); 3] = [(Grows::Split, "split"), (Grows::Spores, "spores"), (Grows::Howl, "howl")];
+
+    /// `grows:<how>`, on whoever is winding up to it.
+    pub fn token(self) -> String {
+        let word = Self::ALL.iter().find(|g| g.0 == self).map_or("", |g| g.1);
+        format!("grows:{word}")
+    }
+
+    pub fn read<S: AsRef<str>>(statuses: &[S]) -> Option<Grows> {
+        let word = statuses.iter().find_map(|s| s.as_ref().strip_prefix("grows:"))?;
+        Self::ALL.iter().find(|g| g.1 == word).map(|g| g.0)
+    }
+}
+
 /// `tell:<tell>` on whoever is winding up, and `tell:plates:<left>:<of>`.
 pub const TELL_TOKEN: &str = "tell:";
 

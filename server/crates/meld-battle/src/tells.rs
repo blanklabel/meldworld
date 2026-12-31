@@ -1,7 +1,7 @@
 //! What answers a wind-up (DG-123): a guard, enough blows, a crit, or being left alone.
 
 use super::*;
-use meld_proto::abilities::{Tell, Told};
+use meld_proto::abilities::{Grows, Tell, Told};
 
 /// A telegraphed ability in the air.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,11 +20,17 @@ pub(super) struct Windup {
     pub(super) boss: bool,
     /// An eye on a boss that a crit has shut.
     pub(super) met: bool,
+    /// It ends in another of itself and not in a blow ([`crate::multiply`]).
+    pub(super) grows: Option<Grows>,
 }
 
 impl Windup {
     pub(super) fn new(ability: usize, began_at: u64, lands_at: u64, aim: Option<usize>, tell: Option<Tell>) -> Self {
-        Windup { ability, began_at, lands_at, aim, tell, plates: 0, broken: 0, burst: false, boss: false, met: false }
+        Windup { ability, began_at, lands_at, aim, tell, plates: 0, broken: 0, burst: false, boss: false, met: false, grows: None }
+    }
+
+    pub(super) fn growing(by: Grows, began_at: u64, lands_at: u64) -> Self {
+        Windup { grows: Some(by), ..Self::new(0, began_at, lands_at, None, None) }
     }
 
     /// The Signalman's: whoever is lit guards.
@@ -98,7 +104,7 @@ impl Battle {
         able.min_by_key(|&k| self.ticks_to_turn(k)).unwrap_or(t)
     }
 
-    fn ticks_to_turn(&self, i: usize) -> u64 {
+    pub(super) fn ticks_to_turn(&self, i: usize) -> u64 {
         match 1.0 - self.fighters[i].gauge {
             short if short <= 0.0 => 0,
             short => self.charge_ticks(i, short),

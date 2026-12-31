@@ -943,7 +943,7 @@ washes the screen only when it reached three or more bodies. Only when the actio
 else: an ability that damages *and* heals is a blow.
 
 **EACH ABILITY MOVES ITS FIGHTER IN ITS OWN WAY** (`DG-188`,
-[`footwork.rs`](client/crates/meld-client/src/footwork.rs)): one table says who rushes in, runs past, leaps,
+[`footwork.rs`](client/crates/meld-client/src/footwork.rs)): one table says who rushes in, runs past, charges, leaps,
 comes out behind, runs the whole line, weaves, flickers, jumps or stands. A new ability needs a row, and a
 test fails until it has one. Every move lands its blow at the same moment, and the numbers, the effect, the
 health ring and a death all wait for it. It is only a look: who is hit and how hard is the server's.
@@ -2038,7 +2038,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   stairs, as for a new player (`delve_coach.rs`). Autoplay alone has neither. Nobody answers
   the stair, so the run stops there. The two lessons that stop a fight (`guide.rs`, DG-104) never
   come under autoplay: use `meld-game-hands` on a fresh account to see them.
-- **`MELD_SPLIT=1`** with `MELD_BATTLE=1` shows a slime coming apart, over and over.
+- **`MELD_SPLIT=split|spores|howl`** with `MELD_BATTLE=1` shows a slime coming apart, a fungus growing
+  another or a wolf calling one, over and over. These three are wind-ups with no tell (`growing.rs`).
 - **`MELD_WINDOW_AT=<x>,<y>`** with `MELD_WINDOWED=1` creates the window there, in desktop
   pixels, without taking the keyboard, so a run opens on the screen its watcher wants. Add
   `MELD_OFFSCREEN=1` to keep it under the other windows and still capture.

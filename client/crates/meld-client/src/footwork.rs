@@ -16,6 +16,8 @@ pub(crate) enum Move {
     Leap,
     /// Gone, and out behind them.
     Behind,
+    /// Back a step, then headlong into them and a little way on.
+    Charge,
     /// Along the whole line of them.
     Sweep,
     /// From side to side.
@@ -83,6 +85,7 @@ const CREATURES: &[(Move, &[&str])] = &[
         ],
     ),
     (Leap, &["shatter_pounce", "umbral_pounce"]),
+    (Charge, &["thorn_charge", "antler_rush", "rail_charge"]),
     (Sweep, &["trample"]),
 ];
 
@@ -98,6 +101,23 @@ const GONE_AT: f32 = 0.80;
 /// When a body that travels starts back, and is home.
 const LEAVES: f32 = 0.52;
 const HOME_AT: f32 = 0.94;
+
+/// How long a move takes, when most take `blink`.
+pub(crate) fn secs(step: Move, blink: f32) -> f32 {
+    blink * if step == Charge { 1.6 } else { 1.0 }
+}
+
+/// When a charge has gone back as far as it goes.
+const DRAWN_BACK: f32 = 0.12;
+
+/// When a body starts to strike, as a share of its move.
+pub(crate) fn strikes_at(step: Move) -> f32 {
+    if step == Charge { LANDS - 0.06 } else { OUT_AT }
+}
+
+pub(crate) fn on_the_run(step: Move, u: f32) -> bool {
+    step == Charge && ((0.0..LANDS).contains(&u) || (LEAVES..HOME_AT).contains(&u))
+}
 
 /// How near it stops, and how far past its target a body comes out and to the side, where a big
 /// body does not hide it.
@@ -168,6 +188,14 @@ pub(crate) fn place(step: Move, u: f32, to: &[Vec3], home: Vec3) -> Place {
         }
         _ if first.length_squared() < 0.01 => HOME,
         Rush => at(stop(first) * there(u) + toward * 0.35 * hump(u, LANDS - 0.08, LANDS + 0.08)),
+        Charge => {
+            let back = ease(span(u, 0.0, DRAWN_BACK));
+            let run = span(u, DRAWN_BACK, LANDS).powi(2);
+            let on = 0.7 * ease(span(u, LANDS, LANDS + 0.08));
+            let hit = first - toward * 0.6_f32.min(first.length() * 0.5);
+            let out = (toward * -0.9 * back).lerp(hit, run) + toward * on;
+            at(out * (1.0 - ease(span(u, LEAVES, HOME_AT))))
+        }
         Leap => {
             let mid = stop(to.iter().map(|v| flat(*v)).sum::<Vec3>() / to.len() as f32);
             let along = span(u, 0.04, LANDS) - span(u, LEAVES + 0.04, HOME_AT);
@@ -212,7 +240,7 @@ pub(crate) fn place(step: Move, u: f32, to: &[Vec3], home: Vec3) -> Place {
 mod tests {
     use super::*;
 
-    const ALL: [Move; 9] = [Stand, Rush, Past, Leap, Behind, Sweep, Weave, Flit, Vault];
+    const ALL: [Move; 10] = [Stand, Rush, Past, Leap, Behind, Charge, Sweep, Weave, Flit, Vault];
     const FOES: [Vec3; 3] = [Vec3::new(0.5, 0.0, -6.0), Vec3::new(3.2, 0.0, -6.0), Vec3::new(-2.2, 0.0, -6.5)];
 
     #[test]
@@ -253,13 +281,26 @@ mod tests {
 
     #[test]
     fn a_body_is_at_whoever_it_is_for_when_the_blow_lands() {
-        for m in [Rush, Past, Behind] {
+        for m in [Rush, Past, Behind, Charge] {
             let p = place(m, LANDS, &FOES[..1], Vec3::ZERO);
             assert!(p.off.distance(FOES[0]) < 1.7 && p.width > 0.95, "{m:?} {p:?}");
         }
         assert!(place(Leap, LANDS, &FOES[..1], Vec3::ZERO).off.y < 0.01);
         let p = place(Behind, LANDS, &FOES[..1], Vec3::ZERO);
         assert!(p.behind && p.off.z < FOES[0].z, "{p:?}");
+    }
+
+    /// Asked for from play: a boar that winds up a charge should be seen to run at who it hits.
+    #[test]
+    fn a_charge_goes_back_first_and_then_into_whoever_it_is_for() {
+        let z = |u: f32| place(Charge, u, &FOES[..1], Vec3::ZERO).off.z;
+        assert!(z(DRAWN_BACK) > 0.7, "it goes straight in");
+        assert!(z(LANDS) - FOES[0].z < 0.7 && z(LANDS + 0.09) < FOES[0].z + 0.01, "it stops short of them");
+        assert!(on_the_run(Charge, 0.2) && !on_the_run(Charge, 0.45) && !on_the_run(Rush, 0.2));
+        assert!(secs(Charge, 1.0) > secs(Rush, 1.0));
+        for key in ["thorn_charge", "antler_rush"] {
+            assert_eq!(of(key), Charge, "{key}");
+        }
     }
 
     #[test]
@@ -272,7 +313,7 @@ mod tests {
 
     #[test]
     fn with_nobody_to_go_to_they_stay() {
-        for m in [Rush, Past, Leap, Behind, Sweep] {
+        for m in [Rush, Past, Leap, Behind, Charge, Sweep] {
             assert_eq!(place(m, LANDS, &[], Vec3::ZERO), HOME);
             assert_eq!(place(m, LANDS, &[Vec3::ZERO], Vec3::ZERO), HOME);
         }

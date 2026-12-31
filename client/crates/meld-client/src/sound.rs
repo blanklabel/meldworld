@@ -157,8 +157,8 @@ pub(crate) fn heard(msg: &ServerMsg, battle: &BattleData, craft: &CraftData, now
         ServerMsg::Gauge { updates } if !ears.called.is_empty() => {
             ears.called.retain(|id| updates.iter().all(|(who, gauge, ..)| who != id || *gauge > 0.99));
         }
-        ServerMsg::Telegraph { .. } => sfx.play(Cue::WindUp),
-        ServerMsg::Reinforcements { .. } => sfx.play(Cue::Notice),
+        ServerMsg::Telegraph { text, .. } if !text.is_empty() => sfx.play(Cue::WindUp),
+        ServerMsg::Reinforcements { arrived, .. } if *arrived > 0 => sfx.play(Cue::Notice),
         ServerMsg::CombatantsJoined { combatants } if combatants.iter().any(|c| c.is_player) => sfx.play(Cue::Joined),
         ServerMsg::ActionResolved { actor, action, damage_type, effects, .. } => {
             let second = effects.iter().position(|e| e.status.as_deref() == Some(statuses::OTHER_HAND));

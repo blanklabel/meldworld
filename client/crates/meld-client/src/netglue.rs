@@ -655,6 +655,7 @@ pub(crate) fn pump_net(
                 hitfx.callouts.retain(|c| c.combatant_id != combatant_id);
                 if crate::trial_feed::performed(&battle, &combatant_id, &text) {
                     battle.trial_news.push(crate::trial_feed::Said::Opened);
+                    hitfx.act_clip.insert(combatant_id, crate::boss_moves::CAST.to_string());
                 } else {
                     // One that turned on somebody else is still the same blow.
                     let before = battle.windups.iter().find(|w| w.who == combatant_id).map_or(0.0, |w| w.total);
@@ -665,16 +666,20 @@ pub(crate) fn pump_net(
                         left: lands_in,
                         total: before.max(lands_in),
                     });
+                    // Straining, throwing spores and howling are not blows (`growing`).
+                    if text.is_empty() {
+                        hitfx.act_clip.remove(&combatant_id);
+                    } else {
+                        hitfx.act_clip.insert(combatant_id.clone(), crate::boss_moves::CAST.to_string());
+                    }
                     hitfx.callouts.push(Callout {
-                        combatant_id: combatant_id.clone(),
+                        combatant_id,
                         text,
                         age: 0.0,
                         ttl: lands_in + 0.5,
                         flashing: true,
                     });
                 }
-                // Whoever has no cast makes do with its attack.
-                hitfx.act_clip.insert(combatant_id, crate::boss_moves::CAST.to_string());
             }
             ServerMsg::RoomPulse { effects, next_ms, .. } => {
                 battle.room_beats += 1;
@@ -745,7 +750,7 @@ pub(crate) fn pump_net(
                 let show_elements = perks.0.hunter_threat > 0;
                 let step = ability.as_deref().map_or(footwork::Move::Stand, footwork::of);
                 let moves = step != footwork::Move::Stand;
-                let arrives = if moves { feel.blink * footwork::LANDS } else { 0.0 };
+                let arrives = if moves { footwork::secs(step, feel.blink) * footwork::LANDS } else { 0.0 };
                 let mut met: Vec<String> = Vec::new();
                 for e in effects.iter().filter(|e| e.target != actor) {
                     if !met.contains(&e.target) {
@@ -869,16 +874,16 @@ pub(crate) fn pump_net(
             }
             ServerMsg::CombatantsJoined { combatants } => {
                 for c in combatants {
-                    let halved = c.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::HALVED_TOKEN));
+                    use meld_proto::statuses::{CALLED_TOKEN, HALVED_TOKEN, OFF_TOKEN};
+                    let halved = c.statuses.iter().any(|s| s.starts_with(HALVED_TOKEN));
+                    let of = c.statuses.iter().find_map(|s| s.strip_prefix(OFF_TOKEN).or(s.strip_prefix(CALLED_TOKEN)));
+                    let known = battle.combatants.iter().any(|x| x.id == c.id);
+                    if let Some(done) = if known { halved.then_some(c.id.as_str()) } else { of } {
+                        battle.windups.retain(|w| w.who != done);
+                        hitfx.callouts.retain(|c| !(c.combatant_id == done && c.flashing));
+                    }
                     if let Some(old) = battle.combatants.iter_mut().find(|x| halved && x.id == c.id) {
                         (old.hp, old.max_hp, old.statuses) = (c.hp, c.max_hp, c.statuses);
-                        hitfx.callouts.push(Callout {
-                            combatant_id: c.id,
-                            text: "IT SPLITS IN TWO!".into(),
-                            age: 0.0,
-                            ttl: 1.6,
-                            flashing: false,
-                        });
                     } else if !battle.combatants.iter().any(|x| x.id == c.id) {
                         if !battle.spectating && c.is_player && c.player_id.as_ref() == Some(&session.player_id) {
                             battle.your_ids.push(c.id.clone());

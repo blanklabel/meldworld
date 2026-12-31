@@ -797,7 +797,7 @@ pub(crate) fn in_the_arena(c: &CombatantView, dissolving: &HashSet<&str>) -> boo
     c.is_player || c.hp > 0 || dissolving.contains(c.id.as_str())
 }
 
-/// How far behind its place a hero who joins a fight under way sets off from.
+/// How far behind its place a hero who joins a fight under way sets off from, or a wolf that was called.
 const RUNS_IN_FROM: f32 = 5.0;
 
 /// Reconcile the 3D battle arena with `BattleData`. Your party lines up on the near
@@ -951,10 +951,25 @@ pub(crate) fn sync_battle_actors(
     // row would put half the encounter off both edges at a size the world now spawns.
     for c in &enemies {
         let out_of = c.statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::OFF_TOKEN));
-        if let Some(at) = out_of.filter(|_| !stood.0.contains_key(&c.id)).and_then(|id| stood.0.get(id).copied()) {
-            stood.0.insert(c.id.clone(), at);
+        let new = !stood.0.contains_key(&c.id);
+        if let Some((of, at)) = out_of.filter(|_| new).and_then(|id| Some((id, stood.0.get(id).copied()?))) {
+            let halves = c.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::HALVED_TOKEN));
+            let aside = if halves { turn.place(Vec3::X * crate::growing::APART) } else { Vec3::ZERO };
+            stood.0.insert(of.to_string(), at - aside);
+            stood.0.insert(c.id.clone(), at + aside);
         }
     }
+    let mut called: Vec<(String, Vec3)> = Vec::new();
+    let joins: HashSet<&str> = enemies
+        .iter()
+        .filter(|c| !stood.0.contains_key(&c.id) && c.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::CALLED_TOKEN)))
+        .map(|c| c.id.as_str())
+        .collect();
+    let mut runs_in = |c: &CombatantView, seat: Vec3| {
+        if joins.contains(c.id.as_str()) {
+            called.push((c.id.clone(), seat + seat.try_normalize().unwrap_or(Vec3::NEG_Z) * RUNS_IN_FROM));
+        }
+    };
     let rear: Vec<bool> =
         enemies.iter().map(|c| c.statuses.iter().any(|s| s == "row:back")).collect();
     let (front_n, back_n) =
@@ -971,8 +986,10 @@ pub(crate) fn sync_battle_actors(
             let rank = |j: &usize| rear[*j] == rear[i] && side_of(front_of(enemies[*j])) == side;
             let (n, at) = ((0..enemies.len()).filter(rank).count(), (0..i).filter(rank).count());
             let seat = turn.seat(seat_round(side, rear[i], at, n));
+            runs_in(c, seat.0);
             spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, seat, h);
         }
+        stood.0.extend(called);
         return;
     }
     let deep = gap * 0.9;
@@ -989,8 +1006,11 @@ pub(crate) fn sync_battle_actors(
             (front_n, fi - 1, 0.0, 0.0)
         };
         let x = (idx as f32 - (n.max(1) as f32 - 1.0) * 0.5 + inset) * gap;
-        spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, turn.seat((Vec3::new(x, 0.0, cz + z_off), Vec2::new(0.0, 1.0))), h);
+        let seat = turn.seat((Vec3::new(x, 0.0, cz + z_off), Vec2::new(0.0, 1.0)));
+        runs_in(c, seat.0);
+        spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, seat, h);
     }
+    stood.0.extend(called);
 }
 
 /// **WHAT COLOUR AN ORDER IS.** Red strikes, blue is a manifestation or a martial skill,
@@ -1306,7 +1326,8 @@ pub(crate) fn drive_battle_action_clips(
     // turn without an animation while its damage lands like everyone else's.
     let mut played: Vec<String> = Vec::new();
     for (ba, mut cs) in &mut q {
-        let early = hitfx.moving.contains_key(&ba.id) && hitfx.acts.get(&ba.id).is_some_and(|age| *age < footwork::OUT_AT * feel.blink);
+        let early = hitfx.moving.get(&ba.id).zip(hitfx.acts.get(&ba.id));
+        let early = early.is_some_and(|(step, age)| *age < footwork::strikes_at(*step) * footwork::secs(*step, feel.blink));
         if let Some(clip) = hitfx.act_clip.get(&ba.id).filter(|_| !early) {
             played.push(ba.id.clone());
             if let Some(play) = clip_for(clip, |c| cs.frames.clips.contains_key(c)) {
@@ -1330,12 +1351,16 @@ pub(crate) fn drive_battle_facing(
     at: Query<(&BattleActor, &Transform)>,
     mut q: Query<(&BattleActor, &mut hd2d::CharSprite)>,
 ) {
+    let runs = |id: &str| {
+        let on = hitfx.moving.get(id).zip(hitfx.acts.get(id));
+        on.is_some_and(|(step, age)| footwork::on_the_run(*step, age / footwork::secs(*step, feel.blink)))
+    };
     let past = |id: &str| {
         let Some(step) = hitfx.moving.get(id) else { return false };
         let stands = |id: &str| at.iter().find(|(a, _)| a.id == id).map(|(_, tf)| tf.translation);
         let (Some(age), Some(from)) = (hitfx.acts.get(id), stands(id)) else { return false };
         let to: Vec<Vec3> = hitfx.act_target.get(id).into_iter().flatten().filter_map(|t| stands(t)).map(|t| t - from).collect();
-        footwork::place(*step, age / feel.blink, &to, from).behind
+        footwork::place(*step, age / footwork::secs(*step, feel.blink), &to, from).behind
     };
     for (ba, mut cs) in &mut q {
         let stance = match battle.view(&ba.id) {
@@ -1349,6 +1374,9 @@ pub(crate) fn drive_battle_facing(
         };
         if cs.stance != stance {
             cs.stance = stance;
+        }
+        if runs(&ba.id) {
+            cs.still = 0.0;
         }
         let awaiting =
             past(&ba.id) || battle.active.as_deref() == Some(ba.id.as_str()) && battle.ready.contains(&ba.id);
@@ -1521,7 +1549,7 @@ pub(crate) fn animate_battle_actors(
             (Some(way), Some(from)) => {
                 let on = hitfx.act_target.get(&s.id).into_iter().flatten();
                 let to: Vec<Vec3> = on.filter_map(|t| at.get(t.as_str())).map(|t| *t - *from).collect();
-                let way = footwork::place(*way, lunge_age / feel.blink, &to, *from);
+                let way = footwork::place(*way, lunge_age / footwork::secs(*way, feel.blink), &to, *from);
                 (Vec3::new(way.off.x, 0.0, way.off.z), way)
             }
             _ => (toward * lunge, footwork::HOME),
@@ -4216,7 +4244,7 @@ pub(crate) fn advance_hit_fx(time: Res<Time>, feel: Res<BattleFeel>, run: Res<Tu
     let HitFx { acts, twice, moving, .. } = &mut *hitfx;
     acts.retain(|who, a| {
         *a += dt;
-        *a < if moving.contains_key(who) { feel.blink } else { feel.lunge_ttl + if twice.contains(who) { feel.other_hand } else { 0.0 } }
+        *a < if let Some(step) = moving.get(who) { footwork::secs(*step, feel.blink) } else { feel.lunge_ttl + if twice.contains(who) { feel.other_hand } else { 0.0 } }
     });
     moving.retain(|who, _| acts.contains_key(who));
     twice.retain(|who| acts.contains_key(who));
@@ -4362,7 +4390,7 @@ pub(crate) fn render_hit_fx(
                 .filter(|c| !c.is_player && c.hp > 0)
                 .filter_map(|c| rows.rect(&c.id))
                 .collect();
-            for c in hitfx.callouts.iter().filter(|c| !shown(c)) {
+            for c in hitfx.callouts.iter().filter(|c| !c.text.is_empty() && !shown(c)) {
                 let alpha = if c.flashing {
                     // Flash between bright and dim while channeling.
                     0.55 + 0.45 * (c.age * 9.0).sin().abs()
