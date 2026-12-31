@@ -24,13 +24,14 @@ pub(super) struct Stages {
     pub(super) kept: kept::Kept,
     pub(super) flock: congregation::Flock,
     pub(super) mane: magnet::Mane,
+    pub(super) water: mire::Water,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), graves: Default::default(), flock: Default::default(), mane: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), graves: Default::default(), flock: Default::default(), mane: Default::default(), water: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -57,6 +58,7 @@ impl Stages {
             (trials::BOWL_TOKEN, self.flock.drunk),
             (trials::BLADES_TOKEN, blades),
             (trials::MAIL_TOKEN, mail),
+            (trials::WATER_TOKEN, self.water.deep as usize),
         ] {
             out.extend((n > 0).then(|| format!("{token}{n}")));
         }

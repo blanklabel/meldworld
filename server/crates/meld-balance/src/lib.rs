@@ -385,6 +385,15 @@ pub struct BossStages {
     pub spikes_gap_ticks: u64,
     pub spike_hit: f64,
     pub spike_return: f64,
+    pub water_per_step: f64,
+    pub water_rise_ticks: u64,
+    pub water_ebb_ticks: u64,
+    pub drowned_hp_mult: f64,
+    pub held_ticks: u64,
+    pub drain_every_ticks: u64,
+    pub drain_hit: f64,
+    pub drain_guarded: f64,
+    pub drag_hit: f64,
 }
 
 /// Every hit is a share of the hero's max HP.

@@ -26,6 +26,9 @@ mod congregation;
 mod magnet;
 #[cfg(test)]
 mod magnet_tests;
+mod mire;
+#[cfg(test)]
+mod mire_tests;
 #[cfg(test)]
 mod congregation_tests;
 #[cfg(test)]

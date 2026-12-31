@@ -98,10 +98,13 @@ pub enum Watch {
     /// A needle for each thing it took, at whoever it took it from, and some of its own. A guard
     /// catches one and gets that thing back.
     Spikes,
+    /// Each body has hold of a hero ([`HELD_TOKEN`]) and drains them. A guard keeps that hero from
+    /// being pulled under. Killing the body frees them, and raises the water.
+    Holds,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 30] = [
+    pub const ALL: [Watch; 31] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -132,6 +135,7 @@ impl Watch {
         Watch::Collects,
         Watch::Poles,
         Watch::Spikes,
+        Watch::Holds,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -167,6 +171,7 @@ impl Watch {
             Watch::Collects => "collects",
             Watch::Poles => "poles",
             Watch::Spikes => "spikes",
+            Watch::Holds => "holds",
         }
     }
 
@@ -195,7 +200,7 @@ impl Watch {
         use crate::abilities::Tell;
         use Watch::*;
         let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Burrows | Among);
-        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings | Burrows | Among | Prey | Poles);
+        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings | Burrows | Among | Prey | Poles | Holds);
         match tell {
             Tell::Plates | Tell::Eye => holds,
             // Nobody may guard twice running in an echo, and a swelling leaves them little else.
@@ -344,6 +349,8 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "ironmaw", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "ironmaw", look: Some("poles"), line: "Something inside it starts to hum", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "ironmaw", look: Some("mane"), line: "Its needles are red hot", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "miredrowned", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "miredrowned", look: Some("risen"), line: "They were here first", weak: &[], tough: &[], only_now: &[] },
 ];
 
 pub fn stages_of(boss: &str) -> impl Iterator<Item = &'static Stage> + '_ {
@@ -386,6 +393,19 @@ pub const DRUNK_STATUS: &str = "trial_drunk";
 pub fn pulls_metal(boss: &str) -> bool {
     boss == "ironmaw"
 }
+
+/// Whether the water rises round it, each step of it a step of power to what it casts.
+pub fn floods(boss: &str) -> bool {
+    boss == "miredrowned"
+}
+
+/// `trial_water:<n>`: how deep it is.
+pub const WATER_TOKEN: &str = "trial_water:";
+/// On a hero one of the Drowned has hold of, and `trial_holds:<hero>` on that one.
+pub const HELD_TOKEN: &str = "trial_held";
+pub const HOLDS_TOKEN: &str = "trial_holds:";
+/// The status effect as a hero is pulled under.
+pub const UNDERWATER_STATUS: &str = "trial_underwater";
 
 /// `trial_blades:<n>` and `trial_mail:<n>`: the weapons and the plates in its mane.
 pub const BLADES_TOKEN: &str = "trial_blades:";
@@ -718,7 +738,7 @@ pub const TRIALS: &[Trial] = &[
         opens: Opens::Stage(2),
         mode: Mode::Acts,
         watch: Watch::Poles,
-        shell: true,
+        shell: false,
         missed: Missed::PaidOnTheWay,
         bodies: None,
         quick: false,
@@ -731,7 +751,7 @@ pub const TRIALS: &[Trial] = &[
         opens: Opens::Stage(3),
         mode: Mode::Acts,
         watch: Watch::Spikes,
-        shell: true,
+        shell: false,
         missed: Missed::PaidOnTheWay,
         bodies: None,
         quick: false,
@@ -780,7 +800,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "miredrowned",
-        opens: Opens::Every,
+        opens: Opens::Stage(1),
         mode: Mode::Acts,
         watch: Watch::Guards,
         shell: false,
@@ -790,6 +810,19 @@ pub const TRIALS: &[Trial] = &[
         tell: "The water is rising",
         answered_text: "The water falls back",
         missed_text: "The water comes down on you all",
+    },
+    Trial {
+        boss: "miredrowned",
+        opens: Opens::Stage(2),
+        mode: Mode::Acts,
+        watch: Watch::Holds,
+        shell: true,
+        missed: Missed::PaidOnTheWay,
+        bodies: Some(Bodies { name: "Drowned", count: 3, acts: false }),
+        quick: false,
+        tell: "The Drowned take hold",
+        answered_text: "They let go, and sink",
+        missed_text: "Somebody is under the water",
     },
     Trial {
         boss: "ashenleviathan",
@@ -1092,6 +1125,8 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
     let (tied, taut, pulled) = (wears(TIED_TOKEN), wears(TAUT_TOKEN), wears(PULLED_TOKEN));
     Some(match open_on(boss)? {
         Watch::Hands if called && (!marked || guarded) => Answer::Strike,
+        Watch::Holds if wears(HELD_TOKEN) => Answer::Defend,
+        Watch::Holds => Answer::StrikeTheBody,
         Watch::Poles if called => Answer::Strike,
         Watch::Spikes if passed => Answer::Free,
         Watch::Spikes => Answer::Defend,
@@ -1155,7 +1190,7 @@ mod tests {
         use Watch::*;
         for w in Watch::ALL {
             let (guard, plates, swell) = match w {
-                Plates | Brace | Hands | Chained | Poles => (false, false, true),
+                Plates | Brace | Hands | Chained | Poles | Holds => (false, false, true),
                 Prey => (false, false, true),
                 Breath | Timing | Feed | Echo | Wings | Among | Burrows => (true, true, true),
                 Guards | RefrainStrikes | Silence | Signals => (true, true, false),
@@ -1242,7 +1277,7 @@ mod tests {
     #[test]
     fn only_a_trial_about_bodies_summons_them() {
         for t in TRIALS {
-            let about = matches!(t.watch, Watch::Body | Watch::Bare | Watch::Pods | Watch::Haunted | Watch::Burrows | Watch::Among | Watch::Kneels | Watch::Collects) || t.watch.goes_home();
+            let about = matches!(t.watch, Watch::Body | Watch::Bare | Watch::Pods | Watch::Haunted | Watch::Burrows | Watch::Among | Watch::Kneels | Watch::Collects | Watch::Holds) || t.watch.goes_home();
             assert_eq!(t.bodies.is_some(), about, "{}", t.boss);
             assert!(t.bodies.is_none_or(|b| b.count > 0), "{}", t.boss);
             // Or striking the boss past the body would be the better play.
