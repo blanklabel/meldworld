@@ -2948,6 +2948,9 @@ now, all through the one funnel `deny_gauge`:
   entry, so the variety falls out of the 52 kits already authored instead of a new field on
   all of them, and a boss whose scarcest entry is a self-heal comes back up and MENDS
   (`the_rarest_thing_in_a_boss_book_is_not_always_damage` holds the roster to that variety).
+  **A boss answers with the wind-up it has used least instead** (`Battle::rebuke`, `DG-195`): knocked
+  back every round, it had been using the same one of its four for 60 to 95% of a fight. Count them in
+  a played fight before saying a boss has variety.
   Armed only where a kit EXISTS, so the rule is universal while the effect stays a boss
   mechanic and nothing needs a flag saying it is one. It is **not a reaction** (this engine deliberately has none — the Psyker doc's Dampen/
   Static/Vent are left unbuilt rather than reinvented wearing the name): a flag consumed when

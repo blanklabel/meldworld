@@ -284,6 +284,7 @@ A hero's gauge is sent as full only while the server will accept an order for th
    - **Plates:** a boss has `boss_plates` of them at any level. Each takes an equal part of what lies above `boss_answered`, so with all of them off that share still lands. Plates that are gone stop nothing more.
    - **Eye:** a crit shuts it, and `boss_answered` lands. The mark comes down at once (`tell_met`).
    - **Swell:** left alone it still goes off, for `boss_answered`. Struck, it bursts on whoever struck it, at full.
+   - **Knocked back, a boss answers with the wind-up it has used least** in that fight, of those it could use now. Any other creature still answers with its rarest ability.
    - **A wind-up never contradicts an open move** (`Watch::bars`). No plates or eye starts while the move wants blows held; no swell while it wants blows on the boss, or forbids the same order twice running. A rebuke that would break this waits.
    - A boss nobody can beat (the garden's last) stops winding up once its patience runs out, and plates no longer stop its blows, so its fight still ends.
    - The Sunken Garden's Briar Lord has none of this. His fight never changes (`bosses::fights_as_he_always_did`): his wind-ups all want a guard, and an answered move staggers him.

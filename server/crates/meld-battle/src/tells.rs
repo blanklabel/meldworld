@@ -95,6 +95,7 @@ impl Battle {
             w.plates = if w.boss { self.windups.boss_plates } else { grown };
         }
         self.fighters[i].channel = Some(w);
+        *self.fighters[i].wound_up.entry(idx).or_default() += 1;
     }
 
     /// `t`, or whoever acts soonest if `t`'s turn is too far off to guard in.

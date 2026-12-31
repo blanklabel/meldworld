@@ -438,6 +438,8 @@ pub struct Fighter {
     pub slow_floor: f64,
     /// Per-ability (pool index) tick at which it may be used again.
     ability_ready_at: HashMap<usize, u64>,
+    /// How often it has wound each one up.
+    wound_up: HashMap<usize, u32>,
     /// An in-flight telegraphed ability: (pool index, executes_at tick). While
     /// set the monster is channeling — its gauge is frozen and it takes no
     /// other turns until the cast lands.
@@ -631,6 +633,7 @@ impl Fighter {
             form: None,
             slow_floor: 0.0,
             ability_ready_at: HashMap::new(),
+            wound_up: HashMap::new(),
             channel: None,
             cut_off: false,
             timed_statuses: Vec::new(),
@@ -5677,6 +5680,26 @@ impl Battle {
             .map(|(idx, _)| idx)
     }
 
+    /// A boss answers with the wind-up it has used least. Knocked back every round, one that always
+    /// answered with its rarest asked the same thing of a party all fight.
+    pub(crate) fn rebuke(&self, i: usize) -> Option<usize> {
+        let f = &self.fighters[i];
+        let rarest = self.signature_ability(i);
+        if f.boss_kind.is_empty() || meld_proto::bosses::fights_as_he_always_did(&f.boss_kind) {
+            return rarest;
+        }
+        let condition = f.condition();
+        let open = f.abilities.iter().enumerate().filter(|(idx, a)| {
+            a.telegraph_ticks > 0
+                && a.min_level <= f.level
+                && a.when.is_none_or(|w| condition >= Some(w))
+                && self.in_form(i, a)
+                && !self.trial_bars(i, *idx)
+        });
+        let least = open.min_by_key(|(idx, a)| (f.wound_up.get(idx).copied().unwrap_or(0), a.weight));
+        least.map(|(idx, _)| idx).or(rarest)
+    }
+
     fn take_monster_turn(&mut self, actor_i: usize, events: &mut Vec<Event>) -> Option<Resolution> {
         let now = self.tick_count;
         if let Some(late) = self.fighters[actor_i].late {
@@ -5719,7 +5742,7 @@ impl Battle {
         // this is the fight answering an interruption. Consumed whether or not it fires, so a
         // single knock buys a single rebuke.
         if self.fighters[actor_i].rebuke_pending {
-            let idx = self.signature_ability(actor_i);
+            let idx = self.rebuke(actor_i);
             if !idx.is_some_and(|idx| self.trial_bars(actor_i, idx)) {
                 self.fighters[actor_i].rebuke_pending = false;
                 if let Some(idx) = idx {

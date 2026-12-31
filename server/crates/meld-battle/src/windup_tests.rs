@@ -554,3 +554,25 @@ fn answering_a_boss_weakens_its_wind_up_and_never_stops_it() {
         assert!(taken[1] < taken[0], "{tell:?}: {} answered, {} not", taken[1], taken[0]);
     }
 }
+
+#[test]
+fn a_boss_knocked_back_again_and_again_answers_with_each_wind_up_in_turn() {
+    for (kind, uses) in [("rustfang", 4), ("briarlord", 1), ("", 1)] {
+        let mut battle = facing(4, Tell::Plates);
+        let m = battle.idx("m").unwrap();
+        battle.fighters[m].boss_kind = kind.into();
+        battle.fighters[m].abilities = Tell::ALL
+            .into_iter()
+            .zip(1..)
+            .map(|(tell, weight)| MonsterAbility { tell: Some(tell), weight, ..blow(5) })
+            .collect();
+        let mut used = std::collections::HashSet::new();
+        for _ in 0..8 {
+            let i = battle.rebuke(m).expect("it answers");
+            used.insert(i);
+            battle.start_wind_up(m, i);
+            battle.fighters[m].channel = None;
+        }
+        assert_eq!(used.len(), uses, "{kind:?}");
+    }
+}
