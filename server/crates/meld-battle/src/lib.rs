@@ -746,6 +746,7 @@ impl Fighter {
         if let Some(w) = self.channel {
             v.push(format!("{WINDING_STATUS}:{}", w.broken_pct()));
             v.extend(w.told().map(|t| t.token()));
+            v.extend(w.grows.map(|g| g.token()));
         }
         if self.cut_off {
             v.push(CUT_OFF_STATUS.to_string());
@@ -2170,7 +2171,7 @@ impl Battle {
         }
 
         self.grow_back(&mut events);
-        self.come_apart();
+        self.multiply(&mut events);
 
         if let Some(pulse) = self.room_pulse() {
             events.push(pulse);
@@ -5687,8 +5688,8 @@ impl Battle {
         if let Some(sown) = self.sow(actor_i) {
             return Some(sown);
         }
-        if let Some(budded) = self.bud(actor_i) {
-            return Some(budded);
+        if self.bud(actor_i, events) {
+            return None;
         }
         if let Some(w) = self.fighters[actor_i].waits {
             return self.waiter_turn(actor_i, w);
@@ -5799,7 +5800,7 @@ impl Battle {
         let w = f.channel.filter(|_| f.alive)?;
         Some(Event::TelegraphStarted {
             combatant_id: f.combatant_id.clone(),
-            callout_text: f.abilities[w.ability].callout_text.clone(),
+            callout_text: if w.grows.is_some() { String::new() } else { f.abilities[w.ability].callout_text.clone() },
             executes_at_tick: w.lands_at,
             target_id: w.aim.map(|t| self.fighters[t].combatant_id.clone()),
         })
