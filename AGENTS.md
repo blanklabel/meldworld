@@ -231,6 +231,12 @@ one on this computer. Autoplay and capture runs never read or keep the box. Addr
 `meld_proto::address`, for the game and for agents alike. Only certificates from public authorities are
 trusted, so a home-made one is refused.
 
+**The public server** is packed by `make host-package` from [`host/`](host/) and run as
+[`docs/hosting.md`](docs/hosting.md) says. It is closed to addresses not in `MELD_ALLOWED`, because
+sign-up has no limit yet. Asked to stop, the server ends without ending anybody's run as a death and
+waits for what the loop queued to be saved, so a new write belongs in `DbWrite` or an awaited call,
+never in a loose `tokio::spawn`.
+
 **There is no browser client.** The wasm build is removed — `make play` runs the
 NATIVE window against a local server, and every dev/QA toggle is a `MELD_*` env var
 (the `?query=` half of each flag went with it). `make play`/`make play-dev` need a

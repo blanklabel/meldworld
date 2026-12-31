@@ -3,8 +3,8 @@
 #   docker compose up -d
 #   MELD_DATABASE_URL=postgres://meld:$MELD_PGPASSWORD@localhost:5432/meldworld cargo run -p meld-server
 #
-# Containerizing the server itself (full `docker compose up` per BUILD-PLAN M0.5)
-# is a follow-up; the tested local path today is qa/scripts/local_pg.sh.
+# The whole server in containers, for a rented machine, is host/ (docs/hosting.md). The
+# tested local path is qa/scripts/local_pg.sh.
 services:
   postgres:
     image: postgres:16

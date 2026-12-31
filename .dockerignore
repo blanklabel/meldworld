@@ -1,0 +1,9 @@
+*
+!Cargo.toml
+!Cargo.lock
+!balance
+!shared
+!server
+!qa
+!mcp
+**/target

@@ -34,7 +34,7 @@ GH_SLUG := $(shell git remote get-url origin 2>/dev/null | sed -E 's|^.*github\.
 export MELD_ADDR
 
 .DEFAULT_GOAL := help
-.PHONY: help play play-dev play-solo dist release look server smoke check \
+.PHONY: help play play-dev play-solo dist host-package release look server smoke check \
         check-server check-world check-world-unit check-world-integration \
         check-client test stop
 
@@ -52,6 +52,8 @@ help:
 	@echo "  make dist         Build the shippable single-file QA binary (embeds the"
 	@echo "                     server + all assets). Hand the one file to a remote tester;"
 	@echo "                     they just run it — no Rust, no Postgres, nothing beside it."
+	@echo "  make host-package  Pack the server for a rented machine, with its database and"
+	@echo "                     encryption (docs/hosting.md; needs Docker)."
 	@echo "  make release VERSION=v0.1.0"
 	@echo "                     Tag latest main + push it → CI builds the win/mac/linux"
 	@echo "                     binaries and attaches them to a GitHub Release."
@@ -86,6 +88,10 @@ play-dev:
 play-solo:
 	@echo "→ Building + running the self-contained game (first build is slow — server + Bevy + 84MB of assets)…"
 	cd client && cargo run -p meld-client --features embedded-server --release
+
+# The server for a rented machine (docs/hosting.md). ARCH=arm64 for an Arm host.
+host-package:
+	@host/package.sh $(or $(ARCH),amd64)
 
 dist:
 	@echo "→ Building the shippable single-file QA binary (release; first build is slow)…"
