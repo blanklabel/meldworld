@@ -1,5 +1,7 @@
 //! A dead hero leaves a headstone, and its soul goes up out of it (DG-63).
 
+use meld_proto::styles::HeroLook;
+
 use super::*;
 
 /// Taller than a stone, so one starts wholly underground.
@@ -41,6 +43,7 @@ impl Shades {
             walk: std::array::from_fn(|_| Vec::new()),
             clips: Default::default(),
             glow: None,
+            dyed: None,
             coat: None,
         })
     }
@@ -215,6 +218,7 @@ fn marching_order(heroes: &[meld_client::net::HeroLine]) -> Vec<usize> {
 #[derive(Component, Clone, PartialEq)]
 pub(crate) struct Walks {
     class: String,
+    look: HeroLook,
     ghost: bool,
     tint: Color,
 }
@@ -233,7 +237,7 @@ pub(crate) fn haunt_the_line(
     time: Res<Time>,
     session: Res<Session>,
     world: Res<crate::Overworld>,
-    roster: Res<PartyRoster>,
+    (roster, worn): (Res<PartyRoster>, Res<crate::wardrobe::Wardrobe>),
     look: Res<hd2d::Look>,
     wa: Option<Res<WorldAssets>>,
     (mut shades, mut images): (ResMut<Shades>, ResMut<Assets<Image>>),
@@ -253,17 +257,17 @@ pub(crate) fn haunt_the_line(
             (None, Some(we)) if we.0 == session.player_id => 0,
             (None, Some(we)) => {
                 let who = world.entities.get(&we.0).and_then(|e| e.player.as_ref());
-                if let Some(who) = who.filter(|w| was.is_none_or(|was| was.class != w.class)) {
-                    figure.frames = wa.class_frames(&who.class).clone();
-                    commands.entity(e).insert(Walks { class: who.class.clone(), ghost: false, tint: Color::WHITE });
+                if let Some(who) = who.filter(|w| was.is_none_or(|was| (&was.class, &was.look) != (&w.class, &w.look))) {
+                    figure.frames = wa.hero_frames(&who.class, &who.look);
+                    commands.entity(e).insert(Walks { class: who.class.clone(), look: who.look.clone(), ghost: false, tint: Color::WHITE });
                 }
                 continue;
             }
             _ => continue,
         };
-        let Some(hero) = order.get(slot).map(|&i| &roster.heroes[i]) else { continue };
+        let Some((i, hero)) = order.get(slot).map(|&i| (i, &roster.heroes[i])) else { continue };
         let tint = was.map(|w| w.tint).or_else(|| mats.get(&figure.mat).map(|m| m.base_color)).unwrap_or(Color::WHITE);
-        let want = Walks { class: hero.class_key.clone(), ghost: hero.fallen(), tint };
+        let want = Walks { class: hero.class_key.clone(), look: worn.look(i), ghost: hero.fallen(), tint };
         let at = if want.ghost { drift(time.elapsed_secs(), slot) } else { Vec3::ZERO };
         if want.ghost || was.is_some_and(|w| w.ghost) {
             for kid in kids {
@@ -280,7 +284,7 @@ pub(crate) fn haunt_the_line(
             let Some(shade) = shades.hanging(art, &mut images) else { continue };
             shade
         } else {
-            art.clone()
+            wa.hero_frames(&want.class, &want.look)
         };
         if let Some(mut m) = mats.get_mut(&figure.mat) {
             m.unlit = want.ghost;

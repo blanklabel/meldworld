@@ -109,6 +109,11 @@ the wheel's icons (`meld_proto::styles`).
   The All-Father's is the exception: he is a secret, so his is not listed until he has been beaten.
 - The choice is kept on the account. The server refuses one that has not been earned.
 - Nobody else sees it: each player's client draws it, on their own heroes only.
+- **Hero colors** (UX-47). The same unlock gives the look's colors for the clothes of any hero. Each of
+  the four party slots wears its own, chosen on the Look page, and so does each slot's **skin**, which
+  is free: every skin is there from the start. A slot keeps its look when its class changes. Other
+  players do see these, on the map and in a fight. They give no power, and eyes and masks
+  stay as they were drawn.
 - Colours that carry a meaning are the same in every look: red strikes, blue is a skill, green
   mends, and a pool of health is green, then yellow, then orange.
 

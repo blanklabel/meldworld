@@ -768,6 +768,8 @@ pub struct CharacterFrames {
     pub clips: std::collections::HashMap<String, [Vec<Handle<Image>>; 8]>,
     /// Which of its pixels burn, for a creature that lights itself.
     pub glow: Option<&'static crate::glow::Glow>,
+    /// The colors a hero wears over the ones they were drawn in.
+    pub dyed: Option<crate::dyes::Dyed>,
     /// Other colors than it was drawn in.
     pub coat: Option<&'static crate::coats::Coat>,
 }
@@ -797,6 +799,7 @@ pub fn load_character(
         walk,
         clips: std::collections::HashMap::new(),
         glow: None,
+        dyed: None,
         coat: None,
     }
 }
@@ -836,6 +839,7 @@ pub fn load_character_clips(
         walk,
         clips: map,
         glow: None,
+        dyed: None,
         coat: None,
     }
 }
@@ -882,6 +886,7 @@ pub fn load_creature_clips(
         walk,
         clips: map,
         glow: None,
+        dyed: None,
         coat: None,
     }
 }
@@ -987,6 +992,7 @@ pub fn animate_chars(
     mut masks: ResMut<crate::glow::GlowMasks>,
     mut coats: ResMut<crate::coats::Coats>,
     mut poses: ResMut<crate::poses::Poses>,
+    vat: Res<crate::dyes::DyeVat>,
     mut q: Query<(&Transform, &mut CharSprite)>,
 ) {
     let dt = time.delta_secs();
@@ -1081,6 +1087,7 @@ pub fn animate_chars(
                 _ => poses.of(&cs.frames.idle[dir], crate::poses::Pose::at(cs.stance, cs.breath), &mut images),
             }
         };
+        let tex = vat.of(&tex, cs.frames.dyed);
         // Read before write: `get_mut` alone flags the material modified and the render
         // world rebuilds its bind group — for EVERY character in view, every frame, whether
         // or not the frame moved. Measured while walking: 6 ms a frame of

@@ -71,7 +71,7 @@ pub(crate) fn a_night_at_the_inn(
     mut commands: Commands,
     time: Res<Time>,
     (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
-    roster: Res<PartyRoster>,
+    (roster, worn): (Res<PartyRoster>, Res<crate::wardrobe::Wardrobe>),
     assets: Res<AssetServer>,
     wa: Option<Res<WorldAssets>>,
     mut scene: ResMut<DungeonSceneRes>,
@@ -95,7 +95,8 @@ pub(crate) fn a_night_at_the_inn(
         sfx.play(Cue::Lullaby);
         sfx.play_in(Cue::Snore, 1.1);
         sfx.play_in(Cue::Snore, 1.1 + BREATH_SECS);
-        let abed: Vec<String> = roster.heroes.iter().filter(|h| h.hp > 0).map(|h| h.class_key.clone()).collect();
+        let heroes = roster.heroes.iter().enumerate().filter(|(_, h)| h.hp > 0);
+        let abed: Vec<(String, Art)> = heroes.map(|(slot, h)| (h.class_key.clone(), worn.hero(&h.class_key, slot))).collect();
         make_the_beds(&mut commands, &abed, &assets, wa.as_deref());
         return;
     }
@@ -142,13 +143,13 @@ fn breath(t: f32, who: usize) -> f32 {
     0.5 - 0.5 * ((t / BREATH_SECS + who as f32 * 0.31) * std::f32::consts::TAU).cos()
 }
 
-fn make_the_beds(commands: &mut Commands, abed: &[String], assets: &AssetServer, wa: Option<&WorldAssets>) {
+fn make_the_beds(commands: &mut Commands, abed: &[(String, Art)], assets: &AssetServer, wa: Option<&WorldAssets>) {
     let whole = || Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     let lying = || Node { position_type: PositionType::Absolute, width: Val::Px(BED.x), height: Val::Px(BED.y), ..default() };
     let row = Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, column_gap: Val::Px(36.0), ..whole() };
     commands.spawn((NightRoot, GlobalZIndex(1100), whole(), BackgroundColor(Color::BLACK.with_alpha(0.0)))).with_children(|root| {
         root.spawn((Room, row, Visibility::Hidden)).with_children(|room| {
-            for (who, class) in abed.iter().enumerate() {
+            for (who, (class, figure)) in abed.iter().enumerate() {
                 room.spawn(Node { width: Val::Px(BED.x), height: Val::Px(BED.y), flex_shrink: 0.0, ..default() }).with_children(|bed| {
                     bed.spawn((ImageNode::new(assets.load("ui/bed.png")), lying()));
                     let at = Node {
@@ -161,7 +162,7 @@ fn make_the_beds(commands: &mut Commands, abed: &[String], assets: &AssetServer,
                         ..default()
                     };
                     bed.spawn(at).with_children(|b| {
-                        Art::Class(class.clone()).draw(b, wa, FIGURE);
+                        figure.draw(b, wa, FIGURE);
                         for (x, y, wide) in lids(class) {
                             let px = |n: &u8| Val::Px(f32::from(*n) * TEXEL);
                             let lid = Node { position_type: PositionType::Absolute, left: px(x), top: px(y), width: px(wide), height: Val::Px(TEXEL), ..default() };

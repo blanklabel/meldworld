@@ -228,7 +228,7 @@ Shared object shapes referenced by the detail files.
 | C2S | `onboarding.run_seen` | Caller dismissed the first-dive briefing | — *undocumented* |
 | C2S | `onboarding.lesson_learned` | One of the first delve's lessons (`onboarding::LESSONS`) is learned; an unknown key is dropped | — *undocumented* |
 | S2C | `onboarding.status` | What this account has already dismissed, and the `lessons` it has learned | — *undocumented* |
-| C2S | `look.wear` | Wear one style on one part of the caller's interface (`meld_proto::styles`); answered with `look.worn` whether or not it was allowed | [meta-progression.md](../behaviors/meta-progression.md) (Looks) |
+| C2S | `look.wear` | Wear one style on one part of the caller's interface or on one of their heroes, or give a hero a skin (`meld_proto::styles`); answered with `look.worn` whether or not it was allowed | [meta-progression.md](../behaviors/meta-progression.md) (Looks) |
 | S2C | `look.worn` | What the caller's account has on, after connecting and after each `look.wear` | [meta-progression.md](../behaviors/meta-progression.md) (Looks) |
 | C2S | `tactics.set` | Keep the caller's `tactics`, one per hero slot: null to follow orders, or a stance (`meld_proto::tactics`). Not answered | [tactics.md](../proposals/tactics.md) |
 | S2C | `tactics.kept` | The caller's saved `tactics`, once after connecting | [tactics.md](../proposals/tactics.md) |

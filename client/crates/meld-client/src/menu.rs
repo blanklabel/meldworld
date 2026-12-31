@@ -629,7 +629,7 @@ pub(crate) fn column_len(
         (Some(MenuSection::Map), None) => map_rows(backpack, &[], place).len(),
         // Reading only — the cursor has nothing to land on.
         (Some(MenuSection::Guide), None) => 0,
-        (Some(MenuSection::Look), None) => crate::wardrobe::ROWS,
+        (Some(MenuSection::Look), None) => crate::wardrobe::rows(party_lines(roster, names).len()),
         (Some(MenuSection::Sound), None) => crate::volume::ROWS,
         // Reading only, both columns: the board is a log, and the reward is taken at the
         // Bounty Board in town rather than from a menu mid-run.
@@ -790,7 +790,7 @@ pub(crate) fn render_main_menu(
                             for (slot, h) in heroes.iter().enumerate() {
                                 let pouch = backpack.pouch(slot);
                                 col.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() }).with_children(|row| {
-                                    Art::Class(h.class_key.clone()).draw(row, wa, 48.0);
+                                    reads.9.hero(&h.class_key, slot).draw(row, wa, 48.0);
                                     row.spawn((Node { width: Val::Px(110.0), ..default() }, glass::text(h.name.clone(), 14.0, glass::TEXT)));
                                     for (kind, qty) in pouch {
                                         let mut held = row.spawn((Button, TakeBackButton { slot, item_kind: kind.clone() }, glass::tile(false, NICHE)));
@@ -805,7 +805,7 @@ pub(crate) fn render_main_menu(
                             }
                         }
                         MenuSection::Equipment => {
-                            equipment_ledger(col, &inv.gear, &run_gear.gear, &heroes, menu.cursor, wa);
+                            equipment_ledger(col, &inv.gear, &run_gear.gear, &heroes, menu.cursor, &reads.9, wa);
                         }
                         MenuSection::Materials => {
                             col.spawn(glass::tag()).insert(Node {
@@ -867,7 +867,8 @@ pub(crate) fn render_main_menu(
                             crate::tactics_panel::table(col, &reads.10.party, &names, cursor, wa);
                         }
                         MenuSection::Look => {
-                            crate::wardrobe::look_column(col, &reads.9, &unlocks.owned, menu.cursor, depth == 1);
+                            let heroes = party_lines(&roster, &hero_names);
+                            crate::wardrobe::look_column(col, &reads.9, &unlocks.owned, &heroes, menu.cursor, depth == 1, wa);
                         }
                         MenuSection::Sound => {
                             let cursor = (depth == 1).then_some(menu.cursor);
@@ -913,7 +914,7 @@ pub(crate) fn render_main_menu(
                             let (cat, hero) = picking.expect("checked");
                             let who = (member, class_of(hero));
                             let held = (inv.gear.as_slice(), run_gear.gear.as_slice());
-                            crate::counter_panel::heading(col, &format!("{}, {}", gear_category_label(cat), hero.name), Some(&Art::Class(hero.class_key.clone())), wa);
+                            crate::counter_panel::heading(col, &format!("{}, {}", gear_category_label(cat), hero.name), Some(&reads.9.hero(&hero.class_key, member)), wa);
                             crate::gear_card::shelf(col, &on_offer, menu.cursor, who, held, wa);
                             col.spawn(Node { flex_grow: 1.0, ..default() });
                             col.spawn((Button, PickerBackButton, glass::chip(false))).with_child(glass::text("Back  [Esc]", 18.0, glass::TEXT));
@@ -923,7 +924,7 @@ pub(crate) fn render_main_menu(
                                 let lit = member == i;
                                 col.spawn(glass::inset(lit)).with_children(|cell| {
                                     cell.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::Center, ..default() })
-                                        .with_children(|row| hero_card(row, i, h, lit, pane.filter(|_| lit), wa));
+                                        .with_children(|row| hero_card(row, i, h, reads.9.hero(&h.class_key, i), lit, pane.filter(|_| lit), wa));
                                 });
                             }
                         }
@@ -964,7 +965,7 @@ pub(crate) fn render_main_menu(
                 };
                 cols.spawn(glass::column(glass::COL_DETAIL)).with_children(|col| match pane {
                     MenuPane::Abilities => {
-                        let face = Art::Class(hero.class_key.clone());
+                        let face = reads.9.hero(&hero.class_key, member);
                         crate::counter_panel::heading(col, &class_and_rank(&hero.class_key, hero.level), Some(&face), wa);
                         // ONLY what the hero has. What comes later, and what it takes,
                         // is theirs to discover.
@@ -1027,7 +1028,7 @@ pub(crate) fn render_main_menu(
                             let room = pouch.len() < cap as usize || carried > 0;
                             let lit = depth == 2 && menu.cursor == i;
                             col.spawn((Button, GiveToHeroButton { slot: i }, glass::row_chip(lit))).with_children(|row| {
-                                Art::Class(h.class_key.clone()).draw(row, wa, 36.0);
+                                reads.9.hero(&h.class_key, i).draw(row, wa, 36.0);
                                 row.spawn(glass::text(h.name.clone(), 18.0, if room { glass::TEXT } else { glass::DIM }));
                                 row.spawn(Node { flex_grow: 1.0, ..default() });
                                 if carried > 0 {
@@ -1045,7 +1046,7 @@ pub(crate) fn render_main_menu(
                                 let ok = if reviving { down } else { !down && !full };
                                 let lit = depth == 2 && menu.cursor == heroes.len() + i;
                                 col.spawn((Button, UseOnHeroButton { slot: i }, glass::row_chip(lit))).with_children(|row| {
-                                    Art::Class(h.class_key.clone()).draw(row, wa, 36.0);
+                                    reads.9.hero(&h.class_key, i).draw(row, wa, 36.0);
                                     row.spawn(glass::text(h.name.clone(), 18.0, if ok { glass::TEXT } else { glass::DIM }));
                                     row.spawn(Node { flex_grow: 1.0, ..default() });
                                     crate::counter_panel::bar(row, h.hp, h.max_hp);
@@ -1063,6 +1064,7 @@ pub(crate) fn render_main_menu(
                             depth,
                             menu.cursor,
                             notice.live(clock.elapsed_secs_f64()).filter(|_| place != Place::Town),
+                            &reads.9,
                             wa,
                         );
                     }
@@ -1114,11 +1116,12 @@ fn hero_card(
     row: &mut ChildSpawnerCommands,
     i: usize,
     h: &meld_client::net::HeroLine,
+    figure: Art,
     lit: bool,
     open: Option<MenuPane>,
     wa: Option<&WorldAssets>,
 ) {
-    Art::Class(h.class_key.clone()).draw(row, wa, 104.0);
+    figure.draw(row, wa, 104.0);
     row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), flex_grow: 1.0, ..default() }).with_children(|txt| {
         txt.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|t| {
             t.spawn(glass::text(h.name.clone(), 18.0, if lit { glass::TITLE } else { glass::TEXT }));
@@ -1440,6 +1443,7 @@ fn equipment_pane(
     depth: u8,
     cursor: usize,
     notice: Option<&str>,
+    looks: &crate::wardrobe::Wardrobe,
     wa: Option<&WorldAssets>,
 ) {
     let class = class_of(hero);
@@ -1482,7 +1486,7 @@ fn equipment_pane(
         col.spawn(Node { justify_content: JustifyContent::SpaceBetween, flex_shrink: 0.0, ..default() }).with_children(|doll| {
             doll.spawn(side()).with_children(|s| (0..3).for_each(|i| slot(s, i)));
             doll.spawn(Node { align_items: AlignItems::Center, row_gap: Val::Px(6.0), ..side() }).with_children(|mid| {
-                Art::Class(hero.class_key.clone()).draw(mid, wa, 120.0);
+                looks.hero(&hero.class_key, member).draw(mid, wa, 120.0);
                 mid.spawn(glass::text(hero.name.clone(), 18.0, glass::TITLE));
                 if hero.max_hp > 0 {
                     for (name, n) in [("STR", hero.str_), ("MND", hero.mnd), ("DEX", hero.dex), ("WLL", hero.wll)] {
@@ -1524,6 +1528,7 @@ fn equipment_ledger(
     run_loot: &[GearLine],
     heroes: &[meld_client::net::HeroLine],
     cursor: usize,
+    looks: &crate::wardrobe::Wardrobe,
     wa: Option<&WorldAssets>,
 ) {
     let all = ledger(vault, run_loot);
@@ -1556,8 +1561,8 @@ fn equipment_ledger(
                 let worn = crate::overlays::wearing(&g.slot, slot, Some(&h.class_key), vault, run_loot);
                 broken || worn.iter().any(|w| w.gear_id == g.gear_id)
             };
-            if let Some((_, h)) = wearer.filter(|(slot, h)| on(*slot, h)) {
-                Art::Class(h.class_key.clone()).draw(b, wa, 32.0);
+            if let Some((slot, h)) = wearer.filter(|(slot, h)| on(*slot, h)) {
+                looks.hero(&h.class_key, slot).draw(b, wa, 32.0);
             }
             if broken {
                 b.spawn(glass::text("BROKEN", 14.0, glass::WARN));
@@ -1620,7 +1625,7 @@ pub(crate) fn main_menu_input(
     if crate::tactics_panel::menu_keys(&keys, &menu, &mut auto, party_lines(&roster, &hero_names).len()) {
         return;
     }
-    if let Some(change) = crate::wardrobe::look_keys(&keys, &menu, &worn, &unlocks.owned) {
+    if let Some(change) = crate::wardrobe::look_keys(&keys, &menu, &worn, &unlocks.owned, party_lines(&roster, &hero_names).len()) {
         change.make(&mut worn, &unlocks.owned, &net);
         return;
     }

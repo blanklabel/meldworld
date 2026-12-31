@@ -247,6 +247,9 @@ pub mod movement {
         pub player_flag: Option<crate::flags::Flag>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub player_class: Option<String>,
+        /// How that hero looks, left out for one as they were drawn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub player_look: Option<crate::styles::HeroLook>,
     }
     #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
     pub struct Velocity {
@@ -2717,7 +2720,8 @@ pub mod onboarding {
 
 // --------------------------------------------------------------------- look ---
 
-/// How the caller's own interface looks (`crate::styles`). Nobody else is told.
+/// How the caller's own interface looks and what colors their heroes wear (`crate::styles`).
+/// Others are told only of the heroes, on their map row and in a fight.
 pub mod look {
     use super::*;
     use crate::styles::{Part, Wearing};
@@ -3195,6 +3199,7 @@ mod tests {
             player_name: None,
             player_flag: None,
             player_class: None,
+            player_look: None,
         };
         let s = serde_json::to_string(&full).unwrap();
         let back: movement::SnapshotEntity = serde_json::from_str(&s).unwrap();

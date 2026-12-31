@@ -1648,6 +1648,7 @@ fn snapshot_stamp(e: &wm::SnapshotEntity) -> u64 {
     e.player_name.hash(&mut h);
     e.player_flag.hash(&mut h);
     e.player_class.hash(&mut h);
+    e.player_look.hash(&mut h);
     h.finish()
 }
 
@@ -1932,24 +1933,25 @@ fn terrain_section_msg(
     }
 }
 
-/// Tag each ally combatant with its hero's persistent name (`name:<name>`) so the
-/// client shows names in battle. Slot = the combatant's index among its player's
-/// combatants; the name comes from `WorldActor::hero_names`.
-fn inject_hero_names(
+/// Tag each ally combatant with its hero's persistent name (`name:<name>`) and how they look
+/// (`styles::LOOK_TOKEN`), so the client shows both in battle. Slot = the combatant's index
+/// among its player's combatants; both come from the `WorldActor`.
+fn dress_heroes(
     player_combatants: &HashMap<String, Vec<String>>,
     hero_names: &HashMap<String, Vec<String>>,
+    looks: &HashMap<String, [meld_proto::styles::HeroLook; meld_proto::styles::HEROES]>,
     allies: &mut [meld_proto::common::Combatant],
 ) {
     for c in allies.iter_mut() {
         let Some(pid) = &c.player_id else { continue };
-        if let (Some(cids), Some(names)) =
-            (player_combatants.get(pid), hero_names.get(pid))
-        {
-            if let Some(slot) = cids.iter().position(|x| x == &c.combatant_id) {
-                if let Some(n) = names.get(slot) {
-                    c.statuses.push(format!("name:{n}"));
-                }
-            }
+        let Some(slot) = player_combatants.get(pid).and_then(|cids| cids.iter().position(|x| x == &c.combatant_id)) else {
+            continue;
+        };
+        if let Some(n) = hero_names.get(pid).and_then(|names| names.get(slot)) {
+            c.statuses.push(format!("name:{n}"));
+        }
+        if let Some(look) = looks.get(pid).and_then(|l| l.get(slot)).filter(|l| !l.is_as_drawn()) {
+            c.statuses.push(look.token());
         }
     }
 }
@@ -2326,6 +2328,8 @@ fn barren_world() -> bool {
 }
 
 struct WorldActor {
+    /// How each player's heroes look, by party slot (`Wearing::heroes`).
+    looks: HashMap<String, [meld_proto::styles::HeroLook; meld_proto::styles::HEROES]>,
     /// The guild flag each player here walks under, for whoever has one.
     flags: HashMap<String, meld_proto::flags::Flag>,
     /// **This world's identity, and its row in `worlds`** (CANON §W1: a world's identity
@@ -3532,10 +3536,19 @@ impl WorldActor {
     /// which is who walks at the front of their own line.
     fn walks_as(&self, player_id: &str) -> Option<String> {
         let classes = self.party_classes.get(player_id)?;
+        classes.get(self.front_slot(player_id)).map(|&c| meld_run::class_key(c).to_string())
+    }
+
+    fn front_slot(&self, player_id: &str) -> usize {
         let hp = self.hero_hp.get(player_id);
         let lives = |slot: usize| hp.and_then(|h| h.get(slot)).is_none_or(|&hp| hp > 0);
-        let front = (0..classes.len()).find(|&slot| lives(slot)).unwrap_or(0);
-        classes.get(front).map(|&c| meld_run::class_key(c).to_string())
+        let party = self.party_classes.get(player_id).map_or(0, Vec::len);
+        (0..party).find(|&slot| lives(slot)).unwrap_or(0)
+    }
+
+    fn look_in_front(&self, player_id: &str) -> Option<meld_proto::styles::HeroLook> {
+        let look = self.looks.get(player_id)?.get(self.front_slot(player_id))?;
+        (!look.is_as_drawn()).then(|| look.clone())
     }
     /// The battle a party is currently in, if any.
     fn battle_of_party(&self, party_id: u32) -> Option<&BattleSlot> {
@@ -3913,6 +3926,7 @@ impl WorldActor {
                 player_name: self.name_of(&a.player_id),
                 player_flag: self.flags.get(&a.player_id).copied(),
                 player_class: self.walks_as(&a.player_id),
+                player_look: self.look_in_front(&a.player_id),
                 ..Default::default()
             })
             .collect();
@@ -6159,6 +6173,7 @@ impl WorldActor {
                     player_name: self.name_of(opid),
                     player_flag: self.flags.get(opid).copied(),
                     player_class: self.walks_as(opid),
+                    player_look: self.look_in_front(opid),
                     ..Default::default()
                 });
             }
@@ -7192,7 +7207,7 @@ impl WorldActor {
             dungeon: None,
         };
         let (mut allies, enemies) = slot.battle.wire_combatants();
-        inject_hero_names(&slot.player_combatants, &inst.hero_names, &mut allies);
+        dress_heroes(&slot.player_combatants, &inst.hero_names, &inst.looks, &mut allies);
 
         for pid in &party_players {
             if let Some(a) = inst.arena.avatar_mut(pid) {
@@ -7779,7 +7794,7 @@ impl WorldActor {
             }),
         };
         let (mut allies, enemies) = slot.battle.wire_combatants();
-        inject_hero_names(&slot.player_combatants, &inst.hero_names, &mut allies);
+        dress_heroes(&slot.player_combatants, &inst.hero_names, &inst.looks, &mut allies);
         for p in &party_players {
             if let Some(a) = inst.arena.avatar_mut(p) {
                 a.state = "in_battle".to_string();
@@ -9943,6 +9958,7 @@ impl GameState {
             };
             let world = WorldActor {
                 flags: HashMap::new(),
+                looks: HashMap::new(),
                 key: world_key.clone(),
                 balance: balance.clone(),
                 db_writes: self.db_writes.clone(),
@@ -11712,7 +11728,7 @@ impl WorldActor {
                     return Vec::new();
                 };
                 let (mut allies, enemies) = slot.battle.wire_combatants();
-                inject_hero_names(&slot.player_combatants, &self.hero_names, &mut allies);
+                dress_heroes(&slot.player_combatants, &self.hero_names, &self.looks, &mut allies);
                 (allies, enemies)
             }
             // A clash has no "our side": both mobs are somebody else's problem, so every
@@ -12390,7 +12406,7 @@ impl WorldActor {
             let (allies, enemies) = slot.battle.wire_combatants();
             (slot.battle.encounter_class, allies, enemies, slot.player_combatants.clone(), grown_enemies)
         };
-        inject_hero_names(&joined_pc, &self.hero_names, &mut allies);
+        dress_heroes(&joined_pc, &self.hero_names, &self.looks, &mut allies);
         self.reach_the_last_stand(battle_id, &joiners);
         for pid in &joiners {
             if let Some(a) = self.arena.avatar_mut(pid) {
@@ -18939,6 +18955,7 @@ mod shifting_lands_tests {
     ) -> WorldActor {
         WorldActor {
             flags: HashMap::new(),
+            looks: HashMap::new(),
             key: world_key_of(arena.seed),
             balance: balance.clone(),
             db_writes: tx,
@@ -20765,6 +20782,13 @@ mod sharding_tests {
         let flying = partner(w);
         assert_eq!((after.player_flag, flying.player_flag), (None, Some(flag)));
         assert_ne!(snapshot_stamp(&after), snapshot_stamp(&flying));
+        // The colors are the ones of whoever is in front, and here that is the second hero.
+        let mut worn = Wearing::default();
+        assert!(worn.wear(meld_proto::styles::Part::Skin(1), "deep", &[]));
+        w.looks.insert(ids[1].clone(), worn.heroes.clone());
+        let dressed = partner(w);
+        assert_eq!((flying.player_look.as_ref(), dressed.player_look.as_ref()), (None, Some(&worn.heroes[1])));
+        assert_ne!(snapshot_stamp(&flying), snapshot_stamp(&dressed));
 
         // The open world's rows are built apart from a delve's.
         for pid in &ids {
@@ -20776,6 +20800,25 @@ mod sharding_tests {
         let row = rows["entities"].as_array().unwrap().iter().find(|e| e["entity_id"] == ids[1].as_str()).unwrap().clone();
         assert_eq!((row["player_name"].as_str(), row["player_class"].as_str()), (Some("p1"), Some("psyker")));
         assert_eq!(row["player_flag"], flag.code());
+        assert_eq!(row["player_look"]["skin"], "deep");
+    }
+
+    #[tokio::test]
+    async fn a_hero_s_colors_reach_the_world_they_walk_in_and_the_fight() {
+        use meld_proto::styles::{HeroLook, Part};
+        let (mut g, _rx, ids) = router(1).await;
+        g.form_run(Dive { dungeon_mode: true, ..Dive::arriving(vec![ids[0].clone()], &ids[0]) });
+        assert!(g.sessions.get_mut(&ids[0]).unwrap().wearing.wear(Part::Skin(0), "brown", &[]));
+        g.hand_out_flags();
+        let w = g.world_of(&ids[0]).unwrap();
+        let mut ally: meld_proto::common::Combatant = serde_json::from_value(serde_json::json!({
+            "combatant_id": "c", "kind": "player", "player_id": ids[0], "monster_kind": null, "level": 1,
+            "hp": 1, "max_hp": 1, "gauge": 0.0, "statuses": [],
+        }))
+        .unwrap();
+        let fighting = HashMap::from([(ids[0].clone(), vec!["c".to_string()])]);
+        dress_heroes(&fighting, &w.hero_names, &w.looks, std::slice::from_mut(&mut ally));
+        assert_eq!(HeroLook::from_statuses(&ally.statuses).skin, "brown");
     }
 
     #[tokio::test]

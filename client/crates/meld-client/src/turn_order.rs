@@ -672,7 +672,7 @@ pub(crate) fn spark_alpha(t: f32, phase: f32) -> f32 {
 /// glance which of the five things in front of you is about to move.
 fn icon_image(wa: &WorldAssets, c: &CombatantView, coats: &mut Coats, images: &mut Assets<Image>) -> (Handle<Image>, bool) {
     if c.is_player {
-        return (wa.class_portrait(&hero_class(c)), true);
+        return (wa.hero_portrait(&hero_class(c), &meld_proto::styles::HeroLook::from_statuses(&c.statuses)), true);
     }
     if let Some(shape) = crate::allfather::icon(wa, c) {
         return (shape, true);

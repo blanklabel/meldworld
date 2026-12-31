@@ -416,8 +416,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeatenIn { look: "drowned_temple" },
         trigger_text: "Beat a boss on a Drowned Temple floor.",
-        banner: "Wet stone and green bronze for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Wet stone and green bronze for your menus and your battle rings, and colors \
+                 for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -426,8 +426,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeatenIn { look: "overgrown_ruin" },
         trigger_text: "Beat a boss on an Overgrown Ruin floor.",
-        banner: "Mossy stone and ivy for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Mossy stone and ivy for your menus and your battle rings, and colors for your \
+                 heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -436,8 +436,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::FloorBeatenIn { look: "buried_tomb" },
         trigger_text: "Beat a Buried Tomb floor and take the way on.",
-        banner: "Carved sandstone and gold for your menus, wheel, rings and icons. Put it \
-                 on under Look in the menu.",
+        banner: "Carved sandstone and gold for your menus and your battle rings, and colors for \
+                 your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -446,8 +446,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::FloorBeatenIn { look: "ice_cave" },
         trigger_text: "Beat an Ice Cave floor and take the way on.",
-        banner: "Clear ice and hoarfrost for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Clear ice and hoarfrost for your menus and your battle rings, and colors for \
+                 your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -456,8 +456,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeatenIn { look: "lava_cave" },
         trigger_text: "Beat a boss on a Lava Cave floor.",
-        banner: "Black crust and live embers for your menus, wheel, rings and icons. Put it \
-                 on under Look in the menu.",
+        banner: "Black crust and live embers for your menus and your battle rings, and colors \
+                 for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -466,8 +466,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeatenIn { look: "swamp" },
         trigger_text: "Beat a boss on a Sunken Mire floor.",
-        banner: "Peat, rope and glowing toadstools for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Peat, rope and glowing toadstools for your menus and your battle rings, and \
+                 colors for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -476,8 +476,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeatenIn { look: "hollow_tree" },
         trigger_text: "Beat a boss on a Hollow Tree floor.",
-        banner: "Old bark and warm amber for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Old bark and warm amber for your menus and your battle rings, and colors for \
+                 your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -486,8 +486,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeatenIn { look: "bone_hive" },
         trigger_text: "Beat a boss on a Bone Hive floor.",
-        banner: "Purple comb, bone and honey for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Purple comb, bone and honey for your menus and your battle rings, and colors \
+                 for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -496,8 +496,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeatenIn { look: "panopticon" },
         trigger_text: "Beat a boss on a Panopticon floor.",
-        banner: "Pale stone and eyes of gold for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Pale stone and eyes of gold for your menus and your battle rings, and colors \
+                 for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -506,8 +506,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::FloorBeatenIn { look: "machine_works" },
         trigger_text: "Beat a Machine Works floor and take the way on.",
-        banner: "Riveted iron and lamplight for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Riveted iron and lamplight for your menus and your battle rings, and colors \
+                 for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -516,8 +516,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::FloorBeatenIn { look: "velvet_hall" },
         trigger_text: "Beat a Velvet Hall floor and take the way on.",
-        banner: "Velvet, lace and pearls for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Velvet, lace and pearls for your menus and your battle rings, and colors for \
+                 your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -526,8 +526,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeaten { boss: "termina" },
         trigger_text: "Beat Termina, under the Underfold.",
-        banner: "Night rails, brass and a lit signal for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Night rails, brass and a lit signal for your menus and your battle rings, and \
+                 colors for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -536,8 +536,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeaten { boss: "nestiph" },
         trigger_text: "Beat Nestiph, under the Underfold.",
-        banner: "Pale stone and everything that grows on it for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Pale stone and everything that grows on it for your menus and your battle \
+                 rings, and colors for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -546,8 +546,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeaten { boss: "slake" },
         trigger_text: "Beat Slake, under the Underfold.",
-        banner: "Gold, wine and a figured cloth for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Gold, wine and a figured cloth for your menus and your battle rings, and \
+                 colors for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -556,8 +556,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeaten { boss: "ometus" },
         trigger_text: "Beat Ometus, at the bottom of everything.",
-        banner: "Bone, chain and broken rings for your menus, wheel, rings and icons. Put it on \
-                 under Look in the menu.",
+        banner: "Bone, chain and broken rings for your menus and your battle rings, and colors \
+                 for your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {
@@ -566,8 +566,8 @@ pub const UNLOCKS: &[UnlockDef] = &[
         kind: UnlockKind::Style,
         trigger: Trigger::BossBeaten { boss: "allfather" },
         trigger_text: "Follow the one that will not fight you.",
-        banner: "The whole heap of him, for your menus, wheel, rings and icons. Put it on under \
-                 Look in the menu.",
+        banner: "The whole heap of him, for your menus and your battle rings, and colors for \
+                 your heroes. Put them on under Look in the menu.",
         requires: None,
     },
     UnlockDef {

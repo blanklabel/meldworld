@@ -840,6 +840,7 @@ pub(crate) fn level_up_screen(
     wa: Option<Res<WorldAssets>>,
     report: Res<LootReport>,
     roster: Option<Res<PartyRoster>>,
+    worn: Res<crate::wardrobe::Wardrobe>,
     autoplay: Option<Res<Autoplay>>,
     existing: Query<Entity, With<LevelUpRoot>>,
     pressed: Query<(), (With<LevelUpOn>, Added<Pressed>)>,
@@ -912,6 +913,8 @@ pub(crate) fn level_up_screen(
         ("WLL", h.wll),
     ];
 
+    let slot = roster.as_ref().and_then(|r| r.heroes.iter().position(|l| l.name == h.name));
+    let look = worn.hero(&h.class_key, slot.unwrap_or(usize::MAX));
     let numbers: Vec<String> =
         learned.iter().map(|s| roster.as_ref().map_or("", |r| r.effect(s.key)).to_string()).collect();
     // Redrawn only when something on it changed, or the button could never be pressed.
@@ -949,7 +952,7 @@ pub(crate) fn level_up_screen(
                     card.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(6.0), ..default() })
                         .with_children(|who| {
                             who.spawn(glass::niche(168.0, true)).with_children(|n| {
-                                crate::icons::Art::Class(h.class_key.clone()).draw(n, wa.as_deref(), 144.0);
+                                look.draw(n, wa.as_deref(), 144.0);
                             });
                             who.spawn(glass::text(h.name.clone(), 18.0, glass::TEXT));
                             who.spawn(glass::text(format!("{} {}", class_display(&h.class_key), h.level), 14.0, glass::DIM));
@@ -1383,6 +1386,7 @@ mod report_cost_tests {
         // The card hands the walk out of the battle screen to the stat screens now, so
         // it reads their queue.
         app.init_resource::<LevelUpQueue>();
+        app.init_resource::<crate::wardrobe::Wardrobe>();
         app.init_resource::<RunGearData>();
         app.init_resource::<InventoryData>();
         app.init_resource::<PartyRoster>();
@@ -1525,6 +1529,7 @@ mod the_fight_finishes_on_its_own_screen {
         app.insert_resource(report);
         app.insert_resource(lu);
         app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<crate::wardrobe::Wardrobe>();
         app.init_resource::<RunGearData>();
         app.init_resource::<InventoryData>();
         app.init_resource::<PartyRoster>();
@@ -1828,6 +1833,7 @@ mod the_fight_finishes_on_its_own_screen {
         app.insert_state(Screen::Battle);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<crate::UnlocksRes>();
+        app.init_resource::<crate::wardrobe::Wardrobe>();
         app.insert_resource(LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
         app.add_plugins(crate::announce_plugin);
         app.update();

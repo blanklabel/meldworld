@@ -93,13 +93,16 @@ impl GameState {
         self.guilds.get(&id).map(|k| (k.guild.tag.clone(), k.guild.flag))
     }
 
-    /// Let every world know whose flag each of its players walks under.
+    /// Let every world know whose flag each of its players walks under, and how their heroes look.
     pub(super) fn hand_out_flags(&mut self) {
         for (pid, s) in &self.sessions {
             let Some(w) = s.world.as_ref().and_then(|w| self.worlds.get_mut(w)) else { continue };
             match s.guild.and_then(|id| self.guilds.get(&id)) {
                 Some(k) => drop(w.flags.insert(pid.clone(), k.guild.flag)),
                 None => drop(w.flags.remove(pid)),
+            }
+            if w.looks.get(pid) != Some(&s.wearing.heroes) {
+                w.looks.insert(pid.clone(), s.wearing.heroes.clone());
             }
         }
     }
