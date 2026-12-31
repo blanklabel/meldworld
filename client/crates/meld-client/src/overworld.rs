@@ -3729,14 +3729,14 @@ fn weak_read(s: &net::Sensed) -> Vec<Spot> {
 /// nothing to it and what hurts it less.
 fn strong_read(s: &net::Sensed) -> Vec<Spot> {
     let (heals, immune, resist) = (damage_types(&s.heals), damage_types(&s.immune), damage_types(&s.resist));
-    let lines = [("It is healed by", &heals), ("It is not hurt by", &immune), ("It takes less damage from", &resist)];
+    let lines = [("It is healed by", &heals), ("It is immune to", &immune), ("It takes less damage from", &resist)];
     let words: Vec<String> =
         lines.iter().filter(|(_, k)| !k.is_empty()).map(|(says, k)| format!("{says} {}.", in_words(k))).collect();
     if words.is_empty() {
         return Vec::new();
     }
     let healed = heals.iter().map(|k| Spot::of(*k, Some("mark_heals"), "Healed by", "This gives it health back."));
-    let unhurt = immune.iter().map(|k| Spot::of(*k, Some("mark_nothing"), "Not hurt by", "This does nothing to it."));
+    let unhurt = immune.iter().map(|k| Spot::of(*k, Some("mark_nothing"), "Immune to", "This does nothing to it."));
     let less = resist.iter().map(|k| Spot::of(*k, None, "Strong against", "It takes less damage from this."));
     let lead = Spot::lead("ui_strong", "Strong against", words.join(" "));
     std::iter::once(lead).chain(healed).chain(unhurt).chain(less).collect()
@@ -4386,14 +4386,14 @@ pub(crate) mod tests {
         );
         assert_eq!(
             strong_read(&s)[0].read.words,
-            "It is healed by ice. It is not hurt by blows to the mind. It takes less damage from cuts."
+            "It is healed by ice. It is immune to blows to the mind. It takes less damage from cuts."
         );
         assert_eq!(
             says(strong_read(&s)),
             [
                 spot("ui_strong", None, "Strong against"),
                 spot("harm_ice", Some("mark_heals"), "Healed by ice"),
-                spot("harm_mind", Some("mark_nothing"), "Not hurt by blows to the mind"),
+                spot("harm_mind", Some("mark_nothing"), "Immune to blows to the mind"),
                 spot("harm_slash", None, "Strong against cuts"),
             ]
         );
